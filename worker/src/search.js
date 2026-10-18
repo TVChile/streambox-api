@@ -465,7 +465,8 @@ export async function search(c, q, { type, limit = 30 } = {}) {
     partial = true;
   }
   const ranked = rank(rows, groups, parsed, { partial, type });
-  const value = { results: ranked.slice(0, limit).map(toItem), corrected: correction(ranked[0], groups, parsed, q) };
+  // partial: solo coincidencias con parte de las palabras (resultados flojos)
+  const value = { results: ranked.slice(0, limit).map(toItem), corrected: correction(ranked[0], groups, parsed, q), partial };
 
   if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
   memo.set(key, { at: Date.now(), value });

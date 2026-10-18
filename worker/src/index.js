@@ -82,11 +82,12 @@ async function route(req, c) {
     const limit = Math.min(100, Number(q.get('limit')) || 30);
     const local = await search(c, q.get('q') || '', { type, limit });
     let results = local.results;
-    // Poco en el índice: se busca en vivo en Cinemeta y en las fuentes (como Stremio)
-    if (results.length < LIVE_MIN_RESULTS) {
+    // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta y en las fuentes (como
+    // Stremio). Con coincidencias flojas, lo de la búsqueda en vivo va primero.
+    if (results.length < LIVE_MIN_RESULTS || local.partial) {
       const seen = new Set(results.map((r) => `${r.type}:${r.id}`));
       const live = (await liveSearch(c, q.get('q') || '', type)).filter((r) => !seen.has(`${r.type}:${r.id}`));
-      results = [...results, ...live].slice(0, limit);
+      results = (local.partial ? [...live, ...results] : [...results, ...live]).slice(0, limit);
     }
     return json({ query: q.get('q') || '', corrected: local.corrected, results }, 200, 300);
   }
