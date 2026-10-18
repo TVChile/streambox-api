@@ -13,7 +13,7 @@
 // búsqueda); solo se escriben los títulos nuevos que alguna fuente tiene.
 import { fetchJson, getPools } from './accounts.js';
 import { addTitles, cinemetaPage, searchCatalogs, tmdbGet, toItem } from './catalog.js';
-import { normalize } from './text.js';
+import { normalize, STOP } from './text.js';
 
 export const LIVE_MIN_RESULTS = 8; // con menos resultados locales, se busca en vivo
 const LIVE_MIN_CHARS = 3; // no se busca en vivo por cada letra que se escribe
@@ -128,4 +128,28 @@ export async function liveSearch(c, q, type) {
   if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
   memo.set(key, { at: Date.now() - (cut ? MEMO_MS - 2 * 60000 : 0), items });
   return items;
+}
+
+// ---------- Orden final ----------
+// Lo del índice y lo de la búsqueda en vivo juntos, ordenados por cuánto se parece cada título a lo buscado:
+// título exacto, luego que empieza igual, luego con todas las palabras, luego con algunas. A igual parecido
+// se mantiene el orden de llegada (el del índice ya pondera la popularidad).
+export function rankByTitle(q, items) {
+  const nq = normalize(q);
+  const words = nq.split(' ').filter((w) => w && !STOP.has(w));
+  const score = (title) => {
+    const t = normalize(title);
+    if (!t || !nq) return 0;
+    if (t === nq) return 100;
+    if (t.startsWith(`${nq} `) || t.startsWith(nq)) return 90;
+    if (t.includes(nq)) return 80;
+    const tw = t.split(' ');
+    const hits = words.filter((w) => tw.some((x) => x === w || (w.length >= 3 && x.startsWith(w)))).length;
+    if (words.length && hits === words.length) return 60 + Math.min(10, 10 * (words.length / tw.length));
+    return words.length ? 50 * (hits / words.length) : 0;
+  };
+  return items
+    .map((it, i) => ({ it, i, s: score(it.title) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map((x) => x.it);
 }

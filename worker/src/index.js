@@ -3,7 +3,7 @@ import { createCache } from './cache.js';
 import { getPools } from './accounts.js';
 import { catalogList, getCatalogPage, getHome, getDetails, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
-import { liveSearch, LIVE_MIN_RESULTS } from './live.js';
+import { liveSearch, LIVE_MIN_RESULTS, rankByTitle } from './live.js';
 import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
@@ -98,7 +98,12 @@ async function route(req, c) {
       c.ctx.waitUntil(
         (async () => {
           await line({ query, corrected: local.corrected, results: local.results, more: needsLive });
-          if (needsLive) await line({ more: false, results: (await liveExtra().catch(() => [])).slice(0, limit) });
+          // Segunda parte: TODOS los resultados ya ordenados por parecido (lo de la búsqueda en vivo puede
+          // parecerse más que lo del índice); la web reemplaza la lista
+          if (needsLive) {
+            const live = await liveExtra().catch(() => []);
+            await line({ more: false, replace: true, results: rankByTitle(local.corrected || query, [...local.results, ...live]).slice(0, limit) });
+          }
           await out.close();
         })().catch(() => out.abort()),
       );
@@ -107,10 +112,7 @@ async function route(req, c) {
       });
     }
     let results = local.results;
-    if (needsLive) {
-      const live = await liveExtra();
-      results = (local.partial ? [...live, ...results] : [...results, ...live]).slice(0, limit);
-    }
+    if (needsLive) results = rankByTitle(local.corrected || query, [...results, ...(await liveExtra())]).slice(0, limit);
     return json({ query, corrected: local.corrected, results }, 200, 300);
   }
 

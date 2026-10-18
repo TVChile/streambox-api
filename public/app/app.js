@@ -224,8 +224,15 @@ searchInput.addEventListener('input', debounce(async () => {
       if (part.query !== undefined) {
         // Si la API corrigió un error de escritura, se dice qué se buscó en realidad
         showGrid(part.corrected ? `Mostrando resultados para "${part.corrected}"` : `Resultados para "${q}"`, part.results);
-      } else showGrid($('#gridTitle').textContent, part.results, { append: true });
-      shown += part.results.length;
+        shown = part.results.length;
+      } else if (part.replace) {
+        // Lista completa ya ordenada por parecido: lo nuevo queda donde corresponde, no al final
+        showGrid($('#gridTitle').textContent, part.results);
+        shown = part.results.length;
+      } else {
+        showGrid($('#gridTitle').textContent, part.results, { append: true });
+        shown += part.results.length;
+      }
       $('#grid .grid-note')?.remove();
       const note = part.more ? 'Buscando más…' : shown ? '' : 'No encontramos nada con ese nombre.';
       if (note) $('#grid').insertAdjacentHTML('beforeend', `<p class="grid-note" style="color:var(--muted)">${note}</p>`);
