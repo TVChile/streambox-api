@@ -25,7 +25,13 @@ function describe(stream) {
       : /hdr10\+/i.test(text) ? 'HDR10+'
       : /hdr10/i.test(text) ? 'HDR10'
       : /\bhdr\b/i.test(text) ? 'HDR' : 'SDR',
-    languages: [...new Set([...text.matchAll(/\b(ES|LAT|CAST|EN|PT|FR|IT|DE|JA|KO)\b/g)].map((m) => LANGS[m[1]]))],
+    languages: [
+      ...new Set([
+        ...[...text.matchAll(/\b(ES|LAT|CAST|EN|PT|FR|IT|DE|JA|KO)\b/g)].map((m) => LANGS[m[1]]),
+        ...(/latino|español|castellano/i.test(text) ? ['es'] : []),
+        ...(/inglés|english/i.test(text) ? ['en'] : []),
+      ]),
+    ],
   };
 }
 

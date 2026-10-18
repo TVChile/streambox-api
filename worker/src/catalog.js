@@ -18,13 +18,14 @@ const usableCatalogs = (pool) => (pool.manifest?.catalogs || []).filter((c) => !
 
 export async function catalogList(c) {
   const pools = await getPools(c);
-  return pools.flatMap((pool) =>
-    usableCatalogs(pool).map((cat) => ({
-      id: `${pool.id}~${cat.id}`,
-      type: cat.type,
-      title: pools.length > 1 ? `${cat.name} (${pool.name})` : cat.name,
-    })),
-  );
+  const all = pools.flatMap((pool) => usableCatalogs(pool).map((cat) => ({ pool, cat })));
+  // El nombre de la fuente se agrega solo si hay dos catálogos con el mismo nombre y tipo
+  const repeated = (cat) => all.filter((x) => x.cat.name === cat.name && x.cat.type === cat.type).length > 1;
+  return all.map(({ pool, cat }) => ({
+    id: `${pool.id}~${cat.id}`,
+    type: cat.type,
+    title: repeated(cat) ? `${cat.name} (${pool.name})` : cat.name,
+  }));
 }
 
 async function fetchCatalogPage(pool, cat, skip) {

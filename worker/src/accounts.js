@@ -186,9 +186,9 @@ async function loadStates(db) {
 export async function getPools(c) {
   if (c.pools) return c.pools;
   const defs = await Promise.all(
-    c.cfg.sources.map(async (s, index) => {
+    c.cfg.sources.map(async (s) => {
       if (!ids.has(s.url)) ids.set(s.url, (await sha1(s.url)).slice(0, 12));
-      return { ...s, index, id: ids.get(s.url) };
+      return { ...s, id: ids.get(s.url) }; // index: posición en su secreto ("cuenta 2"…)
     }),
   );
   const rows = await loadStates(c.db);

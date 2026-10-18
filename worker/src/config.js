@@ -7,16 +7,20 @@ export function getConfig(env) {
     const v = Number(env[name]);
     return env[name] !== undefined && env[name] !== '' && Number.isFinite(v) ? v : def;
   };
-  const cfg = {
-    // "url" o "etiqueta=url", separadas por coma. Varias cuentas del mismo addon se rotan.
-    sources: String(env.SOURCES || '')
+  // "url" o "etiqueta=url", separadas por coma. Varias cuentas del mismo addon se usan de a una.
+  const parseSources = (value) =>
+    String(value || '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
-      .map((entry) => {
+      .map((entry, index) => {
         const m = /^([^=\s/]+)=(https?:\/\/.+)$/.exec(entry);
-        return m ? { label: m[1], url: m[2] } : { label: null, url: entry };
-      }),
+        return { ...(m ? { label: m[1], url: m[2] } : { label: null, url: entry }), index };
+      });
+  const cfg = {
+    // SOURCES_EXTRA (otro secreto): fuentes sin límite de reproducciones por cuenta. Van primero, así a
+    // igual calidad se usan antes que las cuentas con límite de SOURCES (Nuve+) y estas se ahorran.
+    sources: [...parseSources(env.SOURCES_EXTRA), ...parseSources(env.SOURCES)],
     apiKey: env.API_KEY || '', // secreto en la nube: npx wrangler secret put API_KEY
     allowedOrigins: String(env.ALLOWED_ORIGINS || '')
       .split(',')
