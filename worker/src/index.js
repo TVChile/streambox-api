@@ -3,8 +3,10 @@ import { createCache } from './cache.js';
 import { getPools } from './accounts.js';
 import { catalogList, getCatalogPage, getHome, getDetails, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
+import { liveSearch, LIVE_MIN_RESULTS } from './live.js';
 import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
+import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
 import { mediaPath, proxyMedia } from './media.js';
 
@@ -77,8 +79,16 @@ async function route(req, c) {
 
   if (path === '/v1/search') {
     const type = { movies: 'movie', movie: 'movie', series: 'series' }[q.get('type')] || undefined;
-    const { results, corrected } = await search(c, q.get('q') || '', { type, limit: Math.min(100, Number(q.get('limit')) || 30) });
-    return json({ query: q.get('q') || '', corrected, results }, 200, 300);
+    const limit = Math.min(100, Number(q.get('limit')) || 30);
+    const local = await search(c, q.get('q') || '', { type, limit });
+    let results = local.results;
+    // Poco en el índice: se busca en vivo en Cinemeta y en las fuentes (como Stremio)
+    if (results.length < LIVE_MIN_RESULTS) {
+      const seen = new Set(results.map((r) => `${r.type}:${r.id}`));
+      const live = (await liveSearch(c, q.get('q') || '', type)).filter((r) => !seen.has(`${r.type}:${r.id}`));
+      results = [...results, ...live].slice(0, limit);
+    }
+    return json({ query: q.get('q') || '', corrected: local.corrected, results }, 200, 300);
   }
 
   // Ficha
@@ -153,9 +163,18 @@ export default {
       const enriched = await enrichStep(c, state).catch((err) => ({ error: err.message }));
       console.log('[búsqueda]', JSON.stringify(enriched));
     }
-    // Enlaces fijos de a poco, aunque nadie los haya reproducido (harvest.js)
-    const harvested = await harvestStep(c, state).catch((err) => ({ error: err.message }));
-    if (!harvested.skipped) console.log('[enlaces fijos]', JSON.stringify(harvested));
+    // Descubrimiento y cosecha se turnan entre vueltas y no corren mientras se indexa el catálogo:
+    // así una vuelta del cron nunca se acerca a las 50 subpeticiones
+    if (!result.pages) {
+      // Títulos populares de Cinemeta que tiene alguna fuente sin límite: entran al catálogo (discover.js)
+      const discovered = await discoverStep(c, state).catch((err) => ({ error: err.message }));
+      if (!discovered.skipped) console.log('[descubrimiento]', JSON.stringify(discovered));
+      else {
+        // Enlaces fijos de a poco, aunque nadie los haya reproducido (harvest.js)
+        const harvested = await harvestStep(c, state).catch((err) => ({ error: err.message }));
+        if (!harvested.skipped) console.log('[enlaces fijos]', JSON.stringify(harvested));
+      }
+    }
     // Limpieza una vez por hora (usa el índice kv_expires), sea cual sea la frecuencia del cron
     if (new Date(event.scheduledTime).getMinutes() === 0) {
       await env.DB.prepare('DELETE FROM kv WHERE expires < ?').bind(Date.now()).run();

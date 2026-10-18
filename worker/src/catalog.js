@@ -15,7 +15,7 @@ const YEAR_IN_NAME = /\s*(?:\((\d{4})\)|-\s*(\d{4}))\s*$/;
 // Portadas de TMDB en tamaño de tarjeta: "original" pesa varios MB
 const smallPoster = (url) => url?.replace(/\/t\/p\/(original|w\d+_and_h\d+_bestv2)\//, '/t/p/w342/') || null;
 
-const toItem = (m) => {
+export const toItem = (m) => {
   const name = String(m.name || '');
   const y = YEAR_IN_NAME.exec(name);
   return {
@@ -31,7 +31,47 @@ const usableCatalogs = (pool) => (pool.manifest?.catalogs || []).filter((c) => !
 
 // ---------- Catálogos ----------
 
+// ---------- Filas de Cinemeta (como Stremio) ----------
+// Lo popular y lo destacado de todo IMDb, mostrando solo lo que alguna fuente tiene (lo que está en el
+// catálogo). 1 página de Cinemeta (100 títulos) + 1 lectura por clave para filtrar; todo queda en caché.
+const CINEMETA_ROWS = [
+  { type: 'movie', cat: 'top', title: 'Películas populares' },
+  { type: 'series', cat: 'top', title: 'Series populares' },
+  { type: 'movie', cat: 'imdbRating', title: 'Películas destacadas' },
+  { type: 'series', cat: 'imdbRating', title: 'Series destacadas' },
+];
+
+export async function cinemetaPage(c, type, cat, skip = 0, extra = '') {
+  const path = `/catalog/${type}/${cat}${extra || skip ? `/${[extra, skip ? `skip=${skip}` : ''].filter(Boolean).join('&')}` : ''}.json`;
+  const res = await fetch(c.cfg.metadataUrl + path, { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) throw new Error(`Cinemeta HTTP ${res.status}`);
+  return ((await res.json()).metas || []).filter((m) => m.id && m.name).map((m) => toItem({ ...m, type }));
+}
+
+// Solo los que están en el catálogo (los tiene alguna fuente): 1 consulta por clave primaria
+export async function inCatalog(db, type, items) {
+  if (!items.length) return [];
+  const { results } = await db
+    .prepare(`SELECT id FROM titles WHERE type = ? AND id IN (${items.map(() => '?').join(',')})`)
+    .bind(type, ...items.map((i) => i.id))
+    .all();
+  const have = new Set(results.map((r) => r.id));
+  return items.filter((i) => have.has(i.id));
+}
+
+async function cinemetaRowPage(c, type, cat, skip) {
+  return c.cache.swr(`cine:${type}:${cat}:${skip}`, c.cfg.catalogTtl, async () => {
+    const raw = await cinemetaPage(c, type, cat, skip);
+    return { items: await inCatalog(c.db, type, raw), more: raw.length >= PAGE_SIZE };
+  });
+}
+
 export async function catalogList(c) {
+  const cine = CINEMETA_ROWS.map((r) => ({ id: `cinemeta~${r.type}.${r.cat}`, type: r.type, title: r.title }));
+  return [...cine, ...(await sourceCatalogs(c))];
+}
+
+async function sourceCatalogs(c) {
   const pools = await getPools(c);
   const all = pools.flatMap((pool) => usableCatalogs(pool).map((cat) => ({ pool, cat })));
   // El nombre de la fuente se agrega solo si hay dos catálogos con el mismo nombre y tipo
@@ -52,6 +92,12 @@ async function fetchCatalogPage(pool, cat, skip) {
 export async function getCatalogPage(c, catalogId, page = 1) {
   const sep = catalogId.indexOf('~');
   if (sep < 0) return null;
+  if (catalogId.startsWith('cinemeta~')) {
+    const row = CINEMETA_ROWS.find((r) => catalogId === `cinemeta~${r.type}.${r.cat}`);
+    if (!row) return null;
+    const { items, more } = await cinemetaRowPage(c, row.type, row.cat, (Math.max(1, page) - 1) * PAGE_SIZE);
+    return { id: catalogId, page, hasMore: more, items };
+  }
   const pools = await getPools(c);
   const pool = pools.find((p) => p.id === catalogId.slice(0, sep));
   const cat = pool && usableCatalogs(pool).find((x) => x.id === catalogId.slice(sep + 1));
@@ -92,13 +138,13 @@ const SEARCH_TERMS = (
   'boy dark black last time my you star christmas dead blood city home secret'
 ).split(' ');
 const SEARCH_REFRESH_MS = 7 * 24 * 3600 * 1000;
-const searchCatalogs = (pool) =>
+export const searchCatalogs = (pool) =>
   (pool.manifest?.catalogs || []).filter((c) => (c.extra || []).some((e) => e.name === 'search' && e.isRequired));
 
 // Estado del índice en una sola lectura (sin el vocabulario, que es grande)
 export async function readState(db) {
   const { results } = await db
-    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest')")
+    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover')")
     .all();
   return Object.fromEntries(results.map((r) => [r.key, r.value]));
 }
@@ -115,7 +161,7 @@ export async function crawlStep(c, state) {
   const searchTargets = pools
     .filter((pool) => !usableCatalogs(pool).some(isGeneral))
     .flatMap((pool) => searchCatalogs(pool).map((cat) => ({ pool, cat, key: `${pool.id}~search~${cat.type}~${cat.id}` })));
-  const searchDue = searchTargets.length && Date.now() - Number(state.search_at || 0) >= cfg.searchCrawlMinutes * 60000;
+  const searchDue = cfg.searchCrawlMinutes > 0 && searchTargets.length && Date.now() - Number(state.search_at || 0) >= cfg.searchCrawlMinutes * 60000;
 
   // ¿Índice completo y reciente, y no toca búsqueda? Entonces no hay nada que hacer (1 lectura)
   const finished = Number(state.finished_at || 0);
@@ -172,21 +218,31 @@ export async function crawlStep(c, state) {
     }
   }
 
-  // Contador guardado (así el estado no hace COUNT(*), que recorre toda la tabla)
-  // y aviso al cron de que hay títulos esperando para el buscador (enrich.js)
-  if (added) {
-    await db.batch([
-      db
-        .prepare("INSERT INTO state (key, value) VALUES ('titles', ?) ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + ?")
-        .bind(String(added), added),
-      db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('enrich', '1')"),
-    ]);
-  }
+  await markAdded(db, added);
   const allDone = targets.every((t) => progress.get(t.key)?.done);
   if (allDone && !fresh) {
     await db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('finished_at', ?)").bind(String(Date.now())).run();
   }
   return { pages, added, complete: allDone };
+}
+
+// Contador guardado (así el estado no hace COUNT(*), que recorre toda la tabla)
+// y aviso al cron de que hay títulos esperando para el buscador (enrich.js)
+async function markAdded(db, added) {
+  if (!added) return;
+  await db.batch([
+    db
+      .prepare("INSERT INTO state (key, value) VALUES ('titles', ?) ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + ?")
+      .bind(String(added), added),
+    db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('enrich', '1')"),
+  ]);
+}
+
+// Títulos que tiene una fuente y aún no estaban (búsqueda en vivo, descubrimiento): entran al catálogo
+export async function addTitles(c, items) {
+  const added = await saveTitles(c.db, items);
+  await markAdded(c.db, added);
+  return added;
 }
 
 // Solo escribe los títulos nuevos (INSERT OR IGNORE). Cada uno entra al buscador al momento con su

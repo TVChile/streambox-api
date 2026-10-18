@@ -57,7 +57,11 @@ export function getConfig(env) {
     // Cosecha de enlaces fijos (harvest.js): N películas cada M minutos (0 = desactivada)
     harvestPerRun: num('HARVEST_PER_RUN', 6),
     harvestEveryMinutes: num('HARVEST_EVERY_MINUTES', 5),
-    searchCrawlMinutes: num('SEARCH_CRAWL_MINUTES', 30),
+    searchCrawlMinutes: num('SEARCH_CRAWL_MINUTES', 0), // 0 = apagado (lo reemplaza discover.js + búsqueda en vivo)
+    // Descubrimiento (discover.js): N títulos populares de Cinemeta cada M min, hasta D por tipo (0 = apagado)
+    discoverPerRun: num('DISCOVER_PER_RUN', 6),
+    discoverEveryMinutes: num('DISCOVER_EVERY_MINUTES', 5),
+    discoverDepth: num('DISCOVER_DEPTH', 3000),
     metadataUrl: String(env.METADATA_URL || 'https://v3-cinemeta.strem.io').replace(/\/$/, ''),
     // Fichas en español latino (TMDB). Sin clave se usan solo los datos en inglés de Cinemeta
     tmdbKey: env.TMDB_API_KEY || '', // secreto en la nube: npx wrangler secret put TMDB_API_KEY

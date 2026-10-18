@@ -43,12 +43,16 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 13b. **El proxy de video (`/v1/media`) es caro**: cada bloque que pide el motor MKV de la web es una petición al Worker (por el proxy los bloques son de 4 MB: una película de 1,3 GB ≈ 325 peticiones; con `<video>` el navegador lo pide de corrido). Solo se usa si el CDN no permite CORS o el video es `http` (la web es https). Antes del proxy: probar la versión `https` del enlace (`health.js`) y, desde un navegador, preferir enlaces https. Nunca hacer pasar el video por la API si el navegador puede leerlo directo, y no reducir el tamaño de bloque del proxy.
 13c. El reproductor web (`mkv-player.js`) y sus librerías (libav.js, ffmpeg.wasm) se cargan desde CDNs públicos; no servirlos desde la API. El video va del CDN de la fuente directo al navegador.
 
+### Catálogo (como Stremio)
+- El catálogo base es Cinemeta (todo IMDb): filas "populares/destacadas" mostrando solo lo que está en el catálogo, búsqueda en vivo cuando el índice encuentra poco, y el descubrimiento del cron que agrega lo popular que tiene alguna fuente sin límite. No hace falta copiar el catálogo de una fuente: se le pregunta por cada título.
+- El recorrido por búsquedas (`SEARCH_CRAWL_MINUTES`) queda apagado: escribía ~700 filas por búsqueda.
+
 ### Al agregar una fuente o cuenta nueva
 - Revisar primero su manifest y una lista de enlaces (no gastan reproducciones); probar un enlace una sola vez.
 - `SOURCES` no se puede leer desde Cloudflare: las fuentes y cuentas nuevas van en `SOURCES_EXTRA` (formato `etiqueta=url`, etiqueta sin espacios). Las cuentas de un mismo addon se agrupan solas.
 - La preferencia es el orden: primero `SOURCES`, luego `SOURCES_EXTRA` en su orden. Si la fuente nueva debe ir antes que otra, decirlo y ajustar el orden.
 - Si sus cuentas tienen límite de reproducciones, agregar el id de su manifest a `PLAY_LIMITED_ADDONS`. Si sus enlaces siempre funcionan salvo por el límite (como Nuve+), también a `QUICK_CHECK_ADDONS`.
-- Si no tiene catálogo general y solo se ve buscando, el cron la recorre por búsquedas solo (`SEARCH_CRAWL_MINUTES`). Cuidar el límite diario de escrituras de D1.
+- Si tiene buscador, la búsqueda en vivo lo usa sola; si no tiene límite de reproducciones, el descubrimiento le pregunta por los títulos populares. No hay que copiar su catálogo.
 - Sus enlaces fijos se guardan solos (regla 12b).
 
 ### Workers

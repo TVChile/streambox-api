@@ -42,9 +42,14 @@ MANIFEST_TTL = "21600"
 PLAY_REUSE_SECONDS = "120"
 INDEX_REFRESH_HOURS = "24"
 INDEX_PAGES_PER_RUN = "25"
-# Fuentes sin catálogo general (Addon Latam): 1 búsqueda del recorrido cada N min (~200 títulos, hasta
-# ~700 escrituras). 60 el 18-10 (ese día D1 ya iba en ~60.000 escrituras); desde el 19-10, 20.
-SEARCH_CRAWL_MINUTES = "60"
+# Recorrido por búsquedas de fuentes sin catálogo general: APAGADO ("0"). Lo reemplazan la búsqueda en vivo
+# (live.js) y el descubrimiento (discover.js), como hace Stremio. Escribía ~700 filas por búsqueda.
+SEARCH_CRAWL_MINUTES = "0"
+# Descubrimiento: N títulos populares de Cinemeta cada M min; los que tiene una fuente sin límite entran al
+# catálogo (con su enlace fijo). Hasta D por tipo; repite cada 7 días. DISCOVER_PER_RUN = "0" lo apaga.
+DISCOVER_PER_RUN = "6"
+DISCOVER_EVERY_MINUTES = "5"
+DISCOVER_DEPTH = "3000"
 # Addons (id del manifest) cuyas cuentas tienen límite de reproducciones: solo se verifican al tocar
 # Reproducir. Los demás se usan de respaldo ya verificado (al quedarse en la ficha).
 PLAY_LIMITED_ADDONS = "app.nuvehub.plus"
