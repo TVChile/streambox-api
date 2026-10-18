@@ -37,9 +37,19 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 10. Al reproducir se entrega la **URL final ya verificada**, para que el reproductor no vuelva a pasar por la fuente.
 11. Si una cuenta avisa límite, **se pausa hasta que se levante** y no se le pide nada más. Nunca reintentar en bucle contra una fuente limitada.
 12. Respetar `RateLimit-Remaining`: frenar antes de llegar a cero (`RATE_LIMIT_RESERVE`).
+12b. **Enlaces fijos, para siempre y con cualquier fuente.** Si una fuente entrega una dirección de video fija (sin token ni vencimiento), se guarda (`saved_links`) y se sigue usando aunque la fuente se caiga, mientras el video responda; si deja de responder, se borra. Nunca se guardan direcciones con token, que vencen o que pasan por el servidor del addon, ni las de fuentes con límite de reproducciones (`PLAY_LIMITED_ADDONS`). Funciona solo para cualquier fuente nueva: no hay que programar nada por fuente.
+12c. **El play siempre entrega un enlace seguro sin hacer esperar.** Prefiere la mejor fuente (orden de `SOURCES` y luego `SOURCES_EXTRA`), pero verifica en paralelo un respaldo de una fuente sin límite y lo entrega si la preferida avisa límite, da error o tarda más de `FAILOVER_MS`. Nunca se confía a ciegas en una fuente, aunque "siempre funcione".
 
 13b. **El proxy de video (`/v1/media`) es caro**: cada bloque de 2 MB que pide el navegador es una petición al Worker (una película de 1,3 GB ≈ 650 peticiones). Solo se usa si el CDN no permite CORS. Nunca hacer pasar el video por la API si el navegador puede leerlo directo, y no reducir el tamaño de bloque.
 13c. El reproductor web (`mkv-player.js`) y sus librerías (libav.js, ffmpeg.wasm) se cargan desde CDNs públicos; no servirlos desde la API. El video va del CDN de la fuente directo al navegador.
+
+### Al agregar una fuente o cuenta nueva
+- Revisar primero su manifest y una lista de enlaces (no gastan reproducciones); probar un enlace una sola vez.
+- `SOURCES` no se puede leer desde Cloudflare: las fuentes y cuentas nuevas van en `SOURCES_EXTRA` (formato `etiqueta=url`, etiqueta sin espacios). Las cuentas de un mismo addon se agrupan solas.
+- La preferencia es el orden: primero `SOURCES`, luego `SOURCES_EXTRA` en su orden. Si la fuente nueva debe ir antes que otra, decirlo y ajustar el orden.
+- Si sus cuentas tienen límite de reproducciones, agregar el id de su manifest a `PLAY_LIMITED_ADDONS`. Si sus enlaces siempre funcionan salvo por el límite (como Nuve+), también a `QUICK_CHECK_ADDONS`.
+- Si no tiene catálogo general y solo se ve buscando, el cron la recorre por búsquedas solo (`SEARCH_CRAWL_MINUTES`). Cuidar el límite diario de escrituras de D1.
+- Sus enlaces fijos se guardan solos (regla 12b).
 
 ### Workers
 13. Mantener el trabajo por petición pequeño: nada de recorrer todo el índice en memoria ni parsear JSON enormes en cada petición.
