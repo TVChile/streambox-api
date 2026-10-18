@@ -196,7 +196,7 @@ function netEnd(bytes) {
   net.bytes += bytes;
   net.busy--;
   const ms = performance.now() - net.since;
-  if (net.busy === 0 || ms > 2000) {
+  if (net.busy === 0 || ms > 1000) {
     recordSpeed(net.bytes, ms);
     net.since = performance.now();
     net.bytes = 0;
@@ -504,6 +504,7 @@ export class MkvPlayer {
       if (this.eof && this.ms.readyState === 'open') this.ms.endOfStream();
       return;
     }
+    if (next.remove) return this.sb.remove(...next.remove);
     try {
       this.sb.appendBuffer(next);
     } catch (err) {
@@ -564,7 +565,7 @@ export class MkvPlayer {
     // haría al navegador borrar lo que sigue hasta el próximo keyframe
     const at = g[from].pts * this.vtb;
     const b = this.sb.buffered;
-    for (let i = 0; i < b.length; i++) if (b.start(i) <= at + 0.05 && b.end(i) > at) return;
+    if (!(at >= this.rewriteFrom)) for (let i = 0; i < b.length; i++) if (b.start(i) <= at + 0.05 && b.end(i) > at) return;
     const sufMin = new Array(g.length + 1).fill(Infinity);
     for (let i = g.length - 1; i >= from; i--) sufMin[i] = Math.min(g[i].pts, sufMin[i + 1]);
     let max = -Infinity;
@@ -589,6 +590,15 @@ export class MkvPlayer {
   snapToKey(k) {
     const target = this.snapFrom;
     this.snapFrom = undefined;
+    // Se vuelve a leer desde aquí: el video que ya estaba cargado desde este keyframe se borra (se reemplaza
+    // igual), así lo nuevo se escribe por partes sin esperar el grupo entero
+    const b = this.sb.buffered;
+    for (let i = 0; i < b.length; i++) {
+      if (b.start(i) <= k + 0.05 && b.end(i) > k) {
+        this.appendQueue.push({ remove: [k, b.end(i)] });
+        this.rewriteFrom = k;
+      }
+    }
     if (!(target - k > 0.3 && target - k < SNAP_MAX) || Math.abs(this.video.currentTime - target) > 0.5) return;
     this.audioFrom = k - 0.3;
     this.audioUntil = k;
@@ -842,6 +852,7 @@ export class MkvPlayer {
           }
           continue;
         }
+        this.rewriteFrom = undefined;
         this.snapFrom = target; // el primer keyframe decide dónde empieza de verdad (ver addVideoPacket)
         this.audioUntil = target;
         this.audioQueued = target;
@@ -1022,7 +1033,8 @@ export class MkvPlayer {
   cushionFor(min) {
     const dur = this.video.duration;
     const kbps = sessionKbps || speedKbps;
-    if (!kbps || !Number.isFinite(dur) || !dur || !this.size) return min;
+    if (!Number.isFinite(dur) || !dur || !this.size) return min;
+    if (!kbps) return Math.max(min, 2); // red aún sin medir: un poco de margen
     const ratio = kbps / ((this.size * 8) / dur / 1000);
     const need = ratio >= 2 ? 1 : ratio >= 1.5 ? 2 : ratio >= 1.25 ? 3 : ratio >= 1 ? 5 : Math.min(15, 5 + 30 * (1 - ratio));
     return Math.max(min, need);
@@ -1103,7 +1115,7 @@ export class MkvPlayer {
       // red queda libre para el punto nuevo y el demuxer no espera a que terminen
       for (const [k, b] of this.blocks) if (!b.done && k !== this.lastBlock) (b.ctrl.abort(), this.blocks.delete(k));
       if (this.autoPaused) this.cushion = 1;
-      else if (!v.paused) this.hold(Math.min(3, this.cushionFor(1))); // tras un salto: 1 s (más si la red va justa)
+      else if (!v.paused) this.hold(Math.min(2, this.cushionFor(1))); // tras un salto: 1 s (2 si la red va justa)
     });
 
     this.timer = setInterval(() => {
