@@ -43,20 +43,28 @@ function context(env, ctx) {
   return { env, ctx, cfg, db: env.DB, cache: createCache(env.DB, ctx) };
 }
 
-// Catálogos en vivo (videoapi.la): lo que nunca se verificó se verifica ahora, en paralelo y con tope de
-// VERIFY_WAIT_MS (REGLA 2); lo que funciona entra al catálogo y sale ya en esta respuesta. La próxima vez, al
-// instante. Lo ya verificado no gasta nada más (1 lectura por clave, con memoria).
+// Catálogos en vivo (videoapi.la): lo que nunca se verificó se verifica ahora, en paralelo (REGLA 2); lo que
+// se confirma en LIVE_VERIFY_MS sale ya en esta respuesta y lo demás sigue en segundo plano (sale la próxima
+// vez). Lo ya verificado no gasta nada más (1 lectura por clave, con memoria).
+const LIVE_VERIFY_MS = 3000;
+// Lo que no se pudo confirmar no se reintenta en cada visita durante un rato (memoria de la instancia: gratis)
+const RETRY_LATER_MS = 10 * 60 * 1000;
+const retryLater = new Map(); // "tipo:id" -> hasta cuándo no se reintenta
 async function verifyNew(c, items) {
   if (!c.cfg.onlyPlayable || !items.length) return;
   const st = await statuses(c, items);
+  const now = Date.now();
   const seen = new Set();
   const unknown = items.filter((i) => {
     const k = `${i.type}:${i.id}`;
-    if (seen.has(k) || st.get(k)?.checked) return false;
+    if (seen.has(k) || st.get(k)?.checked || retryLater.get(k) > now) return false;
     return seen.add(k);
   });
   // Hasta 48 títulos: 24 llamadas a sí mismo (cada una con su cupo de subpeticiones), bajo el tope de 32
-  await verifyMany(c, unknown.slice(0, 48), { batch: 2, waitMs: VERIFY_WAIT_MS, checkMs: QUICK_CHECK_MS });
+  const todo = unknown.slice(0, 48);
+  if (retryLater.size > 5000) retryLater.clear();
+  for (const i of todo) retryLater.set(`${i.type}:${i.id}`, now + RETRY_LATER_MS);
+  await verifyMany(c, todo, { batch: 2, waitMs: LIVE_VERIFY_MS, checkMs: QUICK_CHECK_MS });
 }
 
 async function route(req, c) {
