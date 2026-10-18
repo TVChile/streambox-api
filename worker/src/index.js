@@ -87,7 +87,7 @@ async function route(req, c) {
   }
 
   // Cada verificación de un enlace es una reproducción de la cuenta: solo play verifica.
-  //   prepare: al quedarse en la ficha. Solo pide la lista de enlaces (no gasta reproducciones).
+  //   prepare: opcional, al quedarse en la ficha. Solo pide la lista de enlaces (no gasta reproducciones).
   //   play:    al tocar Reproducir. Verifica el mejor enlace (1 reproducción) y lo entrega listo;
   //            con attempt=N pasa a la alternativa N (se verifica solo entonces).
   if (
@@ -97,15 +97,10 @@ async function route(req, c) {
     const [, kind, titleId, action, season, episode] = m;
     const type = kind === 'series' ? 'series' : 'movie';
     const id = type === 'series' ? `${titleId}:${season}:${episode}` : titleId;
-    if (action === 'prepare') return json(await prepareLinks(c, type, id));
     const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
-    const r = await autoPlay(c, type, id, {
-      codecs: list('codecs'),
-      maxq: Number(q.get('maxq')) || 0,
-      kbps: Number(q.get('kbps')) || 0,
-      uhd: list('uhd'),
-      attempt: Number(q.get('attempt')) || 0,
-    });
+    const device = { codecs: list('codecs'), maxq: Number(q.get('maxq')) || 0, kbps: Number(q.get('kbps')) || 0, uhd: list('uhd') };
+    if (action === 'prepare') return json(await prepareLinks(c, type, id));
+    const r = await autoPlay(c, type, id, { ...device, attempt: Number(q.get('attempt')) || 0 });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);

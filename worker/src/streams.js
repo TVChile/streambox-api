@@ -87,8 +87,8 @@ async function listStreams(c, type, id, { refresh = false } = {}) {
   return hydrate(c, fresh);
 }
 
-// Al quedarse en una ficha: solo se piden los enlaces a la fuente (no cuenta como reproducción),
-// así el play no espera por la lista. No se verifica nada: eso solo al tocar Reproducir.
+// Opcional para los clientes: deja pedida la lista de enlaces (no cuenta como reproducción). El play
+// funciona igual sin esto: resuelve todo en la misma petición.
 export async function prepareLinks(c, type, id) {
   const list = await listStreams(c, type, id);
   return { ready: list.some((s) => s.src.available), links: list.length };
@@ -116,15 +116,32 @@ async function attachChecks(c, list) {
 
 const isUsable = (s) => s.src.available && (!s.check || s.check.ok);
 
+// Fuentes sin límite de reproducciones (Addon Latam): verificar sus enlaces no gasta cupo de ninguna cuenta
+const free = (c, s) => !c.cfg.playLimitedAddons.includes(s.pool.id);
+const isDecoy = async (c, check) => !check.ok || (await isDecoyFp(c.db, check.fingerprint));
+
+// Elige en orden de preferencia en UNA sola vuelta: el mejor enlace de una fuente sin límite (respaldo) se
+// verifica al mismo tiempo que el de la preferida. Si la cuenta de la preferida avisa límite, se entrega
+// el respaldo ya verificado, sin probar sus otras cuentas mientras el usuario espera (la API recuerda la
+// pausa y el próximo play ya usa la siguiente cuenta). Sin respaldo, se prueba la siguiente cuenta.
 async function pick(c, candidates, titleKey) {
+  const backup = candidates.find((s) => isUsable(s) && free(c, s));
+  const backupCheck = !backup ? null : backup.check?.ok ? Promise.resolve(backup.check) : verify(c, backup, titleKey, true);
+  backupCheck?.catch(() => {});
   for (const s of candidates) {
     if (!isUsable(s)) continue;
+    if (s === backup) {
+      if (!(await isDecoy(c, await backupCheck))) return s;
+      continue;
+    }
     const fresh = s.check?.ok && Date.now() - s.check.checkedAt < c.cfg.playReuseMs;
     const check = fresh ? s.check : await verify(c, s, titleKey, true);
-    if (check.ok && !(await isDecoyFp(c.db, check.fingerprint))) return s;
-    // Esa cuenta llegó a su límite pero su fuente tiene otra libre: se piden los enlaces con esa
-    // (siguiente ronda) antes de pasar a una fuente peor
-    if (check.limited && s.pool.available) return null;
+    if (!(await isDecoy(c, check))) return s;
+    if (check.limited) {
+      if (backup && !(await isDecoy(c, await backupCheck))) return backup;
+      // Sin respaldo: si la fuente tiene otra cuenta libre, se piden los enlaces con esa (siguiente ronda)
+      if (s.pool.available) return null;
+    }
   }
   return null;
 }
