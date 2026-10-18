@@ -218,6 +218,7 @@ export class MkvPlayer {
     this.onStatus = onStatus || (() => {});
     this.onError = onError || (() => {});
     this.abort = new AbortController();
+    this.readErrors = 0; // lecturas fallidas seguidas (red); se reinicia al leer bien
     this.blocks = new Map(); // índice de bloque -> Promise<Uint8Array> (lectura anticipada)
     this.buffers = []; // audio decodificado: { start, end, buffer }
     this.sources = new Set();
@@ -748,7 +749,18 @@ export class MkvPlayer {
         this.appendQueue = this.appendQueue.slice(0, 0);
         this.eof = false;
         const t = Math.max(0, Math.floor(target / this.vtb));
-        await libav.av_seek_frame(this.fmt, this.vs.index, t % 4294967296, Math.floor(t / 4294967296), libav.AVSEEK_FLAG_BACKWARD);
+        try {
+          await libav.av_seek_frame(this.fmt, this.vs.index, t % 4294967296, Math.floor(t / 4294967296), libav.AVSEEK_FLAG_BACKWARD);
+        } catch (err) {
+          // Cortado por otro salto: se atiende ese. Si fue la red, se reintenta este salto (con tope).
+          if (this.destroyed) return;
+          if (this.seekTo === undefined && gen === this.generation) {
+            if (++this.readErrors > 3) throw err;
+            await sleep(500);
+            this.seekTo = target;
+          }
+          continue;
+        }
         this.audioUntil = target;
         this.audioQueued = target;
         this.audioFrom = target - 0.3; // el audio anterior al punto elegido no se decodifica
@@ -765,7 +777,19 @@ export class MkvPlayer {
         for (let i = 0; i < 10 && this.seekTo === undefined && !this.destroyed; i++) await sleep(20);
         continue;
       }
-      const [res, packets] = await libav.ff_read_frame_multi(this.fmt, this.pkt, { limit: 1024 * 1024 });
+      let res, packets;
+      try {
+        [res, packets] = await libav.ff_read_frame_multi(this.fmt, this.pkt, { limit: 1024 * 1024 });
+        this.readErrors = 0;
+      } catch (err) {
+        // Un salto corta la descarga que el demuxer esperaba: no es un fallo, se sigue en el punto nuevo.
+        // Un error de red (ya reintentado en range) se vuelve a intentar unas veces antes de rendirse.
+        if (this.destroyed) return;
+        const bySeek = err?.name === 'AbortError' || this.seekTo !== undefined || gen !== this.generation;
+        if (!bySeek && ++this.readErrors > 3) throw err;
+        if (!bySeek) await sleep(1000);
+        continue;
+      }
       if (this.destroyed) return;
       if (gen !== this.generation) continue;
 
