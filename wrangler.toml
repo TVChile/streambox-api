@@ -1,0 +1,48 @@
+name = "streambox-api"
+main = "worker/src/index.js"
+compatibility_date = "2025-09-01"
+
+# App demo (archivos estáticos: tráfico ilimitado y no cuenta como petición al Worker)
+[assets]
+directory = "public"
+
+# Base de datos: caché, estado de cuentas e índice de búsqueda.
+# Al desplegar: `npx wrangler d1 create streambox` y pegar aquí el database_id que devuelve.
+[[d1_databases]]
+binding = "DB"
+database_name = "streambox"
+database_id = "1bba08f6-1b44-4eb9-99a7-14a8b42dc680"
+migrations_dir = "migrations"
+
+# Construye el índice de búsqueda por partes. Si ya está completo, termina tras una lectura.
+[triggers]
+crons = ["*/15 * * * *"]
+
+# Configuración (no secreta). Los tokens van en el secreto SOURCES:
+#   local: archivo .dev.vars    nube: npx wrangler secret put SOURCES
+# API_KEY es un secreto (npx wrangler secret put API_KEY); en local no hay clave.
+[vars]
+# Webs que pueden usar la API desde el navegador, separadas por coma (vacío = cualquiera)
+ALLOWED_ORIGINS = "https://tvchile.pages.dev"
+SOURCE_TIMEOUT_MS = "12000"
+CHECK_TIMEOUT_MS = "8000"
+MIN_VIDEO_MB = "50"
+LIMIT_COOLDOWN = "600"
+LIMIT_MIN_PAUSE = "300"
+MAX_VERIFY_PER_SOURCE = "2"
+RATE_LIMIT_RESERVE = "10"
+SOURCE_MAX_FAILURES = "3"
+SOURCE_COOLDOWN = "120"
+CHECK_CACHE_TTL = "600"
+STREAM_CACHE_TTL = "300"
+CATALOG_TTL = "1800"
+META_TTL = "21600"
+MANIFEST_TTL = "21600"
+PLAY_REUSE_SECONDS = "120"
+INDEX_REFRESH_HOURS = "24"
+INDEX_PAGES_PER_RUN = "25"
+METADATA_URL = "https://v3-cinemeta.strem.io"
+# Buscador: el cron pide a Wikidata títulos en español, reparto, géneros y popularidad
+# (1 consulta cada 100 títulos nuevos, una sola vez por título). Vacío = desactivado.
+WIKIDATA_URL = "https://query.wikidata.org/sparql"
+ENRICH_PER_RUN = "100"

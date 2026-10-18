@@ -1,0 +1,209 @@
+import { sha1 } from './cache.js';
+import { parseMkvHeader } from './mkv-info.js';
+
+const HEADER_BYTES = 65536; // lo que se lee al verificar (alcanza para el encabezado del MKV)
+
+const VIDEO_TYPES = [
+  'video/',
+  'application/octet-stream',
+  'application/vnd.apple.mpegurl',
+  'application/x-mpegurl',
+  'audio/mpegurl',
+  'application/dash+xml',
+  'binary/octet-stream',
+];
+
+// Rutas típicas de videos de aviso / límite / error
+const DECOY_PATH = /\/(notice|notices|limit|limited|quota|blocked|banned|denied|error|errors|captcha|warning|aviso)(\/|\.|$)/i;
+// Cabeceras propias que anuncian un límite (ej. X-Nuve-Play-Limit). Se excluyen los contadores X-RateLimit-*
+const LIMIT_HEADER = /^x-(?!ratelimit)[\w-]*(limit|quota|blocked)/i;
+const MAX_HOPS = 6;
+
+const checking = new Map(); // url -> promesa: una sola verificación aunque la pidan varias peticiones
+
+function base64urlDecode(s) {
+  const b64 = s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=');
+  return atob(b64);
+}
+
+// Hasta cuándo dura el límite. Nunca menos de LIMIT_MIN_PAUSE: el límite de Nuve+ es una ventana
+// que se renueva con cada intento, así que reintentar pronto lo alarga (y gasta reproducciones).
+function findResetAt(cfg, res, location) {
+  return Math.max(Date.now() + cfg.limitMinPause, rawResetAt(cfg, res, location));
+}
+
+function rawResetAt(cfg, res, location) {
+  const now = Date.now();
+  const retryAfter = Number(res.headers.get('retry-after'));
+  if (retryAfter > 0) return now + retryAfter * 1000;
+  const reset = Number(res.headers.get('ratelimit-reset') || res.headers.get('x-ratelimit-reset'));
+  if (reset > 1e9) return reset * 1000;
+  if (reset > 0) return now + reset * 1000;
+  if (location) {
+    try {
+      const decoded = base64urlDecode(location.pathname.split('/').pop().replace(/\.\w+$/, ''));
+      const ts = Number(/\b(1\d{9})\b/.exec(decoded)?.[1]);
+      if (ts * 1000 > now && ts * 1000 < now + 24 * 3600 * 1000) return ts * 1000;
+    } catch {
+      // no era base64
+    }
+  }
+  return now + cfg.limitCooldown;
+}
+
+const limitedResult = (cfg, reason, res, location) => ({
+  ok: false,
+  decoy: true,
+  limited: true,
+  reason,
+  resetAt: findResetAt(cfg, res, location),
+});
+
+function totalSize(res) {
+  const range = res.headers.get('content-range');
+  const total = range && Number(range.split('/')[1]);
+  if (total > 0) return total;
+  if (res.status === 200) return Number(res.headers.get('content-length')) || null;
+  return null;
+}
+
+// Verifica que el enlace da video real: sigue redirecciones a mano (para detectar avisos de límite),
+// pide solo 4 KB y revisa tipo, tamaño y huella del archivo.
+async function probe(c, stream, titleKey) {
+  const { cfg, db } = c;
+  const started = Date.now();
+  const headers = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36',
+    ...(stream.behaviorHints?.proxyHeaders?.request || {}),
+    Range: `bytes=0-${HEADER_BYTES - 1}`,
+  };
+  const signal = AbortSignal.timeout(cfg.checkTimeoutMs);
+
+  let url = stream.url;
+  let res;
+  for (let hop = 0; ; hop++) {
+    res = await fetch(url, { headers, redirect: 'manual', signal });
+    const limitHeader = [...res.headers.keys()].find((h) => LIMIT_HEADER.test(h));
+    if (limitHeader) {
+      res.body?.cancel().catch(() => {});
+      const loc = res.headers.get('location');
+      return limitedResult(cfg, `la fuente avisa límite (${limitHeader})`, res, loc && new URL(loc, url));
+    }
+    if (res.status === 429 || res.headers.get('ratelimit-remaining') === '0') {
+      res.body?.cancel().catch(() => {});
+      return limitedResult(cfg, 'demasiadas peticiones a la fuente', res);
+    }
+    if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
+      res.body?.cancel().catch(() => {});
+      const next = new URL(res.headers.get('location'), url);
+      if (DECOY_PATH.test(next.pathname)) return limitedResult(cfg, 'redirige a un video de aviso', res, next);
+      if (hop >= MAX_HOPS) return { ok: false, reason: 'demasiadas redirecciones' };
+      url = next.href;
+      continue;
+    }
+    break;
+  }
+
+  try {
+    if (res.status !== 200 && res.status !== 206) return { ok: false, reason: `HTTP ${res.status}` };
+
+    const type = (res.headers.get('content-type') || '').toLowerCase();
+    const isPlaylist = /mpegurl/.test(type) || /\.m3u8(\?|$)/i.test(url);
+    if (!isPlaylist && !VIDEO_TYPES.some((t) => type.startsWith(t))) {
+      return { ok: false, reason: `contenido no es video (${type || 'sin tipo'})` };
+    }
+
+    // Se leen hasta 64 KB: alcanza para el encabezado del MKV (pistas, duración) en la misma petición
+    const reader = res.body.getReader();
+    const parts = [];
+    let got = 0;
+    while (got < HEADER_BYTES) {
+      const { done, value: chunk } = await reader.read();
+      if (done || !chunk) break;
+      parts.push(chunk);
+      got += chunk.length;
+    }
+    reader.cancel().catch(() => {});
+    const value = new Uint8Array(Math.min(got, HEADER_BYTES));
+    let o = 0;
+    for (const part of parts) {
+      const n = Math.min(part.length, value.length - o);
+      value.set(part.subarray(0, n), o);
+      o += n;
+      if (o >= value.length) break;
+    }
+    if (value.length === 0) return { ok: false, reason: 'respuesta vacía' };
+
+    if (isPlaylist) {
+      if (!new TextDecoder().decode(value).trimStart().startsWith('#EXTM3U')) {
+        return { ok: false, reason: 'playlist HLS inválida' };
+      }
+      return { ok: true, latencyMs: Date.now() - started, contentType: type, finalUrl: url };
+    }
+
+    // Una película o episodio real pesa cientos de MB; un aviso pesa muy poco
+    const size = totalSize(res);
+    if (size && size < cfg.minVideoBytes) {
+      return { ok: false, decoy: true, reason: `archivo demasiado pequeño (${(size / 1048576).toFixed(1)} MB)` };
+    }
+
+    // Huella: el mismo archivo en títulos distintos es un señuelo
+    const head = value.subarray(0, 4096);
+    const buf = new Uint8Array(head.length + 20);
+    buf.set(head);
+    buf.set(new TextEncoder().encode(String(size).padEnd(20)), head.length);
+    const fp = (await sha1(buf)).slice(0, 20);
+    if (await isDecoyFp(db, fp)) return { ok: false, decoy: true, reason: 'video señuelo conocido' };
+    if (titleKey) {
+      // INSERT OR IGNORE: solo escribe la primera vez que se ve esa huella para ese título
+      const [, count] = await db.batch([
+        db.prepare('INSERT OR IGNORE INTO fingerprints (fp, title_key) VALUES (?, ?)').bind(fp, titleKey),
+        db.prepare('SELECT COUNT(*) AS n FROM fingerprints WHERE fp = ?').bind(fp),
+      ]);
+      if (count.results[0].n >= 2) {
+        await db.prepare('INSERT OR IGNORE INTO decoys (fp) VALUES (?)').bind(fp).run();
+        return { ok: false, decoy: true, reason: 'mismo video en títulos distintos (señuelo)' };
+      }
+    }
+    // Información del archivo para los clientes: pistas, duración y tasa de bits (para elegir calidad)
+    const media = /matroska|x-mkv|octet-stream/.test(type) ? parseMkvHeader(value) : null;
+    if (media?.durationSec && size) media.bitrateKbps = Math.round((size * 8) / media.durationSec / 1000);
+    return { ok: true, latencyMs: Date.now() - started, contentType: type, size, finalUrl: url, fingerprint: fp, media };
+  } finally {
+    res.body?.cancel?.().catch(() => {});
+  }
+}
+
+export async function isDecoyFp(db, fp) {
+  if (!fp) return false;
+  return Boolean(await db.prepare('SELECT 1 FROM decoys WHERE fp = ?').bind(fp).first());
+}
+
+// Verificación con caché. shouldRun se evalúa justo antes de verificar (ej. cuenta en pausa).
+export async function checkStream(c, stream, { force = false, titleKey, shouldRun } = {}) {
+  if (!stream.url) return { ok: false, reason: 'sin enlace HTTP' };
+  const key = `check:${(await sha1(stream.url)).slice(0, 24)}`;
+  if (!force) {
+    const cached = await c.cache.get(key);
+    if (cached) return cached.value;
+  }
+  if (checking.has(key)) return checking.get(key);
+
+  const job = (async () => {
+    if (shouldRun && !shouldRun()) return { ok: false, skipped: true, reason: 'cuenta en pausa, no se verificó' };
+    const result = await probe(c, stream, titleKey).catch((err) => ({
+      ok: false,
+      reason: err.name === 'TimeoutError' ? 'tiempo de espera agotado' : err.message,
+    }));
+    result.checkedAt = Date.now();
+    // Lo saltado o limitado no se guarda: se reintenta cuando la cuenta se libere
+    if (!result.limited) {
+      const ttl = result.ok ? c.cfg.checkCacheTtl : Math.min(c.cfg.checkCacheTtl, 120000);
+      await c.cache.set(key, result, ttl).catch(() => {});
+    }
+    return result;
+  })().finally(() => checking.delete(key));
+
+  checking.set(key, job);
+  return job;
+}

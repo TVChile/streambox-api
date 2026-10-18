@@ -1,0 +1,226 @@
+import { getPools } from './accounts.js';
+
+const PAGE_SIZE = 100; // tamaño de página de los addons
+
+// ---------- Normalización ----------
+
+const yearOf = (m) => {
+  const y = Number(String(m.year || m.releaseInfo || '').slice(0, 4));
+  return y > 1800 ? y : null;
+};
+
+const toItem = (m) => ({ id: m.id, type: m.type, title: m.name, year: yearOf(m), poster: m.poster || null });
+
+const usableCatalogs = (pool) => (pool.manifest?.catalogs || []).filter((c) => !(c.extra || []).some((e) => e.isRequired));
+
+// ---------- Catálogos ----------
+
+export async function catalogList(c) {
+  const pools = await getPools(c);
+  return pools.flatMap((pool) =>
+    usableCatalogs(pool).map((cat) => ({
+      id: `${pool.id}~${cat.id}`,
+      type: cat.type,
+      title: pools.length > 1 ? `${cat.name} (${pool.name})` : cat.name,
+    })),
+  );
+}
+
+async function fetchCatalogPage(pool, cat, skip) {
+  const extra = skip ? `/skip=${skip}` : '';
+  const { data } = await pool.request(`/catalog/${cat.type}/${encodeURIComponent(cat.id)}${extra}.json`);
+  return (data.metas || []).map(toItem);
+}
+
+export async function getCatalogPage(c, catalogId, page = 1) {
+  const sep = catalogId.indexOf('~');
+  if (sep < 0) return null;
+  const pools = await getPools(c);
+  const pool = pools.find((p) => p.id === catalogId.slice(0, sep));
+  const cat = pool && usableCatalogs(pool).find((x) => x.id === catalogId.slice(sep + 1));
+  if (!cat) return null;
+  const skip = (Math.max(1, page) - 1) * PAGE_SIZE;
+  const items = await c.cache.swr(`cat:${catalogId}:${skip}`, c.cfg.catalogTtl, () => fetchCatalogPage(pool, cat, skip));
+  return { id: catalogId, page, hasMore: items.length >= PAGE_SIZE, items };
+}
+
+// Inicio: primera página de cada catálogo. Se guarda entera para leer D1 una sola vez.
+export async function getHome(c, limit = 20) {
+  return c.cache.swr(`home:${limit}`, c.cfg.catalogTtl, async () => {
+    const list = await catalogList(c);
+    const rows = await Promise.all(
+      list.map(async (cat) => {
+        const page = await getCatalogPage(c, cat.id, 1).catch(() => null);
+        return page?.items.length ? { ...cat, items: page.items.slice(0, limit) } : null;
+      }),
+    );
+    return rows.filter(Boolean);
+  });
+}
+
+// ---------- Índice: lo construye el cron por partes ----------
+
+const isGeneral = (cat) => /^(peliculas|series|movies|tv|all|top)$/i.test(cat.id);
+
+// Estado del índice en una sola lectura (sin el vocabulario, que es grande)
+export async function readState(db) {
+  const { results } = await db
+    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail')")
+    .all();
+  return Object.fromEntries(results.map((r) => [r.key, r.value]));
+}
+
+export async function crawlStep(c, state) {
+  const { db, cfg } = c;
+  const pools = await getPools(c);
+  const targets = pools.flatMap((pool) => {
+    const cats = usableCatalogs(pool);
+    const general = cats.filter(isGeneral);
+    return (general.length ? general : cats).map((cat) => ({ pool, cat, key: `${pool.id}~${cat.type}~${cat.id}` }));
+  });
+  if (!targets.length) return { skipped: 'sin fuentes' };
+
+  // ¿Índice completo y reciente? Entonces no hay nada que hacer (1 lectura)
+  const finished = Number(state.finished_at || 0);
+  if (finished && Date.now() - finished < cfg.indexRefresh) return { skipped: 'índice al día' };
+
+  const progress = new Map(
+    (await db.prepare('SELECT catalog, skip, done FROM crawl').all()).results.map((r) => [r.catalog, r]),
+  );
+  // Si el índice anterior terminó y venció, se empieza una pasada nueva
+  if (finished) {
+    await db.batch([db.prepare('DELETE FROM crawl'), db.prepare("DELETE FROM state WHERE key = 'finished_at'")]);
+    progress.clear();
+  }
+
+  let pages = 0;
+  let added = 0;
+  for (const t of targets) {
+    let row = progress.get(t.key) || { catalog: t.key, skip: 0, done: 0 };
+    while (!row.done && pages < cfg.indexPagesPerRun) {
+      const items = await fetchCatalogPage(t.pool, t.cat, row.skip);
+      pages++;
+      added += await saveTitles(db, items);
+      row = { ...row, skip: row.skip + PAGE_SIZE, done: items.length < PAGE_SIZE ? 1 : 0 };
+      await db
+        .prepare('INSERT OR REPLACE INTO crawl (catalog, skip, done) VALUES (?, ?, ?)')
+        .bind(row.catalog, row.skip, row.done)
+        .run();
+    }
+    progress.set(t.key, row);
+    if (pages >= cfg.indexPagesPerRun) break;
+  }
+
+  // Contador guardado (así el estado no hace COUNT(*), que recorre toda la tabla)
+  // y aviso al cron de que hay títulos esperando para el buscador (enrich.js)
+  if (added) {
+    await db.batch([
+      db
+        .prepare("INSERT INTO state (key, value) VALUES ('titles', ?) ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + ?")
+        .bind(String(added), added),
+      db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('enrich', '1')"),
+    ]);
+  }
+  const allDone = targets.every((t) => progress.get(t.key)?.done);
+  if (allDone) {
+    await db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('finished_at', ?)").bind(String(Date.now())).run();
+  }
+  return { pages, added, complete: allDone };
+}
+
+// Solo escribe los títulos nuevos (INSERT OR IGNORE) y los pone en cola para el buscador:
+// enrich.js les añade títulos alternativos, reparto, géneros y popularidad antes de indexarlos.
+async function saveTitles(db, items) {
+  if (!items.length) return 0;
+  const inserts = items.map((it) =>
+    db.prepare('INSERT OR IGNORE INTO titles (type, id, title, year, poster) VALUES (?, ?, ?, ?, ?)').bind(it.type, it.id, it.title, it.year, it.poster),
+  );
+  const results = await db.batch(inserts);
+  const fresh = items.filter((_, i) => results[i].meta.changes > 0);
+  if (fresh.length) {
+    await db.batch(fresh.map((it) => db.prepare('INSERT OR IGNORE INTO enrich_queue (type, id) VALUES (?, ?)').bind(it.type, it.id)));
+  }
+  return fresh.length;
+}
+
+export async function indexStatus(c) {
+  const { results } = await c.db.prepare("SELECT key, value FROM state WHERE key IN ('titles', 'finished_at', 'enrich')").all();
+  const s = Object.fromEntries(results.map((r) => [r.key, Number(r.value)]));
+  return {
+    titles: s.titles || 0,
+    indexedAt: s.finished_at ? new Date(s.finished_at).toISOString() : null,
+    complete: Boolean(s.finished_at),
+    searchPending: Boolean(s.enrich), // títulos aún esperando datos de búsqueda (Wikidata)
+  };
+}
+
+// ---------- Fichas ----------
+
+async function cinemeta(c, type, id) {
+  try {
+    const res = await fetch(`${c.cfg.metadataUrl}/meta/${type}/${id}.json`, { signal: AbortSignal.timeout(6000) });
+    return res.ok ? (await res.json()).meta || null : null;
+  } catch {
+    return null;
+  }
+}
+
+async function sourceMeta(c, type, id) {
+  const pools = await getPools(c);
+  for (const pool of pools.filter((p) => p.available && p.supports('meta', type, id))) {
+    try {
+      const { data } = await pool.request(`/meta/${type}/${encodeURIComponent(id)}.json`);
+      if (data?.meta) return data.meta;
+    } catch {
+      // probar con el siguiente addon
+    }
+  }
+  return null;
+}
+
+async function buildDetails(c, type, id) {
+  const [src, extra] = await Promise.all([sourceMeta(c, type, id), cinemeta(c, type, id)]);
+  if (!src && !extra) throw new Error('no encontrado'); // no se guarda en caché
+  const m = { ...(extra || {}), ...(src || {}) };
+  const details = {
+    id,
+    type,
+    title: m.name,
+    year: yearOf(m),
+    poster: src?.poster || extra?.poster || null,
+    backdrop: m.background || null,
+    logo: extra?.logo || null,
+    overview: extra?.description || null,
+    genres: extra?.genres || extra?.genre || [],
+    rating: extra?.imdbRating ? Number(extra.imdbRating) : null,
+    runtime: extra?.runtime || null,
+    cast: (extra?.cast || []).slice(0, 10),
+    directors: extra?.director || [],
+    trailer: extra?.trailers?.[0]?.source ? `https://www.youtube.com/watch?v=${extra.trailers[0].source}` : null,
+  };
+  if (type === 'series') {
+    // Episodios disponibles en la fuente, completados con títulos y sinopsis de Cinemeta
+    const info = new Map((extra?.videos || []).map((v) => [`${v.season}:${v.episode}`, v]));
+    const seasons = new Map();
+    for (const v of (src?.videos || extra?.videos || []).filter((x) => x.season > 0)) {
+      const e = info.get(`${v.season}:${v.episode}`) || {};
+      if (!seasons.has(v.season)) seasons.set(v.season, []);
+      seasons.get(v.season).push({
+        season: v.season,
+        episode: v.episode,
+        title: v.title || v.name || e.name || e.title || `Episodio ${v.episode}`,
+        overview: e.overview || e.description || null,
+        thumbnail: e.thumbnail || v.thumbnail || null,
+        released: e.released || v.released || null,
+      });
+    }
+    details.seasons = [...seasons.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([number, eps]) => ({ number, episodes: eps.sort((a, b) => a.episode - b.episode) }));
+  }
+  return details;
+}
+
+export function getDetails(c, type, id) {
+  return c.cache.swr(`meta:${type}:${id}`, c.cfg.metaTtl, () => buildDetails(c, type, id)).catch(() => null);
+}

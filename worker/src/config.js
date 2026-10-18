@@ -1,0 +1,49 @@
+// Configuración a partir de las variables del Worker (wrangler.toml [vars] + secretos)
+const memo = new WeakMap();
+
+export function getConfig(env) {
+  if (memo.has(env)) return memo.get(env);
+  const num = (name, def) => {
+    const v = Number(env[name]);
+    return env[name] !== undefined && env[name] !== '' && Number.isFinite(v) ? v : def;
+  };
+  const cfg = {
+    // "url" o "etiqueta=url", separadas por coma. Varias cuentas del mismo addon se rotan.
+    sources: String(env.SOURCES || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((entry) => {
+        const m = /^([^=\s/]+)=(https?:\/\/.+)$/.exec(entry);
+        return m ? { label: m[1], url: m[2] } : { label: null, url: entry };
+      }),
+    apiKey: env.API_KEY || '', // secreto en la nube: npx wrangler secret put API_KEY
+    allowedOrigins: String(env.ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim().replace(/\/$/, ''))
+      .filter(Boolean),
+    sourceTimeoutMs: num('SOURCE_TIMEOUT_MS', 12000),
+    checkTimeoutMs: num('CHECK_TIMEOUT_MS', 8000),
+    minVideoBytes: num('MIN_VIDEO_MB', 50) * 1048576,
+    limitCooldown: num('LIMIT_COOLDOWN', 600) * 1000,
+    limitMinPause: num('LIMIT_MIN_PAUSE', 300) * 1000,
+    maxVerifyPerSource: num('MAX_VERIFY_PER_SOURCE', 2),
+    rateLimitReserve: num('RATE_LIMIT_RESERVE', 10),
+    sourceMaxFailures: num('SOURCE_MAX_FAILURES', 3),
+    sourceCooldown: num('SOURCE_COOLDOWN', 120) * 1000,
+    checkCacheTtl: num('CHECK_CACHE_TTL', 600) * 1000,
+    streamCacheTtl: num('STREAM_CACHE_TTL', 300) * 1000,
+    catalogTtl: num('CATALOG_TTL', 1800) * 1000,
+    metaTtl: num('META_TTL', 21600) * 1000,
+    manifestTtl: num('MANIFEST_TTL', 21600) * 1000,
+    playReuseMs: num('PLAY_REUSE_SECONDS', 120) * 1000,
+    indexRefresh: num('INDEX_REFRESH_HOURS', 24) * 3600 * 1000,
+    indexPagesPerRun: num('INDEX_PAGES_PER_RUN', 25),
+    metadataUrl: String(env.METADATA_URL || 'https://v3-cinemeta.strem.io').replace(/\/$/, ''),
+    // Datos extra para el buscador (títulos en español, reparto, géneros, popularidad). Vacío = desactivado
+    wikidataUrl: env.WIKIDATA_URL === undefined ? 'https://query.wikidata.org/sparql' : String(env.WIKIDATA_URL),
+    enrichPerRun: num('ENRICH_PER_RUN', 100), // ~3-5 ms de CPU por tanda (límite gratuito: 10 ms)
+  };
+  memo.set(env, cfg);
+  return cfg;
+}

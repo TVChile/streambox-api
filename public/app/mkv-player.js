@@ -1,0 +1,964 @@
+// Motor de reproducción de MKV en el navegador (común a PC, celular y TV), sin servidor.
+// Muchos navegadores no abren MKV con H265 ni decodifican audio EAC3/AC3/DTS. Este motor:
+//   1. lee el MKV por partes con peticiones Range, con lectura anticipada (libav.js en un worker),
+//   2. reempaqueta el video a MP4 fragmentado (sin recodificar) y lo pasa al <video> con Media Source,
+//   3. decodifica la pista de audio elegida (ffmpeg.wasm para EAC3/AC3/DTS, WebCodecs para AAC/Opus)
+//      y la reproduce con Web Audio, sincronizada con el video.
+// Todo el archivo se descarga una sola vez. Los controles (PC / celular / TV) están en player-ui.js.
+
+import { initSegment, mediaSegment, avcCodec, hevcCodec, av1Codec } from './fmp4.js';
+
+const LIBAV_BASE = new URL('./vendor/libav', import.meta.url).href; // propio: permite usar un worker
+const CORE_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
+
+const RAW_FORMAT = { eac3: 'eac3', ac3: 'ac3', dts: 'dts', truehd: 'truehd', mlp: 'mlp' }; // ffmpeg.wasm
+const WEBCODECS_AUDIO = { aac: 'mp4a.40.2', opus: 'opus', mp3: 'mp3', flac: 'flac', vorbis: 'vorbis' };
+const SPANISH = /^(spa|es|esp|lat|spa-419|es-419|es-mx|es-la)$/i;
+const LANG_NAMES = { spa: 'Español', es: 'Español', lat: 'Español latino', eng: 'Inglés', en: 'Inglés', por: 'Portugués', pt: 'Portugués', fre: 'Francés', fra: 'Francés', ita: 'Italiano', ger: 'Alemán', deu: 'Alemán', jpn: 'Japonés', kor: 'Coreano' };
+
+const CHUNK = 1024 * 1024; // bytes por petición Range (1 MB: poca espera por bloque incluso con red lenta)
+const READ_AHEAD = 6; // bloques que se piden por adelantado (descargas en paralelo)
+const VIDEO_AHEAD = 90; // segundos de video en búfer por delante (colchón contra bajones de red)
+const BEHIND = 30; // segundos de video que se conservan por detrás
+const AUDIO_AHEAD = 30; // segundos de audio decodificado por delante
+const BATCH = 8; // segundos de audio por decodificación (menos llamadas a ffmpeg = menos memoria)
+const START_CUSHION = 2; // segundos listos para empezar (el resto del colchón se llena mientras se ve)
+const PRELOAD_SECONDS = 6; // lo que se precarga al abrir la ficha (pocos MB)
+const REBUFFER_CUSHION = 5; // segundos que se recargan tras quedarse sin datos
+const DRIFT = 0.2; // desfase tolerado (s); se corrige solo si se repite
+const AV_NOPTS = -9223372036854775808;
+
+// ---------- Librerías compartidas (carga perezosa) ----------
+
+const readers = new Map();
+let libavP = null;
+const getLibav = () =>
+  (libavP ??= import(`${LIBAV_BASE}/libav-default.mjs`)
+    .then((m) => (m.default || globalThis.LibAV).LibAV({ base: LIBAV_BASE, nothreads: true }))
+    .then((libav) => {
+      libav.onblockread = (name, pos, len) => readers.get(name)?.(pos, len);
+      return libav;
+    })
+    .catch((e) => {
+      libavP = null;
+      throw e;
+    }));
+
+async function fetchBlob(url, type, onProgress) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`No se pudo descargar ${url.split('/').pop()}`);
+  const total = Number(res.headers.get('content-length')) || 0;
+  const reader = res.body.getReader();
+  const parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    if (total) onProgress?.(got / total);
+  }
+  return URL.createObjectURL(new Blob(parts, { type }));
+}
+
+// Archivos de ffmpeg.wasm: se descargan una vez y quedan en memoria para poder reiniciarlo sin bajarlos de nuevo
+let coreFilesP = null;
+const getCoreFiles = (onProgress) =>
+  (coreFilesP ??= Promise.all([
+    fetchBlob(`${CORE_BASE}/ffmpeg-core.js`, 'text/javascript'),
+    fetchBlob(`${CORE_BASE}/ffmpeg-core.wasm`, 'application/wasm', onProgress),
+  ]).catch((e) => {
+    coreFilesP = null;
+    throw e;
+  }));
+
+let ffmpegP = null;
+let ffExecs = 0;
+const getFFmpeg = (onProgress) =>
+  (ffmpegP ??= (async () => {
+    const { FFmpeg } = await import('./vendor/ffmpeg/index.js');
+    const [coreURL, wasmURL] = await getCoreFiles(onProgress);
+    const ff = new FFmpeg();
+    await ff.load({ coreURL, wasmURL });
+    ffExecs = 0;
+    return ff;
+  })().catch((e) => {
+    ffmpegP = null;
+    throw e;
+  }));
+
+// Reinicia ffmpeg.wasm (si se colgó o acumuló memoria). Tarda ~1 s; los archivos ya están en memoria.
+async function resetFFmpeg() {
+  const old = ffmpegP;
+  ffmpegP = null;
+  try {
+    (await old)?.terminate();
+  } catch { /* ya estaba caído */ }
+}
+
+let ffQueue = Promise.resolve();
+const serial = (fn) => (ffQueue = ffQueue.then(fn, fn));
+
+const EXEC_TIMEOUT = 15000;
+const EXECS_BEFORE_RESTART = 250; // ffmpeg.wasm pierde memoria con muchas ejecuciones: se reinicia antes
+
+// Decodifica audio "crudo" a PCM estéreo. Si ffmpeg falla o se cuelga, se reinicia y se reintenta una vez.
+// isStale(): si devuelve true al llegar su turno, el trabajo se descarta (p. ej. tras un salto)
+function decodeRaw(format, bytes, rate, isStale) {
+  return serial(async () => {
+    if (isStale?.()) return null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (ffExecs >= EXECS_BEFORE_RESTART) await resetFFmpeg();
+      const ff = await getFFmpeg();
+      try {
+        const run = (async () => {
+          await ff.writeFile('in.raw', bytes);
+          await ff.exec(['-hide_banner', '-loglevel', 'error', '-f', format, '-i', 'in.raw', '-ac', '2', '-ar', String(rate), '-f', 'f32le', 'out.pcm']);
+          const out = await ff.readFile('out.pcm');
+          await ff.deleteFile('out.pcm').catch(() => {});
+          return out;
+        })();
+        const out = await Promise.race([run, sleep(EXEC_TIMEOUT).then(() => Promise.reject(new Error('ffmpeg no responde')))]);
+        ffExecs++;
+        return new Float32Array(out.buffer, out.byteOffset, out.byteLength / 4);
+      } catch (err) {
+        console.warn('[audio] reiniciando el decodificador:', err.message);
+        await resetFFmpeg();
+        if (attempt === 1) throw err;
+      }
+    }
+  });
+}
+
+// Los celulares y TVs solo dejan sonar Web Audio si se activa durante una acción del usuario
+let sharedCtx = null;
+export function unlockAudio() {
+  sharedCtx ??= new AudioContext({ latencyHint: 'playback' });
+  if (sharedCtx.state !== 'running') sharedCtx.resume().catch(() => {});
+}
+
+// Precarga en segundo plano (al abrir una ficha). No gasta límites de la API.
+export function warmupPlayer() {
+  if (!canUseMkvPlayer()) return;
+  getLibav().catch(() => {});
+  getFFmpeg().catch(() => {});
+}
+
+// Velocidad de descarga medida (kbps), recordada entre sesiones. La app la envía a la API
+// para que elija una calidad que la red pueda reproducir sin trabarse.
+let speedKbps = (() => {
+  try {
+    return Number(localStorage.getItem('kbps')) || 0;
+  } catch {
+    return 0;
+  }
+})();
+function recordSpeed(bytes, ms, parallel) {
+  if (bytes < 256 * 1024 || ms < 50) return; // muestras pequeñas no son fiables
+  const kbps = ((bytes * 8) / ms) * Math.max(1, parallel); // descargas en paralelo: suman
+  speedKbps = speedKbps ? speedKbps * 0.8 + kbps * 0.2 : kbps;
+  try {
+    localStorage.setItem('kbps', String(Math.round(speedKbps)));
+  } catch { /* sin almacenamiento */ }
+}
+export const measuredKbps = () => Math.round(speedKbps);
+
+export const canUseMkvPlayer = () => 'MediaSource' in window || 'ManagedMediaSource' in window;
+const MS = () => window.ManagedMediaSource || window.MediaSource; // ManagedMediaSource: iPhone
+
+const ts = (lo, hi) => {
+  const v = (hi || 0) * 4294967296 + (lo >>> 0);
+  return v === AV_NOPTS || hi === -2147483648 ? null : v;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let deviceSeq = 0;
+
+function trackLabel(t, all) {
+  const base = t.title && !/^(track|audio)\s*\d*$/i.test(t.title) ? t.title : LANG_NAMES[t.lang?.toLowerCase()] || (t.lang ? t.lang.toUpperCase() : 'Audio');
+  const sameLang = all.filter((x) => x.lang === t.lang).length > 1;
+  const ch = t.channels >= 6 ? '5.1' : t.channels === 2 ? 'Estéreo' : t.channels === 1 ? 'Mono' : `${t.channels} canales`;
+  return sameLang || t.channels >= 6 ? `${base} (${ch})` : base;
+}
+
+// ---------- Motor ----------
+
+export class MkvPlayer {
+  static async open(video, url, opts = {}) {
+    const p = new MkvPlayer(video, url, opts);
+    try {
+      await p.init();
+      return p;
+    } catch (err) {
+      p.destroy();
+      throw err;
+    }
+  }
+
+  // preload: true = solo precarga los primeros segundos (al abrir la ficha) hasta que se reproduzca
+  constructor(video, url, { onStatus, onError, proxyUrl, preload } = {}) {
+    this.video = video;
+    this.url = url;
+    this.proxyUrl = proxyUrl;
+    this.onStatus = onStatus || (() => {});
+    this.onError = onError || (() => {});
+    this.abort = new AbortController();
+    this.blocks = new Map(); // índice de bloque -> Promise<Uint8Array> (lectura anticipada)
+    this.buffers = []; // audio decodificado: { start, end, buffer }
+    this.sources = new Set();
+    this.generation = 0;
+    this.audioUntil = 0;
+    this.audioQueued = 0; // fin del último lote de audio enviado a decodificar (s)
+    this.decoding = 0; // decodificaciones en curso
+    this.audioFrom = -Infinity; // tras un salto, se ignora el audio anterior a este instante
+    this.fastBatch = true; // primer trozo de audio corto para arrancar antes
+    this.autoPaused = false; // pausa puesta por el motor para recargar (no por el usuario)
+    this.cushion = START_CUSHION;
+    this.suspendedTicks = 0;
+    this.onBuffering = () => {};
+    this.onNeedsGesture = () => {};
+    this.gop = []; // grupo de video en curso (hasta el próximo keyframe)
+    this.pendingGop = null; // grupo completo que espera al siguiente para conocer su duración exacta
+    this.appendQueue = [];
+    this.seq = 1;
+    this.volume = 1;
+    this.muted = false;
+    this.stalled = false;
+    this.driftHits = 0;
+    this.audioTracks = [];
+    this.subtitleTracks = [];
+    this.subtitle = null;
+    this.preloadLimit = preload ? PRELOAD_SECONDS : null;
+    this.destroyed = false;
+  }
+
+  // ---------- Red: bloques de 2 MB con lectura anticipada ----------
+
+  async range(start, end, signal = this.abort.signal) {
+    const get = (u) => fetch(u, { headers: { Range: `bytes=${start}-${end}` }, signal });
+    let res;
+    try {
+      res = await get(this.url);
+    } catch (err) {
+      if (err.name === 'AbortError' || !this.proxyUrl) throw err;
+      this.url = this.proxyUrl; // el CDN no permite CORS: se usa el proxy firmado de la API
+      this.proxyUrl = null;
+      res = await get(this.url);
+    }
+    if (res.status !== 206 && res.status !== 200) throw new Error(`HTTP ${res.status}`);
+    const t0 = performance.now();
+    this.active = (this.active || 0) + 1;
+    let data;
+    try {
+      data = new Uint8Array(await res.arrayBuffer());
+    } finally {
+      this.active--;
+    }
+    recordSpeed(data.length, performance.now() - t0, this.active + 1);
+    if (res.status === 200 && data.length > end - start + 1) data = data.subarray(start, end + 1);
+    return data;
+  }
+
+  block(i) {
+    if (!this.blocks.has(i)) {
+      const start = i * CHUNK;
+      const ctrl = new AbortController();
+      this.abort.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
+      const p = this.range(start, Math.min(this.size, start + CHUNK) - 1, ctrl.signal);
+      p.catch(() => this.blocks.get(i)?.p === p && this.blocks.delete(i));
+      this.blocks.set(i, { p, ctrl });
+    }
+    return this.blocks.get(i).p;
+  }
+
+  // Conserva solo los bloques alrededor del que se está leyendo. Tras un salto, cancela al
+  // instante las descargas de la posición anterior (si no, competirían por la red).
+  trimBlocks(current) {
+    for (const [k, b] of this.blocks) {
+      if (k < current - 2 || k > current + READ_AHEAD + 2) {
+        b.ctrl.abort();
+        this.blocks.delete(k);
+      }
+    }
+  }
+
+  async readBlock(pos, len) {
+    try {
+      const first = Math.floor(pos / CHUNK);
+      const last = Math.floor((Math.min(this.size, pos + Math.max(len, 1)) - 1) / CHUNK);
+      this.trimBlocks(first);
+      const needed = Array.from({ length: last - first + 1 }, (_, k) => this.block(first + k));
+      for (let i = last + 1; i <= last + READ_AHEAD && i * CHUNK < this.size; i++) this.block(i).catch(() => {});
+      const parts = await Promise.all(needed);
+      const all = parts.length === 1 ? parts[0] : new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+      if (parts.length > 1) parts.reduce((o, p) => (all.set(p, o), o + p.length), 0);
+      await this.libav.ff_block_reader_dev_send(this.device, pos, all.subarray(pos - first * CHUNK));
+    } catch (err) {
+      if (!this.destroyed) await this.libav.ff_block_reader_dev_send(this.device, pos, null, { error: err }).catch(() => {});
+    }
+  }
+
+  // ---------- Inicio ----------
+
+  async init() {
+    this.onStatus('Cargando…');
+    const libav = (this.libav = await getLibav());
+    const probe = await fetch(this.url, { headers: { Range: 'bytes=0-0' }, signal: this.abort.signal }).catch(() => null);
+    if (probe?.ok) {
+      this.size = Number(probe.headers.get('content-range')?.split('/')[1]) || Number(probe.headers.get('content-length'));
+      probe.body?.cancel().catch(() => {});
+    } else if (this.proxyUrl) {
+      this.url = this.proxyUrl;
+      this.proxyUrl = null;
+      const r = await fetch(this.url, { headers: { Range: 'bytes=0-0' }, signal: this.abort.signal });
+      this.size = Number(r.headers.get('content-range')?.split('/')[1]);
+      r.body?.cancel().catch(() => {});
+    }
+    if (!this.size) throw new Error('No se pudo leer el video');
+
+    this.device = `in${++deviceSeq}.mkv`;
+    readers.set(this.device, (pos, len) => this.readBlock(pos, len));
+    await libav.mkblockreaderdev(this.device, this.size);
+    const [fmt, streams] = await libav.ff_init_demuxer_file(this.device);
+    this.fmt = fmt;
+    this.pkt = await libav.av_packet_alloc();
+
+    await this.setupVideo(streams.find((s) => s.codec_type === libav.AVMEDIA_TYPE_VIDEO));
+    await this.loadAudioTracks(streams.filter((s) => s.codec_type === libav.AVMEDIA_TYPE_AUDIO));
+    if (this.audioTracks.length) await this.useAudioTrack(this.audioTracks[0]);
+    await this.loadSubtitleTracks(streams.filter((s) => s.codec_type === libav.AVMEDIA_TYPE_SUBTITLE));
+    this.bindVideo();
+    this.pumping = this.pump().catch((err) => {
+      if (!this.destroyed) this.onError(err);
+    });
+  }
+
+  // ---------- Video: MKV → MP4 fragmentado → Media Source ----------
+
+  async setupVideo(vs) {
+    const libav = this.libav;
+    if (!vs) throw new Error('El archivo no tiene video');
+    const codec = await libav.avcodec_get_name(vs.codec_id);
+    const exLen = await libav.AVCodecParameters_extradata_size(vs.codecpar);
+    const extradata = exLen ? await libav.copyout_u8(await libav.AVCodecParameters_extradata(vs.codecpar), exLen) : new Uint8Array();
+    const width = await libav.AVCodecParameters_width(vs.codecpar);
+    const height = await libav.AVCodecParameters_height(vs.codecpar);
+
+    let entry, configBox, mime, config = extradata;
+    if (codec === 'h264') [entry, configBox, mime] = ['avc1', 'avcC', avcCodec(extradata)];
+    else if (codec === 'hevc') [entry, configBox, mime] = ['hvc1', 'hvcC', hevcCodec(extradata)];
+    else if (codec === 'av1') {
+      if (!(config[0] & 0x80)) config = new Uint8Array([0x81, 0x08, 0x0c, 0x00, ...extradata]);
+      [entry, configBox, mime] = ['av01', 'av1C', av1Codec(config)];
+    } else throw new Error(`Video ${codec} no soportado`);
+
+    const Source = MS();
+    const type = `video/mp4; codecs="${mime}"`;
+    if (!Source.isTypeSupported(type)) throw new Error(`Este dispositivo no reproduce video ${codec.toUpperCase()}`);
+
+    this.vs = vs;
+    this.vtb = vs.time_base_num / vs.time_base_den;
+    this.timescale = Math.round(vs.time_base_den / vs.time_base_num);
+    this.videoInfo = { codec, width, height };
+
+    this.ms = new Source();
+    this.video.disableRemotePlayback = true; // necesario para ManagedMediaSource
+    this.objectUrl = URL.createObjectURL(this.ms);
+    this.video.src = this.objectUrl;
+    await new Promise((ok) => this.ms.addEventListener('sourceopen', ok, { once: true }));
+    this.sb = this.ms.addSourceBuffer(type);
+    this.sb.addEventListener('updateend', () => {
+      this.flushAppends();
+      this.maybeRelease();
+    });
+    this.sb.addEventListener('error', () => this.onError(new Error('El navegador rechazó el video')));
+    const dur = ts(await libav.AVFormatContext_duration(this.fmt), await libav.AVFormatContext_durationhi(this.fmt));
+    if (dur > 0) this.ms.duration = dur / 1e6;
+    this.append(initSegment({ entry, configBox, config, width, height, timescale: this.timescale }));
+  }
+
+  append(data) {
+    this.appendQueue.push(data);
+    this.flushAppends();
+  }
+
+  flushAppends() {
+    if (!this.sb || this.sb.updating || this.ms.readyState !== 'open') return;
+    // Libera lo que quedó muy atrás para no agotar la memoria (importante en celulares y TVs)
+    const t = this.video.currentTime;
+    const b = this.sb.buffered;
+    if (b.length && b.start(0) < t - BEHIND - 10) {
+      this.sb.remove(0, t - BEHIND);
+      return;
+    }
+    const next = this.appendQueue.shift();
+    if (!next) {
+      if (this.eof && this.ms.readyState === 'open') this.ms.endOfStream();
+      return;
+    }
+    try {
+      this.sb.appendBuffer(next);
+    } catch (err) {
+      if (err.name !== 'QuotaExceededError') return this.onError(err);
+      this.appendQueue.unshift(next); // se reintenta cuando se libere espacio
+      setTimeout(() => this.flushAppends(), 1000);
+    }
+  }
+
+  videoAhead() {
+    const t = this.video.currentTime;
+    const b = this.sb.buffered;
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.5 && b.end(i) > t) return b.end(i) - t;
+    return 0;
+  }
+
+  // Un grupo (keyframe → keyframe) se convierte en un fragmento MP4. Se escribe cuando ya se
+  // conoce el inicio del grupo siguiente, así las duraciones encajan sin huecos (los huecos
+  // provocan micro pausas).
+  writeGop(gop, nextStart) {
+    if (!gop?.length) return;
+    const dts = gop.map((p) => p.pts).sort((a, b) => a - b); // MKV no guarda DTS: se reconstruye
+    const avg = dts.length > 1 ? (dts.at(-1) - dts[0]) / (dts.length - 1) : 40;
+    const end = nextStart ?? dts.at(-1) + avg;
+    const samples = gop.map((p, i) => ({
+      data: p.data,
+      key: p.key,
+      duration: Math.max(1, Math.round((i + 1 < dts.length ? dts[i + 1] : end) - dts[i])),
+      cts: p.pts - dts[i],
+    }));
+    this.append(mediaSegment(this.seq++, Math.max(0, dts[0]), samples));
+  }
+
+  // nextKey: pts del keyframe que abre el grupo siguiente (si se conoce)
+  closeGop(nextKey) {
+    if (!this.gop.length) return;
+    const done = this.gop;
+    this.gop = [];
+    const start = Math.min(...done.map((p) => p.pts));
+    if (this.pendingGop) this.writeGop(this.pendingGop, start);
+    this.pendingGop = null;
+    // Poco búfer (al empezar o tras un salto): se escribe ya, para mostrar imagen cuanto antes.
+    // Búfer holgado: se espera al grupo siguiente para que las duraciones encajen exactas.
+    if (nextKey !== undefined && this.videoAhead() < 10) this.writeGop(done, nextKey);
+    else this.pendingGop = done;
+  }
+
+  addVideoPacket(p) {
+    const pts = ts(p.pts, p.ptshi) ?? ts(p.dts, p.dtshi);
+    if (pts === null) return;
+    const key = Boolean(p.flags & this.libav.AV_PKT_FLAG_KEY);
+    if (key) this.closeGop(pts);
+    if (!key && !this.gop.length) return; // tras un salto, se espera al primer keyframe
+    this.gop.push({ data: p.data, pts, key });
+  }
+
+  // ---------- Audio ----------
+
+  // ---------- Subtítulos (texto: SRT, ASS/SSA, WebVTT) ----------
+
+  async loadSubtitleTracks(streams) {
+    const libav = this.libav;
+    const list = [];
+    for (const s of streams) {
+      const codec = await libav.avcodec_get_name(s.codec_id);
+      if (!['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'text', 'mov_text'].includes(codec)) continue; // PGS/VobSub son imágenes
+      const tags = {};
+      const dict = await libav.AVStream_metadata(s.ptr);
+      for (let e = await libav.av_dict_iterate(dict, 0); e; e = await libav.av_dict_iterate(dict, e)) {
+        tags[(await libav.AVDictionaryEntry_key(e)).toLowerCase()] = await libav.AVDictionaryEntry_value(e);
+      }
+      const lang = tags.language || '';
+      const forced = /forz|forced/i.test(tags.title || '');
+      list.push({
+        index: s.index, codec, lang, forced,
+        label: tags.title && !/^(track|sub)\s*\d*$/i.test(tags.title) ? tags.title : LANG_NAMES[lang.toLowerCase()] || lang.toUpperCase() || 'Subtítulos',
+        tb: s.time_base_num / s.time_base_den,
+        cues: [], // { start, end, text } ordenados por inicio
+        seen: new Set(),
+      });
+    }
+    this.subtitleTracks = list;
+    this.subtitle = null;
+    // Como Netflix: si el audio no está en español, se activan solos los subtítulos en español
+    const audioSpanish = !this.as || SPANISH.test(this.as.lang);
+    const saved = (() => { try { return localStorage.getItem('subs'); } catch { return null; } })();
+    if (saved === 'off') return;
+    const es = list.filter((t) => SPANISH.test(t.lang));
+    const pick = saved && saved !== 'auto' ? list.find((t) => t.lang === saved) : !audioSpanish ? es.find((t) => !t.forced) || es[0] : es.find((t) => t.forced);
+    if (pick) this.subtitle = pick;
+  }
+
+  addSubtitlePacket(sub, p) {
+    const pts = ts(p.pts, p.ptshi);
+    if (pts === null || !p.data?.length) return;
+    const start = pts * sub.tb;
+    const dur = ts(p.duration ?? 0, p.durationhi ?? 0) || 0;
+    const key = `${Math.round(start * 100)}`;
+    if (sub.seen.has(key)) return; // tras un salto se vuelven a leer: no se duplican
+    sub.seen.add(key);
+    let text = new TextDecoder().decode(p.data);
+    if (sub.codec === 'ass' || sub.codec === 'ssa') text = text.split(',').slice(8).join(','); // campos de ASS antes del texto
+    text = text
+      .replace(/\{[^}]*\}/g, '') // etiquetas de estilo ASS
+      .replace(/\\N|\\n/g, '\n')
+      .replace(/<[^>]+>/g, '') // etiquetas HTML de SRT
+      .trim();
+    if (!text) return;
+    const cue = { start, end: start + (dur ? dur * sub.tb : 3), text };
+    const cues = sub.cues;
+    let i = cues.length;
+    while (i > 0 && cues[i - 1].start > start) i--;
+    cues.splice(i, 0, cue);
+  }
+
+  // Elige subtítulos (null = desactivados). Se recuerda la preferencia.
+  setSubtitle(index) {
+    this.subtitle = this.subtitleTracks.find((t) => t.index === index) || null;
+    try {
+      localStorage.setItem('subs', this.subtitle ? this.subtitle.lang || 'auto' : 'off');
+    } catch { /* sin almacenamiento */ }
+  }
+
+  // Texto a mostrar en el instante t
+  subtitleAt(t) {
+    const cues = this.subtitle?.cues;
+    if (!cues?.length) return '';
+    let lo = 0;
+    let hi = cues.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (cues[mid].start <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    const out = [];
+    for (let i = lo; i >= 0 && i > lo - 4; i--) if (cues[i].start <= t && cues[i].end > t) out.unshift(cues[i].text);
+    return out.join('\n');
+  }
+
+  async loadAudioTracks(streams) {
+    const libav = this.libav;
+    const list = [];
+    for (const s of streams) {
+      const codec = await libav.avcodec_get_name(s.codec_id);
+      if (!RAW_FORMAT[codec] && !WEBCODECS_AUDIO[codec]) continue;
+      const channels = await libav.AVCodecParameters_ch_layout_nb_channels(s.codecpar);
+      const sampleRate = await libav.AVCodecParameters_sample_rate(s.codecpar);
+      const tags = {};
+      const dict = await libav.AVStream_metadata(s.ptr);
+      for (let e = await libav.av_dict_iterate(dict, 0); e; e = await libav.av_dict_iterate(dict, e)) {
+        tags[(await libav.AVDictionaryEntry_key(e)).toLowerCase()] = await libav.AVDictionaryEntry_value(e);
+      }
+      list.push({ stream: s, index: s.index, codec, channels, sampleRate, lang: tags.language || '', title: tags.title || '' });
+    }
+    // Español primero; dentro del mismo idioma, estéreo primero (más liviano de decodificar)
+    list.sort((a, b) => Number(SPANISH.test(b.lang)) - Number(SPANISH.test(a.lang)) || a.channels - b.channels);
+    list.forEach((t) => (t.label = trackLabel(t, list)));
+    this.audioTracks = list;
+  }
+
+  // Cambia de pista (idioma). Se vuelve a leer desde el punto actual; el video ya cargado se conserva.
+  async setAudioTrack(index) {
+    const track = this.audioTracks.find((t) => t.index === index);
+    if (!track || track === this.as) return;
+    await this.useAudioTrack(track);
+    this.stopAll();
+    this.generation++;
+    this.buffers = [];
+    this.seekTo = this.video.currentTime;
+  }
+
+  async useAudioTrack(track) {
+    this.atb = track.stream.time_base_num / track.stream.time_base_den;
+    this.ctx = sharedCtx ??= new AudioContext({ latencyHint: 'playback' });
+    if (!this.gain) {
+      this.gain = this.ctx.createGain();
+      this.gain.connect(this.ctx.destination);
+      this.applyVolume();
+    }
+    if (RAW_FORMAT[track.codec]) {
+      if (!this.ff) {
+        this.onStatus('Preparando audio (solo la primera vez)…');
+        this.ff = await getFFmpeg((p) => this.onStatus(`Preparando audio (solo la primera vez)… ${Math.round(p * 100)}%`));
+        this.onStatus('Cargando…');
+      }
+      this.wcConfig = null;
+    } else {
+      const exLen = await this.libav.AVCodecParameters_extradata_size(track.stream.codecpar);
+      const description = exLen ? await this.libav.copyout_u8(await this.libav.AVCodecParameters_extradata(track.stream.codecpar), exLen) : undefined;
+      const cfg = { codec: WEBCODECS_AUDIO[track.codec], sampleRate: track.sampleRate, numberOfChannels: track.channels, ...(description ? { description } : {}) };
+      if (!(await AudioDecoder.isConfigSupported(cfg)).supported) throw new Error(`Audio ${track.codec} no soportado`);
+      this.wcConfig = cfg;
+    }
+    this.as = track;
+    this.audioBatch = [];
+  }
+
+  async decodeAudio(packets, gen, track) {
+    const start = ts(packets[0].pts, packets[0].ptshi) * this.atb;
+    const rate = this.ctx.sampleRate;
+    let left, right, srcRate = rate;
+    if (RAW_FORMAT[track.codec]) {
+      const bytes = new Uint8Array(packets.reduce((n, p) => n + p.data.length, 0));
+      packets.reduce((o, p) => (bytes.set(p.data, o), o + p.data.length), 0);
+      const pcm = await decodeRaw(RAW_FORMAT[track.codec], bytes, rate, () => this.destroyed || gen !== this.generation || track !== this.as);
+      if (!pcm) return; // descartado: era de antes de un salto o de otra pista
+      const frames = pcm.length / 2;
+      left = new Float32Array(frames);
+      right = new Float32Array(frames);
+      for (let i = 0; i < frames; i++) {
+        left[i] = pcm[2 * i];
+        right[i] = pcm[2 * i + 1];
+      }
+    } else {
+      [left, right] = await this.webcodecsDecode(packets);
+      srcRate = track.sampleRate;
+    }
+    if (this.destroyed || gen !== this.generation || track !== this.as || !left.length) return;
+    const buffer = this.ctx.createBuffer(2, left.length, srcRate);
+    buffer.copyToChannel(left, 0);
+    buffer.copyToChannel(right, 1);
+    const entry = { start, end: start + buffer.duration, buffer };
+    this.buffers.push(entry);
+    this.buffers.sort((a, b) => a.start - b.start);
+    this.audioUntil = Math.max(this.audioUntil, entry.end);
+    const now = this.video.currentTime;
+    this.buffers = this.buffers.filter((b) => b.end > now - 2);
+    if (this.isPlaying() && this.anchor) this.schedule(entry);
+    this.onReady?.();
+    this.maybeRelease();
+  }
+
+  async webcodecsDecode(packets) {
+    const chunks = [];
+    const dec = new AudioDecoder({
+      output: (data) => {
+        const n = data.numberOfFrames;
+        const planes = [];
+        for (let c = 0; c < Math.min(data.numberOfChannels, 2); c++) {
+          const arr = new Float32Array(n);
+          data.copyTo(arr, { planeIndex: c, format: 'f32-planar' });
+          planes.push(arr);
+        }
+        chunks.push(planes.length === 1 ? [planes[0], planes[0]] : planes);
+        data.close();
+      },
+      error: () => {},
+    });
+    dec.configure(this.wcConfig);
+    for (const p of packets) {
+      dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(ts(p.pts, p.ptshi) * this.atb * 1e6), data: p.data }));
+    }
+    await dec.flush();
+    dec.close();
+    const total = chunks.reduce((n, c) => n + c[0].length, 0);
+    const L = new Float32Array(total);
+    const R = new Float32Array(total);
+    chunks.reduce((o, [l, r]) => (L.set(l, o), R.set(r, o), o + l.length), 0);
+    return [L, R];
+  }
+
+  // ---------- Bucle principal: lee el MKV y reparte video y audio ----------
+
+  async pump() {
+    const libav = this.libav;
+    let gen = this.generation;
+    while (!this.destroyed) {
+      if (this.seekTo !== undefined) {
+        const target = this.seekTo;
+        this.seekTo = undefined;
+        gen = this.generation;
+        this.gop = [];
+        this.pendingGop = null;
+        this.audioBatch = [];
+        this.appendQueue = this.appendQueue.slice(0, 0);
+        this.eof = false;
+        const t = Math.max(0, Math.floor(target / this.vtb));
+        await libav.av_seek_frame(this.fmt, this.vs.index, t % 4294967296, Math.floor(t / 4294967296), libav.AVSEEK_FLAG_BACKWARD);
+        this.audioUntil = target;
+        this.audioQueued = target;
+        this.audioFrom = target - 0.3; // el audio anterior al punto elegido no se decodifica
+        this.fastBatch = true; // primer trozo de audio corto: suena antes
+        if (gen !== this.generation) continue; // llegó otro salto mientras tanto: solo cuenta el último
+      }
+      const t = this.video.currentTime;
+      // Audio ya enviado a decodificar (aunque no haya terminado): evita leer de más mientras decodifica
+      const audioFull = !this.as || this.audioQueued - t > (this.preloadLimit ?? AUDIO_AHEAD);
+      const videoFull = this.videoAhead() > (this.preloadLimit ?? VIDEO_AHEAD);
+      if (this.eof || (videoFull && audioFull) || this.appendQueue.length > 4 || this.decoding > 2) {
+        // Espera corta en pasos de 20 ms: un salto se atiende al instante
+        for (let i = 0; i < 10 && this.seekTo === undefined && !this.destroyed; i++) await sleep(20);
+        continue;
+      }
+      const [res, packets] = await libav.ff_read_frame_multi(this.fmt, this.pkt, { limit: 1024 * 1024 });
+      if (this.destroyed) return;
+      if (gen !== this.generation) continue;
+
+      for (const p of packets[this.vs.index] || []) this.addVideoPacket(p);
+      // Subtítulos: vienen en el mismo archivo; se guardan todas las pistas (cambiar es instantáneo)
+      for (const sub of this.subtitleTracks) for (const p of packets[sub.index] || []) this.addSubtitlePacket(sub, p);
+      if (this.as) {
+        const track = this.as;
+        for (const p of packets[track.index] || []) {
+          const pts = ts(p.pts, p.ptshi);
+          if (pts !== null && pts * this.atb >= this.audioFrom) this.audioBatch.push(p);
+        }
+        const b = this.audioBatch;
+        const span = b.length ? (ts(b.at(-1).pts, b.at(-1).ptshi) - ts(b[0].pts, b[0].ptshi)) * this.atb : 0;
+        if (b.length && (span >= (this.fastBatch ? 1 : BATCH) || res === libav.AVERROR_EOF)) {
+          this.fastBatch = false;
+          this.audioBatch = [];
+          this.audioQueued = ts(b.at(-1).pts, b.at(-1).ptshi) * this.atb;
+          this.decoding++;
+          this.decodeAudio(b, gen, track)
+            .catch((err) => console.warn('[audio]', err))
+            .finally(() => this.decoding--);
+        }
+      }
+      if (res === libav.AVERROR_EOF) {
+        this.closeGop();
+        this.writeGop(this.pendingGop);
+        this.pendingGop = null;
+        this.eof = true;
+        this.flushAppends();
+      } else if (res < 0 && res !== -libav.EAGAIN && res !== libav.EAGAIN) {
+        await sleep(1000); // error de red: reintentar sin saturar
+      }
+    }
+  }
+
+  // ---------- Sincronización del audio con el video ----------
+
+  // Reproduciendo de verdad: ni en pausa, ni saltando, ni esperando datos
+  isPlaying() {
+    const v = this.video;
+    return !v.paused && !v.seeking && !this.stalled && v.readyState >= 3;
+  }
+
+  setAnchor() {
+    this.anchor = { ctx: this.ctx.currentTime + 0.05, video: this.video.currentTime + 0.05 * this.video.playbackRate, rate: this.video.playbackRate };
+  }
+
+  schedule(entry) {
+    const { ctx, anchor } = this;
+    const latency = (ctx.outputLatency || 0) + (ctx.baseLatency || 0); // mucho mayor con Bluetooth
+    const when = anchor.ctx + (entry.start - anchor.video) / anchor.rate - latency;
+    const now = ctx.currentTime + 0.01;
+    const offset = when < now ? (now - when) * anchor.rate : 0;
+    if (offset >= entry.buffer.duration) return;
+    const src = ctx.createBufferSource();
+    src.buffer = entry.buffer;
+    src.playbackRate.value = anchor.rate;
+    src.connect(this.gain);
+    src.start(Math.max(when, now), offset);
+    src.onended = () => this.sources.delete(src);
+    this.sources.add(src);
+  }
+
+  stopAll() {
+    for (const s of this.sources) {
+      try {
+        s.stop();
+      } catch {
+        /* ya terminó */
+      }
+    }
+    this.sources.clear();
+    this.anchor = null;
+  }
+
+  resync() {
+    if (!this.ctx) return;
+    this.stopAll();
+    this.driftHits = 0;
+    if (!this.isPlaying()) return;
+    this.ctx.resume();
+    this.setAnchor();
+    for (const b of this.buffers) if (b.end > this.video.currentTime) this.schedule(b);
+  }
+
+  hasAudioAt(t) {
+    return !this.as || this.buffers.some((b) => b.start <= t + 0.1 && b.end > t);
+  }
+
+  // Volumen propio: el <video> no tiene audio (lo pone Web Audio)
+  setVolume(v) {
+    this.volume = Math.min(1, Math.max(0, v));
+    this.applyVolume();
+  }
+
+  setMuted(m) {
+    this.muted = m;
+    this.applyVolume();
+  }
+
+  applyVolume() {
+    if (this.gain) this.gain.gain.setTargetAtTime(this.muted ? 0 : this.volume, this.ctx.currentTime, 0.02);
+  }
+
+  // Salta huecos pequeños del búfer (evitan que el video se quede trabado)
+  jumpGap() {
+    const v = this.video;
+    if (v.paused || v.seeking || v.readyState >= 3) return;
+    const t = v.currentTime;
+    const b = this.sb.buffered;
+    for (let i = 0; i < b.length; i++) {
+      if (b.start(i) > t && b.start(i) - t < 1) {
+        v.currentTime = b.start(i) + 0.01;
+        return;
+      }
+    }
+  }
+
+  // Segundos de audio decodificado continuos desde t
+  audioAhead(t) {
+    if (!this.as) return Infinity;
+    let end = t;
+    for (const b of this.buffers) if (b.start <= end + 0.1 && b.end > end) end = b.end;
+    return end - t;
+  }
+
+  // ¿Hay al menos "need" segundos listos de video y audio desde la posición actual?
+  readyFor(need) {
+    const t = this.video.currentTime;
+    const dur = this.video.duration;
+    const left = Number.isFinite(dur) ? Math.max(0.5, dur - t - 0.2) : need;
+    const n = Math.min(need, left); // cerca del final no se exige más de lo que queda
+    return this.videoAhead() >= n && this.audioAhead(t) >= Math.min(n, 1.5);
+  }
+
+  // Espera a tener "need" segundos listos (para el primer play)
+  ready(need = START_CUSHION) {
+    return new Promise((ok) => {
+      const check = () => (this.destroyed || this.readyFor(need) ? ok() : setTimeout(check, 100));
+      check();
+    });
+  }
+
+  // Sin datos suficientes: pausa propia hasta tener un colchón, y sigue de corrido
+  // (evita el "reproduce medio segundo, se traba, reproduce medio segundo…")
+  hold(cushion) {
+    if (this.autoPaused || this.video.paused) return;
+    this.autoPaused = true;
+    this.cushion = cushion;
+    this.holdTicks = 0;
+    this.stopAll();
+    this.video.pause();
+    this.onBuffering(true);
+  }
+
+  // Reanuda en cuanto hay colchón suficiente (se llama al llegar video o audio nuevo)
+  maybeRelease() {
+    if (this.autoPaused && this.readyFor(this.cushion)) this.releaseHold();
+  }
+
+  releaseHold() {
+    if (!this.autoPaused) return;
+    this.autoPaused = false;
+    this.onBuffering(false);
+    this.video.play().catch(() => {});
+  }
+
+  // El usuario pausó durante una recarga: ya no se reanuda solo
+  cancelHold() {
+    if (!this.autoPaused) return false;
+    this.autoPaused = false;
+    this.onBuffering(false);
+    return true;
+  }
+
+  bindVideo() {
+    const v = this.video;
+    const on = (ev, fn) => {
+      v.addEventListener(ev, fn);
+      (this.unbind ||= []).push(() => v.removeEventListener(ev, fn));
+    };
+    on('playing', () => {
+      this.stalled = false;
+      this.resync();
+    });
+    on('ratechange', () => this.resync());
+    on('play', () => (this.preloadLimit = null)); // empezó a reproducirse: búfer completo
+    on('pause', () => this.stopAll());
+    // El video se quedó sin datos: el audio se detiene y se espera un colchón antes de seguir
+    on('waiting', () => {
+      this.stalled = true;
+      this.stopAll();
+      if (v.seeking) return;
+      this.hold(REBUFFER_CUSHION);
+      this.onRebuffer?.(); // la app cuenta las recargas para bajar de calidad si la red no alcanza
+    });
+    on('seeking', () => {
+      this.stopAll();
+      const t = v.currentTime;
+      if (this.videoAhead() > 0 && this.hasAudioAt(t)) return; // ya está cargado: salto instantáneo
+      this.generation++;
+      this.buffers = [];
+      this.seekTo = t;
+      if (this.autoPaused) this.cushion = 1;
+      else if (!v.paused) this.hold(1); // tras un salto basta 1 s listo para seguir
+    });
+
+    this.timer = setInterval(() => {
+      this.flushAppends();
+      this.jumpGap();
+
+      // Recarga en curso: se reanuda en cuanto hay colchón
+      if (this.autoPaused) {
+        if (this.readyFor(this.cushion)) return this.releaseHold();
+        // Audio perdido de verdad (no es red lenta): hay video, no hay nada decodificándose y el
+        // audio no avanzó en 8 s. Solo entonces se vuelve a leer desde aquí.
+        const t = v.currentTime;
+        const audioProgress = this.audioQueued;
+        if (audioProgress !== this.lastAudioProgress) {
+          this.lastAudioProgress = audioProgress;
+          this.holdTicks = 0;
+        } else if (++this.holdTicks >= 16 && this.as && this.videoAhead() >= 1 && !this.decoding && !this.hasAudioAt(t)) {
+          console.warn('[audio] el audio no llega: se vuelve a leer desde', t.toFixed(1));
+          this.holdTicks = 0;
+          this.generation++;
+          this.buffers = [];
+          this.seekTo = t;
+        }
+        return;
+      }
+      if (v.paused || v.seeking) return;
+
+      // Se acabó el audio (o el video) cargado: se espera un colchón antes de seguir (no se ve mudo)
+      if (this.as && !this.hasAudioAt(v.currentTime) && v.readyState >= 3) {
+        const starved = this.videoAhead() < 1; // también falta video: es la red
+        this.hold(starved ? REBUFFER_CUSHION : 1);
+        if (starved) this.onRebuffer?.(); // cuenta para bajar de calidad si la red no alcanza
+        return;
+      }
+
+      // El sistema suspendió el audio (llamada, otra app, ahorro de energía): se reactiva
+      if (this.ctx && this.ctx.state !== 'running') {
+        this.ctx.resume().then(() => this.resync()).catch(() => {});
+        if (++this.suspendedTicks === 4) this.onNeedsGesture(); // no se pudo: hace falta un toque
+        return;
+      }
+      this.suspendedTicks = 0;
+
+      if (!this.ctx || !this.anchor || !this.isPlaying()) return;
+      const expected = this.anchor.video + (this.ctx.currentTime - this.anchor.ctx) * this.anchor.rate;
+      // Solo se corrige si el desfase se repite (evita cortes por una medición aislada)
+      if (Math.abs(expected - v.currentTime) > DRIFT) {
+        if (++this.driftHits >= 2) this.resync();
+      } else this.driftHits = 0;
+    }, 500);
+  }
+
+  destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.abort.abort();
+    clearInterval(this.timer);
+    this.unbind?.forEach((f) => f());
+    this.stopAll();
+    this.gain?.disconnect(); // el AudioContext es compartido: no se cierra
+    readers.delete(this.device);
+    this.blocks.clear();
+    if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
+    if (this.libav && this.fmt) this.libav.avformat_close_input_js(this.fmt).catch(() => {});
+    if (this.libav && this.device) this.libav.unlink(this.device).catch(() => {});
+  }
+}

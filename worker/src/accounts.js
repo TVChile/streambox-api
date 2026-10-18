@@ -1,0 +1,193 @@
+import { sha1 } from './cache.js';
+
+// Estado compartido por la instancia (gratis) para no leer D1 en cada petición
+const ids = new Map(); // url -> id
+const failures = new Map(); // id -> fallos seguidos (solo memoria: no gasta escrituras)
+let states = { at: 0, rows: new Map() };
+const STATES_MEMO_MS = 15000;
+let cursor = Math.floor(Math.random() * 1000);
+
+export async function fetchJson(url, timeoutMs) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+// Una cuenta = una URL de manifest de un addon (con su token)
+class Account {
+  constructor(c, def, manifest, state) {
+    this.c = c;
+    this.id = def.id;
+    this.index = def.index;
+    this.label = def.label;
+    this.baseUrl = def.url.replace(/\/manifest\.json$/, '');
+    this.manifest = manifest;
+    this.pausedUntil = state?.paused_until || 0;
+    this.lastError = state?.last_error || null;
+  }
+
+  get name() {
+    return `${this.manifest?.name || 'Fuente'} · ${this.label || `cuenta ${this.index + 1}`}`;
+  }
+
+  get available() {
+    return Boolean(this.manifest) && Date.now() >= this.pausedUntil;
+  }
+
+  // Pausa la cuenta hasta resetAt. Es la única escritura de estado (y solo si cambia).
+  limit(resetAt, reason) {
+    if (resetAt <= this.pausedUntil) return;
+    this.pausedUntil = resetAt;
+    this.lastError = reason;
+    states.rows.set(this.id, { id: this.id, paused_until: resetAt, last_error: reason });
+    console.warn(`[fuentes] ${this.name} en pausa ${Math.round((resetAt - Date.now()) / 1000)}s: ${reason}`);
+    this.c.ctx.waitUntil(
+      this.c.db
+        .prepare('INSERT OR REPLACE INTO accounts (id, paused_until, failures, last_error) VALUES (?, ?, 0, ?)')
+        .bind(this.id, resetAt, reason)
+        .run()
+        .catch(() => {}),
+    );
+  }
+
+  // Frena antes de agotar el límite de peticiones que informa la fuente
+  watchRateLimit(headers) {
+    const raw = headers.get('ratelimit-remaining') ?? headers.get('x-ratelimit-remaining');
+    if (raw === null) return;
+    const remaining = Number(raw);
+    if (!Number.isFinite(remaining) || remaining > this.c.cfg.rateLimitReserve) return;
+    const reset = Number(headers.get('ratelimit-reset') ?? headers.get('x-ratelimit-reset'));
+    const resetAt = reset > 1e9 ? reset * 1000 : Date.now() + (reset > 0 ? reset * 1000 : 60000);
+    this.limit(resetAt, `quedan ${remaining} peticiones`);
+  }
+
+  async request(path) {
+    if (!this.available) throw new Error('cuenta en pausa o sin manifest');
+    const { cfg } = this.c;
+    try {
+      const res = await fetch(`${this.baseUrl}${path}`, {
+        signal: AbortSignal.timeout(cfg.sourceTimeoutMs),
+        headers: { Accept: 'application/json' },
+      });
+      this.watchRateLimit(res.headers);
+      if (res.status === 429) {
+        this.limit(Date.now() + (Number(res.headers.get('retry-after')) * 1000 || cfg.limitCooldown), 'HTTP 429');
+        throw new Error('HTTP 429');
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      failures.delete(this.id);
+      return data;
+    } catch (err) {
+      const n = (failures.get(this.id) || 0) + 1;
+      failures.set(this.id, n);
+      if (n >= cfg.sourceMaxFailures) {
+        failures.delete(this.id);
+        this.limit(Date.now() + cfg.sourceCooldown, `fallos seguidos: ${err.message}`);
+      }
+      throw err;
+    }
+  }
+
+  status() {
+    return {
+      account: this.label || `cuenta ${this.index + 1}`,
+      loaded: Boolean(this.manifest),
+      paused: Date.now() < this.pausedUntil,
+      pausedForSeconds: Math.max(0, Math.round((this.pausedUntil - Date.now()) / 1000)),
+      lastError: this.lastError,
+    };
+  }
+}
+
+// Todas las cuentas del mismo addon: se turnan y, si una falla o está en pausa, se usa otra
+class Pool {
+  constructor(id) {
+    this.id = id;
+    this.accounts = [];
+  }
+
+  get manifest() {
+    return this.accounts.find((a) => a.manifest)?.manifest || null;
+  }
+
+  get name() {
+    return this.manifest?.name || this.id;
+  }
+
+  get available() {
+    return this.accounts.some((a) => a.available);
+  }
+
+  supports(resource, type, id) {
+    const m = this.manifest;
+    if (!m) return false;
+    const res = (m.resources || []).find((r) => (typeof r === 'string' ? r : r.name) === resource);
+    if (!res) return false;
+    const types = (typeof res === 'object' && res.types) || m.types || [];
+    if (!types.includes(type)) return false;
+    const prefixes = (typeof res === 'object' && res.idPrefixes) || m.idPrefixes;
+    if (id && prefixes?.length) return prefixes.some((p) => id.startsWith(p));
+    return true;
+  }
+
+  rotation(exclude = new Set()) {
+    const ready = this.accounts.filter((a) => a.available && !exclude.has(a));
+    if (!ready.length) return [];
+    const start = cursor++ % ready.length;
+    return [...ready.slice(start), ...ready.slice(0, start)];
+  }
+
+  async request(path, exclude) {
+    let lastErr = new Error('todas las cuentas en pausa o caídas');
+    for (const account of this.rotation(exclude)) {
+      try {
+        return { data: await account.request(path), account };
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr;
+  }
+
+  status() {
+    return { name: this.name, available: this.available, accounts: this.accounts.map((a) => a.status()) };
+  }
+}
+
+async function loadStates(db) {
+  if (Date.now() - states.at < STATES_MEMO_MS) return states.rows;
+  const { results } = await db.prepare('SELECT id, paused_until, last_error FROM accounts').all();
+  states = { at: Date.now(), rows: new Map(results.map((r) => [r.id, r])) };
+  return states.rows;
+}
+
+// Construye los grupos de cuentas para esta petición (manifests y estados desde caché)
+export async function getPools(c) {
+  if (c.pools) return c.pools;
+  const defs = await Promise.all(
+    c.cfg.sources.map(async (s, index) => {
+      if (!ids.has(s.url)) ids.set(s.url, (await sha1(s.url)).slice(0, 12));
+      return { ...s, index, id: ids.get(s.url) };
+    }),
+  );
+  const rows = await loadStates(c.db);
+  const accounts = await Promise.all(
+    defs.map(async (d) => {
+      const manifest = await c.cache
+        .swr(`manifest:${d.id}`, c.cfg.manifestTtl, () => fetchJson(d.url, c.cfg.sourceTimeoutMs))
+        .catch(() => null);
+      return new Account(c, d, manifest, rows.get(d.id));
+    }),
+  );
+  const pools = [];
+  for (const a of accounts) {
+    if (!a.manifest) continue;
+    const id = a.manifest.id || a.baseUrl;
+    let pool = pools.find((p) => p.id === id);
+    if (!pool) pools.push((pool = new Pool(id)));
+    pool.accounts.push(a);
+  }
+  c.pools = pools;
+  return pools;
+}
