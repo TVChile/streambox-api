@@ -625,13 +625,15 @@ function closePlayer(fromHistory = false) {
 // ---------- Panel de fuentes ----------
 const disabledKey = 'disabledSources';
 function getDisabled() {
-  try { return new Set(JSON.parse(store.get(disabledKey) || '[]')); } catch { return new Set(); }
+  try { return new Set(JSON.parse(store.get(disabledKey) || '[]').filter((x) => typeof x === 'string' && x)); } catch { return new Set(); }
 }
-function setDisabled(set) { store.set(disabledKey, JSON.stringify([...set])); }
+// Ordenadas: la misma selección da siempre la misma URL (y la misma entrada en la caché del navegador)
+function setDisabled(set) { store.set(disabledKey, JSON.stringify([...set].sort())); }
 function disabledParam() {
   const d = getDisabled();
-  return d.size ? `&disabled=${[...d].map(encodeURIComponent).join(',')}` : '';
+  return d.size ? `&disabled=${[...d].sort().map(encodeURIComponent).join(',')}` : '';
 }
+let sourcesChanged = false;
 
 const drawer = $('#drawer');
 const drawerBackdrop = $('#drawerBackdrop');
@@ -645,6 +647,15 @@ function closeDrawer() {
   drawer.classList.remove('open');
   drawerBackdrop.hidden = true;
   if (modal.hidden && player.hidden) document.body.classList.remove('locked');
+  if (sourcesChanged) reloadHome();
+}
+// Al cambiar las fuentes, el inicio se vuelve a pedir con el filtro nuevo (1 petición, solo si cambió algo)
+async function reloadHome() {
+  sourcesChanged = false;
+  try {
+    ({ rows: homeRows } = await api(`/home?limit=24${disabledParam()}`));
+    if (!$('#rows').hidden) showRowsView();
+  } catch { /* se queda lo que había */ }
 }
 $('#sourcesToggle').onclick = () => openDrawer();
 $('#drawerClose').onclick = () => closeDrawer();
@@ -670,14 +681,12 @@ async function loadSources() {
   list.innerHTML = '<p style="padding:20px;color:var(--muted)">Cargando…</p>';
   try {
     const { sources, savedLinksTotal } = await api('/status');
+    // No se borran las desactivadas que no aparecen: una fuente cuyo manifest falla un momento no sale en
+    // /status, y borrarla la reactivaba sola. Un id que ya no existe no filtra nada en la API.
     const disabled = getDisabled();
-    // Limpiar IDs de fuentes que ya no existen
-    const known = new Set(sources.map((s) => s.id));
-    let cleaned = false;
-    for (const id of disabled) { if (!known.has(id)) { disabled.delete(id); cleaned = true; } }
-    if (cleaned) setDisabled(disabled);
     list.innerHTML = '';
     for (const src of sources) {
+      if (!src.id) continue; // API sin ids: no hay cómo desactivarla
       const on = !disabled.has(src.id);
       const { dot, text } = sourceStatusLine(src, on);
       const el = document.createElement('div');
@@ -698,6 +707,7 @@ async function loadSources() {
         if (cb.checked) d.delete(src.id);
         else d.add(src.id);
         setDisabled(d);
+        sourcesChanged = true;
         const { dot: newDot, text: newText } = sourceStatusLine(src, cb.checked);
         el.querySelector('.source-status').innerHTML = `<span class="dot ${newDot}"></span>${esc(newText)}`;
       };
