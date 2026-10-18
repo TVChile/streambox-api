@@ -15,8 +15,10 @@ database_id = "1bba08f6-1b44-4eb9-99a7-14a8b42dc680"
 migrations_dir = "migrations"
 
 # Construye el índice de búsqueda por partes. Si ya está completo, termina tras una lectura.
+# TEMPORAL (18-10): cada 2 min para vaciar la cola del buscador (~6.300 títulos en ~2 h, mismas
+# escrituras en total). Volver a "*/15 * * * *" cuando /v1/status diga searchPending: false.
 [triggers]
-crons = ["*/15 * * * *"]
+crons = ["*/2 * * * *"]
 
 # Configuración (no secreta). Los tokens van en el secreto SOURCES:
 #   local: archivo .dev.vars    nube: npx wrangler secret put SOURCES

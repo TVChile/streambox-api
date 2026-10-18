@@ -149,8 +149,8 @@ export default {
       const enriched = await enrichStep(c, state).catch((err) => ({ error: err.message }));
       console.log('[búsqueda]', JSON.stringify(enriched));
     }
-    // Limpieza una vez por hora como mucho (usa el índice kv_expires)
-    if (new Date(event.scheduledTime).getMinutes() < 15) {
+    // Limpieza una vez por hora (usa el índice kv_expires), sea cual sea la frecuencia del cron
+    if (new Date(event.scheduledTime).getMinutes() === 0) {
       await env.DB.prepare('DELETE FROM kv WHERE expires < ?').bind(Date.now()).run();
     }
   },
