@@ -19,7 +19,8 @@ export function getConfig(env) {
       });
   const cfg = {
     // El orden es la preferencia: primero SOURCES (Nuve+, la mejor), luego SOURCES_EXTRA (otro secreto:
-    // Addon Latam…), que se usan cuando las anteriores no pueden.
+    // Addon Latam…), que se usan cuando las anteriores no pueden. Las cuentas se agrupan por addon: una
+    // cuenta de Nuve+ puesta en SOURCES_EXTRA se suma a las de SOURCES, con su misma preferencia.
     sources: [...parseSources(env.SOURCES), ...parseSources(env.SOURCES_EXTRA)],
     apiKey: env.API_KEY || '', // secreto en la nube: npx wrangler secret put API_KEY
     allowedOrigins: String(env.ALLOWED_ORIGINS || '')
