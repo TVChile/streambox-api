@@ -28,6 +28,7 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 ## Lo que se hizo el 18-10 (sesión en la nube)
 
 - **Fichas en español latino** (`catalog.js`): título, sinopsis, géneros y capítulos desde TMDB (`es-MX`), con la de España y luego el inglés de Cinemeta como respaldo. Secreto `TMDB_API_KEY` ya puesto en Cloudflare y publicado. Series: solo las primeras `TMDB_MAX_SEASONS` (10) temporadas en latino, por el límite de CPU.
+- **Reproducciones:** recorrer fichas agotaba las 3 cuentas de Nuve+ (2 verificaciones por ficha = 2 reproducciones). Ahora es 1, y la web solo la pide si el usuario se queda 2,5 s en la ficha. El aviso de límite guarda el valor de `x-nuve-play-limit` en `/v1/status` (`lastError`): mirarlo la próxima vez para saber cuántas reproducciones permite cada cuenta.
 - En la nube no hay `node_modules`: `npm run deploy` falla con "wrangler: not found". Usar `npx wrangler deploy` (o `npm ci` antes).
 
 ## Pendiente
