@@ -34,7 +34,7 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - **Catálogo como Stremio** (`live.js`, `discover.js`): búsqueda en vivo en Cinemeta y Latam cuando el índice encuentra poco; filas de populares/destacadas de Cinemeta (solo lo que está en el catálogo); el cron descubre lo popular de Cinemeta que tiene Latam (6 cada 5 min, hasta 3.000 por tipo). El recorrido por búsquedas quedó apagado.
 - **Enlaces guardados** (`saved_links`, migración 0003): los videos de dirección fija de Addon Latam se guardan y se usan aunque Latam se caiga; se borran si dejan de responder. El play espera como mucho `LIST_TIMEOUT_MS` (5 s) la lista de cada fuente.
 - **Cosecha de enlaces fijos** (`harvest.js`): el cron guarda los videos fijos de las películas aunque nadie las haya reproducido (6 cada 5 min; con el cron en */15, 6 cada 15 min). Series: solo al reproducir cada episodio.
-- El cron volvió a cada 15 min el 18-10 (04:22 de Chile), con la cola del buscador vacía. Con */15, descubrimiento y cosecha se turnan: cada uno corre cada 30 min.
+- Cron cada 5 min (pedido del usuario, 18-10): descubrimiento y cosecha de enlaces fijos se turnan, cada uno cada 10 min (~860 títulos al día cada uno).
 - En la nube no hay `node_modules`: `npm run deploy` falla con "wrangler: not found". Usar `npx wrangler deploy` (o `npm ci` antes).
 
 ## Pendiente
