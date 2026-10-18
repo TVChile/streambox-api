@@ -11,6 +11,7 @@
 import { fetchJson, getPools } from './accounts.js';
 import { addTitles, cinemetaPage, searchCatalogs, tmdbGet, toItem } from './catalog.js';
 import { normalize, STOP } from './text.js';
+import { videoapiSearch } from './videoapi.js';
 import { isTrusted, playable, QUICK_CHECK_MS, statuses, trust, verifyMany } from './verify.js';
 
 export const LIVE_MIN_RESULTS = 8; // con menos resultados locales, se busca en vivo
@@ -101,6 +102,8 @@ export async function liveSearch(c, q, type) {
   const groups = await Promise.all([
     capped(settled(fromSources)).then(accept),
     capped(within(tmdbSearch(c, text, types))).then((l) => accept(l.slice(0, TMDB_TOP))),
+    // videoapi.la (no es addon Stremio): su buscador, los primeros de cada tipo
+    capped(videoapiSearch(c, text, types, { limit: TMDB_TOP, timeoutMs: LIVE_TIMEOUT_MS })).then(accept),
     capped(settled(types.map((t) => within(cinemetaPage(c, t, 'top', 0, `search=${term}`))))).then((l) => accept(l.slice(0, CHECK_TOP))),
   ]);
   const items = groups.flat().map(({ trusted, ...i }) => i);

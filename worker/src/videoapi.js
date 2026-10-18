@@ -9,8 +9,7 @@
 //
 // Coste por extracción: 2 subpeticiones (embed + reproductor) + 0 reproducciones.
 
-import { inCatalog, tmdbGet } from './catalog.js';
-import { verifyMany } from './verify.js';
+import { tmdbGet } from './catalog.js';
 
 export function videoapiStatus(c) {
   return {
@@ -27,8 +26,8 @@ const EMBED_REFERER = 'https://videoapi.la/';
 const PLAYER_REFERER = 'https://videoapp.zip/';
 
 // IMDb → TMDB id (cacheado en kv, 30 días: el mapeo no cambia). Devuelve { tmdb, kind }: kind es la ruta del
-// embed ("movie", "tv" o "anime": el anime no funciona por /e/tv/). El catálogo (videoapiCatalogStep) lo deja
-// guardado al agregar cada título, así la verificación y el play no le preguntan a TMDB.
+// embed ("movie", "tv" o "anime": el anime no funciona por /e/tv/). El catálogo en vivo (fetchKind) lo deja
+// guardado para el anime, así la verificación y el play usan su ruta.
 const TMDB_MAP_MS = 30 * 86400000;
 const mapKey = (type, imdbId) => `tmdb:${type}:${imdbId}`;
 const asMap = (type, v) => (v == null ? null : typeof v === 'object' ? v : { tmdb: v, kind: type === 'movie' ? 'movie' : 'tv' });
@@ -179,73 +178,89 @@ export async function videoapiStream(c, type, id) {
   }
 }
 
-// ---------- Catálogo (lo recorre el cron, de a una página) ----------
-// videoapi.la publica su catálogo (/api/v1/public/catalog, 24 títulos por página, lo más nuevo primero) con ids
-// de TMDB. Cada título se pasa a IMDb (1 consulta a TMDB) y, si aún no está en el catálogo, se verifica
-// (verify.js: el video tiene que responder, REGLA 2); solo entra si se puede reproducir.
-//   - Primera pasada: todas las páginas de películas, series y anime (~420 páginas: ~35 h a 1 cada 5 min).
-//   - Después, cada CATALOG_REFRESH_MS se miran solo las páginas con títulos nuevos (casi siempre 1).
-// Coste por vuelta: 1 página de videoapi + hasta 24 consultas a TMDB + 1 lectura por clave + ~6 llamadas de
-// verificación (cada una con su cupo); escrituras solo por títulos nuevos que funcionan (+1 por el mapeo) y 1
-// del estado. Nunca gasta reproducciones.
-const CATALOG_URL = 'http://127.0.0.1:8803/catalog';
-const CATALOG_REFRESH_MS = 6 * 3600 * 1000;
+// ---------- Catálogo y búsqueda, en vivo (como Stremio) ----------
+// videoapi.la publica su catálogo (/api/v1/public/catalog: 24 por página, lo más nuevo primero, con buscador)
+// con ids de TMDB. Se le pide cada página al abrirla (caché de CATALOG_TTL) y cada búsqueda en el momento; los
+// títulos se pasan a IMDb (1 consulta a TMDB por título, en paralelo) para usar las fichas de siempre. No se
+// copia nada a D1: lo que se muestra se verifica al momento (REGLA 2, index.js / live.js) y solo entonces
+// entra al catálogo.
+const CATALOG_URL = 'https://videoapi.la/api/v1/public/catalog';
 // Tipos de videoapi -> tipo de la API (novelas y WWE: pocos y sin ficha en Cinemeta; se dejan fuera)
-const LISTS = [
-  { kind: 'movie', type: 'movie' },
-  { kind: 'tv', type: 'series' },
-  { kind: 'anime', type: 'series' },
-];
+const KINDS = { movie: { type: 'movie', title: 'Películas' }, tv: { type: 'series', title: 'Series' }, anime: { type: 'series', title: 'Anime' } };
 const poster = (url) => url?.replace(/\/t\/p\/w\d+\//, '/t/p/w342/') || null;
 
-export async function videoapiCatalogStep(c, state) {
-  const { db, cfg } = c;
-  if (!cfg.videoapiEnabled || !cfg.tmdbKey) return { skipped: 'desactivado' };
-  const d = state.videoapi_catalog ? JSON.parse(state.videoapi_catalog) : {}; // { [kind]: { page, mark, top, at } }
-  // La lista que toca: la que está a mitad de pasada o la que lleva más tiempo sin revisar
-  const due = LISTS.map((l) => ({ ...l, s: d[l.kind] || { page: 1, mark: '' } }))
-    .filter((l) => l.s.page > 1 || Date.now() - (l.s.at || 0) >= CATALOG_REFRESH_MS)
-    .sort((a, b) => (a.s.at || 0) - (b.s.at || 0))[0];
-  if (!due) return { skipped: 'catálogo al día' };
-  const { kind, type, s } = due;
+export const isVideoapiCatalog = (id) => id.startsWith('videoapi~');
 
-  let data;
-  try {
-    const url = `${CATALOG_URL}?type=${kind}&page=${s.page}&order=recent`;
-    const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    data = await res.json();
-  } catch (err) {
-    await saveCatalog(db, { ...d, [kind]: { ...s, at: Date.now() } }); // se reintenta en la próxima vuelta
-    return { error: `videoapi.la: ${err.message}` };
-  }
-  const list = data.items || [];
-  // Lo más nuevo primero: al llegar a lo que ya se revisó (mark) la pasada termina
-  const fresh = list.filter((i) => i.tmdb && String(i.created_at || '') > s.mark);
-  const top = s.page === 1 ? String(list[0]?.created_at || s.mark) : s.top;
-  const finished = !data.pagination?.has_next || fresh.length < list.length;
+export function videoapiCatalogs(c) {
+  if (!c.cfg.videoapiEnabled || !c.cfg.tmdbKey) return [];
+  return Object.entries(KINDS).map(([kind, k]) => ({ id: `videoapi~${kind}`, type: k.type, title: `${k.title} (videoapi.la)` }));
+}
 
-  // TMDB -> IMDb (en paralelo). Los que no tienen id de IMDb no se pueden mostrar (fichas de Cinemeta)
-  const mapped = (
+// Una página de videoapi.la con ids de IMDb. limit: cuántos se pasan a IMDb (en la búsqueda, pocos)
+async function fetchKind(c, kind, { page = 1, search = '', limit = 24, timeoutMs = 8000 } = {}) {
+  const url = `${CATALOG_URL}?type=${kind}&page=${page}&order=recent${search ? `&search=${encodeURIComponent(search)}` : ''}`;
+  const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
+  if (!res.ok) throw new Error(`videoapi.la HTTP ${res.status}`);
+  const data = await res.json();
+  const { type } = KINDS[kind];
+  const items = (
     await Promise.all(
-      fresh.map(async (i) => {
+      (data.items || []).filter((i) => i.tmdb && i.title).slice(0, limit).map(async (i) => {
         const ids = await tmdbGet(c, `/${kind === 'movie' ? 'movie' : 'tv'}/${i.tmdb}/external_ids`, {});
-        return /^tt\d+$/.test(ids?.imdb_id || '')
-          ? { type, id: ids.imdb_id, title: i.title, year: i.year || null, poster: poster(i.poster_url), tmdb: i.tmdb }
-          : null;
+        if (!/^tt\d+$/.test(ids?.imdb_id || '')) return null; // sin IMDb no hay ficha
+        // El anime va por /e/anime/ (no por /e/tv/): su ruta queda guardada para la verificación y el play
+        if (kind === 'anime') await c.cache.set(mapKey(type, ids.imdb_id), { tmdb: i.tmdb, kind }, TMDB_MAP_MS).catch(() => {});
+        return { type, id: ids.imdb_id, title: i.title, year: i.year || null, poster: poster(i.poster_url) };
       }),
     )
   ).filter(Boolean);
-  const known = new Set((await inCatalog(db, type, mapped)).map((i) => i.id));
-  const todo = mapped.filter((i) => !known.has(i.id));
-  // El mapeo queda guardado (la verificación y el play no le preguntan a TMDB; el anime necesita su ruta)
-  await Promise.all(todo.map((i) => c.cache.set(mapKey(type, i.id), { tmdb: i.tmdb, kind }, TMDB_MAP_MS).catch(() => {})));
-  const verified = await verifyMany(c, todo); // verify.js agrega al catálogo los que funcionan
-  const added = todo.filter((i) => verified.get(`${i.type}:${i.id}`) === 1).length;
-
-  const next = finished ? { page: 1, mark: top, at: Date.now() } : { page: s.page + 1, mark: s.mark, top, at: Date.now() };
-  await saveCatalog(db, { ...d, [kind]: next });
-  return { lista: kind, pagina: s.page, revisados: list.length, nuevos: todo.length, agregados: added, terminada: finished };
+  return { items, hasMore: Boolean(data.pagination?.has_next) };
 }
 
-const saveCatalog = (db, d) => db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('videoapi_catalog', ?)").bind(JSON.stringify(d)).run();
+// Pedir una página o buscar cuesta hasta 25 subpeticiones (videoapi + TMDB): se hace en una llamada del Worker
+// a sí mismo (SELF, gratis, con su propio cupo de 50), así el inicio (3 filas) o una búsqueda no se acercan al
+// tope. Sin el binding, aquí mismo.
+async function viaSelf(c, body, local) {
+  const self = c.env.SELF;
+  const secret = c.env.INTERNAL_KEY;
+  if (!self || !secret) return local();
+  const res = await self.fetch('https://self/v1/internal/videoapi', {
+    method: 'POST',
+    headers: { 'x-internal-key': secret, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+// La llamada interna (index.js): hace el trabajo con el cupo de esta invocación
+export async function videoapiInternal(c, body) {
+  if (body.op === 'page') return fetchKind(c, body.kind, { page: body.page });
+  if (body.op === 'search') return searchKinds(c, body.text, body.types, body);
+  throw new Error('op desconocida');
+}
+
+// Página del catálogo (filas e inicio). En caché: la 1.ª vez, 1 llamada interna; después, nada
+export async function videoapiCatalogPage(c, catalogId, page = 1) {
+  const kind = catalogId.slice('videoapi~'.length);
+  if (!KINDS[kind] || !c.cfg.videoapiEnabled || !c.cfg.tmdbKey) return null;
+  page = Math.max(1, page);
+  // Si videoapi.la no responde, la fila sale vacía (no se guarda: se vuelve a pedir la próxima vez)
+  const r = await c.cache
+    .swr(`vacat:${kind}:${page}`, c.cfg.catalogTtl, () => viaSelf(c, { op: 'page', kind, page }, () => fetchKind(c, kind, { page })))
+    .catch(() => ({ items: [], hasMore: false }));
+  return { id: catalogId, page, hasMore: r.hasMore, items: r.items };
+}
+
+// Búsqueda en vivo (live.js): los primeros de cada tipo pedido (1 llamada interna)
+export async function videoapiSearch(c, text, types, { limit = 4, timeoutMs = 3000 } = {}) {
+  if (!c.cfg.videoapiEnabled || !c.cfg.tmdbKey) return [];
+  const body = { op: 'search', text, types, limit, timeoutMs };
+  return viaSelf(c, body, () => searchKinds(c, text, types, body));
+}
+
+async function searchKinds(c, text, types, { limit, timeoutMs }) {
+  const kinds = Object.keys(KINDS).filter((k) => types.includes(KINDS[k].type));
+  const found = await Promise.allSettled(kinds.map((kind) => fetchKind(c, kind, { search: text, limit, timeoutMs })));
+  return found.flatMap((r) => (r.status === 'fulfilled' ? r.value.items : []));
+}

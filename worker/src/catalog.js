@@ -1,6 +1,7 @@
 import { getPools } from './accounts.js';
 import { searchRow } from './enrich.js';
 import { isTrusted, trust } from './verify.js';
+import { isVideoapiCatalog, videoapiCatalogPage, videoapiCatalogs } from './videoapi.js';
 
 const PAGE_SIZE = 100; // tamaño de página de los addons
 
@@ -69,7 +70,7 @@ async function cinemetaRowPage(c, type, cat, skip) {
 
 export async function catalogList(c) {
   const cine = CINEMETA_ROWS.map((r) => ({ id: `cinemeta~${r.type}.${r.cat}`, type: r.type, title: r.title }));
-  return [...cine, ...(await sourceCatalogs(c))];
+  return [...cine, ...(await sourceCatalogs(c)), ...videoapiCatalogs(c)];
 }
 
 async function sourceCatalogs(c) {
@@ -99,6 +100,7 @@ export async function getCatalogPage(c, catalogId, page = 1) {
     const { items, more } = await cinemetaRowPage(c, row.type, row.cat, (Math.max(1, page) - 1) * PAGE_SIZE);
     return { id: catalogId, page, hasMore: more, items };
   }
+  if (isVideoapiCatalog(catalogId)) return videoapiCatalogPage(c, catalogId, page);
   const pools = await getPools(c);
   const pool = pools.find((p) => p.id === catalogId.slice(0, sep));
   const cat = pool && usableCatalogs(pool).find((x) => x.id === catalogId.slice(sep + 1));
@@ -145,7 +147,7 @@ export const searchCatalogs = (pool) =>
 // Estado del índice en una sola lectura (sin el vocabulario, que es grande)
 export async function readState(db) {
   const { results } = await db
-    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover', 'crawl_targets', 'videoapi_catalog')")
+    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover', 'crawl_targets')")
     .all();
   return Object.fromEntries(results.map((r) => [r.key, r.value]));
 }

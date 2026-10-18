@@ -8,7 +8,7 @@ import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
-import { videoapiCatalogStep, videoapiStatus } from './videoapi.js';
+import { videoapiInternal, videoapiStatus } from './videoapi.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { playable, QUICK_CHECK_MS, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
@@ -43,6 +43,22 @@ function context(env, ctx) {
   return { env, ctx, cfg, db: env.DB, cache: createCache(env.DB, ctx) };
 }
 
+// Catálogos en vivo (videoapi.la): lo que nunca se verificó se verifica ahora, en paralelo y con tope de
+// VERIFY_WAIT_MS (REGLA 2); lo que funciona entra al catálogo y sale ya en esta respuesta. La próxima vez, al
+// instante. Lo ya verificado no gasta nada más (1 lectura por clave, con memoria).
+async function verifyNew(c, items) {
+  if (!c.cfg.onlyPlayable || !items.length) return;
+  const st = await statuses(c, items);
+  const seen = new Set();
+  const unknown = items.filter((i) => {
+    const k = `${i.type}:${i.id}`;
+    if (seen.has(k) || st.get(k)?.checked) return false;
+    return seen.add(k);
+  });
+  // Hasta 48 títulos: 24 llamadas a sí mismo (cada una con su cupo de subpeticiones), bajo el tope de 32
+  await verifyMany(c, unknown.slice(0, 48), { batch: 2, waitMs: VERIFY_WAIT_MS, checkMs: QUICK_CHECK_MS });
+}
+
 async function route(req, c) {
   const url = new URL(req.url);
   const path = url.pathname;
@@ -64,6 +80,11 @@ async function route(req, c) {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     const body = await req.json();
     return json(await verifyLocal(c, body.items || [], body.checkMs));
+  }
+  // videoapi.la (videoapi.js): una página de su catálogo o una búsqueda, con el cupo de esta invocación
+  if (path === '/v1/internal/videoapi') {
+    if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    return json(await videoapiInternal(c, await req.json()));
   }
   // Una vuelta de verificación a pedido (la misma del cron), para la primera pasada del catálogo
   if (path === '/v1/internal/verify-pass') {
@@ -99,6 +120,7 @@ async function route(req, c) {
 
   if (path === '/v1/home') {
     const rows = await getHome(c, Math.min(50, Number(q.get('limit')) || 20));
+    await verifyNew(c, rows.flatMap((r) => r.items));
     const live = await Promise.all(rows.map(async (r) => ({ ...r, items: await playable(c, r.items, disabled) })));
     return json({ rows: live.filter((r) => r.items.length) }, 200, 300);
   }
@@ -107,7 +129,9 @@ async function route(req, c) {
 
   if ((m = /^\/v1\/catalogs\/([^/]+)$/.exec(path))) {
     const page = await getCatalogPage(c, decodeURIComponent(m[1]), Number(q.get('page')) || 1);
-    return page ? json({ ...page, items: await playable(c, page.items, disabled) }, 200, 600) : fail(404, 'not_found', 'Catálogo no encontrado');
+    if (!page) return fail(404, 'not_found', 'Catálogo no encontrado');
+    await verifyNew(c, page.items);
+    return json({ ...page, items: await playable(c, page.items, disabled) }, 200, 600);
   }
 
   if (path === '/v1/search') {
@@ -237,12 +261,6 @@ export default {
     // esta vuelta (sus llamadas a sí mismo usan el cupo de subpeticiones de la invocación)
     const verified = result.pages ? { skipped: 'indexando' } : await verifyStep(c).catch((err) => ({ error: err.message }));
     if (!verified.skipped) console.log('[verificación]', JSON.stringify(verified));
-    // videoapi.la (no es un addon Stremio): su catálogo, 1 página por vuelta (~31 subpeticiones contando sus
-    // llamadas de verificación; con la verificación del cron, ~33 de 50). No corre mientras se indexa.
-    if (!result.pages) {
-      const vc = await videoapiCatalogStep(c, state).catch((err) => ({ error: err.message }));
-      if (!vc.skipped) console.log('[videoapi.la]', JSON.stringify(vc));
-    }
     if (!result.pages && verified.skipped) {
       // discover.js: títulos populares de Cinemeta que tiene alguna fuente sin límite entran al catálogo.
       // harvest.js: enlaces fijos de a poco, aunque nadie los haya reproducido.
