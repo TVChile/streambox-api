@@ -14,6 +14,7 @@
 import { fetchJson, getPools } from './accounts.js';
 import { addTitles, cinemetaPage, searchCatalogs, tmdbGet, toItem } from './catalog.js';
 import { normalize, STOP } from './text.js';
+import { alive, isDead } from './dead.js';
 
 export const LIVE_MIN_RESULTS = 8; // con menos resultados locales, se busca en vivo
 const LIVE_MIN_CHARS = 3; // no se busca en vivo por cada letra que se escribe
@@ -49,6 +50,7 @@ async function hasLinks(c, pools, item) {
   const key = `${item.type}:${item.id}`;
   const hit = avail.get(key);
   if (hit && Date.now() - hit.at < AVAIL_MS) return hit.ok;
+  if (await isDead(c, item.type, item.id)) return false; // listado, pero sus enlaces no funcionan (dead.js)
   const streamId = item.type === 'series' ? `${item.id}:1:1` : item.id;
   let ok = false;
   for (const pool of pools.filter((p) => p.supports('stream', item.type, item.id))) {
@@ -110,7 +112,8 @@ export async function liveSearch(c, q, type) {
   let cut = false; // si el tope cortó algo, el resultado se recuerda poco tiempo (está incompleto)
   const deadline = new Promise((r) => setTimeout(r, LIVE_DEADLINE_MS));
   const capped = (p) => Promise.race([p.catch(() => []), deadline.then(() => ((cut = true), []))]);
-  const [source, tmdbOk, cineOk] = await Promise.all([capped(settled(fromSources)), capped(tmdbChecked), capped(cineChecked)]);
+  const [sourceAll, tmdbOk, cineOk] = await Promise.all([capped(settled(fromSources)), capped(tmdbChecked), capped(cineChecked)]);
+  const source = await alive(c, sourceAll); // lo que la fuente encontró, menos lo que ya se sabe caído
   const inSource = new Set(source.map((i) => `${i.type}:${i.id}`));
   const cinemeta = [...tmdbOk, ...cineOk].filter((i) => i && !inSource.has(`${i.type}:${i.id}`));
 

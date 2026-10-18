@@ -1,5 +1,6 @@
 import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp } from './health.js';
+import { markAlive, markDead } from './dead.js';
 
 // ---------- Datos del stream a partir de su texto ----------
 
@@ -300,6 +301,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
   const pools = await getPools(c);
   const rounds = 1 + pools.reduce((n, p) => n + p.accounts.length, 0);
+  // Las películas y el 1.er episodio de una serie (lo que mira la búsqueda) recuerdan si no queda ningún
+  // enlace que funcione, para no mostrarlos (ver dead.js)
+  const deadKey = type === 'movie' ? id : /:1:1$/.test(id) ? id.slice(0, -4) : null;
+  let tried = [];
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const live = await listStreams(c, type, id, { refresh: round > 0 });
@@ -309,6 +314,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
     const list = [...live, ...saved];
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
+    tried = list;
+    if (chosen && deadKey) c.ctx.waitUntil(markAlive(c, type, deadKey).catch(() => {}));
     if (chosen) {
       const media = chosen.check.media || null;
       return {
@@ -341,6 +348,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
       };
     }
     if (attempt > 0) return null; // ya no quedan alternativas
+  }
+  // Sin nada que funcione, con todas sus fuentes disponibles (no es un límite de cuentas) y habiendo enlaces
+  // (una lista vacía puede ser una fuente que no respondió): el título se oculta por un tiempo
+  if (deadKey && attempt === 0 && tried.length && tried.every((s) => s.src.available)) {
+    c.ctx.waitUntil(markDead(c, type, deadKey).catch(() => {}));
   }
   return null;
 }

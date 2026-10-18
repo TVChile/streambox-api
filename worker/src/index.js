@@ -9,6 +9,7 @@ import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
 import { mediaPath, proxyMedia } from './media.js';
+import { alive } from './dead.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
@@ -67,27 +68,31 @@ async function route(req, c) {
   }
 
   if (path === '/v1/home') {
-    return json({ rows: await getHome(c, Math.min(50, Number(q.get('limit')) || 20)) }, 200, 300);
+    const rows = await getHome(c, Math.min(50, Number(q.get('limit')) || 20));
+    // Sin los títulos cuyos enlaces están todos caídos (dead.js)
+    const live = await Promise.all(rows.map(async (r) => ({ ...r, items: await alive(c, r.items) })));
+    return json({ rows: live.filter((r) => r.items.length) }, 200, 300);
   }
 
   if (path === '/v1/catalogs') return json({ catalogs: await catalogList(c) }, 200, 3600);
 
   if ((m = /^\/v1\/catalogs\/([^/]+)$/.exec(path))) {
     const page = await getCatalogPage(c, decodeURIComponent(m[1]), Number(q.get('page')) || 1);
-    return page ? json(page, 200, 600) : fail(404, 'not_found', 'Catálogo no encontrado');
+    return page ? json({ ...page, items: await alive(c, page.items) }, 200, 600) : fail(404, 'not_found', 'Catálogo no encontrado');
   }
 
   if (path === '/v1/search') {
     const type = { movies: 'movie', movie: 'movie', series: 'series' }[q.get('type')] || undefined;
     const limit = Math.min(100, Number(q.get('limit')) || 30);
     const query = q.get('q') || '';
-    const local = await search(c, query, { type, limit });
+    const found = await search(c, query, { type, limit });
+    const local = { ...found, results: await alive(c, found.results) }; // sin los que no tienen enlaces que funcionen
     // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta, TMDB y las fuentes (como
     // Stremio)
     const needsLive = local.results.length < LIVE_MIN_RESULTS || local.partial;
     const liveExtra = async () => {
       const seen = new Set(local.results.map((r) => `${r.type}:${r.id}`));
-      return (await liveSearch(c, query, type)).filter((r) => !seen.has(`${r.type}:${r.id}`));
+      return alive(c, (await liveSearch(c, query, type)).filter((r) => !seen.has(`${r.type}:${r.id}`)));
     };
     // stream=1 (la web): en la misma petición, primero lo del índice (al instante) y luego, en otra línea, lo
     // de la búsqueda en vivo. Sin stream=1 (apps): todo junto en un JSON, como siempre.
