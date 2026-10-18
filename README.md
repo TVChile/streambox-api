@@ -233,5 +233,6 @@ Si el CDN de la fuente no permite que el navegador lea el archivo (CORS), el rep
 | Estado de cuentas | tabla `accounts` | se escribe solo cuando una cuenta entra en pausa |
 | Verificación | `health.js` | solo el enlace que se va a reproducir (alternativas solo si falla), reutilizada `PLAY_REUSE_SECONDS`; el reproductor recibe la URL final |
 | App demo | `public/` (assets) | archivos estáticos: no cuentan como peticiones al Worker |
+| Caché del navegador | `public/app/sw.js` (service worker) | la web y las respuestas de inicio, catálogos, fichas y búsqueda quedan en el navegador: abren al instante y no se piden a la API mientras valga su `Cache-Control`; vencidas se muestran igual y se refrescan en segundo plano. `prepare`, `play` y el video nunca pasan por ahí |
 
 La configuración está en `wrangler.toml` (`[vars]`), y los tokens en el secreto `SOURCES`.

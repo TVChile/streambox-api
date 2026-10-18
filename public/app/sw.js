@@ -1,0 +1,75 @@
+// Service worker: la web abre al instante y no repite peticiones a la API.
+// - Archivos de la web (Pages, gratis e ilimitado): se sirven desde el navegador y se actualizan en segundo plano.
+// - API (inicio, catálogos, fichas, búsqueda): se sirven desde el navegador mientras valga su Cache-Control.
+//   Vencidas, se muestran igual al instante y se refrescan en segundo plano (1 petición, como sin service worker).
+// - Nunca pasan por aquí prepare/play/status ni el video: deben ser siempre frescos.
+const SHELL = 'shell-v1';
+const API = 'api-v1';
+const API_PATHS = /\/v1\/(home|catalogs(\/[^/]+)?|search|(movies|series)\/[^/]+)$/;
+const API_MAX_ENTRIES = 300; // fichas y búsquedas guardadas como máximo (se borran las más viejas)
+const STALE_MAX_MS = 7 * 24 * 3600 * 1000; // más viejo que esto no se muestra: se espera a la API
+
+self.addEventListener('install', () => self.skipWaiting());
+self.addEventListener('activate', (e) => {
+  e.waitUntil(
+    (async () => {
+      for (const name of await caches.keys()) if (name !== SHELL && name !== API) await caches.delete(name);
+      await self.clients.claim();
+    })(),
+  );
+});
+
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (API_PATHS.test(url.pathname)) return e.respondWith(api(e, req));
+  if (url.origin === location.origin && !url.pathname.includes('/v1/')) e.respondWith(shell(e, req));
+});
+
+// Web: lo guardado al instante; la versión nueva queda lista para la próxima vez
+async function shell(e, req) {
+  const cache = await caches.open(SHELL);
+  const nav = req.mode === 'navigate';
+  const hit = await cache.match(req, { ignoreSearch: nav }); // ?key=… no cambia la página
+  const update = fetch(req)
+    .then((res) => {
+      if (res.ok && res.status === 200) cache.put(nav ? new URL(req.url).pathname : req, res.clone());
+      return res;
+    })
+    .catch(() => null);
+  if (hit) {
+    e.waitUntil(update);
+    return hit;
+  }
+  return (await update) || Response.error();
+}
+
+async function api(e, req) {
+  const cache = await caches.open(API);
+  const hit = await cache.match(req);
+  const age = hit ? Date.now() - Number(hit.headers.get('x-sw-at')) : Infinity;
+  const maxAge = hit ? Number(/max-age=(\d+)/.exec(hit.headers.get('cache-control') || '')?.[1] || 0) * 1000 : 0;
+  if (hit && age < maxAge) return hit; // vigente: no se pregunta a la API
+  const refresh = fetch(req)
+    .then(async (res) => {
+      if (res.ok && /max-age=[1-9]/.test(res.headers.get('cache-control') || '')) {
+        const headers = new Headers(res.headers);
+        headers.set('x-sw-at', String(Date.now()));
+        await cache.put(req, new Response(await res.clone().blob(), { status: res.status, headers }));
+        trim(cache);
+      }
+      return res;
+    })
+    .catch(() => null);
+  if (hit && age < STALE_MAX_MS) {
+    e.waitUntil(refresh);
+    return hit;
+  }
+  return (await refresh) || hit || Response.error();
+}
+
+async function trim(cache) {
+  const keys = await cache.keys();
+  for (const k of keys.slice(0, Math.max(0, keys.length - API_MAX_ENTRIES))) await cache.delete(k);
+}

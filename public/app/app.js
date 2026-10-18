@@ -578,6 +578,9 @@ const nav = $('#nav');
 window.addEventListener('scroll', () => nav.classList.toggle('solid', window.scrollY > 40), { passive: true });
 
 // ---------- Inicio ----------
+// La web y las respuestas de la API quedan guardadas en el navegador (sw.js): las próximas veces abre al instante
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
 (async () => {
   skeletonRows();
   try {
