@@ -103,42 +103,34 @@ async function extractFromEmbed(type, tmdbId, season, episode) {
   return { url: m3u8, subs: extractSubs(code) };
 }
 
-// Verificación ligera: ¿videoapi.la tiene este título? Solo 1 subpetición (el embed), sin extraer el m3u8.
-// Devuelve true/false. Resultado cacheado 7 días (el catálogo de videoapi.la no cambia a cada rato).
+// ¿videoapi.la tiene este título y da video real? Extrae el m3u8 completo (2 subpeticiones) y comprueba
+// que responde (1 más). Si no se puede extraer o el m3u8 no responde, devuelve false.
+// Resultado cacheado 7 días (true) o 1 día (false).
 export async function videoapiHas(c, type, id) {
   if (!c.cfg.videoapiEnabled) return false;
   const parts = id.split(':');
   const imdbId = parts[0];
-  const season = parts[1] || (type === 'series' ? '1' : null);
-  const episode = parts[2] || (type === 'series' ? '1' : null);
+  const streamId = type === 'series' ? `${imdbId}:1:1` : imdbId;
 
   const cacheKey = `videoapi-has:${type}:${imdbId}`;
   const cached = await c.cache.get(cacheKey);
   if (cached) return cached.value;
 
-  const tmdbId = await imdbToTmdb(c, type, imdbId);
-  if (!tmdbId) {
+  const result = await videoapiStream(c, type, streamId).catch(() => null);
+  if (!result) {
     await c.cache.set(cacheKey, false, 86400000).catch(() => {});
     return false;
   }
-
+  // Comprobar que el m3u8 responde (1 byte): un enlace caído no debe marcar el título como reproducible
   try {
-    const embedType = type === 'movie' ? 'movie' : 'tv';
-    const embedPath = type === 'movie'
-      ? `/e/${embedType}/${tmdbId}`
-      : `/e/${embedType}/${tmdbId}/${season}/${episode}`;
-    const res = await fetch(`${EMBED_BASE}${embedPath}`, {
-      headers: { 'User-Agent': UA, Referer: EMBED_REFERER },
+    const res = await fetch(result.url, {
+      headers: { 'User-Agent': UA, Range: 'bytes=0-0' },
       signal: AbortSignal.timeout(6000),
     });
-    if (!res.ok) {
-      await c.cache.set(cacheKey, false, 86400000).catch(() => {});
-      return false;
-    }
-    const html = await res.text();
-    const has = /src="https:\/\/vimeos\.net\/embed-/.test(html);
-    await c.cache.set(cacheKey, has, has ? 7 * 86400000 : 86400000).catch(() => {});
-    return has;
+    res.body?.cancel().catch(() => {});
+    const ok = res.status === 200 || res.status === 206;
+    await c.cache.set(cacheKey, ok, ok ? 7 * 86400000 : 86400000).catch(() => {});
+    return ok;
   } catch {
     return false;
   }

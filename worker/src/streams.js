@@ -209,7 +209,6 @@ async function videoapiCandidate(c, type, id) {
     pool: VIDEOAPI_POOL,
     priority: pools.length + 1,
     subs: result.subs || [],
-    check: { ok: true, checkedAt: Date.now(), finalUrl: result.url, contentType: 'application/vnd.apple.mpegurl', latencyMs: 0 },
   }];
 }
 
