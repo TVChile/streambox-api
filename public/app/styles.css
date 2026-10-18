@@ -248,11 +248,13 @@ h3 { font-size: 18px; margin: 0 0 12px; }
 }
 .source-info { flex: 1; min-width: 0; }
 .source-name { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.source-detail { font-size: 11px; color: #666; font-family: monospace; margin-top: 1px; }
 .source-status { font-size: 12px; color: var(--muted); margin-top: 2px; }
 .source-status .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
 .source-status .dot.ok { background: var(--ok); }
 .source-status .dot.warn { background: var(--pending); }
 .source-status .dot.off { background: #666; }
+.saved-info { border-top: 1px solid var(--bg-3); margin-top: 8px; padding-top: 16px; opacity: .7; }
 
 /* Toggle switch */
 .toggle { position: relative; width: 44px; height: 24px; flex-shrink: 0; }

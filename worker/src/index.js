@@ -81,8 +81,14 @@ async function route(req, c) {
   }
 
   if (path === '/v1/status') {
-    const [pools, index] = await Promise.all([getPools(c), indexStatus(c)]);
-    return json({ ok: true, index, sources: pools.map((p) => p.status()) });
+    const [pools, index, saved] = await Promise.all([
+      getPools(c),
+      indexStatus(c),
+      c.db.prepare('SELECT pool, COUNT(*) as n FROM saved_links GROUP BY pool').all().then((r) => r.results),
+    ]);
+    const savedMap = new Map(saved.map((r) => [r.pool, r.n]));
+    const sources = pools.map((p) => ({ ...p.status(), savedLinks: savedMap.get(p.id) || 0 }));
+    return json({ ok: true, index, sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
 
   if (path === '/v1/home') {

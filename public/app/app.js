@@ -650,25 +650,43 @@ $('#sourcesToggle').onclick = () => openDrawer();
 $('#drawerClose').onclick = () => closeDrawer();
 drawerBackdrop.onclick = () => closeDrawer();
 
+function sourceStatusLine(src, on) {
+  const allPaused = src.accounts.every((a) => a.paused);
+  const anyPaused = src.accounts.some((a) => a.paused);
+  const active = src.accounts.filter((a) => !a.paused).length;
+  const total = src.accounts.length;
+  const saved = src.savedLinks || 0;
+  if (!on) return { dot: 'off', text: 'Desactivada' };
+  const parts = [];
+  if (allPaused) parts.push('Cuentas en pausa');
+  else if (anyPaused) parts.push(`${active}/${total} cuentas`);
+  else parts.push(`${total} cuenta${total > 1 ? 's' : ''}`);
+  if (saved) parts.push(`${saved} enlaces guardados`);
+  return { dot: allPaused ? 'warn' : 'ok', text: parts.join(' · ') };
+}
+
 async function loadSources() {
   const list = $('#sourcesList');
   list.innerHTML = '<p style="padding:20px;color:var(--muted)">Cargando…</p>';
   try {
-    const { sources } = await api('/status');
+    const { sources, savedLinksTotal } = await api('/status');
     const disabled = getDisabled();
+    // Limpiar IDs de fuentes que ya no existen
+    const known = new Set(sources.map((s) => s.id));
+    let cleaned = false;
+    for (const id of disabled) { if (!known.has(id)) { disabled.delete(id); cleaned = true; } }
+    if (cleaned) setDisabled(disabled);
     list.innerHTML = '';
     for (const src of sources) {
       const on = !disabled.has(src.id);
-      const allPaused = src.accounts.every((a) => a.paused);
-      const anyPaused = src.accounts.some((a) => a.paused);
-      const dotClass = !on ? 'off' : allPaused ? 'warn' : 'ok';
-      const statusText = !on ? 'Desactivada' : allPaused ? 'Todas las cuentas en pausa' : anyPaused ? `${src.accounts.filter((a) => !a.paused).length}/${src.accounts.length} cuentas activas` : `${src.accounts.length} cuenta${src.accounts.length > 1 ? 's' : ''} activa${src.accounts.length > 1 ? 's' : ''}`;
+      const { dot, text } = sourceStatusLine(src, on);
       const el = document.createElement('div');
       el.className = 'source-item';
       el.innerHTML = `
         <div class="source-info">
           <div class="source-name">${esc(src.name)}</div>
-          <div class="source-status"><span class="dot ${dotClass}"></span>${esc(statusText)}</div>
+          <div class="source-detail">${esc(src.id)}</div>
+          <div class="source-status"><span class="dot ${dot}"></span>${esc(text)}</div>
         </div>
         <label class="toggle">
           <input type="checkbox" ${on ? 'checked' : ''}>
@@ -680,18 +698,19 @@ async function loadSources() {
         if (cb.checked) d.delete(src.id);
         else d.add(src.id);
         setDisabled(d);
-        const dot = el.querySelector('.dot');
-        const status = el.querySelector('.source-status');
-        if (!cb.checked) {
-          dot.className = 'dot off';
-          status.innerHTML = '<span class="dot off"></span>Desactivada';
-        } else {
-          dot.className = `dot ${allPaused ? 'warn' : 'ok'}`;
-          status.innerHTML = `<span class="dot ${allPaused ? 'warn' : 'ok'}"></span>${esc(statusText.replace('Desactivada', ''))}`;
-          loadSources();
-        }
+        const { dot: newDot, text: newText } = sourceStatusLine(src, cb.checked);
+        el.querySelector('.source-status').innerHTML = `<span class="dot ${newDot}"></span>${esc(newText)}`;
       };
       list.append(el);
+    }
+    if (savedLinksTotal) {
+      const info = document.createElement('div');
+      info.className = 'source-item saved-info';
+      info.innerHTML = `<div class="source-info">
+        <div class="source-name">Enlaces guardados</div>
+        <div class="source-status"><span class="dot ok"></span>${savedLinksTotal} enlaces directos (siempre activos)</div>
+      </div>`;
+      list.append(info);
     }
   } catch (e) {
     list.innerHTML = `<p style="padding:20px;color:var(--accent)">${esc(e.message)}</p>`;
