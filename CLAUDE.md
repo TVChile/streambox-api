@@ -4,6 +4,8 @@ Proyecto: API para apps (Android/web) que agrega fuentes de películas y series,
 
 Antes de cualquier cambio, aplica la REGLA 1 de AGENTS.md: consumir lo mínimo posible de los límites de Cloudflare, D1 y las cuentas de las fuentes.
 
+Estado actual y trabajo pendiente: ver `TRASPASO.md`.
+
 ## Despliegue (cuenta de Cloudflare apipelis404@gmail.com)
 
 - API: https://streambox-api.multi-source-api.workers.dev (`npm run deploy`). D1 `streambox` (id en `wrangler.toml`). Secretos del Worker: `SOURCES` (cuentas de las fuentes) y `API_KEY`.
