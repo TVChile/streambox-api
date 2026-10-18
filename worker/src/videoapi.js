@@ -118,7 +118,7 @@ export async function videoapiHas(c, type, id) {
   const imdbId = parts[0];
   const streamId = type === 'series' ? `${imdbId}:1:1` : imdbId;
 
-  const cacheKey = `videoapi-has:${type}:${imdbId}`;
+  const cacheKey = `videoapi-ok:${type}:${imdbId}`;
   const cached = await c.cache.get(cacheKey);
   if (cached) return cached.value;
 
@@ -134,10 +134,16 @@ export async function videoapiHas(c, type, id) {
       signal: AbortSignal.timeout(6000),
     });
     res.body?.cancel().catch(() => {});
-    const ok = res.status === 200 || res.status === 206;
+    // Sus CDN (*.vimeos.zip, *.vimeos.net) responden 403 a todo lo que sale de Cloudflare, también con las
+    // cabeceras del reproductor; el mismo enlace responde 200 desde fuera (no está atado a quien lo pidió), así
+    // que el navegador sí lo reproduce. Un 403 a un enlace recién sacado del reproductor cuenta como bueno; un
+    // servidor caído (5xx, 526) o un 404, no.
+    const ok = res.status === 200 || res.status === 206 || res.status === 403;
+    if (!ok) console.warn(`[videoapi] m3u8 HTTP ${res.status} ${new URL(result.url).host} (${type} ${imdbId})`);
     await c.cache.set(cacheKey, ok, ok ? 7 * 86400000 : 86400000).catch(() => {});
     return ok;
-  } catch {
+  } catch (err) {
+    console.warn(`[videoapi] m3u8 ${err.message} ${new URL(result.url).host} (${type} ${imdbId})`);
     return false;
   }
 }
