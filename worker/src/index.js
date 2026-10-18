@@ -4,6 +4,7 @@ import { getPools } from './accounts.js';
 import { catalogList, getCatalogPage, getHome, getDetails, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
 import { enrichStep } from './enrich.js';
+import { harvestStep } from './harvest.js';
 import { autoPlay, prepareLinks } from './streams.js';
 import { mediaPath, proxyMedia } from './media.js';
 
@@ -150,6 +151,9 @@ export default {
       const enriched = await enrichStep(c, state).catch((err) => ({ error: err.message }));
       console.log('[búsqueda]', JSON.stringify(enriched));
     }
+    // Enlaces fijos de a poco, aunque nadie los haya reproducido (harvest.js)
+    const harvested = await harvestStep(c, state).catch((err) => ({ error: err.message }));
+    if (!harvested.skipped) console.log('[enlaces fijos]', JSON.stringify(harvested));
     // Limpieza una vez por hora (usa el índice kv_expires), sea cual sea la frecuencia del cron
     if (new Date(event.scheduledTime).getMinutes() === 0) {
       await env.DB.prepare('DELETE FROM kv WHERE expires < ?').bind(Date.now()).run();

@@ -54,6 +54,9 @@ export function getConfig(env) {
     failoverMs: num('FAILOVER_MS', 2500),
     // Cuánto se espera la lista de enlaces de cada fuente al reproducir (una caída no frena el play)
     listTimeoutMs: num('LIST_TIMEOUT_MS', 5000),
+    // Cosecha de enlaces fijos (harvest.js): N películas cada M minutos (0 = desactivada)
+    harvestPerRun: num('HARVEST_PER_RUN', 6),
+    harvestEveryMinutes: num('HARVEST_EVERY_MINUTES', 5),
     searchCrawlMinutes: num('SEARCH_CRAWL_MINUTES', 30),
     metadataUrl: String(env.METADATA_URL || 'https://v3-cinemeta.strem.io').replace(/\/$/, ''),
     // Fichas en español latino (TMDB). Sin clave se usan solo los datos en inglés de Cinemeta

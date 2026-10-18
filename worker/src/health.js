@@ -71,13 +71,14 @@ function totalSize(res) {
 // pide solo 4 KB y revisa tipo, tamaño y huella del archivo.
 // quick (fuentes cuyos enlaces siempre funcionan salvo por el límite, como Nuve+): basta con lo que responde
 // la fuente. Si no avisa límite y redirige a otro servidor, ese es el video: no se descarga nada de él.
-async function probe(c, stream, titleKey, quick = false) {
+// light (cosecha de enlaces fijos): pide 1 byte y revisa solo estado, tipo y tamaño.
+async function probe(c, stream, titleKey, quick = false, light = false) {
   const { cfg, db } = c;
   const started = Date.now();
   const headers = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36',
     ...(stream.behaviorHints?.proxyHeaders?.request || {}),
-    Range: `bytes=0-${HEADER_BYTES - 1}`,
+    Range: light ? 'bytes=0-0' : `bytes=0-${HEADER_BYTES - 1}`,
   };
   const signal = AbortSignal.timeout(cfg.checkTimeoutMs);
 
@@ -116,6 +117,11 @@ async function probe(c, stream, titleKey, quick = false) {
     const isPlaylist = /mpegurl/.test(type) || /\.m3u8(\?|$)/i.test(url);
     if (!isPlaylist && !VIDEO_TYPES.some((t) => type.startsWith(t))) {
       return { ok: false, reason: `contenido no es video (${type || 'sin tipo'})` };
+    }
+    if (light) {
+      const size = totalSize(res);
+      if (isPlaylist || (size && size < cfg.minVideoBytes)) return { ok: false, reason: 'no es un archivo de video completo' };
+      return { ok: true, light: true, contentType: type, size, finalUrl: url, latencyMs: Date.now() - started };
     }
 
     // Se leen hasta 64 KB: alcanza para el encabezado del MKV (pistas, duración) en la misma petición
@@ -177,6 +183,11 @@ async function probe(c, stream, titleKey, quick = false) {
   } finally {
     res.body?.cancel?.().catch(() => {});
   }
+}
+
+// Para la cosecha de enlaces fijos: sin caché y sin gastar más que 1 byte del video
+export function lightCheck(c, stream) {
+  return probe(c, stream, null, false, true).catch((err) => ({ ok: false, reason: err.message }));
 }
 
 export async function isDecoyFp(db, fp) {

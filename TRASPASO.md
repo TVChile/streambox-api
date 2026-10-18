@@ -33,6 +33,7 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - **Límite de Nuve+:** el aviso solo dice `x-nuve-play-limit: play_limit` (sin cifras) y dura más que la pausa mínima de 5 min. Ahora la pausa se dobla si el límite se repite (hasta 6 h) y la API responde `limited` con los minutos que faltan. Falta averiguar cuánto dura el límite real de Nuve+ (¿diario?) mirando `/v1/status`.
 - **Catálogo de Addon Latam** (`SOURCES_EXTRA`): su catálogo solo muestra 40 estrenos, pero buscando tiene muchísimo más (de una muestra, 55 % de las películas y 85 % de las series no estaban en el catálogo). El cron lo recorre con ~150 búsquedas por tipo, 1 cada `SEARCH_CRAWL_MINUTES` (60 el 18-10; **pasar a 20 desde el 19-10**). Progreso en la tabla `crawl` (`…~search~…`).
 - **Enlaces guardados** (`saved_links`, migración 0003): los videos de dirección fija de Addon Latam se guardan y se usan aunque Latam se caiga; se borran si dejan de responder. El play espera como mucho `LIST_TIMEOUT_MS` (5 s) la lista de cada fuente.
+- **Cosecha de enlaces fijos** (`harvest.js`): el cron guarda los videos fijos de las películas aunque nadie las haya reproducido (6 cada 5 min; con el cron en */15, 6 cada 15 min). Series: solo al reproducir cada episodio.
 - **TEMPORAL:** el cron corre cada 2 min hasta vaciar la cola del buscador. Cuando `/v1/status` diga `searchPending: false`, volver a `*/15` en `wrangler.toml` y publicar.
 - En la nube no hay `node_modules`: `npm run deploy` falla con "wrangler: not found". Usar `npx wrangler deploy` (o `npm ci` antes).
 

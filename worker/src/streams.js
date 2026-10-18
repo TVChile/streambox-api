@@ -14,7 +14,7 @@ function qualityOf(text) {
 
 const LANGS = { ES: 'es', LAT: 'es', CAST: 'es', EN: 'en', PT: 'pt', FR: 'fr', IT: 'it', DE: 'de', JA: 'ja', KO: 'ko' };
 
-function describe(stream) {
+export function describe(stream) {
   const text = `${stream.name || ''} ${stream.title || ''} ${stream.description || ''}`;
   return {
     quality: qualityOf(text),
@@ -115,7 +115,7 @@ const TOKEN_PARAM = /^(t|e|st|tok|token|exp|expires?|expiry|sig|signature|hash|h
 // Segmento de ruta con pinta de token: largo, solo letras/números/-_ y con mayúsculas, minúsculas y dígitos
 const RANDOM_SEGMENT = (seg) => seg.length >= 20 && /^[\w-]+$/.test(seg) && /\d/.test(seg) && /[A-Z]/.test(seg) && /[a-z]/.test(seg);
 
-function permanentUrl(url, addonUrl) {
+export function permanentUrl(url, addonUrl) {
   try {
     const u = new URL(url);
     if (u.host === new URL(addonUrl).host) return false; // pasa por el servidor del addon (depende de él)
@@ -135,11 +135,15 @@ async function keepLink(c, s, check, titleKey) {
     return;
   }
   if (!check.ok || !free(c, s) || s.stream.behaviorHints?.proxyHeaders || !permanentUrl(check.finalUrl, s.src.baseUrl)) return;
+  await saveLink(c, titleKey, check.finalUrl, s.pool.id, s);
+}
+
+// INSERT OR IGNORE: solo escribe la primera vez que se ve ese video para ese título
+export async function saveLink(c, titleKey, url, poolId, s) {
   const info = { name: s.stream.name || null, title: s.stream.title || null, ...s.info };
-  // INSERT OR IGNORE: solo escribe la primera vez que se ve ese video para ese título
   await c.db
     .prepare('INSERT OR IGNORE INTO saved_links (title_key, url, pool, info) VALUES (?, ?, ?, ?)')
-    .bind(titleKey, check.finalUrl, s.pool.id, JSON.stringify(info))
+    .bind(titleKey, url, poolId, JSON.stringify(info))
     .run();
 }
 

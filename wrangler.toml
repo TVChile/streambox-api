@@ -53,6 +53,10 @@ PLAY_LIMITED_ADDONS = "app.nuvehub.plus"
 QUICK_CHECK_ADDONS = "app.nuvehub.plus"
 # Si la fuente preferida tarda más que esto (ms) en responder, el play entrega el respaldo ya verificado
 FAILOVER_MS = "2500"
+# Enlaces fijos guardados aunque nadie haya reproducido el título (harvest.js): N películas cada M min
+# (hasta 3 subpeticiones por película, 1 escritura por enlace nuevo). HARVEST_PER_RUN = "0" la desactiva.
+HARVEST_PER_RUN = "6"
+HARVEST_EVERY_MINUTES = "5"
 METADATA_URL = "https://v3-cinemeta.strem.io"
 # Fichas en español latino: título, sinopsis, géneros y capítulos desde TMDB (secreto TMDB_API_KEY).
 # 1-2 subpeticiones más por ficha no cacheada (6 h). Sin la clave, solo Cinemeta (inglés).
