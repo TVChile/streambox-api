@@ -1,3 +1,5 @@
 # Copia este archivo como .dev.vars (solo desarrollo local; en la nube: npx wrangler secret put SOURCES)
 # Cuentas separadas por coma: "url" o "nombre=url". Las del mismo addon se rotan solas.
 SOURCES=https://plus.nuvehub.app/TOKEN_1/manifest.json,https://plus.nuvehub.app/TOKEN_2/manifest.json
+# Fichas en español latino (clave gratis de themoviedb.org; en la nube: npx wrangler secret put TMDB_API_KEY)
+TMDB_API_KEY=TU_CLAVE_DE_TMDB

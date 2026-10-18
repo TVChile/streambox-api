@@ -49,6 +49,8 @@ npm run cron:local
 
 Queda en `https://streambox-api.<tu-subdominio>.workers.dev`. El catálogo queda indexado en unos 45 minutos y el buscador se completa poco a poco (100 títulos cada 15 minutos, primero los más recientes; unas 18 horas para 7.000 títulos, solo la primera vez). Después el cron solo procesa los títulos nuevos, una vez al día.
 
+Fichas en español latino (título, sinopsis, géneros y capítulos): secreto `TMDB_API_KEY`, una clave gratis de themoviedb.org (`npx wrangler secret put TMDB_API_KEY`). Sin ella, las fichas salen con los datos en inglés de Cinemeta.
+
 La API pide clave: secreto `API_KEY` (`npx wrangler secret put API_KEY`). Las apps la envían en la cabecera `X-Api-Key` (o `?key=`). En local no hay clave.
 
 Además, desde el navegador solo la pueden usar las webs de `ALLOWED_ORIGINS` (`wrangler.toml`); una web ajena recibe 403 sin gastar nada. Las apps Android/TV no se ven afectadas.
@@ -227,6 +229,7 @@ Si el CDN de la fuente no permite que el navegador lea el archivo (CORS), el rep
 | Búsqueda | FTS5 en D1 (`search.js`) | una consulta por búsqueda (dos si la primera no encuentra nada), máximo 200 filas leídas, empezando por las más populares (la popularidad va en el `rowid`); el vocabulario para corregir errores se lee una vez por instancia; resultados repetidos desde memoria |
 | Índice | cron cada 15 min | por partes; con el índice completo termina tras una lectura; se renueva cada 24 h y solo escribe títulos nuevos |
 | Datos del buscador | cron + Wikidata (`enrich.js`) | una sola vez por título: 1 consulta a Wikidata cada 100 títulos nuevos, una fila de índice por título; si Wikidata falla 3 veces seguidas se indexa solo con el título. `WIKIDATA_URL = ""` lo desactiva |
+| Fichas en latino | TMDB (`catalog.js`) | solo al armar una ficha que no está en caché (6 h): 1 subpetición en películas y 2 en series (hasta `TMDB_MAX_SEASONS` temporadas en una sola); 1 más si no hay sinopsis latina (se prueba la de España). Sin lecturas ni escrituras extra de D1: va en la misma caché de la ficha |
 | Estado de cuentas | tabla `accounts` | se escribe solo cuando una cuenta entra en pausa |
 | Verificación | `health.js` | solo los mejores `MAX_VERIFY_PER_SOURCE` (2), reutilizada `PLAY_REUSE_SECONDS`; el reproductor recibe la URL final |
 | App demo | `public/` (assets) | archivos estáticos: no cuentan como peticiones al Worker |

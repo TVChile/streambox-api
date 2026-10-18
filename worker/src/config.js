@@ -40,6 +40,11 @@ export function getConfig(env) {
     indexRefresh: num('INDEX_REFRESH_HOURS', 24) * 3600 * 1000,
     indexPagesPerRun: num('INDEX_PAGES_PER_RUN', 25),
     metadataUrl: String(env.METADATA_URL || 'https://v3-cinemeta.strem.io').replace(/\/$/, ''),
+    // Fichas en español latino (TMDB). Sin clave se usan solo los datos en inglés de Cinemeta
+    tmdbKey: env.TMDB_API_KEY || '', // secreto en la nube: npx wrangler secret put TMDB_API_KEY
+    tmdbUrl: String(env.TMDB_URL || 'https://api.themoviedb.org/3').replace(/\/$/, ''),
+    tmdbLang: env.TMDB_LANG || 'es-MX',
+    tmdbMaxSeasons: num('TMDB_MAX_SEASONS', 10), // ~40 KB por temporada: más se acerca a los 10 ms de CPU
     // Datos extra para el buscador (títulos en español, reparto, géneros, popularidad). Vacío = desactivado
     wikidataUrl: env.WIKIDATA_URL === undefined ? 'https://query.wikidata.org/sparql' : String(env.WIKIDATA_URL),
     enrichPerRun: num('ENRICH_PER_RUN', 100), // ~3-5 ms de CPU por tanda (límite gratuito: 10 ms)

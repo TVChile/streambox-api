@@ -42,6 +42,10 @@ PLAY_REUSE_SECONDS = "120"
 INDEX_REFRESH_HOURS = "24"
 INDEX_PAGES_PER_RUN = "25"
 METADATA_URL = "https://v3-cinemeta.strem.io"
+# Fichas en español latino: título, sinopsis, géneros y capítulos desde TMDB (secreto TMDB_API_KEY).
+# 1-2 subpeticiones más por ficha no cacheada (6 h). Sin la clave, solo Cinemeta (inglés).
+TMDB_LANG = "es-MX"
+TMDB_MAX_SEASONS = "10"
 # Buscador: el cron pide a Wikidata títulos en español, reparto, géneros y popularidad
 # (1 consulta cada 100 títulos nuevos, una sola vez por título). Vacío = desactivado.
 WIKIDATA_URL = "https://query.wikidata.org/sparql"

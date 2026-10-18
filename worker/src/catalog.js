@@ -178,20 +178,69 @@ async function sourceMeta(c, type, id) {
   return null;
 }
 
+// ---------- Español latino (TMDB) ----------
+
+// Géneros de TMDB en español: /find solo trae los ids y así no hace falta otra petición
+const TMDB_GENRES = {
+  28: 'Acción', 12: 'Aventura', 16: 'Animación', 35: 'Comedia', 80: 'Crimen', 99: 'Documental', 18: 'Drama',
+  10751: 'Familia', 14: 'Fantasía', 36: 'Historia', 27: 'Terror', 10402: 'Música', 9648: 'Misterio',
+  10749: 'Romance', 878: 'Ciencia ficción', 10770: 'Película de TV', 53: 'Suspenso', 10752: 'Bélica',
+  37: 'Western', 10759: 'Acción y Aventura', 10762: 'Infantil', 10763: 'Noticias', 10764: 'Reality',
+  10765: 'Ciencia ficción y fantasía', 10766: 'Telenovela', 10767: 'Talk show', 10768: 'Guerra y política',
+};
+const GENERIC_EPISODE = /^(episodio|episode|cap[ií]tulo)\s*\d+$/i; // TMDB sin traducción del nombre
+
+async function tmdbGet(c, path, params) {
+  const url = new URL(c.cfg.tmdbUrl + path);
+  for (const [k, v] of Object.entries({ ...params, api_key: c.cfg.tmdbKey })) url.searchParams.set(k, v);
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+// Título, sinopsis y géneros en latino por el id de IMDb (1 subpetición).
+// Si no hay sinopsis latina se prueba la de España (1 más, solo en ese caso).
+async function tmdbFind(c, type, id) {
+  if (!c.cfg.tmdbKey || !/^tt\d+$/.test(id)) return null;
+  const field = type === 'movie' ? 'movie_results' : 'tv_results';
+  const find = async (language) => (await tmdbGet(c, `/find/${id}`, { external_source: 'imdb_id', language }))?.[field]?.[0] || null;
+  const r = await find(c.cfg.tmdbLang);
+  if (r && !r.overview && c.cfg.tmdbLang !== 'es-ES') r.overview = (await find('es-ES'))?.overview || '';
+  return r;
+}
+
+// Capítulos en latino: hasta tmdbMaxSeasons temporadas en 1 subpetición (append_to_response).
+// Las temporadas que pasen del tope quedan con los datos de Cinemeta (inglés).
+async function tmdbEpisodes(c, tvId, seasons) {
+  const list = seasons.slice(0, c.cfg.tmdbMaxSeasons);
+  if (!list.length) return new Map();
+  const data = await tmdbGet(c, `/tv/${tvId}`, {
+    language: c.cfg.tmdbLang,
+    append_to_response: list.map((n) => `season/${n}`).join(','),
+  });
+  const eps = new Map();
+  for (const n of list) for (const e of data?.[`season/${n}`]?.episodes || []) eps.set(`${n}:${e.episode_number}`, e);
+  return eps;
+}
+
 async function buildDetails(c, type, id) {
-  const [src, extra] = await Promise.all([sourceMeta(c, type, id), cinemeta(c, type, id)]);
+  const [src, extra, es] = await Promise.all([sourceMeta(c, type, id), cinemeta(c, type, id), tmdbFind(c, type, id)]);
   if (!src && !extra) throw new Error('no encontrado'); // no se guarda en caché
   const m = { ...(extra || {}), ...(src || {}) };
+  const esGenres = (es?.genre_ids || []).map((g) => TMDB_GENRES[g]).filter(Boolean);
   const details = {
     id,
     type,
-    title: m.name,
+    title: es?.title || es?.name || m.name,
     year: yearOf(m),
     poster: src?.poster || extra?.poster || null,
     backdrop: m.background || null,
     logo: extra?.logo || null,
-    overview: extra?.description || null,
-    genres: extra?.genres || extra?.genre || [],
+    overview: es?.overview || extra?.description || null,
+    genres: esGenres.length ? esGenres : extra?.genres || extra?.genre || [],
     rating: extra?.imdbRating ? Number(extra.imdbRating) : null,
     runtime: extra?.runtime || null,
     cast: (extra?.cast || []).slice(0, 10),
@@ -199,18 +248,24 @@ async function buildDetails(c, type, id) {
     trailer: extra?.trailers?.[0]?.source ? `https://www.youtube.com/watch?v=${extra.trailers[0].source}` : null,
   };
   if (type === 'series') {
-    // Episodios disponibles en la fuente, completados con títulos y sinopsis de Cinemeta
+    // Episodios disponibles en la fuente, con nombre y sinopsis en latino (TMDB) o, si no hay, de Cinemeta
+    const videos = (src?.videos || extra?.videos || []).filter((x) => x.season > 0);
+    const numbers = [...new Set(videos.map((v) => v.season))].sort((a, b) => a - b);
     const info = new Map((extra?.videos || []).map((v) => [`${v.season}:${v.episode}`, v]));
+    const latin = es?.id ? await tmdbEpisodes(c, es.id, numbers) : new Map();
     const seasons = new Map();
-    for (const v of (src?.videos || extra?.videos || []).filter((x) => x.season > 0)) {
-      const e = info.get(`${v.season}:${v.episode}`) || {};
+    for (const v of videos) {
+      const key = `${v.season}:${v.episode}`;
+      const e = info.get(key) || {};
+      const t = latin.get(key) || {};
+      const name = [t.name, v.title || v.name, e.name || e.title].find((x) => x && !GENERIC_EPISODE.test(x));
       if (!seasons.has(v.season)) seasons.set(v.season, []);
       seasons.get(v.season).push({
         season: v.season,
         episode: v.episode,
-        title: v.title || v.name || e.name || e.title || `Episodio ${v.episode}`,
-        overview: e.overview || e.description || null,
-        thumbnail: e.thumbnail || v.thumbnail || null,
+        title: name || `Episodio ${v.episode}`,
+        overview: t.overview || e.overview || e.description || null,
+        thumbnail: e.thumbnail || v.thumbnail || (t.still_path ? `https://image.tmdb.org/t/p/w300${t.still_path}` : null),
         released: e.released || v.released || null,
       });
     }
@@ -222,5 +277,5 @@ async function buildDetails(c, type, id) {
 }
 
 export function getDetails(c, type, id) {
-  return c.cache.swr(`meta:${type}:${id}`, c.cfg.metaTtl, () => buildDetails(c, type, id)).catch(() => null);
+  return c.cache.swr(`meta:es:${type}:${id}`, c.cfg.metaTtl, () => buildDetails(c, type, id)).catch(() => null);
 }
