@@ -91,10 +91,13 @@ async function route(req, c) {
     return json({ ok: true, index, sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
 
+  // Fuentes desactivadas por el usuario (panel de la web): se excluyen del catálogo y del play
+  const disabledList = (q.get('disabled') || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const disabled = disabledList.length ? new Set(disabledList) : undefined;
+
   if (path === '/v1/home') {
     const rows = await getHome(c, Math.min(50, Number(q.get('limit')) || 20));
-    // Solo lo que se puede reproducir (verify.js)
-    const live = await Promise.all(rows.map(async (r) => ({ ...r, items: await playable(c, r.items) })));
+    const live = await Promise.all(rows.map(async (r) => ({ ...r, items: await playable(c, r.items, disabled) })));
     return json({ rows: live.filter((r) => r.items.length) }, 200, 300);
   }
 
@@ -102,7 +105,7 @@ async function route(req, c) {
 
   if ((m = /^\/v1\/catalogs\/([^/]+)$/.exec(path))) {
     const page = await getCatalogPage(c, decodeURIComponent(m[1]), Number(q.get('page')) || 1);
-    return page ? json({ ...page, items: await playable(c, page.items) }, 200, 600) : fail(404, 'not_found', 'Catálogo no encontrado');
+    return page ? json({ ...page, items: await playable(c, page.items, disabled) }, 200, 600) : fail(404, 'not_found', 'Catálogo no encontrado');
   }
 
   if (path === '/v1/search') {
@@ -115,7 +118,9 @@ async function route(req, c) {
     const k = (r) => `${r.type}:${r.id}`;
     const st = await statuses(c, found.results);
     const only = c.cfg.onlyPlayable;
-    const local = { ...found, results: only ? found.results.filter((r) => st.get(k(r))?.ok === 1) : found.results };
+    const trustedDisabled = disabled?.size && c.cfg.quickCheckAddons.every((id) => disabled.has(id));
+    const okAndVisible = (r) => { const s = st.get(k(r)); return s?.ok === 1 && !(trustedDisabled && s.checked === 8e15); };
+    const local = { ...found, results: only ? found.results.filter(okAndVisible) : found.results };
     const pending = only ? found.results.filter((r) => !st.get(k(r))?.checked).slice(0, 20) : [];
     // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta, TMDB y las fuentes (como
     // Stremio)
@@ -124,7 +129,7 @@ async function route(req, c) {
     const complete = async () => {
       const [verified, live] = await Promise.all([verifyMany(c, pending, { batch: 2, waitMs: VERIFY_WAIT_MS, checkMs: QUICK_CHECK_MS }), needsLive ? liveSearch(c, query, type).catch(() => []) : []]);
       // Lo del índice en su orden (ya pondera la popularidad), con lo recién verificado en su lugar
-      const index = only ? found.results.filter((r) => st.get(k(r))?.ok === 1 || verified.get(k(r)) === 1) : found.results;
+      const index = only ? found.results.filter((r) => okAndVisible(r) || verified.get(k(r)) === 1) : found.results;
       if (!needsLive) return index;
       const seen = new Set(index.map(k));
       return rankByTitle([query, local.corrected], [...index, ...live.filter((r) => !seen.has(k(r)))]).slice(0, limit);
@@ -170,7 +175,6 @@ async function route(req, c) {
     const type = kind === 'series' ? 'series' : 'movie';
     const id = type === 'series' ? `${titleId}:${season}:${episode}` : titleId;
     const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
-    const disabled = list('disabled').length ? new Set(list('disabled')) : undefined;
     const device = { codecs: list('codecs'), maxq: Number(q.get('maxq')) || 0, kbps: Number(q.get('kbps')) || 0, uhd: list('uhd') };
     if (action === 'prepare') return json(await prepareLinks(c, type, id, { disabled }));
     // Navegador (envía Origin o Sec-Fetch-Site): se prefiere https, que no necesita el proxy

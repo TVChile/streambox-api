@@ -65,11 +65,18 @@ export async function statuses(c, items) {
   return out;
 }
 
-// Solo los verificados (catálogo, filas, búsqueda)
-export async function playable(c, items) {
+// Solo los verificados (catálogo, filas, búsqueda). Con disabled (Set de pool IDs) se ocultan además
+// los títulos que solo fueron confirmados por una fuente desactivada.
+export async function playable(c, items, disabled) {
   if (!items?.length || !c.cfg.onlyPlayable) return items || [];
   const st = await statuses(c, items);
-  return items.filter((i) => st.get(keyOf(i))?.ok === 1);
+  const trustedDisabled = disabled?.size && c.cfg.quickCheckAddons.every((id) => disabled.has(id));
+  return items.filter((i) => {
+    const s = st.get(keyOf(i));
+    if (!s || s.ok !== 1) return false;
+    if (trustedDisabled && s.checked === TRUSTED) return false;
+    return true;
+  });
 }
 
 // ---------- Guardar el estado ----------

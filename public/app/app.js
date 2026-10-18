@@ -182,7 +182,7 @@ async function openCatalog(row) {
   const load = async () => {
     more.disabled = true;
     try {
-      const data = await api(`/catalogs/${encodeURIComponent(row.id)}?page=${page}`);
+      const data = await api(`/catalogs/${encodeURIComponent(row.id)}?page=${page}${disabledParam()}`);
       showGrid(row.title, data.items, { append: page > 1 });
       more.hidden = !data.hasMore;
       page++;
@@ -218,7 +218,7 @@ searchInput.addEventListener('input', debounce(async () => {
     // La API responde en partes: primero lo del índice (al instante) y, si hace falta, lo de la búsqueda en
     // vivo (Cinemeta, TMDB, fuentes) un momento después, en la misma petición
     let shown = 0;
-    await apiLines(`/search?q=${encodeURIComponent(q)}&limit=60${type}&stream=1`, (part) => {
+    await apiLines(`/search?q=${encodeURIComponent(q)}&limit=60${type}${disabledParam()}&stream=1`, (part) => {
       if (stale()) return;
       $('#gridMore').hidden = true;
       if (part.query !== undefined) {
@@ -744,7 +744,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 (async () => {
   skeletonRows();
   try {
-    ({ rows: homeRows } = await api('/home?limit=24'));
+    ({ rows: homeRows } = await api(`/home?limit=24${disabledParam()}`));
     showRowsView();
   } catch (e) {
     $('#rows').innerHTML = '';
