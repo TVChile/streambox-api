@@ -80,16 +80,38 @@ async function route(req, c) {
   if (path === '/v1/search') {
     const type = { movies: 'movie', movie: 'movie', series: 'series' }[q.get('type')] || undefined;
     const limit = Math.min(100, Number(q.get('limit')) || 30);
-    const local = await search(c, q.get('q') || '', { type, limit });
+    const query = q.get('q') || '';
+    const local = await search(c, query, { type, limit });
+    // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta, TMDB y las fuentes (como
+    // Stremio)
+    const needsLive = local.results.length < LIVE_MIN_RESULTS || local.partial;
+    const liveExtra = async () => {
+      const seen = new Set(local.results.map((r) => `${r.type}:${r.id}`));
+      return (await liveSearch(c, query, type)).filter((r) => !seen.has(`${r.type}:${r.id}`));
+    };
+    // stream=1 (la web): en la misma petición, primero lo del índice (al instante) y luego, en otra línea, lo
+    // de la búsqueda en vivo. Sin stream=1 (apps): todo junto en un JSON, como siempre.
+    if (q.get('stream') === '1') {
+      const { readable, writable } = new TransformStream();
+      const out = writable.getWriter();
+      const line = (obj) => out.write(new TextEncoder().encode(`${JSON.stringify(obj)}\n`));
+      c.ctx.waitUntil(
+        (async () => {
+          await line({ query, corrected: local.corrected, results: local.results, more: needsLive });
+          if (needsLive) await line({ more: false, results: (await liveExtra().catch(() => [])).slice(0, limit) });
+          await out.close();
+        })().catch(() => out.abort()),
+      );
+      return new Response(readable, {
+        headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
+      });
+    }
     let results = local.results;
-    // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta y en las fuentes (como
-    // Stremio). Con coincidencias flojas, lo de la búsqueda en vivo va primero.
-    if (results.length < LIVE_MIN_RESULTS || local.partial) {
-      const seen = new Set(results.map((r) => `${r.type}:${r.id}`));
-      const live = (await liveSearch(c, q.get('q') || '', type)).filter((r) => !seen.has(`${r.type}:${r.id}`));
+    if (needsLive) {
+      const live = await liveExtra();
       results = (local.partial ? [...live, ...results] : [...results, ...live]).slice(0, limit);
     }
-    return json({ query: q.get('q') || '', corrected: local.corrected, results }, 200, 300);
+    return json({ query, corrected: local.corrected, results }, 200, 300);
   }
 
   // Ficha

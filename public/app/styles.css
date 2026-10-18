@@ -154,6 +154,7 @@ img { display: block; }
 .grid-view { padding: 96px var(--gutter) 60px; }
 .grid-view h2 { margin: 0 0 18px; font-size: clamp(18px, 2vw, 26px); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(clamp(108px, 12vw, 170px), 1fr)); gap: 14px 10px; }
+.grid-note { grid-column: 1 / -1; margin: 6px 0; }
 .grid .card { width: 100%; }
 .grid-more { display: flex; justify-content: center; margin-top: 28px; }
 .status-msg { padding: 120px var(--gutter); text-align: center; color: var(--muted); }

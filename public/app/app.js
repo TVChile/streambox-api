@@ -25,6 +25,31 @@ async function api(path) {
   return res.json();
 }
 
+// Respuesta en partes (una línea JSON por parte): cada parte se muestra apenas llega
+async function apiLines(path, onPart) {
+  const sep = path.includes('?') ? '&' : '?';
+  const res = await fetch(`${API_BASE}/v1${path}${KEY ? `${sep}key=${encodeURIComponent(KEY)}` : ''}`);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error?.message || `Error ${res.status}`);
+  }
+  if (!res.body?.getReader) return (await res.text()).split('\n').filter(Boolean).forEach((l) => onPart(JSON.parse(l)));
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (value) buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const l = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      if (l) onPart(JSON.parse(l));
+    }
+    if (done) break;
+  }
+}
+
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 
@@ -188,17 +213,23 @@ searchInput.addEventListener('input', debounce(async () => {
   const q = searchInput.value.trim();
   if (!q) return showRowsView();
   const type = view === 'home' ? '' : `&type=${view}`;
+  const stale = () => searchInput.value.trim() !== q;
   try {
-    const { results, corrected } = await api(`/search?q=${encodeURIComponent(q)}&limit=60${type}`);
-    if (searchInput.value.trim() !== q) return;
-    $('#gridMore').hidden = true;
-    // Si la API corrigió un error de escritura, se dice qué se buscó en realidad
-    const title = corrected ? `Mostrando resultados para "${corrected}"` : `Resultados para "${q}"`;
-    if (results.length) showGrid(title, results);
-    else {
-      showGrid(title, []);
-      $('#grid').innerHTML = `<p style="color:var(--muted)">No encontramos nada con ese nombre.</p>`;
-    }
+    // La API responde en partes: primero lo del índice (al instante) y, si hace falta, lo de la búsqueda en
+    // vivo (Cinemeta, TMDB, fuentes) un momento después, en la misma petición
+    let shown = 0;
+    await apiLines(`/search?q=${encodeURIComponent(q)}&limit=60${type}&stream=1`, (part) => {
+      if (stale()) return;
+      $('#gridMore').hidden = true;
+      if (part.query !== undefined) {
+        // Si la API corrigió un error de escritura, se dice qué se buscó en realidad
+        showGrid(part.corrected ? `Mostrando resultados para "${part.corrected}"` : `Resultados para "${q}"`, part.results);
+      } else showGrid($('#gridTitle').textContent, part.results, { append: true });
+      shown += part.results.length;
+      $('#grid .grid-note')?.remove();
+      const note = part.more ? 'Buscando más…' : shown ? '' : 'No encontramos nada con ese nombre.';
+      if (note) $('#grid').insertAdjacentHTML('beforeend', `<p class="grid-note" style="color:var(--muted)">${note}</p>`);
+    });
   } catch (e) {
     toast(e.message);
   }

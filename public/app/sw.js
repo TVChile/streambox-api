@@ -52,12 +52,18 @@ async function api(e, req) {
   const maxAge = hit ? Number(/max-age=(\d+)/.exec(hit.headers.get('cache-control') || '')?.[1] || 0) * 1000 : 0;
   if (hit && age < maxAge) return hit; // vigente: no se pregunta a la API
   const refresh = fetch(req)
-    .then(async (res) => {
+    .then((res) => {
+      // Se entrega al instante (la búsqueda llega en partes) y se guarda una copia en segundo plano
       if (res.ok && /max-age=[1-9]/.test(res.headers.get('cache-control') || '')) {
-        const headers = new Headers(res.headers);
-        headers.set('x-sw-at', String(Date.now()));
-        await cache.put(req, new Response(await res.clone().blob(), { status: res.status, headers }));
-        trim(cache);
+        const copy = res.clone();
+        e.waitUntil(
+          (async () => {
+            const headers = new Headers(copy.headers);
+            headers.set('x-sw-at', String(Date.now()));
+            await cache.put(req, new Response(await copy.blob(), { status: copy.status, headers }));
+            await trim(cache);
+          })().catch(() => {}),
+        );
       }
       return res;
     })
