@@ -122,9 +122,9 @@ const free = (c, s) => !c.cfg.playLimitedAddons.includes(s.pool.id);
 const isDecoy = async (c, check) => !check.ok || (await isDecoyFp(c.db, check.fingerprint));
 
 // Elige en orden de preferencia en UNA sola vuelta: el mejor enlace de una fuente sin límite (respaldo) se
-// verifica al mismo tiempo que el de la preferida. Si la cuenta de la preferida avisa límite, se entrega
-// el respaldo ya verificado, sin probar sus otras cuentas mientras el usuario espera (la API recuerda la
-// pausa y el próximo play ya usa la siguiente cuenta). Sin respaldo, se prueba la siguiente cuenta.
+// verifica al mismo tiempo que el de la preferida. Si la preferida avisa límite, da error o tarda más de
+// failoverMs, se entrega el respaldo ya verificado, sin probar más mientras el usuario espera (la API
+// recuerda la pausa y el próximo play ya usa la siguiente cuenta). Sin respaldo, se prueba lo siguiente.
 async function pick(c, candidates, titleKey) {
   const backup = candidates.find((s) => isUsable(s) && free(c, s));
   const backupCheck = !backup ? null : backup.check?.ok ? Promise.resolve(backup.check) : verify(c, backup, titleKey, true);
@@ -136,13 +136,23 @@ async function pick(c, candidates, titleKey) {
       continue;
     }
     const fresh = s.check?.ok && Date.now() - s.check.checkedAt < c.cfg.playReuseMs;
-    const check = fresh ? s.check : await verify(c, s, titleKey, true);
+    const pending = fresh ? Promise.resolve(s.check) : verify(c, s, titleKey, true);
+    let check;
+    if (backup) {
+      // Precaución: si la preferida tarda más de failoverMs, se entrega el respaldo (si está bien) y la
+      // verificación sigue en segundo plano, para registrar un posible límite de la cuenta
+      const first = await Promise.race([pending, new Promise((r) => setTimeout(() => r(null), c.cfg.failoverMs))]);
+      if (!first) {
+        c.ctx.waitUntil(pending.catch(() => {}));
+        if (!(await isDecoy(c, await backupCheck))) return backup;
+      }
+      check = first || (await pending);
+    } else check = await pending;
     if (!(await isDecoy(c, check))) return s;
-    if (check.limited) {
-      if (backup && !(await isDecoy(c, await backupCheck))) return backup;
-      // Sin respaldo: si la fuente tiene otra cuenta libre, se piden los enlaces con esa (siguiente ronda)
-      if (s.pool.available) return null;
-    }
+    // Falló (límite o cualquier error): el respaldo ya verificado, sin probar más enlaces de esta fuente
+    if (backup && !(await isDecoy(c, await backupCheck))) return backup;
+    // Sin respaldo: si la cuenta llegó a su límite y la fuente tiene otra libre, se pide con esa (siguiente ronda)
+    if (check.limited && s.pool.available) return null;
   }
   return null;
 }

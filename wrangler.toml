@@ -51,6 +51,8 @@ PLAY_LIMITED_ADDONS = "app.nuvehub.plus"
 # Addons cuyos enlaces siempre funcionan salvo por el límite: se verifica solo su respuesta (límite o
 # redirección al video), sin descargar nada del servidor del video. Más rápido.
 QUICK_CHECK_ADDONS = "app.nuvehub.plus"
+# Si la fuente preferida tarda más que esto (ms) en responder, el play entrega el respaldo ya verificado
+FAILOVER_MS = "2500"
 METADATA_URL = "https://v3-cinemeta.strem.io"
 # Fichas en español latino: título, sinopsis, géneros y capítulos desde TMDB (secreto TMDB_API_KEY).
 # 1-2 subpeticiones más por ficha no cacheada (6 h). Sin la clave, solo Cinemeta (inglés).
