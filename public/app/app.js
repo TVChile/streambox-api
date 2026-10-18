@@ -218,7 +218,7 @@ function closeModal(fromHistory = false) {
   modal.hidden = true;
   document.body.classList.remove('locked');
   current = null;
-  cancelPreload(); // ya no se va a reproducir: se libera lo precargado
+  clearTimeout(prepareTimer);
   if (!fromHistory && history.state?.layer === 'modal') history.back();
 }
 modal.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeModal(); });
@@ -302,61 +302,19 @@ function setPlayTarget(target) {
   btn.disabled = false;
   btn.onclick = () => play(target);
   $('#mHint').textContent = target.episode ? `T${target.episode.season}:E${target.episode.episode} · ${target.episode.title}` : '';
-  // Mientras se lee la ficha: la API deja el enlace listo y se precargan los primeros segundos,
-  // así al tocar Reproducir arranca al instante
-  warmupPlayer();
-  schedulePreload(target);
+  warmupPlayer(); // descarga el motor del reproductor desde su CDN (no gasta nada de la API)
+  schedulePrepare(target);
 }
 
-// ---------- Precarga (play instantáneo) ----------
-let preload = null; // { key, at, r (respuesta de prepare), p (motor con los primeros segundos) }
-let preloadTimer = 0;
-// prepare gasta 1 reproducción de la cuenta: solo si el usuario se queda en la ficha o el episodio,
-// no al pasar de largo (antes, recorrer fichas agotaba el límite de Nuve+)
-const PRELOAD_DELAY_MS = 2500;
+// ---------- Precarga (sin gastar reproducciones) ----------
+// Si el usuario se queda en la ficha o el episodio, la API deja lista la lista de enlaces (no cuenta como
+// reproducción), así el play no la espera. El enlace se verifica (1 reproducción) solo al tocar Reproducir.
+let prepareTimer = 0;
+const PREPARE_DELAY_MS = 2500;
 
-function schedulePreload(target) {
-  clearTimeout(preloadTimer);
-  preloadTimer = setTimeout(() => preloadTarget(target), PRELOAD_DELAY_MS);
-}
-
-async function preloadTarget(target) {
-  const key = playPath(target);
-  if (preload?.key === key) return;
-  cancelPreload();
-  const entry = (preload = { key, at: Date.now() });
-  try {
-    const r = await api(`${preparePath(target)}?${deviceParams(0)}`);
-    if (preload !== entry || !player.hidden) return;
-    entry.r = r;
-    // Precarga de ~6 s (pocos MB). No con ahorro de datos.
-    const mkv = !r.contentType || /matroska|x-mkv/i.test(r.contentType);
-    if (!mkv || !canUseMkvPlayer() || navigator.connection?.saveData) return;
-    const p = await MkvPlayer.open(video, r.url, { proxyUrl: r.proxyUrl ? new URL(r.proxyUrl, API_BASE || location.origin).href : null, preload: true });
-    if (preload !== entry || !player.hidden) return p.destroy();
-    entry.p = p;
-  } catch {
-    if (preload === entry) preload = null;
-  }
-}
-
-function cancelPreload() {
-  clearTimeout(preloadTimer);
-  if (preload?.p) {
-    preload.p.destroy();
-    if (player.hidden) video.removeAttribute('src');
-  }
-  preload = null;
-}
-
-// Toma la precarga si es de este título y sigue vigente
-function takePreload(target) {
-  const pre = preload;
-  preload = null;
-  const fresh = pre?.r && pre.key === playPath(target) && Date.now() - pre.at < (pre.r.validForSec || 120) * 1000;
-  if (fresh) return pre;
-  if (pre?.p) pre.p.destroy();
-  return null;
+function schedulePrepare(target) {
+  clearTimeout(prepareTimer);
+  prepareTimer = setTimeout(() => api(preparePath(target)).catch(() => {}), PREPARE_DELAY_MS);
 }
 
 const preparePath = (t) => (t.episode ? `${t.path}/prepare/${t.episode.season}/${t.episode.episode}` : `${t.path}/prepare`);
@@ -444,14 +402,7 @@ function play(target) {
     history.pushState({ layer: 'player' }, '');
   }
   ui.open(target.label);
-  const pre = takePreload(target);
-  const s = (session = { target, attempt: pre?.r.attempt || 0 });
-  if (!pre) return loadAttempt(s);
-  // Ya preparado al abrir la ficha: no hace falta volver a pedir a la API
-  s.remaining = pre.r.remaining;
-  directUrl = pre.r.url;
-  if (pre.p) usePlayer(s, pre.p);
-  else startPlayback(s, pre.r);
+  loadAttempt((session = { target, attempt: 0 }));
 }
 
 // Parámetros del dispositivo para prepare/play: con ellos la API elige el enlace
@@ -495,7 +446,7 @@ async function startPlayback(s, r) {
   video.play().catch(() => {});
 }
 
-// Conecta un motor (recién abierto o precargado al abrir la ficha) y arranca
+// Conecta el motor recién abierto y arranca
 async function usePlayer(s, p) {
   mkvPlayer = p;
   p.onStatus = (msg) => { if (session === s) ui.setStatus(msg); };
@@ -505,7 +456,7 @@ async function usePlayer(s, p) {
   // Cambio de enlace a mitad de la película: se sigue en el mismo punto
   if (s.resumeAt > 1) video.currentTime = s.resumeAt;
   s.resumeAt = 0;
-  await p.ready(); // ~2 s listos de video y audio (con precarga ya están: arranque inmediato)
+  await p.ready(); // ~2 s listos de video y audio
   if (session === s) video.play().catch(() => {});
 }
 

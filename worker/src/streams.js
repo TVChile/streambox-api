@@ -78,6 +78,13 @@ async function listStreams(c, type, id, { refresh = false } = {}) {
   return hydrate(c, fresh);
 }
 
+// Al quedarse en una ficha: solo se piden los enlaces a la fuente (no cuenta como reproducción),
+// así el play no espera por la lista. No se verifica nada: eso solo al tocar Reproducir.
+export async function prepareLinks(c, type, id) {
+  const list = await listStreams(c, type, id);
+  return { ready: list.some((s) => s.src.available), links: list.length };
+}
+
 // ---------- Verificación ----------
 
 async function verify(c, s, titleKey, force = false) {

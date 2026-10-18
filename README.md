@@ -109,7 +109,7 @@ La app **no elige servidor ni calidad**: pide reproducir y la API decide.
 
 | Ruta | Uso |
 |---|---|
-| `GET /v1/movies/:id/prepare` | Llamar cuando el usuario se queda en la ficha (unos segundos, no al pasar de largo): deja el enlace verificado para que el play sea instantáneo. Gasta 1 reproducción. |
+| `GET /v1/movies/:id/prepare` | Llamar cuando el usuario se queda en la ficha (unos segundos): deja lista la lista de enlaces para que el play no la espere. **No gasta reproducciones** (no verifica nada). Responde `{ ready, links }`. |
 | `GET /v1/series/:id/prepare/:season/:episode` | Lo mismo para un episodio. |
 | `GET /v1/movies/:id/play` | Mejor enlace para una película. |
 | `GET /v1/series/:id/play/:season/:episode` | Mejor enlace para un episodio. |
@@ -150,7 +150,7 @@ Cualquier cliente (web, Android, TV) debe seguir estas reglas. El reproductor we
 
 | Objetivo | Qué hacer |
 |---|---|
-| Primer play casi inmediato | Llamar a `prepare` cuando el usuario lleva ~2,5 s en la ficha (no en cada ficha que pasa). Arrancar con ~2 s cargados, no esperar más. |
+| Primer play rápido | Llamar a `prepare` cuando el usuario lleva ~2,5 s en la ficha (no gasta reproducciones). El enlace se verifica al tocar Reproducir (~1-2 s). Arrancar con ~2 s cargados, no esperar más. |
 | No trabarse nunca | Búfer de 30 a 90 s por delante. Si se queda sin datos, esperar ~5 s antes de seguir (no reanudar con medio segundo). |
 | Red insuficiente | Enviar `kbps` medido. Si hay 3 recargas en un minuto y `remaining > 0`, pedir `attempt + 1` y seguir en el mismo segundo. |
 | Error al reproducir | Pedir `attempt + 1` y seguir en el mismo segundo, sin mostrar el error al usuario. Solo si no quedan alternativas, mostrar el error. |

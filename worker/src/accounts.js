@@ -9,7 +9,6 @@ const STATES_MEMO_MS = 15000;
 // y reintentar la castiga más: cada repetición dobla la pausa (5, 10, 20, 40… min), hasta 6 h.
 const REPEAT_WINDOW_MS = 30 * 60 * 1000;
 const MAX_PAUSE_MS = 6 * 3600 * 1000;
-let cursor = Math.floor(Math.random() * 1000);
 
 export async function fetchJson(url, timeoutMs) {
   const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: 'application/json' } });
@@ -152,11 +151,11 @@ class Pool {
     return true;
   }
 
+  // Una cuenta a la vez, siempre en el mismo orden: se usa la primera hasta que llega a su límite y
+  // recién entonces la siguiente. Repartir entre todas las desgastaba juntas (las 3 caían a la vez);
+  // así las demás quedan enteras de reserva.
   rotation(exclude = new Set()) {
-    const ready = this.accounts.filter((a) => a.available && !exclude.has(a));
-    if (!ready.length) return [];
-    const start = cursor++ % ready.length;
-    return [...ready.slice(start), ...ready.slice(0, start)];
+    return this.accounts.filter((a) => a.available && !exclude.has(a));
   }
 
   async request(path, exclude) {

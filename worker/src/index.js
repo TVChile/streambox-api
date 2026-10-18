@@ -4,7 +4,7 @@ import { getPools } from './accounts.js';
 import { catalogList, getCatalogPage, getHome, getDetails, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
 import { enrichStep } from './enrich.js';
-import { autoPlay } from './streams.js';
+import { autoPlay, prepareLinks } from './streams.js';
 import { mediaPath, proxyMedia } from './media.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
@@ -86,13 +86,10 @@ async function route(req, c) {
     return details ? json(details, 200, 3600) : fail(404, 'not_found', 'Título no encontrado');
   }
 
-  // prepare y play responden lo mismo: el enlace elegido, ya verificado, con toda su información.
-  // Cada una gasta como mucho 1 reproducción (la verificación del enlace elegido); las alternativas
-  // se verifican solo si hacen falta (attempt=N), nunca por adelantado.
-  //   prepare: se llama cuando el usuario se queda en la ficha.
-  //            El cliente puede precargar los primeros segundos y, al tocar Reproducir,
-  //            arrancar sin volver a llamar a la API (la respuesta vale validForSec segundos).
-  //   play:    se llama al reproducir (o con attempt=N para cambiar de alternativa).
+  // Cada verificación de un enlace es una reproducción de la cuenta: solo play verifica.
+  //   prepare: al quedarse en la ficha. Solo pide la lista de enlaces (no gasta reproducciones).
+  //   play:    al tocar Reproducir. Verifica el mejor enlace (1 reproducción) y lo entrega listo;
+  //            con attempt=N pasa a la alternativa N (se verifica solo entonces).
   if (
     (m = /^\/v1\/(movies)\/([^/]+)\/(prepare|play)$/.exec(path)) ||
     (m = /^\/v1\/(series)\/([^/]+)\/(prepare|play)\/(\d+)\/(\d+)$/.exec(path))
@@ -100,6 +97,7 @@ async function route(req, c) {
     const [, kind, titleId, action, season, episode] = m;
     const type = kind === 'series' ? 'series' : 'movie';
     const id = type === 'series' ? `${titleId}:${season}:${episode}` : titleId;
+    if (action === 'prepare') return json(await prepareLinks(c, type, id));
     const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
     const r = await autoPlay(c, type, id, {
       codecs: list('codecs'),

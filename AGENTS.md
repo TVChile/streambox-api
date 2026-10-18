@@ -33,7 +33,7 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 8. Las tareas de limpieza (`DELETE` de caché vencida) van en el cron, no en peticiones de usuarios.
 
 ### Fuentes y cuentas
-9. **Cada verificación gasta una reproducción.** Se verifica solo el enlace que se va a reproducir (las alternativas, solo si ese falla), nunca por adelantado ni al pasar por una ficha, y se reutiliza una verificación reciente (`PLAY_REUSE_SECONDS`) en vez de repetirla.
+9. **Cada verificación gasta una reproducción.** Solo se verifica al tocar Reproducir, y solo el enlace que se va a reproducir (las alternativas, solo si ese falla); nunca por adelantado ni al abrir una ficha. Las cuentas se usan de a una (la siguiente cuando la anterior llega al límite). Se reutiliza una verificación reciente (`PLAY_REUSE_SECONDS`) en vez de repetirla.
 10. Al reproducir se entrega la **URL final ya verificada**, para que el reproductor no vuelva a pasar por la fuente.
 11. Si una cuenta avisa límite, **se pausa hasta que se levante** y no se le pide nada más. Nunca reintentar en bucle contra una fuente limitada.
 12. Respetar `RateLimit-Remaining`: frenar antes de llegar a cero (`RATE_LIMIT_RESERVE`).
