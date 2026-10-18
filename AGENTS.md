@@ -46,6 +46,7 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 ### Catálogo (como Stremio)
 - El catálogo base es Cinemeta (todo IMDb): filas "populares/destacadas" mostrando solo lo que está en el catálogo, búsqueda en vivo cuando el índice encuentra poco, y el descubrimiento del cron que agrega lo popular que tiene alguna fuente sin límite. No hace falta copiar el catálogo de una fuente: se le pregunta por cada título.
 - El recorrido por búsquedas (`SEARCH_CRAWL_MINUTES`) queda apagado: escribía ~700 filas por búsqueda.
+- **Solo se muestra lo que se puede reproducir** (`verify.js`, `ONLY_PLAYABLE`): un título aparece en el catálogo, las filas o la búsqueda solo si está verificado (`titles.ok = 1`); nunca uno sin verificar. Lo de Nuve+ (fuentes de `QUICK_CHECK_ADDONS`) se da por bueno por estar en su catálogo o su buscador, sin pedirle nada por título (su cupo de peticiones es de los play). Lo demás se verifica con fuentes sin límite (lista + 1 byte), al momento en la búsqueda (el Worker se llama a sí mismo por `SELF`, cada llamada con su cupo de 50 subpeticiones) y cada 7 días en el cron. Un play que falla en todos sus enlaces lo oculta al instante.
 
 ### Al agregar una fuente o cuenta nueva
 - Revisar primero su manifest y una lista de enlaces (no gastan reproducciones); probar un enlace una sola vez.
