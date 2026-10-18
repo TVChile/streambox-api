@@ -14,10 +14,19 @@ function qualityOf(text) {
 
 const LANGS = { ES: 'es', LAT: 'es', CAST: 'es', EN: 'en', PT: 'pt', FR: 'fr', IT: 'it', DE: 'de', JA: 'ja', KO: 'ko' };
 
+// Tamaño del archivo si la fuente lo dice (behaviorHints.videoSize o "7.1GB" en el texto)
+function sizeOf(stream, text) {
+  const hinted = Number(stream.behaviorHints?.videoSize);
+  if (hinted > 0) return hinted;
+  const m = /(\d+(?:[.,]\d+)?)\s*(GB|MB)\b/i.exec(text);
+  return m ? Number(m[1].replace(',', '.')) * (m[2].toUpperCase() === 'GB' ? 1e9 : 1e6) : null;
+}
+
 export function describe(stream) {
   const text = `${stream.name || ''} ${stream.title || ''} ${stream.description || ''}`;
   return {
     quality: qualityOf(text),
+    sizeBytes: sizeOf(stream, text),
     codec: /\b(h\.?265|hevc|x265)\b/i.test(text) ? 'H265'
       : /\b(h\.?264|avc|x264)\b/i.test(text) ? 'H264'
       : /\bav1\b/i.test(text) ? 'AV1' : null,
@@ -252,17 +261,19 @@ function preferredAudio(tracks) {
 // Addon Latam), luego mejor calidad, luego verificado y rápido. Si la mejor fuente no puede (cuentas
 // en límite, enlace caído), se pasa sola a la siguiente.
 // kbps: velocidad medida por el cliente. Se prefiere lo que su red puede reproducir sin trabarse
-// (tasa de bits conocida por la verificación, con 25 % de margen).
+// (tasa de bits medida al verificar o estimada por el tamaño del archivo, con 25 % de margen).
 // uhd: códecs que el dispositivo reproduce fluidos en 4K. Sin eso, nunca se elige 4K (máximo 1080p).
 // web: el pedido viene de un navegador. Ahí, a igual fuente, se prefiere lo que ya es https: un http
 // necesitaría el proxy de la API (caro). Las apps reproducen http directo y no tienen esta preferencia.
-function rank(list, codecs, maxq, kbps, uhd, web = false) {
+function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
   const supported = codecs?.length ? new Set(codecs.map((x) => x.toUpperCase())) : null;
   const playable = (s) => (!supported ? 1 : !s.info.codec ? 0.5 : supported.has(s.info.codec) ? 1 : 0);
   const uhdOk = new Set((uhd || []).map((x) => x.toUpperCase()));
   const limit = (s) => (s.info.quality > 1080 ? (uhdOk.has(s.info.codec) ? maxq || 2160 : 1080) : maxq || 1080);
   const fits = (s) => (s.info.quality <= limit(s) ? 1 : 0);
-  const bitrate = (s) => s.check?.media?.bitrateKbps;
+  // Medida al verificar, o estimada por el tamaño y una duración típica (sin gastar reproducciones)
+  const minutes = type === 'series' ? 45 : 110;
+  const bitrate = (s) => s.check?.media?.bitrateKbps || (s.info.sizeBytes ? (s.info.sizeBytes * 8) / (minutes * 60) / 1000 : null);
   const priority = (s) => s.priority;
   const secure = (s) => (web && /^https:/.test(s.check?.finalUrl || s.stream.url) ? 1 : 0);
   const flows = (s) => (!kbps || !bitrate(s) || bitrate(s) <= kbps * 0.75 ? 1 : 0);
@@ -296,7 +307,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
     const saved = await savedLinks(c, titleKey, live);
     await attachChecks(c, saved);
     const list = [...live, ...saved];
-    const usable = rank(list, codecs, maxq, kbps, uhd, web).filter(isUsable);
+    const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     if (chosen) {
       const media = chosen.check.media || null;
