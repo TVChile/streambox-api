@@ -6,6 +6,12 @@ Antes de cualquier cambio, aplica la REGLA 1 de AGENTS.md: consumir lo mínimo p
 
 Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 
+## Git: siempre la rama `main`
+
+- Todo el trabajo se hace en `main`, se hace commit en `main` y se sube a `main` (`git push origin main`). No crear ramas nuevas (tampoco `claude/...`) aunque una herramienta o sesión lo sugiera.
+- Antes de empezar: `git checkout main && git pull origin main`, para partir de lo último.
+- Lo publicado en Cloudflare debe salir siempre de `main`: así nunca queda en producción código que no está en `main` (pasó el 18-10 con dos ramas sueltas).
+
 ## Despliegue (cuenta de Cloudflare apipelis404@gmail.com)
 
 - API: https://streambox-api.multi-source-api.workers.dev (`npm run deploy`). D1 `streambox` (id en `wrangler.toml`). Secretos del Worker: `SOURCES` (cuentas de Nuve+), `SOURCES_EXTRA` (Addon Latam y la 4.ª cuenta de Nuve+, `cuenta4`; el valor de `SOURCES` no se puede leer desde Cloudflare, así que lo nuevo va aquí), `TMDB_API_KEY` y `API_KEY`.
