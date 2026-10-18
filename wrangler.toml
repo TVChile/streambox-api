@@ -50,7 +50,7 @@ DISCOVER_PER_RUN = "6"
 DISCOVER_EVERY_MINUTES = "5"
 DISCOVER_DEPTH = "3000"
 # Solo se muestra lo verificado como reproducible (verify.js): "1". "0" muestra todo el catálogo.
-ONLY_PLAYABLE = "0"
+ONLY_PLAYABLE = "1"
 # Addons (id del manifest) cuyas cuentas tienen límite de reproducciones: solo se verifican al tocar
 # Reproducir. Los demás se usan de respaldo ya verificado (al quedarse en la ficha).
 PLAY_LIMITED_ADDONS = "app.nuvehub.plus"

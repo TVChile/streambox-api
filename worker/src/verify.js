@@ -22,6 +22,7 @@ import { describe, permanentUrl, saveLink } from './streams.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
+const STEP_CALLS = 10; // en el cron, menos a la vez: muchas juntas saturan a Addon Latam y no responde
 export const RECHECK_MS = 7 * 24 * 3600 * 1000; // cada cuánto se vuelve a verificar un título
 const RETRY_MS = 3600 * 1000; // "no se sabe": se reintenta en 1-2 h (al azar: no todos juntos)
 // "Verificado" para siempre: los de fuentes de confianza (la verificación periódica nunca los toma)
@@ -226,7 +227,7 @@ export async function verifyStep(c) {
   const due = Date.now() - RECHECK_MS;
   const { results } = await c.db
     .prepare('SELECT type, id FROM titles WHERE checked < ? ORDER BY checked LIMIT ?')
-    .bind(due, BATCH * FANOUT)
+    .bind(due, BATCH * STEP_CALLS)
     .all();
   if (!results.length) return { skipped: 'todo verificado' };
   const done = await verifyMany(c, results);
