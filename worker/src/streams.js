@@ -43,7 +43,8 @@ async function fetchList(c, type, id) {
   const eligible = pools.filter((p) => p.available && p.supports('stream', type, id));
   const perPool = await Promise.allSettled(
     eligible.map(async (pool) => {
-      const { data, account } = await pool.request(path);
+      // Tope corto: una fuente caída no hace esperar el play (están las demás y los enlaces guardados)
+      const { data, account } = await pool.request(path, undefined, c.cfg.listTimeoutMs);
       return (data.streams || [])
         .filter((s) => s.url) // las apps solo reproducen enlaces HTTP
         .map((stream) => ({ accountId: account.id, stream, info: describe(stream) }));
@@ -102,7 +103,70 @@ async function verify(c, s, titleKey, force = false) {
   if (check.limited) s.src.limit(check.resetAt, check.reason);
   else if (check.ok && Date.now() - check.checkedAt < 30000) s.src.recovered(); // verificación recién hecha
   if (!check.skipped) s.check = check;
+  if (titleKey && !check.skipped && !check.limited) c.ctx.waitUntil(keepLink(c, s, check, titleKey).catch(() => {}));
   return check;
+}
+
+// ---------- Enlaces guardados ----------
+// Un video con dirección fija (sin token ni vencimiento) de una fuente sin límite se guarda al verificarlo, y
+// se sigue ofreciendo aunque la fuente se caiga, mientras responda. Si deja de responder, se borra.
+
+const TOKEN_PARAM = /^(t|e|st|tok|token|exp|expires?|expiry|sig|signature|hash|hmac|auth|key|policy|x-amz-.+|valid.*)$/i;
+// Segmento de ruta con pinta de token: largo, solo letras/números/-_ y con mayúsculas, minúsculas y dígitos
+const RANDOM_SEGMENT = (seg) => seg.length >= 20 && /^[\w-]+$/.test(seg) && /\d/.test(seg) && /[A-Z]/.test(seg) && /[a-z]/.test(seg);
+
+function permanentUrl(url, addonUrl) {
+  try {
+    const u = new URL(url);
+    if (u.host === new URL(addonUrl).host) return false; // pasa por el servidor del addon (depende de él)
+    if ([...u.searchParams.keys()].some((k) => TOKEN_PARAM.test(k))) return false;
+    return !u.pathname.split('/').some(RANDOM_SEGMENT);
+  } catch {
+    return false;
+  }
+}
+
+async function keepLink(c, s, check, titleKey) {
+  if (s.saved) {
+    // Un guardado que ya no da video (no por tiempo de espera, que puede ser pasajero) se borra
+    if (!check.ok && !/tiempo de espera/.test(check.reason || '')) {
+      await c.db.prepare('DELETE FROM saved_links WHERE title_key = ? AND url = ?').bind(titleKey, s.stream.url).run();
+    }
+    return;
+  }
+  if (!check.ok || !free(c, s) || s.stream.behaviorHints?.proxyHeaders || !permanentUrl(check.finalUrl, s.src.baseUrl)) return;
+  const info = { name: s.stream.name || null, title: s.stream.title || null, ...s.info };
+  // INSERT OR IGNORE: solo escribe la primera vez que se ve ese video para ese título
+  await c.db
+    .prepare('INSERT OR IGNORE INTO saved_links (title_key, url, pool, info) VALUES (?, ?, ?, ?)')
+    .bind(titleKey, check.finalUrl, s.pool.id, JSON.stringify(info))
+    .run();
+}
+
+// Los guardados de un título como enlaces más (1 lectura por clave). Conservan la preferencia de su fuente;
+// si la fuente ya no está, van al final. Siempre disponibles: no dependen de ninguna cuenta.
+const SAVED_SRC = { id: 'saved', available: true, limit() {}, recovered() {} };
+
+async function savedLinks(c, titleKey, list) {
+  const { results } = await c.db.prepare('SELECT url, pool, info FROM saved_links WHERE title_key = ?').bind(titleKey).all();
+  if (!results.length) return [];
+  const pools = await getPools(c);
+  const known = new Set(list.flatMap((s) => [s.stream.url, s.check?.finalUrl]));
+  return results
+    .filter((r) => !known.has(r.url))
+    .map((r) => {
+      const info = JSON.parse(r.info);
+      const at = pools.findIndex((p) => p.id === r.pool);
+      return {
+        stream: { url: r.url, name: info.name, title: info.title },
+        info: { quality: info.quality, codec: info.codec, hdr: info.hdr, languages: info.languages || [] },
+        accountId: SAVED_SRC.id,
+        src: SAVED_SRC,
+        pool: at >= 0 ? pools[at] : { id: r.pool, name: 'Guardado', available: true },
+        priority: at >= 0 ? at : pools.length,
+        saved: true,
+      };
+    });
 }
 
 // Carga las verificaciones ya guardadas (sin gastar reproducciones)
@@ -128,7 +192,8 @@ const isDecoy = async (c, check) => !check.ok || (await isDecoyFp(c.db, check.fi
 async function pick(c, candidates, titleKey) {
   const backup = candidates.find((s) => isUsable(s) && free(c, s));
   const backupCheck = !backup ? null : backup.check?.ok ? Promise.resolve(backup.check) : verify(c, backup, titleKey, true);
-  backupCheck?.catch(() => {});
+  // Termina aunque se responda antes con la preferida: queda en caché y, si es fijo, se guarda
+  if (backupCheck) c.ctx.waitUntil(backupCheck.catch(() => {}));
   for (const s of candidates) {
     if (!isUsable(s)) continue;
     if (s === backup) {
@@ -210,8 +275,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, attempt =
   const rounds = 1 + pools.reduce((n, p) => n + p.accounts.length, 0);
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
-    const list = await listStreams(c, type, id, { refresh: round > 0 });
-    await attachChecks(c, list);
+    const live = await listStreams(c, type, id, { refresh: round > 0 });
+    await attachChecks(c, live);
+    const saved = await savedLinks(c, titleKey, live);
+    await attachChecks(c, saved);
+    const list = [...live, ...saved];
     const usable = rank(list, codecs, maxq, kbps, uhd).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     if (chosen) {

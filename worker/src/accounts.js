@@ -81,12 +81,12 @@ class Account {
     this.limit(resetAt, `quedan ${remaining} peticiones`);
   }
 
-  async request(path) {
+  async request(path, timeoutMs = this.c.cfg.sourceTimeoutMs) {
     if (!this.available) throw new Error('cuenta en pausa o sin manifest');
     const { cfg } = this.c;
     try {
       const res = await fetch(`${this.baseUrl}${path}`, {
-        signal: AbortSignal.timeout(cfg.sourceTimeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
         headers: { Accept: 'application/json' },
       });
       this.watchRateLimit(res.headers);
@@ -158,11 +158,11 @@ class Pool {
     return this.accounts.filter((a) => a.available && !exclude.has(a));
   }
 
-  async request(path, exclude) {
+  async request(path, exclude, timeoutMs) {
     let lastErr = new Error('todas las cuentas en pausa o caídas');
     for (const account of this.rotation(exclude)) {
       try {
-        return { data: await account.request(path), account };
+        return { data: await account.request(path, timeoutMs), account };
       } catch (err) {
         lastErr = err;
       }

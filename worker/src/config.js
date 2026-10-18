@@ -52,6 +52,8 @@ export function getConfig(env) {
     quickCheckAddons: String(env.QUICK_CHECK_ADDONS ?? 'app.nuvehub.plus').split(',').map((s) => s.trim()).filter(Boolean),
     // Si la fuente preferida no responde en este tiempo, el play entrega el respaldo ya verificado
     failoverMs: num('FAILOVER_MS', 2500),
+    // Cuánto se espera la lista de enlaces de cada fuente al reproducir (una caída no frena el play)
+    listTimeoutMs: num('LIST_TIMEOUT_MS', 5000),
     searchCrawlMinutes: num('SEARCH_CRAWL_MINUTES', 30),
     metadataUrl: String(env.METADATA_URL || 'https://v3-cinemeta.strem.io').replace(/\/$/, ''),
     // Fichas en español latino (TMDB). Sin clave se usan solo los datos en inglés de Cinemeta
