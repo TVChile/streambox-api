@@ -167,13 +167,19 @@ export default {
     // Descubrimiento y cosecha se turnan entre vueltas y no corren mientras se indexa el catálogo:
     // así una vuelta del cron nunca se acerca a las 50 subpeticiones
     if (!result.pages) {
-      // Títulos populares de Cinemeta que tiene alguna fuente sin límite: entran al catálogo (discover.js)
-      const discovered = await discoverStep(c, state).catch((err) => ({ error: err.message }));
-      if (!discovered.skipped) console.log('[descubrimiento]', JSON.stringify(discovered));
-      else {
-        // Enlaces fijos de a poco, aunque nadie los haya reproducido (harvest.js)
-        const harvested = await harvestStep(c, state).catch((err) => ({ error: err.message }));
-        if (!harvested.skipped) console.log('[enlaces fijos]', JSON.stringify(harvested));
+      // discover.js: títulos populares de Cinemeta que tiene alguna fuente sin límite entran al catálogo.
+      // harvest.js: enlaces fijos de a poco, aunque nadie los haya reproducido.
+      // Va primero el que lleva más tiempo sin correr; si no le toca, el otro.
+      const at = (k) => (state[k] ? JSON.parse(state[k]).at || 0 : 0);
+      const steps = [
+        ['[descubrimiento]', discoverStep, at('discover')],
+        ['[enlaces fijos]', harvestStep, at('harvest')],
+      ].sort((a, b) => a[2] - b[2]);
+      for (const [label, step] of steps) {
+        const r = await step(c, state).catch((err) => ({ error: err.message }));
+        if (r.skipped) continue;
+        console.log(label, JSON.stringify(r));
+        break;
       }
     }
     // Limpieza una vez por hora (usa el índice kv_expires), sea cual sea la frecuencia del cron
