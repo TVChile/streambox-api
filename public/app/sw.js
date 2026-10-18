@@ -3,7 +3,7 @@
 // - API (inicio, catálogos, fichas, búsqueda): se sirven desde el navegador mientras valga su Cache-Control.
 //   Vencidas, se muestran igual al instante y se refrescan en segundo plano (1 petición, como sin service worker).
 // - Nunca pasan por aquí prepare/play/status ni el video: deben ser siempre frescos.
-const SHELL = 'shell-v1';
+const SHELL = 'shell-v2';
 const API = 'api-v1';
 const API_PATHS = /\/v1\/(home|catalogs(\/[^/]+)?|search|(movies|series)\/[^/]+)$/;
 const API_MAX_ENTRIES = 300; // fichas y búsquedas guardadas como máximo (se borran las más viejas)
