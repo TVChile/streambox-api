@@ -331,6 +331,12 @@ export class MkvPlayer {
     }
   }
 
+  // libav.js guarda el último error del lector y lo repite en cada lectura sin volver a pedir datos (el
+  // video quedaría trabado para siempre). Un búfer vacío lo borra: la próxima lectura vuelve a pedir el bloque.
+  clearReadError() {
+    return this.libav.ff_block_reader_dev_send(this.device, 0, new Uint8Array(0)).catch(() => {});
+  }
+
   async readBlock(pos, len) {
     try {
       const first = Math.floor(pos / this.chunk);
@@ -754,6 +760,7 @@ export class MkvPlayer {
         } catch (err) {
           // Cortado por otro salto: se atiende ese. Si fue la red, se reintenta este salto (con tope).
           if (this.destroyed) return;
+          await this.clearReadError();
           if (this.seekTo === undefined && gen === this.generation) {
             if (++this.readErrors > 3) throw err;
             await sleep(500);
@@ -785,6 +792,7 @@ export class MkvPlayer {
         // Un salto corta la descarga que el demuxer esperaba: no es un fallo, se sigue en el punto nuevo.
         // Un error de red (ya reintentado en range) se vuelve a intentar unas veces antes de rendirse.
         if (this.destroyed) return;
+        await this.clearReadError();
         const bySeek = err?.name === 'AbortError' || this.seekTo !== undefined || gen !== this.generation;
         if (!bySeek && ++this.readErrors > 3) throw err;
         if (!bySeek) await sleep(1000);
