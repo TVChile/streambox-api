@@ -62,12 +62,17 @@ async function route(req, c) {
   if (path === '/v1/internal/verify') {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     const body = await req.json();
-    return json(await verifyLocal(c, body.items || [], Boolean(body.fast)));
+    return json(await verifyLocal(c, body.items || []));
   }
   // Una vuelta de verificación a pedido (la misma del cron), para la primera pasada del catálogo
   if (path === '/v1/internal/verify-pass') {
     if (!c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     return json(await verifyStep(c));
+  }
+  // Un paso del índice a pedido (el mismo del cron): recorre catálogos y marca lo de Nuve+ (verify.js)
+  if (path === '/v1/internal/crawl') {
+    if (!c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    return json(await crawlStep(c, await readState(c.db)));
   }
 
   // Clave opcional: cabecera X-Api-Key o ?key=
@@ -111,7 +116,7 @@ async function route(req, c) {
     const needsLive = local.results.length < LIVE_MIN_RESULTS || local.partial;
     const more = needsLive || pending.length > 0;
     const complete = async () => {
-      const [verified, live] = await Promise.all([verifyMany(c, pending, { batch: 2, waitMs: VERIFY_WAIT_MS, fast: true }), needsLive ? liveSearch(c, query, type).catch(() => []) : []]);
+      const [verified, live] = await Promise.all([verifyMany(c, pending, { batch: 2, waitMs: VERIFY_WAIT_MS }), needsLive ? liveSearch(c, query, type).catch(() => []) : []]);
       // Lo del índice en su orden (ya pondera la popularidad), con lo recién verificado en su lugar
       const index = only ? found.results.filter((r) => st.get(k(r))?.ok === 1 || verified.get(k(r)) === 1) : found.results;
       if (!needsLive) return index;

@@ -3,14 +3,15 @@
 // buscadores de las fuentes (Addon Latam: nombres en español y lo que tiene).
 //   - Solo se muestra lo que se puede reproducir: cada candidato sin verificar se verifica ahora mismo, en
 //     paralelo (verify.js, llamadas del Worker a sí mismo). Lo que funciona entra al catálogo; lo demás no se
-//     muestra. Nunca se gastan reproducciones (de Nuve+ basta con que lo liste).
+//     muestra. Lo que encuentra el buscador de Nuve+ entra directo (sus enlaces siempre funcionan). Nunca se
+//     gastan reproducciones ni se le pide a Nuve+ nada más que la búsqueda.
 // Coste por búsqueda nueva: hasta 2 subpeticiones a Cinemeta + 2 por fuente con buscador + 1+4 a TMDB + hasta
 // 6 llamadas de verificación (cada una con su propio cupo), con tope de LIVE_DEADLINE_MS para las búsquedas.
 // Resultados en memoria; en D1 solo se escriben los títulos nuevos que funcionan y su verificación.
 import { getPools } from './accounts.js';
-import { cinemetaPage, searchCatalogs, tmdbGet, toItem } from './catalog.js';
+import { addTitles, cinemetaPage, searchCatalogs, tmdbGet, toItem } from './catalog.js';
 import { normalize, STOP } from './text.js';
-import { playable, statuses, verifyMany } from './verify.js';
+import { isTrusted, playable, statuses, trust, verifyMany } from './verify.js';
 
 export const LIVE_MIN_RESULTS = 8; // con menos resultados locales, se busca en vivo
 const LIVE_MIN_CHARS = 3; // no se busca en vivo por cada letra que se escribe
@@ -55,7 +56,8 @@ export async function liveSearch(c, q, type) {
       .filter((cat) => types.includes(cat.type))
       .map(async (cat) => {
         const { data } = await pool.request(`/catalog/${cat.type}/${encodeURIComponent(cat.id)}/search=${term}.json`, undefined, LIVE_TIMEOUT_MS);
-        return (data.metas || []).filter((m) => m.id && m.name).map((m) => toItem({ ...m, type: cat.type }));
+        const trusted = isTrusted(c, pool.id); // lo que encuentra Nuve+ se puede reproducir (verify.js)
+        return (data.metas || []).filter((m) => m.id && m.name).map((m) => ({ ...toItem({ ...m, type: cat.type }), trusted }));
       }),
   );
   const within = (p) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error('tiempo de espera agotado')), LIVE_TIMEOUT_MS))]);
@@ -78,14 +80,19 @@ export async function liveSearch(c, q, type) {
   });
   // Solo se muestra lo que se puede reproducir: lo ya verificado al instante y el resto se verifica ahora, todo
   // en paralelo (verify.js). Lo que funciona entra al catálogo; lo que no, no se muestra.
+  const sure = candidates.filter((i) => i.trusted);
+  if (sure.length) {
+    await addTitles(c, sure);
+    await trust(c, sure);
+  }
   const st = await statuses(c, candidates);
-  const unknown = candidates.filter((i) => !st.get(`${i.type}:${i.id}`)?.checked).slice(0, MAX_VERIFY);
-  const verified = await verifyMany(c, unknown, { batch: 2, waitMs: VERIFY_WAIT_MS, fast: true });
+  const unknown = candidates.filter((i) => !i.trusted && !st.get(`${i.type}:${i.id}`)?.checked).slice(0, MAX_VERIFY);
+  const verified = await verifyMany(c, unknown, { batch: 2, waitMs: VERIFY_WAIT_MS });
   if (verified.size < unknown.length) cut = true; // alguno se sigue verificando: se vuelve a buscar pronto
   const items = candidates.filter((i) => {
     const k = `${i.type}:${i.id}`;
-    return verified.has(k) ? verified.get(k) === 1 : st.get(k)?.ok === 1;
-  });
+    return i.trusted || (verified.has(k) ? verified.get(k) === 1 : st.get(k)?.ok === 1);
+  }).map(({ trusted, ...i }) => i);
   if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
   memo.set(key, { at: Date.now() - (cut ? MEMO_MS - 2 * 60000 : 0), items });
   return items;

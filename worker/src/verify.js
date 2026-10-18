@@ -1,11 +1,13 @@
 // Solo se muestra lo que se puede reproducir: un título aparece en el catálogo, las filas y la búsqueda
 // únicamente si está verificado (titles.ok = 1). Lo que no se verificó todavía no se muestra nunca.
 //
-// Cómo se verifica un título (en series, su 1.er episodio), sin gastar reproducciones:
+// Fuentes de confianza (QUICK_CHECK_ADDONS, Nuve+: sus enlaces siempre funcionan salvo por el límite): lo que
+// está en su catálogo o sale en su buscador se marca reproducible directo (trust), sin pedirle nada por título.
+// Así no se gasta su cupo de peticiones, que es de los play. La verificación nunca toca esos títulos.
+//
+// Los demás (en series, su 1.er episodio) se verifican sin gastar reproducciones:
 //   - Fuentes sin límite (Addon Latam…): se pide su lista y 1 byte de sus 3 mejores enlaces. Funciona si alguno
 //     responde con video (de paso se guarda su enlace fijo, como harvest.js).
-//   - Fuentes con límite (Nuve+): basta con que lo listen (sus enlaces funcionan salvo por el límite, y
-//     verificarlos gastaría reproducciones).
 //   - Si una fuente no respondió (red, tiempo agotado), el resultado es "no se sabe": no se oculta un título
 //     bueno por una fuente lenta; se reintenta en RETRY_MS.
 //
@@ -21,7 +23,9 @@ import { describe, permanentUrl, saveLink } from './streams.js';
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
 export const RECHECK_MS = 7 * 24 * 3600 * 1000; // cada cuánto se vuelve a verificar un título
-const RETRY_MS = 12 * 3600 * 1000; // "no se sabe": se reintenta antes
+const RETRY_MS = 3600 * 1000; // "no se sabe": se reintenta en 1-2 h (al azar: no todos juntos)
+// "Verificado" para siempre: los de fuentes de confianza (la verificación periódica nunca los toma)
+const TRUSTED = 8e15;
 const MEMO_MS = 10 * 60 * 1000;
 const MEMO_MAX = 20000;
 const memo = new Map(); // "tipo:id" -> { ok, checked, at } (memoria de la instancia)
@@ -69,6 +73,22 @@ export async function playable(c, items) {
 
 // ---------- Guardar el estado ----------
 
+// Títulos de una fuente de confianza (catálogo o buscador de Nuve+): reproducibles sin verificar. Escribe solo
+// los que cambian (los que ya estaban marcados no gastan escrituras).
+export async function trust(c, items) {
+  if (!items.length) return;
+  await c.db.batch(
+    items.map((i) =>
+      c.db
+        .prepare('UPDATE titles SET ok = 1, checked = ? WHERE type = ? AND id = ? AND (ok != 1 OR checked != ?)')
+        .bind(TRUSTED, i.type, i.id, TRUSTED),
+    ),
+  );
+  for (const i of items) remember(keyOf(i), 1, TRUSTED);
+}
+
+export const isTrusted = (c, poolId) => c.cfg.quickCheckAddons.includes(poolId);
+
 // Un play confirmó que funciona (ok 1) o que todos sus enlaces fallan (ok 0). Escribe solo si cambia.
 export async function setPlayable(c, type, id, ok) {
   const key = `${type}:${id}`;
@@ -85,7 +105,7 @@ async function saveResults(c, results) {
   if (fresh.length) await addTitles(c, fresh.map(({ item: i }) => ({ type: i.type, id: i.id, title: i.title, year: i.year ?? null, poster: i.poster ?? null })));
   const stmts = results.map(({ item, ok }) =>
     ok === null
-      ? c.db.prepare('UPDATE titles SET checked = ? WHERE type = ? AND id = ?').bind(now - RECHECK_MS + RETRY_MS, item.type, item.id)
+      ? c.db.prepare('UPDATE titles SET checked = ? WHERE type = ? AND id = ?').bind(Math.round(now - RECHECK_MS + RETRY_MS * (1 + Math.random())), item.type, item.id)
       : c.db.prepare('UPDATE titles SET ok = ?, checked = ? WHERE type = ? AND id = ?').bind(ok, now, item.type, item.id),
   );
   if (stmts.length) await c.db.batch(stmts);
@@ -114,10 +134,8 @@ function firstOk(promises) {
 }
 
 // 1 = se puede reproducir, 0 = no (todos sus enlaces fallan o nadie lo tiene), null = no se sabe.
-//   fast (búsqueda): todas las fuentes a la vez; responde con la primera que confirme (lo que Nuve+ lista, en
-//   ~1 s). Sin fast (pasada del catálogo): primero las sin límite y Nuve+ solo si hace falta, para no gastar el
-//   cupo de peticiones de sus cuentas en miles de títulos (lo necesitan los play).
-async function checkOne(c, pools, item, fast = false) {
+// Solo fuentes sin límite, todas a la vez; responde con la primera que confirme.
+async function checkOne(c, pools, item) {
   const { type, id } = item;
   const streamId = type === 'series' ? `${id}:1:1` : id;
   const path = `/stream/${type}/${encodeURIComponent(streamId)}.json`;
@@ -151,35 +169,17 @@ async function checkOne(c, pools, item, fast = false) {
     }
     return checks.some((x) => x.error || /^HTTP 5/.test(x.reason || '')) ? null : 0;
   };
-  // Con límite (Nuve+): basta con que lo liste (verificar gastaría reproducciones)
-  const listed = async (pool) => {
-    if (!pool.available) return null;
-    try {
-      const { data } = await pool.request(path, undefined, c.cfg.listTimeoutMs);
-      return (data.streams || []).some((s) => s.url) ? 1 : 0;
-    } catch {
-      return null;
-    }
-  };
-  const mine = pools.filter((p) => p.supports('stream', type, id));
-  const run = (list) => list.map((p) => (limited(p) ? listed(p) : free(p)).catch(() => null));
-  const settle = async (tasks) => {
-    const { index, checks } = await firstOk(tasks.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
-    return index >= 0 ? 1 : checks.some((x) => x.value === null) ? null : 0;
-  };
-  if (fast) return settle(run(mine));
-  const first = await settle(run(mine.filter((p) => !limited(p))));
-  if (first === 1) return 1;
-  const second = await settle(run(mine.filter(limited)));
-  if (second === 1) return 1;
-  return first === null || second === null ? null : 0;
+  // Nunca se le pide nada a las fuentes con límite (Nuve+): sus títulos se marcan con trust()
+  const tasks = pools.filter((p) => !limited(p) && p.supports('stream', type, id)).map((p) => free(p).catch(() => null));
+  const { index, checks } = await firstOk(tasks.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
+  return index >= 0 ? 1 : checks.some((x) => x.value === null) ? null : 0;
 }
 
 // Verifica hasta BATCH títulos en esta invocación y guarda el resultado
-export async function verifyLocal(c, items, fast = false) {
+export async function verifyLocal(c, items) {
   const pools = await getPools(c);
   const results = await Promise.all(
-    items.slice(0, BATCH).map(async (item) => ({ item, ok: await checkOne(c, pools, item, fast).catch(() => null) })),
+    items.slice(0, BATCH).map(async (item) => ({ item, ok: await checkOne(c, pools, item).catch(() => null) })),
   );
   await saveResults(c, results);
   return results.map(({ item, ok }) => ({ type: item.type, id: item.id, ok }));
@@ -190,7 +190,7 @@ export async function verifyLocal(c, items, fast = false) {
 //   batch: títulos por llamada (en la búsqueda, pocos: uno lento no atrasa a los demás).
 //   waitMs: responde con lo que haya terminado a ese tiempo (lo que se puede reproducir responde rápido; lo
 //   que tarda suele ser un servidor caído); lo demás sigue verificándose en segundo plano y queda guardado.
-export async function verifyMany(c, items, { batch = BATCH, waitMs = 0, fast = false } = {}) {
+export async function verifyMany(c, items, { batch = BATCH, waitMs = 0 } = {}) {
   const out = new Map();
   if (!items.length) return out;
   const chunks = [];
@@ -198,12 +198,12 @@ export async function verifyMany(c, items, { batch = BATCH, waitMs = 0, fast = f
   const self = c.env.SELF;
   const secret = c.env.INTERNAL_KEY;
   const run = async (chunk, i) => {
-    if (!self || !secret) return i === 0 ? verifyLocal(c, chunk, fast) : [];
+    if (!self || !secret) return i === 0 ? verifyLocal(c, chunk) : [];
     try {
       const res = await self.fetch('https://self/v1/internal/verify', {
         method: 'POST',
         headers: { 'x-internal-key': secret, 'content-type': 'application/json' },
-        body: JSON.stringify({ fast, items: chunk.map(({ type, id, title, year, poster }) => ({ type, id, title, year, poster })) }),
+        body: JSON.stringify({ items: chunk.map(({ type, id, title, year, poster }) => ({ type, id, title, year, poster })) }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();

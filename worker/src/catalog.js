@@ -1,5 +1,6 @@
 import { getPools } from './accounts.js';
 import { searchRow } from './enrich.js';
+import { isTrusted, trust } from './verify.js';
 
 const PAGE_SIZE = 100; // tamaño de página de los addons
 
@@ -189,6 +190,8 @@ export async function crawlStep(c, state) {
       const items = await fetchCatalogPage(t.pool, t.cat, row.skip);
       pages++;
       added += await saveTitles(db, items);
+      // Catálogo de una fuente de confianza (Nuve+): sus títulos se pueden reproducir (verify.js)
+      if (isTrusted(c, t.pool.id)) await trust(c, items);
       row = { ...row, skip: row.skip + PAGE_SIZE, done: items.length < PAGE_SIZE ? 1 : 0 };
       await db
         .prepare('INSERT OR REPLACE INTO crawl (catalog, skip, done) VALUES (?, ?, ?)')

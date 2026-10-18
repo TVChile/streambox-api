@@ -3,6 +3,7 @@ import { sha1 } from './cache.js';
 // Estado compartido por la instancia (gratis) para no leer D1 en cada petición
 const ids = new Map(); // url -> id
 const failures = new Map(); // id -> fallos seguidos (solo memoria: no gasta escrituras)
+const rateLeft = new Map(); // id -> { remaining, until }: peticiones que informa la fuente (memoria)
 let states = { at: 0, rows: new Map() };
 const STATES_MEMO_MS = 15000;
 // Si una cuenta vuelve a avisar límite poco después de salir de una pausa, la fuente sigue limitada
@@ -32,6 +33,12 @@ class Account {
 
   get name() {
     return `${this.manifest?.name || 'Fuente'} · ${this.label || `cuenta ${this.index + 1}`}`;
+  }
+
+  // Peticiones que le quedan según la fuente (Infinity si no informa o ya pasó su ventana)
+  get remaining() {
+    const r = rateLeft.get(this.id);
+    return r && Date.now() < r.until ? r.remaining : Infinity;
   }
 
   get available() {
@@ -86,6 +93,9 @@ class Account {
     const raw = headers.get('ratelimit-remaining') ?? headers.get('x-ratelimit-remaining');
     if (raw === null) return;
     const remaining = Number(raw);
+    // Lo que queda, para que tareas de fondo (verify.js) no se coman el cupo que necesitan los play
+    const resetRaw = Number(headers.get('ratelimit-reset') ?? headers.get('x-ratelimit-reset'));
+    rateLeft.set(this.id, { remaining, until: resetRaw > 1e9 ? resetRaw * 1000 : Date.now() + (resetRaw > 0 ? resetRaw * 1000 : 60000) });
     if (!Number.isFinite(remaining) || remaining > this.c.cfg.rateLimitReserve) return;
     const reset = Number(headers.get('ratelimit-reset') ?? headers.get('x-ratelimit-reset'));
     const resetAt = reset > 1e9 ? reset * 1000 : Date.now() + (reset > 0 ? reset * 1000 : 60000);

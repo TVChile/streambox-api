@@ -1,7 +1,8 @@
 // Descubrimiento (lo hace el cron, de a poco), como Stremio: el catálogo base es lo popular de Cinemeta
 // (todo IMDb). Cada título que aún no está en el catálogo se verifica (verify.js): si se puede reproducir en
 // alguna fuente, entra al catálogo (filas, buscador) ya verificado y, de paso, se guarda su enlace fijo.
-//   - Nunca gasta reproducciones: de las fuentes con límite (Nuve+) basta con que lo listen.
+//   - Nunca gasta reproducciones ni el cupo de peticiones de Nuve+ (solo se verifica con fuentes sin límite;
+//     lo de Nuve+ entra por su catálogo).
 //   - Populares y destacadas, películas y series, alternadas; en series se mira el 1.er episodio.
 //   - discoverPerRun títulos cada discoverEveryMinutes, hasta discoverDepth por tipo; luego espera 7 días.
 // Coste por vuelta: 1 página de Cinemeta (en caché) + 1-2 llamadas de verificación; ~1 lectura por clave por
