@@ -145,7 +145,7 @@ export const searchCatalogs = (pool) =>
 // Estado del índice en una sola lectura (sin el vocabulario, que es grande)
 export async function readState(db) {
   const { results } = await db
-    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover', 'crawl_targets')")
+    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover', 'crawl_targets', 'videoapi_catalog')")
     .all();
   return Object.fromEntries(results.map((r) => [r.key, r.value]));
 }

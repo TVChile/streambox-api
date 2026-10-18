@@ -8,7 +8,7 @@ import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
-import { videoapiStatus } from './videoapi.js';
+import { videoapiCatalogStep, videoapiStatus } from './videoapi.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { playable, QUICK_CHECK_MS, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
@@ -237,6 +237,12 @@ export default {
     // esta vuelta (sus llamadas a sí mismo usan el cupo de subpeticiones de la invocación)
     const verified = result.pages ? { skipped: 'indexando' } : await verifyStep(c).catch((err) => ({ error: err.message }));
     if (!verified.skipped) console.log('[verificación]', JSON.stringify(verified));
+    // videoapi.la (no es un addon Stremio): su catálogo, 1 página por vuelta (~31 subpeticiones contando sus
+    // llamadas de verificación; con la verificación del cron, ~33 de 50). No corre mientras se indexa.
+    if (!result.pages) {
+      const vc = await videoapiCatalogStep(c, state).catch((err) => ({ error: err.message }));
+      if (!vc.skipped) console.log('[videoapi.la]', JSON.stringify(vc));
+    }
     if (!result.pages && verified.skipped) {
       // discover.js: títulos populares de Cinemeta que tiene alguna fuente sin límite entran al catálogo.
       // harvest.js: enlaces fijos de a poco, aunque nadie los haya reproducido.
