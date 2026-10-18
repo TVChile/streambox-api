@@ -17,7 +17,8 @@ import { normalize } from './text.js';
 
 export const LIVE_MIN_RESULTS = 8; // con menos resultados locales, se busca en vivo
 const LIVE_MIN_CHARS = 3; // no se busca en vivo por cada letra que se escribe
-const LIVE_TIMEOUT_MS = 4000;
+const LIVE_TIMEOUT_MS = 3000; // por consulta
+const LIVE_DEADLINE_MS = 5000; // tope de toda la búsqueda en vivo
 const MEMO_MS = 30 * 60 * 1000;
 const MEMO_MAX = 300;
 const memo = new Map();
@@ -88,31 +89,30 @@ export async function liveSearch(c, q, type) {
         return (data.metas || []).filter((m) => m.id && m.name).map((m) => toItem({ ...m, type: cat.type }));
       }),
   );
-  const fromCinemeta = types.map((t) =>
-    Promise.race([
-      cinemetaPage(c, t, 'top', 0, `search=${term}`),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('tiempo de espera agotado')), LIVE_TIMEOUT_MS)),
-    ]),
-  );
-  const fromTmdb = [
-    Promise.race([
-      tmdbSearch(c, text, types),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('tiempo de espera agotado')), LIVE_TIMEOUT_MS)),
-    ]),
-  ];
-  const settled = async (list) => (await Promise.allSettled(list)).flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
-  const [source, cinemetaAll, tmdbAll] = await Promise.all([settled(fromSources), settled(fromCinemeta), settled(fromTmdb)]);
-
-  // De TMDB (nombres en latino) y Cinemeta, solo lo que alguna fuente sin límite tiene (los primeros
-  // CHECK_TOP, en paralelo). TMDB va primero: sus títulos son los mismos que muestran las fichas.
-  const inSource = new Set(source.map((i) => `${i.type}:${i.id}`));
+  // Cada resultado de TMDB/Cinemeta se comprueba apenas llega (sin esperar a los demás buscadores), y todo
+  // tiene un tope común de LIVE_DEADLINE_MS: lo que no llegó a tiempo no se muestra en esta búsqueda.
   const free = pools.filter((p) => !c.cfg.playLimitedAddons.includes(p.id));
-  const seenCand = new Set(inSource);
-  const candidates = [...tmdbAll, ...cinemetaAll]
-    .filter((i) => /^tt\d+$/.test(i.id) && !seenCand.has(`${i.type}:${i.id}`) && seenCand.add(`${i.type}:${i.id}`))
-    .slice(0, CHECK_TOP);
-  const checks = free.length ? await Promise.all(candidates.map((i) => hasLinks(c, free, i))) : [];
-  const cinemeta = candidates.filter((_, k) => checks[k]);
+  const claimed = new Set();
+  const checkAll = (list, max) =>
+    Promise.all(
+      list
+        .filter((i) => /^tt\d+$/.test(i.id) && !claimed.has(`${i.type}:${i.id}`) && claimed.add(`${i.type}:${i.id}`))
+        .slice(0, max)
+        .map(async (i) => (free.length && (await hasLinks(c, free, i)) ? i : null)),
+    );
+  const within = (p) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error('tiempo de espera agotado')), LIVE_TIMEOUT_MS))]);
+  // TMDB primero (sus títulos son los mismos que muestran las fichas): hasta 4; Cinemeta: hasta 3
+  const tmdbChecked = within(tmdbSearch(c, text, types)).then((list) => checkAll(list, TMDB_TOP));
+  const cineChecked = Promise.allSettled(types.map((t) => within(cinemetaPage(c, t, 'top', 0, `search=${term}`)))).then((r) =>
+    checkAll(r.flatMap((x) => (x.status === 'fulfilled' ? x.value : [])), CHECK_TOP - TMDB_TOP + 1),
+  );
+  const settled = async (list) => (await Promise.allSettled(list)).flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+  let cut = false; // si el tope cortó algo, el resultado se recuerda poco tiempo (está incompleto)
+  const deadline = new Promise((r) => setTimeout(r, LIVE_DEADLINE_MS));
+  const capped = (p) => Promise.race([p.catch(() => []), deadline.then(() => ((cut = true), []))]);
+  const [source, tmdbOk, cineOk] = await Promise.all([capped(settled(fromSources)), capped(tmdbChecked), capped(cineChecked)]);
+  const inSource = new Set(source.map((i) => `${i.type}:${i.id}`));
+  const cinemeta = [...tmdbOk, ...cineOk].filter((i) => i && !inSource.has(`${i.type}:${i.id}`));
 
   // Lo que tiene una fuente entra al catálogo (en segundo plano: el usuario no espera por las escrituras)
   if (source.length || cinemeta.length) c.ctx.waitUntil(addTitles(c, [...source, ...cinemeta]).catch(() => {}));
@@ -126,6 +126,6 @@ export async function liveSearch(c, q, type) {
     return true;
   });
   if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
-  memo.set(key, { at: Date.now(), items });
+  memo.set(key, { at: Date.now() - (cut ? MEMO_MS - 2 * 60000 : 0), items });
   return items;
 }
