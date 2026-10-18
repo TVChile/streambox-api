@@ -207,7 +207,8 @@ async function probe(c, stream, titleKey, quick = false, light = false) {
 
 // Para la cosecha de enlaces fijos: sin caché y sin gastar más que 1 byte del video
 export function lightCheck(c, stream) {
-  return probe(c, stream, null, false, true).catch((err) => ({ ok: false, reason: err.message }));
+  // error: no se pudo saber (red, tiempo agotado): no significa que el enlace esté caído
+  return probe(c, stream, null, false, true).catch((err) => ({ ok: false, error: true, reason: err.message }));
 }
 
 export async function isDecoyFp(db, fp) {

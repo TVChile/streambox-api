@@ -1,16 +1,14 @@
 // Descubrimiento (lo hace el cron, de a poco), como Stremio: el catálogo base es lo popular de Cinemeta
-// (todo IMDb). Para cada título que aún no está en el catálogo, se pregunta a las fuentes sin límite de
-// reproducciones (Addon Latam…) si tienen enlaces. Si alguna lo tiene, entra al catálogo (filas, buscador)
-// y, de paso, se guarda su enlace fijo (saved_links) si lo hay.
-//   - Nunca se pregunta a fuentes con límite (PLAY_LIMITED_ADDONS): no gasta reproducciones.
-//   - Populares y destacadas, películas y series, alternadas; en series se pregunta por el 1.er episodio.
+// (todo IMDb). Cada título que aún no está en el catálogo se verifica (verify.js): si se puede reproducir en
+// alguna fuente, entra al catálogo (filas, buscador) ya verificado y, de paso, se guarda su enlace fijo.
+//   - Nunca gasta reproducciones: de las fuentes con límite (Nuve+) basta con que lo listen.
+//   - Populares y destacadas, películas y series, alternadas; en series se mira el 1.er episodio.
 //   - discoverPerRun títulos cada discoverEveryMinutes, hasta discoverDepth por tipo; luego espera 7 días.
-// Coste por vuelta: 1 página de Cinemeta (en caché) + hasta discoverPerRun listas y 2 verificaciones de
-// 1 byte por título encontrado; ~1 lectura por clave por título; escrituras solo por títulos nuevos.
+// Coste por vuelta: 1 página de Cinemeta (en caché) + 1-2 llamadas de verificación; ~1 lectura por clave por
+// título; escrituras solo por títulos nuevos que funcionan.
 import { getPools } from './accounts.js';
-import { addTitles, cinemetaPage, inCatalog } from './catalog.js';
-import { lightCheck } from './health.js';
-import { describe, permanentUrl, saveLink } from './streams.js';
+import { cinemetaPage, inCatalog } from './catalog.js';
+import { verifyMany } from './verify.js';
 
 const PASS_EVERY_MS = 7 * 24 * 3600 * 1000;
 const PAGE = 100;
@@ -54,40 +52,10 @@ export async function discoverStep(c, state) {
   const known = new Set((await inCatalog(db, type, slice)).map((i) => i.id));
   const fresh = slice.filter((i) => !known.has(i.id));
 
-  // Cada título nuevo: ¿lo tiene alguna fuente sin límite? (en paralelo)
-  const found = (
-    await Promise.all(
-      fresh.map(async (item) => {
-        const streamId = type === 'series' ? `${item.id}:1:1` : item.id;
-        for (const pool of pools.filter((p) => p.supports('stream', type, item.id))) {
-          let streams = [];
-          try {
-            ({ streams = [] } = (await pool.request(`/stream/${type}/${encodeURIComponent(streamId)}.json`, undefined, cfg.listTimeoutMs)).data);
-          } catch {
-            continue;
-          }
-          const usable = streams.filter((s) => s.url);
-          if (!usable.length) continue;
-          // De paso, su enlace fijo (los 2 mejores, verificación de 1 byte)
-          const best = usable
-            .filter((s) => !s.behaviorHints?.proxyHeaders)
-            .map((stream) => ({ stream, info: describe(stream) }))
-            .sort((a, b) => b.info.quality - a.info.quality)
-            .slice(0, 2);
-          for (const s of best) {
-            const check = await lightCheck(c, s.stream);
-            if (check.ok && permanentUrl(check.finalUrl, pool.accounts[0].baseUrl)) {
-              await saveLink(c, `${type}:${streamId}`, check.finalUrl, pool.id, s);
-              break;
-            }
-          }
-          return item;
-        }
-        return null;
-      }),
-    )
-  ).filter(Boolean);
-  const added = found.length ? await addTitles(c, found) : 0;
+  // Cada título nuevo se verifica (verify.js, en paralelo): solo entra al catálogo si se puede reproducir
+  const verified = await verifyMany(c, fresh);
+  const found = fresh.filter((i) => verified.get(`${i.type}:${i.id}`) === 1);
+  const added = found.length; // verify.js ya los agregó
 
   const next = pos + slice.length;
   // Página corta o vacía: Cinemeta no tiene más de este tipo

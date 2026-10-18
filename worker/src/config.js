@@ -46,6 +46,8 @@ export function getConfig(env) {
     // Fuentes que solo se recorren buscando (Addon Latam): 1 búsqueda cada N min (~200 títulos, ~700 escrituras)
     // Addons cuyas cuentas tienen límite de reproducciones (cada verificación gasta una): solo se
     // verifican al tocar Reproducir. Los demás (Addon Latam) sirven de respaldo verificado por adelantado.
+    // Solo se muestra lo verificado como reproducible (verify.js). "0" lo apaga (muestra todo el catálogo).
+    onlyPlayable: (env.ONLY_PLAYABLE ?? '1') !== '0',
     playLimitedAddons: String(env.PLAY_LIMITED_ADDONS ?? 'app.nuvehub.plus').split(',').map((s) => s.trim()).filter(Boolean),
     // Addons cuyos enlaces siempre funcionan salvo por el límite: la verificación solo mira la respuesta de
     // la fuente (límite o redirección al video), sin descargar nada del servidor del video.

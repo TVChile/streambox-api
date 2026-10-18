@@ -1,6 +1,6 @@
 import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp } from './health.js';
-import { markAlive, markDead } from './dead.js';
+import { setPlayable } from './verify.js';
 
 // ---------- Datos del stream a partir de su texto ----------
 
@@ -305,8 +305,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
   const pools = await getPools(c);
   const rounds = 1 + pools.reduce((n, p) => n + p.accounts.length, 0);
-  // Las películas y el 1.er episodio de una serie (lo que mira la búsqueda) recuerdan si no queda ningún
-  // enlace que funcione, para no mostrarlos (ver dead.js)
+  // Las películas y el 1.er episodio de una serie (lo que se verifica) actualizan si se pueden reproducir: si
+  // no queda ningún enlace que funcione, el título deja de mostrarse al instante (ver verify.js)
   const deadKey = type === 'movie' ? id : /:1:1$/.test(id) ? id.slice(0, -4) : null;
   let tried = [];
   const free = () => pools.reduce((n, p) => n + p.accounts.filter((a) => a.available).length, 0);
@@ -321,7 +321,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
-    if (chosen && deadKey) c.ctx.waitUntil(markAlive(c, type, deadKey).catch(() => {}));
+    if (chosen && deadKey) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1).catch(() => {}));
     if (chosen) {
       const media = chosen.check.media || null;
       return {
@@ -361,7 +361,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
   // Todos sus enlaces probados y fallidos, con sus fuentes disponibles (no es un límite de cuentas) y habiendo
   // enlaces (una lista vacía puede ser una fuente que no respondió): el título se oculta por un tiempo
   if (deadKey && attempt === 0 && tried.length && tried.every((s) => s.src.available && s.check && !s.check.ok)) {
-    c.ctx.waitUntil(markDead(c, type, deadKey).catch(() => {}));
+    c.ctx.waitUntil(setPlayable(c, type, deadKey, 0).catch(() => {}));
   }
   return null;
 }

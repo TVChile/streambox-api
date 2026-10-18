@@ -3,13 +3,13 @@ import { createCache } from './cache.js';
 import { getPools } from './accounts.js';
 import { catalogList, getCatalogPage, getHome, getDetails, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
-import { liveSearch, LIVE_MIN_RESULTS, rankByTitle } from './live.js';
+import { liveSearch, LIVE_MIN_RESULTS, rankByTitle, VERIFY_WAIT_MS } from './live.js';
 import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
 import { mediaPath, proxyMedia } from './media.js';
-import { alive } from './dead.js';
+import { playable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
@@ -57,6 +57,19 @@ async function route(req, c) {
     return proxyMedia(c.env, req, m[1], m[2], CORS);
   }
 
+  // Verificación interna (verify.js): el Worker se llama a sí mismo por el service binding SELF. Solo con la
+  // clave interna (secreto INTERNAL_KEY), que nunca sale del Worker.
+  if (path === '/v1/internal/verify') {
+    if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    const body = await req.json();
+    return json(await verifyLocal(c, body.items || [], Boolean(body.fast)));
+  }
+  // Una vuelta de verificación a pedido (la misma del cron), para la primera pasada del catálogo
+  if (path === '/v1/internal/verify-pass') {
+    if (!c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    return json(await verifyStep(c));
+  }
+
   // Clave opcional: cabecera X-Api-Key o ?key=
   if (c.cfg.apiKey && req.headers.get('x-api-key') !== c.cfg.apiKey && q.get('key') !== c.cfg.apiKey) {
     return fail(401, 'unauthorized', 'API key inválida');
@@ -69,8 +82,8 @@ async function route(req, c) {
 
   if (path === '/v1/home') {
     const rows = await getHome(c, Math.min(50, Number(q.get('limit')) || 20));
-    // Sin los títulos cuyos enlaces están todos caídos (dead.js)
-    const live = await Promise.all(rows.map(async (r) => ({ ...r, items: await alive(c, r.items) })));
+    // Solo lo que se puede reproducir (verify.js)
+    const live = await Promise.all(rows.map(async (r) => ({ ...r, items: await playable(c, r.items) })));
     return json({ rows: live.filter((r) => r.items.length) }, 200, 300);
   }
 
@@ -78,7 +91,7 @@ async function route(req, c) {
 
   if ((m = /^\/v1\/catalogs\/([^/]+)$/.exec(path))) {
     const page = await getCatalogPage(c, decodeURIComponent(m[1]), Number(q.get('page')) || 1);
-    return page ? json({ ...page, items: await alive(c, page.items) }, 200, 600) : fail(404, 'not_found', 'Catálogo no encontrado');
+    return page ? json({ ...page, items: await playable(c, page.items) }, 200, 600) : fail(404, 'not_found', 'Catálogo no encontrado');
   }
 
   if (path === '/v1/search') {
@@ -86,13 +99,24 @@ async function route(req, c) {
     const limit = Math.min(100, Number(q.get('limit')) || 30);
     const query = q.get('q') || '';
     const found = await search(c, query, { type, limit });
-    const local = { ...found, results: await alive(c, found.results) }; // sin los que no tienen enlaces que funcionen
+    // Solo lo que se puede reproducir (verify.js): lo ya verificado sale al instante; lo que nunca se verificó
+    // se verifica ahora (en paralelo) y se agrega solo si funciona
+    const k = (r) => `${r.type}:${r.id}`;
+    const st = await statuses(c, found.results);
+    const only = c.cfg.onlyPlayable;
+    const local = { ...found, results: only ? found.results.filter((r) => st.get(k(r))?.ok === 1) : found.results };
+    const pending = only ? found.results.filter((r) => !st.get(k(r))?.checked).slice(0, 20) : [];
     // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta, TMDB y las fuentes (como
     // Stremio)
     const needsLive = local.results.length < LIVE_MIN_RESULTS || local.partial;
-    const liveExtra = async () => {
-      const seen = new Set(local.results.map((r) => `${r.type}:${r.id}`));
-      return alive(c, (await liveSearch(c, query, type)).filter((r) => !seen.has(`${r.type}:${r.id}`)));
+    const more = needsLive || pending.length > 0;
+    const complete = async () => {
+      const [verified, live] = await Promise.all([verifyMany(c, pending, { batch: 2, waitMs: VERIFY_WAIT_MS, fast: true }), needsLive ? liveSearch(c, query, type).catch(() => []) : []]);
+      // Lo del índice en su orden (ya pondera la popularidad), con lo recién verificado en su lugar
+      const index = only ? found.results.filter((r) => st.get(k(r))?.ok === 1 || verified.get(k(r)) === 1) : found.results;
+      if (!needsLive) return index;
+      const seen = new Set(index.map(k));
+      return rankByTitle(local.corrected || query, [...index, ...live.filter((r) => !seen.has(k(r)))]).slice(0, limit);
     };
     // stream=1 (la web): en la misma petición, primero lo del índice (al instante) y luego, en otra línea, lo
     // de la búsqueda en vivo. Sin stream=1 (apps): todo junto en un JSON, como siempre.
@@ -102,13 +126,10 @@ async function route(req, c) {
       const line = (obj) => out.write(new TextEncoder().encode(`${JSON.stringify(obj)}\n`));
       c.ctx.waitUntil(
         (async () => {
-          await line({ query, corrected: local.corrected, results: local.results, more: needsLive });
-          // Segunda parte: TODOS los resultados ya ordenados por parecido (lo de la búsqueda en vivo puede
+          await line({ query, corrected: local.corrected, results: local.results, more });
+          // Segunda parte: TODOS los resultados (lo recién verificado y lo de la búsqueda en vivo, que puede
           // parecerse más que lo del índice); la web reemplaza la lista
-          if (needsLive) {
-            const live = await liveExtra().catch(() => []);
-            await line({ more: false, replace: true, results: rankByTitle(local.corrected || query, [...local.results, ...live]).slice(0, limit) });
-          }
+          if (more) await line({ more: false, replace: true, results: await complete().catch(() => local.results) });
           await out.close();
         })().catch(() => out.abort()),
       );
@@ -116,8 +137,7 @@ async function route(req, c) {
         headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
       });
     }
-    let results = local.results;
-    if (needsLive) results = rankByTitle(local.corrected || query, [...results, ...(await liveExtra())]).slice(0, limit);
+    const results = more ? await complete().catch(() => local.results) : local.results;
     return json({ query, corrected: local.corrected, results }, 200, 300);
   }
 
@@ -195,7 +215,11 @@ export default {
     }
     // Descubrimiento y cosecha se turnan entre vueltas y no corren mientras se indexa el catálogo:
     // así una vuelta del cron nunca se acerca a las 50 subpeticiones
-    if (!result.pages) {
+    // Verificación (verify.js): lo nunca verificado o vencido, en paralelo. Mientras tenga trabajo, va sola en
+    // esta vuelta (sus llamadas a sí mismo usan el cupo de subpeticiones de la invocación)
+    const verified = result.pages ? { skipped: 'indexando' } : await verifyStep(c).catch((err) => ({ error: err.message }));
+    if (!verified.skipped) console.log('[verificación]', JSON.stringify(verified));
+    if (!result.pages && verified.skipped) {
       // discover.js: títulos populares de Cinemeta que tiene alguna fuente sin límite entran al catálogo.
       // harvest.js: enlaces fijos de a poco, aunque nadie los haya reproducido.
       // Va primero el que lleva más tiempo sin correr; si no le toca, el otro.
