@@ -69,7 +69,9 @@ function totalSize(res) {
 
 // Verifica que el enlace da video real: sigue redirecciones a mano (para detectar avisos de límite),
 // pide solo 4 KB y revisa tipo, tamaño y huella del archivo.
-async function probe(c, stream, titleKey) {
+// quick (fuentes cuyos enlaces siempre funcionan salvo por el límite, como Nuve+): basta con lo que responde
+// la fuente. Si no avisa límite y redirige a otro servidor, ese es el video: no se descarga nada de él.
+async function probe(c, stream, titleKey, quick = false) {
   const { cfg, db } = c;
   const started = Date.now();
   const headers = {
@@ -97,6 +99,9 @@ async function probe(c, stream, titleKey) {
       res.body?.cancel().catch(() => {});
       const next = new URL(res.headers.get('location'), url);
       if (DECOY_PATH.test(next.pathname)) return limitedResult(cfg, 'redirige a un video de aviso', res, next);
+      if (quick && next.host !== new URL(stream.url).host) {
+        return { ok: true, quick: true, latencyMs: Date.now() - started, contentType: null, finalUrl: next.href };
+      }
       if (hop >= MAX_HOPS) return { ok: false, reason: 'demasiadas redirecciones' };
       url = next.href;
       continue;
@@ -180,7 +185,7 @@ export async function isDecoyFp(db, fp) {
 }
 
 // Verificación con caché. shouldRun se evalúa justo antes de verificar (ej. cuenta en pausa).
-export async function checkStream(c, stream, { force = false, titleKey, shouldRun } = {}) {
+export async function checkStream(c, stream, { force = false, titleKey, shouldRun, quick = false } = {}) {
   if (!stream.url) return { ok: false, reason: 'sin enlace HTTP' };
   const key = `check:${(await sha1(stream.url)).slice(0, 24)}`;
   if (!force) {
@@ -191,7 +196,7 @@ export async function checkStream(c, stream, { force = false, titleKey, shouldRu
 
   const job = (async () => {
     if (shouldRun && !shouldRun()) return { ok: false, skipped: true, reason: 'cuenta en pausa, no se verificó' };
-    const result = await probe(c, stream, titleKey).catch((err) => ({
+    const result = await probe(c, stream, titleKey, quick).catch((err) => ({
       ok: false,
       reason: err.name === 'TimeoutError' ? 'tiempo de espera agotado' : err.message,
     }));

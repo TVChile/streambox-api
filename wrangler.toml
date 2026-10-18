@@ -48,6 +48,9 @@ SEARCH_CRAWL_MINUTES = "60"
 # Addons (id del manifest) cuyas cuentas tienen límite de reproducciones: solo se verifican al tocar
 # Reproducir. Los demás se usan de respaldo ya verificado (al quedarse en la ficha).
 PLAY_LIMITED_ADDONS = "app.nuvehub.plus"
+# Addons cuyos enlaces siempre funcionan salvo por el límite: se verifica solo su respuesta (límite o
+# redirección al video), sin descargar nada del servidor del video. Más rápido.
+QUICK_CHECK_ADDONS = "app.nuvehub.plus"
 METADATA_URL = "https://v3-cinemeta.strem.io"
 # Fichas en español latino: título, sinopsis, géneros y capítulos desde TMDB (secreto TMDB_API_KEY).
 # 1-2 subpeticiones más por ficha no cacheada (6 h). Sin la clave, solo Cinemeta (inglés).

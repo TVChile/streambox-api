@@ -47,6 +47,9 @@ export function getConfig(env) {
     // Addons cuyas cuentas tienen límite de reproducciones (cada verificación gasta una): solo se
     // verifican al tocar Reproducir. Los demás (Addon Latam) sirven de respaldo verificado por adelantado.
     playLimitedAddons: String(env.PLAY_LIMITED_ADDONS ?? 'app.nuvehub.plus').split(',').map((s) => s.trim()).filter(Boolean),
+    // Addons cuyos enlaces siempre funcionan salvo por el límite: la verificación solo mira la respuesta de
+    // la fuente (límite o redirección al video), sin descargar nada del servidor del video.
+    quickCheckAddons: String(env.QUICK_CHECK_ADDONS ?? 'app.nuvehub.plus').split(',').map((s) => s.trim()).filter(Boolean),
     searchCrawlMinutes: num('SEARCH_CRAWL_MINUTES', 30),
     metadataUrl: String(env.METADATA_URL || 'https://v3-cinemeta.strem.io').replace(/\/$/, ''),
     // Fichas en español latino (TMDB). Sin clave se usan solo los datos en inglés de Cinemeta

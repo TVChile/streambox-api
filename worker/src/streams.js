@@ -97,7 +97,8 @@ export async function prepareLinks(c, type, id) {
 // ---------- Verificación ----------
 
 async function verify(c, s, titleKey, force = false) {
-  const check = await checkStream(c, s.stream, { force, titleKey, shouldRun: () => s.src.available });
+  const quick = c.cfg.quickCheckAddons.includes(s.pool.id);
+  const check = await checkStream(c, s.stream, { force, titleKey, quick, shouldRun: () => s.src.available });
   if (check.limited) s.src.limit(check.resetAt, check.reason);
   else if (check.ok && Date.now() - check.checkedAt < 30000) s.src.recovered(); // verificación recién hecha
   if (!check.skipped) s.check = check;
