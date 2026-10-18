@@ -1,4 +1,5 @@
 import { getPools } from './accounts.js';
+import { searchRow } from './enrich.js';
 
 const PAGE_SIZE = 100; // tamaño de página de los addons
 
@@ -128,8 +129,8 @@ export async function crawlStep(c, state) {
   return { pages, added, complete: allDone };
 }
 
-// Solo escribe los títulos nuevos (INSERT OR IGNORE) y los pone en cola para el buscador:
-// enrich.js les añade títulos alternativos, reparto, géneros y popularidad antes de indexarlos.
+// Solo escribe los títulos nuevos (INSERT OR IGNORE). Cada uno entra al buscador al momento con su
+// título (fila básica) y queda en cola: enrich.js le añade títulos alternativos, reparto, géneros y popularidad.
 async function saveTitles(db, items) {
   if (!items.length) return 0;
   const inserts = items.map((it) =>
@@ -138,7 +139,12 @@ async function saveTitles(db, items) {
   const results = await db.batch(inserts);
   const fresh = items.filter((_, i) => results[i].meta.changes > 0);
   if (fresh.length) {
-    await db.batch(fresh.map((it) => db.prepare('INSERT OR IGNORE INTO enrich_queue (type, id) VALUES (?, ?)').bind(it.type, it.id)));
+    await db.batch(
+      fresh.flatMap((it) => [
+        db.prepare('INSERT OR IGNORE INTO enrich_queue (type, id) VALUES (?, ?)').bind(it.type, it.id),
+        searchRow(db, it),
+      ]),
+    );
   }
   return fresh.length;
 }

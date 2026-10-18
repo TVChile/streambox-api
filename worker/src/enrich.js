@@ -103,6 +103,17 @@ const tagText = (g) =>
     .filter((w) => !GENERIC.has(w))
     .join(' ');
 
+// Fila del buscador. Sin datos de Wikidata es la fila básica: solo el título, popularidad 0.
+// Se escribe al entrar el título al catálogo, para que se pueda buscar desde el primer momento;
+// enrichStep la reemplaza después por la completa.
+export function searchRow(db, row, d = buildDoc(row)) {
+  return db
+    .prepare(
+      'INSERT OR REPLACE INTO search_fts (rowid, names, people, tags, type, id, title, year, poster, pop) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    .bind(d.rowid, d.names, d.people, d.tags, row.type, row.id, row.title, row.year, row.poster, d.pop);
+}
+
 function buildDoc(row, e = {}) {
   const raw = [row.title, ...(e.t || [])];
   // "Spider-Man" se indexa también como "spiderman" (y "X-Men" como "xmen")
@@ -161,6 +172,8 @@ export async function enrichStep(c, state) {
   }
 
   const docs = rows.filter((r) => r.title).map((r) => ({ row: r, ...buildDoc(r, info.get(r.id)) }));
+  // La fila básica (popularidad 0) tiene otro rowid que la completa: se borra (por rowid, sin recorrer nada)
+  const basic = docs.filter((d) => d.pop > 0).map((d) => localId(d.row.type, d.row.id));
   const last = rows[rows.length - 1];
   const pending = rows.length >= cfg.enrichPerRun;
   // Palabras del lote para el vocabulario, con su clave fonética (solo se escriben las nuevas)
@@ -169,13 +182,8 @@ export async function enrichStep(c, state) {
     if (t && !(t in terms)) terms[t] = cached('p', t, phon);
   }
   await db.batch([
-    ...docs.map((d) =>
-      db
-        .prepare(
-          'INSERT OR REPLACE INTO search_fts (rowid, names, people, tags, type, id, title, year, poster, pop) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        )
-        .bind(d.rowid, d.names, d.people, d.tags, d.row.type, d.row.id, d.row.title, d.row.year, d.row.poster, d.pop),
-    ),
+    ...basic.map((rowid) => db.prepare('DELETE FROM search_fts WHERE rowid = ?').bind(rowid)),
+    ...docs.map((d) => searchRow(db, d.row, d)),
     db.prepare('DELETE FROM enrich_queue WHERE (type, id) >= (?, ?)').bind(last.type, last.id),
     db.prepare('INSERT OR IGNORE INTO vocab (term, ph) SELECT key, value FROM json_each(?)').bind(JSON.stringify(terms)),
     ...(pending
