@@ -108,7 +108,15 @@ async function route(req, c) {
       uhd: list('uhd'),
       attempt: Number(q.get('attempt')) || 0,
     });
-    if (!r) return fail(503, 'unavailable', 'No hay ningún enlace funcionando ahora mismo');
+    if (!r) {
+      // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
+      const accounts = (await getPools(c)).flatMap((p) => p.accounts);
+      if (accounts.length && accounts.every((a) => !a.available)) {
+        const min = Math.ceil((Math.min(...accounts.map((a) => a.pausedUntil)) - Date.now()) / 60000);
+        return fail(503, 'limited', `Las cuentas llegaron a su límite de reproducciones. Vuelve a intentarlo en ${min} min.`);
+      }
+      return fail(503, 'unavailable', 'No hay ningún enlace funcionando ahora mismo');
+    }
     if (q.get('redirect') === '1') return new Response(null, { status: 302, headers: { ...CORS, Location: r.url, 'Cache-Control': 'no-store' } });
     // proxyUrl: alternativa para la web, solo si el CDN no permite CORS (no se usa en Android)
     return json({ ...r, validForSec: Math.round(c.cfg.playReuseMs / 1000), proxyUrl: await mediaPath(c.env, r.url) });

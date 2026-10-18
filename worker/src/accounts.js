@@ -5,6 +5,10 @@ const ids = new Map(); // url -> id
 const failures = new Map(); // id -> fallos seguidos (solo memoria: no gasta escrituras)
 let states = { at: 0, rows: new Map() };
 const STATES_MEMO_MS = 15000;
+// Si una cuenta vuelve a avisar límite poco después de salir de una pausa, la fuente sigue limitada
+// y reintentar la castiga más: cada repetición dobla la pausa (5, 10, 20, 40… min), hasta 6 h.
+const REPEAT_WINDOW_MS = 30 * 60 * 1000;
+const MAX_PAUSE_MS = 6 * 3600 * 1000;
 let cursor = Math.floor(Math.random() * 1000);
 
 export async function fetchJson(url, timeoutMs) {
@@ -23,6 +27,7 @@ class Account {
     this.baseUrl = def.url.replace(/\/manifest\.json$/, '');
     this.manifest = manifest;
     this.pausedUntil = state?.paused_until || 0;
+    this.strikes = state?.failures || 0; // límites seguidos (columna failures de D1)
     this.lastError = state?.last_error || null;
   }
 
@@ -34,17 +39,33 @@ class Account {
     return Boolean(this.manifest) && Date.now() >= this.pausedUntil;
   }
 
-  // Pausa la cuenta hasta resetAt. Es la única escritura de estado (y solo si cambia).
+  // Pausa la cuenta hasta resetAt (o más, si el límite se repite). Escribe solo si el estado cambia.
   limit(resetAt, reason) {
     if (resetAt <= this.pausedUntil) return;
+    const now = Date.now();
+    this.strikes = this.pausedUntil && now - this.pausedUntil < REPEAT_WINDOW_MS ? this.strikes + 1 : 0;
+    resetAt = Math.max(resetAt, now + Math.min(MAX_PAUSE_MS, this.c.cfg.limitMinPause * 2 ** this.strikes));
     this.pausedUntil = resetAt;
     this.lastError = reason;
-    states.rows.set(this.id, { id: this.id, paused_until: resetAt, last_error: reason });
-    console.warn(`[fuentes] ${this.name} en pausa ${Math.round((resetAt - Date.now()) / 1000)}s: ${reason}`);
+    this.save();
+    console.warn(`[fuentes] ${this.name} en pausa ${Math.round((resetAt - now) / 1000)}s (vez ${this.strikes + 1}): ${reason}`);
+  }
+
+  // La cuenta volvió a reproducir: se olvida la pausa anterior y los límites seguidos
+  // (1 escritura, solo la primera vez tras una pausa)
+  recovered() {
+    if (!this.strikes && !this.pausedUntil) return;
+    this.strikes = 0;
+    this.pausedUntil = 0;
+    this.save();
+  }
+
+  save() {
+    states.rows.set(this.id, { id: this.id, paused_until: this.pausedUntil, failures: this.strikes, last_error: this.lastError });
     this.c.ctx.waitUntil(
       this.c.db
-        .prepare('INSERT OR REPLACE INTO accounts (id, paused_until, failures, last_error) VALUES (?, ?, 0, ?)')
-        .bind(this.id, resetAt, reason)
+        .prepare('INSERT OR REPLACE INTO accounts (id, paused_until, failures, last_error) VALUES (?, ?, ?, ?)')
+        .bind(this.id, this.pausedUntil, this.strikes, this.lastError)
         .run()
         .catch(() => {}),
     );
@@ -157,7 +178,7 @@ class Pool {
 
 async function loadStates(db) {
   if (Date.now() - states.at < STATES_MEMO_MS) return states.rows;
-  const { results } = await db.prepare('SELECT id, paused_until, last_error FROM accounts').all();
+  const { results } = await db.prepare('SELECT id, paused_until, failures, last_error FROM accounts').all();
   states = { at: Date.now(), rows: new Map(results.map((r) => [r.id, r])) };
   return states.rows;
 }

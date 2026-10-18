@@ -83,6 +83,7 @@ async function listStreams(c, type, id, { refresh = false } = {}) {
 async function verify(c, s, titleKey, force = false) {
   const check = await checkStream(c, s.stream, { force, titleKey, shouldRun: () => s.src.available });
   if (check.limited) s.src.limit(check.resetAt, check.reason);
+  else if (check.ok && Date.now() - check.checkedAt < 30000) s.src.recovered(); // verificación recién hecha
   if (!check.skipped) s.check = check;
   return check;
 }
