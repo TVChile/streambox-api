@@ -2,14 +2,17 @@
 // (conoce todo IMDb) y a los buscadores de las fuentes (Addon Latam: nombres en español y lo que tiene).
 //   - Lo que devuelve una fuente se suma al catálogo (la fuente lo tiene): desde ahí lo encuentra también el
 //     buscador inteligente y sale en las filas.
-//   - Lo de Cinemeta solo se muestra si una fuente sin límite de reproducciones (Addon Latam) tiene enlaces
+//   - TMDB en latino (si hay TMDB_API_KEY): encuentra por el nombre en español que muestran las fichas
+//     (ej. «El conejo de peluche»), aunque Wikidata no lo tenga. Sus 4 primeros se traducen a IMDb.
+//   - Lo de Cinemeta y TMDB solo se muestra si una fuente sin límite de reproducciones (Addon Latam) tiene enlaces
 //     para ese título: se le pide su lista (no cuenta como reproducción) para los primeros CHECK_TOP, en
 //     paralelo. Los que tienen entran al catálogo; los demás no se muestran (no hay nada que ver).
-// Coste por búsqueda nueva: hasta 2 subpeticiones a Cinemeta + 2 por fuente con buscador + CHECK_TOP listas,
+// Coste por búsqueda nueva: hasta 2 subpeticiones a Cinemeta + 2 por fuente con buscador + 1+4 a TMDB +
+// CHECK_TOP listas,
 // en paralelo y con tope de LIVE_TIMEOUT_MS. Resultados y disponibilidad en memoria (sin escribir en D1 por
 // búsqueda); solo se escriben los títulos nuevos que alguna fuente tiene.
 import { fetchJson, getPools } from './accounts.js';
-import { addTitles, cinemetaPage, searchCatalogs, toItem } from './catalog.js';
+import { addTitles, cinemetaPage, searchCatalogs, tmdbGet, toItem } from './catalog.js';
 import { normalize } from './text.js';
 
 export const LIVE_MIN_RESULTS = 8; // con menos resultados locales, se busca en vivo
@@ -18,7 +21,25 @@ const LIVE_TIMEOUT_MS = 4000;
 const MEMO_MS = 30 * 60 * 1000;
 const MEMO_MAX = 300;
 const memo = new Map();
-const CHECK_TOP = 6; // resultados de Cinemeta que se comprueban por búsqueda
+const CHECK_TOP = 6; // resultados de Cinemeta/TMDB que se comprueban por búsqueda
+const TMDB_TOP = 4;
+
+// TMDB en latino → títulos con id de IMDb (1 búsqueda + 1 consulta de ids por resultado, en paralelo)
+async function tmdbSearch(c, text, types) {
+  if (!c.cfg.tmdbKey) return [];
+  const data = await tmdbGet(c, '/search/multi', { query: text, language: c.cfg.tmdbLang, include_adult: 'false' });
+  const kinds = { movie: 'movie', tv: 'series' };
+  const top = (data?.results || []).filter((r) => types.includes(kinds[r.media_type])).slice(0, TMDB_TOP);
+  const items = await Promise.all(
+    top.map(async (r) => {
+      const ids = await tmdbGet(c, `/${r.media_type}/${r.id}/external_ids`, {});
+      if (!/^tt\d+$/.test(ids?.imdb_id || '')) return null;
+      const year = Number(String(r.release_date || r.first_air_date || '').slice(0, 4)) || null;
+      return { id: ids.imdb_id, type: kinds[r.media_type], title: r.title || r.name, year, poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : null };
+    }),
+  );
+  return items.filter(Boolean);
+}
 const AVAIL_MS = 6 * 3600 * 1000;
 const avail = new Map(); // "tipo:id" -> { at, ok }: ¿alguna fuente tiene enlaces? (memoria de la instancia)
 
@@ -73,13 +94,23 @@ export async function liveSearch(c, q, type) {
       new Promise((_, reject) => setTimeout(() => reject(new Error('tiempo de espera agotado')), LIVE_TIMEOUT_MS)),
     ]),
   );
+  const fromTmdb = [
+    Promise.race([
+      tmdbSearch(c, text, types),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('tiempo de espera agotado')), LIVE_TIMEOUT_MS)),
+    ]),
+  ];
   const settled = async (list) => (await Promise.allSettled(list)).flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
-  const [source, cinemetaAll] = await Promise.all([settled(fromSources), settled(fromCinemeta)]);
+  const [source, cinemetaAll, tmdbAll] = await Promise.all([settled(fromSources), settled(fromCinemeta), settled(fromTmdb)]);
 
-  // De Cinemeta, solo lo que alguna fuente sin límite tiene (los primeros CHECK_TOP, en paralelo)
+  // De TMDB (nombres en latino) y Cinemeta, solo lo que alguna fuente sin límite tiene (los primeros
+  // CHECK_TOP, en paralelo). TMDB va primero: sus títulos son los mismos que muestran las fichas.
   const inSource = new Set(source.map((i) => `${i.type}:${i.id}`));
   const free = pools.filter((p) => !c.cfg.playLimitedAddons.includes(p.id));
-  const candidates = cinemetaAll.filter((i) => !inSource.has(`${i.type}:${i.id}`) && /^tt\d+$/.test(i.id)).slice(0, CHECK_TOP);
+  const seenCand = new Set(inSource);
+  const candidates = [...tmdbAll, ...cinemetaAll]
+    .filter((i) => /^tt\d+$/.test(i.id) && !seenCand.has(`${i.type}:${i.id}`) && seenCand.add(`${i.type}:${i.id}`))
+    .slice(0, CHECK_TOP);
   const checks = free.length ? await Promise.all(candidates.map((i) => hasLinks(c, free, i))) : [];
   const cinemeta = candidates.filter((_, k) => checks[k]);
 

@@ -312,7 +312,7 @@ const TMDB_GENRES = {
 };
 const GENERIC_EPISODE = /^(episodio|episode|cap[ií]tulo)\s*\d+$/i; // TMDB sin traducción del nombre
 
-async function tmdbGet(c, path, params) {
+export async function tmdbGet(c, path, params) {
   const url = new URL(c.cfg.tmdbUrl + path);
   for (const [k, v] of Object.entries({ ...params, api_key: c.cfg.tmdbKey })) url.searchParams.set(k, v);
   try {
