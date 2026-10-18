@@ -47,10 +47,10 @@ export function describe(stream) {
 
 // ---------- Lista de enlaces (una petición a la fuente, cacheada) ----------
 
-async function fetchList(c, type, id) {
+async function fetchList(c, type, id, { disabled } = {}) {
   const pools = await getPools(c);
   const path = `/stream/${type}/${encodeURIComponent(id)}.json`;
-  const eligible = pools.filter((p) => p.available && p.supports('stream', type, id));
+  const eligible = pools.filter((p) => p.available && p.supports('stream', type, id) && !(disabled?.has(p.id)));
   const perPool = await Promise.allSettled(
     eligible.map(async (pool) => {
       // Tope corto: una fuente caída no hace esperar el play (están las demás y los enlaces guardados)
@@ -81,27 +81,30 @@ async function hydrate(c, list) {
   return list.filter((s) => byId.has(s.accountId)).map((s) => ({ ...s, ...byId.get(s.accountId) }));
 }
 
-async function listStreams(c, type, id, { refresh = false } = {}) {
+async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
   const key = `streams:${type}:${id}`;
   if (!refresh) {
     const cached = await c.cache.get(key);
     if (cached) {
-      const list = await hydrate(c, cached.value);
+      let list = await hydrate(c, cached.value);
+      if (disabled?.size) list = list.filter((s) => !disabled.has(s.pool.id));
       // Si los enlaces de una fuente son de una cuenta en pausa y esa fuente tiene otra libre,
       // se piden de nuevo (con la libre): no se baja a una fuente peor teniendo cuentas de la mejor
       const stale = list.some((s) => !s.src.available && s.pool.available && !list.some((o) => o.pool === s.pool && o.src.available));
       if (list.length && !stale) return list;
     }
   }
-  const fresh = await fetchList(c, type, id);
+  const fresh = await fetchList(c, type, id, { disabled });
   await c.cache.set(key, fresh, fresh.length ? c.cfg.streamCacheTtl : 30000);
-  return hydrate(c, fresh);
+  let result = await hydrate(c, fresh);
+  if (disabled?.size) result = result.filter((s) => !disabled.has(s.pool.id));
+  return result;
 }
 
 // Opcional para los clientes: deja pedida la lista de enlaces (no cuenta como reproducción). El play
 // funciona igual sin esto: resuelve todo en la misma petición.
-export async function prepareLinks(c, type, id) {
-  const list = await listStreams(c, type, id);
+export async function prepareLinks(c, type, id, { disabled } = {}) {
+  const list = await listStreams(c, type, id, { disabled });
   return { ready: list.some((s) => s.src.available), links: list.length };
 }
 
@@ -299,7 +302,7 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
 // attempt=N salta los N primeros (la app lo usa si el anterior no se pudo reproducir).
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, attempt = 0 } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
@@ -313,7 +316,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
-    const live = await listStreams(c, type, id, { refresh: round > 0 });
+    const live = await listStreams(c, type, id, { refresh: round > 0, disabled });
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live);
     await attachChecks(c, saved);

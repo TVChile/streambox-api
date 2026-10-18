@@ -352,7 +352,9 @@ const PREPARE_DELAY_MS = 2500;
 
 function schedulePrepare(target) {
   clearTimeout(prepareTimer);
-  prepareTimer = setTimeout(() => api(preparePath(target)).catch(() => {}), PREPARE_DELAY_MS);
+  const dp = getDisabled();
+  const dpStr = dp.size ? `?disabled=${[...dp].map(encodeURIComponent).join(',')}` : '';
+  prepareTimer = setTimeout(() => api(`${preparePath(target)}${dpStr}`).catch(() => {}), PREPARE_DELAY_MS);
 }
 
 const preparePath = (t) => (t.episode ? `${t.path}/prepare/${t.episode.season}/${t.episode.episode}` : `${t.path}/prepare`);
@@ -475,7 +477,7 @@ function play(target) {
 // Parámetros del dispositivo para prepare/play: con ellos la API elige el enlace
 function deviceParams(attempt, maxq = MAXQ) {
   const kbps = measuredKbps();
-  return `codecs=${CODECS}&maxq=${maxq}${UHD && maxq > 1080 ? `&uhd=${UHD}` : ''}${kbps ? `&kbps=${kbps}` : ''}&attempt=${attempt}`;
+  return `codecs=${CODECS}&maxq=${maxq}${UHD && maxq > 1080 ? `&uhd=${UHD}` : ''}${kbps ? `&kbps=${kbps}` : ''}&attempt=${attempt}${disabledParam()}`;
 }
 
 async function loadAttempt(s) {
@@ -620,6 +622,82 @@ function closePlayer(fromHistory = false) {
   if (!fromHistory && history.state?.layer === 'player') history.back();
 }
 
+// ---------- Panel de fuentes ----------
+const disabledKey = 'disabledSources';
+function getDisabled() {
+  try { return new Set(JSON.parse(store.get(disabledKey) || '[]')); } catch { return new Set(); }
+}
+function setDisabled(set) { store.set(disabledKey, JSON.stringify([...set])); }
+function disabledParam() {
+  const d = getDisabled();
+  return d.size ? `&disabled=${[...d].map(encodeURIComponent).join(',')}` : '';
+}
+
+const drawer = $('#drawer');
+const drawerBackdrop = $('#drawerBackdrop');
+function openDrawer() {
+  drawer.classList.add('open');
+  drawerBackdrop.hidden = false;
+  document.body.classList.add('locked');
+  loadSources();
+}
+function closeDrawer() {
+  drawer.classList.remove('open');
+  drawerBackdrop.hidden = true;
+  if (modal.hidden && player.hidden) document.body.classList.remove('locked');
+}
+$('#sourcesToggle').onclick = () => openDrawer();
+$('#drawerClose').onclick = () => closeDrawer();
+drawerBackdrop.onclick = () => closeDrawer();
+
+async function loadSources() {
+  const list = $('#sourcesList');
+  list.innerHTML = '<p style="padding:20px;color:var(--muted)">Cargando…</p>';
+  try {
+    const { sources } = await api('/status');
+    const disabled = getDisabled();
+    list.innerHTML = '';
+    for (const src of sources) {
+      const on = !disabled.has(src.id);
+      const allPaused = src.accounts.every((a) => a.paused);
+      const anyPaused = src.accounts.some((a) => a.paused);
+      const dotClass = !on ? 'off' : allPaused ? 'warn' : 'ok';
+      const statusText = !on ? 'Desactivada' : allPaused ? 'Todas las cuentas en pausa' : anyPaused ? `${src.accounts.filter((a) => !a.paused).length}/${src.accounts.length} cuentas activas` : `${src.accounts.length} cuenta${src.accounts.length > 1 ? 's' : ''} activa${src.accounts.length > 1 ? 's' : ''}`;
+      const el = document.createElement('div');
+      el.className = 'source-item';
+      el.innerHTML = `
+        <div class="source-info">
+          <div class="source-name">${esc(src.name)}</div>
+          <div class="source-status"><span class="dot ${dotClass}"></span>${esc(statusText)}</div>
+        </div>
+        <label class="toggle">
+          <input type="checkbox" ${on ? 'checked' : ''}>
+          <span class="toggle-track"></span>
+        </label>`;
+      const cb = el.querySelector('input');
+      cb.onchange = () => {
+        const d = getDisabled();
+        if (cb.checked) d.delete(src.id);
+        else d.add(src.id);
+        setDisabled(d);
+        const dot = el.querySelector('.dot');
+        const status = el.querySelector('.source-status');
+        if (!cb.checked) {
+          dot.className = 'dot off';
+          status.innerHTML = '<span class="dot off"></span>Desactivada';
+        } else {
+          dot.className = `dot ${allPaused ? 'warn' : 'ok'}`;
+          status.innerHTML = `<span class="dot ${allPaused ? 'warn' : 'ok'}"></span>${esc(statusText.replace('Desactivada', ''))}`;
+          loadSources();
+        }
+      };
+      list.append(el);
+    }
+  } catch (e) {
+    list.innerHTML = `<p style="padding:20px;color:var(--accent)">${esc(e.message)}</p>`;
+  }
+}
+
 // ---------- Navegación ----------
 window.addEventListener('popstate', () => {
   if (!player.hidden) return closePlayer(true);
@@ -628,10 +706,11 @@ window.addEventListener('popstate', () => {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!player.hidden) {
-    if (ui.mode !== 'tv') closePlayer(); // en TV la tecla Atrás la maneja el reproductor
+    if (ui.mode !== 'tv') closePlayer();
     return;
   }
-  else if (!modal.hidden) closeModal();
+  if (drawer.classList.contains('open')) return closeDrawer();
+  if (!modal.hidden) closeModal();
 });
 document.querySelectorAll('[data-view]').forEach((el) =>
   el.addEventListener('click', (e) => { e.preventDefault(); setView(el.dataset.view); }),

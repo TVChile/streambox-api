@@ -194,7 +194,7 @@ class Pool {
   }
 
   status() {
-    return { name: this.name, available: this.available, accounts: this.accounts.map((a) => a.status()) };
+    return { id: this.id, name: this.name, available: this.available, accounts: this.accounts.map((a) => a.status()) };
   }
 }
 
