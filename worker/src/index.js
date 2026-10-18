@@ -101,7 +101,9 @@ async function route(req, c) {
     const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
     const device = { codecs: list('codecs'), maxq: Number(q.get('maxq')) || 0, kbps: Number(q.get('kbps')) || 0, uhd: list('uhd') };
     if (action === 'prepare') return json(await prepareLinks(c, type, id));
-    const r = await autoPlay(c, type, id, { ...device, attempt: Number(q.get('attempt')) || 0 });
+    // Navegador (envía Origin o Sec-Fetch-Site): se prefiere https, que no necesita el proxy
+    const web = Boolean(req.headers.get('origin') || req.headers.get('sec-fetch-site'));
+    const r = await autoPlay(c, type, id, { ...device, web, attempt: Number(q.get('attempt')) || 0 });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);

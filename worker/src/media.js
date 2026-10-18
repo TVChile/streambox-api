@@ -1,6 +1,7 @@
 // Proxy de video firmado. Solo se usa si el CDN de la fuente no permite que el navegador
 // lea el archivo (CORS), que es lo que necesita el motor de audio de la web.
-// Coste: 1 petición al Worker por cada bloque que pide el navegador (bloques de 2 MB).
+// Coste: 1 petición al Worker por cada bloque que pide el navegador (4 MB desde el motor MKV; con <video>
+// el navegador lo pide de corrido, pocas peticiones). También para videos http, que la web (https) no puede leer.
 // Solo acepta URLs firmadas por esta API, para no ser un proxy abierto.
 
 const keys = new WeakMap();

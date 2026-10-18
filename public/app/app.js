@@ -442,7 +442,10 @@ async function startPlayback(s, r) {
     }
   }
   ui.attach(null);
-  video.src = r.url;
+  // Un http dentro de la web (https) lo bloquea el navegador: va por el proxy. Con <video> el navegador lo
+  // pide de corrido (pocas peticiones al Worker, no una por bloque)
+  const blocked = location.protocol === 'https:' && r.url.startsWith('http:') && r.proxyUrl;
+  video.src = blocked ? new URL(r.proxyUrl, API_BASE || location.origin).href : r.url;
   video.play().catch(() => {});
 }
 

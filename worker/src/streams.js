@@ -254,7 +254,9 @@ function preferredAudio(tracks) {
 // kbps: velocidad medida por el cliente. Se prefiere lo que su red puede reproducir sin trabarse
 // (tasa de bits conocida por la verificación, con 25 % de margen).
 // uhd: códecs que el dispositivo reproduce fluidos en 4K. Sin eso, nunca se elige 4K (máximo 1080p).
-function rank(list, codecs, maxq, kbps, uhd) {
+// web: el pedido viene de un navegador. Ahí, a igual fuente, se prefiere lo que ya es https: un http
+// necesitaría el proxy de la API (caro). Las apps reproducen http directo y no tienen esta preferencia.
+function rank(list, codecs, maxq, kbps, uhd, web = false) {
   const supported = codecs?.length ? new Set(codecs.map((x) => x.toUpperCase())) : null;
   const playable = (s) => (!supported ? 1 : !s.info.codec ? 0.5 : supported.has(s.info.codec) ? 1 : 0);
   const uhdOk = new Set((uhd || []).map((x) => x.toUpperCase()));
@@ -262,6 +264,7 @@ function rank(list, codecs, maxq, kbps, uhd) {
   const fits = (s) => (s.info.quality <= limit(s) ? 1 : 0);
   const bitrate = (s) => s.check?.media?.bitrateKbps;
   const priority = (s) => s.priority;
+  const secure = (s) => (web && /^https:/.test(s.check?.finalUrl || s.stream.url) ? 1 : 0);
   const flows = (s) => (!kbps || !bitrate(s) || bitrate(s) <= kbps * 0.75 ? 1 : 0);
   return [...list].sort(
     (a, b) =>
@@ -269,6 +272,7 @@ function rank(list, codecs, maxq, kbps, uhd) {
       fits(b) - fits(a) ||
       flows(b) - flows(a) ||
       priority(a) - priority(b) ||
+      secure(b) - secure(a) ||
       b.info.quality - a.info.quality ||
       Number(Boolean(b.check?.ok)) - Number(Boolean(a.check?.ok)) ||
       (a.check?.latencyMs ?? 1e9) - (b.check?.latencyMs ?? 1e9),
@@ -279,7 +283,7 @@ function rank(list, codecs, maxq, kbps, uhd) {
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
 // attempt=N salta los N primeros (la app lo usa si el anterior no se pudo reproducir).
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, attempt = 0 } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, attempt = 0 } = {}) {
   const titleKey = `${type}:${id}`;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
@@ -292,7 +296,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, attempt =
     const saved = await savedLinks(c, titleKey, live);
     await attachChecks(c, saved);
     const list = [...live, ...saved];
-    const usable = rank(list, codecs, maxq, kbps, uhd).filter(isUsable);
+    const usable = rank(list, codecs, maxq, kbps, uhd, web).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     if (chosen) {
       const media = chosen.check.media || null;

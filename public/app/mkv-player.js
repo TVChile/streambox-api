@@ -18,6 +18,10 @@ const LANG_NAMES = { spa: 'Español', es: 'Español', lat: 'Español latino', en
 
 const CHUNK = 1024 * 1024; // bytes por petición Range (1 MB: poca espera por bloque incluso con red lenta)
 const READ_AHEAD = 6; // bloques que se piden por adelantado (descargas en paralelo)
+// Por el proxy de la API (http o sin CORS) cada bloque es 1 petición al Worker: bloques de 4 MB y menos
+// lectura anticipada (4× menos peticiones; ~40 MB en memoria, aguanta celulares y TVs)
+const PROXY_CHUNK = 4 * 1024 * 1024;
+const PROXY_READ_AHEAD = 4;
 const VIDEO_AHEAD = 90; // segundos de video en búfer por delante (colchón contra bajones de red)
 const BEHIND = 30; // segundos de video que se conservan por detrás
 const AUDIO_AHEAD = 30; // segundos de audio decodificado por delante
@@ -229,9 +233,11 @@ export class MkvPlayer {
     this.subtitle = null;
     this.preloadLimit = preload ? PRELOAD_SECONDS : null;
     this.destroyed = false;
+    this.chunk = CHUNK;
+    this.readAhead = READ_AHEAD;
   }
 
-  // ---------- Red: bloques de 2 MB con lectura anticipada ----------
+  // ---------- Red: bloques de 1 MB (4 MB por el proxy) con lectura anticipada ----------
 
   async range(start, end, signal = this.abort.signal) {
     const get = (u) => fetch(u, { headers: { Range: `bytes=${start}-${end}` }, signal });
@@ -260,10 +266,10 @@ export class MkvPlayer {
 
   block(i) {
     if (!this.blocks.has(i)) {
-      const start = i * CHUNK;
+      const start = i * this.chunk;
       const ctrl = new AbortController();
       this.abort.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
-      const p = this.range(start, Math.min(this.size, start + CHUNK) - 1, ctrl.signal);
+      const p = this.range(start, Math.min(this.size, start + this.chunk) - 1, ctrl.signal);
       p.catch(() => this.blocks.get(i)?.p === p && this.blocks.delete(i));
       this.blocks.set(i, { p, ctrl });
     }
@@ -274,7 +280,7 @@ export class MkvPlayer {
   // instante las descargas de la posición anterior (si no, competirían por la red).
   trimBlocks(current) {
     for (const [k, b] of this.blocks) {
-      if (k < current - 2 || k > current + READ_AHEAD + 2) {
+      if (k < current - 2 || k > current + this.readAhead + 2) {
         b.ctrl.abort();
         this.blocks.delete(k);
       }
@@ -283,15 +289,15 @@ export class MkvPlayer {
 
   async readBlock(pos, len) {
     try {
-      const first = Math.floor(pos / CHUNK);
-      const last = Math.floor((Math.min(this.size, pos + Math.max(len, 1)) - 1) / CHUNK);
+      const first = Math.floor(pos / this.chunk);
+      const last = Math.floor((Math.min(this.size, pos + Math.max(len, 1)) - 1) / this.chunk);
       this.trimBlocks(first);
       const needed = Array.from({ length: last - first + 1 }, (_, k) => this.block(first + k));
-      for (let i = last + 1; i <= last + READ_AHEAD && i * CHUNK < this.size; i++) this.block(i).catch(() => {});
+      for (let i = last + 1; i <= last + this.readAhead && i * this.chunk < this.size; i++) this.block(i).catch(() => {});
       const parts = await Promise.all(needed);
       const all = parts.length === 1 ? parts[0] : new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
       if (parts.length > 1) parts.reduce((o, p) => (all.set(p, o), o + p.length), 0);
-      await this.libav.ff_block_reader_dev_send(this.device, pos, all.subarray(pos - first * CHUNK));
+      await this.libav.ff_block_reader_dev_send(this.device, pos, all.subarray(pos - first * this.chunk));
     } catch (err) {
       if (!this.destroyed) await this.libav.ff_block_reader_dev_send(this.device, pos, null, { error: err }).catch(() => {});
     }
@@ -309,6 +315,8 @@ export class MkvPlayer {
     } else if (this.proxyUrl) {
       this.url = this.proxyUrl;
       this.proxyUrl = null;
+      this.chunk = PROXY_CHUNK; // aún no hay bloques pedidos: se puede cambiar el tamaño
+      this.readAhead = PROXY_READ_AHEAD;
       const r = await fetch(this.url, { headers: { Range: 'bytes=0-0' }, signal: this.abort.signal });
       this.size = Number(r.headers.get('content-range')?.split('/')[1]);
       r.body?.cancel().catch(() => {});

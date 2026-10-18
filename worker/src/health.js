@@ -20,6 +20,26 @@ const LIMIT_HEADER = /^x-(?!ratelimit)[\w-]*(limit|quota|blocked)/i;
 const MAX_HOPS = 6;
 
 const checking = new Map(); // url -> promesa: una sola verificación aunque la pidan varias peticiones
+const noHttps = new Set(); // servidores que no aceptan https (memoria de la instancia: no se reintenta)
+
+// Si el video quedó en http, se prueba la misma dirección en https (1 byte): desde la web, un http se
+// bloquea y habría que pasarlo por el proxy (caro). Si responde con video, se entrega esa.
+async function httpsVersion(url, headers) {
+  const u = new URL(url);
+  if (u.protocol !== 'http:' || noHttps.has(u.hostname)) return null;
+  u.protocol = 'https:';
+  if (u.port === '80' || u.port === '8080') u.port = '';
+  try {
+    const res = await fetch(u.href, { headers: { ...headers, Range: 'bytes=0-0' }, signal: AbortSignal.timeout(3000) });
+    res.body?.cancel().catch(() => {});
+    const type = (res.headers.get('content-type') || '').toLowerCase();
+    if ((res.status === 200 || res.status === 206) && res.url.startsWith('https:') && VIDEO_TYPES.some((t) => type.startsWith(t))) return res.url;
+    return null;
+  } catch {
+    noHttps.add(u.hostname); // sin https (conexión rechazada o sin respuesta)
+    return null;
+  }
+}
 
 function base64urlDecode(s) {
   const b64 = s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=');
@@ -121,7 +141,7 @@ async function probe(c, stream, titleKey, quick = false, light = false) {
     if (light) {
       const size = totalSize(res);
       if (isPlaylist || (size && size < cfg.minVideoBytes)) return { ok: false, reason: 'no es un archivo de video completo' };
-      return { ok: true, light: true, contentType: type, size, finalUrl: url, latencyMs: Date.now() - started };
+      return { ok: true, light: true, contentType: type, size, finalUrl: (await httpsVersion(url, headers)) || url, latencyMs: Date.now() - started };
     }
 
     // Se leen hasta 64 KB: alcanza para el encabezado del MKV (pistas, duración) en la misma petición
@@ -149,7 +169,7 @@ async function probe(c, stream, titleKey, quick = false, light = false) {
       if (!new TextDecoder().decode(value).trimStart().startsWith('#EXTM3U')) {
         return { ok: false, reason: 'playlist HLS inválida' };
       }
-      return { ok: true, latencyMs: Date.now() - started, contentType: type, finalUrl: url };
+      return { ok: true, latencyMs: Date.now() - started, contentType: type, finalUrl: (await httpsVersion(url, headers)) || url };
     }
 
     // Una película o episodio real pesa cientos de MB; un aviso pesa muy poco
@@ -179,7 +199,7 @@ async function probe(c, stream, titleKey, quick = false, light = false) {
     // Información del archivo para los clientes: pistas, duración y tasa de bits (para elegir calidad)
     const media = /matroska|x-mkv|octet-stream/.test(type) ? parseMkvHeader(value) : null;
     if (media?.durationSec && size) media.bitrateKbps = Math.round((size * 8) / media.durationSec / 1000);
-    return { ok: true, latencyMs: Date.now() - started, contentType: type, size, finalUrl: url, fingerprint: fp, media };
+    return { ok: true, latencyMs: Date.now() - started, contentType: type, size, finalUrl: (await httpsVersion(url, headers)) || url, fingerprint: fp, media };
   } finally {
     res.body?.cancel?.().catch(() => {});
   }
