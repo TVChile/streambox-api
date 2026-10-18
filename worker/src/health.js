@@ -87,7 +87,7 @@ async function probe(c, stream, titleKey) {
     if (limitHeader) {
       res.body?.cancel().catch(() => {});
       const loc = res.headers.get('location');
-      return limitedResult(cfg, `la fuente avisa límite (${limitHeader})`, res, loc && new URL(loc, url));
+      return limitedResult(cfg, `la fuente avisa límite (${limitHeader}: ${res.headers.get(limitHeader).slice(0, 40)})`, res, loc && new URL(loc, url));
     }
     if (res.status === 429 || res.headers.get('ratelimit-remaining') === '0') {
       res.body?.cancel().catch(() => {});

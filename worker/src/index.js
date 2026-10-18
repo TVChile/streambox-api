@@ -4,7 +4,7 @@ import { getPools } from './accounts.js';
 import { catalogList, getCatalogPage, getHome, getDetails, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
 import { enrichStep } from './enrich.js';
-import { prepareStreams, autoPlay } from './streams.js';
+import { autoPlay } from './streams.js';
 import { mediaPath, proxyMedia } from './media.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
@@ -87,7 +87,9 @@ async function route(req, c) {
   }
 
   // prepare y play responden lo mismo: el enlace elegido, ya verificado, con toda su información.
-  //   prepare: se llama al abrir la ficha; además verifica en segundo plano las alternativas.
+  // Cada una gasta como mucho 1 reproducción (la verificación del enlace elegido); las alternativas
+  // se verifican solo si hacen falta (attempt=N), nunca por adelantado.
+  //   prepare: se llama cuando el usuario se queda en la ficha.
   //            El cliente puede precargar los primeros segundos y, al tocar Reproducir,
   //            arrancar sin volver a llamar a la API (la respuesta vale validForSec segundos).
   //   play:    se llama al reproducir (o con attempt=N para cambiar de alternativa).
@@ -106,7 +108,6 @@ async function route(req, c) {
       uhd: list('uhd'),
       attempt: Number(q.get('attempt')) || 0,
     });
-    if (action === 'prepare') c.ctx.waitUntil(prepareStreams(c, type, id).catch(() => {}));
     if (!r) return fail(503, 'unavailable', 'No hay ningún enlace funcionando ahora mismo');
     if (q.get('redirect') === '1') return new Response(null, { status: 302, headers: { ...CORS, Location: r.url, 'Cache-Control': 'no-store' } });
     // proxyUrl: alternativa para la web, solo si el CDN no permite CORS (no se usa en Android)

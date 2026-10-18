@@ -305,11 +305,20 @@ function setPlayTarget(target) {
   // Mientras se lee la ficha: la API deja el enlace listo y se precargan los primeros segundos,
   // así al tocar Reproducir arranca al instante
   warmupPlayer();
-  preloadTarget(target);
+  schedulePreload(target);
 }
 
 // ---------- Precarga (play instantáneo) ----------
 let preload = null; // { key, at, r (respuesta de prepare), p (motor con los primeros segundos) }
+let preloadTimer = 0;
+// prepare gasta 1 reproducción de la cuenta: solo si el usuario se queda en la ficha o el episodio,
+// no al pasar de largo (antes, recorrer fichas agotaba el límite de Nuve+)
+const PRELOAD_DELAY_MS = 2500;
+
+function schedulePreload(target) {
+  clearTimeout(preloadTimer);
+  preloadTimer = setTimeout(() => preloadTarget(target), PRELOAD_DELAY_MS);
+}
 
 async function preloadTarget(target) {
   const key = playPath(target);
@@ -332,6 +341,7 @@ async function preloadTarget(target) {
 }
 
 function cancelPreload() {
+  clearTimeout(preloadTimer);
   if (preload?.p) {
     preload.p.destroy();
     if (player.hidden) video.removeAttribute('src');

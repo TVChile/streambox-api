@@ -27,7 +27,6 @@ export function getConfig(env) {
     minVideoBytes: num('MIN_VIDEO_MB', 50) * 1048576,
     limitCooldown: num('LIMIT_COOLDOWN', 600) * 1000,
     limitMinPause: num('LIMIT_MIN_PAUSE', 300) * 1000,
-    maxVerifyPerSource: num('MAX_VERIFY_PER_SOURCE', 2),
     rateLimitReserve: num('RATE_LIMIT_RESERVE', 10),
     sourceMaxFailures: num('SOURCE_MAX_FAILURES', 3),
     sourceCooldown: num('SOURCE_COOLDOWN', 120) * 1000,

@@ -97,19 +97,6 @@ async function attachChecks(c, list) {
   );
 }
 
-// Cada verificación cuenta como reproducción: solo los mejores N por addon y solo si no están verificados
-function verifyTop(c, list, titleKey) {
-  const perPool = new Map();
-  const jobs = [];
-  for (const s of list) {
-    const n = (perPool.get(s.pool) || 0) + 1;
-    perPool.set(s.pool, n);
-    if (n > c.cfg.maxVerifyPerSource || s.check) continue;
-    jobs.push(verify(c, s, titleKey));
-  }
-  return Promise.all(jobs);
-}
-
 const isUsable = (s) => s.src.available && (!s.check || s.check.ok);
 
 async function pick(c, candidates, titleKey) {
@@ -160,17 +147,6 @@ function rank(list, codecs, maxq, kbps, uhd) {
 }
 
 // ---------- API pública ----------
-
-// Precarga: responde al instante y verifica en segundo plano (para que el play sea inmediato)
-export async function prepareStreams(c, type, id) {
-  const list = await listStreams(c, type, id);
-  await attachChecks(c, list);
-  c.ctx.waitUntil(verifyTop(c, list, `${type}:${id}`).catch(() => {}));
-  return {
-    available: list.filter(isUsable).length,
-    verified: list.filter((s) => s.check?.ok).length,
-  };
-}
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
 // attempt=N salta los N primeros (la app lo usa si el anterior no se pudo reproducir).

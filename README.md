@@ -109,7 +109,7 @@ La app **no elige servidor ni calidad**: pide reproducir y la API decide.
 
 | Ruta | Uso |
 |---|---|
-| `GET /v1/movies/:id/prepare` | Llamar al abrir la ficha: verifica en segundo plano para que el play sea instantáneo. |
+| `GET /v1/movies/:id/prepare` | Llamar cuando el usuario se queda en la ficha (unos segundos, no al pasar de largo): deja el enlace verificado para que el play sea instantáneo. Gasta 1 reproducción. |
 | `GET /v1/series/:id/prepare/:season/:episode` | Lo mismo para un episodio. |
 | `GET /v1/movies/:id/play` | Mejor enlace para una película. |
 | `GET /v1/series/:id/play/:season/:episode` | Mejor enlace para un episodio. |
@@ -150,7 +150,7 @@ Cualquier cliente (web, Android, TV) debe seguir estas reglas. El reproductor we
 
 | Objetivo | Qué hacer |
 |---|---|
-| Primer play casi inmediato | Llamar a `prepare` al abrir la ficha. Arrancar con ~2 s cargados, no esperar más. |
+| Primer play casi inmediato | Llamar a `prepare` cuando el usuario lleva ~2,5 s en la ficha (no en cada ficha que pasa). Arrancar con ~2 s cargados, no esperar más. |
 | No trabarse nunca | Búfer de 30 a 90 s por delante. Si se queda sin datos, esperar ~5 s antes de seguir (no reanudar con medio segundo). |
 | Red insuficiente | Enviar `kbps` medido. Si hay 3 recargas en un minuto y `remaining > 0`, pedir `attempt + 1` y seguir en el mismo segundo. |
 | Error al reproducir | Pedir `attempt + 1` y seguir en el mismo segundo, sin mostrar el error al usuario. Solo si no quedan alternativas, mostrar el error. |
@@ -231,7 +231,7 @@ Si el CDN de la fuente no permite que el navegador lea el archivo (CORS), el rep
 | Datos del buscador | cron + Wikidata (`enrich.js`) | una sola vez por título: 1 consulta a Wikidata cada 100 títulos nuevos, una fila de índice por título; si Wikidata falla 3 veces seguidas se indexa solo con el título. `WIKIDATA_URL = ""` lo desactiva |
 | Fichas en latino | TMDB (`catalog.js`) | solo al armar una ficha que no está en caché (6 h): 2 subpeticiones en películas (ficha y tráiler) y 2 en series (el tráiler va junto con los capítulos) (hasta `TMDB_MAX_SEASONS` temporadas en una sola); 1 más si no hay sinopsis latina (se prueba la de España). Sin lecturas ni escrituras extra de D1: va en la misma caché de la ficha |
 | Estado de cuentas | tabla `accounts` | se escribe solo cuando una cuenta entra en pausa |
-| Verificación | `health.js` | solo los mejores `MAX_VERIFY_PER_SOURCE` (2), reutilizada `PLAY_REUSE_SECONDS`; el reproductor recibe la URL final |
+| Verificación | `health.js` | solo el enlace que se va a reproducir (alternativas solo si falla), reutilizada `PLAY_REUSE_SECONDS`; el reproductor recibe la URL final |
 | App demo | `public/` (assets) | archivos estáticos: no cuentan como peticiones al Worker |
 
 La configuración está en `wrangler.toml` (`[vars]`), y los tokens en el secreto `SOURCES`.
