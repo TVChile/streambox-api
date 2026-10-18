@@ -25,6 +25,11 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 3. **Protección de la API**: `API_KEY` y orígenes permitidos. La web manda la clave en la URL para que el navegador no haga consultas previas (CORS), que duplicarían peticiones.
 4. **Web en Pages** en la raíz, sin `/app`, con nombre corto. `tvgo`, `tvplus`, `tvbox`, `opentv`, `playgo`, `tvhub`, `mitv`, `tvmax`, `tele`, `catalogo` y `tvplay` están tomados por otras cuentas.
 
+## Lo que se hizo el 18-10 (sesión en la nube)
+
+- **Fichas en español latino** (`catalog.js`): título, sinopsis, géneros y capítulos desde TMDB (`es-MX`), con la de España y luego el inglés de Cinemeta como respaldo. Secreto `TMDB_API_KEY` ya puesto en Cloudflare y publicado. Series: solo las primeras `TMDB_MAX_SEASONS` (10) temporadas en latino, por el límite de CPU.
+- En la nube no hay `node_modules`: `npm run deploy` falla con "wrangler: not found". Usar `npx wrangler deploy` (o `npm ci` antes).
+
 ## Pendiente
 
 - **El buscador se está llenando solo:** el catálogo tarda ~45 min y el buscador ~18 h (100 títulos cada 15 min, los más recientes primero). Los títulos sin procesar no salen al buscar. Comprobar que `GET /v1/status` (con clave) termine en `searchPending: false`.
