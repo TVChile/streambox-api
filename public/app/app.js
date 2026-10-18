@@ -302,7 +302,7 @@ function setPlayTarget(target) {
   btn.disabled = false;
   btn.onclick = () => play(target);
   $('#mHint').textContent = target.episode ? `T${target.episode.season}:E${target.episode.episode} · ${target.episode.title}` : '';
-  warmupPlayer({ audio: !TOUCH && !SLOW_NET }); // motor del reproductor (no gasta nada de la API)
+  warmupPlayer({ audio: WARM_AUDIO }); // motor del reproductor (no gasta nada de la API)
   schedulePrepare(target);
 }
 
@@ -354,6 +354,7 @@ const ui = new PlayerUI($('#player'), {
   mode: detectMode(),
   onClose: () => closePlayer(),
   onVideoError: (msg) => fallback(msg),
+  onQuality: (q) => changeQuality(q),
 });
 const player = ui.root;
 ui.onUnmute = () => {
@@ -365,22 +366,25 @@ document.documentElement.dataset.ui = ui.mode;
 let directUrl = '';
 let session = null; // { target, attempt }
 let mkvPlayer = null; // motor de MKV activo
-// Calidad máxima según el equipo real:
-//   - 4K solo en pantallas grandes sin pantalla táctil (TV, monitor) cuyo lado corto llega a 4K, y si el
-//     navegador confirma que lo decodifica con fluidez (por códec).
-//   - Celulares y tablets (pantalla táctil): 1080p. Antes se medía el lado largo × densidad, y un celular
-//     moderno (412×915 a 3,5x = 3.200 px) pasaba por pantalla 4K: le llegaban videos 4K que se trababan.
-//   - Red lenta o ahorro de datos: 720p.
+// Calidad máxima: siempre 1080p (720p con red 2G/3G o ahorro de datos), salvo que el usuario elija otra en
+// el menú del reproductor (Calidad). 4K solo se ofrece si el navegador confirma que lo decodifica con
+// fluidez; la elección se recuerda en este equipo.
 const TOUCH = window.matchMedia?.('(pointer: coarse)').matches || /Mobile|iPhone|iPod|iPad/i.test(navigator.userAgent);
-const SHORT_SIDE = Math.min(screen.width, screen.height) * (window.devicePixelRatio || 1);
 const NET = navigator.connection;
 // (downlink no sirve: el navegador lo topa en 10 Mbps y lo estima a grandes rasgos)
 const SLOW_NET = Boolean(NET?.saveData || /(^|slow-)2g|3g/.test(NET?.effectiveType || ''));
-const BIG_SCREEN = !TOUCH && SHORT_SIDE >= 2000;
-const MAXQ = SLOW_NET ? 720 : BIG_SCREEN ? 2160 : 1080;
 const QUALITY_STEPS = [2160, 1080, 720, 480];
+// Motor de audio (ffmpeg, ~31 MB, para EAC3/AC3/DTS, muy común en estrenos latinos): se precarga en PC/TV, y en
+// celulares con Wi-Fi o si ya se bajó antes (entonces sale de la caché del navegador, sin gastar datos).
+// Así esas películas no esperan 31 MB al tocar Reproducir.
+const WARM_AUDIO = !SLOW_NET && (!TOUCH || NET?.type === 'wifi' || store.get('ffmpeg') === '1');
+const QUALITY_LABELS = { 2160: '4K', 1080: '1080p', 720: '720p', 480: '480p' };
+const chosenQ = Number(store.get('maxq')) || 0; // elegida en el reproductor (0 = automática)
+let MAXQ = QUALITY_STEPS.includes(chosenQ) && chosenQ !== 2160 ? chosenQ : SLOW_NET ? 720 : 1080;
 let UHD = ''; // códecs que este dispositivo reproduce fluidos en 4K (los envía a la API)
-if (BIG_SCREEN && navigator.mediaCapabilities) {
+const offerQualities = () =>
+  ui.setQualities((UHD ? QUALITY_STEPS : QUALITY_STEPS.slice(1)).map((q) => ({ q, label: QUALITY_LABELS[q] })), session?.maxq || MAXQ);
+if (navigator.mediaCapabilities) {
   const tests = { h265: 'video/mp4; codecs="hvc1.2.4.L153.B0"', av1: 'video/mp4; codecs="av01.0.12M.10"', h264: 'video/mp4; codecs="avc1.640033"' };
   Promise.all(
     Object.entries(tests).map(async ([name, contentType]) => {
@@ -389,7 +393,11 @@ if (BIG_SCREEN && navigator.mediaCapabilities) {
         .catch(() => null);
       return info?.supported && info.smooth ? name : null;
     }),
-  ).then((ok) => (UHD = ok.filter(Boolean).join(',')));
+  ).then((ok) => {
+    UHD = ok.filter(Boolean).join(',');
+    if (UHD && chosenQ === 2160) MAXQ = 2160; // 4K elegido antes en este equipo
+    offerQualities();
+  });
 }
 
 // Códecs que este dispositivo puede reproducir: la API elige un enlace compatible
@@ -412,6 +420,7 @@ function play(target) {
   }
   ui.open(target.label);
   loadAttempt((session = { target, attempt: 0, maxq: MAXQ }));
+  offerQualities();
 }
 
 // Parámetros del dispositivo para prepare/play: con ellos la API elige el enlace
@@ -483,6 +492,18 @@ function stopPlayer() {
 // Si el enlace elegido no se puede reproducir aquí, se pasa al siguiente sin preguntar
 // Si la red no alcanza (3 recargas en un minuto) y hay otra opción, se pasa a la siguiente
 // (normalmente de menor calidad) en el mismo punto, como hacen Netflix o YouTube.
+// Calidad elegida en el reproductor: se recuerda y se vuelve a pedir el enlace, siguiendo en el mismo punto
+function changeQuality(q) {
+  store.set('maxq', String(q));
+  MAXQ = q;
+  const s = session;
+  if (!s || player.hidden) return;
+  toast(`Calidad: hasta ${QUALITY_LABELS[q]}`);
+  s.resumeAt = video.currentTime;
+  Object.assign(s, { maxq: q, attempt: 0, rebuffers: [] });
+  loadAttempt(s);
+}
+
 // Al trabarse, se baja UN escalón de calidad (4K → 1080p → 720p → 480p) y la API elige el mejor enlace
 // de esa calidad; si ya está en la más baja, se prueba la siguiente opción.
 function onRebuffer(s) {
@@ -565,7 +586,6 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
   // No se hace con ahorro de datos activado. Solo descarga de CDNs: no gasta límites de la API.
   if (!navigator.connection?.saveData) {
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
-    // En celulares no se precarga el motor de audio (ffmpeg, ~31 MB): se baja solo si una película lo necesita
-    idle(() => warmupPlayer({ audio: !TOUCH && !SLOW_NET }), { timeout: 4000 });
+    idle(() => warmupPlayer({ audio: WARM_AUDIO }), { timeout: 4000 });
   }
 })();

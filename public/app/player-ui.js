@@ -55,11 +55,14 @@ const KEY = {
 };
 
 export class PlayerUI {
-  constructor(root, { mode, onClose, onVideoError }) {
+  constructor(root, { mode, onClose, onVideoError, onQuality }) {
     this.root = root;
     this.mode = mode;
     this.onClose = onClose;
     this.onVideoError = onVideoError;
+    this.onQuality = onQuality || (() => {});
+    this.qualities = []; // [{ q, label }] que ofrece este equipo
+    this.quality = 0; // calidad máxima elegida (la app la pasa a la API)
     this.engine = null;
     this.volume = 1;
     this.muted = false;
@@ -106,13 +109,14 @@ export class PlayerUI {
           </div>
           <div class="pl-time"><span class="pl-cur">0:00</span><span class="pl-sep"> / </span><span class="pl-dur">0:00</span></div>
           <div class="pl-spacer"></div>
-          <button class="pl-btn pl-audio-btn" data-act="audio" aria-label="Audio y subtítulos" hidden>${ICON.audio}<span class="pl-btn-label">Audio y subtítulos</span></button>
+          <button class="pl-btn pl-audio-btn" data-act="audio" aria-label="Audio, subtítulos y calidad" hidden>${ICON.audio}<span class="pl-btn-label">Audio y calidad</span></button>
           <button class="pl-btn pl-full" data-act="full" aria-label="Pantalla completa">${ICON.full}</button>
         </div>
       </div>
-      <div class="pl-menu" role="dialog" aria-label="Audio y subtítulos" hidden>
+      <div class="pl-menu" role="dialog" aria-label="Audio, subtítulos y calidad" hidden>
         <div class="pl-menu-col"><div class="pl-menu-title">Audio</div><div class="pl-menu-list"></div></div>
         <div class="pl-menu-col pl-subs-col"><div class="pl-menu-title">Subtítulos</div><div class="pl-subs-list"></div></div>
+        <div class="pl-menu-col pl-quality-col"><div class="pl-menu-title">Calidad</div><div class="pl-quality-list"></div></div>
       </div>
       <div class="pl-loading"><div class="pl-spinner"></div><p class="pl-status">Cargando…</p></div>
       <button class="pl-unmute" data-act="unmute" hidden>${ICON.mute}<span>Toca para activar el sonido</span></button>
@@ -131,7 +135,7 @@ export class PlayerUI {
       title: $('.pl-title'), seek: $('.pl-seek'), played: $('.pl-played'), buffered: $('.pl-buffered'),
       preview: $('.pl-preview'), cur: $('.pl-cur'), dur: $('.pl-dur'), vol: $('.pl-vol'),
       mute: $('.pl-mute'), audioBtn: $('.pl-audio-btn'), full: $('.pl-full'), menu: $('.pl-menu'),
-      menuList: $('.pl-menu-list'), subsList: $('.pl-subs-list'), subsCol: $('.pl-subs-col'), subs: $('.pl-subs span'), loading: $('.pl-loading'), status: $('.pl-status'), error: $('.pl-error'),
+      menuList: $('.pl-menu-list'), subsList: $('.pl-subs-list'), subsCol: $('.pl-subs-col'), qualityList: $('.pl-quality-list'), qualityCol: $('.pl-quality-col'), subs: $('.pl-subs span'), loading: $('.pl-loading'), status: $('.pl-status'), error: $('.pl-error'),
       errorMsg: $('.pl-error-msg'), vlc: $('.pl-vlc'), copy: $('.pl-copy'),
       playBtns: r.querySelectorAll('[data-act="toggle"]'), center: $('.pl-center'),
       rippleL: $('.pl-ripple--left'), rippleR: $('.pl-ripple--right'), unmute: $('.pl-unmute'),
@@ -305,7 +309,11 @@ export class PlayerUI {
     };
     const list = this.tracks();
     const subs = this.engine?.subtitleTracks || [];
-    this.el.audioBtn.hidden = list.length < 2 && !subs.length;
+    this.el.audioBtn.hidden = list.length < 2 && !subs.length && this.qualities.length < 2;
+    this.el.qualityCol.hidden = this.qualities.length < 2;
+    this.el.qualityList.replaceChildren(
+      ...this.qualities.map((o) => item(o.label, o.q === this.quality, () => this.selectQuality(o.q))),
+    );
     this.el.menuList.replaceChildren(...list.map((t) => item(t.label, t.active, () => this.selectTrack(t.id))));
     this.el.subsCol.hidden = !subs.length;
     const current = this.engine?.subtitle;
@@ -313,6 +321,21 @@ export class PlayerUI {
       item('Desactivados', !current, () => this.selectSubtitle(null)),
       ...subs.map((t) => item(t.label, t === current, () => this.selectSubtitle(t.index))),
     );
+  }
+
+  // Calidad máxima: la elige el usuario; la app vuelve a pedir el enlace en el mismo punto
+  setQualities(list, current) {
+    this.qualities = list;
+    this.quality = current;
+    this.renderTracks();
+  }
+
+  selectQuality(q) {
+    this.closeMenu();
+    if (q === this.quality) return;
+    this.quality = q;
+    this.renderTracks();
+    this.onQuality(q);
   }
 
   selectSubtitle(index) {

@@ -26,7 +26,10 @@ const VIDEO_AHEAD = 90; // segundos de video en búfer por delante (colchón con
 const BEHIND = 30; // segundos de video que se conservan por detrás
 const AUDIO_AHEAD = 30; // segundos de audio decodificado por delante
 const BATCH = 8; // segundos de audio por decodificación (menos llamadas a ffmpeg = menos memoria)
-const START_CUSHION = 2; // segundos listos para empezar (el resto del colchón se llena mientras se ve)
+const START_CUSHION = 1; // segundos listos para empezar (el resto del colchón se llena mientras se ve)
+// Mientras se lee el inicio del archivo, casi sin lectura anticipada: el primer bloque llega antes si no
+// comparte la red con otros 6 (en 4G, 7 MB en paralelo tardan ~2 s). Al empezar a reproducir sube a la normal.
+const INIT_READ_AHEAD = 2;
 const PRELOAD_SECONDS = 6; // lo que se precarga al abrir la ficha (pocos MB)
 const REBUFFER_CUSHION = 5; // segundos que se recargan tras quedarse sin datos
 const DRIFT = 0.2; // desfase tolerado (s); se corrige solo si se repite
@@ -71,7 +74,12 @@ const getCoreFiles = (onProgress) =>
   (coreFilesP ??= Promise.all([
     fetchBlob(`${CORE_BASE}/ffmpeg-core.js`, 'text/javascript'),
     fetchBlob(`${CORE_BASE}/ffmpeg-core.wasm`, 'application/wasm', onProgress),
-  ]).catch((e) => {
+  ]).then((files) => {
+    try {
+      localStorage.setItem('ffmpeg', '1'); // ya está en la caché del navegador: precargarlo no gasta datos
+    } catch { /* sin almacenamiento */ }
+    return files;
+  }).catch((e) => {
     coreFilesP = null;
     throw e;
   }));
@@ -281,6 +289,8 @@ export class MkvPlayer {
   // Conserva solo los bloques alrededor del que se está leyendo. Tras un salto, cancela al
   // instante las descargas de la posición anterior (si no, competirían por la red).
   trimBlocks(current) {
+    // Al iniciar, el demuxer salta al final del archivo (índice) y vuelve: no se descarta lo ya bajado
+    if (this.initializing) return;
     for (const [k, b] of this.blocks) {
       if (k < current - 2 || k > current + this.readAhead + 2) {
         b.ctrl.abort();
@@ -295,7 +305,8 @@ export class MkvPlayer {
       const last = Math.floor((Math.min(this.size, pos + Math.max(len, 1)) - 1) / this.chunk);
       this.trimBlocks(first);
       const needed = Array.from({ length: last - first + 1 }, (_, k) => this.block(first + k));
-      for (let i = last + 1; i <= last + this.readAhead && i * this.chunk < this.size; i++) this.block(i).catch(() => {});
+      const ahead = this.initializing ? INIT_READ_AHEAD : this.readAhead;
+      for (let i = last + 1; i <= last + ahead && i * this.chunk < this.size; i++) this.block(i).catch(() => {});
       const parts = await Promise.all(needed);
       const all = parts.length === 1 ? parts[0] : new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
       if (parts.length > 1) parts.reduce((o, p) => (all.set(p, o), o + p.length), 0);
@@ -309,26 +320,48 @@ export class MkvPlayer {
 
   async init() {
     this.onStatus('Cargando…');
-    const libav = (this.libav = await getLibav());
-    const probe = await fetch(this.url, { headers: { Range: 'bytes=0-0' }, signal: this.abort.signal }).catch(() => null);
-    if (probe?.ok) {
-      this.size = Number(probe.headers.get('content-range')?.split('/')[1]) || Number(probe.headers.get('content-length'));
-      probe.body?.cancel().catch(() => {});
-    } else if (this.proxyUrl) {
-      this.url = this.proxyUrl;
+    this.initializing = true; // sin descartar bloques ni leer mucho por adelantado hasta reproducir
+    const libavP = getLibav();
+    // Sin consulta previa de 1 byte: el primer bloque ya trae el tamaño total (Content-Range) y queda
+    // guardado como bloque 0. Se pide mientras carga el motor (en paralelo).
+    const first = (url) =>
+      fetch(url, { headers: { Range: `bytes=0-${this.chunk - 1}` }, signal: this.abort.signal }).then(async (res) => {
+        if (res.status !== 206 && res.status !== 200) throw new Error(`HTTP ${res.status}`);
+        const size = Number(res.headers.get('content-range')?.split('/')[1]) || (res.status === 200 ? Number(res.headers.get('content-length')) : 0);
+        return { size, data: new Uint8Array(await res.arrayBuffer()) };
+      });
+    let head = await first(this.url).catch(() => null);
+    if (!head?.size && this.proxyUrl) {
+      this.url = this.proxyUrl; // el CDN no deja leer el video desde la web (CORS o http): proxy de la API
       this.proxyUrl = null;
       this.chunk = PROXY_CHUNK; // aún no hay bloques pedidos: se puede cambiar el tamaño
       this.readAhead = PROXY_READ_AHEAD;
-      const r = await fetch(this.url, { headers: { Range: 'bytes=0-0' }, signal: this.abort.signal });
-      this.size = Number(r.headers.get('content-range')?.split('/')[1]);
-      r.body?.cancel().catch(() => {});
+      head = await first(this.url);
     }
-    if (!this.size) throw new Error('No se pudo leer el video');
+    if (!head?.size) throw new Error('No se pudo leer el video');
+    this.size = head.size;
+    const block0 = head.data.length > this.chunk ? head.data.subarray(0, this.chunk) : head.data;
+    this.blocks.set(0, { p: Promise.resolve(block0), ctrl: new AbortController() });
+    // El índice (Cues) de un MKV suele ir al final y el demuxer lo lee al abrir: se pide ya, en paralelo,
+    // en vez de esperar a que lo pida (ahorra una ida y vuelta entera al arrancar)
+    const lastBlock = Math.floor((this.size - 1) / this.chunk);
+    if (lastBlock > 1) this.block(lastBlock).catch(() => {});
+    this.block(1).catch(() => {});
+    const libav = (this.libav = await libavP);
 
     this.device = `in${++deviceSeq}.mkv`;
     readers.set(this.device, (pos, len) => this.readBlock(pos, len));
     await libav.mkblockreaderdev(this.device, this.size);
-    const [fmt, streams] = await libav.ff_init_demuxer_file(this.device);
+    // Análisis corto al abrir (1 MB / 1 s en vez de 5 MB / 5 s): un MKV ya trae sus pistas en el encabezado,
+    // así no hay que bajar varios MB antes de mostrar nada
+    let opts = 0;
+    try {
+      opts = await libav.av_dict_set_js(opts, 'probesize', '1000000', 0);
+      opts = await libav.av_dict_set_js(opts, 'analyzeduration', '1000000', 0);
+    } catch {
+      opts = 0;
+    }
+    const [fmt, streams] = await libav.ff_init_demuxer_file(this.device, opts ? { open_input_options: opts } : undefined);
     this.fmt = fmt;
     this.pkt = await libav.av_packet_alloc();
 
@@ -337,6 +370,7 @@ export class MkvPlayer {
     if (this.audioTracks.length) await this.useAudioTrack(this.audioTracks[0]);
     await this.loadSubtitleTracks(streams.filter((s) => s.codec_type === libav.AVMEDIA_TYPE_SUBTITLE));
     this.bindVideo();
+    this.initializing = false;
     this.pumping = this.pump().catch((err) => {
       if (!this.destroyed) this.onError(err);
     });
