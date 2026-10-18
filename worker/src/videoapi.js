@@ -11,6 +11,14 @@
 
 import { tmdbGet } from './catalog.js';
 
+export function videoapiStatus(c) {
+  return {
+    name: 'videoapi.la',
+    available: c.cfg.videoapiEnabled,
+    accounts: [{ account: 'videoapi.la (embed gratuito)', loaded: true, paused: false, pausedForSeconds: 0, available: c.cfg.videoapiEnabled }],
+  };
+}
+
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36';
 const EMBED_BASE = 'https://videoapp.zip';
 const EMBED_REFERER = 'https://videoapi.la/';
@@ -93,6 +101,47 @@ async function extractFromEmbed(type, tmdbId, season, episode) {
   if (!m3u8) return null;
 
   return { url: m3u8, subs: extractSubs(code) };
+}
+
+// Verificación ligera: ¿videoapi.la tiene este título? Solo 1 subpetición (el embed), sin extraer el m3u8.
+// Devuelve true/false. Resultado cacheado 7 días (el catálogo de videoapi.la no cambia a cada rato).
+export async function videoapiHas(c, type, id) {
+  if (!c.cfg.videoapiEnabled) return false;
+  const parts = id.split(':');
+  const imdbId = parts[0];
+  const season = parts[1] || (type === 'series' ? '1' : null);
+  const episode = parts[2] || (type === 'series' ? '1' : null);
+
+  const cacheKey = `videoapi-has:${type}:${imdbId}`;
+  const cached = await c.cache.get(cacheKey);
+  if (cached) return cached.value;
+
+  const tmdbId = await imdbToTmdb(c, type, imdbId);
+  if (!tmdbId) {
+    await c.cache.set(cacheKey, false, 86400000).catch(() => {});
+    return false;
+  }
+
+  try {
+    const embedType = type === 'movie' ? 'movie' : 'tv';
+    const embedPath = type === 'movie'
+      ? `/e/${embedType}/${tmdbId}`
+      : `/e/${embedType}/${tmdbId}/${season}/${episode}`;
+    const res = await fetch(`${EMBED_BASE}${embedPath}`, {
+      headers: { 'User-Agent': UA, Referer: EMBED_REFERER },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) {
+      await c.cache.set(cacheKey, false, 86400000).catch(() => {});
+      return false;
+    }
+    const html = await res.text();
+    const has = /src="https:\/\/vimeos\.net\/embed-/.test(html);
+    await c.cache.set(cacheKey, has, has ? 7 * 86400000 : 86400000).catch(() => {});
+    return has;
+  } catch {
+    return false;
+  }
 }
 
 // Punto de entrada: dado un título (IMDb id), devuelve el stream de videoapi.la o null.

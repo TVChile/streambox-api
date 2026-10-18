@@ -8,6 +8,7 @@ import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
+import { videoapiStatus } from './videoapi.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { playable, QUICK_CHECK_MS, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
@@ -82,7 +83,9 @@ async function route(req, c) {
 
   if (path === '/v1/status') {
     const [pools, index] = await Promise.all([getPools(c), indexStatus(c)]);
-    return json({ ok: true, index, sources: pools.map((p) => p.status()) });
+    const sources = pools.map((p) => p.status());
+    sources.push(videoapiStatus(c));
+    return json({ ok: true, index, sources });
   }
 
   if (path === '/v1/home') {

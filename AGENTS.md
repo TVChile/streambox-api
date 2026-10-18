@@ -49,6 +49,7 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 - **Solo se muestra lo que se puede reproducir** (`verify.js`, `ONLY_PLAYABLE`): un título aparece en el catálogo, las filas o la búsqueda solo si está verificado (`titles.ok = 1`); nunca uno sin verificar. Lo de Nuve+ (fuentes de `QUICK_CHECK_ADDONS`) se da por bueno por estar en su catálogo o su buscador, sin pedirle nada por título (su cupo de peticiones es de los play). Lo demás se verifica con fuentes sin límite (lista + 1 byte), al momento en la búsqueda (el Worker se llama a sí mismo por `SELF`, cada llamada con su cupo de 50 subpeticiones) y cada 7 días en el cron. Un play que falla en todos sus enlaces lo oculta al instante.
 
 ### Al agregar una fuente o cuenta nueva
+- **Toda fuente debe aparecer en `/v1/status`** con su nombre, estado y cuentas. Las que no son addons Stremio (como videoapi.la) deben tener su propia entrada en la respuesta de status.
 - Revisar primero su manifest y una lista de enlaces (no gastan reproducciones); probar un enlace una sola vez.
 - `SOURCES` no se puede leer desde Cloudflare: las fuentes y cuentas nuevas van en `SOURCES_EXTRA` (formato `etiqueta=url`, etiqueta sin espacios). Las cuentas de un mismo addon se agrupan solas.
 - La preferencia es el orden: primero `SOURCES`, luego `SOURCES_EXTRA` en su orden. Si la fuente nueva debe ir antes que otra, decirlo y ajustar el orden.
