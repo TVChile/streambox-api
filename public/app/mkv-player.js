@@ -30,8 +30,10 @@ const START_CUSHION = 1; // segundos listos para empezar (el resto del colchón 
 // Mientras se lee el inicio del archivo, casi sin lectura anticipada: el primer bloque llega antes si no
 // comparte la red con otros 6 (en 4G, 7 MB en paralelo tardan ~2 s). Al empezar a reproducir sube a la normal.
 const INIT_READ_AHEAD = 2;
+const BLOCK_TIMEOUT_MS = 20000; // un bloque que no termina en este tiempo se vuelve a pedir
+const READ_AHEAD_PARALLEL = 2; // bloques por adelantado bajando a la vez (más se reparten la red)
 const PRELOAD_SECONDS = 6; // lo que se precarga al abrir la ficha (pocos MB)
-const REBUFFER_CUSHION = 5; // segundos que se recargan tras quedarse sin datos
+const REBUFFER_CUSHION = 3; // segundos que se recargan tras quedarse sin datos de verdad
 const DRIFT = 0.2; // desfase tolerado (s); se corrige solo si se repite
 const AV_NOPTS = -9223372036854775808;
 
@@ -249,13 +251,27 @@ export class MkvPlayer {
 
   // ---------- Red: bloques de 1 MB (4 MB por el proxy) con lectura anticipada ----------
 
+  // Un fallo pasajero (corte, 5xx) o una conexión colgada (sin terminar en BLOCK_TIMEOUT_MS) se reintenta
+  // hasta 3 veces con espera creciente, en vez de dejar el video trabado para siempre.
   async range(start, end, signal = this.abort.signal) {
-    const get = (u) => fetch(u, { headers: { Range: `bytes=${start}-${end}` }, signal });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.rangeOnce(start, end, signal);
+      } catch (err) {
+        if (signal.aborted || this.destroyed || attempt >= 2) throw err;
+        await sleep(400 * 2 ** attempt);
+      }
+    }
+  }
+
+  async rangeOnce(start, end, signal) {
+    const limit = AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(BLOCK_TIMEOUT_MS)]) : signal;
+    const get = (u) => fetch(u, { headers: { Range: `bytes=${start}-${end}` }, signal: limit });
     let res;
     try {
       res = await get(this.url);
     } catch (err) {
-      if (err.name === 'AbortError' || !this.proxyUrl) throw err;
+      if (err.name === 'AbortError' || err.name === 'TimeoutError' || !this.proxyUrl) throw err;
       this.url = this.proxyUrl; // el CDN no permite CORS: se usa el proxy firmado de la API
       this.proxyUrl = null;
       res = await get(this.url);
@@ -280,8 +296,9 @@ export class MkvPlayer {
       const ctrl = new AbortController();
       this.abort.signal.addEventListener('abort', () => ctrl.abort(), { once: true });
       const p = this.range(start, Math.min(this.size, start + this.chunk) - 1, ctrl.signal);
-      p.catch(() => this.blocks.get(i)?.p === p && this.blocks.delete(i));
-      this.blocks.set(i, { p, ctrl });
+      const entry = { p, ctrl, done: false };
+      p.then(() => (entry.done = true)).catch(() => this.blocks.get(i)?.p === p && this.blocks.delete(i));
+      this.blocks.set(i, entry);
     }
     return this.blocks.get(i).p;
   }
@@ -292,10 +309,24 @@ export class MkvPlayer {
     // Al iniciar, el demuxer salta al final del archivo (índice) y vuelve: no se descarta lo ya bajado
     if (this.initializing) return;
     for (const [k, b] of this.blocks) {
+      if (k === this.lastBlock) continue; // índice del MKV (Cues): el demuxer lo usa en cada salto
       if (k < current - 2 || k > current + this.readAhead + 2) {
         b.ctrl.abort();
         this.blocks.delete(k);
       }
+    }
+  }
+
+  prefetch(last) {
+    const ahead = this.initializing ? INIT_READ_AHEAD : this.readAhead;
+    const inFlight = [...this.blocks.values()].filter((b) => !b.done).length;
+    let room = Math.max(0, READ_AHEAD_PARALLEL - inFlight);
+    for (let i = last + 1; room > 0 && i <= last + ahead && i * this.chunk < this.size; i++) {
+      if (this.blocks.has(i)) continue;
+      room--;
+      this.block(i)
+        .then(() => this.prefetch(last))
+        .catch(() => {});
     }
   }
 
@@ -305,9 +336,10 @@ export class MkvPlayer {
       const last = Math.floor((Math.min(this.size, pos + Math.max(len, 1)) - 1) / this.chunk);
       this.trimBlocks(first);
       const needed = Array.from({ length: last - first + 1 }, (_, k) => this.block(first + k));
-      const ahead = this.initializing ? INIT_READ_AHEAD : this.readAhead;
-      for (let i = last + 1; i <= last + ahead && i * this.chunk < this.size; i++) this.block(i).catch(() => {});
+      // Primero lo que el demuxer necesita YA (sin repartir la red con la lectura anticipada); después se
+      // adelantan los siguientes, pocos a la vez: llegan en orden y el próximo casi siempre ya está.
       const parts = await Promise.all(needed);
+      this.prefetch(last);
       const all = parts.length === 1 ? parts[0] : new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
       if (parts.length > 1) parts.reduce((o, p) => (all.set(p, o), o + p.length), 0);
       await this.libav.ff_block_reader_dev_send(this.device, pos, all.subarray(pos - first * this.chunk));
@@ -344,7 +376,7 @@ export class MkvPlayer {
     this.blocks.set(0, { p: Promise.resolve(block0), ctrl: new AbortController() });
     // El índice (Cues) de un MKV suele ir al final y el demuxer lo lee al abrir: se pide ya, en paralelo,
     // en vez de esperar a que lo pida (ahorra una ida y vuelta entera al arrancar)
-    const lastBlock = Math.floor((this.size - 1) / this.chunk);
+    const lastBlock = (this.lastBlock = Math.floor((this.size - 1) / this.chunk));
     if (lastBlock > 1) this.block(lastBlock).catch(() => {});
     this.block(1).catch(() => {});
     const libav = (this.libav = await libavP);
@@ -665,7 +697,7 @@ export class MkvPlayer {
     this.buffers.sort((a, b) => a.start - b.start);
     this.audioUntil = Math.max(this.audioUntil, entry.end);
     const now = this.video.currentTime;
-    this.buffers = this.buffers.filter((b) => b.end > now - 2);
+    this.buffers = this.buffers.filter((b) => b.end > now - BEHIND); // como el video: retroceder es instantáneo
     if (this.isPlaying() && this.anchor) this.schedule(entry);
     this.onReady?.();
     this.maybeRelease();
@@ -720,7 +752,8 @@ export class MkvPlayer {
         this.audioUntil = target;
         this.audioQueued = target;
         this.audioFrom = target - 0.3; // el audio anterior al punto elegido no se decodifica
-        this.fastBatch = true; // primer trozo de audio corto: suena antes
+        this.fastBatch = true; // primeros trozos de audio cortos: suena antes
+        this.batchStep = 0;
         if (gen !== this.generation) continue; // llegó otro salto mientras tanto: solo cuenta el último
       }
       const t = this.video.currentTime;
@@ -747,8 +780,11 @@ export class MkvPlayer {
         }
         const b = this.audioBatch;
         const span = b.length ? (ts(b.at(-1).pts, b.at(-1).ptshi) - ts(b[0].pts, b[0].ptshi)) * this.atb : 0;
-        if (b.length && (span >= (this.fastBatch ? 1 : BATCH) || res === libav.AVERROR_EOF)) {
-          this.fastBatch = false;
+        // Tras empezar o saltar: tandas de 1, 2, 4 y luego 8 s (el audio no se queda sin datos al principio)
+        const target = this.fastBatch ? Math.min(BATCH, 2 ** (this.batchStep || 0)) : BATCH;
+        if (b.length && (span >= target || res === libav.AVERROR_EOF)) {
+          if (this.fastBatch) this.batchStep = (this.batchStep || 0) + 1;
+          if (target >= BATCH) this.fastBatch = false;
           this.audioBatch = [];
           this.audioQueued = ts(b.at(-1).pts, b.at(-1).ptshi) * this.atb;
           this.decoding++;
@@ -763,8 +799,8 @@ export class MkvPlayer {
         this.pendingGop = null;
         this.eof = true;
         this.flushAppends();
-      } else if (res < 0 && res !== -libav.EAGAIN && res !== libav.EAGAIN) {
-        await sleep(1000); // error de red: reintentar sin saturar
+      } else if (res < 0 && res !== -libav.EAGAIN && res !== libav.EAGAIN && this.seekTo === undefined) {
+        await sleep(1000); // error de red: reintentar sin saturar (tras un salto se sigue al instante)
       }
     }
   }
@@ -924,9 +960,11 @@ export class MkvPlayer {
     on('pause', () => this.stopAll());
     // El video se quedó sin datos: el audio se detiene y se espera un colchón antes de seguir
     on('waiting', () => {
+      if (v.seeking) return;
+      // Aviso falso (hay video y audio de sobra por delante): el navegador sigue solo, no se pausa
+      if (this.videoAhead() >= 1 && this.audioAhead(v.currentTime) >= 1) return;
       this.stalled = true;
       this.stopAll();
-      if (v.seeking) return;
       this.hold(REBUFFER_CUSHION);
       this.onRebuffer?.(); // la app cuenta las recargas para bajar de calidad si la red no alcanza
     });
@@ -937,6 +975,9 @@ export class MkvPlayer {
       this.generation++;
       this.buffers = [];
       this.seekTo = t;
+      // Las descargas en curso son de la posición vieja: se cortan (las terminadas se conservan), así la
+      // red queda libre para el punto nuevo y el demuxer no espera a que terminen
+      for (const [k, b] of this.blocks) if (!b.done && k !== this.lastBlock) (b.ctrl.abort(), this.blocks.delete(k));
       if (this.autoPaused) this.cushion = 1;
       else if (!v.paused) this.hold(1); // tras un salto basta 1 s listo para seguir
     });
