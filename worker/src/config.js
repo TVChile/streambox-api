@@ -29,7 +29,7 @@ export function getConfig(env) {
       .filter(Boolean),
     sourceTimeoutMs: num('SOURCE_TIMEOUT_MS', 12000),
     checkTimeoutMs: num('CHECK_TIMEOUT_MS', 8000),
-    minVideoBytes: num('MIN_VIDEO_MB', 50) * 1048576,
+    minVideoBytes: num('MIN_VIDEO_MB', 15) * 1048576,
     limitCooldown: num('LIMIT_COOLDOWN', 600) * 1000,
     limitMinPause: num('LIMIT_MIN_PAUSE', 300) * 1000,
     rateLimitReserve: num('RATE_LIMIT_RESERVE', 10),

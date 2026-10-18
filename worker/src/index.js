@@ -3,13 +3,13 @@ import { createCache } from './cache.js';
 import { getPools } from './accounts.js';
 import { catalogList, getCatalogPage, getHome, getDetails, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
-import { liveSearch, LIVE_MIN_RESULTS, rankByTitle, VERIFY_WAIT_MS } from './live.js';
+import { hasStrongMatch, liveSearch, LIVE_MIN_RESULTS, rankByTitle, VERIFY_WAIT_MS } from './live.js';
 import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
 import { mediaPath, proxyMedia } from './media.js';
-import { playable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
+import { playable, QUICK_CHECK_MS, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
@@ -62,7 +62,7 @@ async function route(req, c) {
   if (path === '/v1/internal/verify') {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     const body = await req.json();
-    return json(await verifyLocal(c, body.items || []));
+    return json(await verifyLocal(c, body.items || [], body.checkMs));
   }
   // Una vuelta de verificación a pedido (la misma del cron), para la primera pasada del catálogo
   if (path === '/v1/internal/verify-pass') {
@@ -113,15 +113,15 @@ async function route(req, c) {
     const pending = only ? found.results.filter((r) => !st.get(k(r))?.checked).slice(0, 20) : [];
     // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta, TMDB y las fuentes (como
     // Stremio)
-    const needsLive = local.results.length < LIVE_MIN_RESULTS || local.partial;
+    const needsLive = local.results.length < LIVE_MIN_RESULTS || local.partial || !hasStrongMatch([query, local.corrected], local.results);
     const more = needsLive || pending.length > 0;
     const complete = async () => {
-      const [verified, live] = await Promise.all([verifyMany(c, pending, { batch: 2, waitMs: VERIFY_WAIT_MS }), needsLive ? liveSearch(c, query, type).catch(() => []) : []]);
+      const [verified, live] = await Promise.all([verifyMany(c, pending, { batch: 2, waitMs: VERIFY_WAIT_MS, checkMs: QUICK_CHECK_MS }), needsLive ? liveSearch(c, query, type).catch(() => []) : []]);
       // Lo del índice en su orden (ya pondera la popularidad), con lo recién verificado en su lugar
       const index = only ? found.results.filter((r) => st.get(k(r))?.ok === 1 || verified.get(k(r)) === 1) : found.results;
       if (!needsLive) return index;
       const seen = new Set(index.map(k));
-      return rankByTitle(local.corrected || query, [...index, ...live.filter((r) => !seen.has(k(r)))]).slice(0, limit);
+      return rankByTitle([query, local.corrected], [...index, ...live.filter((r) => !seen.has(k(r)))]).slice(0, limit);
     };
     // stream=1 (la web): en la misma petición, primero lo del índice (al instante) y luego, en otra línea, lo
     // de la búsqueda en vivo. Sin stream=1 (apps): todo junto en un JSON, como siempre.

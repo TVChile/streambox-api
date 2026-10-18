@@ -22,7 +22,7 @@ import { describe, permanentUrl, saveLink } from './streams.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
-const STEP_CALLS = 10; // en el cron, menos a la vez: muchas juntas saturan a Addon Latam y no responde
+const STEP_CALLS = 2; // en el cron, pocas a la vez: muchas juntas saturan a Addon Latam y a los IPTV y no responden
 export const RECHECK_MS = 7 * 24 * 3600 * 1000; // cada cuánto se vuelve a verificar un título
 const RETRY_MS = 3600 * 1000; // "no se sabe": se reintenta en 1-2 h (al azar: no todos juntos)
 // "Verificado" para siempre: los de fuentes de confianza (la verificación periódica nunca los toma)
@@ -116,7 +116,8 @@ async function saveResults(c, results) {
 // ---------- Verificar ----------
 
 const CANDIDATES = 3; // enlaces que se prueban por fuente (a la vez)
-const CHECK_MS = 4000; // tope por enlace al verificar (lo que funciona responde en ~1 s)
+const CHECK_MS = 8000; // tope por enlace al verificar (las cadenas de redirecciones IPTV tardan 1-4 s)
+export const QUICK_CHECK_MS = 4000; // en la búsqueda (el usuario espera)
 
 // El primero que funcione, sin esperar a los demás. Si ninguno: index -1 y todos los resultados.
 function firstOk(promises) {
@@ -136,23 +137,25 @@ function firstOk(promises) {
 
 // 1 = se puede reproducir, 0 = no (todos sus enlaces fallan o nadie lo tiene), null = no se sabe.
 // Solo fuentes sin límite, todas a la vez; responde con la primera que confirme.
-async function checkOne(c, pools, item) {
+async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   const { type, id } = item;
   const streamId = type === 'series' ? `${id}:1:1` : id;
   const path = `/stream/${type}/${encodeURIComponent(streamId)}.json`;
   const limited = (p) => c.cfg.playLimitedAddons.includes(p.id);
-  const quick = { ...c, cfg: { ...c.cfg, checkTimeoutMs: CHECK_MS } };
+  const quick = { ...c, cfg: { ...c.cfg, checkTimeoutMs: checkMs } };
 
   // Sin límite (Addon Latam…): 1 byte de sus mejores enlaces
   const free = async (pool) => {
-    const account = pool.accounts.find((a) => a.available);
-    if (!account) return null;
+    // Sin límite que proteger: si está en pausa por lentitud, se prueba igual (la pausa es para no hacer
+    // esperar a los play, no para la verificación)
+    const account = pool.accounts.find((a) => a.available) || pool.accounts.find((a) => a.manifest);
+    if (!account) return why.push(`${pool.id}: sin manifest`), null;
     let streams;
     try {
       // Directo, sin el contador de fallos de la cuenta: una fuente lenta aquí no debe pausarla para los play
       ({ streams = [] } = await fetchJson(`${account.baseUrl}${path}`, c.cfg.listTimeoutMs));
-    } catch {
-      return null;
+    } catch (err) {
+      return why.push(`${pool.id}: lista ${err.message}`), null;
     }
     // Primero los https directos (los que pasan por el servidor del addon redirigen a otro lado, más lento),
     // luego la mejor calidad. Los CANDIDATES a la vez; basta con el primero que funcione
@@ -163,11 +166,12 @@ async function checkOne(c, pools, item) {
       .map((stream) => ({ stream, info: describe(stream) }))
       .sort((a, b) => direct(b) - direct(a) || b.info.quality - a.info.quality)
       .slice(0, CANDIDATES);
-    const { index, checks } = await firstOk(best.map((s) => lightCheck(quick, s.stream)));
+    const { index, checks } = await firstOk(best.map((s) => lightCheck(quick, s.stream, { playlists: true })));
     if (index >= 0) {
-      if (permanentUrl(checks[index].finalUrl, account.baseUrl)) await saveLink(c, `${type}:${streamId}`, checks[index].finalUrl, pool.id, best[index]).catch(() => {});
+      if (!checks[index].playlist && permanentUrl(checks[index].finalUrl, account.baseUrl)) await saveLink(c, `${type}:${streamId}`, checks[index].finalUrl, pool.id, best[index]).catch(() => {});
       return 1;
     }
+    why.push(...checks.map((x) => `${pool.id}: ${x.reason}`));
     return checks.some((x) => x.error || /^HTTP 5/.test(x.reason || '')) ? null : 0;
   };
   // Nunca se le pide nada a las fuentes con límite (Nuve+): sus títulos se marcan con trust()
@@ -177,13 +181,18 @@ async function checkOne(c, pools, item) {
 }
 
 // Verifica hasta BATCH títulos en esta invocación y guarda el resultado
-export async function verifyLocal(c, items) {
+export async function verifyLocal(c, items, checkMs) {
+  checkMs = Math.min(10000, Number(checkMs) || CHECK_MS);
   const pools = await getPools(c);
   const results = await Promise.all(
-    items.slice(0, BATCH).map(async (item) => ({ item, ok: await checkOne(c, pools, item).catch(() => null) })),
+    items.slice(0, BATCH).map(async (item) => {
+      const why = [];
+      return { item, why, ok: await checkOne(c, pools, item, checkMs, why).catch((err) => (why.push(err.message), null)) };
+    }),
   );
   await saveResults(c, results);
-  return results.map(({ item, ok }) => ({ type: item.type, id: item.id, ok }));
+  // why: por qué no funcionó (diagnóstico)
+  return results.map(({ item, ok, why }) => ({ type: item.type, id: item.id, ok, ...(ok === 1 ? {} : { why: why.slice(0, 4) }) }));
 }
 
 // Verifica muchos a la vez repartiéndolos en llamadas a sí mismo (cada una con su cupo). Devuelve
@@ -191,7 +200,7 @@ export async function verifyLocal(c, items) {
 //   batch: títulos por llamada (en la búsqueda, pocos: uno lento no atrasa a los demás).
 //   waitMs: responde con lo que haya terminado a ese tiempo (lo que se puede reproducir responde rápido; lo
 //   que tarda suele ser un servidor caído); lo demás sigue verificándose en segundo plano y queda guardado.
-export async function verifyMany(c, items, { batch = BATCH, waitMs = 0 } = {}) {
+export async function verifyMany(c, items, { batch = BATCH, waitMs = 0, checkMs = CHECK_MS } = {}) {
   const out = new Map();
   if (!items.length) return out;
   const chunks = [];
@@ -199,12 +208,12 @@ export async function verifyMany(c, items, { batch = BATCH, waitMs = 0 } = {}) {
   const self = c.env.SELF;
   const secret = c.env.INTERNAL_KEY;
   const run = async (chunk, i) => {
-    if (!self || !secret) return i === 0 ? verifyLocal(c, chunk) : [];
+    if (!self || !secret) return i === 0 ? verifyLocal(c, chunk, checkMs) : [];
     try {
       const res = await self.fetch('https://self/v1/internal/verify', {
         method: 'POST',
         headers: { 'x-internal-key': secret, 'content-type': 'application/json' },
-        body: JSON.stringify({ items: chunk.map(({ type, id, title, year, poster }) => ({ type, id, title, year, poster })) }),
+        body: JSON.stringify({ checkMs, items: chunk.map(({ type, id, title, year, poster }) => ({ type, id, title, year, poster })) }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();

@@ -404,6 +404,17 @@ document.documentElement.dataset.ui = ui.mode;
 let directUrl = '';
 let session = null; // { target, attempt }
 let mkvPlayer = null; // motor de MKV activo
+let hlsPlayer = null; // hls.js activo (HLS en navegadores sin soporte propio)
+const HLS_JS = 'https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.13/hls.min.js';
+let hlsLib = null;
+const loadHls = () =>
+  (hlsLib ??= new Promise((ok, fail) => {
+    const tag = document.createElement('script');
+    tag.src = HLS_JS;
+    tag.onload = () => ok(window.Hls);
+    tag.onerror = () => ((hlsLib = null), fail(new Error('No se pudo cargar hls.js')));
+    document.head.append(tag);
+  }));
 // Calidad máxima: siempre 1080p (720p con red 2G/3G o ahorro de datos), salvo que el usuario elija otra en
 // el menú del reproductor (Calidad). 4K solo se ofrece si el navegador confirma que lo decodifica con
 // fluidez; la elección se recuerda en este equipo.
@@ -499,6 +510,25 @@ async function startPlayback(s, r) {
     }
   }
   ui.attach(null);
+  // HLS (m3u8): Safari y Chrome de Android lo reproducen solos; los demás navegadores, con hls.js (se carga
+  // solo cuando hace falta, desde cdnjs)
+  const hls = /mpegurl/i.test(r.contentType || '') || /\.m3u8(\?|$)/i.test(r.url);
+  if (hls && !video.canPlayType('application/vnd.apple.mpegurl') && r.url.startsWith('https:')) {
+    try {
+      const Hls = await loadHls();
+      if (session !== s) return;
+      if (Hls?.isSupported()) {
+        hlsPlayer = new Hls();
+        hlsPlayer.on(Hls.Events.ERROR, (_, d) => d.fatal && session === s && fallback('No se pudo reproducir este video'));
+        hlsPlayer.loadSource(r.url);
+        hlsPlayer.attachMedia(video);
+        video.play().catch(() => {});
+        return;
+      }
+    } catch (err) {
+      console.warn('[hls]', err);
+    }
+  }
   // Un http dentro de la web (https) lo bloquea el navegador: va por el proxy. Con <video> el navegador lo
   // pide de corrido (pocas peticiones al Worker, no una por bloque)
   const blocked = location.protocol === 'https:' && r.url.startsWith('http:') && r.proxyUrl;
@@ -523,6 +553,8 @@ async function usePlayer(s, p) {
 function stopPlayer() {
   mkvPlayer?.destroy();
   mkvPlayer = null;
+  hlsPlayer?.destroy();
+  hlsPlayer = null;
   ui.attach(null);
   video.removeAttribute('src');
 }
@@ -580,6 +612,8 @@ function closePlayer(fromHistory = false) {
   session = null;
   mkvPlayer?.destroy();
   mkvPlayer = null;
+  hlsPlayer?.destroy();
+  hlsPlayer = null;
   ui.close();
   directUrl = '';
   if (modal.hidden) document.body.classList.remove('locked');

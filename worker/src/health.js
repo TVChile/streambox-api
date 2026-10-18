@@ -19,6 +19,32 @@ const DECOY_PATH = /\/(notice|notices|limit|limited|quota|blocked|banned|denied|
 const LIMIT_HEADER = /^x-(?!ratelimit)[\w-]*(limit|quota|blocked)/i;
 const MAX_HOPS = 6;
 
+// Cloudflare no deja a un Worker conectarse a una IP directa (error 1003), y muchos servidores IPTV redirigen
+// a una (http://158.51.207.117/...). Con un nombre de sslip.io (DNS público: 158-51-207-117.sslip.io apunta a
+// esa misma IP) la conexión sí se permite. Así se verifican y la web los ve por el proxy, como cualquier http.
+export function reachable(url) {
+  try {
+    const u = new URL(url);
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(u.hostname)) return url;
+    u.hostname = `${u.hostname.replace(/\./g, '-')}.sslip.io`;
+    return u.href;
+  } catch {
+    return url;
+  }
+}
+
+// fetch siguiendo redirecciones a mano, pasando por reachable() en cada salto
+export async function fetchReachable(url, init = {}, maxHops = MAX_HOPS) {
+  let current = reachable(url);
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(current, { ...init, redirect: 'manual' });
+    const loc = res.status >= 300 && res.status < 400 && res.headers.get('location');
+    if (!loc || hop >= maxHops) return res;
+    res.body?.cancel().catch(() => {});
+    current = reachable(new URL(loc, current).href);
+  }
+}
+
 const checking = new Map(); // url -> promesa: una sola verificación aunque la pidan varias peticiones
 const noHttps = new Set(); // servidores que no aceptan https (memoria de la instancia: no se reintenta)
 
@@ -92,7 +118,7 @@ function totalSize(res) {
 // quick (fuentes cuyos enlaces siempre funcionan salvo por el límite, como Nuve+): basta con lo que responde
 // la fuente. Si no avisa límite y redirige a otro servidor, ese es el video: no se descarga nada de él.
 // light (cosecha de enlaces fijos): pide 1 byte y revisa solo estado, tipo y tamaño.
-async function probe(c, stream, titleKey, quick = false, light = false) {
+async function probe(c, stream, titleKey, quick = false, light = false, playlists = false) {
   const { cfg, db } = c;
   const started = Date.now();
   const headers = {
@@ -102,7 +128,7 @@ async function probe(c, stream, titleKey, quick = false, light = false) {
   };
   const signal = AbortSignal.timeout(cfg.checkTimeoutMs);
 
-  let url = stream.url;
+  let url = reachable(stream.url);
   let res;
   for (let hop = 0; ; hop++) {
     res = await fetch(url, { headers, redirect: 'manual', signal });
@@ -124,7 +150,7 @@ async function probe(c, stream, titleKey, quick = false, light = false) {
         return { ok: true, quick: true, latencyMs: Date.now() - started, contentType: null, finalUrl: next.href };
       }
       if (hop >= MAX_HOPS) return { ok: false, reason: 'demasiadas redirecciones' };
-      url = next.href;
+      url = reachable(next.href);
       continue;
     }
     break;
@@ -140,6 +166,7 @@ async function probe(c, stream, titleKey, quick = false, light = false) {
     }
     if (light) {
       const size = totalSize(res);
+      if (isPlaylist && playlists) return { ok: true, light: true, playlist: true, contentType: type, finalUrl: url, latencyMs: Date.now() - started };
       if (isPlaylist || (size && size < cfg.minVideoBytes)) return { ok: false, reason: 'no es un archivo de video completo' };
       return { ok: true, light: true, contentType: type, size, finalUrl: (await httpsVersion(url, headers)) || url, latencyMs: Date.now() - started };
     }
@@ -205,10 +232,11 @@ async function probe(c, stream, titleKey, quick = false, light = false) {
   }
 }
 
-// Para la cosecha de enlaces fijos: sin caché y sin gastar más que 1 byte del video
-export function lightCheck(c, stream) {
+// Para la cosecha de enlaces fijos y la verificación: sin caché y sin gastar más que 1 byte del video.
+// playlists: acepta HLS (se puede ver, pero no es un archivo fijo que guardar).
+export function lightCheck(c, stream, { playlists = false } = {}) {
   // error: no se pudo saber (red, tiempo agotado): no significa que el enlace esté caído
-  return probe(c, stream, null, false, true).catch((err) => ({ ok: false, error: true, reason: err.message }));
+  return probe(c, stream, null, false, true, playlists).catch((err) => ({ ok: false, error: true, reason: err.message }));
 }
 
 export async function isDecoyFp(db, fp) {

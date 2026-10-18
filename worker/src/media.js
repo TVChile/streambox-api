@@ -3,6 +3,7 @@
 // Coste: 1 petición al Worker por cada bloque que pide el navegador (4 MB desde el motor MKV; con <video>
 // el navegador lo pide de corrido, pocas peticiones). También para videos http, que la web (https) no puede leer.
 // Solo acepta URLs firmadas por esta API, para no ser un proxy abierto.
+import { fetchReachable } from './health.js';
 
 const keys = new WeakMap();
 
@@ -34,7 +35,7 @@ export async function proxyMedia(env, req, payload, sig, cors) {
 
   const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36' };
   if (req.headers.get('range')) headers.Range = req.headers.get('range');
-  const upstream = await fetch(url, { headers });
+  const upstream = await fetchReachable(url, { headers }); // redirecciones a una IP: por sslip.io (health.js)
 
   const out = new Headers(cors);
   for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
