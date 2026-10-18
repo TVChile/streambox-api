@@ -3,3 +3,11 @@
 Proyecto: API para apps (Android/web) que agrega fuentes de películas y series, desplegada en Cloudflare Workers + D1 (plan gratuito). Código del Worker en `worker/src/`, app demo en `public/app/`, esquema de D1 en `migrations/`.
 
 Antes de cualquier cambio, aplica la REGLA 1 de AGENTS.md: consumir lo mínimo posible de los límites de Cloudflare, D1 y las cuentas de las fuentes.
+
+## Despliegue (cuenta de Cloudflare apipelis404@gmail.com)
+
+- API: https://streambox-api.multi-source-api.workers.dev (`npm run deploy`). D1 `streambox` (id en `wrangler.toml`). Secretos del Worker: `SOURCES` (cuentas de las fuentes) y `API_KEY`.
+- Web: https://tvchile.pages.dev, en la raíz, proyecto de Pages `tvchile` (`npm run deploy:web`). Desde el navegador la API solo acepta esa web (`ALLOWED_ORIGINS`).
+- Antes de desplegar, comprobar con `npx wrangler whoami` que la cuenta es apipelis404. Desplegar solo cuando el usuario lo pida.
+- En la nube (sin `.dev.vars` ni `.web.vars`): `CLOUDFLARE_API_TOKEN` para desplegar, y `WEB_API_BASE`, `WEB_API_KEY`, `WEB_PAGES_PROJECT` para `npm run deploy:web`.
+- Tras editar el Worker: `node --check worker/src/*.js` (un error de sintaxis deja colgado `wrangler dev`).
