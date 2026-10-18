@@ -212,18 +212,33 @@ async function tmdbFind(c, type, id) {
   return r;
 }
 
-// Capítulos en latino: hasta tmdbMaxSeasons temporadas en 1 subpetición (append_to_response).
-// Las temporadas que pasen del tope quedan con los datos de Cinemeta (inglés).
-async function tmdbEpisodes(c, tvId, seasons) {
-  const list = seasons.slice(0, c.cfg.tmdbMaxSeasons);
-  if (!list.length) return new Map();
+// Tráiler en latino: TMDB casi siempre tiene solo el de España (iso_3166_1 "ES"), que se descarta.
+// Sin latino se queda el original en inglés de Cinemeta.
+const SUBTITLED = /subtitulad|\bv\.?o\.?s\.?e?\b/i;
+
+function latinTrailer(videos) {
+  const ok = (videos?.results || []).filter((v) => v.site === 'YouTube' && v.iso_639_1 === 'es' && v.iso_3166_1 !== 'ES' && /^(Trailer|Teaser)$/.test(v.type) && !SUBTITLED.test(v.name));
+  ok.sort((a, b) => (b.type === 'Trailer') - (a.type === 'Trailer') || b.official - a.official);
+  return ok[0] ? `https://www.youtube.com/watch?v=${ok[0].key}` : null;
+}
+
+// Capítulos y tráiler de la serie en latino: hasta tmdbMaxSeasons temporadas y los videos
+// en 1 subpetición (append_to_response). Las temporadas que pasen del tope quedan con Cinemeta (inglés).
+async function tmdbSeries(c, tvId, seasons) {
+  const list = seasons.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 19)); // TMDB acepta 20 en append_to_response
   const data = await tmdbGet(c, `/tv/${tvId}`, {
     language: c.cfg.tmdbLang,
-    append_to_response: list.map((n) => `season/${n}`).join(','),
+    include_video_language: 'es',
+    append_to_response: ['videos', ...list.map((n) => `season/${n}`)].join(','),
   });
   const eps = new Map();
   for (const n of list) for (const e of data?.[`season/${n}`]?.episodes || []) eps.set(`${n}:${e.episode_number}`, e);
-  return eps;
+  return { eps, trailer: latinTrailer(data?.videos) };
+}
+
+// Películas: los videos van aparte porque /find no los trae (1 subpetición, solo videos en español)
+async function tmdbMovieTrailer(c, movieId) {
+  return latinTrailer(await tmdbGet(c, `/movie/${movieId}/videos`, { include_video_language: 'es' }));
 }
 
 async function buildDetails(c, type, id) {
@@ -247,12 +262,15 @@ async function buildDetails(c, type, id) {
     directors: extra?.director || [],
     trailer: extra?.trailers?.[0]?.source ? `https://www.youtube.com/watch?v=${extra.trailers[0].source}` : null,
   };
+  if (type === 'movie' && es?.id) details.trailer = (await tmdbMovieTrailer(c, es.id)) || details.trailer;
   if (type === 'series') {
     // Episodios disponibles en la fuente, con nombre y sinopsis en latino (TMDB) o, si no hay, de Cinemeta
     const videos = (src?.videos || extra?.videos || []).filter((x) => x.season > 0);
     const numbers = [...new Set(videos.map((v) => v.season))].sort((a, b) => a - b);
     const info = new Map((extra?.videos || []).map((v) => [`${v.season}:${v.episode}`, v]));
-    const latin = es?.id ? await tmdbEpisodes(c, es.id, numbers) : new Map();
+    const tv = es?.id ? await tmdbSeries(c, es.id, numbers) : null;
+    const latin = tv?.eps || new Map();
+    if (tv?.trailer) details.trailer = tv.trailer;
     const seasons = new Map();
     for (const v of videos) {
       const key = `${v.season}:${v.episode}`;
@@ -277,5 +295,5 @@ async function buildDetails(c, type, id) {
 }
 
 export function getDetails(c, type, id) {
-  return c.cache.swr(`meta:es:${type}:${id}`, c.cfg.metaTtl, () => buildDetails(c, type, id)).catch(() => null);
+  return c.cache.swr(`meta:es2:${type}:${id}`, c.cfg.metaTtl, () => buildDetails(c, type, id)).catch(() => null);
 }
