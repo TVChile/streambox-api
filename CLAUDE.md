@@ -10,6 +10,6 @@ Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 
 - API: https://streambox-api.multi-source-api.workers.dev (`npm run deploy`). D1 `streambox` (id en `wrangler.toml`). Secretos del Worker: `SOURCES` (cuentas de las fuentes) y `API_KEY`.
 - Web: https://tvchile.pages.dev, en la raíz, proyecto de Pages `tvchile` (`npm run deploy:web`). Desde el navegador la API solo acepta esa web (`ALLOWED_ORIGINS`).
-- Antes de desplegar, comprobar con `npx wrangler whoami` que la cuenta es apipelis404. Desplegar solo cuando el usuario lo pida.
+- Antes de desplegar, comprobar con `npx wrangler whoami` que la cuenta es apipelis404. El usuario quiere que cada cambio terminado y probado se publique sin preguntar (API con `npx wrangler deploy`; web con `npm run deploy:web` si cambió `public/app/`).
 - En la nube (sin `.dev.vars` ni `.web.vars`): `CLOUDFLARE_API_TOKEN` para desplegar, y `WEB_API_BASE`, `WEB_API_KEY`, `WEB_PAGES_PROJECT` para `npm run deploy:web`.
 - Tras editar el Worker: `node --check worker/src/*.js` (un error de sintaxis deja colgado `wrangler dev`).
