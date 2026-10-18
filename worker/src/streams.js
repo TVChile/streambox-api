@@ -108,17 +108,25 @@ async function verify(c, s, titleKey, force = false) {
 }
 
 // ---------- Enlaces guardados ----------
-// Un video con dirección fija (sin token ni vencimiento) de una fuente sin límite se guarda al verificarlo, y
+// Un video con dirección fija (https, sin token, sin vencimiento y sin cuenta en la ruta) de una fuente sin
+// límite se guarda al verificarlo, y
 // se sigue ofreciendo aunque la fuente se caiga, mientras responda. Si deja de responder, se borra.
 
 const TOKEN_PARAM = /^(t|e|st|tok|token|exp|expires?|expiry|sig|signature|hash|hmac|auth|key|policy|x-amz-.+|valid.*)$/i;
 // Segmento de ruta con pinta de token: largo, solo letras/números/-_ y con mayúsculas, minúsculas y dígitos
 const RANDOM_SEGMENT = (seg) => seg.length >= 20 && /^[\w-]+$/.test(seg) && /\d/.test(seg) && /[A-Z]/.test(seg) && /[a-z]/.test(seg);
 
+// Servidores IPTV (Xtream y parecidos): /movie/<usuario>/<contraseña>/<id>.mkv. No vencen por token, pero
+// llevan una cuenta que puede caducar o bloquearse: no son fijos.
+const ACCOUNT_PATH = /^\/(movie|movies|series|live|vod|descargador|get|play)\/[^/]+\/[^/]+\/[^/]+$/i;
+
 export function permanentUrl(url, addonUrl) {
   try {
     const u = new URL(url);
+    // Solo https: en http el navegador lo bloquea desde la web y habría que pasarlo por el proxy (caro)
+    if (u.protocol !== 'https:') return false;
     if (u.host === new URL(addonUrl).host) return false; // pasa por el servidor del addon (depende de él)
+    if (u.username || u.password || ACCOUNT_PATH.test(u.pathname)) return false; // lleva una cuenta
     if ([...u.searchParams.keys()].some((k) => TOKEN_PARAM.test(k))) return false;
     return !u.pathname.split('/').some(RANDOM_SEGMENT);
   } catch {
