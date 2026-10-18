@@ -9,6 +9,13 @@
   <!-- Portadas y fondos: la conexión se abre mientras carga la página -->
   <link rel="preconnect" href="https://images.metahub.space">
   <link rel="dns-prefetch" href="https://image.tmdb.org">
+  <!-- El código de la app se pide todo en paralelo, no uno tras otro -->
+  <link rel="modulepreload" href="app.js">
+  <link rel="modulepreload" href="mkv-player.js">
+  <link rel="modulepreload" href="player-ui.js">
+  <link rel="modulepreload" href="config.js">
+  <link rel="modulepreload" href="fmp4.js">
+  <link rel="dns-prefetch" href="https://unpkg.com">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="player.css">
 </head>

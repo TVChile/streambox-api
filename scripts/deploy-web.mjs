@@ -1,7 +1,7 @@
 // Publica la app web en Cloudflare Pages (tráfico estático gratis e ilimitado) en la raíz del dominio.
 // Copia public/app a .web-dist/, escribe config.js con la URL y la clave de .web.vars y despliega.
 // Sin .web.vars (p. ej. en la nube) se usan variables de entorno: WEB_API_BASE, WEB_API_KEY, WEB_PAGES_PROJECT.
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const file = existsSync('.web.vars')
@@ -22,6 +22,23 @@ writeFileSync(
   '.web-dist/config.js',
   `// Generado por scripts/deploy-web.mjs\nexport const API_BASE = ${JSON.stringify(vars.API_BASE)};\nexport const API_KEY = ${JSON.stringify(vars.API_KEY)};\n`,
 );
+// Minificado (menos bytes aunque Cloudflare ya comprime con brotli). La carpeta vendor ya viene minificada.
+// Si esbuild no está disponible, se publica sin minificar.
+const files = readdirSync('.web-dist').filter((f) => /\.(js|css)$/.test(f) && statSync(`.web-dist/${f}`).isFile());
+try {
+  for (const f of files) {
+    execFileSync('npx', ['--yes', 'esbuild@0.24.0', `.web-dist/${f}`, '--minify', `--outfile=.web-dist/${f}`, '--allow-overwrite', '--log-level=warning'], {
+      stdio: 'inherit',
+      shell: process.platform === 'win32',
+    });
+  }
+} catch (err) {
+  console.warn('[web] sin minificar:', err.message);
+  cpSync('public/app', '.web-dist', { recursive: true, filter: (src) => !src.endsWith('config.js') });
+}
+// Caché larga para los archivos del motor con versión en el nombre (cambian de nombre si cambian)
+writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n');
+
 // --cwd: desde la carpeta de la web, para que wrangler no lea el wrangler.toml de la API
 execFileSync('npx', ['wrangler', 'pages', 'deploy', '.', '--cwd', '.web-dist', '--project-name', vars.PAGES_PROJECT, '--branch', 'main', '--commit-dirty=true'], {
   stdio: 'inherit',

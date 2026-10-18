@@ -142,10 +142,12 @@ export function unlockAudio() {
 }
 
 // Precarga en segundo plano (al abrir una ficha). No gasta límites de la API.
-export function warmupPlayer() {
+// audio: también el motor de audio (ffmpeg.wasm, ~31 MB) para EAC3/AC3/DTS. En celulares no conviene: se
+// baja solo cuando una película lo necesita.
+export function warmupPlayer({ audio = true } = {}) {
   if (!canUseMkvPlayer()) return;
   getLibav().catch(() => {});
-  getFFmpeg().catch(() => {});
+  if (audio) getFFmpeg().catch(() => {});
 }
 
 // Velocidad de descarga medida (kbps), recordada entre sesiones. La app la envía a la API
