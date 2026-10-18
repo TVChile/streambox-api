@@ -33,7 +33,12 @@ const INIT_READ_AHEAD = 2;
 const BLOCK_TIMEOUT_MS = 20000; // un bloque que no termina en este tiempo se vuelve a pedir
 const READ_AHEAD_PARALLEL = 2; // bloques por adelantado bajando a la vez (más se reparten la red)
 const PRELOAD_SECONDS = 6; // lo que se precarga al abrir la ficha (pocos MB)
-const REBUFFER_CUSHION = 3; // segundos que se recargan tras quedarse sin datos de verdad
+const PARTIAL_MIN = 12; // cuadros mínimos para escribir un trozo de grupo (menos = demasiados fragmentos)
+const REORDER = 8; // cuadros de margen al escribir por partes (los B llegan antes que su orden de imagen)
+const AUDIO_LOW = 4; // con menos audio listo que esto, se decodifica sin esperar la tanda completa
+const REBUFFER_CUSHION = 3;
+const LOW_BUFFER = 5; // segundos de video por delante bajo los que se prioriza lo inmediato
+const SNAP_MAX = 12; // tras un salto se empieza en el keyframe anterior si está a menos de esto (s) // segundos que se recargan tras quedarse sin datos de verdad
 const DRIFT = 0.2; // desfase tolerado (s); se corrige solo si se repite
 const AV_NOPTS = -9223372036854775808;
 
@@ -169,15 +174,34 @@ let speedKbps = (() => {
     return 0;
   }
 })();
-function recordSpeed(bytes, ms, parallel) {
+let sessionKbps = 0; // medida en esta sesión (la guardada puede ser de otra red, ej. wifi)
+function recordSpeed(bytes, ms) {
   if (bytes < 256 * 1024 || ms < 50) return; // muestras pequeñas no son fiables
-  const kbps = ((bytes * 8) / ms) * Math.max(1, parallel); // descargas en paralelo: suman
+  const kbps = (bytes * 8) / ms;
   speedKbps = speedKbps ? speedKbps * 0.8 + kbps * 0.2 : kbps;
+  sessionKbps = sessionKbps ? sessionKbps * 0.7 + kbps * 0.3 : kbps;
   try {
     localStorage.setItem('kbps', String(Math.round(speedKbps)));
   } catch { /* sin almacenamiento */ }
 }
 export const measuredKbps = () => Math.round(speedKbps);
+
+// Lo que entrega la red en total: bytes recibidos / tiempo con alguna descarga activa (varias descargas a la
+// vez se reparten la misma red: medir cada una y multiplicar sobrestimaba la velocidad)
+const net = { busy: 0, since: 0, bytes: 0 };
+function netStart() {
+  if (net.busy++ === 0) (net.since = performance.now()), (net.bytes = 0);
+}
+function netEnd(bytes) {
+  net.bytes += bytes;
+  net.busy--;
+  const ms = performance.now() - net.since;
+  if (net.busy === 0 || ms > 2000) {
+    recordSpeed(net.bytes, ms);
+    net.since = performance.now();
+    net.bytes = 0;
+  }
+}
 
 export const canUseMkvPlayer = () => 'MediaSource' in window || 'ManagedMediaSource' in window;
 const MS = () => window.ManagedMediaSource || window.MediaSource; // ManagedMediaSource: iPhone
@@ -234,6 +258,7 @@ export class MkvPlayer {
     this.onBuffering = () => {};
     this.onNeedsGesture = () => {};
     this.gop = []; // grupo de video en curso (hasta el próximo keyframe)
+    this.gopWritten = 0; // paquetes del grupo en curso ya escritos (con poco búfer se escribe por partes)
     this.pendingGop = null; // grupo completo que espera al siguiente para conocer su duración exacta
     this.appendQueue = [];
     this.seq = 1;
@@ -278,15 +303,13 @@ export class MkvPlayer {
       res = await get(this.url);
     }
     if (res.status !== 206 && res.status !== 200) throw new Error(`HTTP ${res.status}`);
-    const t0 = performance.now();
-    this.active = (this.active || 0) + 1;
+    netStart();
     let data;
     try {
       data = new Uint8Array(await res.arrayBuffer());
     } finally {
-      this.active--;
+      netEnd(data?.length || 0);
     }
-    recordSpeed(data.length, performance.now() - t0, this.active + 1);
     if (res.status === 200 && data.length > end - start + 1) data = data.subarray(start, end + 1);
     return data;
   }
@@ -321,7 +344,10 @@ export class MkvPlayer {
   prefetch(last) {
     const ahead = this.initializing ? INIT_READ_AHEAD : this.readAhead;
     const inFlight = [...this.blocks.values()].filter((b) => !b.done).length;
-    let room = Math.max(0, READ_AHEAD_PARALLEL - inFlight);
+    // Con poco búfer (al empezar, tras un salto) de a uno: el bloque que el demuxer pedirá enseguida baja con
+    // toda la red en vez de repartirla con el siguiente
+    const parallel = !this.initializing && this.sb && this.videoAhead() < LOW_BUFFER ? 1 : READ_AHEAD_PARALLEL;
+    let room = Math.max(0, parallel - inFlight);
     for (let i = last + 1; room > 0 && i <= last + ahead && i * this.chunk < this.size; i++) {
       if (this.blocks.has(i)) continue;
       room--;
@@ -514,8 +540,10 @@ export class MkvPlayer {
   // nextKey: pts del keyframe que abre el grupo siguiente (si se conoce)
   closeGop(nextKey) {
     if (!this.gop.length) return;
-    const done = this.gop;
+    const done = this.gop.slice(this.gopWritten); // lo ya escrito por partes no se repite
     this.gop = [];
+    this.gopWritten = 0;
+    if (!done.length) return;
     const start = Math.min(...done.map((p) => p.pts));
     if (this.pendingGop) this.writeGop(this.pendingGop, start);
     this.pendingGop = null;
@@ -525,10 +553,55 @@ export class MkvPlayer {
     else this.pendingGop = done;
   }
 
+  // Con poco búfer no se espera al keyframe siguiente (en algunas películas los grupos duran 10 s o más):
+  // se escribe ya la parte del grupo que está completa, es decir, el tramo tras el cual todo lo leído tiene
+  // un tiempo mayor (los cuadros B llegan desordenados; se dejan REORDER paquetes de margen).
+  flushPartialGop() {
+    const g = this.gop;
+    const from = this.gopWritten;
+    if (g.length - from < PARTIAL_MIN + REORDER || this.videoAhead() >= 10) return;
+    // Encima de video ya cargado (salto dentro del búfer) se escribe el grupo entero: un trozo sin keyframe
+    // haría al navegador borrar lo que sigue hasta el próximo keyframe
+    const at = g[from].pts * this.vtb;
+    const b = this.sb.buffered;
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= at + 0.05 && b.end(i) > at) return;
+    const sufMin = new Array(g.length + 1).fill(Infinity);
+    for (let i = g.length - 1; i >= from; i--) sufMin[i] = Math.min(g[i].pts, sufMin[i + 1]);
+    let max = -Infinity;
+    let cut = from;
+    for (let i = from; i < g.length - REORDER; i++) {
+      max = Math.max(max, g[i].pts);
+      if (max < sufMin[i + 1]) cut = i + 1;
+    }
+    if (cut - from < PARTIAL_MIN) return;
+    // El grupo anterior va primero (un salto hacia atrás en el tiempo haría al navegador descartar este tramo)
+    if (this.pendingGop) {
+      this.writeGop(this.pendingGop, sufMin[from]);
+      this.pendingGop = null;
+    }
+    this.writeGop(g.slice(from, cut), sufMin[cut]);
+    this.gopWritten = cut;
+  }
+
+  // Tras un salto, el video empieza en el keyframe anterior al punto pedido (como hacen muchos reproductores):
+  // para mostrar el punto exacto habría que bajar y decodificar todo el tramo entre ambos (hasta 10 s de video
+  // en algunas películas) solo para descartarlo. Lo primero que se ve es un poco antes de lo pedido.
+  snapToKey(k) {
+    const target = this.snapFrom;
+    this.snapFrom = undefined;
+    if (!(target - k > 0.3 && target - k < SNAP_MAX) || Math.abs(this.video.currentTime - target) > 0.5) return;
+    this.audioFrom = k - 0.3;
+    this.audioUntil = k;
+    this.audioQueued = k;
+    this.snapping = true; // este cambio de posición no es un salto nuevo
+    this.video.currentTime = k;
+  }
+
   addVideoPacket(p) {
     const pts = ts(p.pts, p.ptshi) ?? ts(p.dts, p.dtshi);
     if (pts === null) return;
     const key = Boolean(p.flags & this.libav.AV_PKT_FLAG_KEY);
+    if (key && this.snapFrom !== undefined) this.snapToKey(pts * this.vtb);
     if (key) this.closeGop(pts);
     if (!key && !this.gop.length) return; // tras un salto, se espera al primer keyframe
     this.gop.push({ data: p.data, pts, key });
@@ -750,6 +823,7 @@ export class MkvPlayer {
         this.seekTo = undefined;
         gen = this.generation;
         this.gop = [];
+        this.gopWritten = 0;
         this.pendingGop = null;
         this.audioBatch = [];
         this.appendQueue = this.appendQueue.slice(0, 0);
@@ -768,6 +842,7 @@ export class MkvPlayer {
           }
           continue;
         }
+        this.snapFrom = target; // el primer keyframe decide dónde empieza de verdad (ver addVideoPacket)
         this.audioUntil = target;
         this.audioQueued = target;
         this.audioFrom = target - 0.3; // el audio anterior al punto elegido no se decodifica
@@ -786,7 +861,9 @@ export class MkvPlayer {
       }
       let res, packets;
       try {
-        [res, packets] = await libav.ff_read_frame_multi(this.fmt, this.pkt, { limit: 1024 * 1024 });
+        // Con poco búfer, lecturas cortas: la imagen llega al navegador en cuanto se baja, sin juntar 1 MB
+        const limit = this.videoAhead() < LOW_BUFFER ? 256 * 1024 : 1024 * 1024;
+        [res, packets] = await libav.ff_read_frame_multi(this.fmt, this.pkt, { limit });
         this.readErrors = 0;
       } catch (err) {
         // Un salto corta la descarga que el demuxer esperaba: no es un fallo, se sigue en el punto nuevo.
@@ -802,6 +879,7 @@ export class MkvPlayer {
       if (gen !== this.generation) continue;
 
       for (const p of packets[this.vs.index] || []) this.addVideoPacket(p);
+      this.flushPartialGop();
       // Subtítulos: vienen en el mismo archivo; se guardan todas las pistas (cambiar es instantáneo)
       for (const sub of this.subtitleTracks) for (const p of packets[sub.index] || []) this.addSubtitlePacket(sub, p);
       if (this.as) {
@@ -814,7 +892,9 @@ export class MkvPlayer {
         const span = b.length ? (ts(b.at(-1).pts, b.at(-1).ptshi) - ts(b[0].pts, b[0].ptshi)) * this.atb : 0;
         // Tras empezar o saltar: tandas de 1, 2, 4 y luego 8 s (el audio no se queda sin datos al principio)
         const target = this.fastBatch ? Math.min(BATCH, 2 ** (this.batchStep || 0)) : BATCH;
-        if (b.length && (span >= target || res === libav.AVERROR_EOF)) {
+        // Si el audio listo se acaba, se decodifica lo que haya (≥ 1 s) sin esperar a juntar la tanda entera
+        const low = span >= 1 && !this.decoding && this.audioAhead(t) < AUDIO_LOW;
+        if (b.length && (span >= target || low || res === libav.AVERROR_EOF)) {
           if (this.fastBatch) this.batchStep = (this.batchStep || 0) + 1;
           if (target >= BATCH) this.fastBatch = false;
           this.audioBatch = [];
@@ -937,10 +1017,21 @@ export class MkvPlayer {
     return this.videoAhead() >= n && this.audioAhead(t) >= Math.min(n, 1.5);
   }
 
-  // Espera a tener "need" segundos listos (para el primer play)
-  ready(need = START_CUSHION) {
+  // Colchón según la red: si apenas alcanza para este video, conviene esperar unos segundos más al empezar
+  // que trabarse a los pocos segundos (la velocidad se mide con los primeros bloques)
+  cushionFor(min) {
+    const dur = this.video.duration;
+    const kbps = sessionKbps || speedKbps;
+    if (!kbps || !Number.isFinite(dur) || !dur || !this.size) return min;
+    const ratio = kbps / ((this.size * 8) / dur / 1000);
+    const need = ratio >= 2 ? 1 : ratio >= 1.5 ? 2 : ratio >= 1.25 ? 3 : ratio >= 1 ? 5 : Math.min(15, 5 + 30 * (1 - ratio));
+    return Math.max(min, need);
+  }
+
+  // Espera a tener "need" segundos listos (para el primer play; sin "need", según la red)
+  ready(need) {
     return new Promise((ok) => {
-      const check = () => (this.destroyed || this.readyFor(need) ? ok() : setTimeout(check, 100));
+      const check = () => (this.destroyed || this.readyFor(need ?? this.cushionFor(START_CUSHION)) ? ok() : setTimeout(check, 100));
       check();
     });
   }
@@ -997,11 +1088,12 @@ export class MkvPlayer {
       if (this.videoAhead() >= 1 && this.audioAhead(v.currentTime) >= 1) return;
       this.stalled = true;
       this.stopAll();
-      this.hold(REBUFFER_CUSHION);
+      this.hold(this.cushionFor(REBUFFER_CUSHION));
       this.onRebuffer?.(); // la app cuenta las recargas para bajar de calidad si la red no alcanza
     });
     on('seeking', () => {
       this.stopAll();
+      if (this.snapping) return void (this.snapping = false);
       const t = v.currentTime;
       if (this.videoAhead() > 0 && this.hasAudioAt(t)) return; // ya está cargado: salto instantáneo
       this.generation++;
@@ -1011,7 +1103,7 @@ export class MkvPlayer {
       // red queda libre para el punto nuevo y el demuxer no espera a que terminen
       for (const [k, b] of this.blocks) if (!b.done && k !== this.lastBlock) (b.ctrl.abort(), this.blocks.delete(k));
       if (this.autoPaused) this.cushion = 1;
-      else if (!v.paused) this.hold(1); // tras un salto basta 1 s listo para seguir
+      else if (!v.paused) this.hold(Math.min(3, this.cushionFor(1))); // tras un salto: 1 s (más si la red va justa)
     });
 
     this.timer = setInterval(() => {
