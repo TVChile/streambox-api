@@ -15,7 +15,10 @@ export function getConfig(env) {
       .filter(Boolean)
       .map((entry, index) => {
         const m = /^([^=\s/]+)=(https?:\/\/.+)$/.exec(entry);
-        return { ...(m ? { label: m[1], url: m[2] } : { label: null, url: entry }), index };
+        const def = m ? { label: m[1], url: m[2] } : { label: null, url: entry };
+        // Solo la dirección del addon ("https://videoapi.la"): se le agrega /manifest.json, como hace Stremio
+        if (!/\/manifest\.json$/.test(def.url)) def.url = `${def.url.replace(/\/+$/, '')}/manifest.json`;
+        return { ...def, index };
       });
   const cfg = {
     // El orden es la preferencia: primero SOURCES (Nuve+, la mejor), luego SOURCES_EXTRA (otro secreto:

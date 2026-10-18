@@ -145,7 +145,7 @@ export const searchCatalogs = (pool) =>
 // Estado del índice en una sola lectura (sin el vocabulario, que es grande)
 export async function readState(db) {
   const { results } = await db
-    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover')")
+    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover', 'crawl_targets')")
     .all();
   return Object.fromEntries(results.map((r) => [r.key, r.value]));
 }
@@ -159,6 +159,10 @@ export async function crawlStep(c, state) {
     return (general.length ? general : cats).map((cat) => ({ pool, cat, key: `${pool.id}~${cat.type}~${cat.id}` }));
   });
   if (!targets.length) return { skipped: 'sin fuentes' };
+  // Catálogos ya recorridos en la última pasada: uno nuevo (fuente recién agregada) se recorre ya, sin
+  // esperar a que venza el índice (hasta INDEX_REFRESH_HOURS). Los ya hechos no se repiten.
+  const known = new Set(String(state.crawl_targets || '').split('|'));
+  const newTargets = targets.some((t) => !known.has(t.key));
   const searchTargets = pools
     .filter((pool) => !usableCatalogs(pool).some(isGeneral))
     .flatMap((pool) => searchCatalogs(pool).map((cat) => ({ pool, cat, key: `${pool.id}~search~${cat.type}~${cat.id}` })));
@@ -167,7 +171,7 @@ export async function crawlStep(c, state) {
   // ¿Índice completo y reciente, y no toca búsqueda? Entonces no hay nada que hacer (1 lectura)
   const finished = Number(state.finished_at || 0);
   const fresh = finished && Date.now() - finished < cfg.indexRefresh;
-  if (fresh && !searchDue) return { skipped: 'índice al día' };
+  if (fresh && !newTargets && !searchDue) return { skipped: 'índice al día' };
 
   const progress = new Map(
     (await db.prepare('SELECT catalog, skip, done FROM crawl').all()).results.map((r) => [r.catalog, r]),
@@ -184,7 +188,7 @@ export async function crawlStep(c, state) {
 
   let pages = 0;
   let added = 0;
-  for (const t of fresh ? [] : targets) {
+  for (const t of fresh && !newTargets ? [] : targets) {
     let row = progress.get(t.key) || { catalog: t.key, skip: 0, done: 0 };
     while (!row.done && pages < cfg.indexPagesPerRun) {
       const items = await fetchCatalogPage(t.pool, t.cat, row.skip);
@@ -223,8 +227,12 @@ export async function crawlStep(c, state) {
 
   await markAdded(db, added);
   const allDone = targets.every((t) => progress.get(t.key)?.done);
-  if (allDone && !fresh) {
-    await db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('finished_at', ?)").bind(String(Date.now())).run();
+  if (allDone && (!fresh || newTargets)) {
+    const keys = [...new Set([...known, ...targets.map((t) => t.key)])].filter(Boolean).join('|');
+    await db.batch([
+      ...(fresh ? [] : [db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('finished_at', ?)").bind(String(Date.now()))]),
+      db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('crawl_targets', ?)").bind(keys),
+    ]);
   }
   return { pages, added, complete: allDone };
 }
