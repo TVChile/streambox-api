@@ -172,13 +172,13 @@ export async function saveLink(c, titleKey, url, poolId, s) {
 // si la fuente ya no está, van al final. Siempre disponibles: no dependen de ninguna cuenta.
 const SAVED_SRC = { id: 'saved', available: true, limit() {}, recovered() {} };
 
-async function savedLinks(c, titleKey, list) {
+async function savedLinks(c, titleKey, list, disabled) {
   const { results } = await c.db.prepare('SELECT url, pool, info FROM saved_links WHERE title_key = ?').bind(titleKey).all();
   if (!results.length) return [];
   const pools = await getPools(c);
   const known = new Set(list.flatMap((s) => [s.stream.url, s.check?.finalUrl]));
   return results
-    .filter((r) => !known.has(r.url))
+    .filter((r) => !known.has(r.url) && !disabled?.has(r.pool))
     .map((r) => {
       const info = JSON.parse(r.info);
       const at = pools.findIndex((p) => p.id === r.pool);
@@ -318,7 +318,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
     const before = free();
     const live = await listStreams(c, type, id, { refresh: round > 0, disabled });
     await attachChecks(c, live);
-    const saved = await savedLinks(c, titleKey, live);
+    const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
     const list = [...live, ...saved];
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
