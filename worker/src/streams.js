@@ -65,8 +65,9 @@ async function fetchList(c, type, id) {
 // Une la lista guardada con las cuentas vivas de esta petición
 async function hydrate(c, list) {
   const pools = await getPools(c);
-  const byId = new Map(pools.flatMap((p) => p.accounts.map((a) => [a.id, { account: a, pool: p }])));
-  return list.filter((s) => byId.has(s.accountId)).map((s) => ({ ...s, src: byId.get(s.accountId).account, pool: byId.get(s.accountId).pool }));
+  // priority: posición de la fuente en la configuración (0 = la preferida)
+  const byId = new Map(pools.flatMap((p, priority) => p.accounts.map((a) => [a.id, { src: a, pool: p, priority }])));
+  return list.filter((s) => byId.has(s.accountId)).map((s) => ({ ...s, ...byId.get(s.accountId) }));
 }
 
 async function listStreams(c, type, id, { refresh = false } = {}) {
@@ -75,8 +76,10 @@ async function listStreams(c, type, id, { refresh = false } = {}) {
     const cached = await c.cache.get(key);
     if (cached) {
       const list = await hydrate(c, cached.value);
-      // Si todos los enlaces son de cuentas en pausa, se piden de nuevo con otra cuenta
-      if (!list.length || list.some((s) => s.src.available)) return list;
+      // Si los enlaces de una fuente son de una cuenta en pausa y esa fuente tiene otra libre,
+      // se piden de nuevo (con la libre): no se baja a una fuente peor teniendo cuentas de la mejor
+      const stale = list.some((s) => !s.src.available && s.pool.available && !list.some((o) => o.pool === s.pool && o.src.available));
+      if (list.length && !stale) return list;
     }
   }
   const fresh = await fetchList(c, type, id);
@@ -119,6 +122,9 @@ async function pick(c, candidates, titleKey) {
     const fresh = s.check?.ok && Date.now() - s.check.checkedAt < c.cfg.playReuseMs;
     const check = fresh ? s.check : await verify(c, s, titleKey, true);
     if (check.ok && !(await isDecoyFp(c.db, check.fingerprint))) return s;
+    // Esa cuenta llegó a su límite pero su fuente tiene otra libre: se piden los enlaces con esa
+    // (siguiente ronda) antes de pasar a una fuente peor
+    if (check.limited && s.pool.available) return null;
   }
   return null;
 }
@@ -136,8 +142,10 @@ function preferredAudio(tracks) {
   return best;
 }
 
-// Primero lo que el dispositivo puede reproducir, sin pasar de su calidad máxima (maxq),
-// luego mejor calidad, luego verificado y rápido
+// Primero lo que el dispositivo puede reproducir, sin pasar de su calidad máxima (maxq) y que su red
+// aguanta; luego la mejor fuente (el orden de SOURCES y después SOURCES_EXTRA: Nuve+ antes que
+// Addon Latam), luego mejor calidad, luego verificado y rápido. Si la mejor fuente no puede (cuentas
+// en límite, enlace caído), se pasa sola a la siguiente.
 // kbps: velocidad medida por el cliente. Se prefiere lo que su red puede reproducir sin trabarse
 // (tasa de bits conocida por la verificación, con 25 % de margen).
 // uhd: códecs que el dispositivo reproduce fluidos en 4K. Sin eso, nunca se elige 4K (máximo 1080p).
@@ -148,12 +156,14 @@ function rank(list, codecs, maxq, kbps, uhd) {
   const limit = (s) => (s.info.quality > 1080 ? (uhdOk.has(s.info.codec) ? maxq || 2160 : 1080) : maxq || 1080);
   const fits = (s) => (s.info.quality <= limit(s) ? 1 : 0);
   const bitrate = (s) => s.check?.media?.bitrateKbps;
+  const priority = (s) => s.priority;
   const flows = (s) => (!kbps || !bitrate(s) || bitrate(s) <= kbps * 0.75 ? 1 : 0);
   return [...list].sort(
     (a, b) =>
       playable(b) - playable(a) ||
       fits(b) - fits(a) ||
       flows(b) - flows(a) ||
+      priority(a) - priority(b) ||
       b.info.quality - a.info.quality ||
       Number(Boolean(b.check?.ok)) - Number(Boolean(a.check?.ok)) ||
       (a.check?.latencyMs ?? 1e9) - (b.check?.latencyMs ?? 1e9),

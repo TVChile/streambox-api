@@ -18,9 +18,9 @@ export function getConfig(env) {
         return { ...(m ? { label: m[1], url: m[2] } : { label: null, url: entry }), index };
       });
   const cfg = {
-    // SOURCES_EXTRA (otro secreto): fuentes sin límite de reproducciones por cuenta. Van primero, así a
-    // igual calidad se usan antes que las cuentas con límite de SOURCES (Nuve+) y estas se ahorran.
-    sources: [...parseSources(env.SOURCES_EXTRA), ...parseSources(env.SOURCES)],
+    // El orden es la preferencia: primero SOURCES (Nuve+, la mejor), luego SOURCES_EXTRA (otro secreto:
+    // Addon Latam…), que se usan cuando las anteriores no pueden.
+    sources: [...parseSources(env.SOURCES), ...parseSources(env.SOURCES_EXTRA)],
     apiKey: env.API_KEY || '', // secreto en la nube: npx wrangler secret put API_KEY
     allowedOrigins: String(env.ALLOWED_ORIGINS || '')
       .split(',')

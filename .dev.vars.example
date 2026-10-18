@@ -1,7 +1,7 @@
 # Copia este archivo como .dev.vars (solo desarrollo local; en la nube: npx wrangler secret put SOURCES)
 # Cuentas separadas por coma: "url" o "nombre=url". Las del mismo addon se rotan solas.
 SOURCES=https://plus.nuvehub.app/TOKEN_1/manifest.json,https://plus.nuvehub.app/TOKEN_2/manifest.json
-# Fuentes sin límite de reproducciones por cuenta (van primero: a igual calidad se usan antes que SOURCES)
+# Fuentes de respaldo: se usan cuando las de SOURCES (la preferida) no pueden
 # En la nube: npx wrangler secret put SOURCES_EXTRA
 SOURCES_EXTRA=latam=https://addonlatam.duckdns.org/TOKEN/manifest.json
 # Fichas en español latino (clave gratis de themoviedb.org; en la nube: npx wrangler secret put TMDB_API_KEY)

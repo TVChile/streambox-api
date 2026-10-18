@@ -51,7 +51,7 @@ Queda en `https://streambox-api.<tu-subdominio>.workers.dev`. El catálogo queda
 
 Fichas en español latino (título, sinopsis, géneros y capítulos): secreto `TMDB_API_KEY`, una clave gratis de themoviedb.org (`npx wrangler secret put TMDB_API_KEY`). Sin ella, las fichas salen con los datos en inglés de Cinemeta. El tráiler es el latino si TMDB lo tiene; si no, el original en inglés (nunca el de España).
 
-Más fuentes sin límite por cuenta (p. ej. Addon Latam): secreto `SOURCES_EXTRA`, mismo formato que `SOURCES` (`npx wrangler secret put SOURCES_EXTRA`). Van primero: a igual calidad se usan antes que las cuentas de `SOURCES`, que así se ahorran.
+Fuentes de respaldo (p. ej. Addon Latam): secreto `SOURCES_EXTRA`, mismo formato que `SOURCES` (`npx wrangler secret put SOURCES_EXTRA`). El orden es la preferencia: primero `SOURCES` (Nuve+), luego `SOURCES_EXTRA`. Se reproduce de la mejor fuente que funcione en el dispositivo (aunque otra tenga más calidad); si sus cuentas están en límite o el enlace falla, se pasa sola a la siguiente.
 
 La API pide clave: secreto `API_KEY` (`npx wrangler secret put API_KEY`). Las apps la envían en la cabecera `X-Api-Key` (o `?key=`). En local no hay clave.
 
