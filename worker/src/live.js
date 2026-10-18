@@ -87,8 +87,8 @@ export async function liveSearch(c, q, type) {
     });
     const sure = fresh.filter((i) => i.trusted);
     if (sure.length) {
-      await addTitles(c, sure);
-      await trust(c, sure);
+      // Si D1 no puede escribir (límite diario), se muestran igual
+      await addTitles(c, sure).then(() => trust(c, sure)).catch(() => {});
     }
     const st = await statuses(c, fresh);
     const unknown = fresh.filter((i) => !i.trusted && !st.get(`${i.type}:${i.id}`)?.checked).slice(0, MAX_VERIFY);

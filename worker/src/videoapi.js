@@ -268,5 +268,6 @@ export async function videoapiSearch(c, text, types, { limit = 4, timeoutMs = 30
 async function searchKinds(c, text, types, { limit, timeoutMs }) {
   const kinds = Object.keys(KINDS).filter((k) => types.includes(KINDS[k].type));
   const found = await Promise.allSettled(kinds.map((kind) => fetchKind(c, kind, { search: text, limit, timeoutMs })));
-  return found.flatMap((r) => (r.status === 'fulfilled' ? r.value.items : []));
+  // De confianza, como Nuve+ (live.js los agrega y marca sin verificar)
+  return found.flatMap((r) => (r.status === 'fulfilled' ? r.value.items.map((i) => ({ ...i, trusted: true })) : []));
 }

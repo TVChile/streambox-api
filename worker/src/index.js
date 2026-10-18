@@ -8,7 +8,7 @@ import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
-import { videoapiInternal, videoapiStatus } from './videoapi.js';
+import { isVideoapiCatalog, videoapiInternal, videoapiStatus } from './videoapi.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { playable, QUICK_CHECK_MS, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
@@ -43,28 +43,18 @@ function context(env, ctx) {
   return { env, ctx, cfg, db: env.DB, cache: createCache(env.DB, ctx) };
 }
 
-// Catálogos en vivo (videoapi.la): lo que nunca se verificó se verifica ahora, en paralelo (REGLA 2); lo que
-// se confirma en LIVE_VERIFY_MS sale ya en esta respuesta y lo demás sigue en segundo plano (sale la próxima
-// vez). Lo ya verificado no gasta nada más (1 lectura por clave, con memoria).
-const LIVE_VERIFY_MS = 3000;
-// Lo que no se pudo confirmar no se reintenta en cada visita durante un rato (memoria de la instancia: gratis)
-const RETRY_LATER_MS = 10 * 60 * 1000;
-const retryLater = new Map(); // "tipo:id" -> hasta cuándo no se reintenta
-async function verifyNew(c, items) {
-  if (!c.cfg.onlyPlayable || !items.length) return;
-  const st = await statuses(c, items);
-  const now = Date.now();
-  const seen = new Set();
-  const unknown = items.filter((i) => {
-    const k = `${i.type}:${i.id}`;
-    if (seen.has(k) || st.get(k)?.checked || retryLater.get(k) > now) return false;
-    return seen.add(k);
+// videoapi.la se trata como Nuve+ (excepción de la REGLA 2): su catálogo solo lista lo que tiene video, y su
+// CDN responde 403 a Cloudflare, así que verificarlo desde aquí no sirve. Sus filas se muestran completas y al
+// instante, sin verificar título por título (0 escrituras); solo se ocultan los que un play ya encontró caídos
+// (ok = 0). Con la fuente desactivada en el panel, sus filas salen vacías.
+async function videoapiVisible(c, items, disabled) {
+  if (disabled?.has('videoapi.la')) return [];
+  if (!c.cfg.onlyPlayable || !items.length) return items;
+  const st = await statuses(c, items); // 1 lectura por clave (con memoria)
+  return items.filter((i) => {
+    const s = st.get(`${i.type}:${i.id}`);
+    return !(s?.checked && s.ok === 0);
   });
-  // Hasta 48 títulos: 24 llamadas a sí mismo (cada una con su cupo de subpeticiones), bajo el tope de 32
-  const todo = unknown.slice(0, 48);
-  if (retryLater.size > 5000) retryLater.clear();
-  for (const i of todo) retryLater.set(`${i.type}:${i.id}`, now + RETRY_LATER_MS);
-  await verifyMany(c, todo, { batch: 2, waitMs: LIVE_VERIFY_MS, checkMs: QUICK_CHECK_MS });
 }
 
 async function route(req, c) {
@@ -128,8 +118,9 @@ async function route(req, c) {
 
   if (path === '/v1/home') {
     const rows = await getHome(c, Math.min(50, Number(q.get('limit')) || 20));
-    await verifyNew(c, rows.flatMap((r) => r.items));
-    const live = await Promise.all(rows.map(async (r) => ({ ...r, items: await playable(c, r.items, disabled) })));
+    const live = await Promise.all(
+      rows.map(async (r) => ({ ...r, items: await (isVideoapiCatalog(r.id) ? videoapiVisible(c, r.items, disabled) : playable(c, r.items, disabled)) })),
+    );
     return json({ rows: live.filter((r) => r.items.length) }, 200, 300);
   }
 
@@ -138,8 +129,8 @@ async function route(req, c) {
   if ((m = /^\/v1\/catalogs\/([^/]+)$/.exec(path))) {
     const page = await getCatalogPage(c, decodeURIComponent(m[1]), Number(q.get('page')) || 1);
     if (!page) return fail(404, 'not_found', 'Catálogo no encontrado');
-    await verifyNew(c, page.items);
-    return json({ ...page, items: await playable(c, page.items, disabled) }, 200, 600);
+    const items = isVideoapiCatalog(page.id) ? await videoapiVisible(c, page.items, disabled) : await playable(c, page.items, disabled);
+    return json({ ...page, items }, 200, 600);
   }
 
   if (path === '/v1/search') {
