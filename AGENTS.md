@@ -4,6 +4,9 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 
 > **REGLA 1: consumir lo mínimo posible de cada límite.** Todo cambio debe justificar cuántas peticiones, lecturas, escrituras y reproducciones gasta. Si existe una forma de hacer lo mismo gastando menos, se usa esa. Un cambio que aumente el consumo sin necesidad es un error, aunque funcione.
 
+> **REGLA 2: si no hay video reproducible, el título no existe para la API.** Ningún endpoint (catálogo, filas, búsqueda, fichas en listas, descubrimiento) muestra un título que no tenga al menos un enlace verificado que da video real (`titles.ok = 1`). Vale para **todas** las fuentes, también las que no son addons Stremio (embeds como videoapi.la): una fuente nueva debe pasar por la misma verificación (`verify.js`) y nunca se marca un título como reproducible solo porque la fuente "lo tiene" (un embed o una ficha no bastan: hay que comprobar que el video responde). Un enlace caído no cuenta. Si un play falla en todos sus enlaces, el título se oculta al instante. Mostrar algo que no se puede reproducir es un error grave.
+> **Excepción: Nuve+** (y cualquier fuente de `QUICK_CHECK_ADDONS`). Sus enlaces siempre funcionan salvo por el límite, y verificarlos gastaría reproducciones (REGLA 1). Lo que está en su catálogo o sale en su buscador se da por reproducible sin pedirle nada por título, como hasta ahora. Esta regla no cambia nada de cómo se trata a Nuve+: no se le agregan verificaciones ni peticiones.
+
 ## Límites que hay que proteger
 
 | Servicio | Límite gratuito | Qué lo consume |
@@ -46,9 +49,11 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 ### Catálogo (como Stremio)
 - El catálogo base es Cinemeta (todo IMDb): filas "populares/destacadas" mostrando solo lo que está en el catálogo, búsqueda en vivo cuando el índice encuentra poco, y el descubrimiento del cron que agrega lo popular que tiene alguna fuente sin límite. No hace falta copiar el catálogo de una fuente: se le pregunta por cada título.
 - El recorrido por búsquedas (`SEARCH_CRAWL_MINUTES`) queda apagado: escribía ~700 filas por búsqueda.
-- **Solo se muestra lo que se puede reproducir** (`verify.js`, `ONLY_PLAYABLE`): un título aparece en el catálogo, las filas o la búsqueda solo si está verificado (`titles.ok = 1`); nunca uno sin verificar. Lo de Nuve+ (fuentes de `QUICK_CHECK_ADDONS`) se da por bueno por estar en su catálogo o su buscador, sin pedirle nada por título (su cupo de peticiones es de los play). Lo demás se verifica con fuentes sin límite (lista + 1 byte), al momento en la búsqueda (el Worker se llama a sí mismo por `SELF`, cada llamada con su cupo de 50 subpeticiones) y cada 7 días en el cron. Un play que falla en todos sus enlaces lo oculta al instante.
+- **Solo se muestra lo que se puede reproducir** (REGLA 2; `verify.js`, `ONLY_PLAYABLE`): un título aparece en el catálogo, las filas o la búsqueda solo si está verificado (`titles.ok = 1`); nunca uno sin verificar. Lo de Nuve+ (fuentes de `QUICK_CHECK_ADDONS`) se da por bueno por estar en su catálogo o su buscador, sin pedirle nada por título (su cupo de peticiones es de los play). Lo demás se verifica con fuentes sin límite (lista + 1 byte), al momento en la búsqueda (el Worker se llama a sí mismo por `SELF`, cada llamada con su cupo de 50 subpeticiones) y cada 7 días en el cron. Un play que falla en todos sus enlaces lo oculta al instante.
 
 ### Al agregar una fuente o cuenta nueva
+- **Toda fuente debe aportar su catálogo reproducible**, no solo servir de respaldo. Esto significa que la verificación (`verify.js`) debe probarla para que los títulos que tenga se marquen `ok = 1` y aparezcan en el catálogo, las filas, la búsqueda y el descubrimiento. Una fuente que solo entrega enlaces al reproducir pero no aporta títulos al catálogo está incompleta.
+- **Toda fuente debe aparecer en `/v1/status`** con su nombre, estado y cuentas. Las que no son addons Stremio (como videoapi.la) deben tener su propia entrada en la respuesta de status.
 - Revisar primero su manifest y una lista de enlaces (no gastan reproducciones); probar un enlace una sola vez.
 - `SOURCES` no se puede leer desde Cloudflare: las fuentes y cuentas nuevas van en `SOURCES_EXTRA` (formato `etiqueta=url`, etiqueta sin espacios). Las cuentas de un mismo addon se agrupan solas.
 - La preferencia es el orden: primero `SOURCES`, luego `SOURCES_EXTRA` en su orden. Si la fuente nueva debe ir antes que otra, decirlo y ajustar el orden.

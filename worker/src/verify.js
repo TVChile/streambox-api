@@ -19,6 +19,7 @@ import { fetchJson, getPools } from './accounts.js';
 import { addTitles } from './catalog.js';
 import { lightCheck } from './health.js';
 import { describe, permanentUrl, saveLink } from './streams.js';
+import { videoapiHas } from './videoapi.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
@@ -183,7 +184,10 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   };
   // Nunca se le pide nada a las fuentes con límite (Nuve+): sus títulos se marcan con trust()
   const tasks = pools.filter((p) => !limited(p) && p.supports('stream', type, id)).map((p) => free(p).catch(() => null));
-  const { index, checks } = await firstOk(tasks.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
+  // videoapi.la: si la tiene, es reproducible (1 subpetición, sin reproducciones)
+  const vapiTask = videoapiHas(c, type, streamId).then((ok) => (ok ? 1 : 0)).catch(() => null);
+  const all = [...tasks, vapiTask];
+  const { index, checks } = await firstOk(all.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
   return index >= 0 ? 1 : checks.some((x) => x.value === null) ? null : 0;
 }
 

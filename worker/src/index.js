@@ -8,6 +8,7 @@ import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
+import { videoapiStatus } from './videoapi.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { playable, QUICK_CHECK_MS, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
@@ -88,6 +89,7 @@ async function route(req, c) {
     ]);
     const savedMap = new Map(saved.map((r) => [r.pool, r.n]));
     const sources = pools.map((p) => ({ ...p.status(), savedLinks: savedMap.get(p.id) || 0 }));
+    sources.push({ ...videoapiStatus(c), savedLinks: 0 });
     return json({ ok: true, index, sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
 

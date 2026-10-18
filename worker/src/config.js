@@ -76,6 +76,9 @@ export function getConfig(env) {
     // Datos extra para el buscador (títulos en español, reparto, géneros, popularidad). Vacío = desactivado
     wikidataUrl: env.WIKIDATA_URL === undefined ? 'https://query.wikidata.org/sparql' : String(env.WIKIDATA_URL),
     enrichPerRun: num('ENRICH_PER_RUN', 100), // ~3-5 ms de CPU por tanda (límite gratuito: 10 ms)
+    // videoapi.la: fuente de embed gratuita (HLS). "0" la apaga.
+    videoapiEnabled: (env.VIDEOAPI_ENABLED ?? '1') !== '0',
+    videoapiCacheTtl: num('VIDEOAPI_CACHE_TTL', 21600) * 1000, // 6h (el token dura ~12h)
   };
   memo.set(env, cfg);
   return cfg;

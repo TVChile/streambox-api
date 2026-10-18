@@ -1,6 +1,7 @@
 import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp } from './health.js';
 import { setPlayable } from './verify.js';
+import { videoapiStream } from './videoapi.js';
 
 // ---------- Datos del stream a partir de su texto ----------
 
@@ -194,6 +195,26 @@ async function savedLinks(c, titleKey, list, disabled) {
     });
 }
 
+// videoapi.la: enlace HLS gratuito (sin cuenta, sin límite). Se trata como un candidato más, con prioridad
+// baja (después de las fuentes configuradas) para que solo se use si las demás fallan o están en pausa.
+const VIDEOAPI_SRC = { id: 'videoapi', available: true, limit() {}, recovered() {} };
+const VIDEOAPI_POOL = { id: 'videoapi.la', name: 'videoapi.la', available: true };
+
+async function videoapiCandidate(c, type, id) {
+  const result = await videoapiStream(c, type, id).catch(() => null);
+  if (!result) return [];
+  const pools = await getPools(c);
+  return [{
+    stream: { url: result.url, name: 'videoapi.la HLS' },
+    info: { quality: 0, codec: null, hdr: 'SDR', languages: ['es'] },
+    accountId: VIDEOAPI_SRC.id,
+    src: VIDEOAPI_SRC,
+    pool: VIDEOAPI_POOL,
+    priority: pools.length + 1,
+    subs: result.subs || [],
+  }];
+}
+
 // Carga las verificaciones ya guardadas (sin gastar reproducciones)
 async function attachChecks(c, list) {
   await Promise.all(
@@ -316,32 +337,35 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
-    const live = await listStreams(c, type, id, { refresh: round > 0, disabled });
+    const [live, vapi] = await Promise.all([
+      listStreams(c, type, id, { refresh: round > 0, disabled }),
+      round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? videoapiCandidate(c, type, id) : [],
+    ]);
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
-    const list = [...live, ...saved];
+    const list = [...live, ...saved, ...vapi];
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
     if (chosen && deadKey) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1).catch(() => {}));
     if (chosen) {
-      const media = chosen.check.media || null;
+      const media = chosen.check?.media || null;
+      const vapiSubs = (chosen.subs || []).map((s) => ({ lang: s.lang, url: s.url }));
       return {
-        url: chosen.check.finalUrl || chosen.stream.url,
+        url: chosen.check?.finalUrl || chosen.stream.url,
         headers: chosen.stream.behaviorHints?.proxyHeaders?.request || null,
         quality: chosen.info.quality ? `${chosen.info.quality}p` : null,
         codec: media?.video?.codec || chosen.info.codec,
         hdr: chosen.info.hdr,
         languages: chosen.info.languages,
-        contentType: chosen.check.contentType || null,
-        sizeBytes: chosen.check.size ?? null,
-        // Del encabezado del archivo (sin descargas extra): duración, tasa de bits y pistas
+        contentType: chosen.check?.contentType || null,
+        sizeBytes: chosen.check?.size ?? null,
         durationSec: media?.durationSec ?? null,
         bitrateKbps: media?.bitrateKbps ?? null,
         video: media?.video ?? null,
         audioTracks: media?.audio ?? [],
-        subtitles: media?.subtitles ?? [],
+        subtitles: vapiSubs.length ? vapiSubs : (media?.subtitles ?? []),
         preferredAudio: preferredAudio(media?.audio),
         attempt,
         remaining: Math.max(0, usable.length - attempt - 1),
