@@ -110,6 +110,8 @@ class Account {
       failures.delete(this.id);
       return data;
     } catch (err) {
+      // Tope de subpeticiones de esta invocación del Worker: es nuestro, no de la fuente (no la pausa)
+      if (/too many subrequests/i.test(err.message)) throw err;
       const n = (failures.get(this.id) || 0) + 1;
       failures.set(this.id, n);
       if (n >= cfg.sourceMaxFailures) {

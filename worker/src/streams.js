@@ -211,11 +211,14 @@ const isDecoy = async (c, check) => !check.ok || (await isDecoyFp(c.db, check.fi
 // verifica al mismo tiempo que el de la preferida. Si la preferida avisa límite, da error o tarda más de
 // failoverMs, se entrega el respaldo ya verificado, sin probar más mientras el usuario espera (la API
 // recuerda la pausa y el próximo play ya usa la siguiente cuenta). Sin respaldo, se prueba lo siguiente.
+const MAX_CHECKS = 6;
+
 async function pick(c, candidates, titleKey) {
   const backup = candidates.find((s) => isUsable(s) && free(c, s));
   const backupCheck = !backup ? null : backup.check?.ok ? Promise.resolve(backup.check) : verify(c, backup, titleKey, true);
   // Termina aunque se responda antes con la preferida: queda en caché y, si es fijo, se guarda
   if (backupCheck) c.ctx.waitUntil(backupCheck.catch(() => {}));
+  let budget = MAX_CHECKS - (backupCheck && !backup.check?.ok ? 1 : 0);
   for (const s of candidates) {
     if (!isUsable(s)) continue;
     if (s === backup) {
@@ -223,6 +226,7 @@ async function pick(c, candidates, titleKey) {
       continue;
     }
     const fresh = s.check?.ok && Date.now() - s.check.checkedAt < c.cfg.playReuseMs;
+    if (!fresh && budget-- <= 0) break; // tope de verificaciones por play (cada una son 1-4 subpeticiones)
     const pending = fresh ? Promise.resolve(s.check) : verify(c, s, titleKey, true);
     let check;
     if (backup) {
@@ -305,8 +309,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
   // enlace que funcione, para no mostrarlos (ver dead.js)
   const deadKey = type === 'movie' ? id : /:1:1$/.test(id) ? id.slice(0, -4) : null;
   let tried = [];
+  const free = () => pools.reduce((n, p) => n + p.accounts.filter((a) => a.available).length, 0);
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
+    const before = free();
     const live = await listStreams(c, type, id, { refresh: round > 0 });
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live);
@@ -348,10 +354,13 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
       };
     }
     if (attempt > 0) return null; // ya no quedan alternativas
+    // Otra vuelta solo si en esta una cuenta entró en límite (se piden los enlaces con otra); si no, no hay
+    // nada nuevo que probar y repetir solo gastaría subpeticiones (tope de 50 por invocación)
+    if (free() === before) break;
   }
-  // Sin nada que funcione, con todas sus fuentes disponibles (no es un límite de cuentas) y habiendo enlaces
-  // (una lista vacía puede ser una fuente que no respondió): el título se oculta por un tiempo
-  if (deadKey && attempt === 0 && tried.length && tried.every((s) => s.src.available)) {
+  // Todos sus enlaces probados y fallidos, con sus fuentes disponibles (no es un límite de cuentas) y habiendo
+  // enlaces (una lista vacía puede ser una fuente que no respondió): el título se oculta por un tiempo
+  if (deadKey && attempt === 0 && tried.length && tried.every((s) => s.src.available && s.check && !s.check.ok)) {
     c.ctx.waitUntil(markDead(c, type, deadKey).catch(() => {}));
   }
   return null;
