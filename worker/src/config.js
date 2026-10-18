@@ -42,6 +42,8 @@ export function getConfig(env) {
     playReuseMs: num('PLAY_REUSE_SECONDS', 120) * 1000,
     indexRefresh: num('INDEX_REFRESH_HOURS', 24) * 3600 * 1000,
     indexPagesPerRun: num('INDEX_PAGES_PER_RUN', 25),
+    // Fuentes que solo se recorren buscando (Addon Latam): 1 búsqueda cada N min (~200 títulos, ~700 escrituras)
+    searchCrawlMinutes: num('SEARCH_CRAWL_MINUTES', 30),
     metadataUrl: String(env.METADATA_URL || 'https://v3-cinemeta.strem.io').replace(/\/$/, ''),
     // Fichas en español latino (TMDB). Sin clave se usan solo los datos en inglés de Cinemeta
     tmdbKey: env.TMDB_API_KEY || '', // secreto en la nube: npx wrangler secret put TMDB_API_KEY

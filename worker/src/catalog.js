@@ -10,7 +10,22 @@ const yearOf = (m) => {
   return y > 1800 ? y : null;
 };
 
-const toItem = (m) => ({ id: m.id, type: m.type, title: m.name, year: yearOf(m), poster: m.poster || null });
+// Algunos addons ponen el año en el nombre ("Título (2019)", "Título - 1989") y no en un campo aparte
+const YEAR_IN_NAME = /\s*(?:\((\d{4})\)|-\s*(\d{4}))\s*$/;
+// Portadas de TMDB en tamaño de tarjeta: "original" pesa varios MB
+const smallPoster = (url) => url?.replace(/\/t\/p\/(original|w\d+_and_h\d+_bestv2)\//, '/t/p/w342/') || null;
+
+const toItem = (m) => {
+  const name = String(m.name || '');
+  const y = YEAR_IN_NAME.exec(name);
+  return {
+    id: m.id,
+    type: m.type,
+    title: y ? name.slice(0, y.index) : name,
+    year: yearOf(m) || (y ? Number(y[1] || y[2]) : null),
+    poster: smallPoster(m.poster),
+  };
+};
 
 const usableCatalogs = (pool) => (pool.manifest?.catalogs || []).filter((c) => !(c.extra || []).some((e) => e.isRequired));
 
@@ -64,10 +79,26 @@ export async function getHome(c, limit = 20) {
 
 const isGeneral = (cat) => /^(peliculas|series|movies|tv|all|top)$/i.test(cat.id);
 
+// Fuentes sin catálogo general (Addon Latam): su catálogo completo solo se ve buscando. Se recorre con
+// estas búsquedas (~200 títulos cada una), UNA cada searchCrawlMinutes, para no pasar el límite diario de
+// escrituras de D1 ni cargar su servidor. Se repite cada 7 días para sumar lo nuevo.
+const SEARCH_TERMS = (
+  'a e i o u 1 2 3 4 5 el la los las de del en y con un una amor vida muerte noche dia mundo casa guerra ' +
+  'historia hombre mujer niño niña familia secreto viaje tierra rey reina ciudad mar sangre fuego luz ' +
+  'sombra tiempo ultimo ultima gran perdido negro blanco rojo dios diablo angel fantasma monstruo dragon ' +
+  'zombie robot espacio estrella navidad verano escuela policia agente mision juego final regreso venganza ' +
+  'dinero corazon sueño camino año hijo hija padre madre hermano amigos chicas chicos asesino terror ' +
+  'aventura magia princesa super heroe the of and in man love night life world house war story king girl ' +
+  'boy dark black last time my you star christmas dead blood city home secret'
+).split(' ');
+const SEARCH_REFRESH_MS = 7 * 24 * 3600 * 1000;
+const searchCatalogs = (pool) =>
+  (pool.manifest?.catalogs || []).filter((c) => (c.extra || []).some((e) => e.name === 'search' && e.isRequired));
+
 // Estado del índice en una sola lectura (sin el vocabulario, que es grande)
 export async function readState(db) {
   const { results } = await db
-    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail')")
+    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at')")
     .all();
   return Object.fromEntries(results.map((r) => [r.key, r.value]));
 }
@@ -81,23 +112,32 @@ export async function crawlStep(c, state) {
     return (general.length ? general : cats).map((cat) => ({ pool, cat, key: `${pool.id}~${cat.type}~${cat.id}` }));
   });
   if (!targets.length) return { skipped: 'sin fuentes' };
+  const searchTargets = pools
+    .filter((pool) => !usableCatalogs(pool).some(isGeneral))
+    .flatMap((pool) => searchCatalogs(pool).map((cat) => ({ pool, cat, key: `${pool.id}~search~${cat.type}~${cat.id}` })));
+  const searchDue = searchTargets.length && Date.now() - Number(state.search_at || 0) >= cfg.searchCrawlMinutes * 60000;
 
-  // ¿Índice completo y reciente? Entonces no hay nada que hacer (1 lectura)
+  // ¿Índice completo y reciente, y no toca búsqueda? Entonces no hay nada que hacer (1 lectura)
   const finished = Number(state.finished_at || 0);
-  if (finished && Date.now() - finished < cfg.indexRefresh) return { skipped: 'índice al día' };
+  const fresh = finished && Date.now() - finished < cfg.indexRefresh;
+  if (fresh && !searchDue) return { skipped: 'índice al día' };
 
   const progress = new Map(
     (await db.prepare('SELECT catalog, skip, done FROM crawl').all()).results.map((r) => [r.catalog, r]),
   );
-  // Si el índice anterior terminó y venció, se empieza una pasada nueva
-  if (finished) {
-    await db.batch([db.prepare('DELETE FROM crawl'), db.prepare("DELETE FROM state WHERE key = 'finished_at'")]);
-    progress.clear();
+  // Si el índice anterior terminó y venció, se empieza una pasada nueva (las búsquedas, cada 7 días)
+  if (finished && !fresh) {
+    const old = Date.now() - SEARCH_REFRESH_MS;
+    await db.batch([
+      db.prepare("DELETE FROM crawl WHERE catalog NOT LIKE '%~search~%' OR (done > 0 AND done < ?)").bind(old),
+      db.prepare("DELETE FROM state WHERE key = 'finished_at'"),
+    ]);
+    for (const [k, r] of progress) if (!k.includes('~search~') || (r.done > 0 && r.done < old)) progress.delete(k);
   }
 
   let pages = 0;
   let added = 0;
-  for (const t of targets) {
+  for (const t of fresh ? [] : targets) {
     let row = progress.get(t.key) || { catalog: t.key, skip: 0, done: 0 };
     while (!row.done && pages < cfg.indexPagesPerRun) {
       const items = await fetchCatalogPage(t.pool, t.cat, row.skip);
@@ -113,6 +153,25 @@ export async function crawlStep(c, state) {
     if (pages >= cfg.indexPagesPerRun) break;
   }
 
+  // Una búsqueda del recorrido (si toca): el catálogo con menos términos hechos (películas y series se alternan)
+  const pending = searchTargets.filter((t) => !progress.get(t.key)?.done);
+  const st = searchDue && pending.sort((a, b) => (progress.get(a.key)?.skip || 0) - (progress.get(b.key)?.skip || 0))[0];
+  if (st) {
+    const row = progress.get(st.key) || { catalog: st.key, skip: 0, done: 0 };
+    const term = SEARCH_TERMS[row.skip];
+    // Si la fuente falla, el término se reintenta en la próxima vuelta (dentro de searchCrawlMinutes, no antes)
+    const writes = [db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('search_at', ?)").bind(String(Date.now()))];
+    try {
+      const { data } = await st.pool.request(`/catalog/${st.cat.type}/${encodeURIComponent(st.cat.id)}/search=${encodeURIComponent(term)}.json`);
+      added += await saveTitles(db, (data.metas || []).filter((m) => m.id && m.name).map((m) => toItem({ ...m, type: st.cat.type })));
+      const next = row.skip + 1;
+      writes.push(db.prepare('INSERT OR REPLACE INTO crawl (catalog, skip, done) VALUES (?, ?, ?)').bind(st.key, next, next >= SEARCH_TERMS.length ? Date.now() : 0));
+      pages++;
+    } finally {
+      await db.batch(writes);
+    }
+  }
+
   // Contador guardado (así el estado no hace COUNT(*), que recorre toda la tabla)
   // y aviso al cron de que hay títulos esperando para el buscador (enrich.js)
   if (added) {
@@ -124,7 +183,7 @@ export async function crawlStep(c, state) {
     ]);
   }
   const allDone = targets.every((t) => progress.get(t.key)?.done);
-  if (allDone) {
+  if (allDone && !fresh) {
     await db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('finished_at', ?)").bind(String(Date.now())).run();
   }
   return { pages, added, complete: allDone };
@@ -261,7 +320,7 @@ async function buildDetails(c, type, id) {
     poster: src?.poster || extra?.poster || null,
     backdrop: m.background || null,
     logo: extra?.logo || null,
-    overview: es?.overview || extra?.description || null,
+    overview: es?.overview || extra?.description || src?.description || null,
     genres: esGenres.length ? esGenres : extra?.genres || extra?.genre || [],
     rating: extra?.imdbRating ? Number(extra.imdbRating) : null,
     runtime: extra?.runtime || null,
