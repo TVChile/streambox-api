@@ -50,6 +50,17 @@ class Account {
     console.warn(`[fuentes] ${this.name} en pausa ${Math.round((resetAt - now) / 1000)}s (vez ${this.strikes + 1}): ${reason}`);
   }
 
+  // Fallos de red o lentitud (no es un límite de la cuenta): pausa corta y fija, sin ir duplicándola. Una
+  // fuente lenta un rato no debe quedar fuera por horas (sus títulos saldrían sin enlaces)
+  cooldown(ms, reason) {
+    const until = Date.now() + ms;
+    if (until <= this.pausedUntil) return;
+    this.pausedUntil = until;
+    this.lastError = reason;
+    this.save();
+    console.warn(`[fuentes] ${this.name} en pausa ${Math.round(ms / 1000)}s: ${reason}`);
+  }
+
   // La cuenta volvió a reproducir: se olvida la pausa anterior y los límites seguidos
   // (1 escritura, solo la primera vez tras una pausa)
   recovered() {
@@ -103,7 +114,7 @@ class Account {
       failures.set(this.id, n);
       if (n >= cfg.sourceMaxFailures) {
         failures.delete(this.id);
-        this.limit(Date.now() + cfg.sourceCooldown, `fallos seguidos: ${err.message}`);
+        this.cooldown(cfg.sourceCooldown, `fallos seguidos: ${err.message}`);
       }
       throw err;
     }
