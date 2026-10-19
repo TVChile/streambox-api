@@ -16,7 +16,6 @@
   --sb-w: 0px; /* ancho que ocupa el menú lateral (solo TV) */
 }
 html, body { background: var(--bg); }
-.logo { color: var(--accent); }
 
 /* Botones redondeados como en Nuvio */
 .btn { border-radius: 999px; padding: 11px 26px; }
@@ -38,14 +37,6 @@ html, body { background: var(--bg); }
 /* ---------- Menú (oculto en el PC) ---------- */
 .sidebar { display: none; }
 .sb-item svg { width: 24px; height: 24px; flex: 0 0 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.sb-mark {
-  width: 34px; height: 34px; flex: 0 0 34px; border-radius: 10px;
-  background: linear-gradient(135deg, var(--accent-2), var(--accent) 55%, #8e1b1b);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3.5c0-1.2 1.3-1.9 2.3-1.3l12.5 8.5c.9.6.9 2 0 2.6L8.3 21.8C7.3 22.4 6 21.7 6 20.5z'/%3E%3C/svg%3E") center / 100% no-repeat;
-          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3.5c0-1.2 1.3-1.9 2.3-1.3l12.5 8.5c.9.6.9 2 0 2.6L8.3 21.8C7.3 22.4 6 21.7 6 20.5z'/%3E%3C/svg%3E") center / 100% no-repeat;
-}
-.sb-word { font-weight: 900; letter-spacing: -.5px; font-size: 19px; color: #fff; white-space: nowrap; }
-.sb-word b { color: var(--accent-2); }
 
 /* ---------- Celular: barra inferior ---------- */
 @media (max-width: 720px) {
@@ -55,7 +46,6 @@ html, body { background: var(--bg); }
     background: rgba(13,13,15,.92); border-top: 1px solid rgba(255,255,255,.06);
     -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
   }
-  html:not([data-ui="tv"]) .sb-logo { display: none; }
   html:not([data-ui="tv"]) .sb-item {
     flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
     background: none; border: 0; padding: 6px 0; color: var(--tertiary); font-size: 11px; font-weight: 600; cursor: pointer;
@@ -79,7 +69,7 @@ html[data-ui="tv"] :focus { outline: none; }
    iconos (la sección actual en rojo); al entrar con el control se abre con los nombres sobre el contenido. */
 html[data-ui="tv"] .sidebar {
   display: flex; flex-direction: column; gap: 10px; position: fixed; z-index: 40; left: 0; top: 0; bottom: 0;
-  width: var(--sb-w); padding: 22px 12px; background: var(--bg); overflow: hidden;
+  width: var(--sb-w); padding: 22px 12px; background: var(--bg); overflow: hidden; justify-content: center;
   transition: width .2s cubic-bezier(.2,.8,.2,1);
 }
 html[data-ui="tv"] .sidebar::after {
@@ -88,9 +78,6 @@ html[data-ui="tv"] .sidebar::after {
 }
 html[data-ui="tv"] .sidebar:focus-within { width: 196px; }
 html[data-ui="tv"] .sidebar:focus-within::after { opacity: 1; }
-html[data-ui="tv"] .sb-logo { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 0 0 12px; margin-bottom: 20px; }
-html[data-ui="tv"] .sb-mark { width: 24px; height: 24px; flex-basis: 24px; }
-html[data-ui="tv"] .sb-word { font-size: 16px; opacity: 0; transition: opacity .15s; }
 html[data-ui="tv"] .sb-item {
   display: flex; align-items: center; gap: 18px; height: 44px; padding: 0 13px; flex: 0 0 auto; border: 0;
   border-radius: 999px; background: none; color: var(--muted); font-size: 15px; font-weight: 600; white-space: nowrap;
@@ -99,7 +86,7 @@ html[data-ui="tv"] .sb-item {
 html[data-ui="tv"] .sb-item svg { width: 22px; height: 22px; flex-basis: 22px; color: var(--tertiary); }
 html[data-ui="tv"] .sb-item.active svg { color: var(--accent); }
 html[data-ui="tv"] .sb-item span { opacity: 0; transition: opacity .15s; }
-html[data-ui="tv"] .sidebar:focus-within .sb-item span, html[data-ui="tv"] .sidebar:focus-within .sb-word { opacity: 1; }
+html[data-ui="tv"] .sidebar:focus-within .sb-item span { opacity: 1; }
 html[data-ui="tv"] .sidebar:focus-within .sb-item.active { background: var(--accent); color: #fff; }
 html[data-ui="tv"] .sidebar:focus-within .sb-item.active svg { color: #fff; }
 html[data-ui="tv"] .sb-item:focus, html[data-ui="tv"] .sidebar:focus-within .sb-item.active:focus { background: var(--focus-bg); color: #fff; transform: scale(1.06); }
@@ -107,7 +94,7 @@ html[data-ui="tv"] .sb-item:focus svg { color: #fff; }
 
 /* Barra superior: en la TV solo queda el buscador (cuando está abierto) */
 html[data-ui="tv"] .nav { left: var(--sb-w); background: none; height: 64px; padding: 0 var(--pad); }
-html[data-ui="tv"] .nav .logo, html[data-ui="tv"] .tabs, html[data-ui="tv"] #sourcesToggle, html[data-ui="tv"] #searchToggle { display: none; }
+html[data-ui="tv"] .tabs, html[data-ui="tv"] #sourcesToggle, html[data-ui="tv"] #searchToggle { display: none; }
 html[data-ui="tv"] .nav.solid { background: linear-gradient(180deg, var(--bg) 55%, transparent); }
 html[data-ui="tv"] .search { margin-left: 0; }
 html[data-ui="tv"] .search:not(.open) { display: none; }

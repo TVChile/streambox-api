@@ -10,7 +10,7 @@
     "cron:local": "curl \"http://localhost:8787/__scheduled?cron=*/15+*+*+*+*\"",
     "deploy": "wrangler deploy",
     "deploy:web": "node scripts/deploy-web.mjs",
-    "build:apk": "cd android && ./gradlew assembleRelease --no-daemon -q && cp app/build/outputs/apk/release/app-release.apk ../public/app/apk/tvchile.apk"
+    "build:apk": "cd android && ./gradlew assembleRelease --no-daemon -q && cp app/build/outputs/apk/release/app-release.apk ../public/app/apk/app.apk"
   },
   "devDependencies": {
     "wrangler": "^4.151.1"

@@ -34,11 +34,6 @@ img { display: block; }
   transition: background .3s;
 }
 .nav.solid { background: rgba(11,11,15,.97); }
-.logo {
-  font-weight: 900; font-size: 24px; letter-spacing: -1px;
-  color: var(--accent); text-decoration: none; flex-shrink: 0;
-}
-.logo span { color: var(--text); }
 .tabs { display: flex; gap: 18px; }
 .tab {
   background: none; border: 0; padding: 4px 0; cursor: pointer;
@@ -276,7 +271,6 @@ h3 { font-size: 18px; margin: 0 0 12px; }
 /* ---------- Móvil ---------- */
 @media (max-width: 720px) {
   .nav { gap: 14px; height: 56px; }
-  .logo { font-size: 20px; }
   .tabs { gap: 12px; }
   .tab { font-size: 13px; }
   .search.open { position: absolute; left: 12px; right: 12px; }

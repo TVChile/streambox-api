@@ -2,7 +2,7 @@ import { MkvPlayer, canUseMkvPlayer, warmupPlayer, unlockAudio, measuredKbps, au
 import { PlayerUI, detectMode } from './player-ui.js';
 import { API_BASE, API_KEY } from './config.js';
 import { initTv } from './tv.js';
-// StreamBox: app de demo que consume la API /v1
+// App web (marca blanca: sin nombre ni logo) que consume la API /v1
 const $ = (sel, el = document) => el.querySelector(sel);
 
 // ---------- API ----------
@@ -694,7 +694,7 @@ function removeEmbed() {
   player.classList.remove('pl-embedded');
 }
 
-// ---------- Extensión de TV Chile (extension/) ----------
+// ---------- Extensión del navegador (extension/) ----------
 // La web no puede leer el reproductor de videoapi.la (otro sitio, sin CORS) y el enlace que saca la API queda atado
 // a Cloudflare. La extensión lo saca desde este navegador. Se anuncia sola al cargar la página (content.js).
 let extVersion = null;
@@ -725,8 +725,8 @@ function askExtension() {
   stopPlayer();
   ui.showError(
     TOUCH
-      ? 'Este título se ve en el computador, con la extensión gratuita de TV Chile (los navegadores de celular no admiten extensiones).'
-      : 'Para ver este título instala la extensión gratuita de TV Chile (1 minuto). Después recarga la página.',
+      ? 'Este título se ve en el computador, con la extensión gratuita (los navegadores de celular no admiten extensiones).'
+      : 'Para ver este título instala la extensión gratuita (1 minuto). Después recarga la página.',
     null,
     TOUCH ? null : { label: 'Instalar la extensión', href: '/extension/' },
   );

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "TV Chile",
-  "version": "1.0.1",
-  "description": "Permite reproducir en tvchile.pages.dev los títulos de videoapi.la: saca su enlace de video desde tu navegador.",
+  "name": "Extensión del reproductor",
+  "version": "1.0.2",
+  "description": "Permite reproducir en la web los títulos de videoapi.la: saca su enlace de video desde tu navegador.",
   "host_permissions": ["https://vimeos.net/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [

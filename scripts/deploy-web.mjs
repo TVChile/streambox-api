@@ -37,7 +37,7 @@ try {
   cpSync('public/app', '.web-dist', { recursive: true, filter: (src) => !src.endsWith('config.js') });
 }
 // Caché larga para los archivos del motor con versión en el nombre (cambian de nombre si cambian)
-writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/*.apk\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="TVChile.apk"\n');
+writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/*.apk\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n');
 
 // --cwd: desde la carpeta de la web, para que wrangler no lea el wrangler.toml de la API
 execFileSync('npx', ['wrangler', 'pages', 'deploy', '.', '--cwd', '.web-dist', '--project-name', vars.PAGES_PROJECT, '--branch', 'main', '--commit-dirty=true'], {
