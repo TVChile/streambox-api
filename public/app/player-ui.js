@@ -55,11 +55,15 @@ const KEY = {
 };
 
 export class PlayerUI {
-  constructor(root, { mode, onClose, onVideoError, onQuality }) {
+  constructor(root, { mode, onClose, onVideoError, onQuality, onAudio, onPickDeclared }) {
     this.root = root;
     this.mode = mode;
     this.onClose = onClose;
     this.onVideoError = onVideoError;
+    this.onAudio = onAudio; // la pista elegida (la app la recuerda al cambiar de calidad o de servidor)
+    this.onPickDeclared = onPickDeclared; // elegir una pista que el <video> no deja cambiar (la app usa el motor)
+    this.declared = []; // pistas que la API leyó del archivo (con <video> nativo, Chrome no las informa)
+    this.declaredActive = 0;
     this.onQuality = onQuality || (() => {});
     this.qualities = []; // [{ q, label }] que ofrece este equipo
     this.quality = 0; // calidad máxima elegida (la app la pasa a la API)
@@ -178,9 +182,17 @@ export class PlayerUI {
     this.renderTracks();
   }
 
+  // Pistas que la API leyó del archivo, para el <video> nativo (Chrome no informa las suyas)
+  setDeclaredAudio(list, active = 0) {
+    this.declared = list || [];
+    this.declaredActive = active || 0;
+    this.renderTracks();
+  }
+
   // Motor activo (null = reproducción nativa del <video>)
   attach(engine) {
     this.engine = engine;
+    this.declared = [];
     this.el.unmute.hidden = true;
     if (engine) {
       engine.onBuffering = (on) => (on ? this.setStatus('') : this.hideLoading());
@@ -305,7 +317,8 @@ export class PlayerUI {
       return (this.hls.audioTracks || []).map((t, i) => ({ id: i, label: t.name || t.lang || `Pista ${i + 1}`, active: i === this.hls.audioTrack }));
     }
     const list = this.video.audioTracks ? [...this.video.audioTracks] : [];
-    return list.map((t, i) => ({ id: i, label: t.label || t.language || `Pista ${i + 1}`, active: t.enabled }));
+    if (list.length) return list.map((t, i) => ({ id: i, label: t.label || t.language || `Pista ${i + 1}`, active: t.enabled }));
+    return this.declared.map((t, i) => ({ id: `d${i}`, label: t.name || t.lang || `Audio ${i + 1}`, active: i === this.declaredActive }));
   }
 
   renderTracks() {
@@ -319,7 +332,7 @@ export class PlayerUI {
     };
     const list = this.tracks();
     const subs = this.engine?.subtitleTracks || [];
-    this.el.audioBtn.hidden = list.length < 2 && !subs.length && this.qualities.length < 2;
+    this.el.audioBtn.hidden = !list.length && !subs.length && this.qualities.length < 2;
     this.el.qualityCol.hidden = this.qualities.length < 2;
     this.el.qualityList.replaceChildren(
       ...this.qualities.map((o) => item(o.label, o.q === this.quality, () => this.selectQuality(o.q))),
@@ -376,9 +389,20 @@ export class PlayerUI {
   }
 
   async selectTrack(id) {
-    if (this.engine) await this.engine.setAudioTrack(id);
-    else if (this.hls) this.hls.audioTrack = id;
-    else if (this.video.audioTracks) [...this.video.audioTracks].forEach((t, i) => (t.enabled = i === id));
+    if (typeof id === 'string' && id.startsWith('d')) {
+      const i = Number(id.slice(1));
+      this.closeMenu();
+      if (i !== this.declaredActive) this.onPickDeclared?.(this.declared[i]);
+      return;
+    }
+    if (this.engine) {
+      await this.engine.setAudioTrack(id);
+      if (this.engine.as) this.onAudio?.({ lang: this.engine.as.lang, title: this.engine.as.title });
+    } else if (this.hls) {
+      this.hls.audioTrack = id;
+      const t = this.hls.audioTracks?.[id];
+      if (t) this.onAudio?.({ lang: t.lang, title: t.name });
+    } else if (this.video.audioTracks) [...this.video.audioTracks].forEach((t, i) => (t.enabled = i === id));
     this.renderTracks();
     this.closeMenu();
   }

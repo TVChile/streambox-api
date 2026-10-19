@@ -404,6 +404,8 @@ const ui = new PlayerUI($('#player'), {
   // El <video> no abrió el archivo: antes de cambiar de servidor se prueba con el motor (MP4 con HEVC, AC3…)
   onVideoError: (msg) => (session?.engineLater ? switchToEngine(session, 'Preparando el video…') : fallback(msg)),
   onQuality: (q) => changeQuality(q),
+  onAudio: (t) => session && (session.wantAudio = t),
+  onPickDeclared: (t) => pickDeclaredAudio(t),
 });
 const player = ui.root;
 ui.onUnmute = () => {
@@ -515,7 +517,7 @@ async function startPlayback(s, r) {
   const blocked = location.protocol === 'https:' && r.url.startsWith('http:') && r.proxyUrl;
   // MKV y MP4 directos: el motor (todas las pistas de audio, en cualquier formato: AC3, EAC3, DTS…). Un MP4 que
   // va por el proxy usa el <video> (pide el archivo de corrido: pocas peticiones al Worker) y, si no suena, el motor
-  if ((mkv || (mp4 && !blocked)) && canUseMkvPlayer() && (await openEngine(s, r))) return;
+  if ((mkv || (mp4 && !blocked)) && !r.engineFailed && canUseMkvPlayer() && (await openEngine(s, r))) return;
   if (session !== s) return;
   ui.attach(null);
   // HLS (m3u8): Safari y Chrome de Android lo reproducen solos; los demás navegadores, con hls.js (se carga
@@ -530,7 +532,10 @@ async function startPlayback(s, r) {
         // Varias pistas de audio (idiomas): van al menú; se empieza en español si la hay
         let chosen = false;
         hlsPlayer.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_, d) => {
-          const es = (d.audioTracks || []).findIndex((t) => /^(es|spa|lat|es-\w+)$/i.test(t.lang || '') || /espa|latin/i.test(t.name || ''));
+          const tracks = d.audioTracks || [];
+          const want = s.wantAudio;
+          const same = want ? tracks.findIndex((t) => t.lang === want.lang && (!want.title || t.name === want.title)) : -1;
+          const es = same >= 0 ? same : tracks.findIndex((t) => /^(es|spa|lat|es-\w+)$/i.test(t.lang || '') || /espa|latin/i.test(t.name || ''));
           if (!chosen && es >= 0 && es !== hlsPlayer.audioTrack) hlsPlayer.audioTrack = es;
           chosen = true;
           ui.renderTracks();
@@ -559,6 +564,8 @@ async function startPlayback(s, r) {
   // MP4/MOV y otros: primero el <video> del navegador (lo más liviano). Si no decodifica su audio (AC3/EAC3/DTS:
   // se vería sin sonido) o no abre el archivo, el motor lo reproduce en el mismo punto, con el audio decodificado
   s.engineLater = !hls && !mkv && !r.engineFailed && canUseMkvPlayer() ? r : null;
+  // Chrome no informa las pistas del <video>: el menú muestra las que leyó la API; elegir otra pasa al motor
+  if (!hls && canUseMkvPlayer() && !r.engineFailed) ui.setDeclaredAudio(r.audioTracks, r.preferredAudio);
   video.src = blocked ? new URL(r.proxyUrl, API_BASE || location.origin).href : r.url;
   resumeNative(s);
   video.play().catch(() => {});
@@ -598,7 +605,10 @@ function removeEmbed() {
 // Abre el motor (MKV y MP4): true si quedó reproduciendo
 async function openEngine(s, r) {
   try {
-    const p = await MkvPlayer.open(video, r.url, { proxyUrl: r.proxyUrl ? new URL(r.proxyUrl, API_BASE || location.origin).href : null });
+    const p = await MkvPlayer.open(video, r.url, {
+      proxyUrl: r.proxyUrl ? new URL(r.proxyUrl, API_BASE || location.origin).href : null,
+      preferAudio: s.wantAudio, // el idioma elegido antes (otra calidad u otro servidor)
+    });
     if (session !== s) return p.destroy(), true;
     await usePlayer(s, p);
     return true;
@@ -636,13 +646,31 @@ function watchAudio(s) {
   video.addEventListener('timeupdate', check);
 }
 
-async function switchToEngine(s, status) {
+// Una pista que el <video> no deja elegir: el motor la reproduce en el mismo punto
+function pickDeclaredAudio(t) {
+  const s = session;
+  if (!s || !t || !s.lastR) return;
+  s.wantAudio = { lang: t.lang, title: t.name };
+  s.engineLater = s.lastR;
+  switchToEngine(s, 'Cambiando el audio…', { backToNative: true });
+}
+
+// backToNative: si el motor no puede, se vuelve al <video> en el mismo punto (al elegir pista: mejor seguir
+// con la que había que cambiar de servidor). Sin él (video sin sonido o que no abre), al siguiente servidor
+async function switchToEngine(s, status, { backToNative = false } = {}) {
   const r = s.engineLater;
   s.engineLater = null;
-  s.resumeAt = video.currentTime;
+  const at = video.currentTime || s.pos || 0;
+  s.resumeAt = at;
   ui.setStatus(status);
   stopPlayer();
-  if (!(await openEngine(s, r)) && session === s) fallback('Este dispositivo no soporta el formato de este video.');
+  if ((await openEngine(s, r)) || session !== s) return;
+  if (backToNative) {
+    s.resumeAt = at;
+    toast('Esa pista de audio no se puede reproducir en este dispositivo');
+    return startPlayback(s, r);
+  }
+  fallback('Este dispositivo no soporta el formato de este video.');
 }
 
 // Conecta el motor recién abierto y arranca

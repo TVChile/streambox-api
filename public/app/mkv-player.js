@@ -11,7 +11,9 @@ import { initSegment, mediaSegment, avcCodec, hevcCodec, av1Codec } from './fmp4
 const LIBAV_BASE = new URL('./vendor/libav', import.meta.url).href; // propio: permite usar un worker
 const CORE_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/esm';
 
-const RAW_FORMAT = { eac3: 'eac3', ac3: 'ac3', dts: 'dts', truehd: 'truehd', mlp: 'mlp' }; // ffmpeg.wasm
+const RAW_FORMAT = { eac3: 'eac3', ac3: 'ac3', dts: 'dts', truehd: 'truehd', mlp: 'mlp', mp2: 'mp3', mp1: 'mp3' }; // ffmpeg.wasm
+// Si el navegador no decodifica estos con WebCodecs, ffmpeg.wasm (AAC envuelto en ADTS, MP3 tal cual)
+const RAW_FALLBACK = { aac: 'aac', mp3: 'mp3' };
 const WEBCODECS_AUDIO = { aac: 'mp4a.40.2', opus: 'opus', mp3: 'mp3', flac: 'flac', vorbis: 'vorbis' };
 const SPANISH = /^(spa|es|esp|lat|spa-419|es-419|es-mx|es-la)$/i;
 const LANG_NAMES = { spa: 'Español', es: 'Español', lat: 'Español latino', eng: 'Inglés', en: 'Inglés', por: 'Portugués', pt: 'Portugués', fre: 'Francés', fra: 'Francés', ita: 'Italiano', ger: 'Alemán', deu: 'Alemán', jpn: 'Japonés', kor: 'Coreano' };
@@ -41,6 +43,21 @@ const LOW_BUFFER = 5; // segundos de video por delante bajo los que se prioriza 
 const SNAP_MAX = 12; // tras un salto se empieza en el keyframe anterior si está a menos de esto (s) // segundos que se recargan tras quedarse sin datos de verdad
 const DRIFT = 0.2; // desfase tolerado (s); se corrige solo si se repite
 const AV_NOPTS = -9223372036854775808;
+
+// ¿Cuánto se parece una pista a la elegida antes? (mismo idioma y nombre > mismo idioma > nada)
+const audioMatch = (t, want) => (t.lang && t.lang === want.lang ? 2 : 0) + (t.title && t.title === want.title ? 1 : 0);
+
+// Cabecera ADTS de 7 bytes para cada paquete AAC (ffmpeg.wasm lee AAC "suelto" solo así), sacada de su
+// AudioSpecificConfig (extradata del contenedor)
+function adtsHeaderMaker(asc) {
+  const object = Math.min(4, Math.max(1, asc[0] >> 3)) - 1; // ADTS solo tiene perfiles 1-4 (HE-AAC: LC + SBR implícito)
+  const freq = ((asc[0] & 7) << 1) | (asc[1] >> 7);
+  const ch = (asc[1] >> 3) & 15;
+  return (len) => {
+    const n = len + 7;
+    return new Uint8Array([0xff, 0xf1, (object << 6) | (freq << 2) | (ch >> 2), ((ch & 3) << 6) | ((n >> 11) & 3), (n >> 3) & 0xff, ((n & 7) << 5) | 0x1f, 0xfc]);
+  };
+}
 
 // ---------- Librerías compartidas (carga perezosa) ----------
 
@@ -214,7 +231,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let deviceSeq = 0;
 
 function trackLabel(t, all) {
-  const base = t.title && !/^(track|audio)\s*\d*$/i.test(t.title) ? t.title : LANG_NAMES[t.lang?.toLowerCase()] || (t.lang ? t.lang.toUpperCase() : 'Audio');
+  // Sin idioma ("und") ni nombre: "Audio 1", "Audio 2"… (no "UND")
+  const lang = /^(und|unk|mis|zxx)$/i.test(t.lang || '') ? '' : t.lang;
+  const base = t.title && !/^(track|audio)\s*\d*$/i.test(t.title) ? t.title : LANG_NAMES[lang?.toLowerCase()] || (lang ? lang.toUpperCase() : `Audio ${all.indexOf(t) + 1}`);
   const sameLang = all.filter((x) => x.lang === t.lang).length > 1;
   const ch = t.channels >= 6 ? '5.1' : t.channels === 2 ? 'Estéreo' : t.channels === 1 ? 'Mono' : `${t.channels} canales`;
   return sameLang || t.channels >= 6 ? `${base} (${ch})` : base;
@@ -235,10 +254,11 @@ export class MkvPlayer {
   }
 
   // preload: true = solo precarga los primeros segundos (al abrir la ficha) hasta que se reproduzca
-  constructor(video, url, { onStatus, onError, proxyUrl, preload } = {}) {
+  constructor(video, url, { onStatus, onError, proxyUrl, preload, preferAudio } = {}) {
     this.video = video;
     this.url = url;
     this.proxyUrl = proxyUrl;
+    this.preferAudio = preferAudio || null; // { lang, title }: la pista elegida antes (otra calidad u otro servidor)
     this.onStatus = onStatus || (() => {});
     this.onError = onError || (() => {});
     this.abort = new AbortController();
@@ -432,7 +452,23 @@ export class MkvPlayer {
 
     await this.setupVideo(streams.find((s) => s.codec_type === libav.AVMEDIA_TYPE_VIDEO));
     await this.loadAudioTracks(streams.filter((s) => s.codec_type === libav.AVMEDIA_TYPE_AUDIO));
-    if (this.audioTracks.length) await this.useAudioTrack(this.audioTracks[0]);
+    // La pista elegida antes (mismo idioma y nombre) o la primera (español); si una no se puede decodificar
+    // aquí, la siguiente. Sin ninguna, el error sube (la app usa el <video> del navegador)
+    const want = this.preferAudio;
+    const order = want
+      ? [...this.audioTracks].sort((a, b) => audioMatch(b, want) - audioMatch(a, want))
+      : this.audioTracks;
+    let audioErr = null;
+    for (const t of order) {
+      try {
+        await this.useAudioTrack(t);
+        audioErr = null;
+        break;
+      } catch (err) {
+        audioErr ||= err;
+      }
+    }
+    if (audioErr) throw audioErr;
     await this.loadSubtitleTracks(streams.filter((s) => s.codec_type === libav.AVMEDIA_TYPE_SUBTITLE));
     this.bindVideo();
     this.initializing = false;
@@ -740,7 +776,23 @@ export class MkvPlayer {
       this.gain.connect(this.ctx.destination);
       this.applyVolume();
     }
-    if (RAW_FORMAT[track.codec]) {
+    let raw = RAW_FORMAT[track.codec] || null;
+    let cfg = null;
+    if (!raw) {
+      const exLen = await this.libav.AVCodecParameters_extradata_size(track.stream.codecpar);
+      const description = exLen ? await this.libav.copyout_u8(await this.libav.AVCodecParameters_extradata(track.stream.codecpar), exLen) : undefined;
+      cfg = { codec: WEBCODECS_AUDIO[track.codec], sampleRate: track.sampleRate, numberOfChannels: track.channels, ...(description ? { description } : {}) };
+      const ok = typeof AudioDecoder !== 'undefined' && (await AudioDecoder.isConfigSupported(cfg).catch(() => ({}))).supported;
+      if (!ok) {
+        // Sin WebCodecs para este audio: ffmpeg.wasm (al AAC se le pone su cabecera ADTS por paquete)
+        if (!RAW_FALLBACK[track.codec] || (track.codec === 'aac' && !description)) throw new Error(`Audio ${track.codec} no soportado`);
+        raw = RAW_FALLBACK[track.codec];
+        track.adts = track.codec === 'aac' ? adtsHeaderMaker(description) : null;
+        cfg = null;
+      }
+    }
+    track.raw = raw;
+    if (raw) {
       if (!this.ff) {
         this.onStatus('Preparando audio (solo la primera vez)…');
         this.ff = await getFFmpeg((p) => this.onStatus(`Preparando audio (solo la primera vez)… ${Math.round(p * 100)}%`));
@@ -748,10 +800,6 @@ export class MkvPlayer {
       }
       this.wcConfig = null;
     } else {
-      const exLen = await this.libav.AVCodecParameters_extradata_size(track.stream.codecpar);
-      const description = exLen ? await this.libav.copyout_u8(await this.libav.AVCodecParameters_extradata(track.stream.codecpar), exLen) : undefined;
-      const cfg = { codec: WEBCODECS_AUDIO[track.codec], sampleRate: track.sampleRate, numberOfChannels: track.channels, ...(description ? { description } : {}) };
-      if (!(await AudioDecoder.isConfigSupported(cfg)).supported) throw new Error(`Audio ${track.codec} no soportado`);
       this.wcConfig = cfg;
     }
     this.as = track;
@@ -762,10 +810,11 @@ export class MkvPlayer {
     const start = ts(packets[0].pts, packets[0].ptshi) * this.atb;
     const rate = this.ctx.sampleRate;
     let left, right, srcRate = rate;
-    if (RAW_FORMAT[track.codec]) {
-      const bytes = new Uint8Array(packets.reduce((n, p) => n + p.data.length, 0));
-      packets.reduce((o, p) => (bytes.set(p.data, o), o + p.data.length), 0);
-      const pcm = await decodeRaw(RAW_FORMAT[track.codec], bytes, rate, () => this.destroyed || gen !== this.generation || track !== this.as);
+    if (track.raw) {
+      const parts = track.adts ? packets.flatMap((p) => [track.adts(p.data.length), p.data]) : packets.map((p) => p.data);
+      const bytes = new Uint8Array(parts.reduce((n, d) => n + d.length, 0));
+      parts.reduce((o, d) => (bytes.set(d, o), o + d.length), 0);
+      const pcm = await decodeRaw(track.raw, bytes, rate, () => this.destroyed || gen !== this.generation || track !== this.as);
       if (!pcm) return; // descartado: era de antes de un salto o de otra pista
       const frames = pcm.length / 2;
       left = new Float32Array(frames);
