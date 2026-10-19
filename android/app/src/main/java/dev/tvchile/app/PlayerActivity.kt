@@ -23,7 +23,6 @@ import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -76,6 +75,9 @@ class PlayerActivity : ComponentActivity() {
         private const val SKIP_MS = 10_000L
         private const val HIDE_MS = 4_000L
         private val ES = Locale("es")
+        private val SPANISH = Regex("espa|spanish|latin|castell")
+        private val CASTILIAN = Regex("castell|españa|espana|spain|castilian|es-es|ib[ée]ric")
+        private val LATINO = Regex("lat|419|m[ée]x|-mx|-us|am[ée]rica")
     }
 
     private lateinit var req: JSONObject
@@ -104,6 +106,10 @@ class PlayerActivity : ComponentActivity() {
     private var netFails = 0 // fallos seguidos por red (no son culpa del enlace: nunca cambian de servidor ni lo dan por caído)
     private var failed = false // quedó el aviso de error: OK/play vuelve a intentar
     private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
+    private var started = false // la pantalla está visible (entre onStart y onStop). Lifecycle aún dice CREATED
+                                // DENTRO de onStart: por eso al volver se quedaba cargando para siempre
+    private var audioPicked = false // ya se eligió el audio de este enlace
+    private var userAudio: Format? = null // audio elegido a mano: se mantiene al reconectar o cambiar de servidor
     private var resumed = false // recién vuelto a la app: si el enlace falla, venció (se pide otro del mismo servidor)
     private var dragging = false
 
@@ -253,10 +259,11 @@ class PlayerActivity : ComponentActivity() {
     private fun play(l: Link) {
         link = l
         // Fuera de la app (llegó un reintento mientras tanto): no suena de fondo; empieza al volver (onStart)
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+        if (!started) {
             resumeOnStart = true
             return
         }
+        audioPicked = false
         subs.setCues(emptyList())
         player?.release()
         val http = DefaultHttpDataSource.Factory()
@@ -315,6 +322,7 @@ class PlayerActivity : ComponentActivity() {
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                pickAudio(tracks)
                 if (panel.visibility == View.VISIBLE) buildPanel()
             }
 
@@ -604,7 +612,7 @@ class PlayerActivity : ComponentActivity() {
             n++
             val f = g.getTrackFormat(i)
             val ok = g.isTrackSupported(i)
-            addRow(audioList, audioLabel(f, n), detail(f, ok), g.isTrackSelected(i), ok) { select(g, i) }
+            addRow(audioList, audioLabel(f, n), detail(f, ok), g.isTrackSelected(i), ok) { userAudio = f; select(g, i) }
         }
         if (n == 0) addRow(audioList, "Sin pistas de audio", null, false, false) {}
 
@@ -622,6 +630,36 @@ class PlayerActivity : ComponentActivity() {
             if ((f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0) name += " (forzados)"
             addRow(subsList, name, detail(f, ok), !subsOff && g.isTrackSelected(i), ok) { select(g, i) }
         }
+    }
+
+    // Audio por defecto: Español Latino; si no hay, español; si no, castellano. El elegido a mano tiene prioridad
+    private fun pickAudio(tracks: Tracks) {
+        if (audioPicked) return
+        val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (audio.isEmpty()) return
+        audioPicked = true
+        var best: Pair<Tracks.Group, Int>? = null
+        var bestScore = 0
+        for (g in audio) for (i in 0 until g.length) {
+            if (!g.isTrackSupported(i)) continue
+            val f = g.getTrackFormat(i)
+            val mine = userAudio?.let { u -> u.language == f.language && u.label == f.label } == true
+            val score = if (mine) 10 else spanishScore(f)
+            if (score > bestScore) { bestScore = score; best = g to i }
+        }
+        val (g, i) = best ?: return
+        if (!g.isTrackSelected(i)) select(g, i)
+    }
+
+    // 3 Latino, 2 español sin más datos, 1 castellano (España), 0 otro idioma
+    private fun spanishScore(f: Format): Int {
+        val lang = f.language.orEmpty().lowercase(Locale.ROOT)
+        val label = f.label.orEmpty().lowercase(Locale.ROOT)
+        val spanish = lang.startsWith("es") || lang.startsWith("spa") || SPANISH.containsMatchIn(label)
+        if (!spanish) return 0
+        if (CASTILIAN.containsMatchIn("$lang $label")) return 1
+        if (LATINO.containsMatchIn("$lang $label")) return 3
+        return 2
     }
 
     private fun select(g: Tracks.Group, i: Int) {
@@ -736,6 +774,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        started = true
         ui.post(ticker)
         // Al volver a la app: el mismo enlace en el mismo punto (sin pedir nada a la API); si venció, onError pide
         // uno nuevo del mismo servidor
@@ -752,6 +791,7 @@ class PlayerActivity : ComponentActivity() {
     // Al salir de la app se suelta el video (la conexión vencería mientras tanto) y se recuerda el punto
     override fun onStop() {
         super.onStop()
+        started = false
         ui.removeCallbacks(ticker)
         player?.let {
             if (it.currentPosition > 0) position = it.currentPosition
