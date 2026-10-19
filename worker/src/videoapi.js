@@ -127,29 +127,14 @@ export async function videoapiHas(c, type, id) {
     await c.cache.set(cacheKey, false, 86400000).catch(() => {});
     return false;
   }
-  // Comprobar que el m3u8 responde (1 byte): un enlace caído no debe marcar el título como reproducible
-  try {
-    const res = await fetch(result.url, {
-      headers: { 'User-Agent': UA, Range: 'bytes=0-0' },
-      signal: AbortSignal.timeout(6000),
-    });
-    res.body?.cancel().catch(() => {});
-    // Sus CDN (*.vimeos.zip, *.vimeos.net) responden 403 a todo lo que sale de Cloudflare, también con las
-    // cabeceras del reproductor; el mismo enlace responde 200 desde fuera (no está atado a quien lo pidió), así
-    // que el navegador sí lo reproduce. Un 403 a un enlace recién sacado del reproductor cuenta como bueno; un
-    // servidor caído (5xx, 526) o un 404, no.
-    const ok = res.status === 200 || res.status === 206 || res.status === 403;
-    if (!ok) console.warn(`[videoapi] m3u8 HTTP ${res.status} ${new URL(result.url).host} (${type} ${imdbId})`);
-    await c.cache.set(cacheKey, ok, ok ? 7 * 86400000 : 86400000).catch(() => {});
-    return ok;
-  } catch (err) {
-    console.warn(`[videoapi] m3u8 ${err.message} ${new URL(result.url).host} (${type} ${imdbId})`);
-    return false;
-  }
+  // No se prueba el m3u8: sirve para una sola petición (probarlo lo gastaría) y su CDN responde 403 a
+  // Cloudflare. Que el reproductor entregue un enlace recién firmado basta.
+  await c.cache.set(cacheKey, true, 7 * 86400000).catch(() => {});
+  return true;
 }
 
 // Punto de entrada: dado un título (IMDb id), devuelve el stream de videoapi.la o null.
-// No gasta reproducciones de ninguna cuenta. Resultado cacheado 6h (el token del m3u8 dura ~12h).
+// No gasta reproducciones de ninguna cuenta. El enlace no se guarda: sirve para una sola petición.
 export async function videoapiStream(c, type, id) {
   if (!c.cfg.videoapiEnabled) return null;
 
@@ -160,9 +145,12 @@ export async function videoapiStream(c, type, id) {
   const episode = parts[2] || null;
   if (type === 'series' && (!season || !episode)) return null;
 
+  // El enlace del m3u8 sirve para UNA sola petición (la 2.ª recibe 403, aunque sea a los segundos): nunca se
+  // guarda ni se prueba desde aquí; cada play saca uno nuevo (2 subpeticiones) y lo entrega sin tocarlo, para
+  // que la primera petición sea la del reproductor. Solo se recuerda que no lo tiene.
   const cacheKey = `videoapi:${type}:${id}`;
   const cached = await c.cache.get(cacheKey);
-  if (cached) return cached.value || null;
+  if (cached && !cached.value) return null;
 
   const tmdb = await imdbToTmdb(c, type, imdbId);
   if (!tmdb) {
@@ -176,8 +164,6 @@ export async function videoapiStream(c, type, id) {
       await c.cache.set(cacheKey, null, 1800000).catch(() => {});
       return null;
     }
-    // El token del m3u8 dura ~12h; se cachea 6h para tener margen
-    await c.cache.set(cacheKey, result, c.cfg.videoapiCacheTtl).catch(() => {});
     return result;
   } catch {
     return null;
