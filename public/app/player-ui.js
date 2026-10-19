@@ -16,6 +16,8 @@ export function detectMode() {
   const mode = forced && forced !== 'auto' ? forced : saved;
   if (['pc', 'mobile', 'tv'].includes(mode)) return mode;
   if (TV_UA.test(navigator.userAgent)) return 'tv';
+  // Sin pantalla táctil ni ratón: un TV con control remoto (p. ej. la app de Android en Android TV, cuyo navegador no dice "TV")
+  if (!matchMedia('(any-pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) return 'tv';
   if (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) return 'mobile';
   return 'pc';
 }

@@ -1,0 +1,197 @@
+/* Diseño estilo Nuvio (NuvioTV): paleta oscura con rojo, tarjetas redondeadas con anillo de foco y, en la TV,
+   menú lateral de vidrio + fondo del título enfocado + filas en la mitad de abajo. En el celular el menú va abajo. */
+:root {
+  --bg: #0d0d0f;
+  --bg-2: #161619;
+  --bg-3: #241a1a;
+  --muted: #b3b3b3;
+  --tertiary: #808080;
+  --accent: #e53935;
+  --accent-2: #ff5252;
+  --focus-ring: #ff5252;
+  --focus-bg: #3d1a1a;
+  --rating: #ffd700;
+  --radius: 12px;
+  --glass: linear-gradient(180deg, rgba(74,79,89,.84), rgba(63,69,79,.8) 50%, rgba(64,71,79,.78));
+  --sb-w: 0px; /* ancho que ocupa el menú lateral (solo TV) */
+}
+html, body { background: var(--bg); }
+.logo { color: var(--accent); }
+
+/* Botones redondeados como en Nuvio */
+.btn { border-radius: 999px; padding: 11px 26px; }
+.btn.primary { background: #fff; color: #000; }
+.btn.ghost { background: rgba(255,255,255,.14); }
+.btn:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
+
+/* Tarjetas */
+.card { border-radius: var(--radius); background: #1a1a1a; }
+.card:focus-visible, .card.focus { box-shadow: 0 0 0 3px var(--focus-ring), 0 10px 34px rgba(255,82,82,.32); }
+.see-all {
+  display: grid; place-items: center; align-content: center; gap: 10px; color: #fff; font-weight: 700; font-size: 15px;
+  background: rgba(255,255,255,.07);
+}
+.see-all svg { width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 2; }
+.m-meta .rating { color: var(--rating); }
+.episode:hover, .episode:focus-visible, .episode.active { background: var(--focus-bg); }
+
+/* ---------- Menú (oculto en el PC) ---------- */
+.sidebar { display: none; }
+.sb-item svg { width: 24px; height: 24px; flex: 0 0 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.sb-mark {
+  width: 34px; height: 34px; flex: 0 0 34px; border-radius: 10px;
+  background: linear-gradient(135deg, var(--accent-2), var(--accent) 55%, #8e1b1b);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3.5c0-1.2 1.3-1.9 2.3-1.3l12.5 8.5c.9.6.9 2 0 2.6L8.3 21.8C7.3 22.4 6 21.7 6 20.5z'/%3E%3C/svg%3E") center / 100% no-repeat;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 3.5c0-1.2 1.3-1.9 2.3-1.3l12.5 8.5c.9.6.9 2 0 2.6L8.3 21.8C7.3 22.4 6 21.7 6 20.5z'/%3E%3C/svg%3E") center / 100% no-repeat;
+}
+.sb-word { font-weight: 900; letter-spacing: -.5px; font-size: 19px; color: #fff; white-space: nowrap; }
+.sb-word b { color: var(--accent-2); }
+
+/* ---------- Celular: barra inferior ---------- */
+@media (max-width: 720px) {
+  html:not([data-ui="tv"]) .sidebar {
+    display: flex; position: fixed; z-index: 40; left: 0; right: 0; bottom: 0;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    background: rgba(13,13,15,.92); border-top: 1px solid rgba(255,255,255,.06);
+    -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+  }
+  html:not([data-ui="tv"]) .sb-logo { display: none; }
+  html:not([data-ui="tv"]) .sb-item {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    background: none; border: 0; padding: 6px 0; color: var(--tertiary); font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+  html:not([data-ui="tv"]) .sb-item.active { color: #fff; }
+  html:not([data-ui="tv"]) .sb-item.active svg { stroke: var(--accent-2); }
+  html:not([data-ui="tv"]) .tabs, html:not([data-ui="tv"]) #sourcesToggle { display: none; }
+  html:not([data-ui="tv"]) #rows, html:not([data-ui="tv"]) .grid-view { padding-bottom: 96px; }
+  html:not([data-ui="tv"]) .toast { bottom: 90px; }
+  .hero { border-radius: 0 0 22px 22px; }
+}
+
+/* ---------- TV ---------- */
+html[data-ui="tv"] { --sb-w: 128px; font-size: 18px; }
+html[data-ui="tv"] body { cursor: none; }
+html[data-ui="tv"] :focus { outline: none; }
+
+/* Menú lateral de vidrio: solo iconos; al entrar con el control se abre con los nombres */
+html[data-ui="tv"] .sidebar {
+  display: flex; flex-direction: column; gap: 8px; position: fixed; z-index: 40; left: 20px; top: 50%;
+  transform: translateY(-50%); width: 88px; padding: 18px 13px; border-radius: 30px;
+  background: var(--glass); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+  box-shadow: 0 20px 60px rgba(0,0,0,.55); overflow: hidden;
+  transition: width .22s cubic-bezier(.2,.8,.2,1);
+}
+html[data-ui="tv"] .sidebar:focus-within { width: 240px; }
+html[data-ui="tv"] .sb-logo { display: flex; align-items: center; gap: 14px; padding: 2px 14px 14px 14px; height: 52px; }
+html[data-ui="tv"] .sb-word { opacity: 0; transition: opacity .15s; }
+html[data-ui="tv"] .sb-item {
+  display: flex; align-items: center; gap: 16px; height: 52px; padding: 0 18px; border: 2px solid transparent;
+  border-radius: 16px; background: none; color: rgba(255,255,255,.72); font-size: 17px; font-weight: 600; white-space: nowrap;
+  transition: background .15s, color .15s, border-color .15s;
+}
+html[data-ui="tv"] .sb-item span { opacity: 0; transition: opacity .15s; }
+html[data-ui="tv"] .sidebar:focus-within .sb-item span, html[data-ui="tv"] .sidebar:focus-within .sb-word { opacity: 1; }
+html[data-ui="tv"] .sb-item.active { color: #fff; background: rgba(255,255,255,.1); }
+html[data-ui="tv"] .sb-item:focus { color: #fff; background: var(--focus-bg); border-color: var(--focus-ring); }
+
+/* Barra superior: en la TV solo queda el buscador (cuando está abierto) */
+html[data-ui="tv"] .nav { left: var(--sb-w); background: none; height: 96px; padding: 0 56px; }
+html[data-ui="tv"] .nav .logo, html[data-ui="tv"] .tabs, html[data-ui="tv"] #sourcesToggle, html[data-ui="tv"] #searchToggle { display: none; }
+html[data-ui="tv"] .search { margin-left: 0; }
+html[data-ui="tv"] .search:not(.open) { display: none; }
+html[data-ui="tv"] .search.open { border-radius: 999px; padding: 4px 8px 4px 22px; border: 2px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); }
+html[data-ui="tv"] .search.open:focus-within { border-color: var(--focus-ring); }
+html[data-ui="tv"] .search.open input { width: min(640px, 50vw); font-size: 20px; padding: 10px 6px; }
+html[data-ui="tv"] .search.open + #sourcesToggle { display: none; }
+
+/* Inicio: fondo del título enfocado arriba a la derecha (72 % del ancho), datos a la izquierda y filas abajo */
+html[data-ui="tv"] body.tv-home { overflow: hidden; height: 100vh; }
+html[data-ui="tv"] body.tv-home .hero {
+  position: fixed; inset: 0; min-height: 0; padding: 0; z-index: 0; background: var(--bg) !important; display: block;
+}
+html[data-ui="tv"] body.tv-home .hero::before { display: none; }
+html[data-ui="tv"] .tv-bd {
+  position: absolute; top: 0; right: 0; width: 72%; height: 66vh; background: center 20% / cover no-repeat;
+  opacity: 0; transition: opacity .45s;
+}
+html[data-ui="tv"] .tv-bd.on { opacity: 1; }
+html[data-ui="tv"] .tv-bd::after {
+  content: ""; position: absolute; inset: -1px;
+  background:
+    linear-gradient(90deg, var(--bg) 0%, rgba(13,13,15,.86) 14%, rgba(13,13,15,.35) 40%, transparent 62%),
+    linear-gradient(0deg, var(--bg) 0%, rgba(13,13,15,.7) 22%, transparent 55%);
+}
+html[data-ui="tv"] .tv-info {
+  position: absolute; left: calc(var(--sb-w) + 52px); bottom: calc(50vh + 26px); width: 42%;
+  transition: opacity .25s;
+}
+html[data-ui="tv"] .tv-info.fading { opacity: 0; }
+html[data-ui="tv"] .tv-logo { display: block; max-width: 440px; max-height: 130px; object-fit: contain; object-position: left bottom; margin-bottom: 16px; }
+html[data-ui="tv"] .tv-title { font-size: 46px; line-height: 1.05; font-weight: 800; margin: 0 0 14px; letter-spacing: -.5px; }
+html[data-ui="tv"] .tv-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 17px; color: var(--muted); margin-bottom: 12px; }
+html[data-ui="tv"] .tv-meta .imdb { background: #f5c518; color: #000; font-weight: 900; font-size: 13px; padding: 2px 6px; border-radius: 4px; margin-right: -6px; }
+html[data-ui="tv"] .tv-meta .rate { color: #fff; font-weight: 700; }
+html[data-ui="tv"] .tv-meta .chip { border: 1px solid rgba(255,255,255,.35); border-radius: 6px; padding: 1px 8px; font-size: 14px; }
+html[data-ui="tv"] .tv-overview {
+  margin: 0; font-size: 17px; line-height: 1.5; color: #d8d8d8; min-height: 3em;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+html[data-ui="tv"] body.tv-home #rows {
+  position: fixed; left: var(--sb-w); right: 0; bottom: 0; height: 50vh; margin: 0; padding: 0 0 50vh; z-index: 2;
+  overflow: hidden;
+}
+html[data-ui="tv"] .row { margin: 0 0 18px; }
+html[data-ui="tv"] .row-head { padding: 0 52px; margin-bottom: 12px; }
+html[data-ui="tv"] .row-head h2 { font-size: 22px; font-weight: 700; }
+html[data-ui="tv"] .row-head button, html[data-ui="tv"] .arrow { display: none; }
+html[data-ui="tv"] .track { overflow: hidden; gap: 18px; padding: 10px 52px 22px; scroll-snap-type: none; }
+html[data-ui="tv"] .card { width: auto; height: 30vh; transition: transform .2s cubic-bezier(.2,.8,.2,1), box-shadow .2s; }
+html[data-ui="tv"] .card:hover { transform: none; box-shadow: none; }
+html[data-ui="tv"] .card:focus { transform: scale(1.07); z-index: 4; box-shadow: 0 0 0 3px var(--focus-ring), 0 12px 40px rgba(255,82,82,.32); }
+html[data-ui="tv"] .card:focus .card-title { opacity: 0; }
+html[data-ui="tv"] .row:not(.current) { opacity: .55; transition: opacity .25s; }
+html[data-ui="tv"] .row.current { opacity: 1; }
+
+/* Búsqueda y "Ver todo" en la TV */
+html[data-ui="tv"] .grid-view { padding: 116px 56px 60px calc(var(--sb-w) + 56px); }
+html[data-ui="tv"] .grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 26px 20px; }
+html[data-ui="tv"] .grid .card { height: auto; }
+html[data-ui="tv"] .grid .card:focus { transform: scale(1.06); }
+html[data-ui="tv"] .status-msg { padding-left: calc(var(--sb-w) + 56px); }
+
+/* Ficha a pantalla completa: fondo grande, logo y botones a la izquierda */
+html[data-ui="tv"] .modal { padding: 0; overflow-y: auto; }
+html[data-ui="tv"] .modal-backdrop { background: var(--bg); }
+html[data-ui="tv"] .modal-card { max-width: none; min-height: 100vh; border-radius: 0; background: var(--bg); box-shadow: none; animation: fade .25s; }
+html[data-ui="tv"] .modal .close { display: none; }
+html[data-ui="tv"] .m-hero { aspect-ratio: auto; height: 74vh; background-position: center 20%; }
+html[data-ui="tv"] .m-hero-fade {
+  background:
+    linear-gradient(90deg, var(--bg) 0%, rgba(13,13,15,.85) 30%, transparent 70%),
+    linear-gradient(0deg, var(--bg) 0%, transparent 45%);
+}
+html[data-ui="tv"] .m-hero-info { left: 80px; right: 45%; bottom: 40px; }
+html[data-ui="tv"] .m-logo { max-width: 480px; max-height: 150px; }
+html[data-ui="tv"] .m-hero-info h2 { font-size: 52px; }
+html[data-ui="tv"] .m-hint { font-size: 16px; }
+html[data-ui="tv"] .m-body { padding: 0 80px 60px; gap: 48px; font-size: 18px; }
+html[data-ui="tv"] .m-side { font-size: 16px; }
+html[data-ui="tv"] .episodes { max-height: none; }
+html[data-ui="tv"] .episode { grid-template-columns: 34px 220px 1fr; padding: 14px; border: 2px solid transparent; border-bottom-color: #222; }
+html[data-ui="tv"] .episode .thumb { width: 220px; }
+html[data-ui="tv"] .episode:focus { border-color: var(--focus-ring); background: var(--focus-bg); }
+html[data-ui="tv"] .season-bar select { font-size: 18px; padding: 10px 16px; border-radius: 999px; border: 2px solid #444; }
+html[data-ui="tv"] .season-bar select:focus { border-color: var(--focus-ring); }
+
+/* Panel de fuentes como panel lateral de vidrio */
+html[data-ui="tv"] .drawer { top: 24px; right: 24px; bottom: 24px; width: 460px; border-radius: 20px; background: var(--glass); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); }
+html[data-ui="tv"] .drawer.open { transform: none; }
+html[data-ui="tv"] .drawer:not(.open) { transform: translateX(calc(100% + 40px)); }
+html[data-ui="tv"] .drawer .close { display: none; }
+html[data-ui="tv"] .source-item { border-radius: 14px; margin: 4px 10px; border: 2px solid transparent; }
+html[data-ui="tv"] .source-item:focus-within { border-color: var(--focus-ring); background: var(--focus-bg); }
+html[data-ui="tv"] .source-detail { color: #9a9aa6; }
+html[data-ui="tv"] .nav.solid { background: linear-gradient(180deg, var(--bg) 55%, transparent); }
+html[data-ui="tv"] .grid .card { width: 100%; height: auto; }
+html[data-ui="tv"] .btn:focus { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--focus-ring); transform: scale(1.04); }

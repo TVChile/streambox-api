@@ -1,6 +1,7 @@
 import { MkvPlayer, canUseMkvPlayer, warmupPlayer, unlockAudio, measuredKbps, audioScore } from './mkv-player.js';
 import { PlayerUI, detectMode } from './player-ui.js';
 import { API_BASE, API_KEY } from './config.js';
+import { initTv } from './tv.js';
 // StreamBox: app de demo que consume la API /v1
 const $ = (sel, el = document) => el.querySelector(sel);
 
@@ -88,6 +89,7 @@ function card(item) {
     img.onerror = () => img.remove();
   }
   b.onclick = () => openDetails(item);
+  b.addEventListener('focus', () => tv?.cardFocused(item));
   // Precarga la ficha al pasar el ratón: al hacer clic ya está lista
   b.addEventListener('pointerenter', () => getDetails(item).catch(() => {}), { once: true });
   return b;
@@ -105,6 +107,14 @@ function rowEl(row) {
     </div>`;
   const track = $('.track', sec);
   row.items.forEach((it) => track.append(card(it)));
+  // En la TV (sin flechas ni "Ver todo" a la vista) la fila termina con una tarjeta "Ver todo", como en Nuvio
+  if (tv) {
+    const all = document.createElement('button');
+    all.className = 'card see-all';
+    all.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>Ver todo';
+    all.onclick = () => openCatalog(row);
+    track.append(all);
+  }
   const scroll = (dir) => track.scrollBy({ left: dir * track.clientWidth * 0.85 });
   $('.arrow.left', sec).onclick = () => scroll(-1);
   $('.arrow.right', sec).onclick = () => scroll(1);
@@ -155,13 +165,15 @@ function showRowsView() {
   const rows = view === 'home' ? homeRows : homeRows.filter((r) => r.type === view);
   document.body.classList.toggle('home-empty', !rows.length);
   $('#rows').replaceChildren(...rows.map(rowEl));
-  renderHero(rows);
   window.scrollTo({ top: 0 });
+  if (tv) tv.home(rows);
+  else renderHero(rows);
 }
 
 function setView(v) {
   view = v;
-  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === v));
+  document.querySelectorAll('.tab, .sb-item[data-view]').forEach((t) => t.classList.toggle('active', t.dataset.view === v));
+  $('#sidebar .sb-item[data-act="search"]').classList.remove('active');
   closeSearch();
   showRowsView();
 }
@@ -169,6 +181,7 @@ function setView(v) {
 // reuse: la lista nueva reutiliza las tarjetas que ya están (búsqueda en 2 partes): no se recargan las
 // portadas ni salta la pantalla, solo se suman o reordenan los títulos
 function showGrid(title, items, { append = false, reuse = false } = {}) {
+  tv?.leaveHome();
   $('#hero').hidden = true;
   $('#rows').hidden = true;
   $('#statusMsg').hidden = true;
@@ -202,6 +215,7 @@ async function openCatalog(row) {
   more.onclick = load;
   await load();
   window.scrollTo({ top: 0 });
+  if (tv) tv.focusFirst();
 }
 
 // ---------- Búsqueda ----------
@@ -210,12 +224,24 @@ const searchInput = $('#searchInput');
 function closeSearch() {
   searchInput.value = '';
   searchBox.classList.remove('open');
+  if (tv && document.activeElement === searchInput) searchInput.blur();
 }
 $('#searchToggle').onclick = () => {
   searchBox.classList.add('open');
   searchInput.focus();
 };
-searchInput.addEventListener('blur', () => { if (!searchInput.value) searchBox.classList.remove('open'); });
+// Menú (barra lateral en la TV, barra inferior en el celular): "Buscar" abre el buscador en una pantalla propia
+$('#sidebar .sb-item[data-act="search"]').onclick = () => {
+  document.querySelectorAll('.tab, .sb-item').forEach((t) => t.classList.toggle('active', t.dataset.act === 'search'));
+  if (searchInput.value.trim()) return searchInput.focus();
+  showGrid('Buscar', []);
+  $('#grid').innerHTML = '<p class="grid-note" style="color:var(--muted)">Escribe el nombre de una película o serie.</p>';
+  $('#gridMore').hidden = true;
+  searchBox.classList.add('open');
+  searchInput.focus();
+};
+$('#sidebar .sb-item[data-act="sources"]').onclick = () => openDrawer();
+searchInput.addEventListener('blur', () => { if (!searchInput.value && !tv) searchBox.classList.remove('open'); });
 searchInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeSearch(); showRowsView(); } });
 searchInput.addEventListener('input', debounce(async () => {
   const q = searchInput.value.trim();
@@ -254,7 +280,9 @@ searchInput.addEventListener('input', debounce(async () => {
 const modal = $('#modal');
 let current = null; // { item, details, episode, streams }
 
+let focusBeforeModal = null;
 function openModal() {
+  focusBeforeModal = document.activeElement;
   modal.hidden = false;
   document.body.classList.add('locked');
   history.pushState({ layer: 'modal' }, '');
@@ -265,6 +293,7 @@ function closeModal(fromHistory = false) {
   document.body.classList.remove('locked');
   current = null;
   clearTimeout(prepareTimer);
+  if (tv && focusBeforeModal?.isConnected) tv.focus(focusBeforeModal);
   if (!fromHistory && history.state?.layer === 'modal') history.back();
 }
 modal.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) closeModal(); });
@@ -347,6 +376,7 @@ function setPlayTarget(target) {
   const btn = $('#mPlay');
   btn.disabled = false;
   btn.onclick = () => play(target);
+  if (tv && !modal.contains(document.activeElement)) btn.focus({ preventScroll: true });
   $('#mHint').textContent = target.episode ? `T${target.episode.season}:E${target.episode.episode} · ${target.episode.title}` : '';
   warmupPlayer({ audio: WARM_AUDIO }); // motor del reproductor (no gasta nada de la API)
   schedulePrepare(target);
@@ -414,6 +444,20 @@ ui.onUnmute = () => {
 };
 const video = ui.video;
 document.documentElement.dataset.ui = ui.mode;
+// TV: navegación con el control y diseño estilo Nuvio (tv.js); en el PC y el celular no se carga nada de esto
+const tv = ui.mode === 'tv'
+  ? initTv({
+    getDetails,
+    // Capa activa: el panel de fuentes, la ficha o la página
+    scope: () => (drawer.classList.contains('open') ? drawer : !modal.hidden ? modal : document.body),
+    onBack: () => {
+      if (drawer.classList.contains('open')) return closeDrawer(), true;
+      if (!modal.hidden) return closeModal(), true;
+      if (!$('#gridView').hidden) return setView(view), true;
+      return false;
+    },
+  })
+  : null;
 let directUrl = '';
 let session = null; // { target, attempt }
 let mkvPlayer = null; // motor de MKV activo
@@ -899,16 +943,19 @@ let sourcesChanged = false;
 
 const drawer = $('#drawer');
 const drawerBackdrop = $('#drawerBackdrop');
+let focusBeforeDrawer = null;
 function openDrawer() {
   drawer.classList.add('open');
   drawerBackdrop.hidden = false;
   document.body.classList.add('locked');
-  loadSources();
+  focusBeforeDrawer = document.activeElement;
+  loadSources().then(() => tv && drawer.classList.contains('open') && tv.focusFirst());
 }
 function closeDrawer() {
   drawer.classList.remove('open');
   drawerBackdrop.hidden = true;
   if (modal.hidden && player.hidden) document.body.classList.remove('locked');
+  if (tv && focusBeforeDrawer?.isConnected) tv.focus(focusBeforeDrawer);
   if (sourcesChanged) reloadHome();
 }
 // Al cambiar las fuentes, el inicio se vuelve a pedir con el filtro nuevo (1 petición, solo si cambió algo)

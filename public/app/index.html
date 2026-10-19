@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0b0f">
+  <meta name="theme-color" content="#0d0d0f">
   <title>StreamBox</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23e5383b'/><path d='M12 9l12 7-12 7z' fill='white'/></svg>">
   <!-- Portadas y fondos: la conexión se abre mientras carga la página -->
@@ -15,9 +15,11 @@
   <link rel="modulepreload" href="player-ui.js">
   <link rel="modulepreload" href="config.js">
   <link rel="modulepreload" href="fmp4.js">
+  <link rel="modulepreload" href="tv.js">
   <link rel="dns-prefetch" href="https://unpkg.com">
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="player.css">
+  <link rel="stylesheet" href="nuvio.css">
 </head>
 <body>
   <header class="nav" id="nav">
@@ -37,6 +39,16 @@
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </button>
   </header>
+
+  <!-- Menú estilo Nuvio: barra lateral en la TV, barra inferior en el celular (en el PC no se muestra) -->
+  <nav class="sidebar" id="sidebar" aria-label="Menú">
+    <div class="sb-logo" aria-hidden="true"><span class="sb-mark"></span><span class="sb-word">STREAM<b>BOX</b></span></div>
+    <button class="sb-item" data-act="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Buscar</span></button>
+    <button class="sb-item active" data-view="home"><svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z"/></svg><span>Inicio</span></button>
+    <button class="sb-item" data-view="movie"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg><span>Películas</span></button>
+    <button class="sb-item" data-view="series"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="m8 2 4 4 4-4"/></svg><span>Series</span></button>
+    <button class="sb-item" data-act="sources"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg><span>Fuentes</span></button>
+  </nav>
 
   <main id="main">
     <section class="hero" id="hero" hidden></section>
