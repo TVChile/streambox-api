@@ -222,7 +222,7 @@ async function fetchKind(c, kind, { page = 1, search = '', limit = 24, timeoutMs
       }),
     )
   ).filter(Boolean);
-  return { items, hasMore: Boolean(data.pagination?.has_next) };
+  return { items, hasMore: Boolean(data.pagination?.has_next), pages: Number(data.pagination?.total_pages) || 1 };
 }
 
 // Pedir una página o buscar cuesta hasta 25 subpeticiones (videoapi + TMDB): se hace en una llamada del Worker
@@ -243,7 +243,7 @@ async function viaSelf(c, body, local) {
 
 // La llamada interna (index.js): hace el trabajo con el cupo de esta invocación
 export async function videoapiInternal(c, body) {
-  if (body.op === 'page') return fetchKind(c, body.kind, { page: body.page });
+  if (body.op === 'page') return fetchKind(c, body.kind, { page: body.page, search: body.search || '' });
   if (body.op === 'search') return searchKinds(c, body.text, body.types, body);
   throw new Error('op desconocida');
 }
@@ -261,70 +261,34 @@ export async function videoapiCatalogPage(c, catalogId, page = 1) {
 }
 
 // Búsqueda en vivo (live.js): los primeros de cada tipo pedido (1 llamada interna)
-export async function videoapiSearch(c, text, types, { limit = 4, timeoutMs = 3000 } = {}) {
+// Búsqueda: TODOS los resultados de cada tipo (todas sus páginas de 24). Va entera en 1 llamada interna, y
+// dentro cada página en su propia llamada (1 a videoapi + hasta 24 a TMDB, con su cupo): primero la 1.ª de cada
+// tipo (dice cuántas páginas hay) y luego las demás a la vez, hasta SEARCH_MAX_PAGES (~1.000 resultados).
+// Las búsquedas recientes quedan en memoria (gratis): la misma no vuelve a preguntar en 30 min.
+const SEARCH_MAX_PAGES = 44; // llamadas por búsqueda (bajo el tope de 50 subpeticiones de esa invocación)
+const searchMemo = new Map();
+const SEARCH_MEMO_MS = 30 * 60 * 1000;
+export async function videoapiSearch(c, text, types) {
   if (!c.cfg.videoapiEnabled || !c.cfg.tmdbKey) return [];
-  const body = { op: 'search', text, types, limit, timeoutMs };
-  return viaSelf(c, body, () => searchKinds(c, text, types, body));
+  const key = `${types.join(',')}|${String(text).trim().toLowerCase()}`;
+  const hit = searchMemo.get(key);
+  if (hit && Date.now() - hit.at < SEARCH_MEMO_MS) return hit.items;
+  const items = await viaSelf(c, { op: 'search', text, types }, () => searchKinds(c, text, types));
+  if (searchMemo.size > 300) searchMemo.delete(searchMemo.keys().next().value);
+  searchMemo.set(key, { at: Date.now(), items });
+  return items;
 }
 
-async function searchKinds(c, text, types, { limit, timeoutMs }) {
+async function searchKinds(c, text, types) {
   const kinds = Object.keys(KINDS).filter((k) => types.includes(KINDS[k].type));
-  const found = await Promise.allSettled(kinds.map((kind) => fetchKind(c, kind, { search: text, limit, timeoutMs })));
-  // De confianza, como Nuve+ (live.js los agrega y marca sin verificar)
-  return found.flatMap((r) => (r.status === 'fulfilled' ? r.value.items.map((i) => ({ ...i, trusted: true })) : []));
-}
-
-// ---------- Fichas de los títulos sin IMDb (id "va-…") ----------
-// Película/WWE: 1 consulta a TMDB (datos en latino + tráiler). Serie/novela/anime: 1 a TMDB + 1 a videoapi.la
-// (los episodios que tiene). Queda en la caché de fichas (META_TTL, 6 h) como las demás.
-const EPISODES_URL = 'https://videoapi.la/api/v1/public/catalog/episodes';
-const img = (path, size) => (path ? `https://image.tmdb.org/t/p/${size}${path}` : null);
-
-export async function videoapiDetails(c, type, id) {
-  const [, kind, tmdb] = VA_ID.exec(id) || [];
-  if (!kind) return null;
-  const tmdbType = type === 'movie' ? 'movie' : 'tv';
-  const [t, eps] = await Promise.all([
-    c.cfg.tmdbKey ? tmdbGet(c, `/${tmdbType}/${tmdb}`, { language: c.cfg.tmdbLang, append_to_response: 'videos', include_video_language: 'es' }) : null,
-    type === 'series'
-      ? fetch(`${EPISODES_URL}?type=${kind}&tmdb=${tmdb}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
-          .then((r) => (r.ok ? r.json() : null))
-          .catch(() => null)
-      : null,
-  ]);
-  if (!t && !eps) throw new Error('no encontrado'); // no se guarda en caché
-  const details = {
-    id,
-    type,
-    title: t?.title || t?.name || eps?.title || '',
-    year: Number(String(t?.release_date || t?.first_air_date || '').slice(0, 4)) || null,
-    poster: img(t?.poster_path, 'w342') || eps?.poster_url || null,
-    backdrop: img(t?.backdrop_path, 'w1280'),
-    logo: null,
-    overview: t?.overview || null,
-    genres: (t?.genres || []).map((g) => g.name),
-    rating: t?.vote_average ? Math.round(t.vote_average * 10) / 10 : null,
-    runtime: t?.runtime ? `${t.runtime} min` : null,
-    cast: [],
-    directors: [],
-    trailer: latinTrailer(t?.videos),
-  };
-  if (type === 'series') {
-    // Solo los episodios que videoapi.la tiene (los que se pueden reproducir)
-    details.seasons = (eps?.seasons || [])
-      .map((s) => ({
-        number: Number(s.season ?? s.season_number ?? s.episodes?.[0]?.season),
-        episodes: (s.episodes || []).map((e) => ({
-          season: e.season,
-          episode: e.episode,
-          title: e.title || `Episodio ${e.episode}`,
-          overview: e.overview || null,
-          thumbnail: e.still_url || null,
-          released: e.air_date || null,
-        })),
-      }))
-      .filter((s) => s.number > 0 && s.episodes.length)
-      .sort((a, b) => a.number - b.number);
-  }
-  return details;
+  const page = (kind, n) => viaSelf(c, { op: 'page', kind, page: n, search: text }, () => fetchKind(c, kind, { page: n, search: text })).catch(() => null);
+  const first = await Promise.all(kinds.map((kind) => page(kind, 1)));
+  let budget = SEARCH_MAX_PAGES - kinds.length;
+  const rest = [];
+  kinds.forEach((kind, i) => {
+    for (let n = 2; n <= (first[i]?.pages || 1) && budget > 0; n++, budget--) rest.push(page(kind, n));
+  });
+  const all = [...first, ...(await Promise.all(rest))];
+  // De confianza, como Nuve+ (index.js los muestra sin verificar)
+  return all.flatMap((r) => r?.items || []).map((i) => ({ ...i, trusted: true }));
 }

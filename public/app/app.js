@@ -393,7 +393,8 @@ function renderEpisodes(seasonNumber) {
 const ui = new PlayerUI($('#player'), {
   mode: detectMode(),
   onClose: () => closePlayer(),
-  onVideoError: (msg) => fallback(msg),
+  // El <video> no abrió el archivo: antes de cambiar de servidor se prueba con el motor (MP4 con HEVC, AC3…)
+  onVideoError: (msg) => (session?.engineLater ? switchToEngine(session, 'Preparando el video…') : fallback(msg)),
   onQuality: (q) => changeQuality(q),
 });
 const player = ui.root;
@@ -499,18 +500,8 @@ async function loadAttempt(s) {
 // se usa el <video> directamente.
 async function startPlayback(s, r) {
   const mkv = !r.contentType || /matroska|x-mkv/i.test(r.contentType);
-  if (mkv && canUseMkvPlayer()) {
-    try {
-      const p = await MkvPlayer.open(video, r.url, { proxyUrl: r.proxyUrl ? new URL(r.proxyUrl, API_BASE || location.origin).href : null });
-      if (session !== s) return p.destroy();
-      return usePlayer(s, p);
-    } catch (err) {
-      console.warn('[reproductor]', err);
-      if (session !== s) return;
-      // El dispositivo no soporta este video: se pasa a la siguiente alternativa
-      if (/no reproduce|no soportado/.test(err.message)) return fallback(err.message);
-    }
-  }
+  if (mkv && canUseMkvPlayer() && (await openEngine(s, r))) return;
+  if (session !== s) return;
   ui.attach(null);
   // HLS (m3u8): Safari y Chrome de Android lo reproducen solos; los demás navegadores, con hls.js (se carga
   // solo cuando hace falta, desde cdnjs)
@@ -521,7 +512,14 @@ async function startPlayback(s, r) {
       if (session !== s) return;
       if (Hls?.isSupported()) {
         hlsPlayer = new Hls();
-        hlsPlayer.on(Hls.Events.ERROR, (_, d) => d.fatal && session === s && fallback('No se pudo reproducir este video'));
+        // Un corte de red o un trozo que no se decodifica no hace cambiar de servidor: se reintenta 2 veces
+        let recovers = 0;
+        hlsPlayer.on(Hls.Events.ERROR, (_, d) => {
+          if (!d.fatal || session !== s) return;
+          if (recovers++ < 2 && d.type === Hls.ErrorTypes.MEDIA_ERROR) return hlsPlayer.recoverMediaError();
+          if (recovers <= 2 && d.type === Hls.ErrorTypes.NETWORK_ERROR && d.details !== 'manifestLoadError') return hlsPlayer.startLoad();
+          fallback('No se pudo reproducir este video');
+        });
         hlsPlayer.loadSource(r.url);
         hlsPlayer.attachMedia(video);
         video.play().catch(() => {});
@@ -534,8 +532,59 @@ async function startPlayback(s, r) {
   // Un http dentro de la web (https) lo bloquea el navegador: va por el proxy. Con <video> el navegador lo
   // pide de corrido (pocas peticiones al Worker, no una por bloque)
   const blocked = location.protocol === 'https:' && r.url.startsWith('http:') && r.proxyUrl;
+  // MP4/MOV y otros: primero el <video> del navegador (lo más liviano). Si no decodifica su audio (AC3/EAC3/DTS:
+  // se vería sin sonido) o no abre el archivo, el motor lo reproduce en el mismo punto, con el audio decodificado
+  s.engineLater = !hls && !mkv && canUseMkvPlayer() ? r : null;
   video.src = blocked ? new URL(r.proxyUrl, API_BASE || location.origin).href : r.url;
   video.play().catch(() => {});
+  if (s.engineLater) watchAudio(s);
+}
+
+// Abre el motor (MKV y MP4): true si quedó reproduciendo
+async function openEngine(s, r) {
+  try {
+    const p = await MkvPlayer.open(video, r.url, { proxyUrl: r.proxyUrl ? new URL(r.proxyUrl, API_BASE || location.origin).href : null });
+    if (session !== s) return p.destroy(), true;
+    await usePlayer(s, p);
+    return true;
+  } catch (err) {
+    console.warn('[reproductor]', err);
+    if (session !== s) return true;
+    // El dispositivo no soporta este video: se pasa a la siguiente alternativa
+    if (/no reproduce|no soportado/.test(err.message)) return fallback(err.message), true;
+    return false;
+  }
+}
+
+// ¿El <video> del navegador está sin audio? (audio que no sabe decodificar, o archivo sin audio). null = no se sabe
+function missingAudio(v) {
+  if (typeof v.mozHasAudio === 'boolean') return !v.mozHasAudio; // Firefox
+  if (typeof v.webkitAudioDecodedByteCount === 'number') return v.webkitAudioDecodedByteCount === 0; // Chrome, Edge, Safari
+  if (v.audioTracks && typeof v.audioTracks.length === 'number') return v.audioTracks.length === 0;
+  return null;
+}
+
+// Tras 2 s de video se mira si hay audio; si no, se pasa al motor (decodifica AC3/EAC3/DTS) en el mismo punto
+function watchAudio(s) {
+  let from = null;
+  const check = () => {
+    if (session !== s || !s.engineLater) return video.removeEventListener('timeupdate', check);
+    if (from === null) from = video.currentTime;
+    if (video.currentTime - from < 2) return;
+    video.removeEventListener('timeupdate', check);
+    if (missingAudio(video)) switchToEngine(s, 'Cargando el audio…');
+    else s.engineLater = null;
+  };
+  video.addEventListener('timeupdate', check);
+}
+
+async function switchToEngine(s, status) {
+  const r = s.engineLater;
+  s.engineLater = null;
+  s.resumeAt = video.currentTime;
+  ui.setStatus(status);
+  stopPlayer();
+  if (!(await openEngine(s, r)) && session === s) fallback('Este dispositivo no soporta el formato de este video.');
 }
 
 // Conecta el motor recién abierto y arranca

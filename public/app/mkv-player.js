@@ -47,7 +47,7 @@ const AV_NOPTS = -9223372036854775808;
 const readers = new Map();
 let libavP = null;
 const getLibav = () =>
-  (libavP ??= import(`${LIBAV_BASE}/libav-default.mjs`)
+  (libavP ??= import(`${LIBAV_BASE}/libav-webcodecs.mjs`)
     .then((m) => (m.default || globalThis.LibAV).LibAV({ base: LIBAV_BASE, nothreads: true }))
     .then((libav) => {
       libav.onblockread = (name, pos, len) => readers.get(name)?.(pos, len);

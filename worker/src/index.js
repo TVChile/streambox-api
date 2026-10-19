@@ -8,7 +8,7 @@ import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
-import { isVideoapiCatalog, videoapiInternal, videoapiStatus } from './videoapi.js';
+import { isVideoapiCatalog, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { playable, QUICK_CHECK_MS, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
@@ -150,14 +150,26 @@ async function route(req, c) {
     // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta, TMDB y las fuentes (como
     // Stremio)
     const needsLive = local.results.length < LIVE_MIN_RESULTS || local.partial || !hasStrongMatch([query, local.corrected], local.results);
-    const more = needsLive || pending.length > 0;
+    // videoapi.la se consulta siempre (1 llamada interna, en memoria 30 min): su catálogo no está en el índice.
+    // Lo que encuentra se muestra directo (excepción de la REGLA 2), sin escribir nada
+    const withVa = query.trim().length >= 3 && !disabled?.has('videoapi.la');
+    const vaP = withVa
+      ? videoapiSearch(c, query, type ? [type] : ['movie', 'series']).then((l) => videoapiVisible(c, l.map(({ trusted, ...i }) => i), disabled)).catch(() => [])
+      : Promise.resolve([]);
+    const more = needsLive || pending.length > 0 || withVa;
     const complete = async () => {
-      const [verified, live] = await Promise.all([verifyMany(c, pending, { batch: 2, waitMs: VERIFY_WAIT_MS, checkMs: QUICK_CHECK_MS }), needsLive ? liveSearch(c, query, type).catch(() => []) : []]);
+      const [verified, live, va] = await Promise.all([
+        verifyMany(c, pending, { batch: 2, waitMs: VERIFY_WAIT_MS, checkMs: QUICK_CHECK_MS }),
+        needsLive ? liveSearch(c, query, type).catch(() => []) : [],
+        vaP,
+      ]);
       // Lo del índice en su orden (ya pondera la popularidad), con lo recién verificado en su lugar
       const index = only ? found.results.filter((r) => okAndVisible(r) || verified.get(k(r)) === 1) : found.results;
-      if (!needsLive) return index;
+      if (!needsLive && !va.length) return index;
       const seen = new Set(index.map(k));
-      return rankByTitle([query, local.corrected], [...index, ...live.filter((r) => !seen.has(k(r)))]).slice(0, limit);
+      const extra = [...live, ...va].filter((r) => !seen.has(k(r)) && seen.add(k(r)));
+      // Todo lo que encontró videoapi.la va en la respuesta (no se corta en limit)
+      return rankByTitle([query, local.corrected], [...index, ...extra]).slice(0, limit + va.length);
     };
     // stream=1 (la web): en la misma petición, primero lo del índice (al instante) y luego, en otra línea, lo
     // de la búsqueda en vivo. Sin stream=1 (apps): todo junto en un JSON, como siempre.
