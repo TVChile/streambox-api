@@ -489,7 +489,21 @@ const CODECS = (() => {
   ].filter(Boolean).join(',');
 })();
 
+// App Android (android/): reproduce con su reproductor nativo (ExoPlayer: MKV, HEVC, AC3 por hardware, sin CORS)
+const androidApp = window.TVChileAndroid;
+
 function play(target) {
+  if (androidApp?.play) {
+    androidApp.play(JSON.stringify({
+      api: API_BASE || location.origin,
+      key: KEY,
+      path: target.path,
+      ...(target.episode ? { season: target.episode.season, episode: target.episode.episode } : {}),
+      title: target.label,
+      disabled: [...getDisabled()].sort().join(','),
+    }));
+    return;
+  }
   unlockAudio(); // debe ocurrir dentro del toque/clic del usuario (requisito de celulares y TVs)
   if (player.hidden) {
     document.body.classList.add('locked');

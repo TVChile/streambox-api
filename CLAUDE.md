@@ -12,6 +12,13 @@ Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 - Antes de empezar: `git checkout main && git pull origin main`, para partir de lo último.
 - Lo publicado en Cloudflare debe salir siempre de `main`: así nunca queda en producción código que no está en `main` (pasó el 18-10 con dos ramas sueltas).
 
+## App Android (`android/`)
+
+- Es la web de TV Chile dentro de un WebView (`MainActivity`) con reproductor nativo ExoPlayer/Media3 (`PlayerActivity`): la web detecta `window.TVChileAndroid` y le pasa el play (`play()` en `public/app/app.js`). El reproductor pide el enlace a la API igual que la web (attempt, `/dead`) y saca el de videoapi.la desde el teléfono.
+- Compilar: `npm run build:apk` (necesita el SDK de Android en `ANDROID_HOME` o `android/local.properties`; en la nube se instala en `/opt/android-sdk` con `sdkmanager "platforms;android-35" "build-tools;35.0.0"`). Copia la APK a `public/app/apk/tvchile.apk`; se publica con `npm run deploy:web` y se descarga en https://tvchile.pages.dev/apk.
+- Antes de cada APK nueva, subir `versionCode` y `versionName` en `android/app/build.gradle.kts`.
+- **No perder ni cambiar `android/tvchile.jks` (y `keystore.properties`)**: es la firma. Con otra firma, la APK nueva no se instala encima de la anterior (hay que desinstalar).
+
 ## Despliegue (cuenta de Cloudflare apipelis404@gmail.com)
 
 - API: https://streambox-api.multi-source-api.workers.dev (`npm run deploy`). D1 `streambox` (id en `wrangler.toml`). Secretos del Worker: `SOURCES` (cuentas de Nuve+), `SOURCES_EXTRA` (Addon Latam y la 4.ª cuenta de Nuve+, `cuenta4`; el valor de `SOURCES` no se puede leer desde Cloudflare, así que lo nuevo va aquí), `TMDB_API_KEY` y `API_KEY`.

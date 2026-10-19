@@ -3,7 +3,7 @@
 // - API (inicio, catálogos, fichas, búsqueda): se sirven desde el navegador mientras valga su Cache-Control.
 //   Vencidas, se muestran igual al instante y se refrescan en segundo plano (1 petición, como sin service worker).
 // - Nunca pasan por aquí prepare/play/status ni el video: deben ser siempre frescos.
-const SHELL = 'shell-v13';
+const SHELL = 'shell-v14';
 const API = 'api-v2'; // v2: búsquedas con todo videoapi.la (las viejas no se muestran)
 const API_PATHS = /\/v1\/(home|catalogs(\/[^/]+)?|search|(movies|series)\/[^/]+)$/;
 const API_MAX_ENTRIES = 300; // fichas y búsquedas guardadas como máximo (se borran las más viejas)
@@ -24,6 +24,8 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (API_PATHS.test(url.pathname)) return e.respondWith(api(e, req));
+  // La APK y la extensión siempre frescas (nunca una versión vieja desde la caché)
+  if (/^\/(apk|extension)\//.test(url.pathname)) return;
   if (url.origin === location.origin && !url.pathname.includes('/v1/')) e.respondWith(shell(e, req));
 });
 
