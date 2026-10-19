@@ -1,8 +1,12 @@
 import { sha1 } from './cache.js';
 import { parseMkvHeader } from './mkv-info.js';
 
-// Direcciones de IPTV (paneles Xtream): /live/play/…, /movie/<usuario>/<clave>/…, o por sslip.io
-const IPTV_LIKE = /\.sslip\.io\/|\/live\/play\/|\/(movie|series)\/[^/]+\/[^/]+\/\d+/;
+// IPTV (paneles Xtream de Addon Latam): EXCLUIDOS, no cuentan como video reproducible (pedido del usuario,
+// 19-10: muy inestables y lentos; 1 conexión por cuenta, 509 al volver, http por el proxy). Se reconocen por
+// la dirección: IP directa, sslip.io (health.js la usa para las IP), servidores con "iptv" en el nombre
+// (vod.xuperiptv.com, vod-r2.lioniptv.us…), /live/play/…, /movie|series/<usuario>/<clave>/<id>
+const IPTV_RE = /^https?:\/\/(\d{1,3}(\.\d{1,3}){3}|[\w-]+\.sslip\.io|[^/]*iptv[^/]*)(:\d+)?\/|\/live\/play\/|\/(movie|series|live)\/[^/]+\/[^/]+\/\d+/i;
+export const isIptv = (url) => IPTV_RE.test(String(url || ''));
 
 const HEADER_BYTES = 65536; // lo que se lee al verificar (alcanza para el encabezado del MKV)
 
@@ -131,6 +135,7 @@ async function probe(c, stream, titleKey, quick = false, light = false, playlist
   };
   const signal = AbortSignal.timeout(cfg.checkTimeoutMs);
 
+  if (isIptv(stream.url)) return { ok: false, reason: 'IPTV (excluido)' };
   let url = reachable(stream.url);
   let res;
   for (let hop = 0; ; hop++) {
@@ -153,6 +158,8 @@ async function probe(c, stream, titleKey, quick = false, light = false, playlist
         return { ok: true, quick: true, latencyMs: Date.now() - started, contentType: null, finalUrl: next.href };
       }
       if (hop >= MAX_HOPS) return { ok: false, reason: 'demasiadas redirecciones' };
+      // Redirige a un IPTV: excluido (no cuenta como reproducible)
+      if (isIptv(next.href)) return { ok: false, reason: 'IPTV (excluido)' };
       url = reachable(next.href);
       continue;
     }
@@ -160,12 +167,6 @@ async function probe(c, stream, titleKey, quick = false, light = false, playlist
   }
 
   try {
-    // IPTV (paneles Xtream): 509 = la cuenta ya tiene su conexión abierta (quien la estaba viendo recién salió,
-    // u otra persona). El enlace existe: se entrega igual y el reproductor espera a que se libere; no se da
-    // por caído ni se oculta el título
-    if (res.status === 509 && IPTV_LIKE.test(url)) {
-      return { ok: true, busy: true, reason: 'IPTV ocupado (509)', contentType: null, finalUrl: url, latencyMs: Date.now() - started };
-    }
     if (res.status !== 200 && res.status !== 206) return { ok: false, reason: `HTTP ${res.status}` };
 
     const type = (res.headers.get('content-type') || '').toLowerCase();

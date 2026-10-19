@@ -17,13 +17,13 @@
 // Coste por título: 1-2 listas + hasta 3 verificaciones de 1 byte; 1 escritura en D1 (la verificación).
 import { fetchJson, getPools } from './accounts.js';
 import { addTitles } from './catalog.js';
-import { lightCheck } from './health.js';
+import { isIptv, lightCheck } from './health.js';
 import { describe, permanentUrl, saveLink } from './streams.js';
 import { videoapiHas } from './videoapi.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
-const STEP_CALLS = 2; // en el cron, pocas a la vez: muchas juntas saturan a Addon Latam y a los IPTV y no responden
+const STEP_CALLS = 4; // en el cron, pocas a la vez: muchas juntas saturan a Addon Latam (los IPTV ya no se prueban)
 export const RECHECK_MS = 7 * 24 * 3600 * 1000; // cada cuánto se vuelve a verificar un título
 const RETRY_MS = 3600 * 1000; // "no se sabe": se reintenta en 1-2 h (al azar: no todos juntos)
 // "Verificado" para siempre: los de fuentes de confianza (la verificación periódica nunca los toma)
@@ -170,7 +170,7 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
     const own = new URL(account.baseUrl).host;
     const direct = (s) => (/^https:/.test(s.stream.url) && new URL(s.stream.url).host !== own ? 1 : 0);
     const best = streams
-      .filter((s) => s.url && !s.behaviorHints?.proxyHeaders)
+      .filter((s) => s.url && !s.behaviorHints?.proxyHeaders && !isIptv(s.url)) // IPTV excluidos (health.js)
       .map((stream) => ({ stream, info: describe(stream) }))
       .sort((a, b) => direct(b) - direct(a) || b.info.quality - a.info.quality)
       .slice(0, CANDIDATES);

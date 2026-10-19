@@ -1,5 +1,5 @@
 import { getPools } from './accounts.js';
-import { checkStream, isDecoyFp } from './health.js';
+import { checkStream, isDecoyFp, isIptv } from './health.js';
 import { setPlayable } from './verify.js';
 import { isVideoapiId, videoapiEmbed } from './videoapi.js';
 
@@ -60,7 +60,7 @@ async function fetchList(c, type, id, { disabled, onLate } = {}) {
     // Tope corto: una fuente caída no hace esperar el play (están las demás y los enlaces guardados)
     const { data, account } = await pool.request(path, undefined, c.cfg.listTimeoutMs);
     return (data.streams || [])
-      .filter((s) => s.url) // las apps solo reproducen enlaces HTTP
+      .filter((s) => s.url && !isIptv(s.url)) // las apps solo reproducen enlaces HTTP; IPTV excluidos (health.js)
       .map((stream) => ({ accountId: account.id, stream, info: describe(stream) }));
   });
   const merge = (results) => {
@@ -96,7 +96,8 @@ async function hydrate(c, list) {
   const pools = await getPools(c);
   // priority: posición de la fuente en la configuración (0 = la preferida)
   const byId = new Map(pools.flatMap((p, priority) => p.accounts.map((a) => [a.id, { src: a, pool: p, priority }])));
-  return list.filter((s) => byId.has(s.accountId)).map((s) => ({ ...s, ...byId.get(s.accountId) }));
+  // IPTV excluidos también de lo guardado en caché antes de excluirlos
+  return list.filter((s) => byId.has(s.accountId) && !isIptv(s.stream.url)).map((s) => ({ ...s, ...byId.get(s.accountId) }));
 }
 
 async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
@@ -202,7 +203,7 @@ async function savedLinks(c, titleKey, list, disabled) {
   const pools = await getPools(c);
   const known = new Set(list.flatMap((s) => [s.stream.url, s.check?.finalUrl]));
   return results
-    .filter((r) => !known.has(r.url) && !disabled?.has(r.pool))
+    .filter((r) => !known.has(r.url) && !disabled?.has(r.pool) && !isIptv(r.url))
     .map((r) => {
       const info = JSON.parse(r.info);
       const at = pools.findIndex((p) => p.id === r.pool);
@@ -256,9 +257,6 @@ const isUsable = (s) => s.src.available && (!s.check || s.check.ok);
 // Fuentes sin límite de reproducciones (Addon Latam): verificar sus enlaces no gasta cupo de ninguna cuenta
 const free = (c, s) => !c.cfg.playLimitedAddons.includes(s.pool.id);
 const isDecoy = async (c, check) => !check.ok || (await isDecoyFp(c.db, check.fingerprint));
-
-// Direcciones de IPTV (paneles Xtream): /live/play/…, /movie/<usuario>/<clave>/…, o por sslip.io (health.js)
-const IPTV_URL = /\.sslip\.io\/|\/live\/play\/|\/(movie|series)\/[^/]+\/[^/]+\/\d+/;
 
 // Elige en orden de preferencia en UNA sola vuelta: el mejor enlace de una fuente sin límite (respaldo) se
 // verifica al mismo tiempo que el de la preferida. Si la preferida avisa límite, da error o tarda más de
@@ -395,8 +393,6 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
         audioTracks: media?.audio ?? [],
         subtitles: media?.subtitles ?? [],
         embed: Boolean(chosen.embed), // true: abrir url en un iframe (reproductor de la fuente)
-        // IPTV (Xtream): la cuenta admite 1 conexión a la vez; el reproductor no debe abrir más (509 y se corta)
-        maxConnections: IPTV_URL.test(chosen.check?.finalUrl || chosen.stream.url) ? 1 : null,
         preferredAudio: preferredAudio(media?.audio),
         attempt,
         remaining: Math.max(0, usable.length - attempt - 1),
