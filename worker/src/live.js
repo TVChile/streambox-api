@@ -135,8 +135,11 @@ function titleScorer(q) {
     const t = normalize(title);
     if (!t || !nq) return 0;
     if (t === nq) return 100;
-    if (t.startsWith(`${nq} `) || t.startsWith(nq)) return 90;
-    if (t.includes(nq)) return 80;
+    // Entre los que empiezan igual (o lo contienen), primero el más cercano a lo escrito: con "one pi",
+    // "One Piece" antes que "One Piece Film Red" (antes empataban y quedaba según el orden de llegada)
+    const near = 9 * (nq.length / t.length);
+    if (t.startsWith(nq)) return 90 + near;
+    if (t.includes(nq)) return 80 + near;
     const tw = t.split(' ');
     const hits = words.filter((w) => tw.some((x) => x === w || (w.length >= 3 && x.startsWith(w)))).length;
     if (words.length && hits === words.length) return 60 + Math.min(10, 10 * (words.length / tw.length));
