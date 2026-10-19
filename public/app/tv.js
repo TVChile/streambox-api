@@ -44,6 +44,14 @@ function nearest(from, dir, list) {
 
 export function initTv({ getDetails, scope, onBack }) {
   document.documentElement.classList.add('tv');
+  // El diseño mide 960×540 (lo que mide la web en Android TV); en navegadores de TV más grandes se agranda igual
+  const fit = () => {
+    document.documentElement.style.zoom = '';
+    const z = Math.min(innerWidth / 960, innerHeight / 540);
+    if (z > 1.15) document.documentElement.style.zoom = z.toFixed(3);
+  };
+  fit();
+  addEventListener('resize', fit);
   const sidebar = $('#sidebar');
   let lastContent = null; // a dónde vuelve el foco al salir del menú
 
@@ -58,7 +66,7 @@ export function initTv({ getDetails, scope, onBack }) {
     row.classList.add('current');
     if (document.body.classList.contains('tv-home')) {
       rows.scrollTo({ top: row.offsetTop, behavior: 'smooth' });
-      track.scrollTo({ left: Math.max(0, card.offsetLeft - 52), behavior: 'smooth' });
+      track.scrollTo({ left: Math.max(0, card.offsetLeft - parseFloat(getComputedStyle(track).paddingLeft)), behavior: 'smooth' });
     } else {
       card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
