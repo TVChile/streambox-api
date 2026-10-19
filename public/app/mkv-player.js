@@ -44,8 +44,34 @@ const SNAP_MAX = 12; // tras un salto se empieza en el keyframe anterior si est�
 const DRIFT = 0.2; // desfase tolerado (s); se corrige solo si se repite
 const AV_NOPTS = -9223372036854775808;
 
-// ¿Cuánto se parece una pista a la elegida antes? (mismo idioma y nombre > mismo idioma > nada)
-const audioMatch = (t, want) => (t.lang && t.lang === want.lang ? 2 : 0) + (t.title && t.title === want.title ? 1 : 0);
+// ---------- Elegir pista de audio (motor, HLS y <video> nativo usan la misma regla) ----------
+// Idioma normalizado: "spa", "es", "esp", "es-419", "lat"… son todos español
+export function normLang(l) {
+  const x = String(l || '').toLowerCase();
+  if (/^(es|spa|esp|lat|es-\w+|spa-\w+)$/.test(x)) return 'es';
+  if (/^(en|eng|en-\w+)$/.test(x)) return 'en';
+  if (/^(pt|por|pt-\w+)$/.test(x)) return 'pt';
+  if (/^(und|unk|mis|zxx)?$/.test(x)) return '';
+  return x.slice(0, 2);
+}
+// Variante del español: latino o castellano (por el código o el nombre de la pista)
+function variant(t) {
+  const text = `${t.lang || ''} ${t.title || t.name || ''}`.toLowerCase();
+  if (/latin|latam|\blat\b|m[eé]x|419|es-(mx|la|us|ar|cl|co)/.test(text)) return 'lat';
+  if (/castell|espa[nñ]a|\bcast\b|es-es|spain|europe/.test(text)) return 'cast';
+  return '';
+}
+// Puntaje de una pista: con una elegida antes (want), la más parecida (idioma, variante, nombre); sin ella,
+// español latino primero, luego español
+export function audioScore(t, want) {
+  const pref = (normLang(t.lang) === 'es' ? 2 : 0) + (variant(t) === 'lat' ? 1 : 0);
+  if (!want) return pref;
+  const same = (normLang(t.lang) && normLang(t.lang) === normLang(want.lang) ? 4 : 0)
+    + (variant(t) && variant(t) === variant(want) ? 2 : 0)
+    + ((t.title || t.name) && (t.title || t.name) === (want.title || want.name) ? 1 : 0);
+  return same * 10 + pref;
+}
+const audioMatch = (t, want) => audioScore(t, want);
 
 // Cabecera ADTS de 7 bytes para cada paquete AAC (ffmpeg.wasm lee AAC "suelto" solo así), sacada de su
 // AudioSpecificConfig (extradata del contenedor)
@@ -752,7 +778,7 @@ export class MkvPlayer {
       list.push({ stream: s, index: s.index, codec, channels, sampleRate, lang: tags.language || '', title: tags.title || '' });
     }
     // Español primero; dentro del mismo idioma, estéreo primero (más liviano de decodificar)
-    list.sort((a, b) => Number(SPANISH.test(b.lang)) - Number(SPANISH.test(a.lang)) || a.channels - b.channels);
+    list.sort((a, b) => audioScore(b) - audioScore(a) || a.channels - b.channels);
     list.forEach((t) => (t.label = trackLabel(t, list)));
     this.audioTracks = list;
   }

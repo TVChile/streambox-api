@@ -1,4 +1,4 @@
-import { MkvPlayer, canUseMkvPlayer, warmupPlayer, unlockAudio, measuredKbps } from './mkv-player.js';
+import { MkvPlayer, canUseMkvPlayer, warmupPlayer, unlockAudio, measuredKbps, audioScore } from './mkv-player.js';
 import { PlayerUI, detectMode } from './player-ui.js';
 import { API_BASE, API_KEY } from './config.js';
 // StreamBox: app de demo que consume la API /v1
@@ -493,6 +493,7 @@ function deviceParams(attempt, maxq = MAXQ) {
 
 async function loadAttempt(s) {
   stopPlayer();
+  s.engineLater = null; // apaga el detector de audio del enlace anterior
   try {
     const r = await api(`${playPath(s.target)}?${deviceParams(s.attempt, s.maxq)}`);
     if (session !== s) return;
@@ -534,8 +535,7 @@ async function startPlayback(s, r) {
         hlsPlayer.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_, d) => {
           const tracks = d.audioTracks || [];
           const want = s.wantAudio;
-          const same = want ? tracks.findIndex((t) => t.lang === want.lang && (!want.title || t.name === want.title)) : -1;
-          const es = same >= 0 ? same : tracks.findIndex((t) => /^(es|spa|lat|es-\w+)$/i.test(t.lang || '') || /espa|latin/i.test(t.name || ''));
+          const es = tracks.length ? tracks.reduce((b, t, i) => (audioScore(t, want) > audioScore(tracks[b], want) ? i : b), 0) : -1;
           if (!chosen && es >= 0 && es !== hlsPlayer.audioTrack) hlsPlayer.audioTrack = es;
           chosen = true;
           ui.renderTracks();
@@ -565,11 +565,19 @@ async function startPlayback(s, r) {
   // se vería sin sonido) o no abre el archivo, el motor lo reproduce en el mismo punto, con el audio decodificado
   s.engineLater = !hls && !mkv && !r.engineFailed && canUseMkvPlayer() ? r : null;
   // Chrome no informa las pistas del <video>: el menú muestra las que leyó la API; elegir otra pasa al motor
-  if (!hls && canUseMkvPlayer() && !r.engineFailed) ui.setDeclaredAudio(r.audioTracks, r.preferredAudio);
+  if (!hls && canUseMkvPlayer() && !r.engineFailed && r.audioTracks?.length) {
+    // Suena la pista principal del archivo; si la que corresponde (la elegida antes o español latino) es otra,
+    // el motor la pone desde ya
+    const tracks = r.audioTracks;
+    const main = Math.max(0, tracks.findIndex((t) => t.default));
+    ui.setDeclaredAudio(tracks, main);
+    const best = tracks.reduce((b, t, i) => (audioScore(t, s.wantAudio) > audioScore(tracks[b], s.wantAudio) ? i : b), main);
+    if (tracks.length > 1 && best !== main) pickDeclaredAudio(tracks[best]);
+  }
   video.src = blocked ? new URL(r.proxyUrl, API_BASE || location.origin).href : r.url;
   resumeNative(s);
   video.play().catch(() => {});
-  if (s.engineLater) watchAudio(s);
+  if (s.engineLater) watchAudio(s, s.engineLater);
 }
 
 // Al reconectar o cambiar de enlace, el <video> nativo (y HLS) sigue en el mismo punto, como el motor
@@ -633,10 +641,11 @@ function missingAudio(v) {
 }
 
 // Tras 2 s de video se mira si hay audio; si no, se pasa al motor (decodifica AC3/EAC3/DTS) en el mismo punto
-function watchAudio(s) {
+// Atado a su enlace (r): al cambiar de calidad o de servidor (misma sesión) se apaga, no mira el video nuevo
+function watchAudio(s, r) {
   let from = null;
   const check = () => {
-    if (session !== s || !s.engineLater) return video.removeEventListener('timeupdate', check);
+    if (session !== s || s.engineLater !== r) return video.removeEventListener('timeupdate', check);
     if (from === null) from = video.currentTime;
     if (video.currentTime - from < 2) return;
     video.removeEventListener('timeupdate', check);
@@ -644,6 +653,13 @@ function watchAudio(s) {
     else s.engineLater = null;
   };
   video.addEventListener('timeupdate', check);
+}
+
+// La pista que está sonando, para seguir con ella al cambiar de calidad o de servidor (aunque no se haya
+// elegido a mano)
+function keepAudio(s) {
+  const t = mkvPlayer?.as || (hlsPlayer && hlsPlayer.audioTracks?.[hlsPlayer.audioTrack]) || ui.declared?.[ui.declaredActive];
+  if (t) s.wantAudio = { lang: t.lang, title: t.title || t.name };
 }
 
 // Una pista que el <video> no deja elegir: el motor la reproduce en el mismo punto
@@ -708,6 +724,7 @@ function changeQuality(q) {
   const s = session;
   if (!s || player.hidden) return;
   toast(`Calidad: hasta ${QUALITY_LABELS[q]}`);
+  keepAudio(s);
   s.resumeAt = video.currentTime;
   Object.assign(s, { maxq: q, attempt: 0, rebuffers: [] });
   loadAttempt(s);
@@ -746,6 +763,7 @@ function fallback(reason) {
   // Si la película ya se estaba viendo bien, un corte no es motivo para cambiar de servidor: se vuelve a
   // abrir el MISMO enlace en el mismo punto. Solo si se sigue cortando, se pasa a otro (también sin volver
   // al inicio)
+  keepAudio(s);
   const now = Date.now();
   if (s.pos > 3 && s.lastR && !s.lastR.embed) {
     s.reconnects = (s.reconnects || []).filter((t) => now - t < RECONNECT_WINDOW_MS);

@@ -72,6 +72,10 @@ TMDB_MAX_SEASONS = "10"
 # (1 consulta cada 100 títulos nuevos, una sola vez por título). Vacío = desactivado.
 WIKIDATA_URL = "https://query.wikidata.org/sparql"
 ENRICH_PER_RUN = "100"
+# videoapi.la APAGADA ("0"): su video no se puede reproducir en el reproductor de la web desde Cloudflare (el m3u8
+# queda atado a la IP de quien abre su reproductor; el navegador no puede sacarlo por CORS) y el embed no se usa.
+# Con "0" no hay filas, búsqueda ni play de videoapi.la (REGLA 2). Ver AGENTS.md.
+VIDEOAPI_ENABLED = "0"
 
 # El Worker se llama a sí mismo para verificar muchos títulos en paralelo (verify.js): cada llamada tiene su
 # propio cupo de 50 subpeticiones. Protegido con el secreto INTERNAL_KEY.
