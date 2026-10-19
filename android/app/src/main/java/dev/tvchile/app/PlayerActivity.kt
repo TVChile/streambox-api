@@ -324,19 +324,26 @@ class PlayerActivity : ComponentActivity() {
         findViewById<View>(R.id.rewind).setOnClickListener { skip(-SKIP_MS) }
         findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS) }
         tracksButton.setOnClickListener { openPanel() }
-        // Pantalla completa (zoom) por defecto; "Ajustar" muestra el cuadro entero. Se recuerda
+        // Por defecto se ve el cuadro entero (con franjas si la pantalla tiene otra forma). "Pantalla completa" lo
+        // agranda hasta llenarla (recorta los bordes); se recuerda. Los subtítulos siempre quedan dentro de la pantalla
         val prefs = getSharedPreferences("player", MODE_PRIVATE)
         val fitButton = findViewById<TextView>(R.id.fitButton)
-        fun applyFit(fit: Boolean) {
-            video.resizeMode = if (fit) AspectRatioFrameLayout.RESIZE_MODE_FIT else AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            fitButton.text = if (fit) "Pantalla completa" else "Ajustar"
+        fun applyZoom(zoom: Boolean) {
+            video.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            fitButton.text = if (zoom) "Ajustar" else "Pantalla completa"
         }
-        applyFit(prefs.getBoolean("fit", false))
+        applyZoom(prefs.getBoolean("zoom", false))
         fitButton.setOnClickListener {
-            val fit = !prefs.getBoolean("fit", false)
-            prefs.edit().putBoolean("fit", fit).apply()
-            applyFit(fit)
+            val zoom = !prefs.getBoolean("zoom", false)
+            prefs.edit().putBoolean("zoom", zoom).apply()
+            applyZoom(zoom)
             scheduleHide()
+        }
+        // Con zoom el cuadro del video es más grande que la pantalla: los subtítulos se corren hacia adentro
+        video.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)?.addOnLayoutChangeListener { frame, _, _, _, _, _, _, _, _ ->
+            val dx = ((frame.width - video.width) / 2).coerceAtLeast(0)
+            val dy = ((frame.height - video.height) / 2).coerceAtLeast(0)
+            video.subtitleView?.let { if (it.paddingLeft != dx || it.paddingBottom != dy) it.setPadding(dx, dy, dx, dy) }
         }
         findViewById<View>(R.id.panelClose).setOnClickListener { closePanel() }
         seek.keyProgressIncrement = (SKIP_MS / 1000).toInt()

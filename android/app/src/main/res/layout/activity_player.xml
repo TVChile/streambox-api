@@ -13,7 +13,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:focusable="false"
-        app:resize_mode="zoom"
+        app:resize_mode="fit"
         app:shutter_background_color="#000000"
         app:use_controller="false" />
 
@@ -215,7 +215,7 @@
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:paddingHorizontal="14dp"
-                    android:text="Ajustar"
+                    android:text="Pantalla completa"
                     android:textColor="#FFFFFF"
                     android:textSize="15sp"
                     android:textStyle="bold" />
