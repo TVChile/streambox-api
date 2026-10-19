@@ -204,16 +204,23 @@ export function initTv({ getDetails, scope, onBack }) {
     if (img) img.onerror = () => (box.innerHTML = `<h1 class="tv-title">${esc(item.title)}</h1>`);
   }
 
+  // Como NuvioTV: "Película • Aventura • 2026" y debajo "1H 35M RESTANTES • IMDb 7,0" (o la duración)
   function meta(item, d) {
-    const parts = [];
-    if (d?.rating) parts.push(`<span class="imdb">IMDb</span><span class="rate">${esc(d.rating)}</span>`);
-    const year = d?.year || item.year;
-    if (year) parts.push(`<span>${esc(year)}</span>`);
-    if (d?.runtime) parts.push(`<span>${esc(d.runtime)}</span>`);
-    if (d?.genres?.length) parts.push(`<span>${esc(d.genres.slice(0, 3).join(' · '))}</span>`);
-    parts.push(`<span class="chip">${item.type === 'series' ? 'Serie' : 'Película'}</span>`);
-    $('.tv-meta', hero).innerHTML = parts.join('');
+    const dot = '<i class="dot">•</i>';
+    const line1 = [item.type === 'series' ? 'Serie' : 'Película', d?.genres?.[0], d?.year || item.year].filter(Boolean).map((t) => `<span>${esc(t)}</span>`);
+    const cw = item.cw;
+    let time = '';
+    if (cw?.upNext) time = `Siguiente: T${cw.ep.season}:E${cw.ep.episode}`;
+    else if (cw?.dur) time = `${hm(cw.dur - cw.pos)} restantes`;
+    else if (cw?.ep) time = `T${cw.ep.season}:E${cw.ep.episode}`;
+    else if (parseInt(d?.runtime, 10) > 0) time = hm(parseInt(d.runtime, 10) * 60);
+    const line2 = [time && `<span>${esc(time)}</span>`, d?.rating && `<span><b class="imdb">IMDb</b> ${esc(String(d.rating).replace('.', ','))}</span>`].filter(Boolean);
+    $('.tv-meta', hero).innerHTML = `<div class="l1">${line1.join(dot)}</div>${line2.length ? `<div class="l2">${line2.join(dot)}</div>` : ''}`;
   }
+  const hm = (sec) => {
+    const m = Math.max(1, Math.round(sec / 60));
+    return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+  };
 
   function show(item) {
     if (!$('.tv-info', hero)) buildHero();

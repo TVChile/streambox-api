@@ -47,6 +47,13 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    // Al volver del reproductor: la web guarda dónde quedó (fila "Continuar viendo")
+    override fun onResume() {
+        super.onResume()
+        PlayerActivity.pendingProgress?.let { web.evaluateJavascript("window.onNativeProgress&&window.onNativeProgress($it)", null) }
+        PlayerActivity.pendingProgress = null
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web.saveState(outState)
@@ -63,7 +70,7 @@ class WebBridge(private val activity: MainActivity) {
     @JavascriptInterface
     fun version(): String = BuildConfig.VERSION_NAME
 
-    // json: { api, key, path, season?, episode?, title, disabled? } (ver play() en public/app/app.js)
+    // json: { api, key, path, season?, episode?, title, disabled?, start? } (ver play() en public/app/app.js)
     @JavascriptInterface
     fun play(json: String) {
         activity.runOnUiThread {

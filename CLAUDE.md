@@ -19,6 +19,7 @@ Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 ## App Android (`android/`)
 
 - Es la web de TV Chile dentro de un WebView (`MainActivity`) con reproductor nativo ExoPlayer/Media3 (`PlayerActivity`): la web detecta `window.TVChileAndroid` y le pasa el play (`play()` en `public/app/app.js`). El reproductor pide el enlace a la API igual que la web (attempt, `/dead`) y saca el de videoapi.la desde el teléfono.
+- "Continuar viendo" se guarda en el dispositivo (localStorage `continueWatching`, sin API). La web manda `start` (segundos) en el play; al cerrarse, `PlayerActivity` deja dónde quedó y `MainActivity.onResume` se lo pasa a la web con `window.onNativeProgress(pos, dur)`.
 - Compilar: `npm run build:apk` (necesita el SDK de Android en `ANDROID_HOME` o `android/local.properties`; en la nube se instala en `/opt/android-sdk` con `sdkmanager "platforms;android-35" "build-tools;35.0.0"`). Copia la APK a `public/app/apk/app.apk`; se publica con `npm run deploy:web` y se descarga en https://tvchile.pages.dev/apk.
 - Antes de cada APK nueva, subir `versionCode` y `versionName` en `android/app/build.gradle.kts`.
 - **No perder ni cambiar `android/tvchile.jks` (y `keystore.properties`)**: es la firma. Con otra firma, la APK nueva no se instala encima de la anterior (hay que desinstalar).

@@ -1,6 +1,6 @@
 /* Reproductor: base común + ajustes por modo (pl--pc, pl--mobile, pl--tv) */
 .pl {
-  --pl-accent: #e5383b;
+  --pl-accent: #1e88e5;
   --pl-text: #fff;
   --pl-muted: rgba(255, 255, 255, .72);
   --pl-btn: 44px;
@@ -61,7 +61,7 @@
 }
 .pl-seek::-webkit-slider-runnable-track { background: transparent; height: 22px; }
 .pl-seek::-moz-range-track { background: transparent; }
-.pl-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: 3px; border-radius: 50%; background: var(--pl-accent); box-shadow: 0 0 0 3px rgba(229,56,59,.3); }
+.pl-seek::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: 3px; border-radius: 50%; background: var(--pl-accent); box-shadow: 0 0 0 3px rgba(30,136,229,.3); }
 .pl-seek::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--pl-accent); }
 .pl-seek:focus-visible { outline: 3px solid #fff; outline-offset: 4px; border-radius: 6px; }
 .pl-preview {

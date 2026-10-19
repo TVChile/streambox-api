@@ -96,6 +96,7 @@ function card(item) {
 }
 
 function rowEl(row) {
+  if (row.cw) return cwRowEl(row);
   const sec = document.createElement('section');
   sec.className = 'row';
   sec.innerHTML = `
@@ -126,6 +127,121 @@ function skeletonRows() {
   $('#rows').innerHTML = Array.from({ length: 3 }, () => `
     <section class="row"><div class="row-head"><h2 class="skeleton" style="width:180px;height:20px;border-radius:4px"></h2></div>
     <div class="track">${'<div class="card skeleton"></div>'.repeat(9)}</div></section>`).join('');
+}
+
+// ---------- Continuar viendo ----------
+// Lo que se dejó a medias, guardado en este dispositivo (localStorage): no gasta peticiones, lecturas ni
+// escrituras de la API. Web: el avance se guarda mientras se ve; app de Android: lo manda el reproductor nativo
+// al cerrarse (onNativeProgress). Una película terminada sale de la lista; un episodio terminado deja el siguiente.
+const CW_STORE = 'continueWatching';
+const CW_MAX = 20;
+const CW_MIN_S = 60; // menos de 1 minuto visto no cuenta
+const CW_DONE = 0.92; // desde el 92 % (créditos) se da por visto
+let nativeTarget = null; // lo que se mandó a reproducir a la app de Android
+
+function cwList() {
+  try {
+    const l = JSON.parse(store.get(CW_STORE) || '[]');
+    return Array.isArray(l) ? l.filter((e) => e?.item?.id) : [];
+  } catch {
+    return [];
+  }
+}
+const cwItem = (it) => ({ id: it.id, type: it.type === 'series' ? 'series' : 'movie', title: it.title, year: it.year, poster: it.poster });
+const cwEp = (ep) => ep && { season: ep.season, episode: ep.episode, title: ep.title || '' };
+
+function nextEpisode(d, ep) {
+  const all = (d.seasons || []).filter((s) => s.number > 0).flatMap((s) => s.episodes || []);
+  const i = all.findIndex((e) => e.season === ep.season && e.episode === ep.episode);
+  return i >= 0 && all[i + 1] ? cwEp(all[i + 1]) : null;
+}
+
+function cwRecord(t, pos, dur) {
+  if (!t?.item) return;
+  dur = Number.isFinite(dur) && dur > 0 ? dur : 0;
+  const key = `${t.item.type}:${t.item.id}`;
+  const list = cwList().filter((e) => e.key !== key);
+  let entry = null;
+  if (dur && pos >= dur * CW_DONE) {
+    if (t.next) entry = { ep: t.next, pos: 0, dur: 0, upNext: true };
+  } else if (pos >= CW_MIN_S) {
+    entry = { ep: cwEp(t.episode) || null, pos: Math.round(pos), dur: Math.round(dur) };
+  } else return;
+  if (entry) list.unshift({ key, item: t.item, ...entry, t: Date.now() });
+  store.set(CW_STORE, JSON.stringify(list.slice(0, CW_MAX)));
+}
+
+// El reproductor de la app de Android avisa dónde quedó (segundos) al cerrarse
+window.onNativeProgress = (pos, dur) => {
+  if (nativeTarget) cwRecord(nativeTarget, pos, dur);
+  nativeTarget = null;
+  refreshCw();
+};
+
+function cwRow() {
+  const items = cwList().filter((e) => view === 'home' || e.item.type === view).map((e) => ({ ...e.item, cw: e }));
+  return items.length ? { id: 'cw', title: 'Continuar viendo', items, cw: true } : null;
+}
+
+const fmtLeft = (sec) => {
+  const m = Math.max(1, Math.round(sec / 60));
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+};
+
+function cwCard(item) {
+  const e = item.cw;
+  const b = document.createElement('button');
+  b.className = 'card wide';
+  const imgs = [/^tt\d+$/.test(item.id) && `https://images.metahub.space/background/small/${item.id}/img`, item.poster].filter(Boolean);
+  const badge = e.upNext ? 'Siguiente episodio' : e.dur ? `${fmtLeft(e.dur - e.pos)} restantes` : '';
+  const sub = e.ep ? `T${e.ep.season}:E${e.ep.episode}` : '';
+  b.setAttribute('aria-label', `Continuar ${item.title}${sub ? ` ${sub}` : ''}`);
+  b.innerHTML = `${imgs.length ? `<img decoding="async" alt="" src="${esc(imgs[0])}">` : ''}
+    ${badge ? `<span class="cw-badge">${badge}</span>` : ''}
+    <span class="cw-title">${esc(item.title)}${sub ? ` <small>${sub}</small>` : ''}</span>
+    ${e.dur ? `<span class="cw-bar"><i style="width:${Math.min(100, (e.pos / e.dur) * 100).toFixed(1)}%"></i></span>` : ''}`;
+  const img = b.querySelector('img');
+  if (img) {
+    let i = 0;
+    img.onload = () => img.classList.add('loaded');
+    img.onerror = () => (++i < imgs.length ? (img.src = imgs[i]) : img.remove());
+  }
+  b.onclick = () => resume(e);
+  b.addEventListener('focus', () => tv?.cardFocused(item));
+  return b;
+}
+
+function cwRowEl(row) {
+  const sec = document.createElement('section');
+  sec.className = 'row cw';
+  sec.innerHTML = '<div class="row-head"><h2>Continuar viendo</h2></div><div class="row-wrap"><div class="track"></div></div>';
+  $('.track', sec).append(...row.items.map(cwCard));
+  return sec;
+}
+
+// Sigue donde quedó (o empieza el episodio siguiente), sin pasar por la ficha
+function resume(e) {
+  const { item, ep } = e;
+  const t = ep
+    ? { path: `/series/${item.id}`, episode: ep, label: `${item.title} · T${ep.season}:E${ep.episode}${ep.title ? ` ${ep.title}` : ''}`, item }
+    : { path: `/movies/${item.id}`, label: item.title, item };
+  // El episodio que sigue (para dejarlo en la lista al terminar): la ficha suele estar ya en la caché
+  if (ep) getDetails(item).then((d) => (t.next = nextEpisode(d, ep))).catch(() => {});
+  play(t, e.upNext ? 0 : e.pos);
+}
+
+// Al volver del reproductor: la fila se actualiza (lo recién visto queda primero)
+function refreshCw() {
+  if ($('#rows').hidden) return;
+  const old = $('#rows .row.cw');
+  const row = cwRow();
+  const el = row && cwRowEl(row);
+  const hadFocus = old?.contains(document.activeElement);
+  if (old && el) old.replaceWith(el);
+  else if (old) old.remove();
+  else if (el) $('#rows').prepend(el);
+  document.body.classList.toggle('home-empty', !$('#rows .row'));
+  if (tv && el && (hadFocus || (modal.hidden && !$('#rows').contains(document.activeElement)))) tv.focus($('.card', el));
 }
 
 // ---------- Portada ----------
@@ -162,7 +278,8 @@ function showRowsView() {
   $('#gridView').hidden = true;
   $('#statusMsg').hidden = true;
   $('#rows').hidden = false;
-  const rows = view === 'home' ? homeRows : homeRows.filter((r) => r.type === view);
+  const cw = cwRow();
+  const rows = [...(cw ? [cw] : []), ...(view === 'home' ? homeRows : homeRows.filter((r) => r.type === view))];
   document.body.classList.toggle('home-empty', !rows.length);
   $('#rows').replaceChildren(...rows.map(rowEl));
   window.scrollTo({ top: 0 });
@@ -367,11 +484,13 @@ async function openDetails(item, { autoplay = false } = {}) {
 const episodeTarget = (d, ep) => ({
   path: `/series/${d.id}`,
   episode: ep,
+  next: nextEpisode(d, ep),
   label: `${d.title} · T${ep.season}:E${ep.episode} ${ep.title}`,
 });
 
 // El botón Reproducir apunta a un título/episodio; la API elige servidor y calidad
 function setPlayTarget(target) {
+  target.item = cwItem(current.item);
   current.target = target;
   const btn = $('#mPlay');
   btn.disabled = false;
@@ -536,8 +655,9 @@ const CODECS = (() => {
 // App Android (android/): reproduce con su reproductor nativo (ExoPlayer: MKV, HEVC, AC3 por hardware, sin CORS)
 const androidApp = window.TVChileAndroid;
 
-function play(target) {
+function play(target, start = 0) {
   if (androidApp?.play) {
+    nativeTarget = target;
     androidApp.play(JSON.stringify({
       api: API_BASE || location.origin,
       key: KEY,
@@ -545,6 +665,7 @@ function play(target) {
       ...(target.episode ? { season: target.episode.season, episode: target.episode.episode } : {}),
       title: target.label,
       disabled: [...getDisabled()].sort().join(','),
+      start, // segundos: sigue donde quedó (Continuar viendo)
     }));
     return;
   }
@@ -554,7 +675,7 @@ function play(target) {
     history.pushState({ layer: 'player' }, '');
   }
   ui.open(target.label);
-  loadAttempt((session = { target, attempt: 0, maxq: MAXQ }));
+  loadAttempt((session = { target, attempt: 0, maxq: MAXQ, resumeAt: start }));
   offerQualities();
 }
 
@@ -875,7 +996,14 @@ function onRebuffer(s) {
 // Último punto visto de la película (no se pierde aunque el <video> vuelva a 0 al reconectar)
 video.addEventListener('timeupdate', () => {
   if (session && video.currentTime > 1) session.pos = video.currentTime;
+  // Continuar viendo: el avance se guarda cada 15 s (en este dispositivo, no en la API)
+  if (session?.pos && Date.now() - (session.cwSaved || 0) > 15000) {
+    session.cwSaved = Date.now();
+    cwRecord(session.target, session.pos, video.duration);
+  }
 });
+video.addEventListener('pause', () => session?.pos && cwRecord(session.target, session.pos, video.duration));
+video.addEventListener('ended', () => session && cwRecord(session.target, video.duration, video.duration));
 
 const RECONNECTS = 3; // reintentos del mismo enlace…
 const RECONNECT_WINDOW_MS = 120000; // …en este tiempo, antes de cambiar de servidor
@@ -915,6 +1043,7 @@ function fallback(reason) {
 
 function closePlayer(fromHistory = false) {
   if (player.hidden) return;
+  if (session?.pos) cwRecord(session.target, session.pos, video.duration);
   session = null;
   mkvPlayer?.destroy();
   mkvPlayer = null;
@@ -926,6 +1055,7 @@ function closePlayer(fromHistory = false) {
   directUrl = '';
   if (modal.hidden) document.body.classList.remove('locked');
   if (!fromHistory && history.state?.layer === 'player') history.back();
+  refreshCw();
 }
 
 // ---------- Panel de fuentes ----------

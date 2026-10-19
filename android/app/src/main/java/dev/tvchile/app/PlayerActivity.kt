@@ -47,7 +47,7 @@ import java.net.URLEncoder
 import java.util.Locale
 
 // Reproductor nativo (ExoPlayer/Media3) con diseño tipo Netflix: controles propios que aparecen al tocar (o con el
-// control de la TV), ±10 s, barra roja con tiempo restante y un panel "Audio y subtítulos" con TODAS las pistas del
+// control de la TV), ±10 s, barra azul con tiempo restante y un panel "Audio y subtítulos" con TODAS las pistas del
 // video. Audio con los decodificadores del equipo y, si no los tiene (AC3, EAC3, DTS, TrueHD…), con FFmpeg.
 // Pide el enlace a la API igual que la web: si uno falla, la siguiente alternativa (attempt); si ninguno, avisa
 // (/dead) y se oculta el título.
@@ -55,6 +55,9 @@ import java.util.Locale
 class PlayerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_REQUEST = "request"
+
+        // Dónde quedó al cerrarse ("segundos,duración"): MainActivity se lo pasa a la web (Continuar viendo)
+        @Volatile var pendingProgress: String? = null
         private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"
         private val VIDEOAPI_PLAYER = Regex("^https://vimeos\\.net/embed-[\\w-]+\\.html")
         private val M3U8 = Regex("https?://[^\\s\"']+\\.m3u8[^\\s\"']*")
@@ -102,6 +105,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
+        position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -606,6 +610,9 @@ class PlayerActivity : ComponentActivity() {
         player?.let { if (it.currentPosition > position) position = it.currentPosition }
         player?.pause()
         setControls(true)
+        val dur = player?.duration?.takeIf { it > 0 } ?: 0L
+        pendingProgress = "${position / 1000.0},${dur / 1000.0}"
+
     }
 
     override fun onDestroy() {
