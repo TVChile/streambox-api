@@ -48,30 +48,47 @@ export function describe(stream) {
 
 // ---------- Lista de enlaces (una petición a la fuente, cacheada) ----------
 
-async function fetchList(c, type, id, { disabled } = {}) {
+// Si una fuente ya respondió con enlaces, a las demás se las espera como mucho LATE_MS más (no los 5 s de
+// listTimeoutMs): una fuente lenta no demora el play. Lo que llegue después completa la caché (onLate).
+const LATE_MS = 1200;
+
+async function fetchList(c, type, id, { disabled, onLate } = {}) {
   const pools = await getPools(c);
   const path = `/stream/${type}/${encodeURIComponent(id)}.json`;
   const eligible = pools.filter((p) => p.available && p.supports('stream', type, id) && !(disabled?.has(p.id)));
-  const perPool = await Promise.allSettled(
-    eligible.map(async (pool) => {
-      // Tope corto: una fuente caída no hace esperar el play (están las demás y los enlaces guardados)
-      const { data, account } = await pool.request(path, undefined, c.cfg.listTimeoutMs);
-      return (data.streams || [])
-        .filter((s) => s.url) // las apps solo reproducen enlaces HTTP
-        .map((stream) => ({ accountId: account.id, stream, info: describe(stream) }));
-    }),
-  );
-  const seen = new Set();
-  const list = [];
-  for (const r of perPool) {
-    if (r.status !== 'fulfilled') continue;
-    for (const s of r.value) {
-      if (seen.has(s.stream.url)) continue;
-      seen.add(s.stream.url);
-      list.push(s);
+  const tasks = eligible.map(async (pool) => {
+    // Tope corto: una fuente caída no hace esperar el play (están las demás y los enlaces guardados)
+    const { data, account } = await pool.request(path, undefined, c.cfg.listTimeoutMs);
+    return (data.streams || [])
+      .filter((s) => s.url) // las apps solo reproducen enlaces HTTP
+      .map((stream) => ({ accountId: account.id, stream, info: describe(stream) }));
+  });
+  const merge = (results) => {
+    const seen = new Set();
+    const list = [];
+    for (const r of results) {
+      if (r?.status !== 'fulfilled') continue;
+      for (const s of r.value) {
+        if (seen.has(s.stream.url)) continue;
+        seen.add(s.stream.url);
+        list.push(s);
+      }
     }
-  }
-  return list.sort((a, b) => b.info.quality - a.info.quality);
+    return list.sort((a, b) => b.info.quality - a.info.quality);
+  };
+  const all = Promise.allSettled(tasks);
+  const results = tasks.map(() => null);
+  tasks.forEach((t, i) => t.then((v) => (results[i] = { status: 'fulfilled', value: v }), (e) => (results[i] = { status: 'rejected', reason: e })));
+  // La primera fuente con enlaces abre una ventana de LATE_MS para las demás
+  const firstWithLinks = new Promise((resolve) => {
+    let left = tasks.length;
+    if (!left) resolve();
+    tasks.forEach((t) => t.then((v) => v.length && resolve(), () => {}).finally(() => --left === 0 && resolve()));
+  });
+  await Promise.race([all, firstWithLinks.then(() => Promise.race([all, new Promise((r) => setTimeout(r, LATE_MS))]))]);
+  const done = results.every(Boolean);
+  if (!done && onLate) c.ctx.waitUntil(all.then((full) => onLate(merge(full))).catch(() => {}));
+  return merge(results);
 }
 
 // Une la lista guardada con las cuentas vivas de esta petición
@@ -97,7 +114,11 @@ async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
       if (list.length && !stale) return list;
     }
   }
-  const fresh = await fetchList(c, type, id, { disabled });
+  const fresh = await fetchList(c, type, id, {
+    disabled,
+    // Las fuentes que respondieron tarde completan la caché para el próximo play
+    onLate: disabled?.size ? null : (full) => full.length && c.cache.set(key, full, c.cfg.streamCacheTtl),
+  });
   await c.cache.set(key, fresh, fresh.length ? c.cfg.streamCacheTtl : 30000);
   let result = await hydrate(c, fresh);
   if (disabled?.size) result = result.filter((s) => !disabled.has(s.pool.id));

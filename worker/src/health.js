@@ -1,6 +1,9 @@
 import { sha1 } from './cache.js';
 import { parseMkvHeader } from './mkv-info.js';
 
+// Direcciones de IPTV (paneles Xtream): /live/play/…, /movie/<usuario>/<clave>/…, o por sslip.io
+const IPTV_LIKE = /\.sslip\.io\/|\/live\/play\/|\/(movie|series)\/[^/]+\/[^/]+\/\d+/;
+
 const HEADER_BYTES = 65536; // lo que se lee al verificar (alcanza para el encabezado del MKV)
 
 const VIDEO_TYPES = [
@@ -157,6 +160,12 @@ async function probe(c, stream, titleKey, quick = false, light = false, playlist
   }
 
   try {
+    // IPTV (paneles Xtream): 509 = la cuenta ya tiene su conexión abierta (quien la estaba viendo recién salió,
+    // u otra persona). El enlace existe: se entrega igual y el reproductor espera a que se libere; no se da
+    // por caído ni se oculta el título
+    if (res.status === 509 && IPTV_LIKE.test(url)) {
+      return { ok: true, busy: true, reason: 'IPTV ocupado (509)', contentType: null, finalUrl: url, latencyMs: Date.now() - started };
+    }
     if (res.status !== 200 && res.status !== 206) return { ok: false, reason: `HTTP ${res.status}` };
 
     const type = (res.headers.get('content-type') || '').toLowerCase();

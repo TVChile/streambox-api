@@ -336,9 +336,11 @@ export class MkvPlayer {
       } catch (err) {
         // 509: el IPTV todavía cuenta la conexión anterior (recién cerrada, o la verificación de la API): se
         // reintenta con más paciencia (0,7 s, 1,4 s, 2,8 s)
+        // Hasta ~13 s en total: lo que tarda un IPTV en soltar la conexión de quien recién salió
         const busy = err.message === 'HTTP 509';
-        if (signal.aborted || this.destroyed || attempt >= (busy ? 3 : 2)) throw err;
-        await sleep((busy ? 700 : 400) * 2 ** attempt);
+        if (signal.aborted || this.destroyed || attempt >= (busy ? 5 : 2)) throw err;
+        if (busy && attempt >= 1) this.onStatus('Esperando al servidor…');
+        await sleep(busy ? Math.min(4000, 700 * 2 ** attempt) : 400 * 2 ** attempt);
       }
     }
   }

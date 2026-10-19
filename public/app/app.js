@@ -444,8 +444,23 @@ const QUALITY_LABELS = { 2160: '4K', 1080: '1080p', 720: '720p', 480: '480p' };
 const chosenQ = Number(store.get('maxq')) || 0; // elegida en el reproductor (0 = automática)
 let MAXQ = QUALITY_STEPS.includes(chosenQ) && chosenQ !== 2160 ? chosenQ : SLOW_NET ? 720 : 1080;
 let UHD = ''; // códecs que este dispositivo reproduce fluidos en 4K (los envía a la API)
-const offerQualities = () =>
-  ui.setQualities((UHD ? QUALITY_STEPS : QUALITY_STEPS.slice(1)).map((q) => ({ q, label: QUALITY_LABELS[q] })), session?.maxq || MAXQ);
+// Solo las calidades que tiene ESTE título (el enlace elegido y sus alternativas), y 4K si además el equipo
+// lo reproduce. Con una sola (o ninguna conocida) no se ofrece elegir
+const stepOf = (q) => QUALITY_STEPS.find((x) => q >= x) || 480;
+const offerQualities = () => {
+  const avail = session?.avail;
+  const steps = (UHD ? QUALITY_STEPS : QUALITY_STEPS.slice(1)).filter((q) => avail?.has(q));
+  ui.setQualities(steps.length > 1 ? steps.map((q) => ({ q, label: QUALITY_LABELS[q] })) : [], session?.maxq || MAXQ);
+};
+// Calidades que trae la respuesta del play (se suman a las ya vistas en esta sesión)
+function learnQualities(s, r) {
+  s.avail ||= new Set();
+  for (const q of [r.quality, ...(r.alternatives || []).map((a) => a.quality)]) {
+    const n = parseInt(q, 10);
+    if (n) s.avail.add(stepOf(n));
+  }
+  offerQualities();
+}
 if (navigator.mediaCapabilities) {
   const tests = { h265: 'video/mp4; codecs="hvc1.2.4.L153.B0"', av1: 'video/mp4; codecs="av01.0.12M.10"', h264: 'video/mp4; codecs="avc1.640033"' };
   Promise.all(
@@ -499,6 +514,7 @@ async function loadAttempt(s) {
     if (session !== s) return;
     s.remaining = r.remaining;
     s.lastR = r; // para reconectar al mismo enlace si se corta a mitad de la película
+    learnQualities(s, r);
     s.quality = parseInt(r.quality, 10) || 0;
     directUrl = r.url;
     startPlayback(s, r);
