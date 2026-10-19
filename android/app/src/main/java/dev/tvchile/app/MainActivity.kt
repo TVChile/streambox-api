@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
     // Al volver del reproductor: la web guarda dónde quedó (fila "Continuar viendo")
     override fun onResume() {
         super.onResume()
-        PlayerActivity.pendingProgress?.let { web.evaluateJavascript("window.onNativeProgress&&window.onNativeProgress($it)", null) }
+        PlayerActivity.pendingProgress?.let { web.evaluateJavascript("(function(o){window.onNativeProgress&&window.onNativeProgress(o.pos,o.dur,o)})($it)", null) }
         PlayerActivity.pendingProgress = null
     }
 

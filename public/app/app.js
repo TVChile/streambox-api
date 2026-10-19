@@ -160,21 +160,30 @@ function cwRecord(t, pos, dur) {
   if (!t?.item) return;
   dur = Number.isFinite(dur) && dur > 0 ? dur : 0;
   const key = `${t.item.type}:${t.item.id}`;
+  const prev = cwList().find((e) => e.key === key);
+  const sameEp = prev && !prev.upNext && prev.ep?.season === t.episode?.season && prev.ep?.episode === t.episode?.episode;
+  if (!dur && sameEp) dur = prev.dur || 0;
   const list = cwList().filter((e) => e.key !== key);
   let entry = null;
   if (dur && pos >= dur * CW_DONE) {
     if (t.next) entry = { ep: t.next, pos: 0, dur: 0, upNext: true };
-  } else if (pos >= CW_MIN_S) {
+  } else if (pos >= CW_MIN_S || sameEp) {
+    // Algo nuevo entra desde el minuto visto; lo que ya estaba se actualiza siempre (aunque se haya retrocedido)
     entry = { ep: cwEp(t.episode) || null, pos: Math.round(pos), dur: Math.round(dur) };
   } else return;
   if (entry) list.unshift({ key, item: t.item, ...entry, t: Date.now() });
   store.set(CW_STORE, JSON.stringify(list.slice(0, CW_MAX)));
 }
 
-// El reproductor de la app de Android avisa dónde quedó (segundos) al cerrarse
-window.onNativeProgress = (pos, dur) => {
-  if (nativeTarget) cwRecord(nativeTarget, pos, dur);
+// El reproductor de la app de Android avisa dónde quedó (segundos) al salir, con el título y episodio (info).
+// Sin info (app 1.3.0) no se usa: esa versión mandaba el punto de la vez anterior.
+window.onNativeProgress = (pos, dur, info) => {
+  const t = nativeTarget;
+  if (!t || !info) return;
+  const same = info.path === t.path && (info.season ?? null) === (t.episode?.season ?? null) && (info.episode ?? null) === (t.episode?.episode ?? null);
+  if (!same) return;
   nativeTarget = null;
+  cwRecord(t, pos, dur);
   refreshCw();
 };
 
@@ -996,14 +1005,24 @@ function onRebuffer(s) {
 // Último punto visto de la película (no se pierde aunque el <video> vuelva a 0 al reconectar)
 video.addEventListener('timeupdate', () => {
   if (session && video.currentTime > 1) session.pos = video.currentTime;
+  // Duración conocida (al reconectar el <video> queda un momento sin ella)
+  if (session && Number.isFinite(video.duration) && video.duration > 0) session.dur = video.duration;
   // Continuar viendo: el avance se guarda cada 15 s (en este dispositivo, no en la API)
   if (session?.pos && Date.now() - (session.cwSaved || 0) > 15000) {
     session.cwSaved = Date.now();
-    cwRecord(session.target, session.pos, video.duration);
+    cwRecord(session.target, session.pos, session.dur);
   }
 });
-video.addEventListener('pause', () => session?.pos && cwRecord(session.target, session.pos, video.duration));
-video.addEventListener('ended', () => session && cwRecord(session.target, video.duration, video.duration));
+// Y al pausar, al adelantar/retroceder y al salir de la web (otra app, cerrar la pestaña o apagar la TV)
+const cwSaveNow = () => session?.pos && !player.hidden && cwRecord(session.target, session.pos, session.dur);
+video.addEventListener('pause', cwSaveNow);
+video.addEventListener('seeked', () => {
+  if (session && video.currentTime > 1) session.pos = video.currentTime;
+  cwSaveNow();
+});
+document.addEventListener('visibilitychange', () => document.hidden && cwSaveNow());
+window.addEventListener('pagehide', cwSaveNow);
+video.addEventListener('ended', () => session?.dur && cwRecord(session.target, session.dur, session.dur));
 
 const RECONNECTS = 3; // reintentos del mismo enlace…
 const RECONNECT_WINDOW_MS = 120000; // …en este tiempo, antes de cambiar de servidor
@@ -1043,7 +1062,7 @@ function fallback(reason) {
 
 function closePlayer(fromHistory = false) {
   if (player.hidden) return;
-  if (session?.pos) cwRecord(session.target, session.pos, video.duration);
+  if (session?.pos) cwRecord(session.target, session.pos, session.dur);
   session = null;
   mkvPlayer?.destroy();
   mkvPlayer = null;

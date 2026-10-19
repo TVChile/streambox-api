@@ -56,7 +56,8 @@ class PlayerActivity : ComponentActivity() {
     companion object {
         const val EXTRA_REQUEST = "request"
 
-        // Dónde quedó al cerrarse ("segundos,duración"): MainActivity se lo pasa a la web (Continuar viendo)
+        // Dónde quedó al salir (JSON: pos y dur en segundos, path, season, episode): MainActivity se lo pasa a la
+        // web (Continuar viendo). Se escribe en onPause, que ocurre ANTES de MainActivity.onResume (onStop, después)
         @Volatile var pendingProgress: String? = null
         private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"
         private val VIDEOAPI_PLAYER = Regex("^https://vimeos\\.net/embed-[\\w-]+\\.html")
@@ -106,6 +107,7 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
+        pendingProgress = null
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -264,7 +266,7 @@ class PlayerActivity : ComponentActivity() {
     // Se cortó: si ya se estaba viendo, el MISMO enlace en el mismo punto (hasta RECONNECTS veces); si no, el siguiente
     private fun onError() {
         val p = player ?: return
-        if (p.currentPosition > position) position = p.currentPosition
+        if (p.currentPosition > 0) position = p.currentPosition
         val l = link
         if (l != null && position > 3000 && reconnects < RECONNECTS) {
             reconnects++
@@ -599,6 +601,20 @@ class PlayerActivity : ComponentActivity() {
         return if (short >= 2160) 2160 else 1080
     }
 
+    // Al salir del reproductor (atrás, terminar o pasar a otra app): el punto exacto donde quedó
+    override fun onPause() {
+        super.onPause()
+        val p = player ?: return
+        val dur = p.duration.takeIf { it > 0 } ?: 0L
+        val pos = if (p.playbackState == Player.STATE_ENDED && dur > 0) dur else p.currentPosition.takeIf { it > 0 } ?: position
+        pendingProgress = JSONObject()
+            .put("pos", pos / 1000.0)
+            .put("dur", dur / 1000.0)
+            .put("path", req.optString("path"))
+            .apply { if (req.has("season")) put("season", req.getInt("season")).put("episode", req.getInt("episode")) }
+            .toString()
+    }
+
     override fun onStart() {
         super.onStart()
         ui.post(ticker)
@@ -607,11 +623,9 @@ class PlayerActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         ui.removeCallbacks(ticker)
-        player?.let { if (it.currentPosition > position) position = it.currentPosition }
+        player?.let { if (it.currentPosition > 0) position = it.currentPosition }
         player?.pause()
         setControls(true)
-        val dur = player?.duration?.takeIf { it > 0 } ?: 0L
-        pendingProgress = "${position / 1000.0},${dur / 1000.0}"
 
     }
 
