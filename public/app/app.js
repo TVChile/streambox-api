@@ -502,7 +502,12 @@ async function loadAttempt(s) {
 async function startPlayback(s, r) {
   if (r.embed) return showEmbed(r);
   const mkv = !r.contentType || /matroska|x-mkv/i.test(r.contentType);
-  if (mkv && canUseMkvPlayer() && (await openEngine(s, r))) return;
+  const mp4 = /mp4|quicktime|m4v/i.test(r.contentType || '') || /\.(mp4|m4v|mov)(\?|$)/i.test(r.url);
+  // Un http dentro de la web (https) lo bloquea el navegador: va por el proxy
+  const blocked = location.protocol === 'https:' && r.url.startsWith('http:') && r.proxyUrl;
+  // MKV y MP4 directos: el motor (todas las pistas de audio, en cualquier formato: AC3, EAC3, DTS…). Un MP4 que
+  // va por el proxy usa el <video> (pide el archivo de corrido: pocas peticiones al Worker) y, si no suena, el motor
+  if ((mkv || (mp4 && !blocked)) && canUseMkvPlayer() && (await openEngine(s, r))) return;
   if (session !== s) return;
   ui.attach(null);
   // HLS (m3u8): Safari y Chrome de Android lo reproducen solos; los demás navegadores, con hls.js (se carga
@@ -514,6 +519,16 @@ async function startPlayback(s, r) {
       if (session !== s) return;
       if (Hls?.isSupported()) {
         hlsPlayer = new Hls();
+        // Varias pistas de audio (idiomas): van al menú; se empieza en español si la hay
+        let chosen = false;
+        hlsPlayer.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_, d) => {
+          const es = (d.audioTracks || []).findIndex((t) => /^(es|spa|lat|es-\w+)$/i.test(t.lang || '') || /espa|latin/i.test(t.name || ''));
+          if (!chosen && es >= 0 && es !== hlsPlayer.audioTrack) hlsPlayer.audioTrack = es;
+          chosen = true;
+          ui.renderTracks();
+        });
+        hlsPlayer.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => ui.renderTracks());
+        ui.setHls(hlsPlayer);
         // Un corte de red o un trozo que no se decodifica no hace cambiar de servidor: se reintenta 2 veces
         let recovers = 0;
         hlsPlayer.on(Hls.Events.ERROR, (_, d) => {
@@ -532,12 +547,10 @@ async function startPlayback(s, r) {
       console.warn('[hls]', err);
     }
   }
-  // Un http dentro de la web (https) lo bloquea el navegador: va por el proxy. Con <video> el navegador lo
-  // pide de corrido (pocas peticiones al Worker, no una por bloque)
-  const blocked = location.protocol === 'https:' && r.url.startsWith('http:') && r.proxyUrl;
+  // Con <video> el navegador pide el proxy de corrido (pocas peticiones al Worker, no una por bloque)
   // MP4/MOV y otros: primero el <video> del navegador (lo más liviano). Si no decodifica su audio (AC3/EAC3/DTS:
   // se vería sin sonido) o no abre el archivo, el motor lo reproduce en el mismo punto, con el audio decodificado
-  s.engineLater = !hls && !mkv && canUseMkvPlayer() ? r : null;
+  s.engineLater = !hls && !mkv && !r.engineFailed && canUseMkvPlayer() ? r : null;
   video.src = blocked ? new URL(r.proxyUrl, API_BASE || location.origin).href : r.url;
   resumeNative(s);
   video.play().catch(() => {});
@@ -584,6 +597,9 @@ async function openEngine(s, r) {
   } catch (err) {
     console.warn('[reproductor]', err);
     if (session !== s) return true;
+    r.engineFailed = true;
+    // Su audio no se puede decodificar aquí (ej. AAC sin WebCodecs): el <video> del navegador lo intenta
+    if (/^Audio /.test(err.message)) return false;
     // El dispositivo no soporta este video: se pasa a la siguiente alternativa
     if (/no reproduce|no soportado/.test(err.message)) return fallback(err.message), true;
     return false;
@@ -637,6 +653,7 @@ async function usePlayer(s, p) {
 
 function stopPlayer() {
   removeEmbed();
+  ui.setHls(null);
   mkvPlayer?.destroy();
   mkvPlayer = null;
   hlsPlayer?.destroy();
@@ -723,6 +740,7 @@ function closePlayer(fromHistory = false) {
   mkvPlayer = null;
   hlsPlayer?.destroy();
   hlsPlayer = null;
+  ui.setHls(null);
   removeEmbed();
   ui.close();
   directUrl = '';

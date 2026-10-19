@@ -172,6 +172,12 @@ export class PlayerUI {
     screen.orientation?.unlock?.();
   }
 
+  // hls.js activo (sus pistas de audio van al menú); null al cerrar
+  setHls(hls) {
+    this.hls = hls;
+    this.renderTracks();
+  }
+
   // Motor activo (null = reproducción nativa del <video>)
   attach(engine) {
     this.engine = engine;
@@ -294,6 +300,10 @@ export class PlayerUI {
     if (this.engine) {
       return this.engine.audioTracks.map((t) => ({ id: t.index, label: t.label, active: t === this.engine.as }));
     }
+    // HLS con hls.js: sus pistas de audio (idiomas del m3u8)
+    if (this.hls) {
+      return (this.hls.audioTracks || []).map((t, i) => ({ id: i, label: t.name || t.lang || `Pista ${i + 1}`, active: i === this.hls.audioTrack }));
+    }
     const list = this.video.audioTracks ? [...this.video.audioTracks] : [];
     return list.map((t, i) => ({ id: i, label: t.label || t.language || `Pista ${i + 1}`, active: t.enabled }));
   }
@@ -367,6 +377,7 @@ export class PlayerUI {
 
   async selectTrack(id) {
     if (this.engine) await this.engine.setAudioTrack(id);
+    else if (this.hls) this.hls.audioTrack = id;
     else if (this.video.audioTracks) [...this.video.audioTracks].forEach((t, i) => (t.enabled = i === id));
     this.renderTracks();
     this.closeMenu();
