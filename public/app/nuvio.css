@@ -56,6 +56,10 @@ html, body { background: var(--bg); }
 /* ---------- Menú (oculto en el PC) ---------- */
 .sidebar { display: none; }
 .sb-item svg { width: 24px; height: 24px; flex: 0 0 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+/* La opción activa lleva el icono relleno; las demás, de línea */
+.sb-item .i-on { fill: currentColor; stroke: none; }
+.sb-item .i-on, .sb-item.active .i-off { display: none; }
+.sb-item.active .i-on { display: block; }
 
 /* ---------- Celular: barra inferior ---------- */
 @media (max-width: 720px) {
@@ -70,7 +74,7 @@ html, body { background: var(--bg); }
     background: none; border: 0; padding: 6px 0; color: var(--tertiary); font-size: 11px; font-weight: 600; cursor: pointer;
   }
   html:not([data-ui="tv"]) .sb-item.active { color: #fff; }
-  html:not([data-ui="tv"]) .sb-item.active svg { stroke: var(--accent-2); }
+  html:not([data-ui="tv"]) .sb-item.active svg { color: var(--accent-2); }
   html:not([data-ui="tv"]) .tabs, html:not([data-ui="tv"]) #sourcesToggle { display: none; }
   html:not([data-ui="tv"]) #rows, html:not([data-ui="tv"]) .grid-view { padding-bottom: 96px; }
   html:not([data-ui="tv"]) .toast { bottom: 90px; }
