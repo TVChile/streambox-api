@@ -1,4 +1,4 @@
-# Traspaso (18-10-2026)
+# Traspaso (19-10-2026)
 
 Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo). Lo permanente está en `CLAUDE.md` y `AGENTS.md`; aquí va el estado del momento y lo pendiente.
 
@@ -36,6 +36,20 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - **Cosecha de enlaces fijos** (`harvest.js`): el cron guarda los videos fijos de las películas aunque nadie las haya reproducido (6 cada 5 min; con el cron en */15, 6 cada 15 min). Series: solo al reproducir cada episodio.
 - Cron cada 5 min (pedido del usuario, 18-10): descubrimiento y cosecha de enlaces fijos se turnan, cada uno cada 10 min (~860 títulos al día cada uno).
 - En la nube no hay `node_modules`: `npm run deploy` falla con "wrangler: not found". Usar `npx wrangler deploy` (o `npm ci` antes).
+
+## Lo que se hizo el 18/19-10 (sesión en la nube, videoapi.la y reproductor)
+
+- **Todo en `main`** (regla en `CLAUDE.md`). Las ramas `dazzling-davinci` (videoapi.la) y `determined-bohr` (panel de fuentes) ya están unidas.
+- **videoapi.la** (`worker/src/videoapi.js`, no es addon Stremio): 5 filas en vivo (Películas, Series, Anime, Novelas, WWE), cada página se le pide al abrirla (caché 30 min) en una llamada interna (`/v1/internal/videoapi`, SELF). La búsqueda la consulta siempre y trae todas sus páginas. Se muestra sin verificar título por título (excepción de la REGLA 2 en `AGENTS.md`). Lo que no tiene IMDb usa el id `va-<tipo>-<tmdb>` (ficha desde TMDB + episodios de videoapi.la).
+- **Play de videoapi.la = su reproductor en un iframe** (`embed: true` en la respuesta del play). Su m3u8 queda atado a quien carga el reproductor: el que saca el Worker da 403 en el navegador, y su CDN responde 403 a todo lo que sale de Cloudflare. No intentar volver a extraer el m3u8.
+- **Reproductor web**: libav.js variante `webcodecs` (abre MP4 además de MKV). Los MP4 directos van por el motor (todas las pistas de audio, AC3/EAC3/DTS); los que pasan por el proxy, por `<video>` y, si no suenan, el motor. Un corte a mitad de la película reconecta el mismo enlace en el mismo punto (3 veces en 2 min) antes de cambiar de servidor. HLS: menú de pistas de audio.
+- **Búsqueda**: sin duplicados (id de IMDb vs id propio de una fuente, comparando todos los nombres y el año), orden por todos los nombres (español/inglés), sagas juntas por año, nombres limpios (`cleanTitle`), 2.ª parte con tope de 3 s.
+- **D1 llegó al límite de 100.000 escrituras el 18-10** (montaje del buscador, índices y verificación de todo el catálogo). Si vuelve a pasar: `npx wrangler d1 insights streambox --sort-by writes --timePeriod 1d`.
+- Para probar el motor sin H.264 (Chromium de la nube no lo trae): videos AV1 + AC3/EAC3/Opus hechos con ffmpeg y servidos en local con Range.
+
+### Pendiente
+- Probar en un navegador real (Chrome/Edge con H.264) el iframe de videoapi.la y los MP4 con varias pistas de audio.
+- Los títulos se muestran con el nombre de la fuente (a veces en inglés: "Home Alone"); la ficha ya usa el latino de TMDB.
 
 ## Pendiente
 
