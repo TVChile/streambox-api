@@ -149,8 +149,11 @@ function titleScorer(q) {
 
 export function rankByTitle(q, items) {
   const score = bestScorer(q);
+  // Con todos sus nombres (index.js: _names), no solo el que se muestra: "mi pobre angelito" encuentra
+  // "Home Alone" igual de bien que "Mi Angelito Favorito"
+  const best = (it) => Math.max(score(it.title), ...(it._names ? it._names.split(' | ').map(score) : []));
   return items
-    .map((it, i) => ({ it, i, s: score(it.title) }))
+    .map((it, i) => ({ it, i, s: best(it) }))
     .sort((a, b) => b.s - a.s || a.i - b.i)
     .map((x) => x.it);
 }

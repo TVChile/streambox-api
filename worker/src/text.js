@@ -75,3 +75,23 @@ export function editDistance(a, b, max, prefix = false) {
   for (let j = Math.max(0, m - max); j <= n; j++) if (p[j] < best) best = p[j];
   return best;
 }
+
+// Títulos con basura de la fuente: "Home Alone 2 (1992) WEB-DL", "Solo en casa 3 (1997) .", "Título - 1989".
+// Devuelve el título limpio y el año que traía (si lo traía).
+const JUNK_TAIL = /[\s._|-]*(?:web-?dl|web-?rip|hd-?rip|br-?rip|blu-?ray|dvd-?rip|hdtv|remux|1080p|720p|480p|2160p|4k|uhd|hd|latino|castellano|dual|subtitulad[oa]|sub)\s*$/i;
+const YEAR_TAIL = /\s*(?:\((\d{4})\)|\[(\d{4})\]|-\s*(\d{4}))\s*$/;
+export function cleanTitle(title) {
+  let t = String(title || '').trim();
+  let year = null;
+  for (let i = 0; i < 4; i++) {
+    const before = t;
+    t = t.replace(/[\s.·,_|-]+$/, '').replace(JUNK_TAIL, '');
+    const y = YEAR_TAIL.exec(t);
+    if (y) {
+      year ||= Number(y[1] || y[2] || y[3]);
+      t = t.slice(0, y.index);
+    }
+    if (t === before) break;
+  }
+  return { title: t.trim() || String(title || '').trim(), year };
+}

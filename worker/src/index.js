@@ -8,7 +8,8 @@ import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { autoPlay, prepareLinks } from './streams.js';
-import { isVideoapiCatalog, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
+import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
+import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { playable, QUICK_CHECK_MS, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
@@ -56,6 +57,30 @@ async function videoapiVisible(c, items, disabled) {
     return !(s?.checked && s.ok === 0);
   });
 }
+
+// Un mismo título sale UNA vez. Con el id de IMDb (o el propio de videoapi.la) y con el id propio de una fuente
+// (ej. "por_fin_solo_en_casa__2021"): se queda el de IMDb (mejor ficha, todas sus fuentes). Se compara cualquiera
+// de sus nombres (español, inglés…) y el año; dos ids propios con el mismo nombre y año, también uno solo.
+const canonical = (id) => /^tt\d+$/.test(id) || isVideoapiId(id);
+const dupKey = (type, name, year) => `${type}|${normalize(name)}|${year || ''}`;
+function dedupe(list) {
+  const known = new Set();
+  for (const r of list) {
+    if (!canonical(r.id)) continue;
+    for (const n of [r.title, ...(r._names ? r._names.split(' | ') : [])]) {
+      known.add(dupKey(r.type, n, r.year));
+      known.add(dupKey(r.type, n, ''));
+    }
+  }
+  return list.filter((r) => {
+    if (canonical(r.id)) return true;
+    const key = dupKey(r.type, r.title, r.year);
+    if (known.has(key) || (!r.year && known.has(dupKey(r.type, r.title, '')))) return false;
+    known.add(key);
+    return true;
+  });
+}
+const showResults = (list) => dedupe(list).map(({ _names, ...r }) => r);
 
 async function route(req, c) {
   const url = new URL(req.url);
@@ -179,10 +204,10 @@ async function route(req, c) {
       const line = (obj) => out.write(new TextEncoder().encode(`${JSON.stringify(obj)}\n`));
       c.ctx.waitUntil(
         (async () => {
-          await line({ query, corrected: local.corrected, results: local.results, more });
+          await line({ query, corrected: local.corrected, results: showResults(local.results), more });
           // Segunda parte: TODOS los resultados (lo recién verificado y lo de la búsqueda en vivo, que puede
           // parecerse más que lo del índice); la web reemplaza la lista
-          if (more) await line({ more: false, replace: true, results: await complete().catch(() => local.results) });
+          if (more) await line({ more: false, replace: true, results: showResults(await complete().catch(() => local.results)) });
           await out.close();
         })().catch(() => out.abort()),
       );
@@ -191,7 +216,7 @@ async function route(req, c) {
       });
     }
     const results = more ? await complete().catch(() => local.results) : local.results;
-    return json({ query, corrected: local.corrected, results }, 200, 300);
+    return json({ query, corrected: local.corrected, results: showResults(results) }, 200, 300);
   }
 
   // Ficha

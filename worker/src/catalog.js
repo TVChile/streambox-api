@@ -1,5 +1,6 @@
 import { getPools } from './accounts.js';
 import { searchRow } from './enrich.js';
+import { cleanTitle } from './text.js';
 import { isTrusted, trust } from './verify.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
 
@@ -12,19 +13,16 @@ const yearOf = (m) => {
   return y > 1800 ? y : null;
 };
 
-// Algunos addons ponen el año en el nombre ("Título (2019)", "Título - 1989") y no en un campo aparte
-const YEAR_IN_NAME = /\s*(?:\((\d{4})\)|-\s*(\d{4}))\s*$/;
 // Portadas de TMDB en tamaño de tarjeta: "original" pesa varios MB
 const smallPoster = (url) => url?.replace(/\/t\/p\/(original|w\d+_and_h\d+_bestv2)\//, '/t/p/w342/') || null;
 
 export const toItem = (m) => {
-  const name = String(m.name || '');
-  const y = YEAR_IN_NAME.exec(name);
+  const clean = cleanTitle(m.name);
   return {
     id: m.id,
     type: m.type,
-    title: y ? name.slice(0, y.index) : name,
-    year: yearOf(m) || (y ? Number(y[1] || y[2]) : null),
+    title: clean.title,
+    year: yearOf(m) || clean.year,
     poster: smallPoster(m.poster),
   };
 };

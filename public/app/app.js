@@ -487,6 +487,7 @@ async function loadAttempt(s) {
     const r = await api(`${playPath(s.target)}?${deviceParams(s.attempt, s.maxq)}`);
     if (session !== s) return;
     s.remaining = r.remaining;
+    s.lastR = r; // para reconectar al mismo enlace si se corta a mitad de la película
     s.quality = parseInt(r.quality, 10) || 0;
     directUrl = r.url;
     startPlayback(s, r);
@@ -523,6 +524,7 @@ async function startPlayback(s, r) {
         });
         hlsPlayer.loadSource(r.url);
         hlsPlayer.attachMedia(video);
+        resumeNative(s);
         video.play().catch(() => {});
         return;
       }
@@ -537,8 +539,19 @@ async function startPlayback(s, r) {
   // se vería sin sonido) o no abre el archivo, el motor lo reproduce en el mismo punto, con el audio decodificado
   s.engineLater = !hls && !mkv && canUseMkvPlayer() ? r : null;
   video.src = blocked ? new URL(r.proxyUrl, API_BASE || location.origin).href : r.url;
+  resumeNative(s);
   video.play().catch(() => {});
   if (s.engineLater) watchAudio(s);
+}
+
+// Al reconectar o cambiar de enlace, el <video> nativo (y HLS) sigue en el mismo punto, como el motor
+function resumeNative(s) {
+  const at = s.resumeAt;
+  s.resumeAt = 0;
+  if (!(at > 1)) return;
+  const go = () => session === s && (video.currentTime = at);
+  if (video.readyState >= 1) go();
+  else video.addEventListener('loadedmetadata', go, { once: true });
 }
 
 // Reproductor de la fuente en un iframe (videoapi.la: su video solo se puede cargar desde su propio reproductor)
@@ -666,12 +679,35 @@ function onRebuffer(s) {
   loadAttempt(s).finally(() => (s.switching = false));
 }
 
+// Último punto visto de la película (no se pierde aunque el <video> vuelva a 0 al reconectar)
+video.addEventListener('timeupdate', () => {
+  if (session && video.currentTime > 1) session.pos = video.currentTime;
+});
+
+const RECONNECTS = 3; // reintentos del mismo enlace…
+const RECONNECT_WINDOW_MS = 120000; // …en este tiempo, antes de cambiar de servidor
+
 function fallback(reason) {
   const s = session;
   if (!s || player.hidden) return;
+  // Si la película ya se estaba viendo bien, un corte no es motivo para cambiar de servidor: se vuelve a
+  // abrir el MISMO enlace en el mismo punto. Solo si se sigue cortando, se pasa a otro (también sin volver
+  // al inicio)
+  const now = Date.now();
+  if (s.pos > 3 && s.lastR && !s.lastR.embed) {
+    s.reconnects = (s.reconnects || []).filter((t) => now - t < RECONNECT_WINDOW_MS);
+    if (s.reconnects.length < RECONNECTS) {
+      s.reconnects.push(now);
+      s.resumeAt = s.pos;
+      ui.setStatus('Reconectando…');
+      stopPlayer();
+      startPlayback(s, s.lastR);
+      return;
+    }
+  }
   if (s.remaining > 0) {
     s.attempt++;
-    s.resumeAt = video.currentTime; // si falla a mitad de la película, se sigue en el mismo punto
+    s.resumeAt = s.pos || 0; // si falla a mitad de la película, se sigue en el mismo punto
     ui.setStatus('Cambiando de servidor…');
     loadAttempt(s);
   } else {

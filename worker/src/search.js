@@ -14,7 +14,7 @@
 // cada búsqueda lee como mucho CANDIDATES filas del índice, empezando por las más populares
 // (la popularidad va en el rowid); los resultados repetidos salen de memoria. Solo si no encuentra
 // nada hace una 2ª consulta (con correcciones) y una 3ª (con parte de las palabras).
-import { normalize, STOP, phon, editDistance } from './text.js';
+import { normalize, STOP, phon, editDistance, cleanTitle } from './text.js';
 
 const CANDIDATES = 200;
 const MAX_WORDS = 6;
@@ -438,7 +438,12 @@ function correction(top, groups, parsed, q) {
 // ---------- Búsqueda ----------
 
 const memo = new Map();
-const toItem = (r) => ({ id: r.id, type: r.type, title: r.title, year: r.year, poster: r.poster });
+// _names: todos sus nombres (español, inglés, alternativos), solo para ordenar y quitar duplicados en
+// index.js; no sale en la respuesta
+const toItem = (r) => {
+  const clean = cleanTitle(r.title);
+  return { id: r.id, type: r.type, title: clean.title, year: r.year || clean.year, poster: r.poster, _names: r.names || '' };
+};
 
 export async function search(c, q, { type, limit = 30 } = {}) {
   const parsed = parseQuery(q);
