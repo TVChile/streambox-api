@@ -499,6 +499,7 @@ async function loadAttempt(s) {
 // y decodifica el audio que el navegador no soporta (EAC3…). Si no es MKV o el motor no aplica,
 // se usa el <video> directamente.
 async function startPlayback(s, r) {
+  if (r.embed) return showEmbed(r);
   const mkv = !r.contentType || /matroska|x-mkv/i.test(r.contentType);
   if (mkv && canUseMkvPlayer() && (await openEngine(s, r))) return;
   if (session !== s) return;
@@ -538,6 +539,26 @@ async function startPlayback(s, r) {
   video.src = blocked ? new URL(r.proxyUrl, API_BASE || location.origin).href : r.url;
   video.play().catch(() => {});
   if (s.engineLater) watchAudio(s);
+}
+
+// Reproductor de la fuente en un iframe (videoapi.la: su video solo se puede cargar desde su propio reproductor)
+let embedFrame = null;
+function showEmbed(r) {
+  ui.attach(null);
+  ui.hideLoading();
+  embedFrame = document.createElement('iframe');
+  embedFrame.className = 'pl-embed';
+  embedFrame.src = r.url;
+  embedFrame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+  embedFrame.allowFullscreen = true;
+  embedFrame.referrerPolicy = 'origin';
+  player.classList.add('pl-embedded');
+  player.append(embedFrame);
+}
+function removeEmbed() {
+  embedFrame?.remove();
+  embedFrame = null;
+  player.classList.remove('pl-embedded');
 }
 
 // Abre el motor (MKV y MP4): true si quedó reproduciendo
@@ -602,6 +623,7 @@ async function usePlayer(s, p) {
 }
 
 function stopPlayer() {
+  removeEmbed();
   mkvPlayer?.destroy();
   mkvPlayer = null;
   hlsPlayer?.destroy();
@@ -665,6 +687,7 @@ function closePlayer(fromHistory = false) {
   mkvPlayer = null;
   hlsPlayer?.destroy();
   hlsPlayer = null;
+  removeEmbed();
   ui.close();
   directUrl = '';
   if (modal.hidden) document.body.classList.remove('locked');

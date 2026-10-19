@@ -1,13 +1,8 @@
-// videoapi.la: fuente de video gratuita con embed (no es un addon Stremio).
-// Usa ids de TMDB; el mapeo IMDb→TMDB se cachea en kv.
-// Extrae la URL HLS (m3u8) del reproductor embebido sin ejecutar JS.
-//
-// Arquitectura del embed:
-//   videoapi.la (redirect) → videoapp.zip/e/{type}/{tmdb_id} (embed HTML)
-//     → vimeos.net/embed-{code}.html?cf={JWT} (reproductor JWPlayer con JS ofuscado)
-//       → CDN HLS m3u8 (master playlist, tokens de ~12h)
-//
-// Coste por extracción: 2 subpeticiones (embed + reproductor) + 0 reproducciones.
+// videoapi.la: fuente de video gratuita con embed (no es un addon Stremio). Usa ids de TMDB.
+//   - Catálogo y búsqueda en vivo (su API pública), con ids de IMDb cuando existen (o "va-<tipo>-<tmdb>").
+//   - Play: la URL de su embed (videoapp.zip/e/…), que la web abre en un iframe. Su m3u8 queda atado a quien
+//     carga el reproductor, así que no se puede sacar desde el Worker y entregarlo al navegador.
+// Nunca gasta reproducciones de ninguna cuenta.
 
 import { latinTrailer, tmdbGet } from './catalog.js';
 
@@ -23,7 +18,6 @@ export function videoapiStatus(c) {
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36';
 const EMBED_BASE = 'https://videoapp.zip';
 const EMBED_REFERER = 'https://videoapi.la/';
-const PLAYER_REFERER = 'https://videoapp.zip/';
 
 // IMDb → TMDB id (cacheado en kv, 30 días: el mapeo no cambia). Devuelve { tmdb, kind }: kind es la ruta del
 // embed ("movie", "tv" o "anime": el anime no funciona por /e/tv/). El catálogo en vivo (fetchKind) lo deja
@@ -53,73 +47,8 @@ async function imdbToTmdb(c, type, imdbId) {
   return asMap(type, tmdbId);
 }
 
-// Desempaca el JS ofuscado (eval/function packer, base 36/62)
-function unpack(html) {
-  const m = html.match(
-    /eval\(function\(p,a,c,k,e,d\)\{while\(c--\)if\(k\[c\]\)p=p\.replace\(new RegExp\('\\b'\+c\.toString\(a\)\+'\\b','g'\),k\[c\]\);return p\}\('((?:[^'\\]|\\.)*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:[^'\\]|\\.)*)'/s,
-  );
-  if (!m) return null;
-  const [, p, aStr, cStr, kStr] = m;
-  const a = parseInt(aStr);
-  const words = kStr.split('|');
-  let code = p;
-  for (let i = parseInt(cStr) - 1; i >= 0; i--) {
-    if (words[i]) code = code.replace(new RegExp('\\b' + i.toString(a) + '\\b', 'g'), words[i]);
-  }
-  return code;
-}
-
-// Extrae URLs de subtítulos del JS desempacado
-function extractSubs(code) {
-  const subs = [];
-  const vttRe = /https?:\/\/[^\s"']+\.vtt/g;
-  let m;
-  while ((m = vttRe.exec(code))) {
-    const url = m[0];
-    const lang = /spanish|espanol|español|latino|spa/i.test(url) ? 'es'
-      : /english|eng/i.test(url) ? 'en' : null;
-    if (lang) subs.push({ url, lang });
-  }
-  return subs;
-}
-
-// Extrae la URL m3u8 y subtítulos del embed de videoapi.la
-// Devuelve { url, subs: [{url, lang}] } o null
-async function extractFromEmbed(type, { tmdb: tmdbId, kind }, season, episode) {
-  const embedPath = type === 'movie'
-    ? `/e/${kind === 'wwe' ? 'wwe' : 'movie'}/${tmdbId}`
-    : `/e/${kind}/${tmdbId}/${season}/${episode}`;
-
-  const embedRes = await fetch(`${EMBED_BASE}${embedPath}`, {
-    headers: { 'User-Agent': UA, Referer: EMBED_REFERER },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!embedRes.ok) return null;
-  const embedHtml = await embedRes.text();
-
-  // Buscar el iframe al reproductor (vimeos.net)
-  const iframeSrc = embedHtml.match(/src="(https:\/\/vimeos\.net\/embed-[^"]+)"/)?.[1];
-  if (!iframeSrc) return null;
-
-  const playerRes = await fetch(iframeSrc, {
-    headers: { 'User-Agent': UA, Referer: PLAYER_REFERER },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!playerRes.ok) return null;
-  const playerHtml = await playerRes.text();
-
-  // Antes venía ofuscado (packer); ahora el reproductor trae los enlaces a la vista ("stream_urls"). Se aceptan los dos
-  const code = unpack(playerHtml) || playerHtml.replace(/\\\//g, '/');
-
-  const m3u8 = code.match(/https?:\/\/[^\s"']+\.m3u8[^\s"']*/)?.[0];
-  if (!m3u8) return null;
-
-  return { url: m3u8, subs: extractSubs(code) };
-}
-
-// ¿videoapi.la tiene este título y da video real? Extrae el m3u8 completo (2 subpeticiones) y comprueba
-// que responde (1 más). Si no se puede extraer o el m3u8 no responde, devuelve false.
-// Resultado cacheado 7 días (true) o 1 día (false).
+// ¿videoapi.la tiene este título? Su página de embed trae el reproductor (1 subpetición). Resultado
+// cacheado 7 días (sí) o 1 día (no).
 export async function videoapiHas(c, type, id) {
   if (!c.cfg.videoapiEnabled) return false;
   const parts = id.split(':');
@@ -130,52 +59,13 @@ export async function videoapiHas(c, type, id) {
   const cached = await c.cache.get(cacheKey);
   if (cached) return cached.value;
 
-  const result = await videoapiStream(c, type, streamId).catch(() => null);
+  const result = await videoapiEmbed(c, type, streamId).catch(() => null);
   if (!result) {
     await c.cache.set(cacheKey, false, 86400000).catch(() => {});
     return false;
   }
-  // No se prueba el m3u8: sirve para una sola petición (probarlo lo gastaría) y su CDN responde 403 a
-  // Cloudflare. Que el reproductor entregue un enlace recién firmado basta.
   await c.cache.set(cacheKey, true, 7 * 86400000).catch(() => {});
   return true;
-}
-
-// Punto de entrada: dado un título (IMDb id), devuelve el stream de videoapi.la o null.
-// No gasta reproducciones de ninguna cuenta. El enlace no se guarda: sirve para una sola petición.
-export async function videoapiStream(c, type, id) {
-  if (!c.cfg.videoapiEnabled) return null;
-
-  // id de película: "tt1234567", de serie: "tt1234567:2:5"
-  const parts = id.split(':');
-  const imdbId = parts[0];
-  const season = parts[1] || null;
-  const episode = parts[2] || null;
-  if (type === 'series' && (!season || !episode)) return null;
-
-  // El enlace del m3u8 sirve para UNA sola petición (la 2.ª recibe 403, aunque sea a los segundos): nunca se
-  // guarda ni se prueba desde aquí; cada play saca uno nuevo (2 subpeticiones) y lo entrega sin tocarlo, para
-  // que la primera petición sea la del reproductor. Solo se recuerda que no lo tiene.
-  const cacheKey = `videoapi:${type}:${id}`;
-  const cached = await c.cache.get(cacheKey);
-  if (cached && !cached.value) return null;
-
-  const tmdb = await imdbToTmdb(c, type, imdbId);
-  if (!tmdb) {
-    await c.cache.set(cacheKey, null, 3600000).catch(() => {});
-    return null;
-  }
-
-  try {
-    const result = await extractFromEmbed(type, tmdb, season, episode);
-    if (!result) {
-      await c.cache.set(cacheKey, null, 1800000).catch(() => {});
-      return null;
-    }
-    return result;
-  } catch {
-    return null;
-  }
 }
 
 // ---------- Catálogo y búsqueda, en vivo (como Stremio) ----------
@@ -346,4 +236,32 @@ export async function videoapiDetails(c, type, id) {
       .sort((a, b) => a.number - b.number);
   }
   return details;
+}
+
+// ---------- Play: el reproductor de videoapi.la (iframe) ----------
+// Su m3u8 queda atado a quien carga el reproductor: el que saca el Worker (IP de Cloudflare) da 403 en el
+// navegador del usuario, y el navegador no puede sacarlo él mismo (CORS). Por eso el play entrega la URL de su
+// embed (la forma que documenta videoapi.la) y la web la abre en un iframe: carga en el navegador del usuario.
+// Antes se confirma que lo tiene: 1 subpetición (la página del embed trae su reproductor); el "no" se recuerda.
+const embedPathOf = (type, { tmdb, kind }, season, episode) =>
+  type === 'movie' ? `/e/${kind === 'wwe' ? 'wwe' : 'movie'}/${tmdb}` : `/e/${kind}/${tmdb}/${season}/${episode}`;
+
+export async function videoapiEmbed(c, type, id) {
+  if (!c.cfg.videoapiEnabled) return null;
+  const [imdbId, season = null, episode = null] = id.split(':');
+  if (type === 'series' && (!season || !episode)) return null;
+  const cacheKey = `videoapi:${type}:${id}`;
+  if (await c.cache.get(cacheKey)) return null; // ya se sabe que no lo tiene (solo se guarda el "no")
+  const tmdb = await imdbToTmdb(c, type, imdbId);
+  const path = tmdb && embedPathOf(type, tmdb, season, episode);
+  const ok =
+    path &&
+    (await fetch(`${EMBED_BASE}${path}`, { headers: { 'User-Agent': UA, Referer: EMBED_REFERER }, signal: AbortSignal.timeout(6000) })
+      .then(async (r) => r.ok && /vimeos\.net\/embed-/.test(await r.text()))
+      .catch(() => null));
+  if (ok === false || !path) {
+    await c.cache.set(cacheKey, 'no', 1800000).catch(() => {});
+    return null;
+  }
+  return ok ? { url: `${EMBED_BASE}${path}?autoplay=1` } : null;
 }

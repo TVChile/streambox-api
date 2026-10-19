@@ -223,3 +223,8 @@
 .pl-menu-col[hidden] { display: none; }
 .pl--mobile .pl-menu { flex-direction: row; overflow-x: auto; }
 @media (max-width: 520px) { .pl--mobile:not(.pl-rotated) .pl-menu { flex-direction: column; } }
+
+/* Reproductor de la fuente en un iframe (videoapi.la): solo queda el botón de volver, sobre su reproductor */
+.pl-embed { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; z-index: 2; }
+.pl-embedded video, .pl-embedded .pl-subs, .pl-embedded .pl-shade, .pl-embedded .pl-center, .pl-embedded .pl-bottom, .pl-embedded .pl-title { display: none; }
+.pl-embedded .pl-top { opacity: 1; pointer-events: auto; z-index: 3; right: auto; }

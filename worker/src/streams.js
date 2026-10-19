@@ -1,7 +1,7 @@
 import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp } from './health.js';
 import { setPlayable } from './verify.js';
-import { isVideoapiId, videoapiStream } from './videoapi.js';
+import { isVideoapiId, videoapiEmbed } from './videoapi.js';
 
 // ---------- Datos del stream a partir de su texto ----------
 
@@ -203,20 +203,20 @@ const VIDEOAPI_SRC = { id: 'videoapi', available: true, limit() {}, recovered() 
 const VIDEOAPI_POOL = { id: 'videoapi.la', name: 'videoapi.la', available: true };
 
 async function videoapiCandidate(c, type, id) {
-  const result = await videoapiStream(c, type, id).catch(() => null);
+  const result = await videoapiEmbed(c, type, id).catch(() => null);
   if (!result) return [];
   const pools = await getPools(c);
   return [{
-    stream: { url: result.url, name: 'videoapi.la HLS' },
+    stream: { url: result.url, name: 'videoapi.la' },
     info: { quality: 0, codec: null, hdr: 'SDR', languages: ['es'] },
     accountId: VIDEOAPI_SRC.id,
     src: VIDEOAPI_SRC,
     pool: VIDEOAPI_POOL,
     priority: pools.length + 1,
-    subs: result.subs || [],
-    // Recién sacado del reproductor: se entrega sin verificarlo desde aquí (su CDN responde 403 a Cloudflare,
-    // pero no al navegador). Si no reproduce, la app pide la siguiente alternativa (attempt)
-    check: { ok: true, checkedAt: Date.now(), finalUrl: result.url, contentType: 'application/vnd.apple.mpegurl' },
+    embed: true, // la web lo abre en un iframe (su reproductor)
+    // Su reproductor: no se verifica desde aquí (su CDN responde 403 a Cloudflare); si no reproduce, la app pide
+    // la siguiente alternativa (attempt)
+    check: { ok: true, checkedAt: Date.now(), finalUrl: result.url, contentType: 'text/html' },
   }];
 }
 
@@ -356,7 +356,6 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
     if (chosen && deadKey) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1).catch(() => {}));
     if (chosen) {
       const media = chosen.check?.media || null;
-      const vapiSubs = (chosen.subs || []).map((s) => ({ lang: s.lang, url: s.url }));
       return {
         url: chosen.check?.finalUrl || chosen.stream.url,
         headers: chosen.stream.behaviorHints?.proxyHeaders?.request || null,
@@ -370,7 +369,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
         bitrateKbps: media?.bitrateKbps ?? null,
         video: media?.video ?? null,
         audioTracks: media?.audio ?? [],
-        subtitles: vapiSubs.length ? vapiSubs : (media?.subtitles ?? []),
+        subtitles: media?.subtitles ?? [],
+        embed: Boolean(chosen.embed), // true: abrir url en un iframe (reproductor de la fuente)
         preferredAudio: preferredAudio(media?.audio),
         attempt,
         remaining: Math.max(0, usable.length - attempt - 1),
