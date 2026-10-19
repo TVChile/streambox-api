@@ -292,3 +292,58 @@ async function searchKinds(c, text, types) {
   // De confianza, como Nuve+ (index.js los muestra sin verificar)
   return all.flatMap((r) => r?.items || []).map((i) => ({ ...i, trusted: true }));
 }
+
+// ---------- Fichas de los títulos sin IMDb (id "va-…") ----------
+// Película/WWE: 1 consulta a TMDB (datos en latino + tráiler). Serie/novela/anime: 1 a TMDB + 1 a videoapi.la
+// (los episodios que tiene). Queda en la caché de fichas (META_TTL, 6 h) como las demás.
+const EPISODES_URL = 'https://videoapi.la/api/v1/public/catalog/episodes';
+const img = (path, size) => (path ? `https://image.tmdb.org/t/p/${size}${path}` : null);
+
+export async function videoapiDetails(c, type, id) {
+  const [, kind, tmdb] = VA_ID.exec(id) || [];
+  if (!kind) return null;
+  const tmdbType = type === 'movie' ? 'movie' : 'tv';
+  const [t, eps] = await Promise.all([
+    c.cfg.tmdbKey ? tmdbGet(c, `/${tmdbType}/${tmdb}`, { language: c.cfg.tmdbLang, append_to_response: 'videos', include_video_language: 'es' }) : null,
+    type === 'series'
+      ? fetch(`${EPISODES_URL}?type=${kind}&tmdb=${tmdb}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null)
+      : null,
+  ]);
+  if (!t && !eps) throw new Error('no encontrado'); // no se guarda en caché
+  const details = {
+    id,
+    type,
+    title: t?.title || t?.name || eps?.title || '',
+    year: Number(String(t?.release_date || t?.first_air_date || '').slice(0, 4)) || null,
+    poster: img(t?.poster_path, 'w342') || eps?.poster_url || null,
+    backdrop: img(t?.backdrop_path, 'w1280'),
+    logo: null,
+    overview: t?.overview || null,
+    genres: (t?.genres || []).map((g) => g.name),
+    rating: t?.vote_average ? Math.round(t.vote_average * 10) / 10 : null,
+    runtime: t?.runtime ? `${t.runtime} min` : null,
+    cast: [],
+    directors: [],
+    trailer: latinTrailer(t?.videos),
+  };
+  if (type === 'series') {
+    // Solo los episodios que videoapi.la tiene (los que se pueden reproducir)
+    details.seasons = (eps?.seasons || [])
+      .map((s) => ({
+        number: Number(s.season ?? s.season_number ?? s.episodes?.[0]?.season),
+        episodes: (s.episodes || []).map((e) => ({
+          season: e.season,
+          episode: e.episode,
+          title: e.title || `Episodio ${e.episode}`,
+          overview: e.overview || null,
+          thumbnail: e.still_url || null,
+          released: e.air_date || null,
+        })),
+      }))
+      .filter((s) => s.number > 0 && s.episodes.length)
+      .sort((a, b) => a.number - b.number);
+  }
+  return details;
+}
