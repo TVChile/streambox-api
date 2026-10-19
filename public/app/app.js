@@ -137,6 +137,7 @@ const CW_STORE = 'continueWatching';
 const CW_MAX = 20;
 const CW_MIN_S = 60; // menos de 1 minuto visto no cuenta
 const CW_DONE = 0.92; // desde el 92 % (créditos) se da por visto
+const RESUME_BACK_S = 10; // se sigue 10 s antes de donde quedó, para retomar el hilo
 let nativeTarget = null; // lo que se mandó a reproducir a la app de Android
 
 function cwList() {
@@ -216,7 +217,14 @@ function cwCard(item) {
     img.onerror = () => (++i < imgs.length ? (img.src = imgs[i]) : img.remove());
   }
   b.onclick = () => resume(e);
-  b.addEventListener('focus', () => tv?.cardFocused(item));
+  b.addEventListener('focus', () => {
+    if (!tv) return;
+    tv.cardFocused(item);
+    // Si el control se queda en la tarjeta, la API deja lista la lista de enlaces (no gasta reproducciones):
+    // al tocarla, el video carga antes. Igual que al quedarse en una ficha
+    schedulePrepare(cwTarget(e));
+  });
+  b.addEventListener('blur', () => clearTimeout(prepareTimer));
   return b;
 }
 
@@ -229,14 +237,16 @@ function cwRowEl(row) {
 }
 
 // Sigue donde quedó (o empieza el episodio siguiente), sin pasar por la ficha
+const cwTarget = ({ item, ep }) => (ep
+  ? { path: `/series/${item.id}`, episode: ep, label: `${item.title} · T${ep.season}:E${ep.episode}${ep.title ? ` ${ep.title}` : ''}`, item }
+  : { path: `/movies/${item.id}`, label: item.title, item });
+
 function resume(e) {
   const { item, ep } = e;
-  const t = ep
-    ? { path: `/series/${item.id}`, episode: ep, label: `${item.title} · T${ep.season}:E${ep.episode}${ep.title ? ` ${ep.title}` : ''}`, item }
-    : { path: `/movies/${item.id}`, label: item.title, item };
+  const t = cwTarget(e);
   // El episodio que sigue (para dejarlo en la lista al terminar): la ficha suele estar ya en la caché
   if (ep) getDetails(item).then((d) => (t.next = nextEpisode(d, ep))).catch(() => {});
-  play(t, e.upNext ? 0 : e.pos);
+  play(t, e.upNext ? 0 : Math.max(0, e.pos - RESUME_BACK_S));
 }
 
 // Al volver del reproductor: la fila se actualiza (lo recién visto queda primero)

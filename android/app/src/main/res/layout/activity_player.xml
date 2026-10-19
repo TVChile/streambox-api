@@ -13,7 +13,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:focusable="false"
-        app:resize_mode="fit"
+        app:resize_mode="zoom"
         app:shutter_background_color="#000000"
         app:use_controller="false" />
 
@@ -201,6 +201,21 @@
                     android:gravity="center_vertical"
                     android:paddingHorizontal="12dp"
                     android:text="Audio y subtítulos"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <!-- Llenar la pantalla (recorta los bordes) o ajustar (todo el cuadro, con franjas) -->
+                <TextView
+                    android:id="@+id/fitButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/pill_bg"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="14dp"
+                    android:text="Ajustar"
                     android:textColor="#FFFFFF"
                     android:textSize="15sp"
                     android:textStyle="bold" />

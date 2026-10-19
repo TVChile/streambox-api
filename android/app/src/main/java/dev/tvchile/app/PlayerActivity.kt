@@ -33,9 +33,11 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -109,6 +111,10 @@ class PlayerActivity : ComponentActivity() {
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         pendingProgress = null
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // También bajo la cámara/muesca del celular: el video ocupa toda la pantalla
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -222,6 +228,8 @@ class PlayerActivity : ComponentActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
+            // Arranca con 1 s de video listo (no 2,5 s) y, tras una pausa por red, con 2 s (no 5 s)
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 60_000, 1_000, 2_000).build())
             .build()
         // Español primero (audio y subtítulos forzados); los demás subtítulos, solo si se eligen
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -316,6 +324,20 @@ class PlayerActivity : ComponentActivity() {
         findViewById<View>(R.id.rewind).setOnClickListener { skip(-SKIP_MS) }
         findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS) }
         tracksButton.setOnClickListener { openPanel() }
+        // Pantalla completa (zoom) por defecto; "Ajustar" muestra el cuadro entero. Se recuerda
+        val prefs = getSharedPreferences("player", MODE_PRIVATE)
+        val fitButton = findViewById<TextView>(R.id.fitButton)
+        fun applyFit(fit: Boolean) {
+            video.resizeMode = if (fit) AspectRatioFrameLayout.RESIZE_MODE_FIT else AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            fitButton.text = if (fit) "Pantalla completa" else "Ajustar"
+        }
+        applyFit(prefs.getBoolean("fit", false))
+        fitButton.setOnClickListener {
+            val fit = !prefs.getBoolean("fit", false)
+            prefs.edit().putBoolean("fit", fit).apply()
+            applyFit(fit)
+            scheduleHide()
+        }
         findViewById<View>(R.id.panelClose).setOnClickListener { closePanel() }
         seek.keyProgressIncrement = (SKIP_MS / 1000).toInt()
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
