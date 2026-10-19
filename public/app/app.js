@@ -616,6 +616,7 @@ async function openEngine(s, r) {
     const p = await MkvPlayer.open(video, r.url, {
       proxyUrl: r.proxyUrl ? new URL(r.proxyUrl, API_BASE || location.origin).href : null,
       preferAudio: s.wantAudio, // el idioma elegido antes (otra calidad u otro servidor)
+      maxConnections: r.maxConnections || 0, // IPTV: 1 conexión a la vez (con más, 509 y se corta)
     });
     if (session !== s) return p.destroy(), true;
     await usePlayer(s, p);

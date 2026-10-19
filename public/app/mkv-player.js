@@ -280,10 +280,14 @@ export class MkvPlayer {
   }
 
   // preload: true = solo precarga los primeros segundos (al abrir la ficha) hasta que se reproduzca
-  constructor(video, url, { onStatus, onError, proxyUrl, preload, preferAudio } = {}) {
+  constructor(video, url, { onStatus, onError, proxyUrl, preload, preferAudio, maxConnections } = {}) {
     this.video = video;
     this.url = url;
     this.proxyUrl = proxyUrl;
+    // IPTV (Xtream): la cuenta admite 1 conexión a la vez; con más responde 509 y corta el video
+    this.maxConn = maxConnections || 0;
+    this.conns = 0;
+    this.waiters = [];
     this.preferAudio = preferAudio || null; // { lang, title }: la pista elegida antes (otra calidad u otro servidor)
     this.onStatus = onStatus || (() => {});
     this.onError = onError || (() => {});
@@ -330,13 +334,54 @@ export class MkvPlayer {
       try {
         return await this.rangeOnce(start, end, signal);
       } catch (err) {
-        if (signal.aborted || this.destroyed || attempt >= 2) throw err;
-        await sleep(400 * 2 ** attempt);
+        // 509: el IPTV todavía cuenta la conexión anterior (recién cerrada, o la verificación de la API): se
+        // reintenta con más paciencia (0,7 s, 1,4 s, 2,8 s)
+        const busy = err.message === 'HTTP 509';
+        if (signal.aborted || this.destroyed || attempt >= (busy ? 3 : 2)) throw err;
+        await sleep((busy ? 700 : 400) * 2 ** attempt);
       }
     }
   }
 
+  // Turno para descargar: con maxConn, solo esa cantidad de conexiones abiertas a la vez (las demás esperan)
+  slot(signal) {
+    if (!this.maxConn) return Promise.resolve(() => {});
+    return new Promise((ok, fail) => {
+      const grant = () => {
+        this.conns++;
+        let done = false;
+        ok(() => {
+          if (done) return;
+          done = true;
+          this.conns--;
+          this.waiters.shift()?.();
+        });
+      };
+      if (this.conns < this.maxConn) return grant();
+      const onAbort = () => {
+        const i = this.waiters.indexOf(wait);
+        if (i >= 0) this.waiters.splice(i, 1);
+        fail(new DOMException('Cancelado', 'AbortError'));
+      };
+      const wait = () => {
+        signal.removeEventListener('abort', onAbort);
+        grant();
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.waiters.push(wait);
+    });
+  }
+
   async rangeOnce(start, end, signal) {
+    const release = await this.slot(signal);
+    try {
+      return await this.rangeFetch(start, end, signal);
+    } finally {
+      release();
+    }
+  }
+
+  async rangeFetch(start, end, signal) {
     const limit = AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(BLOCK_TIMEOUT_MS)]) : signal;
     const get = (u) => fetch(u, { headers: { Range: `bytes=${start}-${end}` }, signal: limit });
     let res;
@@ -392,7 +437,7 @@ export class MkvPlayer {
     const inFlight = [...this.blocks.values()].filter((b) => !b.done).length;
     // Con poco búfer (al empezar, tras un salto) de a uno: el bloque que el demuxer pedirá enseguida baja con
     // toda la red en vez de repartirla con el siguiente
-    const parallel = !this.initializing && this.sb && this.videoAhead() < LOW_BUFFER ? 1 : READ_AHEAD_PARALLEL;
+    const parallel = this.maxConn || (!this.initializing && this.sb && this.videoAhead() < LOW_BUFFER ? 1 : READ_AHEAD_PARALLEL);
     let room = Math.max(0, parallel - inFlight);
     for (let i = last + 1; room > 0 && i <= last + ahead && i * this.chunk < this.size; i++) {
       if (this.blocks.has(i)) continue;

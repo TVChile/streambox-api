@@ -236,6 +236,9 @@ const isUsable = (s) => s.src.available && (!s.check || s.check.ok);
 const free = (c, s) => !c.cfg.playLimitedAddons.includes(s.pool.id);
 const isDecoy = async (c, check) => !check.ok || (await isDecoyFp(c.db, check.fingerprint));
 
+// Direcciones de IPTV (paneles Xtream): /live/play/…, /movie/<usuario>/<clave>/…, o por sslip.io (health.js)
+const IPTV_URL = /\.sslip\.io\/|\/live\/play\/|\/(movie|series)\/[^/]+\/[^/]+\/\d+/;
+
 // Elige en orden de preferencia en UNA sola vuelta: el mejor enlace de una fuente sin límite (respaldo) se
 // verifica al mismo tiempo que el de la preferida. Si la preferida avisa límite, da error o tarda más de
 // failoverMs, se entrega el respaldo ya verificado, sin probar más mientras el usuario espera (la API
@@ -371,6 +374,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
         audioTracks: media?.audio ?? [],
         subtitles: media?.subtitles ?? [],
         embed: Boolean(chosen.embed), // true: abrir url en un iframe (reproductor de la fuente)
+        // IPTV (Xtream): la cuenta admite 1 conexión a la vez; el reproductor no debe abrir más (509 y se corta)
+        maxConnections: IPTV_URL.test(chosen.check?.finalUrl || chosen.stream.url) ? 1 : null,
         preferredAudio: preferredAudio(media?.audio),
         attempt,
         remaining: Math.max(0, usable.length - attempt - 1),
