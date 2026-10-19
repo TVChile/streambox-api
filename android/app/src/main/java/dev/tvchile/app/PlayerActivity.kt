@@ -1,26 +1,39 @@
 package dev.tvchile.app
 
-import android.graphics.Color
+import android.annotation.SuppressLint
 import android.media.MediaCodecList
 import android.os.Build
 import android.os.Bundle
-import android.view.Gravity
-import android.view.ViewGroup
+import android.os.Handler
+import android.os.Looper
+import android.util.TypedValue
+import android.view.GestureDetector
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
-import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -31,10 +44,13 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.Locale
 
-// Reproductor nativo (ExoPlayer/Media3): MKV, MP4 y HLS con los decodificadores del equipo (HEVC, 4K y AC3/EAC3
-// por hardware si los tiene), pistas de audio y subtítulos, sin CORS ni proxy. Pide el enlace a la API igual que
-// la web: si uno falla, la siguiente alternativa (attempt); si ninguno, avisa (/dead) y se oculta el título.
+// Reproductor nativo (ExoPlayer/Media3) con diseño tipo Netflix: controles propios que aparecen al tocar (o con el
+// control de la TV), ±10 s, barra roja con tiempo restante y un panel "Audio y subtítulos" con TODAS las pistas del
+// video. Audio con los decodificadores del equipo y, si no los tiene (AC3, EAC3, DTS, TrueHD…), con FFmpeg.
+// Pide el enlace a la API igual que la web: si uno falla, la siguiente alternativa (attempt); si ninguno, avisa
+// (/dead) y se oculta el título.
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
     companion object {
@@ -43,17 +59,43 @@ class PlayerActivity : ComponentActivity() {
         private val VIDEOAPI_PLAYER = Regex("^https://vimeos\\.net/embed-[\\w-]+\\.html")
         private val M3U8 = Regex("https?://[^\\s\"']+\\.m3u8[^\\s\"']*")
         private const val RECONNECTS = 3 // reintentos del mismo enlace si se corta a mitad de la película
+        private const val SKIP_MS = 10_000L
+        private const val HIDE_MS = 4_000L
+        private val ES = Locale("es")
     }
 
     private lateinit var req: JSONObject
-    private lateinit var view: PlayerView
+    private lateinit var video: PlayerView
+    private lateinit var loading: View
+    private lateinit var spinner: View
     private lateinit var status: TextView
+    private lateinit var seekHint: TextView
+    private lateinit var controls: View
+    private lateinit var playPause: ImageButton
+    private lateinit var seek: SeekBar
+    private lateinit var timeLeft: TextView
+    private lateinit var tracksButton: TextView
+    private lateinit var panel: View
+    private lateinit var audioList: LinearLayout
+    private lateinit var subsList: LinearLayout
+
     private var player: ExoPlayer? = null
     private var attempt = 0
-    private var remaining = 0
+    private var alternatives = 0 // enlaces que quedan después de este (de la API)
     private var link: Link? = null
     private var position = 0L
     private var reconnects = 0
+    private var dragging = false
+
+    private val ui = Handler(Looper.getMainLooper())
+    private val hideControls = Runnable { setControls(false) }
+    private val hideHint = Runnable { seekHint.visibility = View.GONE }
+    private val ticker = object : Runnable {
+        override fun run() {
+            updateProgress()
+            ui.postDelayed(this, 500)
+        }
+    }
 
     private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>)
 
@@ -66,24 +108,29 @@ class PlayerActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+        setContentView(R.layout.activity_player)
+        video = findViewById(R.id.video)
+        loading = findViewById(R.id.loading)
+        spinner = findViewById(R.id.spinner)
+        status = findViewById(R.id.status)
+        seekHint = findViewById(R.id.seekHint)
+        controls = findViewById(R.id.controls)
+        playPause = findViewById(R.id.playPause)
+        seek = findViewById(R.id.seek)
+        timeLeft = findViewById(R.id.remaining)
+        tracksButton = findViewById(R.id.tracksButton)
+        panel = findViewById(R.id.panel)
+        audioList = findViewById(R.id.audioList)
+        subsList = findViewById(R.id.subsList)
 
-        view = PlayerView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            setShowSubtitleButton(true)
-            setShowNextButton(false)
-            setShowPreviousButton(false)
-        }
-        status = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setShadowLayer(6f, 0f, 0f, Color.BLACK)
-        }
-        setContentView(FrameLayout(this).apply {
-            addView(view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            addView(status, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        findViewById<TextView>(R.id.title).text = req.optString("title")
+        setupControls()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (panel.visibility == View.VISIBLE) closePanel() else finish()
+            }
         })
-        showStatus(req.optString("title").ifEmpty { "Cargando…" })
+        showStatus("Cargando…")
         load()
     }
 
@@ -96,11 +143,11 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun load() {
-        showStatus(if (attempt == 0) "Cargando…" else "Cambiando de servidor…")
+        showStatus(if (attempt == 0) "Cargando…" else "Probando otro servidor…")
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { fetchLink() } }
-            result.onSuccess { l -> if (l != null) play(l) else next("No se pudo abrir este enlace") }
-                .onFailure { showStatus(it.message ?: "No se pudo reproducir") }
+            result.onSuccess { l -> if (l != null) play(l) else next() }
+                .onFailure { fail(it.message ?: "No se pudo reproducir") }
         }
     }
 
@@ -112,13 +159,14 @@ class PlayerActivity : ComponentActivity() {
         val (code, body) = httpGet(apiUrl("play") + q)
         val r = JSONObject(body)
         if (code != 200) throw IllegalStateException(r.optJSONObject("error")?.optString("message") ?: "Error $code")
-        remaining = r.optInt("remaining", 0)
+        alternatives = r.optInt("remaining", 0)
         val headers = mutableMapOf<String, String>()
         r.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.getString(k) } }
         // videoapi.la sin enlace libre: se saca aquí, desde el teléfono (con su IP), como la extensión en la web
-        val url = r.optJSONObject("extract")?.let { extractVideoapi(it.getString("player")) ?: return null } ?: r.getString("url")
+        val extract = r.optJSONObject("extract")
+        val url = extract?.let { extractVideoapi(it.getString("player")) ?: return null } ?: r.getString("url")
         val type = r.optString("contentType")
-        val hls = r.has("extract") && !r.isNull("extract") || type.contains("mpegurl", true) || url.contains(".m3u8")
+        val hls = extract != null || type.contains("mpegurl", true) || url.contains(".m3u8")
         return Link(url, hls, headers)
     }
 
@@ -160,31 +208,57 @@ class PlayerActivity : ComponentActivity() {
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(20000)
             .setDefaultRequestProperties(l.headers)
-        val p = ExoPlayer.Builder(this).setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http)).build()
-        // Español primero (audio); subtítulos desactivados salvo que se elijan
+        // Audio: primero el decodificador del equipo (en la TV deja pasar Dolby al receptor) y, si no lo tiene, FFmpeg
+        val renderers = DefaultRenderersFactory(this)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+            .setEnableDecoderFallback(true)
+        val p = ExoPlayer.Builder(this, renderers)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+            .setSeekBackIncrementMs(SKIP_MS)
+            .setSeekForwardIncrementMs(SKIP_MS)
+            .build()
+        // Español primero (audio y subtítulos forzados); los demás subtítulos, solo si se eligen
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setPreferredAudioLanguages("es", "spa", "es-419", "lat")
+            .setPreferredAudioLanguages("es-419", "es", "spa")
+            .setPreferredTextLanguages("es-419", "es", "spa")
             .build()
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) showStatus(null)
-                if (state == Player.STATE_BUFFERING && p.currentPosition > 0) showStatus(null)
+                when (state) {
+                    Player.STATE_READY -> {
+                        showStatus(null)
+                        if (p.currentPosition > 3000) reconnects = 0
+                    }
+                    Player.STATE_BUFFERING -> showStatus("")
+                    Player.STATE_ENDED -> finish()
+                    else -> Unit
+                }
+                updateProgress()
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+                if (isPlaying) scheduleHide() else ui.removeCallbacks(hideControls)
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                if (panel.visibility == View.VISIBLE) buildPanel()
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                onError(error)
+                onError()
             }
         })
         val item = MediaItem.Builder().setUri(l.url).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.setMediaItem(item, position)
         p.prepare()
         p.playWhenReady = true
-        view.player = p
+        video.player = p
         player = p
     }
 
     // Se cortó: si ya se estaba viendo, el MISMO enlace en el mismo punto (hasta RECONNECTS veces); si no, el siguiente
-    private fun onError(e: PlaybackException) {
+    private fun onError() {
         val p = player ?: return
         if (p.currentPosition > position) position = p.currentPosition
         val l = link
@@ -194,11 +268,11 @@ class PlayerActivity : ComponentActivity() {
             play(l)
             return
         }
-        next(e.errorCodeName)
+        next()
     }
 
-    private fun next(reason: String) {
-        if (remaining > 0) {
+    private fun next() {
+        if (alternatives > 0) {
             attempt++
             reconnects = 0
             load()
@@ -206,16 +280,300 @@ class PlayerActivity : ComponentActivity() {
         }
         player?.release()
         player = null
-        showStatus("No se pudo reproducir este título")
+        fail("No se pudo reproducir este título")
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2)
         lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
     }
 
     private fun keyParam() = req.optString("key").takeIf { it.isNotEmpty() }?.let { "?key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
 
+    // null: sin aviso; "": solo el círculo de carga
     private fun showStatus(text: String?) {
+        spinner.visibility = View.VISIBLE
         status.text = text ?: ""
-        status.visibility = if (text == null) android.view.View.GONE else android.view.View.VISIBLE
+        status.visibility = if (text.isNullOrEmpty()) View.GONE else View.VISIBLE
+        loading.visibility = if (text == null) View.GONE else View.VISIBLE
+    }
+
+    private fun fail(message: String) {
+        showStatus(message)
+        spinner.visibility = View.GONE
+        setControls(true)
+    }
+
+    // ---------- Controles ----------
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupControls() {
+        findViewById<View>(R.id.back).setOnClickListener { finish() }
+        playPause.setOnClickListener { togglePlay() }
+        findViewById<View>(R.id.rewind).setOnClickListener { skip(-SKIP_MS) }
+        findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS) }
+        tracksButton.setOnClickListener { openPanel() }
+        findViewById<View>(R.id.panelClose).setOnClickListener { closePanel() }
+        seek.keyProgressIncrement = (SKIP_MS / 1000).toInt()
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                val p = player ?: return
+                timeLeft.text = "-" + clock(p.duration - progress * 1000L)
+                if (!dragging) p.seekTo(progress * 1000L) // control de la TV: cada flecha mueve 10 s
+                scheduleHide()
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar) {
+                dragging = true
+                ui.removeCallbacks(hideControls)
+            }
+
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                dragging = false
+                player?.seekTo(bar.progress * 1000L)
+                scheduleHide()
+            }
+        })
+        // Tocar: muestra u oculta los controles. Doble toque a la izquierda o a la derecha: -10 s / +10 s
+        val gestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                setControls(controls.visibility != View.VISIBLE)
+                return true
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                val third = findViewById<View>(R.id.root).width / 3f
+                when {
+                    e.x < third -> skip(-SKIP_MS)
+                    e.x > third * 2 -> skip(SKIP_MS)
+                    else -> setControls(controls.visibility != View.VISIBLE)
+                }
+                return true
+            }
+        })
+        findViewById<View>(R.id.root).setOnTouchListener { _, e -> gestures.onTouchEvent(e) }
+        setControls(true)
+    }
+
+    private fun togglePlay() {
+        val p = player ?: return
+        if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+        p.playWhenReady = !p.playWhenReady
+        setControls(true)
+    }
+
+    private fun skip(ms: Long) {
+        val p = player ?: return
+        val target = (p.currentPosition + ms).coerceIn(0, if (p.duration > 0) p.duration else Long.MAX_VALUE)
+        p.seekTo(target)
+        seekHint.text = if (ms < 0) "« 10 s" else "10 s »"
+        seekHint.visibility = View.VISIBLE
+        ui.removeCallbacks(hideHint)
+        ui.postDelayed(hideHint, 700)
+        updateProgress()
+        if (controls.visibility == View.VISIBLE) scheduleHide()
+    }
+
+    private fun setControls(show: Boolean) {
+        ui.removeCallbacks(hideControls)
+        if (show) {
+            if (controls.visibility != View.VISIBLE) {
+                controls.alpha = 0f
+                controls.visibility = View.VISIBLE
+                controls.animate().alpha(1f).setDuration(150).start()
+                playPause.requestFocus()
+            }
+            updateProgress()
+            scheduleHide()
+        } else if (controls.visibility == View.VISIBLE && panel.visibility != View.VISIBLE) {
+            controls.animate().alpha(0f).setDuration(200).withEndAction { controls.visibility = View.GONE }.start()
+        }
+    }
+
+    private fun scheduleHide() {
+        ui.removeCallbacks(hideControls)
+        if (player?.isPlaying == true && !dragging && panel.visibility != View.VISIBLE) ui.postDelayed(hideControls, HIDE_MS)
+    }
+
+    private fun updateProgress() {
+        val p = player ?: return
+        val duration = p.duration
+        if (duration == C.TIME_UNSET || duration <= 0) {
+            seek.isEnabled = false
+            timeLeft.text = if (p.isCurrentMediaItemLive) "EN VIVO" else ""
+            return
+        }
+        seek.isEnabled = true
+        seek.max = (duration / 1000).toInt()
+        if (!dragging) {
+            seek.progress = (p.currentPosition / 1000).toInt()
+            seek.secondaryProgress = (p.bufferedPosition / 1000).toInt()
+            timeLeft.text = "-" + clock(duration - p.currentPosition)
+        }
+    }
+
+    private fun clock(ms: Long): String {
+        val s = (ms.coerceAtLeast(0) / 1000)
+        val h = s / 3600
+        val m = s % 3600 / 60
+        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s % 60) else String.format(Locale.US, "%d:%02d", m, s % 60)
+    }
+
+    // Control remoto de la TV: con los controles ocultos, izquierda/derecha = ±10 s y OK = pausa;
+    // cualquier otra tecla los muestra. Con los controles visibles, la navegación normal entre botones
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (code) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> { togglePlay(); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> { player?.play(); setControls(true); return true }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> { player?.pause(); setControls(true); return true }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { skip(SKIP_MS); return true }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> { skip(-SKIP_MS); return true }
+            }
+            if (panel.visibility != View.VISIBLE) {
+                if (controls.visibility != View.VISIBLE) {
+                    when (code) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> { skip(-SKIP_MS); return true }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> { skip(SKIP_MS); return true }
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { togglePlay(); return true }
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> { setControls(true); return true }
+                    }
+                } else {
+                    scheduleHide()
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    // ---------- Panel "Audio y subtítulos": todas las pistas del video ----------
+
+    private fun openPanel() {
+        ui.removeCallbacks(hideControls)
+        buildPanel()
+        panel.visibility = View.VISIBLE
+        (firstSelected(audioList) ?: firstSelected(subsList) ?: findViewById(R.id.panelClose)).requestFocus()
+    }
+
+    private fun closePanel() {
+        panel.visibility = View.GONE
+        tracksButton.requestFocus()
+        setControls(true)
+    }
+
+    private fun firstSelected(list: LinearLayout): View? =
+        (0 until list.childCount).map { list.getChildAt(it) }.firstOrNull { it.isSelected }
+
+    private fun buildPanel() {
+        val p = player
+        audioList.removeAllViews()
+        subsList.removeAllViews()
+        val groups = p?.currentTracks?.groups.orEmpty()
+        val audio = groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val text = groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val params = p?.trackSelectionParameters
+
+        var n = 0
+        for (g in audio) for (i in 0 until g.length) {
+            n++
+            val f = g.getTrackFormat(i)
+            val ok = g.isTrackSupported(i)
+            addRow(audioList, audioLabel(f, n), detail(f, ok), g.isTrackSelected(i), ok) { select(g, i) }
+        }
+        if (n == 0) addRow(audioList, "Sin pistas de audio", null, false, false) {}
+
+        val subsOff = params?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true ||
+            text.none { g -> (0 until g.length).any { g.isTrackSelected(it) } }
+        addRow(subsList, "Desactivados", null, subsOff, true) {
+            player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
+        }
+        n = 0
+        for (g in text) for (i in 0 until g.length) {
+            n++
+            val f = g.getTrackFormat(i)
+            val ok = g.isTrackSupported(i)
+            var name = language(f) ?: "Subtítulos $n"
+            if ((f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0) name += " (forzados)"
+            addRow(subsList, name, detail(f, ok), !subsOff && g.isTrackSelected(i), ok) { select(g, i) }
+        }
+    }
+
+    private fun select(g: Tracks.Group, i: Int) {
+        val p = player ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(g.type, false)
+            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+            .build()
+    }
+
+    private fun addRow(list: LinearLayout, title: String, sub: String?, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+        val dp = { v: Int -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt() }
+        val row = TextView(this).apply {
+            text = if (sub != null) "$title\n$sub" else title
+            setTextColor(if (selected) 0xFFFFFFFF.toInt() else 0xFFB3B3B3.toInt())
+            textSize = 17f
+            if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(if (selected) R.drawable.ic_check else 0, 0, 0, 0)
+            compoundDrawablePadding = dp(12)
+            setPaddingRelative(if (selected) dp(8) else dp(44), dp(10), dp(12), dp(10))
+            background = getDrawable(R.drawable.pill_bg)
+            isFocusable = true
+            isClickable = true
+            isSelected = selected
+            alpha = if (enabled) 1f else 0.45f
+            setOnClickListener {
+                onClick()
+                ui.postDelayed({ if (panel.visibility == View.VISIBLE) buildPanel() }, 150)
+            }
+        }
+        list.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
+    }
+
+    // "Español (Latinoamérica)", "Inglés"… (y el nombre de la pista si dice algo más, ej. "Castellano", "Comentarios")
+    private fun language(f: Format): String? {
+        val lang = f.language?.takeIf { it.isNotBlank() && it != "und" && it != C.LANGUAGE_UNDETERMINED }
+        val name = lang?.let { Locale.forLanguageTag(it).getDisplayName(ES).takeIf { n -> n.isNotBlank() && !n.equals(it, true) } }
+            ?.replaceFirstChar { it.titlecase(ES) }
+        val label = f.label?.trim()?.takeIf { it.isNotEmpty() }
+        return when {
+            name == null -> label
+            label == null || label.contains(name, true) || name.contains(label, true) -> name
+            else -> "$name · $label"
+        }
+    }
+
+    private fun audioLabel(f: Format, n: Int) = language(f) ?: "Audio $n"
+
+    // "Dolby Digital Plus · 5.1" (y si el equipo no lo reproduce, se avisa)
+    private fun detail(f: Format, supported: Boolean): String? {
+        val codec = when (f.sampleMimeType) {
+            MimeTypes.AUDIO_AC3 -> "Dolby Digital"
+            MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital Plus"
+            MimeTypes.AUDIO_AC4 -> "Dolby AC-4"
+            MimeTypes.AUDIO_TRUEHD -> "Dolby TrueHD"
+            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
+            MimeTypes.AUDIO_AAC -> "AAC"
+            MimeTypes.AUDIO_OPUS -> "Opus"
+            MimeTypes.AUDIO_VORBIS -> "Vorbis"
+            MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_MPEG_L2 -> "MP3"
+            MimeTypes.AUDIO_FLAC -> "FLAC"
+            MimeTypes.TEXT_SSA -> "ASS"
+            MimeTypes.APPLICATION_SUBRIP, MimeTypes.TEXT_UNKNOWN -> null
+            MimeTypes.APPLICATION_PGS -> "Imagen (PGS)"
+            MimeTypes.APPLICATION_VOBSUB -> "Imagen (VobSub)"
+            else -> null
+        }
+        val channels = when (f.channelCount) {
+            1 -> "Mono"
+            2 -> "Estéreo"
+            6 -> "5.1"
+            8 -> "7.1"
+            Format.NO_VALUE -> null
+            else -> "${f.channelCount} canales"
+        }
+        val parts = listOfNotNull(codec, channels, "no compatible con este equipo".takeIf { !supported })
+        return parts.joinToString(" · ").ifEmpty { null }
     }
 
     // ---------- Lo que este equipo reproduce (la API elige un enlace compatible) ----------
@@ -237,13 +595,21 @@ class PlayerActivity : ComponentActivity() {
         return if (short >= 2160) 2160 else 1080
     }
 
+    override fun onStart() {
+        super.onStart()
+        ui.post(ticker)
+    }
+
     override fun onStop() {
         super.onStop()
+        ui.removeCallbacks(ticker)
         player?.let { if (it.currentPosition > position) position = it.currentPosition }
         player?.pause()
+        setControls(true)
     }
 
     override fun onDestroy() {
+        ui.removeCallbacksAndMessages(null)
         player?.release()
         player = null
         super.onDestroy()
