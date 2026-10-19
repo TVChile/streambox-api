@@ -79,6 +79,7 @@ const getDetails = (item) => {
 function card(item) {
   const b = document.createElement('button');
   b.className = 'card';
+  b.dataset.key = `${item.type}:${item.id}`;
   b.setAttribute('aria-label', `${item.title}${item.year ? ` (${item.year})` : ''}`);
   b.innerHTML = `<span class="fallback">${esc(item.title)}</span>${item.poster ? `<img loading="lazy" decoding="async" alt="" src="${esc(item.poster)}">` : ''}<span class="card-title">${esc(item.title)}</span>`;
   const img = b.querySelector('img');
@@ -165,14 +166,21 @@ function setView(v) {
   showRowsView();
 }
 
-function showGrid(title, items, { append = false } = {}) {
+// reuse: la lista nueva reutiliza las tarjetas que ya están (búsqueda en 2 partes): no se recargan las
+// portadas ni salta la pantalla, solo se suman o reordenan los títulos
+function showGrid(title, items, { append = false, reuse = false } = {}) {
   $('#hero').hidden = true;
   $('#rows').hidden = true;
   $('#statusMsg').hidden = true;
   $('#gridView').hidden = false;
   $('#gridTitle').textContent = title;
-  if (!append) $('#grid').replaceChildren();
-  items.forEach((it) => $('#grid').append(card(it)));
+  const grid = $('#grid');
+  if (reuse) {
+    const old = new Map([...grid.querySelectorAll('.card')].map((el) => [el.dataset.key, el]));
+    return grid.replaceChildren(...items.map((it) => old.get(`${it.type}:${it.id}`) || card(it)));
+  }
+  if (!append) grid.replaceChildren();
+  items.forEach((it) => grid.append(card(it)));
 }
 
 async function openCatalog(row) {
@@ -227,7 +235,7 @@ searchInput.addEventListener('input', debounce(async () => {
         shown = part.results.length;
       } else if (part.replace) {
         // Lista completa ya ordenada por parecido: lo nuevo queda donde corresponde, no al final
-        showGrid($('#gridTitle').textContent, part.results);
+        showGrid($('#gridTitle').textContent, part.results, { reuse: true });
         shown = part.results.length;
       } else {
         showGrid($('#gridTitle').textContent, part.results, { append: true });

@@ -3,7 +3,7 @@ import { createCache } from './cache.js';
 import { getPools } from './accounts.js';
 import { catalogList, getCatalogPage, getHome, getDetails, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
-import { hasStrongMatch, liveSearch, LIVE_MIN_RESULTS, rankByTitle, VERIFY_WAIT_MS } from './live.js';
+import { hasStrongMatch, liveSearch, LIVE_MIN_RESULTS, rankByTitle } from './live.js';
 import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
@@ -81,6 +81,8 @@ function dedupe(list) {
   });
 }
 const showResults = (list) => dedupe(list).map(({ _names, ...r }) => r);
+
+const SEARCH_WAIT_MS = 3000; // lo más que espera la 2.ª parte de una búsqueda (búsqueda en vivo, videoapi.la)
 
 async function route(req, c) {
   const url = new URL(req.url);
@@ -183,10 +185,16 @@ async function route(req, c) {
       : Promise.resolve([]);
     const more = needsLive || pending.length > 0 || withVa;
     const complete = async () => {
+      // Tope de espera para la 2.ª parte: lo que tarde más sigue en segundo plano y queda guardado (índice,
+      // memoria), así la misma búsqueda lo trae al instante la próxima vez
+      const upTo = (p, empty) => {
+        c.ctx.waitUntil(Promise.resolve(p).catch(() => {}));
+        return Promise.race([p, new Promise((r) => setTimeout(() => r(empty), SEARCH_WAIT_MS))]);
+      };
       const [verified, live, va] = await Promise.all([
-        verifyMany(c, pending, { batch: 2, waitMs: VERIFY_WAIT_MS, checkMs: QUICK_CHECK_MS }),
-        needsLive ? liveSearch(c, query, type).catch(() => []) : [],
-        vaP,
+        verifyMany(c, pending, { batch: 2, waitMs: SEARCH_WAIT_MS, checkMs: QUICK_CHECK_MS }),
+        needsLive ? upTo(liveSearch(c, query, type).catch(() => []), []) : [],
+        upTo(vaP, []),
       ]);
       // Lo del índice en su orden (ya pondera la popularidad), con lo recién verificado en su lugar
       const index = only ? found.results.filter((r) => okAndVisible(r) || verified.get(k(r)) === 1) : found.results;
