@@ -288,6 +288,8 @@ export async function videoapiEmbed(c, type, id) {
 
 // Play: el enlace directo. Se pide su reproductor hasta PLAYER_TRIES veces hasta que entregue uno libre (i=0.0)
 // en un servidor con certificado válido. Hasta 1 + 4 subpeticiones; nunca se guarda (se pide nuevo en cada play).
+// Si solo entrega enlaces atados (muchos títulos: siempre i=0.3), devuelve { player }: la extensión de la web lo
+// abre desde el navegador del usuario (con su IP) y saca ahí el enlace (extension/).
 export async function videoapiStream(c, type, id) {
   const found = await videoapiEmbed(c, type, id);
   if (!found) return null;
@@ -300,5 +302,5 @@ export async function videoapiStream(c, type, id) {
     if (!url) return null;
     if (FREE_LINK.test(url) && !BAD_HOSTS.test(new URL(url).host)) return { url };
   }
-  return null; // solo enlaces atados o en servidores rotos: esta vez no
+  return { player: found.player }; // solo enlaces atados: los saca la extensión desde el navegador
 }

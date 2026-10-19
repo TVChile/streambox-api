@@ -228,18 +228,20 @@ async function videoapiCandidate(c, type, id) {
   const result = await videoapiStream(c, type, id).catch(() => null);
   if (!result) return [];
   const pools = await getPools(c);
+  const extract = !result.url; // sin enlace libre: lo saca la extensión de la web desde el navegador
   return [{
-    stream: { url: result.url, name: 'videoapi.la HLS' },
+    stream: { url: result.url || result.player, name: 'videoapi.la HLS' },
     info: { quality: 0, codec: null, hdr: 'SDR', languages: ['es'] },
     accountId: VIDEOAPI_SRC.id,
     src: VIDEOAPI_SRC,
     pool: VIDEOAPI_POOL,
     priority: pools.length + 1,
+    extract,
     // Último recurso: nunca le gana a un enlace de otra fuente (no es respaldo del play: así Heidi 2015 abría
     // con él teniendo otros). Su CDN responde 403 a Cloudflare: no se verifica aquí; lo prueba el navegador y,
     // si no reproduce, la web pide la siguiente alternativa
     last: true,
-    check: { ok: true, checkedAt: Date.now(), finalUrl: result.url, contentType: 'application/vnd.apple.mpegurl' },
+    check: { ok: true, checkedAt: Date.now(), finalUrl: result.url || result.player, contentType: extract ? 'text/html' : 'application/vnd.apple.mpegurl' },
   }];
 }
 
@@ -393,6 +395,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
         video: media?.video ?? null,
         audioTracks: media?.audio ?? [],
         subtitles: media?.subtitles ?? [],
+        // videoapi.la sin enlace libre: la web le pide a su extensión que saque el m3u8 de este reproductor
+        extract: chosen.extract ? { player: chosen.stream.url } : null,
         preferredAudio: preferredAudio(media?.audio),
         attempt,
         remaining: Math.max(0, usable.length - attempt - 1),

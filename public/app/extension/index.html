@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Extensión de TV Chile</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0b0b0f; --card: #16161d; --text: #f2f2f5; --muted: #a3a3b2; --accent: #e5383b; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    main { max-width: 680px; margin: 0 auto; padding: 32px 16px 64px; }
+    h1 { font-size: 1.7rem; margin: 0 0 8px; }
+    p.lead { color: var(--muted); margin: 0 0 24px; }
+    .card { background: var(--card); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+    ol { margin: 0; padding-left: 1.3em; }
+    li { margin: 10px 0; }
+    code { background: #23232d; padding: 2px 6px; border-radius: 6px; font-size: .95em; }
+    .btn { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; font-weight: 600; padding: 12px 20px; border-radius: 10px; margin: 4px 0 8px; }
+    .ok { display: none; background: #12351f; color: #8ff0ae; padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; }
+    .muted { color: var(--muted); font-size: .95rem; }
+    a { color: #ff8a8c; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Extensión de TV Chile</h1>
+  <p class="lead">Algunos títulos (los de videoapi.la: WWE, novelas, anime y más) solo se pueden reproducir con esta extensión gratuita. Saca el enlace del video desde tu navegador para que se vea en el reproductor de TV Chile.</p>
+
+  <div class="ok" id="ok">✓ La extensión ya está instalada. Vuelve a <a href="/">TV Chile</a> y reproduce el título.</div>
+
+  <div class="card">
+    <a class="btn" href="tvchile-extension.zip" download>Descargar la extensión</a>
+    <ol>
+      <li>Descomprime el archivo descargado (<code>tvchile-extension.zip</code>): queda una carpeta <code>tvchile-extension</code>.</li>
+      <li>Abre <code>chrome://extensions</code> (en Edge: <code>edge://extensions</code>) en la barra de direcciones.</li>
+      <li>Activa el <b>Modo de desarrollador</b> (arriba a la derecha; en Edge, a la izquierda).</li>
+      <li>Toca <b>Cargar descomprimida</b> y elige la carpeta <code>tvchile-extension</code>.</li>
+      <li>Vuelve a <a href="/">TV Chile</a> y recarga la página (F5).</li>
+    </ol>
+  </div>
+
+  <p class="muted">Funciona en Chrome, Edge, Brave y Opera en el computador. Los navegadores de celular no admiten extensiones. La extensión solo lee el reproductor de videoapi.la (<code>vimeos.net</code>) cuando tocas Reproducir en TV Chile; no lee nada más.</p>
+</main>
+<script>
+  // Si la extensión está instalada, avisa al cargar (content.js)
+  window.addEventListener('message', (e) => {
+    if (e.source === window && e.data?.source === 'tvchile-ext' && e.data.type === 'ready') document.getElementById('ok').style.display = 'block';
+  });
+  window.postMessage({ source: 'tvchile', type: 'ping' }, location.origin);
+</script>
+</body>
+</html>

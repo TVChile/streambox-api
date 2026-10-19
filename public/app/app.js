@@ -528,6 +528,16 @@ async function loadAttempt(s) {
 // se usa el <video> directamente.
 async function startPlayback(s, r) {
   if (r.embed) return showEmbed(r);
+  // videoapi.la sin enlace libre: lo saca la extensión desde este navegador (con la IP del usuario)
+  if (r.extract) {
+    if (!(await extensionReady())) return askExtension();
+    ui.setStatus('Preparando el video…');
+    const res = await extractWithExtension(r.extract.player);
+    if (session !== s) return;
+    if (!res.url) return fallback('No se pudo abrir el video de videoapi.la');
+    r = { ...r, url: res.url, contentType: 'application/vnd.apple.mpegurl', extract: null };
+    s.lastR = r;
+  }
   const mkv = !r.contentType || /matroska|x-mkv/i.test(r.contentType);
   const mp4 = /mp4|quicktime|m4v/i.test(r.contentType || '') || /\.(mp4|m4v|mov)(\?|$)/i.test(r.url);
   // Un http dentro de la web (https) lo bloquea el navegador: va por el proxy
@@ -624,6 +634,44 @@ function removeEmbed() {
   embedFrame?.remove();
   embedFrame = null;
   player.classList.remove('pl-embedded');
+}
+
+// ---------- Extensión de TV Chile (extension/) ----------
+// La web no puede leer el reproductor de videoapi.la (otro sitio, sin CORS) y el enlace que saca la API queda atado
+// a Cloudflare. La extensión lo saca desde este navegador. Se anuncia sola al cargar la página (content.js).
+let extVersion = null;
+const extWaiters = new Map();
+window.addEventListener('message', (e) => {
+  if (e.source !== window || e.data?.source !== 'tvchile-ext') return;
+  if (e.data.type === 'ready') extVersion = e.data.version;
+  if (e.data.type === 'va-result') extWaiters.get(e.data.id)?.(e.data);
+});
+window.postMessage({ source: 'tvchile', type: 'ping' }, location.origin);
+// ¿Está instalada? (responde al instante; se espera un momento por si la página recién cargó)
+async function extensionReady() {
+  if (extVersion) return true;
+  window.postMessage({ source: 'tvchile', type: 'ping' }, location.origin);
+  await new Promise((r) => setTimeout(r, 400));
+  return Boolean(extVersion);
+}
+function extractWithExtension(player) {
+  const id = Math.random().toString(36).slice(2);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => (extWaiters.delete(id), resolve({ error: 'tiempo de espera' })), 15000);
+    extWaiters.set(id, (res) => (clearTimeout(timer), extWaiters.delete(id), resolve(res)));
+    window.postMessage({ source: 'tvchile', type: 'va-extract', id, player }, location.origin);
+  });
+}
+// Sin la extensión: se pide instalarla (el título no se marca como caído: su video existe)
+function askExtension() {
+  stopPlayer();
+  ui.showError(
+    TOUCH
+      ? 'Este título se ve en el computador, con la extensión gratuita de TV Chile (los navegadores de celular no admiten extensiones).'
+      : 'Para ver este título instala la extensión gratuita de TV Chile (1 minuto). Después recarga la página.',
+    null,
+    TOUCH ? null : { label: 'Instalar la extensión', href: '/extension/' },
+  );
 }
 
 // Abre el motor (MKV y MP4): true si quedó reproduciendo

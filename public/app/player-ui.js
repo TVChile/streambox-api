@@ -128,6 +128,7 @@ export class PlayerUI {
         <h3>No se pudo reproducir</h3>
         <p class="pl-error-msg"></p>
         <div class="pl-error-actions">
+          <a class="pl-btn-text pl-error-action" hidden></a>
           <button class="pl-btn-text pl-copy" data-act="copy">Copiar enlace</button>
           <a class="pl-btn-text pl-vlc">Abrir en VLC</a>
           <button class="pl-btn-text" data-act="close">Volver</button>
@@ -140,7 +141,7 @@ export class PlayerUI {
       preview: $('.pl-preview'), cur: $('.pl-cur'), dur: $('.pl-dur'), vol: $('.pl-vol'),
       mute: $('.pl-mute'), audioBtn: $('.pl-audio-btn'), full: $('.pl-full'), menu: $('.pl-menu'),
       menuList: $('.pl-menu-list'), subsList: $('.pl-subs-list'), subsCol: $('.pl-subs-col'), qualityList: $('.pl-quality-list'), qualityCol: $('.pl-quality-col'), subs: $('.pl-subs span'), loading: $('.pl-loading'), status: $('.pl-status'), error: $('.pl-error'),
-      errorMsg: $('.pl-error-msg'), vlc: $('.pl-vlc'), copy: $('.pl-copy'),
+      errorMsg: $('.pl-error-msg'), vlc: $('.pl-vlc'), copy: $('.pl-copy'), errorAction: $('.pl-error-action'),
       playBtns: r.querySelectorAll('[data-act="toggle"]'), center: $('.pl-center'),
       rippleL: $('.pl-ripple--left'), rippleR: $('.pl-ripple--right'), unmute: $('.pl-unmute'),
     };
@@ -222,10 +223,13 @@ export class PlayerUI {
     this.el.loading.hidden = true;
   }
 
-  showError(msg, directUrl) {
+  // action: { label, href } — un botón extra (ej. "Instalar la extensión")
+  showError(msg, directUrl, action = null) {
     this.hideLoading();
     this.el.error.hidden = false;
     this.el.errorMsg.textContent = msg;
+    this.el.errorAction.hidden = !action;
+    if (action) Object.assign(this.el.errorAction, { textContent: action.label, href: action.href, target: '_blank', rel: 'noopener' });
     this.directUrl = directUrl || '';
     this.el.copy.hidden = !directUrl || this.mode === 'tv';
     this.el.vlc.hidden = !directUrl || this.mode === 'tv';
