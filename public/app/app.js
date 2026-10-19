@@ -801,6 +801,9 @@ function fallback(reason) {
   } else {
     stopPlayer();
     ui.showError(reason, directUrl);
+    // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). 1 petición, solo en este caso
+    const t = s.target;
+    api(t.episode ? `${t.path}/dead/${t.episode.season}/${t.episode.episode}` : `${t.path}/dead`).catch(() => {});
   }
 }
 

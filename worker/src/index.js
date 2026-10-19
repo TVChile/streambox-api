@@ -11,7 +11,7 @@ import { autoPlay, prepareLinks } from './streams.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
-import { playable, QUICK_CHECK_MS, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
+import { playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
@@ -231,6 +231,15 @@ async function route(req, c) {
   if ((m = /^\/v1\/(movies|series)\/([^/]+)$/.exec(path))) {
     const details = await getDetails(c, m[1] === 'movies' ? 'movie' : 'series', m[2]);
     return details ? json(details, 200, 3600) : fail(404, 'not_found', 'Título no encontrado');
+  }
+
+  // La web probó TODOS los enlaces y ninguno reprodujo (ej. videoapi.la, que el Worker no puede verificar): el
+  // título se oculta al instante (REGLA 2). Películas y el 1.er episodio de una serie (lo que se verifica)
+  if ((m = /^\/v1\/(movies|series)\/([^/]+)\/dead(?:\/(\d+)\/(\d+))?$/.exec(path))) {
+    const [, kind, titleId, season, episode] = m;
+    const type = kind === 'series' ? 'series' : 'movie';
+    if (type === 'movie' || (season === '1' && episode === '1')) await setPlayable(c, type, titleId, 0);
+    return json({ ok: true });
   }
 
   // Cada verificación de un enlace es una reproducción de la cuenta: solo play verifica.

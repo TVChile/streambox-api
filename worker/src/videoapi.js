@@ -1,7 +1,9 @@
 // videoapi.la: fuente de video gratuita con embed (no es un addon Stremio). Usa ids de TMDB.
 //   - Catálogo y búsqueda en vivo (su API pública), con ids de IMDb cuando existen (o "va-<tipo>-<tmdb>").
-//   - Play: la URL de su embed (videoapp.zip/e/…), que la web abre en un iframe. Su m3u8 queda atado a quien
-//     carga el reproductor, así que no se puede sacar desde el Worker y entregarlo al navegador.
+//   - Play: el enlace DIRECTO (m3u8) sacado de su reproductor, para el reproductor de la web (nunca iframe).
+//     Su reproductor entrega a veces enlaces atados a la IP de quien lo abrió (i=0.3: el del Worker da 403 en el
+//     navegador) y a veces libres (i=0.0: funcionan desde cualquier red). Se pide de nuevo hasta tener uno libre.
+//     Su CDN responde 403 a Cloudflare: el Worker no puede verificar el video; lo prueba el navegador.
 // Nunca gasta reproducciones de ninguna cuenta.
 
 import { latinTrailer, tmdbGet } from './catalog.js';
@@ -18,6 +20,7 @@ export function videoapiStatus(c) {
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36';
 const EMBED_BASE = 'https://videoapp.zip';
 const EMBED_REFERER = 'https://videoapi.la/';
+const PLAYER_REFERER = 'https://videoapp.zip/';
 
 // IMDb → TMDB id (cacheado en kv, 30 días: el mapeo no cambia). Devuelve { tmdb, kind }: kind es la ruta del
 // embed ("movie", "tv" o "anime": el anime no funciona por /e/tv/). El catálogo en vivo (fetchKind) lo deja
@@ -238,14 +241,36 @@ export async function videoapiDetails(c, type, id) {
   return details;
 }
 
-// ---------- Play: el reproductor de videoapi.la (iframe) ----------
-// Su m3u8 queda atado a quien carga el reproductor: el que saca el Worker (IP de Cloudflare) da 403 en el
-// navegador del usuario, y el navegador no puede sacarlo él mismo (CORS). Por eso el play entrega la URL de su
-// embed (la forma que documenta videoapi.la) y la web la abre en un iframe: carga en el navegador del usuario.
-// Antes se confirma que lo tiene: 1 subpetición (la página del embed trae su reproductor); el "no" se recuerda.
+// ---------- Play: el enlace directo (m3u8) para el reproductor de la web ----------
 const embedPathOf = (type, { tmdb, kind }, season, episode) =>
   type === 'movie' ? `/e/${kind === 'wwe' ? 'wwe' : 'movie'}/${tmdb}` : `/e/${kind}/${tmdb}/${season}/${episode}`;
+// Servidores de su CDN con el certificado vencido: el navegador los rechaza (Cloudflare: 526)
+const BAD_HOSTS = /^p3\.vimeos\.zip$/;
+const PLAYER_TRIES = 4; // pedidos a su reproductor hasta tener un enlace libre (i=0.0) en un servidor sano
+const FREE_LINK = /[?&]i=0\.0(&|$)/;
 
+// Desempaca el JS ofuscado (eval/function packer), por si el reproductor vuelve a venir así
+function unpack(html) {
+  const m = html.match(
+    /eval\(function\(p,a,c,k,e,d\)\{while\(c--\)if\(k\[c\]\)p=p\.replace\(new RegExp\('\\b'\+c\.toString\(a\)\+'\\b','g'\),k\[c\]\);return p\}\('((?:[^'\\]|\\.)*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:[^'\\]|\\.)*)'/s,
+  );
+  if (!m) return null;
+  const [, p, aStr, cStr, kStr] = m;
+  const a = parseInt(aStr);
+  const words = kStr.split('|');
+  let code = p;
+  for (let i = parseInt(cStr) - 1; i >= 0; i--) if (words[i]) code = code.replace(new RegExp('\\b' + i.toString(a) + '\\b', 'g'), words[i]);
+  return code;
+}
+
+// Página del embed (1 subpetición): la dirección de su reproductor, o null si no lo tiene
+async function playerUrl(path) {
+  const res = await fetch(`${EMBED_BASE}${path}`, { headers: { 'User-Agent': UA, Referer: EMBED_REFERER }, signal: AbortSignal.timeout(6000) });
+  if (!res.ok) return null;
+  return (await res.text()).match(/src="(https:\/\/vimeos\.net\/embed-[^"]+)"/)?.[1] || null;
+}
+
+// ¿Lo tiene? (verificación, filas): solo la página del embed, 1 subpetición. El "no" se recuerda 30 min
 export async function videoapiEmbed(c, type, id) {
   if (!c.cfg.videoapiEnabled) return null;
   const [imdbId, season = null, episode = null] = id.split(':');
@@ -253,15 +278,27 @@ export async function videoapiEmbed(c, type, id) {
   const cacheKey = `videoapi:${type}:${id}`;
   if (await c.cache.get(cacheKey)) return null; // ya se sabe que no lo tiene (solo se guarda el "no")
   const tmdb = await imdbToTmdb(c, type, imdbId);
-  const path = tmdb && embedPathOf(type, tmdb, season, episode);
-  const ok =
-    path &&
-    (await fetch(`${EMBED_BASE}${path}`, { headers: { 'User-Agent': UA, Referer: EMBED_REFERER }, signal: AbortSignal.timeout(6000) })
-      .then(async (r) => r.ok && /vimeos\.net\/embed-/.test(await r.text()))
-      .catch(() => null));
-  if (ok === false || !path) {
+  const player = tmdb && (await playerUrl(embedPathOf(type, tmdb, season, episode)).catch(() => undefined));
+  if (player === null || !tmdb) {
     await c.cache.set(cacheKey, 'no', 1800000).catch(() => {});
     return null;
   }
-  return ok ? { url: `${EMBED_BASE}${path}?autoplay=1` } : null;
+  return player ? { player, tmdb } : null;
+}
+
+// Play: el enlace directo. Se pide su reproductor hasta PLAYER_TRIES veces hasta que entregue uno libre (i=0.0)
+// en un servidor con certificado válido. Hasta 1 + 4 subpeticiones; nunca se guarda (se pide nuevo en cada play).
+export async function videoapiStream(c, type, id) {
+  const found = await videoapiEmbed(c, type, id);
+  if (!found) return null;
+  for (let i = 0; i < PLAYER_TRIES; i++) {
+    const res = await fetch(found.player, { headers: { 'User-Agent': UA, Referer: PLAYER_REFERER }, signal: AbortSignal.timeout(6000) }).catch(() => null);
+    if (!res?.ok) continue;
+    const html = await res.text();
+    const code = unpack(html) || html.replace(/\\\//g, '/');
+    const url = code.match(/https?:\/\/[^\s"']+\.m3u8[^\s"']*/)?.[0];
+    if (!url) return null;
+    if (FREE_LINK.test(url) && !BAD_HOSTS.test(new URL(url).host)) return { url };
+  }
+  return null; // solo enlaces atados o en servidores rotos: esta vez no
 }
