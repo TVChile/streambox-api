@@ -17,6 +17,13 @@
         app:shutter_background_color="#000000"
         app:use_controller="false" />
 
+    <!-- Subtítulos de toda la pantalla (no los del cuadro del video): siempre desde el borde de abajo hacia
+         arriba, así nunca quedan fuera aunque el archivo los ponga a una altura fija o el video tenga zoom -->
+    <androidx.media3.ui.SubtitleView
+        android:id="@+id/subs"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
     <!-- Cargando -->
     <LinearLayout
         android:id="@+id/loading"

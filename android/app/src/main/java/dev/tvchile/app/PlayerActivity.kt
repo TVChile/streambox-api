@@ -2,6 +2,7 @@ package dev.tvchile.app
 
 import android.annotation.SuppressLint
 import android.media.MediaCodecList
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -31,6 +32,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -39,6 +42,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,6 +76,7 @@ class PlayerActivity : ComponentActivity() {
 
     private lateinit var req: JSONObject
     private lateinit var video: PlayerView
+    private lateinit var subs: SubtitleView
     private lateinit var loading: View
     private lateinit var spinner: View
     private lateinit var status: TextView
@@ -110,11 +115,9 @@ class PlayerActivity : ComponentActivity() {
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         pendingProgress = null
+        // Siempre horizontal (también en equipos que no respetan el manifiesto); gira entre los dos lados horizontales
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // También bajo la cámara/muesca del celular: el video ocupa toda la pantalla
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -122,6 +125,10 @@ class PlayerActivity : ComponentActivity() {
         }
         setContentView(R.layout.activity_player)
         video = findViewById(R.id.video)
+        subs = findViewById(R.id.subs)
+        subs.setUserDefaultStyle() // tamaño y estilo de subtítulos del sistema (Accesibilidad)
+        subs.setUserDefaultTextSize()
+        video.subtitleView?.visibility = View.GONE
         loading = findViewById(R.id.loading)
         spinner = findViewById(R.id.spinner)
         status = findViewById(R.id.status)
@@ -213,6 +220,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun play(l: Link) {
         link = l
+        subs.setCues(emptyList())
         player?.release()
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(UA)
@@ -253,6 +261,18 @@ class PlayerActivity : ComponentActivity() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
                 if (isPlaying) scheduleHide() else ui.removeCallbacks(hideControls)
+            }
+
+            // Texto: sin altura ni posición fijas del archivo (quedan abajo, crecen hacia arriba). Imágenes (PGS): tal cual
+            override fun onCues(cueGroup: CueGroup) {
+                subs.setCues(cueGroup.cues.map { c ->
+                    if (c.bitmap != null) c
+                    else c.buildUpon()
+                        .setLine(Cue.DIMEN_UNSET, Cue.TYPE_UNSET).setLineAnchor(Cue.TYPE_UNSET)
+                        .setPosition(Cue.DIMEN_UNSET).setPositionAnchor(Cue.TYPE_UNSET)
+                        .setSize(Cue.DIMEN_UNSET).setVerticalType(Cue.TYPE_UNSET)
+                        .build()
+                })
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -338,12 +358,6 @@ class PlayerActivity : ComponentActivity() {
             prefs.edit().putBoolean("zoom", zoom).apply()
             applyZoom(zoom)
             scheduleHide()
-        }
-        // Con zoom el cuadro del video es más grande que la pantalla: los subtítulos se corren hacia adentro
-        video.findViewById<View>(androidx.media3.ui.R.id.exo_content_frame)?.addOnLayoutChangeListener { frame, _, _, _, _, _, _, _, _ ->
-            val dx = ((frame.width - video.width) / 2).coerceAtLeast(0)
-            val dy = ((frame.height - video.height) / 2).coerceAtLeast(0)
-            video.subtitleView?.let { if (it.paddingLeft != dx || it.paddingBottom != dy) it.setPadding(dx, dy, dx, dy) }
         }
         findViewById<View>(R.id.panelClose).setOnClickListener { closePanel() }
         seek.keyProgressIncrement = (SKIP_MS / 1000).toInt()
