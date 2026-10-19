@@ -112,7 +112,7 @@ export async function getCatalogPage(c, catalogId, page = 1) {
 
 // Inicio: primera página de cada catálogo. Se guarda entera para leer D1 una sola vez.
 export async function getHome(c, limit = 20) {
-  return c.cache.swr(`home:${limit}`, c.cfg.catalogTtl, async () => {
+  return c.cache.swr(`home2:${limit}`, c.cfg.catalogTtl, async () => {
     const list = await catalogList(c);
     const rows = await Promise.all(
       list.map(async (cat) => {
