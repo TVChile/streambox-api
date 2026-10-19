@@ -9,7 +9,7 @@
 //
 // Coste por extracción: 2 subpeticiones (embed + reproductor) + 0 reproducciones.
 
-import { tmdbGet } from './catalog.js';
+import { latinTrailer, tmdbGet } from './catalog.js';
 
 export function videoapiStatus(c) {
   return {
@@ -32,7 +32,15 @@ const TMDB_MAP_MS = 30 * 86400000;
 const mapKey = (type, imdbId) => `tmdb:${type}:${imdbId}`;
 const asMap = (type, v) => (v == null ? null : typeof v === 'object' ? v : { tmdb: v, kind: type === 'movie' ? 'movie' : 'tv' });
 
+// Títulos de videoapi.la sin id de IMDb (WWE, novelas, mucho anime): id propio "va-<tipo>-<tmdb>"
+// (ej. va-wwe-1005578). Con él se arman la ficha (TMDB + episodios de videoapi.la) y el play, sin IMDb.
+const VA_ID = /^va-(movie|tv|anime|novel|wwe)-(\d+)$/;
+export const isVideoapiId = (id) => VA_ID.test(String(id).split(':')[0]);
+const vaId = (kind, tmdb) => `va-${kind}-${tmdb}`;
+
 async function imdbToTmdb(c, type, imdbId) {
+  const va = VA_ID.exec(imdbId);
+  if (va) return { tmdb: Number(va[2]), kind: va[1] };
   if (!/^tt\d+$/.test(imdbId)) return null;
   const key = mapKey(type, imdbId);
   const cached = await c.cache.get(key);
@@ -79,7 +87,7 @@ function extractSubs(code) {
 // Devuelve { url, subs: [{url, lang}] } o null
 async function extractFromEmbed(type, { tmdb: tmdbId, kind }, season, episode) {
   const embedPath = type === 'movie'
-    ? `/e/movie/${tmdbId}`
+    ? `/e/${kind === 'wwe' ? 'wwe' : 'movie'}/${tmdbId}`
     : `/e/${kind}/${tmdbId}/${season}/${episode}`;
 
   const embedRes = await fetch(`${EMBED_BASE}${embedPath}`, {
@@ -178,7 +186,13 @@ export async function videoapiStream(c, type, id) {
 // entra al catálogo.
 const CATALOG_URL = 'https://videoapi.la/api/v1/public/catalog';
 // Tipos de videoapi -> tipo de la API (novelas y WWE: pocos y sin ficha en Cinemeta; se dejan fuera)
-const KINDS = { movie: { type: 'movie', title: 'Películas' }, tv: { type: 'series', title: 'Series' }, anime: { type: 'series', title: 'Anime' } };
+const KINDS = {
+  movie: { type: 'movie', title: 'Películas' },
+  tv: { type: 'series', title: 'Series' },
+  anime: { type: 'series', title: 'Anime' },
+  novel: { type: 'series', title: 'Novelas' },
+  wwe: { type: 'movie', title: 'WWE' },
+};
 const poster = (url) => url?.replace(/\/t\/p\/w\d+\//, '/t/p/w342/') || null;
 
 export const isVideoapiCatalog = (id) => id.startsWith('videoapi~');
@@ -198,11 +212,13 @@ async function fetchKind(c, kind, { page = 1, search = '', limit = 24, timeoutMs
   const items = (
     await Promise.all(
       (data.items || []).filter((i) => i.tmdb && i.title).slice(0, limit).map(async (i) => {
-        const ids = await tmdbGet(c, `/${kind === 'movie' ? 'movie' : 'tv'}/${i.tmdb}/external_ids`, {});
-        if (!/^tt\d+$/.test(ids?.imdb_id || '')) return null; // sin IMDb no hay ficha
-        // El anime va por /e/anime/ (no por /e/tv/): su ruta queda guardada para la verificación y el play
-        if (kind === 'anime') await c.cache.set(mapKey(type, ids.imdb_id), { tmdb: i.tmdb, kind }, TMDB_MAP_MS).catch(() => {});
-        return { type, id: ids.imdb_id, title: i.title, year: i.year || null, poster: poster(i.poster_url) };
+        const ids = await tmdbGet(c, `/${type === 'movie' ? 'movie' : 'tv'}/${i.tmdb}/external_ids`, {});
+        const imdb = /^tt\d+$/.test(ids?.imdb_id || '') ? ids.imdb_id : null;
+        // Con IMDb se junta con las demás fuentes; sin IMDb, id propio (ficha desde TMDB y videoapi.la)
+        if (!imdb) return { type, id: vaId(kind, i.tmdb), title: i.title, year: i.year || null, poster: poster(i.poster_url) };
+        // Anime, novelas y WWE no van por /e/movie/ ni /e/tv/: su ruta queda guardada para el play
+        if (kind !== 'movie' && kind !== 'tv') await c.cache.set(mapKey(type, imdb), { tmdb: i.tmdb, kind }, TMDB_MAP_MS).catch(() => {});
+        return { type, id: imdb, title: i.title, year: i.year || null, poster: poster(i.poster_url) };
       }),
     )
   ).filter(Boolean);
@@ -256,4 +272,59 @@ async function searchKinds(c, text, types, { limit, timeoutMs }) {
   const found = await Promise.allSettled(kinds.map((kind) => fetchKind(c, kind, { search: text, limit, timeoutMs })));
   // De confianza, como Nuve+ (live.js los agrega y marca sin verificar)
   return found.flatMap((r) => (r.status === 'fulfilled' ? r.value.items.map((i) => ({ ...i, trusted: true })) : []));
+}
+
+// ---------- Fichas de los títulos sin IMDb (id "va-…") ----------
+// Película/WWE: 1 consulta a TMDB (datos en latino + tráiler). Serie/novela/anime: 1 a TMDB + 1 a videoapi.la
+// (los episodios que tiene). Queda en la caché de fichas (META_TTL, 6 h) como las demás.
+const EPISODES_URL = 'https://videoapi.la/api/v1/public/catalog/episodes';
+const img = (path, size) => (path ? `https://image.tmdb.org/t/p/${size}${path}` : null);
+
+export async function videoapiDetails(c, type, id) {
+  const [, kind, tmdb] = VA_ID.exec(id) || [];
+  if (!kind) return null;
+  const tmdbType = type === 'movie' ? 'movie' : 'tv';
+  const [t, eps] = await Promise.all([
+    c.cfg.tmdbKey ? tmdbGet(c, `/${tmdbType}/${tmdb}`, { language: c.cfg.tmdbLang, append_to_response: 'videos', include_video_language: 'es' }) : null,
+    type === 'series'
+      ? fetch(`${EPISODES_URL}?type=${kind}&tmdb=${tmdb}`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(8000) })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null)
+      : null,
+  ]);
+  if (!t && !eps) throw new Error('no encontrado'); // no se guarda en caché
+  const details = {
+    id,
+    type,
+    title: t?.title || t?.name || eps?.title || '',
+    year: Number(String(t?.release_date || t?.first_air_date || '').slice(0, 4)) || null,
+    poster: img(t?.poster_path, 'w342') || eps?.poster_url || null,
+    backdrop: img(t?.backdrop_path, 'w1280'),
+    logo: null,
+    overview: t?.overview || null,
+    genres: (t?.genres || []).map((g) => g.name),
+    rating: t?.vote_average ? Math.round(t.vote_average * 10) / 10 : null,
+    runtime: t?.runtime ? `${t.runtime} min` : null,
+    cast: [],
+    directors: [],
+    trailer: latinTrailer(t?.videos),
+  };
+  if (type === 'series') {
+    // Solo los episodios que videoapi.la tiene (los que se pueden reproducir)
+    details.seasons = (eps?.seasons || [])
+      .map((s) => ({
+        number: Number(s.season ?? s.season_number ?? s.episodes?.[0]?.season),
+        episodes: (s.episodes || []).map((e) => ({
+          season: e.season,
+          episode: e.episode,
+          title: e.title || `Episodio ${e.episode}`,
+          overview: e.overview || null,
+          thumbnail: e.still_url || null,
+          released: e.air_date || null,
+        })),
+      }))
+      .filter((s) => s.number > 0 && s.episodes.length)
+      .sort((a, b) => a.number - b.number);
+  }
+  return details;
 }

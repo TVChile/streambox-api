@@ -1,7 +1,7 @@
 import { getPools } from './accounts.js';
 import { searchRow } from './enrich.js';
 import { isTrusted, trust } from './verify.js';
-import { isVideoapiCatalog, videoapiCatalogPage, videoapiCatalogs } from './videoapi.js';
+import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
 
 const PAGE_SIZE = 100; // tamaño de página de los addons
 
@@ -351,7 +351,7 @@ async function tmdbFind(c, type, id) {
 // Sin latino se queda el original en inglés de Cinemeta.
 const SUBTITLED = /subtitulad|\bv\.?o\.?s\.?e?\b/i;
 
-function latinTrailer(videos) {
+export function latinTrailer(videos) {
   const ok = (videos?.results || []).filter((v) => v.site === 'YouTube' && v.iso_639_1 === 'es' && v.iso_3166_1 !== 'ES' && /^(Trailer|Teaser)$/.test(v.type) && !SUBTITLED.test(v.name));
   ok.sort((a, b) => (b.type === 'Trailer') - (a.type === 'Trailer') || b.official - a.official);
   return ok[0] ? `https://www.youtube.com/watch?v=${ok[0].key}` : null;
@@ -430,5 +430,6 @@ async function buildDetails(c, type, id) {
 }
 
 export function getDetails(c, type, id) {
-  return c.cache.swr(`meta:es2:${type}:${id}`, c.cfg.metaTtl, () => buildDetails(c, type, id)).catch(() => null);
+  const build = isVideoapiId(id) ? () => videoapiDetails(c, type, id) : () => buildDetails(c, type, id);
+  return c.cache.swr(`meta:es2:${type}:${id}`, c.cfg.metaTtl, build).catch(() => null);
 }

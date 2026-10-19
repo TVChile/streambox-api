@@ -1,7 +1,7 @@
 import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp } from './health.js';
 import { setPlayable } from './verify.js';
-import { videoapiStream } from './videoapi.js';
+import { isVideoapiId, videoapiStream } from './videoapi.js';
 
 // ---------- Datos del stream a partir de su texto ----------
 
@@ -83,6 +83,8 @@ async function hydrate(c, list) {
 }
 
 async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
+  // Títulos propios de videoapi.la (sin IMDb): las demás fuentes no los conocen; no se les pregunta (ni se escribe)
+  if (isVideoapiId(id)) return [];
   const key = `streams:${type}:${id}`;
   if (!refresh) {
     const cached = await c.cache.get(key);
