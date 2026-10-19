@@ -151,9 +151,22 @@ export function rankByTitle(q, items) {
   const score = bestScorer(q);
   // Con todos sus nombres (index.js: _names), no solo el que se muestra: "mi pobre angelito" encuentra
   // "Home Alone" igual de bien que "Mi Angelito Favorito"
-  const best = (it) => Math.max(score(it.title), ...(it._names ? it._names.split(' | ').map(score) : []));
-  return items
-    .map((it, i) => ({ it, i, s: best(it) }))
-    .sort((a, b) => b.s - a.s || a.i - b.i)
+  const namesOf = (it) => [normalize(it.title), ...(it._names ? it._names.split(' | ') : [])].filter(Boolean);
+  const scored = items.map((it, i) => ({ it, i, names: namesOf(it), s: 0 }));
+  for (const x of scored) x.s = Math.max(...x.names.map(score));
+  // Saga: lo que empieza con un nombre del mejor resultado va junto a él, por año ("solo en casa" → Home Alone,
+  // Home Alone 2, 3, 4, The Holiday Heist… aunque las secuelas no se llamen "Solo en casa 3" en su ficha)
+  const top = scored.reduce((a, b) => (b.s > (a?.s ?? -1) ? b : a), null);
+  if (top && top.s >= 60) {
+    const family = top.names.filter((n) => n.length >= 6 && n.includes(' ')).map((n) => n.replace(/ \d+$/, ''));
+    for (const x of scored) {
+      if (x === top || !x.names.some((n) => family.some((f) => n === f || n.startsWith(`${f} `)))) continue;
+      x.saga = true;
+      x.s = Math.max(x.s, top.s - 1);
+    }
+    top.saga = true;
+  }
+  return scored
+    .sort((a, b) => b.s - a.s || (a.saga && b.saga ? (a.it.year || 9999) - (b.it.year || 9999) : 0) || a.i - b.i)
     .map((x) => x.it);
 }
