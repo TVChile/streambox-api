@@ -23,6 +23,7 @@ import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.Format
@@ -47,6 +48,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import kotlinx.coroutines.delay
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -69,6 +72,7 @@ class PlayerActivity : ComponentActivity() {
         private val VIDEOAPI_PLAYER = Regex("^https://vimeos\\.net/embed-[\\w-]+\\.html")
         private val M3U8 = Regex("https?://[^\\s\"']+\\.m3u8[^\\s\"']*")
         private const val RECONNECTS = 3 // reintentos del mismo enlace si se corta a mitad de la película
+        private const val NET_RETRIES = 6 // sin internet: reintentos con espera creciente (1, 2, 4, 8, 15, 15 s)
         private const val SKIP_MS = 10_000L
         private const val HIDE_MS = 4_000L
         private val ES = Locale("es")
@@ -96,6 +100,11 @@ class PlayerActivity : ComponentActivity() {
     private var link: Link? = null
     private var position = 0L
     private var reconnects = 0
+    private var refetched = false // ya se pidió a la API un enlace nuevo del mismo servidor (el anterior venció)
+    private var netFails = 0 // fallos seguidos por red (no son culpa del enlace: nunca cambian de servidor ni lo dan por caído)
+    private var failed = false // quedó el aviso de error: OK/play vuelve a intentar
+    private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
+    private var resumed = false // recién vuelto a la app: si el enlace falla, venció (se pide otro del mismo servidor)
     private var dragging = false
 
     private val ui = Handler(Looper.getMainLooper())
@@ -114,6 +123,11 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
+        // Android cerró la app mientras estaba en otra: se sigue donde quedó, con el mismo servidor
+        savedInstanceState?.let {
+            position = it.getLong("position", position)
+            attempt = it.getInt("attempt", attempt)
+        }
         pendingProgress = null
         // Siempre horizontal (también en equipos que no respetan el manifiesto); gira entre los dos lados horizontales
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -162,13 +176,27 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun load() {
-        showStatus(if (attempt == 0) "Cargando…" else "Probando otro servidor…")
+        failed = false
+        showStatus(if (netFails > 0) "Reconectando…" else if (attempt == 0) "Cargando…" else "Probando otro servidor…")
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { fetchLink() } }
-            result.onSuccess { l -> if (l != null) play(l) else next() }
-                .onFailure { fail(it.message ?: "No se pudo reproducir") }
+            result.onSuccess { l -> netFails = 0; if (l != null) play(l) else next() }
+                .onFailure { e ->
+                    // Sin conexión o la API tardó: se reintenta solo, esperando cada vez más
+                    if (e is IOException && netFails < NET_RETRIES) {
+                        netFails++
+                        showStatus("Reconectando…")
+                        delay(backoff())
+                        if (!isFinishing) load()
+                    } else {
+                        netFails = 0
+                        fail(if (e is IOException) "Sin conexión a internet. Pulsa OK para reintentar." else e.message ?: "No se pudo reproducir")
+                    }
+                }
         }
     }
+
+    private fun backoff() = minOf(15_000L, 1000L shl (netFails - 1).coerceAtMost(4))
 
     // El enlace de este intento (o null si no sirve). Lanza excepción si la API responde un error (ej. límite)
     private fun fetchLink(): Link? {
@@ -220,6 +248,11 @@ class PlayerActivity : ComponentActivity() {
 
     private fun play(l: Link) {
         link = l
+        // Fuera de la app (llegó un reintento mientras tanto): no suena de fondo; empieza al volver (onStart)
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            resumeOnStart = true
+            return
+        }
         subs.setCues(emptyList())
         player?.release()
         val http = DefaultHttpDataSource.Factory()
@@ -249,6 +282,8 @@ class PlayerActivity : ComponentActivity() {
                 when (state) {
                     Player.STATE_READY -> {
                         showStatus(null)
+                        netFails = 0
+                        resumed = false
                         if (p.currentPosition > 3000) reconnects = 0
                     }
                     Player.STATE_BUFFERING -> showStatus("")
@@ -280,7 +315,7 @@ class PlayerActivity : ComponentActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                onError()
+                onError(error)
             }
         })
         val item = MediaItem.Builder().setUri(l.url).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
@@ -292,23 +327,52 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // Se cortó: si ya se estaba viendo, el MISMO enlace en el mismo punto (hasta RECONNECTS veces); si no, el siguiente
-    private fun onError() {
+    // Se cortó. Sin red: se reintenta con espera creciente (nunca cambia de servidor ni da el título por caído).
+    // Si ya se estaba viendo: el MISMO enlace en el mismo punto (hasta RECONNECTS veces) y, si sigue fallando
+    // (el enlace venció), un enlace nuevo del MISMO servidor. Solo después, el siguiente servidor.
+    private fun onError(error: PlaybackException) {
         val p = player ?: return
         if (p.currentPosition > 0) position = p.currentPosition
         val l = link
-        if (l != null && position > 3000 && reconnects < RECONNECTS) {
+        if (isNetwork(error)) {
+            if (netFails < NET_RETRIES) {
+                netFails++
+                showStatus("Reconectando…")
+                lifecycleScope.launch {
+                    delay(backoff())
+                    if (!isFinishing && player === p) { if (l != null) play(l) else load() }
+                }
+            } else {
+                netFails = 0
+                player?.release()
+                player = null
+                fail("Sin conexión a internet. Pulsa OK para reintentar.")
+            }
+            return
+        }
+        if (l != null && (position > 3000 || resumed) && reconnects < RECONNECTS) {
             reconnects++
             showStatus("Reconectando…")
             play(l)
             return
         }
+        if (l != null && (position > 3000 || resumed) && !refetched) {
+            refetched = true
+            reconnects = 0
+            load()
+            return
+        }
         next()
     }
+
+    private fun isNetwork(e: PlaybackException) = e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+        e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
 
     private fun next() {
         if (alternatives > 0) {
             attempt++
             reconnects = 0
+            refetched = false
             load()
             return
         }
@@ -330,6 +394,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun fail(message: String) {
+        failed = true
         showStatus(message)
         spinner.visibility = View.GONE
         setControls(true)
@@ -405,6 +470,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun togglePlay() {
+        if (failed && player == null) return load() // OK tras un error: reintenta en el mismo punto
         val p = player ?: return
         if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
         p.playWhenReady = !p.playWhenReady
@@ -661,15 +727,39 @@ class PlayerActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         ui.post(ticker)
+        // Al volver a la app: el mismo enlace en el mismo punto (sin pedir nada a la API); si venció, onError pide
+        // uno nuevo del mismo servidor
+        if (resumeOnStart) {
+            resumeOnStart = false
+            reconnects = 0
+            refetched = false
+            netFails = 0
+            resumed = true
+            link?.let { showStatus("Cargando…"); play(it) } ?: load()
+        }
     }
 
+    // Al salir de la app se suelta el video (la conexión vencería mientras tanto) y se recuerda el punto
     override fun onStop() {
         super.onStop()
         ui.removeCallbacks(ticker)
-        player?.let { if (it.currentPosition > 0) position = it.currentPosition }
-        player?.pause()
+        player?.let {
+            if (it.currentPosition > 0) position = it.currentPosition
+            if (!isFinishing && it.playbackState != Player.STATE_ENDED) {
+                it.release()
+                player = null
+                video.player = null
+                resumeOnStart = true
+            } else it.pause()
+        }
         setControls(true)
 
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putLong("position", player?.currentPosition?.takeIf { it > 0 } ?: position)
+        outState.putInt("attempt", attempt)
     }
 
     override fun onDestroy() {
