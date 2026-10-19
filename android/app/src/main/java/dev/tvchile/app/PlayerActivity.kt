@@ -132,6 +132,10 @@ class PlayerActivity : ComponentActivity() {
         // Siempre horizontal (también en equipos que no respetan el manifiesto); gira entre los dos lados horizontales
         requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Toda la pantalla, también la franja de la cámara (en "Completa" el video queda centrado y no la toca)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -409,19 +413,25 @@ class PlayerActivity : ComponentActivity() {
         findViewById<View>(R.id.rewind).setOnClickListener { skip(-SKIP_MS) }
         findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS) }
         tracksButton.setOnClickListener { openPanel() }
-        // Por defecto se ve el cuadro entero (con franjas si la pantalla tiene otra forma). "Pantalla completa" lo
-        // agranda hasta llenarla (recorta los bordes); se recuerda. Los subtítulos siempre quedan dentro de la pantalla
+        // Imagen: "Completa" (todo el cuadro; franjas si la pantalla tiene otra forma), "Estirada" (llena la pantalla
+        // sin recortar: se ensancha un poco) o "Recortada" (llena la pantalla recortando arriba/abajo o a los lados).
+        // El botón pasa de una a otra y se recuerda. Los subtítulos van en su propia capa: siempre se ven enteros
         val prefs = getSharedPreferences("player", MODE_PRIVATE)
         val fitButton = findViewById<TextView>(R.id.fitButton)
-        fun applyZoom(zoom: Boolean) {
-            video.resizeMode = if (zoom) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-            fitButton.text = if (zoom) "Ajustar" else "Pantalla completa"
+        val modes = listOf(
+            AspectRatioFrameLayout.RESIZE_MODE_FIT to "Imagen: completa",
+            AspectRatioFrameLayout.RESIZE_MODE_FILL to "Imagen: estirada",
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Imagen: recortada",
+        )
+        fun applyMode(i: Int) {
+            video.resizeMode = modes[i].first
+            fitButton.text = modes[i].second
         }
-        applyZoom(prefs.getBoolean("zoom", false))
+        applyMode(prefs.getInt("imageMode", 0).coerceIn(modes.indices))
         fitButton.setOnClickListener {
-            val zoom = !prefs.getBoolean("zoom", false)
-            prefs.edit().putBoolean("zoom", zoom).apply()
-            applyZoom(zoom)
+            val i = (prefs.getInt("imageMode", 0) + 1) % modes.size
+            prefs.edit().putInt("imageMode", i).apply()
+            applyMode(i)
             scheduleHide()
         }
         findViewById<View>(R.id.panelClose).setOnClickListener { closePanel() }

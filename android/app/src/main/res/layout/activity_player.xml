@@ -222,7 +222,7 @@
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:paddingHorizontal="14dp"
-                    android:text="Pantalla completa"
+                    android:text="Imagen: completa"
                     android:textColor="#FFFFFF"
                     android:textSize="15sp"
                     android:textStyle="bold" />
