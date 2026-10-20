@@ -11,7 +11,7 @@ import { autoPlay, prepareLinks } from './streams.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
-import { playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
+import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
@@ -171,7 +171,7 @@ async function route(req, c) {
     const st = await statuses(c, found.results);
     const only = c.cfg.onlyPlayable;
     const trustedDisabled = disabled?.size && c.cfg.quickCheckAddons.every((id) => disabled.has(id));
-    const okAndVisible = (r) => { const s = st.get(k(r)); return s?.ok === 1 && !(trustedDisabled && s.checked === 8e15); };
+    const okAndVisible = (r) => { const s = st.get(k(r)); return s?.ok === 1 && !(trustedDisabled && onlyTrusted(s.checked)); };
     const local = { ...found, results: only ? found.results.filter(okAndVisible) : found.results };
     const pending = only ? found.results.filter((r) => !st.get(k(r))?.checked).slice(0, 20) : [];
     // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta, TMDB y las fuentes (como

@@ -28,6 +28,13 @@ export const RECHECK_MS = 7 * 24 * 3600 * 1000; // cada cuánto se vuelve a veri
 const RETRY_MS = 3600 * 1000; // "no se sabe": se reintenta en 1-2 h (al azar: no todos juntos)
 // "Verificado" para siempre: los de fuentes de confianza (la verificación periódica nunca los toma)
 const TRUSTED = 8e15;
+// De confianza y, además, revisados con las fuentes sin límite (para mostrarlos con Nuve+ apagada en Fuentes):
+// ALSO = otra fuente lo tiene; ONLY = ninguna otra; RETRY = no se supo (se reintenta, de a poco)
+const TRUSTED_ALSO = TRUSTED + 1;
+const TRUSTED_ONLY = TRUSTED + 2;
+const TRUSTED_RETRY = TRUSTED + 3;
+// Con las fuentes de confianza apagadas, se ocultan los que solo ellas tienen (o aún no se sabe)
+export const onlyTrusted = (checked) => checked >= TRUSTED && checked !== TRUSTED_ALSO;
 const MEMO_MS = 10 * 60 * 1000;
 const MEMO_MAX = 20000;
 const memo = new Map(); // "tipo:id" -> { ok, checked, at } (memoria de la instancia)
@@ -75,7 +82,7 @@ export async function playable(c, items, disabled) {
   return items.filter((i) => {
     const s = st.get(keyOf(i));
     if (!s || s.ok !== 1) return false;
-    if (trustedDisabled && s.checked === TRUSTED) return false;
+    if (trustedDisabled && onlyTrusted(s.checked)) return false;
     return true;
   });
 }
@@ -83,28 +90,45 @@ export async function playable(c, items, disabled) {
 // ---------- Guardar el estado ----------
 
 // Títulos de una fuente de confianza (catálogo o buscador de Nuve+): reproducibles sin verificar. Escribe solo
-// los que cambian (los que ya estaban marcados no gastan escrituras).
+// los que cambian (los que ya estaban marcados, también los ya revisados con otras fuentes, no gastan escrituras).
 export async function trust(c, items) {
   if (!items.length) return;
   await c.db.batch(
     items.map((i) =>
       c.db
-        .prepare('UPDATE titles SET ok = 1, checked = ? WHERE type = ? AND id = ? AND (ok != 1 OR checked != ?)')
+        .prepare('UPDATE titles SET ok = 1, checked = ? WHERE type = ? AND id = ? AND (ok != 1 OR checked < ?)')
         .bind(TRUSTED, i.type, i.id, TRUSTED),
     ),
   );
-  for (const i of items) remember(keyOf(i), 1, TRUSTED);
+  for (const i of items) {
+    const m = memo.get(keyOf(i));
+    if (!(m?.ok === 1 && m.checked >= TRUSTED)) remember(keyOf(i), 1, TRUSTED);
+  }
 }
 
 export const isTrusted = (c, poolId) => c.cfg.quickCheckAddons.includes(poolId);
 
 // Un play confirmó que funciona (ok 1) o que todos sus enlaces fallan (ok 0). Escribe solo si cambia.
-export async function setPlayable(c, type, id, ok) {
+// viaOther: lo reprodujo una fuente que no es de confianza (un título de confianza pasa a ALSO).
+export async function setPlayable(c, type, id, ok, viaOther = false) {
   const key = `${type}:${id}`;
   const now = Date.now();
   const r = await c.db.prepare('UPDATE titles SET ok = ?, checked = ? WHERE type = ? AND id = ? AND ok != ?').bind(ok, now, type, id, ok).run();
-  remember(key, ok, now);
-  return r.meta.changes > 0;
+  if (r.meta.changes > 0) {
+    remember(key, ok, now);
+    return true;
+  }
+  if (ok === 1 && viaOther) {
+    const m = memo.get(key);
+    if (m?.checked === TRUSTED_ALSO) return false; // ya marcado: ni una lectura
+    const u = await c.db
+      .prepare('UPDATE titles SET checked = ? WHERE type = ? AND id = ? AND checked >= ? AND checked != ?')
+      .bind(TRUSTED_ALSO, type, id, TRUSTED, TRUSTED_ALSO)
+      .run();
+    remember(key, 1, TRUSTED_ALSO);
+    return u.meta.changes > 0;
+  }
+  return false;
 }
 
 async function saveResults(c, results) {
@@ -113,12 +137,20 @@ async function saveResults(c, results) {
   const fresh = results.filter((r) => r.ok === 1 && r.item.title);
   if (fresh.length) await addTitles(c, fresh.map(({ item: i }) => ({ type: i.type, id: i.id, title: i.title, year: i.year ?? null, poster: i.poster ?? null })));
   const stmts = results.map(({ item, ok }) =>
-    ok === null
+    item.trusted
+      ? // De confianza: solo se anota si otra fuente lo tiene; sigue reproducible igual (no se le cambia ok)
+        c.db
+          .prepare('UPDATE titles SET checked = ? WHERE type = ? AND id = ? AND checked >= ?')
+          .bind(ok === 1 ? TRUSTED_ALSO : ok === 0 ? TRUSTED_ONLY : TRUSTED_RETRY, item.type, item.id, TRUSTED)
+      : ok === null
       ? c.db.prepare('UPDATE titles SET checked = ? WHERE type = ? AND id = ?').bind(Math.round(now - RECHECK_MS + RETRY_MS * (1 + Math.random())), item.type, item.id)
       : c.db.prepare('UPDATE titles SET ok = ?, checked = ? WHERE type = ? AND id = ?').bind(ok, now, item.type, item.id),
   );
   if (stmts.length) await c.db.batch(stmts);
-  for (const { item, ok } of results) if (ok !== null) remember(keyOf(item), ok, now);
+  for (const { item, ok } of results) {
+    if (item.trusted) remember(keyOf(item), 1, ok === 1 ? TRUSTED_ALSO : ok === 0 ? TRUSTED_ONLY : TRUSTED_RETRY);
+    else if (ok !== null) remember(keyOf(item), ok, now);
+  }
 }
 
 // ---------- Verificar ----------
@@ -224,7 +256,7 @@ export async function verifyMany(c, items, { batch = BATCH, waitMs = 0, checkMs 
       const res = await self.fetch('https://self/v1/internal/verify', {
         method: 'POST',
         headers: { 'x-internal-key': secret, 'content-type': 'application/json' },
-        body: JSON.stringify({ checkMs, items: chunk.map(({ type, id, title, year, poster }) => ({ type, id, title, year, poster })) }),
+        body: JSON.stringify({ checkMs, items: chunk.map(({ type, id, title, year, poster, trusted }) => ({ type, id, title, year, poster, trusted })) }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
@@ -245,10 +277,21 @@ export async function verifyMany(c, items, { batch = BATCH, waitMs = 0, checkMs 
 // índice: lee solo esas filas). Si no hay ninguno, 1 lectura.
 export async function verifyStep(c) {
   const due = Date.now() - RECHECK_MS;
+  const cap = BATCH * STEP_CALLS;
   const { results } = await c.db
     .prepare('SELECT type, id FROM titles WHERE checked < ? ORDER BY checked LIMIT ?')
-    .bind(due, BATCH * STEP_CALLS)
+    .bind(due, cap)
     .all();
+  // Lo que sobra del cupo: los de confianza aún no revisados con otras fuentes (una vez cada uno, por índice).
+  // Los que no se supo, de nuevo solo una vez por hora (si no, se repetirían los mismos cada 5 min)
+  if (results.length < cap) {
+    const retry = new Date().getUTCMinutes() < 5;
+    const { results: t } = await c.db
+      .prepare(`SELECT type, id FROM titles WHERE checked ${retry ? 'IN (?, ?)' : '= ?'} ORDER BY checked LIMIT ?`)
+      .bind(...(retry ? [TRUSTED, TRUSTED_RETRY] : [TRUSTED]), cap - results.length)
+      .all();
+    results.push(...t.map((r) => ({ ...r, trusted: true })));
+  }
   if (!results.length) return { skipped: 'todo verificado' };
   const done = await verifyMany(c, results);
   const n = (v) => [...done.values()].filter((x) => x === v).length;

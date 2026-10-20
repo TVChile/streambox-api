@@ -382,7 +382,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
-    if (chosen && deadKey) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1).catch(() => {}));
+    if (chosen && deadKey) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
     if (chosen) {
       const media = chosen.check?.media || null;
       return {
