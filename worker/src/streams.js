@@ -423,6 +423,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
   }
   // Todos sus enlaces probados y fallidos, con sus fuentes disponibles (no es un límite de cuentas) y habiendo
   // enlaces (una lista vacía puede ser una fuente que no respondió): el título se oculta por un tiempo
+  console.log('play sin enlace', titleKey, JSON.stringify(tried.map((s) => [s.pool.id, s.src.available, s.check?.reason || (s.check ? 'ok' : 'sin verificar')])));
   if (deadKey && attempt === 0 && tried.length && tried.every((s) => s.src.available && s.check && !s.check.ok)) {
     c.ctx.waitUntil(setPlayable(c, type, deadKey, 0).catch(() => {}));
   }
