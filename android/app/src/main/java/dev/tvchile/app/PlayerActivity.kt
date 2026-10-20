@@ -200,13 +200,14 @@ class PlayerActivity : ComponentActivity() {
 
         findViewById<TextView>(R.id.title).text = req.optString("title")
         setupControls()
+        controls.visibility = View.GONE // hasta que cargue
         showArt()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (panel.visibility == View.VISIBLE) closePanel() else finish()
             }
         })
-        showStatus("Cargando…")
+        showStatus("") // sin texto: solo el logo (o el círculo)
         load()
     }
 
@@ -220,7 +221,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun load() {
         failed = false
-        showStatus(if (netFails > 0) "Reconectando…" else if (attempt == 0) "Cargando…" else "Probando otro servidor…")
+        showStatus(if (netFails > 0) "Reconectando…" else if (attempt == 0) "" else "Probando otro servidor…")
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { fetchLink() } }
             result.onSuccess { l -> netFails = 0; apiRetries = 0; if (l != null) play(l) else next() }
@@ -641,6 +642,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun setControls(show: Boolean) {
         ui.removeCallbacks(hideControls)
+        // Mientras abre (fondo y logo) no aparecen los controles: recién cuando empieza el video (o si falla)
+        if (show && !loaded && !failed) return
         if (show) {
             if (controls.visibility != View.VISIBLE) {
                 controls.alpha = 0f
@@ -926,7 +929,7 @@ class PlayerActivity : ComponentActivity() {
             refetched = false
             netFails = 0
             resumed = true
-            link?.let { showStatus("Cargando…"); play(it) } ?: load()
+            link?.let { showStatus(""); play(it) } ?: load()
         }
     }
 
