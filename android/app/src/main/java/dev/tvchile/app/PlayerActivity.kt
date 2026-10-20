@@ -37,6 +37,9 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -296,8 +299,13 @@ class PlayerActivity : ComponentActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
-            // Arranca con 1 s de video listo (no 2,5 s) y, tras una pausa por red, con 2 s (no 5 s)
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 60_000, 1_000, 2_000).build())
+            // Arranca con 1,5 s de video listo. Tras trabarse espera 5 s (con 2 s volvía a trabarse enseguida en
+            // servidores lentos como videoapi.la) y guarda hasta 2 min por delante para aguantar baches de la red
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, 1_500, 5_000).build())
+            // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
+            // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(10_000_000).build())
+            .setTrackSelector(DefaultTrackSelector(this, AdaptiveTrackSelection.Factory(5_000, 25_000, 25_000, 0.7f)))
             .build()
         // Español primero (audio y subtítulos forzados); los demás subtítulos, solo si se eligen
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
