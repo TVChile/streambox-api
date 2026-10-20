@@ -42,29 +42,6 @@ function nearest(from, dir, list) {
   return best;
 }
 
-// Logos: algunos de metahub no son transparentes (traen fondo blanco o negro) y se ven como un recuadro. Se piden
-// directo a live.metahub.space (permite leer sus píxeles; images.metahub.space redirige sin ese permiso) y, si sus
-// esquinas son opacas, se muestra el título en texto (bad). Sin costo extra: es la misma imagen que se muestra.
-export const logoSrc = (url) => String(url).replace('://images.metahub.space/', '://live.metahub.space/');
-export function watchLogo(img, bad) {
-  img.addEventListener('error', bad, { once: true });
-  img.addEventListener('load', () => opaqueCorners(img) && bad(), { once: true });
-}
-function opaqueCorners(img) {
-  try {
-    const n = 16;
-    const c = document.createElement('canvas');
-    c.width = c.height = n;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    g.drawImage(img, 0, 0, n, n);
-    const d = g.getImageData(0, 0, n, n).data;
-    const alpha = (x, y) => d[(y * n + x) * 4 + 3];
-    return [alpha(0, 0), alpha(n - 1, 0), alpha(0, n - 1), alpha(n - 1, n - 1)].filter((a) => a > 230).length >= 3;
-  } catch {
-    return false; // no se pudo leer: se deja el logo
-  }
-}
-
 export function initTv({ getDetails, scope, onBack }) {
   document.documentElement.classList.add('tv');
   // El diseño mide 960×540 (lo que mide la web en Android TV); en navegadores de TV más grandes se agranda igual
@@ -222,9 +199,9 @@ export function initTv({ getDetails, scope, onBack }) {
 
   function head(item, logo) {
     const box = $('.tv-head', hero);
-    box.innerHTML = logo ? `<img class="tv-logo" crossorigin="anonymous" alt="${esc(item.title)}" src="${esc(logoSrc(logo))}">` : `<h1 class="tv-title">${esc(item.title)}</h1>`;
+    box.innerHTML = logo ? `<img class="tv-logo" alt="${esc(item.title)}" src="${esc(logo)}">` : `<h1 class="tv-title">${esc(item.title)}</h1>`;
     const img = $('img', box);
-    if (img) watchLogo(img, () => (box.innerHTML = `<h1 class="tv-title">${esc(item.title)}</h1>`));
+    if (img) img.onerror = () => (box.innerHTML = `<h1 class="tv-title">${esc(item.title)}</h1>`);
   }
 
   // Como NuvioTV: "Película • Aventura • 2026" y debajo "1H 35M RESTANTES • IMDb 7,0" (o la duración)
