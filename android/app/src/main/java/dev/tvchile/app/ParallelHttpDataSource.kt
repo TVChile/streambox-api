@@ -7,37 +7,129 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.FutureTask
 
 // Descarga cada trozo de un HLS (segmentos de ~10 s y hasta 7 MB en videoapi.la) en partes de CHUNK bytes por
 // varias conexiones a la vez (como los gestores de descargas). Con una sola conexión y mucha latencia (Chile ↔
-// su CDN) no se alcanza la velocidad del video y se traba; en paralelo, sí. Las listas (.m3u8) van por la
-// conexión normal (upstream). Si el servidor no acepta pedidos por partes (200 en vez de 206), se usa la
-// respuesta entera.
+// su CDN) no se alcanza la velocidad del video y se traba; en paralelo, sí. Además, mientras se ve un trozo se
+// bajan los PREFETCH siguientes (HlsPrefetcher), así la conexión nunca queda quieta entre trozo y trozo.
+// Las listas (.m3u8) van por la conexión normal (upstream) y se leen para saber qué trozo sigue. Si el servidor
+// no acepta pedidos por partes (200 en vez de 206), se usa la respuesta entera.
 @UnstableApi
 class ParallelHttpDataSource(
     private val ua: String,
     private val headers: Map<String, String>,
     private val pool: ExecutorService,
+    private val prefetcher: HlsPrefetcher,
     private val upstream: DataSource,
 ) : BaseDataSource(true) {
     companion object {
-        private const val CHUNK = 1L shl 20 // 1 MB por parte
+        const val CHUNK = 1L shl 20 // 1 MB por parte
         private const val CONNECT_MS = 15_000
         private const val READ_MS = 20_000
         private val RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
+
+        private class Part(val bytes: ByteArray, val whole: Boolean)
+
+        private fun fetchRetry(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): ByteArray =
+            try {
+                fetch(s, ua, headers, from, to).first.bytes
+            } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                throw e
+            } catch (e: IOException) {
+                fetch(s, ua, headers, from, to).first.bytes // un corte en una parte: se reintenta una vez
+            }
+
+        // Una parte [from, to]. Devuelve los bytes y el tamaño total del archivo (o -1 si no se sabe)
+        private fun fetch(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Pair<Part, Long> {
+            val conn = try {
+                (URL(s.uri.toString()).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = CONNECT_MS
+                    readTimeout = READ_MS
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", ua)
+                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                    s.httpRequestHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+                    setRequestProperty("Range", "bytes=$from-$to")
+                }
+            } catch (e: IOException) {
+                throw HttpDataSource.HttpDataSourceException.createForIOException(e, s, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
+            }
+            try {
+                val code = conn.responseCode
+                if (code != 200 && code != 206) {
+                    val body = runCatching { conn.errorStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
+                    throw HttpDataSource.InvalidResponseCodeException(code, conn.responseMessage, null, conn.headerFields, s, body)
+                }
+                val bytes = conn.inputStream.use { it.readBytes() }
+                if (code == 200) {
+                    // Sin pedidos por partes: vino el archivo entero
+                    val skip = from.coerceAtMost(bytes.size.toLong()).toInt()
+                    return Part(bytes.copyOfRange(skip, bytes.size), true) to bytes.size.toLong()
+                }
+                val total = RANGE.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues?.get(3)?.toLongOrNull() ?: -1L
+                return Part(bytes, false) to total
+            } catch (e: HttpDataSource.HttpDataSourceException) {
+                throw e
+            } catch (e: IOException) {
+                throw HttpDataSource.HttpDataSourceException.createForIOException(e, s, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
+            } finally {
+                conn.disconnect()
+            }
+        }
+
+        // Las partes de [start, start+length) (length C.LENGTH_UNSET: hasta el final): la 1.ª ya bajada (dice el
+        // tamaño) y las demás en camino por el pool. Devuelve las partes y cuántos bytes son en total
+        private fun plan(s: DataSpec, ua: String, headers: Map<String, String>, pool: ExecutorService): Pair<List<Future<ByteArray>>, Long> {
+            val start = s.position
+            val wanted = s.length
+            val firstEnd = if (wanted != C.LENGTH_UNSET.toLong()) minOf(start + wanted - 1, start + CHUNK - 1) else start + CHUNK - 1
+            val (first, total) = fetch(s, ua, headers, start, firstEnd)
+            val end = when {
+                first.whole -> start + first.bytes.size - 1
+                wanted != C.LENGTH_UNSET.toLong() -> start + wanted - 1
+                total > 0 -> total - 1
+                else -> start + first.bytes.size - 1
+            }
+            val list = mutableListOf<Future<ByteArray>>(FutureTask(Callable { first.bytes }).also { it.run() })
+            var from = start + first.bytes.size
+            while (from <= end) {
+                val a = from
+                val b = minOf(end, from + CHUNK - 1)
+                list += pool.submit(Callable { fetchRetry(s, ua, headers, a, b) })
+                from = b + 1
+            }
+            return list to (end - start + 1)
+        }
+
+        // Un trozo entero (para bajarlo por adelantado)
+        fun downloadWhole(url: String, ua: String, headers: Map<String, String>, pool: ExecutorService): ByteArray {
+            val (parts, size) = plan(DataSpec(Uri.parse(url)), ua, headers, pool)
+            val out = ByteArrayOutputStream(size.toInt().coerceAtLeast(0))
+            try {
+                for (p in parts) out.write(p.get())
+            } catch (e: ExecutionException) {
+                parts.forEach { it.cancel(true) }
+                throw e.cause as? IOException ?: IOException(e.cause)
+            }
+            return out.toByteArray()
+        }
     }
 
     private var spec: DataSpec? = null
     private var delegate: DataSource? = null
+    private var playlist: ByteArrayOutputStream? = null // la lista que se está leyendo (para el prefetch)
     private var parts: List<Future<ByteArray>> = emptyList()
     private var cur: ByteArray? = null
     private var curIdx = 0
@@ -49,38 +141,36 @@ class ParallelHttpDataSource(
         val path = dataSpec.uri.path.orEmpty()
         if (path.endsWith(".m3u8") || dataSpec.uri.scheme?.startsWith("http") != true) {
             delegate = upstream
+            spec = dataSpec
+            if (path.endsWith(".m3u8")) playlist = ByteArrayOutputStream()
             return upstream.open(dataSpec)
         }
         spec = dataSpec
         transferInitializing(dataSpec)
-        val start = dataSpec.position
-        val wanted = dataSpec.length
-        val firstEnd = if (wanted != C.LENGTH_UNSET.toLong()) minOf(start + wanted - 1, start + CHUNK - 1) else start + CHUNK - 1
-        // 1.ª parte (a la vez dice el tamaño total)
-        val (first, total) = fetch(dataSpec, start, firstEnd)
-        val end = when {
-            first.whole -> start + first.bytes.size - 1
-            wanted != C.LENGTH_UNSET.toLong() -> start + wanted - 1
-            total > 0 -> total - 1
-            else -> start + first.bytes.size - 1
+        val url = dataSpec.uri.toString()
+        val whole = dataSpec.position == 0L && dataSpec.length == C.LENGTH_UNSET.toLong()
+        // ¿Ya se bajó por adelantado?
+        val ready = if (whole) prefetcher.take(url) else null
+        if (ready != null) {
+            parts = listOf(ready)
+            remaining = Long.MAX_VALUE // se sabe al leerlo
+        } else {
+            val (list, size) = plan(dataSpec, ua, headers, pool)
+            parts = list
+            remaining = size
         }
-        val list = mutableListOf<Future<ByteArray>>(FutureTask(Callable { first.bytes }).also { it.run() })
-        var from = start + first.bytes.size
-        while (from <= end) {
-            val a = from
-            val b = minOf(end, from + CHUNK - 1)
-            list += pool.submit(Callable { fetchRetry(dataSpec, a, b) })
-            from = b + 1
-        }
-        parts = list
-        remaining = end - start + 1
+        if (whole) prefetcher.after(url) { u -> downloadWhole(u, ua, headers, pool) }
         started = true
         transferStarted(dataSpec)
-        return remaining
+        return if (ready != null) C.LENGTH_UNSET.toLong() else remaining
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        delegate?.let { return it.read(buffer, offset, length) }
+        delegate?.let {
+            val n = it.read(buffer, offset, length)
+            if (n > 0) playlist?.write(buffer, offset, n)
+            return n
+        }
         if (length == 0) return 0
         if (remaining <= 0) return C.RESULT_END_OF_INPUT
         var c = cur
@@ -113,6 +203,10 @@ class ParallelHttpDataSource(
     override fun close() {
         delegate?.let {
             delegate = null
+            val pl = playlist
+            playlist = null
+            spec?.let { s -> pl?.let { b -> prefetcher.onPlaylist(s.uri.toString(), b.toString(Charsets.UTF_8.name())) } }
+            spec = null
             it.close()
             return
         }
@@ -127,53 +221,47 @@ class ParallelHttpDataSource(
         }
         spec = null
     }
+}
 
-    private class Part(val bytes: ByteArray, val whole: Boolean)
+// Trozos bajados por adelantado: con las listas de trozos (.m3u8) leídas, al pedir un trozo se empiezan a bajar
+// los PREFETCH siguientes. Se guardan como mucho MAX_READY (≈ 7 MB cada uno en videoapi.la).
+class HlsPrefetcher {
+    companion object {
+        private const val PREFETCH = 2
+        private const val MAX_READY = 4
+    }
 
-    private fun fetchRetry(s: DataSpec, from: Long, to: Long): ByteArray =
-        try {
-            fetch(s, from, to).first.bytes
-        } catch (e: HttpDataSource.InvalidResponseCodeException) {
-            throw e
-        } catch (e: IOException) {
-            fetch(s, from, to).first.bytes // un corte en una parte: se reintenta una vez
-        }
+    private val playlists = ConcurrentHashMap<String, List<String>>()
+    private val ready = LinkedHashMap<String, Future<ByteArray>>()
+    private val coordinator = Executors.newCachedThreadPool()
 
-    // Una parte [from, to]. Devuelve los bytes y el tamaño total del archivo (o -1 si no se sabe)
-    private fun fetch(s: DataSpec, from: Long, to: Long): Pair<Part, Long> {
-        val conn = try {
-            (URL(s.uri.toString()).openConnection() as HttpURLConnection).apply {
-                connectTimeout = CONNECT_MS
-                readTimeout = READ_MS
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", ua)
-                headers.forEach { (k, v) -> setRequestProperty(k, v) }
-                s.httpRequestHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
-                setRequestProperty("Range", "bytes=$from-$to")
+    fun onPlaylist(uri: String, text: String) {
+        if (!text.contains("#EXTINF")) return // lista maestra (calidades): no tiene trozos
+        val base = runCatching { URL(uri) }.getOrNull() ?: return
+        playlists[uri] = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+            .mapNotNull { runCatching { URL(base, it).toString() }.getOrNull() }.toList()
+    }
+
+    fun take(url: String): Future<ByteArray>? = synchronized(ready) { ready.remove(url) }?.takeUnless { it.isCancelled }
+
+    fun after(url: String, download: (String) -> ByteArray) {
+        val list = playlists.values.firstOrNull { it.contains(url) } ?: return
+        val i = list.indexOf(url)
+        synchronized(ready) {
+            for (next in list.drop(i + 1).take(PREFETCH)) {
+                if (ready.containsKey(next)) continue
+                ready[next] = coordinator.submit(Callable { download(next) })
             }
-        } catch (e: IOException) {
-            throw HttpDataSource.HttpDataSourceException.createForIOException(e, s, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
+            // Lo más viejo (por ej. tras saltar a otro punto) se descarta
+            while (ready.size > MAX_READY) {
+                val oldest = ready.keys.first()
+                ready.remove(oldest)?.cancel(true)
+            }
         }
-        try {
-            val code = conn.responseCode
-            if (code != 200 && code != 206) {
-                val body = runCatching { conn.errorStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
-                throw HttpDataSource.InvalidResponseCodeException(code, conn.responseMessage, null, conn.headerFields, s, body)
-            }
-            val bytes = conn.inputStream.use { it.readBytes() }
-            if (code == 200) {
-                // Sin pedidos por partes: vino el archivo entero
-                val skip = from.coerceAtMost(bytes.size.toLong()).toInt()
-                return Part(bytes.copyOfRange(skip, bytes.size), true) to bytes.size.toLong()
-            }
-            val total = RANGE.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues?.get(3)?.toLongOrNull() ?: -1L
-            return Part(bytes, false) to total
-        } catch (e: HttpDataSource.HttpDataSourceException) {
-            throw e
-        } catch (e: IOException) {
-            throw HttpDataSource.HttpDataSourceException.createForIOException(e, s, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
-        } finally {
-            conn.disconnect()
-        }
+    }
+
+    fun shutdown() {
+        coordinator.shutdownNow()
+        synchronized(ready) { ready.values.forEach { it.cancel(true) }; ready.clear() }
     }
 }

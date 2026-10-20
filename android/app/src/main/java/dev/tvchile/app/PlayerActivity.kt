@@ -122,7 +122,8 @@ class PlayerActivity : ComponentActivity() {
     private var dragging = false
 
     private val ui = Handler(Looper.getMainLooper())
-    private val downloads = Executors.newFixedThreadPool(4) // conexiones a la vez para los trozos de un HLS
+    private val downloads = Executors.newFixedThreadPool(6) // conexiones a la vez para los trozos de un HLS
+    private var prefetcher = HlsPrefetcher() // trozos siguientes bajados por adelantado (uno nuevo por enlace)
     private val hideControls = Runnable { setControls(false) }
     private val hideHint = Runnable { seekHint.visibility = View.GONE }
     private val ticker = object : Runnable {
@@ -291,6 +292,8 @@ class PlayerActivity : ComponentActivity() {
         audioPicked = false
         subs.setCues(emptyList())
         player?.release()
+        prefetcher.shutdown()
+        prefetcher = HlsPrefetcher()
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(l.ua)
             .setAllowCrossProtocolRedirects(true)
@@ -302,9 +305,9 @@ class PlayerActivity : ComponentActivity() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(this, renderers)
-            // HLS (videoapi.la y otros): cada trozo se baja por 4 conexiones a la vez (ParallelHttpDataSource)
+            // HLS (videoapi.la y otros): cada trozo por 6 conexiones a la vez y los 2 siguientes por adelantado
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
-                if (l.hls) DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, http.createDataSource()) } else http,
+                if (l.hls) DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) } else http,
             ))
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
@@ -862,6 +865,7 @@ class PlayerActivity : ComponentActivity() {
         ui.removeCallbacksAndMessages(null)
         player?.release()
         player = null
+        prefetcher.shutdown()
         downloads.shutdownNow()
         super.onDestroy()
     }
