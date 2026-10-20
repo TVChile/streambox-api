@@ -316,8 +316,10 @@ function preferredAudio(tracks) {
 }
 
 // Primero lo que el dispositivo puede reproducir, sin pasar de su calidad máxima (maxq) y que su red
-// aguanta; luego la mejor fuente (el orden de SOURCES y después SOURCES_EXTRA: Nuve+ antes que
-// Addon Latam), luego mejor calidad, luego verificado y rápido. Si la mejor fuente no puede (cuentas
+// aguanta; luego la MEJOR CALIDAD (pedido del usuario, 20-10: siempre la mejor), y a igual calidad la mejor
+// fuente (el orden de SOURCES y después SOURCES_EXTRA: Nuve+ antes que Addon Latam), luego verificado y
+// rápido. videoapi.la (máx. 720p, last) siempre al final; en la web, a igual todo lo anterior, https antes
+// que la calidad (un http necesita el proxy, caro: regla 13b). Si la mejor fuente no puede (cuentas
 // en límite, enlace caído), se pasa sola a la siguiente.
 // kbps: velocidad medida por el cliente. Se prefiere lo que su red puede reproducir sin trabarse
 // (tasa de bits medida al verificar o estimada por el tamaño del archivo, con 25 % de margen).
@@ -341,9 +343,10 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
       playable(b) - playable(a) ||
       fits(b) - fits(a) ||
       flows(b) - flows(a) ||
-      priority(a) - priority(b) ||
+      Number(Boolean(a.last)) - Number(Boolean(b.last)) ||
       secure(b) - secure(a) ||
       b.info.quality - a.info.quality ||
+      priority(a) - priority(b) ||
       Number(Boolean(b.check?.ok)) - Number(Boolean(a.check?.ok)) ||
       (a.check?.latencyMs ?? 1e9) - (b.check?.latencyMs ?? 1e9),
   );

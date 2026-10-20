@@ -228,7 +228,10 @@ class PlayerActivity : ComponentActivity() {
 
     // El enlace de este intento (o null si no sirve). Lanza excepción si la API responde un error (ej. límite)
     private fun fetchLink(): Link? {
-        val q = StringBuilder("?attempt=$attempt&maxq=${maxQuality()}&codecs=${codecs()}")
+        val maxq = maxQuality()
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}")
+        // Pantalla 4K: los códecs que el equipo decodifica en 4K (sin esto la API nunca elige 4K)
+        if (maxq >= 2160) uhdCodecs().takeIf { it.isNotEmpty() }?.let { q.append("&uhd=").append(it) }
         req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(URLEncoder.encode(it, "UTF-8")) }
         req.optString("disabled").takeIf { it.isNotEmpty() }?.let { q.append("&disabled=").append(URLEncoder.encode(it, "UTF-8")) }
         val (code, body) = httpGet(apiUrl("play") + q)
@@ -310,6 +313,8 @@ class PlayerActivity : ComponentActivity() {
         // Español primero (audio y subtítulos forzados); los demás subtítulos, solo si se eligen
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguages("es-419", "es", "spa")
+            // Siempre la mejor calidad del enlace (HLS con varias): no baja a una peor para ahorrar datos
+            .setForceHighestSupportedBitrate(true)
             .setPreferredTextLanguages("es-419", "es", "spa")
             .build()
         p.addListener(object : Player.Listener {
@@ -769,6 +774,16 @@ class PlayerActivity : ComponentActivity() {
     private fun has(mime: String) = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
         !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
     }
+
+    // Códecs con un decodificador que soporta 3840×2160 a 30 cuadros
+    private fun uhdCodecs(): String = listOf(MimeTypes.VIDEO_H264 to "h264", MimeTypes.VIDEO_H265 to "h265", MimeTypes.VIDEO_AV1 to "av1")
+        .filter { (mime, _) ->
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                !info.isEncoder && info.supportedTypes.any { it.equals(mime, true) } &&
+                    runCatching { info.getCapabilitiesForType(mime).videoCapabilities?.areSizeAndRateSupported(3840, 2160, 30.0) == true }.getOrDefault(false)
+            }
+        }
+        .joinToString(",") { it.second }
 
     private fun codecs(): String = listOfNotNull(
         "h264".takeIf { has(MimeTypes.VIDEO_H264) },
