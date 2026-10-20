@@ -90,6 +90,10 @@ class PlayerActivity : ComponentActivity() {
         private const val HIDE_MS = 4_000L
         private val ES = Locale("es")
         private val SPANISH = Regex("espa|spanish|latin|castell")
+        private val ENGLISH = Regex("english|ingl[eé]s")
+        private val FORCED = Regex("forced|forzad", RegexOption.IGNORE_CASE)
+        // Nombres de fuentes que algunas meten en el nombre de TODAS sus pistas (no dicen nada del idioma)
+        private val SOURCE_TAGS = Regex("latino ?streams|latinostream", RegexOption.IGNORE_CASE)
         private val BRACKETS = Regex("""\[[^\]]*\]""")
         private val CASTILIAN = Regex("castell|españa|espana|spain|castilian|es-es|ib[ée]ric")
         private val LATINO = Regex("lat|419|m[ée]x|-mx|-us|am[ée]rica")
@@ -353,7 +357,6 @@ class PlayerActivity : ComponentActivity() {
             .setPreferredAudioLanguages("es-419", "es", "spa")
             // Siempre la mejor calidad del enlace (HLS con varias): no baja a una peor para ahorrar datos
             .setForceHighestSupportedBitrate(true)
-            .setPreferredTextLanguages("es-419", "es", "spa")
             .build()
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -792,29 +795,90 @@ class PlayerActivity : ComponentActivity() {
         val text = groups.filter { it.type == C.TRACK_TYPE_TEXT }
         val params = p?.trackSelectionParameters
 
+        val audioNames = Uniq()
         var n = 0
         for (g in audio) for (i in 0 until g.length) {
             n++
             val f = g.getTrackFormat(i)
             val ok = g.isTrackSupported(i)
-            addRow(audioList, audioLabel(f, n), detail(f, ok), g.isTrackSelected(i), ok) { userAudio = f; select(g, i) }
+            val name = audioNames.of(trackName(f) ?: "Audio $n")
+            addRow(audioList, name, if (ok) channelBadge(f) else "No compatible", g.isTrackSelected(i), ok) { userAudio = f; select(g, i) }
         }
         if (n == 0) addRow(audioList, "Sin pistas de audio", null, false, false) {}
 
+        // Los forzados (solo carteles y frases en otro idioma: casi vacíos) no se listan; el reproductor los pone
+        // solo cuando corresponden al idioma del audio, como Netflix
         val subsOff = params?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true ||
-            text.none { g -> (0 until g.length).any { g.isTrackSelected(it) } }
+            text.none { g -> (0 until g.length).any { g.isTrackSelected(it) && !isForced(g.getTrackFormat(it)) } }
         addRow(subsList, "Desactivados", null, subsOff, true) {
             player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
         }
+        val subNames = Uniq()
         n = 0
         for (g in text) for (i in 0 until g.length) {
-            n++
             val f = g.getTrackFormat(i)
+            if (isForced(f)) continue
+            n++
             val ok = g.isTrackSupported(i)
-            var name = language(f) ?: "Subtítulos $n"
-            if ((f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0) name += " (forzados)"
-            addRow(subsList, name, detail(f, ok), !subsOff && g.isTrackSelected(i), ok) { select(g, i) }
+            val name = subNames.of(trackName(f) ?: "Subtítulos $n")
+            addRow(subsList, name, if (ok) null else "No compatible", !subsOff && g.isTrackSelected(i), ok) { select(g, i) }
         }
+    }
+
+    private fun isForced(f: Format) = (f.selectionFlags and C.SELECTION_FLAG_FORCED) != 0 || FORCED.containsMatchIn(f.label.orEmpty())
+
+    // Nombres repetidos: "Inglés", "Inglés 2"…
+    private class Uniq {
+        private val seen = mutableMapOf<String, Int>()
+        fun of(name: String): String {
+            val k = (seen[name] ?: 0) + 1
+            seen[name] = k
+            return if (k == 1) name else "$name $k"
+        }
+    }
+
+    // Nombre limpio de una pista: "Español (Latinoamérica)", "Inglés · CC"… Del código de idioma del archivo (o, si
+    // no lo trae, de su nombre) y solo lo que el nombre dice de verdad (región, CC, comentarios); nunca las
+    // etiquetas de la fuente ("[LatinoStreams]", "Track 1"…)
+    private fun trackName(f: Format): String? {
+        val label = f.label.orEmpty().replace(BRACKETS, " ").replace(SOURCE_TAGS, " ").lowercase(Locale.ROOT)
+        val all = f.label.orEmpty().lowercase(Locale.ROOT)
+        val lang = f.language?.lowercase(Locale.ROOT)?.takeUnless { it.isBlank() || it == "und" || it == C.LANGUAGE_UNDETERMINED }
+            ?: when {
+                SPANISH.containsMatchIn(label) -> "es"
+                ENGLISH.containsMatchIn(label) -> "en"
+                Regex("portugu|brasil").containsMatchIn(label) -> "pt"
+                Regex("fran[cç]|french").containsMatchIn(label) -> "fr"
+                Regex("italian").containsMatchIn(label) -> "it"
+                Regex("japon|japanese").containsMatchIn(label) -> "ja"
+                else -> null
+            }
+            ?: return null
+        val iso = Locale.forLanguageTag(lang).language.ifEmpty { lang.substringBefore('-') }
+        val base = Locale(iso).getDisplayLanguage(ES)
+            .takeIf { it.isNotBlank() && !it.equals(iso, true) && !it.equals(lang, true) }
+            ?.replaceFirstChar { it.titlecase(ES) } ?: return null
+        val code = "$lang $label"
+        val region = when {
+            iso == "es" && CASTILIAN.containsMatchIn(code) -> "España"
+            iso == "es" && LATINO.containsMatchIn(code) -> "Latinoamérica"
+            iso == "pt" && Regex("""\bbr\b|brasil|brazil|pt-br""").containsMatchIn(code) -> "Brasil"
+            else -> null
+        }
+        val extras = listOfNotNull(
+            "CC".takeIf { Regex("""\b(cc|sdh)\b""").containsMatchIn(all) },
+            "Comentarios".takeIf { Regex("comentario|commentary").containsMatchIn(label) },
+            "Audiodescripción".takeIf { Regex("descrip|audio description").containsMatchIn(label) },
+        )
+        return (if (region != null) "$base ($region)" else base) + extras.joinToString("") { " · $it" }
+    }
+
+    // Etiqueta de canales: solo lo que suma (5.1, 7.1, Atmos); estéreo y mono no llevan
+    private fun channelBadge(f: Format): String? = when {
+        f.sampleMimeType == MimeTypes.AUDIO_E_AC3_JOC -> "Atmos"
+        f.channelCount >= 8 -> "7.1"
+        f.channelCount >= 6 -> "5.1"
+        else -> null
     }
 
     // Audio por defecto: Español Latino; si no hay, español; si no, castellano. El elegido a mano tiene prioridad
@@ -841,7 +905,7 @@ class PlayerActivity : ComponentActivity() {
         val lang = f.language.orEmpty().lowercase(Locale.ROOT).takeUnless { it == "und" || it == C.LANGUAGE_UNDETERMINED }.orEmpty()
         // Sin lo que va entre corchetes: es la etiqueta de la fuente ("[LatinoStreams]" en TODAS sus pistas, también
         // en la de inglés), no el idioma
-        val label = f.label.orEmpty().replace(BRACKETS, " ").lowercase(Locale.ROOT)
+        val label = f.label.orEmpty().replace(BRACKETS, " ").replace(SOURCE_TAGS, " ").lowercase(Locale.ROOT)
         // El código de idioma del archivo manda; el nombre solo si no lo trae
         val spanish = if (lang.isNotEmpty()) lang.startsWith("es") || lang.startsWith("spa") else SPANISH.containsMatchIn(label)
         if (!spanish) return 0
@@ -858,16 +922,11 @@ class PlayerActivity : ComponentActivity() {
             .build()
     }
 
-    private fun addRow(list: LinearLayout, title: String, sub: String?, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-        val dp = { v: Int -> TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt() }
-        val row = TextView(this).apply {
-            text = if (sub != null) "$title\n$sub" else title
-            setTextColor(if (selected) 0xFFFFFFFF.toInt() else 0xFFB3B3B3.toInt())
-            textSize = 17f
-            if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setCompoundDrawablesRelativeWithIntrinsicBounds(if (selected) R.drawable.ic_check else 0, 0, 0, 0)
-            compoundDrawablePadding = dp(12)
-            setPaddingRelative(if (selected) dp(8) else dp(44), dp(10), dp(12), dp(10))
+    private fun addRow(list: LinearLayout, title: String, badge: String?, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(dp(12), dp(12), dp(14), dp(12))
             background = getDrawable(R.drawable.pill_bg)
             isFocusable = true
             isClickable = true
@@ -878,54 +937,32 @@ class PlayerActivity : ComponentActivity() {
                 ui.postDelayed({ if (panel.visibility == View.VISIBLE) buildPanel() }, 150)
             }
         }
+        row.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_check)
+            visibility = if (selected) View.VISIBLE else View.INVISIBLE
+        }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(12) })
+        row.addView(TextView(this).apply {
+            text = title
+            textSize = 17f
+            setTextColor(if (selected) 0xFFFFFFFF.toInt() else 0xFFC4C4C4.toInt())
+            if (selected) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        if (badge != null) row.addView(TextView(this).apply {
+            text = badge
+            textSize = 11f
+            letterSpacing = 0.04f
+            setTextColor(0xD9FFFFFF.toInt())
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            background = getDrawable(R.drawable.badge_bg)
+            setPadding(dp(6), dp(1), dp(6), dp(2))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(10) })
         list.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) })
     }
 
-    // "Español (Latinoamérica)", "Inglés"… (y el nombre de la pista si dice algo más, ej. "Castellano", "Comentarios")
-    private fun language(f: Format): String? {
-        val lang = f.language?.takeIf { it.isNotBlank() && it != "und" && it != C.LANGUAGE_UNDETERMINED }
-        val name = lang?.let { Locale.forLanguageTag(it).getDisplayName(ES).takeIf { n -> n.isNotBlank() && !n.equals(it, true) } }
-            ?.replaceFirstChar { it.titlecase(ES) }
-        val label = f.label?.trim()?.takeIf { it.isNotEmpty() }
-        return when {
-            name == null -> label
-            label == null || label.contains(name, true) || name.contains(label, true) -> name
-            else -> "$name · $label"
-        }
-    }
 
-    private fun audioLabel(f: Format, n: Int) = language(f) ?: "Audio $n"
 
-    // "Dolby Digital Plus · 5.1" (y si el equipo no lo reproduce, se avisa)
-    private fun detail(f: Format, supported: Boolean): String? {
-        val codec = when (f.sampleMimeType) {
-            MimeTypes.AUDIO_AC3 -> "Dolby Digital"
-            MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Digital Plus"
-            MimeTypes.AUDIO_AC4 -> "Dolby AC-4"
-            MimeTypes.AUDIO_TRUEHD -> "Dolby TrueHD"
-            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
-            MimeTypes.AUDIO_AAC -> "AAC"
-            MimeTypes.AUDIO_OPUS -> "Opus"
-            MimeTypes.AUDIO_VORBIS -> "Vorbis"
-            MimeTypes.AUDIO_MPEG, MimeTypes.AUDIO_MPEG_L2 -> "MP3"
-            MimeTypes.AUDIO_FLAC -> "FLAC"
-            MimeTypes.TEXT_SSA -> "ASS"
-            MimeTypes.APPLICATION_SUBRIP, MimeTypes.TEXT_UNKNOWN -> null
-            MimeTypes.APPLICATION_PGS -> "Imagen (PGS)"
-            MimeTypes.APPLICATION_VOBSUB -> "Imagen (VobSub)"
-            else -> null
-        }
-        val channels = when (f.channelCount) {
-            1 -> "Mono"
-            2 -> "Estéreo"
-            6 -> "5.1"
-            8 -> "7.1"
-            Format.NO_VALUE -> null
-            else -> "${f.channelCount} canales"
-        }
-        val parts = listOfNotNull(codec, channels, "no compatible con este equipo".takeIf { !supported })
-        return parts.joinToString(" · ").ifEmpty { null }
-    }
 
     // ---------- Lo que este equipo reproduce (la API elige un enlace compatible) ----------
 

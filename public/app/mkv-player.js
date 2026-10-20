@@ -58,7 +58,7 @@ export function normLang(l) {
 function variant(t) {
   // Sin lo que va entre corchetes: es la etiqueta de la fuente ("[LatinoStreams]" en TODAS sus pistas, también
   // en las de inglés o España), no el idioma
-  const text = `${t.lang || ''} ${t.title || t.name || ''}`.replace(/\[[^\]]*\]/g, ' ').toLowerCase();
+  const text = `${t.lang || ''} ${t.title || t.name || ''}`.replace(/\[[^\]]*\]|latino ?streams?/gi, ' ').toLowerCase();
   if (/latin|latam|\blat\b|m[eé]x|419|es-(mx|la|us|ar|cl|co)/.test(text)) return 'lat';
   if (/castell|espa[nñ]a|\bcast\b|es-es|spain|europe/.test(text)) return 'cast';
   return '';
@@ -69,7 +69,7 @@ function variant(t) {
 function langOf(t) {
   const code = normLang(t.lang);
   if (code) return code;
-  const name = String(t.title || t.name || '').replace(/\[[^\]]*\]/g, ' ').toLowerCase();
+  const name = String(t.title || t.name || '').replace(/\[[^\]]*\]|latino ?streams?/gi, ' ').toLowerCase();
   if (/espa[nñ]ol|spanish|latino|castellano/.test(name)) return 'es';
   if (/english|ingl[eé]s/.test(name)) return 'en';
   return '';
@@ -268,13 +268,22 @@ const ts = (lo, hi) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let deviceSeq = 0;
 
+// Nombre limpio, como la app: "Español (Latinoamérica)", "Inglés · CC", "… · 5.1". Del código de idioma (o, si no lo
+// trae, del nombre) y solo lo que el nombre dice de verdad; nunca las etiquetas de la fuente ("[LatinoStreams]"…)
+const SOURCE_TAGS = /\[[^\]]*\]|latino ?streams?/gi;
 function trackLabel(t, all) {
-  // Sin idioma ("und") ni nombre: "Audio 1", "Audio 2"… (no "UND")
-  const lang = /^(und|unk|mis|zxx)$/i.test(t.lang || '') ? '' : t.lang;
-  const base = t.title && !/^(track|audio)\s*\d*$/i.test(t.title) ? t.title : LANG_NAMES[lang?.toLowerCase()] || (lang ? lang.toUpperCase() : `Audio ${all.indexOf(t) + 1}`);
-  const sameLang = all.filter((x) => x.lang === t.lang).length > 1;
-  const ch = t.channels >= 6 ? '5.1' : t.channels === 2 ? 'Estéreo' : t.channels === 1 ? 'Mono' : `${t.channels} canales`;
-  return sameLang || t.channels >= 6 ? `${base} (${ch})` : base;
+  const raw = String(t.title || t.name || '');
+  const clean = raw.replace(SOURCE_TAGS, ' ').toLowerCase();
+  const code = langOf(t);
+  let base = LANG_NAMES[code] || (code ? code.toUpperCase() : `Audio ${all.indexOf(t) + 1}`);
+  if (code === 'es') {
+    const v = variant(t);
+    if (v === 'lat') base = 'Español (Latinoamérica)';
+    else if (v === 'cast') base = 'Español (España)';
+  }
+  const extras = [/\b(cc|sdh)\b/i.test(raw) && 'CC', /comentario|commentary/.test(clean) && 'Comentarios'].filter(Boolean);
+  const ch = t.channels >= 8 ? '7.1' : t.channels >= 6 ? '5.1' : '';
+  return [base, ...extras, ch].filter(Boolean).join(' · ');
 }
 
 // ---------- Motor ----------
