@@ -68,6 +68,7 @@ class PlayerActivity : ComponentActivity() {
         // web (Continuar viendo). Se escribe en onPause, que ocurre ANTES de MainActivity.onResume (onStop, después)
         @Volatile var pendingProgress: String? = null
         private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"
+        private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"
         private val VIDEOAPI_PLAYER = Regex("^https://vimeos\\.net/embed-[\\w-]+\\.html")
         private val M3U8 = Regex("https?://[^\\s\"']+\\.m3u8[^\\s\"']*")
         private const val RECONNECTS = 3 // reintentos del mismo enlace si se corta a mitad de la película
@@ -105,6 +106,8 @@ class PlayerActivity : ComponentActivity() {
     private var refetched = false // ya se pidió a la API un enlace nuevo del mismo servidor (el anterior venció)
     private var netFails = 0 // fallos seguidos por red (no son culpa del enlace: nunca cambian de servidor ni lo dan por caído)
     private var failed = false // quedó el aviso de error: OK/play vuelve a intentar
+    private var extractFailed = false // no se pudo sacar el enlace de videoapi.la (red): no es motivo para darlo por caído
+    private var apiRetries = 0 // la API dijo "no hay enlace" (videoapi.la tardó): se reintenta antes de rendirse
     private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
     private var started = false // la pantalla está visible (entre onStart y onStop). Lifecycle aún dice CREATED
                                 // DENTRO de onStart: por eso al volver se quedaba cargando para siempre
@@ -123,7 +126,11 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>)
+    // ua: el agente con que se pide el video. Los enlaces "atados" de videoapi.la (i=0.3) solo responden al MISMO
+    // agente con que se abrió su reproductor (con otro: 403); por eso se sacan y se reproducen con DESKTOP_UA
+    private class ApiError(val status: Int, val code: String?, message: String) : Exception(message)
+
+    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -190,8 +197,16 @@ class PlayerActivity : ComponentActivity() {
         showStatus(if (netFails > 0) "Reconectando…" else if (attempt == 0) "Cargando…" else "Probando otro servidor…")
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { fetchLink() } }
-            result.onSuccess { l -> netFails = 0; if (l != null) play(l) else next() }
+            result.onSuccess { l -> netFails = 0; apiRetries = 0; if (l != null) play(l) else next() }
                 .onFailure { e ->
+                    // "No hay ningún enlace" suele ser videoapi.la lento: se reintenta 2 veces (2 s y 4 s)
+                    if (e is ApiError && e.code == "unavailable" && apiRetries < 2) {
+                        apiRetries++
+                        delay(2000L * apiRetries)
+                        if (!isFinishing) load()
+                        return@onFailure
+                    }
+                    apiRetries = 0
                     // Sin conexión o la API tardó: se reintenta solo, esperando cada vez más
                     if (e is IOException && netFails < NET_RETRIES) {
                         netFails++
@@ -215,16 +230,17 @@ class PlayerActivity : ComponentActivity() {
         req.optString("disabled").takeIf { it.isNotEmpty() }?.let { q.append("&disabled=").append(URLEncoder.encode(it, "UTF-8")) }
         val (code, body) = httpGet(apiUrl("play") + q)
         val r = JSONObject(body)
-        if (code != 200) throw IllegalStateException(r.optJSONObject("error")?.optString("message") ?: "Error $code")
+        if (code != 200) throw ApiError(code, r.optJSONObject("error")?.optString("code"), r.optJSONObject("error")?.optString("message") ?: "Error $code")
         alternatives = r.optInt("remaining", 0)
         val headers = mutableMapOf<String, String>()
         r.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.getString(k) } }
         // videoapi.la sin enlace libre: se saca aquí, desde el teléfono (con su IP), como la extensión en la web
         val extract = r.optJSONObject("extract")
-        val url = extract?.let { extractVideoapi(it.getString("player")) ?: return null } ?: r.getString("url")
+        extractFailed = false
+        val url = extract?.let { extractVideoapi(it.getString("player")) ?: run { extractFailed = true; return null } } ?: r.getString("url")
         val type = r.optString("contentType")
         val hls = extract != null || type.contains("mpegurl", true) || url.contains(".m3u8")
-        return Link(url, hls, headers)
+        return Link(url, hls, headers, if (extract != null) DESKTOP_UA else UA)
     }
 
     private fun extractVideoapi(playerUrl: String): String? {
@@ -244,7 +260,7 @@ class PlayerActivity : ComponentActivity() {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15000
         c.readTimeout = 20000
-        c.setRequestProperty("User-Agent", if (desktop) "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36" else UA)
+        c.setRequestProperty("User-Agent", if (desktop) DESKTOP_UA else UA)
         return try {
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
@@ -267,7 +283,7 @@ class PlayerActivity : ComponentActivity() {
         subs.setCues(emptyList())
         player?.release()
         val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(UA)
+            .setUserAgent(l.ua)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(20000)
@@ -391,8 +407,9 @@ class PlayerActivity : ComponentActivity() {
         player?.release()
         player = null
         fail("No se pudo reproducir este título")
-        // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2)
-        lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
+        // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
+        // videoapi.la (red), no: el título puede estar bien
+        if (!extractFailed) lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
     }
 
     private fun keyParam() = req.optString("key").takeIf { it.isNotEmpty() }?.let { "?key=" + URLEncoder.encode(it, "UTF-8") } ?: ""

@@ -1,7 +1,7 @@
 // videoapi.la: fuente de video gratuita con embed (no es un addon Stremio). Usa ids de TMDB.
 //   - Catálogo y búsqueda en vivo (su API pública), con ids de IMDb cuando existen (o "va-<tipo>-<tmdb>").
 //   - Play: el enlace DIRECTO (m3u8) sacado de su reproductor, para el reproductor de la web (nunca iframe).
-//     Su reproductor entrega a veces enlaces atados a la IP de quien lo abrió (i=0.3: el del Worker da 403 en el
+//     Su reproductor entrega a veces enlaces atados al agente (User-Agent) con que se abrió (i=0.3: con otro, 403 en el
 //     navegador) y a veces libres (i=0.0: funcionan desde cualquier red). Se pide de nuevo hasta tener uno libre.
 //     Su CDN responde 403 a Cloudflare: el Worker no puede verificar el video; lo prueba el navegador.
 // Nunca gasta reproducciones de ninguna cuenta.
@@ -172,16 +172,27 @@ export async function videoapiSearch(c, text, types) {
   return items;
 }
 
+// Buscar el nombre de una categoría trae la categoría entera (su buscador solo mira el título: "WWE" no
+// encontraba "WrestleMania XL Sunday"). Páginas de 24: WWE ~1, novelas ~2; anime, solo las más nuevas
+const KIND_WORDS = [
+  { kind: 'wwe', re: /\b(wwe|wrestlemania|lucha libre|smackdown|summerslam|royal rumble)\b/, pages: 3 },
+  { kind: 'novel', re: /\b(novelas?|telenovelas?)\b/, pages: 4 },
+  { kind: 'anime', re: /\banimes?\b/, pages: 3 },
+];
+
 async function searchKinds(c, text, types) {
   const kinds = Object.keys(KINDS).filter((k) => types.includes(KINDS[k].type));
-  const page = (kind, n) => viaSelf(c, { op: 'page', kind, page: n, search: text }, () => fetchKind(c, kind, { page: n, search: text })).catch(() => null);
+  const page = (kind, n, q = text) => viaSelf(c, { op: 'page', kind, page: n, search: q }, () => fetchKind(c, kind, { page: n, search: q })).catch(() => null);
+  const norm = String(text).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const whole = KIND_WORDS.filter((w) => kinds.includes(w.kind) && w.re.test(norm));
+  const wholeP = whole.flatMap((w) => Array.from({ length: w.pages }, (_, i) => page(w.kind, i + 1, '')));
   const first = await Promise.all(kinds.map((kind) => page(kind, 1)));
-  let budget = SEARCH_MAX_PAGES - kinds.length;
+  let budget = SEARCH_MAX_PAGES - kinds.length - wholeP.length;
   const rest = [];
   kinds.forEach((kind, i) => {
     for (let n = 2; n <= (first[i]?.pages || 1) && budget > 0; n++, budget--) rest.push(page(kind, n));
   });
-  const all = [...first, ...(await Promise.all(rest))];
+  const all = [...first, ...(await Promise.all(rest)), ...(await Promise.all(wholeP))];
   // De confianza, como Nuve+ (index.js los muestra sin verificar)
   return all.flatMap((r) => r?.items || []).map((i) => ({ ...i, trusted: true }));
 }
@@ -242,6 +253,7 @@ export async function videoapiDetails(c, type, id) {
 }
 
 // ---------- Play: el enlace directo (m3u8) para el reproductor de la web ----------
+const ALT_KINDS = { movie: ['wwe'], series: ['anime', 'novel'] };
 const embedPathOf = (type, { tmdb, kind }, season, episode) =>
   type === 'movie' ? `/e/${kind === 'wwe' ? 'wwe' : 'movie'}/${tmdb}` : `/e/${kind}/${tmdb}/${season}/${episode}`;
 // Servidores de su CDN con el certificado vencido: el navegador los rechaza (Cloudflare: 526)
@@ -277,8 +289,24 @@ export async function videoapiEmbed(c, type, id) {
   if (type === 'series' && (!season || !episode)) return null;
   const cacheKey = `videoapi:${type}:${id}`;
   if (await c.cache.get(cacheKey)) return null; // ya se sabe que no lo tiene (solo se guarda el "no")
-  const tmdb = await imdbToTmdb(c, type, imdbId);
-  const player = tmdb && (await playerUrl(embedPathOf(type, tmdb, season, episode)).catch(() => undefined));
+  let tmdb = await imdbToTmdb(c, type, imdbId);
+  let player = tmdb && (await playerUrl(embedPathOf(type, tmdb, season, episode)).catch(() => undefined));
+  // WWE, anime y novelas no están en /e/movie/ ni /e/tv/: si el título no se vio antes en su fila (que deja
+  // guardada la ruta), se prueban esas rutas antes de decir que no lo tiene (1-2 subpeticiones más, solo así).
+  // Sin esto la verificación marcaba como caídos los WWE, novelas y animes con id de IMDb.
+  if (player === null && tmdb && !VA_ID.test(imdbId) && (tmdb.kind === 'movie' || tmdb.kind === 'tv')) {
+    for (const kind of ALT_KINDS[type] || []) {
+      const alt = { tmdb: tmdb.tmdb, kind };
+      const p = await playerUrl(embedPathOf(type, alt, season, episode)).catch(() => undefined);
+      if (p === null) continue;
+      player = p; // o undefined: error de red, no se concluye nada
+      if (p) {
+        tmdb = alt;
+        await c.cache.set(mapKey(type, imdbId), alt, TMDB_MAP_MS).catch(() => {});
+      }
+      break;
+    }
+  }
   if (player === null || !tmdb) {
     await c.cache.set(cacheKey, 'no', 1800000).catch(() => {});
     return null;
