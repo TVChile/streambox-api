@@ -36,6 +36,7 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -53,6 +54,7 @@ import org.json.JSONObject
 import kotlinx.coroutines.delay
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.util.concurrent.Executors
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
@@ -120,6 +122,7 @@ class PlayerActivity : ComponentActivity() {
     private var dragging = false
 
     private val ui = Handler(Looper.getMainLooper())
+    private val downloads = Executors.newFixedThreadPool(4) // conexiones a la vez para los trozos de un HLS
     private val hideControls = Runnable { setControls(false) }
     private val hideHint = Runnable { seekHint.visibility = View.GONE }
     private val ticker = object : Runnable {
@@ -299,7 +302,10 @@ class PlayerActivity : ComponentActivity() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+            // HLS (videoapi.la y otros): cada trozo se baja por 4 conexiones a la vez (ParallelHttpDataSource)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
+                if (l.hls) DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, http.createDataSource()) } else http,
+            ))
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
             // Arranca con 1,5 s de video listo. Tras trabarse espera 5 s (con 2 s volvía a trabarse enseguida en
@@ -856,6 +862,7 @@ class PlayerActivity : ComponentActivity() {
         ui.removeCallbacksAndMessages(null)
         player?.release()
         player = null
+        downloads.shutdownNow()
         super.onDestroy()
     }
 }
