@@ -674,6 +674,19 @@ const CODECS = (() => {
 // App Android (android/): reproduce con su reproductor nativo (ExoPlayer: MKV, HEVC, AC3 por hardware, sin CORS)
 const androidApp = window.TVChileAndroid;
 
+// Fondo y logo del título para la pantalla de carga del reproductor nativo: los de la ficha abierta o, sin ella
+// (Continuar viendo), los de images.metahub.space por su id de IMDb. Sin pedir nada a la API
+function playArt(target) {
+  const item = target.item || current?.item;
+  const d = current?.details && item && current.details.id === item.id ? current.details : null;
+  const tt = /^tt\d+$/.test(item?.id || '') ? item.id : '';
+  return {
+    backdrop: d?.backdrop || (tt ? `https://images.metahub.space/background/medium/${tt}/img` : '') || '',
+    logo: d?.logo || (tt ? `https://images.metahub.space/logo/medium/${tt}/img` : '') || '',
+    name: d?.title || item?.title || '',
+  };
+}
+
 function play(target, start = 0) {
   if (androidApp?.play) {
     nativeTarget = target;
@@ -685,6 +698,7 @@ function play(target, start = 0) {
       title: target.label,
       disabled: [...getDisabled()].sort().join(','),
       start, // segundos: sigue donde quedó (Continuar viendo)
+      ...playArt(target), // fondo y logo para la pantalla de carga (como Stremio)
     }));
     return;
   }

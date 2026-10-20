@@ -1,6 +1,10 @@
 package dev.tvchile.app
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Rect
 import android.media.MediaCodecList
 import android.content.pm.ActivityInfo
 import android.os.Build
@@ -9,11 +13,14 @@ import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
@@ -48,6 +55,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -89,6 +97,14 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var req: JSONObject
     private lateinit var video: PlayerView
     private lateinit var subs: SubtitleView
+    private lateinit var artBg: ImageView
+    private lateinit var buffering: View
+    private lateinit var bufLogo: ImageView
+    private lateinit var bufLogoBack: ImageView
+    private var logoReady = false // hay logo: la carga lo muestra (si no, el círculo)
+    private var loaded = false // el video ya empezó una vez (el fondo ya no se muestra)
+    private var startBufferMs = 5_000L // lo que se espera al empezar (para el avance del logo)
+    private var pulse: ValueAnimator? = null
     private lateinit var loading: View
     private lateinit var spinner: View
     private lateinit var status: TextView
@@ -129,6 +145,7 @@ class PlayerActivity : ComponentActivity() {
     private val ticker = object : Runnable {
         override fun run() {
             updateProgress()
+            updateBufferProgress()
             ui.postDelayed(this, 500)
         }
     }
@@ -164,6 +181,10 @@ class PlayerActivity : ComponentActivity() {
         setContentView(R.layout.activity_player)
         video = findViewById(R.id.video)
         subs = findViewById(R.id.subs)
+        artBg = findViewById(R.id.artBg)
+        buffering = findViewById(R.id.buffering)
+        bufLogo = findViewById(R.id.bufLogo)
+        bufLogoBack = findViewById(R.id.bufLogoBack)
         subs.setUserDefaultStyle() // tamaño y estilo de subtítulos del sistema (Accesibilidad)
         subs.setUserDefaultTextSize()
         video.subtitleView?.visibility = View.GONE
@@ -182,6 +203,7 @@ class PlayerActivity : ComponentActivity() {
 
         findViewById<TextView>(R.id.title).text = req.optString("title")
         setupControls()
+        showArt()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (panel.visibility == View.VISIBLE) closePanel() else finish()
@@ -304,6 +326,7 @@ class PlayerActivity : ComponentActivity() {
         val renderers = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
+        startBufferMs = if (l.hls) 5_000L else 1_500L
         val p = ExoPlayer.Builder(this, renderers)
             // HLS (videoapi.la y otros): cada trozo por 6 conexiones a la vez y los 3 siguientes por adelantado
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
@@ -331,6 +354,7 @@ class PlayerActivity : ComponentActivity() {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_READY -> {
+                        hideArt()
                         showStatus(null)
                         netFails = 0
                         resumed = false
@@ -438,16 +462,96 @@ class PlayerActivity : ComponentActivity() {
     private fun keyParam() = req.optString("key").takeIf { it.isNotEmpty() }?.let { "?key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
 
     // null: sin aviso; "": solo el círculo de carga
-    private fun showStatus(text: String?) {
-        spinner.visibility = View.VISIBLE
+    // ---------- Al abrir: fondo y logo (como Stremio) ----------
+
+    private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun showArt() {
+        val backdrop = req.optString("backdrop")
+        val logo = req.optString("logo")
+        if (backdrop.isNotEmpty()) artBg.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            val bg = async(Dispatchers.IO) { backdrop.takeIf { it.isNotEmpty() }?.let { loadBitmap(it, 1280) } }
+            val lg = async(Dispatchers.IO) { logo.takeIf { it.isNotEmpty() }?.let { loadBitmap(it, 600) } }
+            bg.await()?.let { if (!loaded) artBg.setImageBitmap(it) }
+            lg.await()?.let {
+                bufLogo.setImageBitmap(it)
+                bufLogoBack.setImageBitmap(it)
+                logoReady = true
+                if (loading.visibility == View.VISIBLE) showStatus(status.text.toString()) // pasa del círculo al logo
+            }
+        }
+    }
+
+    // pulse de Stremio: 2 s, opacidad 0,4 → 1 → 0,4 y tamaño 1 → 1,05 → 1 (el logo tenue de atrás queda al 20 %)
+    private fun startPulse() {
+        if (pulse?.isRunning == true) return
+        pulse = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2000
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener {
+                val f = ((1 - kotlin.math.cos(2 * Math.PI * (it.animatedValue as Float))) / 2).toFloat()
+                bufLogo.alpha = 0.4f + 0.6f * f
+                val sc = 1f + 0.05f * f
+                buffering.scaleX = sc
+                buffering.scaleY = sc
+            }
+            start()
+        }
+    }
+
+    // El logo de adelante se descubre de izquierda a derecha según lo cargado (clip-path de Stremio)
+    private fun updateBufferProgress() {
+        if (buffering.visibility != View.VISIBLE || bufLogo.width == 0) return
+        val needed = if (loaded) 5_000L else startBufferMs
+        val pct = ((player?.totalBufferedDuration ?: 0L) * 100 / needed).coerceIn(0, 100)
+        bufLogo.clipBounds = Rect(0, 0, (bufLogo.width * pct / 100).toInt(), bufLogo.height)
+    }
+
+    // Empezó a reproducirse: el fondo se va (solo se muestra al abrir)
+    private fun hideArt() {
+        loaded = true
+        if (artBg.visibility != View.VISIBLE) return
+        artBg.animate().alpha(0f).setDuration(300).withEndAction { artBg.visibility = View.GONE; artBg.setImageDrawable(null) }.start()
+    }
+
+    // Imagen de internet, reducida a como mucho maxW de ancho (para no gastar memoria)
+    private fun loadBitmap(url: String, maxW: Int): Bitmap? = runCatching {
+        val bytes = (URL(url).openConnection() as HttpURLConnection).run {
+            connectTimeout = 8000
+            readTimeout = 10000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", UA)
+            try { inputStream.use { it.readBytes() } } finally { disconnect() }
+        }
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        var sample = 1
+        while (o.outWidth / (sample * 2) >= maxW) sample *= 2
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    }.getOrNull()
+
+    // null: sin aviso; "": solo la carga (logo o círculo); texto: además el aviso (abajo si está el logo)
+    private fun showStatus(text: String?, logo: Boolean = true) {
+        val withLogo = logo && logoReady && text != null
+        buffering.visibility = if (withLogo) View.VISIBLE else View.GONE
+        if (withLogo) { startPulse(); updateBufferProgress() } else pulse?.cancel()
+        spinner.visibility = if (withLogo) View.GONE else View.VISIBLE
+        (loading.layoutParams as FrameLayout.LayoutParams).apply {
+            gravity = if (withLogo) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
+            bottomMargin = if (withLogo) dp(40) else 0
+            loading.layoutParams = this
+        }
         status.text = text ?: ""
         status.visibility = if (text.isNullOrEmpty()) View.GONE else View.VISIBLE
-        loading.visibility = if (text == null) View.GONE else View.VISIBLE
+        loading.visibility = if (text == null || (withLogo && text.isEmpty())) View.GONE else View.VISIBLE
     }
 
     private fun fail(message: String) {
+        hideArt()
         failed = true
-        showStatus(message)
+        showStatus(message, logo = false)
         spinner.visibility = View.GONE
         setControls(true)
     }

@@ -24,6 +24,45 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- Como Stremio (stremio-web, routes/Player): hasta que el video carga, el fondo del título a pantalla completa
+         al 60 % sobre negro; y mientras carga o se traba, su logo al centro (máx. 240 dp) dos veces: una tenue
+         detrás (20 %) y otra delante que se va descubriendo de izquierda a derecha según lo cargado, latiendo -->
+    <ImageView
+        android:id="@+id/artBg"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0.6"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
+    <FrameLayout
+        android:id="@+id/buffering"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:visibility="gone">
+
+        <ImageView
+            android:id="@+id/bufLogoBack"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:adjustViewBounds="true"
+            android:alpha="0.2"
+            android:importantForAccessibility="no"
+            android:maxWidth="240dp"
+            android:maxHeight="240dp" />
+
+        <ImageView
+            android:id="@+id/bufLogo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:adjustViewBounds="true"
+            android:importantForAccessibility="no"
+            android:maxWidth="240dp"
+            android:maxHeight="240dp" />
+    </FrameLayout>
+
     <!-- Cargando -->
     <LinearLayout
         android:id="@+id/loading"
