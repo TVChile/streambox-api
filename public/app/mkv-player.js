@@ -56,7 +56,9 @@ export function normLang(l) {
 }
 // Variante del español: latino o castellano (por el código o el nombre de la pista)
 function variant(t) {
-  const text = `${t.lang || ''} ${t.title || t.name || ''}`.toLowerCase();
+  // Sin lo que va entre corchetes: es la etiqueta de la fuente ("[LatinoStreams]" en TODAS sus pistas, también
+  // en las de inglés o España), no el idioma
+  const text = `${t.lang || ''} ${t.title || t.name || ''}`.replace(/\[[^\]]*\]/g, ' ').toLowerCase();
   if (/latin|latam|\blat\b|m[eé]x|419|es-(mx|la|us|ar|cl|co)/.test(text)) return 'lat';
   if (/castell|espa[nñ]a|\bcast\b|es-es|spain|europe/.test(text)) return 'cast';
   return '';

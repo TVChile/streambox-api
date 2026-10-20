@@ -90,6 +90,7 @@ class PlayerActivity : ComponentActivity() {
         private const val HIDE_MS = 4_000L
         private val ES = Locale("es")
         private val SPANISH = Regex("espa|spanish|latin|castell")
+        private val BRACKETS = Regex("""\[[^\]]*\]""")
         private val CASTILIAN = Regex("castell|españa|espana|spain|castilian|es-es|ib[ée]ric")
         private val LATINO = Regex("lat|419|m[ée]x|-mx|-us|am[ée]rica")
     }
@@ -837,9 +838,12 @@ class PlayerActivity : ComponentActivity() {
 
     // 3 Latino, 2 español sin más datos, 1 castellano (España), 0 otro idioma
     private fun spanishScore(f: Format): Int {
-        val lang = f.language.orEmpty().lowercase(Locale.ROOT)
-        val label = f.label.orEmpty().lowercase(Locale.ROOT)
-        val spanish = lang.startsWith("es") || lang.startsWith("spa") || SPANISH.containsMatchIn(label)
+        val lang = f.language.orEmpty().lowercase(Locale.ROOT).takeUnless { it == "und" || it == C.LANGUAGE_UNDETERMINED }.orEmpty()
+        // Sin lo que va entre corchetes: es la etiqueta de la fuente ("[LatinoStreams]" en TODAS sus pistas, también
+        // en la de inglés), no el idioma
+        val label = f.label.orEmpty().replace(BRACKETS, " ").lowercase(Locale.ROOT)
+        // El código de idioma del archivo manda; el nombre solo si no lo trae
+        val spanish = if (lang.isNotEmpty()) lang.startsWith("es") || lang.startsWith("spa") else SPANISH.containsMatchIn(label)
         if (!spanish) return 0
         if (CASTILIAN.containsMatchIn("$lang $label")) return 1
         if (LATINO.containsMatchIn("$lang $label")) return 3
