@@ -139,6 +139,8 @@ class Account {
       paused: Date.now() < this.pausedUntil,
       pausedForSeconds: Math.max(0, Math.round((this.pausedUntil - Date.now()) / 1000)),
       lastError: this.lastError,
+      // Solo el servidor (nunca la ruta: lleva el token de la cuenta), para saber contra qué falla
+      host: (() => { try { return new URL(this.baseUrl).host; } catch { return null; } })(),
     };
   }
 }
