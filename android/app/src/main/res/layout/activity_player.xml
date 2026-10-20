@@ -26,7 +26,8 @@
 
     <!-- Como Stremio (stremio-web, routes/Player): hasta que el video carga, el fondo del título a pantalla completa
          al 60 % sobre negro; y mientras carga o se traba, su logo al centro (máx. 240 dp) dos veces: una tenue
-         detrás (20 %) y otra delante que se va descubriendo de izquierda a derecha según lo cargado, latiendo -->
+         detrás (20 %) y otra delante, entera (Stremio solo la descubre según lo cargado en torrents; en enlaces
+         HTTP, como todos los nuestros, su progreso es 100), latiendo -->
     <ImageView
         android:id="@+id/artBg"
         android:layout_width="match_parent"

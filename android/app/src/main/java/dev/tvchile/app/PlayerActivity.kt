@@ -4,7 +4,6 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Rect
 import android.media.MediaCodecList
 import android.content.pm.ActivityInfo
 import android.os.Build
@@ -103,7 +102,6 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var bufLogoBack: ImageView
     private var logoReady = false // hay logo: la carga lo muestra (si no, el círculo)
     private var loaded = false // el video ya empezó una vez (el fondo ya no se muestra)
-    private var startBufferMs = 5_000L // lo que se espera al empezar (para el avance del logo)
     private var pulse: ValueAnimator? = null
     private lateinit var loading: View
     private lateinit var spinner: View
@@ -145,7 +143,6 @@ class PlayerActivity : ComponentActivity() {
     private val ticker = object : Runnable {
         override fun run() {
             updateProgress()
-            updateBufferProgress()
             ui.postDelayed(this, 500)
         }
     }
@@ -326,7 +323,6 @@ class PlayerActivity : ComponentActivity() {
         val renderers = DefaultRenderersFactory(this)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
-        startBufferMs = if (l.hls) 5_000L else 1_500L
         val p = ExoPlayer.Builder(this, renderers)
             // HLS (videoapi.la y otros): cada trozo por 6 conexiones a la vez y los 3 siguientes por adelantado
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
@@ -501,14 +497,6 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    // El logo de adelante se descubre de izquierda a derecha según lo cargado (clip-path de Stremio)
-    private fun updateBufferProgress() {
-        if (buffering.visibility != View.VISIBLE || bufLogo.width == 0) return
-        val needed = if (loaded) 5_000L else startBufferMs
-        val pct = ((player?.totalBufferedDuration ?: 0L) * 100 / needed).coerceIn(0, 100)
-        bufLogo.clipBounds = Rect(0, 0, (bufLogo.width * pct / 100).toInt(), bufLogo.height)
-    }
-
     // Empezó a reproducirse: el fondo se va (solo se muestra al abrir)
     private fun hideArt() {
         loaded = true
@@ -536,7 +524,7 @@ class PlayerActivity : ComponentActivity() {
     private fun showStatus(text: String?, logo: Boolean = true) {
         val withLogo = logo && logoReady && text != null
         buffering.visibility = if (withLogo) View.VISIBLE else View.GONE
-        if (withLogo) { startPulse(); updateBufferProgress() } else pulse?.cancel()
+        if (withLogo) startPulse() else pulse?.cancel()
         spinner.visibility = if (withLogo) View.GONE else View.VISIBLE
         (loading.layoutParams as FrameLayout.LayoutParams).apply {
             gravity = if (withLogo) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
