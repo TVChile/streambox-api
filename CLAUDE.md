@@ -26,7 +26,7 @@ Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 
 ## Despliegue (cuenta de Cloudflare apipelis404@gmail.com)
 
-- API: https://streambox-api.multi-source-api.workers.dev (`npm run deploy`). D1 `streambox` (id en `wrangler.toml`). Secretos del Worker: `SOURCES` (cuentas de Nuve+), `SOURCES_EXTRA` (Addon Latam y la 4.ª cuenta de Nuve+, `cuenta4`; el valor de `SOURCES` no se puede leer desde Cloudflare, así que lo nuevo va aquí), `TMDB_API_KEY` y `API_KEY`.
+- API: https://streambox-api.multi-source-api.workers.dev (`npm run deploy`). D1 `streambox` (id en `wrangler.toml`). Secretos del Worker: `SOURCES` (cuentas de Nuve+), `SOURCES_EXTRA` (Addon Latam y la 4.ª cuenta de Nuve+, `cuenta4`; el valor de `SOURCES` no se puede leer desde Cloudflare, así que lo nuevo va aquí), `TMDB_API_KEY` y `API_KEY`. Las fuentes **sin cuenta ni token** van en `SOURCES_PUBLIC` de `wrangler.toml` (no secreta, después de las otras): así se agregan sin tener que leer los secretos. Hoy: DeepFlix (`org.portal.free`, solo enlaces, latino 720p, video por http).
 - Web: https://tvchile.pages.dev, en la raíz, proyecto de Pages `tvchile` (`npm run deploy:web`). Desde el navegador la API solo acepta esa web (`ALLOWED_ORIGINS`).
 - Antes de desplegar, comprobar con `npx wrangler whoami` que la cuenta es apipelis404. El usuario quiere que cada cambio terminado y probado se publique sin preguntar (API con `npx wrangler deploy`; web con `npm run deploy:web` si cambió `public/app/`).
 - En la nube (sin `.dev.vars` ni `.web.vars`): `CLOUDFLARE_API_TOKEN` para desplegar, y `WEB_API_BASE`, `WEB_API_KEY`, `WEB_PAGES_PROJECT` para `npm run deploy:web`.

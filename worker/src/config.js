@@ -24,7 +24,9 @@ export function getConfig(env) {
     // El orden es la preferencia: primero SOURCES (Nuve+, la mejor), luego SOURCES_EXTRA (otro secreto:
     // Addon Latam…), que se usan cuando las anteriores no pueden. Las cuentas se agrupan por addon: una
     // cuenta de Nuve+ puesta en SOURCES_EXTRA se suma a las de SOURCES, con su misma preferencia.
-    sources: [...parseSources(env.SOURCES), ...parseSources(env.SOURCES_EXTRA)],
+    // SOURCES_PUBLIC (wrangler.toml, no secreta): fuentes sin cuenta ni token, al final. Va aparte porque los
+    // secretos no se pueden leer desde Cloudflare para agregarles algo sin borrar lo que tienen.
+    sources: [...parseSources(env.SOURCES), ...parseSources(env.SOURCES_EXTRA), ...parseSources(env.SOURCES_PUBLIC)],
     apiKey: env.API_KEY || '', // secreto en la nube: npx wrangler secret put API_KEY
     allowedOrigins: String(env.ALLOWED_ORIGINS || '')
       .split(',')
