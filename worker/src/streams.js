@@ -230,7 +230,7 @@ async function videoapiCandidate(c, type, id) {
   const pools = await getPools(c);
   const extract = !result.url; // sin enlace libre: lo saca la extensión de la web desde el navegador
   return [{
-    stream: { url: result.url || result.player, name: 'videoapi.la HLS' },
+    stream: { url: result.url || result.player, name: 'videoapi.la HLS', player: result.player },
     info: { quality: 0, codec: null, hdr: 'SDR', languages: ['es'] },
     accountId: VIDEOAPI_SRC.id,
     src: VIDEOAPI_SRC,
@@ -400,6 +400,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
         subtitles: media?.subtitles ?? [],
         // videoapi.la sin enlace libre: la web le pide a su extensión que saque el m3u8 de este reproductor
         extract: chosen.extract ? { player: chosen.stream.url } : null,
+        // videoapi.la: su reproductor, para que la app pida otro servidor si este se traba (sin pasar por la API)
+        videoapiPlayer: chosen.pool?.id === VIDEOAPI_POOL.id ? chosen.stream.player || null : null,
         preferredAudio: preferredAudio(media?.audio),
         attempt,
         remaining: Math.max(0, usable.length - attempt - 1),

@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
@@ -132,6 +133,9 @@ class PlayerActivity : ComponentActivity() {
                                 // DENTRO de onStart: por eso al volver se quedaba cargando para siempre
     private var audioPicked = false // ya se eligió el audio de este enlace
     private var userAudio: Format? = null // audio elegido a mano: se mantiene al reconectar o cambiar de servidor
+    private val stalls = ArrayDeque<Long>() // trabadas recientes (no las de un salto)
+    private var lastSeekAt = 0L
+    private var serverSwitches = 0
     private var resumed = false // recién vuelto a la app: si el enlace falla, venció (se pide otro del mismo servidor)
     private var dragging = false
 
@@ -151,7 +155,8 @@ class PlayerActivity : ComponentActivity() {
     // agente con que se abrió su reproductor (con otro: 403); por eso se sacan y se reproducen con DESKTOP_UA
     private class ApiError(val status: Int, val code: String?, message: String) : Exception(message)
 
-    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA)
+    // player: el reproductor de videoapi.la del que salió (para pedir otro servidor si este se traba)
+    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -270,7 +275,8 @@ class PlayerActivity : ComponentActivity() {
         val url = extract?.let { extractVideoapi(it.getString("player")) ?: run { extractFailed = true; return null } } ?: r.getString("url")
         val type = r.optString("contentType")
         val hls = extract != null || type.contains("mpegurl", true) || url.contains(".m3u8")
-        return Link(url, hls, headers, if (extract != null) DESKTOP_UA else UA)
+        val player = r.optString("videoapiPlayer").ifEmpty { null } ?: extract?.optString("player")
+        return Link(url, hls, headers, if (extract != null) DESKTOP_UA else UA, player)
     }
 
     private fun extractVideoapi(playerUrl: String): String? {
@@ -334,7 +340,8 @@ class PlayerActivity : ComponentActivity() {
             // Arranca con 1,5 s de video listo. Tras trabarse espera 5 s (con 2 s volvía a trabarse enseguida en
             // servidores lentos como videoapi.la) y guarda hasta 2 min por delante para aguantar baches de la red
             // HLS (videoapi.la): empieza con 5 s listos; con 1,5 s se trababa el primer minuto
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, if (l.hls) 5_000 else 1_500, 5_000).build())
+            // Tras trabarse junta 12 s (no 5): se traba menos veces en servidores lentos como videoapi.la
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, if (l.hls) 5_000 else 1_500, if (l.hls) 12_000 else 5_000).build())
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
             // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
             .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(10_000_000).build())
@@ -357,7 +364,10 @@ class PlayerActivity : ComponentActivity() {
                         resumed = false
                         if (p.currentPosition > 3000) reconnects = 0
                     }
-                    Player.STATE_BUFFERING -> showStatus("")
+                    Player.STATE_BUFFERING -> {
+                        showStatus("")
+                        onStall()
+                    }
                     Player.STATE_ENDED -> finish()
                     else -> Unit
                 }
@@ -386,6 +396,10 @@ class PlayerActivity : ComponentActivity() {
                 if (panel.visibility == View.VISIBLE) buildPanel()
             }
 
+            override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) lastSeekAt = SystemClock.elapsedRealtime()
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 onError(error)
             }
@@ -399,6 +413,41 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // Se cortó: si ya se estaba viendo, el MISMO enlace en el mismo punto (hasta RECONNECTS veces); si no, el siguiente
+    // videoapi.la: si se traba 2 veces en 90 s (sin contar las de un salto), se le pide otro enlace en OTRO de sus
+    // servidores (p4, p5, p6, s10…: van a velocidades distintas) y se sigue en el mismo punto. Directo a su
+    // reproductor, sin pasar por la API. Hasta 3 cambios por video
+    private fun onStall() {
+        val l = link ?: return
+        if (!loaded || l.player == null || serverSwitches >= 3) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSeekAt < 3000) return
+        stalls.addLast(now)
+        while (stalls.isNotEmpty() && now - stalls.first() > 90_000) stalls.removeFirst()
+        if (stalls.size < 2) return
+        stalls.clear()
+        serverSwitches++
+        val host = runCatching { URL(l.url).host }.getOrNull()
+        lifecycleScope.launch {
+            val other = withContext(Dispatchers.IO) {
+                var found: String? = null
+                repeat(5) {
+                    if (found != null) return@repeat
+                    val (code, html) = runCatching { httpGet(l.player, desktop = true) }.getOrNull() ?: return@repeat
+                    if (code != 200) return@repeat
+                    val u = M3U8.find(html.replace("\\/", "/"))?.value ?: return@repeat
+                    val h = runCatching { URL(u).host }.getOrNull()
+                    if (h != null && h != host && !h.equals("p3.vimeos.zip", true)) found = u
+                }
+                found
+            }
+            val p = player
+            if (other == null || isFinishing || link !== l || p == null) return@launch
+            if (p.currentPosition > 0) position = p.currentPosition
+            showStatus("Cambiando de servidor…")
+            play(Link(other, true, emptyMap(), DESKTOP_UA, l.player))
+        }
+    }
+
     // Se cortó. Sin red: se reintenta con espera creciente (nunca cambia de servidor ni da el título por caído).
     // Si ya se estaba viendo: el MISMO enlace en el mismo punto (hasta RECONNECTS veces) y, si sigue fallando
     // (el enlace venció), un enlace nuevo del MISMO servidor. Solo después, el siguiente servidor.

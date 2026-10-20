@@ -328,7 +328,7 @@ export async function videoapiStream(c, type, id) {
     const code = unpack(html) || html.replace(/\\\//g, '/');
     const url = code.match(/https?:\/\/[^\s"']+\.m3u8[^\s"']*/)?.[0];
     if (!url) return null;
-    if (FREE_LINK.test(url) && !BAD_HOSTS.test(new URL(url).host)) return { url };
+    if (FREE_LINK.test(url) && !BAD_HOSTS.test(new URL(url).host)) return { url, player: found.player };
   }
   return { player: found.player }; // solo enlaces atados: los saca la extensión desde el navegador
 }
