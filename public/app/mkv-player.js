@@ -65,10 +65,20 @@ function variant(t) {
 }
 // Puntaje de una pista: con una elegida antes (want), la más parecida (idioma, variante, nombre); sin ella,
 // español latino primero, luego español
+// Sin código de idioma en el archivo: se deduce del nombre de la pista (sin la etiqueta de la fuente entre corchetes)
+function langOf(t) {
+  const code = normLang(t.lang);
+  if (code) return code;
+  const name = String(t.title || t.name || '').replace(/\[[^\]]*\]/g, ' ').toLowerCase();
+  if (/espa[nñ]ol|spanish|latino|castellano/.test(name)) return 'es';
+  if (/english|ingl[eé]s/.test(name)) return 'en';
+  return '';
+}
+
 export function audioScore(t, want) {
-  const pref = (normLang(t.lang) === 'es' ? 2 : 0) + (variant(t) === 'lat' ? 1 : 0);
+  const pref = (langOf(t) === 'es' ? 2 : 0) + (variant(t) === 'lat' ? 1 : 0);
   if (!want) return pref;
-  const same = (normLang(t.lang) && normLang(t.lang) === normLang(want.lang) ? 4 : 0)
+  const same = (langOf(t) && langOf(t) === langOf(want) ? 4 : 0)
     + (variant(t) && variant(t) === variant(want) ? 2 : 0)
     + ((t.title || t.name) && (t.title || t.name) === (want.title || want.name) ? 1 : 0);
   return same * 10 + pref;
