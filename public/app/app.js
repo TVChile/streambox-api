@@ -1,7 +1,7 @@
 import { MkvPlayer, canUseMkvPlayer, warmupPlayer, unlockAudio, measuredKbps, audioScore } from './mkv-player.js';
 import { PlayerUI, detectMode } from './player-ui.js';
 import { API_BASE, API_KEY } from './config.js';
-import { initTv } from './tv.js';
+import { initTv, logoSrc, watchLogo } from './tv.js';
 // App web (marca blanca: sin nombre ni logo) que consume la API /v1
 const $ = (sel, el = document) => el.querySelector(sel);
 
@@ -274,7 +274,7 @@ async function renderHero(rows) {
     hero.style.backgroundImage = d.backdrop ? `url("${d.backdrop}")` : '';
     hero.innerHTML = `
       <div class="hero-content">
-        ${d.logo ? `<img class="hero-logo" src="${esc(d.logo)}" alt="${esc(d.title)}">` : `<h1>${esc(d.title)}</h1>`}
+        ${d.logo ? `<img class="hero-logo" crossorigin="anonymous" src="${esc(logoSrc(d.logo))}" alt="${esc(d.title)}">` : `<h1>${esc(d.title)}</h1>`}
         <div class="hero-tags">${[d.year, d.rating && `★ ${d.rating}`, (d.genres || []).slice(0, 3).join(' · ')].filter(Boolean).map((t) => `<span>${esc(t)}</span>`).join('')}</div>
         <p>${esc(d.overview || '')}</p>
         <div class="hero-actions">
@@ -284,7 +284,7 @@ async function renderHero(rows) {
       </div>`;
     hero.hidden = false;
     const logo = $('.hero-logo', hero);
-    if (logo) logo.onerror = () => logo.replaceWith(Object.assign(document.createElement('h1'), { textContent: d.title }));
+    if (logo) watchLogo(logo, () => logo.replaceWith(Object.assign(document.createElement('h1'), { textContent: d.title })));
     $('#heroInfo').onclick = () => openDetails(item);
     $('#heroPlay').onclick = () => openDetails(item, { autoplay: true });
   } catch {
@@ -473,8 +473,9 @@ async function openDetails(item, { autoplay = false } = {}) {
   $('#mTitle').textContent = d.title;
   if (d.logo) {
     const logo = $('#mLogo');
-    logo.onerror = () => (logo.hidden = true);
-    logo.src = d.logo;
+    logo.crossOrigin = 'anonymous';
+    watchLogo(logo, () => current === token && (logo.hidden = true));
+    logo.src = logoSrc(d.logo);
     logo.alt = d.title;
     logo.hidden = false;
   }
