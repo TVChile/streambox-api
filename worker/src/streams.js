@@ -103,7 +103,8 @@ async function hydrate(c, list) {
 async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
   // Títulos propios de videoapi.la (sin IMDb): las demás fuentes no los conocen; no se les pregunta (ni se escribe)
   if (isVideoapiId(id)) return [];
-  const key = `streams:${type}:${id}`;
+  // Con fuentes apagadas la lista sale sin ellas: va en su propia clave, para no dejar incompleta la de todos
+  const key = `streams:${type}:${id}${disabled?.size ? `:-${[...disabled].sort().join(',')}` : ''}`;
   if (!refresh) {
     const cached = await c.cache.get(key);
     if (cached) {
@@ -118,7 +119,7 @@ async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
   const fresh = await fetchList(c, type, id, {
     disabled,
     // Las fuentes que respondieron tarde completan la caché para el próximo play
-    onLate: disabled?.size ? null : (full) => full.length && c.cache.set(key, full, c.cfg.streamCacheTtl),
+    onLate: (full) => full.length && c.cache.set(key, full, c.cfg.streamCacheTtl),
   });
   await c.cache.set(key, fresh, fresh.length ? c.cfg.streamCacheTtl : 30000);
   let result = await hydrate(c, fresh);
@@ -419,7 +420,9 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
     if (attempt > 0) return null; // ya no quedan alternativas
     // Otra vuelta solo si en esta una cuenta entró en límite (se piden los enlaces con otra); si no, no hay
     // nada nuevo que probar y repetir solo gastaría subpeticiones (tope de 50 por invocación)
-    if (free() === before) break;
+    // Excepción: tras la 1.ª vuelta (lista quizá de caché) se pide una vez la lista nueva a las fuentes, por si
+    // a la guardada le faltaba una (respondió tarde): las verificaciones fallidas siguen en caché y no se repiten
+    if (free() === before && round > 0) break;
   }
   // Todos sus enlaces probados y fallidos, con sus fuentes disponibles (no es un límite de cuentas) y habiendo
   // enlaces (una lista vacía puede ser una fuente que no respondió): el título se oculta por un tiempo
