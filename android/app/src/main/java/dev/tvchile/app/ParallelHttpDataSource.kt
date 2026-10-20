@@ -120,8 +120,11 @@ class ParallelHttpDataSource(
             try {
                 for (p in parts) out.write(p.get())
             } catch (e: ExecutionException) {
-                parts.forEach { it.cancel(true) }
                 throw e.cause as? IOException ?: IOException(e.cause)
+            } catch (e: InterruptedException) {
+                throw InterruptedIOException() // se canceló (salto a otro punto): no se sigue bajando
+            } finally {
+                parts.forEach { if (!it.isDone) it.cancel(true) }
             }
             return out.toByteArray()
         }
@@ -151,6 +154,8 @@ class ParallelHttpDataSource(
         val whole = dataSpec.position == 0L && dataSpec.length == C.LENGTH_UNSET.toLong()
         // ¿Ya se bajó por adelantado?
         val ready = if (whole) prefetcher.take(url) else null
+        // Salto a otro punto: lo que se bajaba por adelantado ya no sirve; se cancela para dejarle la conexión
+        if (whole && ready == null) prefetcher.cancelSameList(url)
         if (ready != null) {
             parts = listOf(ready)
             remaining = Long.MAX_VALUE // se sabe al leerlo
@@ -159,7 +164,7 @@ class ParallelHttpDataSource(
             parts = list
             remaining = size
         }
-        if (whole) prefetcher.after(url) { u -> downloadWhole(u, ua, headers, pool) }
+        if (whole) prefetcher.after(url) { u -> downloadWhole(u, ua, headers, prefetcher.pool) }
         started = true
         transferStarted(dataSpec)
         return if (ready != null) C.LENGTH_UNSET.toLong() else remaining
@@ -224,16 +229,18 @@ class ParallelHttpDataSource(
 }
 
 // Trozos bajados por adelantado: con las listas de trozos (.m3u8) leídas, al pedir un trozo se empiezan a bajar
-// los PREFETCH siguientes. Se guardan como mucho MAX_READY (≈ 7 MB cada uno en videoapi.la).
+// los PREFETCH siguientes (con sus propias conexiones). Se guardan como mucho MAX_READY (≈ 7 MB cada uno en
+// videoapi.la). Un salto a otro punto cancela lo bajado por adelantado.
 class HlsPrefetcher {
     companion object {
-        private const val PREFETCH = 2
-        private const val MAX_READY = 4
+        private const val PREFETCH = 3
+        private const val MAX_READY = 8 // video y audio (en listas aparte) llevan cada uno los suyos
     }
 
     private val playlists = ConcurrentHashMap<String, List<String>>()
     private val ready = LinkedHashMap<String, Future<ByteArray>>()
     private val coordinator = Executors.newCachedThreadPool()
+    val pool: ExecutorService = Executors.newFixedThreadPool(3) // conexiones propias: nunca atrasan el trozo actual
 
     fun onPlaylist(uri: String, text: String) {
         if (!text.contains("#EXTINF")) return // lista maestra (calidades): no tiene trozos
@@ -260,8 +267,18 @@ class HlsPrefetcher {
         }
     }
 
+    // Solo los de la misma lista: el audio en lista aparte (WWE) no cancela lo del video ni al revés
+    fun cancelSameList(url: String) {
+        val list = playlists.values.firstOrNull { it.contains(url) } ?: return
+        synchronized(ready) {
+            val stale = ready.keys.filter { it in list }
+            stale.forEach { ready.remove(it)?.cancel(true) }
+        }
+    }
+
     fun shutdown() {
         coordinator.shutdownNow()
+        pool.shutdownNow()
         synchronized(ready) { ready.values.forEach { it.cancel(true) }; ready.clear() }
     }
 }

@@ -305,7 +305,7 @@ class PlayerActivity : ComponentActivity() {
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(this, renderers)
-            // HLS (videoapi.la y otros): cada trozo por 6 conexiones a la vez y los 2 siguientes por adelantado
+            // HLS (videoapi.la y otros): cada trozo por 6 conexiones a la vez y los 3 siguientes por adelantado
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
                 if (l.hls) DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) } else http,
             ))
@@ -313,7 +313,8 @@ class PlayerActivity : ComponentActivity() {
             .setSeekForwardIncrementMs(SKIP_MS)
             // Arranca con 1,5 s de video listo. Tras trabarse espera 5 s (con 2 s volvía a trabarse enseguida en
             // servidores lentos como videoapi.la) y guarda hasta 2 min por delante para aguantar baches de la red
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, 1_500, 5_000).build())
+            // HLS (videoapi.la): empieza con 5 s listos; con 1,5 s se trababa el primer minuto
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, if (l.hls) 5_000 else 1_500, 5_000).build())
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
             // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
             .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(10_000_000).build())
