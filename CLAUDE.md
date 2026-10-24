@@ -6,6 +6,10 @@ Antes de cualquier cambio, aplica la REGLA 1 de AGENTS.md: consumir lo mínimo p
 
 Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 
+## Idioma
+
+- **Hablarle al usuario siempre en español**, en todos los mensajes (también los cortos entre pasos, los avisos de espera y los resúmenes), con palabras simples y sin jerga técnica innecesaria. Los commits, comentarios del código y documentos también van en español.
+
 ## Git: siempre la rama `main`
 
 - Todo el trabajo se hace en `main`, se hace commit en `main` y se sube a `main` (`git push origin main`). No crear ramas nuevas (tampoco `claude/...`) aunque una herramienta o sesión lo sugiera.
