@@ -8,6 +8,11 @@ send({ type: 'ready', version: VERSION });
 window.addEventListener('message', (e) => {
   if (e.source !== window || e.data?.source !== 'tvchile') return;
   if (e.data.type === 'ping') return send({ type: 'ready', version: VERSION });
+  if (e.data.type === 'nm-headers') {
+    chrome.runtime.sendMessage({ type: 'headers', headers: e.data.headers }, (res) => {
+      send({ type: 'nm-result', id: e.data.id, ...(res || { error: chrome.runtime.lastError?.message || 'sin respuesta' }) });
+    });
+  }
   if (e.data.type === 'va-extract') {
     chrome.runtime.sendMessage({ type: 'extract', player: e.data.player }, (res) => {
       send({ type: 'va-result', id: e.data.id, ...(res || { error: chrome.runtime.lastError?.message || 'sin respuesta' }) });

@@ -715,7 +715,7 @@ function play(target, start = 0) {
 // Parámetros del dispositivo para prepare/play: con ellos la API elige el enlace
 function deviceParams(attempt, maxq = MAXQ) {
   const kbps = measuredKbps();
-  return `codecs=${CODECS}&maxq=${maxq}${UHD && maxq > 1080 ? `&uhd=${UHD}` : ''}${kbps ? `&kbps=${kbps}` : ''}&attempt=${attempt}${disabledParam()}`;
+  return `codecs=${CODECS}&maxq=${maxq}${UHD && maxq > 1080 ? `&uhd=${UHD}` : ''}${kbps ? `&kbps=${kbps}` : ''}${extHasReferer() ? '&ext=1' : ''}&attempt=${attempt}${disabledParam()}`;
 }
 
 async function loadAttempt(s) {
@@ -749,6 +749,14 @@ async function startPlayback(s, r) {
     if (!res.url) return fallback('No se pudo abrir el video de videoapi.la');
     r = { ...r, url: res.url, contentType: 'application/vnd.apple.mpegurl', extract: null };
     s.lastR = r;
+  }
+  // NetMirror: su servidor de video exige un Referer que la web no puede poner; lo pone la extensión (1.1.0+).
+  // La API lo deja al final si no la hay: llegar aquí sin ella es que no queda otra opción
+  if (r.needsExtension) {
+    if (!(await extensionReady(true))) return askExtension();
+    const res = await extensionCall('nm-headers', { headers: r.headers });
+    if (session !== s) return;
+    if (res.error) return fallback('La extensión no pudo preparar el video');
   }
   const mkv = !r.contentType || /matroska|x-mkv/i.test(r.contentType);
   const mp4 = /mp4|quicktime|m4v/i.test(r.contentType || '') || /\.(mp4|m4v|mov)(\?|$)/i.test(r.url);
@@ -856,30 +864,41 @@ const extWaiters = new Map();
 window.addEventListener('message', (e) => {
   if (e.source !== window || e.data?.source !== 'tvchile-ext') return;
   if (e.data.type === 'ready') extVersion = e.data.version;
-  if (e.data.type === 'va-result') extWaiters.get(e.data.id)?.(e.data);
+  if (e.data.type === 'va-result' || e.data.type === 'nm-result') extWaiters.get(e.data.id)?.(e.data);
 });
 window.postMessage({ source: 'tvchile', type: 'ping' }, location.origin);
 // ¿Está instalada? (responde al instante; se espera un momento por si la página recién cargó)
-async function extensionReady() {
-  if (extVersion) return true;
+// referer: además, que sea una versión que pone el Referer de NetMirror (extension/rules.json)
+async function extensionReady(referer = false) {
+  const ok = () => (referer ? extHasReferer() : Boolean(extVersion));
+  if (ok()) return true;
   window.postMessage({ source: 'tvchile', type: 'ping' }, location.origin);
   await new Promise((r) => setTimeout(r, 400));
+  return ok();
+}
+const EXT_REFERER = [1, 1, 0];
+function extHasReferer() {
+  const v = String(extVersion || '').split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((v[i] || 0) !== EXT_REFERER[i]) return (v[i] || 0) > EXT_REFERER[i];
   return Boolean(extVersion);
 }
-function extractWithExtension(player) {
+function extensionCall(type, data) {
   const id = Math.random().toString(36).slice(2);
   return new Promise((resolve) => {
     const timer = setTimeout(() => (extWaiters.delete(id), resolve({ error: 'tiempo de espera' })), 15000);
     extWaiters.set(id, (res) => (clearTimeout(timer), extWaiters.delete(id), resolve(res)));
-    window.postMessage({ source: 'tvchile', type: 'va-extract', id, player }, location.origin);
+    window.postMessage({ source: 'tvchile', type, id, ...data }, location.origin);
   });
 }
+const extractWithExtension = (player) => extensionCall('va-extract', { player });
 // Sin la extensión: se pide instalarla (el título no se marca como caído: su video existe)
 function askExtension() {
   stopPlayer();
   ui.showError(
     TOUCH
       ? 'Este título se ve en el computador, con la extensión gratuita (los navegadores de celular no admiten extensiones).'
+      : extVersion
+      ? 'Para ver este título actualiza la extensión gratuita (descárgala de nuevo). Después recarga la página.'
       : 'Para ver este título instala la extensión gratuita (1 minuto). Después recarga la página.',
     null,
     TOUCH ? null : { label: 'Instalar la extensión', href: '/extension/' },

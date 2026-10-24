@@ -289,7 +289,7 @@ export async function indexStatus(c) {
 
 // ---------- Fichas ----------
 
-async function cinemeta(c, type, id) {
+export async function cinemeta(c, type, id) {
   try {
     const res = await fetch(`${c.cfg.metadataUrl}/meta/${type}/${id}.json`, { signal: AbortSignal.timeout(6000) });
     return res.ok ? (await res.json()).meta || null : null;

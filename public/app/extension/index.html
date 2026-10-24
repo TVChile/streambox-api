@@ -24,9 +24,10 @@
 <body>
 <main>
   <h1>Extensión del reproductor</h1>
-  <p class="lead">Algunos títulos (los de videoapi.la: WWE, novelas, anime y más) solo se pueden reproducir con esta extensión gratuita. Saca el enlace del video desde tu navegador para que se vea en el reproductor de la web.</p>
+  <p class="lead">Algunos títulos (los de videoapi.la: WWE, novelas, anime y más, y los de NetMirror) solo se pueden reproducir con esta extensión gratuita. Saca el enlace del video desde tu navegador, o le pone las cabeceras que pide su servidor, para que se vea en el reproductor de la web.</p>
 
   <div class="ok" id="ok">✓ La extensión ya está instalada. Vuelve a la <a href="/">web</a> y reproduce el título.</div>
+  <div class="ok" id="old" style="background:#3a2a10;color:#ffd38a">Tienes una versión antigua de la extensión. Descárgala de nuevo, reemplaza la carpeta <code>extension</code> y toca ↻ (Recargar) en <code>chrome://extensions</code>.</div>
 
   <div class="card">
     <a class="btn" href="extension.zip" download>Descargar la extensión</a>
@@ -39,12 +40,15 @@
     </ol>
   </div>
 
-  <p class="muted">Funciona en Chrome, Edge, Brave y Opera en el computador. Los navegadores de celular no admiten extensiones. La extensión solo lee el reproductor de videoapi.la (<code>vimeos.net</code>) cuando tocas Reproducir en la web; no lee nada más.</p>
+  <p class="muted">Funciona en Chrome, Edge, Brave y Opera en el computador. Los navegadores de celular no admiten extensiones. La extensión solo lee el reproductor de videoapi.la (<code>vimeos.net</code>) cuando tocas Reproducir en la web, y solo cambia las cabeceras de las peticiones que hace esta web a los servidores de video de NetMirror; no lee ni cambia nada más.</p>
 </main>
 <script>
   // Si la extensión está instalada, avisa al cargar (content.js)
   window.addEventListener('message', (e) => {
-    if (e.source === window && e.data?.source === 'tvchile-ext' && e.data.type === 'ready') document.getElementById('ok').style.display = 'block';
+    if (e.source !== window || e.data?.source !== 'tvchile-ext' || e.data.type !== 'ready') return;
+    // 1.1.0: pone las cabeceras de NetMirror
+    const [a, b] = String(e.data.version || '').split('.').map(Number);
+    document.getElementById(a > 1 || (a === 1 && b >= 1) ? 'ok' : 'old').style.display = 'block';
   });
   window.postMessage({ source: 'tvchile', type: 'ping' }, location.origin);
 </script>

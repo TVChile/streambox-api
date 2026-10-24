@@ -2,6 +2,7 @@ import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp, isIptv } from './health.js';
 import { setPlayable } from './verify.js';
 import { isVideoapiId, videoapiStream } from './videoapi.js';
+import { NETMIRROR_ID, netmirrorCandidate } from './netmirror.js';
 
 // ---------- Datos del stream a partir de su texto ----------
 
@@ -357,7 +358,7 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
 // attempt=N salta los N primeros (la app lo usa si el anterior no se pudo reproducir).
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
@@ -371,14 +372,16 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
-    const [live, vapi] = await Promise.all([
+    const [live, vapi, nm] = await Promise.all([
       listStreams(c, type, id, { refresh: round > 0, disabled }),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? videoapiCandidate(c, type, id) : [],
+      // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
+      round === 0 && !disabled?.has(NETMIRROR_ID) ? netmirrorCandidate(c, type, id, { web, ext, priority: pools.length }) : [],
     ]);
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
-    const list = [...live, ...saved, ...vapi];
+    const list = [...live, ...saved, ...nm, ...vapi];
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
@@ -387,7 +390,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
       const media = chosen.check?.media || null;
       return {
         url: chosen.check?.finalUrl || chosen.stream.url,
-        headers: chosen.stream.behaviorHints?.proxyHeaders?.request || null,
+        headers: chosen.stream.behaviorHints?.proxyHeaders?.request || chosen.headers || null,
         quality: chosen.info.quality ? `${chosen.info.quality}p` : null,
         codec: media?.video?.codec || chosen.info.codec,
         hdr: chosen.info.hdr,
@@ -401,6 +404,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, atte
         subtitles: media?.subtitles ?? [],
         // videoapi.la sin enlace libre: la web le pide a su extensión que saque el m3u8 de este reproductor
         extract: chosen.extract ? { player: chosen.stream.url } : null,
+        // NetMirror: su CDN exige un Referer que la web no puede poner; lo pone la extensión (extension/rules.json)
+        needsExtension: chosen.needsExtension ? NETMIRROR_ID : null,
         // videoapi.la: su reproductor, para que la app pida otro servidor si este se traba (sin pasar por la API)
         videoapiPlayer: chosen.pool?.id === VIDEOAPI_POOL.id ? chosen.stream.player || null : null,
         preferredAudio: preferredAudio(media?.audio),

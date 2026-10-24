@@ -11,6 +11,7 @@ import { autoPlay, prepareLinks } from './streams.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
+import { netmirrorStatus, netmirrorStep } from './netmirror.js';
 import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
@@ -135,7 +136,7 @@ async function route(req, c) {
     ]);
     const savedMap = new Map(saved.map((r) => [r.pool, r.n]));
     const sources = pools.map((p) => ({ ...p.status(), savedLinks: savedMap.get(p.id) || 0 }));
-    sources.push({ ...videoapiStatus(c), savedLinks: 0 });
+    sources.push({ ...(await netmirrorStatus(c)), savedLinks: 0 }, { ...videoapiStatus(c), savedLinks: 0 });
     return json({ ok: true, index, sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
 
@@ -258,7 +259,8 @@ async function route(req, c) {
     if (action === 'prepare') return json(await prepareLinks(c, type, id, { disabled }));
     // Navegador (envía Origin o Sec-Fetch-Site): se prefiere https, que no necesita el proxy
     const web = Boolean(req.headers.get('origin') || req.headers.get('sec-fetch-site'));
-    const r = await autoPlay(c, type, id, { ...device, web, attempt: Number(q.get('attempt')) || 0, disabled });
+    // ext=1: la web tiene la extensión que pone el Referer de NetMirror (netmirror.js); sin ella, NetMirror va al final
+    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', attempt: Number(q.get('attempt')) || 0, disabled });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);
@@ -301,6 +303,9 @@ export default {
   // Si el índice está al día y no hay títulos en cola, termina tras una lectura (regla de consumo mínimo).
   async scheduled(event, env, ctx) {
     const c = context(env, ctx);
+    // Pase de NetMirror (netmirror.js): 2 veces al día ~9 subpeticiones; las demás vueltas, nada (memoria) o 1 lectura
+    const pass = await netmirrorStep(c).catch((err) => ({ error: err.message }));
+    if (!pass.skipped) console.log('[netmirror]', JSON.stringify(pass));
     const state = await readState(env.DB);
     const result = await crawlStep(c, state).catch((err) => ({ error: err.message }));
     if (!result.skipped) console.log('[índice]', JSON.stringify(result));

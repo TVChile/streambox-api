@@ -1,0 +1,222 @@
+// NetMirror (net52.cc): espejo del catálogo de Netflix (no es un addon Stremio; es lo que usa el plugin
+// "CNC Verse Mobile" de CloudStream). Sin cuenta ni límite de reproducciones.
+//   - Pase: la cookie t_hash_t (dura ~15 h). Sin ella la búsqueda, la ficha y la playlist no sirven. La saca el
+//     cron (~9 subpeticiones y ~40 s de espera, 2 veces al día) y queda en kv; una petición de usuario nunca la saca.
+//   - IMDb → id de NetMirror: su buscador con el nombre en inglés (Cinemeta) y el año de su ficha (guardado).
+//   - Solo español latino (pedido del usuario, 24-10): un título o episodio cuenta solo si su m3u8 trae una pista
+//     de audio "spa" (Netflix llama "Spanish" al latino y "European Spanish" / eu_spa al de España). Sin latino,
+//     para la API no existe (no se verifica como reproducible ni se entrega en el play).
+//   - Play: el m3u8 maestro. Su CDN exige Referer net52.cc: la app de Android lo manda (headers de la respuesta);
+//     la web necesita la extensión (regla declarativeNetRequest en extension/rules.json) y, sin ella, la pide.
+// No se guarda ningún enlace (saved_links): el m3u8 lleva token.
+
+import { cinemeta } from './catalog.js';
+import { normalize } from './text.js';
+
+export const NETMIRROR_ID = 'netmirror';
+const UA = 'Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/149.0.0.0 Mobile Safari/537.36 /OS.Gatu v3.0';
+const UA_PASS = 'Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0';
+const DAY = 86400000;
+const now = () => Math.floor(Date.now() / 1000);
+const base = (c) => c.cfg.netmirrorUrl;
+// Lo que el reproductor debe mandar al pedir el video (sin el Referer, su CDN responde 404; hd=on da el 1080p)
+export const netmirrorHeaders = (c) => ({ Referer: `${base(c)}/`, Cookie: 'hd=on' });
+
+// ---------- Pase ----------
+
+const PASS_KEY = 'netmirror:pass';
+const PASS_TTL = 15 * 3600000; // lo que dura la cookie
+const PASS_RENEW = 12 * 3600000; // el cron la renueva antes de que venza
+const PASS_POLLS = 7; // su servidor responde "Waiting for your ads click" unas 3-4 veces antes de "All Done"
+
+async function getPass(c) {
+  const e = await c.cache.get(PASS_KEY).catch(() => null);
+  return e?.value && !e.value.bad && Date.now() - e.value.at < PASS_TTL ? e.value : null;
+}
+
+// La fuente respondió "Invalid User": el pase ya no sirve. Se marca (1 escritura) y el cron saca otro
+async function dropPass(c, pass) {
+  if (pass.bad) return;
+  pass.bad = true;
+  await c.cache.set(PASS_KEY, pass, PASS_TTL).catch(() => {});
+}
+
+async function newPass(c) {
+  const home = await fetch(`${base(c)}/mobile/home?app=1`, { headers: { 'User-Agent': UA_PASS, 'X-Requested-With': UA_PASS }, signal: AbortSignal.timeout(10000) });
+  const addhash = (await home.text()).match(/data-addhash="([^"]+)"/)?.[1];
+  if (!addhash) throw new Error(`sin addhash (HTTP ${home.status})`);
+  const host = new URL(base(c)).host;
+  await fetch(`https://userver.${host}/?hee5=${addhash}&a=y&t=${Math.random()}`, { headers: { 'User-Agent': UA_PASS }, redirect: 'manual', signal: AbortSignal.timeout(10000) });
+  for (let i = 0; i < PASS_POLLS; i++) {
+    await new Promise((r) => setTimeout(r, 10000));
+    const v = await fetch(`${base(c)}/mobile/verify2.php`, {
+      method: 'POST',
+      headers: { 'User-Agent': UA_PASS, 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `verify=${encodeURIComponent(addhash)}`,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!(await v.text()).includes('"statusup":"All Done"')) continue;
+    const hash = v.headers.getSetCookie?.().join(';').match(/t_hash_t=([^;]+)/)?.[1];
+    if (hash) return hash;
+  }
+  throw new Error('el pase no se confirmó');
+}
+
+// Cron: renueva el pase cuando le quedan menos de 3 h (o si dejó de servir). Si no, 1 lectura (o ninguna: memoria)
+export async function netmirrorStep(c) {
+  if (!c.cfg.netmirrorEnabled) return { skipped: 'apagada' };
+  const e = await c.cache.get(PASS_KEY).catch(() => null);
+  if (e?.value && !e.value.bad && Date.now() - e.value.at < PASS_RENEW) return { skipped: 'pase vigente' };
+  const hash = await newPass(c);
+  await c.cache.set(PASS_KEY, { hash, at: Date.now() }, PASS_TTL);
+  return { pase: 'nuevo' };
+}
+
+export async function netmirrorStatus(c) {
+  const pass = await getPass(c);
+  return {
+    id: NETMIRROR_ID,
+    name: 'NetMirror (solo latino)',
+    available: c.cfg.netmirrorEnabled && Boolean(pass),
+    accounts: [{
+      account: 'NetMirror (sin cuenta)',
+      loaded: Boolean(pass),
+      paused: false,
+      pausedForSeconds: 0,
+      available: c.cfg.netmirrorEnabled && Boolean(pass),
+      lastError: !c.cfg.netmirrorEnabled ? 'apagada (NETMIRROR_ENABLED)' : pass ? null : 'sin pase: lo saca el cron',
+      host: new URL(base(c)).host,
+    }],
+  };
+}
+
+// ---------- Peticiones ----------
+
+async function api(c, pass, path) {
+  const res = await fetch(`${base(c)}${path}`, {
+    headers: { 'User-Agent': UA, Cookie: `t_hash_t=${pass.hash}; ott=nf; hd=on`, Referer: `${base(c)}/home`, 'X-Requested-With': 'app.netmirror.netmirrornew' },
+    signal: AbortSignal.timeout(6000),
+  });
+  if (!res.ok) throw new Error(`NetMirror HTTP ${res.status}`);
+  const data = await res.json();
+  if (data?.error === 'Invalid User') {
+    await dropPass(c, pass);
+    throw new Error('pase vencido');
+  }
+  return data;
+}
+
+const yearOf = (m) => Number(String(m?.year || m?.releaseInfo || '').slice(0, 4)) || null;
+
+// IMDb → { id, seasons: [{ n, id }] } de NetMirror, o null si no lo tiene (Cinemeta + búsqueda + 1-3 fichas,
+// solo la 1.ª vez). Guardado 7 días (se refresca en segundo plano: así una serie suma sus temporadas nuevas).
+// Error (sin pase, red): se lanza y no se guarda nada.
+async function lookup(c, pass, type, imdbId) {
+  return c.cache.swr(`netmirror:id:${type}:${imdbId}`, 7 * DAY, async () => {
+    const meta = await cinemeta(c, type, imdbId);
+    if (!meta?.name) throw new Error('sin ficha en Cinemeta');
+    const name = normalize(meta.name);
+    const year = yearOf(meta);
+    const found = await api(c, pass, `/mobile/search.php?s=${encodeURIComponent(meta.name)}&t=${now()}`);
+    const same = (found.searchResult || []).filter((r) => normalize(r.t) === name).slice(0, 3);
+    for (const r of same) {
+      const post = await api(c, pass, `/mobile/post.php?id=${encodeURIComponent(r.id)}&t=${now()}`);
+      const series = (post.episodes || []).some(Boolean);
+      if (series !== (type === 'series')) continue;
+      if (year && Math.abs((Number(post.year) || 0) - year) > 1) continue;
+      return { id: String(r.id), title: post.title || meta.name, seasons: series ? (post.season || []).map((s) => ({ n: Number(s.s), id: String(s.id) })) : [] };
+    }
+    return null;
+  }, 30 * DAY);
+}
+
+// Episodios de una temporada: número → id de NetMirror (1 subpetición por página, guardado 7 días)
+async function episodeId(c, pass, show, season, episode) {
+  const sid = show.seasons.find((s) => s.n === season)?.id;
+  if (!sid) return null;
+  const eps = await c.cache.swr(`netmirror:eps:${show.id}:${season}`, 7 * DAY, async () => {
+    const out = {};
+    for (let page = 1; page <= 5; page++) {
+      const d = await api(c, pass, `/mobile/episodes.php?s=${sid}&series=${show.id}&t=${now()}&page=${page}`);
+      for (const e of d.episodes || []) if (e?.id) out[Number(String(e.ep).replace(/\D/g, ''))] = String(e.id);
+      if (!d.nextPageShow) break;
+    }
+    return out;
+  }, 30 * DAY);
+  return eps[episode] || null;
+}
+
+const attr = (line, name) => new RegExp(`${name}="([^"]*)"`).exec(line)?.[1] || '';
+// Latino: "spa" (Netflix: "Spanish" = Latinoamérica). El de España viene como eu_spa / "European Spanish"
+const isLatino = (t) => /^(spa|es-419|es-mx|es-la)$/i.test(t.lang) && !/europe|spain|castil|españa/i.test(t.name);
+
+// Playlist del video y su m3u8 maestro (2 subpeticiones): la dirección, las pistas de audio y la calidad máxima
+async function master(c, pass, nmId, title) {
+  const list = await api(c, pass, `/mobile/playlist.php?id=${encodeURIComponent(nmId)}&t=${encodeURIComponent(title)}&tm=${now()}`);
+  const sources = list?.[0]?.sources || [];
+  const src = sources.find((s) => /auto/i.test(s.label || '')) || sources[0];
+  if (!src?.file) return null;
+  const url = new URL(src.file, base(c)).href;
+  if (/in=unknown/.test(url)) {
+    await dropPass(c, pass);
+    throw new Error('pase vencido');
+  }
+  const res = await fetch(url, { headers: { 'User-Agent': UA, ...netmirrorHeaders(c) }, signal: AbortSignal.timeout(6000) });
+  if (!res.ok) throw new Error(`m3u8 HTTP ${res.status}`);
+  const text = await res.text();
+  if (!text.startsWith('#EXTM3U')) throw new Error('m3u8 inválido');
+  const lines = text.split('\n');
+  const audio = lines.filter((l) => l.startsWith('#EXT-X-MEDIA:') && /TYPE=AUDIO/.test(l)).map((l) => ({ lang: attr(l, 'LANGUAGE'), name: attr(l, 'NAME') }));
+  const quality = Math.max(0, ...lines.map((l) => Number(/RESOLUTION=\d+x(\d+)/.exec(l)?.[1]) || 0));
+  return { url, audio, quality };
+}
+
+// El video de una película o episodio con audio latino, o null (no lo tiene o no trae latino).
+// Error (sin pase, red, NetMirror caído): se lanza: "no se sabe", nunca "no lo tiene".
+async function latinoVideo(c, type, id) {
+  if (!c.cfg.netmirrorEnabled) return null;
+  const [imdbId, season, episode] = id.split(':');
+  if (!/^tt\d+$/.test(imdbId)) return null;
+  const pass = await getPass(c);
+  if (!pass) throw new Error('sin pase');
+  const show = await lookup(c, pass, type, imdbId);
+  if (!show) return null;
+  const nmId = type === 'series' ? await episodeId(c, pass, show, Number(season), Number(episode)) : show.id;
+  if (!nmId) return null;
+  const m = await master(c, pass, nmId, type === 'series' ? `${show.title} S${season}E${episode}` : show.title);
+  if (!m) return null;
+  const latino = m.audio.findIndex(isLatino);
+  return latino >= 0 ? { ...m, latino } : null;
+}
+
+// ---------- Verificación (verify.js) y play (streams.js) ----------
+
+// ¿Se puede reproducir en latino? 1 sí, 0 no, null no se sabe. Series: su 1.er episodio.
+// Coste: 2 subpeticiones (más 2-4 la 1.ª vez para encontrar el título), 0 reproducciones, 0 escrituras.
+export async function netmirrorCheck(c, type, id) {
+  try {
+    return (await latinoVideo(c, type, type === 'series' ? `${id}:1:1` : id)) ? 1 : 0;
+  } catch {
+    return null;
+  }
+}
+
+// Candidato del play (streams.js): el m3u8 ya revisado (responde y trae latino). 2 subpeticiones, en paralelo
+// con las demás fuentes. web sin la extensión: va al final (lo reproduce solo con ella).
+export async function netmirrorCandidate(c, type, id, { web, ext, priority }) {
+  const v = await latinoVideo(c, type, id).catch(() => null);
+  if (!v) return [];
+  const audio = v.audio.map((t, i) => ({ lang: i === v.latino ? 'es-419' : t.lang, title: t.name, default: i === v.latino }));
+  return [{
+    stream: { url: v.url, name: 'NetMirror HLS' },
+    info: { quality: v.quality, codec: 'H264', hdr: 'SDR', languages: ['es'] },
+    accountId: NETMIRROR_ID,
+    src: { id: NETMIRROR_ID, available: true, limit() {}, recovered() {} },
+    pool: { id: NETMIRROR_ID, name: 'NetMirror', available: true },
+    priority,
+    headers: netmirrorHeaders(c),
+    needsExtension: true,
+    last: Boolean(web && !ext),
+    check: { ok: true, checkedAt: Date.now(), finalUrl: v.url, contentType: 'application/vnd.apple.mpegurl', media: { audio } },
+  }];
+}

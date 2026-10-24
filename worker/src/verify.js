@@ -20,6 +20,7 @@ import { addTitles } from './catalog.js';
 import { isIptv, lightCheck } from './health.js';
 import { describe, permanentUrl, saveLink } from './streams.js';
 import { videoapiHas } from './videoapi.js';
+import { netmirrorCheck } from './netmirror.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
@@ -220,7 +221,13 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   const vapiTask = videoapiHas(c, type, streamId).then((ok) => (ok ? 1 : 0)).catch(() => null);
   const all = [...tasks, vapiTask];
   const { index, checks } = await firstOk(all.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
-  return index >= 0 ? 1 : checks.some((x) => x.value === null) ? null : 0;
+  if (index >= 0) return 1;
+  // NetMirror (solo con audio latino) solo si ninguna otra lo confirmó: así no gasta subpeticiones en lo que ya
+  // se sabe reproducible (2, o 4-6 la 1.ª vez)
+  const nm = await netmirrorCheck(c, type, id);
+  if (nm === 1) return 1;
+  if (nm === null) why.push('netmirror: no se sabe');
+  return nm === null || checks.some((x) => x.value === null) ? null : 0;
 }
 
 // Verifica hasta BATCH títulos en esta invocación y guarda el resultado

@@ -47,7 +47,20 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - **D1 llegó al límite de 100.000 escrituras el 18-10** (montaje del buscador, índices y verificación de todo el catálogo). Si vuelve a pasar: `npx wrangler d1 insights streambox --sort-by writes --timePeriod 1d`.
 - Para probar el motor sin H.264 (Chromium de la nube no lo trae): videos AV1 + AC3/EAC3/Opus hechos con ffmpeg y servidos en local con Range.
 
-### Pendiente
+### Lo que se hizo el 24-10 (NetMirror, solo latino)
+
+- **Fuente nueva: NetMirror** (`worker/src/netmirror.js`), el espejo de Netflix que usa el plugin "CNC Verse Mobile" de CloudStream (descompilado para ver su API: `/mobile/search.php`, `post.php`, `episodes.php`, `playlist.php` → m3u8). Probado a mano el 24-10 desde la nube (no desde Cloudflare): Red Notice y Stranger Things responden, 1080p, ~14 idiomas.
+- **Filtro de latino**: solo entra lo que trae pista `spa` en el m3u8 (el de España es `eu_spa`). Stranger Things T5 trae dos `spa` (una puede ser castellano mal rotulado o audiodescripción): se elige la primera.
+- **Pase**: lo saca el cron 2 veces al día (`netmirrorStep`, ~6-9 subpeticiones, ~40 s esperando "All Done"). Se ve en `/v1/status` (fuente `netmirror`).
+- **Reproducir**: Android sin cambios (manda los `headers` del play: Referer + `hd=on`). Web: extensión **1.1.0** (reinstalarla: descargar de nuevo y Recargar en `chrome://extensions`).
+- Consumo: verificación solo si ninguna otra fuente confirmó el título: 2 subpeticiones (4-6 la 1.ª vez: Cinemeta + búsqueda + ficha). Play: 2 subpeticiones más, en paralelo. 0 reproducciones de cuentas; escrituras: el id encontrado (1 por título, 7 días) y el pase.
+
+### Pendiente (NetMirror)
+- **Sin probar desde Cloudflare**: si el pase o el m3u8 dependen de la IP, o si NetMirror bloquea a Cloudflare. Mirar `/v1/status` (¿`netmirror` disponible?) y los logs del cron (`[netmirror]`) tras desplegar.
+- No se probó un trozo de video sin cabeceras ni la extensión en un navegador real.
+- Solo el catálogo de Netflix (`ott=nf`); Prime (`/mobile/pv/`) y Hotstar (`/mobile/hs/`) quedan para después.
+
+## Pendiente
 - Probar en un navegador real (Chrome/Edge con H.264) el iframe de videoapi.la y los MP4 con varias pistas de audio.
 - Los títulos se muestran con el nombre de la fuente (a veces en inglés: "Home Alone"); la ficha ya usa el latino de TMDB.
 

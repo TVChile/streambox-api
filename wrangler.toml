@@ -79,6 +79,11 @@ ENRICH_PER_RUN = "100"
 # videoapi.la: el play entrega su enlace directo (m3u8 "libre", i=0.0) para el reproductor de la web; nunca iframe.
 # "0" la apaga (sin filas, búsqueda ni play). Ver AGENTS.md.
 VIDEOAPI_ENABLED = "1"
+# NetMirror (netmirror.js, 24-10): espejo del catálogo de Netflix, sin cuenta. Solo cuenta lo que trae audio latino
+# (pista "spa"; la "eu_spa" es de España). Su CDN exige Referer: Android lo manda; la web, con la extensión.
+# El dominio cambia de número (net52 → net53…): se cambia aquí. NETMIRROR_ENABLED = "0" la apaga.
+NETMIRROR_ENABLED = "1"
+NETMIRROR_URL = "https://net52.cc"
 
 # El Worker se llama a sí mismo para verificar muchos títulos en paralelo (verify.js): cada llamada tiene su
 # propio cupo de 50 subpeticiones. Protegido con el secreto INTERNAL_KEY.
