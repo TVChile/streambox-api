@@ -114,13 +114,27 @@ async function newPass(c) {
   throw new Error('el pase no se confirmó');
 }
 
+// Si sacar el pase falla, no se reintenta en cada vuelta del cron (pasó el 24-10: ~150 intentos en 12 h, cada uno
+// ~9 peticiones a NetMirror): se espera 30 min, 1 h, 2 h… hasta 6 h. Se guarda en el mismo registro del pase.
+const RETRY_FIRST_MS = 30 * 60000;
+const RETRY_MAX_MS = 6 * 3600000;
+
 // Cron: renueva el pase cuando le quedan menos de 3 h (o si dejó de servir). Si no, 1 lectura (o ninguna: memoria)
 export async function netmirrorStep(c) {
   if (!c.cfg.netmirrorEnabled) return { skipped: 'apagada' };
   passMemo.at = 0; // el cron siempre mira D1 (1 lectura cada 5 min)
   const p = await readPass(c).catch(() => null);
   if (p && !p.bad && Date.now() - p.at < PASS_RENEW) return { skipped: 'pase vigente' };
-  const hash = await newPass(c);
+  if (p?.retryAt && Date.now() < p.retryAt) return { skipped: 'esperando para reintentar el pase' };
+  let hash;
+  try {
+    hash = await newPass(c);
+  } catch (err) {
+    const fails = (p?.fails || 0) + 1;
+    const wait = Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (fails - 1));
+    await savePass(c, { ...(p || { at: 0 }), bad: true, fails, retryAt: Date.now() + wait, error: err.message }).catch(() => {});
+    throw new Error(`${err.message} (intento ${fails}; el próximo en ${Math.round(wait / 60000)} min)`);
+  }
   // Desde qué nodo sale hacia NetMirror (el del Durable Object): lo dice /cdn-cgi/trace (1 subpetición, 2 veces al día)
   const where = (await nmFetch(c, 'https://www.cloudflare.com/cdn-cgi/trace', { timeoutMs: 3000 }).then((r) => r.text()).catch(() => ''))
     .match(/^colo=(\w+)/m)?.[1] || c.colo || null;
@@ -146,7 +160,12 @@ export async function netmirrorStatus(c) {
       lastError: !c.cfg.netmirrorEnabled ? 'apagada (NETMIRROR_ENABLED)' : pass ? null : saved?.bad ? 'pase rechazado: el cron saca otro' : 'sin pase: lo saca el cron',
       host: new URL(base(c)).host,
       // Edad del pase, dónde se sacó y quién pregunta (el pase puede servir solo en algunos nodos)
-      pass: saved ? { minutes: Math.round((Date.now() - saved.at) / 60000), bad: Boolean(saved.bad), colo: saved.colo || null } : null,
+      pass: saved ? {
+        minutes: Math.round((Date.now() - saved.at) / 60000),
+        bad: Boolean(saved.bad),
+        colo: saved.colo || null,
+        ...(saved.fails ? { fails: saved.fails, error: saved.error, retryInMinutes: Math.max(0, Math.round((saved.retryAt - Date.now()) / 60000)) } : {}),
+      } : null,
       colo: c.colo || null,
     }],
   };
