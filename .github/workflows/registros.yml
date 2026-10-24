@@ -1,0 +1,39 @@
+# Registros del Worker en vivo (wrangler tail), para ver por qué falla algo sin tener el token en la sesión.
+# Se lanza a mano: Actions → Registros → Run workflow (minutos y, opcional, un texto a buscar: "netmirror").
+# Mientras corre, reproduce en la web o la app lo que falla; al terminar, el registro queda en la ejecución.
+# Consumo: ninguno en la API ni en D1 (wrangler tail solo escucha).
+name: Registros
+
+on:
+  workflow_dispatch:
+    inputs:
+      minutos:
+        description: Cuántos minutos escuchar (máx. 30)
+        default: '5'
+      buscar:
+        description: Solo las peticiones cuyo registro contenga este texto (vacío = todas)
+        default: ''
+
+jobs:
+  registros:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || '209bcb569fd9d0b6a576ccc725e67fef' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Escuchar
+        env:
+          MINUTOS: ${{ inputs.minutos }}
+          BUSCAR: ${{ inputs.buscar }}
+        run: |
+          m=$(( ${MINUTOS:-5} > 30 ? 30 : ${MINUTOS:-5} ))
+          args=(tail streambox-api --format pretty)
+          [ -n "$BUSCAR" ] && args+=(--search "$BUSCAR")
+          timeout "${m}m" npx wrangler "${args[@]}" || [ $? -eq 124 ]

@@ -171,32 +171,40 @@ async function master(c, pass, nmId, title) {
   return { url, audio, quality };
 }
 
-// El video de una película o episodio con audio latino, o null (no lo tiene o no trae latino).
+// El video de una película o episodio con audio latino, o null (no lo tiene o no trae latino; why dice por qué).
 // Error (sin pase, red, NetMirror caído): se lanza: "no se sabe", nunca "no lo tiene".
-async function latinoVideo(c, type, id) {
-  if (!c.cfg.netmirrorEnabled) return null;
+async function latinoVideo(c, type, id, why = []) {
+  if (!c.cfg.netmirrorEnabled) return why.push('apagada'), null;
   const [imdbId, season, episode] = id.split(':');
-  if (!/^tt\d+$/.test(imdbId)) return null;
+  if (!/^tt\d+$/.test(imdbId)) return why.push('sin IMDb'), null;
   const pass = await getPass(c);
   if (!pass) throw new Error('sin pase');
   const show = await lookup(c, pass, type, imdbId);
-  if (!show) return null;
+  if (!show) return why.push('no está en NetMirror'), null;
   const nmId = type === 'series' ? await episodeId(c, pass, show, Number(season), Number(episode)) : show.id;
-  if (!nmId) return null;
+  if (!nmId) return why.push(`sin el episodio (NetMirror ${show.id})`), null;
   const m = await master(c, pass, nmId, type === 'series' ? `${show.title} S${season}E${episode}` : show.title);
-  if (!m) return null;
+  if (!m) return why.push(`playlist sin video (${nmId})`), null;
   const latino = m.audio.findIndex(isLatino);
-  return latino >= 0 ? { ...m, latino } : null;
+  if (latino < 0) return why.push(`sin latino: ${m.audio.map((t) => t.lang).join(',')}`), null;
+  return { ...m, latino };
 }
+
+// Registro de por qué NetMirror no entregó un video (se ve con la acción "Registros" de GitHub)
+const logMiss = (c, what, id, reason) => console.log('[netmirror]', what, id, c.colo || '', reason);
 
 // ---------- Verificación (verify.js) y play (streams.js) ----------
 
 // ¿Se puede reproducir en latino? 1 sí, 0 no, null no se sabe. Series: su 1.er episodio.
 // Coste: 2 subpeticiones (más 2-4 la 1.ª vez para encontrar el título), 0 reproducciones, 0 escrituras.
 export async function netmirrorCheck(c, type, id) {
+  const why = [];
   try {
-    return (await latinoVideo(c, type, type === 'series' ? `${id}:1:1` : id)) ? 1 : 0;
-  } catch {
+    if (await latinoVideo(c, type, type === 'series' ? `${id}:1:1` : id, why)) return 1;
+    logMiss(c, 'verificación', id, why.join('; '));
+    return 0;
+  } catch (err) {
+    logMiss(c, 'verificación', id, `error: ${err.message}`);
     return null;
   }
 }
@@ -204,8 +212,12 @@ export async function netmirrorCheck(c, type, id) {
 // Candidato del play (streams.js): el m3u8 ya revisado (responde y trae latino). 2 subpeticiones, en paralelo
 // con las demás fuentes. web sin la extensión: va al final (lo reproduce solo con ella).
 export async function netmirrorCandidate(c, type, id, { web, ext, priority }) {
-  const v = await latinoVideo(c, type, id).catch(() => null);
-  if (!v) return [];
+  const why = [];
+  const v = await latinoVideo(c, type, id, why).catch((err) => (why.push(`error: ${err.message}`), null));
+  if (!v) {
+    if (why[0] !== 'sin IMDb' && why[0] !== 'apagada') logMiss(c, 'play', id, why.join('; '));
+    return [];
+  }
   const audio = v.audio.map((t, i) => ({ lang: i === v.latino ? 'es-419' : t.lang, title: t.name, default: i === v.latino }));
   return [{
     stream: { url: v.url, name: 'NetMirror HLS' },

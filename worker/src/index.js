@@ -283,6 +283,7 @@ async function route(req, c) {
 export default {
   async fetch(req, env, ctx) {
     const c = context(env, ctx);
+    c.colo = req.cf?.colo || null; // nodo de Cloudflare que atiende (para los registros: una fuente puede fallar solo en uno)
     const origin = req.headers.get('origin');
     // Otra web usando la API: se rechaza antes de hacer nada (no gasta fuentes ni D1)
     if (origin && !originAllowed(c.cfg, origin, req.url)) return fail(403, 'forbidden_origin', 'Origen no permitido');
