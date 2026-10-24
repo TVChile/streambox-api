@@ -31,6 +31,7 @@ export const netmirrorHeaders = (c) => ({ Referer: `${base(c)}/`, Cookie: 'hd=on
 // Coste: cada petición a NetMirror es 1 petición al Durable Object (plan gratuito: 100.000 al día) en vez de 1 fetch.
 export class NetMirrorProxy {
   async fetch(req) {
+    if (req.method !== 'POST') return new Response('Solo POST', { status: 405 });
     const { url, method = 'GET', headers = {}, body, redirect = 'follow', timeoutMs = 6000 } = await req.json();
     if (!/^https:\/\//.test(url)) return new Response('URL inválida', { status: 400 });
     const res = await fetch(url, { method, headers, body, redirect, signal: AbortSignal.timeout(timeoutMs) });
@@ -48,6 +49,9 @@ function nmFetch(c, url, { timeoutMs = 6000, ...init } = {}) {
   return stub.fetch('https://netmirror/', {
     method: 'POST',
     body: JSON.stringify({ url, ...init, timeoutMs }),
+    // La redirección (si la hay) ya la decidió el Durable Object: aquí no se sigue (su 301 del pase va a una web de
+    // anuncios y, seguida, volvía al Durable Object sin cuerpo)
+    redirect: 'manual',
     signal: AbortSignal.timeout(timeoutMs + 3000),
   });
 }
