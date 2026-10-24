@@ -94,11 +94,12 @@ async function dropPass(c, pass) {
 }
 
 async function newPass(c) {
-  const home = await nmFetch(c, `${base(c)}/mobile/home?app=1`, { headers: { 'User-Agent': UA_PASS, 'X-Requested-With': UA_PASS }, timeoutMs: 10000 });
+  // Igual que el plugin "CNC Verse Mobile": X-Requested-With de la app; el anuncio con el agente de PC y siguiendo la redirección
+  const home = await nmFetch(c, `${base(c)}/mobile/home?app=1`, { headers: { 'User-Agent': UA_PASS, 'X-Requested-With': 'app.netmirror.netmirrornew' }, timeoutMs: 10000 });
   const addhash = (await home.text()).match(/data-addhash="([^"]+)"/)?.[1];
   if (!addhash) throw new Error(`sin addhash (HTTP ${home.status})`);
   const host = new URL(base(c)).host;
-  await nmFetch(c, `https://userver.${host}/?hee5=${addhash}&a=y&t=${Math.random()}`, { headers: { 'User-Agent': UA_PASS }, redirect: 'manual', timeoutMs: 10000 });
+  await nmFetch(c, `https://userver.${host}/?hee5=${addhash}&a=y&t=${Math.random()}`, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36' }, timeoutMs: 10000 }).catch(() => null);
   for (let i = 0; i < PASS_POLLS; i++) {
     await new Promise((r) => setTimeout(r, 10000));
     const v = await nmFetch(c, `${base(c)}/mobile/verify2.php`, {

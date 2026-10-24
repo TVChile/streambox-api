@@ -17,6 +17,8 @@ import java.net.URLEncoder
 object NetMirror {
     const val UA = "Mozilla/5.0 (Linux; Android 13; Pixel 5 Build/TQ3A.230901.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/149.0.0.0 Mobile Safari/537.36 /OS.Gatu v3.0"
     private const val PASS_UA = "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0"
+    // El paso del anuncio va con el agente por defecto del plugin (Windows Chrome) y siguiendo su redirección
+    private const val AD_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
     private const val PASS_TTL = 14 * 3600_000L // la cookie dura ~15 h
     private const val PASS_POLLS = 7 // responde "Waiting for your ads click" unas 3-4 veces antes de "All Done"
     private const val ID_TTL = 7 * 24 * 3600_000L // id de un título en NetMirror (o que no lo tiene)
@@ -57,10 +59,11 @@ object NetMirror {
     @Synchronized
     private fun pass(base: String, force: Boolean = false): String {
         if (!force) validPass(base)?.let { return it }
-        val (_, home) = http("$base/mobile/home?app=1", mapOf("User-Agent" to PASS_UA, "X-Requested-With" to PASS_UA))
+        // Igual que el plugin "CNC Verse Mobile" (que funciona en el teléfono): cada cabecera cuenta
+        val (_, home) = http("$base/mobile/home?app=1", mapOf("User-Agent" to PASS_UA, "X-Requested-With" to "app.netmirror.netmirrornew"))
         val addhash = ADDHASH.find(home)?.groupValues?.get(1) ?: throw IOException("NetMirror: sin addhash")
         val host = URL(base).host
-        runCatching { http("https://userver.$host/?hee5=$addhash&a=y&t=${Math.random()}", mapOf("User-Agent" to PASS_UA), follow = false) }
+        runCatching { http("https://userver.$host/?hee5=$addhash&a=y&t=${Math.random()}", mapOf("User-Agent" to AD_UA)) }
         repeat(PASS_POLLS) {
             Thread.sleep(10_000)
             val (_, body, cookies) = http(
