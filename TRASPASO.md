@@ -55,6 +55,8 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - **Reproducir**: Android sin cambios (manda los `headers` del play: Referer + `hd=on`). Web: extensión **1.1.0** (reinstalarla: descargar de nuevo y Recargar en `chrome://extensions`).
 - Consumo: verificación solo si ninguna otra fuente confirmó el título: 2 subpeticiones (4-6 la 1.ª vez: Cinemeta + búsqueda + ficha). Play: 2 subpeticiones más, en paralelo. 0 reproducciones de cuentas; escrituras: el id encontrado (1 por título, 7 días) y el pase.
 
+- **Publicación por GitHub Actions** (`.github/workflows/publicar.yml`, pedido del usuario: trabaja con varias cuentas de Claude y no quiere poner el token en cada sesión). Los secretos van en el repositorio de GitHub; cada push a `main` publica lo que cambió.
+
 ### Pendiente (NetMirror)
 - **Sin probar desde Cloudflare**: si el pase o el m3u8 dependen de la IP, o si NetMirror bloquea a Cloudflare. Mirar `/v1/status` (¿`netmirror` disponible?) y los logs del cron (`[netmirror]`) tras desplegar.
 - No se probó un trozo de video sin cabeceras ni la extensión en un navegador real.

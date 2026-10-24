@@ -1,0 +1,98 @@
+# Publica en Cloudflare lo que llega a main (CLAUDE.md: lo publicado sale siempre de main).
+# Así ninguna sesión (de ninguna cuenta de Claude) necesita el token: basta con `git push origin main`.
+#   - API (wrangler deploy): si cambió worker/, wrangler.toml o las dependencias.
+#   - Migraciones de D1: si cambió migrations/ (antes de la API).
+#   - Web (npm run deploy:web): si cambió public/app/.
+#   - Todo: al ejecutarlo a mano (Actions → Publicar → Run workflow) o si cambió este archivo.
+# Secretos del repositorio (Settings → Secrets and variables → Actions): CLOUDFLARE_API_TOKEN,
+# CLOUDFLARE_ACCOUNT_ID, WEB_API_BASE, WEB_API_KEY, WEB_PAGES_PROJECT.
+# Consumo: 1 despliegue por push que toca la API o la web (no son peticiones a la API ni a D1).
+name: Publicar
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Un despliegue a la vez y en orden (no se cancela uno a medias)
+concurrency:
+  group: publicar
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Qué cambió
+        id: cambios
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          all() { echo "api=1" >> "$GITHUB_OUTPUT"; echo "db=1" >> "$GITHUB_OUTPUT"; echo "web=1" >> "$GITHUB_OUTPUT"; }
+          if [ "$GITHUB_EVENT_NAME" != push ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then all; exit 0; fi
+          files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+          echo "$files"
+          if grep -q '^\.github/workflows/publicar\.yml$' <<<"$files"; then all; exit 0; fi
+          grep -qE '^(worker/|wrangler\.toml$|package(-lock)?\.json$)' <<<"$files" && echo "api=1" >> "$GITHUB_OUTPUT"
+          grep -q '^migrations/' <<<"$files" && echo "db=1" >> "$GITHUB_OUTPUT"
+          grep -q '^public/app/' <<<"$files" && echo "web=1" >> "$GITHUB_OUTPUT"
+          true
+
+      - name: Secretos
+        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web
+        env:
+          WEB_API_BASE: ${{ secrets.WEB_API_BASE }}
+          WEB_API_KEY: ${{ secrets.WEB_API_KEY }}
+          WEB_PAGES_PROJECT: ${{ secrets.WEB_PAGES_PROJECT }}
+        run: |
+          missing=""
+          for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do [ -n "${!v}" ] || missing="$missing $v"; done
+          if [ -n "${{ steps.cambios.outputs.web }}" ]; then
+            for v in WEB_API_BASE WEB_API_KEY WEB_PAGES_PROJECT; do [ -n "${!v}" ] || missing="$missing $v"; done
+          fi
+          if [ -n "$missing" ]; then
+            echo "::error::Faltan secretos del repositorio:$missing (Settings → Secrets and variables → Actions)"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Dependencias
+        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web
+        run: npm ci
+
+      - name: Cuenta de Cloudflare
+        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web
+        run: npx wrangler whoami
+
+      - name: Revisar el Worker
+        if: steps.cambios.outputs.api
+        run: for f in worker/src/*.js; do node --check "$f"; done
+
+      - name: Migraciones de D1
+        if: steps.cambios.outputs.db
+        run: npx wrangler d1 migrations apply streambox --remote
+
+      - name: Publicar la API
+        if: steps.cambios.outputs.api
+        run: npx wrangler deploy
+
+      - name: Publicar la web
+        if: steps.cambios.outputs.web
+        env:
+          WEB_API_BASE: ${{ secrets.WEB_API_BASE }}
+          WEB_API_KEY: ${{ secrets.WEB_API_KEY }}
+          WEB_PAGES_PROJECT: ${{ secrets.WEB_PAGES_PROJECT }}
+        run: npm run deploy:web
