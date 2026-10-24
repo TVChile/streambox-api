@@ -37,6 +37,7 @@ async function getPass(c) {
 // La fuente respondió "Invalid User": el pase ya no sirve. Se marca (1 escritura) y el cron saca otro
 async function dropPass(c, pass) {
   if (pass.bad) return;
+  console.log('[netmirror] pase rechazado', c.colo || '', `(sacado hace ${Math.round((Date.now() - pass.at) / 60000)} min en ${pass.colo || '?'})`);
   pass.bad = true;
   await c.cache.set(PASS_KEY, pass, PASS_TTL).catch(() => {});
 }
@@ -68,12 +69,18 @@ export async function netmirrorStep(c) {
   const e = await c.cache.get(PASS_KEY).catch(() => null);
   if (e?.value && !e.value.bad && Date.now() - e.value.at < PASS_RENEW) return { skipped: 'pase vigente' };
   const hash = await newPass(c);
-  await c.cache.set(PASS_KEY, { hash, at: Date.now() }, PASS_TTL);
-  return { pase: 'nuevo' };
+  // El cron no sabe en qué nodo corre: lo dice /cdn-cgi/trace (1 subpetición, 2 veces al día)
+  const where = c.colo || (await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: AbortSignal.timeout(3000) }).then((r) => r.text()).catch(() => ''))
+    .match(/^colo=(\w+)/m)?.[1] || null;
+  await c.cache.set(PASS_KEY, { hash, at: Date.now(), colo: where }, PASS_TTL);
+  return { pase: 'nuevo', nodo: where };
 }
 
 export async function netmirrorStatus(c) {
-  const pass = await getPass(c);
+  // Directo de D1 (no de la memoria de esta instancia): el pase pudo rechazarse en otro nodo
+  const row = await c.db.prepare('SELECT value FROM kv WHERE key = ?').bind(PASS_KEY).first().catch(() => null);
+  const saved = row ? JSON.parse(row.value) : null;
+  const pass = saved && !saved.bad && Date.now() - saved.at < PASS_TTL ? saved : null;
   return {
     id: NETMIRROR_ID,
     name: 'NetMirror (solo latino)',
@@ -84,8 +91,11 @@ export async function netmirrorStatus(c) {
       paused: false,
       pausedForSeconds: 0,
       available: c.cfg.netmirrorEnabled && Boolean(pass),
-      lastError: !c.cfg.netmirrorEnabled ? 'apagada (NETMIRROR_ENABLED)' : pass ? null : 'sin pase: lo saca el cron',
+      lastError: !c.cfg.netmirrorEnabled ? 'apagada (NETMIRROR_ENABLED)' : pass ? null : saved?.bad ? 'pase rechazado: el cron saca otro' : 'sin pase: lo saca el cron',
       host: new URL(base(c)).host,
+      // Edad del pase, dónde se sacó y quién pregunta (el pase puede servir solo en algunos nodos)
+      pass: saved ? { minutes: Math.round((Date.now() - saved.at) / 60000), bad: Boolean(saved.bad), colo: saved.colo || null } : null,
+      colo: c.colo || null,
     }],
   };
 }
