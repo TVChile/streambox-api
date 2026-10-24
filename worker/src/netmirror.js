@@ -29,17 +29,34 @@ const PASS_TTL = 15 * 3600000; // lo que dura la cookie
 const PASS_RENEW = 12 * 3600000; // el cron la renueva antes de que venza
 const PASS_POLLS = 7; // su servidor responde "Waiting for your ads click" unas 3-4 veces antes de "All Done"
 
+// El pase se lee de D1 (no de la caché en memoria, que dura lo que el dato: 15 h). Cada instancia lo recuerda solo
+// PASS_MEMO_MS: si no, una que lo vio rechazado no veía el nuevo del cron (pasó en GIG) y otra seguía con uno
+// rechazado. Coste: 1 lectura por minuto por instancia mientras se usa.
+const PASS_MEMO_MS = 60000;
+let passMemo = { at: 0, value: null };
+
+async function readPass(c) {
+  if (Date.now() - passMemo.at < PASS_MEMO_MS) return passMemo.value;
+  const row = await c.db.prepare('SELECT value FROM kv WHERE key = ?').bind(PASS_KEY).first();
+  passMemo = { at: Date.now(), value: row ? JSON.parse(row.value) : null };
+  return passMemo.value;
+}
+
 async function getPass(c) {
-  const e = await c.cache.get(PASS_KEY).catch(() => null);
-  return e?.value && !e.value.bad && Date.now() - e.value.at < PASS_TTL ? e.value : null;
+  const p = await readPass(c).catch(() => null);
+  return p && !p.bad && Date.now() - p.at < PASS_TTL ? p : null;
+}
+
+async function savePass(c, pass) {
+  passMemo = { at: Date.now(), value: pass };
+  await c.cache.set(PASS_KEY, pass, PASS_TTL);
 }
 
 // La fuente respondió "Invalid User": el pase ya no sirve. Se marca (1 escritura) y el cron saca otro
 async function dropPass(c, pass) {
   if (pass.bad) return;
   console.log('[netmirror] pase rechazado', c.colo || '', `(sacado hace ${Math.round((Date.now() - pass.at) / 60000)} min en ${pass.colo || '?'})`);
-  pass.bad = true;
-  await c.cache.set(PASS_KEY, pass, PASS_TTL).catch(() => {});
+  await savePass(c, { ...pass, bad: true }).catch(() => {});
 }
 
 async function newPass(c) {
@@ -66,20 +83,21 @@ async function newPass(c) {
 // Cron: renueva el pase cuando le quedan menos de 3 h (o si dejó de servir). Si no, 1 lectura (o ninguna: memoria)
 export async function netmirrorStep(c) {
   if (!c.cfg.netmirrorEnabled) return { skipped: 'apagada' };
-  const e = await c.cache.get(PASS_KEY).catch(() => null);
-  if (e?.value && !e.value.bad && Date.now() - e.value.at < PASS_RENEW) return { skipped: 'pase vigente' };
+  passMemo.at = 0; // el cron siempre mira D1 (1 lectura cada 5 min)
+  const p = await readPass(c).catch(() => null);
+  if (p && !p.bad && Date.now() - p.at < PASS_RENEW) return { skipped: 'pase vigente' };
   const hash = await newPass(c);
   // El cron no sabe en qué nodo corre: lo dice /cdn-cgi/trace (1 subpetición, 2 veces al día)
   const where = c.colo || (await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: AbortSignal.timeout(3000) }).then((r) => r.text()).catch(() => ''))
     .match(/^colo=(\w+)/m)?.[1] || null;
-  await c.cache.set(PASS_KEY, { hash, at: Date.now(), colo: where }, PASS_TTL);
+  await savePass(c, { hash, at: Date.now(), colo: where });
   return { pase: 'nuevo', nodo: where };
 }
 
 export async function netmirrorStatus(c) {
   // Directo de D1 (no de la memoria de esta instancia): el pase pudo rechazarse en otro nodo
-  const row = await c.db.prepare('SELECT value FROM kv WHERE key = ?').bind(PASS_KEY).first().catch(() => null);
-  const saved = row ? JSON.parse(row.value) : null;
+  passMemo.at = 0;
+  const saved = await readPass(c).catch(() => null);
   const pass = saved && !saved.bad && Date.now() - saved.at < PASS_TTL ? saved : null;
   return {
     id: NETMIRROR_ID,
@@ -221,15 +239,17 @@ export async function netmirrorCheck(c, type, id) {
 
 // Candidato del play (streams.js): el m3u8 ya revisado (responde y trae latino). 2 subpeticiones, en paralelo
 // con las demás fuentes. web sin la extensión: va al final (lo reproduce solo con ella).
+// unknown: no se pudo saber (sin pase, red): el play no debe dar el título por caído por eso
 export async function netmirrorCandidate(c, type, id, { web, ext, priority }) {
   const why = [];
-  const v = await latinoVideo(c, type, id, why).catch((err) => (why.push(`error: ${err.message}`), null));
+  let unknown = false;
+  const v = await latinoVideo(c, type, id, why).catch((err) => ((unknown = true), why.push(`error: ${err.message}`), null));
   if (!v) {
     if (why[0] !== 'sin IMDb' && why[0] !== 'apagada') logMiss(c, 'play', id, why.join('; '));
-    return [];
+    return { items: [], unknown };
   }
   const audio = v.audio.map((t, i) => ({ lang: i === v.latino ? 'es-419' : t.lang, title: t.name, default: i === v.latino }));
-  return [{
+  return { items: [{
     stream: { url: v.url, name: 'NetMirror HLS' },
     info: { quality: v.quality, codec: 'H264', hdr: 'SDR', languages: ['es'] },
     accountId: NETMIRROR_ID,
@@ -240,5 +260,5 @@ export async function netmirrorCandidate(c, type, id, { web, ext, priority }) {
     needsExtension: true,
     last: Boolean(web && !ext),
     check: { ok: true, checkedAt: Date.now(), finalUrl: v.url, contentType: 'application/vnd.apple.mpegurl', media: { audio } },
-  }];
+  }], unknown: false };
 }

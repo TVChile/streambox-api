@@ -368,6 +368,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   // no queda ningún enlace que funcione, el título deja de mostrarse al instante (ver verify.js)
   const deadKey = type === 'movie' ? id : /:1:1$/.test(id) ? id.slice(0, -4) : null;
   let tried = [];
+  let nmUnknown = false; // NetMirror no se pudo consultar (sin pase, red): no se sabe si lo tiene
   const free = () => pools.reduce((n, p) => n + p.accounts.filter((a) => a.available).length, 0);
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
@@ -376,8 +377,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       listStreams(c, type, id, { refresh: round > 0, disabled }),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? videoapiCandidate(c, type, id) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
-      round === 0 && !disabled?.has(NETMIRROR_ID) ? netmirrorCandidate(c, type, id, { web, ext, priority: pools.length }) : [],
-    ]);
+      round === 0 && !disabled?.has(NETMIRROR_ID) ? netmirrorCandidate(c, type, id, { web, ext, priority: pools.length }) : { items: [] },
+    ]).then(([l, v, n]) => ((nmUnknown ||= Boolean(n.unknown)), [l, v, n.items]));
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
@@ -432,7 +433,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   // Todos sus enlaces probados y fallidos, con sus fuentes disponibles (no es un límite de cuentas) y habiendo
   // enlaces (una lista vacía puede ser una fuente que no respondió): el título se oculta por un tiempo
   console.log('play sin enlace', titleKey, JSON.stringify(tried.map((s) => [s.pool.id, s.src.available, s.check?.reason || (s.check ? 'ok' : 'sin verificar')])));
-  if (deadKey && attempt === 0 && tried.length && tried.every((s) => s.src.available && s.check && !s.check.ok)) {
+  // Si NetMirror no se pudo consultar, tampoco: puede ser lo único que lo tiene (pasó con "El dinero, en pocas palabras")
+  if (deadKey && attempt === 0 && !nmUnknown && tried.length && tried.every((s) => s.src.available && s.check && !s.check.ok)) {
     c.ctx.waitUntil(setPlayable(c, type, deadKey, 0).catch(() => {}));
   }
   return null;
