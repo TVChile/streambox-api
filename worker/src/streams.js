@@ -358,7 +358,7 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
 // attempt=N salta los N primeros (la app lo usa si el anterior no se pudo reproducir).
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
@@ -369,6 +369,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   const deadKey = type === 'movie' ? id : /:1:1$/.test(id) ? id.slice(0, -4) : null;
   let tried = [];
   let nmUnknown = false; // NetMirror no se pudo consultar (sin pase, red): no se sabe si lo tiene
+  let nmExtract = null; // NetMirror para que lo saque la app desde el teléfono (netmirror.js)
   const free = () => pools.reduce((n, p) => n + p.accounts.filter((a) => a.available).length, 0);
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
@@ -377,16 +378,19 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       listStreams(c, type, id, { refresh: round > 0, disabled }),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? videoapiCandidate(c, type, id) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
-      round === 0 && !disabled?.has(NETMIRROR_ID) ? netmirrorCandidate(c, type, id, { web, ext, priority: pools.length }) : { items: [] },
-    ]).then(([l, v, n]) => ((nmUnknown ||= Boolean(n.unknown)), [l, v, n.items]));
+      round === 0 && !disabled?.has(NETMIRROR_ID) ? netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length }) : { items: [] },
+    ]).then(([l, v, n]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items]));
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
     const list = [...live, ...saved, ...nm, ...vapi];
+    // NetMirror en el teléfono (app): si se sabe que lo tiene, como una opción más; si no, solo cuando no queda otra
+    if (nmExtract && (nmExtract.known || !list.some(isUsable))) list.push(nmExtract);
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
-    if (chosen && deadKey) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
+    // NetMirror en el teléfono: aún no se sabe si reproduce (lo dice la app con /dead si no)
+    if (chosen && deadKey && !chosen.nmExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
     if (chosen) {
       const media = chosen.check?.media || null;
       return {
@@ -407,6 +411,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         extract: chosen.extract ? { player: chosen.stream.url } : null,
         // NetMirror: su CDN exige un Referer que la web no puede poner; lo pone la extensión (extension/rules.json)
         needsExtension: chosen.needsExtension ? NETMIRROR_ID : null,
+        // NetMirror: la app lo saca desde el teléfono con estos datos (NetMirror.kt)
+        netmirror: chosen.nmExtract || null,
         // videoapi.la: su reproductor, para que la app pida otro servidor si este se traba (sin pasar por la API)
         videoapiPlayer: chosen.pool?.id === VIDEOAPI_POOL.id ? chosen.stream.player || null : null,
         preferredAudio: preferredAudio(media?.audio),

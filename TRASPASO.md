@@ -59,8 +59,11 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 
 - **El pase solo sirve en la región donde se sacó** (comprobado con los registros el 24-10: el celular del usuario entra por GIG y NetMirror rechazaba el pase sacado en IAD). Todas sus peticiones salen ahora del Durable Object `NetMirrorProxy` (este de Norteamérica). Registros en vivo: Actions → Registros (filtro `netmirror`).
 
+- **25-10: NetMirror dejó de dar el pase a servidores** (403 en `userver.net52.cc` desde Cloudflare, este contenedor y GitHub Actions; en CloudStream, desde el celular del usuario, sí). La app de Android **1.5.0** lo saca desde el teléfono (`NetMirror.kt`); la API le pasa qué título es. APK compilada en la nube: Maven Central respondía 429, se usó el espejo de Google (`~/.gradle/init.d/mirror.gradle`, solo en la sesión).
+
 ### Pendiente (NetMirror)
-- No se probó un trozo de video sin cabeceras ni la extensión en un navegador real.
+- No se probó la extensión en un navegador real. En la web NetMirror solo funciona si la API tiene pase (hoy no).
+- Probar la app 1.5.0 en el celular: la 1.ª vez que se reproduce algo de NetMirror el pase tarda ~40 s.
 - Solo el catálogo de Netflix (`ott=nf`); Prime (`/mobile/pv/`) y Hotstar (`/mobile/hs/`) quedan para después.
 
 ## Pendiente

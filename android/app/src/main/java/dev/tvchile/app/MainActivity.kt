@@ -37,6 +37,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContentView(web)
+        // NetMirror: si ya se usó y su pase venció, se saca otro en segundo plano (así el play no espera ~40 s)
+        NetMirror.init(this)
+        NetMirror.warmUp()
         if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(BuildConfig.WEB_URL)
 
         // Atrás: lo maneja la web (cierra la ficha, la búsqueda…); en el inicio, sale de la app

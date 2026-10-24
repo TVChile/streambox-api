@@ -292,13 +292,17 @@ export async function netmirrorCheck(c, type, id) {
 // Candidato del play (streams.js): el m3u8 ya revisado (responde y trae latino). 2 subpeticiones, en paralelo
 // con las demás fuentes. web sin la extensión: va al final (lo reproduce solo con ella).
 // unknown: no se pudo saber (sin pase, red): el play no debe dar el título por caído por eso
-export async function netmirrorCandidate(c, type, id, { web, ext, priority }) {
+// app (nm=1): la app de Android sabe sacar NetMirror desde el teléfono. Si aquí no hay pase (desde el 24-10 NetMirror
+// no se lo da a IPs de servidores), se entrega en `extract` lo que la app necesita para buscarlo ella (streams.js
+// decide si va: si ya se sabe que NetMirror lo tiene, o si no hay ninguna otra opción).
+export async function netmirrorCandidate(c, type, id, { web, ext, priority, app }) {
   const why = [];
   let unknown = false;
   const v = await latinoVideo(c, type, id, why).catch((err) => ((unknown = true), why.push(`error: ${err.message}`), null));
   if (!v) {
     if (why[0] !== 'sin IMDb' && why[0] !== 'apagada') logMiss(c, 'play', id, why.join('; '));
-    return { items: [], unknown };
+    const extract = unknown && app && !web ? await appCandidate(c, type, id, priority).catch(() => null) : null;
+    return { items: [], unknown, extract };
   }
   const audio = v.audio.map((t, i) => ({ lang: i === v.latino ? 'es-419' : t.lang, title: t.name, default: i === v.latino }));
   return { items: [{
@@ -313,4 +317,45 @@ export async function netmirrorCandidate(c, type, id, { web, ext, priority }) {
     last: Boolean(web && !ext),
     check: { ok: true, checkedAt: Date.now(), finalUrl: v.url, contentType: 'application/vnd.apple.mpegurl', media: { audio } },
   }], unknown: false };
+}
+
+// ---------- En el teléfono (app de Android) ----------
+// Lo que la app necesita para sacar el video ella misma (NetMirror.kt): el título (nombre en inglés y año, de
+// Cinemeta) y, si ya se buscó antes (id guardado), su id, sus temporadas y el id del episodio, para que no busque.
+// known: NetMirror lo tiene (ya se encontró). Si se sabe que NO lo tiene, nada. 0-1 lecturas de kv y, si no se
+// conoce, 1 subpetición a Cinemeta.
+async function appCandidate(c, type, id, priority) {
+  if (!c.cfg.netmirrorEnabled) return null;
+  const [imdbId, season, episode] = id.split(':');
+  if (!/^tt\d+$/.test(imdbId)) return null;
+  const saved = await c.cache.get(`netmirror:id:${type}:${imdbId}`).catch(() => null);
+  if (saved && !saved.value) return null; // ya se buscó y NetMirror no lo tiene
+  const show = saved?.value || null;
+  const meta = show ? null : await cinemeta(c, type, imdbId);
+  if (!show && !meta?.name) return null;
+  let episodeId = null;
+  if (show && type === 'series') episodeId = (await c.cache.get(`netmirror:eps:${show.id}:${season}`).catch(() => null))?.value?.[Number(episode)] || null;
+  const info = {
+    base: base(c),
+    type,
+    imdb: imdbId,
+    name: show?.title || meta.name,
+    year: show ? null : yearOf(meta),
+    ...(type === 'series' ? { season: Number(season), episode: Number(episode) } : {}),
+    ...(show ? { id: show.id, seasons: show.seasons } : {}),
+    ...(episodeId ? { episodeId } : {}),
+  };
+  return {
+    stream: { url: `${base(c)}/`, name: 'NetMirror HLS (en el teléfono)' },
+    info: { quality: 1080, codec: 'H264', hdr: 'SDR', languages: ['es'] },
+    accountId: NETMIRROR_ID,
+    src: { id: NETMIRROR_ID, available: true, limit() {}, recovered() {} },
+    pool: { id: NETMIRROR_ID, name: 'NetMirror', available: true },
+    priority,
+    nmExtract: info,
+    known: Boolean(show),
+    // Sin saber si lo tiene: solo después de todo lo demás
+    last: !show,
+    check: { ok: true, checkedAt: Date.now(), finalUrl: `${base(c)}/`, contentType: 'application/vnd.apple.mpegurl' },
+  };
 }

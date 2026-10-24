@@ -261,8 +261,9 @@ async function route(req, c) {
     if (action === 'prepare') return json(await prepareLinks(c, type, id, { disabled }));
     // Navegador (envía Origin o Sec-Fetch-Site): se prefiere https, que no necesita el proxy
     const web = Boolean(req.headers.get('origin') || req.headers.get('sec-fetch-site'));
-    // ext=1: la web tiene la extensión que pone el Referer de NetMirror (netmirror.js); sin ella, NetMirror va al final
-    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', attempt: Number(q.get('attempt')) || 0, disabled });
+    // ext=1: la web tiene la extensión que pone el Referer de NetMirror (netmirror.js); sin ella, NetMirror va al final.
+    // nm=1: la app de Android sabe sacar NetMirror desde el teléfono
+    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', attempt: Number(q.get('attempt')) || 0, disabled });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);

@@ -132,6 +132,7 @@ class PlayerActivity : ComponentActivity() {
     private var netFails = 0 // fallos seguidos por red (no son culpa del enlace: nunca cambian de servidor ni lo dan por caído)
     private var failed = false // quedó el aviso de error: OK/play vuelve a intentar
     private var extractFailed = false // no se pudo sacar el enlace de videoapi.la (red): no es motivo para darlo por caído
+    private var unsure = false // NetMirror no se pudo consultar (pase, red) en algún intento: no se da el título por caído
     private var apiRetries = 0 // la API dijo "no hay enlace" (videoapi.la tardó): se reintenta antes de rendirse
     private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
     private var started = false // la pantalla está visible (entre onStart y onStop). Lifecycle aún dice CREATED
@@ -166,6 +167,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
+        NetMirror.init(this)
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         // Android cerró la app mientras estaba en otra: se sigue donde quedó, con el mismo servidor
         savedInstanceState?.let {
@@ -263,7 +265,8 @@ class PlayerActivity : ComponentActivity() {
     // El enlace de este intento (o null si no sirve). Lanza excepción si la API responde un error (ej. límite)
     private fun fetchLink(): Link? {
         val maxq = maxQuality()
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}")
+        // nm=1: esta versión sabe sacar NetMirror desde el teléfono (NetMirror.kt)
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1")
         // Pantalla 4K: los códecs que el equipo decodifica en 4K (sin esto la API nunca elige 4K)
         if (maxq >= 2160) uhdCodecs().takeIf { it.isNotEmpty() }?.let { q.append("&uhd=").append(it) }
         req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(URLEncoder.encode(it, "UTF-8")) }
@@ -274,6 +277,21 @@ class PlayerActivity : ComponentActivity() {
         alternatives = r.optInt("remaining", 0)
         val headers = mutableMapOf<String, String>()
         r.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.getString(k) } }
+        // NetMirror: se saca aquí, desde el teléfono (su pase no se da a servidores). La 1.ª vez el pase tarda ~40 s
+        r.optJSONObject("netmirror")?.let { nm ->
+            extractFailed = false
+            if (NetMirror.needsPass(nm.optString("base").trimEnd('/'))) ui.post { showStatus("Preparando el video (la primera vez tarda un poco)…") }
+            val v = try {
+                NetMirror.video(nm)
+            } catch (e: NetMirror.NotFound) {
+                return null // no lo tiene o no trae latino: la siguiente alternativa
+            } catch (e: Exception) {
+                extractFailed = true
+                unsure = true
+                return null
+            }
+            return Link(v.url, true, v.headers, NetMirror.UA)
+        }
         // videoapi.la sin enlace libre: se saca aquí, desde el teléfono (con su IP), como la extensión en la web
         val extract = r.optJSONObject("extract")
         extractFailed = false
@@ -506,7 +524,7 @@ class PlayerActivity : ComponentActivity() {
         fail("No se pudo reproducir este título")
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
         // videoapi.la (red), no: el título puede estar bien
-        if (!extractFailed) lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
+        if (!extractFailed && !unsure) lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
     }
 
     private fun keyParam() = req.optString("key").takeIf { it.isNotEmpty() }?.let { "?key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
