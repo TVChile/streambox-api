@@ -57,8 +57,9 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 
 - **Publicación por GitHub Actions** (`.github/workflows/publicar.yml`, pedido del usuario: trabaja con varias cuentas de Claude y no quiere poner el token en cada sesión). Los secretos van en el repositorio de GitHub; cada push a `main` publica lo que cambió.
 
+- **El pase solo sirve en la región donde se sacó** (comprobado con los registros el 24-10: el celular del usuario entra por GIG y NetMirror rechazaba el pase sacado en IAD). Todas sus peticiones salen ahora del Durable Object `NetMirrorProxy` (este de Norteamérica). Registros en vivo: Actions → Registros (filtro `netmirror`).
+
 ### Pendiente (NetMirror)
-- **Sin probar desde Cloudflare**: si el pase o el m3u8 dependen de la IP, o si NetMirror bloquea a Cloudflare. Mirar `/v1/status` (¿`netmirror` disponible?) y los logs del cron (`[netmirror]`) tras desplegar.
 - No se probó un trozo de video sin cabeceras ni la extensión en un navegador real.
 - Solo el catálogo de Netflix (`ott=nf`); Prime (`/mobile/pv/`) y Hotstar (`/mobile/hs/`) quedan para después.
 

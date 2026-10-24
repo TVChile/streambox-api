@@ -12,6 +12,8 @@ import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, vide
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { netmirrorStatus, netmirrorStep } from './netmirror.js';
+// Durable Object por el que salen todas las peticiones a NetMirror (su pase solo sirve en una región)
+export { NetMirrorProxy } from './netmirror.js';
 import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)

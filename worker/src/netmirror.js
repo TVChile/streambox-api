@@ -22,6 +22,36 @@ const base = (c) => c.cfg.netmirrorUrl;
 // Lo que el reproductor debe mandar al pedir el video (sin el Referer, su CDN responde 404; hd=on da el 1080p)
 export const netmirrorHeaders = (c) => ({ Referer: `${base(c)}/`, Cookie: 'hd=on' });
 
+// ---------- Desde dónde se le habla ----------
+// El pase solo sirve en la región donde se sacó (24-10: sacado en IAD, rechazado en GIG, el nodo del celular del
+// usuario en Chile). Así que TODO lo que se le pide a NetMirror (pase, búsqueda, fichas, playlist, m3u8) sale de un
+// mismo lugar: un Durable Object en el este de Norteamérica (locationHint "enam"), que hace la petición y devuelve la
+// respuesta. El video no pasa por aquí: va directo de su CDN al reproductor (su enlace sirve desde cualquier IP).
+// Sin el binding NETMIRROR_PROXY (pruebas locales), directo.
+// Coste: cada petición a NetMirror es 1 petición al Durable Object (plan gratuito: 100.000 al día) en vez de 1 fetch.
+export class NetMirrorProxy {
+  async fetch(req) {
+    const { url, method = 'GET', headers = {}, body, redirect = 'follow', timeoutMs = 6000 } = await req.json();
+    if (!/^https:\/\//.test(url)) return new Response('URL inválida', { status: 400 });
+    const res = await fetch(url, { method, headers, body, redirect, signal: AbortSignal.timeout(timeoutMs) });
+    const out = new Headers();
+    for (const h of ['content-type', 'location']) if (res.headers.get(h)) out.set(h, res.headers.get(h));
+    for (const ck of res.headers.getSetCookie?.() || []) out.append('set-cookie', ck);
+    return new Response(res.body, { status: res.status, headers: out });
+  }
+}
+
+function nmFetch(c, url, { timeoutMs = 6000, ...init } = {}) {
+  const ns = c.env?.NETMIRROR_PROXY;
+  if (!ns) return fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  const stub = ns.get(ns.idFromName('netmirror'), { locationHint: 'enam' });
+  return stub.fetch('https://netmirror/', {
+    method: 'POST',
+    body: JSON.stringify({ url, ...init, timeoutMs }),
+    signal: AbortSignal.timeout(timeoutMs + 3000),
+  });
+}
+
 // ---------- Pase ----------
 
 const PASS_KEY = 'netmirror:pass';
@@ -60,18 +90,18 @@ async function dropPass(c, pass) {
 }
 
 async function newPass(c) {
-  const home = await fetch(`${base(c)}/mobile/home?app=1`, { headers: { 'User-Agent': UA_PASS, 'X-Requested-With': UA_PASS }, signal: AbortSignal.timeout(10000) });
+  const home = await nmFetch(c, `${base(c)}/mobile/home?app=1`, { headers: { 'User-Agent': UA_PASS, 'X-Requested-With': UA_PASS }, timeoutMs: 10000 });
   const addhash = (await home.text()).match(/data-addhash="([^"]+)"/)?.[1];
   if (!addhash) throw new Error(`sin addhash (HTTP ${home.status})`);
   const host = new URL(base(c)).host;
-  await fetch(`https://userver.${host}/?hee5=${addhash}&a=y&t=${Math.random()}`, { headers: { 'User-Agent': UA_PASS }, redirect: 'manual', signal: AbortSignal.timeout(10000) });
+  await nmFetch(c, `https://userver.${host}/?hee5=${addhash}&a=y&t=${Math.random()}`, { headers: { 'User-Agent': UA_PASS }, redirect: 'manual', timeoutMs: 10000 });
   for (let i = 0; i < PASS_POLLS; i++) {
     await new Promise((r) => setTimeout(r, 10000));
-    const v = await fetch(`${base(c)}/mobile/verify2.php`, {
+    const v = await nmFetch(c, `${base(c)}/mobile/verify2.php`, {
       method: 'POST',
       headers: { 'User-Agent': UA_PASS, 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded' },
       body: `verify=${encodeURIComponent(addhash)}`,
-      signal: AbortSignal.timeout(10000),
+      timeoutMs: 10000,
     });
     if (!(await v.text()).includes('"statusup":"All Done"')) continue;
     const hash = v.headers.getSetCookie?.().join(';').match(/t_hash_t=([^;]+)/)?.[1];
@@ -87,9 +117,9 @@ export async function netmirrorStep(c) {
   const p = await readPass(c).catch(() => null);
   if (p && !p.bad && Date.now() - p.at < PASS_RENEW) return { skipped: 'pase vigente' };
   const hash = await newPass(c);
-  // El cron no sabe en qué nodo corre: lo dice /cdn-cgi/trace (1 subpetición, 2 veces al día)
-  const where = c.colo || (await fetch('https://www.cloudflare.com/cdn-cgi/trace', { signal: AbortSignal.timeout(3000) }).then((r) => r.text()).catch(() => ''))
-    .match(/^colo=(\w+)/m)?.[1] || null;
+  // Desde qué nodo sale hacia NetMirror (el del Durable Object): lo dice /cdn-cgi/trace (1 subpetición, 2 veces al día)
+  const where = (await nmFetch(c, 'https://www.cloudflare.com/cdn-cgi/trace', { timeoutMs: 3000 }).then((r) => r.text()).catch(() => ''))
+    .match(/^colo=(\w+)/m)?.[1] || c.colo || null;
   await savePass(c, { hash, at: Date.now(), colo: where });
   return { pase: 'nuevo', nodo: where };
 }
@@ -121,9 +151,8 @@ export async function netmirrorStatus(c) {
 // ---------- Peticiones ----------
 
 async function api(c, pass, path) {
-  const res = await fetch(`${base(c)}${path}`, {
+  const res = await nmFetch(c, `${base(c)}${path}`, {
     headers: { 'User-Agent': UA, Cookie: `t_hash_t=${pass.hash}; ott=nf; hd=on`, Referer: `${base(c)}/home`, 'X-Requested-With': 'app.netmirror.netmirrornew' },
-    signal: AbortSignal.timeout(6000),
   });
   if (!res.ok) throw new Error(`NetMirror HTTP ${res.status}`);
   const data = await res.json();
@@ -189,7 +218,7 @@ async function master(c, pass, nmId, title) {
     await dropPass(c, pass);
     throw new Error('pase vencido');
   }
-  const res = await fetch(url, { headers: { 'User-Agent': UA, ...netmirrorHeaders(c) }, signal: AbortSignal.timeout(6000) });
+  const res = await nmFetch(c, url, { headers: { 'User-Agent': UA, ...netmirrorHeaders(c) } });
   if (!res.ok) throw new Error(`m3u8 HTTP ${res.status}`);
   const text = await res.text();
   if (!text.startsWith('#EXTM3U')) throw new Error('m3u8 inválido');
