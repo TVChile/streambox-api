@@ -133,6 +133,7 @@ class PlayerActivity : ComponentActivity() {
     private var failed = false // quedó el aviso de error: OK/play vuelve a intentar
     private var extractFailed = false // no se pudo sacar el enlace de videoapi.la (red): no es motivo para darlo por caído
     private var unsure = false // NetMirror no se pudo consultar (pase, red) en algún intento: no se da el título por caído
+    private var nmError: String? = null // por qué falló NetMirror (se muestra y va a la API en el siguiente pedido: registros)
     private var apiRetries = 0 // la API dijo "no hay enlace" (videoapi.la tardó): se reintenta antes de rendirse
     private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
     private var started = false // la pantalla está visible (entre onStart y onStop). Lifecycle aún dice CREATED
@@ -271,6 +272,7 @@ class PlayerActivity : ComponentActivity() {
         if (maxq >= 2160) uhdCodecs().takeIf { it.isNotEmpty() }?.let { q.append("&uhd=").append(it) }
         req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(URLEncoder.encode(it, "UTF-8")) }
         req.optString("disabled").takeIf { it.isNotEmpty() }?.let { q.append("&disabled=").append(URLEncoder.encode(it, "UTF-8")) }
+        nmError?.let { q.append("&nmerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         val (code, body) = httpGet(apiUrl("play") + q)
         val r = JSONObject(body)
         if (code != 200) throw ApiError(code, r.optJSONObject("error")?.optString("code"), r.optJSONObject("error")?.optString("message") ?: "Error $code")
@@ -284,8 +286,10 @@ class PlayerActivity : ComponentActivity() {
             val v = try {
                 NetMirror.video(nm)
             } catch (e: NetMirror.NotFound) {
+                nmError = e.message
                 return null // no lo tiene o no trae latino: la siguiente alternativa
             } catch (e: Exception) {
+                nmError = e.message ?: e.javaClass.simpleName
                 extractFailed = true
                 unsure = true
                 return null
@@ -611,7 +615,7 @@ class PlayerActivity : ComponentActivity() {
     private fun fail(message: String) {
         hideArt()
         failed = true
-        showStatus(message, logo = false)
+        showStatus(nmError?.let { "$message\n\n($it)" } ?: message, logo = false)
         spinner.visibility = View.GONE
         setControls(true)
     }

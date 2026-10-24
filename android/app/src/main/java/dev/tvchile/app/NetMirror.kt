@@ -60,10 +60,13 @@ object NetMirror {
     private fun pass(base: String, force: Boolean = false): String {
         if (!force) validPass(base)?.let { return it }
         // Igual que el plugin "CNC Verse Mobile" (que funciona en el teléfono): cada cabecera cuenta
-        val (_, home) = http("$base/mobile/home?app=1", mapOf("User-Agent" to PASS_UA, "X-Requested-With" to "app.netmirror.netmirrornew"))
-        val addhash = ADDHASH.find(home)?.groupValues?.get(1) ?: throw IOException("NetMirror: sin addhash")
+        val (homeCode, home) = http("$base/mobile/home?app=1", mapOf("User-Agent" to PASS_UA, "X-Requested-With" to "app.netmirror.netmirrornew"))
+        val addhash = ADDHASH.find(home)?.groupValues?.get(1) ?: throw IOException("NetMirror pase: portada HTTP $homeCode sin addhash")
         val host = URL(base).host
-        runCatching { http("https://userver.$host/?hee5=$addhash&a=y&t=${Math.random()}", mapOf("User-Agent" to AD_UA)) }
+        // Lo que respondió cada paso: si el pase no sale, va en el error (la app lo muestra y se lo pasa a la API)
+        val ad = runCatching { http("https://userver.$host/?hee5=$addhash&a=y&t=${Math.random()}", mapOf("User-Agent" to AD_UA)).first.toString() }.getOrElse { it.javaClass.simpleName }
+        var last = ""
+        var sawCookie = false
         repeat(PASS_POLLS) {
             Thread.sleep(10_000)
             val (_, body, cookies) = http(
@@ -71,15 +74,17 @@ object NetMirror {
                 mapOf("User-Agent" to PASS_UA, "X-Requested-With" to "XMLHttpRequest", "Content-Type" to "application/x-www-form-urlencoded"),
                 post = "verify=" + URLEncoder.encode(addhash, "UTF-8"),
             )
+            last = body.take(60)
             if (body.contains("\"statusup\":\"All Done\"")) {
                 val hash = cookies.firstNotNullOfOrNull { HASH.find(it)?.groupValues?.get(1) }
+                sawCookie = cookies.isNotEmpty()
                 if (hash != null) {
                     prefs?.edit()?.putString("base", base)?.putString("hash", hash)?.putLong("at", System.currentTimeMillis())?.apply()
                     return hash
                 }
             }
         }
-        throw IOException("NetMirror: el pase no se confirmó")
+        throw IOException("NetMirror pase: anuncio $ad, verify2 $last${if (sawCookie) " (cookies sin t_hash_t)" else ""}")
     }
 
     // El video con audio latino del título que dice la API. NotFound si no lo tiene; IOException si no se pudo saber
