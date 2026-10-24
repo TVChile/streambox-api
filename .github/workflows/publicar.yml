@@ -4,8 +4,8 @@
 #   - Migraciones de D1: si cambió migrations/ (antes de la API).
 #   - Web (npm run deploy:web): si cambió public/app/.
 #   - Todo: al ejecutarlo a mano (Actions → Publicar → Run workflow) o si cambió este archivo.
-# Secretos del repositorio (Settings → Secrets and variables → Actions): CLOUDFLARE_API_TOKEN,
-# CLOUDFLARE_ACCOUNT_ID, WEB_API_BASE, WEB_API_KEY, WEB_PAGES_PROJECT.
+# Secretos del repositorio (Settings → Secrets and variables → Actions): CLOUDFLARE_API_TOKEN (secreto),
+# CLOUDFLARE_ACCOUNT_ID, WEB_API_BASE, WEB_API_KEY, WEB_PAGES_PROJECT (secretos o, si no, variables).
 # Consumo: 1 despliegue por push que toca la API o la web (no son peticiones a la API ni a D1).
 name: Publicar
 
@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 15
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,9 +49,9 @@ jobs:
       - name: Secretos
         if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web
         env:
-          WEB_API_BASE: ${{ secrets.WEB_API_BASE }}
-          WEB_API_KEY: ${{ secrets.WEB_API_KEY }}
-          WEB_PAGES_PROJECT: ${{ secrets.WEB_PAGES_PROJECT }}
+          WEB_API_BASE: ${{ secrets.WEB_API_BASE || vars.WEB_API_BASE }}
+          WEB_API_KEY: ${{ secrets.WEB_API_KEY || vars.WEB_API_KEY }}
+          WEB_PAGES_PROJECT: ${{ secrets.WEB_PAGES_PROJECT || vars.WEB_PAGES_PROJECT }}
         run: |
           missing=""
           for v in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do [ -n "${!v}" ] || missing="$missing $v"; done
@@ -59,7 +59,7 @@ jobs:
             for v in WEB_API_BASE WEB_API_KEY WEB_PAGES_PROJECT; do [ -n "${!v}" ] || missing="$missing $v"; done
           fi
           if [ -n "$missing" ]; then
-            echo "::error::Faltan secretos del repositorio:$missing (Settings → Secrets and variables → Actions)"
+            echo "::error::Faltan secretos del repositorio:$missing (Settings → Secrets and variables → Actions: pestaña Secrets o Variables)"
             exit 1
           fi
 
@@ -92,7 +92,7 @@ jobs:
       - name: Publicar la web
         if: steps.cambios.outputs.web
         env:
-          WEB_API_BASE: ${{ secrets.WEB_API_BASE }}
-          WEB_API_KEY: ${{ secrets.WEB_API_KEY }}
-          WEB_PAGES_PROJECT: ${{ secrets.WEB_PAGES_PROJECT }}
+          WEB_API_BASE: ${{ secrets.WEB_API_BASE || vars.WEB_API_BASE }}
+          WEB_API_KEY: ${{ secrets.WEB_API_KEY || vars.WEB_API_KEY }}
+          WEB_PAGES_PROJECT: ${{ secrets.WEB_PAGES_PROJECT || vars.WEB_PAGES_PROJECT }}
         run: npm run deploy:web
