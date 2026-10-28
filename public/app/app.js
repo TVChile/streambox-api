@@ -83,12 +83,13 @@ const getDetails = (item) => {
 };
 
 // ---------- Tarjetas y filas ----------
-function card(item) {
+// lazyImg: la portada se pone después (TV: tv.js la pone cuando la tarjeta se acerca a la pantalla)
+function card(item, { lazyImg = false } = {}) {
   const b = document.createElement('button');
   b.className = 'card';
   b.dataset.key = `${item.type}:${item.id}`;
   b.setAttribute('aria-label', `${item.title}${item.year ? ` (${item.year})` : ''}`);
-  b.innerHTML = `<span class="fallback">${esc(item.title)}</span>${item.poster ? `<img loading="lazy" decoding="async" alt="" src="${esc(item.poster)}">` : ''}<span class="card-title">${esc(item.title)}</span>`;
+  b.innerHTML = `<span class="fallback">${esc(item.title)}</span>${item.poster ? `<img loading="lazy" decoding="async" alt="" ${lazyImg ? 'data-src' : 'src'}="${esc(item.poster)}">` : ''}<span class="card-title">${esc(item.title)}</span>`;
   const img = b.querySelector('img');
   if (img) {
     img.onload = () => img.classList.add('loaded');
@@ -101,6 +102,7 @@ function card(item) {
   return b;
 }
 
+const TV_FIRST_IMGS = 8;
 function rowEl(row) {
   if (row.cw) return cwRowEl(row);
   const sec = document.createElement('section');
@@ -113,7 +115,8 @@ function rowEl(row) {
       <button class="arrow right" aria-label="Siguiente">›</button>
     </div>`;
   const track = $('.track', sec);
-  row.items.forEach((it) => track.append(card(it)));
+  // TV: solo las primeras portadas de cada fila; las demás, a medida que se avanza (dibujar 24 por fila trababa)
+  row.items.forEach((it, i) => track.append(card(it, { lazyImg: Boolean(tv) && i >= TV_FIRST_IMGS })));
   // En la TV (sin flechas ni "Ver todo" a la vista) la fila termina con una tarjeta "Ver todo", como en Nuvio
   if (tv) {
     const all = document.createElement('button');

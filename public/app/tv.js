@@ -12,6 +12,7 @@ const BACK_KEYS = new Set(['Backspace', 'GoBack', 'BrowserBack']);
 const OK_KEYS = new Set(['Enter', 'Select', 'Accept']);
 const isOk = (e) => OK_KEYS.has(e.key) || e.keyCode === 23;
 const DETAILS_DWELL_MS = 800;
+const SLACK = 20; // px que un elemento puede montarse sobre el enfocado y aún contar como vecino
 const HERO_DWELL_MS = 350; // al pasar rápido no se baja el fondo de cada tarjeta (los TV son lentos)
 
 const rectOf = (el) => (el.closest('.toggle') || el).getBoundingClientRect();
@@ -30,16 +31,18 @@ function nearest(from, dir, list) {
     const b = rectOf(el);
     let main;
     let cross;
+    // Solo lo que empieza más allá del borde (con margen: el enfocado se agranda un poco y antes la tarjeta de la
+    // fila de arriba quedaba "a la derecha" por medio píxel, y las flechas cambiaban de fila)
     if (dir === 'right' || dir === 'left') {
       main = dir === 'right' ? b.left - a.right : a.left - b.right;
-      if ((dir === 'right' ? b.left + b.width / 2 <= a.left + a.width / 2 : b.left + b.width / 2 >= a.left + a.width / 2)) continue;
+      if (main < -SLACK) continue;
       cross = Math.max(0, Math.max(a.top, b.top) - Math.min(a.bottom, b.bottom));
     } else {
       main = dir === 'down' ? b.top - a.bottom : a.top - b.bottom;
-      if ((dir === 'down' ? b.top + b.height / 2 <= a.top + a.height / 2 : b.top + b.height / 2 >= a.top + a.height / 2)) continue;
+      if (main < -SLACK) continue;
       cross = Math.max(0, Math.max(a.left, b.left) - Math.min(a.right, b.right));
     }
-    const score = Math.max(main, -a.height / 2) + cross * 3;
+    const score = Math.max(main, 0) + cross * 3;
     if (score < bestScore) { bestScore = score; best = el; }
   }
   return best;
@@ -64,13 +67,22 @@ export function initTv({ getDetails, scope, onBack }) {
     const row = card.closest('.row');
     const rows = $('#rows');
     card.focus({ preventScroll: true });
-    row.dataset.idx = [...track.children].indexOf(card);
+    const idx = [...track.children].indexOf(card);
+    row.dataset.idx = idx;
+    // Portadas de la pantalla y las 8 siguientes (las demás esperan: ver card() en app.js)
+    for (const img of track.querySelectorAll('img[data-src]')) {
+      if ([...track.children].indexOf(img.parentElement) > idx + 8) break;
+      img.src = img.dataset.src;
+      img.removeAttribute('data-src');
+    }
     rows.querySelectorAll('.row.current').forEach((r) => r !== row && r.classList.remove('current'));
     row.classList.add('current');
     if (document.body.classList.contains('tv-home')) {
-      // Sin desplazamiento suave: en los TV cada flecha se encolaba detrás de la animación y todo iba pegado
+      // La fila enfocada arriba y la tarjeta enfocada siempre primera (también las últimas de la fila). La fila
+      // se mueve con transform (lo hace la tarjeta de video, no el procesador): sin desplazamiento suave, que en
+      // los TV encolaba cada flecha detrás de la animación
       rows.scrollTop = row.offsetTop;
-      track.scrollLeft = Math.max(0, card.offsetLeft - (track.padLeft ??= parseFloat(getComputedStyle(track).paddingLeft)));
+      track.style.transform = `translateX(${-Math.max(0, card.offsetLeft - (track.padLeft ??= parseFloat(getComputedStyle(track).paddingLeft)))}px)`;
     } else {
       card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }

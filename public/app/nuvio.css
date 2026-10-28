@@ -244,3 +244,7 @@ html[data-ui="tv"] .row:not(.current) { transition: none; }
 html[data-ui="tv"] .tv-bd { transition: opacity .25s; }
 html[data-ui="tv"] .btn:focus { box-shadow: 0 0 0 3px var(--focus-ring); }
 html[data-ui="tv"] #rows .row { content-visibility: auto; contain-intrinsic-size: auto 239px; }
+html[data-ui="tv"] body.tv-home .row-wrap { overflow: hidden; }
+html[data-ui="tv"] body.tv-home .track { overflow: visible; scroll-behavior: auto; transition: transform .16s ease-out; will-change: transform; }
+html[data-ui="tv"] .track { scroll-behavior: auto; }
+html[data-ui="tv"] .row:not(.current) { opacity: 1; }

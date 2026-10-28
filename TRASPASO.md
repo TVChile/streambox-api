@@ -78,6 +78,8 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 
 - 28-10: TV más liviano: dentro de la app de Android la web ya no precarga su reproductor (~35 MB de libav/ffmpeg que nunca usa: reproduce el nativo); sin desplazamiento suave; filas fuera de pantalla sin dibujar (`content-visibility`, alto 239 px); sin sombras difuminadas; el fondo del inicio espera 350 ms. Medido con CPU 6× más lenta: abrir 3,8 s → 0,8 s, flecha derecha 260 → 50 ms, descarga al abrir 22 → 7 MB. "Fuentes" pasó a llamarse **Configuración** (adentro: Fuentes y Dispositivo).
 
+- 28-10 (2): TV: la tarjeta enfocada queda siempre primera en su fila, también las últimas (la fila se mueve con `transform`, sin `scroll-behavior: smooth`); cada fila carga solo sus 8 primeras portadas y las demás al avanzar (`data-src`, `focusCard` en `tv.js`); sin oscurecido de las filas no enfocadas. Arreglado: en la búsqueda, las flechas cambiaban de fila (la tarjeta enfocada se agranda y la de arriba quedaba "al lado"; `nearest()` ahora exige que el vecino empiece pasado el borde, con 20 px de margen).
+
 ### Pendiente (NetMirror)
 - No se probó la extensión en un navegador real. En la web NetMirror solo funciona si la API tiene pase (hoy no).
 - Probar la app 1.5.0 en el celular: la 1.ª vez que se reproduce algo de NetMirror el pase tarda ~40 s.
