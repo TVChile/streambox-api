@@ -71,7 +71,8 @@ import java.util.Locale
 // control de la TV), ±10 s, barra azul con tiempo restante y un panel "Audio y subtítulos" con TODAS las pistas del
 // video. Audio con los decodificadores del equipo y, si no los tiene (AC3, EAC3, DTS, TrueHD…), con FFmpeg.
 // Pide el enlace a la API igual que la web: si uno falla, la siguiente alternativa (attempt); si ninguno, avisa
-// (/dead) y se oculta el título.
+// (/dead) y se oculta el título. Series: al terminar un episodio sigue con el siguiente (la web manda la lista).
+// Recuerda en el equipo el audio y los subtítulos elegidos a mano (SharedPreferences "player"), para todo lo que se vea.
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
     companion object {
@@ -88,6 +89,9 @@ class PlayerActivity : ComponentActivity() {
         private const val NET_RETRIES = 6 // sin internet: reintentos con espera creciente (1, 2, 4, 8, 15, 15 s)
         private const val SKIP_MS = 10_000L
         private const val HIDE_MS = 4_000L
+        private const val NEXT_SHOW_MS = 40_000L // el aviso "Siguiente episodio" aparece en los últimos 40 s (créditos)
+        private const val NEXT_COUNTDOWN = 5 // al terminar, segundos antes de empezar el siguiente solo
+        private const val MIN_EPISODE_MS = 5 * 60_000L // videos más cortos: sin aviso antes de terminar
         private val ES = Locale("es")
         private val SPANISH = Regex("espa|spanish|latin|castell")
         private val ENGLISH = Regex("english|ingl[eé]s")
@@ -121,6 +125,9 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var panel: View
     private lateinit var audioList: LinearLayout
     private lateinit var subsList: LinearLayout
+    private lateinit var titleView: TextView
+    private lateinit var nextButton: TextView
+    private lateinit var nextUp: TextView
 
     private var player: ExoPlayer? = null
     private var attempt = 0
@@ -145,12 +152,30 @@ class PlayerActivity : ComponentActivity() {
     private var serverSwitches = 0
     private var resumed = false // recién vuelto a la app: si el enlace falla, venció (se pide otro del mismo servidor)
     private var dragging = false
+    private var subsPicked = false // ya se pusieron los subtítulos recordados en este enlace
+    private var pendingSeek: Long? = null // flecha mantenida: a dónde se va al soltarla (sin saltar en cada repetición)
+
+    // Series: episodios desde el actual (temporada, episodio, nombre), en orden. Vacío en películas
+    private data class Ep(val season: Int, val episode: Int, val title: String)
+    private var episodes: List<Ep> = emptyList()
+    private var nextDismissed = false // se cerró el aviso del siguiente (quiere ver los créditos)
+    private var countdown = 0
+    private val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
 
     private val ui = Handler(Looper.getMainLooper())
     private val downloads = Executors.newFixedThreadPool(6) // conexiones a la vez para los trozos de un HLS
     private var prefetcher = HlsPrefetcher() // trozos siguientes bajados por adelantado (uno nuevo por enlace)
     private val hideControls = Runnable { setControls(false) }
     private val hideHint = Runnable { seekHint.visibility = View.GONE }
+    private val countdownTick = object : Runnable {
+        override fun run() {
+            val ep = nextEp() ?: return
+            if (countdown <= 0) return playEpisode(ep)
+            nextUp.text = "Siguiente episodio en $countdown"
+            countdown--
+            ui.postDelayed(this, 1000)
+        }
+    }
     private val ticker = object : Runnable {
         override fun run() {
             updateProgress()
@@ -170,10 +195,15 @@ class PlayerActivity : ComponentActivity() {
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
         NetMirror.init(this)
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
+        episodes = req.optJSONArray("episodes")?.let { a ->
+            (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { e -> Ep(e.optInt(0), e.optInt(1), e.optString(2)) } }
+        }.orEmpty()
         // Android cerró la app mientras estaba en otra: se sigue donde quedó, con el mismo servidor
         savedInstanceState?.let {
             position = it.getLong("position", position)
             attempt = it.getInt("attempt", attempt)
+            // Ya había pasado a otro episodio: sigue en ese
+            if (it.containsKey("season")) req.put("season", it.getInt("season")).put("episode", it.getInt("episode")).put("title", it.getString("title"))
         }
         pendingProgress = null
         // Siempre horizontal (también en equipos que no respetan el manifiesto); gira entre los dos lados horizontales
@@ -210,14 +240,25 @@ class PlayerActivity : ComponentActivity() {
         panel = findViewById(R.id.panel)
         audioList = findViewById(R.id.audioList)
         subsList = findViewById(R.id.subsList)
+        titleView = findViewById(R.id.title)
+        nextButton = findViewById(R.id.nextButton)
+        nextUp = findViewById(R.id.nextUp)
 
-        findViewById<TextView>(R.id.title).text = req.optString("title")
+        titleView.text = req.optString("title")
         setupControls()
         controls.visibility = View.GONE // hasta que cargue
         showArt()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (panel.visibility == View.VISIBLE) closePanel() else finish()
+                when {
+                    panel.visibility == View.VISIBLE -> closePanel()
+                    // Atrás con el aviso del siguiente: se queda viendo los créditos (si ya terminó, sale)
+                    nextUp.visibility == View.VISIBLE -> {
+                        dismissNext()
+                        if (player?.playbackState == Player.STATE_ENDED) finish()
+                    }
+                    else -> finish()
+                }
             }
         })
         showStatus("") // sin texto: solo el logo (o el círculo)
@@ -343,6 +384,7 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         audioPicked = false
+        subsPicked = false
         subs.setCues(emptyList())
         player?.release()
         prefetcher.shutdown()
@@ -379,6 +421,8 @@ class PlayerActivity : ComponentActivity() {
             .setPreferredAudioLanguages("es-419", "es", "spa")
             // Siempre la mejor calidad del enlace (HLS con varias): no baja a una peor para ahorrar datos
             .setForceHighestSupportedBitrate(true)
+            // Subtítulos desactivados a mano antes: siguen así (en este y en los próximos videos)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, prefs.getString("subs", null) == "off")
             .build()
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
@@ -394,7 +438,8 @@ class PlayerActivity : ComponentActivity() {
                         showStatus("")
                         onStall()
                     }
-                    Player.STATE_ENDED -> finish()
+                    // Series: cuenta atrás y el siguiente episodio; si no hay más, sale
+                    Player.STATE_ENDED -> if (nextEp() != null) startCountdown() else finish()
                     else -> Unit
                 }
                 updateProgress()
@@ -419,6 +464,7 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onTracksChanged(tracks: Tracks) {
                 pickAudio(tracks)
+                pickSubs(tracks)
                 if (panel.visibility == View.VISIBLE) buildPanel()
             }
 
@@ -629,10 +675,12 @@ class PlayerActivity : ComponentActivity() {
         findViewById<View>(R.id.rewind).setOnClickListener { skip(-SKIP_MS) }
         findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS) }
         tracksButton.setOnClickListener { openPanel() }
+        nextButton.setOnClickListener { nextEp()?.let { playEpisode(it) } }
+        nextUp.setOnClickListener { nextEp()?.let { playEpisode(it) } }
+        updateNextButton()
         // Imagen: "Completa" (todo el cuadro; franjas si la pantalla tiene otra forma), "Estirada" (llena la pantalla
         // sin recortar: se ensancha un poco) o "Recortada" (llena la pantalla recortando arriba/abajo o a los lados).
         // El botón pasa de una a otra y se recuerda. Los subtítulos van en su propia capa: siempre se ven enteros
-        val prefs = getSharedPreferences("player", MODE_PRIVATE)
         val fitButton = findViewById<TextView>(R.id.fitButton)
         val modes = listOf(
             AspectRatioFrameLayout.RESIZE_MODE_FIT to "Imagen: completa",
@@ -707,12 +755,40 @@ class PlayerActivity : ComponentActivity() {
         val p = player ?: return
         val target = (p.currentPosition + ms).coerceIn(0, if (p.duration > 0) p.duration else Long.MAX_VALUE)
         p.seekTo(target)
-        seekHint.text = if (ms < 0) "« 10 s" else "10 s »"
-        seekHint.visibility = View.VISIBLE
-        ui.removeCallbacks(hideHint)
-        ui.postDelayed(hideHint, 700)
+        showHint(if (ms < 0) "« ${ms / -1000} s" else "${ms / 1000} s »")
         updateProgress()
         if (controls.visibility == View.VISIBLE) scheduleHide()
+    }
+
+    private fun showHint(text: String, ms: Long = 700) {
+        seekHint.text = text
+        seekHint.visibility = View.VISIBLE
+        ui.removeCallbacks(hideHint)
+        ui.postDelayed(hideHint, ms)
+    }
+
+    // Flecha mantenida (control de la TV): avanza cada vez más rápido (10 s por repetición y, pasado un rato, 30 s)
+    // y muestra a qué minuto va; el salto se hace una sola vez, al soltarla
+    private fun holdSeek(event: KeyEvent, forward: Boolean) {
+        val p = player ?: return
+        val step = if (event.repeatCount > 20) 30_000L else SKIP_MS
+        val max = if (p.duration > 0) p.duration else Long.MAX_VALUE
+        val target = ((pendingSeek ?: p.currentPosition) + if (forward) step else -step).coerceIn(0, max)
+        pendingSeek = target
+        showHint((if (forward) "» " else "« ") + clock(target), 1500)
+        if (p.duration > 0) {
+            seek.progress = (target / 1000).toInt()
+            timeLeft.text = "-" + clock(p.duration - target)
+        }
+    }
+
+    private fun endHoldSeek() {
+        val target = pendingSeek ?: return
+        pendingSeek = null
+        player?.seekTo(target)
+        ui.removeCallbacks(hideHint)
+        ui.postDelayed(hideHint, 500)
+        updateProgress()
     }
 
     private fun setControls(show: Boolean) {
@@ -748,7 +824,13 @@ class PlayerActivity : ComponentActivity() {
         }
         seek.isEnabled = true
         seek.max = (duration / 1000).toInt()
-        if (!dragging) {
+        // Series: en los últimos 40 s aparece "Siguiente episodio" (si se retrocede, se va)
+        if (countdown <= 0 && p.playbackState != Player.STATE_ENDED && nextEp() != null && duration >= MIN_EPISODE_MS) {
+            val near = duration - p.currentPosition <= NEXT_SHOW_MS
+            if (near && !nextDismissed && nextUp.visibility != View.VISIBLE) showNext("Siguiente episodio")
+            else if (!near && nextUp.visibility == View.VISIBLE) { nextUp.visibility = View.GONE; nextDismissed = false }
+        }
+        if (!dragging && pendingSeek == null) {
             seek.progress = (p.currentPosition / 1000).toInt()
             seek.secondaryProgress = (p.bufferedPosition / 1000).toInt()
             timeLeft.text = "-" + clock(duration - p.currentPosition)
@@ -773,13 +855,24 @@ class PlayerActivity : ComponentActivity() {
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> { player?.pause(); setControls(true); return true }
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { skip(SKIP_MS); return true }
                 KeyEvent.KEYCODE_MEDIA_REWIND -> { skip(-SKIP_MS); return true }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> { nextEp()?.let { playEpisode(it) }; return true }
+                KeyEvent.KEYCODE_MEDIA_STOP -> { finish(); return true }
+                KeyEvent.KEYCODE_CAPTIONS -> { toggleSubs(); return true }
             }
             if (panel.visibility != View.VISIBLE) {
                 if (controls.visibility != View.VISIBLE) {
                     when (code) {
-                        KeyEvent.KEYCODE_DPAD_LEFT -> { skip(-SKIP_MS); return true }
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> { skip(SKIP_MS); return true }
-                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { togglePlay(); return true }
+                        KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            val forward = code == KeyEvent.KEYCODE_DPAD_RIGHT
+                            if (event.repeatCount == 0 && pendingSeek == null) skip(if (forward) SKIP_MS else -SKIP_MS) else holdSeek(event, forward)
+                            return true
+                        }
+                        // Con el aviso "Siguiente episodio" en pantalla, OK lo empieza ya
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                            val ep = nextEp()
+                            if (nextUp.visibility == View.VISIBLE && ep != null) playEpisode(ep) else togglePlay()
+                            return true
+                        }
                         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> { setControls(true); return true }
                     }
                 } else {
@@ -787,7 +880,87 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         }
+        if (event.action == KeyEvent.ACTION_UP && pendingSeek != null &&
+            (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            endHoldSeek()
+            return true
+        }
         return super.dispatchKeyEvent(event)
+    }
+
+    // ---------- Series: el episodio siguiente ----------
+
+    private fun nextEp(): Ep? {
+        if (!req.has("season")) return null
+        val i = episodes.indexOfFirst { it.season == req.optInt("season") && it.episode == req.optInt("episode") }
+        return if (i >= 0) episodes.getOrNull(i + 1) else null
+    }
+
+    private fun episodeLabel(ep: Ep): String {
+        val show = req.optString("show").ifEmpty { req.optString("title").substringBefore(" · ") }
+        return "$show · T${ep.season}:E${ep.episode}" + if (ep.title.isNotBlank()) " ${ep.title}" else ""
+    }
+
+    private fun updateNextButton() {
+        nextButton.visibility = if (nextEp() != null) View.VISIBLE else View.GONE
+    }
+
+    private fun showNext(text: String) {
+        nextUp.text = text
+        if (nextUp.visibility != View.VISIBLE) {
+            nextUp.alpha = 0f
+            nextUp.visibility = View.VISIBLE
+            nextUp.animate().alpha(1f).setDuration(200).start()
+        }
+        if (controls.visibility != View.VISIBLE || !controls.hasFocus()) nextUp.requestFocus()
+    }
+
+    private fun dismissNext() {
+        ui.removeCallbacks(countdownTick)
+        countdown = 0
+        nextDismissed = true
+        nextUp.visibility = View.GONE
+    }
+
+    // Terminó el episodio: "Siguiente episodio en 5…" y empieza solo (OK, ya; atrás, sale)
+    private fun startCountdown() {
+        ui.removeCallbacks(countdownTick)
+        countdown = NEXT_COUNTDOWN
+        showNext("Siguiente episodio en $countdown")
+        ui.post(countdownTick)
+    }
+
+    // Mismo reproductor, otro episodio: se pide su enlace a la API como al abrir (desde el principio)
+    private fun playEpisode(ep: Ep) {
+        ui.removeCallbacks(countdownTick)
+        countdown = 0
+        nextDismissed = false
+        nextUp.visibility = View.GONE
+        req.put("season", ep.season).put("episode", ep.episode).put("title", episodeLabel(ep))
+        titleView.text = req.optString("title")
+        updateNextButton()
+        player?.release()
+        player = null
+        video.player = null
+        link = null
+        attempt = 0
+        alternatives = 0
+        position = 0
+        reconnects = 0
+        refetched = false
+        netFails = 0
+        failed = false
+        extractFailed = false
+        unsure = false
+        nmError = null
+        apiRetries = 0
+        serverSwitches = 0
+        stalls.clear()
+        resumed = false
+        pendingSeek = null
+        controls.visibility = View.GONE
+        showStatus(episodeLabel(ep).substringAfter(" · "))
+        load()
     }
 
     // ---------- Panel "Audio y subtítulos": todas las pistas del video ----------
@@ -824,7 +997,7 @@ class PlayerActivity : ComponentActivity() {
             val f = g.getTrackFormat(i)
             val ok = g.isTrackSupported(i)
             val name = audioNames.of(trackName(f) ?: "Audio $n")
-            addRow(audioList, name, if (ok) channelBadge(f) else "No compatible", g.isTrackSelected(i), ok) { userAudio = f; select(g, i) }
+            addRow(audioList, name, if (ok) channelBadge(f) else "No compatible", g.isTrackSelected(i), ok) { userAudio = f; saveAudio(f); select(g, i) }
         }
         if (n == 0) addRow(audioList, "Sin pistas de audio", null, false, false) {}
 
@@ -832,9 +1005,7 @@ class PlayerActivity : ComponentActivity() {
         // solo cuando corresponden al idioma del audio, como Netflix
         val subsOff = params?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true ||
             text.none { g -> (0 until g.length).any { g.isTrackSelected(it) && !isForced(g.getTrackFormat(it)) } }
-        addRow(subsList, "Desactivados", null, subsOff, true) {
-            player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
-        }
+        addRow(subsList, "Desactivados", null, subsOff, true) { subsOff() }
         val subNames = Uniq()
         n = 0
         for (g in text) for (i in 0 until g.length) {
@@ -843,7 +1014,7 @@ class PlayerActivity : ComponentActivity() {
             n++
             val ok = g.isTrackSupported(i)
             val name = subNames.of(trackName(f) ?: "Subtítulos $n")
-            addRow(subsList, name, if (ok) null else "No compatible", !subsOff && g.isTrackSelected(i), ok) { select(g, i) }
+            addRow(subsList, name, if (ok) null else "No compatible", !subsOff && g.isTrackSelected(i), ok) { subsOn(g, i) }
         }
     }
 
@@ -915,11 +1086,80 @@ class PlayerActivity : ComponentActivity() {
             if (!g.isTrackSupported(i)) continue
             val f = g.getTrackFormat(i)
             val mine = userAudio?.let { u -> u.language == f.language && u.label == f.label } == true
-            val score = if (mine) 10 else spanishScore(f)
+            // El elegido en este video; si no, el que se eligió antes en el equipo; si no, el español latino
+            val score = if (mine) 1000 else savedScore(f, "audio") * 10 + spanishScore(f)
             if (score > bestScore) { bestScore = score; best = g to i }
         }
         val (g, i) = best ?: return
         if (!g.isTrackSelected(i)) select(g, i)
+    }
+
+    // ---------- Audio y subtítulos recordados (los últimos elegidos a mano, para todo lo que se vea) ----------
+
+    private fun saveAudio(f: Format) {
+        prefs.edit().putString("audioLang", f.language.orEmpty()).putString("audioName", trackName(f) ?: f.label.orEmpty()).apply()
+    }
+
+    // Qué tanto se parece una pista a la recordada: 3 mismo nombre ("Español (Latinoamérica)"), 2 mismo código
+    // de idioma, 1 mismo idioma (otra región), 0 nada o nunca se eligió
+    private fun savedScore(f: Format, kind: String): Int {
+        val lang = prefs.getString("${kind}Lang", null) ?: return 0
+        val name = prefs.getString("${kind}Name", "").orEmpty()
+        val fl = f.language.orEmpty()
+        return when {
+            name.isNotEmpty() && (trackName(f) ?: f.label.orEmpty()) == name -> 3
+            lang.isNotEmpty() && fl.equals(lang, true) -> 2
+            lang.isNotEmpty() && fl.substringBefore('-').equals(lang.substringBefore('-'), true) -> 1
+            else -> 0
+        }
+    }
+
+    private fun subsOff() {
+        prefs.edit().putString("subs", "off").apply()
+        player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
+    }
+
+    private fun subsOn(g: Tracks.Group, i: Int) {
+        val f = g.getTrackFormat(i)
+        prefs.edit().putString("subs", "on").putString("subsLang", f.language.orEmpty()).putString("subsName", trackName(f) ?: f.label.orEmpty()).apply()
+        select(g, i)
+    }
+
+    // Subtítulos activados antes: los del mismo idioma en este video (si no los trae, como venga)
+    private fun pickSubs(tracks: Tracks) {
+        if (subsPicked || prefs.getString("subs", null) != "on") return
+        val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        if (text.isEmpty()) return
+        subsPicked = true
+        bestSub(text)?.let { (g, i) -> if (!g.isTrackSelected(i)) select(g, i) }
+    }
+
+    private fun bestSub(text: List<Tracks.Group>, any: Boolean = false): Pair<Tracks.Group, Int>? {
+        var best: Pair<Tracks.Group, Int>? = null
+        var bestScore = if (any) -1 else 0
+        for (g in text) for (i in 0 until g.length) {
+            val f = g.getTrackFormat(i)
+            if (!g.isTrackSupported(i) || isForced(f)) continue
+            val score = savedScore(f, "subs") * 10 + spanishScore(f)
+            if (score > bestScore) { bestScore = score; best = g to i }
+        }
+        return best
+    }
+
+    // Botón de subtítulos del control (CC): activa (los recordados o en español) o desactiva
+    private fun toggleSubs() {
+        val p = player ?: return
+        val text = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+        val on = p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT).not() &&
+            text.any { g -> (0 until g.length).any { g.isTrackSelected(it) && !isForced(g.getTrackFormat(it)) } }
+        if (on) {
+            subsOff()
+            showHint("Subtítulos: no", 1200)
+            return
+        }
+        val (g, i) = bestSub(text, any = true) ?: return showHint("Sin subtítulos", 1200)
+        subsOn(g, i)
+        showHint("Subtítulos: " + (trackName(g.getTrackFormat(i)) ?: "sí"), 1200)
     }
 
     // 3 Latino, 2 español sin más datos, 1 castellano (España), 0 otro idioma
@@ -1025,7 +1265,13 @@ class PlayerActivity : ComponentActivity() {
             .put("pos", pos / 1000.0)
             .put("dur", dur / 1000.0)
             .put("path", req.optString("path"))
-            .apply { if (req.has("season")) put("season", req.getInt("season")).put("episode", req.getInt("episode")) }
+            .apply {
+                if (req.has("season")) {
+                    put("season", req.getInt("season")).put("episode", req.getInt("episode"))
+                    // Pasó solo a otro episodio: su nombre, para la fila "Continuar viendo"
+                    episodes.firstOrNull { it.season == req.getInt("season") && it.episode == req.getInt("episode") }?.let { put("epTitle", it.title) }
+                }
+            }
             .toString()
     }
 
@@ -1050,6 +1296,12 @@ class PlayerActivity : ComponentActivity() {
         super.onStop()
         started = false
         ui.removeCallbacks(ticker)
+        // Fuera de la app no pasa solo al siguiente episodio: al volver, OK lo empieza
+        if (countdown > 0) {
+            ui.removeCallbacks(countdownTick)
+            countdown = 0
+            nextUp.text = "Siguiente episodio"
+        }
         player?.let {
             if (it.currentPosition > 0) position = it.currentPosition
             if (!isFinishing && it.playbackState != Player.STATE_ENDED) {
@@ -1067,6 +1319,11 @@ class PlayerActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putLong("position", player?.currentPosition?.takeIf { it > 0 } ?: position)
         outState.putInt("attempt", attempt)
+        if (req.has("season")) {
+            outState.putInt("season", req.getInt("season"))
+            outState.putInt("episode", req.getInt("episode"))
+            outState.putString("title", req.optString("title"))
+        }
     }
 
     override fun onDestroy() {

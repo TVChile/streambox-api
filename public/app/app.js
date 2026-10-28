@@ -177,15 +177,20 @@ function cwRecord(t, pos, dur) {
 }
 
 // El reproductor de la app de Android avisa dónde quedó (segundos) al salir, con el título y episodio (info).
-// Sin info (app 1.3.0) no se usa: esa versión mandaba el punto de la vez anterior.
+// Sin info (app 1.3.0) no se usa: esa versión mandaba el punto de la vez anterior. Desde la 1.6.0 la app pasa
+// sola al episodio siguiente: entonces avisa de otro episodio de la misma serie (con su nombre en epTitle)
 window.onNativeProgress = (pos, dur, info) => {
-  const t = nativeTarget;
-  if (!t || !info) return;
-  const same = info.path === t.path && (info.season ?? null) === (t.episode?.season ?? null) && (info.episode ?? null) === (t.episode?.episode ?? null);
-  if (!same) return;
+  const t0 = nativeTarget;
+  if (!t0 || !info || info.path !== t0.path) return;
+  const sameEp = (info.season ?? null) === (t0.episode?.season ?? null) && (info.episode ?? null) === (t0.episode?.episode ?? null);
+  if (!sameEp && !(t0.episode && info.season != null)) return;
   nativeTarget = null;
-  cwRecord(t, pos, dur);
-  refreshCw();
+  const ep = sameEp ? null : { season: info.season, episode: info.episode, title: info.epTitle || '' };
+  const t = ep ? { ...cwTarget({ item: t0.item, ep }), next: null } : t0;
+  const save = () => { cwRecord(t, pos, dur); refreshCw(); };
+  // El que sigue (para dejarlo en "Continuar viendo" si lo terminó): la ficha suele estar en la caché
+  if (ep) getDetails(t0.item).then((d) => (t.next = nextEpisode(d, ep))).catch(() => {}).finally(save);
+  else save();
 };
 
 function cwRow() {
@@ -515,12 +520,31 @@ async function openDetails(item, { autoplay = false } = {}) {
       b.classList.add('active');
       renderEpisodes(Number(b.dataset.season));
     };
-    renderEpisodes(d.seasons[0].number);
-    setPlayTarget(episodeTarget(d, d.seasons[0].episodes[0]));
+    // El episodio donde vas (Continuar viendo); si no, el primero
+    const cw = cwFor(item);
+    const all = d.seasons.flatMap((s) => s.episodes || []);
+    const at = cw?.ep && all.find((e) => e.season === cw.ep.season && e.episode === cw.ep.episode);
+    const ep = at || d.seasons[0].episodes[0];
+    if (at && d.seasons.some((s) => s.number === at.season)) {
+      sel.value = String(at.season);
+      chips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c.dataset.season === String(at.season)));
+    }
+    renderEpisodes(at ? at.season : d.seasons[0].number);
+    if (at) $(`#mEpisodes .episode[data-ep="${at.episode}"]`)?.classList.add('active');
+    setPlayTarget(episodeTarget(d, ep), cwStart(item, ep));
   } else {
-    setPlayTarget({ path: `/movies/${d.id}`, label: d.title });
+    setPlayTarget({ path: `/movies/${d.id}`, label: d.title }, cwStart(item));
   }
   if (autoplay) play(current.target);
+}
+
+// Lo que quedó en "Continuar viendo" de este título, y desde qué segundo seguir (0: desde el principio)
+const cwFor = (item) => cwList().find((e) => e.key === `${item.type === 'series' ? 'series' : 'movie'}:${item.id}`);
+function cwStart(item, ep = null) {
+  const e = cwFor(item);
+  if (!e || e.upNext || !e.pos) return 0;
+  if (ep ? e.ep?.season !== ep.season || e.ep?.episode !== ep.episode : e.ep) return 0;
+  return Math.max(0, e.pos - RESUME_BACK_S);
 }
 
 const episodeTarget = (d, ep) => ({
@@ -531,12 +555,14 @@ const episodeTarget = (d, ep) => ({
 });
 
 // El botón Reproducir apunta a un título/episodio; la API elige servidor y calidad
-function setPlayTarget(target) {
+// start: segundos donde quedó (botón "Continuar")
+function setPlayTarget(target, start = 0) {
   target.item = cwItem(current.item);
   current.target = target;
   const btn = $('#mPlay');
   btn.disabled = false;
-  btn.onclick = () => play(target);
+  btn.textContent = start ? '▶ Continuar' : '▶ Reproducir';
+  btn.onclick = () => play(target, start);
   const active = document.activeElement;
   if (tv && (!modal.contains(active) || active === $('.modal-card'))) btn.focus({ preventScroll: true });
   $('#mHint').textContent = target.episode ? `T${target.episode.season}:E${target.episode.episode} · ${target.episode.title}` : '';
@@ -568,7 +594,7 @@ function renderEpisodes(seasonNumber) {
   for (const ep of season.episodes) {
     const li = document.createElement('li');
     li.innerHTML = `
-      <button class="episode">
+      <button class="episode" data-ep="${ep.episode}">
         <span class="num">${ep.episode}</span>
         <span class="thumb-wrap">
           ${ep.thumbnail ? `<img class="thumb" loading="lazy" alt="" src="${esc(ep.thumbnail)}" onerror="this.style.visibility='hidden'">` : '<span class="thumb"></span>'}
@@ -581,8 +607,9 @@ function renderEpisodes(seasonNumber) {
     btn.onclick = () => {
       document.querySelectorAll('.episode.active').forEach((e) => e.classList.remove('active'));
       btn.classList.add('active');
-      setPlayTarget(episodeTarget(d, ep));
-      play(current.target);
+      const start = cwStart(current.item, ep);
+      setPlayTarget(episodeTarget(d, ep), start);
+      play(current.target, start);
     };
     list.append(li);
   }
@@ -596,7 +623,7 @@ const ui = new PlayerUI($('#player'), {
   // El <video> no abrió el archivo: antes de cambiar de servidor se prueba con el motor (MP4 con HEVC, AC3…)
   onVideoError: (msg) => (session?.engineLater ? switchToEngine(session, 'Preparando el video…') : fallback(msg)),
   onQuality: (q) => changeQuality(q),
-  onAudio: (t) => session && (session.wantAudio = t),
+  onAudio: (t) => session && (session.wantAudio = saveAudio(t)),
   onPickDeclared: (t) => pickDeclaredAudio(t),
 });
 const player = ui.root;
@@ -711,19 +738,38 @@ function playArt(target) {
   };
 }
 
+// Series: los episodios desde el actual (hasta 300), para que la app de Android pase sola al siguiente.
+// La ficha ya está abierta o en la caché (Continuar viendo la pide antes): no gasta peticiones a la API
+async function nativeEpisodes(target) {
+  if (!target.episode || !target.item) return {};
+  const d = current?.details?.id === target.item.id ? current.details
+    : await Promise.race([getDetails(target.item), new Promise((ok) => setTimeout(ok, 2500))]).catch(() => null);
+  if (!d?.seasons) return {};
+  const all = d.seasons.filter((s) => s.number > 0).flatMap((s) => s.episodes || []);
+  const i = all.findIndex((e) => e.season === target.episode.season && e.episode === target.episode.episode);
+  if (i < 0) return {};
+  return { show: d.title, episodes: all.slice(i, i + 300).map((e) => [e.season, e.episode, e.title || '']) };
+}
+
+async function playNative(target, start) {
+  nativeTarget = target;
+  const eps = await nativeEpisodes(target);
+  androidApp.play(JSON.stringify({
+    ...eps,
+    api: API_BASE || location.origin,
+    key: KEY,
+    path: target.path,
+    ...(target.episode ? { season: target.episode.season, episode: target.episode.episode } : {}),
+    title: target.label,
+    disabled: [...getDisabled()].sort().join(','),
+    start, // segundos: sigue donde quedó (Continuar viendo)
+    ...playArt(target), // fondo y logo para la pantalla de carga (como Stremio)
+  }));
+}
+
 function play(target, start = 0) {
   if (androidApp?.play) {
-    nativeTarget = target;
-    androidApp.play(JSON.stringify({
-      api: API_BASE || location.origin,
-      key: KEY,
-      path: target.path,
-      ...(target.episode ? { season: target.episode.season, episode: target.episode.episode } : {}),
-      title: target.label,
-      disabled: [...getDisabled()].sort().join(','),
-      start, // segundos: sigue donde quedó (Continuar viendo)
-      ...playArt(target), // fondo y logo para la pantalla de carga (como Stremio)
-    }));
+    playNative(target, start);
     return;
   }
   unlockAudio(); // debe ocurrir dentro del toque/clic del usuario (requisito de celulares y TVs)
@@ -732,7 +778,7 @@ function play(target, start = 0) {
     history.pushState({ layer: 'player' }, '');
   }
   ui.open(target.label);
-  loadAttempt((session = { target, attempt: 0, maxq: MAXQ, resumeAt: start }));
+  loadAttempt((session = { target, attempt: 0, maxq: MAXQ, resumeAt: start, wantAudio: savedAudio() }));
   offerQualities();
 }
 
@@ -975,6 +1021,19 @@ function watchAudio(s, r) {
   video.addEventListener('timeupdate', check);
 }
 
+// Audio elegido a mano: se recuerda en este equipo para todo lo que se vea (los subtítulos los recuerda el motor)
+const AUDIO_STORE = 'audioPref';
+function saveAudio(t) {
+  if (t) store.set(AUDIO_STORE, JSON.stringify({ lang: t.lang || '', title: t.title || '' }));
+  return t;
+}
+function savedAudio() {
+  try {
+    const t = JSON.parse(store.get(AUDIO_STORE) || 'null');
+    return t && typeof t === 'object' ? t : undefined;
+  } catch { return undefined; }
+}
+
 // La pista que está sonando, para seguir con ella al cambiar de calidad o de servidor (aunque no se haya
 // elegido a mano)
 function keepAudio(s) {
@@ -986,7 +1045,7 @@ function keepAudio(s) {
 function pickDeclaredAudio(t) {
   const s = session;
   if (!s || !t || !s.lastR) return;
-  s.wantAudio = { lang: t.lang, title: t.name };
+  s.wantAudio = saveAudio({ lang: t.lang, title: t.name });
   s.engineLater = s.lastR;
   switchToEngine(s, 'Cambiando el audio…', { backToNative: true });
 }
@@ -1089,7 +1148,33 @@ video.addEventListener('seeked', () => {
 });
 document.addEventListener('visibilitychange', () => document.hidden && cwSaveNow());
 window.addEventListener('pagehide', cwSaveNow);
-video.addEventListener('ended', () => session?.dur && cwRecord(session.target, session.dur, session.dur));
+video.addEventListener('ended', () => {
+  const s = session;
+  if (!s) return;
+  if (s.dur) cwRecord(s.target, s.dur, s.dur);
+  if (s.target.next) playNextEpisode(s);
+});
+
+// Series: al terminar un episodio sigue el siguiente en el mismo reproductor (3 s para salir si no se quiere),
+// con el mismo audio. Pide su enlace como cualquier play (la ficha sale de la caché)
+const NEXT_WAIT_MS = 3000;
+async function playNextEpisode(s) {
+  const ep = s.target.next;
+  toast(`Siguiente: T${ep.season}:E${ep.episode}${ep.title ? ` · ${ep.title}` : ''}`);
+  let d;
+  try {
+    [d] = await Promise.all([getDetails(s.target.item), new Promise((ok) => setTimeout(ok, NEXT_WAIT_MS))]);
+  } catch { return; }
+  if (session !== s || player.hidden) return;
+  const full = (d.seasons || []).flatMap((x) => x.episodes || []).find((e) => e.season === ep.season && e.episode === ep.episode);
+  if (!full) return;
+  keepAudio(s);
+  const target = { ...episodeTarget(d, full), item: s.target.item };
+  if (current?.details?.id === d.id) current.target = target;
+  ui.open(target.label);
+  loadAttempt((session = { target, attempt: 0, maxq: s.maxq, resumeAt: 0, wantAudio: s.wantAudio }));
+  offerQualities();
+}
 
 const RECONNECTS = 3; // reintentos del mismo enlace…
 const RECONNECT_WINDOW_MS = 120000; // …en este tiempo, antes de cambiar de servidor

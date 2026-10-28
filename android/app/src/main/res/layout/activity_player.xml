@@ -252,6 +252,22 @@
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
+                <!-- Series: pasa al episodio siguiente (solo si hay uno) -->
+                <TextView
+                    android:id="@+id/nextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="12dp"
+                    android:background="@drawable/pill_bg"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="14dp"
+                    android:text="Siguiente episodio ›"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
                 <!-- Llenar la pantalla (recorta los bordes) o ajustar (todo el cuadro, con franjas) -->
                 <TextView
                     android:id="@+id/fitButton"
@@ -269,6 +285,27 @@
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>
+
+    <!-- Series: aviso "Siguiente episodio" al final (créditos) y cuenta atrás al terminar. OK lo empieza ya -->
+    <TextView
+        android:id="@+id/nextUp"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="32dp"
+        android:layout_marginBottom="120dp"
+        android:background="@drawable/next_bg"
+        android:drawableStart="@drawable/ic_play"
+        android:drawablePadding="10dp"
+        android:drawableTint="#000000"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="12dp"
+        android:textColor="#000000"
+        android:textSize="17sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
     <!-- Panel "Audio y subtítulos": todas las pistas -->
     <FrameLayout

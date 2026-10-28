@@ -66,6 +66,12 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - **NetMirror apagada** (pedido del usuario): `NETMIRROR_ENABLED = "0"` en `wrangler.toml`. Sin filas, verificación, play ni pase; en `/v1/status` sale "apagada". Para volver a usarla: `"1"`.
 - **TV con control remoto** (`tv.js`, `app.js`): al abrir la ficha el foco entra a ella al instante (antes seguía en las filas de atrás y no se llegaba a Reproducir); mientras carga, las flechas no salen de la ficha; el botón OK funciona como Enter, Select o DPAD_CENTER (código 23) y mantenerlo apretado no repite; las temporadas son botones (la lista desplegable no se abre bien con el control); si la ficha no carga, el botón dice "Reintentar". La app de Android en un TV se reconoce aunque su navegador declare ratón (`TVChileApp` sin "Mobile" ni pantalla táctil). No hace falta APK nueva: la app carga la web.
 
+### 28-10: siguiente episodio, memoria de audio/subtítulos y reproductor para TV (app 1.6.0)
+
+- App de Android 1.6.0 (`PlayerActivity`): al terminar un episodio sigue el siguiente (cuenta atrás de 5 s; aviso en los últimos 40 s), recuerda el audio y los subtítulos elegidos (también desactivados), flechas mantenidas avanzan rápido, teclas NEXT/STOP/CC. Ver `CLAUDE.md`.
+- Web: manda la lista de episodios a la app, guarda el episodio al que pasó sola, la ficha abre en el episodio donde vas con "▶ Continuar" (también películas), el reproductor web pasa al siguiente episodio al terminar (3 s) y recuerda el audio (`audioPref`).
+- Consumo: la lista de episodios sale de la ficha ya cargada (o en caché): 0 peticiones nuevas. Cada episodio siguiente es un play normal (lo mismo que tocarlo a mano). Nada en D1.
+
 ### Pendiente (NetMirror)
 - No se probó la extensión en un navegador real. En la web NetMirror solo funciona si la API tiene pase (hoy no).
 - Probar la app 1.5.0 en el celular: la 1.ª vez que se reproduce algo de NetMirror el pase tarda ~40 s.

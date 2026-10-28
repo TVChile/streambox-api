@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Siguiente episodio": blanco como el botón principal de la web; con el foco, borde azul -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true"><shape><corners android:radius="8dp"/><solid android:color="#FFFFFFFF"/><stroke android:width="3dp" android:color="#FF4FA8F7"/></shape></item>
+    <item android:state_pressed="true"><shape><corners android:radius="8dp"/><solid android:color="#E6FFFFFF"/></shape></item>
+    <item><shape><corners android:radius="8dp"/><solid android:color="#E6FFFFFF"/></shape></item>
+</selector>
