@@ -293,3 +293,17 @@ h3 { font-size: 18px; margin: 0 0 12px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Primera vez: ¿en qué dispositivo estás? (device.js). Tamaños según la pantalla: sirve en TV, celular y PC */
+.device-pick { position: fixed; inset: 0; z-index: 1000; background: var(--bg); display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 16px; text-align: center; overflow-y: auto; }
+.device-pick h1 { margin: 0 0 8px; font-size: clamp(22px, 3.4vw, 44px); }
+.device-pick p { margin: 0 0 clamp(20px, 4vh, 48px); color: var(--muted); font-size: clamp(14px, 1.6vw, 20px); }
+.device-options { display: flex; gap: clamp(12px, 2vw, 32px); flex-wrap: wrap; justify-content: center; }
+.device-option { display: flex; flex-direction: column; align-items: center; gap: 6px; width: clamp(150px, 20vw, 280px); padding: clamp(18px, 3vw, 40px) 12px; border-radius: 14px; border: 3px solid #333; background: var(--bg-2); color: var(--text); font: inherit; cursor: pointer; transition: transform .15s, border-color .15s, background .15s; }
+.device-option svg { width: clamp(48px, 6vw, 96px); height: clamp(48px, 6vw, 96px); margin-bottom: 6px; }
+.device-option b { font-size: clamp(16px, 1.9vw, 26px); }
+.device-option span { color: var(--muted); font-size: clamp(12px, 1.3vw, 17px); }
+.device-option:hover, .device-option:focus { outline: none; border-color: #4fa8f7; background: #1a2d3d; transform: scale(1.05); }
+@media (max-width: 560px) { .device-options { flex-direction: column; width: 100%; max-width: 340px; } .device-option { width: auto; flex-direction: row; gap: 14px; text-align: left; padding: 16px; } .device-option svg { margin: 0; } .device-option b { flex: 1; } }
+.drawer-device { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-top: 1px solid #262630; color: var(--muted); font-size: 14px; }
+.drawer-device b { color: var(--text); }

@@ -74,6 +74,8 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 
 - 28-10 (app 1.6.1): los subtítulos empiezan desactivados (app y web) hasta que se activen a mano; desde ahí se recuerda. NetMirror ya no sale en `/v1/status` (panel Fuentes) y la migración `0005` vuelve a verificar primero los títulos que tenía NetMirror: los que ninguna otra fuente tiene se ocultan.
 
+- 28-10: la primera vez se pregunta el dispositivo (TV / celular / computador, `device.js`), con el control o con el dedo; se cambia en Fuentes. No hace falta APK nueva.
+
 ### Pendiente (NetMirror)
 - No se probó la extensión en un navegador real. En la web NetMirror solo funciona si la API tiene pase (hoy no).
 - Probar la app 1.5.0 en el celular: la 1.ª vez que se reproduce algo de NetMirror el pase tarda ~40 s.

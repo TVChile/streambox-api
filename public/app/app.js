@@ -2,6 +2,7 @@ import { MkvPlayer, canUseMkvPlayer, warmupPlayer, unlockAudio, measuredKbps, au
 import { PlayerUI, detectMode } from './player-ui.js';
 import { API_BASE, API_KEY } from './config.js';
 import { initTv } from './tv.js';
+import { chooseDevice } from './device.js';
 // App web (marca blanca: sin nombre ni logo) que consume la API /v1
 const $ = (sel, el = document) => el.querySelector(sel);
 
@@ -13,6 +14,11 @@ const store = {
 const urlKey = new URLSearchParams(location.search).get('key');
 if (urlKey) store.set('apiKey', urlKey);
 const KEY = API_KEY || urlKey || store.get('apiKey') || '';
+
+// Primera vez: se pregunta el dispositivo (TV, celular o computador) antes de armar la pantalla (device.js)
+if (!new URLSearchParams(location.search).get('ui') && !['tv', 'mobile', 'pc'].includes(store.get('ui'))) {
+  await chooseDevice(detectMode());
+}
 
 // La clave va en la URL y no en una cabecera: así, desde otra web (tvgo.pages.dev), el navegador no
 // hace una consulta previa (CORS) por cada búsqueda, que sería una petición extra a la API.
@@ -1336,6 +1342,13 @@ async function loadSources() {
     list.innerHTML = `<p style="padding:20px;color:var(--accent)">${esc(e.message)}</p>`;
   }
 }
+
+// Dispositivo elegido la primera vez: se muestra en Fuentes y se puede volver a elegir (pregunta al recargar)
+$('#deviceName').textContent = { tv: 'TV', mobile: 'Celular o tablet', pc: 'Computador' }[ui.mode] || '';
+$('#deviceChange').onclick = () => {
+  try { localStorage.removeItem('ui'); } catch { /* sin almacenamiento */ }
+  location.replace(location.pathname);
+};
 
 // ---------- Navegación ----------
 window.addEventListener('popstate', () => {

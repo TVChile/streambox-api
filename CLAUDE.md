@@ -20,6 +20,10 @@ Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 
 - La app no tiene nombre de marca ni logo en ningún lado que vea el usuario: la web (título "Películas y Series", sin logo ni favicon), la app de Android (nombre "Películas y Series", icono y banner neutros: triángulo de reproducir), la extensión ("Extensión del reproductor") y las páginas `/apk` y `/extension` (archivos `app.apk` y `extension.zip`). No volver a poner "TV Chile" ni "StreamBox" en textos visibles. Los nombres internos (paquete `dev.tvchile.app`, `TVChileAndroid`, mensajes `tvchile-ext`) se quedan: cambiarlos rompe la actualización de la app y la extensión.
 
+## Tipo de dispositivo
+
+- La primera vez que se abre (app o web), se pregunta **¿En qué dispositivo estás?** (TV, celular o tablet, computador) en `device.js`; se guarda en localStorage `ui` (lo lee `detectMode`) y se cambia en el panel Fuentes ("Dispositivo: … Cambiar"). Pedido del usuario (28-10): algunos TV no se reconocían solos y se veían como PC.
+
 ## App Android (`android/`)
 
 - Es la web de TV Chile dentro de un WebView (`MainActivity`) con reproductor nativo ExoPlayer/Media3 (`PlayerActivity`): la web detecta `window.TVChileAndroid` y le pasa el play (`play()` en `public/app/app.js`). El reproductor pide el enlace a la API igual que la web (attempt, `/dead`) y saca el de videoapi.la desde el teléfono.
