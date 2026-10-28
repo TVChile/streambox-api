@@ -92,14 +92,29 @@ export function initTv({ getDetails, scope, onBack }) {
     return cards[Math.min(Number(row.dataset.idx) || 0, cards.length - 1)];
   }
 
+  // Lo que se puede elegir en la capa activa. En la página, solo en las partes a la vista (antes recorría también
+  // las ~570 tarjetas ocultas del inicio en cada flecha de la búsqueda)
+  function focusables(root = scope()) {
+    const parts = root === document.body ? [$('#nav'), $('#rows'), $('#gridView')].filter((p) => p && !p.hidden) : [root];
+    return parts.flatMap((p) => [...p.querySelectorAll(FOCUSABLE)]).filter((el) => visible(el) && !sidebar.contains(el));
+  }
+
   function focusEl(el) {
     if (!el) return false;
     if (el.matches('#rows .card')) focusCard(el);
     else {
       el.focus({ preventScroll: true });
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      // Lo primero de la ficha o de la búsqueda: arriba del todo (si no, al volver quedaban cortados el fondo y el
+      // título); lo demás, solo lo justo para que se vea
+      if (isFirst(el)) (el.closest('.modal') || document.scrollingElement).scrollTo(0, 0);
+      else el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
     return true;
+  }
+  // Nada que elegir más arriba (sin contar la barra de arriba, que queda fija)
+  function isFirst(el) {
+    const top = rectOf(el).top;
+    return !focusables().some((x) => x !== el && !x.closest('#nav') && rectOf(x).bottom <= top + 1);
   }
 
   function move(dir) {
@@ -131,8 +146,7 @@ export function initTv({ getDetails, scope, onBack }) {
       if (dir === 'up' && !$('#nav .search.open')) return true;
     }
 
-    const list = [...root.querySelectorAll(FOCUSABLE)].filter((el) => visible(el) && !(inPage && sidebar.contains(el)));
-    const next = nearest(active, dir, list);
+    const next = nearest(active, dir, focusables(root));
     if (next) return focusEl(next);
     if (inPage && dir === 'left') return goSidebar();
     return true;
@@ -146,12 +160,12 @@ export function initTv({ getDetails, scope, onBack }) {
     const root = scope();
     // Ficha o panel abiertos: lo primero es Reproducir (si ya está listo), luego lo primero que se pueda elegir
     if (root !== document.body) {
-      const list = [...root.querySelectorAll(FOCUSABLE)].filter(visible);
+      const list = focusables(root);
       return list.find((el) => el.id === 'mPlay') || list[0];
     }
     const row = [...document.querySelectorAll('#rows .row')].find((r) => r.classList.contains('current')) || $('#rows .row');
     if (!$('#rows').hidden && row) return cardOfRow(row);
-    return [...scope().querySelectorAll(FOCUSABLE)].find((el) => visible(el) && !sidebar.contains(el));
+    return focusables().find((el) => !el.closest('#nav')) || focusables()[0];
   }
   function focusFirst() {
     if (focusEl(firstContent())) return true;
