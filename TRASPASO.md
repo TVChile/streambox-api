@@ -72,6 +72,8 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Web: manda la lista de episodios a la app, guarda el episodio al que pasó sola, la ficha abre en el episodio donde vas con "▶ Continuar" (también películas), el reproductor web pasa al siguiente episodio al terminar (3 s) y recuerda el audio (`audioPref`).
 - Consumo: la lista de episodios sale de la ficha ya cargada (o en caché): 0 peticiones nuevas. Cada episodio siguiente es un play normal (lo mismo que tocarlo a mano). Nada en D1.
 
+- 28-10 (app 1.6.1): los subtítulos empiezan desactivados (app y web) hasta que se activen a mano; desde ahí se recuerda. NetMirror ya no sale en `/v1/status` (panel Fuentes) y la migración `0005` vuelve a verificar primero los títulos que tenía NetMirror: los que ninguna otra fuente tiene se ocultan.
+
 ### Pendiente (NetMirror)
 - No se probó la extensión en un navegador real. En la web NetMirror solo funciona si la API tiene pase (hoy no).
 - Probar la app 1.5.0 en el celular: la 1.ª vez que se reproduce algo de NetMirror el pase tarda ~40 s.

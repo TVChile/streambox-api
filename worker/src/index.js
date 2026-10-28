@@ -138,7 +138,9 @@ async function route(req, c) {
     ]);
     const savedMap = new Map(saved.map((r) => [r.pool, r.n]));
     const sources = pools.map((p) => ({ ...p.status(), savedLinks: savedMap.get(p.id) || 0 }));
-    sources.push({ ...(await netmirrorStatus(c)), savedLinks: 0 }, { ...videoapiStatus(c), savedLinks: 0 });
+    // NetMirror apagada (NETMIRROR_ENABLED = "0"): no aparece en la lista de fuentes
+    if (c.cfg.netmirrorEnabled) sources.push({ ...(await netmirrorStatus(c)), savedLinks: 0 });
+    sources.push({ ...videoapiStatus(c), savedLinks: 0 });
     return json({ ok: true, index, sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
 

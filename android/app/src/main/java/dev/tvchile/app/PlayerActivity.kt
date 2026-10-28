@@ -421,8 +421,9 @@ class PlayerActivity : ComponentActivity() {
             .setPreferredAudioLanguages("es-419", "es", "spa")
             // Siempre la mejor calidad del enlace (HLS con varias): no baja a una peor para ahorrar datos
             .setForceHighestSupportedBitrate(true)
-            // Subtítulos desactivados a mano antes: siguen así (en este y en los próximos videos)
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, prefs.getString("subs", null) == "off")
+            // Subtítulos: empiezan desactivados (pedido del usuario, 28-10); si se activaron a mano, pickSubs pone
+            // los del mismo idioma en este y en los próximos videos
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, prefs.getString("subs", null) != "on")
             .build()
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {

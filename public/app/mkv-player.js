@@ -774,12 +774,11 @@ export class MkvPlayer {
     }
     this.subtitleTracks = list;
     this.subtitle = null;
-    // Como Netflix: si el audio no está en español, se activan solos los subtítulos en español
-    const audioSpanish = !this.as || SPANISH.test(this.as.lang);
+    // Empiezan desactivados (pedido del usuario, 28-10); si se activaron a mano, los del mismo idioma
     const saved = (() => { try { return localStorage.getItem('subs'); } catch { return null; } })();
-    if (saved === 'off') return;
+    if (!saved || saved === 'off') return;
     const es = list.filter((t) => SPANISH.test(t.lang));
-    const pick = saved && saved !== 'auto' ? list.find((t) => t.lang === saved) : !audioSpanish ? es.find((t) => !t.forced) || es[0] : es.find((t) => t.forced);
+    const pick = saved !== 'auto' ? list.find((t) => t.lang === saved) : es.find((t) => !t.forced) || es[0];
     if (pick) this.subtitle = pick;
   }
 
