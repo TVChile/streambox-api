@@ -1,6 +1,6 @@
 // Primera vez que se abre (pedido del usuario, 28-10): se pregunta en qué dispositivo se está (TV, celular o
 // computador) en vez de adivinarlo, porque algunos TV no se reconocen solos. La respuesta se guarda en el equipo
-// (localStorage "ui", la misma que lee detectMode) y se puede cambiar en el panel Fuentes. No toca la API.
+// (localStorage "ui", la misma que lee detectMode) y se puede cambiar en Configuración. No toca la API.
 const OPTIONS = [
   {
     mode: 'tv',
@@ -31,7 +31,7 @@ export function chooseDevice(guess) {
     box.setAttribute('role', 'dialog');
     box.setAttribute('aria-labelledby', 'devTitle');
     box.innerHTML = `<h1 id="devTitle">¿En qué dispositivo estás?</h1>
-      <p>Así la app se adapta a tu pantalla. Puedes cambiarlo después en Fuentes.</p>
+      <p>Así la app se adapta a tu pantalla. Puedes cambiarlo después en Configuración.</p>
       <div class="device-options">${OPTIONS.map((o) => `
         <button class="device-option" data-mode="${o.mode}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${o.icon}</svg>

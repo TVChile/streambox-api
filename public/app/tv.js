@@ -12,7 +12,7 @@ const BACK_KEYS = new Set(['Backspace', 'GoBack', 'BrowserBack']);
 const OK_KEYS = new Set(['Enter', 'Select', 'Accept']);
 const isOk = (e) => OK_KEYS.has(e.key) || e.keyCode === 23;
 const DETAILS_DWELL_MS = 800;
-const HERO_DWELL_MS = 160;
+const HERO_DWELL_MS = 350; // al pasar rápido no se baja el fondo de cada tarjeta (los TV son lentos)
 
 const rectOf = (el) => (el.closest('.toggle') || el).getBoundingClientRect();
 const visible = (el) => {
@@ -68,8 +68,9 @@ export function initTv({ getDetails, scope, onBack }) {
     rows.querySelectorAll('.row.current').forEach((r) => r !== row && r.classList.remove('current'));
     row.classList.add('current');
     if (document.body.classList.contains('tv-home')) {
-      rows.scrollTo({ top: row.offsetTop, behavior: 'smooth' });
-      track.scrollTo({ left: Math.max(0, card.offsetLeft - parseFloat(getComputedStyle(track).paddingLeft)), behavior: 'smooth' });
+      // Sin desplazamiento suave: en los TV cada flecha se encolaba detrás de la animación y todo iba pegado
+      rows.scrollTop = row.offsetTop;
+      track.scrollLeft = Math.max(0, card.offsetLeft - (track.padLeft ??= parseFloat(getComputedStyle(track).paddingLeft)));
     } else {
       card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }

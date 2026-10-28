@@ -22,7 +22,7 @@ Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 
 ## Tipo de dispositivo
 
-- La primera vez que se abre (app o web), se pregunta **¿En qué dispositivo estás?** (TV, celular o tablet, computador) en `device.js`; se guarda en localStorage `ui` (lo lee `detectMode`) y se cambia en el panel Fuentes ("Dispositivo: … Cambiar"). Pedido del usuario (28-10): algunos TV no se reconocían solos y se veían como PC.
+- La primera vez que se abre (app o web), se pregunta **¿En qué dispositivo estás?** (TV, celular o tablet, computador) en `device.js`; se guarda en localStorage `ui` (lo lee `detectMode`) y se cambia en Configuración (el antiguo panel Fuentes: "Dispositivo: … Cambiar"). Pedido del usuario (28-10): algunos TV no se reconocían solos y se veían como PC.
 
 ## App Android (`android/`)
 

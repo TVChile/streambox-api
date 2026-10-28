@@ -572,7 +572,9 @@ function setPlayTarget(target, start = 0) {
   const active = document.activeElement;
   if (tv && (!modal.contains(active) || active === $('.modal-card'))) btn.focus({ preventScroll: true });
   $('#mHint').textContent = target.episode ? `T${target.episode.season}:E${target.episode.episode} · ${target.episode.title}` : '';
-  warmupPlayer({ audio: WARM_AUDIO }); // motor del reproductor (no gasta nada de la API)
+  // Motor del reproductor web (no gasta nada de la API). En la app de Android no: reproduce con el nativo, y
+  // bajar y preparar ~35 MB de programas de video trababa todo en los TV
+  if (!androidApp) warmupPlayer({ audio: WARM_AUDIO });
   schedulePrepare(target);
 }
 
@@ -1343,7 +1345,7 @@ async function loadSources() {
   }
 }
 
-// Dispositivo elegido la primera vez: se muestra en Fuentes y se puede volver a elegir (pregunta al recargar)
+// Dispositivo elegido la primera vez: se muestra en Configuración y se puede volver a elegir (pregunta al recargar)
 $('#deviceName').textContent = { tv: 'TV', mobile: 'Celular o tablet', pc: 'Computador' }[ui.mode] || '';
 $('#deviceChange').onclick = () => {
   try { localStorage.removeItem('ui'); } catch { /* sin almacenamiento */ }
@@ -1387,7 +1389,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
   }
   // Precarga del reproductor mientras el usuario elige qué ver, así el primer play es casi inmediato.
   // No se hace con ahorro de datos activado. Solo descarga de CDNs: no gasta límites de la API.
-  if (!navigator.connection?.saveData) {
+  if (!navigator.connection?.saveData && !androidApp) {
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
     idle(() => warmupPlayer({ audio: WARM_AUDIO }), { timeout: 4000 });
   }

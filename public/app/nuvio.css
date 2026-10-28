@@ -234,3 +234,13 @@ html[data-ui="tv"] .source-item { border-radius: 12px; margin: 3px 8px; padding:
 html[data-ui="tv"] .source-item:focus-within { border-color: var(--focus-ring); background: var(--focus-bg); }
 html[data-ui="tv"] .source-name { font-size: 13px; }
 html[data-ui="tv"] .source-detail { color: #9a9aa6; }
+
+/* TV: liviano (los TV tienen procesadores lentos). Sin sombras difuminadas ni transiciones largas al moverse;
+   las filas fuera de la pantalla no se dibujan (content-visibility) */
+html[data-ui="tv"] .card { transition: transform .12s; }
+html[data-ui="tv"] .card:focus { box-shadow: 0 0 0 3px var(--focus-ring); }
+html[data-ui="tv"] .card img { transition: none; }
+html[data-ui="tv"] .row:not(.current) { transition: none; }
+html[data-ui="tv"] .tv-bd { transition: opacity .25s; }
+html[data-ui="tv"] .btn:focus { box-shadow: 0 0 0 3px var(--focus-ring); }
+html[data-ui="tv"] #rows .row { content-visibility: auto; contain-intrinsic-size: auto 239px; }

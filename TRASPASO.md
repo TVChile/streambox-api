@@ -76,6 +76,8 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 
 - 28-10: la primera vez se pregunta el dispositivo (TV / celular / computador, `device.js`), con el control o con el dedo; se cambia en Fuentes. No hace falta APK nueva.
 
+- 28-10: TV más liviano: dentro de la app de Android la web ya no precarga su reproductor (~35 MB de libav/ffmpeg que nunca usa: reproduce el nativo); sin desplazamiento suave; filas fuera de pantalla sin dibujar (`content-visibility`, alto 239 px); sin sombras difuminadas; el fondo del inicio espera 350 ms. Medido con CPU 6× más lenta: abrir 3,8 s → 0,8 s, flecha derecha 260 → 50 ms, descarga al abrir 22 → 7 MB. "Fuentes" pasó a llamarse **Configuración** (adentro: Fuentes y Dispositivo).
+
 ### Pendiente (NetMirror)
 - No se probó la extensión en un navegador real. En la web NetMirror solo funciona si la API tiene pase (hoy no).
 - Probar la app 1.5.0 en el celular: la 1.ª vez que se reproduce algo de NetMirror el pase tarda ~40 s.
