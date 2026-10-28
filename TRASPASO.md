@@ -61,6 +61,11 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 
 - **25-10: NetMirror dejó de dar el pase a servidores** (403 en `userver.net52.cc` desde Cloudflare, este contenedor y GitHub Actions; en CloudStream, desde el celular del usuario, sí). La app de Android **1.5.0** lo saca desde el teléfono (`NetMirror.kt`); la API le pasa qué título es. APK compilada en la nube: Maven Central respondía 429, se usó el espejo de Google (`~/.gradle/init.d/mirror.gradle`, solo en la sesión).
 
+### 28-10: NetMirror apagada y ficha para el control del TV
+
+- **NetMirror apagada** (pedido del usuario): `NETMIRROR_ENABLED = "0"` en `wrangler.toml`. Sin filas, verificación, play ni pase; en `/v1/status` sale "apagada". Para volver a usarla: `"1"`.
+- **TV con control remoto** (`tv.js`, `app.js`): al abrir la ficha el foco entra a ella al instante (antes seguía en las filas de atrás y no se llegaba a Reproducir); mientras carga, las flechas no salen de la ficha; el botón OK funciona como Enter, Select o DPAD_CENTER (código 23) y mantenerlo apretado no repite; las temporadas son botones (la lista desplegable no se abre bien con el control); si la ficha no carga, el botón dice "Reintentar". La app de Android en un TV se reconoce aunque su navegador declare ratón (`TVChileApp` sin "Mobile" ni pantalla táctil). No hace falta APK nueva: la app carga la web.
+
 ### Pendiente (NetMirror)
 - No se probó la extensión en un navegador real. En la web NetMirror solo funciona si la API tiene pase (hoy no).
 - Probar la app 1.5.0 en el celular: la 1.ª vez que se reproduce algo de NetMirror el pase tarda ~40 s.

@@ -216,6 +216,15 @@ html[data-ui="tv"] .episode .ep-overview { font-size: 11px; }
 html[data-ui="tv"] .episode:focus { border-color: var(--focus-ring); background: var(--focus-bg); }
 html[data-ui="tv"] .season-bar select { font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 2px solid #444; }
 html[data-ui="tv"] .season-bar select:focus { border-color: var(--focus-ring); }
+/* Temporadas como botones (con el control, la lista desplegable no se abre bien): Reproducir ↓ temporadas ↓ episodios */
+html[data-ui="tv"] .season-bar { justify-content: flex-start; flex-wrap: wrap; }
+html[data-ui="tv"] .season-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+html[data-ui="tv"] .season-chips[hidden] { display: none; }
+html[data-ui="tv"] .chip { font: inherit; font-size: 13px; font-weight: 600; padding: 5px 14px; border-radius: 999px; border: 2px solid #444; background: transparent; color: var(--text); cursor: pointer; }
+html[data-ui="tv"] .chip.active { background: #fff; color: #000; border-color: #fff; }
+html[data-ui="tv"] .chip:focus { border-color: var(--focus-ring); transform: scale(1.06); }
+html[data-ui="tv"] .chip.active:focus { box-shadow: 0 0 0 2px var(--focus-ring); }
+html[data-ui="tv"] .season-bar select[hidden] { display: none; }
 
 /* Panel de fuentes a la derecha */
 html[data-ui="tv"] .drawer { width: 300px; background: var(--bg-2); }

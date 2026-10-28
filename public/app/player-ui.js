@@ -16,6 +16,8 @@ export function detectMode() {
   const mode = forced && forced !== 'auto' ? forced : saved;
   if (['pc', 'mobile', 'tv'].includes(mode)) return mode;
   if (TV_UA.test(navigator.userAgent)) return 'tv';
+  // App de Android en un TV: su navegador no dice "TV" y a veces declara un ratón. Sin "Mobile" ni pantalla táctil, es un TV
+  if (/TVChileApp\//.test(navigator.userAgent) && !/Mobile/.test(navigator.userAgent) && !matchMedia('(any-pointer: coarse)').matches) return 'tv';
   // Sin pantalla táctil ni ratón: un TV con control remoto (p. ej. la app de Android en Android TV, cuyo navegador no dice "TV")
   if (!matchMedia('(any-pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) return 'tv';
   if (matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) return 'mobile';

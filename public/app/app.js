@@ -422,6 +422,8 @@ function openModal() {
   modal.hidden = false;
   document.body.classList.add('locked');
   history.pushState({ layer: 'modal' }, '');
+  // TV: el foco entra a la ficha al instante (si no, el control seguía moviéndose por las filas de atrás)
+  if (tv) $('.modal-card').focus({ preventScroll: true });
 }
 function closeModal(fromHistory = false) {
   if (modal.hidden) return;
@@ -447,7 +449,8 @@ function metaLine(d) {
 async function openDetails(item, { autoplay = false } = {}) {
   current = { item, details: null, target: null };
   const token = current;
-  openModal();
+  if (modal.hidden) openModal(); // Reintentar abre la ficha sobre la misma
+  modal.scrollTop = 0;
   $('#mHero').style.backgroundImage = '';
   $('#mTitle').textContent = item.title;
   $('#mLogo').hidden = true;
@@ -456,6 +459,7 @@ async function openDetails(item, { autoplay = false } = {}) {
   $('#mSide').innerHTML = '';
   $('#mSeries').hidden = true;
   $('#mPlay').disabled = true;
+  $('#mPlay').textContent = '▶ Reproducir';
   $('#mHint').textContent = '';
   $('.modal-card').scrollIntoView({ block: 'start' });
 
@@ -463,7 +467,14 @@ async function openDetails(item, { autoplay = false } = {}) {
   try {
     d = await getDetails(item);
   } catch (e) {
+    if (current !== token) return;
     $('#mOverview').textContent = 'No se pudo cargar la ficha.';
+    // Con el control no hay nada más que tocar: el botón queda para reintentar
+    const btn = $('#mPlay');
+    btn.textContent = 'Reintentar';
+    btn.disabled = false;
+    btn.onclick = () => openDetails(item, { autoplay });
+    if (tv) btn.focus({ preventScroll: true });
     return;
   }
   if (current !== token) return;
@@ -492,6 +503,18 @@ async function openDetails(item, { autoplay = false } = {}) {
     const sel = $('#mSeason');
     sel.innerHTML = d.seasons.map((s) => `<option value="${s.number}">Temporada ${s.number}</option>`).join('');
     sel.onchange = () => renderEpisodes(Number(sel.value));
+    // TV: botones en vez de la lista desplegable (con el control, la lista no se puede abrir bien)
+    const chips = $('#mSeasonChips');
+    sel.hidden = Boolean(tv);
+    chips.hidden = !tv;
+    chips.innerHTML = tv ? d.seasons.map((s, i) => `<button class="chip${i ? '' : ' active'}" data-season="${s.number}">T${s.number}</button>`).join('') : '';
+    chips.onclick = (e) => {
+      const b = e.target.closest('.chip');
+      if (!b) return;
+      chips.querySelectorAll('.chip.active').forEach((c) => c.classList.remove('active'));
+      b.classList.add('active');
+      renderEpisodes(Number(b.dataset.season));
+    };
     renderEpisodes(d.seasons[0].number);
     setPlayTarget(episodeTarget(d, d.seasons[0].episodes[0]));
   } else {
@@ -514,7 +537,8 @@ function setPlayTarget(target) {
   const btn = $('#mPlay');
   btn.disabled = false;
   btn.onclick = () => play(target);
-  if (tv && !modal.contains(document.activeElement)) btn.focus({ preventScroll: true });
+  const active = document.activeElement;
+  if (tv && (!modal.contains(active) || active === $('.modal-card'))) btn.focus({ preventScroll: true });
   $('#mHint').textContent = target.episode ? `T${target.episode.season}:E${target.episode.episode} · ${target.episode.title}` : '';
   warmupPlayer({ audio: WARM_AUDIO }); // motor del reproductor (no gasta nada de la API)
   schedulePrepare(target);

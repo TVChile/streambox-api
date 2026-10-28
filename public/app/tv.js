@@ -8,6 +8,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const FOCUSABLE = 'button:not([disabled]), input, select, a[href], [tabindex="0"]';
 const DIRS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
 const BACK_KEYS = new Set(['Backspace', 'GoBack', 'BrowserBack']);
+// Botón OK/centro del control: según el TV llega como Enter, Select o el código 23 de Android (DPAD_CENTER)
+const OK_KEYS = new Set(['Enter', 'Select', 'Accept']);
+const isOk = (e) => OK_KEYS.has(e.key) || e.keyCode === 23;
 const DETAILS_DWELL_MS = 800;
 const HERO_DWELL_MS = 160;
 
@@ -90,7 +93,8 @@ export function initTv({ getDetails, scope, onBack }) {
     const active = document.activeElement;
     const root = scope();
     const inPage = root === document.body;
-    if (!active || active === document.body || !root.contains(active)) return focusFirst();
+    // Sin foco en la capa activa, o en algo que no se elige (la ficha recién abierta): al primero
+    if (!active || active === document.body || !root.contains(active) || !active.matches(FOCUSABLE)) return focusFirst();
 
     // Menú lateral: arriba/abajo entre opciones, derecha vuelve al contenido
     if (inPage && sidebar.contains(active)) {
@@ -126,12 +130,22 @@ export function initTv({ getDetails, scope, onBack }) {
     return focusEl(sidebar.querySelector('.sb-item.active') || sidebar.querySelector('.sb-item'));
   }
   function firstContent() {
+    const root = scope();
+    // Ficha o panel abiertos: lo primero es Reproducir (si ya está listo), luego lo primero que se pueda elegir
+    if (root !== document.body) {
+      const list = [...root.querySelectorAll(FOCUSABLE)].filter(visible);
+      return list.find((el) => el.id === 'mPlay') || list[0];
+    }
     const row = [...document.querySelectorAll('#rows .row')].find((r) => r.classList.contains('current')) || $('#rows .row');
     if (!$('#rows').hidden && row) return cardOfRow(row);
     return [...scope().querySelectorAll(FOCUSABLE)].find((el) => visible(el) && !sidebar.contains(el));
   }
   function focusFirst() {
-    return focusEl(firstContent()) || goSidebar();
+    if (focusEl(firstContent())) return true;
+    // Ficha cargando (aún no hay nada que elegir): el foco se queda en ella, nunca en lo de atrás
+    const root = scope();
+    if (root !== document.body) return root.querySelector('.modal-card')?.focus({ preventScroll: true }), true;
+    return goSidebar();
   }
 
   document.addEventListener('keydown', (e) => {
@@ -149,9 +163,11 @@ export function initTv({ getDetails, scope, onBack }) {
       move(dir);
       return;
     }
-    if (e.key === 'Enter' && t.matches?.('input[type="checkbox"]')) {
+    // OK: elige lo enfocado (las listas desplegables y el texto, como siempre). Mantenerlo apretado no repite
+    if (isOk(e) && !typing && !t.matches?.('select')) {
       e.preventDefault();
-      t.click();
+      if (!e.repeat && t !== document.body && t.matches?.(FOCUSABLE)) t.click();
+      else if (!e.repeat && !t.matches?.(FOCUSABLE)) focusFirst();
       return;
     }
     if (BACK_KEYS.has(e.key) && !typing) {

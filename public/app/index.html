@@ -62,7 +62,7 @@
   <!-- Ficha -->
   <div class="modal" id="modal" hidden>
     <div class="modal-backdrop" data-close></div>
-    <article class="modal-card" role="dialog" aria-modal="true" aria-labelledby="mTitle">
+    <article class="modal-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="mTitle">
       <button class="close" data-close aria-label="Cerrar">✕</button>
       <div class="m-hero" id="mHero">
         <div class="m-hero-fade"></div>
@@ -83,6 +83,7 @@
             <div class="season-bar">
               <h3>Episodios</h3>
               <select id="mSeason" aria-label="Temporada"></select>
+              <div class="season-chips" id="mSeasonChips" role="group" aria-label="Temporada" hidden></div>
             </div>
             <ol class="episodes" id="mEpisodes"></ol>
           </div>

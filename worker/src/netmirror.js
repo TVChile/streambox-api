@@ -282,7 +282,7 @@ export async function netmirrorCheck(c, type, id) {
   const why = [];
   try {
     if (await latinoVideo(c, type, type === 'series' ? `${id}:1:1` : id, why)) return 1;
-    logMiss(c, 'verificación', id, why.join('; '));
+    if (why[0] !== 'apagada') logMiss(c, 'verificación', id, why.join('; '));
     return 0;
   } catch (err) {
     logMiss(c, 'verificación', id, `error: ${err.message}`);
