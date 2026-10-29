@@ -245,7 +245,9 @@ const isLatino = (t) => /^(spa|es-419|es-mx|es-la)$/i.test(t.lang) && !/europe|s
 // Pide el m3u8 a player.php y revisa las pistas de audio y subtítulos
 async function master(c, nmId) {
   const player = await api(c, `/newtv/player.php?id=${encodeURIComponent(nmId)}`, { Usertoken: '' });
-  if (player.status !== 'ok' || !player.video_link) return null;
+  // La API /newtv/ devuelve status "otp" (no "ok") junto con un video_link válido: basta con que haya enlace
+  // (el m3u8 y el filtro de latino, más abajo, comprueban que el video responde de verdad).
+  if (!player.video_link) return null;
   const url = player.video_link;
   const referer = player.referer || `${cdnBase(c)}/`;
   const res = await nmFetch(c, url, { headers: { 'User-Agent': NEWTV_UA, Referer: referer, Cookie: 'hd=on' } });

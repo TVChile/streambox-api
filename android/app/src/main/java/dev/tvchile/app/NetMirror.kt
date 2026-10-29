@@ -135,7 +135,9 @@ object NetMirror {
             nmId = show.getString("id")
         }
         val player = JSONObject(apiCall(apiBase, "/newtv/player.php?id=$nmId", mapOf("Usertoken" to "")))
-        if (player.optString("status") != "ok" || player.optString("video_link").isEmpty()) {
+        // La API /newtv/ devuelve status "otp" (no "ok") junto con un video_link válido: basta con que haya enlace
+        // (más abajo se comprueba el m3u8 y el audio latino).
+        if (player.optString("video_link").isEmpty()) {
             throw NotFound("NetMirror: player sin video")
         }
         val url = player.getString("video_link")
