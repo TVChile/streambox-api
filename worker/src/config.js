@@ -20,7 +20,20 @@ export function getConfig(env) {
         if (!/\/manifest\.json$/.test(def.url)) def.url = `${def.url.replace(/\/+$/, '')}/manifest.json`;
         return { ...def, index };
       });
+  // "nombre=clave" separadas por coma: UN solo secreto (SOURCE_KEYS) con las claves de TODAS las fuentes con
+  // token. Así agregar una fuente nueva no obliga a crear otro secreto: solo se le añade una línea aquí.
+  const sourceKeys = Object.fromEntries(
+    String(env.SOURCE_KEYS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((p) => {
+        const i = p.indexOf('=');
+        return [i < 0 ? p : p.slice(0, i).trim(), i < 0 ? '' : p.slice(i + 1).trim()];
+      }),
+  );
   const cfg = {
+    sourceKeys, // mapa nombre->clave (SOURCE_KEYS); cada fuente con token lee la suya de aquí
     // El orden es la preferencia: primero SOURCES (Nuve+, la mejor), luego SOURCES_EXTRA (otro secreto:
     // Addon Latam…), que se usan cuando las anteriores no pueden. Las cuentas se agrupan por addon: una
     // cuenta de Nuve+ puesta en SOURCES_EXTRA se suma a las de SOURCES, con su misma preferencia.
@@ -85,7 +98,8 @@ export function getConfig(env) {
     netmirrorUrl: String(env.NETMIRROR_URL || 'https://net52.cc').replace(/\/$/, ''),
     // NasriPlay (nasriplay.js): API de embeds por TMDB, solo latino, enlace m3u8 directo. "0" la apaga.
     nasriplayEnabled: (env.NASRIPLAY_ENABLED ?? '1') !== '0',
-    nasriplayKey: env.NASRIPLAY_KEY || '', // secreto en la nube: npx wrangler secret put NASRIPLAY_KEY
+    // La clave va en el secreto único SOURCE_KEYS ("nasriplay=np_live_..."); NASRIPLAY_KEY suelto sigue valiendo
+    nasriplayKey: env.NASRIPLAY_KEY || sourceKeys.nasriplay || '',
   };
   memo.set(env, cfg);
   return cfg;

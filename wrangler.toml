@@ -87,8 +87,8 @@ NETMIRROR_ENABLED = "1"
 NETMIRROR_URL = "https://net52.cc"
 
 # NasriPlay (nasriplay.js): API de embeds por TMDB ID (nsrplay.space). Solo latino, entrega enlace m3u8 directo
-# de vimeos (libre, i=0.0: reproduce en web y app sin extensión). Necesita API Key: va en el secreto NASRIPLAY_KEY
-# (npx wrangler secret put NASRIPLAY_KEY), no aquí. Límite de la clave: 20 peticiones/min -> solo al reproducir.
+# de vimeos (libre, i=0.0: reproduce en web y app sin extensión). Su API Key va en el secreto único SOURCE_KEYS
+# ("nasriplay=np_live_..."), junto con las de las demás fuentes con token (no aquí). Límite: 20 peticiones/min.
 # "0" la apaga.
 NASRIPLAY_ENABLED = "1"
 
