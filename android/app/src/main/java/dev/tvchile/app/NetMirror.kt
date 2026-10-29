@@ -18,6 +18,7 @@ object NetMirror {
     private const val NEWTV_UA = UA
     private const val ID_TTL = 7 * 24 * 3600_000L
     private const val API_URL_TTL = 6 * 3600_000L
+    private const val BLOCK_PAUSE_MS = 10 * 60_000L // tras un bloqueo, no se le pide nada por 10 min (se levanta solo)
     private val AUDIO = Regex("#EXT-X-MEDIA:[^\\n]*TYPE=AUDIO[^\\n]*")
     private val SPAIN = Regex("europe|spain|castil|españa", RegexOption.IGNORE_CASE)
     // NetMirror bloquea por un rato ante muchas peticiones seguidas y devuelve una página
@@ -115,8 +116,16 @@ object NetMirror {
     }
 
     fun video(info: JSONObject): Video {
+        // En pausa por un bloqueo reciente: no se le pide nada (se trata como "ocupado")
+        if (System.currentTimeMillis() < (prefs?.getLong("blockedUntil", 0L) ?: 0L)) throw Busy("NetMirror en pausa")
         val apiBase = resolveApiUrl(info.optString("newTvBase", "").ifEmpty { null })
         return find(info, apiBase)
+    }
+
+    // Recuerda el bloqueo para no seguir pidiéndole por un rato (se levanta solo)
+    private fun markBusy(): Nothing {
+        prefs?.edit()?.putLong("blockedUntil", System.currentTimeMillis() + BLOCK_PAUSE_MS)?.apply()
+        throw Busy("NetMirror ocupado")
     }
 
     private fun find(info: JSONObject, apiBase: String): Video {
@@ -150,7 +159,7 @@ object NetMirror {
         val referer = player.optString("referer").ifEmpty { info.optString("base", "https://net52.cc").trimEnd('/') + "/" }
         val headers = mapOf("Referer" to referer, "Cookie" to "hd=on")
         val (code, m3u8) = http(url, headers + ("User-Agent" to NEWTV_UA))
-        if (RATE_LIMITED.containsMatchIn(m3u8)) throw Busy("NetMirror ocupado")
+        if (RATE_LIMITED.containsMatchIn(m3u8)) markBusy()
         if (code != 200 || !m3u8.startsWith("#EXTM3U")) throw IOException("NetMirror: m3u8 HTTP $code")
         val latino = AUDIO.findAll(m3u8).any { line ->
             val lang = Regex("LANGUAGE=\"([^\"]*)\"").find(line.value)?.groupValues?.get(1).orEmpty()
@@ -176,7 +185,9 @@ object NetMirror {
             val r = found.getJSONObject(i)
             if (norm(r.optString("t")) == nameNorm) exact.add(r) else rest.add(r)
         }
-        val candidates = (exact + rest).take(5)
+        // Pocos candidatos para no gastar peticiones (REGLA 1): el de nombre exacto va primero; el filtro por
+        // tipo y año de abajo descarta los que no son.
+        val candidates = (exact + rest).take(2)
         var show: JSONObject? = null
         for (r in candidates) {
             val post = JSONObject(apiCall(apiBase, "/newtv/post.php?id=${r.getString("id")}", mapOf("Lastep" to "", "Usertoken" to "")))
@@ -215,7 +226,7 @@ object NetMirror {
     private fun apiCall(apiBase: String, path: String, extraHeaders: Map<String, String> = emptyMap()): String {
         val (code, body) = http(apiBase + path, newTvHeaders(extraHeaders))
         if (code != 200) throw IOException("NetMirror HTTP $code")
-        if (RATE_LIMITED.containsMatchIn(body)) throw Busy("NetMirror ocupado")
+        if (RATE_LIMITED.containsMatchIn(body)) markBusy()
         return body
     }
 

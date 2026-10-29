@@ -19,6 +19,15 @@ const cdnBase = (c) => c.cfg.netmirrorUrl;
 // "ocupado, esperar unos minutos". Este texto nunca aparece en una respuesta real, así que sirve para detectarlo.
 const RATE_LIMITED = /too many requests|stop abuse|netmirror\.app/i;
 class NetMirrorBusy extends Error {}
+// Tras un bloqueo no se le pide nada por un rato (se levanta solo): así no seguimos disparando el límite y no
+// gastamos peticiones en vano (REGLA 1/11). En memoria de la instancia: corta la ráfaga del cron sin leer D1.
+const BLOCK_PAUSE_MS = 10 * 60000;
+let blockedUntil = 0;
+const nmBlocked = () => Date.now() < blockedUntil;
+function markBusy() {
+  blockedUntil = Date.now() + BLOCK_PAUSE_MS;
+  throw new NetMirrorBusy('NetMirror ocupado (límite de peticiones)');
+}
 
 // ---------- Cabeceras y dominios de la API /newtv/ ----------
 
@@ -139,7 +148,7 @@ async function api(c, path, extraHeaders = {}) {
   });
   if (!res.ok) throw new Error(`NetMirror HTTP ${res.status}`);
   const text = await res.text();
-  if (RATE_LIMITED.test(text)) throw new NetMirrorBusy('NetMirror ocupado (límite de peticiones)');
+  if (RATE_LIMITED.test(text)) markBusy();
   return JSON.parse(text);
 }
 
@@ -211,7 +220,9 @@ async function lookup(c, type, imdbId) {
     // Primero los que coinciden exactamente en nombre (inglés o español); luego los demás
     const exact = results.filter((r) => allNorm.has(normalize(r.t)));
     const rest = results.filter((r) => !allNorm.has(normalize(r.t)));
-    const candidates = [...exact, ...rest].slice(0, 5);
+    // Pocos candidatos para no gastar peticiones (REGLA 1): los de nombre exacto van primero, así casi siempre
+    // el correcto está entre los 2 primeros; el filtro por tipo y año de abajo descarta los que no son.
+    const candidates = [...exact, ...rest].slice(0, 2);
     for (const r of candidates) {
       const post = await api(c, `/newtv/post.php?id=${encodeURIComponent(r.id)}`, { Lastep: '', Usertoken: '' });
       const series = post.type === 't' || (post.episodes || []).some(Boolean);
@@ -261,7 +272,7 @@ async function master(c, nmId) {
   const res = await nmFetch(c, url, { headers: { 'User-Agent': NEWTV_UA, Referer: referer, Cookie: 'hd=on' } });
   if (!res.ok) throw new Error(`m3u8 HTTP ${res.status}`);
   const text = await res.text();
-  if (RATE_LIMITED.test(text)) throw new NetMirrorBusy('NetMirror ocupado (límite de peticiones)');
+  if (RATE_LIMITED.test(text)) markBusy();
   if (!text.startsWith('#EXTM3U')) throw new Error('m3u8 inválido');
   const lines = text.split('\n');
   const media = lines.filter((l) => l.startsWith('#EXT-X-MEDIA:'));
@@ -274,6 +285,8 @@ async function master(c, nmId) {
 // El video de una película o episodio con audio latino, o null. Error (red): se lanza
 async function latinoVideo(c, type, id, why = []) {
   if (!c.cfg.netmirrorEnabled) return why.push('apagada'), null;
+  // En pausa por un bloqueo reciente: no se le pide nada (se trata como "ocupado", no como caído)
+  if (nmBlocked()) throw new NetMirrorBusy('NetMirror en pausa (bloqueo reciente)');
   const [imdbId, season, episode] = id.split(':');
   if (!/^tt\d+$/.test(imdbId)) return why.push('sin IMDb'), null;
   const show = await lookup(c, type, imdbId);
