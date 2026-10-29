@@ -83,6 +83,9 @@ export function getConfig(env) {
     // NetMirror (netmirror.js): espejo de Netflix, solo lo que trae audio latino. "0" la apaga.
     netmirrorEnabled: (env.NETMIRROR_ENABLED ?? '1') !== '0',
     netmirrorUrl: String(env.NETMIRROR_URL || 'https://net52.cc').replace(/\/$/, ''),
+    // NasriPlay (nasriplay.js): API de embeds por TMDB, solo latino, enlace m3u8 directo. "0" la apaga.
+    nasriplayEnabled: (env.NASRIPLAY_ENABLED ?? '1') !== '0',
+    nasriplayKey: env.NASRIPLAY_KEY || '', // secreto en la nube: npx wrangler secret put NASRIPLAY_KEY
   };
   memo.set(env, cfg);
   return cfg;

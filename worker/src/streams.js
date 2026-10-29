@@ -3,6 +3,7 @@ import { checkStream, isDecoyFp, isIptv } from './health.js';
 import { setPlayable } from './verify.js';
 import { isVideoapiId, videoapiStream } from './videoapi.js';
 import { NETMIRROR_ID, netmirrorCandidate } from './netmirror.js';
+import { NASRIPLAY_ID, nasriplayCandidate } from './nasriplay.js';
 
 // ---------- Datos del stream a partir de su texto ----------
 
@@ -374,16 +375,18 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
-    const [live, vapi, nm] = await Promise.all([
+    const [live, vapi, nm, np] = await Promise.all([
       listStreams(c, type, id, { refresh: round > 0, disabled }),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? videoapiCandidate(c, type, id) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
       round === 0 && !disabled?.has(NETMIRROR_ID) ? netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length }) : { items: [] },
-    ]).then(([l, v, n]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items]));
+      // NasriPlay (nasriplay.js): enlace m3u8 directo en latino. Después de las configuradas, antes de videoapi.la
+      round === 0 && !disabled?.has(NASRIPLAY_ID) ? nasriplayCandidate(c, type, id, { priority: pools.length }) : [],
+    ]).then(([l, v, n, p]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items, p]));
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
-    const list = [...live, ...saved, ...nm, ...vapi];
+    const list = [...live, ...saved, ...nm, ...np, ...vapi];
     // NetMirror en el teléfono (app): si se sabe que lo tiene, como una opción más; si no, solo cuando no queda otra
     if (nmExtract && (nmExtract.known || !list.some(isUsable))) list.push(nmExtract);
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);

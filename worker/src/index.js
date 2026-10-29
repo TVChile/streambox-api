@@ -12,6 +12,7 @@ import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, vide
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { netmirrorStatus, netmirrorStep } from './netmirror.js';
+import { nasriplayStatus } from './nasriplay.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
 import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
@@ -140,6 +141,7 @@ async function route(req, c) {
     const sources = pools.map((p) => ({ ...p.status(), savedLinks: savedMap.get(p.id) || 0 }));
     // NetMirror apagada (NETMIRROR_ENABLED = "0"): no aparece en la lista de fuentes
     if (c.cfg.netmirrorEnabled) sources.push({ ...(await netmirrorStatus(c)), savedLinks: 0 });
+    if (c.cfg.nasriplayEnabled) sources.push({ ...nasriplayStatus(c), savedLinks: 0 });
     sources.push({ ...videoapiStatus(c), savedLinks: 0 });
     return json({ ok: true, index, sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
