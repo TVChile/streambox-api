@@ -16,8 +16,8 @@ android {
         applicationId = "dev.tvchile.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.6.1"
+        versionCode = 29
+        versionName = "1.7.0"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
     }
