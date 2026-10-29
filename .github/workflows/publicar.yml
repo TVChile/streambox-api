@@ -92,7 +92,9 @@ jobs:
 
       - name: Publicar la API
         if: steps.cambios.outputs.api
-        run: npx wrangler deploy
+        # --keep-vars: no borrar las variables de texto puestas en el panel de Cloudflare (sin esto, cada deploy
+        # deja solo las de wrangler.toml y borra, p. ej., SOURCE_KEYS si se puso como Variable en vez de Secret).
+        run: npx wrangler deploy --keep-vars
 
       - name: Publicar la web
         if: steps.cambios.outputs.web
