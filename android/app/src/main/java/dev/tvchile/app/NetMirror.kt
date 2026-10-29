@@ -20,7 +20,10 @@ object NetMirror {
     private const val API_URL_TTL = 6 * 3600_000L
     private const val BLOCK_PAUSE_MS = 10 * 60_000L // tras un bloqueo, no se le pide nada por 10 min (se levanta solo)
     private val AUDIO = Regex("#EXT-X-MEDIA:[^\\n]*TYPE=AUDIO[^\\n]*")
-    private val SPAIN = Regex("europe|spain|castil|españa", RegexOption.IGNORE_CASE)
+    // Castellano: el idioma `eu_spa`/`es-ES` ya queda fuera por el filtro de lang; además, por si vinieran como `spa`,
+    // se descarta el nombre que lo diga ("European Spanish", "Castilian", "Castellano", "España"). Antes el regex
+    // incluía "spain", que es subcadena de "Spanish" y rechazaba la pista latina ("5. Spanish").
+    private val SPAIN = Regex("european|castil|españa", RegexOption.IGNORE_CASE)
     // NetMirror bloquea por un rato ante muchas peticiones seguidas y devuelve una página
     // "Too Many Requests / STOP Abuse / Netmirror.app" en vez del video o del JSON. No es "no lo tiene":
     // es "ocupado, esperar unos minutos". Ese texto nunca sale en una respuesta real.
@@ -198,7 +201,9 @@ object NetMirror {
             val seasons = JSONArray()
             post.optJSONArray("season")?.let { s ->
                 for (j in 0 until s.length()) s.getJSONObject(j).let {
-                    seasons.put(JSONObject().put("n", it.optString("s").toIntOrNull() ?: 0).put("id", it.optString("id")))
+                    // post.season[].s llega como "Season 1 (8 EP)" (antes era "1"): se saca el primer número de la cadena.
+                    val n = Regex("\\d+").find(it.optString("s"))?.value?.toIntOrNull() ?: 0
+                    seasons.put(JSONObject().put("n", n).put("id", it.optString("id")))
                 }
             }
             show = JSONObject().put("id", playId).put("title", post.optString("title", name)).put("seasons", seasons)

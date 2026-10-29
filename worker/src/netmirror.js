@@ -233,7 +233,8 @@ async function lookup(c, type, imdbId) {
         id: playId,
         searchId: String(r.id),
         title: post.title || meta.name,
-        seasons: series ? (post.season || []).map((s) => ({ n: Number(s.s || s.id), id: String(s.id) })) : [],
+        // post.season[].s llega como "Season 1 (8 EP)" (antes era "1"): se saca el primer número de la cadena.
+        seasons: series ? (post.season || []).map((s) => ({ n: Number((String(s.s || '').match(/\d+/) || [])[0]) || 0, id: String(s.id) })) : [],
       };
     }
     return null;
@@ -259,7 +260,10 @@ async function episodeId(c, show, season, episode) {
 // ---------- Video ----------
 
 const attr = (line, name) => new RegExp(`${name}="([^"]*)"`).exec(line)?.[1] || '';
-const isLatino = (t) => /^(spa|es-419|es-mx|es-la)$/i.test(t.lang) && !/europe|spain|castil|españa/i.test(t.name);
+// Castellano: el idioma `eu_spa`/`es-ES` ya queda fuera por el filtro de lang; además, por si vinieran como `spa`,
+// se descarta el nombre que lo diga ("European Spanish", "Castilian", "Castellano", "España"). Antes el regex
+// incluía "spain", que es subcadena de "Spanish" y rechazaba la pista latina ("5. Spanish").
+const isLatino = (t) => /^(spa|es-419|es-mx|es-la)$/i.test(t.lang) && !/european|castil|españa/i.test(t.name);
 
 // Pide el m3u8 a player.php y revisa las pistas de audio y subtítulos
 async function master(c, nmId) {

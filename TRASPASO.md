@@ -80,6 +80,12 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 
 - 28-10 (2): TV: la tarjeta enfocada queda siempre primera en su fila, también las últimas (la fila se mueve con `transform`, sin `scroll-behavior: smooth`); cada fila carga solo sus 8 primeras portadas y las demás al avanzar (`data-src`, `focusCard` en `tv.js`); sin oscurecido de las filas no enfocadas. Arreglado: en la búsqueda, las flechas cambiaban de fila (la tarjeta enfocada se agranda y la de arriba quedaba "al lado"; `nearest()` ahora exige que el vecino empiece pasado el borde, con 20 px de margen).
 
+### 29-10: NetMirror no reproducía (dos errores)
+
+- **Audio latino siempre rechazado**: el filtro de nombre incluía `spain`, que es subcadena de "Spanish". NetMirror nombra la pista latina como "4. Spanish" o "5. Spanish", así que el filtro la botaba siempre y ningún título se consideraba con latino. Arreglado en `netmirror.js` y `NetMirror.kt`: ahora solo descarta por nombre si dice `european`, `castil` o `españa` (el idioma castellano, `eu_spa`/`es-ES`, ya queda fuera por el filtro de lang).
+- **Temporada 0 en todas las series**: `post.season[].s` ahora llega como "Season 1 (8 EP)" (antes era solo "1"); `Number()` / `toIntOrNull()` daba NaN/null y la búsqueda de episodio nunca encontraba la temporada. Arreglado: se saca el primer número de la cadena.
+- **APK 1.7.6** con los dos arreglos (NetMirror.kt).
+
 ### Pendiente (NetMirror)
 - No se probó la extensión en un navegador real. En la web NetMirror solo funciona si la API tiene pase (hoy no).
 - Probar la app 1.5.0 en el celular: la 1.ª vez que se reproduce algo de NetMirror el pase tarda ~40 s.
