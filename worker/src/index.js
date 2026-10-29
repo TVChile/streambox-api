@@ -12,7 +12,7 @@ import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, vide
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { netmirrorStatus, netmirrorStep } from './netmirror.js';
-// Durable Object por el que salen todas las peticiones a NetMirror (su pase solo sirve en una región)
+// Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
 import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
 
@@ -311,9 +311,9 @@ export default {
   // Si el índice está al día y no hay títulos en cola, termina tras una lectura (regla de consumo mínimo).
   async scheduled(event, env, ctx) {
     const c = context(env, ctx);
-    // Pase de NetMirror (netmirror.js): 2 veces al día ~9 subpeticiones; las demás vueltas, nada (memoria) o 1 lectura
-    const pass = await netmirrorStep(c).catch((err) => ({ error: err.message }));
-    if (!pass.skipped) console.log('[netmirror]', JSON.stringify(pass));
+    // NetMirror (netmirror.js): refresca la URL de la API /newtv/ (1-2 subpeticiones cada 6 h; las demás vueltas, nada)
+    const nm = await netmirrorStep(c).catch((err) => ({ error: err.message }));
+    if (!nm.skipped) console.log('[netmirror]', JSON.stringify(nm));
     const state = await readState(env.DB);
     const result = await crawlStep(c, state).catch((err) => ({ error: err.message }));
     if (!result.skipped) console.log('[índice]', JSON.stringify(result));

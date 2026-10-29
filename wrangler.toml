@@ -81,12 +81,13 @@ ENRICH_PER_RUN = "100"
 VIDEOAPI_ENABLED = "1"
 # NetMirror (netmirror.js, 24-10): espejo del catálogo de Netflix, sin cuenta. Solo cuenta lo que trae audio latino
 # (pista "spa"; la "eu_spa" es de España). Su CDN exige Referer: Android lo manda; la web, con la extensión.
-# El dominio cambia de número (net52 → net53…): se cambia aquí. NETMIRROR_ENABLED = "0" la apaga (apagada el 28-10, pedido del usuario).
-NETMIRROR_ENABLED = "0"
+# El dominio cambia de número (net52 → net53…): NETMIRROR_URL es la base del CDN (para Referer).
+# La API ya no va por aquí: usa /newtv/ con descubrimiento dinámico (netmirror.js). "0" la apaga.
+NETMIRROR_ENABLED = "1"
 NETMIRROR_URL = "https://net52.cc"
 
-# NetMirror: su pase solo sirve en la región donde se sacó. Todas sus peticiones salen de este Durable Object
-# (SQLite: el del plan gratuito), que el código ubica en el este de Norteamérica (locationHint "enam").
+# NetMirror: todas sus peticiones salen de este Durable Object (SQLite: el del plan gratuito),
+# ubicado en el este de Norteamérica (locationHint "enam"), para que su CDN no rechace por región.
 [[durable_objects.bindings]]
 name = "NETMIRROR_PROXY"
 class_name = "NetMirrorProxy"
