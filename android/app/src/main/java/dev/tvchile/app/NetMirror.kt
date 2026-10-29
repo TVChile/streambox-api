@@ -20,6 +20,10 @@ object NetMirror {
     private const val API_URL_TTL = 6 * 3600_000L
     private val AUDIO = Regex("#EXT-X-MEDIA:[^\\n]*TYPE=AUDIO[^\\n]*")
     private val SPAIN = Regex("europe|spain|castil|españa", RegexOption.IGNORE_CASE)
+    // NetMirror bloquea por un rato ante muchas peticiones seguidas y devuelve una página
+    // "Too Many Requests / STOP Abuse / Netmirror.app" en vez del video o del JSON. No es "no lo tiene":
+    // es "ocupado, esperar unos minutos". Ese texto nunca sale en una respuesta real.
+    private val RATE_LIMITED = Regex("too many requests|stop abuse|netmirror\\.app", RegexOption.IGNORE_CASE)
 
     private val NEWTV_DOMAINS = listOf(
         "aHR0cHM6Ly9tb2JpbGVkZXRlY3RzLmNvbQ==",
@@ -49,6 +53,8 @@ object NetMirror {
     )
 
     class NotFound(message: String) : Exception(message)
+    // NetMirror ocupado (bloqueo temporal por muchas peticiones): no es que no lo tenga; esperar unos minutos.
+    class Busy(message: String) : Exception(message)
 
     data class Video(val url: String, val headers: Map<String, String>)
 
@@ -144,6 +150,7 @@ object NetMirror {
         val referer = player.optString("referer").ifEmpty { info.optString("base", "https://net52.cc").trimEnd('/') + "/" }
         val headers = mapOf("Referer" to referer, "Cookie" to "hd=on")
         val (code, m3u8) = http(url, headers + ("User-Agent" to NEWTV_UA))
+        if (RATE_LIMITED.containsMatchIn(m3u8)) throw Busy("NetMirror ocupado")
         if (code != 200 || !m3u8.startsWith("#EXTM3U")) throw IOException("NetMirror: m3u8 HTTP $code")
         val latino = AUDIO.findAll(m3u8).any { line ->
             val lang = Regex("LANGUAGE=\"([^\"]*)\"").find(line.value)?.groupValues?.get(1).orEmpty()
@@ -208,6 +215,7 @@ object NetMirror {
     private fun apiCall(apiBase: String, path: String, extraHeaders: Map<String, String> = emptyMap()): String {
         val (code, body) = http(apiBase + path, newTvHeaders(extraHeaders))
         if (code != 200) throw IOException("NetMirror HTTP $code")
+        if (RATE_LIMITED.containsMatchIn(body)) throw Busy("NetMirror ocupado")
         return body
     }
 

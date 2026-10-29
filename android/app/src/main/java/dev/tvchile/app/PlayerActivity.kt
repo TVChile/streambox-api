@@ -140,6 +140,7 @@ class PlayerActivity : ComponentActivity() {
     private var failed = false // quedó el aviso de error: OK/play vuelve a intentar
     private var extractFailed = false // no se pudo sacar el enlace de videoapi.la (red): no es motivo para darlo por caído
     private var unsure = false // NetMirror no se pudo consultar (pase, red) en algún intento: no se da el título por caído
+    private var nmBusy = false // NetMirror respondió "ocupado" (bloqueo temporal por muchas peticiones): no es caído
     private var nmError: String? = null // por qué falló NetMirror (se muestra y va a la API en el siguiente pedido: registros)
     private var apiRetries = 0 // la API dijo "no hay enlace" (videoapi.la tardó): se reintenta antes de rendirse
     private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
@@ -326,6 +327,11 @@ class PlayerActivity : ComponentActivity() {
             if (NetMirror.needsPass(nm.optString("base").trimEnd('/'))) ui.post { showStatus("Preparando el video (la primera vez tarda un poco)…") }
             val v = try {
                 NetMirror.video(nm)
+            } catch (e: NetMirror.Busy) {
+                // Ocupado (bloqueo temporal): pasa a otra fuente; si no hay, al final se avisa "servidores saturados"
+                nmBusy = true
+                nmError = null
+                return null
             } catch (e: NetMirror.NotFound) {
                 nmError = e.message
                 return null // no lo tiene o no trae latino: la siguiente alternativa
@@ -572,6 +578,12 @@ class PlayerActivity : ComponentActivity() {
         }
         player?.release()
         player = null
+        // NetMirror ocupado (bloqueo temporal) y no hubo otra fuente: no es que el título esté caído, solo hay que
+        // esperar. Se avisa "servidores saturados" y NO se marca /dead.
+        if (nmBusy) {
+            fail("Servidores saturados, espera un momento…")
+            return
+        }
         fail("No se pudo reproducir este título")
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
         // videoapi.la (red), no: el título puede estar bien
@@ -953,6 +965,7 @@ class PlayerActivity : ComponentActivity() {
         failed = false
         extractFailed = false
         unsure = false
+        nmBusy = false
         nmError = null
         apiRetries = 0
         serverSwitches = 0

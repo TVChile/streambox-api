@@ -14,6 +14,12 @@ const DAY = 86400000;
 const now = () => Math.floor(Date.now() / 1000);
 const cdnBase = (c) => c.cfg.netmirrorUrl;
 
+// NetMirror bloquea por un rato cuando recibe muchas peticiones seguidas desde una IP y, en vez del video o del
+// JSON, devuelve una página "Too Many Requests / STOP Abuse / Netmirror.app". Eso NO es "no lo tiene": es
+// "ocupado, esperar unos minutos". Este texto nunca aparece en una respuesta real, así que sirve para detectarlo.
+const RATE_LIMITED = /too many requests|stop abuse|netmirror\.app/i;
+class NetMirrorBusy extends Error {}
+
 // ---------- Cabeceras y dominios de la API /newtv/ ----------
 
 const NEWTV_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0 /OS.GatuNewTV v1.0';
@@ -132,7 +138,9 @@ async function api(c, path, extraHeaders = {}) {
     headers: { ...NEWTV_BASE_HEADERS, ...extraHeaders },
   });
   if (!res.ok) throw new Error(`NetMirror HTTP ${res.status}`);
-  return res.json();
+  const text = await res.text();
+  if (RATE_LIMITED.test(text)) throw new NetMirrorBusy('NetMirror ocupado (límite de peticiones)');
+  return JSON.parse(text);
 }
 
 // ---------- Cron: refresca la URL de la API ----------
@@ -253,6 +261,7 @@ async function master(c, nmId) {
   const res = await nmFetch(c, url, { headers: { 'User-Agent': NEWTV_UA, Referer: referer, Cookie: 'hd=on' } });
   if (!res.ok) throw new Error(`m3u8 HTTP ${res.status}`);
   const text = await res.text();
+  if (RATE_LIMITED.test(text)) throw new NetMirrorBusy('NetMirror ocupado (límite de peticiones)');
   if (!text.startsWith('#EXTM3U')) throw new Error('m3u8 inválido');
   const lines = text.split('\n');
   const media = lines.filter((l) => l.startsWith('#EXT-X-MEDIA:'));
