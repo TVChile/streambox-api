@@ -6,7 +6,7 @@
 // La web necesita la extensión (regla declarativeNetRequest); sin ella, la pide.
 // No se guarda ningún enlace (saved_links): el m3u8 lleva token.
 
-import { cinemeta } from './catalog.js';
+import { cinemeta, tmdbGet } from './catalog.js';
 import { normalize } from './text.js';
 
 export const NETMIRROR_ID = 'netmirror';
@@ -173,15 +173,38 @@ export async function netmirrorStatus(c) {
 const yearOf = (m) => Number(String(m?.year || m?.releaseInfo || '').slice(0, 4)) || null;
 
 // IMDb → { id (main_id para player), seasons: [{ n, id }] } de NetMirror, o null
+// Busca primero con el nombre en inglés (Cinemeta) y, si no encuentra coincidencia exacta,
+// con el nombre en español latino (TMDB, 1 subpetición extra solo cuando hace falta).
+// Si aun así no hay coincidencia exacta, acepta el primer resultado que coincida en tipo y año.
 async function lookup(c, type, imdbId) {
   return c.cache.swr(`netmirror:id:${type}:${imdbId}`, 7 * DAY, async () => {
     const meta = await cinemeta(c, type, imdbId);
     if (!meta?.name) throw new Error('sin ficha en Cinemeta');
-    const name = normalize(meta.name);
+    const nameEn = normalize(meta.name);
     const year = yearOf(meta);
-    const found = await api(c, `/newtv/search.php?s=${encodeURIComponent(meta.name)}`);
-    const same = (found.searchResult || []).filter((r) => normalize(r.t) === name).slice(0, 3);
-    for (const r of same) {
+    // Nombres con los que buscar: el de Cinemeta (inglés) y, si existe, el de TMDB (español latino)
+    const names = [meta.name];
+    const tmdbField = type === 'movie' ? 'movie_results' : 'tv_results';
+    const tmdb = c.cfg.tmdbKey ? await tmdbGet(c, `/find/${imdbId}`, { external_source: 'imdb_id', language: c.cfg.tmdbLang || 'es-MX' }).catch(() => null) : null;
+    const tmdbName = tmdb?.[tmdbField]?.[0]?.[type === 'movie' ? 'title' : 'name'];
+    if (tmdbName && normalize(tmdbName) !== nameEn) names.push(tmdbName);
+    const allNorm = new Set(names.map(normalize));
+    // Buscar con cada nombre; juntar los resultados sin repetidos
+    const seen = new Set();
+    const results = [];
+    for (const q of names) {
+      const found = await api(c, `/newtv/search.php?s=${encodeURIComponent(q)}`);
+      for (const r of found.searchResult || []) {
+        if (seen.has(r.id)) continue;
+        seen.add(r.id);
+        results.push(r);
+      }
+    }
+    // Primero los que coinciden exactamente en nombre (inglés o español); luego los demás
+    const exact = results.filter((r) => allNorm.has(normalize(r.t)));
+    const rest = results.filter((r) => !allNorm.has(normalize(r.t)));
+    const candidates = [...exact, ...rest].slice(0, 5);
+    for (const r of candidates) {
       const post = await api(c, `/newtv/post.php?id=${encodeURIComponent(r.id)}`, { Lastep: '', Usertoken: '' });
       const series = post.type === 't' || (post.episodes || []).some(Boolean);
       if (series !== (type === 'series')) continue;
@@ -219,7 +242,7 @@ async function episodeId(c, show, season, episode) {
 const attr = (line, name) => new RegExp(`${name}="([^"]*)"`).exec(line)?.[1] || '';
 const isLatino = (t) => /^(spa|es-419|es-mx|es-la)$/i.test(t.lang) && !/europe|spain|castil|españa/i.test(t.name);
 
-// Pide el m3u8 a player.php y revisa las pistas de audio
+// Pide el m3u8 a player.php y revisa las pistas de audio y subtítulos
 async function master(c, nmId) {
   const player = await api(c, `/newtv/player.php?id=${encodeURIComponent(nmId)}`, { Usertoken: '' });
   if (player.status !== 'ok' || !player.video_link) return null;
@@ -230,9 +253,11 @@ async function master(c, nmId) {
   const text = await res.text();
   if (!text.startsWith('#EXTM3U')) throw new Error('m3u8 inválido');
   const lines = text.split('\n');
-  const audio = lines.filter((l) => l.startsWith('#EXT-X-MEDIA:') && /TYPE=AUDIO/.test(l)).map((l) => ({ lang: attr(l, 'LANGUAGE'), name: attr(l, 'NAME') }));
+  const media = lines.filter((l) => l.startsWith('#EXT-X-MEDIA:'));
+  const audio = media.filter((l) => /TYPE=AUDIO/.test(l)).map((l) => ({ lang: attr(l, 'LANGUAGE'), name: attr(l, 'NAME') }));
+  const subtitles = media.filter((l) => /TYPE=SUBTITLES/.test(l)).map((l) => ({ lang: attr(l, 'LANGUAGE'), name: attr(l, 'NAME'), codec: 'webvtt' }));
   const quality = Math.max(0, ...lines.map((l) => Number(/RESOLUTION=\d+x(\d+)/.exec(l)?.[1]) || 0));
-  return { url, audio, quality, referer };
+  return { url, audio, subtitles, quality, referer };
 }
 
 // El video de una película o episodio con audio latino, o null. Error (red): se lanza
@@ -282,6 +307,7 @@ export async function netmirrorCandidate(c, type, id, { web, ext, priority, app 
   }
   const headers = buildHeaders(v.referer);
   const audio = v.audio.map((t, i) => ({ lang: i === v.latino ? 'es-419' : t.lang, title: t.name, default: i === v.latino }));
+  const subs = (v.subtitles || []).map((t) => ({ lang: t.lang, name: t.name, codec: t.codec || 'webvtt' }));
   return { items: [{
     stream: { url: v.url, name: 'NetMirror HLS' },
     info: { quality: v.quality, codec: 'H264', hdr: 'SDR', languages: ['es'] },
@@ -292,7 +318,7 @@ export async function netmirrorCandidate(c, type, id, { web, ext, priority, app 
     headers,
     needsExtension: true,
     last: Boolean(web && !ext),
-    check: { ok: true, checkedAt: Date.now(), finalUrl: v.url, contentType: 'application/vnd.apple.mpegurl', media: { audio } },
+    check: { ok: true, checkedAt: Date.now(), finalUrl: v.url, contentType: 'application/vnd.apple.mpegurl', media: { audio, subtitles: subs } },
   }], unknown: false };
 }
 

@@ -158,13 +158,18 @@ object NetMirror {
             val o = JSONObject(saved)
             if (System.currentTimeMillis() - o.optLong("at") < ID_TTL) return o.optJSONObject("show")
         }
+        val nameNorm = norm(name)
         val found = JSONObject(apiCall(apiBase, "/newtv/search.php?s=${enc(name)}"))
             .optJSONArray("searchResult") ?: JSONArray()
-        var show: JSONObject? = null
-        var checked = 0
+        val exact = mutableListOf<JSONObject>()
+        val rest = mutableListOf<JSONObject>()
         for (i in 0 until found.length()) {
             val r = found.getJSONObject(i)
-            if (norm(r.optString("t")) != norm(name) || checked++ >= 3) continue
+            if (norm(r.optString("t")) == nameNorm) exact.add(r) else rest.add(r)
+        }
+        val candidates = (exact + rest).take(5)
+        var show: JSONObject? = null
+        for (r in candidates) {
             val post = JSONObject(apiCall(apiBase, "/newtv/post.php?id=${r.getString("id")}", mapOf("Lastep" to "", "Usertoken" to "")))
             val series = post.optString("type") == "t" || (post.optJSONArray("episodes")?.let { eps -> (0 until eps.length()).any { !eps.isNull(it) } } ?: false)
             if (series != (type == "series")) continue
