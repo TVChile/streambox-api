@@ -269,7 +269,8 @@ async function route(req, c) {
     // nm=1: la app de Android sabe sacar NetMirror desde el teléfono
     // nmerr: por qué falló NetMirror en el teléfono en el intento anterior (solo al registro, para diagnosticar)
     if (q.get('nmerr')) console.log('[netmirror] app', type, id, c.colo || '', q.get('nmerr').slice(0, 200));
-    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', attempt: Number(q.get('attempt')) || 0, disabled });
+    // np=1: el cliente (app/web) sabe sacar NasriPlay desde el dispositivo (el servidor no alcanza nsrplay)
+    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', attempt: Number(q.get('attempt')) || 0, disabled });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);

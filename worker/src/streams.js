@@ -359,7 +359,7 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
 // attempt=N salta los N primeros (la app lo usa si el anterior no se pudo reproducir).
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
@@ -380,8 +380,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? videoapiCandidate(c, type, id) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
       round === 0 && !disabled?.has(NETMIRROR_ID) ? netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length }) : { items: [] },
-      // NasriPlay (nasriplay.js): enlace m3u8 directo en latino. Después de las configuradas, antes de videoapi.la
-      round === 0 && !disabled?.has(NASRIPLAY_ID) ? nasriplayCandidate(c, type, id, { priority: pools.length }) : [],
+      // NasriPlay (nasriplay.js): lo resuelve el dispositivo (np=1). Después de las configuradas, antes de videoapi.la
+      round === 0 && np && !disabled?.has(NASRIPLAY_ID) ? nasriplayCandidate(c, type, id, { priority: pools.length }) : [],
     ]).then(([l, v, n, p]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items, p]));
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live, disabled);
@@ -392,8 +392,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
-    // NetMirror en el teléfono: aún no se sabe si reproduce (lo dice la app con /dead si no)
-    if (chosen && deadKey && !chosen.nmExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
+    // NetMirror/NasriPlay en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
+    if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
     if (chosen) {
       const media = chosen.check?.media || null;
       return {
@@ -416,6 +416,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         needsExtension: chosen.needsExtension ? NETMIRROR_ID : null,
         // NetMirror: la app lo saca desde el teléfono con estos datos (NetMirror.kt)
         netmirror: chosen.nmExtract || null,
+        // NasriPlay: la app/web lo saca desde el dispositivo con estos datos (NasriPlay.kt / app.js)
+        nasriplay: chosen.npExtract || null,
         // videoapi.la: su reproductor, para que la app pida otro servidor si este se traba (sin pasar por la API)
         videoapiPlayer: chosen.pool?.id === VIDEOAPI_POOL.id ? chosen.stream.player || null : null,
         preferredAudio: preferredAudio(media?.audio),

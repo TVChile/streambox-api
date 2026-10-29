@@ -796,7 +796,8 @@ function play(target, start = 0) {
 // Parámetros del dispositivo para prepare/play: con ellos la API elige el enlace
 function deviceParams(attempt, maxq = MAXQ) {
   const kbps = measuredKbps();
-  return `codecs=${CODECS}&maxq=${maxq}${UHD && maxq > 1080 ? `&uhd=${UHD}` : ''}${kbps ? `&kbps=${kbps}` : ''}${extHasReferer() ? '&ext=1' : ''}&attempt=${attempt}${disabledParam()}`;
+  // np=1: la web sabe sacar NasriPlay desde el navegador (el servidor no alcanza nsrplay; su API permite CORS)
+  return `codecs=${CODECS}&maxq=${maxq}${UHD && maxq > 1080 ? `&uhd=${UHD}` : ''}${kbps ? `&kbps=${kbps}` : ''}${extHasReferer() ? '&ext=1' : ''}&np=1&attempt=${attempt}${disabledParam()}`;
 }
 
 async function loadAttempt(s) {
@@ -829,6 +830,16 @@ async function startPlayback(s, r) {
     if (session !== s) return;
     if (!res.url) return fallback('No se pudo abrir el video de videoapi.la');
     r = { ...r, url: res.url, contentType: 'application/vnd.apple.mpegurl', extract: null };
+    s.lastR = r;
+  }
+  // NasriPlay: el servidor no alcanza nsrplay; se saca aquí, desde el navegador (su API permite CORS). El enlace
+  // de vimeos es libre (i=0.0): se reproduce directo, sin extensión ni cabeceras.
+  if (r.nasriplay) {
+    ui.setStatus('Preparando el video…');
+    const url = await resolveNasriplay(r.nasriplay).catch(() => null);
+    if (session !== s) return;
+    if (!url) return fallback('NasriPlay no tiene este título');
+    r = { ...r, url, contentType: 'application/vnd.apple.mpegurl', nasriplay: null };
     s.lastR = r;
   }
   // NetMirror: su servidor de video exige un Referer que la web no puede poner; lo pone la extensión (1.1.0+).
@@ -972,6 +983,21 @@ function extensionCall(type, data) {
   });
 }
 const extractWithExtension = (player) => extensionCall('va-extract', { player });
+
+// NasriPlay: pide las fuentes a nsrplay desde el navegador (CORS permitido) y devuelve el enlace m3u8 latino
+// directo (prefiere el libre i=0.0), o null si no lo tiene.
+async function resolveNasriplay(np) {
+  const base = String(np.api || '').replace(/\/+$/, '');
+  const path = np.type === 'series'
+    ? `/api/v1/embed/sources/tv/${np.tmdb}/${np.season}/${np.episode}`
+    : `/api/v1/embed/sources/movie/${np.tmdb}`;
+  const res = await fetch(`${base}${path}`, { headers: { 'X-API-Key': np.key, Accept: 'application/json' } });
+  if (!res.ok) return null;
+  const data = await res.json().catch(() => null);
+  const latino = ((data && data.servers) || []).filter((s) => s.directUrl && /latino/i.test(s.language || ''));
+  return (latino.find((s) => /[?&]i=0\.0(?:&|$)/.test(s.directUrl)) || latino[0])?.directUrl || null;
+}
+
 // Sin la extensión: se pide instalarla (el título no se marca como caído: su video existe)
 function askExtension() {
   stopPlayer();

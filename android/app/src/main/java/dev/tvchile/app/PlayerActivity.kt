@@ -308,8 +308,8 @@ class PlayerActivity : ComponentActivity() {
     // El enlace de este intento (o null si no sirve). Lanza excepción si la API responde un error (ej. límite)
     private fun fetchLink(): Link? {
         val maxq = maxQuality()
-        // nm=1: esta versión sabe sacar NetMirror desde el teléfono (NetMirror.kt)
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1")
+        // nm=1 / np=1: esta versión sabe sacar NetMirror (NetMirror.kt) y NasriPlay (NasriPlay.kt) desde el teléfono
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1")
         // Pantalla 4K: los códecs que el equipo decodifica en 4K (sin esto la API nunca elige 4K)
         if (maxq >= 2160) uhdCodecs().takeIf { it.isNotEmpty() }?.let { q.append("&uhd=").append(it) }
         req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(URLEncoder.encode(it, "UTF-8")) }
@@ -342,6 +342,20 @@ class PlayerActivity : ComponentActivity() {
                 return null
             }
             return Link(v.url, true, v.headers, NetMirror.UA)
+        }
+        // NasriPlay: se saca aquí, desde el teléfono (el servidor no alcanza nsrplay). Enlace directo de vimeos (libre)
+        r.optJSONObject("nasriplay")?.let { np ->
+            extractFailed = false
+            val url = try {
+                NasriPlay.resolve(np)
+            } catch (e: NasriPlay.NotFound) {
+                return null // no lo tiene en latino: la siguiente alternativa
+            } catch (e: Exception) {
+                extractFailed = true
+                unsure = true
+                return null
+            }
+            return Link(url, true, emptyMap(), UA)
         }
         // videoapi.la sin enlace libre: se saca aquí, desde el teléfono (con su IP), como la extensión en la web
         val extract = r.optJSONObject("extract")
