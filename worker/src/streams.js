@@ -375,7 +375,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
-    const [live, vapi, nm, np] = await Promise.all([
+    const [live, vapi, nm, npItems] = await Promise.all([
       listStreams(c, type, id, { refresh: round > 0, disabled }),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? videoapiCandidate(c, type, id) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
@@ -386,7 +386,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
-    const list = [...live, ...saved, ...nm, ...np, ...vapi];
+    const list = [...live, ...saved, ...nm, ...npItems, ...vapi];
     // NetMirror en el teléfono (app): si se sabe que lo tiene, como una opción más; si no, solo cuando no queda otra
     if (nmExtract && (nmExtract.known || !list.some(isUsable))) list.push(nmExtract);
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
