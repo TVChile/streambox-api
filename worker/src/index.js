@@ -14,6 +14,7 @@ import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { netmirrorStatus, netmirrorStep } from './netmirror.js';
 import { nasriplayStatus } from './nasriplay.js';
+import { tonplayerStatus } from './tonplayer.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -144,6 +145,7 @@ async function route(req, c) {
     // NetMirror apagada (NETMIRROR_ENABLED = "0"): no aparece en la lista de fuentes
     if (c.cfg.netmirrorEnabled) sources.push({ ...(await netmirrorStatus(c)), savedLinks: 0 });
     if (c.cfg.nasriplayEnabled) sources.push({ ...nasriplayStatus(c), savedLinks: 0 });
+    if (c.cfg.tonplayerEnabled) sources.push({ ...tonplayerStatus(c), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
     if (mine) sources.unshift({ ...mine, savedLinks: 0 });
     sources.push({ ...videoapiStatus(c), savedLinks: 0 });

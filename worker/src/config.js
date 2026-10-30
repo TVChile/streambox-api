@@ -100,6 +100,8 @@ export function getConfig(env) {
     nasriplayEnabled: (env.NASRIPLAY_ENABLED ?? '1') !== '0',
     // La clave va en el secreto único SOURCE_KEYS ("nasriplay=np_live_..."); NASRIPLAY_KEY suelto sigue valiendo
     nasriplayKey: env.NASRIPLAY_KEY || sourceKeys.nasriplay || '',
+    // TONPlayer (tonplayer.js): servidores multi-idioma por TMDB. Sin clave, sin cuenta. "0" la apaga.
+    tonplayerEnabled: (env.TONPLAYER_ENABLED ?? '1') !== '0',
   };
   memo.set(env, cfg);
   return cfg;

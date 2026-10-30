@@ -4,6 +4,7 @@ import { setPlayable } from './verify.js';
 import { isVideoapiId, videoapiStream } from './videoapi.js';
 import { NETMIRROR_ID, netmirrorCandidate } from './netmirror.js';
 import { NASRIPLAY_ID, nasriplayCandidate } from './nasriplay.js';
+import { TONPLAYER_ID, tonplayerCandidate } from './tonplayer.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 
 // ---------- Datos del stream a partir de su texto ----------
@@ -393,28 +394,30 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
-    const [live, vapi, nm, npItems] = await Promise.all([
+    const [live, vapi, nm, npItems, tpItems] = await Promise.all([
       listStreams(c, type, id, { refresh: round > 0, disabled }),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? videoapiCandidate(c, type, id) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
       round === 0 && !disabled?.has(NETMIRROR_ID) ? netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length }) : { items: [] },
       // NasriPlay (nasriplay.js): lo resuelve el dispositivo (np=1). Después de las configuradas, antes de videoapi.la
       round === 0 && np && !disabled?.has(NASRIPLAY_ID) ? nasriplayCandidate(c, type, id, { priority: pools.length }) : [],
-    ]).then(([l, v, n, p]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items, p]));
+      // TONPlayer (tonplayer.js): servidores latinos por TMDB, sin clave. Lo resuelve el dispositivo (np=1)
+      round === 0 && np && !disabled?.has(TONPLAYER_ID) ? tonplayerCandidate(c, type, id, { priority: pools.length }) : [],
+    ]).then(([l, v, n, p, t]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items, p, t]));
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
     // Mi fuente (mifuente.js): videos propios en buckets R2/B2. Sin buckets, ni una lectura
     const mine = round === 0 && !disabled?.has(MIFUENTE_ID) ? await mifuenteCandidates(c, type, id).catch(() => []) : [];
     await attachChecks(c, mine);
-    const list = [...mine, ...live, ...saved, ...nm, ...npItems, ...vapi];
+    const list = [...mine, ...live, ...saved, ...nm, ...npItems, ...tpItems, ...vapi];
     // NetMirror en el teléfono (app): si se sabe que lo tiene, como una opción más; si no, solo cuando no queda otra
     if (nmExtract && (nmExtract.known || !list.some(isUsable))) list.push(nmExtract);
     const usable = preferMine(c, rank(list, codecs, maxq, kbps, uhd, web, type)).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
-    // NetMirror/NasriPlay en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
-    if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
+    // NetMirror/NasriPlay/TONPlayer en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
+    if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
     if (chosen) {
       const media = chosen.check?.media || null;
       return {
@@ -439,6 +442,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         netmirror: chosen.nmExtract || null,
         // NasriPlay: la app/web lo saca desde el dispositivo con estos datos (NasriPlay.kt / app.js)
         nasriplay: chosen.npExtract || null,
+        // TONPlayer: la app/web resuelve el embed desde el dispositivo con estos datos
+        tonplayer: chosen.tpExtract || null,
         // videoapi.la: su reproductor, para que la app pida otro servidor si este se traba (sin pasar por la API)
         videoapiPlayer: chosen.pool?.id === VIDEOAPI_POOL.id ? chosen.stream.player || null : null,
         preferredAudio: preferredAudio(media?.audio),
