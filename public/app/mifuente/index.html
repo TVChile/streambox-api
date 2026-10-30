@@ -167,7 +167,6 @@ async function load() {
     state = await call('state');
     $('#app').hidden = false;
     renderBuckets();
-    renderLinks();
   } catch (e) {
     $('#app').hidden = false;
     say($('#loadMsg'), e.message, false);
@@ -217,8 +216,13 @@ function renderBuckets() {
 const LINKS = 0;
 function renderLinks() {
   const box = $('#links');
-  const list = state.videos.filter((v) => v.bucket === LINKS);
-  box.innerHTML = list.length ? '<h2 style="font-size:1rem;margin:8px 0 0">Enlaces guardados</h2>' : '';
+  box.innerHTML = '';
+  const r = lPick?.chosen;
+  if (!r || lPick.data().type === 'series') return;
+  const prefix = `movie:${r.id}`;
+  const list = state.videos.filter((v) => v.bucket === LINKS && v.title_key === prefix);
+  if (!list.length) return;
+  box.innerHTML = '<h2 style="font-size:1rem;margin:8px 0 0">Enlaces guardados</h2>';
   for (const v of list) {
     const el = document.createElement('div');
     el.className = 'bucket';
@@ -284,6 +288,7 @@ const lPick = picker($('#lPicker'), $('#lResults'), $('#lMsg'), (r) => {
   $('#lMovie').hidden = series;
   $('#lSave').disabled = !r;
   $('#lEpisodes').innerHTML = '';
+  renderLinks();
   if (r && series) loadEpisodes(r);
 });
 $('#lPicker [data-f="type"]').addEventListener('change', () => { $('#lMovie').hidden = $('#lPicker [data-f="type"]').value === 'series'; });
@@ -338,7 +343,7 @@ function episodeRow(show, season, ep, onChange) {
         try {
           await call('unassign', { bucket: LINKS, path: v.path, titleKey: v.title_key });
           state.videos = state.videos.filter((x) => x !== v);
-          draw(); renderLinks(); onChange();
+          draw(); onChange();
         } catch (e) { say(msg, e.message, false); }
       };
       box.append(line);
@@ -356,7 +361,7 @@ function episodeRow(show, season, ep, onChange) {
       state.videos.push({ title_key: res.titleKey, bucket: LINKS, path: url, name: show.title });
       input.value = '';
       say(msg, res.warning || '', res.warning ? null : true);
-      draw(); renderLinks(); onChange();
+      draw(); onChange();
     } catch (e) {
       say(msg, e.message, false);
     }
