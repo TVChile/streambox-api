@@ -355,23 +355,39 @@ export function latinTrailer(videos) {
   return ok[0] ? `https://www.youtube.com/watch?v=${ok[0].key}` : null;
 }
 
-// Capítulos y tráiler de la serie en latino: hasta tmdbMaxSeasons temporadas y los videos
+// Logo (el título dibujado) en latino; si no hay, en inglés (pedido del usuario, 30-10). TMDB marca cada logo con
+// su idioma y, en los nuevos, su país: el español de España (ES) suele traer otro título ("Gru" / "Mi villano
+// favorito"), así que no cuenta como latino. Español sin país: se acepta (casi siempre es el mismo en todos lados).
+// Sin ninguno de los dos, null (queda el de Cinemeta, en inglés).
+export function latinLogo(images) {
+  const score = (l) =>
+    l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? 0 : l.iso_3166_1 ? 3 : 2) : l.iso_639_1 === 'en' ? 1 : 0;
+  const best = (images?.logos || [])
+    .filter((l) => l.file_path && score(l) > 0)
+    .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))[0];
+  return best ? `https://image.tmdb.org/t/p/w500${best.file_path}` : null;
+}
+
+// Capítulos, tráiler y logo de la serie en latino: hasta tmdbMaxSeasons temporadas, los videos y las imágenes
 // en 1 subpetición (append_to_response). Las temporadas que pasen del tope quedan con Cinemeta (inglés).
 async function tmdbSeries(c, tvId, seasons) {
-  const list = seasons.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 19)); // TMDB acepta 20 en append_to_response
+  const list = seasons.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 18)); // TMDB acepta 20 en append_to_response
   const data = await tmdbGet(c, `/tv/${tvId}`, {
     language: c.cfg.tmdbLang,
     include_video_language: 'es',
-    append_to_response: ['videos', ...list.map((n) => `season/${n}`)].join(','),
+    include_image_language: 'es,en',
+    append_to_response: ['videos', 'images', ...list.map((n) => `season/${n}`)].join(','),
   });
   const eps = new Map();
   for (const n of list) for (const e of data?.[`season/${n}`]?.episodes || []) eps.set(`${n}:${e.episode_number}`, e);
-  return { eps, trailer: latinTrailer(data?.videos) };
+  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images) };
 }
 
-// Películas: los videos van aparte porque /find no los trae (1 subpetición, solo videos en español)
-async function tmdbMovieTrailer(c, movieId) {
-  return latinTrailer(await tmdbGet(c, `/movie/${movieId}/videos`, { include_video_language: 'es' }));
+// Películas: tráiler y logo van aparte porque /find no los trae (1 subpetición: los mismos de antes, solo videos
+// en español y logos en español o inglés)
+async function tmdbMovieExtras(c, movieId) {
+  const data = await tmdbGet(c, `/movie/${movieId}`, { include_video_language: 'es', include_image_language: 'es,en', append_to_response: 'videos,images' });
+  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images) };
 }
 
 async function buildDetails(c, type, id) {
@@ -395,7 +411,11 @@ async function buildDetails(c, type, id) {
     directors: extra?.director || [],
     trailer: extra?.trailers?.[0]?.source ? `https://www.youtube.com/watch?v=${extra.trailers[0].source}` : null,
   };
-  if (type === 'movie' && es?.id) details.trailer = (await tmdbMovieTrailer(c, es.id)) || details.trailer;
+  if (type === 'movie' && es?.id) {
+    const more = await tmdbMovieExtras(c, es.id);
+    details.trailer = more.trailer || details.trailer;
+    details.logo = more.logo || details.logo;
+  }
   if (type === 'series') {
     // Episodios disponibles en la fuente, con nombre y sinopsis en latino (TMDB) o, si no hay, de Cinemeta
     const videos = (src?.videos || extra?.videos || []).filter((x) => x.season > 0);
@@ -404,6 +424,7 @@ async function buildDetails(c, type, id) {
     const tv = es?.id ? await tmdbSeries(c, es.id, numbers) : null;
     const latin = tv?.eps || new Map();
     if (tv?.trailer) details.trailer = tv.trailer;
+    if (tv?.logo) details.logo = tv.logo;
     const seasons = new Map();
     for (const v of videos) {
       const key = `${v.season}:${v.episode}`;

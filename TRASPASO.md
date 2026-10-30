@@ -99,6 +99,8 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Filas "Mi fuente: películas/series" al principio del inicio (`mifuenteRows`): lo agregado a mano no salía en el inicio (solo buscando). Lo oculto se recuerda 1 min en `statuses` (antes 10): un título recién agregado aparece enseguida en la búsqueda.
 - Probado en local con un bucket simulado: agregar, listar, asignar película y episodio, búsqueda, `/v1/status`, play (enlace firmado) y verificación del cron (al quitar el video la serie se oculta; la película con video sigue). No se probó contra un R2/B2 real (no hay cuenta en la sesión).
 
+- 30-10: **logos en latino** (`latinLogo` en `catalog.js`): de TMDB, en la misma consulta que ya se hacía (películas: `/movie/{id}` con `videos,images`; series: `images` en el `append_to_response`, por eso el tope de temporadas pasó de 19 a 18). Orden: español latino (o sin país) > inglés > el de Cinemeta. El de España no cuenta (suele traer otro título). Las fichas se renuevan solas en ≤ 6 h.
+
 ## Pendiente
 - Probar en un navegador real (Chrome/Edge con H.264) el iframe de videoapi.la y los MP4 con varias pistas de audio.
 - Los títulos se muestran con el nombre de la fuente (a veces en inglés: "Home Alone"); la ficha ya usa el latino de TMDB.
