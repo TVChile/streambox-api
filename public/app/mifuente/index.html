@@ -48,7 +48,7 @@
 <body>
 <main>
   <h1>Mi fuente</h1>
-  <p class="lead">Tus propios videos guardados en un bucket de <b>Cloudflare R2</b>, <b>Backblaze B2</b> u otro compatible con S3. Agrega el bucket, elige qué película o episodio es cada archivo y aparecerá en la app como una fuente más. Sube solo videos que tengas derecho a compartir.</p>
+  <p class="lead">Tus propios videos guardados en un bucket de <b>Cloudflare R2</b>, <b>Backblaze B2</b> u otro compatible con S3, o enlaces de video sueltos. Agrega el bucket o el enlace, elige qué película o episodio es y aparecerá en la app como una fuente más. Sube solo videos que tengas derecho a compartir.</p>
 
   <section class="card" id="login">
     <h2>Clave</h2>
@@ -64,6 +64,24 @@
     <section class="card">
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">Buckets</h2><button class="ghost" id="logout">Salir</button></div>
       <div id="buckets" style="margin-top:8px"></div>
+    </section>
+
+    <section class="card">
+      <h2>Agregar un enlace de video</h2>
+      <p class="muted">Busca la película o serie y pega la dirección del video (MP4, MKV o m3u8). Se prueba antes de guardarla: si no responde con video, no se agrega.</p>
+      <div class="assign" id="lPicker">
+        <select data-f="type"><option value="movie">Película</option><option value="series">Serie</option></select>
+        <input data-f="q" placeholder="Nombre o id de IMDb (tt…)">
+        <input data-f="season" type="number" min="0" placeholder="Temp." hidden>
+        <input data-f="episode" type="number" min="1" placeholder="Ep." hidden>
+        <button data-a="find">Buscar</button>
+      </div>
+      <div class="results" id="lResults"></div>
+      <label for="lUrl">Enlace del video</label>
+      <input id="lUrl" placeholder="https://…/video.mp4" autocomplete="off">
+      <div class="row" style="margin-top:12px"><button id="lSave" disabled>Guardar enlace</button></div>
+      <div class="msg" id="lMsg"></div>
+      <div id="links" style="margin-top:12px"></div>
     </section>
 
     <section class="card">
@@ -161,6 +179,7 @@ async function enter() {
     $('#login').hidden = true;
     $('#app').hidden = false;
     renderBuckets();
+    renderLinks();
   } catch (e) {
     if (e.code === 'bad_pass') store.set('mifuentePass', null);
     say($('#loginMsg'), e.message, false);
@@ -204,6 +223,90 @@ function renderBuckets() {
     box.append(el);
   }
 }
+
+// ---------- Enlaces directos (bucket 0) ----------
+
+const LINKS = 0;
+function renderLinks() {
+  const box = $('#links');
+  const list = state.videos.filter((v) => v.bucket === LINKS);
+  box.innerHTML = list.length ? '<h2 style="font-size:1rem;margin:8px 0 0">Enlaces guardados</h2>' : '';
+  for (const v of list) {
+    const el = document.createElement('div');
+    el.className = 'bucket';
+    el.innerHTML = `<div style="min-width:0;flex:1"><div><b>${esc(labelOf(v))}</b></div><div class="muted" style="word-break:break-all">${esc(v.path)}</div></div><button class="danger">Quitar</button>`;
+    el.querySelector('button').onclick = async () => {
+      if (!confirm(`¿Quitar este enlace de "${labelOf(v)}"?`)) return;
+      try {
+        await call('unassign', { bucket: LINKS, path: v.path, titleKey: v.title_key });
+        state.videos = state.videos.filter((x) => x !== v);
+        renderLinks();
+      } catch (e) { alert(e.message); }
+    };
+    box.append(el);
+  }
+}
+
+// Buscador de títulos (Cinemeta): tarjetas con portada; al tocar una queda elegida
+function picker(root, results, msg, onChange) {
+  const q = (s) => root.querySelector(s);
+  const type = q('[data-f="type"]');
+  let chosen = null;
+  const set = (r) => { chosen = r; onChange(r); };
+  const sync = () => { const s = type.value === 'series'; q('[data-f="season"]').hidden = !s; q('[data-f="episode"]').hidden = !s; };
+  sync();
+  type.onchange = () => { sync(); results.innerHTML = ''; set(null); };
+  const find = async () => {
+    say(msg, 'Buscando…');
+    set(null);
+    try {
+      const { results: found } = await call('find', { q: q('[data-f="q"]').value, type: type.value });
+      results.innerHTML = '';
+      say(msg, found.length ? 'Toca el título correcto.' : 'No encontré nada: prueba con otro nombre o pega el id de IMDb (tt…).');
+      for (const r of found) {
+        const card = document.createElement('div');
+        card.className = 'result';
+        card.innerHTML = `${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy">` : '<img alt="">'}<div>${esc(r.title)}</div><div class="muted">${esc(r.year || '')}</div>`;
+        card.onclick = () => {
+          results.querySelectorAll('.result').forEach((x) => x.classList.remove('sel'));
+          card.classList.add('sel');
+          set(r);
+          say(msg, '');
+        };
+        results.append(card);
+      }
+    } catch (e) {
+      say(msg, e.message, false);
+    }
+  };
+  q('[data-a="find"]').onclick = find;
+  q('[data-f="q"]').onkeydown = (ev) => { if (ev.key === 'Enter') find(); };
+  return {
+    find,
+    get chosen() { return chosen; },
+    data: () => ({ type: type.value, season: q('[data-f="season"]').value, episode: q('[data-f="episode"]').value }),
+  };
+}
+
+const lPick = picker($('#lPicker'), $('#lResults'), $('#lMsg'), (r) => { $('#lSave').disabled = !r; });
+$('#lSave').onclick = async () => {
+  const r = lPick.chosen;
+  if (!r) return;
+  const btn = $('#lSave');
+  btn.disabled = true;
+  say($('#lMsg'), 'Probando el enlace…');
+  try {
+    const res = await call('assignUrl', { ...lPick.data(), url: $('#lUrl').value, id: r.id, title: r.title, year: r.year, poster: r.poster });
+    state.videos = state.videos.filter((v) => !(v.bucket === LINKS && v.title_key === res.titleKey && v.path === $('#lUrl').value.trim()));
+    state.videos.push({ title_key: res.titleKey, bucket: LINKS, path: $('#lUrl').value.trim(), name: r.title });
+    renderLinks();
+    $('#lUrl').value = '';
+    say($('#lMsg'), `Listo: ya aparece en la app.${res.warning ? `\n${res.warning}` : ''}`, true);
+  } catch (e) {
+    say($('#lMsg'), e.message, false);
+  }
+  btn.disabled = false;
+};
 
 $('#addBucket').onclick = async () => {
   const btn = $('#addBucket');
@@ -333,58 +436,22 @@ function fileRow(file, assigned) {
   renderAssigned(assigned);
 
   const form = q('[data-a="form"]');
-  const type = q('[data-f="type"]');
-  const sync = () => { const s = type.value === 'series'; q('[data-f="season"]').hidden = !s; q('[data-f="episode"]').hidden = !s; };
-  type.value = g.type;
+  q('[data-f="type"]').value = g.type;
   q('[data-f="q"]').value = g.q;
   q('[data-f="season"]').value = g.season;
   q('[data-f="episode"]').value = g.episode;
-  sync();
-  type.onchange = () => { sync(); chosen = null; q('.results').innerHTML = ''; q('[data-a="save"]').disabled = true; };
-
-  let chosen = null;
   const msg = q('.msg');
+  const pick = picker(q('.assign'), q('.results'), msg, (r) => { q('[data-a="save"]').disabled = !r; });
   q('[data-a="toggle"]').onclick = () => {
     form.hidden = !form.hidden;
-    if (!form.hidden && !q('.results').children.length) find();
+    if (!form.hidden && !q('.results').children.length) pick.find();
   };
-  const find = async () => {
-    say(msg, 'Buscando…');
-    chosen = null;
-    q('[data-a="save"]').disabled = true;
-    try {
-      const { results } = await call('find', { q: q('[data-f="q"]').value, type: type.value });
-      const box = q('.results');
-      box.innerHTML = '';
-      say(msg, results.length ? 'Toca el título correcto.' : 'No encontré nada: prueba con otro nombre o pega el id de IMDb (tt…).');
-      for (const r of results) {
-        const card = document.createElement('div');
-        card.className = 'result';
-        card.innerHTML = `${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy">` : '<img alt="">'}<div>${esc(r.title)}</div><div class="muted">${esc(r.year || '')}</div>`;
-        card.onclick = () => {
-          box.querySelectorAll('.result').forEach((x) => x.classList.remove('sel'));
-          card.classList.add('sel');
-          chosen = r;
-          q('[data-a="save"]').disabled = false;
-          say(msg, '');
-        };
-        box.append(card);
-      }
-    } catch (e) {
-      say(msg, e.message, false);
-    }
-  };
-  q('[data-a="find"]').onclick = find;
-  q('[data-f="q"]').onkeydown = (ev) => { if (ev.key === 'Enter') find(); };
   q('[data-a="save"]').onclick = async (ev) => {
+    const chosen = pick.chosen;
     if (!chosen) return;
     ev.target.disabled = true;
     say(msg, 'Probando el video…');
-    const data = {
-      bucket: current.id, path: file.path, type: type.value, id: chosen.id,
-      title: chosen.title, year: chosen.year, poster: chosen.poster,
-      season: q('[data-f="season"]').value, episode: q('[data-f="episode"]').value,
-    };
+    const data = { ...pick.data(), bucket: current.id, path: file.path, id: chosen.id, title: chosen.title, year: chosen.year, poster: chosen.poster };
     try {
       const r = await call('assign', data);
       state.videos = state.videos.filter((v) => !(v.title_key === r.titleKey && v.bucket === current.id && v.path === file.path));

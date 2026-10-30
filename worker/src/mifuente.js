@@ -6,20 +6,23 @@
 //   "mifuente=<clave>"). Sin esa clave, la página no abre y la fuente queda apagada.
 // - El bucket puede seguir privado: el play entrega un enlace firmado (s3.js) que vale al menos 1 día. Lleva
 //   firma, así que nunca se guarda en saved_links (regla 12b): no hace falta, el video ya está guardado aquí.
+// - También se puede pegar un enlace de video directo a un título (sin bucket: my_videos con bucket 0).
 // - REGLA 2: un video se acepta solo si responde con video (1 byte, lightCheck); la verificación del cron lo
 //   vuelve a probar cada 7 días como a las demás fuentes. Sin límite de reproducciones: sirve de respaldo.
 // Consumo: play y verificación, 1 lectura por índice (0 si no hay buckets: la lista vive en memoria 5 min) y
 // 1 subpetición de 1 byte. Escrituras solo al administrar (asignar o quitar un video: 1-4 filas).
 import { addTitles, cinemetaPage } from './catalog.js';
 import { describe } from './streams.js';
-import { lightCheck } from './health.js';
+import { isIptv, lightCheck } from './health.js';
 import { setPlayable } from './verify.js';
 import { listObjects, parseEndpoint, presignGet, setCors } from './s3.js';
 
 export const MIFUENTE_ID = 'mifuente';
 const VIDEO_EXT = /\.(mkv|mp4|m4v|webm|mov|avi|ts|m2ts)$/i;
 const MEMO_MS = 5 * 60 * 1000;
-let memo = { at: 0, list: [] };
+let memo = { at: 0, list: [], links: false };
+// Enlaces directos (pegados a mano, sin bucket): van en my_videos con bucket 0 y la dirección en path
+const LINKS = 0;
 
 const pass = (c) => c.cfg.sourceKeys.mifuente || '';
 // Que no se confundan con los de Nuve+ (TRUSTED en verify.js): esos nunca se tocan al quitar un video
@@ -48,8 +51,13 @@ async function decrypt(c, b64) {
 
 async function buckets(c, fresh = false) {
   if (!pass(c)) return [];
-  if (!fresh && Date.now() - memo.at < MEMO_MS) return memo.list;
-  const { results } = await c.db.prepare('SELECT id, name, host, region, kind, bucket, key_id, secret FROM my_buckets ORDER BY id').all();
+  // Vacío: se vuelve a mirar al minuto (otra instancia pudo agregar el primero). Con algo: cada 5 min
+  const ttl = memo.list.length || memo.links ? MEMO_MS : 60000;
+  if (!fresh && Date.now() - memo.at < ttl) return memo.list;
+  const [{ results }, links] = await c.db.batch([
+    c.db.prepare('SELECT id, name, host, region, kind, bucket, key_id, secret FROM my_buckets ORDER BY id'),
+    c.db.prepare('SELECT 1 FROM my_videos WHERE bucket = ? LIMIT 1').bind(LINKS),
+  ]);
   const list = await Promise.all(
     results.map(async (r) => {
       // Si la clave de Mi fuente cambió, el secreto ya no se puede leer: el bucket queda sin usar (hay que
@@ -58,11 +66,23 @@ async function buckets(c, fresh = false) {
       return { id: r.id, name: r.name, host: r.host, region: r.region, kind: r.kind, bucket: r.bucket, keyId: r.key_id, secret };
     }),
   );
-  memo = { at: Date.now(), list };
+  memo = { at: Date.now(), list, links: links.results.length > 0 };
   return list;
 }
 
 const usable = (list) => list.filter((b) => b.secret);
+// ¿Hay algo que buscar? Sin buckets ni enlaces, el play y la verificación no leen nada
+async function active(c) {
+  const list = usable(await buckets(c));
+  return list.length || memo.links ? list : null;
+}
+
+// Dirección del video: el enlace tal cual, o el archivo del bucket con firma
+async function urlOf(list, r) {
+  if (r.bucket === LINKS) return { url: r.path, name: 'enlace', file: decodeURIComponent(new URL(r.path).pathname.split('/').pop() || '') };
+  const b = list.find((x) => x.id === r.bucket);
+  return b ? { url: await presignGet(b, r.path), name: b.name, file: r.path.split('/').pop() } : null;
+}
 
 // ---------- Play y verificación ----------
 
@@ -80,17 +100,16 @@ async function videosOf(c, titleKey, anyEpisode = false) {
 
 // Candidatos para el play (streams.js). Preferencia: antes que las fuentes configuradas, a igual calidad.
 export async function mifuenteCandidates(c, type, id) {
-  const list = usable(await buckets(c));
-  if (!list.length) return [];
+  const list = await active(c);
+  if (!list) return [];
   const rows = await videosOf(c, `${type}:${id}`);
   const out = [];
   for (const r of rows) {
-    const b = list.find((x) => x.id === r.bucket);
-    if (!b) continue;
-    const name = r.path.split('/').pop();
+    const v = await urlOf(list, r).catch(() => null);
+    if (!v || isIptv(v.url)) continue;
     out.push({
-      stream: { url: await presignGet(b, r.path), name: `Mi fuente · ${b.name}`, title: name },
-      info: describe({ name }), // calidad y códec por el nombre del archivo ("… 1080p x265.mkv")
+      stream: { url: v.url, name: `Mi fuente · ${v.name}`, title: v.file },
+      info: describe({ name: v.file }), // calidad y códec por el nombre del archivo ("… 1080p x265.mkv")
       accountId: MINE_SRC.id,
       src: MINE_SRC,
       pool: MINE_POOL,
@@ -103,14 +122,15 @@ export async function mifuenteCandidates(c, type, id) {
 
 // 1 = algún video propio responde, 0 = no hay o ninguno responde, null = no se supo (red)
 export async function mifuenteCheck(c, type, id) {
-  const list = usable(await buckets(c));
-  if (!list.length) return 0;
+  const list = await active(c);
+  if (!list) return 0;
   const rows = await videosOf(c, `${type}:${id}`, type === 'series');
   let unknown = false;
   for (const r of rows) {
-    const b = list.find((x) => x.id === r.bucket);
-    if (!b) continue;
-    const check = await lightCheck(c, { url: await presignGet(b, r.path) });
+    const v = await urlOf(list, r).catch(() => null);
+    if (!v || isIptv(v.url)) continue;
+    // playlists: un enlace pegado a mano puede ser HLS (m3u8)
+    const check = await lightCheck(c, { url: v.url }, { playlists: true });
     if (check.ok) return 1;
     if (check.error) unknown = true;
   }
@@ -119,14 +139,17 @@ export async function mifuenteCheck(c, type, id) {
 
 export async function mifuenteStatus(c) {
   const list = await buckets(c);
-  if (!list.length) return null;
+  if (!list.length && !memo.links) return null;
   const { results } = await c.db.prepare('SELECT bucket, COUNT(*) AS n FROM my_videos GROUP BY bucket').all();
   const count = new Map(results.map((r) => [r.bucket, r.n]));
+  const links = count.get(LINKS) || 0;
   return {
     id: MIFUENTE_ID,
     name: 'Mi fuente',
-    available: usable(list).length > 0,
-    accounts: list.map((b) => ({
+    available: usable(list).length > 0 || links > 0,
+    accounts: [
+      ...(links ? [{ account: `Enlaces directos (${links})`, loaded: true, paused: false, pausedForSeconds: 0, available: true, lastError: null }] : []),
+      ...list.map((b) => ({
       account: `${b.name} (${count.get(b.id) || 0} videos)`,
       loaded: Boolean(b.secret),
       paused: false,
@@ -134,10 +157,34 @@ export async function mifuenteStatus(c) {
       available: Boolean(b.secret),
       lastError: b.secret ? null : 'no se pueden leer sus claves (¿cambió la clave de Mi fuente?): vuelve a agregarlo',
     })),
+    ],
   };
 }
 
 // ---------- Administración (página /mifuente) ----------
+
+// Tipo e id del título elegido (con temporada y episodio si es serie)
+function titleOf(body) {
+  const type = body.type === 'series' ? 'series' : 'movie';
+  const id = String(body.id || '');
+  if (!/^tt\d{5,}$/.test(id)) throw new Error('Elige el título (id de IMDb, ej. tt0111161)');
+  if (type === 'series' && !(Number(body.season) >= 0 && Number(body.episode) >= 1)) throw new Error('Falta la temporada o el episodio');
+  return { type, id };
+}
+
+// Guarda el video del título y lo deja visible (ya respondió con video: REGLA 2)
+async function save(c, body, bucket, path) {
+  const { type, id } = titleOf(body);
+  const key = titleKeyOf({ type, id, season: body.season, episode: body.episode });
+  const title = String(body.title || '').slice(0, 200) || id;
+  await c.db
+    .prepare('INSERT OR REPLACE INTO my_videos (title_key, bucket, path, name) VALUES (?, ?, ?, ?)')
+    .bind(key, bucket, path, title)
+    .run();
+  await addTitles(c, [{ type, id, title, year: Number(body.year) || null, poster: body.poster || null }]);
+  await setPlayable(c, type, id, 1, true);
+  return key;
+}
 
 const titleKeyOf = ({ type, id, season, episode }) => (type === 'series' ? `series:${id}:${Number(season)}:${Number(episode)}` : `movie:${id}`);
 
@@ -244,31 +291,45 @@ const actions = {
   async assign(c, body) {
     const b = await bucketById(c, body.bucket);
     const path = String(body.path || '');
-    const type = body.type === 'series' ? 'series' : 'movie';
-    const id = String(body.id || '');
-    if (!/^tt\d{5,}$/.test(id)) throw new Error('Elige el título (id de IMDb, ej. tt0111161)');
-    if (type === 'series' && !(Number(body.season) >= 0 && Number(body.episode) >= 1)) throw new Error('Falta la temporada o el episodio');
+    titleOf(body);
     if (!path) throw new Error('Falta el archivo');
     const check = await lightCheck(c, { url: await presignGet(b, path) });
     if (!check.ok) {
       const hint = /^HTTP 403/.test(check.reason || '') ? ' (las claves no pueden leer archivos: dales permiso de lectura)' : '';
       throw new Error(`El archivo no responde como video: ${check.reason}${hint}`);
     }
-    const key = titleKeyOf({ type, id, season: body.season, episode: body.episode });
-    const title = String(body.title || '').slice(0, 200) || id;
-    await c.db
-      .prepare('INSERT OR REPLACE INTO my_videos (title_key, bucket, path, name) VALUES (?, ?, ?, ?)')
-      .bind(key, b.id, path, title)
-      .run();
-    await addTitles(c, [{ type, id, title, year: Number(body.year) || null, poster: body.poster || null }]);
-    await setPlayable(c, type, id, 1, true);
-    return { ok: true, titleKey: key, sizeBytes: check.size || null };
+    return { ok: true, titleKey: await save(c, body, b.id, path), sizeBytes: check.size || null };
+  },
+
+  // Un enlace de video pegado a mano (sin bucket). Se acepta solo si responde con video o HLS (1 subpetición)
+  async assignUrl(c, body) {
+    const url = String(body.url || '').trim();
+    let u;
+    try {
+      u = new URL(url);
+    } catch {
+      throw new Error('Pega un enlace completo (https://…)');
+    }
+    if (!/^https?:$/.test(u.protocol) || url.length > 2000) throw new Error('El enlace debe empezar con https:// o http://');
+    if (isIptv(url)) throw new Error('Los enlaces de IPTV no se aceptan (son inestables)');
+    titleOf(body);
+    const check = await lightCheck(c, { url }, { playlists: true });
+    if (!check.ok) throw new Error(`El enlace no responde como video: ${check.reason}`);
+    const key = await save(c, body, LINKS, url);
+    memo.at = 0;
+    return {
+      ok: true,
+      titleKey: key,
+      sizeBytes: check.size || null,
+      warning: u.protocol === 'http:' ? 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por la API (gasta mucho). Si existe la versión https, mejor usa esa.' : null,
+    };
   },
 
   async unassign(c, body) {
     const key = String(body.titleKey || '');
     await c.db.prepare('DELETE FROM my_videos WHERE title_key = ? AND bucket = ? AND path = ?').bind(key, Number(body.bucket), String(body.path || '')).run();
     await recheck(c, [key]);
+    memo.at = 0;
     return { ok: true };
   },
 };
