@@ -1,7 +1,7 @@
 import { getPools } from './accounts.js';
 import { searchRow } from './enrich.js';
 import { cleanTitle } from './text.js';
-import { isTrusted, trust } from './verify.js';
+import { isTrusted, TRUSTED, trust } from './verify.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
 
 const PAGE_SIZE = 100; // tamaño de página de los addons
@@ -182,6 +182,10 @@ export async function crawlStep(c, state) {
     await db.batch([
       db.prepare("DELETE FROM crawl WHERE catalog NOT LIKE '%~search~%' OR (done > 0 AND done < ?)").bind(old),
       db.prepare("DELETE FROM state WHERE key = 'finished_at'"),
+      // Inicio de ciclo: marcar todos los de confianza como "pendientes de re-confirmar" (TRUSTED - 1).
+      // trust() los restaura a TRUSTED si siguen en el catálogo (TRUSTED-1 < TRUSTED cumple su condición).
+      // Al final del ciclo se degradan los que no fueron re-confirmados.
+      db.prepare('UPDATE titles SET checked = ? WHERE checked >= ? AND checked <= ?').bind(TRUSTED - 1, TRUSTED, TRUSTED + 3),
     ]);
     for (const [k, r] of progress) if (!k.includes('~search~') || (r.done > 0 && r.done < old)) progress.delete(k);
   }
@@ -233,6 +237,12 @@ export async function crawlStep(c, state) {
       ...(fresh ? [] : [db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('finished_at', ?)").bind(String(Date.now()))]),
       db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('crawl_targets', ?)").bind(keys),
     ]);
+    // Títulos de confianza no re-confirmados: al inicio del ciclo se marcaron como TRUSTED-1;
+    // trust() restauró TRUSTED a los que siguen en el catálogo. Los que quedaron en TRUSTED-1
+    // ya no están en ninguna fuente de confianza: se ocultan y entran en la cola normal de verificación.
+    if (!fresh) {
+      await db.exec(`UPDATE titles SET ok = 0, checked = 0 WHERE ok = 1 AND checked = ${TRUSTED - 1}`);
+    }
   }
   return { pages, added, complete: allDone };
 }

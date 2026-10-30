@@ -28,8 +28,9 @@ export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare pe
 const STEP_CALLS = 4; // en el cron, pocas a la vez: muchas juntas saturan a Addon Latam (los IPTV ya no se prueban)
 export const RECHECK_MS = 7 * 24 * 3600 * 1000; // cada cuánto se vuelve a verificar un título
 const RETRY_MS = 3600 * 1000; // "no se sabe": se reintenta en 1-2 h (al azar: no todos juntos)
+const NULL_DEGRADE_MS = 3 * 24 * 3600 * 1000; // 3 días de reintentos nulos → se oculta el título
 // "Verificado" para siempre: los de fuentes de confianza (la verificación periódica nunca los toma)
-const TRUSTED = 8e15;
+export const TRUSTED = 8e15;
 // De confianza y, además, revisados con las fuentes sin límite (para mostrarlos con Nuve+ apagada en Fuentes):
 // ALSO = otra fuente lo tiene; ONLY = ninguna otra; RETRY = no se supo (se reintenta, de a poco)
 const TRUSTED_ALSO = TRUSTED + 1;
@@ -161,7 +162,11 @@ async function saveResults(c, results) {
           .prepare('UPDATE titles SET checked = ? WHERE type = ? AND id = ? AND checked >= ?')
           .bind(ok === 1 ? TRUSTED_ALSO : ok === 0 ? TRUSTED_ONLY : TRUSTED_RETRY, item.type, item.id, TRUSTED)
       : ok === null
-      ? c.db.prepare('UPDATE titles SET checked = ? WHERE type = ? AND id = ?').bind(Math.round(now - RECHECK_MS + RETRY_MS * (1 + Math.random())), item.type, item.id)
+      ? // "No se sabe": no se toca checked → el título sigue en la cola y se reintenta cada verifyStep.
+        // Si lleva >3 días sin una verificación exitosa (checked viejo), se oculta (REGLA 2).
+        c.db
+          .prepare('UPDATE titles SET ok = 0, checked = ? WHERE type = ? AND id = ? AND ok = 1 AND checked < ?')
+          .bind(now, item.type, item.id, now - RECHECK_MS - NULL_DEGRADE_MS)
       : c.db.prepare('UPDATE titles SET ok = ?, checked = ? WHERE type = ? AND id = ?').bind(ok, now, item.type, item.id),
   );
   if (stmts.length) await c.db.batch(stmts);
