@@ -44,14 +44,16 @@ const memo = new Map(); // "tipo:id" -> { ok, checked, at } (memoria de la insta
 
 const keyOf = (i) => `${i.type}:${i.id}`;
 
-function remember(key, ok, checked) {
+// poster: el guardado en titles (en latino cuando posters.js ya lo cambió); undefined = no se leyó, se conserva
+function remember(key, ok, checked, poster) {
   if (memo.size >= MEMO_MAX && !memo.has(key)) memo.delete(memo.keys().next().value);
-  memo.set(key, { ok, checked, at: Date.now() });
+  memo.set(key, { ok, checked, at: Date.now(), poster: poster === undefined ? memo.get(key)?.poster : poster });
 }
 
 // ---------- Leer el estado ----------
 
-// Estado de cada título: { ok, checked } (los que no están en el catálogo: sin verificar)
+// Estado de cada título: { ok, checked, poster } (los que no están en el catálogo: sin verificar). El póster viene en
+// la misma lectura: las filas y la búsqueda lo usan para mostrarlo en latino (posters.js) sin leer nada más.
 export async function statuses(c, items) {
   const out = new Map();
   const missing = [];
@@ -65,14 +67,14 @@ export async function statuses(c, items) {
   for (let k = 0; k < missing.length; k += 40) {
     const part = missing.slice(k, k + 40); // D1: hasta 100 parámetros por consulta
     const { results } = await c.db
-      .prepare(`SELECT type, id, ok, checked FROM titles WHERE (type, id) IN (VALUES ${part.map(() => '(?, ?)').join(', ')})`)
+      .prepare(`SELECT type, id, ok, checked, poster FROM titles WHERE (type, id) IN (VALUES ${part.map(() => '(?, ?)').join(', ')})`)
       .bind(...part.flatMap((i) => [i.type, i.id]))
       .all();
     const found = new Map(results.map((r) => [keyOf(r), r]));
     for (const i of part) {
-      const r = found.get(keyOf(i)) || { ok: 0, checked: 0 };
-      remember(keyOf(i), r.ok, r.checked);
-      out.set(keyOf(i), { ok: r.ok, checked: r.checked });
+      const r = found.get(keyOf(i)) || { ok: 0, checked: 0, poster: null };
+      remember(keyOf(i), r.ok, r.checked, r.poster || null);
+      out.set(keyOf(i), { ok: r.ok, checked: r.checked, poster: r.poster || null });
     }
   }
   return out;
@@ -84,13 +86,24 @@ export async function playable(c, items, disabled) {
   if (!items?.length || !c.cfg.onlyPlayable) return items || [];
   const st = await statuses(c, items);
   const trustedDisabled = disabled?.size && c.cfg.quickCheckAddons.every((id) => disabled.has(id));
-  return items.filter((i) => {
-    const s = st.get(keyOf(i));
-    if (!s || s.ok !== 1) return false;
-    if (trustedDisabled && onlyTrusted(s.checked)) return false;
-    return true;
-  });
+  return withPosters(
+    items.filter((i) => {
+      const s = st.get(keyOf(i));
+      if (!s || s.ok !== 1) return false;
+      if (trustedDisabled && onlyTrusted(s.checked)) return false;
+      return true;
+    }),
+    st,
+  );
 }
+
+// El póster guardado en titles (en latino, posters.js) en vez del de la fila de Cinemeta (en inglés). Copias: las
+// listas vienen de la caché y no se modifican.
+export const withPosters = (items, st) =>
+  items.map((i) => {
+    const p = st.get(keyOf(i))?.poster;
+    return p && p !== i.poster ? { ...i, poster: p } : i;
+  });
 
 // ---------- Guardar el estado ----------
 

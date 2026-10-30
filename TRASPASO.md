@@ -100,6 +100,7 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Probado en local con un bucket simulado: agregar, listar, asignar película y episodio, búsqueda, `/v1/status`, play (enlace firmado) y verificación del cron (al quitar el video la serie se oculta; la película con video sigue). No se probó contra un R2/B2 real (no hay cuenta en la sesión).
 
 - 30-10: **logos en latino** (`latinLogo` en `catalog.js`): de TMDB, en la misma consulta que ya se hacía (películas: `/movie/{id}` con `videos,images`; series: `images` en el `append_to_response`, por eso el tope de temporadas pasó de 19 a 18). Orden: español latino (o sin país) > inglés > el de Cinemeta. El de España no cuenta (suele traer otro título). Las fichas se renuevan solas en ≤ 6 h.
+- 30-10: **pósters en latino** (`posters.js`, migración `0007`: columna `titles.lp` + índice parcial). El cron (turnándose con descubrimiento y cosecha) pide a TMDB `/find` en `es-MX` 30 títulos por vuelta y guarda el póster en `titles.poster` (1 subpetición y 1 escritura por título, una sola vez). Las filas y la búsqueda lo entregan con la misma lectura de `statuses` (0 lecturas más). La ficha usa el póster de TMDB de la consulta que ya hacía. La migración escribe ~1 fila por título una vez (el índice).
 
 ## Pendiente
 - Probar en un navegador real (Chrome/Edge con H.264) el iframe de videoapi.la y los MP4 con varias pistas de audio.

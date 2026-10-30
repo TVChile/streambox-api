@@ -400,7 +400,8 @@ async function buildDetails(c, type, id) {
     type,
     title: es?.title || es?.name || m.name,
     year: yearOf(m),
-    poster: src?.poster || extra?.poster || null,
+    // Póster en latino (TMDB es-MX, misma consulta del título); si no hay, el de la fuente o Cinemeta
+    poster: es?.poster_path ? `https://image.tmdb.org/t/p/w500${es.poster_path}` : src?.poster || extra?.poster || null,
     backdrop: m.background || null,
     logo: extra?.logo || null,
     overview: es?.overview || extra?.description || src?.description || null,

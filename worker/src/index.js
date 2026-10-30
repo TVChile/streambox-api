@@ -7,6 +7,7 @@ import { hasStrongMatch, liveSearch, LIVE_MIN_RESULTS, rankByTitle } from './liv
 import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
+import { posterStep } from './posters.js';
 import { autoPlay, prepareLinks } from './streams.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
@@ -16,7 +17,7 @@ import { nasriplayStatus } from './nasriplay.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
-import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
+import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
@@ -188,11 +189,13 @@ async function route(req, c) {
     const type = { movies: 'movie', movie: 'movie', series: 'series' }[q.get('type')] || undefined;
     const limit = Math.min(100, Number(q.get('limit')) || 30);
     const query = q.get('q') || '';
-    const found = await search(c, query, { type, limit });
+    const found = { ...(await search(c, query, { type, limit })) }; // copia: el resultado vive en la memoria del buscador
     // Solo lo que se puede reproducir (verify.js): lo ya verificado sale al instante; lo que nunca se verificó
     // se verifica ahora (en paralelo) y se agrega solo si funciona
     const k = (r) => `${r.type}:${r.id}`;
     const st = await statuses(c, found.results);
+    // Pósters en latino (posters.js), de la misma lectura
+    found.results = withPosters(found.results, st);
     const only = c.cfg.onlyPlayable;
     const trustedDisabled = disabled?.size && c.cfg.quickCheckAddons.every((id) => disabled.has(id));
     const okAndVisible = (r) => { const s = st.get(k(r)); return s?.ok === 1 && !(trustedDisabled && onlyTrusted(s.checked)); };
@@ -350,11 +353,13 @@ export default {
     if (!result.pages && verified.skipped) {
       // discover.js: títulos populares de Cinemeta que tiene alguna fuente sin límite entran al catálogo.
       // harvest.js: enlaces fijos de a poco, aunque nadie los haya reproducido.
+      // posters.js: pósters en latino de a poco (una vez por título).
       // Va primero el que lleva más tiempo sin correr; si no le toca, el otro.
       const at = (k) => (state[k] ? JSON.parse(state[k]).at || 0 : 0);
       const steps = [
         ['[descubrimiento]', discoverStep, at('discover')],
         ['[enlaces fijos]', harvestStep, at('harvest')],
+        ['[pósters]', posterStep, at('posters')],
       ].sort((a, b) => a[2] - b[2]);
       for (const [label, step] of steps) {
         const r = await step(c, state).catch((err) => ({ error: err.message }));
