@@ -150,7 +150,7 @@ async function route(req, c) {
   }
 
   // Mi fuente (mifuente.js): la página /mifuente administra los buckets propios. POST con cuerpo text/plain (sin
-  // consulta previa CORS); protegida además por la clave de Mi fuente (SOURCE_KEYS "mifuente=...")
+  // consulta previa CORS); protegida además por la clave de Mi fuente (se crea en la página la primera vez)
   if (path === '/v1/mifuente') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
     const body = await req.json().catch(() => null);
