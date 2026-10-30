@@ -13,7 +13,7 @@ import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { netmirrorStatus, netmirrorStep } from './netmirror.js';
 import { nasriplayStatus } from './nasriplay.js';
-import { mifuenteAdmin, mifuenteStatus } from './mifuente.js';
+import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
 import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
@@ -167,13 +167,18 @@ async function route(req, c) {
     const live = await Promise.all(
       rows.map(async (r) => ({ ...r, items: await (isVideoapiCatalog(r.id) ? videoapiVisible(c, r.items, disabled) : playable(c, r.items, disabled)) })),
     );
-    return json({ rows: live.filter((r) => r.items.length) }, 200, 300);
+    // Mi fuente (lo agregado a mano en /mifuente) primero. Ya salen solo los verificados (ok = 1, leído de D1:
+    // no pasan por la memoria de playable, que en otra instancia podía tenerlos aún como ocultos). Sin nada, 0 lecturas
+    const mine = disabled?.has('mifuente') ? [] : await mifuenteRows(c).catch(() => []);
+    return json({ rows: [...mine, ...live].filter((r) => r.items.length) }, 200, 300);
   }
 
   if (path === '/v1/catalogs') return json({ catalogs: await catalogList(c) }, 200, 3600);
 
   if ((m = /^\/v1\/catalogs\/([^/]+)$/.exec(path))) {
-    const page = await getCatalogPage(c, decodeURIComponent(m[1]), Number(q.get('page')) || 1);
+    const catId = decodeURIComponent(m[1]);
+    if (isMifuenteCatalog(catId)) return json(await mifuenteCatalogPage(c, catId), 200, 60);
+    const page = await getCatalogPage(c, catId, Number(q.get('page')) || 1);
     if (!page) return fail(404, 'not_found', 'Catálogo no encontrado');
     const items = isVideoapiCatalog(page.id) ? await videoapiVisible(c, page.items, disabled) : await playable(c, page.items, disabled);
     return json({ ...page, items }, 200, 600);

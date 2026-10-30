@@ -21,7 +21,7 @@ import { listObjects, parseEndpoint, presignGet, setCors } from './s3.js';
 export const MIFUENTE_ID = 'mifuente';
 const VIDEO_EXT = /\.(mkv|mp4|m4v|webm|mov|avi|ts|m2ts)$/i;
 const MEMO_MS = 5 * 60 * 1000;
-let memo = { at: 0, list: [], links: false };
+let memo = { at: 0, list: [], links: false, rows: null };
 // Enlaces directos (pegados a mano, sin bucket): van en my_videos con bucket 0 y la dirección en path
 const LINKS = 0;
 
@@ -66,7 +66,7 @@ async function buckets(c, fresh = false) {
       return { id: r.id, name: r.name, host: r.host, region: r.region, kind: r.kind, bucket: r.bucket, keyId: r.key_id, secret };
     }),
   );
-  memo = { at: Date.now(), list, links: links.results.length > 0 };
+  memo = { at: Date.now(), list, links: links.results.length > 0, rows: null };
   return list;
 }
 
@@ -135,6 +135,41 @@ export async function mifuenteCheck(c, type, id) {
     if (check.error) unknown = true;
   }
   return unknown ? null : 0;
+}
+
+// Filas "Mi fuente" del inicio (pedido del usuario: lo agregado a mano no está en las filas de populares de
+// Cinemeta y no se veía). Una por tipo. Se arman con la tabla pequeña my_videos y las fichas de titles (por clave
+// primaria) y quedan en memoria con la lista de buckets. Sin nada agregado, 0 lecturas.
+const ROW_TITLES = { movie: 'Mi fuente: películas', series: 'Mi fuente: series' };
+export const isMifuenteCatalog = (id) => /^mifuente~(movie|series)$/.test(id);
+
+export async function mifuenteRows(c) {
+  if (!(await active(c))) return [];
+  if (memo.rows) return memo.rows;
+  const { results } = await c.db.prepare('SELECT DISTINCT title_key FROM my_videos').all();
+  const keys = [...new Set(results.map((r) => r.title_key.split(':').slice(0, 2).join(':')))].map((k) => {
+    const [type, id] = k.split(':');
+    return { type, id };
+  });
+  const items = [];
+  for (let k = 0; k < keys.length; k += 40) {
+    const part = keys.slice(k, k + 40); // D1: hasta 100 parámetros por consulta
+    const { results: t } = await c.db
+      .prepare(`SELECT type, id, title, year, poster FROM titles WHERE (type, id) IN (VALUES ${part.map(() => '(?, ?)').join(', ')}) AND ok = 1`)
+      .bind(...part.flatMap((i) => [i.type, i.id]))
+      .all();
+    items.push(...t);
+  }
+  items.sort((a, b) => a.title.localeCompare(b.title, 'es'));
+  memo.rows = ['movie', 'series']
+    .map((type) => ({ id: `mifuente~${type}`, type, title: ROW_TITLES[type], items: items.filter((i) => i.type === type) }))
+    .filter((r) => r.items.length);
+  return memo.rows;
+}
+
+export async function mifuenteCatalogPage(c, catalogId) {
+  const row = (await mifuenteRows(c)).find((r) => r.id === catalogId);
+  return { id: catalogId, page: 1, hasMore: false, items: row?.items || [] };
 }
 
 export async function mifuenteStatus(c) {

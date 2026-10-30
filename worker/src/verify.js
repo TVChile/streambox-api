@@ -38,6 +38,7 @@ const TRUSTED_RETRY = TRUSTED + 3;
 // Con las fuentes de confianza apagadas, se ocultan los que solo ellas tienen (o aún no se sabe)
 export const onlyTrusted = (checked) => checked >= TRUSTED && checked !== TRUSTED_ALSO;
 const MEMO_MS = 10 * 60 * 1000;
+const HIDDEN_MEMO_MS = 60 * 1000;
 const MEMO_MAX = 20000;
 const memo = new Map(); // "tipo:id" -> { ok, checked, at } (memoria de la instancia)
 
@@ -56,7 +57,9 @@ export async function statuses(c, items) {
   const missing = [];
   for (const i of items) {
     const m = memo.get(keyOf(i));
-    if (m && Date.now() - m.at < MEMO_MS) out.set(keyOf(i), m);
+    // Lo oculto se recuerda solo 1 min: un título recién agregado (Mi fuente, un play que funcionó en otra
+    // instancia) aparece enseguida. Lo visible, MEMO_MS
+    if (m && Date.now() - m.at < (m.ok === 1 ? MEMO_MS : HIDDEN_MEMO_MS)) out.set(keyOf(i), m);
     else missing.push(i);
   }
   for (let k = 0; k < missing.length; k += 40) {
