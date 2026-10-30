@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Mi fuente</title>
+  <style>
+    :root { color-scheme: dark; --bg: #000; --card: #16161d; --line: #2a2a35; --text: #f2f2f5; --muted: #a3a3b2; --accent: #1e88e5; --ok: #3fb950; --bad: #f85149; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    main { max-width: 860px; margin: 0 auto; padding: 28px 16px 64px; }
+    h1 { font-size: 1.8rem; margin: 0 0 6px; }
+    h2 { font-size: 1.15rem; margin: 0 0 10px; }
+    p.lead, .muted { color: var(--muted); }
+    p.lead { margin: 0 0 20px; }
+    .muted { font-size: .92rem; }
+    .card { background: var(--card); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+    label { display: block; font-size: .9rem; color: var(--muted); margin: 10px 0 4px; }
+    input, select { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
+    button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+    button.ghost { background: #23232d; }
+    button.danger { background: #3a1d1d; color: #ffb4ae; }
+    button:disabled { opacity: .5; cursor: default; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+    @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+    .msg { margin-top: 10px; font-size: .95rem; white-space: pre-wrap; }
+    .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+    .bucket { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+    .bucket:first-child { border-top: 0; }
+    .file { border-top: 1px solid var(--line); padding: 12px 0; }
+    .file-name { word-break: break-all; font-weight: 600; }
+    .file-meta { color: var(--muted); font-size: .88rem; }
+    .assigned { color: var(--ok); font-size: .92rem; }
+    .assign { display: grid; grid-template-columns: 130px 1fr 70px 70px auto; gap: 8px; margin-top: 8px; }
+    @media (max-width: 600px) { .assign { grid-template-columns: 1fr 1fr; } }
+    .results { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 2px; }
+    .result { flex: 0 0 96px; background: #0d0d12; border: 2px solid transparent; border-radius: 10px; padding: 4px; cursor: pointer; text-align: center; font-size: .8rem; }
+    .result.sel { border-color: var(--accent); }
+    .result img { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; background: #23232d; display: block; }
+    code { background: #23232d; padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+    details { margin-top: 10px; } summary { cursor: pointer; color: #6cb6f7; }
+    ol { padding-left: 1.3em; } li { margin: 4px 0; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Mi fuente</h1>
+  <p class="lead">Tus propios videos guardados en un bucket de <b>Cloudflare R2</b>, <b>Backblaze B2</b> u otro compatible con S3. Agrega el bucket, elige qué película o episodio es cada archivo y aparecerá en la app como una fuente más. Sube solo videos que tengas derecho a compartir.</p>
+
+  <section class="card" id="login">
+    <h2>Clave</h2>
+    <p class="muted">La clave de Mi fuente es la línea <code>mifuente=…</code> del secreto <code>SOURCE_KEYS</code> del Worker.</p>
+    <div class="row">
+      <input id="pass" type="password" autocomplete="current-password" placeholder="Clave de Mi fuente" style="flex:1;min-width:200px">
+      <button id="enter">Entrar</button>
+    </div>
+    <div class="msg" id="loginMsg"></div>
+  </section>
+
+  <div id="app" hidden>
+    <section class="card">
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Buckets</h2><button class="ghost" id="logout">Salir</button></div>
+      <div id="buckets" style="margin-top:8px"></div>
+    </section>
+
+    <section class="card">
+      <h2>Agregar un bucket</h2>
+      <div class="grid">
+        <div><label for="bEndpoint">Endpoint S3</label><input id="bEndpoint" placeholder="https://xxxx.r2.cloudflarestorage.com"></div>
+        <div><label for="bBucket">Nombre del bucket</label><input id="bBucket" placeholder="mis-videos"></div>
+        <div><label for="bKeyId">Key ID (Access Key ID)</label><input id="bKeyId" autocomplete="off"></div>
+        <div><label for="bSecret">Secreto (Secret Access Key)</label><input id="bSecret" type="password" autocomplete="new-password"></div>
+        <div><label for="bName">Nombre para mostrar (opcional)</label><input id="bName" placeholder="R2 principal"></div>
+        <div><label for="bRegion">Región (opcional)</label><input id="bRegion" placeholder="se detecta sola"></div>
+      </div>
+      <div class="row" style="margin-top:12px"><button id="addBucket">Agregar y probar</button></div>
+      <div class="msg" id="addMsg"></div>
+      <details>
+        <summary>¿Dónde saco estos datos?</summary>
+        <p><b>Cloudflare R2</b></p>
+        <ol>
+          <li>Panel de Cloudflare → R2 → crea el bucket y sube tus videos.</li>
+          <li>R2 → <b>Manage API tokens</b> → <b>Create API token</b>, permiso <b>Object Read &amp; Write</b> (o Admin) sobre ese bucket.</li>
+          <li>Copia el <b>Access Key ID</b>, el <b>Secret Access Key</b> y el endpoint <code>https://&lt;id de cuenta&gt;.r2.cloudflarestorage.com</code>.</li>
+        </ol>
+        <p><b>Backblaze B2</b></p>
+        <ol>
+          <li>Crea el bucket (puede ser privado) y sube tus videos.</li>
+          <li>Application Keys → <b>Add a New Application Key</b> para ese bucket, con lectura y escritura.</li>
+          <li>El <b>keyID</b> es el Key ID, el <b>applicationKey</b> es el secreto y el endpoint es el que muestra el bucket (ej. <code>s3.us-west-004.backblazeb2.com</code>).</li>
+        </ol>
+        <p class="muted">Las claves se guardan cifradas. El bucket puede quedar privado: la app recibe un enlace firmado que vale al menos un día. Para que la web lo lea directo, el bucket necesita CORS: se configura solo si las claves lo permiten.</p>
+      </details>
+    </section>
+
+    <section class="card" id="filesCard" hidden>
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0" id="filesTitle">Archivos</h2>
+        <div class="row">
+          <input id="filter" placeholder="Filtrar por nombre" style="width:200px">
+          <select id="show" style="width:auto"><option value="all">Todos</option><option value="todo">Sin asignar</option><option value="done">Asignados</option></select>
+        </div>
+      </div>
+      <div class="msg" id="filesMsg"></div>
+      <div id="files"></div>
+      <div class="row" style="margin-top:10px"><button class="ghost" id="more" hidden>Cargar más</button></div>
+    </section>
+  </div>
+</main>
+
+<script type="module">
+import { API_BASE, API_KEY } from '../config.js';
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const store = {
+  get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* sin almacenamiento */ } },
+};
+const KEY = API_KEY || new URLSearchParams(location.search).get('key') || (() => { try { return localStorage.getItem('apiKey') || ''; } catch { return ''; } })();
+let pass = store.get('mifuentePass') || '';
+
+// text/plain: petición simple (sin consulta previa CORS)
+async function call(action, data = {}) {
+  const res = await fetch(`${API_BASE}/v1/mifuente${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ ...data, action, pass }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(body.error?.message || `Error ${res.status}`);
+    err.code = body.error?.code;
+    throw err;
+  }
+  return body;
+}
+
+function say(el, text, ok) {
+  el.textContent = text || '';
+  el.className = `msg ${ok === true ? 'ok' : ok === false ? 'bad' : ''}`;
+}
+
+const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.round(n / 1e6)} MB`);
+
+let state = { buckets: [], videos: [] };
+let current = null; // bucket abierto
+let files = [];
+let next = null;
+
+async function enter() {
+  pass = $('#pass').value.trim() || pass;
+  if (!pass) return;
+  say($('#loginMsg'), 'Entrando…');
+  try {
+    state = await call('state');
+    store.set('mifuentePass', pass);
+    $('#login').hidden = true;
+    $('#app').hidden = false;
+    renderBuckets();
+  } catch (e) {
+    if (e.code === 'bad_pass') store.set('mifuentePass', null);
+    say($('#loginMsg'), e.message, false);
+  }
+}
+
+function corsText(r) {
+  if (r.cors === true) return `CORS listo para ${r.origins.join(', ')}.`;
+  return `No se pudo configurar CORS (${r.cors}).\nSin CORS la web pasa el video por la API (gasta mucho). Ponlo a mano en el panel del bucket: origen ${r.origins.join(', ')}, métodos GET y HEAD, cabeceras permitidas *, y exponer Content-Length, Content-Range y Accept-Ranges. La app de Android no lo necesita.`;
+}
+
+function renderBuckets() {
+  const box = $('#buckets');
+  if (!state.buckets.length) {
+    box.innerHTML = '<p class="muted">Todavía no agregas ningún bucket.</p>';
+    return;
+  }
+  box.innerHTML = '';
+  for (const b of state.buckets) {
+    const n = state.videos.filter((v) => v.bucket === b.id).length;
+    const el = document.createElement('div');
+    el.className = 'bucket';
+    el.innerHTML = `<div><div><b>${esc(b.name)}</b> <span class="muted">${esc(b.kind.toUpperCase())} · ${esc(b.bucket)}</span></div>
+      <div class="muted">${n} video${n === 1 ? '' : 's'} asignado${n === 1 ? '' : 's'}${b.ok ? '' : ' · <span style="color:var(--bad)">no se pueden leer sus claves: quítalo y agrégalo de nuevo</span>'}</div></div>
+      <div class="row"><button data-a="open" ${b.ok ? '' : 'disabled'}>Ver archivos</button><button class="ghost" data-a="cors" ${b.ok ? '' : 'disabled'}>CORS</button><button class="danger" data-a="del">Quitar</button></div>`;
+    el.querySelector('[data-a="open"]').onclick = () => openBucket(b);
+    el.querySelector('[data-a="cors"]').onclick = async (ev) => {
+      ev.target.disabled = true;
+      try { alert(corsText(await call('cors', { bucket: b.id }))); } catch (e) { alert(e.message); }
+      ev.target.disabled = false;
+    };
+    el.querySelector('[data-a="del"]').onclick = async () => {
+      if (!confirm(`¿Quitar "${b.name}"? Sus ${n} videos dejarán de estar en la app (los archivos del bucket no se borran).`)) return;
+      try {
+        await call('removeBucket', { bucket: b.id });
+        state = await call('state');
+        if (current?.id === b.id) { current = null; $('#filesCard').hidden = true; }
+        renderBuckets();
+      } catch (e) { alert(e.message); }
+    };
+    box.append(el);
+  }
+}
+
+$('#addBucket').onclick = async () => {
+  const btn = $('#addBucket');
+  btn.disabled = true;
+  say($('#addMsg'), 'Probando las claves…');
+  try {
+    const r = await call('addBucket', {
+      endpoint: $('#bEndpoint').value, bucket: $('#bBucket').value, keyId: $('#bKeyId').value,
+      secret: $('#bSecret').value, name: $('#bName').value, region: $('#bRegion').value,
+    });
+    say($('#addMsg'), `Bucket agregado. ${corsText(r)}`, r.cors === true);
+    for (const id of ['bEndpoint', 'bBucket', 'bKeyId', 'bSecret', 'bName', 'bRegion']) $(`#${id}`).value = '';
+    state = await call('state');
+    renderBuckets();
+  } catch (e) {
+    say($('#addMsg'), e.message, false);
+  }
+  btn.disabled = false;
+};
+
+async function openBucket(b) {
+  current = b;
+  files = [];
+  next = null;
+  $('#filesCard').hidden = false;
+  $('#filesTitle').textContent = `Archivos de ${b.name}`;
+  $('#files').innerHTML = '';
+  $('#filesCard').scrollIntoView({ behavior: 'smooth' });
+  await loadMore();
+}
+
+async function loadMore() {
+  say($('#filesMsg'), 'Cargando…');
+  $('#more').hidden = true;
+  try {
+    const r = await call('list', { bucket: current.id, token: next });
+    files.push(...r.files);
+    next = r.next;
+    say($('#filesMsg'), files.length ? '' : 'No hay videos en este bucket (se muestran .mkv, .mp4, .m4v, .webm, .mov, .avi, .ts).');
+    $('#more').hidden = !next;
+    renderFiles();
+  } catch (e) {
+    say($('#filesMsg'), e.message, false);
+  }
+}
+$('#more').onclick = loadMore;
+$('#filter').oninput = () => renderFiles();
+$('#show').onchange = () => renderFiles();
+
+// Adivina el título por el nombre del archivo: "Mi.Pelicula.2010.1080p.mkv", "Serie S01E02.mkv", "Serie 1x02.mp4"
+function guess(path) {
+  let name = path.split('/').pop().replace(/\.[^.]+$/, '');
+  const ep = /\bS(\d{1,2})\s*E(\d{1,3})\b|\b(\d{1,2})x(\d{1,3})\b/i.exec(name);
+  const year = /\b(19\d\d|20\d\d)\b/.exec(name);
+  let cut = name.length;
+  if (ep) cut = Math.min(cut, ep.index);
+  if (year && year.index > 0) cut = Math.min(cut, year.index);
+  const q = name.slice(0, cut).replace(/[._]+/g, ' ').replace(/[\[(].*?[\])]/g, ' ').replace(/\s+-\s*$/, '').replace(/\s+/g, ' ').trim();
+  return {
+    q: q || name.replace(/[._]+/g, ' '),
+    type: ep ? 'series' : 'movie',
+    season: ep ? Number(ep[1] || ep[3]) : '',
+    episode: ep ? Number(ep[2] || ep[4]) : '',
+  };
+}
+
+const labelOf = (v) => {
+  const [type, , s, e] = v.title_key.split(':');
+  return `${v.name || v.title_key.split(':')[1]}${type === 'series' ? ` · T${s} E${e}` : ''}`;
+};
+
+function renderFiles() {
+  const box = $('#files');
+  const f = $('#filter').value.trim().toLowerCase();
+  const show = $('#show').value;
+  box.innerHTML = '';
+  let shown = 0;
+  for (const file of files) {
+    const assigned = state.videos.filter((v) => v.bucket === current.id && v.path === file.path);
+    if (f && !file.path.toLowerCase().includes(f)) continue;
+    if ((show === 'todo' && assigned.length) || (show === 'done' && !assigned.length)) continue;
+    if (++shown > 200) break; // la página no se pone lenta con buckets grandes: filtrar para ver más
+    box.append(fileRow(file, assigned));
+  }
+  if (shown > 200) box.insertAdjacentHTML('beforeend', '<p class="muted">Se muestran 200: usa el filtro para encontrar el resto.</p>');
+}
+
+function fileRow(file, assigned) {
+  const g = guess(file.path);
+  const el = document.createElement('div');
+  el.className = 'file';
+  el.innerHTML = `<div class="file-name">${esc(file.path)}</div>
+    <div class="file-meta">${size(file.size)}</div>
+    <div class="assigned"></div>
+    <div class="row" style="margin-top:6px"><button class="ghost" data-a="toggle">${assigned.length ? 'Asignar otro' : 'Asignar título'}</button></div>
+    <div data-a="form" hidden>
+      <div class="assign">
+        <select data-f="type"><option value="movie">Película</option><option value="series">Serie</option></select>
+        <input data-f="q" placeholder="Nombre o id de IMDb (tt…)">
+        <input data-f="season" type="number" min="0" placeholder="Temp.">
+        <input data-f="episode" type="number" min="1" placeholder="Ep.">
+        <button data-a="find">Buscar</button>
+      </div>
+      <div class="results"></div>
+      <div class="row" style="margin-top:8px"><button data-a="save" disabled>Guardar</button></div>
+      <div class="msg"></div>
+    </div>`;
+  const q = (s) => el.querySelector(s);
+  const assignedBox = q('.assigned');
+  const renderAssigned = (list) => {
+    assignedBox.innerHTML = '';
+    for (const v of list) {
+      const line = document.createElement('div');
+      line.className = 'row';
+      line.innerHTML = `<span>✓ ${esc(labelOf(v))}</span><button class="danger" style="padding:4px 10px">Quitar</button>`;
+      line.querySelector('button').onclick = async () => {
+        try {
+          await call('unassign', { bucket: current.id, path: file.path, titleKey: v.title_key });
+          state.videos = state.videos.filter((x) => x !== v);
+          renderAssigned(state.videos.filter((x) => x.bucket === current.id && x.path === file.path));
+          renderBuckets();
+        } catch (e) { alert(e.message); }
+      };
+      assignedBox.append(line);
+    }
+  };
+  renderAssigned(assigned);
+
+  const form = q('[data-a="form"]');
+  const type = q('[data-f="type"]');
+  const sync = () => { const s = type.value === 'series'; q('[data-f="season"]').hidden = !s; q('[data-f="episode"]').hidden = !s; };
+  type.value = g.type;
+  q('[data-f="q"]').value = g.q;
+  q('[data-f="season"]').value = g.season;
+  q('[data-f="episode"]').value = g.episode;
+  sync();
+  type.onchange = () => { sync(); chosen = null; q('.results').innerHTML = ''; q('[data-a="save"]').disabled = true; };
+
+  let chosen = null;
+  const msg = q('.msg');
+  q('[data-a="toggle"]').onclick = () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden && !q('.results').children.length) find();
+  };
+  const find = async () => {
+    say(msg, 'Buscando…');
+    chosen = null;
+    q('[data-a="save"]').disabled = true;
+    try {
+      const { results } = await call('find', { q: q('[data-f="q"]').value, type: type.value });
+      const box = q('.results');
+      box.innerHTML = '';
+      say(msg, results.length ? 'Toca el título correcto.' : 'No encontré nada: prueba con otro nombre o pega el id de IMDb (tt…).');
+      for (const r of results) {
+        const card = document.createElement('div');
+        card.className = 'result';
+        card.innerHTML = `${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy">` : '<img alt="">'}<div>${esc(r.title)}</div><div class="muted">${esc(r.year || '')}</div>`;
+        card.onclick = () => {
+          box.querySelectorAll('.result').forEach((x) => x.classList.remove('sel'));
+          card.classList.add('sel');
+          chosen = r;
+          q('[data-a="save"]').disabled = false;
+          say(msg, '');
+        };
+        box.append(card);
+      }
+    } catch (e) {
+      say(msg, e.message, false);
+    }
+  };
+  q('[data-a="find"]').onclick = find;
+  q('[data-f="q"]').onkeydown = (ev) => { if (ev.key === 'Enter') find(); };
+  q('[data-a="save"]').onclick = async (ev) => {
+    if (!chosen) return;
+    ev.target.disabled = true;
+    say(msg, 'Probando el video…');
+    const data = {
+      bucket: current.id, path: file.path, type: type.value, id: chosen.id,
+      title: chosen.title, year: chosen.year, poster: chosen.poster,
+      season: q('[data-f="season"]').value, episode: q('[data-f="episode"]').value,
+    };
+    try {
+      const r = await call('assign', data);
+      state.videos = state.videos.filter((v) => !(v.title_key === r.titleKey && v.bucket === current.id && v.path === file.path));
+      state.videos.push({ title_key: r.titleKey, bucket: current.id, path: file.path, name: chosen.title });
+      renderAssigned(state.videos.filter((x) => x.bucket === current.id && x.path === file.path));
+      renderBuckets();
+      say(msg, 'Listo: ya aparece en la app.', true);
+    } catch (e) {
+      say(msg, e.message, false);
+    }
+    ev.target.disabled = false;
+  };
+  return el;
+}
+
+$('#enter').onclick = enter;
+$('#pass').onkeydown = (ev) => { if (ev.key === 'Enter') enter(); };
+$('#logout').onclick = () => { store.set('mifuentePass', null); location.reload(); };
+if (pass) enter();
+</script>
+</body>
+</html>

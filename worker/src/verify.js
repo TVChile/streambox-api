@@ -21,6 +21,7 @@ import { isIptv, lightCheck } from './health.js';
 import { describe, permanentUrl, saveLink } from './streams.js';
 import { videoapiHas } from './videoapi.js';
 import { netmirrorCheck } from './netmirror.js';
+import { mifuenteCheck } from './mifuente.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
@@ -219,7 +220,9 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   const tasks = pools.filter((p) => !limited(p) && p.supports('stream', type, id)).map((p) => free(p).catch(() => null));
   // videoapi.la: si la tiene, es reproducible (1 subpetición, sin reproducciones)
   const vapiTask = videoapiHas(c, type, streamId).then((ok) => (ok ? 1 : 0)).catch(() => null);
-  const all = [...tasks, vapiTask];
+  // Mi fuente (buckets propios): 1 lectura por índice y 1 byte (sin buckets, nada)
+  const mineTask = mifuenteCheck(c, type, id).catch(() => null);
+  const all = [...tasks, vapiTask, mineTask];
   const { index, checks } = await firstOk(all.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
   if (index >= 0) return 1;
   // NetMirror (solo con audio latino) solo si ninguna otra lo confirmó: así no gasta subpeticiones en lo que ya

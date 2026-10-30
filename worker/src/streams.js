@@ -4,6 +4,7 @@ import { setPlayable } from './verify.js';
 import { isVideoapiId, videoapiStream } from './videoapi.js';
 import { NETMIRROR_ID, netmirrorCandidate } from './netmirror.js';
 import { NASRIPLAY_ID, nasriplayCandidate } from './nasriplay.js';
+import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 
 // ---------- Datos del stream a partir de su texto ----------
 
@@ -386,7 +387,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
-    const list = [...live, ...saved, ...nm, ...npItems, ...vapi];
+    // Mi fuente (mifuente.js): videos propios en buckets R2/B2. Sin buckets, ni una lectura
+    const mine = round === 0 && !disabled?.has(MIFUENTE_ID) ? await mifuenteCandidates(c, type, id).catch(() => []) : [];
+    await attachChecks(c, mine);
+    const list = [...mine, ...live, ...saved, ...nm, ...npItems, ...vapi];
     // NetMirror en el teléfono (app): si se sabe que lo tiene, como una opción más; si no, solo cuando no queda otra
     if (nmExtract && (nmExtract.known || !list.some(isUsable))) list.push(nmExtract);
     const usable = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);

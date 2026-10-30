@@ -1,0 +1,287 @@
+// Mi fuente (pedido del usuario, 30-10): videos propios guardados en buckets R2, B2 o cualquier otro compatible
+// con S3. Se administran desde la página /mifuente de la web: se agrega el bucket (endpoint, nombre y claves), se
+// listan sus archivos y a cada video se le dice qué película o episodio es (id de IMDb).
+//
+// - Las claves del bucket se guardan cifradas en D1 (AES-GCM con la clave de Mi fuente: SOURCE_KEYS
+//   "mifuente=<clave>"). Sin esa clave, la página no abre y la fuente queda apagada.
+// - El bucket puede seguir privado: el play entrega un enlace firmado (s3.js) que vale al menos 1 día. Lleva
+//   firma, así que nunca se guarda en saved_links (regla 12b): no hace falta, el video ya está guardado aquí.
+// - REGLA 2: un video se acepta solo si responde con video (1 byte, lightCheck); la verificación del cron lo
+//   vuelve a probar cada 7 días como a las demás fuentes. Sin límite de reproducciones: sirve de respaldo.
+// Consumo: play y verificación, 1 lectura por índice (0 si no hay buckets: la lista vive en memoria 5 min) y
+// 1 subpetición de 1 byte. Escrituras solo al administrar (asignar o quitar un video: 1-4 filas).
+import { addTitles, cinemetaPage } from './catalog.js';
+import { describe } from './streams.js';
+import { lightCheck } from './health.js';
+import { setPlayable } from './verify.js';
+import { listObjects, parseEndpoint, presignGet, setCors } from './s3.js';
+
+export const MIFUENTE_ID = 'mifuente';
+const VIDEO_EXT = /\.(mkv|mp4|m4v|webm|mov|avi|ts|m2ts)$/i;
+const MEMO_MS = 5 * 60 * 1000;
+let memo = { at: 0, list: [] };
+
+const pass = (c) => c.cfg.sourceKeys.mifuente || '';
+// Que no se confundan con los de Nuve+ (TRUSTED en verify.js): esos nunca se tocan al quitar un video
+const TRUSTED_FROM = 8e15;
+
+// ---------- Claves cifradas ----------
+
+async function aesKey(c) {
+  const raw = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`mifuente:${pass(c)}`));
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+async function encrypt(c, text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(c), new TextEncoder().encode(text)));
+  return btoa(String.fromCharCode(...iv, ...ct));
+}
+
+async function decrypt(c, b64) {
+  const all = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, await aesKey(c), all.slice(12));
+  return new TextDecoder().decode(pt);
+}
+
+// ---------- Buckets (en memoria de la instancia) ----------
+
+async function buckets(c, fresh = false) {
+  if (!pass(c)) return [];
+  if (!fresh && Date.now() - memo.at < MEMO_MS) return memo.list;
+  const { results } = await c.db.prepare('SELECT id, name, host, region, kind, bucket, key_id, secret FROM my_buckets ORDER BY id').all();
+  const list = await Promise.all(
+    results.map(async (r) => {
+      // Si la clave de Mi fuente cambió, el secreto ya no se puede leer: el bucket queda sin usar (hay que
+      // volver a agregarlo)
+      const secret = await decrypt(c, r.secret).catch(() => null);
+      return { id: r.id, name: r.name, host: r.host, region: r.region, kind: r.kind, bucket: r.bucket, keyId: r.key_id, secret };
+    }),
+  );
+  memo = { at: Date.now(), list };
+  return list;
+}
+
+const usable = (list) => list.filter((b) => b.secret);
+
+// ---------- Play y verificación ----------
+
+const MINE_SRC = { id: MIFUENTE_ID, available: true, limit() {}, recovered() {} };
+const MINE_POOL = { id: MIFUENTE_ID, name: 'Mi fuente', available: true };
+
+// Videos de un título: película "movie:tt…", episodio "series:tt…:T:E"; con anyEpisode, cualquier episodio de la
+// serie (para la verificación, que mira si la serie tiene algo que reproducir). Lectura por índice.
+async function videosOf(c, titleKey, anyEpisode = false) {
+  const stmt = anyEpisode
+    ? c.db.prepare('SELECT bucket, path FROM my_videos WHERE title_key >= ? AND title_key < ? LIMIT 3').bind(`${titleKey}:`, `${titleKey};`)
+    : c.db.prepare('SELECT bucket, path FROM my_videos WHERE title_key = ?').bind(titleKey);
+  return (await stmt.all()).results;
+}
+
+// Candidatos para el play (streams.js). Preferencia: antes que las fuentes configuradas, a igual calidad.
+export async function mifuenteCandidates(c, type, id) {
+  const list = usable(await buckets(c));
+  if (!list.length) return [];
+  const rows = await videosOf(c, `${type}:${id}`);
+  const out = [];
+  for (const r of rows) {
+    const b = list.find((x) => x.id === r.bucket);
+    if (!b) continue;
+    const name = r.path.split('/').pop();
+    out.push({
+      stream: { url: await presignGet(b, r.path), name: `Mi fuente · ${b.name}`, title: name },
+      info: describe({ name }), // calidad y códec por el nombre del archivo ("… 1080p x265.mkv")
+      accountId: MINE_SRC.id,
+      src: MINE_SRC,
+      pool: MINE_POOL,
+      priority: -1,
+      mine: true,
+    });
+  }
+  return out;
+}
+
+// 1 = algún video propio responde, 0 = no hay o ninguno responde, null = no se supo (red)
+export async function mifuenteCheck(c, type, id) {
+  const list = usable(await buckets(c));
+  if (!list.length) return 0;
+  const rows = await videosOf(c, `${type}:${id}`, type === 'series');
+  let unknown = false;
+  for (const r of rows) {
+    const b = list.find((x) => x.id === r.bucket);
+    if (!b) continue;
+    const check = await lightCheck(c, { url: await presignGet(b, r.path) });
+    if (check.ok) return 1;
+    if (check.error) unknown = true;
+  }
+  return unknown ? null : 0;
+}
+
+export async function mifuenteStatus(c) {
+  const list = await buckets(c);
+  if (!list.length) return null;
+  const { results } = await c.db.prepare('SELECT bucket, COUNT(*) AS n FROM my_videos GROUP BY bucket').all();
+  const count = new Map(results.map((r) => [r.bucket, r.n]));
+  return {
+    id: MIFUENTE_ID,
+    name: 'Mi fuente',
+    available: usable(list).length > 0,
+    accounts: list.map((b) => ({
+      account: `${b.name} (${count.get(b.id) || 0} videos)`,
+      loaded: Boolean(b.secret),
+      paused: false,
+      pausedForSeconds: 0,
+      available: Boolean(b.secret),
+      lastError: b.secret ? null : 'no se pueden leer sus claves (¿cambió la clave de Mi fuente?): vuelve a agregarlo',
+    })),
+  };
+}
+
+// ---------- Administración (página /mifuente) ----------
+
+const titleKeyOf = ({ type, id, season, episode }) => (type === 'series' ? `series:${id}:${Number(season)}:${Number(episode)}` : `movie:${id}`);
+
+// Al quitar un video, el título se vuelve a verificar en la próxima vuelta del cron (si otra fuente lo tiene,
+// sigue; si no, se oculta). Los de Nuve+ no se tocan (siempre reproducibles).
+async function recheck(c, keys) {
+  const titles = [...new Set(keys.map((k) => k.split(':').slice(0, 2).join(':')))];
+  if (!titles.length) return;
+  await c.db.batch(titles.map((t) => {
+    const [type, id] = t.split(':');
+    return c.db.prepare('UPDATE titles SET checked = 0 WHERE type = ? AND id = ? AND checked < ?').bind(type, id, TRUSTED_FROM);
+  }));
+}
+
+function publicBucket(b) {
+  return { id: b.id, name: b.name, kind: b.kind, host: b.host, bucket: b.bucket, ok: Boolean(b.secret) };
+}
+
+async function bucketById(c, id) {
+  const b = (await buckets(c, true)).find((x) => x.id === Number(id));
+  if (!b) throw new Error('Ese bucket ya no está');
+  if (!b.secret) throw new Error('No se pueden leer las claves de este bucket: quítalo y vuelve a agregarlo');
+  return b;
+}
+
+const corsOrigins = (c) => (c.cfg.allowedOrigins.length ? c.cfg.allowedOrigins : ['*']);
+
+const actions = {
+  // Buckets y videos asignados (la tabla es pequeña: solo lo que el usuario asigna a mano)
+  async state(c) {
+    const list = await buckets(c, true);
+    const { results } = await c.db.prepare('SELECT title_key, bucket, path, name FROM my_videos').all();
+    return { buckets: list.map(publicBucket), videos: results };
+  },
+
+  // Prueba las claves listando el bucket (1 subpetición) y configura CORS (1 más). Solo guarda si funcionan.
+  async addBucket(c, body) {
+    const ep = parseEndpoint(String(body.endpoint || '').trim(), String(body.region || '').trim());
+    const b = {
+      ...ep,
+      bucket: String(body.bucket || '').trim(),
+      keyId: String(body.keyId || '').trim(),
+      secret: String(body.secret || '').trim(),
+      name: String(body.name || '').trim().slice(0, 40) || String(body.bucket || '').trim(),
+    };
+    if (!b.bucket || !b.keyId || !b.secret) throw new Error('Faltan datos: nombre del bucket, Key ID y secreto');
+    await listObjects(b);
+    let cors = null;
+    try {
+      await setCors(b, corsOrigins(c));
+      cors = true;
+    } catch (err) {
+      cors = err.message;
+    }
+    await c.db
+      .prepare('INSERT INTO my_buckets (name, host, region, kind, bucket, key_id, secret, added) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(b.name, b.host, b.region, b.kind, b.bucket, b.keyId, await encrypt(c, b.secret), Date.now())
+      .run();
+    memo.at = 0;
+    return { ok: true, cors, origins: corsOrigins(c) };
+  },
+
+  async removeBucket(c, body) {
+    const id = Number(body.bucket);
+    const { results } = await c.db.prepare('SELECT title_key FROM my_videos WHERE bucket = ?').bind(id).all();
+    await c.db.batch([
+      c.db.prepare('DELETE FROM my_videos WHERE bucket = ?').bind(id),
+      c.db.prepare('DELETE FROM my_buckets WHERE id = ?').bind(id),
+    ]);
+    memo.at = 0;
+    await recheck(c, results.map((r) => r.title_key));
+    return { ok: true };
+  },
+
+  // Vuelve a intentar poner CORS (por si se cambiaron los permisos de las claves)
+  async cors(c, body) {
+    const b = await bucketById(c, body.bucket);
+    try {
+      await setCors(b, corsOrigins(c));
+      return { ok: true, cors: true, origins: corsOrigins(c) };
+    } catch (err) {
+      return { ok: true, cors: err.message, origins: corsOrigins(c) };
+    }
+  },
+
+  // Archivos de video del bucket (1 subpetición por página de 1000)
+  async list(c, body) {
+    const b = await bucketById(c, body.bucket);
+    const { files, next } = await listObjects(b, { token: body.token || undefined, prefix: body.prefix || undefined });
+    return { files: files.filter((f) => VIDEO_EXT.test(f.path)), next, skipped: files.filter((f) => !VIDEO_EXT.test(f.path)).length };
+  },
+
+  // Buscar el título en Cinemeta (todo IMDb), 1 subpetición
+  async find(c, body) {
+    const q = String(body.q || '').trim();
+    if (q.length < 2) return { results: [] };
+    if (/^tt\d{5,}$/.test(q)) return { results: [{ id: q, type: body.type === 'series' ? 'series' : 'movie', title: q, year: null, poster: null }] };
+    const type = body.type === 'series' ? 'series' : 'movie';
+    const results = await cinemetaPage(c, type, 'top', 0, `search=${encodeURIComponent(q)}`);
+    return { results: results.slice(0, 8) };
+  },
+
+  // Asigna un archivo a una película o episodio. Se acepta solo si responde con video (1 subpetición de 1 byte)
+  async assign(c, body) {
+    const b = await bucketById(c, body.bucket);
+    const path = String(body.path || '');
+    const type = body.type === 'series' ? 'series' : 'movie';
+    const id = String(body.id || '');
+    if (!/^tt\d{5,}$/.test(id)) throw new Error('Elige el título (id de IMDb, ej. tt0111161)');
+    if (type === 'series' && !(Number(body.season) >= 0 && Number(body.episode) >= 1)) throw new Error('Falta la temporada o el episodio');
+    if (!path) throw new Error('Falta el archivo');
+    const check = await lightCheck(c, { url: await presignGet(b, path) });
+    if (!check.ok) {
+      const hint = /^HTTP 403/.test(check.reason || '') ? ' (las claves no pueden leer archivos: dales permiso de lectura)' : '';
+      throw new Error(`El archivo no responde como video: ${check.reason}${hint}`);
+    }
+    const key = titleKeyOf({ type, id, season: body.season, episode: body.episode });
+    const title = String(body.title || '').slice(0, 200) || id;
+    await c.db
+      .prepare('INSERT OR REPLACE INTO my_videos (title_key, bucket, path, name) VALUES (?, ?, ?, ?)')
+      .bind(key, b.id, path, title)
+      .run();
+    await addTitles(c, [{ type, id, title, year: Number(body.year) || null, poster: body.poster || null }]);
+    await setPlayable(c, type, id, 1, true);
+    return { ok: true, titleKey: key, sizeBytes: check.size || null };
+  },
+
+  async unassign(c, body) {
+    const key = String(body.titleKey || '');
+    await c.db.prepare('DELETE FROM my_videos WHERE title_key = ? AND bucket = ? AND path = ?').bind(key, Number(body.bucket), String(body.path || '')).run();
+    await recheck(c, [key]);
+    return { ok: true };
+  },
+};
+
+// POST /v1/mifuente { pass, action, ... }. Sin la clave de Mi fuente en SOURCE_KEYS, apagada.
+export async function mifuenteAdmin(c, body) {
+  if (!pass(c)) return { status: 503, body: { error: { code: 'off', message: 'Mi fuente está apagada: falta la línea "mifuente=<clave>" en el secreto SOURCE_KEYS' } } };
+  if (typeof body?.pass !== 'string' || body.pass !== pass(c)) return { status: 401, body: { error: { code: 'bad_pass', message: 'Clave incorrecta' } } };
+  const fn = actions[body.action];
+  if (!fn) return { status: 400, body: { error: { code: 'bad_action', message: 'Acción desconocida' } } };
+  try {
+    return { status: 200, body: await fn(c, body) };
+  } catch (err) {
+    return { status: 400, body: { error: { code: 'failed', message: err.name === 'TimeoutError' ? 'El bucket tardó demasiado en responder' : err.message } } };
+  }
+}

@@ -13,6 +13,7 @@ import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { netmirrorStatus, netmirrorStep } from './netmirror.js';
 import { nasriplayStatus } from './nasriplay.js';
+import { mifuenteAdmin, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
 import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep } from './verify.js';
@@ -20,7 +21,7 @@ import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLoc
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type, X-Api-Key, Range',
-  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Max-Age': '7200', // el navegador no repite la consulta previa (ahorra peticiones)
 };
 
@@ -142,8 +143,19 @@ async function route(req, c) {
     // NetMirror apagada (NETMIRROR_ENABLED = "0"): no aparece en la lista de fuentes
     if (c.cfg.netmirrorEnabled) sources.push({ ...(await netmirrorStatus(c)), savedLinks: 0 });
     if (c.cfg.nasriplayEnabled) sources.push({ ...nasriplayStatus(c), savedLinks: 0 });
+    const mine = await mifuenteStatus(c); // solo si hay buckets agregados
+    if (mine) sources.unshift({ ...mine, savedLinks: 0 });
     sources.push({ ...videoapiStatus(c), savedLinks: 0 });
     return json({ ok: true, index, sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
+  }
+
+  // Mi fuente (mifuente.js): la página /mifuente administra los buckets propios. POST con cuerpo text/plain (sin
+  // consulta previa CORS); protegida además por la clave de Mi fuente (SOURCE_KEYS "mifuente=...")
+  if (path === '/v1/mifuente') {
+    if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
+    const body = await req.json().catch(() => null);
+    const r = await mifuenteAdmin(c, body);
+    return json(r.body, r.status);
   }
 
   // Fuentes desactivadas por el usuario (panel de la web): se excluyen del catálogo y del play

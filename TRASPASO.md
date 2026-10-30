@@ -91,6 +91,12 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Probar la app 1.5.0 en el celular: la 1.ª vez que se reproduce algo de NetMirror el pase tarda ~40 s.
 - Solo el catálogo de Netflix (`ott=nf`); Prime (`/mobile/pv/`) y Hotstar (`/mobile/hs/`) quedan para después.
 
+### 30-10: Mi fuente (buckets propios R2/B2)
+
+- Página **/mifuente** de la web (`public/app/mifuente/index.html`) y `worker/src/mifuente.js` + `s3.js` (firma S3 propia, comparada con botocore: mismas firmas). Migración `0006` (`my_buckets`, `my_videos`). Endpoint `POST /v1/mifuente` (cuerpo text/plain: sin consulta previa CORS) con la clave `mifuente=` de `SOURCE_KEYS`.
+- **Falta que el usuario agregue `mifuente=<clave>` al secreto `SOURCE_KEYS`** (junto a la de NasriPlay: el secreto se reemplaza entero). Sin eso, la página dice "Mi fuente está apagada".
+- Probado en local con un bucket simulado: agregar, listar, asignar película y episodio, búsqueda, `/v1/status`, play (enlace firmado) y verificación del cron (al quitar el video la serie se oculta; la película con video sigue). No se probó contra un R2/B2 real (no hay cuenta en la sesión).
+
 ## Pendiente
 - Probar en un navegador real (Chrome/Edge con H.264) el iframe de videoapi.la y los MP4 con varias pistas de audio.
 - Los títulos se muestran con el nombre de la fuente (a veces en inglés: "Home Alone"); la ficha ya usa el latino de TMDB.
