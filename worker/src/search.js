@@ -83,6 +83,17 @@ navidad navidena navidenas navideno navidenos=navidad christmas
 const ROMAN = { 2: 'ii', 3: 'iii', 4: 'iv', 5: 'v', 6: 'vi', 7: 'vii', 8: 'viii', 9: 'ix', 10: 'x' };
 const FROM_ROMAN = { ii: '2', iii: '3', iv: '4', vi: '6', vii: '7', viii: '8', ix: '9' };
 
+// Abreviaturas comunes (buscan en todos los campos, no solo tags)
+const ABBREV = new Map([
+  ['mr', [['mr'], ['mister']]],
+  ['mister', [['mister'], ['mr']]],
+  ['dr', [['dr'], ['doctor']]],
+  ['doctor', [['doctor'], ['dr']]],
+  ['st', [['st'], ['saint']]],
+  ['saint', [['saint'], ['st']]],
+  ['vs', [['vs'], ['versus']]],
+]);
+
 function parseQuery(q) {
   let typeHint = null;
   const text = normalize(q)
@@ -193,7 +204,7 @@ class Vocab {
   // escritura (distancia de edición, entre las que empiezan por la misma letra). Primero las que suenan igual.
   fuzzy(w, prefix) {
     const m = w.length;
-    const max = m < 4 ? 0 : m < 6 ? 1 : 2;
+    const max = m < 3 ? 0 : m < 5 ? 1 : 2;
     const found = new Map();
     const add = (t, rank) => {
       if (t === w) return;
@@ -237,6 +248,8 @@ class Vocab {
       if (!alts.some((a) => a.k === k)) alts.push({ p, pre, fix, tag, k });
     };
     add([w], prefix);
+    // Abreviaturas comunes: buscan en todos los campos ("mr" → "mister" y viceversa)
+    for (const p of ABBREV.get(w) || []) add(p, false);
     // "turcas" → turco, pero solo como país/idioma (no la actriz Paige Turco)
     for (const p of SYNONYMS.get(w) || []) add(p, false, false, true);
     if (ROMAN[w]) add([ROMAN[w]], false);
