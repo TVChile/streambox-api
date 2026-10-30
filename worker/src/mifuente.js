@@ -98,7 +98,7 @@ async function videosOf(c, titleKey, anyEpisode = false) {
   return (await stmt.all()).results;
 }
 
-// Candidatos para el play (streams.js). Preferencia: antes que las fuentes configuradas, a igual calidad.
+// Candidatos para el play (streams.js). Preferencia: justo después de Nuve+ (preferMine en streams.js).
 export async function mifuenteCandidates(c, type, id) {
   const list = await active(c);
   if (!list) return [];
