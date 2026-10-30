@@ -42,6 +42,12 @@
     code { background: #23232d; padding: 2px 6px; border-radius: 6px; word-break: break-all; }
     details { margin-top: 10px; } summary { cursor: pointer; color: #6cb6f7; }
     ol { padding-left: 1.3em; } li { margin: 4px 0; }
+    .season { margin-top: 14px; }
+    .season > summary { font-weight: 700; color: var(--text); }
+    .ep { border-top: 1px solid var(--line); padding: 8px 0; }
+    .ep-title { font-size: .95rem; }
+    .ep .row input { flex: 1; min-width: 180px; }
+    .ep-link { color: var(--ok); font-size: .88rem; word-break: break-all; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -59,19 +65,20 @@
 
     <section class="card">
       <h2>Agregar un enlace de video</h2>
-      <p class="muted">Busca la película o serie y pega la dirección del video (MP4, MKV o m3u8). Se prueba antes de guardarla: si no responde con video, no se agrega.</p>
-      <div class="assign" id="lPicker">
+      <p class="muted">Busca la película o serie y pega la dirección del video (MP4, MKV o m3u8). En una serie aparecen todos sus capítulos, cada uno con su enlace. Se prueba antes de guardar: si no responde con video, no se agrega.</p>
+      <div class="assign" id="lPicker" style="grid-template-columns:130px 1fr auto">
         <select data-f="type"><option value="movie">Película</option><option value="series">Serie</option></select>
         <input data-f="q" placeholder="Nombre o id de IMDb (tt…)">
-        <input data-f="season" type="number" min="0" placeholder="Temp." hidden>
-        <input data-f="episode" type="number" min="1" placeholder="Ep." hidden>
         <button data-a="find">Buscar</button>
       </div>
       <div class="results" id="lResults"></div>
-      <label for="lUrl">Enlace del video</label>
-      <input id="lUrl" placeholder="https://…/video.mp4" autocomplete="off">
-      <div class="row" style="margin-top:12px"><button id="lSave" disabled>Guardar enlace</button></div>
+      <div id="lMovie">
+        <label for="lUrl">Enlace del video</label>
+        <input id="lUrl" placeholder="https://…/video.mp4" autocomplete="off">
+        <div class="row" style="margin-top:12px"><button id="lSave" disabled>Guardar enlace</button></div>
+      </div>
       <div class="msg" id="lMsg"></div>
+      <div id="lEpisodes"></div>
       <div id="links" style="margin-top:12px"></div>
     </section>
 
@@ -234,7 +241,10 @@ function picker(root, results, msg, onChange) {
   const type = q('[data-f="type"]');
   let chosen = null;
   const set = (r) => { chosen = r; onChange(r); };
-  const sync = () => { const s = type.value === 'series'; q('[data-f="season"]').hidden = !s; q('[data-f="episode"]').hidden = !s; };
+  const sync = () => {
+    const s = type.value === 'series';
+    for (const f of ['season', 'episode']) if (q(`[data-f="${f}"]`)) q(`[data-f="${f}"]`).hidden = !s;
+  };
   sync();
   type.onchange = () => { sync(); results.innerHTML = ''; set(null); };
   const find = async () => {
@@ -265,11 +275,97 @@ function picker(root, results, msg, onChange) {
   return {
     find,
     get chosen() { return chosen; },
-    data: () => ({ type: type.value, season: q('[data-f="season"]').value, episode: q('[data-f="episode"]').value }),
+    data: () => ({ type: type.value, season: q('[data-f="season"]')?.value, episode: q('[data-f="episode"]')?.value }),
   };
 }
 
-const lPick = picker($('#lPicker'), $('#lResults'), $('#lMsg'), (r) => { $('#lSave').disabled = !r; });
+const lPick = picker($('#lPicker'), $('#lResults'), $('#lMsg'), (r) => {
+  const series = lPick?.data().type === 'series';
+  $('#lMovie').hidden = series;
+  $('#lSave').disabled = !r;
+  $('#lEpisodes').innerHTML = '';
+  if (r && series) loadEpisodes(r);
+});
+$('#lPicker [data-f="type"]').addEventListener('change', () => { $('#lMovie').hidden = $('#lPicker [data-f="type"]').value === 'series'; });
+
+// Serie elegida: todos sus capítulos por temporada, cada uno con su enlace (o los que ya tiene, con "Quitar")
+async function loadEpisodes(show) {
+  const box = $('#lEpisodes');
+  box.innerHTML = '<p class="muted">Cargando capítulos…</p>';
+  let seasons;
+  try {
+    ({ seasons } = await call('episodes', { id: show.id }));
+  } catch (e) {
+    box.innerHTML = '';
+    return say($('#lMsg'), e.message, false);
+  }
+  if (lPick.chosen !== show) return; // eligió otra mientras cargaba
+  box.innerHTML = '';
+  seasons.forEach((s, i) => {
+    const det = document.createElement('details');
+    det.className = 'season';
+    det.open = i === 0;
+    const done = () => s.episodes.filter((e) => linksOf(show.id, s.number, e.episode).length).length;
+    det.innerHTML = `<summary>Temporada ${s.number} <span class="muted"></span></summary>`;
+    const count = det.querySelector('summary span');
+    const refresh = () => { count.textContent = `· ${done()}/${s.episodes.length} con enlace`; };
+    for (const e of s.episodes) det.append(episodeRow(show, s.number, e, refresh));
+    refresh();
+    box.append(det);
+  });
+}
+
+const linksOf = (id, season, episode) => state.videos.filter((v) => v.bucket === LINKS && v.title_key === `series:${id}:${season}:${episode}`);
+
+function episodeRow(show, season, ep, onChange) {
+  const el = document.createElement('div');
+  el.className = 'ep';
+  el.innerHTML = `<div class="ep-title"><b>E${ep.episode}</b> · ${esc(ep.title)}</div>
+    <div class="ep-links"></div>
+    <div class="row" style="margin-top:6px"><input placeholder="Enlace del capítulo (https://…)" autocomplete="off"><button>Guardar</button></div>
+    <div class="msg"></div>`;
+  const input = el.querySelector('input');
+  const btn = el.querySelector('.row button');
+  const msg = el.querySelector('.msg');
+  const draw = () => {
+    const box = el.querySelector('.ep-links');
+    box.innerHTML = '';
+    for (const v of linksOf(show.id, season, ep.episode)) {
+      const line = document.createElement('div');
+      line.className = 'row';
+      line.innerHTML = `<span class="ep-link">✓ ${esc(v.path)}</span><button class="danger" style="padding:4px 10px">Quitar</button>`;
+      line.querySelector('button').onclick = async () => {
+        try {
+          await call('unassign', { bucket: LINKS, path: v.path, titleKey: v.title_key });
+          state.videos = state.videos.filter((x) => x !== v);
+          draw(); renderLinks(); onChange();
+        } catch (e) { say(msg, e.message, false); }
+      };
+      box.append(line);
+    }
+  };
+  draw();
+  const save = async () => {
+    const url = input.value.trim();
+    if (!url) return;
+    btn.disabled = true;
+    say(msg, 'Probando el enlace…');
+    try {
+      const res = await call('assignUrl', { type: 'series', id: show.id, title: show.title, year: show.year, poster: show.poster, season, episode: ep.episode, url });
+      state.videos = state.videos.filter((v) => !(v.bucket === LINKS && v.title_key === res.titleKey && v.path === url));
+      state.videos.push({ title_key: res.titleKey, bucket: LINKS, path: url, name: show.title });
+      input.value = '';
+      say(msg, res.warning || '', res.warning ? null : true);
+      draw(); renderLinks(); onChange();
+    } catch (e) {
+      say(msg, e.message, false);
+    }
+    btn.disabled = false;
+  };
+  btn.onclick = save;
+  input.onkeydown = (ev) => { if (ev.key === 'Enter') save(); };
+  return el;
+}
 $('#lSave').onclick = async () => {
   const r = lPick.chosen;
   if (!r) return;

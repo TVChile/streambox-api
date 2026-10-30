@@ -12,7 +12,7 @@
 //   vuelve a probar cada 7 días como a las demás fuentes. Sin límite de reproducciones: sirve de respaldo.
 // Consumo: play y verificación, 1 lectura por índice (0 si no hay buckets: la lista vive en memoria 5 min) y
 // 1 subpetición de 1 byte. Escrituras solo al administrar (asignar o quitar un video: 1-4 filas).
-import { addTitles, cinemetaPage } from './catalog.js';
+import { addTitles, cinemetaPage, getDetails } from './catalog.js';
 import { describe } from './streams.js';
 import { isIptv, lightCheck } from './health.js';
 import { setPlayable } from './verify.js';
@@ -285,6 +285,16 @@ const actions = {
     const type = body.type === 'series' ? 'series' : 'movie';
     const results = await cinemetaPage(c, type, 'top', 0, `search=${encodeURIComponent(q)}`);
     return { results: results.slice(0, 8) };
+  },
+
+  // Todos los capítulos de una serie, para pegarle un enlace a cada uno. Sale de la misma ficha que usa la app
+  // (en caché 6 h): casi siempre 0 subpeticiones
+  async episodes(c, body) {
+    const id = String(body.id || '');
+    if (!/^tt\d{5,}$/.test(id)) throw new Error('Elige la serie');
+    const d = await getDetails(c, 'series', id);
+    if (!d?.seasons?.length) throw new Error('No encontré los capítulos de esta serie');
+    return { seasons: d.seasons.map((s) => ({ number: s.number, episodes: (s.episodes || []).map((e) => ({ episode: e.episode, title: e.title || '' })) })) };
   },
 
   // Asigna un archivo a una película o episodio. Se acepta solo si responde con video (1 subpetición de 1 byte)

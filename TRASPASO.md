@@ -94,7 +94,7 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 ### 30-10: Mi fuente (buckets propios R2/B2)
 
 - Página **/mifuente** de la web (`public/app/mifuente/index.html`) y `worker/src/mifuente.js` + `s3.js` (firma S3 propia, comparada con botocore: mismas firmas). Migración `0006` (`my_buckets`, `my_videos`). Endpoint `POST /v1/mifuente` (cuerpo text/plain: sin consulta previa CORS).
-- También enlaces de video directos: en `/mifuente` se busca el título y se pega la dirección (acción `assignUrl`, `my_videos` con `bucket = 0`). Funciona sin ningún bucket.
+- También enlaces de video directos: en `/mifuente` se busca el título y se pega la dirección (acción `assignUrl`, `my_videos` con `bucket = 0`). Funciona sin ningún bucket. En una serie se listan todos sus capítulos (acción `episodes`, de la ficha en caché) y cada uno lleva su enlace.
 - Sin claves ni secretos nuevos (pedido del usuario, insistió: no volver a proponerlo): la página abre directo. Las claves de los buckets se cifran con `INTERNAL_KEY` (o `API_KEY`).
 - Probado en local con un bucket simulado: agregar, listar, asignar película y episodio, búsqueda, `/v1/status`, play (enlace firmado) y verificación del cron (al quitar el video la serie se oculta; la película con video sigue). No se probó contra un R2/B2 real (no hay cuenta en la sesión).
 
