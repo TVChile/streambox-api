@@ -50,20 +50,10 @@
   <h1>Mi fuente</h1>
   <p class="lead">Tus propios videos guardados en un bucket de <b>Cloudflare R2</b>, <b>Backblaze B2</b> u otro compatible con S3, o enlaces de video sueltos. Agrega el bucket o el enlace, elige qué película o episodio es y aparecerá en la app como una fuente más. Sube solo videos que tengas derecho a compartir.</p>
 
-  <section class="card" id="login">
-    <h2>Clave</h2>
-    <p class="muted" id="loginHelp">Escribe la clave de Mi fuente.</p>
-    <div class="row">
-      <input id="pass" type="password" autocomplete="current-password" placeholder="Clave de Mi fuente" style="flex:1;min-width:200px">
-      <input id="pass2" type="password" autocomplete="new-password" placeholder="Repite la clave" style="flex:1;min-width:200px" hidden>
-      <button id="enter">Entrar</button>
-    </div>
-    <div class="msg" id="loginMsg"></div>
-  </section>
-
   <div id="app" hidden>
+    <div class="msg" id="loadMsg"></div>
     <section class="card">
-      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Buckets</h2><div class="row"><button class="ghost" id="changePass">Cambiar clave</button><button class="ghost" id="logout">Salir</button></div></div>
+      <h2>Buckets</h2>
       <div id="buckets" style="margin-top:8px"></div>
     </section>
 
@@ -135,19 +125,14 @@ import { API_BASE, API_KEY } from '../config.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
-const store = {
-  get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } },
-  set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { /* sin almacenamiento */ } },
-};
 const KEY = API_KEY || new URLSearchParams(location.search).get('key') || (() => { try { return localStorage.getItem('apiKey') || ''; } catch { return ''; } })();
-let pass = store.get('mifuentePass') || '';
 
 // text/plain: petición simple (sin consulta previa CORS)
 async function call(action, data = {}) {
   const res = await fetch(`${API_BASE}/v1/mifuente${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain' },
-    body: JSON.stringify({ ...data, action, pass }),
+    body: JSON.stringify({ ...data, action }),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -170,49 +155,15 @@ let current = null; // bucket abierto
 let files = [];
 let next = null;
 
-// Primera vez: no hay clave guardada; se crea aquí (sin secretos en Cloudflare)
-let creating = false;
-function setupMode() {
-  creating = true;
-  $('#loginHelp').textContent = 'Es la primera vez: crea la clave de Mi fuente (al menos 8 caracteres). Guárdala bien: sin ella no se puede entrar.';
-  $('#pass2').hidden = false;
-  $('#enter').textContent = 'Crear clave';
-  $('#pass').autocomplete = 'new-password';
-  say($('#loginMsg'), '');
-}
-
-async function enter() {
-  if (creating) {
-    const a = $('#pass').value.trim();
-    if (a.length < 8) return say($('#loginMsg'), 'La clave debe tener al menos 8 caracteres', false);
-    if (a !== $('#pass2').value.trim()) return say($('#loginMsg'), 'Las dos claves no coinciden', false);
-    pass = a;
-    try {
-      await call('setup');
-    } catch (e) {
-      return say($('#loginMsg'), e.message, false);
-    }
-    creating = false;
-    $('#pass2').hidden = true;
-  }
-  pass = $('#pass').value.trim() || pass;
-  if (!pass) {
-    // Sin clave escrita: se pregunta si hace falta crearla
-    try { await call('state'); } catch (e) { if (e.code === 'setup') setupMode(); }
-    return;
-  }
-  say($('#loginMsg'), 'Entrando…');
+async function load() {
   try {
     state = await call('state');
-    store.set('mifuentePass', pass);
-    $('#login').hidden = true;
     $('#app').hidden = false;
     renderBuckets();
     renderLinks();
   } catch (e) {
-    if (e.code === 'bad_pass') store.set('mifuentePass', null);
-    if (e.code === 'setup') return setupMode();
-    say($('#loginMsg'), e.message, false);
+    $('#app').hidden = false;
+    say($('#loadMsg'), e.message, false);
   }
 }
 
@@ -497,22 +448,7 @@ function fileRow(file, assigned) {
   return el;
 }
 
-$('#enter').onclick = enter;
-$('#pass').onkeydown = (ev) => { if (ev.key === 'Enter') enter(); };
-$('#pass2').onkeydown = (ev) => { if (ev.key === 'Enter') enter(); };
-$('#changePass').onclick = async () => {
-  const next = prompt('Clave nueva (al menos 8 caracteres):');
-  if (!next) return;
-  if (prompt('Repite la clave nueva:') !== next) return alert('Las dos claves no coinciden');
-  try {
-    await call('changePass', { newPass: next });
-    pass = next;
-    store.set('mifuentePass', pass);
-    alert('Clave cambiada.');
-  } catch (e) { alert(e.message); }
-};
-$('#logout').onclick = () => { store.set('mifuentePass', null); location.reload(); };
-enter();
+load();
 </script>
 </body>
 </html>

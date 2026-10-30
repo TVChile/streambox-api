@@ -2,10 +2,9 @@
 // con S3. Se administran desde la página /mifuente de la web: se agrega el bucket (endpoint, nombre y claves), se
 // listan sus archivos y a cada video se le dice qué película o episodio es (id de IMDb).
 //
-// - Sin secretos nuevos (pedido del usuario): la clave de la página se crea en la misma página la primera vez que
-//   se entra y se guarda en D1 solo como resumen (PBKDF2, tabla state "mifuente_pass"): no se puede leer. Si se
-//   olvida, se borra esa fila en D1 y se crea otra. Las claves de los buckets se guardan cifradas (AES-GCM) con un
-//   secreto que el Worker ya tiene (INTERNAL_KEY o, si falta, API_KEY).
+// - Sin claves ni secretos nuevos (pedido del usuario): la página abre directo, protegida solo como el resto de la
+//   API (API_KEY y ALLOWED_ORIGINS). Las claves de los buckets se guardan cifradas (AES-GCM) con un secreto que el
+//   Worker ya tiene (INTERNAL_KEY o, si falta, API_KEY) y nunca se devuelven.
 // - El bucket puede seguir privado: el play entrega un enlace firmado (s3.js) que vale al menos 1 día. Lleva
 //   firma, así que nunca se guarda en saved_links (regla 12b): no hace falta, el video ya está guardado aquí.
 // - También se puede pegar un enlace de video directo a un título (sin bucket: my_videos con bucket 0).
@@ -29,26 +28,6 @@ const LINKS = 0;
 // Material del cifrado de las claves de los buckets: secretos que ya existen (si cambian, hay que volver a
 // agregar los buckets)
 const cipherSeed = (c) => c.env.INTERNAL_KEY || c.cfg.apiKey || 'local';
-const PASS_KEY = 'mifuente_pass';
-
-// ---------- Clave de la página ----------
-
-const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
-async function passHash(pass, salt) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']);
-  // Pocas vueltas: el Worker tiene 10 ms de CPU por petición. Adivinar por la red igual es lento
-  return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 2000 }, key, 256));
-}
-
-async function storedPass(c) {
-  const row = await c.db.prepare('SELECT value FROM state WHERE key = ?').bind(PASS_KEY).first();
-  return row ? JSON.parse(row.value) : null;
-}
-
-// Comparación sin atajos (no deja medir cuántos caracteres coinciden)
-const same = (a, b) => a.length === b.length && [...a].reduce((d, ch, i) => d | (ch.charCodeAt(0) ^ b.charCodeAt(i)), 0) === 0;
-// Que no se confundan con los de Nuve+ (TRUSTED en verify.js): esos nunca se tocan al quitar un video
-const TRUSTED_FROM = 8e15;
 
 // ---------- Claves cifradas ----------
 
@@ -234,15 +213,6 @@ async function bucketById(c, id) {
 const corsOrigins = (c) => (c.cfg.allowedOrigins.length ? c.cfg.allowedOrigins : ['*']);
 
 const actions = {
-  // Cambiar la clave de la página (ya se comprobó la actual)
-  async changePass(c, body) {
-    const next = String(body.newPass || '');
-    if (next.length < 8) throw new Error('La clave nueva debe tener al menos 8 caracteres');
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    await c.db.prepare('UPDATE state SET value = ? WHERE key = ?').bind(JSON.stringify({ salt: b64(salt), hash: await passHash(next, salt) }), PASS_KEY).run();
-    return { ok: true };
-  },
-
   // Buckets y videos asignados (la tabla es pequeña: solo lo que el usuario asigna a mano)
   async state(c) {
     const list = await buckets(c, true);
@@ -364,21 +334,9 @@ const actions = {
   },
 };
 
-// POST /v1/mifuente { pass, action, ... }. La primera vez (sin clave guardada) solo se puede crear la clave.
+// POST /v1/mifuente { action, ... }
 export async function mifuenteAdmin(c, body) {
-  const pass = typeof body?.pass === 'string' ? body.pass : '';
-  const stored = await storedPass(c);
-  if (!stored) {
-    if (body?.action !== 'setup') return { status: 401, body: { error: { code: 'setup', message: 'Todavía no hay clave: crea una' } } };
-    if (pass.length < 8) return { status: 400, body: { error: { code: 'short', message: 'La clave debe tener al menos 8 caracteres' } } };
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    // INSERT OR IGNORE: si dos la crean a la vez, gana la primera
-    await c.db.prepare('INSERT OR IGNORE INTO state (key, value) VALUES (?, ?)').bind(PASS_KEY, JSON.stringify({ salt: b64(salt), hash: await passHash(pass, salt) })).run();
-    return { status: 200, body: { ok: true } };
-  }
-  const salt = Uint8Array.from(atob(stored.salt), (ch) => ch.charCodeAt(0));
-  if (!pass || !same(await passHash(pass, salt), stored.hash)) return { status: 401, body: { error: { code: 'bad_pass', message: 'Clave incorrecta' } } };
-  const fn = actions[body.action];
+  const fn = actions[body?.action];
   if (!fn) return { status: 400, body: { error: { code: 'bad_action', message: 'Acción desconocida' } } };
   try {
     return { status: 200, body: await fn(c, body) };
