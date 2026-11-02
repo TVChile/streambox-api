@@ -180,6 +180,8 @@ class PlayerActivity : ComponentActivity() {
     private val ticker = object : Runnable {
         override fun run() {
             updateProgress()
+            // Torrent cargando: cuánta gente y a qué velocidad (para que se vea que avanza)
+            if (link?.torrent != null && player?.playbackState == Player.STATE_BUFFERING) Torrent.statusText()?.let { showStatus(it) }
             ui.postDelayed(this, 500)
         }
     }
@@ -189,7 +191,8 @@ class PlayerActivity : ComponentActivity() {
     private class ApiError(val status: Int, val code: String?, message: String) : Exception(message)
 
     // player: el reproductor de videoapi.la del que salió (para pedir otro servidor si este se traba)
-    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null)
+    // torrent: Peerflix (Torrent.kt): el video sale del archivo que va bajando el teléfono, no de una dirección
+    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -309,7 +312,10 @@ class PlayerActivity : ComponentActivity() {
     private fun fetchLink(): Link? {
         val maxq = maxQuality()
         // nm=1 / np=1: esta versión sabe sacar NetMirror (NetMirror.kt) y NasriPlay (NasriPlay.kt) desde el teléfono
+        // pf=1: y reproducir los torrents latinos de Peerflix (Torrent.kt). Solo en equipos ARM (el motor de torrents
+        // viene solo para ARM: casi todos los celulares y TV)
         val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1")
+        if (Torrent.supported) q.append("&pf=1")
         // Pantalla 4K: los códecs que el equipo decodifica en 4K (sin esto la API nunca elige 4K)
         if (maxq >= 2160) uhdCodecs().takeIf { it.isNotEmpty() }?.let { q.append("&uhd=").append(it) }
         req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(URLEncoder.encode(it, "UTF-8")) }
@@ -356,6 +362,23 @@ class PlayerActivity : ComponentActivity() {
                 return null
             }
             return Link(url, true, emptyMap(), UA)
+        }
+        // Peerflix: torrent latino, bajado y reproducido desde el teléfono SIN compartir (Torrent.kt)
+        r.optJSONObject("peerflix")?.let { pf ->
+            extractFailed = false
+            val stream = try {
+                val device = Torrent.Device(maxq, has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1))
+                val cands = Torrent.candidates(this, pf, device)
+                ui.post { showStatus("Buscando el video…") }
+                Torrent.open(this, cands, { !isFinishing && !isDestroyed }) { t -> ui.post { showStatus(t) } }
+            } catch (e: Torrent.NotFound) {
+                return null // no lo tiene en latino o nadie lo comparte: la siguiente alternativa
+            } catch (e: Throwable) {
+                extractFailed = true // no se pudo consultar Peerflix (red): no es motivo para dar el título por caído
+                unsure = true
+                return null
+            }
+            return Link("torrent://${stream.hash}/${stream.fileIdx}", false, emptyMap(), UA, torrent = stream)
         }
         // videoapi.la sin enlace libre: se saca aquí, desde el teléfono (con su IP), como la extensión en la web
         val extract = r.optJSONObject("extract")
@@ -409,6 +432,9 @@ class PlayerActivity : ComponentActivity() {
         player?.release()
         prefetcher.shutdown()
         prefetcher = HlsPrefetcher()
+        // Se pasó a otra fuente: el torrent anterior se borra (no sigue bajando de fondo)
+        if (l.torrent == null) Thread { Torrent.release() }.start()
+        val torrent = l.torrent
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(l.ua)
             .setAllowCrossProtocolRedirects(true)
@@ -422,7 +448,11 @@ class PlayerActivity : ComponentActivity() {
         val p = ExoPlayer.Builder(this, renderers)
             // HLS (videoapi.la y otros): cada trozo por 6 conexiones a la vez y los 3 siguientes por adelantado
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
-                if (l.hls) DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) } else http,
+                when {
+                    torrent != null -> DataSource.Factory { Torrent.DataSource(torrent) }
+                    l.hls -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
+                    else -> http
+                },
             ))
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
@@ -430,7 +460,9 @@ class PlayerActivity : ComponentActivity() {
             // servidores lentos como videoapi.la) y guarda hasta 2 min por delante para aguantar baches de la red
             // HLS (videoapi.la): empieza con 5 s listos; con 1,5 s se trababa el primer minuto
             // Tras trabarse junta 12 s (no 5): se traba menos veces en servidores lentos como videoapi.la
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000, if (l.hls) 5_000 else 1_500, if (l.hls) 12_000 else 5_000).build())
+            // Torrent: empieza con 2,5 s y, tras trabarse, junta 10 s (las piezas llegan a tirones, no de corrido)
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000,
+                if (l.hls) 5_000 else if (torrent != null) 2_500 else 1_500, if (l.hls) 12_000 else if (torrent != null) 10_000 else 5_000).build())
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
             // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
             .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(10_000_000).build())
@@ -562,6 +594,16 @@ class PlayerActivity : ComponentActivity() {
                 player = null
                 fail("Sin conexión a internet. Pulsa OK para reintentar.")
             }
+            return
+        }
+        // Torrent: una pieza no llegó (nadie la tiene) o el archivo no se puede reproducir. Un reintento y, si no, la
+        // siguiente opción (esperar más solo deja al usuario mirando la carga)
+        if (l?.torrent != null) {
+            if (position > 3000 && reconnects < 1) {
+                reconnects++
+                showStatus("Reconectando…")
+                play(l)
+            } else next()
             return
         }
         if (l != null && (position > 3000 || resumed) && reconnects < RECONNECTS) {
@@ -1360,6 +1402,8 @@ class PlayerActivity : ComponentActivity() {
         player = null
         prefetcher.shutdown()
         downloads.shutdownNow()
+        // Peerflix: se borra lo bajado y se apaga el torrent (nada queda conectado al salir)
+        if (isFinishing) Thread { Torrent.release() }.start()
         super.onDestroy()
     }
 }

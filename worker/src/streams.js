@@ -6,6 +6,7 @@ import { NETMIRROR_ID, netmirrorCandidate } from './netmirror.js';
 import { NASRIPLAY_ID, nasriplayCandidate } from './nasriplay.js';
 import { TONPLAYER_ID, tonplayerCandidate } from './tonplayer.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
+import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
 
 // ---------- Datos del stream a partir de su texto ----------
 
@@ -378,7 +379,7 @@ function preferMine(c, ranked) {
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
 // attempt=N salta los N primeros (la app lo usa si el anterior no se pudo reproducir).
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
@@ -410,14 +411,16 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // Mi fuente (mifuente.js): videos propios en buckets R2/B2. Sin buckets, ni una lectura
     const mine = round === 0 && !disabled?.has(MIFUENTE_ID) ? await mifuenteCandidates(c, type, id).catch(() => []) : [];
     await attachChecks(c, mine);
-    const list = [...mine, ...live, ...saved, ...nm, ...npItems, ...tpItems, ...vapi];
+    // Peerflix (peerflix.js): torrents latinos que reproduce la app de Android (pf=1). Sin subpeticiones aquí
+    const pfItems = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }) : [];
+    const list = [...mine, ...live, ...saved, ...nm, ...npItems, ...tpItems, ...pfItems, ...vapi];
     // NetMirror en el teléfono (app): si se sabe que lo tiene, como una opción más; si no, solo cuando no queda otra
     if (nmExtract && (nmExtract.known || !list.some(isUsable))) list.push(nmExtract);
     const usable = preferMine(c, rank(list, codecs, maxq, kbps, uhd, web, type)).filter(isUsable);
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
-    // NetMirror/NasriPlay/TONPlayer en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
-    if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
+    // NetMirror/NasriPlay/TONPlayer/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
+    if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
     if (chosen) {
       const media = chosen.check?.media || null;
       return {
@@ -444,6 +447,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         nasriplay: chosen.npExtract || null,
         // TONPlayer: la app/web resuelve el embed desde el dispositivo con estos datos
         tonplayer: chosen.tpExtract || null,
+        // Peerflix: la app de Android pide los torrents latinos y los reproduce desde el teléfono (Torrent.kt)
+        peerflix: chosen.pfExtract || null,
         // videoapi.la: su reproductor, para que la app pida otro servidor si este se traba (sin pasar por la API)
         videoapiPlayer: chosen.pool?.id === VIDEOAPI_POOL.id ? chosen.stream.player || null : null,
         preferredAudio: preferredAudio(media?.audio),

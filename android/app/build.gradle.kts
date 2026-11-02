@@ -16,8 +16,8 @@ android {
         applicationId = "dev.tvchile.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 35
-        versionName = "1.7.6"
+        versionCode = 36
+        versionName = "1.8.0"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
     }
@@ -42,6 +42,10 @@ android {
 
     buildFeatures { buildConfig = true }
 
+    // Librerías nativas comprimidas dentro de la APK: la de torrents pesa ~30 MB sin comprimir (la APK baja de
+    // ~37 MB a la mitad; Android las descomprime una sola vez al instalar)
+    packaging { jniLibs { useLegacyPackaging = true } }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -59,4 +63,9 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Peerflix (Torrent.kt): motor de torrents libtorrent. Solo ARM (celulares y TV); los x86 casi no existen
+    val libtorrent = "2.1.0-39"
+    implementation("org.libtorrent4j:libtorrent4j:$libtorrent")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:$libtorrent")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm:$libtorrent")
 }

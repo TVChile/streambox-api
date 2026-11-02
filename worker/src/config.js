@@ -102,6 +102,9 @@ export function getConfig(env) {
     nasriplayKey: env.NASRIPLAY_KEY || sourceKeys.nasriplay || '',
     // TONPlayer (tonplayer.js): servidores multi-idioma por TMDB. Sin clave, sin cuenta. "0" la apaga.
     tonplayerEnabled: (env.TONPLAYER_ENABLED ?? '1') !== '0',
+    // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.
+    peerflixEnabled: (env.PEERFLIX_ENABLED ?? '1') !== '0',
+    peerflixUrl: String(env.PEERFLIX_URL || 'https://peerflix.mov').replace(/\/$/, ''),
   };
   memo.set(env, cfg);
   return cfg;
