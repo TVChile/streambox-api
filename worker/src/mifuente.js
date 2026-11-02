@@ -36,13 +36,13 @@ async function aesKey(c) {
   return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
-async function encrypt(c, text) {
+export async function encrypt(c, text) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(c), new TextEncoder().encode(text)));
   return btoa(String.fromCharCode(...iv, ...ct));
 }
 
-async function decrypt(c, b64) {
+export async function decrypt(c, b64) {
   const all = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, await aesKey(c), all.slice(12));
   return new TextDecoder().decode(pt);

@@ -415,7 +415,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // Peerflix (peerflix.js): torrents latinos que reproduce la app de Android (pf=1). Sin subpeticiones aquí
     const pfItems = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }) : [];
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
-    const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? nuveCandidate(c, type, id) : [];
+    const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
     const list = [...nvItems, ...mine, ...live, ...saved, ...nm, ...npItems, ...tpItems, ...pfItems, ...vapi];
     // NetMirror en el teléfono (app): si se sabe que lo tiene, como una opción más; si no, solo cuando no queda otra
     if (nmExtract && (nmExtract.known || !list.some(isUsable))) list.push(nmExtract);

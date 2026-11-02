@@ -15,7 +15,7 @@ import { mediaPath, proxyMedia } from './media.js';
 import { netmirrorStatus, netmirrorStep } from './netmirror.js';
 import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
-import { nuveStatus } from './nuve.js';
+import { nuveAdmin, nuveStatus } from './nuve.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
@@ -149,7 +149,7 @@ async function route(req, c) {
     if (c.cfg.nasriplayEnabled) sources.push({ ...nasriplayStatus(c), savedLinks: 0 });
     if (c.cfg.tonplayerEnabled) sources.push({ ...tonplayerStatus(c), savedLinks: 0 });
     if (c.cfg.peerflixEnabled) sources.push({ ...peerflixStatus(c), savedLinks: 0 });
-    if (c.cfg.nuveDevice) sources.unshift({ ...nuveStatus(c), savedLinks: 0 });
+    if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
     if (mine) sources.unshift({ ...mine, savedLinks: 0 });
     sources.push({ ...videoapiStatus(c), savedLinks: 0 });
@@ -158,6 +158,13 @@ async function route(req, c) {
 
   // Mi fuente (mifuente.js): la página /mifuente administra los buckets propios. POST con cuerpo text/plain (sin
   // consulta previa CORS). Sin clave propia (pedido del usuario): solo la API key, como el resto
+  // Nuve+ (nuve.js): guardar la cuenta que usa la app, sin entrar a Cloudflare. Nunca devuelve el enlace
+  if (path === '/v1/nuve') {
+    if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
+    const r = await nuveAdmin(c, await req.json().catch(() => null));
+    return json(r.body, r.status);
+  }
+
   if (path === '/v1/mifuente') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
     const body = await req.json().catch(() => null);
