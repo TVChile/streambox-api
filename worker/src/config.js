@@ -32,6 +32,9 @@ export function getConfig(env) {
         return [i < 0 ? p : p.slice(0, i).trim(), i < 0 ? '' : p.slice(i + 1).trim()];
       }),
   );
+  const allSources = [...parseSources(env.SOURCES), ...parseSources(env.SOURCES_EXTRA), ...parseSources(env.SOURCES_PUBLIC)];
+  const isNuve = (x) => /nuvehub/i.test(x.url);
+  const nuveDevice = (env.NUVE_DEVICE ?? '1') !== '0';
   const cfg = {
     sourceKeys, // mapa nombre->clave (SOURCE_KEYS); cada fuente con token lee la suya de aquí
     // El orden es la preferencia: primero SOURCES (Nuve+, la mejor), luego SOURCES_EXTRA (otro secreto:
@@ -39,7 +42,14 @@ export function getConfig(env) {
     // cuenta de Nuve+ puesta en SOURCES_EXTRA se suma a las de SOURCES, con su misma preferencia.
     // SOURCES_PUBLIC (wrangler.toml, no secreta): fuentes sin cuenta ni token, al final. Va aparte porque los
     // secretos no se pueden leer desde Cloudflare para agregarles algo sin borrar lo que tienen.
-    sources: [...parseSources(env.SOURCES), ...parseSources(env.SOURCES_EXTRA), ...parseSources(env.SOURCES_PUBLIC)],
+    // Nuve+ "en el dispositivo" (pedido del usuario, 02-11; nuve.js): el Worker NUNCA usa sus cuentas (ni catálogo,
+    // ni búsqueda, ni fichas, ni play). Se quitan de la lista y su enlace solo se le pasa a la app de la casa, que
+    // le pide los enlaces a Nuve+ al tocar Reproducir (como una persona). NUVE_DEVICE = "0" vuelve a lo de antes.
+    sources: nuveDevice ? allSources.filter((x) => !isNuve(x)) : allSources,
+    nuveDevice,
+    // La cuenta que usa la app: la de SOURCE_KEYS ("nuve=https://…/manifest.json") o, si no, la ÚLTIMA de Nuve+ en
+    // SOURCES / SOURCES_EXTRA (una sola cuenta, sin turnos: las demás no se tocan)
+    nuveUrl: String(sourceKeys.nuve || allSources.filter(isNuve).at(-1)?.url || '').replace(/\/manifest\.json$/, '').replace(/\/+$/, ''),
     apiKey: env.API_KEY || '', // secreto en la nube: npx wrangler secret put API_KEY
     allowedOrigins: String(env.ALLOWED_ORIGINS || '')
       .split(',')

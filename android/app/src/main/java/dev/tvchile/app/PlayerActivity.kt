@@ -314,7 +314,8 @@ class PlayerActivity : ComponentActivity() {
         // nm=1 / np=1: esta versión sabe sacar NetMirror (NetMirror.kt) y NasriPlay (NasriPlay.kt) desde el teléfono
         // pf=1: y reproducir los torrents latinos de Peerflix (Torrent.kt). Solo en equipos ARM (el motor de torrents
         // viene solo para ARM: casi todos los celulares y TV)
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1")
+        // nv=1: y pedirle los enlaces a Nuve+ desde la casa (Nuve.kt): la API ya no le pide nada a Nuve+
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1")
         if (Torrent.supported) q.append("&pf=1")
         // Pantalla 4K: los códecs que el equipo decodifica en 4K (sin esto la API nunca elige 4K)
         if (maxq >= 2160) uhdCodecs().takeIf { it.isNotEmpty() }?.let { q.append("&uhd=").append(it) }
@@ -362,6 +363,22 @@ class PlayerActivity : ComponentActivity() {
                 return null
             }
             return Link(url, true, emptyMap(), UA)
+        }
+        // Nuve+: la lista y la redirección se piden desde aquí (la casa), solo ahora que se tocó Reproducir (Nuve.kt)
+        r.optJSONObject("nuve")?.let { nv ->
+            extractFailed = false
+            val v = try {
+                Nuve.video(nv, Nuve.Device(maxq, has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1),
+                    has(MimeTypes.VIDEO_DOLBY_VISION), uhdCodecs().contains("h265")))
+            } catch (e: Nuve.NotFound) {
+                return null // Nuve+ no lo tiene: la siguiente fuente
+            } catch (e: Exception) {
+                // Límite, cuenta rechazada o sin red: la siguiente fuente, sin dar el título por caído
+                extractFailed = true
+                unsure = true
+                return null
+            }
+            return Link(v.url, v.hls, v.headers, UA)
         }
         // Peerflix: torrent latino, bajado y reproducido desde el teléfono SIN compartir (Torrent.kt)
         r.optJSONObject("peerflix")?.let { pf ->

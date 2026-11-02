@@ -112,6 +112,16 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - APK 1.8.0: de 7 a 16 MB (librerías nativas comprimidas, `useLegacyPackaging`). Equipos x86: sin Peerflix (no se manda `pf=1`).
 - Consumo: 0 subpeticiones, 0 lecturas y 0 escrituras en el Worker; 1 petición a peerflix.mov desde el teléfono, solo cuando se llega a esta opción. El video no pasa por Cloudflare.
 
+### 02-11 (2): Nuve+ solo desde la casa (app 1.8.1)
+
+- El usuario avisó que **Nuve+ le deshabilitó las cuentas**. En `/v1/status`: las 3 de `SOURCES` sin ficha (más de 7 días sin responder) y `cuenta4` con 401. Addon Latam da 404 (cambió o ya no existe).
+- El usuario había pedido que a Nuve+ no se le revisara nada, pero el Worker igual le pedía cosas sin tocar Reproducir: lista de enlaces al quedarse 2,5 s en una ficha (`/prepare`), catálogo cada 5 min (diario) y búsquedas, todo desde IPs de Cloudflare con la cuenta. No se sabe qué causó el bloqueo; eso es lo que más se aleja del uso de una persona.
+- Ahora (pedido del usuario): `config.js` saca las cuentas de Nuve+ de las fuentes del Worker (`NUVE_DEVICE = "1"`); `nuve.js` solo agrega al play (`nv=1`) `nuve: { base, type, id }`, siempre primero; `Nuve.kt` pide la lista desde la casa, elige el mejor enlace (calidad/códec como `streams.js`), sigue la redirección una vez (límite: cabecera `x-…-limit` o aviso) y reproduce la dirección final. Una sola cuenta: la última de Nuve+ en `SOURCES_EXTRA` (o `nuve=` en `SOURCE_KEYS`). La web ya no tiene Nuve+.
+- Migración `0008`: los títulos de confianza de Nuve+ dejan de darse por buenos; los que otra fuente tiene siguen; los demás se ocultan y se vuelven a verificar con las otras fuentes.
+- **Falta (lo hace el usuario):** poner el enlace de la cuenta nueva en el secreto `SOURCES_EXTRA` (reemplaza a Addon Latam y `cuenta4`, que están caídos) e instalar la app 1.8.1.
+- Riesgo que queda: el enlace de la cuenta viaja en la respuesta del play, protegida solo por `API_KEY` (que la web publica en su `config.js`); quien tenga la clave podría sacarlo.
+- Consumo: Worker 0 peticiones a Nuve+ (antes: catálogo diario, búsquedas, fichas y plays). App: 2 peticiones a Nuve+ por play (lista + redirección = 1 reproducción).
+
 ## Pendiente
 - Probar en un navegador real (Chrome/Edge con H.264) el iframe de videoapi.la y los MP4 con varias pistas de audio.
 - Los títulos se muestran con el nombre de la fuente (a veces en inglés: "Home Alone"); la ficha ya usa el latino de TMDB.

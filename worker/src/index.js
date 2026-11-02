@@ -15,6 +15,7 @@ import { mediaPath, proxyMedia } from './media.js';
 import { netmirrorStatus, netmirrorStep } from './netmirror.js';
 import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
+import { nuveStatus } from './nuve.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
@@ -148,6 +149,7 @@ async function route(req, c) {
     if (c.cfg.nasriplayEnabled) sources.push({ ...nasriplayStatus(c), savedLinks: 0 });
     if (c.cfg.tonplayerEnabled) sources.push({ ...tonplayerStatus(c), savedLinks: 0 });
     if (c.cfg.peerflixEnabled) sources.push({ ...peerflixStatus(c), savedLinks: 0 });
+    if (c.cfg.nuveDevice) sources.unshift({ ...nuveStatus(c), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
     if (mine) sources.unshift({ ...mine, savedLinks: 0 });
     sources.push({ ...videoapiStatus(c), savedLinks: 0 });
@@ -295,7 +297,8 @@ async function route(req, c) {
     if (q.get('nmerr')) console.log('[netmirror] app', type, id, c.colo || '', q.get('nmerr').slice(0, 200));
     // np=1: el cliente (app/web) sabe sacar NasriPlay desde el dispositivo (el servidor no alcanza nsrplay)
     // pf=1: la app de Android sabe reproducir torrents de Peerflix desde el teléfono (Torrent.kt)
-    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', attempt: Number(q.get('attempt')) || 0, disabled });
+    // nv=1: la app le pide los enlaces a Nuve+ desde la casa (Nuve.kt); sin nv=1 (la web) no hay Nuve+
+    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', attempt: Number(q.get('attempt')) || 0, disabled });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);
