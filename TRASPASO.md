@@ -159,3 +159,11 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 
 - El usuario dio otra cuenta de Nuve+ como respaldo. `nuve.js` guarda dos: la principal (`nuve:account`) y el respaldo (`nuve:backup`, `POST /v1/nuve` con `backup: true`). En el play van las dos, primero la principal: si avisa límite, rechaza la cuenta o no lo tiene, la app pasa sola a la siguiente (`attempt`) y usa el respaldo. Funciona con la app 1.8.1, sin APK nueva. `/v1/status` muestra las dos.
 - Consumo: igual de lecturas (una sola lectura de D1 para las dos, cada 5 min por instancia), 1 escritura al guardarla, 0 peticiones del Worker a Nuve+. En la app: si la principal no tiene el título, se le pide también la lista al respaldo (1 petición más, no es una reproducción).
+
+### 04-11 (2): REGLA 4, cuidar las cuentas de Nuve+ (app 1.8.2)
+
+- Pedido del usuario: hacer todo lo posible para que no deshabiliten las cuentas nuevas, y dejarlo como regla (REGLA 4 en AGENTS.md).
+- API (`nuve.js`): `POST /v1/nuve` `{ action: "report", slot, state: "limit"|"rejected" }` deja la cuenta descansando (límite 2 h → 24 h; rechazo 24 h) en `kv` `nuve:pause`; el play no la manda mientras tanto y `/v1/status` lo muestra. El play manda `slot` y `next` (cuántas de Nuve+ quedan detrás).
+- App 1.8.2 (`Nuve.kt`, `PlayerActivity.kt`): descanso de la cuenta en el equipo + aviso a la API; si Nuve+ no lo tiene, salta el respaldo sin pedírselo; reutiliza el video 2 h por título (si vence, se pide una vez a la misma cuenta); el video de Nuve+ va con el mismo agente que la lista y por una sola conexión (sin `ParallelHttpDataSource` ni trozos por adelantado); "¿Sigues viendo?" tras 3 episodios seguidos sin tocar nada.
+- Falta: que el usuario instale la 1.8.2 (https://tvchile.pages.dev/apk). Con la 1.8.1 la API ya respeta los descansos, pero solo si alguien los avisa (la 1.8.1 no avisa).
+- Consumo: Worker 0 peticiones a Nuve+, 0 lecturas más (el descanso va en la misma consulta), 1 escritura por aviso de límite. App: a Nuve+ 2 peticiones por play como máximo (0 si el video está guardado o la cuenta descansa), antes podían ser 4 (principal + respaldo cuando no lo tiene).

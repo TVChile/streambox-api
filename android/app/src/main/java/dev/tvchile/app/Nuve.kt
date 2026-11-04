@@ -1,5 +1,6 @@
 package dev.tvchile.app
 
+import android.content.SharedPreferences
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -7,7 +8,13 @@ import java.net.URL
 import java.net.URLEncoder
 
 // Nuve+ desde la casa (pedido del usuario, 02-11): a Nuve+ solo se le pide algo al tocar Reproducir, y desde este
-// equipo (la IP de la casa), nunca desde los servidores de la API. Una petición por play, una sola cuenta.
+// equipo (la IP de la casa), nunca desde los servidores de la API. Una petición por play, una cuenta a la vez.
+// Cuidado de las cuentas (REGLA 4 de AGENTS.md, pedido del usuario 04-11: le deshabilitaron las anteriores):
+// - Una cuenta que avisa límite descansa aquí (2 h, doblando hasta 24 h; si rechaza la cuenta, 24 h) y no se le pide
+//   nada mientras tanto. Se avisa a la API (POST /v1/nuve report) para que tampoco la mande a otros equipos.
+// - El video ya sacado se reutiliza 2 h para el mismo título (volver a abrirlo no es otra reproducción).
+// - Mismo agente (User-Agent) para la lista, la redirección y el video, y el video por UNA conexión (sin trozos en
+//   paralelo ni por adelantado): como un reproductor normal.
 // 1. La lista de enlaces del título: {base}/stream/{type}/{id}.json (como Stremio).
 // 2. Se elige el mejor que el equipo pueda reproducir (calidad, códec), como hacía la API (streams.js: describe/rank).
 // 3. Se sigue la redirección de Nuve+ UNA vez (eso cuenta como la reproducción; si avisa límite, se nota aquí) y a
@@ -19,7 +26,7 @@ object Nuve {
     data class Device(val maxq: Int, val hevc: Boolean, val av1: Boolean, val dv: Boolean, val uhdHevc: Boolean)
     data class Video(val url: String, val headers: Map<String, String>, val hls: Boolean)
 
-    private const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+    const val UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
     private val LIMIT_HEADER = Regex("^x-(?!ratelimit)[\\w-]*(limit|quota|blocked)", RegexOption.IGNORE_CASE)
     private val DECOY_PATH = Regex("/(notice|notices|limit|limited|quota|blocked|banned|denied|error|errors|captcha|warning|aviso)(/|\\.|$)", RegexOption.IGNORE_CASE)
 
@@ -34,13 +41,62 @@ object Nuve {
 
     private class Cand(val url: String, val headers: Map<String, String>, val q: Int, val score: Int)
 
-    // info = el `nuve` del play: { base, type, id }
+    class Rejected(message: String) : Exception(message)
+
+    // ---------- Descanso de las cuentas (en el equipo) ----------
+    private const val REUSE_MS = 2 * 3600_000L
+    private const val LIMIT_PAUSE_MS = 2 * 3600_000L
+    private const val MAX_PAUSE_MS = 24 * 3600_000L
+    private class Cached(val video: Video, val at: Long)
+    private val cache = HashMap<String, Cached>()
+
+    private fun key(base: String) = "nuve:" + base.hashCode().toString(16)
+
+    // ¿La cuenta está descansando? (no se le pide nada)
+    fun paused(prefs: SharedPreferences, base: String) = prefs.getLong(key(base.trimEnd('/')) + ":until", 0) > System.currentTimeMillis()
+
+    // Límite: 2 h, 4 h, 8 h… hasta 24 h si se repite. Rechazo de la cuenta: 24 h de una vez
+    fun pause(prefs: SharedPreferences, base: String, rejected: Boolean) {
+        val k = key(base.trimEnd('/'))
+        val last = prefs.getLong("$k:ms", 0)
+        val ms = if (rejected) MAX_PAUSE_MS else if (last <= 0) LIMIT_PAUSE_MS else (last * 2).coerceAtMost(MAX_PAUSE_MS)
+        prefs.edit().putLong("$k:until", System.currentTimeMillis() + ms).putLong("$k:ms", ms).apply()
+    }
+
+    // Reprodujo bien: el próximo límite vuelve a empezar en 2 h
+    fun recovered(prefs: SharedPreferences, base: String) {
+        val k = key(base.trimEnd('/'))
+        if (prefs.contains("$k:ms")) prefs.edit().remove("$k:ms").apply()
+    }
+
+    // El video guardado falló (venció o se cortó): la próxima vez se pide de nuevo
+    @Synchronized fun forget() = cache.clear()
+
+    // ¿El video de este título está guardado (no hará falta pedírselo a Nuve+)?
+    @Synchronized fun cached(info: JSONObject): Boolean {
+        val c = cache[ck(info)] ?: return false
+        return System.currentTimeMillis() - c.at < REUSE_MS
+    }
+
+    private fun ck(info: JSONObject) = info.getString("base").trimEnd('/') + "|" + info.getString("type") + "|" + info.getString("id")
+
+    // info = el `nuve` del play: { base, type, slot, next, id }
     fun video(info: JSONObject, d: Device): Video {
         val base = info.getString("base").trimEnd('/')
         val type = info.getString("type")
         val id = URLEncoder.encode(info.getString("id"), "UTF-8").replace("%3A", ":")
+        val ck = ck(info)
+        synchronized(this) {
+            cache[ck]?.takeIf { System.currentTimeMillis() - it.at < REUSE_MS }?.let { return it.video }
+        }
+        val v = fetch(base, type, id, d)
+        synchronized(this) { cache[ck] = Cached(v, System.currentTimeMillis()) }
+        return v
+    }
+
+    private fun fetch(base: String, type: String, id: String, d: Device): Video {
         val (code, body) = get("$base/stream/$type/$id.json")
-        if (code == 401 || code == 403) throw Limited("Nuve+ rechazó la cuenta (HTTP $code)")
+        if (code == 401 || code == 403) throw Rejected("Nuve+ rechazó la cuenta (HTTP $code)")
         if (code == 429) throw Limited("Nuve+: demasiadas peticiones")
         if (code != 200) throw IOException("Nuve+ HTTP $code")
         val streams = JSONObject(body).optJSONArray("streams") ?: throw NotFound("Nuve+ no lo tiene")
@@ -95,7 +151,7 @@ object Nuve {
                     url = next.toString()
                     return@repeat
                 }
-                if (code == 401 || code == 403) throw Limited("Nuve+ rechazó la cuenta (HTTP $code)")
+                if (code == 401 || code == 403) throw Rejected("Nuve+ rechazó la cuenta (HTTP $code)")
                 if (code != 200 && code != 206) throw NotFound("Nuve+: el enlace no responde (HTTP $code)")
                 return url // sin redirección: el video está ahí mismo
             } finally {

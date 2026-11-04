@@ -15,6 +15,16 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 
 > **REGLA 3: los IPTV no son video reproducible.** Ningún enlace de IPTV cuenta para mostrar un título, para el play ni para la verificación: no entra a las listas de enlaces, no se verifica, no se guarda (`saved_links`) y no se entrega al reproductor. Un título que solo tenga enlaces IPTV **no se muestra** (REGLA 2). Son IPTV: los paneles Xtream de Addon Latam (IP directa o `sslip.io`, `/live/play/…`, `/movie|series|live/<usuario>/<clave>/<id>`) y los servidores con "iptv" en el nombre (`vod.xuperiptv.com`, `vod-r2.lioniptv.us`…). Se reconocen con `isIptv()` en `health.js`: cualquier código nuevo que liste, verifique, guarde o entregue enlaces debe pasar por ese filtro. Motivo (pedido del usuario, 19-10): son muy inestables y lentos (1 conexión por cuenta, error 509 al volver a abrir, `http` que obliga a usar el proxy). Si aparece otro tipo de IPTV, se agrega a `isIptv()`; nunca se hace una excepción.
 
+> **REGLA 4: cuidar las cuentas de Nuve+ (y de cualquier fuente con cuenta) para que no las deshabiliten.** Pedido del usuario (04-11): Nuve+ ya le deshabilitó varias cuentas. Una cuenta se usa **como la usaría una persona en su casa**, nunca más. Concretamente:
+> - **Solo al tocar Reproducir, solo desde la app de la casa, nunca desde el Worker** (ni catálogo, ni búsqueda, ni fichas, ni verificación, ni cron, ni pruebas). Prohibido agregar cualquier otra petición a Nuve+.
+> - **Una cuenta a la vez**: la principal; la de respaldo solo si la principal avisa límite o la rechaza. Nunca repartir turnos entre cuentas ni usar dos para un mismo play. Si Nuve+ no tiene el título, **no se le pregunta al respaldo** (es el mismo catálogo: `next` en el play).
+> - **Una cuenta con límite o rechazada descansa**: no se le pide nada hasta que pase (límite: 2 h, doblando hasta 24 h si se repite; rechazo: 24 h). La app la deja descansar en el equipo y avisa a la API (`POST /v1/nuve` `report`), que deja de mandarla a cualquier equipo. Nunca reintentar contra una cuenta que avisó límite.
+> - **No repetir reproducciones**: el video ya sacado se reutiliza 2 h para el mismo título (volver a abrirlo o reconectar no le pide nada a Nuve+); si ese enlace vence, se pide de nuevo **una** vez a la misma cuenta.
+> - **Como un reproductor normal**: el mismo agente (User-Agent) para la lista, la redirección y el video; el video por una sola conexión (sin trozos en paralelo ni bajados por adelantado); sin bajar más de lo que se mira.
+> - **Sin reproducir para nadie**: tras 3 episodios seguidos sin tocar nada, la app pregunta "¿Sigues viendo?" y no sigue sola.
+> - **Nunca probar contra Nuve+ desde la sesión** (ni un enlace, ni una lista): las pruebas, con fuentes simuladas. Guardar una cuenta (`POST /v1/nuve`) no le pide nada a Nuve+.
+> - Cualquier cambio que toque Nuve+ debe decir cuántas peticiones le hace a la cuenta por play (hoy: 2, la lista y la redirección, y 0 si el video está guardado o la cuenta descansa).
+
 ## Límites que hay que proteger
 
 | Servicio | Límite gratuito | Qué lo consume |

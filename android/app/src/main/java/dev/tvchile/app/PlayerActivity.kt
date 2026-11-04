@@ -91,6 +91,7 @@ class PlayerActivity : ComponentActivity() {
         private const val HIDE_MS = 4_000L
         private const val NEXT_SHOW_MS = 40_000L // el aviso "Siguiente episodio" aparece en los últimos 40 s (créditos)
         private const val NEXT_COUNTDOWN = 5 // al terminar, segundos antes de empezar el siguiente solo
+        private const val MAX_AUTO_EPISODES = 3 // seguidos sin tocar nada: después pregunta "¿Sigues viendo?"
         private const val MIN_EPISODE_MS = 5 * 60_000L // videos más cortos: sin aviso antes de terminar
         private val ES = Locale("es")
         private val SPANISH = Regex("espa|spanish|latin|castell")
@@ -132,6 +133,9 @@ class PlayerActivity : ComponentActivity() {
     private var player: ExoPlayer? = null
     private var attempt = 0
     private var alternatives = 0 // enlaces que quedan después de este (de la API)
+    private var nuveCached = false // el enlace de Nuve+ salió de lo guardado (no se le pidió a Nuve+)
+    private var skip = 0 // opciones que se saltan sin pedirlas (Nuve+ no lo tiene: tampoco su cuenta de respaldo)
+    private var autoEpisodes = 0 // episodios seguidos que empezaron solos, sin tocar nada
     private var link: Link? = null
     private var position = 0L
     private var reconnects = 0
@@ -171,7 +175,16 @@ class PlayerActivity : ComponentActivity() {
     private val countdownTick = object : Runnable {
         override fun run() {
             val ep = nextEp() ?: return
-            if (countdown <= 0) return playEpisode(ep)
+            if (countdown <= 0) {
+                // ¿Sigues viendo? Tras 3 episodios seguidos sin tocar nada, no sigue solo (nadie mira: no se gastan
+                // reproducciones de las cuentas ni peticiones). OK (o tocar el aviso) sigue
+                if (autoEpisodes >= MAX_AUTO_EPISODES) {
+                    nextUp.text = "¿Sigues viendo? Pulsa OK para el siguiente episodio"
+                    return
+                }
+                autoEpisodes++
+                return playEpisode(ep)
+            }
             nextUp.text = "Siguiente episodio en $countdown"
             countdown--
             ui.postDelayed(this, 1000)
@@ -192,7 +205,8 @@ class PlayerActivity : ComponentActivity() {
 
     // player: el reproductor de videoapi.la del que salió (para pedir otro servidor si este se traba)
     // torrent: Peerflix (Torrent.kt): el video sale del archivo que va bajando el teléfono, no de una dirección
-    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null)
+    // nuve: la cuenta de Nuve+ de la que salió (el video va por UNA conexión y, si falla, se vuelve a pedir)
+    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -367,18 +381,31 @@ class PlayerActivity : ComponentActivity() {
         // Nuve+: la lista y la redirección se piden desde aquí (la casa), solo ahora que se tocó Reproducir (Nuve.kt)
         r.optJSONObject("nuve")?.let { nv ->
             extractFailed = false
+            val base = nv.getString("base")
+            // Cuenta descansando (avisó límite o rechazó): no se le pide nada; la siguiente opción (el respaldo)
+            if (Nuve.paused(prefs, base)) {
+                unsure = true
+                return null
+            }
             val v = try {
+                nuveCached = Nuve.cached(nv)
                 Nuve.video(nv, Nuve.Device(maxq, has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1),
                     has(MimeTypes.VIDEO_DOLBY_VISION), uhdCodecs().contains("h265")))
             } catch (e: Nuve.NotFound) {
-                return null // Nuve+ no lo tiene: la siguiente fuente
+                // Nuve+ no lo tiene: la cuenta de respaldo tampoco (es el mismo catálogo). Se salta sin pedírselo
+                skip = nv.optInt("next", 0)
+                return null
             } catch (e: Exception) {
-                // Límite, cuenta rechazada o sin red: la siguiente fuente, sin dar el título por caído
+                // Límite o cuenta rechazada: descansa y se avisa a la API. Sin red: solo la siguiente opción
+                if (e is Nuve.Limited || e is Nuve.Rejected) {
+                    Nuve.pause(prefs, base, e is Nuve.Rejected)
+                    reportNuve(nv.optInt("slot", 0), if (e is Nuve.Rejected) "rejected" else "limit")
+                }
                 extractFailed = true
                 unsure = true
                 return null
             }
-            return Link(v.url, v.hls, v.headers, UA)
+            return Link(v.url, v.hls, v.headers, Nuve.UA, nuve = base)
         }
         // Peerflix: torrent latino, bajado y reproducido desde el teléfono SIN compartir (Torrent.kt)
         r.optJSONObject("peerflix")?.let { pf ->
@@ -467,7 +494,8 @@ class PlayerActivity : ComponentActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
                 when {
                     torrent != null -> DataSource.Factory { Torrent.DataSource(torrent) }
-                    l.hls -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
+                    // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
+                    l.hls && l.nuve == null -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
                     else -> http
                 },
             ))
@@ -503,6 +531,7 @@ class PlayerActivity : ComponentActivity() {
                         netFails = 0
                         resumed = false
                         if (p.currentPosition > 3000) reconnects = 0
+                        link?.nuve?.let { Nuve.recovered(prefs, it) }
                     }
                     Player.STATE_BUFFERING -> {
                         showStatus("")
@@ -613,6 +642,18 @@ class PlayerActivity : ComponentActivity() {
             }
             return
         }
+        // Nuve+: el video guardado (reutilizado) pudo vencer: se pide de nuevo UNA vez a la misma cuenta antes de pasar
+        // a otra opción (si no, un enlace vencido mandaría a la cuenta de respaldo sin necesidad)
+        if (l?.nuve != null) {
+            val wasCached = nuveCached
+            Nuve.forget()
+            if (wasCached && !refetched) {
+                refetched = true
+                reconnects = 0
+                load()
+                return
+            }
+        }
         // Torrent: una pieza no llegó (nadie la tiene) o el archivo no se puede reproducir. Un reintento y, si no, la
         // siguiente opción (esperar más solo deja al usuario mirando la carga)
         if (l?.torrent != null) {
@@ -642,8 +683,10 @@ class PlayerActivity : ComponentActivity() {
         e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
 
     private fun next() {
-        if (alternatives > 0) {
-            attempt++
+        val jump = skip.coerceAtLeast(0)
+        skip = 0
+        if (alternatives - jump > 0) {
+            attempt += 1 + jump
             reconnects = 0
             refetched = false
             load()
@@ -661,6 +704,24 @@ class PlayerActivity : ComponentActivity() {
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
         // videoapi.la (red), no: el título puede estar bien
         if (!extractFailed && !unsure) lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
+    }
+
+    // Una cuenta de Nuve+ avisó límite o rechazo: la API deja de mandarla mientras descansa (1 escritura, solo entonces)
+    private fun reportNuve(slot: Int, state: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val c = URL("${req.getString("api").trimEnd('/')}/v1/nuve" + keyParam()).openConnection() as HttpURLConnection
+                c.connectTimeout = 15000
+                c.readTimeout = 20000
+                c.requestMethod = "POST"
+                c.doOutput = true
+                c.setRequestProperty("User-Agent", UA)
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(JSONObject().put("action", "report").put("slot", slot).put("state", state).toString().toByteArray()) }
+                c.responseCode
+                c.disconnect()
+            }
+        }
     }
 
     private fun keyParam() = req.optString("key").takeIf { it.isNotEmpty() }?.let { "?key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
@@ -762,7 +823,7 @@ class PlayerActivity : ComponentActivity() {
         findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS) }
         tracksButton.setOnClickListener { openPanel() }
         nextButton.setOnClickListener { nextEp()?.let { playEpisode(it) } }
-        nextUp.setOnClickListener { nextEp()?.let { playEpisode(it) } }
+        nextUp.setOnClickListener { autoEpisodes = 0; nextEp()?.let { playEpisode(it) } }
         updateNextButton()
         // Imagen: "Completa" (todo el cuadro; franjas si la pantalla tiene otra forma), "Estirada" (llena la pantalla
         // sin recortar: se ensancha un poco) o "Recortada" (llena la pantalla recortando arriba/abajo o a los lados).
@@ -825,7 +886,7 @@ class PlayerActivity : ComponentActivity() {
                 return true
             }
         })
-        findViewById<View>(R.id.root).setOnTouchListener { _, e -> gestures.onTouchEvent(e) }
+        findViewById<View>(R.id.root).setOnTouchListener { _, e -> autoEpisodes = 0; gestures.onTouchEvent(e) }
         setControls(true)
     }
 
@@ -934,6 +995,7 @@ class PlayerActivity : ComponentActivity() {
     // cualquier otra tecla los muestra. Con los controles visibles, la navegación normal entre botones
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        autoEpisodes = 0 // hay alguien mirando
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (code) {
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> { togglePlay(); return true }
