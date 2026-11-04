@@ -142,6 +142,14 @@
         <div class="drop" id="drop" style="margin-top:10px">Arrastra aquí tus videos o <u>toca para elegirlos</u><br><span class="muted">MKV, MP4, M4V, WEBM, MOV, AVI, TS</span></div>
         <input type="file" id="upFile" multiple accept=".mkv,.mp4,.m4v,.webm,.mov,.avi,.ts,.m2ts,video/*" hidden>
         <div id="uploads"></div>
+        <details style="margin-top:12px">
+          <summary>¿Que pesen menos sin perder calidad?</summary>
+          <p class="muted">El servidor y el teléfono no pueden achicar el video (haría falta un computador potente). Pero puedes convertirlo en <b>tu computador</b> antes de subirlo, a un formato moderno (<b>H.265/HEVC</b>): pesa la mitad o menos con la misma resolución, y puedes conservar <b>todas las pistas de audio y todos los subtítulos</b>. Guárdalo en <b>.mkv</b> y súbelo aquí. La app reproduce H.265, varias pistas de audio y subtítulos.</p>
+          <p>Fácil, con el programa gratis <b>HandBrake</b>: formato <b>MKV</b>, video <b>H.265</b>, y en Audio y Subtítulos marca <b>«todas las pistas»</b>.</p>
+          <p>O con <code>ffmpeg</code> (conserva todo tal cual y solo achica el video):</p>
+          <p><code>ffmpeg -i entrada.mkv -map 0 -c:v libx265 -crf 21 -preset slow -c:a copy -c:s copy salida.mkv</code></p>
+          <p class="muted">Para que pese aún menos, convierte también el audio agregando <code>-c:a libopus -b:a 128k</code>. AV1 (<code>libsvtav1</code>) pesa menos todavía, pero solo lo reproducen los equipos nuevos.</p>
+        </details>
       </div>
       <div class="msg" id="filesMsg"></div>
       <div id="files"></div>
