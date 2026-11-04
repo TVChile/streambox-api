@@ -100,7 +100,7 @@ async function videosOf(c, titleKey, anyEpisode = false) {
   return (await stmt.all()).results;
 }
 
-// Candidatos para el play (streams.js). Preferencia: justo después de Nuve+ (preferMine en streams.js).
+// Candidatos para el play (streams.js). Preferencia: PRIMERO (antes de Nuve+, que queda de respaldo; orden en autoPlay).
 export async function mifuenteCandidates(c, type, id) {
   const list = await active(c);
   if (!list) return [];

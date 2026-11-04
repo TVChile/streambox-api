@@ -359,23 +359,6 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
   );
 }
 
-// Mi fuente (pedido del usuario, 30-10): máxima prioridad después de Nuve+. Primero Nuve+ (los enlaces que el orden
-// normal deja arriba, o al menos su mejor enlace); justo después los videos propios, antes que cualquier otra fuente
-// y sin mirar la calidad (de un video propio casi nunca se sabe: perdía contra cualquier 720p). Sin videos propios
-// para el título, el orden no cambia.
-function preferMine(c, ranked) {
-  const mine = ranked.filter((s) => s.mine);
-  if (!mine.length) return ranked;
-  const nuve = (s) => c.cfg.quickCheckAddons.includes(s.pool?.id);
-  const rest = ranked.filter((s) => !s.mine);
-  // Si otra fuente quedó arriba de Nuve+ (por calidad), el mejor de Nuve+ sube igual: el orden es Nuve+ > Mi fuente
-  const first = rest.findIndex(nuve);
-  if (first > 0) rest.unshift(...rest.splice(first, 1));
-  let at = 0;
-  while (at < rest.length && nuve(rest[at])) at++;
-  return [...rest.slice(0, at), ...mine, ...rest.slice(at)];
-}
-
 // ---------- API pública ----------
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
@@ -419,8 +402,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const list = [...nvItems, ...mine, ...live, ...saved, ...nm, ...npItems, ...tpItems, ...pfItems, ...vapi];
     // NetMirror en el teléfono (app): si se sabe que lo tiene, como una opción más; si no, solo cuando no queda otra
     if (nmExtract && (nmExtract.known || !list.some(isUsable))) list.push(nmExtract);
-    const ranked = preferMine(c, rank(list, codecs, maxq, kbps, uhd, web, type)).filter(isUsable);
-    const usable = [...ranked.filter((s) => s.nuve), ...ranked.filter((s) => !s.nuve)]; // Nuve+ primero
+    const ranked = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
+    // Mi fuente primero (pedido del usuario, 04-11: verlo desde el bucket y dejar Nuve+ de respaldo), sin mirar la
+    // calidad (de un video propio casi nunca se sabe); luego Nuve+ y después el resto. Sin Mi fuente para el título,
+    // Nuve+ sigue yendo primero. Además, un título propio ya no gasta una reproducción de Nuve+ (REGLA 1 y 4).
+    const usable = [...ranked.filter((s) => s.mine), ...ranked.filter((s) => s.nuve), ...ranked.filter((s) => !s.mine && !s.nuve)];
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)

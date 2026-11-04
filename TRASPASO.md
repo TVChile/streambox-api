@@ -184,3 +184,10 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - `PlayerActivity`: botón "Descargar" → diálogo (teléfono / bucket / las dos). Para Nuve+ bloquea si hay otra descarga. `AndroidManifest`: servicio + permisos (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS`).
 - **Probado solo que compila** (APK 1.8.3, versionCode 39): no pude probar la descarga en un teléfono real desde la sesión (no hay emulador, y probar Nuve+ está prohibido por la REGLA 4). Falta que el usuario instale la 1.8.3 y pruebe. Posible pendiente: si el enlace de Nuve+ vence a mitad de una descarga larga, avisa "el enlace venció, vuelve a tocar Descargar" (re-resolver desde el servicio pediría a Nuve+, y eso no se hace).
 - Consumo: el video no pasa por la API (va del CDN/teléfono directo). Nuve+: una descarga = 1 reproducción (0 si reusa el enlace). Subir al bucket: mismos endpoints que /mifuente (2 subpeticiones al abrir, 1 por 50 partes, 1 al cerrar, 1 al asignar).
+
+### 04-11 (5): Mi fuente va primero, Nuve+ de respaldo
+
+- Pedido del usuario: lo subido a los buckets debe verse desde ahí, y Nuve+ pasar a respaldo (antes Nuve+ iba primero).
+- `streams.js` (`autoPlay`): el orden al reproducir ahora es `[Mi fuente, Nuve+, el resto]`. Si el título no tiene Mi fuente, Nuve+ sigue yendo primero (igual que antes). Se quitó `preferMine` (ya no hace falta). Mi fuente sigue sin mirar la calidad.
+- Beneficio extra (REGLA 1 y 4): un título que tienes en tu bucket ya no gasta una reproducción de Nuve+.
+- Probado: el orden con una lista simulada (Mi fuente > Nuve+ > resto; y sin Mi fuente, Nuve+ primero). No se probó contra el play real (requiere un título con Mi fuente y tocaría Nuve+).
