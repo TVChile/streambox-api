@@ -1,0 +1,47 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import android.content.Intent
+import dev.tvchile.app.PlayerActivity
+import org.json.JSONArray
+import org.json.JSONObject
+
+// Arma el "play" igual que la web (public/app/app.js: playNative) y abre el reproductor nativo que ya existe
+// (PlayerActivity). El reproductor hace todo lo demás: pide el enlace a la API, Nuve+ desde la casa, descargar, etc.
+object PlayLauncher {
+    fun playMovie(ctx: Context, d: Api.Details, startSec: Double = 0.0) {
+        val req = base(ctx, d, "/movies/${d.id}", d.title).put("start", startSec)
+        launch(ctx, req)
+    }
+
+    fun playEpisode(ctx: Context, d: Api.Details, season: Int, episode: Int, startSec: Double = 0.0) {
+        val all = d.seasons.flatMap { it.episodes }
+        val ep = all.firstOrNull { it.season == season && it.episode == episode }
+        val label = "${d.title} · T$season:E$episode" + (ep?.title?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
+        val req = base(ctx, d, "/series/${d.id}", label)
+            .put("season", season).put("episode", episode).put("show", d.title).put("start", startSec)
+        // Los episodios desde el actual (como la web): el reproductor pasa solo al siguiente
+        val i = all.indexOfFirst { it.season == season && it.episode == episode }
+        if (i >= 0) {
+            val eps = JSONArray()
+            all.drop(i).take(300).forEach { eps.put(JSONArray().put(it.season).put(it.episode).put(it.title)) }
+            req.put("episodes", eps)
+        }
+        launch(ctx, req)
+    }
+
+    private fun base(ctx: Context, d: Api.Details, path: String, title: String): JSONObject = JSONObject()
+        .put("native", true)
+        .put("api", Api.base())
+        .put("key", Api.key())
+        .put("path", path)
+        .put("title", title)
+        .put("name", d.title)
+        .put("poster", d.poster ?: "")
+        .put("backdrop", d.backdrop ?: "")
+        .put("logo", d.logo ?: "")
+
+    private fun launch(ctx: Context, req: JSONObject) {
+        ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString()))
+    }
+}

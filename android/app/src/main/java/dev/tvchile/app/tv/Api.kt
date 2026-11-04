@@ -1,0 +1,123 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URLEncoder
+import java.net.URL
+
+// Cliente de la API para la app nativa de TV. Pide lo mismo que la web (/v1/home, /v1/catalogs, /v1/search, fichas),
+// así que no gasta nada nuevo: la API ya cachea todo (REGLA 1). La clave de la API es pública (viaja en el config.js
+// de la web): se lee una vez de ahí y se guarda en el equipo, para no tenerla escrita en la app.
+object Api {
+    private const val WEB_URL = dev.tvchile.app.BuildConfig.WEB_URL
+    @Volatile private var base = ""
+    @Volatile private var key = ""
+
+    data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?)
+    data class Row(val title: String, val items: List<Item>)
+    data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?)
+    data class Season(val number: Int, val episodes: List<Episode>)
+    data class Details(
+        val id: String, val type: String, val title: String, val year: Int?,
+        val poster: String?, val backdrop: String?, val logo: String?, val overview: String?,
+        val genres: List<String>, val rating: Double?, val runtime: Int?,
+        val cast: List<String>, val trailer: String?, val seasons: List<Season>,
+    )
+
+    // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
+    suspend fun ensureConfig(ctx: Context) = withContext(Dispatchers.IO) {
+        if (base.isNotEmpty() && key.isNotEmpty()) return@withContext
+        val prefs = ctx.getSharedPreferences("tv", Context.MODE_PRIVATE)
+        base = prefs.getString("apiBase", "") ?: ""
+        key = prefs.getString("apiKey", "") ?: ""
+        try {
+            val cfg = get(WEB_URL.trimEnd('/') + "/config.js")
+            val b = Regex("API_BASE\\s*=\\s*\"([^\"]*)\"").find(cfg)?.groupValues?.get(1)
+            val k = Regex("API_KEY\\s*=\\s*\"([^\"]*)\"").find(cfg)?.groupValues?.get(1)
+            if (!b.isNullOrEmpty()) base = b
+            if (!k.isNullOrEmpty()) key = k
+            prefs.edit().putString("apiBase", base).putString("apiKey", key).apply()
+        } catch (e: Exception) {
+            // Sin red: se usa lo guardado (si lo hay)
+        }
+    }
+
+    fun base() = base
+    fun key() = key
+
+    private fun url(path: String, extra: String = ""): String {
+        val sep = if (path.contains('?')) '&' else '?'
+        return "${base.trimEnd('/')}$path${if (key.isNotEmpty()) "${sep}key=${enc(key)}" else ""}${if (extra.isNotEmpty()) "&$extra" else ""}"
+    }
+
+    suspend fun home(limit: Int = 20): List<Row> = withContext(Dispatchers.IO) {
+        val rows = JSONObject(get(url("/v1/home", "limit=$limit"))).optJSONArray("rows") ?: JSONArray()
+        (0 until rows.length()).mapNotNull { i ->
+            val r = rows.optJSONObject(i) ?: return@mapNotNull null
+            Row(r.optString("title"), items(r.optJSONArray("items")))
+        }.filter { it.items.isNotEmpty() }
+    }
+
+    suspend fun search(q: String, type: String? = null): List<Item> = withContext(Dispatchers.IO) {
+        if (q.trim().length < 2) return@withContext emptyList()
+        val extra = "q=${enc(q)}&limit=40" + (type?.let { "&type=$it" } ?: "")
+        items(JSONObject(get(url("/v1/search", extra))).optJSONArray("results"))
+    }
+
+    suspend fun details(type: String, id: String): Details = withContext(Dispatchers.IO) {
+        val kind = if (type == "series") "series" else "movies"
+        val o = JSONObject(get(url("/v1/$kind/${enc(id)}")))
+        val seasons = o.optJSONArray("seasons")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val s = arr.optJSONObject(i) ?: return@mapNotNull null
+                val eps = s.optJSONArray("episodes") ?: JSONArray()
+                Season(s.optInt("number"), (0 until eps.length()).map { j ->
+                    val e = eps.getJSONObject(j)
+                    Episode(e.optInt("season"), e.optInt("episode"), e.optString("title"),
+                        e.optString("overview").ifEmpty { null }, e.optString("thumbnail").ifEmpty { null })
+                })
+            }
+        } ?: emptyList()
+        Details(
+            o.optString("id"), o.optString("type").ifEmpty { type }, o.optString("title"),
+            o.optInt("year").takeIf { it > 0 }, o.optString("poster").ifEmpty { null },
+            o.optString("backdrop").ifEmpty { null }, o.optString("logo").ifEmpty { null },
+            o.optString("overview").ifEmpty { null },
+            o.optJSONArray("genres")?.let { g -> (0 until g.length()).map { g.getString(it) } } ?: emptyList(),
+            o.optDouble("rating").takeIf { !it.isNaN() && it > 0 }, o.optInt("runtime").takeIf { it > 0 },
+            o.optJSONArray("cast")?.let { c -> (0 until c.length()).map { c.getString(it) } } ?: emptyList(),
+            o.optString("trailer").ifEmpty { null }, seasons,
+        )
+    }
+
+    private fun items(arr: JSONArray?): List<Item> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            if (o.optString("id").isEmpty()) return@mapNotNull null
+            Item(o.optString("id"), o.optString("type").ifEmpty { "movie" }, o.optString("title"),
+                o.optInt("year").takeIf { it > 0 }, o.optString("poster").ifEmpty { null })
+        }
+    }
+
+    private fun get(u: String): String {
+        val c = URL(u).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000
+        c.readTimeout = 25000
+        c.setRequestProperty("Accept", "application/json")
+        return try {
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw java.io.IOException("HTTP $code")
+            text
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+}

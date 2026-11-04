@@ -1487,6 +1487,8 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
             .toString()
+        // App nativa de TV: además de avisar a la web, se guarda el progreso en el equipo para "Continuar viendo"
+        if (req.optBoolean("native")) runCatching { dev.tvchile.app.tv.ContinueWatching.save(this, req, pos, dur) }
     }
 
     override fun onStart() {

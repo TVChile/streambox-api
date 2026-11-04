@@ -191,3 +191,12 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - `streams.js` (`autoPlay`): el orden al reproducir ahora es `[Mi fuente, Nuve+, el resto]`. Si el título no tiene Mi fuente, Nuve+ sigue yendo primero (igual que antes). Se quitó `preferMine` (ya no hace falta). Mi fuente sigue sin mirar la calidad.
 - Beneficio extra (REGLA 1 y 4): un título que tienes en tu bucket ya no gasta una reproducción de Nuve+.
 - Probado: el orden con una lista simulada (Mi fuente > Nuve+ > resto; y sin Mi fuente, Nuve+ primero). No se probó contra el play real (requiere un título con Mi fuente y tocaría Nuve+).
+
+### 04-11 (6): app nativa de TV (Leanback), 1.9.0
+
+- Pedido del usuario: app nativa para TV, máximo rendimiento, Kotlin.
+- Nuevo paquete `tv/` con Leanback (lo más rápido y probado en TV, también en equipos baratos): `TvActivity` (lanzador de TV, `LEANBACK_LAUNCHER`), `HomeFragment` (inicio con filas de `/v1/home` + "Continuar viendo"), `DetailFragment` (ficha + episodios por temporada), `SearchFragment` (`/v1/search`), `Cards.kt` (tarjetas con Glide), `Api.kt` (cliente; clave del config.js público), `ContinueWatching.kt` (progreso en el equipo), `PlayLauncher.kt` (arma el play y abre `PlayerActivity`, que ya hace todo: enlace, Nuve+, descarga).
+- Los celulares/tablets siguen con la web (`MainActivity` es el `LAUNCHER` normal; se le quitó el `LEANBACK_LAUNCHER`). El reproductor nativo se reusa tal cual; se le agregó guardar "Continuar viendo" nativo en `onPause` cuando `req.native=true`.
+- Deps nuevas: `androidx.leanback:leanback:1.0.0`, `com.github.bumptech.glide:glide:4.16.0`.
+- **Probado solo que compila** (APK 1.9.0, versionCode 40): el lanzador de TV es `tv.TvActivity` y el de celular `MainActivity` (verificado con aapt). NO pude probar la interfaz en un TV real desde la sesión (no hay emulador de Android TV). Falta que el usuario instale la 1.9.0 en su TV y pruebe: navegación con el control, foco, carga de imágenes, reproducir, continuar viendo, buscar. Es una primera versión; seguramente haya que afinar.
+- Consumo: usa la misma API que la web (home/search/fichas), todo cacheado. 0 cambios en el Worker.
