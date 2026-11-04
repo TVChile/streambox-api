@@ -23,6 +23,7 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 > - **Como un reproductor normal**: el mismo agente (User-Agent) para la lista, la redirección y el video; el video por una sola conexión (sin trozos en paralelo ni bajados por adelantado); sin bajar más de lo que se mira.
 > - **Sin reproducir para nadie**: tras 3 episodios seguidos sin tocar nada, la app pregunta "¿Sigues viendo?" y no sigue sola.
 > - **Nunca probar contra Nuve+ desde la sesión** (ni un enlace, ni una lista): las pruebas, con fuentes simuladas. Guardar una cuenta (`POST /v1/nuve`) no le pide nada a Nuve+.
+> - **Descargar (app 1.8.3+, `Download.kt`)**: descargar un título de Nuve+ reusa el enlace que ya resolvió el play (0 peticiones nuevas a Nuve+; sus trozos salen del CDN, no de la cuenta), va por una sola conexión y **solo de a uno** (no se puede encolar otra descarga de Nuve+ mientras haya una en marcha). Es una acción del usuario, no automática ni en masa. Vale lo mismo que ver el título: 1 reproducción (0 si el enlace estaba reutilizado).
 > - Cualquier cambio que toque Nuve+ debe decir cuántas peticiones le hace a la cuenta por play (hoy: 2, la lista y la redirección, y 0 si el video está guardado o la cuenta descansa).
 
 ## Límites que hay que proteger

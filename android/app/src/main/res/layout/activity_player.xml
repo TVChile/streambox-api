@@ -252,6 +252,21 @@
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
+                <!-- Descargar el video entero (teléfono y/o bucket) -->
+                <TextView
+                    android:id="@+id/downloadButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/pill_bg"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="14dp"
+                    android:text="Descargar"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
                 <!-- Series: pasa al episodio siguiente (solo si hay uno) -->
                 <TextView
                     android:id="@+id/nextButton"

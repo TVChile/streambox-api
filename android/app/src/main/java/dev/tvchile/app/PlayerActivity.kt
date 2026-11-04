@@ -1,6 +1,10 @@
 package dev.tvchile.app
 
+import android.Manifest
 import android.animation.ValueAnimator
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -24,8 +28,11 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.annotation.OptIn
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -128,6 +135,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var subsList: LinearLayout
     private lateinit var titleView: TextView
     private lateinit var nextButton: TextView
+    private lateinit var downloadButton: TextView
     private lateinit var nextUp: TextView
 
     private var player: ExoPlayer? = null
@@ -166,6 +174,8 @@ class PlayerActivity : ComponentActivity() {
     private var nextDismissed = false // se cerró el aviso del siguiente (quiere ver los créditos)
     private var countdown = 0
     private val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
+    // Permiso para mostrar el aviso de la descarga (Android 13+); si lo niegan, la descarga igual funciona
+    private val askNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     private val ui = Handler(Looper.getMainLooper())
     private val downloads = Executors.newFixedThreadPool(6) // conexiones a la vez para los trozos de un HLS
@@ -260,6 +270,7 @@ class PlayerActivity : ComponentActivity() {
         subsList = findViewById(R.id.subsList)
         titleView = findViewById(R.id.title)
         nextButton = findViewById(R.id.nextButton)
+        downloadButton = findViewById(R.id.downloadButton)
         nextUp = findViewById(R.id.nextUp)
 
         titleView.text = req.optString("title")
@@ -724,6 +735,59 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    // ---------- Descargar el video entero (pedido del usuario, 04-11) ----------
+    // Reusa el enlace que YA está reproduciendo (para Nuve+ no se le pide nada nuevo). De Nuve+, solo de a uno.
+    private fun offerDownload() {
+        setControls(true)
+        val l = link
+        if (l == null) { toast("Espera a que empiece el video para descargarlo."); return }
+        if (l.torrent != null) { toast("Los torrents (Peerflix) no se pueden descargar."); return }
+        val isNuve = l.nuve != null
+        if (isNuve && !DownloadService.canQueueNuve()) {
+            toast("Para cuidar la cuenta, Nuve+ se descarga de a uno: espera a que termine la descarga actual.")
+            return
+        }
+        // Tipo e id del título (del path "/movies/ttXXX" o "/series/ttXXX")
+        val path = req.optString("path")
+        val type = if (path.contains("/series/")) "series" else "movie"
+        val id = path.substringAfterLast('/')
+        if (!Regex("^tt\\d{5,}$").matches(id)) { toast("No puedo identificar el título para descargarlo."); return }
+        val season = req.optInt("season", 0)
+        val episode = req.optInt("episode", 0)
+        val show = req.optString("show").ifEmpty { req.optString("name") }.ifEmpty { req.optString("title") }
+        val fileBase = if (type == "series") "$show T${season}E$episode" else req.optString("name").ifEmpty { req.optString("title") }
+        val label = req.optString("title").ifEmpty { fileBase }
+
+        val opts = arrayOf("Guardar en el teléfono", "Subir a tu fuente (bucket)", "Las dos cosas")
+        AlertDialog.Builder(this)
+            .setTitle("Descargar «$label»")
+            .setItems(opts) { _, which ->
+                val toPhone = which == 0 || which == 2
+                val toBucket = which == 1 || which == 2
+                startDownload(DownloadJob(
+                    jobId = System.currentTimeMillis().toString(),
+                    url = l.url, hls = l.hls, headers = l.headers, ua = l.ua,
+                    fileBase = fileBase, label = label,
+                    toPhone = toPhone, toBucket = toBucket, isNuve = isNuve,
+                    api = req.optString("api"), key = req.optString("key"),
+                    type = type, id = id, title = show, season = season, episode = episode,
+                ))
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun startDownload(job: DownloadJob) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            askNotif.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        DownloadService.enqueue(this, job)
+        toast(if (job.toBucket && !job.toPhone) "Descargando para subir a tu fuente… mira el aviso de arriba." else "Descargando… mira el aviso de arriba.")
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
     private fun keyParam() = req.optString("key").takeIf { it.isNotEmpty() }?.let { "?key=" + URLEncoder.encode(it, "UTF-8") } ?: ""
 
     // null: sin aviso; "": solo el círculo de carga
@@ -822,6 +886,7 @@ class PlayerActivity : ComponentActivity() {
         findViewById<View>(R.id.rewind).setOnClickListener { skip(-SKIP_MS) }
         findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS) }
         tracksButton.setOnClickListener { openPanel() }
+        downloadButton.setOnClickListener { offerDownload() }
         nextButton.setOnClickListener { nextEp()?.let { playEpisode(it) } }
         nextUp.setOnClickListener { autoEpisodes = 0; nextEp()?.let { playEpisode(it) } }
         updateNextButton()
