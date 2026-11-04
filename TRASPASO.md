@@ -154,3 +154,8 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Escribe en español.
 - Quiere una experiencia tipo Netflix: nada de elegir servidor ni calidad; el sistema decide solo.
 - Prioriza la REGLA 1 (`AGENTS.md`): gastar lo mínimo de cada límite y no probar contra las fuentes reales en bucle.
+
+### 04-11: cuenta de respaldo de Nuve+
+
+- El usuario dio otra cuenta de Nuve+ como respaldo. `nuve.js` guarda dos: la principal (`nuve:account`) y el respaldo (`nuve:backup`, `POST /v1/nuve` con `backup: true`). En el play van las dos, primero la principal: si avisa límite, rechaza la cuenta o no lo tiene, la app pasa sola a la siguiente (`attempt`) y usa el respaldo. Funciona con la app 1.8.1, sin APK nueva. `/v1/status` muestra las dos.
+- Consumo: igual de lecturas (una sola lectura de D1 para las dos, cada 5 min por instancia), 1 escritura al guardarla, 0 peticiones del Worker a Nuve+. En la app: si la principal no tiene el título, se le pide también la lista al respaldo (1 petición más, no es una reproducción).
