@@ -167,3 +167,11 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - App 1.8.2 (`Nuve.kt`, `PlayerActivity.kt`): descanso de la cuenta en el equipo + aviso a la API; si Nuve+ no lo tiene, salta el respaldo sin pedírselo; reutiliza el video 2 h por título (si vence, se pide una vez a la misma cuenta); el video de Nuve+ va con el mismo agente que la lista y por una sola conexión (sin `ParallelHttpDataSource` ni trozos por adelantado); "¿Sigues viendo?" tras 3 episodios seguidos sin tocar nada.
 - Falta: que el usuario instale la 1.8.2 (https://tvchile.pages.dev/apk). Con la 1.8.1 la API ya respeta los descansos, pero solo si alguien los avisa (la 1.8.1 no avisa).
 - Consumo: Worker 0 peticiones a Nuve+, 0 lecturas más (el descanso va en la misma consulta), 1 escritura por aviso de límite. App: a Nuve+ 2 peticiones por play como máximo (0 si el video está guardado o la cuenta descansa), antes podían ser 4 (principal + respaldo cuando no lo tiene).
+
+### 04-11 (3): Mi fuente, subir videos y ver el espacio
+
+- Pedido del usuario: en `/mifuente` se podían agregar buckets pero no subirles videos, ni ver cuánto ocupan.
+- `s3.js`: subida por partes (`createMultipart`, `presignParts`, `completeMultipart`, `abortMultipart`) y `deleteObject`; CORS ahora con PUT. Firmas comparadas con botocore (idénticas).
+- `mifuente.js`: acciones `usage`, `deleteFile`, `uploadStart`, `uploadUrls`, `uploadDone`, `uploadAbort`.
+- Página: al abrir un bucket, "Almacenamiento" (usado, archivos, barra contra 10 GB gratis de R2/B2) y "Subir videos" (arrastrar o elegir, carpeta opcional, avance y velocidad, cancelar, reintento por parte). Botón "Borrar del bucket" en cada archivo.
+- Probado en local con un S3 simulado (moto) y Chromium: 70 MB en 3 partes, aparece en la lista, el espacio se actualiza, borrar funciona, sin subidas abiertas. Falta probarlo con un bucket real (los buckets agregados antes reciben el CORS con PUT al empezar la primera subida). En B2 el CORS por S3 puede no funcionar: la página explica cómo ponerlo a mano.

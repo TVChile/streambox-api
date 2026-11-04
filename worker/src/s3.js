@@ -1,6 +1,6 @@
 // Firma de peticiones S3 (AWS Signature V4) para buckets compatibles: Cloudflare R2, Backblaze B2 y cualquier
 // otro con API S3. Sin librerías: WebCrypto del Worker. Lo usa mifuente.js para listar los archivos, configurar
-// CORS y dar enlaces firmados de lectura (el bucket puede seguir privado).
+// CORS, dar enlaces firmados de lectura (el bucket puede seguir privado) y de subida (por partes, desde la página).
 
 const enc = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -56,21 +56,72 @@ const WINDOW = 24 * 3600;
 const VALID = 2 * 24 * 3600; // S3 permite hasta 7 días
 export async function presignGet(b, key, now = Date.now()) {
   const t = Math.floor(now / 1000 / WINDOW) * WINDOW * 1000;
+  return presign(b, 'GET', key, {}, VALID, t);
+}
+
+// Enlace firmado genérico (método, archivo, parámetros extra). kd: llave del día ya calculada (para firmar muchos
+// trozos de una subida sin repetir las 4 HMAC)
+async function presign(b, method, key, extra, expires, t, kd) {
   const date = amzDate(t);
   const day = date.slice(0, 8);
   const path = objectPath(b, key);
   const params = {
+    ...extra,
     'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
     'X-Amz-Credential': `${b.keyId}/${scope(b, day)}`,
     'X-Amz-Date': date,
-    'X-Amz-Expires': VALID,
+    'X-Amz-Expires': expires,
     'X-Amz-SignedHeaders': 'host',
   };
   const query = canonicalQuery(params);
-  const request = ['GET', path, query, `host:${b.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n');
+  const request = [method, path, query, `host:${b.host}\n`, 'host', 'UNSIGNED-PAYLOAD'].join('\n');
   const toSign = ['AWS4-HMAC-SHA256', date, scope(b, day), await sha256(request)].join('\n');
-  const signature = hex(await hmac(await signingKey(b, day), toSign));
+  const signature = hex(await hmac(kd || (await signingKey(b, day)), toSign));
   return `https://${b.host}${path}?${query}&X-Amz-Signature=${signature}`;
+}
+
+// ---------- Subir videos desde el navegador (por partes) ----------
+// El video va del navegador DIRECTO al bucket con enlaces firmados (regla 13b: nunca pasa por la API). La API solo
+// abre la subida (1 subpetición), firma los enlaces de cada parte (0 subpeticiones) y la cierra (1 subpetición).
+// Por partes: aguanta archivos de muchos GB, cortes de red (se reintenta solo la parte) y avanza en paralelo.
+
+export async function createMultipart(b, key, contentType) {
+  const res = await s3Fetch(b, 'POST', { key, query: { uploads: '' }, headers: contentType ? { 'content-type': contentType } : {} });
+  if (!res.ok) throw new Error(await s3Error(res));
+  const id = tag(await res.text(), 'UploadId');
+  if (!id) throw new Error('El bucket no abrió la subida');
+  return id;
+}
+
+// Enlaces firmados (PUT) de las partes from..to. Valen 6 h: si la subida dura más, la página pide otros
+const PART_URL_VALID = 6 * 3600;
+export async function presignParts(b, key, uploadId, from, to) {
+  const t = Date.now();
+  const kd = await signingKey(b, amzDate(t).slice(0, 8));
+  const out = [];
+  for (let n = from; n <= to; n++) out.push(await presign(b, 'PUT', key, { partNumber: n, uploadId }, PART_URL_VALID, t, kd));
+  return out;
+}
+
+export async function completeMultipart(b, key, uploadId, parts) {
+  const xmlEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const body = `<CompleteMultipartUpload>${parts.map(([n, etag]) => `<Part><PartNumber>${n}</PartNumber><ETag>${xmlEsc(etag)}</ETag></Part>`).join('')}</CompleteMultipartUpload>`;
+  const res = await s3Fetch(b, 'POST', { key, query: { uploadId }, body, headers: { 'content-type': 'application/xml' }, timeoutMs: 25000 });
+  const text = await res.text().catch(() => '');
+  // S3 puede responder 200 con un <Error> dentro
+  if (!res.ok || /<Error>/.test(text)) throw new Error(`El bucket no pudo juntar las partes: ${tag(text, 'Code') || `HTTP ${res.status}`}`);
+  return true;
+}
+
+export async function abortMultipart(b, key, uploadId) {
+  const res = await s3Fetch(b, 'DELETE', { key, query: { uploadId } });
+  return res.ok || res.status === 404;
+}
+
+export async function deleteObject(b, key) {
+  const res = await s3Fetch(b, 'DELETE', { key });
+  if (!res.ok && res.status !== 404) throw new Error(await s3Error(res));
+  return true;
 }
 
 // Petición firmada en cabeceras (listar, CORS). 1 subpetición.
@@ -125,7 +176,8 @@ export async function listObjects(b, { token, prefix } = {}) {
 export async function setCors(b, origins) {
   const rule = [
     ...origins.map((o) => `<AllowedOrigin>${o}</AllowedOrigin>`),
-    '<AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader>',
+    // PUT: subir videos desde la página /mifuente (por partes; el navegador lee el ETag de cada una)
+    '<AllowedMethod>GET</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedHeader>*</AllowedHeader>',
     ...['Content-Length', 'Content-Range', 'Content-Type', 'Accept-Ranges', 'ETag'].map((h) => `<ExposeHeader>${h}</ExposeHeader>`),
     '<MaxAgeSeconds>86400</MaxAgeSeconds>',
   ].join('');

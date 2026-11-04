@@ -8,6 +8,8 @@
 // - El bucket puede seguir privado: el play entrega un enlace firmado (s3.js) que vale al menos 1 día. Lleva
 //   firma, así que nunca se guarda en saved_links (regla 12b): no hace falta, el video ya está guardado aquí.
 // - También se puede pegar un enlace de video directo a un título (sin bucket: my_videos con bucket 0).
+// - Desde la página se suben videos al bucket (por partes, del navegador directo al bucket: nunca por la API), se
+//   ve cuánto ocupa (listándolo: 1 subpetición por cada 1000 archivos) y se borran archivos.
 // - REGLA 2: un video se acepta solo si responde con video (1 byte, lightCheck); la verificación del cron lo
 //   vuelve a probar cada 7 días como a las demás fuentes. Sin límite de reproducciones: sirve de respaldo.
 // Consumo: play y verificación, 1 lectura por índice (0 si no hay buckets: la lista vive en memoria 5 min) y
@@ -16,7 +18,7 @@ import { addTitles, cinemetaPage, getDetails } from './catalog.js';
 import { describe } from './streams.js';
 import { isIptv, lightCheck } from './health.js';
 import { setPlayable } from './verify.js';
-import { listObjects, parseEndpoint, presignGet, setCors } from './s3.js';
+import { abortMultipart, completeMultipart, createMultipart, deleteObject, listObjects, parseEndpoint, presignGet, presignParts, setCors } from './s3.js';
 
 export const MIFUENTE_ID = 'mifuente';
 const VIDEO_EXT = /\.(mkv|mp4|m4v|webm|mov|avi|ts|m2ts)$/i;
@@ -368,6 +370,91 @@ const actions = {
       sizeBytes: check.size || null,
       warning: u.protocol === 'http:' ? 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por la API (gasta mucho). Si existe la versión https, mejor usa esa.' : null,
     };
+  },
+
+  // ---------- Almacenamiento ----------
+  // Cuánto ocupa el bucket: lo lista entero (1 subpetición por cada 1000 archivos, tope 40) y suma. Solo al abrirlo
+  async usage(c, body) {
+    const b = await bucketById(c, body.bucket);
+    let bytes = 0, files = 0, videos = 0, videoBytes = 0, token, pages = 0;
+    do {
+      const r = await listObjects(b, { token });
+      for (const f of r.files) {
+        bytes += f.size;
+        files++;
+        if (VIDEO_EXT.test(f.path)) (videos++, (videoBytes += f.size));
+      }
+      token = r.next;
+    } while (token && ++pages < 40);
+    // Lo gratis de cada servicio (para la barra): R2 y B2, 10 GB
+    const free = b.kind === 'r2' || b.kind === 'b2' ? 10e9 : null;
+    return { bytes, files, videos, videoBytes, partial: Boolean(token), free, kind: b.kind };
+  },
+
+  // Borra un archivo del bucket (1 subpetición). Si estaba asignado, se quita y sus títulos se vuelven a verificar
+  async deleteFile(c, body) {
+    const b = await bucketById(c, body.bucket);
+    const path = String(body.path || '');
+    if (!path) throw new Error('Falta el archivo');
+    await deleteObject(b, path);
+    const { results } = await c.db.prepare('SELECT title_key FROM my_videos WHERE bucket = ? AND path = ?').bind(b.id, path).all();
+    if (results.length) {
+      await c.db.prepare('DELETE FROM my_videos WHERE bucket = ? AND path = ?').bind(b.id, path).run();
+      memo.at = 0;
+      await recheck(c, results.map((r) => r.title_key));
+    }
+    return { ok: true, unassigned: results.length };
+  },
+
+  // ---------- Subir videos (del navegador directo al bucket) ----------
+  // Abre la subida por partes. Vuelve a poner CORS (con PUT: los buckets agregados antes solo tenían GET/HEAD).
+  // 2 subpeticiones; 0 lecturas y escrituras de D1 aparte de leer el bucket
+  async uploadStart(c, body) {
+    const b = await bucketById(c, body.bucket);
+    const name = String(body.name || '').split(/[\\/]/).pop().replace(/[\u0000-\u001f]/g, '').trim();
+    if (!VIDEO_EXT.test(name)) throw new Error('Solo videos: .mkv, .mp4, .m4v, .webm, .mov, .avi, .ts o .m2ts');
+    const folder = String(body.folder || '').replace(/\\/g, '/').split('/').map((x) => x.trim()).filter((x) => x && x !== '.' && x !== '..').join('/');
+    const key = (folder ? `${folder}/` : '') + name;
+    if (key.length > 900) throw new Error('El nombre es demasiado largo');
+    const size = Number(body.size) || 0;
+    if (size <= 0) throw new Error('El archivo está vacío');
+    // Partes de 32 MB o más (máximo 10.000 partes por archivo en S3)
+    const partSize = Math.max(32 * 1024 * 1024, Math.ceil(size / 9000 / 1048576) * 1048576);
+    const parts = Math.ceil(size / partSize);
+    let cors = true;
+    try {
+      await setCors(b, corsOrigins(c));
+    } catch (err) {
+      cors = err.message;
+    }
+    const uploadId = await createMultipart(b, key, String(body.type || '') || null);
+    return { key, uploadId, partSize, parts, cors };
+  },
+
+  // Enlaces firmados de las partes (hasta 50 por vez). 0 subpeticiones
+  async uploadUrls(c, body) {
+    const b = await bucketById(c, body.bucket);
+    const from = Math.max(1, Number(body.from) || 1);
+    const to = Math.min(10000, Number(body.to) || from, from + 49);
+    if (!body.key || !body.uploadId) throw new Error('Falta la subida');
+    return { from, urls: await presignParts(b, String(body.key), String(body.uploadId), from, to) };
+  },
+
+  // Junta las partes (1 subpetición). El archivo queda en el bucket, listo para asignarle un título
+  async uploadDone(c, body) {
+    const b = await bucketById(c, body.bucket);
+    const parts = (Array.isArray(body.parts) ? body.parts : []).map(([n, e]) => [Number(n), String(e)]).filter(([n, e]) => n > 0 && e);
+    if (!parts.length) throw new Error('No llegó ninguna parte');
+    parts.sort((x, y) => x[0] - y[0]);
+    await completeMultipart(b, String(body.key), String(body.uploadId), parts);
+    return { ok: true, path: String(body.key) };
+  },
+
+  // Se canceló: el bucket borra las partes ya subidas (si no, ocupan espacio sin verse). 1 subpetición
+  async uploadAbort(c, body) {
+    const b = await bucketById(c, body.bucket);
+    await abortMultipart(b, String(body.key), String(body.uploadId)).catch(() => false);
+    return { ok: true };
   },
 
   async unassign(c, body) {

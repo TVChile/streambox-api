@@ -48,6 +48,14 @@
     .ep-title { font-size: .95rem; }
     .ep .row input { flex: 1; min-width: 180px; }
     .ep-link { color: var(--ok); font-size: .88rem; word-break: break-all; }
+    .meter { height: 10px; background: #23232d; border-radius: 6px; overflow: hidden; margin: 8px 0 4px; }
+    .meter > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
+    .meter.full > div { background: var(--bad); }
+    .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 18px; text-align: center; color: var(--muted); cursor: pointer; }
+    .drop.over { border-color: var(--accent); color: var(--text); }
+    .up { border-top: 1px solid var(--line); padding: 10px 0; }
+    .up .meter { height: 8px; }
+    .sub { background: #0d0d12; border-radius: 12px; padding: 14px; margin: 12px 0; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -98,13 +106,13 @@
         <summary>¿Dónde saco estos datos?</summary>
         <p><b>Cloudflare R2</b></p>
         <ol>
-          <li>Panel de Cloudflare → R2 → crea el bucket y sube tus videos.</li>
+          <li>Panel de Cloudflare → R2 → crea el bucket (los videos los puedes subir después desde esta página).</li>
           <li>R2 → <b>Manage API tokens</b> → <b>Create API token</b>, permiso <b>Object Read &amp; Write</b> (o Admin) sobre ese bucket.</li>
           <li>Copia el <b>Access Key ID</b>, el <b>Secret Access Key</b> y el endpoint <code>https://&lt;id de cuenta&gt;.r2.cloudflarestorage.com</code>.</li>
         </ol>
         <p><b>Backblaze B2</b></p>
         <ol>
-          <li>Crea el bucket (puede ser privado) y sube tus videos.</li>
+          <li>Crea el bucket (puede ser privado). Los videos los puedes subir después desde esta página.</li>
           <li>Application Keys → <b>Add a New Application Key</b> para ese bucket, con lectura y escritura.</li>
           <li>El <b>keyID</b> es el Key ID, el <b>applicationKey</b> es el secreto y el endpoint es el que muestra el bucket (ej. <code>s3.us-west-004.backblazeb2.com</code>).</li>
         </ol>
@@ -119,6 +127,20 @@
           <input id="filter" placeholder="Filtrar por nombre" style="width:200px">
           <select id="show" style="width:auto"><option value="all">Todos</option><option value="todo">Sin asignar</option><option value="done">Asignados</option></select>
         </div>
+      </div>
+      <div class="sub" id="storage">
+        <div class="row" style="justify-content:space-between"><b>Almacenamiento</b><button class="ghost" id="usageBtn" style="padding:4px 10px">Actualizar</button></div>
+        <div class="meter" id="usageBar" hidden><div></div></div>
+        <div class="muted" id="usageText">Calculando…</div>
+      </div>
+      <div class="sub">
+        <b>Subir videos</b>
+        <p class="muted" style="margin:4px 0 10px">Van directo de tu equipo al bucket (no pasan por la API). Archivos grandes se suben por partes: si se corta la red, se reintenta solo esa parte. No cierres esta página hasta que termine.</p>
+        <label for="upFolder" style="margin-top:0">Carpeta dentro del bucket (opcional)</label>
+        <input id="upFolder" placeholder="peliculas" autocomplete="off">
+        <div class="drop" id="drop" style="margin-top:10px">Arrastra aquí tus videos o <u>toca para elegirlos</u><br><span class="muted">MKV, MP4, M4V, WEBM, MOV, AVI, TS</span></div>
+        <input type="file" id="upFile" multiple accept=".mkv,.mp4,.m4v,.webm,.mov,.avi,.ts,.m2ts,video/*" hidden>
+        <div id="uploads"></div>
       </div>
       <div class="msg" id="filesMsg"></div>
       <div id="files"></div>
@@ -175,7 +197,7 @@ async function load() {
 
 function corsText(r) {
   if (r.cors === true) return `CORS listo para ${r.origins.join(', ')}.`;
-  return `No se pudo configurar CORS (${r.cors}).\nSin CORS la web pasa el video por la API (gasta mucho). Ponlo a mano en el panel del bucket: origen ${r.origins.join(', ')}, métodos GET y HEAD, cabeceras permitidas *, y exponer Content-Length, Content-Range y Accept-Ranges. La app de Android no lo necesita.`;
+  return `No se pudo configurar CORS (${r.cors}).\nSin CORS la web pasa el video por la API (gasta mucho). Ponlo a mano en el panel del bucket: origen ${r.origins.join(', ')}, métodos GET, HEAD y PUT (PUT para subir videos desde aquí), cabeceras permitidas *, y exponer Content-Length, Content-Range, Accept-Ranges y ETag. La app de Android no lo necesita.`;
 }
 
 function renderBuckets() {
@@ -191,7 +213,7 @@ function renderBuckets() {
     el.className = 'bucket';
     el.innerHTML = `<div><div><b>${esc(b.name)}</b> <span class="muted">${esc(b.kind.toUpperCase())} · ${esc(b.bucket)}</span></div>
       <div class="muted">${n} video${n === 1 ? '' : 's'} asignado${n === 1 ? '' : 's'}${b.ok ? '' : ' · <span style="color:var(--bad)">no se pueden leer sus claves: quítalo y agrégalo de nuevo</span>'}</div></div>
-      <div class="row"><button data-a="open" ${b.ok ? '' : 'disabled'}>Ver archivos</button><button class="ghost" data-a="cors" ${b.ok ? '' : 'disabled'}>CORS</button><button class="danger" data-a="del">Quitar</button></div>`;
+      <div class="row"><button data-a="open" ${b.ok ? '' : 'disabled'}>Abrir (archivos, subir, espacio)</button><button class="ghost" data-a="cors" ${b.ok ? '' : 'disabled'}>CORS</button><button class="danger" data-a="del">Quitar</button></div>`;
     el.querySelector('[data-a="open"]').onclick = () => openBucket(b);
     el.querySelector('[data-a="cors"]').onclick = async (ev) => {
       ev.target.disabled = true;
@@ -417,7 +439,170 @@ async function openBucket(b) {
   $('#filesTitle').textContent = `Archivos de ${b.name}`;
   $('#files').innerHTML = '';
   $('#filesCard').scrollIntoView({ behavior: 'smooth' });
+  loadUsage();
   await loadMore();
+}
+
+// ---------- Almacenamiento ----------
+// Lo calcula la API listando el bucket (1 petición por cada 1000 archivos): solo al abrirlo o al tocar Actualizar
+async function loadUsage() {
+  const b = current;
+  $('#usageText').textContent = 'Calculando…';
+  $('#usageBar').hidden = true;
+  try {
+    const u = await call('usage', { bucket: b.id });
+    if (current !== b) return;
+    const parts = [`${size(u.bytes)} usados en ${u.files} archivo${u.files === 1 ? '' : 's'} (${u.videos} video${u.videos === 1 ? '' : 's'})`];
+    if (u.partial) parts.push('el bucket es muy grande: la cuenta es de los primeros 40.000 archivos');
+    if (u.free) {
+      const pct = Math.min(100, (u.bytes / u.free) * 100);
+      $('#usageBar').hidden = false;
+      $('#usageBar').classList.toggle('full', pct >= 90);
+      $('#usageBar > div').style.width = `${pct.toFixed(1)}%`;
+      const name = u.kind === 'r2' ? 'Cloudflare R2' : 'Backblaze B2';
+      parts.push(u.bytes <= u.free
+        ? `quedan ${size(u.free - u.bytes)} de los ${size(u.free)} gratis de ${name}`
+        : `pasaste los ${size(u.free)} gratis de ${name}: lo que sobra se cobra`);
+    }
+    $('#usageText').textContent = parts.join(' · ');
+  } catch (e) {
+    $('#usageText').textContent = e.message;
+  }
+}
+$('#usageBtn').onclick = () => current && loadUsage();
+
+// ---------- Subir videos ----------
+// La API abre la subida, firma los enlaces de cada parte y la cierra; el video va del navegador al bucket
+const VIDEO_RE = /\.(mkv|mp4|m4v|webm|mov|avi|ts|m2ts)$/i;
+const PARALLEL = 3; // partes a la vez
+let uploading = 0;
+window.addEventListener('beforeunload', (ev) => { if (uploading) { ev.preventDefault(); ev.returnValue = ''; } });
+
+$('#drop').onclick = () => $('#upFile').click();
+$('#upFile').onchange = () => { for (const f of $('#upFile').files) upload(f); $('#upFile').value = ''; };
+$('#drop').ondragover = (ev) => { ev.preventDefault(); $('#drop').classList.add('over'); };
+$('#drop').ondragleave = () => $('#drop').classList.remove('over');
+$('#drop').ondrop = (ev) => {
+  ev.preventDefault();
+  $('#drop').classList.remove('over');
+  for (const f of ev.dataTransfer.files) upload(f);
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const speed = (bps) => (bps >= 1e6 ? `${(bps / 1e6).toFixed(1)} MB/s` : `${Math.round(bps / 1e3)} KB/s`);
+
+async function upload(file) {
+  const b = current;
+  const el = document.createElement('div');
+  el.className = 'up';
+  el.innerHTML = `<div class="row" style="justify-content:space-between"><span class="file-name">${esc(file.name)}</span><button class="danger" style="padding:4px 10px">Cancelar</button></div>
+    <div class="meter"><div></div></div><div class="msg"></div>`;
+  $('#uploads').append(el);
+  const bar = el.querySelector('.meter > div');
+  const msg = el.querySelector('.msg');
+  const cancelBtn = el.querySelector('button');
+  if (!VIDEO_RE.test(file.name)) {
+    cancelBtn.remove();
+    return say(msg, 'No es un video (MKV, MP4, M4V, WEBM, MOV, AVI o TS).', false);
+  }
+  let job = null;
+  let cancelled = false;
+  const ctrls = new Set();
+  cancelBtn.onclick = async () => {
+    if (!confirm(`¿Cancelar la subida de "${file.name}"?`)) return;
+    cancelled = true;
+    ctrls.forEach((x) => x.abort());
+  };
+  uploading++;
+  try {
+    say(msg, 'Preparando…');
+    job = await call('uploadStart', { bucket: b.id, name: file.name, size: file.size, type: file.type, folder: $('#upFolder').value });
+    const urls = new Map();
+    const etags = [];
+    const done = new Map(); // parte → bytes subidos
+    const started = Date.now();
+    const progress = () => {
+      const sent = [...done.values()].reduce((a, x) => a + x, 0);
+      bar.style.width = `${((sent / file.size) * 100).toFixed(1)}%`;
+      const secs = (Date.now() - started) / 1000;
+      say(msg, `${size(sent)} de ${size(file.size)} · ${secs > 2 ? speed(sent / secs) : ''}`);
+    };
+    // Enlaces firmados de a 50 partes, a medida que hacen falta (valen 6 h)
+    const urlOf = async (n) => {
+      if (!urls.has(n)) {
+        const r = await call('uploadUrls', { bucket: b.id, key: job.key, uploadId: job.uploadId, from: n, to: Math.min(job.parts, n + 49) });
+        r.urls.forEach((u, i) => urls.set(r.from + i, { u, at: Date.now() }));
+      }
+      return urls.get(n).u;
+    };
+    // Una parte con XMLHttpRequest (muestra el avance); 4 intentos con espera creciente si se corta
+    const putPart = async (n) => {
+      const blob = file.slice((n - 1) * job.partSize, Math.min(file.size, n * job.partSize));
+      for (let tries = 0; ; tries++) {
+        if (cancelled) throw new Error('cancelled');
+        const u = urls.get(n);
+        if (u && Date.now() - u.at > 5 * 3600e3) urls.delete(n); // el enlace está por vencer: otro
+        const url = await urlOf(n);
+        try {
+          const etag = await new Promise((resolve, reject) => {
+            const x = new XMLHttpRequest();
+            ctrls.add(x);
+            x.open('PUT', url);
+            x.upload.onprogress = (ev) => { done.set(n, ev.loaded); progress(); };
+            x.onload = () => {
+              ctrls.delete(x);
+              const tag = x.getResponseHeader('ETag');
+              if (x.status >= 200 && x.status < 300 && tag) resolve(tag);
+              else reject(Object.assign(new Error(x.status >= 200 && x.status < 300 ? 'sin ETag' : `HTTP ${x.status}`), { status: x.status, noEtag: !tag }));
+            };
+            x.onerror = () => { ctrls.delete(x); reject(Object.assign(new Error('red'), { status: 0 })); };
+            x.onabort = () => { ctrls.delete(x); reject(new Error('cancelled')); };
+            x.send(blob);
+          });
+          done.set(n, blob.size);
+          progress();
+          return etag;
+        } catch (e) {
+          done.set(n, 0);
+          if (cancelled || e.message === 'cancelled') throw new Error('cancelled');
+          if (tries >= 3) throw e;
+          if (e.status === 403) urls.delete(n); // enlace vencido o rechazado: se pide otro
+          await sleep(2000 * 2 ** tries);
+        }
+      }
+    };
+    let nextPart = 1;
+    const worker = async () => {
+      while (nextPart <= job.parts) {
+        const n = nextPart++;
+        etags.push([n, await putPart(n)]);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, job.parts) }, worker));
+    say(msg, 'Terminando…');
+    const r = await call('uploadDone', { bucket: b.id, key: job.key, uploadId: job.uploadId, parts: etags });
+    bar.style.width = '100%';
+    cancelBtn.remove();
+    say(msg, 'Subido. Ahora asígnale el título (abajo, en la lista).', true);
+    if (current === b) {
+      files = files.filter((f) => f.path !== r.path);
+      files.unshift({ path: r.path, size: file.size });
+      $('#filter').value = '';
+      $('#show').value = 'all';
+      say($('#filesMsg'), '');
+      renderFiles();
+      loadUsage();
+    }
+  } catch (e) {
+    cancelBtn.remove();
+    if (job) call('uploadAbort', { bucket: b.id, key: job.key, uploadId: job.uploadId }).catch(() => {});
+    if (e.message === 'cancelled') say(msg, 'Cancelado.', null);
+    else if (e.status === 0 || e.noEtag) {
+      say(msg, `No se pudo subir: el bucket no deja subir desde esta página (CORS).${job?.cors && job.cors !== true ? `\n${job.cors}` : ''}\nEn el panel del bucket, en CORS, permite el origen ${location.origin} con los métodos GET, HEAD y PUT, cabeceras *, y expón ETag. O sube el video desde el panel del bucket y asígnalo aquí.`, false);
+    } else say(msg, `No se pudo subir: ${e.message}`, false);
+  } finally {
+    uploading--;
+  }
 }
 
 async function loadMore() {
@@ -483,7 +668,7 @@ function fileRow(file, assigned) {
   el.innerHTML = `<div class="file-name">${esc(file.path)}</div>
     <div class="file-meta">${size(file.size)}</div>
     <div class="assigned"></div>
-    <div class="row" style="margin-top:6px"><button class="ghost" data-a="toggle">${assigned.length ? 'Asignar otro' : 'Asignar título'}</button></div>
+    <div class="row" style="margin-top:6px"><button class="ghost" data-a="toggle">${assigned.length ? 'Asignar otro' : 'Asignar título'}</button><button class="danger" data-a="rm">Borrar del bucket</button></div>
     <div data-a="form" hidden>
       <div class="assign">
         <select data-f="type"><option value="movie">Película</option><option value="series">Serie</option></select>
@@ -517,6 +702,22 @@ function fileRow(file, assigned) {
   };
   renderAssigned(assigned);
 
+  q('[data-a="rm"]').onclick = async (ev) => {
+    const n = state.videos.filter((x) => x.bucket === current.id && x.path === file.path).length;
+    if (!confirm(`¿Borrar "${file.path}" del bucket? Se borra el archivo para siempre${n ? ` y deja de estar en la app (${n} título${n === 1 ? '' : 's'})` : ''}.`)) return;
+    ev.target.disabled = true;
+    try {
+      await call('deleteFile', { bucket: current.id, path: file.path });
+      state.videos = state.videos.filter((x) => !(x.bucket === current.id && x.path === file.path));
+      files = files.filter((x) => x !== file);
+      el.remove();
+      renderBuckets();
+      loadUsage();
+    } catch (e) {
+      ev.target.disabled = false;
+      alert(e.message);
+    }
+  };
   const form = q('[data-a="form"]');
   q('[data-f="type"]').value = g.type;
   q('[data-f="q"]').value = g.q;
