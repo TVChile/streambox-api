@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+        <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <ImageView android:id="@+id/backdrop" android:layout_width="match_parent" android:layout_height="220dp"
+                android:background="#15151D" android:scaleType="centerCrop" android:contentDescription="@null"/>
+            <ImageButton android:id="@+id/back" android:layout_width="48dp" android:layout_height="48dp"
+                android:layout_margin="12dp" android:background="@drawable/btn_bg" android:padding="12dp"
+                android:src="@drawable/ic_back" android:scaleType="fitCenter" android:contentDescription="Volver"/>
+        </FrameLayout>
+        <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp" android:paddingTop="14dp" android:text="" android:textColor="#FFFFFF" android:textSize="24sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/meta" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp" android:paddingTop="4dp" android:text="" android:textColor="#A3A3B2" android:textSize="14sp"/>
+        <LinearLayout android:id="@+id/buttons" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:paddingHorizontal="16dp" android:paddingTop="14dp"/>
+        <TextView android:id="@+id/overview" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp" android:paddingTop="14dp" android:text="" android:textColor="#D0D0D8" android:textSize="15sp" android:lineSpacingMultiplier="1.2"/>
+        <LinearLayout android:id="@+id/seasons" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingTop="10dp" android:paddingBottom="20dp"/>
+    </LinearLayout>
+</ScrollView>

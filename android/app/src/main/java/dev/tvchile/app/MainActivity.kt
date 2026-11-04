@@ -1,83 +1,87 @@
 package dev.tvchile.app
 
-import android.annotation.SuppressLint
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
-import android.webkit.JavascriptInterface
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.view.View
+import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedCallback
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import dev.tvchile.app.phone.Card
+import dev.tvchile.app.phone.PhoneDetailActivity
+import dev.tvchile.app.phone.PhoneSearchActivity
+import dev.tvchile.app.phone.RowModel
+import dev.tvchile.app.phone.RowsAdapter
+import dev.tvchile.app.tv.Api
+import dev.tvchile.app.tv.ContinueWatching
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 
-// La app es la web de TV Chile (catálogo, búsqueda, fichas: lo mismo que en el navegador y se actualiza sola)
-// con el reproductor nativo (PlayerActivity): la web le pasa el play por el puente "TVChileAndroid".
+// Inicio del celular: interfaz NATIVA (RecyclerView, nada de WebView). Mismas listas que la web (/v1/home) y
+// "Continuar viendo" del equipo. Reusa el reproductor nativo y la app de TV comparten Api/PlayLauncher.
 class MainActivity : ComponentActivity() {
-    private lateinit var web: WebView
+    private val adapter = RowsAdapter { card -> openDetail(card.type, card.id) }
+    private lateinit var loading: ProgressBar
+    private lateinit var empty: TextView
+    private var homeRows: List<RowModel> = emptyList()
+    private var loaded = false
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        web = WebView(this).apply {
-            setBackgroundColor(Color.BLACK)
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.userAgentString = settings.userAgentString + " TVChileApp/" + BuildConfig.VERSION_NAME
-            addJavascriptInterface(WebBridge(this@MainActivity), "TVChileAndroid")
-            webViewClient = object : WebViewClient() {
-                // Los enlaces a otros sitios se abren afuera; la web de TV Chile, aquí
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                    val url = request.url
-                    if (url.host == android.net.Uri.parse(BuildConfig.WEB_URL).host) return false
-                    runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)) }
-                    return true
-                }
-            }
+        setContentView(R.layout.activity_main)
+        loading = findViewById(R.id.loading)
+        empty = findViewById(R.id.empty)
+        findViewById<RecyclerView>(R.id.rows).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = this@MainActivity.adapter
+            setHasFixedSize(true)
         }
-        setContentView(web)
-        // NetMirror: resuelve la URL de la API /newtv/ en segundo plano (así el play no espera)
+        findViewById<View>(R.id.searchBtn).setOnClickListener {
+            startActivity(Intent(this, PhoneSearchActivity::class.java))
+        }
+        // NetMirror: prepara su URL en segundo plano (así el play no espera), igual que antes
         NetMirror.init(this)
         NetMirror.warmUp()
-        if (savedInstanceState != null) web.restoreState(savedInstanceState) else web.loadUrl(BuildConfig.WEB_URL)
-
-        // Atrás: lo maneja la web (cierra la ficha, la búsqueda…); en el inicio, sale de la app
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack() else finish()
-            }
-        })
+        load()
     }
 
-    // Al volver del reproductor: la web guarda dónde quedó (fila "Continuar viendo")
     override fun onResume() {
         super.onResume()
-        PlayerActivity.pendingProgress?.let { web.evaluateJavascript("(function(o){window.onNativeProgress&&window.onNativeProgress(o.pos,o.dur,o)})($it)", null) }
-        PlayerActivity.pendingProgress = null
+        if (loaded) render() // al volver del reproductor, refresca "Continuar viendo"
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        web.saveState(outState)
+    private fun openDetail(type: String, id: String) {
+        startActivity(Intent(this, PhoneDetailActivity::class.java).putExtra("type", type).putExtra("id", id))
     }
 
-    override fun onDestroy() {
-        web.destroy()
-        super.onDestroy()
-    }
-}
-
-// Lo que la web puede pedirle a la app
-class WebBridge(private val activity: MainActivity) {
-    @JavascriptInterface
-    fun version(): String = BuildConfig.VERSION_NAME
-
-    // json: { api, key, path, season?, episode?, title, disabled?, start? } (ver play() en public/app/app.js)
-    @JavascriptInterface
-    fun play(json: String) {
-        activity.runOnUiThread {
-            activity.startActivity(Intent(activity, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, json))
+    private fun load() {
+        loading.visibility = View.VISIBLE
+        lifecycleScope.launch {
+            Api.ensureConfig(this@MainActivity)
+            homeRows = try { Api.home(20).map { RowModel(it.title, it.items.map { i -> Card(i.id, i.type, i.title, i.year?.toString(), i.poster, false) }) } }
+            catch (e: Exception) { emptyList() }
+            loaded = true
+            loading.visibility = View.GONE
+            render()
+            if (homeRows.isEmpty()) {
+                empty.text = "No se pudo cargar. Revisa tu internet y vuelve a entrar."
+                empty.visibility = View.VISIBLE
+            } else empty.visibility = View.GONE
         }
+    }
+
+    private fun render() {
+        val cw = ContinueWatching.load(this).map { cwCard(it) }
+        val rows = if (cw.isNotEmpty()) listOf(RowModel("Continuar viendo", cw)) + homeRows else homeRows
+        adapter.submit(rows)
+    }
+
+    private fun cwCard(o: JSONObject): Card {
+        val type = o.optString("type")
+        val sub = if (type == "series") "T${o.optInt("season")}:E${o.optInt("episode")}" else "Continuar"
+        val img = o.optString("backdrop").ifEmpty { o.optString("poster") }.ifEmpty { null }
+        return Card(o.optString("id"), type, o.optString("title"), sub, img, true)
     }
 }

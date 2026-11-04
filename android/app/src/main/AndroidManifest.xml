@@ -27,7 +27,20 @@
             </intent-filter>
         </activity>
 
-        <!-- App nativa de TV (Leanback): el lanzador en televisores. Los celulares siguen abriendo MainActivity (web) -->
+        <!-- Pantallas nativas del celular (táctil). MainActivity (arriba) es el inicio -->
+        <activity
+            android:name=".phone.PhoneDetailActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.TVChile" />
+        <activity
+            android:name=".phone.PhoneSearchActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.TVChile"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- App nativa de TV (Leanback): el lanzador en televisores. Los celulares abren la app nativa (MainActivity) -->
         <activity
             android:name=".tv.TvActivity"
             android:banner="@drawable/banner"

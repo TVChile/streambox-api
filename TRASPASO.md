@@ -200,3 +200,12 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Deps nuevas: `androidx.leanback:leanback:1.0.0`, `com.github.bumptech.glide:glide:4.16.0`.
 - **Probado solo que compila** (APK 1.9.0, versionCode 40): el lanzador de TV es `tv.TvActivity` y el de celular `MainActivity` (verificado con aapt). NO pude probar la interfaz en un TV real desde la sesión (no hay emulador de Android TV). Falta que el usuario instale la 1.9.0 en su TV y pruebe: navegación con el control, foco, carga de imágenes, reproducir, continuar viendo, buscar. Es una primera versión; seguramente haya que afinar.
 - Consumo: usa la misma API que la web (home/search/fichas), todo cacheado. 0 cambios en el Worker.
+
+### 04-11 (7): el celular también nativo (app 1.9.1, sin WebView)
+
+- Pedido del usuario: que la app sea 100% nativa, nada web, también en celular.
+- `MainActivity` ya NO es un WebView: es la interfaz nativa del celular (paquete `phone/`): `MainActivity` (inicio con filas de `/v1/home` + "Continuar viendo", RecyclerView), `PhoneDetailActivity` (ficha táctil: datos, Reproducir/Continuar/Tráiler, episodios por temporada), `PhoneSearchActivity` (buscar, cuadrícula), `Adapters.kt` (tarjetas con Glide). Se quitó el `WebBridge`/WebView.
+- Comparte con la app de TV: `tv/Api.kt`, `tv/ContinueWatching.kt`, `tv/PlayLauncher.kt`, `PlayerActivity`. Dep nueva: `androidx.recyclerview:recyclerview:1.3.2`.
+- La web (`public/app/`) sigue publicada para navegadores (PC); la app ya no la carga.
+- **Probado solo que compila** (APK 1.9.1, versionCode 41; lanzador de celular = `MainActivity` nativa, de TV = `tv.TvActivity`). NO pude probar la interfaz en un teléfono real desde la sesión. Falta que el usuario instale la 1.9.1 y pruebe: inicio, buscar, ficha, reproducir, continuar viendo, descargar. Es primera versión; seguramente haya que afinar (p.ej. no hay selección de tipo de dispositivo ni "ver todo" por catálogo todavía; se pueden agregar si hacen falta).
+- Consumo: misma API que la web (todo cacheado), 0 cambios en el Worker.

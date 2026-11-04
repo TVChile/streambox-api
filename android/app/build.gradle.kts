@@ -16,8 +16,8 @@ android {
         applicationId = "dev.tvchile.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 40
-        versionName = "1.9.0"
+        versionCode = 41
+        versionName = "1.9.1"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
     }
@@ -66,6 +66,8 @@ dependencies {
     // App nativa de TV (tv/): Leanback (máximo rendimiento en TV, también en equipos baratos) + Glide para las imágenes
     implementation("androidx.leanback:leanback:1.0.0")
     implementation("com.github.bumptech.glide:glide:4.16.0")
+    // Interfaz nativa del celular (phone/): listas con RecyclerView
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
     // Peerflix (Torrent.kt): motor de torrents libtorrent. Solo ARM (celulares y TV); los x86 casi no existen
     val libtorrent = "2.1.0-39"
     implementation("org.libtorrent4j:libtorrent4j:$libtorrent")
