@@ -34,7 +34,8 @@
     .file-meta { color: var(--muted); font-size: .88rem; }
     .assigned { color: var(--ok); font-size: .92rem; }
     .assign { display: grid; grid-template-columns: 130px 1fr 70px 70px auto; gap: 8px; margin-top: 8px; }
-    @media (max-width: 600px) { .assign { grid-template-columns: 1fr 1fr; } }
+    .assign.movie { grid-template-columns: 130px 1fr auto; }
+    @media (max-width: 600px) { .assign, .assign.movie { grid-template-columns: 1fr 1fr; } }
     .results { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 2px; }
     .result { flex: 0 0 96px; background: #0d0d12; border: 2px solid transparent; border-radius: 10px; padding: 4px; cursor: pointer; text-align: center; font-size: .8rem; }
     .result.sel { border-color: var(--accent); }
@@ -135,7 +136,7 @@
       </div>
       <div class="sub">
         <b>Subir videos</b>
-        <p class="muted" style="margin:4px 0 10px">Van directo de tu equipo al bucket (no pasan por la API). Archivos grandes se suben por partes: si se corta la red, se reintenta solo esa parte. No cierres esta página hasta que termine.</p>
+        <p class="muted" style="margin:4px 0 10px">Elige el video, dinos a qué película o capítulo corresponde y se sube y queda en la app. Van directo de tu equipo al bucket (no pasan por la API). Archivos grandes se suben por partes: si se corta la red, se reintenta solo esa parte. No cierres esta página hasta que termine.</p>
         <label for="upFolder" style="margin-top:0">Carpeta dentro del bucket (opcional)</label>
         <input id="upFolder" placeholder="peliculas" autocomplete="off">
         <div class="drop" id="drop" style="margin-top:10px">Arrastra aquí tus videos o <u>toca para elegirlos</u><br><span class="muted">MKV, MP4, M4V, WEBM, MOV, AVI, TS</span></div>
@@ -261,6 +262,9 @@ function renderLinks() {
   }
 }
 
+// Búsquedas ya hechas (varios capítulos de una misma serie buscan lo mismo: una sola petición)
+const findCache = new Map();
+
 // Buscador de títulos (Cinemeta): tarjetas con portada; al tocar una queda elegida
 function picker(root, results, msg, onChange) {
   const q = (s) => root.querySelector(s);
@@ -270,6 +274,7 @@ function picker(root, results, msg, onChange) {
   const sync = () => {
     const s = type.value === 'series';
     for (const f of ['season', 'episode']) if (q(`[data-f="${f}"]`)) q(`[data-f="${f}"]`).hidden = !s;
+    if (q('[data-f="season"]')) root.classList.toggle('movie', !s); // sin temporada y episodio: el botón no se corta
   };
   sync();
   type.onchange = () => { sync(); results.innerHTML = ''; set(null); };
@@ -277,7 +282,9 @@ function picker(root, results, msg, onChange) {
     say(msg, 'Buscando…');
     set(null);
     try {
-      const { results: found } = await call('find', { q: q('[data-f="q"]').value, type: type.value });
+      const k = `${type.value}|${q('[data-f="q"]').value.trim().toLowerCase()}`;
+      if (!findCache.has(k)) findCache.set(k, call('find', { q: q('[data-f="q"]').value, type: type.value }).catch((e) => { findCache.delete(k); throw e; }));
+      const { results: found } = await findCache.get(k);
       results.innerHTML = '';
       say(msg, found.length ? 'Toca el título correcto.' : 'No encontré nada: prueba con otro nombre o pega el id de IMDb (tt…).');
       for (const r of found) {
@@ -479,32 +486,75 @@ let uploading = 0;
 window.addEventListener('beforeunload', (ev) => { if (uploading) { ev.preventDefault(); ev.returnValue = ''; } });
 
 $('#drop').onclick = () => $('#upFile').click();
-$('#upFile').onchange = () => { for (const f of $('#upFile').files) upload(f); $('#upFile').value = ''; };
+$('#upFile').onchange = () => { for (const f of $('#upFile').files) prepare(f); $('#upFile').value = ''; };
 $('#drop').ondragover = (ev) => { ev.preventDefault(); $('#drop').classList.add('over'); };
 $('#drop').ondragleave = () => $('#drop').classList.remove('over');
 $('#drop').ondrop = (ev) => {
   ev.preventDefault();
   $('#drop').classList.remove('over');
-  for (const f of ev.dataTransfer.files) upload(f);
+  for (const f of ev.dataTransfer.files) prepare(f);
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const speed = (bps) => (bps >= 1e6 ? `${(bps / 1e6).toFixed(1)} MB/s` : `${Math.round(bps / 1e3)} KB/s`);
 
-async function upload(file) {
-  const b = current;
+// Antes de subir se pregunta qué película o episodio es (pedido del usuario): el buscador viene relleno con lo que
+// se adivina del nombre del archivo ("Serie S01E02.mkv"). Al terminar la subida se asigna sola
+function prepare(file) {
   const el = document.createElement('div');
   el.className = 'up';
-  el.innerHTML = `<div class="row" style="justify-content:space-between"><span class="file-name">${esc(file.name)}</span><button class="danger" style="padding:4px 10px">Cancelar</button></div>
-    <div class="meter"><div></div></div><div class="msg"></div>`;
+  el.innerHTML = `<div class="row" style="justify-content:space-between"><span class="file-name">${esc(file.name)}</span><span class="muted">${size(file.size)}</span></div>
+    <div data-a="ask">
+      <div class="muted" style="margin-top:4px">¿A qué película o serie corresponde?</div>
+      <div class="assign">
+        <select data-f="type"><option value="movie">Película</option><option value="series">Serie</option></select>
+        <input data-f="q" placeholder="Nombre o id de IMDb (tt…)">
+        <input data-f="season" type="number" min="0" placeholder="Temp.">
+        <input data-f="episode" type="number" min="1" placeholder="Ep.">
+        <button data-a="find">Buscar</button>
+      </div>
+      <div class="results"></div>
+      <div class="row" style="margin-top:8px"><button data-a="go" disabled>Subir</button><button class="ghost" data-a="drop">Quitar</button></div>
+    </div>
+    <div class="row" data-a="run" hidden style="justify-content:flex-end"><button class="danger" style="padding:4px 10px">Cancelar</button></div>
+    <div class="meter" hidden><div></div></div><div class="msg"></div>`;
   $('#uploads').append(el);
-  const bar = el.querySelector('.meter > div');
-  const msg = el.querySelector('.msg');
-  const cancelBtn = el.querySelector('button');
+  const q = (x) => el.querySelector(x);
+  const msg = q('.msg');
   if (!VIDEO_RE.test(file.name)) {
-    cancelBtn.remove();
+    q('[data-a="ask"]').hidden = true;
     return say(msg, 'No es un video (MKV, MP4, M4V, WEBM, MOV, AVI o TS).', false);
   }
+  const g = guess(file.name);
+  q('[data-f="type"]').value = g.type;
+  q('[data-f="q"]').value = g.q;
+  q('[data-f="season"]').value = g.season;
+  q('[data-f="episode"]').value = g.episode;
+  const pick = picker(q('.assign'), q('.results'), msg, (r) => { q('[data-a="go"]').disabled = !r; });
+  pick.find();
+  q('[data-a="drop"]').onclick = () => el.remove();
+  q('[data-a="go"]').onclick = () => {
+    const chosen = pick.chosen;
+    const d = pick.data();
+    if (!chosen) return;
+    if (d.type === 'series' && (!(Number(d.season) >= 0) || d.season === '' || !(Number(d.episode) >= 1))) {
+      return say(msg, 'Escribe la temporada y el episodio.', false);
+    }
+    const meta = { ...d, id: chosen.id, title: chosen.title, year: chosen.year, poster: chosen.poster };
+    q('[data-a="ask"]').hidden = true;
+    q('[data-a="run"]').hidden = false;
+    q('.meter').hidden = false;
+    const label = `${chosen.title}${d.type === 'series' ? ` · T${d.season} E${d.episode}` : ''}`;
+    q('.file-name').textContent = `${file.name} → ${label}`;
+    upload(file, el, meta, label);
+  };
+}
+
+async function upload(file, el, meta, label) {
+  const b = current;
+  const bar = el.querySelector('.meter > div');
+  const msg = el.querySelector('.msg');
+  const cancelBtn = el.querySelector('[data-a="run"] button');
   let job = null;
   let cancelled = false;
   const ctrls = new Set();
@@ -583,7 +633,17 @@ async function upload(file) {
     const r = await call('uploadDone', { bucket: b.id, key: job.key, uploadId: job.uploadId, parts: etags });
     bar.style.width = '100%';
     cancelBtn.remove();
-    say(msg, 'Subido. Ahora asígnale el título (abajo, en la lista).', true);
+    // Se asigna sola al título elegido (la API prueba que responda como video: 1 byte)
+    say(msg, 'Subido. Asignando…');
+    try {
+      const a = await call('assign', { ...meta, bucket: b.id, path: r.path });
+      state.videos = state.videos.filter((v) => !(v.title_key === a.titleKey && v.bucket === b.id && v.path === r.path));
+      state.videos.push({ title_key: a.titleKey, bucket: b.id, path: r.path, name: meta.title });
+      renderBuckets();
+      say(msg, `Listo: subido y asignado a ${label}. Ya aparece en la app.`, true);
+    } catch (e) {
+      say(msg, `Subido, pero no se pudo asignar: ${e.message}\nAsígnalo a mano abajo, en la lista.`, false);
+    }
     if (current === b) {
       files = files.filter((f) => f.path !== r.path);
       files.unshift({ path: r.path, size: file.size });
