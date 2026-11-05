@@ -18,7 +18,7 @@ Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 
 ## Marca blanca
 
-- La app no tiene nombre de marca ni logo en ningún lado que vea el usuario: la web (título "Películas y Series", sin logo ni favicon), la app de Android (nombre "Películas y Series", icono y banner neutros: triángulo de reproducir), la extensión ("Extensión del reproductor") y las páginas `/apk` y `/extension` (archivos `app.apk` y `extension.zip`). No volver a poner "TV Chile" ni "StreamBox" en textos visibles. Los nombres internos (paquete `dev.tvchile.app`, `TVChileAndroid`, mensajes `tvchile-ext`) se quedan: cambiarlos rompe la actualización de la app y la extensión.
+- La app no tiene nombre de marca ni logo en ningún lado que vea el usuario: la web (título "Películas y Series", sin logo ni favicon), la app de Android (nombre "Películas y Series", icono y banner neutros: triángulo de reproducir), la extensión ("Extensión del reproductor") y las páginas `/apk` y `/extension` (archivos `app.apk` y `extension.zip`). No volver a poner "TV Chile" ni "StreamBox" en textos visibles. Los nombres internos (`TVChileAndroid`, mensajes `tvchile-ext`, el `namespace` y las carpetas `dev.tvchile.app` del código) se quedan. **El nombre interno de la app (`applicationId`) es `cl.tvchile` desde la 1.9.29** (pedido del usuario, 05-11: que se instalara como app nueva y no como actualización de la vieja `dev.tvchile.app`). No volver a cambiarlo: cada cambio la instala como otra app y se pierden en el equipo "Continuar viendo", el último canal en vivo y el ajuste de dispositivo.
 
 ## Legibilidad (la usa gente mayor)
 

@@ -13,11 +13,11 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "dev.tvchile.app"
+        applicationId = "cl.tvchile" // 1.9.29+: nombre interno nuevo (pedido del usuario): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 68
-        versionName = "1.9.28"
+        versionCode = 69
+        versionName = "1.9.29"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
     }
