@@ -259,3 +259,9 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - El usuario (foto de xuper): que la versión de TV se vea igual en el celular. Faltaba que al elegir "TV" en Ajustes en un celular la pantalla se pusiera horizontal.
 - Se agregó `android:screenOrientation="sensorLandscape"` a las 4 activities de la interfaz de TV (`tv.TvActivity`, `tv.LiveActivity`, `tv.DetailActivity`, `tv.SearchActivity`). Así, en modo TV (Ajustes → TV) en un celular, se ve apaisado y con el mismo layout que en la TV. La interfaz del celular (MainActivity y PhoneLiveActivity) sigue vertical.
 - Probado: compila (APK 1.9.6, versionCode 46). Falta que el usuario ponga el celular en modo TV (Ajustes → TV) y confirme que se ve apaisado igual que la TV.
+
+### 05-11 (6): la interfaz de TV se escala para caber (1.9.7)
+
+- El usuario: no basta con girar a horizontal; la interfaz de TV (medidas fijas en dp de TV, alto 540) no cabe en un celular (apaisado tiene menos alto). Que se escale para entrar, como xuper / como el zoom de Nuvio en la web.
+- `TvScale.kt` (`tvScaledContext`): en las activities de la interfaz de TV se ajusta la densidad (vía `attachBaseContext` + `createConfigurationContext`) para que el ALTO de la pantalla valga siempre 540 dp. Así todo el layout de TV se escala solo para caber, idéntico a la TV. Solo afecta a las pantallas de TV (no a la interfaz del celular). En una TV 1080p (ya 540 dp) no cambia nada.
+- Probado: compila (APK 1.9.7, versionCode 47). Falta que el usuario pruebe en el celular en modo TV y confirme que ahora entra bien, igual que en la TV.

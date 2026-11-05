@@ -24,6 +24,8 @@ import kotlinx.coroutines.launch
 // "En vivo" (EPG) en la TV: hero con la imagen del canal + "ESTÁS VIENDO" + nombre, chips de categoría y la lista
 // de canales ("AHORA"). Al elegir un canal se reproduce su m3u8 directo (PlayLauncher.playLive).
 class LiveActivity : FragmentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
+
     private lateinit var list: RecyclerView
     private lateinit var loading: ProgressBar
     private lateinit var heroArt: ImageView

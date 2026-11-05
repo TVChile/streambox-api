@@ -22,6 +22,8 @@ import kotlinx.coroutines.launch
 // Ficha de la TV, estilo Nuvio: fondo grande, logo/título a la izquierda, botones redondeados (con foco), temporadas
 // en chips y lista de episodios.
 class DetailActivity : FragmentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
+
     private lateinit var detail: Api.Details
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
 
 // Búsqueda de la TV (Nuvio): campo arriba + cuadrícula de pósters con foco azul.
 class SearchActivity : FragmentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
+
     private var job: Job? = null
     private lateinit var results: RecyclerView
     private lateinit var hint: TextView

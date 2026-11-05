@@ -26,6 +26,8 @@ import org.json.JSONObject
 // Inicio de la TV, idéntico a Nuvio (hecho a mano, sin Leanback): menú lateral de iconos que se abre, fondo del
 // título enfocado arriba a la derecha, info a la izquierda y filas ancladas abajo. Foco azul.
 class TvActivity : FragmentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
+
     private val adapter = TvRowsAdapter(
         onFocus = { c -> showHero(c) },
         onClick = { c -> openDetail(c.type, c.id) },
