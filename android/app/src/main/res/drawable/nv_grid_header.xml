@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Franja de los títulos de la parrilla de En vivo (AHORA / A CONTINUACIÓN) -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#121418"/>
-    <corners android:radius="8dp"/>
-</shape>

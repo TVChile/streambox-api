@@ -21,12 +21,12 @@
             <LinearLayout android:id="@+id/chips" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
         </HorizontalScrollView>
 
-        <!-- Títulos de la parrilla en MAYÚSCULAS sobre una franja propia (pedido del usuario; sin "Canal") -->
+        <!-- Títulos de la parrilla en MAYÚSCULAS sobre el negro del fondo; AHORA en el azul activo (pedido del usuario; sin "Canal") -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
             android:layout_marginStart="16dp" android:layout_marginEnd="40dp" android:layout_marginTop="10dp" android:layout_marginBottom="6dp"
-            android:paddingVertical="8dp" android:background="@drawable/nv_grid_header">
+            android:paddingVertical="4dp">
             <View android:layout_width="153dp" android:layout_height="1dp"/>
-            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="AHORA" android:textColor="#C8CCD6" android:textSize="16sp" android:textStyle="bold" android:letterSpacing="0.1" android:paddingStart="18dp"/>
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="AHORA" android:textColor="@color/nv_accent" android:textSize="16sp" android:textStyle="bold" android:letterSpacing="0.1" android:paddingStart="18dp"/>
             <View android:layout_width="3dp" android:layout_height="1dp"/>
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="A CONTINUACIÓN" android:textColor="#C8CCD6" android:textSize="16sp" android:textStyle="bold" android:letterSpacing="0.1" android:paddingStart="18dp"/>
         </LinearLayout>
