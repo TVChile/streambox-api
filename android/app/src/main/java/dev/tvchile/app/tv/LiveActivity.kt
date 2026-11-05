@@ -65,7 +65,14 @@ class LiveActivity : FragmentActivity() {
     private lateinit var sidebar: View
     private lateinit var heroLabel: TextView
     private val ui = Handler(Looper.getMainLooper())
-    private val hideZap = Runnable { findViewById<View>(R.id.zap).visibility = View.GONE }
+    // La franja sale bajando y desvaneciéndose (acelera al irse)
+    private val hideZap = Runnable {
+        val z = findViewById<View>(R.id.zap)
+        if (z.visibility != View.VISIBLE) return@Runnable
+        z.animate().alpha(0f).translationY(dp(28).toFloat()).scaleX(0.985f).scaleY(0.985f).setDuration(260)
+            .setInterpolator(android.view.animation.AccelerateInterpolator(1.6f))
+            .withEndAction { z.visibility = View.GONE }.start()
+    }
     private var digits = ""
     private val goDigits = Runnable { jumpTo(digits); digits = "" }
 
@@ -251,7 +258,7 @@ class LiveActivity : FragmentActivity() {
         guide.visibility = if (show) View.VISIBLE else View.GONE
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
-            ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).visibility = View.GONE
+            ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).apply { animate().cancel(); visibility = View.GONE }
             (list.adapter as? LiveAdapter)?.let { a ->
                 a.indexOf(playing)?.let { selected = it }
                 a.notifyDataSetChanged()
@@ -293,7 +300,14 @@ class LiveActivity : FragmentActivity() {
             bar.layoutParams = bar.layoutParams.apply { width = x }
             now.translationX = x.toFloat()
         }
-        box.visibility = View.VISIBLE
+        // Entra subiendo suave desde abajo mientras aparece (frena al llegar). Si ya estaba, se queda donde está
+        if (box.visibility != View.VISIBLE || box.alpha < 1f) {
+            if (box.visibility != View.VISIBLE) { box.alpha = 0f; box.translationY = dp(28).toFloat(); box.scaleX = 0.985f; box.scaleY = 0.985f }
+            box.visibility = View.VISIBLE
+            box.animate().cancel()
+            box.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(380)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).withEndAction(null).start()
+        }
         ui.removeCallbacks(hideZap); ui.postDelayed(hideZap, 4000)
     }
 
