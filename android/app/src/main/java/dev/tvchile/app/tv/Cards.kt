@@ -22,7 +22,7 @@ class CardPresenter : Presenter() {
         val card = ImageCardView(parent.context).apply {
             isFocusable = true
             isFocusableInTouchMode = true
-            setMainImageDimensions(dp(parent, 150), dp(parent, 225))
+            setMainImageDimensions(dp(parent, 126), dp(parent, 189))
             mainImageView.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
         }
         return ViewHolder(card)

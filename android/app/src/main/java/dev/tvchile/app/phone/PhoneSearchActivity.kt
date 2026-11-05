@@ -17,11 +17,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// Búsqueda táctil: campo de texto + resultados en cuadrícula. Usa /v1/search, igual que la web.
+// Búsqueda del celular (Nuvio): campo arriba + cuadrícula de pósters.
 class PhoneSearchActivity : ComponentActivity() {
     private var job: Job? = null
     private lateinit var results: RecyclerView
     private lateinit var hint: TextView
+    private var span = 3
+    private var gridWidth = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,7 +31,9 @@ class PhoneSearchActivity : ComponentActivity() {
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         hint = findViewById(R.id.hint)
         results = findViewById(R.id.results)
-        val span = (resources.displayMetrics.widthPixels / dp(128)).coerceIn(2, 6)
+        val w = resources.displayMetrics.widthPixels
+        span = (w / dp(120)).coerceIn(3, 6)
+        gridWidth = (w - dp(20)) / span - dp(8)
         results.layoutManager = GridLayoutManager(this, span)
         results.setHasFixedSize(true)
 
@@ -45,18 +49,13 @@ class PhoneSearchActivity : ComponentActivity() {
 
     private fun search(q: String) {
         job?.cancel()
-        if (q.trim().length < 2) {
-            results.adapter = null
-            hint.text = "Escribe para buscar"
-            hint.visibility = View.VISIBLE
-            return
-        }
+        if (q.trim().length < 2) { results.adapter = null; hint.text = "Escribe para buscar"; hint.visibility = View.VISIBLE; return }
         job = lifecycleScope.launch {
-            delay(350) // no se pide en cada letra
+            delay(350)
             Api.ensureConfig(this@PhoneSearchActivity)
             val found = try { Api.search(q) } catch (e: Exception) { emptyList() }
-            val cards = found.map { Card(it.id, it.type, it.title, it.year?.toString(), it.poster, false) }
-            results.adapter = CardsAdapter(cards) { c ->
+            val cards = found.map { Card(it.id, it.type, it.title, null, it.poster, false) }
+            results.adapter = CardsAdapter(cards, gridWidth) { c ->
                 startActivity(Intent(this@PhoneSearchActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
             }
             hint.visibility = if (cards.isEmpty()) View.VISIBLE else View.GONE

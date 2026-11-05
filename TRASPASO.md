@@ -217,3 +217,11 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Página `public/app/tv/index.html`: agregar un canal (nombre, categoría, logo, m3u8, con prueba antes de guardar), importar una lista M3U, y listar/quitar canales agrupados por categoría.
 - Probado: la lógica (parseo M3U, filtro IPTV, dedupe, agrupación) en local con una lista simulada. Falta probar `add` contra la API publicada con un m3u8 real (se hace tras el deploy) y, sobre todo, construir la **sección "En vivo" nativa en la app** (TV Leanback + celular) con el diseño de la demo (hero + guía), que reproduzca el m3u8 del canal (habrá que permitir en `PlayerActivity` reproducir una URL directa). EPG real: pendiente, necesita una guía XMLTV (el `tvg-id` ya se guarda).
 - Consumo: 0 cuentas, 0 reproducciones. Lista en memoria 60 s (1 lectura D1/min por instancia). Agregar: 1 petición + 1 escritura. Importar: 1 petición + escrituras en lote.
+
+### 05-11: diseño de Nuvio en la app nativa (1.9.2)
+
+- El usuario avisó que la app nativa (1.9.x) tenía un diseño propio en vez del de Nuvio (que es el de la web, `nuvio.css`). Pidió que sea **idéntico a Nuvio**.
+- Celular rehecho al estilo Nuvio: `res/values/colors.xml` (`nv_*`), `res/drawable/nv_*` (tarjeta r12, scrims, botones redondeados, chips, badge, iconos barra). `activity_main` = inicio con hero + filas + barra inferior; `HomeAdapter`/`CardsAdapter` (póster 126×189 2:3 y "Continuar viendo" apaisado 220×124 con barra de avance); `PhoneDetailActivity` (fondo, título, botones redondeados, nota en dorado, sinopsis, reparto, temporadas en chips + lista de episodios); `PhoneSearchActivity` (cuadrícula). Reusa `Api`/`ContinueWatching`/`PlayLauncher`/`PlayerActivity`.
+- TV (Leanback) solo **temada** a Nuvio (negro, azul #1e88e5, pósters 126×189). **Pendiente**: el layout EXACTO de Nuvio en TV (menú lateral de iconos que se abre, fondo del título arriba a la derecha, filas ancladas abajo) no lo da Leanback; para que sea idéntico hay que construir un layout de TV a mano (grande). Decirlo al usuario.
+- **Probado solo que compila** (APK 1.9.2, versionCode 42). No puedo ver las pantallas nativas desde la sesión (sin emulador). Falta que el usuario instale y mande una captura para afinar medidas/espaciados hasta que quede igual a Nuvio.
+- Consumo: misma API (home/search/fichas, cacheado), 0 cambios en el Worker.

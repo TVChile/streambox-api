@@ -1,22 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="#000000">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="horizontal" android:gravity="center_vertical"
-            android:paddingHorizontal="16dp" android:paddingTop="14dp" android:paddingBottom="10dp">
-            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                android:text="Películas y Series" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold"/>
-            <TextView android:id="@+id/searchBtn" android:layout_width="wrap_content" android:layout_height="44dp"
-                android:background="@drawable/pill_bg" android:gravity="center_vertical" android:paddingHorizontal="18dp"
-                android:text="Buscar" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold" android:clickable="true" android:focusable="true"/>
-        </LinearLayout>
-        <androidx.recyclerview.widget.RecyclerView android:id="@+id/rows"
-            android:layout_width="match_parent" android:layout_height="match_parent" android:clipToPadding="false" android:paddingBottom="16dp"/>
-    </LinearLayout>
-    <ProgressBar android:id="@+id/loading" android:layout_width="48dp" android:layout_height="48dp"
-        android:layout_gravity="center" android:indeterminateTint="#1E88E5"/>
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_bg">
+
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/rows"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:clipToPadding="false" android:paddingBottom="72dp" android:overScrollMode="never"/>
+
+    <ProgressBar android:id="@+id/loading" android:layout_width="46dp" android:layout_height="46dp"
+        android:layout_gravity="center" android:indeterminateTint="@color/nv_accent"/>
     <TextView android:id="@+id/empty" android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:layout_gravity="center" android:textColor="#A3A3B2" android:textSize="16sp" android:visibility="gone" android:padding="24dp" android:gravity="center"/>
+        android:layout_gravity="center" android:textColor="@color/nv_muted" android:textSize="15sp"
+        android:visibility="gone" android:padding="24dp" android:gravity="center"/>
+
+    <!-- Barra inferior de Nuvio (celular) -->
+    <LinearLayout android:id="@+id/bottomNav" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_gravity="bottom" android:orientation="horizontal" android:background="#EB000000"
+        android:paddingTop="6dp" android:paddingBottom="8dp">
+        <LinearLayout android:id="@+id/navHome" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center" android:paddingVertical="4dp" android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
+            <ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_home" android:tint="@color/nv_accent2" android:contentDescription="Inicio"/>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Inicio" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" android:layout_marginTop="3dp"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/navSearch" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center" android:paddingVertical="4dp" android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
+            <ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_search" android:tint="@color/nv_tertiary" android:contentDescription="Buscar"/>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Buscar" android:textColor="@color/nv_tertiary" android:textSize="11sp" android:textStyle="bold" android:layout_marginTop="3dp"/>
+        </LinearLayout>
+    </LinearLayout>
 </FrameLayout>

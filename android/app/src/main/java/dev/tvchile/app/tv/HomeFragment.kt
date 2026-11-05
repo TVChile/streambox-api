@@ -23,7 +23,7 @@ class HomeFragment : BrowseSupportFragment() {
         title = "Películas y Series"
         headersState = HEADERS_ENABLED
         isHeadersTransitionOnBackEnabled = true
-        brandColor = 0xFF12121A.toInt()
+        brandColor = 0xFF000000.toInt()
         searchAffordanceColor = 0xFF1E88E5.toInt()
         adapter = rowsAdapter
 

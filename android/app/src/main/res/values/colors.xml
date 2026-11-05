@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paleta de Nuvio (nuvio.css): negro, azul, tarjetas oscuras, anillo de foco azul -->
+<resources>
+    <color name="nv_bg">#000000</color>
+    <color name="nv_bg2">#111316</color>
+    <color name="nv_bg3">#1a1f24</color>
+    <color name="nv_card">#15181c</color>
+    <color name="nv_text">#F4F4F6</color>
+    <color name="nv_muted">#B3B3B3</color>
+    <color name="nv_tertiary">#808080</color>
+    <color name="nv_accent">#1E88E5</color>
+    <color name="nv_accent2">#42A5F5</color>
+    <color name="nv_focus">#4FA8F7</color>
+    <color name="nv_focus_bg">#1A2D3D</color>
+    <color name="nv_rating">#FFD700</color>
+</resources>
