@@ -70,9 +70,9 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_row, parent, false)
         val vh = VH(v)
-        vh.title.textSize = 16f; vh.title.setTextColor(0xFFF4F4F6.toInt())
+        vh.title.textSize = 20f; vh.title.setTextColor(0xFFFFFFFF.toInt())
         vh.title.setPadding(parent.context.dp(28), 0, parent.context.dp(28), parent.context.dp(6))
-        vh.title.setTypeface(vh.title.typeface, android.graphics.Typeface.NORMAL)
+        vh.title.setTypeface(vh.title.typeface, android.graphics.Typeface.BOLD)
         vh.list.layoutManager = LinearLayoutManager(parent.context, LinearLayoutManager.HORIZONTAL, false)
         vh.list.setRecycledViewPool(pool)
         vh.list.setPaddingRelative(parent.context.dp(28), parent.context.dp(8), parent.context.dp(28), parent.context.dp(16))

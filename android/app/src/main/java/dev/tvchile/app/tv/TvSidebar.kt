@@ -20,9 +20,9 @@ object TvSidebar {
     enum class Section { HOME, SEARCH, LIVE, NONE }
 
     private const val COLLAPSED = 72
-    private const val EXPANDED = 196
+    private const val EXPANDED = 224
     private const val ACTIVE = 0xFF1E88E5.toInt()
-    private const val IDLE = 0xFFC2C6CC.toInt()
+    private const val IDLE = 0xFFE0E3E8.toInt()
 
     /** Pone el menú en la pantalla. [onHome]: qué hacer al tocar Inicio estando ya en Inicio. */
     fun attach(a: Activity, section: Section, onHome: (() -> Unit)? = null): LinearLayout {
@@ -31,7 +31,7 @@ object TvSidebar {
         val bar = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(a.getColor(R.color.nv_bg))
-            setPadding(a.dp(12), 0, a.dp(12), 0); clipChildren = false
+            setPadding(a.dp(10), 0, a.dp(10), 0); clipChildren = false
             layoutParams = FrameLayout.LayoutParams(a.dp(COLLAPSED), ViewGroup.LayoutParams.MATCH_PARENT)
             elevation = a.dp(8).toFloat()
         }
@@ -47,22 +47,23 @@ object TvSidebar {
             val active = item.sec == section && section != Section.NONE
             val row = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(a.dp(13), 0, a.dp(13), 0); isFocusable = true; isClickable = true
+                setPadding(a.dp(12), 0, a.dp(12), 0); isFocusable = true; isClickable = true
                 contentDescription = item.label
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(44)).apply { bottomMargin = a.dp(10) }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(50)).apply { bottomMargin = a.dp(10) }
             }
             val ic = ImageView(a).apply {
                 setImageResource(item.icon); setColorFilter(if (active) ACTIVE else IDLE)
-                layoutParams = LinearLayout.LayoutParams(a.dp(22), a.dp(22))
+                layoutParams = LinearLayout.LayoutParams(a.dp(24), a.dp(24))
             }
             val lbl = TextView(a).apply {
-                text = item.label; setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFB3B3B3.toInt()); textSize = 15f
+                text = item.label; setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFDADDE2.toInt()); textSize = 18f
                 setTypeface(typeface, Typeface.BOLD); visibility = View.GONE; setPadding(a.dp(18), 0, 0, 0)
             }
             row.addView(ic); row.addView(lbl)
             row.setOnFocusChangeListener { _, has ->
-                if (has) { row.background = a.getDrawable(R.drawable.nv_sb_focus); ic.setColorFilter(0xFFFFFFFF.toInt()) }
-                else { row.background = null; ic.setColorFilter(if (active) ACTIVE else IDLE) }
+                // Enfocado: píldora blanca con icono y nombre en negro (se ve bien de lejos)
+                if (has) { row.background = a.getDrawable(R.drawable.nv_btn_primary); ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt()) }
+                else { row.background = null; ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFDADDE2.toInt()) }
             }
             row.setOnClickListener { item.action() }
             row.tag = lbl

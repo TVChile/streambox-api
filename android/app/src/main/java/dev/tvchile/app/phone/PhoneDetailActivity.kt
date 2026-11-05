@@ -79,7 +79,7 @@ class PhoneDetailActivity : ComponentActivity() {
     private fun pill(text: String, primary: Boolean, onClick: () -> Unit) {
         val box = findViewById<LinearLayout>(R.id.actions)
         val tv = TextView(this).apply {
-            this.text = text; textSize = 15f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+            this.text = text; textSize = 16f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
             setPadding(dp(24), dp(11), dp(24), dp(11))
             background = getDrawable(if (primary) R.drawable.nv_btn_primary else R.drawable.nv_btn_ghost)
             setTextColor(if (primary) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
@@ -96,7 +96,7 @@ class PhoneDetailActivity : ComponentActivity() {
         val chips = ArrayList<TextView>()
         detail.seasons.forEachIndexed { i, s ->
             val chip = TextView(this).apply {
-                text = "T${s.number}"; textSize = 13f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+                text = "T${s.number}"; textSize = 15f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
                 setPadding(dp(14), dp(6), dp(14), dp(6)); background = getDrawable(R.drawable.nv_chip)
                 setTextColor(0xFFFFFFFF.toInt()); isClickable = true; isFocusable = true; isSelected = i == 0
                 setOnClickListener { chips.forEach { c -> c.isSelected = false; c.setTextColor(0xFFFFFFFF.toInt()) }; isSelected = true; setTextColor(0xFF000000.toInt()); showEpisodes(s) }

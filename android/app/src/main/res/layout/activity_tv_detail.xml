@@ -11,16 +11,16 @@
                 <ImageView android:id="@+id/logo" android:layout_width="wrap_content" android:layout_height="wrap_content"
                     android:maxWidth="280dp" android:maxHeight="90dp" android:adjustViewBounds="true" android:visibility="gone" android:contentDescription="@null" android:layout_marginBottom="12dp"/>
                 <TextView android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:maxWidth="700dp" android:textColor="#FFFFFF" android:textSize="30sp" android:textStyle="bold" android:layout_marginBottom="12dp"/>
+                    android:maxWidth="700dp" android:textColor="#FFFFFF" android:textSize="34sp" android:textStyle="bold" android:layout_marginBottom="12dp"/>
                 <LinearLayout android:id="@+id/actions" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
             </LinearLayout>
         </FrameLayout>
         <TextView android:id="@+id/meta" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:paddingHorizontal="48dp" android:paddingTop="16dp" android:textColor="@color/nv_muted" android:textSize="12sp"/>
-        <TextView android:id="@+id/overview" android:layout_width="700dp" android:layout_height="wrap_content"
-            android:paddingStart="48dp" android:paddingTop="10dp" android:textColor="@color/nv_text" android:textSize="13sp" android:lineSpacingMultiplier="1.5"/>
+            android:paddingHorizontal="48dp" android:paddingTop="16dp" android:textColor="@color/nv_muted" android:textSize="16sp"/>
+        <TextView android:id="@+id/overview" android:layout_width="780dp" android:layout_height="wrap_content"
+            android:paddingStart="48dp" android:paddingTop="10dp" android:textColor="@color/nv_text" android:textSize="17sp" android:lineSpacingMultiplier="1.5"/>
         <TextView android:id="@+id/side" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:paddingHorizontal="48dp" android:paddingTop="10dp" android:textColor="@color/nv_muted" android:textSize="12sp"/>
+            android:paddingHorizontal="48dp" android:paddingTop="10dp" android:textColor="@color/nv_muted" android:textSize="15sp"/>
         <LinearLayout android:id="@+id/seasonBar" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="horizontal" android:paddingHorizontal="48dp" android:paddingTop="18dp" android:gravity="center_vertical"/>
         <LinearLayout android:id="@+id/episodes" android:layout_width="match_parent" android:layout_height="wrap_content"

@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/row" android:layout_width="match_parent" android:layout_height="86dp"
+    android:id="@+id/row" android:layout_width="match_parent" android:layout_height="96dp"
     android:orientation="horizontal" android:layout_marginBottom="10dp"
     android:clickable="true" android:focusable="true">
 
     <!-- AHORA -->
     <LinearLayout android:id="@+id/nowCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
         android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="16dp" android:background="@drawable/nv_card">
-        <TextView android:id="@+id/num" android:layout_width="48dp" android:layout_height="wrap_content" android:gravity="center" android:textColor="#9AA1B2" android:textSize="20sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/num" android:layout_width="48dp" android:layout_height="wrap_content" android:gravity="center" android:textColor="#C8CCD6" android:textSize="22sp" android:textStyle="bold"/>
         <FrameLayout android:layout_width="50dp" android:layout_height="50dp" android:layout_marginStart="6dp" android:background="@drawable/nv_logo_box" android:backgroundTint="#232730" android:clipToOutline="true">
             <ImageView android:id="@+id/logo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
             <TextView android:id="@+id/ini" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold"/>
         </FrameLayout>
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="14dp">
-            <TextView android:id="@+id/name" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="19sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
-            <TextView android:id="@+id/time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#8E94A4" android:textSize="14sp" android:layout_marginTop="4dp"/>
+            <TextView android:id="@+id/name" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="21sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+            <TextView android:id="@+id/time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#C2C6D0" android:textSize="16sp" android:layout_marginTop="4dp"/>
             <FrameLayout android:layout_width="match_parent" android:layout_height="3dp" android:layout_marginTop="7dp" android:background="#33373F">
                 <View android:id="@+id/bar" android:layout_width="40dp" android:layout_height="match_parent" android:background="#FFFFFF"/>
             </FrameLayout>
@@ -26,7 +26,7 @@
     <!-- A CONTINUACIÓN -->
     <LinearLayout android:id="@+id/nextCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
         android:orientation="vertical" android:gravity="center_vertical" android:paddingHorizontal="18dp" android:background="@drawable/nv_card">
-        <TextView android:id="@+id/nameNext" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#E7E9EE" android:textSize="19sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
-        <TextView android:id="@+id/timeNext" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#6E7380" android:textSize="14sp" android:layout_marginTop="4dp"/>
+        <TextView android:id="@+id/nameNext" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#E7E9EE" android:textSize="21sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+        <TextView android:id="@+id/timeNext" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#B0B5C0" android:textSize="16sp" android:layout_marginTop="4dp"/>
     </LinearLayout>
 </LinearLayout>

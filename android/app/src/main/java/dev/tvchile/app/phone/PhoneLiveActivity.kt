@@ -48,7 +48,7 @@ class PhoneLiveActivity : ComponentActivity() {
         val cats = listOf("Todos") + all.map { it.category }.distinct()
         for (c in cats) {
             val chip = TextView(this).apply {
-                text = c; textSize = 14f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+                text = c; textSize = 15f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
                 setPadding(dp(18), dp(9), dp(18), dp(9)); isClickable = true
                 val on = c == filter
                 background = GradientDrawable().apply { cornerRadius = dp(999).toFloat(); setColor(if (on) 0xFFFFFFFF.toInt() else 0xFF15181D.toInt()) }

@@ -6,8 +6,8 @@
     <color name="nv_bg3">#1a1f24</color>
     <color name="nv_card">#15181c</color>
     <color name="nv_text">#F4F4F6</color>
-    <color name="nv_muted">#B3B3B3</color>
-    <color name="nv_tertiary">#808080</color>
+    <color name="nv_muted">#C8C8CC</color>
+    <color name="nv_tertiary">#A8A8AE</color>
     <color name="nv_accent">#1E88E5</color>
     <color name="nv_accent2">#42A5F5</color>
     <color name="nv_focus">#4FA8F7</color>

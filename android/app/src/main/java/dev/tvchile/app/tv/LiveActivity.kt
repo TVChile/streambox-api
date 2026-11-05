@@ -67,7 +67,7 @@ class LiveActivity : FragmentActivity() {
         val cats = listOf("Todos") + all.map { it.category }.distinct()
         for (c in cats) {
             val chip = TextView(this).apply {
-                text = c; textSize = 16f; setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER
+                text = c; textSize = 18f; setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER
                 setPadding(dp(24), dp(11), dp(24), dp(11))
                 isClickable = true; isFocusable = true
                 setOnClickListener { filter = c; buildChips(); show() }
@@ -130,8 +130,8 @@ class LiveActivity : FragmentActivity() {
             holder.itemView.setOnFocusChangeListener { _, has ->
                 holder.nowCell.setBackgroundResource(if (has) R.drawable.nv_row_orange else R.drawable.nv_card)
                 holder.nextCell.setBackgroundResource(if (has) R.drawable.nv_row_grey else R.drawable.nv_card)
-                holder.num.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFF9AA1B2.toInt())
-                holder.time.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFF8E94A4.toInt())
+                holder.num.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFFC8CCD6.toInt())
+                holder.time.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFFC2C6D0.toInt())
                 if (has) onFocus(ch, position)
             }
             holder.itemView.setOnClickListener { onClick(ch) }

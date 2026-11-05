@@ -77,12 +77,17 @@ class DetailActivity : FragmentActivity() {
 
     private fun pill(text: String, primary: Boolean, onClick: () -> Unit) {
         val tv = TextView(this).apply {
-            this.text = text; textSize = 14f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
-            setPadding(dp(20), dp(9), dp(20), dp(9)); background = getDrawable(if (primary) R.drawable.nv_btn_primary else R.drawable.nv_btn_ghost)
-            setTextColor(if (primary) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()); isClickable = true; isFocusable = true
+            this.text = text; textSize = 17f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+            setPadding(dp(24), dp(11), dp(24), dp(11)); background = getDrawable(R.drawable.nv_btn_ghost)
+            setTextColor(0xFFFFFFFF.toInt()); isClickable = true; isFocusable = true
             setOnClickListener { onClick() }
         }
-        focusScale(tv)
+        // Solo el botón enfocado va en blanco (así de lejos se sabe siempre cuál está elegido)
+        tv.setOnFocusChangeListener { _, h ->
+            tv.background = getDrawable(if (h) R.drawable.nv_btn_primary else R.drawable.nv_btn_ghost)
+            tv.setTextColor(if (h) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
+            tv.animate().scaleX(if (h) 1.06f else 1f).scaleY(if (h) 1.06f else 1f).setDuration(110).start()
+        }
         findViewById<LinearLayout>(R.id.actions).addView(tv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(12) })
     }
 
@@ -93,8 +98,8 @@ class DetailActivity : FragmentActivity() {
         val chips = ArrayList<TextView>()
         detail.seasons.forEachIndexed { i, s ->
             val chip = TextView(this).apply {
-                text = "T${s.number}"; textSize = 13f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
-                setPadding(dp(14), dp(5), dp(14), dp(5)); background = getDrawable(R.drawable.nv_chip)
+                text = "T${s.number}"; textSize = 16f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(18), dp(8), dp(18), dp(8)); background = getDrawable(R.drawable.nv_chip)
                 isSelected = i == 0; setTextColor(if (i == 0) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()); isClickable = true; isFocusable = true
                 setOnClickListener { chips.forEach { it.isSelected = false; it.setTextColor(0xFFFFFFFF.toInt()) }; isSelected = true; setTextColor(0xFF000000.toInt()); showEpisodes(s) }
             }
@@ -113,7 +118,7 @@ class DetailActivity : FragmentActivity() {
             val ov = row.findViewById<TextView>(R.id.epOverview)
             if (e.overview.isNullOrEmpty()) ov.visibility = View.GONE else ov.text = e.overview
             e.thumbnail?.let { Glide.with(this).load(it).centerCrop().into(row.findViewById<ImageView>(R.id.thumb)) }
-            row.setOnFocusChangeListener { _, h -> row.setBackgroundColor(if (h) 0xFF1A2D3D.toInt() else 0) }
+            row.setOnFocusChangeListener { _, h -> row.background = if (h) getDrawable(R.drawable.nv_focus_ring)?.mutate()?.also { (it as? android.graphics.drawable.GradientDrawable)?.setColor(0xFF24384C.toInt()) } else null }
             row.setOnClickListener { PlayLauncher.playEpisode(this, detail, e.season, e.episode) }
             list.addView(row)
         }

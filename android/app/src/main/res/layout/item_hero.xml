@@ -10,7 +10,7 @@
         <TextView android:id="@+id/heroTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:maxWidth="320dp" android:textColor="#FFFFFF" android:textSize="28sp" android:textStyle="bold" android:letterSpacing="-0.02"/>
         <TextView android:id="@+id/heroOverview" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:maxLines="2" android:ellipsize="end" android:textColor="#DDDDDD" android:textSize="14sp" android:layout_marginTop="8dp"/>
+            android:maxLines="2" android:ellipsize="end" android:textColor="#EEEEEE" android:textSize="16sp" android:layout_marginTop="8dp"/>
         <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="14dp">
             <TextView android:id="@+id/heroPlay" android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:background="@drawable/nv_btn_primary" android:text="▶ Reproducir" android:textColor="#000000" android:textStyle="bold" android:textSize="15sp"

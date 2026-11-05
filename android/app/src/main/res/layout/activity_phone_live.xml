@@ -14,7 +14,7 @@
                 <TextView android:id="@+id/heroIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="44sp" android:textStyle="bold"/>
             </FrameLayout>
             <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="16dp" android:paddingTop="14dp" android:textColor="#FFFFFF" android:textSize="24sp" android:textStyle="bold"/>
-            <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="16dp" android:paddingTop="4dp" android:textColor="#8E94A4" android:textSize="15sp"/>
+            <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="16dp" android:paddingTop="4dp" android:textColor="#C2C6D0" android:textSize="16sp"/>
             <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:paddingHorizontal="16dp" android:paddingTop="14dp">
                 <LinearLayout android:id="@+id/chips" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
             </HorizontalScrollView>
