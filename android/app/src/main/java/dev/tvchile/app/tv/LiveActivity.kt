@@ -122,14 +122,16 @@ class LiveActivity : FragmentActivity() {
         val cats = listOf("Todos") + all.map { it.category }.distinct()
         for (c in cats) {
             val chip = TextView(this).apply {
-                text = c; textSize = 17f; gravity = Gravity.CENTER
-                setPadding(dp(20), dp(6), dp(20), dp(6))
+                // Letra más grande (19 sp) sin agrandar el botón (pedido del usuario): misma altura fija de antes
+                // (35 dp) y sin el espacio extra de la fuente; un poco menos de margen a los lados
+                text = c; textSize = 19f; gravity = Gravity.CENTER; includeFontPadding = false
+                setPadding(dp(18), 0, dp(18), 0)
                 isClickable = true; isFocusable = true
                 setOnClickListener { filter = c; buildChips(); show() }
             }
             styleChip(chip, c == filter)
             chip.setOnFocusChangeListener { _, has -> styleChip(chip, c == filter, has) }
-            box.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
+            box.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(35)).apply { marginEnd = dp(8) })
         }
     }
 
