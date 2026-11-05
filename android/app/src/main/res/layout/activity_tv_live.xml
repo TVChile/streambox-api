@@ -7,7 +7,7 @@
 
     <!-- El canal en vivo, de fondo y a pantalla completa. Imagen SIEMPRE estirada (pedido del usuario: sin opción) -->
     <androidx.media3.ui.PlayerView android:id="@+id/liveVideo" android:layout_width="match_parent" android:layout_height="match_parent"
-        app:use_controller="false" app:resize_mode="fill" app:surface_type="surface_view" app:shutter_background_color="#000000"
+        app:use_controller="false" app:resize_mode="fill" app:surface_type="texture_view" app:shutter_background_color="#000000"
         android:focusable="false"/>
 
     <!-- Franja que aparece abajo unos segundos al cambiar de canal (sin abrir la guía) -->
@@ -35,7 +35,8 @@
         android:textColor="#FFFFFF" android:textSize="20sp" android:background="@drawable/nv_zap" android:padding="20dp" android:visibility="gone"/>
 
     <!-- La guía: aparece encima del video con un oscurecido para que se lea bien -->
-    <FrameLayout android:id="@+id/guide" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#D9000000">
+    <!-- Fondo de la guía: negro, con una luz suave del canal (desenfocado) que asoma arriba a la derecha (LiveActivity.guideLight) -->
+    <FrameLayout android:id="@+id/guide" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000">
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:layout_marginStart="72dp">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="16dp">
             <FrameLayout android:layout_width="300dp" android:layout_height="169dp" android:background="@drawable/nv_himg" android:clipToOutline="true">

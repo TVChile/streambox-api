@@ -84,6 +84,7 @@ class LiveActivity : FragmentActivity() {
         sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE)
         // Celular en modo TV (táctil): tocar el video abre la guía
         video.setOnClickListener { if (guide.visibility != View.VISIBLE) showGuide(true) }
+        guideLight(true) // la guía empieza abierta: el canal asoma como luz suave arriba a la derecha
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
             if (new == null || !isInside(new, list) || (old != null && isInside(old, list))) return@addOnGlobalFocusChangeListener
@@ -214,7 +215,27 @@ class LiveActivity : FragmentActivity() {
         playing?.let { if (guide.visibility == View.VISIBLE) paintHero(it, selected) }
     }
 
+    // Con la guía abierta, el canal solo asoma como una luz suave y desenfocada arriba a la derecha (pedido del usuario:
+    // "más sutil"): fondo negro con un degradado redondo que deja ver un poco del video en esa esquina. El desenfoque
+    // necesita Android 12+ (RenderEffect); en equipos más viejos se ve la misma luz, con el video nítido.
+    private fun guideLight(show: Boolean) {
+        if (show) {
+            guide.post {
+                val w = guide.width.toFloat(); val h = guide.height.toFloat()
+                guide.background = GradientDrawable().apply {
+                    gradientType = GradientDrawable.RADIAL_GRADIENT
+                    setGradientCenter(0.80f, 0.20f)
+                    gradientRadius = maxOf(w, h) * 0.42f
+                    colors = intArrayOf(0x9E000000.toInt(), 0xE0000000.toInt(), 0xFF000000.toInt())
+                }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 31)
+                video.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(48f, 48f, android.graphics.Shader.TileMode.CLAMP))
+        } else if (android.os.Build.VERSION.SDK_INT >= 31) video.setRenderEffect(null)
+    }
+
     private fun showGuide(show: Boolean) {
+        guideLight(show)
         guide.visibility = if (show) View.VISIBLE else View.GONE
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
