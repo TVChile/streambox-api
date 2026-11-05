@@ -22,7 +22,8 @@ Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 
 ## Tipo de dispositivo
 
-- La primera vez que se abre (app o web), se pregunta **¿En qué dispositivo estás?** (TV, celular o tablet, computador) en `device.js`; se guarda en localStorage `ui` (lo lee `detectMode`) y se cambia en Configuración (el antiguo panel Fuentes: "Dispositivo: … Cambiar"). Pedido del usuario (28-10): algunos TV no se reconocían solos y se veían como PC.
+- En la **app nativa** (1.9.4+): el ajuste "¿En qué dispositivo estás?" está en **Ajustes** (barra inferior en celular; menú lateral en TV): elegir TV abre la interfaz de TV (`TvActivity`), elegir Celular/Computador abre la del celular (`MainActivity`). Se guarda en SharedPreferences `tv` (`uiMode`: tv|phone); `Device.redirectIfNeeded` cambia a la interfaz elegida al abrir. Sin elegir nada, manda el lanzador. En la web (`device.js`):
+- La primera vez que se abre (web), se pregunta **¿En qué dispositivo estás?** (TV, celular o tablet, computador) en `device.js`; se guarda en localStorage `ui` (lo lee `detectMode`) y se cambia en Configuración (el antiguo panel Fuentes: "Dispositivo: … Cambiar"). Pedido del usuario (28-10): algunos TV no se reconocían solos y se veían como PC.
 
 ## App Android (`android/`)
 

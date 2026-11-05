@@ -26,5 +26,10 @@
             <ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_search" android:tint="@color/nv_tertiary" android:contentDescription="Buscar"/>
             <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Buscar" android:textColor="@color/nv_tertiary" android:textSize="11sp" android:textStyle="bold" android:layout_marginTop="3dp"/>
         </LinearLayout>
+        <LinearLayout android:id="@+id/navSettings" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center" android:paddingVertical="4dp" android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
+            <ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_settings" android:tint="@color/nv_tertiary" android:contentDescription="Ajustes"/>
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Ajustes" android:textColor="@color/nv_tertiary" android:textSize="11sp" android:textStyle="bold" android:layout_marginTop="3dp"/>
+        </LinearLayout>
     </LinearLayout>
 </FrameLayout>

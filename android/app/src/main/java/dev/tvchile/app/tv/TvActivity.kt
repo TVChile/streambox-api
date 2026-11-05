@@ -46,6 +46,7 @@ class TvActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (dev.tvchile.app.Device.redirectIfNeeded(this)) return
         setContentView(R.layout.activity_tv)
         backdrop = findViewById(R.id.tvBackdrop); bdFade = findViewById(R.id.tvBdFade)
         info = findViewById(R.id.tvInfo); logo = findViewById(R.id.tvLogo)
@@ -70,6 +71,7 @@ class TvActivity : FragmentActivity() {
         val items = listOf(
             Item(R.drawable.ic_home, "Inicio", true) { rows.smoothScrollToPosition(0); focusFirst() },
             Item(R.drawable.ic_search, "Buscar", false) { startActivity(Intent(this, SearchActivity::class.java)) },
+            Item(R.drawable.ic_settings, "Ajustes", false) { dev.tvchile.app.Device.showPicker(this) },
         )
         sidebar.removeAllViews()
         for (item in items) {

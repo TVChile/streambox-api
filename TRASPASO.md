@@ -236,3 +236,10 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
   - Se borraron los archivos de Leanback (`Cards.kt`, `HomeFragment.kt`, `DetailFragment.kt`, `SearchFragment.kt`) y la dependencia `androidx.leanback`. Temas de las activities de TV = `Theme.TVChile`.
 - **Probado solo que compila** (APK 1.9.3, versionCode 43; lanzador de TV = `tv.TvActivity`). NO pude probar en un TV real (sin emulador). Falta que el usuario pruebe con el control: foco, que el fondo cambie al moverse, menú lateral que abre, ficha y búsqueda. Captura para afinar.
 - Consumo: misma API (home/search/fichas, cacheado); el fondo del hero sale de images.metahub.space (CDN, 0 API). 0 cambios en el Worker.
+
+### 05-11 (3): Ajuste de tipo de dispositivo en la app nativa (1.9.4)
+
+- El usuario avisó que en la app nativa no se podía cambiar el dispositivo en Ajustes (la web sí, Nuvio). Se agregó.
+- `Device.kt`: guarda `uiMode` (tv|phone) en SharedPreferences `tv`; `showPicker` muestra "¿En qué dispositivo estás?" (TV / Celular o tablet / Computador) y abre la interfaz que corresponde; `redirectIfNeeded` (en MainActivity y TvActivity) cambia a la elegida al abrir (sin bucles). Sin elegir, manda el lanzador.
+- Celular: nuevo item "Ajustes" en la barra inferior (ic_settings). TV: nuevo item "Ajustes" en el menú lateral.
+- Probado: compila (APK 1.9.4, versionCode 44). Falta que el usuario pruebe el cambio en el equipo.
