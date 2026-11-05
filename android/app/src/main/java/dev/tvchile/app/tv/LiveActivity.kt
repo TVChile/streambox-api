@@ -239,9 +239,10 @@ class LiveActivity : FragmentActivity() {
                 guide.background = GradientDrawable().apply {
                     gradientType = GradientDrawable.RADIAL_GRADIENT
                     setGradientCenter(0.80f, 0.20f)
-                    // 1.9.32: aún más sutil (pedido del usuario): más oscuro en el centro y un área algo más chica
-                    gradientRadius = maxOf(w, h) * 0.36f
-                    colors = intArrayOf(0xC2000000.toInt(), 0xEB000000.toInt(), 0xFF000000.toInt())
+                    // 1.9.32: aún más sutil (pedido del usuario): el negro tarda más en transparentar (paso largo y
+                    // gradual): 80 % negro en el centro, 90 %, 95 %, 98 % y negro entero en el borde
+                    gradientRadius = maxOf(w, h) * 0.40f
+                    colors = intArrayOf(0xCC000000.toInt(), 0xE6000000.toInt(), 0xF2000000.toInt(), 0xFA000000.toInt(), 0xFF000000.toInt())
                 }
             }
             if (android.os.Build.VERSION.SDK_INT >= 31)
