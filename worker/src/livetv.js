@@ -16,7 +16,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver, description FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -31,7 +31,7 @@ export async function liveList(c) {
     if (!byCat.has(cat)) { byCat.set(cat, []); cats.push(cat); }
     byCat.get(cat).push({ id: r.id, name: r.name, category: cat, url: r.url, logo: r.logo || null, tvgId: r.tvg_id || null });
   }
-  return { categories: cats, channels: rows.map((r) => ({ id: r.id, name: r.name, category: r.category || 'General', url: r.url, logo: r.logo || null, tvgId: r.tvg_id || null, image: imagePath(r) })) };
+  return { categories: cats, channels: rows.map((r) => ({ id: r.id, name: r.name, category: r.category || 'General', url: r.url, logo: r.logo || null, tvgId: r.tvg_id || null, image: imagePath(r), description: r.description || null })) };
 }
 
 // Dirección de la imagen de fondo del canal (o null). Lleva la versión: al subir otra, cambia y los equipos la bajan
@@ -53,6 +53,8 @@ export async function liveImage(c, id) {
 }
 
 const clean = (s, max = 200) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
+// Descripción del canal (se muestra en la guía cuando no hay EPG): una o dos frases, hasta 300 letras
+const cleanText = (s) => String(s || '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) || null;
 
 function validUrl(url) {
   let u;
@@ -88,8 +90,8 @@ const actions = {
     const check = await lightCheck(c, { url }, { playlists: true });
     if (!check.ok) throw new Error(`El enlace no responde como video: ${check.reason}`);
     const info = await c.db
-      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now())
+      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description))
       .run();
     memo.at = 0;
     return {
@@ -156,8 +158,8 @@ const actions = {
       if (!check.ok) throw new Error(`El enlace nuevo no responde como video: ${check.reason}`);
       if (url.startsWith('http:')) warning = 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por el proxy (gasta). Si hay versión https, mejor usa esa.';
     }
-    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ? WHERE id = ?')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, id).run();
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, description = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, cleanText(body.description), id).run();
     memo.at = 0;
     return { ok: true, warning };
   },

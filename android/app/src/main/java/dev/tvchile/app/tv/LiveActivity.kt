@@ -402,7 +402,8 @@ class LiveActivity : FragmentActivity() {
         }
         heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "PULSA OK PARA VER"
         heroName.text = ch.name
-        heroDesc.text = "Canal en directo · ${ch.category} · $slotNow"
+        // Descripción del canal (escrita en /tv) si la tiene; si no, el texto genérico. Cuando haya EPG, la del programa
+        heroDesc.text = ch.description ?: "Canal en directo · ${ch.category} · $slotNow"
     }
 
     // ---------- Lista (dos tarjetas: AHORA / A CONTINUACIÓN, bloques de 1 hora) ----------

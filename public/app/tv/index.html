@@ -17,7 +17,7 @@
     .muted { font-size: .92rem; }
     .card { background: var(--card); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
     label { display: block; font-size: .9rem; color: var(--muted); margin: 10px 0 4px; }
-    input, select { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
+    input, select, textarea { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
     button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
     button.ghost { background: #23232d; }
     button.danger { background: #3a1d1d; color: #ffb4ae; }
@@ -36,6 +36,7 @@
     .cat { margin-top: 14px; font-weight: 700; color: var(--text); }
     details { margin-top: 10px; } summary { cursor: pointer; color: #6cb6f7; }
     code { background: #23232d; padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+    textarea { resize: vertical; min-height: 64px; }
     .edit { background: #0d0d12; border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 14px; margin: 0 0 10px; }
     .bgimg { width: 100%; max-width: 384px; aspect-ratio: 16/9; border-radius: 10px; background: #23232d center/cover no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .9rem; margin-top: 4px; }
     .ch .thumb { width: 64px; height: 36px; border-radius: 6px; background: #23232d center/cover no-repeat; flex: 0 0 auto; }
@@ -61,6 +62,14 @@
       <input id="cUrl" placeholder="https://…/canal.m3u8" autocomplete="off">
       <label for="cLogo">Logo (opcional)</label>
       <input id="cLogo" placeholder="https://…/logo.png" autocomplete="off">
+      <label for="cDesc">Descripción (opcional: se muestra en la guía de la TV cuando no hay guía de programación)</label>
+      <textarea id="cDesc" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas."></textarea>
+      <label>Imagen de fondo (opcional: se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
+      <div class="bgimg" id="cImgPrev">Sin imagen</div>
+      <div class="row" style="margin-top:8px">
+        <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Elegir imagen<input id="cImg" type="file" accept="image/*" hidden></label>
+        <button class="danger" id="cImgClear" style="padding:8px 14px" hidden>Quitar imagen</button>
+      </div>
       <div class="row" style="margin-top:12px"><button id="addBtn">Probar y agregar</button></div>
       <div class="msg" id="addMsg"></div>
     </section>
@@ -170,6 +179,8 @@ function editor(c) {
     </div>
     <label>Enlace del canal (m3u8)</label><input data-f="url" value="${esc(c.url)}" autocomplete="off">
     <label>Logo (opcional)</label><input data-f="logo" value="${esc(c.logo || '')}" placeholder="https://…/logo.png" autocomplete="off">
+    <label>Descripción (se muestra en la guía de la TV cuando no hay guía de programación)</label>
+    <textarea data-f="description" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas.">${esc(c.description || '')}</textarea>
     <label>Imagen de fondo (se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
     <div class="bgimg">${c.image ? '' : 'Sin imagen'}</div>
     <div class="row" style="margin-top:8px">
@@ -209,7 +220,7 @@ function editor(c) {
     const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
     say(msg, val('url') !== c.url ? 'Probando el enlace nuevo…' : 'Guardando…');
     try {
-      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo') });
+      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), description: val('description') });
       channels = (await call('state')).channels || [];
       render();
       if (r.warning) alert(r.warning);
@@ -218,12 +229,31 @@ function editor(c) {
   return d;
 }
 
+// Imagen de fondo elegida al agregar: se achica al elegirla y se sube apenas se crea el canal
+let newImg = null;
+function clearNewImg() { newImg = null; $('#cImgPrev').style.backgroundImage = ''; $('#cImgPrev').textContent = 'Sin imagen'; $('#cImgClear').hidden = true; }
+$('#cImg').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    newImg = await shrink(f);
+    $('#cImgPrev').style.backgroundImage = `url('${newImg}')`; $('#cImgPrev').textContent = ''; $('#cImgClear').hidden = false;
+  } catch { say($('#addMsg'), 'No pude leer esa imagen', false); }
+  e.target.value = '';
+};
+$('#cImgClear').onclick = clearNewImg;
+
 $('#addBtn').onclick = async () => {
   const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Probando el enlace…');
   try {
-    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value });
-    say($('#addMsg'), `Listo: canal agregado.${r.warning ? `\n${r.warning}` : ''}`, true);
-    for (const id of ['cName', 'cUrl', 'cLogo']) $(`#${id}`).value = '';
+    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, description: $('#cDesc').value });
+    let imgNote = '';
+    if (newImg && r.id) {
+      try { await call('setImage', { id: r.id, data: newImg }); imgNote = ' Con imagen de fondo.'; }
+      catch (err) { imgNote = `\nEl canal quedó, pero la imagen no se pudo guardar: ${err.message}. Súbela desde "Editar".`; }
+    }
+    say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
+    for (const id of ['cName', 'cUrl', 'cLogo', 'cDesc']) $(`#${id}`).value = '';
+    clearNewImg();
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#addMsg'), e.message, false); }
   btn.disabled = false;
