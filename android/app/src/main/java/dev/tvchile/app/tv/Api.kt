@@ -18,6 +18,7 @@ object Api {
     @Volatile private var key = ""
 
     data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?)
+    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?)
     data class Row(val title: String, val items: List<Item>)
     data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?)
     data class Season(val number: Int, val episodes: List<Episode>)
@@ -66,6 +67,16 @@ object Api {
         if (q.trim().length < 2) return@withContext emptyList()
         val extra = "q=${enc(q)}&limit=40" + (type?.let { "&type=$it" } ?: "")
         items(JSONObject(get(url("/v1/search", extra))).optJSONArray("results"))
+    }
+
+    // Canales "En vivo" (livetv.js). Sin guía EPG todavía: solo nombre, categoría, logo y enlace.
+    suspend fun live(): List<Channel> = withContext(Dispatchers.IO) {
+        val arr = JSONObject(get(url("/v1/live"))).optJSONArray("channels") ?: JSONArray()
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            if (o.optString("url").isEmpty()) return@mapNotNull null
+            Channel(o.optInt("id"), o.optString("name"), o.optString("category").ifEmpty { "General" }, o.optString("url"), o.optString("logo").ifEmpty { null })
+        }
     }
 
     suspend fun details(type: String, id: String): Details = withContext(Dispatchers.IO) {

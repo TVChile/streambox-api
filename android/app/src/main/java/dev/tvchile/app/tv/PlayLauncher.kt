@@ -30,6 +30,15 @@ object PlayLauncher {
         launch(ctx, req)
     }
 
+    // Canal "En vivo": enlace m3u8 directo (no pasa por el play de la API)
+    fun playLive(ctx: Context, ch: Api.Channel) {
+        val req = JSONObject()
+            .put("native", true).put("live", true)
+            .put("api", Api.base()).put("key", Api.key())
+            .put("directUrl", ch.url).put("title", ch.name).put("name", ch.name)
+        launch(ctx, req)
+    }
+
     private fun base(ctx: Context, d: Api.Details, path: String, title: String): JSONObject = JSONObject()
         .put("native", true)
         .put("api", Api.base())

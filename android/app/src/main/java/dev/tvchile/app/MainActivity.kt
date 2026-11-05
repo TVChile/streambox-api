@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
         }
         findViewById<View>(R.id.navHome).setOnClickListener { findViewById<RecyclerView>(R.id.rows).smoothScrollToPosition(0) }
         findViewById<View>(R.id.navSearch).setOnClickListener { startActivity(Intent(this, PhoneSearchActivity::class.java)) }
+        findViewById<View>(R.id.navLive).setOnClickListener { startActivity(Intent(this, dev.tvchile.app.phone.PhoneLiveActivity::class.java)) }
         findViewById<View>(R.id.navSettings).setOnClickListener { Device.showPicker(this) }
         NetMirror.init(this)
         NetMirror.warmUp()

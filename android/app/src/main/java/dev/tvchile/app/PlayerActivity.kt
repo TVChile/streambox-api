@@ -335,6 +335,11 @@ class PlayerActivity : ComponentActivity() {
 
     // El enlace de este intento (o null si no sirve). Lanza excepción si la API responde un error (ej. límite)
     private fun fetchLink(): Link? {
+        // Canal "En vivo": enlace m3u8 directo, no se pide nada a la API
+        req.optString("directUrl").takeIf { it.isNotEmpty() }?.let { u ->
+            alternatives = 0
+            return Link(u, u.contains(".m3u8", true), emptyMap(), UA)
+        }
         val maxq = maxQuality()
         // nm=1 / np=1: esta versión sabe sacar NetMirror (NetMirror.kt) y NasriPlay (NasriPlay.kt) desde el teléfono
         // pf=1: y reproducir los torrents latinos de Peerflix (Torrent.kt). Solo en equipos ARM (el motor de torrents
@@ -1488,7 +1493,7 @@ class PlayerActivity : ComponentActivity() {
             }
             .toString()
         // App nativa de TV: además de avisar a la web, se guarda el progreso en el equipo para "Continuar viendo"
-        if (req.optBoolean("native")) runCatching { dev.tvchile.app.tv.ContinueWatching.save(this, req, pos, dur) }
+        if (req.optBoolean("native") && !req.optBoolean("live")) runCatching { dev.tvchile.app.tv.ContinueWatching.save(this, req, pos, dur) }
     }
 
     override fun onStart() {

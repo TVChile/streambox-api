@@ -71,6 +71,7 @@ class TvActivity : FragmentActivity() {
         val items = listOf(
             Item(R.drawable.ic_home, "Inicio", true) { rows.smoothScrollToPosition(0); focusFirst() },
             Item(R.drawable.ic_search, "Buscar", false) { startActivity(Intent(this, SearchActivity::class.java)) },
+            Item(R.drawable.ic_live, "En vivo", false) { startActivity(Intent(this, LiveActivity::class.java)) },
             Item(R.drawable.ic_settings, "Ajustes", false) { dev.tvchile.app.Device.showPicker(this) },
         )
         sidebar.removeAllViews()

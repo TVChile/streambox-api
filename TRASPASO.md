@@ -243,3 +243,13 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - `Device.kt`: guarda `uiMode` (tv|phone) en SharedPreferences `tv`; `showPicker` muestra "¿En qué dispositivo estás?" (TV / Celular o tablet / Computador) y abre la interfaz que corresponde; `redirectIfNeeded` (en MainActivity y TvActivity) cambia a la elegida al abrir (sin bucles). Sin elegir, manda el lanzador.
 - Celular: nuevo item "Ajustes" en la barra inferior (ic_settings). TV: nuevo item "Ajustes" en el menú lateral.
 - Probado: compila (APK 1.9.4, versionCode 44). Falta que el usuario pruebe el cambio en el equipo.
+
+### 05-11 (4): sección "En vivo" nativa (1.9.5)
+
+- El usuario aprobó el diseño (EPG "Ahora / A continuación" con hero, estilo de la imagen que mandó) y pidió implementarlo.
+- Reproductor: `PlayerActivity.fetchLink` reproduce un canal en vivo si el play trae `directUrl` (m3u8), sin pedir nada a la API; no se guarda en "Continuar viendo" (`live=true`). `Api.live()` lee `/v1/live`; `PlayLauncher.playLive(ch)` arma el play directo.
+- TV: `tv/LiveActivity` + `activity_tv_live.xml` + `item_live_row.xml`: menú lateral (En vivo activo), hero (imagen/color del canal + "ESTÁS VIENDO" + nombre + descripción genérica), chips de categoría, lista "AHORA" (número + logo + nombre + "● En directo"); el foco marca el borde blanco + barritas y actualiza el hero. Celular: `phone/PhoneLiveActivity` + `activity_phone_live.xml` (hero arriba, chips, lista; tocar reproduce).
+- Entradas nuevas: "En vivo" en el menú lateral de TV y en la barra inferior del celular. Drawables `nv_live_sel`, `nv_card_sel`, `nv_oval`, `nv_himg`.
+- **Pendiente EPG real**: la columna "A continuación" y los horarios/barra de avance necesitan una guía XMLTV (no la tenemos). Sin ella, cada canal muestra "● En directo". El `tvg-id` ya se guarda para cuando se conecte.
+- **Probado solo que compila** (APK 1.9.5, versionCode 45). No pude ver las pantallas. Falta que el usuario agregue canales en /tv, instale la 1.9.5 y pruebe (ver el canal, navegación, que reproduzca el m3u8).
+- Consumo: `/v1/live` cacheado 60 s; reproducir un canal no gasta cuentas ni API (el m3u8 va directo del CDN al reproductor).

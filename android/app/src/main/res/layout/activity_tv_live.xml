@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_bg">
+
+    <LinearLayout android:layout_width="86dp" android:layout_height="match_parent" android:orientation="vertical"
+        android:gravity="center_horizontal" android:paddingVertical="30dp">
+        <View android:layout_width="44dp" android:layout_height="44dp" android:background="@drawable/nv_oval" android:backgroundTint="#6C3CE0" android:layout_marginBottom="34dp"/>
+        <ImageView android:id="@+id/navHome" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_home" android:tint="#CFD3DB" android:layout_marginBottom="30dp" android:clickable="true" android:focusable="true" android:contentDescription="Inicio"/>
+        <ImageView android:id="@+id/navSearch" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_search" android:tint="#CFD3DB" android:layout_marginBottom="30dp" android:clickable="true" android:focusable="true" android:contentDescription="Buscar"/>
+        <ImageView android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_live" android:tint="@color/nv_accent" android:layout_marginBottom="30dp" android:contentDescription="En vivo"/>
+        <ImageView android:id="@+id/navSettings" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_settings" android:tint="#CFD3DB" android:clickable="true" android:focusable="true" android:contentDescription="Ajustes"/>
+    </LinearLayout>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:layout_marginStart="86dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="44dp" android:paddingTop="28dp">
+            <FrameLayout android:layout_width="440dp" android:layout_height="247dp" android:background="@drawable/nv_himg" android:clipToOutline="true">
+                <ImageView android:id="@+id/heroArt" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
+                <ImageView android:id="@+id/heroLogo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:maxWidth="240dp" android:maxHeight="120dp" android:adjustViewBounds="true" android:contentDescription="@null"/>
+                <TextView android:id="@+id/heroIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="52sp" android:textStyle="bold"/>
+            </FrameLayout>
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="32dp" android:paddingTop="16dp">
+                <TextView android:text="ESTÁS VIENDO" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#8B90A0" android:textSize="15sp" android:textStyle="bold" android:letterSpacing="0.12"/>
+                <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="38sp" android:textStyle="bold" android:letterSpacing="-0.02" android:layout_marginTop="12dp" android:maxLines="2" android:ellipsize="end"/>
+                <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#8E94A4" android:textSize="17sp" android:lineSpacingMultiplier="1.35" android:layout_marginTop="14dp" android:maxLines="3" android:ellipsize="end"/>
+            </LinearLayout>
+        </LinearLayout>
+
+        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:paddingStart="8dp" android:paddingTop="18dp">
+            <LinearLayout android:id="@+id/chips" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
+        </HorizontalScrollView>
+
+        <TextView android:text="AHORA" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="17sp" android:textStyle="bold" android:letterSpacing="0.06" android:paddingStart="12dp" android:paddingTop="16dp" android:paddingBottom="8dp"/>
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:clipToPadding="false" android:paddingStart="8dp" android:paddingEnd="44dp" android:paddingBottom="24dp" android:overScrollMode="never"/>
+    </LinearLayout>
+
+    <ProgressBar android:id="@+id/loading" android:layout_width="46dp" android:layout_height="46dp" android:layout_gravity="center" android:indeterminateTint="@color/nv_accent"/>
+    <TextView android:id="@+id/empty" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:textColor="@color/nv_muted" android:textSize="16sp" android:visibility="gone" android:padding="24dp" android:gravity="center"/>
+</FrameLayout>
