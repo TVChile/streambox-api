@@ -46,7 +46,7 @@ class LiveActivity : FragmentActivity() {
         heroArt = findViewById(R.id.heroArt); heroLogo = findViewById(R.id.heroLogo); heroIni = findViewById(R.id.heroIni)
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
-        list.layoutManager = CenterLayoutManager(this)
+        list.layoutManager = LinearLayoutManager(this)
         TvSidebar.attach(this, TvSidebar.Section.LIVE)
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
@@ -75,8 +75,8 @@ class LiveActivity : FragmentActivity() {
         val cats = listOf("Todos") + all.map { it.category }.distinct()
         for (c in cats) {
             val chip = TextView(this).apply {
-                text = c; textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER
-                setPadding(dp(20), dp(5), dp(20), dp(5))
+                text = c; textSize = 18f; setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(24), dp(11), dp(24), dp(11))
                 isClickable = true; isFocusable = true
                 setOnClickListener { filter = c; buildChips(); show() }
             }
@@ -173,39 +173,33 @@ class LiveActivity : FragmentActivity() {
             }
             holder.itemView.setOnClickListener { onClick(ch) }
         }
-        // Canal marcado, estilo "H premium" (elegido por el usuario entre varias muestras): la fila se aclara a un gris
-        // medio con degradado, borde de luz fino arriba, y sombra (sin agrandarse: pedido del usuario). Igual con o sin
-        // foco (en el celular en modo TV no hay foco), así siempre se sabe cuál es el canal elegido. El resto, gris oscuro.
+        // Estilo guía de TV (pedido del usuario): celdas gris oscuro; la fila ENFOCADA se aclara (canal en gris medio,
+        // "Ahora" casi blanco con letra negra y el avance de la hora en blanco). Si el foco está en las categorías o el
+        // menú, el canal elegido queda marcado en un gris algo más claro, sin colores que "salgan de la nada".
         private fun paint(holder: VH, focused: Boolean, selected: Boolean) {
-            val on = focused || selected
-            val r = dp(8).toFloat()
-            fun cell(top: Int, bottom: Int) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply {
-                cornerRadius = r; if (on) setStroke(dp(1), 0x33FFFFFF)
+            val r = dp(6).toFloat()
+            fun box(c: Int) = GradientDrawable().apply { cornerRadius = r; setColor(c) }
+            fun fill(c: Int) = GradientDrawable().apply { cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r); setColor(c) }
+            when {
+                focused -> {
+                    holder.chanCell.background = box(0xFF9A9DA4.toInt()); holder.num.setTextColor(0xFF000000.toInt())
+                    holder.nowCell.background = box(0xFFD4D5D8.toInt()); holder.bar.background = fill(0xFFFFFFFF.toInt())
+                    holder.name.setTextColor(0xFF000000.toInt()); holder.time.setTextColor(0xFF2A2C31.toInt())
+                    holder.nextCell.background = box(0xFF33363C.toInt())
+                }
+                selected -> {
+                    holder.chanCell.background = box(0xFF45484F.toInt()); holder.num.setTextColor(0xFFFFFFFF.toInt())
+                    holder.nowCell.background = box(0xFF3A3D44.toInt()); holder.bar.background = fill(0xFF4A4E56.toInt())
+                    holder.name.setTextColor(0xFFFFFFFF.toInt()); holder.time.setTextColor(0xFFD0D3DA.toInt())
+                    holder.nextCell.background = box(0xFF2A2C31.toInt())
+                }
+                else -> {
+                    holder.chanCell.background = box(0xFF2A2C31.toInt()); holder.num.setTextColor(0xFFC8CCD6.toInt())
+                    holder.nowCell.background = box(0xFF24262B.toInt()); holder.bar.background = fill(0xFF2E3036.toInt())
+                    holder.name.setTextColor(0xFFFFFFFF.toInt()); holder.time.setTextColor(0xFFC2C6D0.toInt())
+                    holder.nextCell.background = box(0xFF24262B.toInt())
+                }
             }
-            fun flat(c: Int) = GradientDrawable().apply { cornerRadius = r; setColor(c) }
-            fun fill(top: Int, bottom: Int) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom)).apply {
-                cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
-            }
-            if (on) {
-                holder.chanCell.background = cell(0xFF6E737D.toInt(), 0xFF575B64.toInt())
-                holder.nowCell.background = cell(0xFF60656E.toInt(), 0xFF4A4E57.toInt())
-                holder.bar.background = fill(0xFF80868F.toInt(), 0xFF686D76.toInt())
-                holder.nextCell.background = cell(0xFF4E525B.toInt(), 0xFF3F434B.toInt())
-                holder.num.setTextColor(0xFFFFFFFF.toInt()); holder.name.setTextColor(0xFFFFFFFF.toInt()); holder.time.setTextColor(0xFFF2F3F5.toInt())
-                holder.timeNext.setTextColor(0xFFE6E8EC.toInt())
-            } else {
-                holder.chanCell.background = flat(0xFF2A2C31.toInt())
-                holder.nowCell.background = flat(0xFF24262B.toInt())
-                holder.bar.background = fill(0xFF2E3036.toInt(), 0xFF2E3036.toInt())
-                holder.nextCell.background = flat(0xFF24262B.toInt())
-                holder.num.setTextColor(0xFFC8CCD6.toInt()); holder.name.setTextColor(0xFFFFFFFF.toInt()); holder.time.setTextColor(0xFFC2C6D0.toInt())
-                holder.timeNext.setTextColor(0xFFB8BCC6.toInt())
-            }
-            val v = holder.itemView
-            v.animate().translationZ(if (on) dp(12).toFloat() else 0f).setDuration(140).start()
-            v.elevation = if (on) dp(4).toFloat() else 0f
-            for (cellView in listOf(holder.chanCell, holder.nowCell, holder.nextCell)) cellView.elevation = if (on) dp(6).toFloat() else 0f
-            holder.logoBox.elevation = if (on) dp(8).toFloat() else 0f
         }
         override fun getItemCount() = chans.size
     }
@@ -214,18 +208,5 @@ class LiveActivity : FragmentActivity() {
     private fun colorFor(ch: Api.Channel): Int {
         val colors = intArrayOf(0xFF2563EB.toInt(), 0xFF16A34A.toInt(), 0xFFE11D48.toInt(), 0xFFDB2777.toInt(), 0xFFF97316.toInt(), 0xFF7C3AED.toInt(), 0xFF0EA5E9.toInt())
         return colors[(ch.id.coerceAtLeast(0)) % colors.size]
-    }
-}
-
-// Lista que deja el canal enfocado siempre al centro; en los primeros y últimos canales no puede pasar del borde,
-// así que ahí queda arriba o abajo (pedido del usuario).
-class CenterLayoutManager(ctx: android.content.Context) : LinearLayoutManager(ctx) {
-    override fun requestChildRectangleOnScreen(parent: RecyclerView, child: View, rect: android.graphics.Rect, immediate: Boolean, focusedChildVisible: Boolean): Boolean {
-        val parentCenter = (parent.paddingTop + parent.height - parent.paddingBottom) / 2
-        val childCenter = getDecoratedTop(child) + getDecoratedMeasuredHeight(child) / 2
-        val dy = childCenter - parentCenter
-        if (dy == 0) return false
-        if (immediate) parent.scrollBy(0, dy) else parent.smoothScrollBy(0, dy)
-        return true
     }
 }
