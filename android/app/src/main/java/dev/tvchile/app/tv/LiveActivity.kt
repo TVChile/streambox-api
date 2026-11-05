@@ -141,6 +141,7 @@ class LiveActivity : FragmentActivity() {
     // ---------- Lista (dos columnas: Ahora / A continuación, bloques de 1 hora) ----------
     inner class LiveAdapter(private val chans: List<Api.Channel>, private val onFocus: (Api.Channel, Int) -> Unit, private val onClick: (Api.Channel) -> Unit) : RecyclerView.Adapter<LiveAdapter.VH>() {
         inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val chanCell: View = v.findViewById(R.id.chanCell)
             val nowCell: View = v.findViewById(R.id.nowCell); val nextCell: View = v.findViewById(R.id.nextCell)
             val num: TextView = v.findViewById(R.id.num); val logo: ImageView = v.findViewById(R.id.logo); val ini: TextView = v.findViewById(R.id.ini)
             val name: TextView = v.findViewById(R.id.name); val time: TextView = v.findViewById(R.id.time); val bar: View = v.findViewById(R.id.bar)
@@ -153,32 +154,52 @@ class LiveActivity : FragmentActivity() {
             holder.num.text = (position + 1).toString()
             holder.name.text = ch.name; holder.time.text = slotNow
             holder.nameNext.text = ch.name; holder.timeNext.text = slotNext
-            // Avance de la hora en curso
-            (holder.bar.parent as View).post {
-                val full = (holder.bar.parent as View).width
-                holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (full * (nowMin / 60f)).toInt().coerceAtLeast(this@LiveActivity.dp(8)) }
+            // Avance de la hora en curso: relleno más claro a la izquierda de "Ahora" (como en las guías de TV)
+            holder.nowCell.post {
+                holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.nowCell.width * (nowMin / 60f)).toInt() }
             }
             holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))
             if (ch.logo != null) { holder.ini.text = ""; Glide.with(holder.itemView).load(ch.logo).centerCrop().into(holder.logo) }
             else { holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name) }
-            paint(holder, position == selected)
+            paint(holder, holder.itemView.hasFocus() || holder.itemView.isFocused, position == selected)
             holder.itemView.setOnFocusChangeListener { _, has ->
                 val pos = holder.bindingAdapterPosition
                 if (has && pos != RecyclerView.NO_POSITION && pos != selected) {
                     val old = selected; selected = pos
-                    (list.findViewHolderForAdapterPosition(old) as? VH)?.let { paint(it, false) }
+                    (list.findViewHolderForAdapterPosition(old) as? VH)?.let { paint(it, false, false) }
                 }
-                paint(holder, holder.bindingAdapterPosition == selected)
+                paint(holder, has, holder.bindingAdapterPosition == selected)
                 if (has) onFocus(ch, position)
             }
             holder.itemView.setOnClickListener { onClick(ch) }
         }
-        // Marcado = el canal elegido (tenga o no el foco): así siempre hay un canal resaltado
-        private fun paint(holder: VH, on: Boolean) {
-            holder.nowCell.setBackgroundResource(if (on) R.drawable.nv_row_orange else R.drawable.nv_card)
-            holder.nextCell.setBackgroundResource(if (on) R.drawable.nv_row_grey else R.drawable.nv_card)
-            holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFC8CCD6.toInt())
-            holder.time.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFC2C6D0.toInt())
+        // Estilo guía de TV (pedido del usuario): celdas gris oscuro; la fila ENFOCADA se aclara (canal en gris medio,
+        // "Ahora" casi blanco con letra negra y el avance de la hora en blanco). Si el foco está en las categorías o el
+        // menú, el canal elegido queda marcado en un gris algo más claro, sin colores que "salgan de la nada".
+        private fun paint(holder: VH, focused: Boolean, selected: Boolean) {
+            val r = dp(6).toFloat()
+            fun box(c: Int) = GradientDrawable().apply { cornerRadius = r; setColor(c) }
+            fun fill(c: Int) = GradientDrawable().apply { cornerRadii = floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r); setColor(c) }
+            when {
+                focused -> {
+                    holder.chanCell.background = box(0xFF9A9DA4.toInt()); holder.num.setTextColor(0xFF000000.toInt())
+                    holder.nowCell.background = box(0xFFD4D5D8.toInt()); holder.bar.background = fill(0xFFFFFFFF.toInt())
+                    holder.name.setTextColor(0xFF000000.toInt()); holder.time.setTextColor(0xFF2A2C31.toInt())
+                    holder.nextCell.background = box(0xFF33363C.toInt())
+                }
+                selected -> {
+                    holder.chanCell.background = box(0xFF45484F.toInt()); holder.num.setTextColor(0xFFFFFFFF.toInt())
+                    holder.nowCell.background = box(0xFF3A3D44.toInt()); holder.bar.background = fill(0xFF4A4E56.toInt())
+                    holder.name.setTextColor(0xFFFFFFFF.toInt()); holder.time.setTextColor(0xFFD0D3DA.toInt())
+                    holder.nextCell.background = box(0xFF2A2C31.toInt())
+                }
+                else -> {
+                    holder.chanCell.background = box(0xFF2A2C31.toInt()); holder.num.setTextColor(0xFFC8CCD6.toInt())
+                    holder.nowCell.background = box(0xFF24262B.toInt()); holder.bar.background = fill(0xFF2E3036.toInt())
+                    holder.name.setTextColor(0xFFFFFFFF.toInt()); holder.time.setTextColor(0xFFC2C6D0.toInt())
+                    holder.nextCell.background = box(0xFF24262B.toInt())
+                }
+            }
         }
         override fun getItemCount() = chans.size
     }
