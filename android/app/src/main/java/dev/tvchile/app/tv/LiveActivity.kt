@@ -191,6 +191,7 @@ class LiveActivity : FragmentActivity() {
                 })
                 video.player = p
                 player = p
+                lowRes(guide.visibility == View.VISIBLE)
             }
     }
 
@@ -235,7 +236,17 @@ class LiveActivity : FragmentActivity() {
         } else if (android.os.Build.VERSION.SDK_INT >= 31) video.setRenderEffect(null)
     }
 
+    // Con la guía abierta el video de fondo se ve desenfocado y en una esquina: baja a la calidad más baja del canal
+    // (menos memoria, menos trabajo y menos internet). Al cerrar la guía vuelve a la mejor. Las barritas solo miden el
+    // sonido mientras se ven (guía abierta).
+    private fun lowRes(on: Boolean) {
+        LiveAudio.active = on
+        val p = player ?: return
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setForceLowestBitrate(on).build()
+    }
+
     private fun showGuide(show: Boolean) {
+        lowRes(show)
         guideLight(show)
         guide.visibility = if (show) View.VISIBLE else View.GONE
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
@@ -274,7 +285,7 @@ class LiveActivity : FragmentActivity() {
         findViewById<TextView>(R.id.zapNextTime).text = slotNext
         findViewById<TextView>(R.id.zapNextName).text = "Programación"
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
-        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).fitCenter().into(logo) }
+        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(78), dp(48)).fitCenter().into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) typed else initials(ch.name); ini.setTextColor(if (typed != null) 0xFFFFFFFF.toInt() else colorFor(ch)) }
         val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar); val now = findViewById<View>(R.id.zapNow)
         track.post {
@@ -359,7 +370,7 @@ class LiveActivity : FragmentActivity() {
 
     private fun paintHero(ch: Api.Channel, idx: Int) {
         heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
-        if (ch.logo != null) { heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE; Glide.with(this).load(ch.logo).into(heroLogo) }
+        if (ch.logo != null) { heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE; Glide.with(this).load(ch.logo).override(dp(170), dp(90)).fitCenter().into(heroLogo) }
         else { heroLogo.visibility = View.GONE; heroIni.visibility = View.VISIBLE; heroIni.text = initials(ch.name) }
         heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "PULSA OK PARA VER"
         heroName.text = ch.name
@@ -393,7 +404,7 @@ class LiveActivity : FragmentActivity() {
             holder.track.post { holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.track.width * (nowMin / 60f)).toInt() } }
             if (ch.logo != null) {
                 holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
-                Glide.with(holder.itemView).load(ch.logo).centerCrop().into(holder.logo)
+                Glide.with(holder.itemView).load(ch.logo).override(dp(56)).centerCrop().into(holder.logo)
             } else {
                 holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name)
                 holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))

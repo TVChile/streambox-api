@@ -36,7 +36,11 @@ object LiveAudio : TeeAudioProcessor.AudioBufferSink {
         this.encoding = encoding; channels = channelCount.coerceAtLeast(1); lpLow = 0.0; lpHigh = 0.0
     }
 
+    // Solo mide mientras las barritas se ven (guía abierta): con la guía cerrada no gasta nada
+    @Volatile var active = true
+
     override fun handleBuffer(buffer: ByteBuffer) {
+        if (!active) return
         val b = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val step = channels
         val e = DoubleArray(3); var n = 0
