@@ -28,6 +28,7 @@ class SearchActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_search)
+        TvSidebar.attach(this, TvSidebar.Section.SEARCH)
         hint = findViewById(R.id.hint); results = findViewById(R.id.results)
         results.layoutManager = GridLayoutManager(this, 7)
         val q = findViewById<EditText>(R.id.query)

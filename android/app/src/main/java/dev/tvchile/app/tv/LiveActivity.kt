@@ -1,6 +1,5 @@
 package dev.tvchile.app.tv
 
-import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
@@ -43,9 +42,7 @@ class LiveActivity : FragmentActivity() {
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
         list.layoutManager = LinearLayoutManager(this)
-        findViewById<View>(R.id.navHome).setOnClickListener { finish() }
-        findViewById<View>(R.id.navSearch).setOnClickListener { startActivity(Intent(this, SearchActivity::class.java)) }
-        findViewById<View>(R.id.navSettings).setOnClickListener { dev.tvchile.app.Device.showPicker(this) }
+        TvSidebar.attach(this, TvSidebar.Section.LIVE)
         load()
     }
 

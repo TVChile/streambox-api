@@ -26,8 +26,4 @@
         android:layout_width="match_parent" android:layout_height="300dp" android:layout_gravity="bottom"
         android:layout_marginStart="72dp" android:clipToPadding="false" android:descendantFocusability="afterDescendants" android:overScrollMode="never"/>
 
-    <!-- Menú lateral de iconos (se abre al enfocarlo) -->
-    <LinearLayout android:id="@+id/sidebar" android:layout_width="72dp" android:layout_height="match_parent"
-        android:orientation="vertical" android:gravity="center_vertical" android:background="@color/nv_bg"
-        android:paddingHorizontal="12dp" android:clipChildren="false"/>
 </FrameLayout>

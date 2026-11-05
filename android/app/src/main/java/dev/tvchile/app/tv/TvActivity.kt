@@ -1,14 +1,11 @@
 package dev.tvchile.app.tv
 
 import android.content.Intent
-import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.View
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.FragmentActivity
@@ -19,7 +16,6 @@ import com.bumptech.glide.Glide
 import dev.tvchile.app.R
 import dev.tvchile.app.phone.Card
 import dev.tvchile.app.phone.RowModel
-import dev.tvchile.app.phone.dp
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -40,7 +36,6 @@ class TvActivity : FragmentActivity() {
     private lateinit var meta: TextView
     private lateinit var overview: TextView
     private lateinit var rows: RecyclerView
-    private lateinit var sidebar: LinearLayout
     private val ui = Handler(Looper.getMainLooper())
     private var focusedId = ""
     private var homeRows: List<RowModel> = emptyList()
@@ -53,63 +48,20 @@ class TvActivity : FragmentActivity() {
         backdrop = findViewById(R.id.tvBackdrop); bdFade = findViewById(R.id.tvBdFade)
         info = findViewById(R.id.tvInfo); logo = findViewById(R.id.tvLogo)
         title = findViewById(R.id.tvTitle); meta = findViewById(R.id.tvMeta); overview = findViewById(R.id.tvOverview)
-        rows = findViewById(R.id.tvRows); sidebar = findViewById(R.id.sidebar)
+        rows = findViewById(R.id.tvRows)
         // Fondo = 72 % del ancho (como Nuvio)
         val w = resources.displayMetrics.widthPixels
         for (v in listOf(backdrop, bdFade)) v.layoutParams = v.layoutParams.apply { width = (w * 0.72).toInt() }
         rows.layoutManager = LinearLayoutManager(this)
         rows.adapter = adapter
-        buildSidebar()
+        TvSidebar.attach(this, TvSidebar.Section.HOME) { rows.smoothScrollToPosition(0); focusFirst() }
         load()
     }
 
     override fun onResume() { super.onResume(); if (loaded) render() }
 
-    // ---------- Menú lateral ----------
-    private val collapsedW get() = dp(72)
-    private val expandedW get() = dp(196)
-    private fun buildSidebar() {
-        data class Item(val icon: Int, val label: String, val active: Boolean, val action: () -> Unit)
-        val items = listOf(
-            Item(R.drawable.ic_home, "Inicio", true) { rows.smoothScrollToPosition(0); focusFirst() },
-            Item(R.drawable.ic_search, "Buscar", false) { startActivity(Intent(this, SearchActivity::class.java)) },
-            Item(R.drawable.ic_live, "En vivo", false) { startActivity(Intent(this, LiveActivity::class.java)) },
-            Item(R.drawable.ic_settings, "Ajustes", false) { dev.tvchile.app.Device.showPicker(this) },
-        )
-        sidebar.removeAllViews()
-        for (item in items) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(13), 0, dp(13), 0); isFocusable = true; isClickable = true
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply { bottomMargin = dp(10) }
-            }
-            val ic = ImageView(this).apply {
-                setImageResource(item.icon); setColorFilter(if (item.active) 0xFF1E88E5.toInt() else 0xFFC2C6CC.toInt())
-                layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
-            }
-            val lbl = TextView(this).apply {
-                text = item.label; setTextColor(0xFFB3B3B3.toInt()); textSize = 15f; setTypeface(typeface, Typeface.BOLD)
-                visibility = View.GONE; setPadding(dp(18), 0, 0, 0)
-            }
-            row.addView(ic); row.addView(lbl)
-            row.setOnFocusChangeListener { _, has ->
-                if (has) { expandSidebar(true); row.background = getDrawable(R.drawable.nv_sb_focus); ic.setColorFilter(0xFFFFFFFF.toInt()) }
-                else { row.background = null; ic.setColorFilter(if (item.active) 0xFF1E88E5.toInt() else 0xFFC2C6CC.toInt()) }
-            }
-            row.setOnClickListener { item.action() }
-            row.tag = lbl
-            sidebar.addView(row)
-        }
-    }
-
-    private fun expandSidebar(open: Boolean) {
-        sidebar.layoutParams = sidebar.layoutParams.apply { width = if (open) expandedW else collapsedW }
-        for (i in 0 until sidebar.childCount) (sidebar.getChildAt(i).tag as? TextView)?.visibility = if (open) View.VISIBLE else View.GONE
-    }
-
     // ---------- Fondo del título enfocado ----------
     private fun showHero(c: Card) {
-        if (sidebar.width > collapsedW) expandSidebar(false) // al volver a las filas, se cierra el menú
         focusedId = c.id
         title.text = c.title
         meta.text = ""; overview.text = ""; logo.visibility = View.GONE

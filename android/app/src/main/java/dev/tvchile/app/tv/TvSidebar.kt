@@ -1,0 +1,111 @@
+package dev.tvchile.app.tv
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import dev.tvchile.app.R
+import dev.tvchile.app.phone.dp
+
+// Menú lateral de la TV, el MISMO en todas las pantallas (Inicio, Buscar, En vivo y la ficha): columna de iconos de
+// 72 dp que se abre con los nombres al enfocarla y se cierra al salir de ella. Se pone encima del contenido de la
+// pantalla (el contenido deja libres los 72 dp de la izquierda). No pide nada a la API.
+object TvSidebar {
+    enum class Section { HOME, SEARCH, LIVE, NONE }
+
+    private const val COLLAPSED = 72
+    private const val EXPANDED = 196
+    private const val ACTIVE = 0xFF1E88E5.toInt()
+    private const val IDLE = 0xFFC2C6CC.toInt()
+
+    /** Pone el menú en la pantalla. [onHome]: qué hacer al tocar Inicio estando ya en Inicio. */
+    fun attach(a: Activity, section: Section, onHome: (() -> Unit)? = null): LinearLayout {
+        val root = a.findViewById<FrameLayout>(android.R.id.content)
+        val bar = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(a.getColor(R.color.nv_bg))
+            setPadding(a.dp(12), 0, a.dp(12), 0); clipChildren = false
+            layoutParams = FrameLayout.LayoutParams(a.dp(COLLAPSED), ViewGroup.LayoutParams.MATCH_PARENT)
+            elevation = a.dp(8).toFloat()
+        }
+        data class Item(val icon: Int, val label: String, val sec: Section, val action: () -> Unit)
+        val items = listOf(
+            Item(R.drawable.ic_home, "Inicio", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goHome(a) },
+            Item(R.drawable.ic_search, "Buscar", Section.SEARCH) { if (section != Section.SEARCH) goSection(a, SearchActivity::class.java) },
+            Item(R.drawable.ic_live, "En vivo", Section.LIVE) { if (section != Section.LIVE) goSection(a, LiveActivity::class.java) },
+            Item(R.drawable.ic_settings, "Ajustes", Section.NONE) { dev.tvchile.app.Device.showPicker(a) },
+        )
+        var activeRow: View? = null
+        for (item in items) {
+            val active = item.sec == section && section != Section.NONE
+            val row = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(a.dp(13), 0, a.dp(13), 0); isFocusable = true; isClickable = true
+                contentDescription = item.label
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(44)).apply { bottomMargin = a.dp(10) }
+            }
+            val ic = ImageView(a).apply {
+                setImageResource(item.icon); setColorFilter(if (active) ACTIVE else IDLE)
+                layoutParams = LinearLayout.LayoutParams(a.dp(22), a.dp(22))
+            }
+            val lbl = TextView(a).apply {
+                text = item.label; setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFB3B3B3.toInt()); textSize = 15f
+                setTypeface(typeface, Typeface.BOLD); visibility = View.GONE; setPadding(a.dp(18), 0, 0, 0)
+            }
+            row.addView(ic); row.addView(lbl)
+            row.setOnFocusChangeListener { _, has ->
+                if (has) { row.background = a.getDrawable(R.drawable.nv_sb_focus); ic.setColorFilter(0xFFFFFFFF.toInt()) }
+                else { row.background = null; ic.setColorFilter(if (active) ACTIVE else IDLE) }
+            }
+            row.setOnClickListener { item.action() }
+            row.tag = lbl
+            if (active) activeRow = row
+            bar.addView(row)
+        }
+        root.addView(bar)
+        // Se abre al entrar al menú (llegando a la sección activa, como en Nuvio) y se cierra al salir
+        root.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
+            val inNew = new != null && isInside(new, bar)
+            val inOld = old != null && isInside(old, bar)
+            if (inNew && !inOld) {
+                expand(a, bar, true)
+                val target = activeRow
+                if (target != null && new !== target && old != null) target.post { target.requestFocus() }
+            } else if (!inNew && inOld) expand(a, bar, false)
+        }
+        return bar
+    }
+
+    private fun isInside(v: View, parent: View): Boolean {
+        var p: Any? = v
+        while (p is View) { if (p === parent) return true; p = p.parent }
+        return false
+    }
+
+    private fun expand(a: Activity, bar: LinearLayout, open: Boolean) {
+        bar.layoutParams = bar.layoutParams.apply { width = a.dp(if (open) EXPANDED else COLLAPSED) }
+        for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.visibility = if (open) View.VISIBLE else View.GONE
+    }
+
+    // Inicio siempre es la base: se vuelve a ella cerrando lo que haya encima
+    private fun goHome(a: Activity) {
+        a.startActivity(Intent(a, TvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        if (a !is TvActivity) a.finish()
+    }
+
+    // Buscar y En vivo quedan siempre justo encima de Inicio (Atrás vuelve a Inicio, sin apilar pantallas)
+    private fun goSection(a: Activity, target: Class<out Activity>) {
+        if (a is TvActivity) { a.startActivity(Intent(a, target)); return }
+        a.startActivities(arrayOf(
+            Intent(a, TvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            Intent(a, target),
+        ))
+        a.finish()
+    }
+}

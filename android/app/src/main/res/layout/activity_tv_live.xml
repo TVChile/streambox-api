@@ -2,16 +2,7 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_bg">
 
-    <LinearLayout android:layout_width="86dp" android:layout_height="match_parent" android:orientation="vertical"
-        android:gravity="center_horizontal" android:paddingVertical="30dp">
-        <View android:layout_width="44dp" android:layout_height="44dp" android:background="@drawable/nv_oval" android:backgroundTint="#6C3CE0" android:layout_marginBottom="34dp"/>
-        <ImageView android:id="@+id/navHome" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_home" android:tint="#CFD3DB" android:layout_marginBottom="30dp" android:clickable="true" android:focusable="true" android:contentDescription="Inicio"/>
-        <ImageView android:id="@+id/navSearch" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_search" android:tint="#CFD3DB" android:layout_marginBottom="30dp" android:clickable="true" android:focusable="true" android:contentDescription="Buscar"/>
-        <ImageView android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_live" android:tint="@color/nv_accent" android:layout_marginBottom="30dp" android:contentDescription="En vivo"/>
-        <ImageView android:id="@+id/navSettings" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_settings" android:tint="#CFD3DB" android:clickable="true" android:focusable="true" android:contentDescription="Ajustes"/>
-    </LinearLayout>
-
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:layout_marginStart="86dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:layout_marginStart="72dp">
         <!-- Hero estilo ViX: texto a la izquierda, vista previa del canal arriba a la derecha -->
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="40dp" android:paddingTop="20dp">
             <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:paddingTop="6dp" android:paddingEnd="24dp">

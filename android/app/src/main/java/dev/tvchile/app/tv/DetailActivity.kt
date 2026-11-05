@@ -29,6 +29,7 @@ class DetailActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_detail)
+        TvSidebar.attach(this, TvSidebar.Section.NONE)
         val type = intent.getStringExtra("type") ?: "movie"
         val id = intent.getStringExtra("id") ?: return finish()
         lifecycleScope.launch {
