@@ -1,23 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Fila de En vivo (TV), diseño elegido por el usuario (05-11, con foto de referencia): dos tarjetas negras.
-     AHORA: número + logo + nombre + horario + barrita de avance (y las barritas de "sonando" si es el elegido).
-     A CONTINUACIÓN: nombre + horario. El canal elegido lleva un borde blanco fino (LiveActivity.paint). -->
+<!-- Fila de En vivo (TV). Tres tarjetas negras separadas (pedido del usuario: no mezclar el canal con la programación):
+     CANAL: número + logo + nombre del canal. AHORA: programa actual + horario + barrita de avance (+ "sonando").
+     A CONTINUACIÓN: programa siguiente + horario. El canal elegido aclara toda la fila y solo AHORA lleva borde blanco. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/row" android:layout_width="match_parent" android:layout_height="70dp"
     android:orientation="horizontal" android:layout_marginBottom="6dp"
     android:clickable="true" android:focusable="true">
 
-    <LinearLayout android:id="@+id/nowCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="58"
-        android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="14dp">
+    <LinearLayout android:id="@+id/chanCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="29"
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="12dp">
         <TextView android:id="@+id/num" android:layout_width="26dp" android:layout_height="wrap_content" android:gravity="center"
             android:textColor="#B5B5B5" android:textSize="20sp"/>
-        <FrameLayout android:id="@+id/logoBox" android:layout_width="50dp" android:layout_height="50dp" android:layout_marginStart="12dp"
+        <FrameLayout android:id="@+id/logoBox" android:layout_width="46dp" android:layout_height="46dp" android:layout_marginStart="10dp"
             android:background="@drawable/nv_logo_box" android:clipToOutline="true">
             <ImageView android:id="@+id/logo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
             <TextView android:id="@+id/ini" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"/>
         </FrameLayout>
-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="14dp">
-            <TextView android:id="@+id/name" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="18sp" android:maxLines="1" android:ellipsize="end"/>
+        <TextView android:id="@+id/name" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp"
+            android:textColor="#FFFFFF" android:textSize="17sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end" android:lineSpacingMultiplier="1.05"/>
+    </LinearLayout>
+
+    <View android:layout_width="10dp" android:layout_height="match_parent"/>
+
+    <LinearLayout android:id="@+id/nowCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="40"
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="14dp">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/prog" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="18sp" android:maxLines="1" android:ellipsize="end"/>
             <TextView android:id="@+id/time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#C4C4C4" android:textSize="16sp" android:layout_marginTop="2dp"/>
             <FrameLayout android:id="@+id/track" android:layout_width="match_parent" android:layout_height="3dp" android:layout_marginTop="6dp" android:background="#3A3A3A">
                 <View android:id="@+id/bar" android:layout_width="0dp" android:layout_height="match_parent" android:background="#FFFFFF"/>
@@ -26,9 +34,9 @@
         <ImageView android:id="@+id/eq" android:layout_width="18dp" android:layout_height="18dp" android:layout_marginStart="12dp" android:src="@drawable/ic_eq" android:visibility="gone" android:contentDescription="@null"/>
     </LinearLayout>
 
-    <View android:layout_width="12dp" android:layout_height="match_parent"/>
+    <View android:layout_width="10dp" android:layout_height="match_parent"/>
 
-    <LinearLayout android:id="@+id/nextCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="42"
+    <LinearLayout android:id="@+id/nextCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="31"
         android:orientation="vertical" android:gravity="center_vertical" android:paddingHorizontal="14dp">
         <TextView android:id="@+id/nameNext" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="18sp" android:maxLines="1" android:ellipsize="end"/>
         <TextView android:id="@+id/timeNext" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#C4C4C4" android:textSize="16sp" android:layout_marginTop="2dp"/>

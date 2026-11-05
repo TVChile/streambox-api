@@ -141,7 +141,9 @@ class LiveActivity : FragmentActivity() {
     // ---------- Lista (dos tarjetas: AHORA / A CONTINUACIÓN, bloques de 1 hora) ----------
     inner class LiveAdapter(private val chans: List<Api.Channel>, private val onFocus: (Api.Channel, Int) -> Unit, private val onClick: (Api.Channel) -> Unit) : RecyclerView.Adapter<LiveAdapter.VH>() {
         inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val chanCell: View = v.findViewById(R.id.chanCell)
             val nowCell: View = v.findViewById(R.id.nowCell); val nextCell: View = v.findViewById(R.id.nextCell)
+            val prog: TextView = v.findViewById(R.id.prog)
             val num: TextView = v.findViewById(R.id.num); val logo: ImageView = v.findViewById(R.id.logo); val ini: TextView = v.findViewById(R.id.ini)
             val logoBox: View = v.findViewById(R.id.logoBox); val eq: View = v.findViewById(R.id.eq)
             val name: TextView = v.findViewById(R.id.name); val time: TextView = v.findViewById(R.id.time)
@@ -152,7 +154,7 @@ class LiveActivity : FragmentActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val ch = chans[position]
             holder.num.text = (position + 1).toString()
-            holder.name.text = ch.name; holder.time.text = slotNow
+            holder.name.text = ch.name; holder.prog.text = "En directo"; holder.time.text = slotNow // sin guía todavía
             holder.nameNext.text = "Programación"; holder.timeNext.text = slotNext // sin guía todavía: no repetir el nombre
             // Barrita de avance de la hora en curso
             holder.track.post { holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.track.width * (nowMin / 60f)).toInt() } }
@@ -175,17 +177,18 @@ class LiveActivity : FragmentActivity() {
             }
             holder.itemView.setOnClickListener { onClick(ch) }
         }
-        // Tarjetas negras. El canal elegido (tenga o no el foco: en el celular en modo TV no hay foco) marca TODA la fila:
-        // las dos tarjetas se aclaran (#262626) y solo el programa actual (AHORA) lleva borde blanco, más el nombre en
-        // negrita, el número en blanco y las barritas de "sonando" (pedido del usuario, 05-11).
+        // Tres tarjetas negras: CANAL | AHORA | A CONTINUACIÓN (el canal no se mezcla con la programación). El canal elegido (tenga o no el foco: en el celular en modo TV no hay foco) marca TODA la fila:
+        // las tres tarjetas se aclaran (#262626) y solo el programa actual (AHORA) lleva borde blanco, más el número en
+        // blanco y las barritas de "sonando" (pedido del usuario, 05-11).
         private fun paint(holder: VH, on: Boolean) {
-            val r = dp(6).toFloat()
+            val r = dp(14).toFloat() // bloques bien redondeados (pedido del usuario)
             val bg = if (on) 0xFF262626.toInt() else 0xFF141414.toInt()
+            // Bloque del canal: esquinas rectas a la izquierda (junto al número) y redondeadas a la derecha (pedido del usuario)
+            holder.chanCell.background = GradientDrawable().apply { cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f); setColor(bg) }
             holder.nowCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg); if (on) setStroke(dp(3), 0xFFFFFFFF.toInt()) }
             holder.nextCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
             holder.eq.visibility = if (on) View.VISIBLE else View.GONE
             holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFB5B5B5.toInt())
-            holder.name.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         }
         override fun getItemCount() = chans.size
     }
