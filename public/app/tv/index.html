@@ -36,13 +36,16 @@
     .cat { margin-top: 14px; font-weight: 700; color: var(--text); }
     details { margin-top: 10px; } summary { cursor: pointer; color: #6cb6f7; }
     code { background: #23232d; padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+    .edit { background: #0d0d12; border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 14px; margin: 0 0 10px; }
+    .bgimg { width: 100%; max-width: 384px; aspect-ratio: 16/9; border-radius: 10px; background: #23232d center/cover no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .9rem; margin-top: 4px; }
+    .ch .thumb { width: 64px; height: 36px; border-radius: 6px; background: #23232d center/cover no-repeat; flex: 0 0 auto; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
 <main>
   <h1>En vivo · canales</h1>
-  <p class="lead">Agrega canales en directo por enlace <b>m3u8</b> (HLS). Aparecen en la sección <b>En vivo</b> de la app. No se aceptan enlaces de tipo IPTV (paneles con usuario y clave en la dirección, servidores con "iptv", etc.): son muy inestables. Agrega solo señales que tengas derecho a ver.</p>
+  <p class="lead">Agrega canales en directo por enlace <b>m3u8</b> (HLS) y edítalos (nombre, categoría, enlace, logo e imagen de fondo). Aparecen en la sección <b>En vivo</b> de la app. No se aceptan enlaces de tipo IPTV (paneles con usuario y clave en la dirección, servidores con "iptv", etc.): son muy inestables. Agrega solo señales que tengas derecho a ver.</p>
 
   <div id="app" hidden>
     <div class="msg" id="loadMsg"></div>
@@ -120,15 +123,99 @@ function render() {
       const el = document.createElement('div'); el.className = 'ch';
       const initials = (c.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
       el.innerHTML = `<div class="logo">${c.logo ? `<img src="${esc(c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
+        ${c.image ? `<div class="thumb" title="Imagen de fondo" style="background-image:url('${esc(imgUrl(c.image))}')"></div>` : ''}
         <div class="info"><div class="nm">${esc(c.name)}</div><div class="u">${esc(c.url)}</div></div>
+        <button class="ghost" style="padding:6px 12px">Editar</button>
         <button class="danger" style="padding:6px 12px">Quitar</button>`;
-      el.querySelector('button').onclick = async () => {
+      const [editBtn, delBtn] = el.querySelectorAll('button');
+      delBtn.onclick = async () => {
+        if (!confirm(`¿Quitar ${c.name}?`)) return;
         try { await call('remove', { id: c.id }); channels = channels.filter((x) => x.id !== c.id); render(); }
         catch (e) { alert(e.message); }
+      };
+      editBtn.onclick = () => {
+        const open = el.nextElementSibling?.classList.contains('edit');
+        document.querySelectorAll('.edit').forEach((x) => x.remove());
+        if (!open) el.after(editor(c));
       };
       box.append(el);
     }
   }
+}
+
+// Dirección de la imagen de fondo (con la clave, como el resto de la API)
+const imgUrl = (path) => `${API_BASE}${path}${KEY ? `&key=${encodeURIComponent(KEY)}` : ''}`;
+
+// La imagen se achica aquí, en el navegador, a 960x540 (recorte centrado, como se ve en la app) en JPEG: ~100 KB.
+// Así la API guarda poco y la TV la baja rápido
+async function shrink(file) {
+  const bmp = await createImageBitmap(file);
+  const W = 960, H = 540;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
+  const s = Math.max(W / bmp.width, H / bmp.height);
+  const w = bmp.width * s, h = bmp.height * s;
+  g.drawImage(bmp, (W - w) / 2, (H - h) / 2, w, h);
+  let q = 0.82, data = cv.toDataURL('image/jpeg', q);
+  while (data.length > 540000 && q > 0.4) { q -= 0.12; data = cv.toDataURL('image/jpeg', q); }
+  return data;
+}
+
+// Editor de un canal: nombre, categoría, enlace, logo e imagen de fondo
+function editor(c) {
+  const d = document.createElement('div'); d.className = 'edit';
+  d.innerHTML = `<div class="grid">
+      <div><label>Nombre</label><input data-f="name" value="${esc(c.name)}"></div>
+      <div><label>Categoría</label><input data-f="category" value="${esc(c.category || 'General')}" list="cats"></div>
+    </div>
+    <label>Enlace del canal (m3u8)</label><input data-f="url" value="${esc(c.url)}" autocomplete="off">
+    <label>Logo (opcional)</label><input data-f="logo" value="${esc(c.logo || '')}" placeholder="https://…/logo.png" autocomplete="off">
+    <label>Imagen de fondo (se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
+    <div class="bgimg">${c.image ? '' : 'Sin imagen'}</div>
+    <div class="row" style="margin-top:8px">
+      <label class="ghost" style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Subir imagen<input type="file" accept="image/*" hidden></label>
+      <button class="danger" data-act="noimg" style="padding:8px 14px" ${c.image ? '' : 'hidden'}>Quitar imagen</button>
+    </div>
+    <div class="row" style="margin-top:14px"><button data-act="save">Guardar cambios</button><button class="ghost" data-act="cancel">Cancelar</button></div>
+    <div class="msg"></div>`;
+  const msg = d.querySelector('.msg');
+  const prev = d.querySelector('.bgimg');
+  const noImg = d.querySelector('[data-act="noimg"]');
+  if (c.image) prev.style.backgroundImage = `url('${imgUrl(c.image)}')`;
+  d.querySelector('input[type=file]').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    say(msg, 'Achicando y subiendo la imagen…');
+    try {
+      const data = await shrink(f);
+      prev.style.backgroundImage = `url('${data}')`; prev.textContent = '';
+      const r = await call('setImage', { id: c.id, data });
+      c.image = r.image; noImg.hidden = false;
+      say(msg, 'Listo: imagen de fondo guardada.', true);
+      channels = (await call('state')).channels || [];
+    } catch (err) { say(msg, err.message, false); }
+    e.target.value = '';
+  };
+  noImg.onclick = async () => {
+    try {
+      await call('removeImage', { id: c.id });
+      c.image = null; prev.style.backgroundImage = ''; prev.textContent = 'Sin imagen'; noImg.hidden = true;
+      say(msg, 'Imagen quitada.', true);
+      channels = (await call('state')).channels || [];
+    } catch (err) { say(msg, err.message, false); }
+  };
+  d.querySelector('[data-act="cancel"]').onclick = () => { d.remove(); render(); };
+  d.querySelector('[data-act="save"]').onclick = async (e) => {
+    const btn = e.target; btn.disabled = true;
+    const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
+    say(msg, val('url') !== c.url ? 'Probando el enlace nuevo…' : 'Guardando…');
+    try {
+      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo') });
+      channels = (await call('state')).channels || [];
+      render();
+      if (r.warning) alert(r.warning);
+    } catch (err) { say(msg, err.message, false); btn.disabled = false; }
+  };
+  return d;
 }
 
 $('#addBtn').onclick = async () => {

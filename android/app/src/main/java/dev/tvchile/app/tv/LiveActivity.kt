@@ -384,8 +384,22 @@ class LiveActivity : FragmentActivity() {
 
     private fun paintHero(ch: Api.Channel, idx: Int) {
         heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
-        if (ch.logo != null) { heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE; Glide.with(this).load(ch.logo).override(dp(170), dp(90)).fitCenter().into(heroLogo) }
-        else { heroLogo.visibility = View.GONE; heroIni.visibility = View.VISIBLE; heroIni.text = initials(ch.name) }
+        // Imagen de fondo del canal (subida desde /tv): se muestra cuando no hay imagen del programa (EPG)
+        when {
+            ch.image != null -> {
+                heroLogo.visibility = View.GONE; heroIni.visibility = View.GONE
+                Glide.with(this).load(ch.image).override(dp(300), dp(169)).centerCrop().into(heroArt)
+            }
+            ch.logo != null -> {
+                Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
+                heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE
+                Glide.with(this).load(ch.logo).override(dp(170), dp(90)).fitCenter().into(heroLogo)
+            }
+            else -> {
+                Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
+                heroLogo.visibility = View.GONE; heroIni.visibility = View.VISIBLE; heroIni.text = initials(ch.name)
+            }
+        }
         heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "PULSA OK PARA VER"
         heroName.text = ch.name
         heroDesc.text = "Canal en directo · ${ch.category} · $slotNow"

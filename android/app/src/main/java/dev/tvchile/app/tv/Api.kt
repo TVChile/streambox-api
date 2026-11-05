@@ -18,7 +18,7 @@ object Api {
     @Volatile private var key = ""
 
     data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?)
-    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?)
+    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null)
     data class Row(val title: String, val items: List<Item>)
     data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?)
     data class Season(val number: Int, val episodes: List<Episode>)
@@ -75,7 +75,9 @@ object Api {
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("url").isEmpty()) return@mapNotNull null
-            Channel(o.optInt("id"), o.optString("name"), o.optString("category").ifEmpty { "General" }, o.optString("url"), o.optString("logo").ifEmpty { null })
+            // image: imagen de fondo subida desde /tv (dirección de la API con versión; se baja una vez y queda en caché)
+            Channel(o.optInt("id"), o.optString("name"), o.optString("category").ifEmpty { "General" }, o.optString("url"), o.optString("logo").ifEmpty { null },
+                o.optString("image").takeIf { it.isNotEmpty() && it != "null" }?.let { url(it) })
         }
     }
 

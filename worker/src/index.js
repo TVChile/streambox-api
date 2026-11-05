@@ -16,7 +16,7 @@ import { netmirrorStatus, netmirrorStep } from './netmirror.js';
 import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
-import { liveAdmin, liveList } from './livetv.js';
+import { liveAdmin, liveImage, liveList } from './livetv.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
@@ -173,6 +173,9 @@ async function route(req, c) {
     return json(r.body, r.status);
   }
   if (path === '/v1/live') return json(await liveList(c), 200, 60);
+  // Imagen de fondo de un canal en vivo (subida desde /tv). Se guarda un año en la caché del equipo (lleva versión)
+  const liveImg = /^\/v1\/live\/img\/(\d+)$/.exec(path);
+  if (liveImg) return liveImage(c, Number(liveImg[1]));
 
   if (path === '/v1/mifuente') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');

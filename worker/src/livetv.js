@@ -6,6 +6,9 @@
 // Consumo (REGLA 1): la lista vive en memoria 60 s (1 lectura de D1 por minuto por instancia, y solo si hay
 // canales). Agregar: 1 petición de prueba + 1 escritura. Importar un M3U: 1 petición (la lista) + 1 escritura en
 // lote; no se prueba canal por canal (serían cientos de peticiones), se prueba al reproducir.
+// Editar un canal: 1 escritura (+1 petición de prueba si cambia el enlace). Imagen de fondo (1.9.30+): subirla es
+// 1 escritura en lote (live_images + image_ver); cada equipo la baja una vez (GET /v1/live/img/:id?v=…, 1 lectura,
+// guardada en caché un año: la versión cambia al subir otra) y el Worker la guarda en memoria.
 import { isIptv, lightCheck } from './health.js';
 
 const MEMO_MS = 60 * 1000;
@@ -13,7 +16,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -28,7 +31,25 @@ export async function liveList(c) {
     if (!byCat.has(cat)) { byCat.set(cat, []); cats.push(cat); }
     byCat.get(cat).push({ id: r.id, name: r.name, category: cat, url: r.url, logo: r.logo || null, tvgId: r.tvg_id || null });
   }
-  return { categories: cats, channels: rows.map((r) => ({ id: r.id, name: r.name, category: r.category || 'General', url: r.url, logo: r.logo || null, tvgId: r.tvg_id || null })) };
+  return { categories: cats, channels: rows.map((r) => ({ id: r.id, name: r.name, category: r.category || 'General', url: r.url, logo: r.logo || null, tvgId: r.tvg_id || null, image: imagePath(r) })) };
+}
+
+// Dirección de la imagen de fondo del canal (o null). Lleva la versión: al subir otra, cambia y los equipos la bajan
+const imagePath = (r) => (r.image_ver ? `/v1/live/img/${r.id}?v=${r.image_ver}` : null);
+
+// GET /v1/live/img/:id: la imagen de fondo de un canal (en memoria hasta 40 imágenes, ~100 KB cada una)
+const imgMemo = new Map();
+export async function liveImage(c, id) {
+  let img = imgMemo.get(id);
+  if (!img) {
+    const row = await c.db.prepare('SELECT type, data, updated FROM live_images WHERE id = ?').bind(id).first();
+    if (!row) return new Response('Sin imagen', { status: 404 });
+    const bin = Uint8Array.from(atob(row.data), (ch) => ch.charCodeAt(0));
+    img = { type: row.type, bin, updated: row.updated };
+    if (imgMemo.size >= 40) imgMemo.delete(imgMemo.keys().next().value);
+    imgMemo.set(id, img);
+  }
+  return new Response(img.bin, { headers: { 'Content-Type': img.type, 'Cache-Control': 'public, max-age=31536000, immutable', 'Access-Control-Allow-Origin': '*' } });
 }
 
 const clean = (s, max = 200) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
@@ -55,7 +76,7 @@ function parseExtinf(line) {
 
 const actions = {
   async state(c) {
-    return { channels: await channels(c, true) };
+    return { channels: (await channels(c, true)).map((r) => ({ ...r, image: imagePath(r) })) };
   },
 
   // Agregar un canal (se prueba que responda como video). 1 petición + 1 escritura
@@ -120,14 +141,69 @@ const actions = {
     return { ok: true, added: nuevos.length, skipped: list.length - nuevos.length, iptv };
   },
 
+  // Editar un canal (nombre, categoría, enlace y logo). Si cambia el enlace se vuelve a probar. 1 escritura
+  async update(c, body) {
+    const id = Number(body.id);
+    const cur = (await channels(c, true)).find((r) => r.id === id);
+    if (!cur) throw new Error('Ese canal ya no existe');
+    const name = clean(body.name, 120);
+    if (!name) throw new Error('Ponle un nombre al canal');
+    const url = clean(body.url, 2000) || cur.url;
+    let warning = null;
+    if (url !== cur.url) {
+      validUrl(url);
+      const check = await lightCheck(c, { url }, { playlists: true });
+      if (!check.ok) throw new Error(`El enlace nuevo no responde como video: ${check.reason}`);
+      if (url.startsWith('http:')) warning = 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por el proxy (gasta). Si hay versión https, mejor usa esa.';
+    }
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, id).run();
+    memo.at = 0;
+    return { ok: true, warning };
+  },
+
+  // Imagen de fondo del canal: llega ya achicada por el navegador (data:image/jpeg;base64,…). Tope 400 KB
+  async setImage(c, body) {
+    const id = Number(body.id);
+    const m = /^data:(image\/(?:jpeg|webp|png));base64,([A-Za-z0-9+/=]+)$/.exec(String(body.data || ''));
+    if (!m) throw new Error('La imagen debe ser JPG, PNG o WebP');
+    if (m[2].length > 560_000) throw new Error('La imagen es muy grande (máximo ~400 KB)');
+    if (!(await channels(c, true)).some((r) => r.id === id)) throw new Error('Ese canal ya no existe');
+    const now = Date.now();
+    await c.db.batch([
+      c.db.prepare('INSERT OR REPLACE INTO live_images (id, type, data, updated) VALUES (?, ?, ?, ?)').bind(id, m[1], m[2], now),
+      c.db.prepare('UPDATE live_channels SET image_ver = ? WHERE id = ?').bind(now, id),
+    ]);
+    imgMemo.delete(id);
+    memo.at = 0;
+    return { ok: true, image: `/v1/live/img/${id}?v=${now}` };
+  },
+
+  async removeImage(c, body) {
+    const id = Number(body.id);
+    await c.db.batch([
+      c.db.prepare('DELETE FROM live_images WHERE id = ?').bind(id),
+      c.db.prepare('UPDATE live_channels SET image_ver = NULL WHERE id = ?').bind(id),
+    ]);
+    imgMemo.delete(id);
+    memo.at = 0;
+    return { ok: true };
+  },
+
   async remove(c, body) {
-    await c.db.prepare('DELETE FROM live_channels WHERE id = ?').bind(Number(body.id)).run();
+    const id = Number(body.id);
+    await c.db.batch([
+      c.db.prepare('DELETE FROM live_channels WHERE id = ?').bind(id),
+      c.db.prepare('DELETE FROM live_images WHERE id = ?').bind(id),
+    ]);
+    imgMemo.delete(id);
     memo.at = 0;
     return { ok: true };
   },
 
   async clear(c) {
-    await c.db.prepare('DELETE FROM live_channels').run();
+    await c.db.batch([c.db.prepare('DELETE FROM live_channels'), c.db.prepare('DELETE FROM live_images')]);
+    imgMemo.clear();
     memo.at = 0;
     return { ok: true };
   },
