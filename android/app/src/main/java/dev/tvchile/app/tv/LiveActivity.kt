@@ -95,26 +95,38 @@ class LiveActivity : FragmentActivity() {
         chip.background = bg; chip.setTextColor(if (on) 0xFF000000.toInt() else 0xFFEDEDED.toInt())
     }
 
+    // Último canal que se abrió: se recuerda en el equipo (sin API) para que al volver o al entrar quede marcado
+    private val prefs by lazy { getSharedPreferences("live", MODE_PRIVATE) }
+
     private fun show() {
         val shown = all.filter { filter == "Todos" || it.category == filter }
-        selected = 0
-        list.adapter = LiveAdapter(shown, onFocus = { ch, idx -> paintHero(ch, idx) }, onClick = { ch -> PlayLauncher.playLive(this, ch) })
-        if (shown.isNotEmpty()) { paintHero(shown[0], 0); focusSelected(0) }
+        val last = prefs.getInt("lastId", -1)
+        selected = shown.indexOfFirst { it.id == last }.coerceAtLeast(0)
+        list.adapter = LiveAdapter(shown, onFocus = { ch, idx -> paintHero(ch, idx) }, onClick = { ch ->
+            prefs.edit().putInt("lastId", ch.id).apply()
+            PlayLauncher.playLive(this, ch)
+        })
+        if (shown.isNotEmpty()) { paintHero(shown[selected], selected); focusSelected(0) }
     }
 
-    // Enfoca el canal elegido; si la lista todavía no lo dibujó, reintenta en el siguiente cuadro (unas pocas veces)
+    // Deja el canal elegido al centro de la lista (en los extremos queda arriba o abajo: la lista no deja huecos) y lo
+    // enfoca. Si la lista todavía no lo dibujó, reintenta en el siguiente cuadro (unas pocas veces).
     private fun focusSelected(tries: Int) {
         list.post {
+            if (tries == 0) {
+                val h = list.height - list.paddingTop - list.paddingBottom
+                (list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(selected, ((h - dp(90)) / 2).coerceAtLeast(0))
+            }
             val v = list.findViewHolderForAdapterPosition(selected)?.itemView
             if (v != null) v.requestFocus()
-            else if (tries < 10) { list.scrollToPosition(selected); focusSelected(tries + 1) }
+            else if (tries < 10) focusSelected(tries + 1)
         }
     }
 
-    // Al volver del reproductor, el foco vuelve al canal que se estaba viendo
+    // Al volver del reproductor, el canal que se abrió queda enfocado y al centro
     override fun onResume() {
         super.onResume()
-        if (list.adapter != null && currentFocus?.let { isInside(it, list) } != true) focusSelected(0)
+        if (list.adapter != null) focusSelected(0)
     }
 
     private fun isInside(v: View, parent: View): Boolean {
@@ -175,7 +187,15 @@ class LiveActivity : FragmentActivity() {
                 paint(holder, holder.bindingAdapterPosition == selected)
                 if (has) onFocus(ch, position)
             }
-            holder.itemView.setOnClickListener { onClick(ch) }
+            holder.itemView.setOnClickListener {
+                val pos = holder.bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION && pos != selected) {
+                    val old = selected; selected = pos
+                    (list.findViewHolderForAdapterPosition(old) as? VH)?.let { paint(it, false) }
+                    paint(holder, true); onFocus(ch, pos)
+                }
+                onClick(ch)
+            }
         }
         // Tres tarjetas negras: CANAL | AHORA | A CONTINUACIÓN (el canal no se mezcla con la programación). El canal elegido (tenga o no el foco: en el celular en modo TV no hay foco) marca TODA la fila:
         // las tres tarjetas se aclaran (#262626) y solo el programa actual (AHORA) lleva borde blanco, más el número en
