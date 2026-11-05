@@ -114,8 +114,9 @@ class LiveActivity : FragmentActivity() {
             if (ch.logo != null) { holder.ini.text = ""; Glide.with(holder.itemView).load(ch.logo).centerCrop().into(holder.logo) }
             else { holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name) }
             holder.itemView.setOnFocusChangeListener { v, has ->
-                v.setBackgroundResource(if (has) R.drawable.nv_card_sel else R.drawable.nv_card)
-                holder.eq.visibility = if (has) View.VISIBLE else View.GONE
+                v.setBackgroundResource(if (has) R.drawable.nv_row_orange else R.drawable.nv_card)
+                holder.num.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFF9AA1B2.toInt())
+                holder.status.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFF8E94A4.toInt())
                 if (has) onFocus(ch, position)
             }
             holder.itemView.setOnClickListener { onClick(ch) }

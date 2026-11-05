@@ -265,3 +265,9 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - El usuario: no basta con girar a horizontal; la interfaz de TV (medidas fijas en dp de TV, alto 540) no cabe en un celular (apaisado tiene menos alto). Que se escale para entrar, como xuper / como el zoom de Nuvio en la web.
 - `TvScale.kt` (`tvScaledContext`): en las activities de la interfaz de TV se ajusta la densidad (vía `attachBaseContext` + `createConfigurationContext`) para que el ALTO de la pantalla valga siempre 540 dp. Así todo el layout de TV se escala solo para caber, idéntico a la TV. Solo afecta a las pantallas de TV (no a la interfaz del celular). En una TV 1080p (ya 540 dp) no cambia nada.
 - Probado: compila (APK 1.9.7, versionCode 47). Falta que el usuario pruebe en el celular en modo TV y confirme que ahora entra bien, igual que en la TV.
+
+### 05-11 (7): En vivo con estilo ViX (1.9.9)
+
+- El usuario mandó capturas de ViX como referencia de EPG. Se acomodó la pantalla "En vivo" de la TV a ese estilo: hero con el texto a la izquierda ("ESTÁS VIENDO" + nombre + descripción) y la vista previa del canal arriba a la derecha; filas con número + logo cuadrado + nombre, y el canal enfocado resaltado en **naranja** (gradiente tipo ViX, `nv_row_orange`), no en azul. "Ahora" como encabezado.
+- **Falta el EPG real** (nombre del programa, horarios y la columna "A continuación" de ViX): necesita una guía XMLTV; sin ella cada fila muestra "● En directo". Pendiente conseguir la guía y decidir cómo parsearla (XMLTV es pesado; probablemente en el cron, cacheando now/next por canal).
+- Probado: compila (APK 1.9.9, versionCode 49). Falta prueba del usuario.
