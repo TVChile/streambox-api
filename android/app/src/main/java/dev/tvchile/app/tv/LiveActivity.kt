@@ -89,34 +89,49 @@ class LiveActivity : FragmentActivity() {
         list.post { list.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
     }
 
+    // Bloques de 1 hora por defecto (sin EPG real todavía): "Ahora" = la hora en curso, "A continuación" = la que viene
+    private val nowHour by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+    private val nowMin by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE) }
+    private fun hhmm(h: Int) = String.format("%02d:00", (h % 24 + 24) % 24)
+    private val slotNow get() = "${hhmm(nowHour)} – ${hhmm(nowHour + 1)}"
+    private val slotNext get() = "${hhmm(nowHour + 1)} – ${hhmm(nowHour + 2)}"
+
     private fun paintHero(ch: Api.Channel, idx: Int) {
         heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
         if (ch.logo != null) { heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE; Glide.with(this).load(ch.logo).into(heroLogo) }
         else { heroLogo.visibility = View.GONE; heroIni.visibility = View.VISIBLE; heroIni.text = initials(ch.name) }
         heroName.text = ch.name
-        heroDesc.text = "${ch.category} · señal en directo las 24 horas."
+        heroDesc.text = "${ch.category} · $slotNow"
     }
 
-    // ---------- Lista ----------
+    // ---------- Lista (dos columnas: Ahora / A continuación, bloques de 1 hora) ----------
     inner class LiveAdapter(private val chans: List<Api.Channel>, private val onFocus: (Api.Channel, Int) -> Unit, private val onClick: (Api.Channel) -> Unit) : RecyclerView.Adapter<LiveAdapter.VH>() {
         inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val nowCell: View = v.findViewById(R.id.nowCell); val nextCell: View = v.findViewById(R.id.nextCell)
             val num: TextView = v.findViewById(R.id.num); val logo: ImageView = v.findViewById(R.id.logo); val ini: TextView = v.findViewById(R.id.ini)
-            val name: TextView = v.findViewById(R.id.name); val status: TextView = v.findViewById(R.id.status); val eq: View = v.findViewById(R.id.eq)
+            val name: TextView = v.findViewById(R.id.name); val time: TextView = v.findViewById(R.id.time); val bar: View = v.findViewById(R.id.bar)
+            val nameNext: TextView = v.findViewById(R.id.nameNext); val timeNext: TextView = v.findViewById(R.id.timeNext)
             val logoBox: View = logo.parent as View
         }
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = VH(LayoutInflater.from(parent.context).inflate(R.layout.item_live_row, parent, false))
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = VH(LayoutInflater.from(parent.context).inflate(R.layout.item_live_row2, parent, false))
         override fun onBindViewHolder(holder: VH, position: Int) {
             val ch = chans[position]
             holder.num.text = (position + 1).toString()
-            holder.name.text = ch.name
-            holder.status.text = "● En directo"
+            holder.name.text = ch.name; holder.time.text = slotNow
+            holder.nameNext.text = ch.name; holder.timeNext.text = slotNext
+            // Avance de la hora en curso
+            (holder.bar.parent as View).post {
+                val full = (holder.bar.parent as View).width
+                holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (full * (nowMin / 60f)).toInt().coerceAtLeast(this@LiveActivity.dp(8)) }
+            }
             holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))
             if (ch.logo != null) { holder.ini.text = ""; Glide.with(holder.itemView).load(ch.logo).centerCrop().into(holder.logo) }
             else { holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name) }
-            holder.itemView.setOnFocusChangeListener { v, has ->
-                v.setBackgroundResource(if (has) R.drawable.nv_row_orange else R.drawable.nv_card)
+            holder.itemView.setOnFocusChangeListener { _, has ->
+                holder.nowCell.setBackgroundResource(if (has) R.drawable.nv_row_orange else R.drawable.nv_card)
+                holder.nextCell.setBackgroundResource(if (has) R.drawable.nv_row_grey else R.drawable.nv_card)
                 holder.num.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFF9AA1B2.toInt())
-                holder.status.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFF8E94A4.toInt())
+                holder.time.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFF8E94A4.toInt())
                 if (has) onFocus(ch, position)
             }
             holder.itemView.setOnClickListener { onClick(ch) }

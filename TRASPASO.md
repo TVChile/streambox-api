@@ -271,3 +271,9 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - El usuario mandó capturas de ViX como referencia de EPG. Se acomodó la pantalla "En vivo" de la TV a ese estilo: hero con el texto a la izquierda ("ESTÁS VIENDO" + nombre + descripción) y la vista previa del canal arriba a la derecha; filas con número + logo cuadrado + nombre, y el canal enfocado resaltado en **naranja** (gradiente tipo ViX, `nv_row_orange`), no en azul. "Ahora" como encabezado.
 - **Falta el EPG real** (nombre del programa, horarios y la columna "A continuación" de ViX): necesita una guía XMLTV; sin ella cada fila muestra "● En directo". Pendiente conseguir la guía y decidir cómo parsearla (XMLTV es pesado; probablemente en el cron, cacheando now/next por canal).
 - Probado: compila (APK 1.9.9, versionCode 49). Falta prueba del usuario.
+
+### 05-11 (8): En vivo, parrilla de dos columnas con bloques de 1 hora (1.9.10)
+
+- Pedido del usuario: la EPG se verá después, pero por defecto la parrilla debe mostrar bloques de 1 hora con el nombre del canal. Se implementó: la pantalla "En vivo" de la TV ahora tiene dos columnas (Ahora / A continuación, como ViX), `item_live_row2.xml`. Sin EPG real, cada canal muestra un bloque de la hora en curso (p.ej. 22:00 – 23:00) en "Ahora" con barra de avance, y la hora siguiente (23:00 – 00:00) en "A continuación"; el "programa" es el nombre del canal. Enfocado: "Ahora" naranja, "A continuación" gris. Las horas salen del reloj del equipo. En el celular (portrait) la fila muestra la hora en curso.
+- Cuando se conecte la guía XMLTV, se reemplazan los bloques de 1 hora por los programas reales.
+- Probado: compila (APK 1.9.10, versionCode 50). Falta prueba del usuario.

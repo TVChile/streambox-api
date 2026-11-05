@@ -24,6 +24,10 @@ class PhoneLiveActivity : ComponentActivity() {
     private var all: List<Api.Channel> = emptyList()
     private var filter = "Todos"
 
+    private val nowHour by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+    private fun hhmm(h: Int) = String.format("%02d:00", (h % 24 + 24) % 24)
+    private val slotNow get() = "${hhmm(nowHour)} – ${hhmm(nowHour + 1)}"
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_phone_live)
@@ -62,7 +66,7 @@ class PhoneLiveActivity : ComponentActivity() {
             val row = LayoutInflater.from(this).inflate(R.layout.item_live_row, box, false)
             row.findViewById<TextView>(R.id.num).text = (i + 1).toString()
             row.findViewById<TextView>(R.id.name).text = ch.name
-            row.findViewById<TextView>(R.id.status).text = "● En directo"
+            row.findViewById<TextView>(R.id.status).text = slotNow
             (row.findViewById<ImageView>(R.id.logo).parent as View).backgroundTintList = ColorStateList.valueOf(colorFor(ch))
             if (ch.logo != null) Glide.with(this).load(ch.logo).centerCrop().into(row.findViewById<ImageView>(R.id.logo))
             else row.findViewById<TextView>(R.id.ini).text = initials(ch.name)
