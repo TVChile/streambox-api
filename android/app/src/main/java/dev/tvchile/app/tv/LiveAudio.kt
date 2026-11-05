@@ -23,27 +23,47 @@ import kotlin.math.sqrt
 // pide permisos (no usa el micrófono).
 @OptIn(UnstableApi::class)
 object LiveAudio : TeeAudioProcessor.AudioBufferSink {
-    @Volatile var level = 0f
+    // Tres bandas (graves, medios, agudos), 0..1, con ganancia automática: así las barritas usan todo su alto con
+    // cualquier canal, esté fuerte o bajito (pedido del usuario: que se muevan más)
+    val bands = FloatArray(3)
     @Volatile var updatedAt = 0L
     @Volatile private var encoding = C.ENCODING_INVALID
+    @Volatile private var channels = 2
+    private var lpLow = 0.0; private var lpHigh = 0.0
+    private val peak = doubleArrayOf(0.02, 0.02, 0.02)
 
-    override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) { this.encoding = encoding }
+    override fun flush(sampleRateHz: Int, channelCount: Int, encoding: Int) {
+        this.encoding = encoding; channels = channelCount.coerceAtLeast(1); lpLow = 0.0; lpHigh = 0.0
+    }
 
     override fun handleBuffer(buffer: ByteBuffer) {
         val b = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-        var sum = 0.0; var n = 0
-        when (encoding) {
-            C.ENCODING_PCM_16BIT -> while (b.remaining() >= 2 && n < 4096) { val s = b.short / 32768.0; sum += s * s; n++ }
-            C.ENCODING_PCM_FLOAT -> while (b.remaining() >= 4 && n < 4096) { val s = b.float.toDouble(); sum += s * s; n++ }
-            else -> { level = 0.5f; updatedAt = SystemClock.uptimeMillis(); return } // audio que va directo al receptor
+        val step = channels
+        val e = DoubleArray(3); var n = 0
+        while (n < 2048) {
+            val x = when (encoding) {
+                C.ENCODING_PCM_16BIT -> { if (b.remaining() < 2 * step) break; val v = b.short / 32768.0; repeat(step - 1) { b.short }; v }
+                C.ENCODING_PCM_FLOAT -> { if (b.remaining() < 4 * step) break; val v = b.float.toDouble(); repeat(step - 1) { b.float }; v }
+                else -> { for (i in 0..2) bands[i] = 0.6f; updatedAt = SystemClock.uptimeMillis(); return } // va directo al receptor
+            }
+            // Filtros simples: graves (bajo ~300 Hz), agudos (sobre ~3 kHz) y medios (el resto)
+            lpLow += 0.04 * (x - lpLow)
+            lpHigh += 0.45 * (x - lpHigh)
+            val low = lpLow; val high = x - lpHigh; val mid = lpHigh - lpLow
+            e[0] += low * low; e[1] += mid * mid; e[2] += high * high; n++
         }
         if (n == 0) return
-        level = (sqrt(sum / n) * 4.5).coerceIn(0.0, 1.0).toFloat()
+        for (i in 0..2) {
+            val rms = sqrt(e[i] / n)
+            // Ganancia automática: el pico sube rápido y baja lento
+            peak[i] = if (rms > peak[i]) rms else maxOf(0.004, peak[i] * 0.995)
+            bands[i] = (rms / peak[i]).coerceIn(0.0, 1.0).toFloat()
+        }
         updatedAt = SystemClock.uptimeMillis()
     }
 
     // Sin audio nuevo en 300 ms (pausa, corte), las barritas bajan
-    fun current(): Float = if (SystemClock.uptimeMillis() - updatedAt > 300) 0f else level
+    fun band(i: Int): Float = if (SystemClock.uptimeMillis() - updatedAt > 300) 0f else bands[i]
 }
 
 // Igual que el del reproductor de películas, pero el audio pasa también por LiveAudio para medir el nivel
@@ -60,28 +80,37 @@ class LiveRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
             .build()
 }
 
-// Las 3 barritas azules de "sonando": se mueven con el nivel de LiveAudio (cada una con su propio ritmo)
+// Las 3 barritas azules de "sonando" (graves, medios, agudos): suben rápido con el golpe del sonido y bajan suave,
+// a 60 cuadros por segundo, con un degradado azul y puntas redondas (pedido del usuario: "más premium")
 class EqView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E88E5.toInt() } // azul activo del menú
-    private val heights = floatArrayOf(0.3f, 0.5f, 0.4f)
-    private val weights = floatArrayOf(0.75f, 1.0f, 0.6f)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val heights = floatArrayOf(0.2f, 0.2f, 0.2f)
+    private val order = intArrayOf(1, 0, 2) // barra del medio = graves (la más alta), como los ecualizadores
     private val rect = RectF()
+    private var last = 0L
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        paint.shader = android.graphics.LinearGradient(0f, h.toFloat(), 0f, 0f, 0xFF1565C0.toInt(), 0xFF64B5F6.toInt(), android.graphics.Shader.TileMode.CLAMP)
+    }
 
     override fun onDraw(canvas: Canvas) {
-        val lvl = LiveAudio.current()
-        val t = SystemClock.uptimeMillis() / 1000.0
-        val gap = width * 0.14f
+        val now = SystemClock.uptimeMillis()
+        val dt = if (last == 0L) 16f else (now - last).coerceIn(1, 100).toFloat()
+        last = now
+        val gap = width * 0.16f
         val bw = (width - gap * 2) / 3f
         for (i in 0..2) {
-            // Cada barra sube con el sonido y oscila a su propio ritmo; en silencio quedan bajitas
-            val wobble = (0.55 + 0.45 * kotlin.math.sin(t * (6.0 + i * 2.3) + i)).toFloat()
-            val target = (0.18f + lvl * weights[i] * wobble).coerceIn(0.12f, 1f)
-            heights[i] += (target - heights[i]) * 0.45f
+            val lvl = LiveAudio.band(order[i])
+            // Exagerado: curva que levanta los niveles medios; mínimo 15 % para que nunca desaparezcan
+            val target = 0.15f + 0.85f * Math.pow(lvl.toDouble(), 0.6).toFloat()
+            // Sube rápido (ataque) y baja más lento (caída), sin saltos aunque el equipo dibuje más o menos cuadros
+            val k = if (target > heights[i]) 1f - Math.pow(0.55, dt / 16.0).toFloat() else 1f - Math.pow(0.86, dt / 16.0).toFloat()
+            heights[i] += (target - heights[i]) * k
             val h = height * heights[i]
             val x = i * (bw + gap)
             rect.set(x, height - h, x + bw, height.toFloat())
-            canvas.drawRoundRect(rect, bw / 3f, bw / 3f, paint)
+            canvas.drawRoundRect(rect, bw / 2f, bw / 2f, paint)
         }
-        if (isShown) postInvalidateDelayed(60)
+        if (isShown) postInvalidateOnAnimation()
     }
 }
