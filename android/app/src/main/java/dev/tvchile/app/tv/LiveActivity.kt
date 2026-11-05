@@ -209,6 +209,8 @@ class LiveActivity : FragmentActivity() {
             holder.nowCell.background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFF383838.toInt() else bg); if (on) setStroke(dp(3), 0xFFFFFFFF.toInt()) }
             holder.nextCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
             holder.eq.visibility = if (on) View.VISIBLE else View.GONE
+            // La línea de la barrita se aclara en la fila elegida para que se siga viendo sobre el fondo más claro
+            holder.track.setBackgroundColor(if (on) 0xFF5A5A5A.toInt() else 0xFF3A3A3A.toInt())
             holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFB5B5B5.toInt())
             holder.prog.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
             // La fila del canal elegido es más alta y con letra y logo más grandes (pedido del usuario)
