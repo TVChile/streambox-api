@@ -34,6 +34,8 @@ class LiveActivity : FragmentActivity() {
     private lateinit var heroDesc: TextView
     private var all: List<Api.Channel> = emptyList()
     private var filter = "Todos"
+    // El canal elegido: siempre queda marcado (naranja), aunque el foco esté en las categorías o en el menú
+    private var selected = 0
 
     // Atrás vuelve a Inicio sin animación (igual que el menú)
     override fun finish() { super.finish(); TvSidebar.noAnim(this) }
@@ -46,6 +48,12 @@ class LiveActivity : FragmentActivity() {
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
         list.layoutManager = LinearLayoutManager(this)
         TvSidebar.attach(this, TvSidebar.Section.LIVE)
+        // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
+        list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
+            if (new == null || !isInside(new, list) || (old != null && isInside(old, list))) return@addOnGlobalFocusChangeListener
+            val target = list.findViewHolderForAdapterPosition(selected)?.itemView
+            if (target != null && target !== new) target.post { target.requestFocus() }
+        }
         load()
     }
 
@@ -73,20 +81,46 @@ class LiveActivity : FragmentActivity() {
                 setOnClickListener { filter = c; buildChips(); show() }
             }
             styleChip(chip, c == filter)
+            chip.setOnFocusChangeListener { _, has -> styleChip(chip, c == filter, has) }
             box.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(12) })
         }
     }
 
-    private fun styleChip(chip: TextView, on: Boolean) {
-        val bg = GradientDrawable().apply { cornerRadius = dp(999).toFloat(); setColor(if (on) 0xFFFFFFFF.toInt() else 0xFF15181D.toInt()) }
+    // Categoría enfocada: borde azul grueso (se ve de lejos)
+    private fun styleChip(chip: TextView, on: Boolean, focused: Boolean = false) {
+        val bg = GradientDrawable().apply {
+            cornerRadius = dp(999).toFloat(); setColor(if (on) 0xFFFFFFFF.toInt() else 0xFF15181D.toInt())
+            if (focused) setStroke(dp(4), 0xFF4FA8F7.toInt())
+        }
         chip.background = bg; chip.setTextColor(if (on) 0xFF000000.toInt() else 0xFFC7CBD3.toInt())
     }
 
     private fun show() {
         val shown = all.filter { filter == "Todos" || it.category == filter }
+        selected = 0
         list.adapter = LiveAdapter(shown, onFocus = { ch, idx -> paintHero(ch, idx) }, onClick = { ch -> PlayLauncher.playLive(this, ch) })
-        if (shown.isNotEmpty()) paintHero(shown[0], 0)
-        list.post { list.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+        if (shown.isNotEmpty()) { paintHero(shown[0], 0); focusSelected(0) }
+    }
+
+    // Enfoca el canal elegido; si la lista todavía no lo dibujó, reintenta en el siguiente cuadro (unas pocas veces)
+    private fun focusSelected(tries: Int) {
+        list.post {
+            val v = list.findViewHolderForAdapterPosition(selected)?.itemView
+            if (v != null) v.requestFocus()
+            else if (tries < 10) { list.scrollToPosition(selected); focusSelected(tries + 1) }
+        }
+    }
+
+    // Al volver del reproductor, el foco vuelve al canal que se estaba viendo
+    override fun onResume() {
+        super.onResume()
+        if (list.adapter != null && currentFocus?.let { isInside(it, list) } != true) focusSelected(0)
+    }
+
+    private fun isInside(v: View, parent: View): Boolean {
+        var p: Any? = v
+        while (p is View) { if (p === parent) return true; p = p.parent }
+        return false
     }
 
     // Bloques de 1 hora por defecto (sin EPG real todavía): "Ahora" = la hora en curso, "A continuación" = la que viene
@@ -127,14 +161,24 @@ class LiveActivity : FragmentActivity() {
             holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))
             if (ch.logo != null) { holder.ini.text = ""; Glide.with(holder.itemView).load(ch.logo).centerCrop().into(holder.logo) }
             else { holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name) }
+            paint(holder, position == selected)
             holder.itemView.setOnFocusChangeListener { _, has ->
-                holder.nowCell.setBackgroundResource(if (has) R.drawable.nv_row_orange else R.drawable.nv_card)
-                holder.nextCell.setBackgroundResource(if (has) R.drawable.nv_row_grey else R.drawable.nv_card)
-                holder.num.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFFC8CCD6.toInt())
-                holder.time.setTextColor(if (has) 0xFFFFFFFF.toInt() else 0xFFC2C6D0.toInt())
+                val pos = holder.bindingAdapterPosition
+                if (has && pos != RecyclerView.NO_POSITION && pos != selected) {
+                    val old = selected; selected = pos
+                    (list.findViewHolderForAdapterPosition(old) as? VH)?.let { paint(it, false) }
+                }
+                paint(holder, holder.bindingAdapterPosition == selected)
                 if (has) onFocus(ch, position)
             }
             holder.itemView.setOnClickListener { onClick(ch) }
+        }
+        // Marcado = el canal elegido (tenga o no el foco): así siempre hay un canal resaltado
+        private fun paint(holder: VH, on: Boolean) {
+            holder.nowCell.setBackgroundResource(if (on) R.drawable.nv_row_orange else R.drawable.nv_card)
+            holder.nextCell.setBackgroundResource(if (on) R.drawable.nv_row_grey else R.drawable.nv_card)
+            holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFC8CCD6.toInt())
+            holder.time.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFC2C6D0.toInt())
         }
         override fun getItemCount() = chans.size
     }
