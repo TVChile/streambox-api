@@ -178,7 +178,12 @@ class LiveActivity : FragmentActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
             .build().also { p ->
                 // Subtítulos apagados al empezar (como en el resto de la app); CC los activa
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                // Calidad fija: la mejor del canal desde el principio y sin cambiar nunca (pedido del usuario: se notaba el
+                // salto de imagen y el sonido se cortaba al cambiar de calidad)
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .setForceHighestSupportedBitrate(true)
+                    .build()
                 p.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
