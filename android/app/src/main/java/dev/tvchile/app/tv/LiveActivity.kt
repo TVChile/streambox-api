@@ -185,11 +185,21 @@ class LiveActivity : FragmentActivity() {
             val bg = if (on) 0xFF262626.toInt() else 0xFF141414.toInt()
             // Bloque del canal: esquinas rectas a la izquierda (junto al número) y redondeadas a la derecha (pedido del usuario)
             holder.chanCell.background = GradientDrawable().apply { cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f); setColor(bg) }
-            holder.nowCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg); if (on) setStroke(dp(3), 0xFFFFFFFF.toInt()) }
+            // AHORA del canal elegido: más claro que el resto de la fila, borde blanco y texto en negrita (opción 2 elegida)
+            holder.nowCell.background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFF383838.toInt() else bg); if (on) setStroke(dp(3), 0xFFFFFFFF.toInt()) }
             holder.nextCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
             holder.eq.visibility = if (on) View.VISIBLE else View.GONE
             holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFB5B5B5.toInt())
+            holder.prog.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+            // La fila del canal elegido es más alta y con letra y logo más grandes (pedido del usuario)
+            holder.itemView.layoutParams = holder.itemView.layoutParams.apply { height = dp(if (on) 90 else 70) }
+            holder.name.textSize = if (on) 19f else 17f
+            holder.prog.textSize = if (on) 20f else 18f
+            holder.time.textSize = if (on) 17f else 16f
+            holder.nextNameSize(on)
+            holder.logoBox.layoutParams = holder.logoBox.layoutParams.apply { width = dp(if (on) 56 else 46); height = width }
         }
+        private fun VH.nextNameSize(on: Boolean) { nameNext.textSize = if (on) 20f else 18f; timeNext.textSize = if (on) 17f else 16f }
         override fun getItemCount() = chans.size
     }
 
