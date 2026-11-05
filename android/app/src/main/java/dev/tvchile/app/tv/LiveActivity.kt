@@ -236,14 +236,9 @@ class LiveActivity : FragmentActivity() {
         } else if (android.os.Build.VERSION.SDK_INT >= 31) video.setRenderEffect(null)
     }
 
-    // Con la guía abierta el video de fondo se ve desenfocado y en una esquina: baja a la calidad más baja del canal
-    // (menos memoria, menos trabajo y menos internet). Al cerrar la guía vuelve a la mejor. Las barritas solo miden el
-    // sonido mientras se ven (guía abierta).
-    private fun lowRes(on: Boolean) {
-        LiveAudio.active = on
-        val p = player ?: return
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setForceLowestBitrate(on).build()
-    }
+    // Las barritas solo miden el sonido mientras se ven (guía abierta). La calidad del video NO se cambia al abrir o
+    // cerrar la guía: se notaba el salto de imagen y el sonido se cortaba unos segundos (el usuario lo rechazó, 1.9.26)
+    private fun lowRes(on: Boolean) { LiveAudio.active = on }
 
     private fun showGuide(show: Boolean) {
         lowRes(show)
