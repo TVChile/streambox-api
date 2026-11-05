@@ -153,7 +153,7 @@ class LiveActivity : FragmentActivity() {
             val ch = chans[position]
             holder.num.text = (position + 1).toString()
             holder.name.text = ch.name; holder.time.text = slotNow
-            holder.nameNext.text = ch.name; holder.timeNext.text = slotNext
+            holder.nameNext.text = "Programación"; holder.timeNext.text = slotNext // sin guía todavía: no repetir el nombre
             // Barrita de avance de la hora en curso
             holder.track.post { holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.track.width * (nowMin / 60f)).toInt() } }
             if (ch.logo != null) {
@@ -175,14 +175,17 @@ class LiveActivity : FragmentActivity() {
             }
             holder.itemView.setOnClickListener { onClick(ch) }
         }
-        // Tarjetas negras; el canal elegido (tenga o no el foco: en el celular en modo TV no hay foco) lleva un borde
-        // blanco fino en AHORA y las barritas de "sonando". Sin colores ni rellenos claros (pedido del usuario).
+        // Tarjetas negras. El canal elegido (tenga o no el foco: en el celular en modo TV no hay foco) marca TODA la fila:
+        // las dos tarjetas se aclaran (#262626) y solo el programa actual (AHORA) lleva borde blanco, más el nombre en
+        // negrita, el número en blanco y las barritas de "sonando" (pedido del usuario, 05-11).
         private fun paint(holder: VH, on: Boolean) {
             val r = dp(6).toFloat()
-            holder.nowCell.background = GradientDrawable().apply { cornerRadius = r; setColor(0xFF141414.toInt()); if (on) setStroke(dp(2), 0xFFFFFFFF.toInt()) }
-            holder.nextCell.background = GradientDrawable().apply { cornerRadius = r; setColor(0xFF141414.toInt()) }
+            val bg = if (on) 0xFF262626.toInt() else 0xFF141414.toInt()
+            holder.nowCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg); if (on) setStroke(dp(3), 0xFFFFFFFF.toInt()) }
+            holder.nextCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
             holder.eq.visibility = if (on) View.VISIBLE else View.GONE
             holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFB5B5B5.toInt())
+            holder.name.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         }
         override fun getItemCount() = chans.size
     }
