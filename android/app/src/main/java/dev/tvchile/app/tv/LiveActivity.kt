@@ -85,6 +85,7 @@ class LiveActivity : FragmentActivity() {
         // Celular en modo TV (táctil): tocar el video abre la guía
         video.setOnClickListener { if (guide.visibility != View.VISIBLE) showGuide(true) }
         guideLight(true) // la guía empieza abierta: el canal asoma como luz suave arriba a la derecha
+        clockTick.run()
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
             if (new == null || !isInside(new, list) || (old != null && isInside(old, list))) return@addOnGlobalFocusChangeListener
@@ -262,18 +263,25 @@ class LiveActivity : FragmentActivity() {
         else Toast.makeText(this, "No hay canal $n", Toast.LENGTH_SHORT).show()
     }
 
-    // Franja de abajo con el canal que suena (unos segundos)
+    // Franja de abajo con el canal que suena (unos segundos): número y logo; barra de avance con la marca de "ahora" en
+    // azul; programa actual y siguiente (sin guía todavía: "En directo" y "Programación")
     private fun showZap(typed: String? = null) {
         val ch = playing ?: return
         val box = findViewById<View>(R.id.zap)
         findViewById<TextView>(R.id.zapNum).text = typed ?: (all.indexOfFirst { it.id == ch.id } + 1).toString()
-        findViewById<TextView>(R.id.zapName).text = if (typed != null) "Canal $typed…" else ch.name
         findViewById<TextView>(R.id.zapTime).text = slotNow
-        val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni); val lb = findViewById<View>(R.id.zapLogoBox)
-        if (typed == null && ch.logo != null) { ini.text = ""; lb.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt()); Glide.with(this).load(ch.logo).centerCrop().into(logo) }
-        else { logo.setImageDrawable(null); ini.text = if (typed != null) "#" else initials(ch.name); lb.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch)) }
-        val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar)
-        track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
+        findViewById<TextView>(R.id.zapName).text = if (typed != null) "Canal $typed…" else "${ch.name} · En directo"
+        findViewById<TextView>(R.id.zapNextTime).text = slotNext
+        findViewById<TextView>(R.id.zapNextName).text = "Programación"
+        val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
+        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).fitCenter().into(logo) }
+        else { logo.setImageDrawable(null); ini.text = if (typed != null) typed else initials(ch.name); ini.setTextColor(if (typed != null) 0xFFFFFFFF.toInt() else colorFor(ch)) }
+        val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar); val now = findViewById<View>(R.id.zapNow)
+        track.post {
+            val x = (track.width * (nowMin / 60f)).toInt()
+            bar.layoutParams = bar.layoutParams.apply { width = x }
+            now.translationX = x.toFloat()
+        }
         box.visibility = View.VISIBLE
         ui.removeCallbacks(hideZap); ui.postDelayed(hideZap, 4000)
     }
@@ -331,9 +339,23 @@ class LiveActivity : FragmentActivity() {
     // Bloques de 1 hora por defecto (sin EPG real todavía): "Ahora" = la hora en curso, "A continuación" = la que viene
     private val nowHour by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
     private val nowMin by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE) }
-    private fun hhmm(h: Int) = String.format("%02d:00", (h % 24 + 24) % 24)
-    private val slotNow get() = "${hhmm(nowHour)} – ${hhmm(nowHour + 1)}"
-    private val slotNext get() = "${hhmm(nowHour + 1)} – ${hhmm(nowHour + 2)}"
+    // Horarios en formato de 12 horas (pedido del usuario): "10:00 – 11:00 p. m.", "11:00 p. m. – 12:00 a. m."
+    private fun h12(h: Int) = ((h % 24 + 24) % 24).let { if (it % 12 == 0) 12 else it % 12 }
+    private fun ampm(h: Int) = if ((h % 24 + 24) % 24 < 12) "a. m." else "p. m."
+    private fun slot(h: Int) = if (ampm(h) == ampm(h + 1)) "${h12(h)}:00 – ${h12(h + 1)}:00 ${ampm(h)}"
+        else "${h12(h)}:00 ${ampm(h)} – ${h12(h + 1)}:00 ${ampm(h + 1)}"
+    private val slotNow get() = slot(nowHour)
+    private val slotNext get() = slot(nowHour + 1)
+
+    // Hora siempre visible arriba a la derecha (12 horas), se actualiza sola
+    private val clockTick = object : Runnable {
+        override fun run() {
+            val c = java.util.Calendar.getInstance()
+            val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
+            findViewById<TextView>(R.id.liveClock).text = String.format("%d:%02d %s", h12(h), m, ampm(h))
+            ui.postDelayed(this, (60 - c.get(java.util.Calendar.SECOND)) * 1000L)
+        }
+    }
 
     private fun paintHero(ch: Api.Channel, idx: Int) {
         heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
