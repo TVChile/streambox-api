@@ -253,3 +253,9 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - **Pendiente EPG real**: la columna "A continuación" y los horarios/barra de avance necesitan una guía XMLTV (no la tenemos). Sin ella, cada canal muestra "● En directo". El `tvg-id` ya se guarda para cuando se conecte.
 - **Probado solo que compila** (APK 1.9.5, versionCode 45). No pude ver las pantallas. Falta que el usuario agregue canales en /tv, instale la 1.9.5 y pruebe (ver el canal, navegación, que reproduzca el m3u8).
 - Consumo: `/v1/live` cacheado 60 s; reproducir un canal no gasta cuentas ni API (el m3u8 va directo del CDN al reproductor).
+
+### 05-11 (5): la interfaz de TV, apaisada también en celular (1.9.6)
+
+- El usuario (foto de xuper): que la versión de TV se vea igual en el celular. Faltaba que al elegir "TV" en Ajustes en un celular la pantalla se pusiera horizontal.
+- Se agregó `android:screenOrientation="sensorLandscape"` a las 4 activities de la interfaz de TV (`tv.TvActivity`, `tv.LiveActivity`, `tv.DetailActivity`, `tv.SearchActivity`). Así, en modo TV (Ajustes → TV) en un celular, se ve apaisado y con el mismo layout que en la TV. La interfaz del celular (MainActivity y PhoneLiveActivity) sigue vertical.
+- Probado: compila (APK 1.9.6, versionCode 46). Falta que el usuario ponga el celular en modo TV (Ajustes → TV) y confirme que se ve apaisado igual que la TV.

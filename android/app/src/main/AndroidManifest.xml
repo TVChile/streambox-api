@@ -46,6 +46,7 @@
             android:banner="@drawable/banner"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.TVChile">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -56,6 +57,7 @@
             android:name=".tv.LiveActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="false"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.TVChile" />
         <activity
             android:name=".phone.PhoneLiveActivity"
@@ -66,11 +68,13 @@
             android:name=".tv.DetailActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="false"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.TVChile" />
         <activity
             android:name=".tv.SearchActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="false"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.TVChile" />
 
         <!-- Descargas: servicio en primer plano con aviso de progreso -->
