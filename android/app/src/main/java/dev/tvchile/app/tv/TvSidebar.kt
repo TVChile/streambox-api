@@ -26,6 +26,7 @@ object TvSidebar {
 
     /** Pone el menú en la pantalla. [onHome]: qué hacer al tocar Inicio estando ya en Inicio. */
     fun attach(a: Activity, section: Section, onHome: (() -> Unit)? = null): LinearLayout {
+        if (section != Section.NONE) noAnimSelf(a)
         val root = a.findViewById<FrameLayout>(android.R.id.content)
         val bar = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
@@ -93,19 +94,34 @@ object TvSidebar {
         for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.visibility = if (open) View.VISIBLE else View.GONE
     }
 
+    // Sin animación al cambiar de sección (pedido del usuario): la pantalla nueva aparece al instante, como en Nuvio.
+    // Android 14+: se fija una vez para la pantalla (al abrir y al cerrar con Atrás).
+    private fun noAnimSelf(a: Activity) {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            a.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN, 0, 0)
+            a.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        }
+    }
+
+    /** Android viejo: quita la animación del cambio que se acaba de pedir (llamar justo después de abrir o cerrar). */
+    @Suppress("DEPRECATION")
+    fun noAnim(a: Activity) { a.overridePendingTransition(0, 0) }
+
     // Inicio siempre es la base: se vuelve a ella cerrando lo que haya encima
     private fun goHome(a: Activity) {
         a.startActivity(Intent(a, TvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         if (a !is TvActivity) a.finish()
+        noAnim(a)
     }
 
     // Buscar y En vivo quedan siempre justo encima de Inicio (Atrás vuelve a Inicio, sin apilar pantallas)
     private fun goSection(a: Activity, target: Class<out Activity>) {
-        if (a is TvActivity) { a.startActivity(Intent(a, target)); return }
+        if (a is TvActivity) { a.startActivity(Intent(a, target)); noAnim(a); return }
         a.startActivities(arrayOf(
             Intent(a, TvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             Intent(a, target),
         ))
         a.finish()
+        noAnim(a)
     }
 }

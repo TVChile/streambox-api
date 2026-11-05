@@ -25,6 +25,9 @@ class SearchActivity : FragmentActivity() {
     private lateinit var results: RecyclerView
     private lateinit var hint: TextView
 
+    // Atrás vuelve a Inicio sin animación (igual que el menú)
+    override fun finish() { super.finish(); TvSidebar.noAnim(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_search)

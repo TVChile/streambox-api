@@ -35,6 +35,9 @@ class LiveActivity : FragmentActivity() {
     private var all: List<Api.Channel> = emptyList()
     private var filter = "Todos"
 
+    // Atrás vuelve a Inicio sin animación (igual que el menú)
+    override fun finish() { super.finish(); TvSidebar.noAnim(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_live)
