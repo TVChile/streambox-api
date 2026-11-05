@@ -16,8 +16,8 @@ android {
         applicationId = "dev.tvchile.app"
         minSdk = 23
         targetSdk = 35
-        versionCode = 42
-        versionName = "1.9.2"
+        versionCode = 43
+        versionName = "1.9.3"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
     }
@@ -64,7 +64,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // App nativa de TV (tv/): Leanback (máximo rendimiento en TV, también en equipos baratos) + Glide para las imágenes
-    implementation("androidx.leanback:leanback:1.0.0")
     implementation("com.github.bumptech.glide:glide:4.16.0")
     // Interfaz nativa del celular (phone/): listas con RecyclerView
     implementation("androidx.recyclerview:recyclerview:1.3.2")

@@ -225,3 +225,14 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - TV (Leanback) solo **temada** a Nuvio (negro, azul #1e88e5, pósters 126×189). **Pendiente**: el layout EXACTO de Nuvio en TV (menú lateral de iconos que se abre, fondo del título arriba a la derecha, filas ancladas abajo) no lo da Leanback; para que sea idéntico hay que construir un layout de TV a mano (grande). Decirlo al usuario.
 - **Probado solo que compila** (APK 1.9.2, versionCode 42). No puedo ver las pantallas nativas desde la sesión (sin emulador). Falta que el usuario instale y mande una captura para afinar medidas/espaciados hasta que quede igual a Nuvio.
 - Consumo: misma API (home/search/fichas, cacheado), 0 cambios en el Worker.
+
+### 05-11 (2): TV idéntica a Nuvio (sin Leanback), 1.9.3
+
+- El usuario pidió la TV idéntica a Nuvio. Se reemplazó Leanback por un layout nativo a mano que copia Nuvio TV (nuvio.css):
+  - `activity_tv.xml` + `TvActivity.kt`: menú lateral de iconos (72dp, se abre a 196dp al enfocarlo, activo en azul), fondo del título enfocado arriba a la derecha (72% ancho, de images.metahub.space por id — 0 peticiones a la API), info a la izquierda (logo/título/meta/sinopsis, la sinopsis/logo se piden con 450 ms de respiro y caché), filas ancladas abajo (300dp), tarjetas 126×189 con foco azul (anillo nv_focus_ring + escala 1.04).
+  - `activity_tv_detail.xml` + `DetailActivity.kt`: fondo grande 400dp, logo/título a la izquierda, botones redondeados con foco, nota en dorado, temporadas en chips y lista de episodios.
+  - `activity_tv_search.xml` + `SearchActivity.kt`: cuadrícula de pósters con foco.
+  - `TvAdapters.kt`: `TvCardsAdapter` (foco→fondo, anillo, escala) y `TvRowsAdapter`.
+  - Se borraron los archivos de Leanback (`Cards.kt`, `HomeFragment.kt`, `DetailFragment.kt`, `SearchFragment.kt`) y la dependencia `androidx.leanback`. Temas de las activities de TV = `Theme.TVChile`.
+- **Probado solo que compila** (APK 1.9.3, versionCode 43; lanzador de TV = `tv.TvActivity`). NO pude probar en un TV real (sin emulador). Falta que el usuario pruebe con el control: foco, que el fondo cambie al moverse, menú lateral que abre, ficha y búsqueda. Captura para afinar.
+- Consumo: misma API (home/search/fichas, cacheado); el fondo del hero sale de images.metahub.space (CDN, 0 API). 0 cambios en el Worker.
