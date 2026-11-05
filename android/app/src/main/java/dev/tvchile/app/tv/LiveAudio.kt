@@ -81,17 +81,13 @@ class LiveRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
 }
 
 // Las 3 barritas azules de "sonando" (graves, medios, agudos): suben rápido con el golpe del sonido y bajan suave,
-// a 60 cuadros por segundo, con un degradado azul y puntas redondas (pedido del usuario: "más premium")
+// a 60 cuadros por segundo, azul sólido y puntas redondas (pedido del usuario: movimiento "más premium", sin degradado)
 class EqView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E88E5.toInt() } // azul activo, sólido (sin degradado)
     private val heights = floatArrayOf(0.2f, 0.2f, 0.2f)
     private val order = intArrayOf(1, 0, 2) // barra del medio = graves (la más alta), como los ecualizadores
     private val rect = RectF()
     private var last = 0L
-
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        paint.shader = android.graphics.LinearGradient(0f, h.toFloat(), 0f, 0f, 0xFF1565C0.toInt(), 0xFF64B5F6.toInt(), android.graphics.Shader.TileMode.CLAMP)
-    }
 
     override fun onDraw(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
