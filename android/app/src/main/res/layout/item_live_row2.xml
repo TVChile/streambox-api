@@ -34,7 +34,8 @@
                 </FrameLayout>
             </LinearLayout>
         </LinearLayout>
-        <ImageView android:id="@+id/eq" android:layout_width="18dp" android:layout_height="18dp" android:layout_marginStart="12dp" android:src="@drawable/ic_eq" android:visibility="gone" android:contentDescription="@null"/>
+        <!-- Barritas azules que se mueven con el sonido del canal que está sonando -->
+        <dev.tvchile.app.tv.EqView android:id="@+id/eq" android:layout_width="20dp" android:layout_height="20dp" android:layout_marginStart="12dp" android:visibility="gone"/>
     </LinearLayout>
 
     <View android:layout_width="10dp" android:layout_height="match_parent"/>

@@ -2,6 +2,9 @@ package dev.tvchile.app.tv
 
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
@@ -15,13 +18,31 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
 import com.bumptech.glide.Glide
 import dev.tvchile.app.R
 import dev.tvchile.app.phone.dp
 import kotlinx.coroutines.launch
 
-// "En vivo" (EPG) en la TV, diseño elegido por el usuario (05-11): imagen del canal a la izquierda + "ESTÁS VIENDO",
-// nombre y descripción; categorías en píldoras; filas de tarjetas negras AHORA / A CONTINUACIÓN. Al elegir un canal se reproduce su m3u8 directo (PlayLauncher.playLive).
+// "En vivo" en la TV (1.9.20+, pedido del usuario): el canal suena SIEMPRE de fondo, a pantalla completa y con la imagen
+// estirada (sin opción para cambiarla), y la guía (diseño elegido el 05-11) aparece ENCIMA del video. Reproductor propio
+// de lo en vivo, distinto al de películas: sin barra para adelantar, sin "Continuar viendo" ni descargas.
+//  - Guía cerrada: arriba/abajo o CH+/CH− cambian de canal (franja abajo unos segundos); los números del control van
+//    directo a un canal; OK, menú o Atrás abren la guía; CC activa o quita subtítulos.
+//  - Guía abierta: OK sobre un canal lo pone de fondo y cierra la guía; Atrás sale de "En vivo".
+//  - Las 3 barritas azules del canal que suena se mueven con su sonido real (LiveAudio).
+// Consumo: un solo canal a la vez, del servidor del canal directo al equipo; 0 peticiones a la API por canal.
+@OptIn(UnstableApi::class)
 class LiveActivity : FragmentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
 
@@ -36,6 +57,17 @@ class LiveActivity : FragmentActivity() {
     private var filter = "Todos"
     // El canal elegido: siempre queda marcado (borde blanco fino), aunque el foco esté en las categorías o en el menú
     private var selected = 0
+    // El canal que está sonando de fondo
+    private var playing: Api.Channel? = null
+    private var player: ExoPlayer? = null
+    private lateinit var video: PlayerView
+    private lateinit var guide: View
+    private lateinit var sidebar: View
+    private lateinit var heroLabel: TextView
+    private val ui = Handler(Looper.getMainLooper())
+    private val hideZap = Runnable { findViewById<View>(R.id.zap).visibility = View.GONE }
+    private var digits = ""
+    private val goDigits = Runnable { jumpTo(digits); digits = "" }
 
     // Atrás vuelve a Inicio sin animación (igual que el menú)
     override fun finish() { super.finish(); TvSidebar.noAnim(this) }
@@ -46,8 +78,12 @@ class LiveActivity : FragmentActivity() {
         heroArt = findViewById(R.id.heroArt); heroLogo = findViewById(R.id.heroLogo); heroIni = findViewById(R.id.heroIni)
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
+        video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
         list.layoutManager = CenterLayoutManager(this)
-        TvSidebar.attach(this, TvSidebar.Section.LIVE)
+        list.itemAnimator = null
+        sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE)
+        // Celular en modo TV (táctil): tocar el video abre la guía
+        video.setOnClickListener { if (guide.visibility != View.VISIBLE) showGuide(true) }
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
             if (new == null || !isInside(new, list) || (old != null && isInside(old, list))) return@addOnGlobalFocusChangeListener
@@ -66,6 +102,8 @@ class LiveActivity : FragmentActivity() {
                 findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
                 return@launch
             }
+            val last = prefs.getInt("lastId", -1)
+            play(all.firstOrNull { it.id == last } ?: all[0])
             buildChips(); show()
         }
     }
@@ -100,11 +138,11 @@ class LiveActivity : FragmentActivity() {
 
     private fun show() {
         val shown = all.filter { filter == "Todos" || it.category == filter }
-        val last = prefs.getInt("lastId", -1)
-        selected = shown.indexOfFirst { it.id == last }.coerceAtLeast(0)
+        selected = shown.indexOfFirst { it.id == playing?.id }.coerceAtLeast(0)
         list.adapter = LiveAdapter(shown, onFocus = { ch, idx -> paintHero(ch, idx) }, onClick = { ch ->
-            prefs.edit().putInt("lastId", ch.id).apply()
-            PlayLauncher.playLive(this, ch)
+            // OK sobre un canal: pasa a sonar de fondo y la guía se cierra
+            if (ch.id != playing?.id) play(ch)
+            showGuide(false); showZap()
         })
         if (shown.isNotEmpty()) { paintHero(shown[selected], selected); focusSelected(0) }
     }
@@ -123,10 +161,144 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
-    // Al volver del reproductor, el canal que se abrió queda enfocado y al centro
+    // Al volver a la app, el canal que suena queda enfocado y al centro (si la guía está abierta)
     override fun onResume() {
         super.onResume()
-        if (list.adapter != null) focusSelected(0)
+        if (list.adapter != null && guide.visibility == View.VISIBLE) focusSelected(0)
+    }
+
+    // ---------- Reproductor en vivo ----------
+    private fun ensurePlayer(): ExoPlayer = player ?: run {
+        val http = DefaultHttpDataSource.Factory()
+            .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
+        ExoPlayer.Builder(this, LiveRenderersFactory(this))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+            .build().also { p ->
+                // Subtítulos apagados al empezar (como en el resto de la app); CC los activa
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                p.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
+                        status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
+                        showGuide(true)
+                    }
+                    override fun onPlaybackStateChanged(state: Int) {
+                        if (state == Player.STATE_READY) findViewById<View>(R.id.liveStatus).visibility = View.GONE
+                    }
+                })
+                video.player = p
+                player = p
+            }
+    }
+
+    private fun play(ch: Api.Channel) {
+        playing = ch
+        prefs.edit().putInt("lastId", ch.id).apply()
+        findViewById<View>(R.id.liveStatus).visibility = View.GONE
+        val p = ensurePlayer()
+        val item = MediaItem.Builder().setUri(ch.url)
+            .apply { if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        p.setMediaItem(item); p.prepare(); p.playWhenReady = true
+        refreshRows()
+    }
+
+    private fun status(msg: String) {
+        findViewById<TextView>(R.id.liveStatus).apply { text = msg; visibility = View.VISIBLE }
+    }
+
+    // Repinta las filas visibles (barritas en el canal que suena) sin rearmar la lista (no pierde el foco)
+    private fun refreshRows() {
+        val a = list.adapter as? LiveAdapter ?: return
+        for (i in 0 until list.childCount) (list.getChildViewHolder(list.getChildAt(i)) as? LiveAdapter.VH)?.let { a.repaint(it) }
+        playing?.let { if (guide.visibility == View.VISIBLE) paintHero(it, selected) }
+    }
+
+    private fun showGuide(show: Boolean) {
+        guide.visibility = if (show) View.VISIBLE else View.GONE
+        sidebar.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).visibility = View.GONE
+            (list.adapter as? LiveAdapter)?.let { a ->
+                a.indexOf(playing)?.let { selected = it }
+                a.notifyDataSetChanged()
+                playing?.let { paintHero(it, selected) }
+                focusSelected(0)
+            }
+        } else video.requestFocus()
+    }
+
+    // Cambiar de canal sin abrir la guía (arriba/abajo, CH+/CH−)
+    private fun zap(delta: Int) {
+        if (all.isEmpty()) return
+        val i = all.indexOfFirst { it.id == playing?.id }.coerceAtLeast(0)
+        play(all[(i + delta + all.size) % all.size]); showZap()
+    }
+
+    private fun jumpTo(num: String) {
+        val n = num.toIntOrNull() ?: return
+        if (n in 1..all.size) { play(all[n - 1]); showZap() }
+        else Toast.makeText(this, "No hay canal $n", Toast.LENGTH_SHORT).show()
+    }
+
+    // Franja de abajo con el canal que suena (unos segundos)
+    private fun showZap(typed: String? = null) {
+        val ch = playing ?: return
+        val box = findViewById<View>(R.id.zap)
+        findViewById<TextView>(R.id.zapNum).text = typed ?: (all.indexOfFirst { it.id == ch.id } + 1).toString()
+        findViewById<TextView>(R.id.zapName).text = if (typed != null) "Canal $typed…" else ch.name
+        findViewById<TextView>(R.id.zapTime).text = slotNow
+        val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni); val lb = findViewById<View>(R.id.zapLogoBox)
+        if (typed == null && ch.logo != null) { ini.text = ""; lb.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt()); Glide.with(this).load(ch.logo).centerCrop().into(logo) }
+        else { logo.setImageDrawable(null); ini.text = if (typed != null) "#" else initials(ch.name); lb.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch)) }
+        val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar)
+        track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
+        box.visibility = View.VISIBLE
+        ui.removeCallbacks(hideZap); ui.postDelayed(hideZap, 4000)
+    }
+
+    private fun toggleSubs() {
+        val p = player ?: return
+        val off = p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !off).build()
+        Toast.makeText(this, if (off) "Subtítulos: sí" else "Subtítulos: no", Toast.LENGTH_SHORT).show()
+    }
+
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        val k = e.keyCode
+        val down = e.action == KeyEvent.ACTION_DOWN
+        // CH+/CH− cambian de canal siempre; CC, subtítulos
+        when (k) {
+            KeyEvent.KEYCODE_CHANNEL_UP -> { if (down) zap(+1); return true }
+            KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) zap(-1); return true }
+            KeyEvent.KEYCODE_CAPTIONS -> { if (down) toggleSubs(); return true }
+        }
+        if (guide.visibility != View.VISIBLE && all.isNotEmpty()) {
+            when (k) {
+                KeyEvent.KEYCODE_DPAD_UP -> { if (down) zap(+1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) zap(-1); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_GUIDE -> { if (e.action == KeyEvent.ACTION_UP) showGuide(true); return true }
+                in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
+                    if (down) {
+                        digits = (digits + (k - KeyEvent.KEYCODE_0)).takeLast(4)
+                        showZap(digits)
+                        ui.removeCallbacks(goDigits); ui.postDelayed(goDigits, 1500)
+                    }
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(e)
+    }
+
+    override fun onStart() { super.onStart(); player?.playWhenReady = true }
+    override fun onStop() { super.onStop(); player?.pause() }
+    override fun onDestroy() {
+        super.onDestroy()
+        ui.removeCallbacksAndMessages(null)
+        player?.release(); player = null
     }
 
     private fun isInside(v: View, parent: View): Boolean {
@@ -146,6 +318,7 @@ class LiveActivity : FragmentActivity() {
         heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
         if (ch.logo != null) { heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE; Glide.with(this).load(ch.logo).into(heroLogo) }
         else { heroLogo.visibility = View.GONE; heroIni.visibility = View.VISIBLE; heroIni.text = initials(ch.name) }
+        heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "PULSA OK PARA VER"
         heroName.text = ch.name
         heroDesc.text = "Canal en directo · ${ch.category} · $slotNow"
     }
@@ -161,11 +334,16 @@ class LiveActivity : FragmentActivity() {
             val name: TextView = v.findViewById(R.id.name); val time: TextView = v.findViewById(R.id.time)
             val track: View = v.findViewById(R.id.track); val bar: View = v.findViewById(R.id.bar)
             val nameNext: TextView = v.findViewById(R.id.nameNext); val timeNext: TextView = v.findViewById(R.id.timeNext)
+            var ch: Api.Channel? = null
         }
+        fun indexOf(c: Api.Channel?): Int? = chans.indexOfFirst { it.id == c?.id }.takeIf { it >= 0 }
+        fun repaint(h: VH) { val pos = h.bindingAdapterPosition; if (pos != RecyclerView.NO_POSITION) paint(h, pos == selected) }
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = VH(LayoutInflater.from(parent.context).inflate(R.layout.item_live_row2, parent, false))
         override fun onBindViewHolder(holder: VH, position: Int) {
             val ch = chans[position]
-            holder.num.text = (position + 1).toString()
+            holder.ch = ch
+            // El número es el del canal en la lista completa (el mismo que se marca con los números del control)
+            holder.num.text = (all.indexOfFirst { it.id == ch.id } + 1).toString()
             holder.name.text = ch.name; holder.prog.text = "En directo"; holder.time.text = slotNow // sin guía todavía
             holder.nameNext.text = "Programación"; holder.timeNext.text = slotNext // sin guía todavía: no repetir el nombre
             // Barrita de avance de la hora en curso
@@ -208,7 +386,8 @@ class LiveActivity : FragmentActivity() {
             // AHORA del canal elegido: más claro que el resto de la fila, borde blanco y texto en negrita (opción 2 elegida)
             holder.nowCell.background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFF383838.toInt() else bg); if (on) setStroke(dp(3), 0xFFFFFFFF.toInt()) }
             holder.nextCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
-            holder.eq.visibility = if (on) View.VISIBLE else View.GONE
+            // Barritas: en el canal que está sonando de fondo (no en el que solo está marcado)
+            holder.eq.visibility = if (holder.ch?.id == playing?.id) View.VISIBLE else View.GONE
             // La línea de la barrita se aclara en la fila elegida para que se siga viendo sobre el fondo más claro
             holder.track.setBackgroundColor(if (on) 0xFF5A5A5A.toInt() else 0xFF3A3A3A.toInt())
             holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFB5B5B5.toInt())
@@ -244,3 +423,5 @@ class CenterLayoutManager(ctx: android.content.Context) : LinearLayoutManager(ct
         return true
     }
 }
+
+private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"
