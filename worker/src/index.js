@@ -16,6 +16,7 @@ import { netmirrorStatus, netmirrorStep } from './netmirror.js';
 import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
+import { liveAdmin, liveList } from './livetv.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
@@ -164,6 +165,14 @@ async function route(req, c) {
     const r = await nuveAdmin(c, await req.json().catch(() => null));
     return json(r.body, r.status);
   }
+
+  // En vivo (livetv.js): la página /tv agrega canales m3u8; /v1/live los lista para la app. No son IPTV (REGLA 3)
+  if (path === '/v1/tv') {
+    if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
+    const r = await liveAdmin(c, await req.json().catch(() => null));
+    return json(r.body, r.status);
+  }
+  if (path === '/v1/live') return json(await liveList(c), 200, 60);
 
   if (path === '/v1/mifuente') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');

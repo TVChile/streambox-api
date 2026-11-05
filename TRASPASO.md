@@ -209,3 +209,11 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - La web (`public/app/`) sigue publicada para navegadores (PC); la app ya no la carga.
 - **Probado solo que compila** (APK 1.9.1, versionCode 41; lanzador de celular = `MainActivity` nativa, de TV = `tv.TvActivity`). NO pude probar la interfaz en un teléfono real desde la sesión. Falta que el usuario instale la 1.9.1 y pruebe: inicio, buscar, ficha, reproducir, continuar viendo, descargar. Es primera versión; seguramente haya que afinar (p.ej. no hay selección de tipo de dispositivo ni "ver todo" por catálogo todavía; se pueden agregar si hacen falta).
 - Consumo: misma API que la web (todo cacheado), 0 cambios en el Worker.
+
+### 04-11 (8): "En vivo" — canales m3u8 (backend + página /tv)
+
+- Pedido del usuario: sección "En vivo" para TV con EPG, hero, moderna. Primero mostré una demo de diseño (artifact). El usuario eligió la fuente: "/tv para poder añadir canales m3u8" (canales propios por m3u8, no IPTV).
+- Backend listo y probado: `migrations/0009_live.sql` (tabla `live_channels`), `worker/src/livetv.js` (`liveAdmin`: add/importM3u/remove/clear/state; `liveList` para `/v1/live`), rutas `POST /v1/tv` y `GET /v1/live` en `index.js`. REGLA 3: todo pasa por `isIptv()`; al agregar uno suelto se prueba el m3u8 (lightCheck), al importar M3U no (se prueba al reproducir), se filtran IPTV y repetidos, tope 400 por importación.
+- Página `public/app/tv/index.html`: agregar un canal (nombre, categoría, logo, m3u8, con prueba antes de guardar), importar una lista M3U, y listar/quitar canales agrupados por categoría.
+- Probado: la lógica (parseo M3U, filtro IPTV, dedupe, agrupación) en local con una lista simulada. Falta probar `add` contra la API publicada con un m3u8 real (se hace tras el deploy) y, sobre todo, construir la **sección "En vivo" nativa en la app** (TV Leanback + celular) con el diseño de la demo (hero + guía), que reproduzca el m3u8 del canal (habrá que permitir en `PlayerActivity` reproducir una URL directa). EPG real: pendiente, necesita una guía XMLTV (el `tvg-id` ya se guarda).
+- Consumo: 0 cuentas, 0 reproducciones. Lista en memoria 60 s (1 lectura D1/min por instancia). Agregar: 1 petición + 1 escritura. Importar: 1 petición + escrituras en lote.

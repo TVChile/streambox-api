@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>En vivo · canales</title>
+  <style>
+    :root { color-scheme: dark; --bg: #000; --card: #16161d; --line: #2a2a35; --text: #f2f2f5; --muted: #a3a3b2; --accent: #1e88e5; --ok: #3fb950; --bad: #f85149; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    main { max-width: 860px; margin: 0 auto; padding: 28px 16px 64px; }
+    h1 { font-size: 1.8rem; margin: 0 0 6px; }
+    h2 { font-size: 1.15rem; margin: 0 0 10px; }
+    p.lead, .muted { color: var(--muted); }
+    p.lead { margin: 0 0 20px; }
+    .muted { font-size: .92rem; }
+    .card { background: var(--card); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+    label { display: block; font-size: .9rem; color: var(--muted); margin: 10px 0 4px; }
+    input, select { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
+    button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+    button.ghost { background: #23232d; }
+    button.danger { background: #3a1d1d; color: #ffb4ae; }
+    button:disabled { opacity: .5; cursor: default; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+    @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+    .msg { margin-top: 10px; font-size: .95rem; white-space: pre-wrap; }
+    .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+    .ch { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
+    .ch:first-child { border-top: 0; }
+    .ch .logo { width: 44px; height: 44px; border-radius: 9px; object-fit: cover; background: #23232d; flex: 0 0 auto; display: grid; place-items: center; font-weight: 700; color: #fff; font-size: 14px; overflow: hidden; }
+    .ch .info { flex: 1; min-width: 0; }
+    .ch .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ch .u { color: var(--muted); font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .cat { margin-top: 14px; font-weight: 700; color: var(--text); }
+    details { margin-top: 10px; } summary { cursor: pointer; color: #6cb6f7; }
+    code { background: #23232d; padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>En vivo · canales</h1>
+  <p class="lead">Agrega canales en directo por enlace <b>m3u8</b> (HLS). Aparecen en la sección <b>En vivo</b> de la app. No se aceptan enlaces de tipo IPTV (paneles con usuario y clave en la dirección, servidores con "iptv", etc.): son muy inestables. Agrega solo señales que tengas derecho a ver.</p>
+
+  <div id="app" hidden>
+    <div class="msg" id="loadMsg"></div>
+
+    <section class="card">
+      <h2>Agregar un canal</h2>
+      <div class="grid">
+        <div><label for="cName">Nombre</label><input id="cName" placeholder="Deportes Total"></div>
+        <div><label for="cCat">Categoría</label><input id="cCat" placeholder="Deportes" list="cats"></div>
+      </div>
+      <datalist id="cats"></datalist>
+      <label for="cUrl">Enlace del canal (m3u8)</label>
+      <input id="cUrl" placeholder="https://…/canal.m3u8" autocomplete="off">
+      <label for="cLogo">Logo (opcional)</label>
+      <input id="cLogo" placeholder="https://…/logo.png" autocomplete="off">
+      <div class="row" style="margin-top:12px"><button id="addBtn">Probar y agregar</button></div>
+      <div class="msg" id="addMsg"></div>
+    </section>
+
+    <section class="card">
+      <h2>Importar una lista M3U</h2>
+      <p class="muted">Si tienes una lista (archivo <code>.m3u</code> con muchos canales), pega su enlace y los agrego todos de una vez (con su nombre, logo y categoría si la lista los trae). Se saltan los de tipo IPTV y los repetidos. No se prueba canal por canal: se prueba al reproducir.</p>
+      <label for="mUrl">Enlace de la lista M3U</label>
+      <input id="mUrl" placeholder="https://…/lista.m3u" autocomplete="off">
+      <div class="row" style="margin-top:12px"><button id="impBtn" class="ghost">Importar lista</button></div>
+      <div class="msg" id="impMsg"></div>
+    </section>
+
+    <section class="card">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Tus canales (<span id="count">0</span>)</h2>
+        <button class="danger" id="clearBtn" hidden style="padding:6px 12px">Quitar todos</button>
+      </div>
+      <div id="list" style="margin-top:10px"></div>
+    </section>
+  </div>
+</main>
+
+<script type="module">
+import { API_BASE, API_KEY } from '../config.js';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const KEY = API_KEY || new URLSearchParams(location.search).get('key') || (() => { try { return localStorage.getItem('apiKey') || ''; } catch { return ''; } })();
+
+async function call(action, data = {}) {
+  const res = await fetch(`${API_BASE}/v1/tv${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...data, action }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error?.message || `Error ${res.status}`);
+  return body;
+}
+function say(el, text, ok) { el.textContent = text || ''; el.className = `msg ${ok === true ? 'ok' : ok === false ? 'bad' : ''}`; }
+
+let channels = [];
+async function load() {
+  try {
+    channels = (await call('state')).channels || [];
+    $('#app').hidden = false;
+    render();
+  } catch (e) { $('#app').hidden = false; say($('#loadMsg'), e.message, false); }
+}
+
+function render() {
+  $('#count').textContent = channels.length;
+  $('#clearBtn').hidden = channels.length === 0;
+  const cats = [...new Set(channels.map((c) => c.category || 'General'))];
+  $('#cats').innerHTML = cats.map((c) => `<option value="${esc(c)}">`).join('');
+  const box = $('#list');
+  if (!channels.length) { box.innerHTML = '<p class="muted">Todavía no agregas ningún canal.</p>'; return; }
+  box.innerHTML = '';
+  for (const cat of cats) {
+    const h = document.createElement('div'); h.className = 'cat'; h.textContent = cat; box.append(h);
+    for (const c of channels.filter((x) => (x.category || 'General') === cat)) {
+      const el = document.createElement('div'); el.className = 'ch';
+      const initials = (c.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+      el.innerHTML = `<div class="logo">${c.logo ? `<img src="${esc(c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
+        <div class="info"><div class="nm">${esc(c.name)}</div><div class="u">${esc(c.url)}</div></div>
+        <button class="danger" style="padding:6px 12px">Quitar</button>`;
+      el.querySelector('button').onclick = async () => {
+        try { await call('remove', { id: c.id }); channels = channels.filter((x) => x.id !== c.id); render(); }
+        catch (e) { alert(e.message); }
+      };
+      box.append(el);
+    }
+  }
+}
+
+$('#addBtn').onclick = async () => {
+  const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Probando el enlace…');
+  try {
+    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value });
+    say($('#addMsg'), `Listo: canal agregado.${r.warning ? `\n${r.warning}` : ''}`, true);
+    for (const id of ['cName', 'cUrl', 'cLogo']) $(`#${id}`).value = '';
+    channels = (await call('state')).channels || []; render();
+  } catch (e) { say($('#addMsg'), e.message, false); }
+  btn.disabled = false;
+};
+
+$('#impBtn').onclick = async () => {
+  const btn = $('#impBtn'); btn.disabled = true; say($('#impMsg'), 'Leyendo la lista…');
+  try {
+    const r = await call('importM3u', { url: $('#mUrl').value });
+    say($('#impMsg'), `Agregué ${r.added} canal${r.added === 1 ? '' : 'es'}.` + (r.skipped ? ` ${r.skipped} ya estaban.` : '') + (r.iptv ? ` ${r.iptv} eran IPTV (no se agregan).` : ''), true);
+    $('#mUrl').value = '';
+    channels = (await call('state')).channels || []; render();
+  } catch (e) { say($('#impMsg'), e.message, false); }
+  btn.disabled = false;
+};
+
+$('#clearBtn').onclick = async () => {
+  if (!confirm(`¿Quitar los ${channels.length} canales?`)) return;
+  try { await call('clear'); channels = []; render(); } catch (e) { alert(e.message); }
+};
+
+load();
+</script>
+</body>
+</html>
