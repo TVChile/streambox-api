@@ -46,7 +46,7 @@ class LiveActivity : FragmentActivity() {
         heroArt = findViewById(R.id.heroArt); heroLogo = findViewById(R.id.heroLogo); heroIni = findViewById(R.id.heroIni)
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
-        list.layoutManager = LinearLayoutManager(this)
+        list.layoutManager = CenterLayoutManager(this)
         TvSidebar.attach(this, TvSidebar.Section.LIVE)
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
@@ -207,5 +207,18 @@ class LiveActivity : FragmentActivity() {
     private fun colorFor(ch: Api.Channel): Int {
         val colors = intArrayOf(0xFF2563EB.toInt(), 0xFF16A34A.toInt(), 0xFFE11D48.toInt(), 0xFFDB2777.toInt(), 0xFFF97316.toInt(), 0xFF7C3AED.toInt(), 0xFF0EA5E9.toInt())
         return colors[(ch.id.coerceAtLeast(0)) % colors.size]
+    }
+}
+
+// Lista que deja el canal enfocado siempre al centro; en los primeros y últimos canales no puede pasar del borde,
+// así que ahí queda arriba o abajo (pedido del usuario).
+class CenterLayoutManager(ctx: android.content.Context) : LinearLayoutManager(ctx) {
+    override fun requestChildRectangleOnScreen(parent: RecyclerView, child: View, rect: android.graphics.Rect, immediate: Boolean, focusedChildVisible: Boolean): Boolean {
+        val parentCenter = (parent.paddingTop + parent.height - parent.paddingBottom) / 2
+        val childCenter = getDecoratedTop(child) + getDecoratedMeasuredHeight(child) / 2
+        val dy = childCenter - parentCenter
+        if (dy == 0) return false
+        if (immediate) parent.scrollBy(0, dy) else parent.smoothScrollBy(0, dy)
+        return true
     }
 }
