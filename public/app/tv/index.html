@@ -66,8 +66,7 @@
       <input id="cLogo" placeholder="https://…/logo.png" autocomplete="off">
       <label for="cDesc">Descripción (opcional: se muestra en la guía de la TV cuando no hay guía de programación)</label>
       <textarea id="cDesc" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas."></textarea>
-      <label for="cDrmType">DRM (opcional: para canales .mpd o .m3u8 protegidos)</label>
-      <select id="cDrmType"><option value="">Sin DRM</option><option value="clearkey">ClearKey (claves)</option><option value="widevine">Widevine (servidor de licencias)</option><option value="playready">PlayReady (servidor de licencias)</option></select>
+      <label for="cDrm">DRM (opcional, se detecta solo: pega las claves ClearKey —JSON o kid:clave— o la dirección del servidor de licencias)</label>
       <textarea id="cDrm" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes." style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px"></textarea>
       <label>Imagen de fondo (opcional: se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
       <div class="bgimg" id="cImgPrev">Sin imagen</div>
@@ -186,8 +185,7 @@ function editor(c) {
     <label>Logo (opcional)</label><input data-f="logo" value="${esc(c.logo || '')}" placeholder="https://…/logo.png" autocomplete="off">
     <label>Descripción (se muestra en la guía de la TV cuando no hay guía de programación)</label>
     <textarea data-f="description" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas.">${esc(c.description || '')}</textarea>
-    <label>DRM (opcional)</label>
-    <select data-f="drmType"><option value="">Sin DRM</option><option value="clearkey" ${c.drm?.type === 'clearkey' ? 'selected' : ''}>ClearKey (claves)</option><option value="widevine" ${c.drm?.type === 'widevine' ? 'selected' : ''}>Widevine (servidor de licencias)</option><option value="playready" ${c.drm?.type === 'playready' ? 'selected' : ''}>PlayReady (servidor de licencias)</option></select>
+    <label>DRM (opcional, se detecta solo; vacío = sin DRM)</label>
     <textarea data-f="drm" style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes.">${esc(drmText(c.drm))}</textarea>
     <label>Imagen de fondo (se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
     <div class="bgimg">${c.image ? '' : 'Sin imagen'}</div>
@@ -228,7 +226,7 @@ function editor(c) {
     const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
     say(msg, 'Guardando…');
     try {
-      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), description: val('description'), drmType: val('drmType'), drm: val('drmType') ? val('drm') : '' });
+      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), description: val('description'), drmType: '', drm: val('drm') });
       channels = (await call('state')).channels || [];
       render();
       if (r.warning) alert(r.warning);
@@ -253,14 +251,14 @@ $('#cImgClear').onclick = clearNewImg;
 $('#addBtn').onclick = async () => {
   const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Guardando…');
   try {
-    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, description: $('#cDesc').value, drmType: $('#cDrmType').value, drm: $('#cDrmType').value ? $('#cDrm').value : '' });
+    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value });
     let imgNote = '';
     if (newImg && r.id) {
       try { await call('setImage', { id: r.id, data: newImg }); imgNote = ' Con imagen de fondo.'; }
       catch (err) { imgNote = `\nEl canal quedó, pero la imagen no se pudo guardar: ${err.message}. Súbela desde "Editar".`; }
     }
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
-    for (const id of ['cName', 'cUrl', 'cLogo', 'cDesc', 'cDrm', 'cDrmType']) $(`#${id}`).value = '';
+    for (const id of ['cName', 'cUrl', 'cLogo', 'cDesc', 'cDrm']) $(`#${id}`).value = '';
     clearNewImg();
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#addMsg'), e.message, false); }
@@ -290,7 +288,7 @@ load();
   // DRM guardado → texto del formulario (ClearKey: JSON de claves; servidor: dirección + cabeceras)
   function drmText(d) {
     if (!d) return '';
-    if (d.license) return [d.license, ...Object.entries(d.headers || {}).map(([k, v]) => `${k}: ${v}`)].join('\n');
+    if (d.license) return [`${d.type}: ${d.license}`, ...Object.entries(d.headers || {}).map(([k, v]) => `${k}: ${v}`)].join('\n');
     return JSON.stringify({ keys: (d.keys || []).map((k) => ({ kty: 'oct', k: k.k, kid: k.kid })), type: 'temporary' });
   }
 </script>

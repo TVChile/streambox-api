@@ -97,11 +97,22 @@ export function parseDrm(typeIn, textIn) {
   let type = String(typeIn || '').toLowerCase().trim();
   if (!text || type === 'none' || type === 'ninguno') return null;
   if (text.length > 8000) throw new Error('El DRM es demasiado largo');
-  if (!type || type === 'auto') type = text.startsWith('{') ? 'clearkey' : /^https?:\/\//i.test(text) ? 'widevine' : 'clearkey';
+  // Tipo detectado solo (pedido del usuario: "debería detectar qué DRM es"): claves (JSON o kid:clave) → ClearKey; un
+  // servidor de licencias → por su dirección: "playready"/"rightsmanager" → PlayReady, "clearkey" → ClearKey, si no
+  // Widevine (el que traen casi todos los equipos Android). Igual se puede forzar con "playready:https://…" etc.
+  const forced = /^(clearkey|widevine|playready)\s*:\s*(https?:\/\/.*)$/is.exec(text);
+  let body = text;
+  if (forced) { type = forced[1].toLowerCase(); body = forced[2].trim(); }
+  if (!type || type === 'auto') {
+    if (/^https?:\/\//i.test(body)) {
+      const first = body.split(/\r?\n/)[0].toLowerCase();
+      type = /playready|rightsmanager/.test(first) ? 'playready' : /clearkey|clear-key/.test(first) ? 'clearkey' : 'widevine';
+    } else type = 'clearkey';
+  }
   if (!['clearkey', 'widevine', 'playready'].includes(type)) throw new Error('Tipo de DRM desconocido (usa ClearKey, Widevine o PlayReady)');
   // Servidor de licencias (cualquiera de los tres tipos)
-  if (/^https?:\/\//i.test(text)) {
-    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (/^https?:\/\//i.test(body)) {
+    const lines = body.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     const license = lines.shift();
     if (!/^https?:\/\/\S+$/i.test(license)) throw new Error('Pon la dirección del servidor de licencias (https://…) en la primera línea');
     const headers = {};
