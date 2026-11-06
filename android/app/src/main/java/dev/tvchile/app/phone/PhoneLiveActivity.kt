@@ -72,7 +72,9 @@ class PhoneLiveActivity : ComponentActivity() {
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneLiveActivity)
             all = try { Api.live() } catch (e: Exception) { emptyList() }
-            if (all.any { Mega.isMega(it.url) }) Mega.warm(this@PhoneLiveActivity)
+            // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
+            // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
+            all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@PhoneLiveActivity, Mega.idOf(it.url)) }
             if (all.isEmpty()) {
                 findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
                 return@launch
