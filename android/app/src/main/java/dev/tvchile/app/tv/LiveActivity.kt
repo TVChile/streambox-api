@@ -88,15 +88,6 @@ class LiveActivity : FragmentActivity() {
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
-        // Degradado bajo los títulos (opción A elegida): desvanecido largo y suave, curva de 9 pasos de negro a transparente
-        findViewById<View>(R.id.listFade).background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
-            0xFF000000.toInt(), 0xF0000000.toInt(), 0xD1000000.toInt(), 0xA6000000.toInt(), 0x78000000.toInt(),
-            0x4D000000.toInt(), 0x29000000.toInt(), 0x0F000000.toInt(), 0x00000000))
-        // Degradado bajo los títulos: solo cuando hay canales escondidos arriba (el canal enfocado está al centro o más
-        // abajo); con los primeros canales arriba del todo no se muestra (pedido del usuario)
-        list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) = updateFade()
-        })
         sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE)
         // Celular en modo TV (táctil): tocar el video abre la guía
         // Tocar el video (guía cerrada) muestra los canales recientes; tocar de nuevo los cierra
@@ -179,7 +170,6 @@ class LiveActivity : FragmentActivity() {
             val v = list.findViewHolderForAdapterPosition(selected)?.itemView
             if (v != null) v.requestFocus()
             else if (tries < 10) focusSelected(tries + 1)
-            list.post { updateFade() }
         }
     }
 
@@ -315,10 +305,6 @@ class LiveActivity : FragmentActivity() {
         val thumb = findViewById<ImageView>(R.id.zapImage)
         if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(174), dp(98)).centerCrop().into(thumb) }
         else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
-        // Arriba (con los recientes) el nombre del canal va bajo el logo, y el logo se achica un poco para que quepa
-        val withName = overlay && typed == null
-        findViewById<TextView>(R.id.zapChName).apply { text = ch.name; visibility = if (withName) View.VISIBLE else View.GONE }
-        findViewById<View>(R.id.zapLogoBox).apply { layoutParams = layoutParams.apply { width = dp(112); height = if (withName) dp(76) else dp(98) } }
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
         if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(112), dp(98)).fitCenter().into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) typed else initials(ch.name); ini.setTextColor(if (typed != null) 0xFFFFFFFF.toInt() else colorFor(ch)) }
@@ -398,7 +384,7 @@ class LiveActivity : FragmentActivity() {
         z.animate().cancel()
         z.animate().alpha(0f).translationY(-dp(36).toFloat()).setDuration(200).setInterpolator(ease).withEndAction {
             z.visibility = View.GONE; z.translationY = 0f
-            z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(36) }
+            z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(18) }
             if (!overlay) findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
         }.start()
     }
@@ -443,7 +429,7 @@ class LiveActivity : FragmentActivity() {
             }, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Táctil: el primer toque marca, el segundo reproduce (como en la guía)
             tile.setOnClickListener { if (i != recSel) { recSel = i; buildRecents(); touchOverlay() } else activateRec() }
-            box.addView(tile, LinearLayout.LayoutParams(if (on) dp(160) else dp(150), if (on) dp(146) else dp(138)).apply { marginEnd = dp(5) })
+            box.addView(tile, LinearLayout.LayoutParams(if (on) dp(160) else dp(150), if (on) dp(146) else dp(138)).apply { marginEnd = dp(2) })
         }
         // El marcado queda siempre al inicio, alineado con la franja de arriba (72 dp); los anteriores se asoman a la izquierda
         val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)
@@ -470,7 +456,7 @@ class LiveActivity : FragmentActivity() {
     private fun zapToBottom() {
         val z = findViewById<View>(R.id.zap)
         z.animate().cancel(); z.visibility = View.GONE; z.translationY = 0f
-        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(36) }
+        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(18) }
         findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
     }
 
@@ -529,24 +515,7 @@ class LiveActivity : FragmentActivity() {
         player?.release(); player = null
     }
 
-    // Degradado bajo los títulos (1.9.35): se ve siempre que el canal enfocado NO esté arriba del todo (desde el canal 2,
-    // aunque la lista no se haya movido), y nunca lo tapa. Entra y sale con un fundido suave
-    private var fadeOn: Boolean? = null
-    private fun updateFade() {
-        val fade = findViewById<View>(R.id.listFade)
-        // Se decide por la posición del canal elegido, no por dónde quedó la lista: así se va al instante al enfocar el
-        // primer canal, sin esperar a que la lista termine de moverse (1.9.36, el usuario lo vio lento)
-        val show = selected > 0
-        if (show == fadeOn) return
-        fadeOn = show
-        fade.animate().cancel()
-        if (show) {
-            if (fade.visibility != View.VISIBLE) { fade.alpha = 0f; fade.visibility = View.VISIBLE }
-            fade.animate().alpha(1f).setDuration(260).setInterpolator(android.view.animation.DecelerateInterpolator()).withEndAction(null).start()
-        } else {
-            fade.animate().alpha(0f).setDuration(120).withEndAction { fade.visibility = View.GONE }.start()
-        }
-    }
+    // Sin degradado bajo AHORA / A CONTINUACIÓN (1.9.48, el usuario lo quitó)
 
 
     private fun isInside(v: View, parent: View): Boolean {
@@ -641,7 +610,6 @@ class LiveActivity : FragmentActivity() {
                 }
                 paint(holder, holder.bindingAdapterPosition == selected)
                 if (has) onFocus(ch, position)
-                updateFade()
             }
             // Pantalla táctil: el primer toque solo marca el canal (y lo centra); tocar de nuevo el marcado lo reproduce.
             // Con el control, las flechas ya marcan el canal (foco), así que OK lo reproduce (pedido del usuario)
@@ -651,7 +619,7 @@ class LiveActivity : FragmentActivity() {
                 if (pos != selected) {
                     val old = selected; selected = pos
                     (list.findViewHolderForAdapterPosition(old) as? VH)?.let { paint(it, false) }
-                    paint(holder, true); onFocus(ch, pos); updateFade()
+                    paint(holder, true); onFocus(ch, pos)
                     val v = holder.itemView
                     list.post {
                         val center = (list.paddingTop + list.height - list.paddingBottom) / 2

@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Degradado bajo AHORA / A CONTINUACIÓN (opción A elegida por el usuario): desvanecido largo y suave. Los tonos los
-     pone LiveActivity (curva suave de 9 pasos); este es el respaldo -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <gradient android:angle="270" android:startColor="#FF000000" android:centerColor="#78000000" android:endColor="#00000000"/>
-</shape>
