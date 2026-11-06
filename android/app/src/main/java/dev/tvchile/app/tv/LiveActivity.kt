@@ -647,15 +647,15 @@ class LiveActivity : FragmentActivity() {
             holder.track.setBackgroundColor(if (on) 0xFF5A5A5A.toInt() else 0xFF3A3A3A.toInt())
             holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFB5B5B5.toInt())
             holder.prog.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-            // La fila del canal elegido es más alta y con letra y logo más grandes (pedido del usuario)
-            holder.itemView.layoutParams = holder.itemView.layoutParams.apply { height = dp(if (on) 90 else 70) }
-            holder.name.textSize = if (on) 19f else 17f
-            holder.prog.textSize = if (on) 20f else 18f
-            holder.time.textSize = if (on) 17f else 16f
-            holder.nextNameSize(on)
-            holder.logoBox.layoutParams = holder.logoBox.layoutParams.apply { width = dp(if (on) 66 else 56); height = width } // logos más grandes (1.9.37)
+            // Todas las filas del mismo tamaño que la elegida (1.9.50, pedido del usuario): 90 dp, letra y logo grandes;
+            // la elegida solo se distingue por el color más claro, el borde blanco y la negrita
+            holder.itemView.layoutParams = holder.itemView.layoutParams.apply { height = dp(90) }
+            holder.name.textSize = 19f
+            holder.prog.textSize = 20f
+            holder.time.textSize = 17f
+            holder.nameNext.textSize = 20f; holder.timeNext.textSize = 17f
+            holder.logoBox.layoutParams = holder.logoBox.layoutParams.apply { width = dp(66); height = width }
         }
-        private fun VH.nextNameSize(on: Boolean) { nameNext.textSize = if (on) 20f else 18f; timeNext.textSize = if (on) 17f else 16f }
         override fun getItemCount() = chans.size
     }
 

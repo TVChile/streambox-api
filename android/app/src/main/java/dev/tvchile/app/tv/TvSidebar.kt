@@ -56,7 +56,7 @@ object TvSidebar {
             }
             val ic = ImageView(a).apply {
                 setImageResource(item.icon); setColorFilter(if (active) ACTIVE else IDLE)
-                layoutParams = LinearLayout.LayoutParams(a.dp(28), a.dp(28))
+                layoutParams = LinearLayout.LayoutParams(a.dp(34), a.dp(34)) // más grandes (1.9.50, pedido del usuario)
             }
             val lbl = TextView(a).apply {
                 text = item.label; setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFDADDE2.toInt()); textSize = 18f
