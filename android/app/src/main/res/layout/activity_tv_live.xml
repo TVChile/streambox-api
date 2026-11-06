@@ -79,7 +79,7 @@
         <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
             <androidx.recyclerview.widget.RecyclerView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent"
             android:clipToPadding="false" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="2dp" android:paddingBottom="24dp" android:overScrollMode="never"/>
-            <View android:id="@+id/listFade" android:layout_width="match_parent" android:layout_height="22dp" android:layout_gravity="top"
+            <View android:id="@+id/listFade" android:layout_width="match_parent" android:layout_height="48dp" android:layout_gravity="top"
                 android:background="@drawable/nv_guide_fade" android:visibility="gone"/>
         </FrameLayout>
     </LinearLayout>

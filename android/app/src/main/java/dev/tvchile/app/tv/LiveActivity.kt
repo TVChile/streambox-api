@@ -88,6 +88,10 @@ class LiveActivity : FragmentActivity() {
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
+        // Degradado bajo los títulos (opción A elegida): desvanecido largo y suave, curva de 9 pasos de negro a transparente
+        findViewById<View>(R.id.listFade).background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
+            0xFF000000.toInt(), 0xF0000000.toInt(), 0xD1000000.toInt(), 0xA6000000.toInt(), 0x78000000.toInt(),
+            0x4D000000.toInt(), 0x29000000.toInt(), 0x0F000000.toInt(), 0x00000000))
         // Degradado bajo los títulos: solo cuando hay canales escondidos arriba (el canal enfocado está al centro o más
         // abajo); con los primeros canales arriba del todo no se muestra (pedido del usuario)
         list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -371,7 +375,7 @@ class LiveActivity : FragmentActivity() {
     private fun updateFade() {
         val fade = findViewById<View>(R.id.listFade)
         val sel = list.findViewHolderForAdapterPosition(selected)?.itemView ?: return
-        val show = sel.top >= dp(22)
+        val show = sel.top >= fade.height.coerceAtLeast(dp(48))
         if (show == fadeOn) return
         fadeOn = show
         fade.animate().cancel()
