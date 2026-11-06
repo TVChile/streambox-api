@@ -114,8 +114,7 @@ object Mega {
     // --------- Camino rápido: como el reproductor de mega.cl, pero sin abrir video ---------
     private fun resolveHttp(id: String): String? {
         val page = PAGES[id] ?: DEFAULT_PAGE
-        val html = httpGet(page, mapOf("Referer" to "https://www.mega.cl/")) ?: return null
-        val key = KEY_RE.find(html)?.groupValues?.get(1)?.takeIf { it.isNotBlank() } ?: return null
+        val key = fetchServerKey(page)?.takeIf { it.isNotBlank() } ?: return null
         val api = "https://api.mega.cl/api/v1/mdstrm?id=${enc(id)}&ua=${enc(UA)}&type=live" +
             "&process=access_token&key=${enc(key)}"
         val res = httpGet(api, mapOf("Referer" to "https://www.mega.cl/", "Origin" to "https://www.mega.cl")) ?: return null
@@ -128,6 +127,27 @@ object Mega {
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    // Baja la página de la señal pero CORTA apenas encuentra el serverKey (está a mitad del HTML): así no baja la otra
+    // mitad. HttpURLConnection pide y descomprime gzip solo (no ponemos Accept-Encoding a mano)
+    private fun fetchServerKey(url: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12000; readTimeout = 12000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", UA)
+                setRequestProperty("Accept", "text/html,*/*")
+                setRequestProperty("Referer", "https://www.mega.cl/")
+            }
+            if (conn.responseCode / 100 != 2) return null
+            conn.inputStream.bufferedReader().useLines { lines ->
+                for (line in lines) KEY_RE.find(line)?.let { return it.groupValues[1] }
+            }
+            null
+        } catch (_: Exception) { null } finally { conn?.disconnect() }
+    }
 
     private fun httpGet(url: String, headers: Map<String, String>): String? {
         var conn: HttpURLConnection? = null

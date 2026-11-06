@@ -312,7 +312,7 @@ class LiveActivity : FragmentActivity() {
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
     private val megaPre = Runnable { megaPending?.let { Mega.prefetch(this, Mega.idOf(it.url)) } }
     private var megaPending: Api.Channel? = null
-    private fun megaPrefetch(ch: Api.Channel) { megaPending = ch; ui.removeCallbacks(megaPre); ui.postDelayed(megaPre, 600) }
+    private fun megaPrefetch(ch: Api.Channel) { megaPending = ch; ui.removeCallbacks(megaPre); ui.postDelayed(megaPre, 300) }
 
     private fun megaRetry(): Boolean {
         val now = SystemClock.elapsedRealtime()
