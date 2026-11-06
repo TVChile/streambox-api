@@ -384,6 +384,12 @@ Pedido del usuario: agregar canales **.mpd con DRM, "de todo tipo"**. Ejemplos q
 ### 06-11 (14): Atrás en En vivo (1.9.86, code 126)
 Pedido del usuario: en la guía, Atrás debe cerrarla y dejar el canal de fondo; para salir, Atrás a pantalla completa con un aviso del sistema de "apretar 2 veces". En `LiveActivity.dispatchKeyEvent`: Atrás (sin los recientes abiertos) → con guía abierta y un canal sonando, `showGuide(false)`; si no, `backToExit()` (Toast "Presiona Atrás otra vez para salir"; un 2.º Atrás antes de 2 s hace `finish()`). Atrás ya no abre la guía (siguen Menú, Guía e izquierda/derecha). Con los recientes abiertos, Atrás los cierra como antes. Solo TV (`LiveActivity`).
 
+### 06-11 (15): catch-up / grabar canales — CONVERSADO, PARA DESPUÉS (nada programado)
+El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/pausar el directo usando el historial (DVR) que traen algunas señales —gratis, sin servidor; Mediastream/Mega lleva `pid_dvr`, hay que comprobar cuánto deja retroceder cada canal—; (2) programas de días anteriores —solo si el proveedor da direcciones de catch-up, y necesita EPG real, que no hay—; (3) grabar nosotros.
+- **El usuario quiere grabar, gratis, en la nube y sin equipo suyo prendido.** Se descartó **GitHub Actions** (va contra sus reglas de uso → riesgo de suspender la cuenta que publica todo; 2.000 min/mes en privado; máquinas fuera de Chile; sin espacio para video).
+- Opciones que quedaron: **A) Cloudflare** (Durable Object que baja los segmentos cada pocos segundos y los guarda en R2): sin cuentas nuevas, pero 10 GB ≈ 8–14 h en total (1–2 canales), ~15–30 mil peticiones/día por canal (REGLA 1) y no sirve para Mega (geo + token por IP). **B) Oracle Cloud Always Free** (VM en Santiago, 200 GB, tráfico de sobra): varios canales con 1–2 días, quizá Mega; requiere que el usuario cree la cuenta una vez (tarjeta solo para verificar) y Oracle puede reclamar VMs "sin uso".
+- **Decisión del usuario: "veámoslo para después".** Retomar preguntando qué canales y cuánto tiempo atrás, y si acepta crear la cuenta de Oracle o prefiere lo que alcance en Cloudflare. Ojo legal: grabar y re-servir canales es retransmitir.
+
 ### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".
