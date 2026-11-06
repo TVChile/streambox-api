@@ -63,6 +63,13 @@ class PhoneLiveActivity : ComponentActivity() {
     private fun ampm(h: Int) = if ((h % 24 + 24) % 24 < 12) "a. m." else "p. m."
     private fun slot(h: Int) = if (ampm(h) == ampm(h + 1)) "${h12(h)}:00 – ${h12(h + 1)}:00 ${ampm(h)}"
         else "${h12(h)}:00 ${ampm(h)} – ${h12(h + 1)}:00 ${ampm(h + 1)}"
+    // Horario real de la EPG en 12 h: "4:45 – 6:15 p. m." (o con los dos sufijos si cruza el mediodía/medianoche)
+    private fun hmOf(s: String): Pair<Int, Int> { val i = s.indexOf(':'); return (s.take(i.coerceAtLeast(0)).toIntOrNull() ?: 0) to (if (i >= 0) s.substring(i + 1).toIntOrNull() ?: 0 else 0) }
+    private fun fmtRange(a: String, b: String): String {
+        val (ah, am) = hmOf(a); val (bh, bm) = hmOf(b)
+        return if (ampm(ah) == ampm(bh)) String.format("%d:%02d – %d:%02d %s", h12(ah), am, h12(bh), bm, ampm(ah))
+        else String.format("%d:%02d %s – %d:%02d %s", h12(ah), am, ampm(ah), h12(bh), bm, ampm(bh))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,6 +99,11 @@ class PhoneLiveActivity : ComponentActivity() {
             buildChips()
             play(all.firstOrNull { it.id == last } ?: all[0])
             show()
+            // Guía EPG (archivos estáticos de la web): aparte para no demorar los canales; al llegar, se repinta
+            lifecycleScope.launch {
+                dev.tvchile.app.tv.Epg.ensure()
+                if (dev.tvchile.app.tv.Epg.ready && !isFinishing) { show(); playing?.let { setHero(it) } }
+            }
         }
     }
 
@@ -140,8 +152,7 @@ class PhoneLiveActivity : ComponentActivity() {
         prefs.edit().putInt("lastId", ch.id).apply()
         findViewById<View>(R.id.videoMsg).visibility = View.GONE
         findViewById<TextView>(R.id.videoName).text = ch.name
-        findViewById<TextView>(R.id.heroName).text = ch.name
-        findViewById<TextView>(R.id.heroDesc).text = ch.description ?: "Canal en directo · ${ch.category} · ${slot(nowHour)}"
+        setHero(ch)
         val p = ensurePlayer()
         megaJob?.cancel(); megaJob = null
         pagePost = null
@@ -173,6 +184,15 @@ class PhoneLiveActivity : ComponentActivity() {
             }
         } else start(p, ch.url, UA, emptyMap(), ch.drm)
         for ((c, v) in rows) paint(v, c.id == ch.id)
+    }
+
+    // Nombre y descripción del canal arriba. Con guía EPG: el programa en curso; si no, la descripción de /tv.
+    private fun setHero(ch: Api.Channel) {
+        findViewById<TextView>(R.id.heroName).text = ch.name
+        val s = dev.tvchile.app.tv.Epg.slotFor(ch)
+        findViewById<TextView>(R.id.heroDesc).text = if (s?.now != null)
+            "Ahora: ${s.now.title} · ${fmtRange(s.now.start, s.now.stop)}"
+        else ch.description ?: "Canal en directo · ${ch.category} · ${slot(nowHour)}"
     }
 
     private fun maybeRefreshPage(ch: Api.Channel) {
@@ -233,11 +253,22 @@ class PhoneLiveActivity : ComponentActivity() {
             row.findViewById<View>(R.id.nowCell).layoutParams = row.findViewById<View>(R.id.nowCell).layoutParams.apply { width = nowW }
             row.findViewById<TextView>(R.id.num).text = (all.indexOfFirst { it.id == ch.id } + 1).toString()
             row.findViewById<TextView>(R.id.name).text = ch.name
-            row.findViewById<TextView>(R.id.prog).text = "En directo"
-            row.findViewById<TextView>(R.id.time).text = slot(nowHour)
-            row.findViewById<TextView>(R.id.timeNext).text = slot(nowHour + 1)
             val track = row.findViewById<View>(R.id.track); val bar = row.findViewById<View>(R.id.bar)
-            track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
+            // Guía EPG real si la hay; si no, el bloque de 1 hora de siempre
+            val slot = dev.tvchile.app.tv.Epg.slotFor(ch)
+            if (slot?.now != null) {
+                row.findViewById<TextView>(R.id.prog).text = slot.now.title
+                row.findViewById<TextView>(R.id.time).text = fmtRange(slot.now.start, slot.now.stop)
+                row.findViewById<TextView>(R.id.nameNext).text = slot.next?.title ?: "Programación"
+                row.findViewById<TextView>(R.id.timeNext).text = slot.next?.let { fmtRange(it.start, it.stop) } ?: ""
+                track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * slot.progress).toInt() } }
+            } else {
+                row.findViewById<TextView>(R.id.prog).text = "En directo"
+                row.findViewById<TextView>(R.id.time).text = slot(nowHour)
+                row.findViewById<TextView>(R.id.nameNext).text = "Programación"
+                row.findViewById<TextView>(R.id.timeNext).text = slot(nowHour + 1)
+                track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
+            }
             // Logo sin ficha (pedido del usuario); sin logo, las iniciales en el color del canal
             val logo = row.findViewById<ImageView>(R.id.logo); val ini = row.findViewById<TextView>(R.id.ini)
             if (ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(64), dp(44)).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), dev.tvchile.app.tv.RoundLogo()).into(logo) }

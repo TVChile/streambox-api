@@ -143,6 +143,15 @@ class LiveActivity : FragmentActivity() {
             val last = prefs.getInt("lastId", -1)
             play(all.firstOrNull { it.id == last } ?: all[0])
             buildChips(); show()
+            // Guía EPG (archivos estáticos de la web, epg/): se carga aparte para no demorar los canales.
+            // Al llegar, se refrescan las filas, el recuadro de arriba y la franja con AHORA / A CONTINUACIÓN.
+            lifecycleScope.launch {
+                Epg.ensure()
+                if (Epg.ready && !isFinishing) {
+                    list.adapter?.notifyDataSetChanged()
+                    shown.getOrNull(selected)?.let { paintHero(it, selected) }
+                }
+            }
         }
     }
 
@@ -176,8 +185,11 @@ class LiveActivity : FragmentActivity() {
     // Último canal que se abrió: se recuerda en el equipo (sin API) para que al volver o al entrar quede marcado
     private val prefs by lazy { getSharedPreferences("live", MODE_PRIVATE) }
 
+    private var shown: List<Api.Channel> = emptyList()
+
     private fun show() {
-        val shown = all.filter { filter == "Todos" || it.category == filter }
+        shown = all.filter { filter == "Todos" || it.category == filter }
+        val shown = shown
         selected = shown.indexOfFirst { it.id == playing?.id }.coerceAtLeast(0)
         list.adapter = LiveAdapter(shown, onFocus = { ch, idx -> heroLater(ch, idx) }, onClick = { ch ->
             // OK sobre un canal: pasa a sonar de fondo y la guía se cierra
@@ -497,14 +509,18 @@ class LiveActivity : FragmentActivity() {
         findViewById<TextView>(R.id.zapChName).text = if (typed != null) "" else ch.name
         val timeTop = findViewById<TextView>(R.id.zapTime); val timeBelow = findViewById<TextView>(R.id.zapTimeBelow)
         val progName = findViewById<TextView>(R.id.zapName)
-        timeTop.text = slotNow; timeBelow.text = slotNow
-        progName.text = if (typed != null) "Canal $typed…" else "En directo"
+        // Guía EPG real si la hay (si no, el bloque de 1 hora de siempre)
+        val zSlot = if (typed == null) Epg.slotFor(ch) else null
+        val zNow = if (zSlot?.now != null) fmtRange(zSlot.now.start, zSlot.now.stop) else slotNow
+        timeTop.text = zNow; timeBelow.text = zNow
+        progName.text = if (typed != null) "Canal $typed…" else (zSlot?.now?.title ?: "En directo")
         // 1.9.79 (pedido del usuario): si el programa de AHORA cabe en 1 línea, el horario baja bajo el nombre (llena la
         // 2.ª línea); si ocupa 2, va al lado de la etiqueta AHORA. Se decide tras medir (la franja entra con fundido)
         val nextTime = findViewById<TextView>(R.id.zapNextTime); val nextTimeBelow = findViewById<TextView>(R.id.zapNextTimeBelow)
         val nextName = findViewById<TextView>(R.id.zapNextName)
-        nextTime.text = slotNext; nextTimeBelow.text = slotNext
-        nextName.text = "Programación"
+        val zNext = if (zSlot?.next != null) fmtRange(zSlot.next.start, zSlot.next.stop) else slotNext
+        nextTime.text = zNext; nextTimeBelow.text = zNext
+        nextName.text = zSlot?.next?.title ?: "Programación"
         // 1.9.80: misma regla en A CONTINUACIÓN (el usuario vio el horario muy separado del nombre corto): con 1 línea, el
         // horario va bajo el nombre; con 2, en la fila de abajo (que queda reservada para no mover nada)
         // Tras medir los dos nombres (1.9.82): cada horario va bajo su nombre si este cabe en 1 línea. Y si LOS DOS son
@@ -794,6 +810,14 @@ class LiveActivity : FragmentActivity() {
     private val slotNow get() = slot(nowHour)
     private val slotNext get() = slot(nowHour + 1)
 
+    // Horario real de la EPG en 12 h: "4:45 – 6:15 p. m." (o con los dos sufijos si cruza el mediodía/medianoche)
+    private fun hmOf(s: String): Pair<Int, Int> { val i = s.indexOf(':'); return (s.take(i.coerceAtLeast(0)).toIntOrNull() ?: 0) to (if (i >= 0) s.substring(i + 1).toIntOrNull() ?: 0 else 0) }
+    private fun fmtRange(a: String, b: String): String {
+        val (ah, am) = hmOf(a); val (bh, bm) = hmOf(b)
+        return if (ampm(ah) == ampm(bh)) String.format("%d:%02d – %d:%02d %s", h12(ah), am, h12(bh), bm, ampm(ah))
+        else String.format("%d:%02d %s – %d:%02d %s", h12(ah), am, ampm(ah), h12(bh), bm, ampm(bh))
+    }
+
     // Hora siempre visible arriba a la derecha (12 horas), se actualiza sola
     private val clockTick = object : Runnable {
         override fun run() {
@@ -836,8 +860,12 @@ class LiveActivity : FragmentActivity() {
         }
         heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "EN VIVO"
         heroName.text = ch.name
-        // Descripción del canal (escrita en /tv) si la tiene; si no, el texto genérico. Cuando haya EPG, la del programa
-        heroDesc.text = ch.description ?: "Canal en directo · ${ch.category} · $slotNow"
+        // Con guía EPG: el programa en curso y su horario. Si no, la descripción del canal (de /tv) o el texto genérico.
+        val hSlot = Epg.slotFor(ch)
+        heroDesc.text = when {
+            hSlot?.now != null -> "Ahora: ${hSlot.now.title} · ${fmtRange(hSlot.now.start, hSlot.now.stop)}"
+            else -> ch.description ?: "Canal en directo · ${ch.category} · $slotNow"
+        }
     }
 
     // ---------- Lista (dos tarjetas: AHORA / A CONTINUACIÓN, bloques de 1 hora) ----------
@@ -880,10 +908,19 @@ class LiveActivity : FragmentActivity() {
             holder.ch = ch
             // El número es el del canal en la lista completa (el mismo que se marca con los números del control)
             holder.num.text = (all.indexOfFirst { it.id == ch.id } + 1).toString()
-            holder.name.text = ch.name; holder.prog.text = "En directo"; holder.time.text = slotNow // sin guía todavía
-            holder.nameNext.text = "Programación"; holder.timeNext.text = slotNext // sin guía todavía: no repetir el nombre
-            // Barrita de avance de la hora en curso
-            holder.track.post { holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.track.width * (nowMin / 60f)).toInt() } }
+            holder.name.text = ch.name
+            // Guía EPG real si la hay (Epg.kt); si no, el bloque de 1 hora de siempre ("En directo" / "Programación")
+            val slot = Epg.slotFor(ch)
+            if (slot?.now != null) {
+                holder.prog.text = slot.now.title; holder.time.text = fmtRange(slot.now.start, slot.now.stop)
+                holder.nameNext.text = slot.next?.title ?: "Programación"
+                holder.timeNext.text = slot.next?.let { fmtRange(it.start, it.stop) } ?: ""
+                holder.track.post { holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.track.width * slot.progress).toInt() } }
+            } else {
+                holder.prog.text = "En directo"; holder.time.text = slotNow
+                holder.nameNext.text = "Programación"; holder.timeNext.text = slotNext
+                holder.track.post { holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.track.width * (nowMin / 60f)).toInt() } }
+            }
             if (ch.logo != null) {
                 holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000) // 1.9.84: sin fondo blanco (asomaba en las esquinas de logos ya redondeados)
                 Glide.with(holder.itemView).load(ch.logo).override(dp(66)).transform(com.bumptech.glide.load.resource.bitmap.CenterCrop(), RoundLogo()).into(holder.logo)
