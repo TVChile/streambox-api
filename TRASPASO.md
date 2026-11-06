@@ -278,7 +278,22 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Cuando se conecte la guía XMLTV, se reemplazan los bloques de 1 hora por los programas reales.
 - Probado: compila (APK 1.9.10, versionCode 50). Falta prueba del usuario.
 
-### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO, falta el resolvedor real (1.9.50 → 1.9.59)
+### 06-11 (2): Mega 2 como canal de "En vivo" — RESOLVEDOR REAL (1.9.60, code 100)
+
+**Hecho (en `main`, APK 1.9.60 publicada):**
+- `android/.../Mega.kt` (objeto `Mega`): el resolvedor reutilizable. `Mega.resolve(activity, id, fresh)` arma una ventana web escondida (a tamaño real, en el índice 0 de `android.R.id.content`, tapada por un panel negro, sin foco), abre la página completa de mega.cl de esa transmisión, atrapa el `.m3u8` que contiene el id (o `live-stream-playlist`) y destruye la ventana. Tiempo máximo 35 s. El enlace se reusa **3 min** en memoria (cambiar de canal y volver no recarga la página). Reproducir con `Mega.UA` (escritorio) + `Mega.headers()` (Referer `https://mdstrm.com/`). Páginas conocidas en `PAGES` (Mega 2 → `/senal-en-vivo/senal-mega-2/`; las demás, `/senal-en-vivo/`).
+- **Canal en `/tv` con la dirección `mega:631a1d95d3d77c082535e614`** (Señal Mega 2). `worker/src/livetv.js`: `isMega()` acepta `mega:<24 hex>` en `add`/`update` **sin `lightCheck`** (el Worker no puede: geo + token por IP); avisa que solo sirve en la app 1.9.60+ desde Chile. La página `/tv` tiene una línea de ayuda bajo el enlace.
+- La app reconoce `mega:` en `tv/LiveActivity`, `phone/PhoneLiveActivity` (resuelven antes de reproducir, con "Conectando con …"; cambian UA y Referer del `DefaultHttpDataSource.Factory` en cada canal) y en `PlayerActivity` (el `directUrl` `mega:` de `PlayLauncher.playLive` se resuelve en `fetchLink`).
+- **Si el token vence a mitad** (error de ExoPlayer en un canal `mega:`): se re-resuelve con `fresh = true` y sigue, hasta **3 veces cada 10 min** (para no recargar la página en bucle); después, el mensaje de error de siempre.
+- Quitados el botón "🛠️ Capturar señal de Mega (prueba)" de `Device.showPicker` y `MegaCaptureActivity` (archivo y manifiesto).
+
+**Pendiente:**
+- **Agregar el canal en `/tv`** (nombre "Mega 2", enlace `mega:631a1d95d3d77c082535e614`) si el usuario no lo hizo. Las apps viejas (≤1.9.59) no lo pueden reproducir (dirán "No se pudo reproducir").
+- **Probar en el equipo, desde Chile, una reproducción larga** (≥30 min): ver si el token vence y si la re-resolución automática la sostiene sin que se note mucho.
+
+**SDK en la nube sin dl.google.com:** si `dl.google.com` está bloqueado, el mismo repositorio oficial responde en `https://edgedl.me.gvt1.com/android/repository/` (`repository2-3.xml` trae las sumas SHA-1). Se bajaron `platform-35_r02.zip`, `build-tools_r35_linux.zip` (carpeta `android-15` → renombrar a `35.0.0`) y `build-tools_r34-linux.zip` (→ `34.0.0`, la pide el AGP) a `/opt/android-sdk`, y `android/local.properties` con `sdk.dir=/opt/android-sdk`.
+
+### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".
 

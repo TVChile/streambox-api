@@ -56,7 +56,16 @@ const clean = (s, max = 200) => String(s || '').replace(/[\u0000-\u001f]/g, ' ')
 // Descripción del canal (se muestra en la guía cuando no hay EPG): una o dos frases, hasta 300 letras
 const cleanText = (s) => String(s || '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) || null;
 
+// Canales de Mega (Mediastream): "mega:<id de la transmisión>" (p. ej. mega:631a1d95d3d77c082535e614 = Señal Mega 2).
+// Su m3u8 lleva un token que vence, atado a la IP del que mira y solo para Chile: el Worker no puede sacarlo ni
+// probarlo. Lo saca la app de Android al reproducir, desde la casa (Mega.kt). No es IPTV (REGLA 3). 0 peticiones.
+const isMega = (url) => /^mega:[0-9a-f]{24}$/i.test(url);
+
 function validUrl(url) {
+  if (/^mega:/i.test(url)) {
+    if (!isMega(url)) throw new Error('Para Mega escribe mega: y el id de la transmisión (24 letras y números), p. ej. mega:631a1d95d3d77c082535e614');
+    return null;
+  }
   let u;
   try { u = new URL(url); } catch { throw new Error('Pega un enlace completo (https://…)'); }
   if (!/^https?:$/.test(u.protocol) || url.length > 2000) throw new Error('El enlace debe empezar con https:// o http://');
@@ -87,7 +96,8 @@ const actions = {
     validUrl(url);
     const name = clean(body.name, 120);
     if (!name) throw new Error('Ponle un nombre al canal');
-    const check = await lightCheck(c, { url }, { playlists: true });
+    // Mega no se prueba (solo responde desde Chile y con token): la app lo resuelve al reproducir
+    const check = isMega(url) ? { ok: true } : await lightCheck(c, { url }, { playlists: true });
     if (!check.ok) throw new Error(`El enlace no responde como video: ${check.reason}`);
     const info = await c.db
       .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
@@ -97,7 +107,7 @@ const actions = {
     return {
       ok: true,
       id: info.meta?.last_row_id,
-      warning: url.startsWith('http:') ? 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por el proxy (gasta). Si hay versión https, mejor usa esa.' : null,
+      warning: isMega(url) ? 'Canal de Mega: solo se ve en la app de Android (1.9.60 o más nueva) y desde Chile.' : url.startsWith('http:') ? 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por el proxy (gasta). Si hay versión https, mejor usa esa.' : null,
     };
   },
 
@@ -154,7 +164,7 @@ const actions = {
     let warning = null;
     if (url !== cur.url) {
       validUrl(url);
-      const check = await lightCheck(c, { url }, { playlists: true });
+      const check = isMega(url) ? { ok: true } : await lightCheck(c, { url }, { playlists: true });
       if (!check.ok) throw new Error(`El enlace nuevo no responde como video: ${check.reason}`);
       if (url.startsWith('http:')) warning = 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por el proxy (gasta). Si hay versión https, mejor usa esa.';
     }

@@ -64,6 +64,7 @@ import androidx.media3.ui.SubtitleView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlinx.coroutines.delay
@@ -147,6 +148,8 @@ class PlayerActivity : ComponentActivity() {
     private var link: Link? = null
     private var position = 0L
     private var reconnects = 0
+    @Volatile private var megaFresh = false
+    private val megaRetries = ArrayDeque<Long>()
     private var refetched = false // ya se pidió a la API un enlace nuevo del mismo servidor (el anterior venció)
     private var netFails = 0 // fallos seguidos por red (no son culpa del enlace: nunca cambian de servidor ni lo dan por caído)
     private var failed = false // quedó el aviso de error: OK/play vuelve a intentar
@@ -338,6 +341,15 @@ class PlayerActivity : ComponentActivity() {
         // Canal "En vivo": enlace m3u8 directo, no se pide nada a la API
         req.optString("directUrl").takeIf { it.isNotEmpty() }?.let { u ->
             alternatives = 0
+            // Mega (mega:<id>): el enlace con token se saca aquí, en el equipo, con la página de mega.cl (Mega.kt)
+            if (Mega.isMega(u)) {
+                ui.post { showStatus("Conectando con ${req.optString("name").ifEmpty { "Mega" }}…") }
+                val fresh = megaFresh
+                megaFresh = false
+                val m = runBlocking { Mega.resolve(this@PlayerActivity, Mega.idOf(u), fresh) }
+                    ?: throw Exception("No se pudo abrir la señal (solo se ve desde Chile)")
+                return Link(m, true, Mega.headers(), Mega.UA)
+            }
             // Cabeceras y UA opcionales (p. ej. Mega/Mediastream: Referer propio y UA de navegador)
             val dh = mutableMapOf<String, String>()
             req.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> dh[k] = h.getString(k) } }
@@ -662,6 +674,14 @@ class PlayerActivity : ComponentActivity() {
             }
             return
         }
+        // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo con la página
+        // (hasta 3 veces cada 10 min, para no recargarla en bucle)
+        if (Mega.isMega(req.optString("directUrl")) && megaRetry()) {
+            megaFresh = true
+            showStatus("Reconectando…")
+            load()
+            return
+        }
         // Nuve+: el video guardado (reutilizado) pudo vencer: se pide de nuevo UNA vez a la misma cuenta antes de pasar
         // a otra opción (si no, un enlace vencido mandaría a la cuenta de respaldo sin necesidad)
         if (l?.nuve != null) {
@@ -697,6 +717,14 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         next()
+    }
+
+    private fun megaRetry(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        while (megaRetries.isNotEmpty() && now - megaRetries.first() > 10 * 60_000L) megaRetries.removeFirst()
+        if (megaRetries.size >= 3) return false
+        megaRetries.addLast(now)
+        return true
     }
 
     private fun isNetwork(e: PlaybackException) = e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||

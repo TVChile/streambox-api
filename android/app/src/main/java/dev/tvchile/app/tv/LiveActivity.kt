@@ -32,7 +32,10 @@ import androidx.media3.ui.PlayerView
 import com.bumptech.glide.Glide
 import dev.tvchile.app.R
 import dev.tvchile.app.phone.dp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import dev.tvchile.app.Mega
+import android.os.SystemClock
 
 // "En vivo" en la TV (1.9.20+, pedido del usuario): el canal suena SIEMPRE de fondo, a pantalla completa y con la imagen
 // estirada (sin opción para cambiarla), y la guía (diseño elegido el 05-11) aparece ENCIMA del video. Reproductor propio
@@ -60,6 +63,11 @@ class LiveActivity : FragmentActivity() {
     // El canal que está sonando de fondo
     private var playing: Api.Channel? = null
     private var player: ExoPlayer? = null
+    private var http: DefaultHttpDataSource.Factory? = null
+    // Mega (mega:<id>): el enlace con token lo saca el equipo al reproducir (Mega.kt); si el token vence a mitad de la
+    // transmisión se pide de nuevo (hasta 3 veces cada 10 min, para no recargar la página en bucle)
+    private var megaJob: Job? = null
+    private val megaRetries = ArrayDeque<Long>()
     private lateinit var video: PlayerView
     private lateinit var guide: View
     private lateinit var sidebar: View
@@ -229,6 +237,7 @@ class LiveActivity : FragmentActivity() {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
+        this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
             .build().also { p ->
@@ -242,6 +251,9 @@ class LiveActivity : FragmentActivity() {
                 p.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
+                        // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
+                        val ch = playing
+                        if (ch != null && Mega.isMega(ch.url) && megaRetry()) { play(ch, fresh = true); return }
                         status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
                         showGuide(true)
                     }
@@ -255,16 +267,46 @@ class LiveActivity : FragmentActivity() {
             }
     }
 
-    private fun play(ch: Api.Channel) {
+    private fun play(ch: Api.Channel, fresh: Boolean = false) {
+        val again = playing === ch
         playing = ch
+        if (!again) megaRetries.clear()
         prefs.edit().putInt("lastId", ch.id).apply()
         rememberRecent(ch)
         findViewById<View>(R.id.liveStatus).visibility = View.GONE
         val p = ensurePlayer()
-        val item = MediaItem.Builder().setUri(ch.url)
-            .apply { if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
-        p.setMediaItem(item); p.prepare(); p.playWhenReady = true
+        megaJob?.cancel(); megaJob = null
+        if (Mega.isMega(ch.url)) {
+            // El enlace con token se saca aquí, en el equipo (unos segundos): mientras, se calla el canal anterior
+            p.stop()
+            status("Conectando con ${ch.name}…")
+            megaJob = lifecycleScope.launch {
+                val u = Mega.resolve(this@LiveActivity, Mega.idOf(ch.url), fresh)
+                if (playing !== ch || isFinishing) return@launch
+                if (u == null) {
+                    status("No se pudo abrir ${ch.name} (solo se ve desde Chile). Elige otro.")
+                    if (guide.visibility != View.VISIBLE) showGuide(true)
+                    return@launch
+                }
+                start(p, u, Mega.UA, Mega.headers())
+            }
+        } else start(p, ch.url, UA, emptyMap())
         refreshRows()
+    }
+
+    private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {
+        http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
+        val item = MediaItem.Builder().setUri(url)
+            .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        p.setMediaItem(item); p.prepare(); p.playWhenReady = true
+    }
+
+    private fun megaRetry(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        while (megaRetries.isNotEmpty() && now - megaRetries.first() > 10 * 60_000L) megaRetries.removeFirst()
+        if (megaRetries.size >= 3) return false
+        megaRetries.addLast(now)
+        return true
     }
 
     private fun status(msg: String) {

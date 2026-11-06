@@ -27,7 +27,10 @@ import dev.tvchile.app.tv.Api
 import dev.tvchile.app.tv.LiveAudio
 import dev.tvchile.app.tv.LiveRenderersFactory
 import dev.tvchile.app.tv.PlayLauncher
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import dev.tvchile.app.Mega
+import android.os.SystemClock
 
 // "En vivo" en el celular (1.9.32+, pedido del usuario con foto de referencia, con nuestro diseño): el canal suena
 // arriba (imagen estirada, calidad fija, sin opción para cambiarla) y debajo su nombre y descripción, las categorías y
@@ -41,6 +44,10 @@ class PhoneLiveActivity : ComponentActivity() {
     private var filter = "Todos"
     private var playing: Api.Channel? = null
     private var player: ExoPlayer? = null
+    private var http: DefaultHttpDataSource.Factory? = null
+    // Mega (mega:<id>): el enlace con token lo saca el equipo (Mega.kt); si vence a mitad, se pide otro (3 cada 10 min)
+    private var megaJob: Job? = null
+    private val megaRetries = ArrayDeque<Long>()
     private lateinit var video: PlayerView
     private val prefs by lazy { getSharedPreferences("live", MODE_PRIVATE) }
     private val rows = mutableListOf<Pair<Api.Channel, View>>()
@@ -80,6 +87,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private fun ensurePlayer(): ExoPlayer = player ?: run {
         val http = DefaultHttpDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
+        this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
             .build().also { p ->
@@ -93,6 +101,9 @@ class PhoneLiveActivity : ComponentActivity() {
                     }
                     override fun onPlayerError(error: PlaybackException) {
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
+                        // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
+                        val ch = playing
+                        if (ch != null && Mega.isMega(ch.url) && megaRetry()) { play(ch, fresh = true); return }
                         findViewById<View>(R.id.videoLoading).visibility = View.GONE
                         findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo reproducir ${playing?.name ?: "este canal"}.\nElige otro."; visibility = View.VISIBLE }
                     }
@@ -102,7 +113,8 @@ class PhoneLiveActivity : ComponentActivity() {
             }
     }
 
-    private fun play(ch: Api.Channel) {
+    private fun play(ch: Api.Channel, fresh: Boolean = false) {
+        if (playing !== ch) megaRetries.clear()
         playing = ch
         prefs.edit().putInt("lastId", ch.id).apply()
         findViewById<View>(R.id.videoMsg).visibility = View.GONE
@@ -110,10 +122,38 @@ class PhoneLiveActivity : ComponentActivity() {
         findViewById<TextView>(R.id.heroName).text = ch.name
         findViewById<TextView>(R.id.heroDesc).text = ch.description ?: "Canal en directo · ${ch.category} · ${slot(nowHour)}"
         val p = ensurePlayer()
-        val item = MediaItem.Builder().setUri(ch.url)
-            .apply { if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
-        p.setMediaItem(item); p.prepare(); p.playWhenReady = true
+        megaJob?.cancel(); megaJob = null
+        if (Mega.isMega(ch.url)) {
+            // El enlace con token se saca aquí, en el equipo (unos segundos)
+            p.stop()
+            findViewById<View>(R.id.videoLoading).visibility = View.VISIBLE
+            megaJob = lifecycleScope.launch {
+                val u = Mega.resolve(this@PhoneLiveActivity, Mega.idOf(ch.url), fresh)
+                if (playing !== ch || isFinishing) return@launch
+                if (u == null) {
+                    findViewById<View>(R.id.videoLoading).visibility = View.GONE
+                    findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo abrir ${ch.name}\n(solo se ve desde Chile)."; visibility = View.VISIBLE }
+                    return@launch
+                }
+                start(p, u, Mega.UA, Mega.headers())
+            }
+        } else start(p, ch.url, UA, emptyMap())
         for ((c, v) in rows) paint(v, c.id == ch.id)
+    }
+
+    private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {
+        http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
+        val item = MediaItem.Builder().setUri(url)
+            .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        p.setMediaItem(item); p.prepare(); p.playWhenReady = true
+    }
+
+    private fun megaRetry(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        while (megaRetries.isNotEmpty() && now - megaRetries.first() > 10 * 60_000L) megaRetries.removeFirst()
+        if (megaRetries.size >= 3) return false
+        megaRetries.addLast(now)
+        return true
     }
 
     // ---------- Categorías ----------

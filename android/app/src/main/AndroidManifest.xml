@@ -90,8 +90,5 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.TVChile.Player" />
 
-        <activity
-            android:name=".MegaCaptureActivity"
-            android:exported="false" />
     </application>
 </manifest>
