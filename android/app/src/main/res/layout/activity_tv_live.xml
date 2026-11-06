@@ -10,6 +10,11 @@
         app:use_controller="false" app:resize_mode="fill" app:surface_type="texture_view" app:shutter_background_color="#000000"
         android:focusable="false"/>
 
+    <!-- Sombras detrás de la franja de arriba y de la fila de canales recientes (al apretar OK con el canal a pantalla
+         completa; 1.9.39, pedido del usuario) -->
+    <View android:id="@+id/ovTopShade" android:layout_width="match_parent" android:layout_height="225dp" android:layout_gravity="top" android:background="@drawable/nv_ov_top" android:visibility="gone"/>
+    <View android:id="@+id/ovBottomShade" android:layout_width="match_parent" android:layout_height="255dp" android:layout_gravity="bottom" android:background="@drawable/nv_ov_bottom" android:visibility="gone"/>
+
     <!-- Franja que aparece abajo unos segundos al cambiar de canal (pedido del usuario, con foto de referencia; sin textos
          de ayuda): número y logo a la izquierda; a la derecha la barra de avance (marca de "ahora" en azul), el programa
          actual y el siguiente. Todo en bloques negros. -->
@@ -51,6 +56,13 @@
 
     <TextView android:id="@+id/liveStatus" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center"
         android:textColor="#FFFFFF" android:textSize="20sp" android:background="@drawable/nv_zap" android:padding="20dp" android:visibility="gone"/>
+
+    <!-- Canales vistos hace poco (al apretar OK o tocar con el canal a pantalla completa): el marcado va grande, con su
+         imagen desenfocada y el logo encima, y su nombre arriba; al final "Ver guía" -->
+    <HorizontalScrollView android:id="@+id/recentsScroll" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"
+        android:layout_marginStart="36dp" android:layout_marginEnd="36dp" android:layout_marginBottom="26dp" android:scrollbars="none" android:clipToPadding="false" android:visibility="gone">
+        <LinearLayout android:id="@+id/recents" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="bottom" android:padding="4dp"/>
+    </HorizontalScrollView>
 
     <!-- La guía: aparece encima del video con un oscurecido para que se lea bien -->
     <!-- Fondo de la guía: negro, con una luz suave del canal (desenfocado) que asoma arriba a la derecha (LiveActivity.guideLight) -->

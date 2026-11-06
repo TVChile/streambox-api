@@ -99,7 +99,8 @@ class LiveActivity : FragmentActivity() {
         })
         sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE)
         // Celular en modo TV (táctil): tocar el video abre la guía
-        video.setOnClickListener { if (guide.visibility != View.VISIBLE) showGuide(true) }
+        // Tocar el video (guía cerrada) muestra los canales recientes; tocar de nuevo los cierra
+        video.setOnClickListener { if (guide.visibility != View.VISIBLE) { if (overlay) hideOverlay() else showOverlay() } }
         guideLight(true) // la guía empieza abierta: el canal asoma como luz suave arriba a la derecha
         clockTick.run()
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
@@ -222,6 +223,7 @@ class LiveActivity : FragmentActivity() {
     private fun play(ch: Api.Channel) {
         playing = ch
         prefs.edit().putInt("lastId", ch.id).apply()
+        rememberRecent(ch)
         findViewById<View>(R.id.liveStatus).visibility = View.GONE
         val p = ensurePlayer()
         val item = MediaItem.Builder().setUri(ch.url)
@@ -267,6 +269,7 @@ class LiveActivity : FragmentActivity() {
     private fun lowRes(on: Boolean) { LiveAudio.active = on }
 
     private fun showGuide(show: Boolean) {
+        if (show) hideOverlay()
         lowRes(show)
         guideLight(show)
         guide.visibility = if (show) View.VISIBLE else View.GONE
@@ -297,8 +300,8 @@ class LiveActivity : FragmentActivity() {
 
     // Franja de abajo con el canal que suena (unos segundos): número y logo; barra de avance con la marca de "ahora" en
     // azul; programa actual y siguiente (sin guía todavía: "En directo" y "Programación")
-    private fun showZap(typed: String? = null) {
-        val ch = playing ?: return
+    private fun showZap(typed: String? = null, chArg: Api.Channel? = null, autoHide: Boolean = true) {
+        val ch = chArg ?: playing ?: return
         val box = findViewById<View>(R.id.zap)
         findViewById<TextView>(R.id.zapNum).text = typed ?: (all.indexOfFirst { it.id == ch.id } + 1).toString()
         findViewById<TextView>(R.id.zapTime).text = slotNow
@@ -326,7 +329,117 @@ class LiveActivity : FragmentActivity() {
             box.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(380)
                 .setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).withEndAction(null).start()
         }
-        ui.removeCallbacks(hideZap); ui.postDelayed(hideZap, 8000) // dura más (pedido del usuario)
+        ui.removeCallbacks(hideZap); if (autoHide) ui.postDelayed(hideZap, 8000) // dura más (pedido del usuario)
+    }
+
+    // ---------- Canales recientes (OK o tocar con el canal a pantalla completa; 1.9.39, pedido del usuario) ----------
+    // Arriba la franja del canal marcado y abajo la fila de los vistos hace poco; la hora se esconde mientras tanto.
+    // Izquierda/derecha marcan, OK reproduce (o abre la guía en "Ver guía"), Atrás cierra; se cierra sola a los 8 s.
+    // Los recientes se guardan en el equipo (SharedPreferences "live", "recent"), sin API.
+    private var overlay = false
+    private var recentList: List<Api.Channel?> = emptyList() // null = "Ver guía"
+    private var recSel = 0
+    private val hideOv = Runnable { hideOverlay() }
+
+    private fun rememberRecent(ch: Api.Channel) {
+        val ids = (listOf(ch.id) + prefs.getString("recent", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }.filter { it != ch.id }).take(10)
+        prefs.edit().putString("recent", ids.joinToString(",")).apply()
+    }
+
+    private fun showOverlay() {
+        val cur = playing ?: return
+        val ids = prefs.getString("recent", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+        val chans = (listOf(cur) + ids.mapNotNull { id -> all.firstOrNull { it.id == id } }.filter { it.id != cur.id }).take(10)
+        recentList = chans + listOf<Api.Channel?>(null)
+        recSel = 0
+        overlay = true
+        val z = findViewById<View>(R.id.zap)
+        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.TOP; topMargin = dp(30); bottomMargin = 0 }
+        for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade, R.id.recentsScroll)) findViewById<View>(id).apply {
+            animate().cancel(); alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(260).start()
+        }
+        findViewById<View>(R.id.liveClock).visibility = View.GONE
+        buildRecents()
+        showZap(null, cur, autoHide = false)
+        touchOverlay()
+    }
+
+    private fun touchOverlay() { ui.removeCallbacks(hideOv); ui.postDelayed(hideOv, 8000) }
+
+    private fun hideOverlay() {
+        if (!overlay) return
+        overlay = false
+        ui.removeCallbacks(hideOv)
+        for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade, R.id.recentsScroll)) findViewById<View>(id).apply {
+            animate().cancel(); animate().alpha(0f).setDuration(200).withEndAction { visibility = View.GONE }.start()
+        }
+        findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
+        val z = findViewById<View>(R.id.zap)
+        z.animate().cancel(); z.visibility = View.GONE
+        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(36) }
+    }
+
+    private fun buildRecents() {
+        val box = findViewById<LinearLayout>(R.id.recents); box.removeAllViews()
+        val r = dp(14).toFloat()
+        recentList.forEachIndexed { i, ch ->
+            val on = i == recSel
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.BOTTOM }
+            if (on && ch != null) col.addView(TextView(this).apply {
+                text = ch.name; textSize = 17f; setTextColor(0xFFFFFFFF.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setShadowLayer(8f, 0f, 2f, 0xB3000000.toInt())
+                setPadding(dp(2), 0, 0, dp(6))
+            }, LinearLayout.LayoutParams(dp(196), LinearLayout.LayoutParams.WRAP_CONTENT))
+            val tile = android.widget.FrameLayout(this).apply {
+                background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFF262626.toInt() else 0xFF1A1A1A.toInt()) }
+                clipToOutline = true
+                if (on) foreground = GradientDrawable().apply { cornerRadius = r; setStroke(dp(3), 0xFFFFFFFF.toInt()) }
+            }
+            if (ch == null) {
+                tile.addView(TextView(this).apply {
+                    text = "☰\nVer guía"; gravity = Gravity.CENTER; textSize = 15f; setTextColor(0xFFE6E6E6.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                }, android.widget.FrameLayout.LayoutParams(-1, -1))
+            } else {
+                // Imagen de fondo del canal marcado, desenfocada (se baja chiquita y se agranda: desenfoque sin costo)
+                if (on && ch.image != null) {
+                    val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+                    if (android.os.Build.VERSION.SDK_INT >= 31) img.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(14f, 14f, android.graphics.Shader.TileMode.CLAMP))
+                    Glide.with(this).load(ch.image).override(48, 27).centerCrop().into(img)
+                    tile.addView(img, android.widget.FrameLayout.LayoutParams(-1, -1))
+                    tile.addView(View(this).apply { setBackgroundColor(0x59000000) }, android.widget.FrameLayout.LayoutParams(-1, -1))
+                }
+                val lw = if (on) dp(120) else dp(70); val lh = if (on) dp(64) else dp(44)
+                if (ch.logo != null) {
+                    val logo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+                    Glide.with(this).load(ch.logo).override(lw, lh).fitCenter().into(logo)
+                    tile.addView(logo, android.widget.FrameLayout.LayoutParams(lw, lh, Gravity.CENTER))
+                } else tile.addView(TextView(this).apply {
+                    text = initials(ch.name); gravity = Gravity.CENTER; textSize = if (on) 30f else 20f; setTextColor(colorFor(ch)); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                }, android.widget.FrameLayout.LayoutParams(-1, -1))
+            }
+            col.addView(tile, LinearLayout.LayoutParams(if (on) dp(196) else dp(99), if (on) dp(102) else dp(75)))
+            // Táctil: el primer toque marca, el segundo reproduce (como en la guía)
+            tile.setOnClickListener { if (i != recSel) { recSel = i; buildRecents(); recentList[i]?.let { showZap(null, it, autoHide = false) }; touchOverlay() } else activateRec() }
+            box.addView(col, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+        }
+        val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)
+        box.post { box.getChildAt(recSel)?.let { sc.smoothScrollTo((it.left - dp(40)).coerceAtLeast(0), 0) } }
+    }
+
+    private fun moveRec(d: Int) {
+        val n = (recSel + d).coerceIn(0, recentList.size - 1)
+        if (n == recSel) return
+        recSel = n; buildRecents()
+        recentList[n]?.let { showZap(null, it, autoHide = false) }
+        touchOverlay()
+    }
+
+    private fun activateRec() {
+        val ch = recentList.getOrNull(recSel)
+        hideOverlay()
+        if (ch == null) { showGuide(true); return }
+        if (ch.id != playing?.id) play(ch)
+        showZap()
     }
 
     private fun toggleSubs() {
@@ -345,11 +458,22 @@ class LiveActivity : FragmentActivity() {
             KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) zap(-1); return true }
             KeyEvent.KEYCODE_CAPTIONS -> { if (down) toggleSubs(); return true }
         }
+        if (guide.visibility != View.VISIBLE && overlay) {
+            when (k) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> { if (down) moveRec(-1); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (down) moveRec(+1); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (e.action == KeyEvent.ACTION_UP) activateRec(); return true }
+                KeyEvent.KEYCODE_BACK -> { if (e.action == KeyEvent.ACTION_UP) hideOverlay(); return true }
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) hideOverlay() }
+                else -> if (down) hideOverlay()
+            }
+        }
         if (guide.visibility != View.VISIBLE && all.isNotEmpty()) {
             when (k) {
+                // OK con el canal a pantalla completa: los canales recientes (ya no abre la guía; pedido del usuario)
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (e.action == KeyEvent.ACTION_UP && !overlay) showOverlay(); return true }
                 KeyEvent.KEYCODE_DPAD_UP -> { if (down) zap(+1); return true }
                 KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) zap(-1); return true }
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_GUIDE -> { if (e.action == KeyEvent.ACTION_UP) showGuide(true); return true }
                 in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
