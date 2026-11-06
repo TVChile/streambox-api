@@ -2,5 +2,5 @@
 <!-- Bloques negros SÓLIDOS (sin transparencia) de la franja del canal en vivo y de los avisos -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <solid android:color="#0E0E0E"/>
-    <corners android:radius="8dp"/>
+    <corners android:radius="14dp"/>
 </shape>
