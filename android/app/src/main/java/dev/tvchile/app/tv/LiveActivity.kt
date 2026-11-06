@@ -865,8 +865,8 @@ class LiveActivity : FragmentActivity() {
             // Barrita de avance de la hora en curso
             holder.track.post { holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.track.width * (nowMin / 60f)).toInt() } }
             if (ch.logo != null) {
-                holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
-                Glide.with(holder.itemView).load(ch.logo).override(dp(66)).centerCrop().into(holder.logo)
+                holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000) // 1.9.84: sin fondo blanco (asomaba en las esquinas de logos ya redondeados)
+                Glide.with(holder.itemView).load(ch.logo).override(dp(66)).transform(com.bumptech.glide.load.resource.bitmap.CenterCrop(), RoundLogo()).into(holder.logo)
             } else {
                 holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name)
                 holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))
