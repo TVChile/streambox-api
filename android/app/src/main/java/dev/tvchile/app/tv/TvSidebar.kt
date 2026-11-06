@@ -50,7 +50,7 @@ object TvSidebar {
             val active = item.sec == section && section != Section.NONE
             val row = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(a.dp(12), 0, a.dp(12), 0); isFocusable = true; isClickable = true
+                setPadding(a.dp(9), 0, a.dp(9), 0); isFocusable = true // 9 dp: el icono de 34 dp cabe entero en la columna cerrada (1.9.51); isClickable = true
                 contentDescription = item.label
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(50)).apply { bottomMargin = a.dp(10) }
             }

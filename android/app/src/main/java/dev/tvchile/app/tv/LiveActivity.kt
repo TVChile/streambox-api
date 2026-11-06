@@ -161,16 +161,36 @@ class LiveActivity : FragmentActivity() {
 
     // Deja el canal elegido al centro de la lista (en los extremos queda arriba o abajo: la lista no deja huecos) y lo
     // enfoca. Si la lista todavía no lo dibujó, reintenta en el siguiente cuadro (unas pocas veces).
-    private fun focusSelected(tries: Int) {
+    private fun focusSelected(tries: Int, pos: Int = selected) {
         list.post {
             if (tries == 0) {
                 val h = list.height - list.paddingTop - list.paddingBottom
-                (list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(selected, ((h - dp(90)) / 2).coerceAtLeast(0))
+                (list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(pos, ((h - dp(90)) / 2).coerceAtLeast(0))
             }
-            val v = list.findViewHolderForAdapterPosition(selected)?.itemView
+            val v = list.findViewHolderForAdapterPosition(pos)?.itemView
             if (v != null) v.requestFocus()
-            else if (tries < 10) focusSelected(tries + 1)
+            else if (tries < 10) focusSelected(tries + 1, pos)
         }
+    }
+
+    // Guía: arriba en el primer canal salta al último y abajo en el último salta al primero (1.9.51, pedido del
+    // usuario). Si se viene bajando/subiendo rápido (tecla mantenida o toques seguidos), primero se frena en el borde:
+    // hay que soltar y esperar un momento para dar la vuelta, así no se pasa de largo sin querer
+    private var lastNavAt = 0L
+    private fun wrapList(e: KeyEvent): Boolean {
+        val k = e.keyCode
+        if (e.action != KeyEvent.ACTION_DOWN || (k != KeyEvent.KEYCODE_DPAD_UP && k != KeyEvent.KEYCODE_DPAD_DOWN)) return false
+        val f = currentFocus ?: return false
+        if (!isInside(f, list)) return false
+        val n = list.adapter?.itemCount ?: 0
+        val now = android.os.SystemClock.uptimeMillis()
+        val edge = (k == KeyEvent.KEYCODE_DPAD_UP && selected == 0) || (k == KeyEvent.KEYCODE_DPAD_DOWN && selected == n - 1)
+        if (!edge || n < 2) { lastNavAt = now; return false }
+        if (e.repeatCount == 0 && now - lastNavAt >= 450) {
+            lastNavAt = now
+            focusSelected(0, if (k == KeyEvent.KEYCODE_DPAD_UP) n - 1 else 0)
+        }
+        return true
     }
 
     // Al volver a la app, el canal que suena queda enfocado y al centro (si la guía está abierta)
@@ -402,7 +422,7 @@ class LiveActivity : FragmentActivity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
                 // "Guía de TV" medido de la foto: el ícono empieza a 1/4 de la altura y el texto queda más abajo
-                setPadding(0, if (ch == null) dp(36) else dp(10), 0, 0)
+                setPadding(0, if (ch == null) dp(36) else dp(8), 0, 0)
                 background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFA303030.toInt() else 0xF0191919.toInt()) } // colores medidos de la foto de referencia (1.9.43)
             }
             if (ch == null) {
@@ -413,7 +433,7 @@ class LiveActivity : FragmentActivity() {
                 }
                 if (ch.logo != null) {
                     val logo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-                    Glide.with(this).load(ch.logo).override(dp(92), dp(92)).fitCenter().into(logo)
+                    Glide.with(this).load(ch.logo).override(dp(88), dp(88)).fitCenter().into(logo)
                     logoBox.addView(logo, android.widget.FrameLayout.LayoutParams(-1, -1))
                 } else {
                     logoBox.background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(colorFor(ch)) }
@@ -421,11 +441,11 @@ class LiveActivity : FragmentActivity() {
                         text = initials(ch.name); gravity = Gravity.CENTER; textSize = 30f; setTextColor(0xFFFFFFFF.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
                     }, android.widget.FrameLayout.LayoutParams(-1, -1))
                 }
-                tile.addView(logoBox, LinearLayout.LayoutParams(dp(92), dp(92)))
+                tile.addView(logoBox, LinearLayout.LayoutParams(dp(88), dp(88)))
             }
             tile.addView(TextView(this).apply {
                 text = ch?.name ?: "Guía de TV"; textSize = 18f; setTextColor(0xFFF4F4F4.toInt()); gravity = Gravity.CENTER
-                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8), dp(if (ch == null) 0 else 8), dp(8), 0)
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8), dp(if (ch == null) 0 else 4), dp(8), 0) // nombre a la misma altura que "Guía de TV" (1.9.51)
             }, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Táctil: el primer toque marca, el segundo reproduce (como en la guía)
             tile.setOnClickListener { if (i != recSel) { recSel = i; buildRecents(); touchOverlay() } else activateRec() }
@@ -476,6 +496,7 @@ class LiveActivity : FragmentActivity() {
             KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) zap(-1); return true }
             KeyEvent.KEYCODE_CAPTIONS -> { if (down) toggleSubs(); return true }
         }
+        if (guide.visibility == View.VISIBLE && wrapList(e)) return true
         if (guide.visibility != View.VISIBLE && overlay) {
             when (k) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { if (down) moveRec(-1); return true }
