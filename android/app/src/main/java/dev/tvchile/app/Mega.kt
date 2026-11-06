@@ -57,6 +57,7 @@ object Mega {
     const val REFERER = "https://mdstrm.com/"
     private const val TIMEOUT_MS = 35_000L
     private const val REUSE_MS = 60 * 60_000L
+    private const val DISK_MS = 90_000L // reabrir la app en menos de 1,5 min reusa el último enlace de Mega al instante
 
     private val PAGES = mapOf(
         "631a1d95d3d77c082535e614" to "https://www.mega.cl/senal-en-vivo/senal-mega-2/",
@@ -93,8 +94,25 @@ object Mega {
 
     // El m3u8 con token de la transmisión, o null si no se pudo (sin internet, Mega cambió todo…).
     suspend fun resolve(a: Activity, id: String, fresh: Boolean = false): String? {
-        if (fresh) forget(id) else cached(id)?.let { return it }
+        if (fresh) {
+            forget(id)
+        } else {
+            cached(id)?.let { return it }
+            // "Primera vez" de la sesión: si quedó un enlace guardado en el equipo y es reciente, se usa YA (reabrir la
+            // app es instantáneo). Si el token ya venció, ExoPlayer falla y se saca uno fresco solo (megaRetry)
+            diskGood(a, id)?.let { keep(id, it); return it }
+        }
         return start(a, id).await()
+    }
+
+    private fun prefs(c: Context) = c.getSharedPreferences("mega", Context.MODE_PRIVATE)
+    private fun persist(c: Context, id: String, url: String) {
+        runCatching { prefs(c).edit().putString("u_$id", url).putLong("t_$id", System.currentTimeMillis()).apply() }
+    }
+    private fun diskGood(c: Context, id: String): String? {
+        val p = prefs(c)
+        val u = p.getString("u_$id", null) ?: return null
+        return if (System.currentTimeMillis() - p.getLong("t_$id", 0L) < DISK_MS) u else null
     }
 
     @Synchronized private fun start(a: Activity, id: String): Deferred<String?> {
@@ -103,7 +121,7 @@ object Mega {
             // 1) Camino rápido por HTTP (casi instantáneo). 2) Si falla, la ventana web (respaldo)
             val u = withContext(Dispatchers.IO) { runCatching { resolveHttp(id) }.getOrNull() }
                 ?: runCatching { capture(a, id) }.getOrNull()
-            if (u != null) keep(id, u)
+            if (u != null) { keep(id, u); persist(a, id, u) }
             synchronized(this@Mega) { inflight.remove(id) }
             u
         }
