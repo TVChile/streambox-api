@@ -381,6 +381,9 @@ Pedido del usuario: agregar canales **.mpd con DRM, "de todo tipo"**. Ejemplos q
 - **Detección automática (pedido del usuario: "debería detectar qué DRM es, no estar poniéndolo"):** `/tv` ya no tiene selector, solo un cuadro "DRM (opcional)"; `parseDrm` con tipo vacío detecta: JSON con `keys` o pares `kid:clave` → ClearKey; dirección https → servidor de licencias, tipo por la dirección (`playready`/`rightsmanager` → PlayReady, `clearkey` → ClearKey, si no Widevine). Se puede forzar escribiendo `playready: https://…` (así lo muestra el formulario al editar, para no perder el tipo). La lista de `/tv` muestra el tipo detectado ("DRM WIDEVINE", etc.).
 - Probado: `parseDrm` con los dos formatos del usuario y con servidor+cabecera (node). **No se pudo probar la reproducción** (no hay equipo ni las señales desde la sesión): falta que el usuario lo pruebe.
 
+### 06-11 (14): Atrás en En vivo (1.9.86, code 126)
+Pedido del usuario: en la guía, Atrás debe cerrarla y dejar el canal de fondo; para salir, Atrás a pantalla completa con un aviso del sistema de "apretar 2 veces". En `LiveActivity.dispatchKeyEvent`: Atrás (sin los recientes abiertos) → con guía abierta y un canal sonando, `showGuide(false)`; si no, `backToExit()` (Toast "Presiona Atrás otra vez para salir"; un 2.º Atrás antes de 2 s hace `finish()`). Atrás ya no abre la guía (siguen Menú, Guía e izquierda/derecha). Con los recientes abiertos, Atrás los cierra como antes. Solo TV (`LiveActivity`).
+
 ### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".

@@ -704,6 +704,17 @@ class LiveActivity : FragmentActivity() {
         Toast.makeText(this, if (off) "Subtítulos: sí" else "Subtítulos: no", Toast.LENGTH_SHORT).show()
     }
 
+    // Salir con doble Atrás (como confirmación): el 1.º muestra el aviso del sistema, el 2.º (antes de 2 s) cierra
+    private var backAt = 0L
+    private var backToast: Toast? = null
+    private fun backToExit() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - backAt < 2000) { backToast?.cancel(); finish(); return }
+        backAt = now
+        backToast?.cancel()
+        backToast = Toast.makeText(this, "Presiona Atrás otra vez para salir", Toast.LENGTH_SHORT).also { it.show() }
+    }
+
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val k = e.keyCode
         val down = e.action == KeyEvent.ACTION_DOWN
@@ -712,6 +723,15 @@ class LiveActivity : FragmentActivity() {
             KeyEvent.KEYCODE_CHANNEL_UP -> { if (down) zap(+1); return true }
             KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (down) zap(-1); return true }
             KeyEvent.KEYCODE_CAPTIONS -> { if (down) toggleSubs(); return true }
+        }
+        // Atrás (1.9.86, pedido del usuario): con la guía abierta, la cierra y el canal sigue a pantalla completa; con el
+        // canal a pantalla completa, avisa "Presiona Atrás otra vez para salir" y solo un 2.º Atrás (en 2 s) cierra la
+        // app. Con los recientes abiertos (overlay), Atrás los cierra (más abajo, como antes)
+        if (k == KeyEvent.KEYCODE_BACK && !overlay) {
+            if (e.action == KeyEvent.ACTION_UP) {
+                if (guide.visibility == View.VISIBLE && playing != null) showGuide(false) else backToExit()
+            }
+            return true
         }
         if (guide.visibility == View.VISIBLE && wrapList(e)) return true
         if (guide.visibility == View.VISIBLE && k == KeyEvent.KEYCODE_GUIDE) { if (down && e.repeatCount == 0) guideKeyInGuide(); return true }
@@ -731,7 +751,7 @@ class LiveActivity : FragmentActivity() {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (e.action == KeyEvent.ACTION_UP && !overlay) showOverlay(); return true }
                 KeyEvent.KEYCODE_DPAD_UP -> { if (down) zap(+1); return true }
                 KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) zap(-1); return true }
-                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_GUIDE -> { if (e.action == KeyEvent.ACTION_UP) showGuide(true); return true }
                 in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
                     if (down) {
