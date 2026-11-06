@@ -313,10 +313,10 @@ class LiveActivity : FragmentActivity() {
         findViewById<TextView>(R.id.zapNextName).text = "Programación"
         // Imagen de fondo del canal (subida en /tv), completa y con bordes redondeados; sin imagen, no se muestra
         val thumb = findViewById<ImageView>(R.id.zapImage)
-        if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(160), dp(90)).centerCrop().into(thumb) }
+        if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(174), dp(98)).centerCrop().into(thumb) }
         else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
-        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(104), dp(90)).fitCenter().into(logo) }
+        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(112), dp(98)).fitCenter().into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) typed else initials(ch.name); ini.setTextColor(if (typed != null) 0xFFFFFFFF.toInt() else colorFor(ch)) }
         val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar); val now = findViewById<View>(R.id.zapNow)
         track.post {
