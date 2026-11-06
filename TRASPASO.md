@@ -278,7 +278,7 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Cuando se conecte la guía XMLTV, se reemplazan los bloques de 1 hora por los programas reales.
 - Probado: compila (APK 1.9.10, versionCode 50). Falta prueba del usuario.
 
-### 06-11: integrar la señal de Mega (Mediastream) — EN CURSO (1.9.50 → 1.9.59)
+### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO, falta el resolvedor real (1.9.50 → 1.9.59)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".
 
@@ -293,9 +293,10 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Entrada **temporal** en `Device.kt` → `showPicker`: 4.ª opción "🛠️ Capturar señal de Mega (prueba)" (abre `MegaCaptureActivity` sin cambiar el dispositivo). Registrada en `AndroidManifest.xml`.
 - `PlayerActivity.kt`: el camino de `directUrl` (canales En vivo) ahora **acepta `headers` y `directUa` opcionales** (antes iban vacíos). Para Mega se le pasan **Referer `https://mdstrm.com/`** y UA de navegador.
 
-**Estado actual (lo que falta confirmar):**
-- ✅ **La captura FUNCIONA**: el usuario, desde Chile, obtuvo el m3u8 con su token (dos veces). O sea, el enfoque "WebView sobre la página completa de mega.cl" es el correcto.
-- ⏳ **PENDIENTE**: que el usuario confirme si **ExoPlayer reproduce** ese m3u8 (la 1.9.59 añadió reproducir tras capturar). Esperando ese resultado. Posibles problemas a vigilar: que el CDN pida otra cabecera, o que el token **caduque al refrescar la lista** (es en vivo: ExoPlayer recarga el m3u8 cada pocos segundos) y se corte a los minutos.
+**Estado actual:**
+- ✅ **La captura FUNCIONA**: el usuario, desde Chile, obtuvo el m3u8 con su token (varias veces). El enfoque "WebView sobre la página completa de mega.cl" es el correcto.
+- ✅ **REPRODUCE (confirmado por el usuario, 06-11, 1.9.59): Mega 2 se ve y se escucha** en el reproductor de la app (ExoPlayer), con el `directUrl` capturado + **Referer `https://mdstrm.com/` + UA de escritorio**. O sea, el pipeline completo (WebView resuelve el token → ExoPlayer reproduce) **sirve tal cual**. El enfoque está validado de punta a punta.
+- ⏳ **Falta vigilar en una reproducción larga**: como es en vivo, ExoPlayer recarga el m3u8 cada pocos segundos; hay que ver si el token **caduca a los minutos** y se corta. Si pasa, re-resolver con el WebView y seguir (paso 4 de abajo). El usuario confirmó que arranca y se ve/escucha; falta saber si aguanta un rato largo.
 
 **Próximos pasos (el resolvedor real, cuando se confirme que reproduce):**
 1. Sacar la lógica del WebView a un **resolvedor reutilizable** (p. ej. `MegaResolver`, estilo `NetMirror.kt`/`Nuve.kt`): al tocar Reproducir, abre la página de mega.cl en un WebView oculto, atrapa el m3u8 fresco y se lo pasa a ExoPlayer; luego se apaga.
