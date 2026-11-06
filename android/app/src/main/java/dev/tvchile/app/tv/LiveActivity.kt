@@ -493,8 +493,17 @@ class LiveActivity : FragmentActivity() {
         // A CONTINUACIÓN (programa, horario) en un solo bloque, con la imagen de fondo del canal al inicio
         findViewById<TextView>(R.id.zapNum).text = typed ?: (all.indexOfFirst { it.id == ch.id } + 1).toString()
         findViewById<TextView>(R.id.zapChName).text = if (typed != null) "" else ch.name
-        findViewById<TextView>(R.id.zapTime).text = slotNow
-        findViewById<TextView>(R.id.zapName).text = if (typed != null) "Canal $typed…" else "En directo"
+        val timeTop = findViewById<TextView>(R.id.zapTime); val timeBelow = findViewById<TextView>(R.id.zapTimeBelow)
+        val progName = findViewById<TextView>(R.id.zapName)
+        timeTop.text = slotNow; timeBelow.text = slotNow
+        progName.text = if (typed != null) "Canal $typed…" else "En directo"
+        // 1.9.79 (pedido del usuario): si el programa de AHORA cabe en 1 línea, el horario baja bajo el nombre (llena la
+        // 2.ª línea); si ocupa 2, va al lado de la etiqueta AHORA. Se decide tras medir (la franja entra con fundido)
+        progName.post {
+            val short = progName.lineCount <= 1
+            timeBelow.visibility = if (short) View.VISIBLE else View.GONE
+            timeTop.visibility = if (short) View.GONE else View.VISIBLE
+        }
         findViewById<TextView>(R.id.zapNextTime).text = slotNext
         findViewById<TextView>(R.id.zapNextName).text = "Programación"
         // Imagen de fondo del canal (subida en /tv), con bordes redondeados; sin imagen, no se muestra
