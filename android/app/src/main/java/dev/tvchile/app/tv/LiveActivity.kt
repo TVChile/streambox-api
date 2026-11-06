@@ -88,6 +88,7 @@ class LiveActivity : FragmentActivity() {
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
+        list.setHasFixedSize(true); list.setItemViewCacheSize(8) // (1.9.54, rendimiento) filas listas para volver sin rearmarlas
         sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE)
         // Celular en modo TV (táctil): tocar el video abre la guía
         // Tocar el video (guía cerrada) muestra los canales recientes; tocar de nuevo los cierra
@@ -151,7 +152,7 @@ class LiveActivity : FragmentActivity() {
     private fun show() {
         val shown = all.filter { filter == "Todos" || it.category == filter }
         selected = shown.indexOfFirst { it.id == playing?.id }.coerceAtLeast(0)
-        list.adapter = LiveAdapter(shown, onFocus = { ch, idx -> paintHero(ch, idx) }, onClick = { ch ->
+        list.adapter = LiveAdapter(shown, onFocus = { ch, idx -> heroLater(ch, idx) }, onClick = { ch ->
             // OK sobre un canal: pasa a sonar de fondo y la guía se cierra
             if (ch.id != playing?.id) play(ch)
             showGuide(false); showZap()
@@ -185,7 +186,12 @@ class LiveActivity : FragmentActivity() {
         val n = list.adapter?.itemCount ?: 0
         val now = android.os.SystemClock.uptimeMillis()
         val edge = (k == KeyEvent.KEYCODE_DPAD_UP && selected == 0) || (k == KeyEvent.KEYCODE_DPAD_DOWN && selected == n - 1)
-        if (!edge) { lastNavAt = now; return false }
+        if (!edge) {
+            // Bajando o subiendo seguido (tecla mantenida o toques rápidos), la lista se mueve al instante en vez de con
+            // animación: así nunca se queda atrás del foco (1.9.54, pedido del usuario: navegar la guía muy rápido)
+            (list.layoutManager as? CenterLayoutManager)?.instant = e.repeatCount > 0 || now - lastNavAt < 250
+            lastNavAt = now; return false
+        }
         if (e.repeatCount > 0) return true
         // Primer canal: dos veces seguidas arriba va a las categorías (1.9.52, pedido del usuario); una sola vez, al
         // último canal (se espera un momento por si llega la segunda)
@@ -598,6 +604,16 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
+    // Mientras se navega rápido, el recuadro de arriba (imagen, nombre y descripción) se actualiza cuando el foco se
+    // detiene un momento, no en cada canal que se pasa (1.9.54, rendimiento); un paso suelto lo actualiza al instante
+    private var heroPending: Pair<Api.Channel, Int>? = null
+    private val heroRun = Runnable { heroPending?.let { (c, i) -> heroPending = null; paintHero(c, i) } }
+    private fun heroLater(ch: Api.Channel, idx: Int) {
+        ui.removeCallbacks(heroRun)
+        if ((list.layoutManager as? CenterLayoutManager)?.instant == true) { heroPending = ch to idx; ui.postDelayed(heroRun, 160) }
+        else { heroPending = null; paintHero(ch, idx) }
+    }
+
     private fun paintHero(ch: Api.Channel, idx: Int) {
         heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
         // Imagen de fondo del canal (subida desde /tv): se muestra cuando no hay imagen del programa (EPG)
@@ -634,10 +650,25 @@ class LiveActivity : FragmentActivity() {
             val track: View = v.findViewById(R.id.track); val bar: View = v.findViewById(R.id.bar)
             val nameNext: TextView = v.findViewById(R.id.nameNext); val timeNext: TextView = v.findViewById(R.id.timeNext)
             var ch: Api.Channel? = null
+            // Fondos creados una sola vez por fila (1.9.54, rendimiento): al moverse solo se les cambia el color
+            private val r = dp(14).toFloat() // bloques bien redondeados (pedido del usuario)
+            val chanBg = GradientDrawable().apply { cornerRadius = r }
+            val nextBg = GradientDrawable().apply { cornerRadius = r }
+            val nowOff = GradientDrawable().apply { cornerRadius = r }
+            val nowOn = GradientDrawable().apply { cornerRadius = r; setColor(0xFF383838.toInt()); setStroke(dp(3), 0xFFFFFFFF.toInt()) }
+            var painted: Boolean? = null
         }
         fun indexOf(c: Api.Channel?): Int? = chans.indexOfFirst { it.id == c?.id }.takeIf { it >= 0 }
         fun repaint(h: VH) { val pos = h.bindingAdapterPosition; if (pos != RecyclerView.NO_POSITION) paint(h, pos == selected) }
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = VH(LayoutInflater.from(parent.context).inflate(R.layout.item_live_row2, parent, false))
+        // Tamaños fijos puestos una sola vez (1.9.54): todas las filas miden lo mismo que la elegida (1.9.50, pedido del
+        // usuario: 90 dp, letra y logo grandes). Así, al moverse por la guía no se vuelve a medir nada
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = VH(LayoutInflater.from(parent.context).inflate(R.layout.item_live_row2, parent, false)).also { h ->
+            h.itemView.layoutParams = h.itemView.layoutParams.apply { height = dp(90) }
+            h.name.textSize = 19f; h.prog.textSize = 20f; h.time.textSize = 17f
+            h.nameNext.textSize = 20f; h.timeNext.textSize = 17f
+            h.logoBox.layoutParams = h.logoBox.layoutParams.apply { width = dp(66); height = width }
+            h.chanCell.background = h.chanBg; h.nextCell.background = h.nextBg; h.nowCell.background = h.nowOff
+        }
         override fun onBindViewHolder(holder: VH, position: Int) {
             val ch = chans[position]
             holder.ch = ch
@@ -687,27 +718,20 @@ class LiveActivity : FragmentActivity() {
         // las tres tarjetas se aclaran (#262626) y solo el programa actual (AHORA) lleva borde blanco, más el número en
         // blanco y las barritas de "sonando" (pedido del usuario, 05-11).
         private fun paint(holder: VH, on: Boolean) {
-            val r = dp(14).toFloat() // bloques bien redondeados (pedido del usuario)
+            // Barritas: en el canal que está sonando de fondo (no en el que solo está marcado)
+            val eqVis = if (holder.ch?.id == playing?.id) View.VISIBLE else View.GONE
+            if (holder.eq.visibility != eqVis) holder.eq.visibility = eqVis
+            if (holder.painted == on) return // nada cambió: no se toca nada (1.9.54, rendimiento)
+            holder.painted = on
             val bg = if (on) 0xFF262626.toInt() else 0xFF141414.toInt()
             // Bloque del canal redondeado en sus cuatro esquinas, también al inicio (pedido del usuario, 1.9.33)
-            holder.chanCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
+            holder.chanBg.setColor(bg); holder.nextBg.setColor(bg); holder.nowOff.setColor(bg)
             // AHORA del canal elegido: más claro que el resto de la fila, borde blanco y texto en negrita (opción 2 elegida)
-            holder.nowCell.background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFF383838.toInt() else bg); if (on) setStroke(dp(3), 0xFFFFFFFF.toInt()) }
-            holder.nextCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
-            // Barritas: en el canal que está sonando de fondo (no en el que solo está marcado)
-            holder.eq.visibility = if (holder.ch?.id == playing?.id) View.VISIBLE else View.GONE
+            holder.nowCell.background = if (on) holder.nowOn else holder.nowOff
             // La línea de la barrita se aclara en la fila elegida para que se siga viendo sobre el fondo más claro
             holder.track.setBackgroundColor(if (on) 0xFF5A5A5A.toInt() else 0xFF3A3A3A.toInt())
             holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFB5B5B5.toInt())
             holder.prog.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-            // Todas las filas del mismo tamaño que la elegida (1.9.50, pedido del usuario): 90 dp, letra y logo grandes;
-            // la elegida solo se distingue por el color más claro, el borde blanco y la negrita
-            holder.itemView.layoutParams = holder.itemView.layoutParams.apply { height = dp(90) }
-            holder.name.textSize = 19f
-            holder.prog.textSize = 20f
-            holder.time.textSize = 17f
-            holder.nameNext.textSize = 20f; holder.timeNext.textSize = 17f
-            holder.logoBox.layoutParams = holder.logoBox.layoutParams.apply { width = dp(66); height = width }
         }
         override fun getItemCount() = chans.size
     }
@@ -722,12 +746,14 @@ class LiveActivity : FragmentActivity() {
 // Lista que deja el canal enfocado siempre al centro; en los primeros y últimos canales no puede pasar del borde,
 // así que ahí queda arriba o abajo (pedido del usuario).
 class CenterLayoutManager(ctx: android.content.Context) : LinearLayoutManager(ctx) {
+    /** true mientras se navega rápido: el centrado es instantáneo (sin animación que se quede atrás). */
+    var instant = false
     override fun requestChildRectangleOnScreen(parent: RecyclerView, child: View, rect: android.graphics.Rect, immediate: Boolean, focusedChildVisible: Boolean): Boolean {
         val parentCenter = (parent.paddingTop + parent.height - parent.paddingBottom) / 2
         val childCenter = getDecoratedTop(child) + getDecoratedMeasuredHeight(child) / 2
         val dy = childCenter - parentCenter
         if (dy == 0) return false
-        if (immediate) parent.scrollBy(0, dy) else parent.smoothScrollBy(0, dy)
+        if (immediate || instant) { parent.stopScroll(); parent.scrollBy(0, dy) } else parent.smoothScrollBy(0, dy)
         return true
     }
 }
