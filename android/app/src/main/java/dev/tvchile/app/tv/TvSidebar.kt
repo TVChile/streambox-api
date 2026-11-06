@@ -13,18 +13,18 @@ import android.widget.TextView
 import dev.tvchile.app.R
 import dev.tvchile.app.phone.dp
 
-// Menú lateral de la TV, el MISMO en todas las pantallas (Inicio, Buscar, En vivo y la ficha): columna de iconos de
+// Menú lateral de la TV, el MISMO en todas las pantallas (Búsqueda, En vivo, Catálogo y la ficha): columna de iconos de
 // 72 dp que se abre con los nombres al enfocarla y se cierra al salir de ella. Se pone encima del contenido de la
 // pantalla (el contenido deja libres los 72 dp de la izquierda). No pide nada a la API.
 object TvSidebar {
     enum class Section { HOME, SEARCH, LIVE, NONE }
 
     private const val COLLAPSED = 72
-    private const val EXPANDED = 224
+    private const val EXPANDED = 248
     private const val ACTIVE = 0xFF1E88E5.toInt()
     private const val IDLE = 0xFFE0E3E8.toInt()
 
-    /** Pone el menú en la pantalla. [onHome]: qué hacer al tocar Inicio estando ya en Inicio. */
+    /** Pone el menú en la pantalla. [onHome]: qué hacer al tocar la sección en la que ya se está (Catálogo: volver arriba). */
     fun attach(a: Activity, section: Section, onHome: (() -> Unit)? = null): LinearLayout {
         if (section != Section.NONE) noAnimSelf(a)
         fullscreen(a)
@@ -38,10 +38,12 @@ object TvSidebar {
         }
         data class Item(val icon: Int, val label: String, val sec: Section, val action: () -> Unit)
         val items = listOf(
-            Item(R.drawable.ic_home, "Inicio", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goHome(a) },
-            Item(R.drawable.ic_search, "Buscar", Section.SEARCH) { if (section != Section.SEARCH) goSection(a, SearchActivity::class.java) },
-            Item(R.drawable.ic_live, "En vivo", Section.LIVE) { if (section != Section.LIVE) goSection(a, LiveActivity::class.java) },
-            Item(R.drawable.ic_settings, "Ajustes", Section.NONE) { dev.tvchile.app.Device.showPicker(a) },
+            // 1.9.49 (pedido del usuario, con imagen de referencia): Búsqueda, En vivo, Catálogo (películas y series) y
+            // Configuración, con sus iconos; En vivo es la sección que se abre siempre al entrar
+            Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section != Section.SEARCH) goSection(a, Intent(a, SearchActivity::class.java)) },
+            Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section != Section.LIVE) goLive(a) },
+            Item(R.drawable.ic_tv_catalog, "Catálogo", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goSection(a, catalogIntent(a)) },
+            Item(R.drawable.ic_tv_settings, "Configuración", Section.NONE) { dev.tvchile.app.Device.showPicker(a) },
         )
         var activeRow: View? = null
         for (item in items) {
@@ -54,7 +56,7 @@ object TvSidebar {
             }
             val ic = ImageView(a).apply {
                 setImageResource(item.icon); setColorFilter(if (active) ACTIVE else IDLE)
-                layoutParams = LinearLayout.LayoutParams(a.dp(24), a.dp(24))
+                layoutParams = LinearLayout.LayoutParams(a.dp(28), a.dp(28))
             }
             val lbl = TextView(a).apply {
                 text = item.label; setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFDADDE2.toInt()); textSize = 18f
@@ -122,20 +124,23 @@ object TvSidebar {
     @Suppress("DEPRECATION")
     fun noAnim(a: Activity) { a.overridePendingTransition(0, 0) }
 
-    // Inicio siempre es la base: se vuelve a ella cerrando lo que haya encima
-    private fun goHome(a: Activity) {
-        a.startActivity(Intent(a, TvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        if (a !is TvActivity) a.finish()
+    /** El catálogo (películas y series) es TvActivity con esta marca; sin ella, TvActivity abre En vivo (1.9.49). */
+    const val EXTRA_CATALOG = "catalog"
+    fun catalogIntent(a: Activity): Intent = Intent(a, TvActivity::class.java).putExtra(EXTRA_CATALOG, true)
+
+    // En vivo siempre es la base (1.9.49): se vuelve a ella cerrando lo que haya encima
+    private fun liveIntent(a: Activity) = Intent(a, LiveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    private fun goLive(a: Activity) {
+        a.startActivity(liveIntent(a))
+        if (a !is LiveActivity) a.finish()
         noAnim(a)
     }
 
-    // Buscar y En vivo quedan siempre justo encima de Inicio (Atrás vuelve a Inicio, sin apilar pantallas)
-    private fun goSection(a: Activity, target: Class<out Activity>) {
-        if (a is TvActivity) { a.startActivity(Intent(a, target)); noAnim(a); return }
-        a.startActivities(arrayOf(
-            Intent(a, TvActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            Intent(a, target),
-        ))
+    // Búsqueda y Catálogo quedan siempre justo encima de En vivo (Atrás vuelve a En vivo, sin apilar pantallas)
+    private fun goSection(a: Activity, target: Intent) {
+        if (a is LiveActivity) { a.startActivity(target); noAnim(a); return }
+        a.startActivities(arrayOf(liveIntent(a), target))
         a.finish()
         noAnim(a)
     }

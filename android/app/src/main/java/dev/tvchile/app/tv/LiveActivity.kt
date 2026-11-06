@@ -76,7 +76,7 @@ class LiveActivity : FragmentActivity() {
     private var digits = ""
     private val goDigits = Runnable { jumpTo(digits); digits = "" }
 
-    // Atrás vuelve a Inicio sin animación (igual que el menú)
+    // Atrás (con la guía abierta) sale de la app: En vivo es la base desde la 1.9.49
     override fun finish() { super.finish(); TvSidebar.noAnim(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -429,7 +429,7 @@ class LiveActivity : FragmentActivity() {
             }, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Táctil: el primer toque marca, el segundo reproduce (como en la guía)
             tile.setOnClickListener { if (i != recSel) { recSel = i; buildRecents(); touchOverlay() } else activateRec() }
-            box.addView(tile, LinearLayout.LayoutParams(if (on) dp(160) else dp(150), if (on) dp(146) else dp(138)).apply { marginEnd = dp(2) })
+            box.addView(tile, LinearLayout.LayoutParams(if (on) dp(160) else dp(150), if (on) dp(146) else dp(138)).apply { marginEnd = (3.5f * resources.displayMetrics.density).toInt() })
         }
         // El marcado queda siempre al inicio, alineado con la franja de arriba (72 dp); los anteriores se asoman a la izquierda
         val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)
@@ -563,7 +563,7 @@ class LiveActivity : FragmentActivity() {
                 heroLogo.visibility = View.GONE; heroIni.visibility = View.VISIBLE; heroIni.text = initials(ch.name)
             }
         }
-        heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "PULSA OK PARA VER"
+        heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "EN VIVO"
         heroName.text = ch.name
         // Descripción del canal (escrita en /tv) si la tiene; si no, el texto genérico. Cuando haya EPG, la del programa
         heroDesc.text = ch.description ?: "Canal en directo · ${ch.category} · $slotNow"

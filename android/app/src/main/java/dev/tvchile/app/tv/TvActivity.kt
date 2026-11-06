@@ -44,6 +44,10 @@ class TvActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (dev.tvchile.app.Device.redirectIfNeeded(this)) return
+        // Al abrir la app se entra siempre a En vivo (1.9.49, pedido del usuario); el catálogo se abre desde el menú
+        if (!intent.getBooleanExtra(TvSidebar.EXTRA_CATALOG, false)) {
+            startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return
+        }
         setContentView(R.layout.activity_tv)
         backdrop = findViewById(R.id.tvBackdrop); bdFade = findViewById(R.id.tvBdFade)
         info = findViewById(R.id.tvInfo); logo = findViewById(R.id.tvLogo)

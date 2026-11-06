@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono del menú lateral de TV (1.9.49, como la imagen de referencia del usuario) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#00000000" android:strokeColor="@android:color/white" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="1.8" android:pathData="M7.5,9 V6.5 a1.8,1.8 0 0,1 1.8,-1.8 h10 a1.8,1.8 0 0,1 1.8,1.8 v6.2 a1.8,1.8 0 0,1 -1.8,1.8 h-2.6"/>
+    <path android:fillColor="#00000000" android:strokeColor="@android:color/white" android:strokeLineCap="round" android:strokeLineJoin="round" android:strokeWidth="1.8" android:pathData="M4.7,9 h10.2 a1.8,1.8 0 0,1 1.8,1.8 v6.4 a1.8,1.8 0 0,1 -1.8,1.8 h-10.2 a1.8,1.8 0 0,1 -1.8,-1.8 v-6.4 a1.8,1.8 0 0,1 1.8,-1.8 Z"/>
+</vector>
