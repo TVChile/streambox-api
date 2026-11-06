@@ -360,15 +360,15 @@ class LiveActivity : FragmentActivity() {
         findViewById<View>(R.id.liveClock).visibility = View.GONE
         buildRecents()
         showZap(null, cur, autoHide = false)
-        // Entrada con calma: la franja baja desde arriba, la fila sube desde abajo y las sombras aparecen con un fundido
+        // Entrada (1.9.42: más rápida, ~0,3 s, pedido del usuario): la franja baja desde arriba, la fila sube desde abajo y las sombras aparecen con un fundido
         val ease = android.view.animation.DecelerateInterpolator(2f)
         z.animate().cancel(); z.alpha = 0f; z.translationY = -dp(36).toFloat(); z.scaleX = 1f; z.scaleY = 1f
-        z.animate().alpha(1f).translationY(0f).setDuration(520).setInterpolator(ease).withEndAction(null).start()
+        z.animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(ease).withEndAction(null).start()
         val rs = findViewById<View>(R.id.recentsScroll)
         rs.animate().cancel(); rs.alpha = 0f; rs.translationY = dp(48).toFloat(); rs.visibility = View.VISIBLE
-        rs.animate().alpha(1f).translationY(0f).setDuration(560).setInterpolator(ease).withEndAction(null).start()
+        rs.animate().alpha(1f).translationY(0f).setDuration(320).setInterpolator(ease).withEndAction(null).start()
         for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade)) findViewById<View>(id).apply {
-            animate().cancel(); alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(520).withEndAction(null).start()
+            animate().cancel(); alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(300).withEndAction(null).start()
         }
         touchOverlay()
     }
@@ -379,17 +379,17 @@ class LiveActivity : FragmentActivity() {
         if (!overlay) return
         overlay = false
         ui.removeCallbacks(hideOv)
-        // Salida con calma: la franja sube y se desvanece, la fila baja y se desvanece, las sombras se apagan
+        // Salida (1.9.42: más rápida, ~0,2 s): la franja sube y se desvanece, la fila baja y se desvanece, las sombras se apagan
         val ease = android.view.animation.AccelerateInterpolator(1.4f)
         for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade)) findViewById<View>(id).apply {
-            animate().cancel(); animate().alpha(0f).setDuration(380).withEndAction { visibility = View.GONE }.start()
+            animate().cancel(); animate().alpha(0f).setDuration(220).withEndAction { visibility = View.GONE }.start()
         }
         findViewById<View>(R.id.recentsScroll).apply {
-            animate().cancel(); animate().alpha(0f).translationY(dp(48).toFloat()).setDuration(380).setInterpolator(ease).withEndAction { visibility = View.GONE }.start()
+            animate().cancel(); animate().alpha(0f).translationY(dp(48).toFloat()).setDuration(220).setInterpolator(ease).withEndAction { visibility = View.GONE }.start()
         }
         val z = findViewById<View>(R.id.zap)
         z.animate().cancel()
-        z.animate().alpha(0f).translationY(-dp(36).toFloat()).setDuration(360).setInterpolator(ease).withEndAction {
+        z.animate().alpha(0f).translationY(-dp(36).toFloat()).setDuration(200).setInterpolator(ease).withEndAction {
             z.visibility = View.GONE; z.translationY = 0f
             z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(36) }
             if (!overlay) findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
