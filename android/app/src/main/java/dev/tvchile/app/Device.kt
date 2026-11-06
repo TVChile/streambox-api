@@ -22,10 +22,15 @@ object Device {
     }
 
     fun showPicker(a: Activity) {
-        val opciones = arrayOf("📺  TV", "📱  Celular o tablet", "💻  Computador")
+        // La última opción es temporal (prueba del canal de Mega): abre la captura sin cambiar el dispositivo.
+        val opciones = arrayOf("📺  TV", "📱  Celular o tablet", "💻  Computador", "🛠️  Capturar señal de Mega (prueba)")
         AlertDialog.Builder(a)
             .setTitle("¿En qué dispositivo estás?")
             .setItems(opciones) { _, which ->
+                if (which == 3) {
+                    a.startActivity(Intent(a, MegaCaptureActivity::class.java))
+                    return@setItems
+                }
                 val m = if (which == 0) "tv" else "phone"
                 prefs(a).edit().putString("uiMode", m).apply()
                 val target = if (m == "tv") TvActivity::class.java else MainActivity::class.java
