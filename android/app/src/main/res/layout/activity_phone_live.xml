@@ -1,25 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- "En vivo" en el celular (1.9.32+, pedido del usuario con foto de referencia, con nuestro diseño): el canal suena
+     arriba (16:9, imagen estirada, sin opción para cambiarla) y debajo la descripción, las categorías y la guía
+     (bloques negros como en la TV; la guía se desliza a los lados para ver A CONTINUACIÓN). -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@color/nv_bg">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
-        android:gravity="center_vertical" android:paddingHorizontal="12dp" android:paddingTop="12dp" android:paddingBottom="6dp">
-        <ImageButton android:id="@+id/back" android:layout_width="44dp" android:layout_height="44dp" android:background="@drawable/btn_bg" android:padding="11dp" android:src="@drawable/ic_back" android:scaleType="fitCenter" android:contentDescription="Volver"/>
-        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="En vivo" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold" android:layout_marginStart="12dp"/>
-    </LinearLayout>
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="#000000">
+
+    <FrameLayout android:id="@+id/videoBox" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="#000000">
+        <androidx.media3.ui.PlayerView android:id="@+id/liveVideo" android:layout_width="match_parent" android:layout_height="220dp"
+            app:use_controller="false" app:resize_mode="fill" app:shutter_background_color="#000000"/>
+        <View android:layout_width="match_parent" android:layout_height="64dp" android:layout_gravity="bottom" android:background="@drawable/nv_phone_live_scrim"/>
+        <ImageButton android:id="@+id/back" android:layout_width="40dp" android:layout_height="40dp" android:layout_margin="8dp" android:background="@null" android:padding="9dp" android:src="@drawable/ic_back" android:scaleType="fitCenter" android:contentDescription="Volver"/>
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|start" android:layout_margin="12dp" android:orientation="horizontal" android:gravity="center_vertical">
+            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="EN VIVO" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" android:background="@drawable/nv_live_red" android:paddingHorizontal="7dp" android:paddingVertical="2dp"/>
+            <TextView android:id="@+id/videoName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:layout_marginStart="10dp" android:maxLines="1" android:ellipsize="end" android:maxWidth="240dp"/>
+        </LinearLayout>
+        <ImageButton android:id="@+id/full" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="bottom|end" android:layout_margin="6dp" android:background="@null" android:padding="9dp" android:src="@drawable/ic_fullscreen" android:scaleType="fitCenter" android:contentDescription="Pantalla completa"/>
+        <ProgressBar android:id="@+id/videoLoading" android:layout_width="40dp" android:layout_height="40dp" android:layout_gravity="center" android:indeterminateTint="#FFFFFF" android:visibility="gone"/>
+        <TextView android:id="@+id/videoMsg" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:textColor="#FFFFFF" android:textSize="15sp" android:gravity="center" android:padding="16dp" android:visibility="gone"/>
+    </FrameLayout>
+
     <ScrollView android:layout_width="match_parent" android:layout_height="match_parent" android:overScrollMode="never">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingBottom="24dp">
-            <FrameLayout android:layout_width="match_parent" android:layout_height="190dp" android:layout_marginHorizontal="16dp" android:layout_marginTop="4dp" android:background="@drawable/nv_himg" android:clipToOutline="true">
-                <ImageView android:id="@+id/heroArt" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
-                <ImageView android:id="@+id/heroLogo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:maxWidth="180dp" android:maxHeight="90dp" android:adjustViewBounds="true" android:contentDescription="@null"/>
-                <TextView android:id="@+id/heroIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="44sp" android:textStyle="bold"/>
-            </FrameLayout>
-            <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="16dp" android:paddingTop="14dp" android:textColor="#FFFFFF" android:textSize="24sp" android:textStyle="bold"/>
-            <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="16dp" android:paddingTop="4dp" android:textColor="#C2C6D0" android:textSize="16sp"/>
-            <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:paddingHorizontal="16dp" android:paddingTop="14dp">
+            <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="16dp" android:paddingTop="14dp" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+            <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="16dp" android:paddingTop="4dp" android:textColor="#AEAEAE" android:textSize="15sp" android:maxLines="2" android:ellipsize="end"/>
+            <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:clipToPadding="false" android:paddingHorizontal="16dp" android:paddingTop="14dp">
                 <LinearLayout android:id="@+id/chips" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"/>
             </HorizontalScrollView>
-            <TextView android:text="AHORA" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold" android:paddingHorizontal="16dp" android:paddingTop="16dp" android:paddingBottom="6dp"/>
-            <LinearLayout android:id="@+id/channels" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingHorizontal="12dp"/>
+            <!-- Guía: títulos y filas se deslizan juntos a los lados (así AHORA y A CONTINUACIÓN quedan siempre alineados) -->
+            <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:clipToPadding="false" android:paddingStart="16dp" android:paddingEnd="16dp" android:overScrollMode="never">
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical">
+                    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingTop="16dp" android:paddingBottom="8dp">
+                        <View android:layout_width="146dp" android:layout_height="1dp"/>
+                        <TextView android:layout_width="212dp" android:layout_height="wrap_content" android:text="AHORA" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:paddingStart="14dp" android:includeFontPadding="false"/>
+                        <TextView android:layout_width="190dp" android:layout_height="wrap_content" android:text="A CONTINUACIÓN" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:paddingStart="14dp" android:includeFontPadding="false"/>
+                    </LinearLayout>
+                    <LinearLayout android:id="@+id/channels" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical"/>
+                </LinearLayout>
+            </HorizontalScrollView>
             <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/nv_muted" android:textSize="15sp" android:gravity="center" android:padding="24dp" android:visibility="gone"/>
         </LinearLayout>
     </ScrollView>

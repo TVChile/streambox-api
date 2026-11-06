@@ -1,7 +1,6 @@
 package dev.tvchile.app.phone
 
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
@@ -11,27 +10,59 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.annotation.OptIn
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
 import com.bumptech.glide.Glide
 import dev.tvchile.app.R
 import dev.tvchile.app.tv.Api
+import dev.tvchile.app.tv.LiveAudio
+import dev.tvchile.app.tv.LiveRenderersFactory
 import dev.tvchile.app.tv.PlayLauncher
 import kotlinx.coroutines.launch
 
-// "En vivo" en el celular (estilo de referencia): hero del canal destacado, chips de categoría y la lista de
-// canales ("AHORA"). Tocar un canal lo reproduce (m3u8 directo).
+// "En vivo" en el celular (1.9.32+, pedido del usuario con foto de referencia, con nuestro diseño): el canal suena
+// arriba (imagen estirada, calidad fija, sin opción para cambiarla) y debajo su nombre y descripción, las categorías y
+// la guía con los bloques de la TV (CANAL con número, logo y nombre | AHORA | A CONTINUACIÓN). Tocar un canal lo pone
+// a sonar arriba sin salir; el botón de pantalla completa abre el reproductor de siempre. El último canal se recuerda
+// en el equipo (SharedPreferences "live", lastId, igual que en la TV).
+// Consumo: un solo canal a la vez, directo del servidor del canal al equipo; 0 peticiones a la API por canal.
+@OptIn(UnstableApi::class)
 class PhoneLiveActivity : ComponentActivity() {
     private var all: List<Api.Channel> = emptyList()
     private var filter = "Todos"
+    private var playing: Api.Channel? = null
+    private var player: ExoPlayer? = null
+    private lateinit var video: PlayerView
+    private val prefs by lazy { getSharedPreferences("live", MODE_PRIVATE) }
+    private val rows = mutableListOf<Pair<Api.Channel, View>>()
 
+    // Horarios en 12 horas, bloques de 1 hora (sin guía de programación todavía)
     private val nowHour by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
-    private fun hhmm(h: Int) = String.format("%02d:00", (h % 24 + 24) % 24)
-    private val slotNow get() = "${hhmm(nowHour)} – ${hhmm(nowHour + 1)}"
+    private val nowMin by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE) }
+    private fun h12(h: Int) = ((h % 24 + 24) % 24).let { if (it % 12 == 0) 12 else it % 12 }
+    private fun ampm(h: Int) = if ((h % 24 + 24) % 24 < 12) "a. m." else "p. m."
+    private fun slot(h: Int) = if (ampm(h) == ampm(h + 1)) "${h12(h)}:00 – ${h12(h + 1)}:00 ${ampm(h)}"
+        else "${h12(h)}:00 ${ampm(h)} – ${h12(h + 1)}:00 ${ampm(h + 1)}"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_phone_live)
+        video = findViewById(R.id.liveVideo)
+        // El video ocupa el ancho en 16:9
+        video.layoutParams = video.layoutParams.apply { height = resources.displayMetrics.widthPixels * 9 / 16 }
         findViewById<View>(R.id.back).setOnClickListener { finish() }
+        findViewById<View>(R.id.full).setOnClickListener { playing?.let { PlayLauncher.playLive(this, it) } }
+        LiveAudio.active = true // las barritas siempre se ven en el celular
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneLiveActivity)
             all = try { Api.live() } catch (e: Exception) { emptyList() }
@@ -39,54 +70,123 @@ class PhoneLiveActivity : ComponentActivity() {
                 findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
                 return@launch
             }
-            buildChips(); show(); all.firstOrNull()?.let { paintHero(it) }
+            val last = prefs.getInt("lastId", -1)
+            buildChips()
+            play(all.firstOrNull { it.id == last } ?: all[0])
+            show()
         }
     }
 
+    // ---------- Reproductor ----------
+    private fun ensurePlayer(): ExoPlayer = player ?: run {
+        val http = DefaultHttpDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
+        ExoPlayer.Builder(this, LiveRenderersFactory(this))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+            .build().also { p ->
+                // Calidad fija (la mejor) y subtítulos apagados, como en la TV
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).setForceHighestSupportedBitrate(true).build()
+                p.addListener(object : Player.Listener {
+                    override fun onPlaybackStateChanged(state: Int) {
+                        findViewById<View>(R.id.videoLoading).visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+                        if (state == Player.STATE_READY) findViewById<View>(R.id.videoMsg).visibility = View.GONE
+                    }
+                    override fun onPlayerError(error: PlaybackException) {
+                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
+                        findViewById<View>(R.id.videoLoading).visibility = View.GONE
+                        findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo reproducir ${playing?.name ?: "este canal"}.\nElige otro."; visibility = View.VISIBLE }
+                    }
+                })
+                video.player = p
+                player = p
+            }
+    }
+
+    private fun play(ch: Api.Channel) {
+        playing = ch
+        prefs.edit().putInt("lastId", ch.id).apply()
+        findViewById<View>(R.id.videoMsg).visibility = View.GONE
+        findViewById<TextView>(R.id.videoName).text = ch.name
+        findViewById<TextView>(R.id.heroName).text = ch.name
+        findViewById<TextView>(R.id.heroDesc).text = ch.description ?: "Canal en directo · ${ch.category} · ${slot(nowHour)}"
+        val p = ensurePlayer()
+        val item = MediaItem.Builder().setUri(ch.url)
+            .apply { if (ch.url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        p.setMediaItem(item); p.prepare(); p.playWhenReady = true
+        for ((c, v) in rows) paint(v, c.id == ch.id)
+    }
+
+    // ---------- Categorías ----------
     private fun buildChips() {
         val box = findViewById<LinearLayout>(R.id.chips); box.removeAllViews()
         val cats = listOf("Todos") + all.map { it.category }.distinct()
         for (c in cats) {
+            val on = c == filter
             val chip = TextView(this).apply {
-                text = c; textSize = 15f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
-                setPadding(dp(18), dp(9), dp(18), dp(9)); isClickable = true
-                val on = c == filter
-                background = GradientDrawable().apply { cornerRadius = dp(999).toFloat(); setColor(if (on) 0xFFFFFFFF.toInt() else 0xFF15181D.toInt()) }
-                setTextColor(if (on) 0xFF000000.toInt() else 0xFFC7CBD3.toInt())
+                text = c; textSize = 17f; gravity = Gravity.CENTER; includeFontPadding = false
+                setPadding(dp(18), 0, dp(18), 0); isClickable = true
+                background = GradientDrawable().apply { cornerRadius = dp(999).toFloat(); setColor(if (on) 0xFFFFFFFF.toInt() else 0xFF1A1A1A.toInt()) }
+                setTextColor(if (on) 0xFF000000.toInt() else 0xFFEDEDED.toInt())
                 setOnClickListener { filter = c; buildChips(); show() }
             }
-            box.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+            box.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(38)).apply { marginEnd = dp(8) })
         }
     }
 
+    // ---------- Guía ----------
     private fun show() {
-        val box = findViewById<LinearLayout>(R.id.channels); box.removeAllViews()
-        val shown = all.filter { filter == "Todos" || it.category == filter }
-        shown.forEachIndexed { i, ch ->
-            val row = LayoutInflater.from(this).inflate(R.layout.item_live_row, box, false)
-            row.findViewById<TextView>(R.id.num).text = (i + 1).toString()
+        val box = findViewById<LinearLayout>(R.id.channels); box.removeAllViews(); rows.clear()
+        for (ch in all.filter { filter == "Todos" || it.category == filter }) {
+            val row = LayoutInflater.from(this).inflate(R.layout.item_phone_live_row, box, false)
+            row.findViewById<TextView>(R.id.num).text = (all.indexOfFirst { it.id == ch.id } + 1).toString()
             row.findViewById<TextView>(R.id.name).text = ch.name
-            row.findViewById<TextView>(R.id.status).text = slotNow
-            (row.findViewById<ImageView>(R.id.logo).parent as View).backgroundTintList = ColorStateList.valueOf(colorFor(ch))
-            if (ch.logo != null) Glide.with(this).load(ch.logo).centerCrop().into(row.findViewById<ImageView>(R.id.logo))
-            else row.findViewById<TextView>(R.id.ini).text = initials(ch.name)
-            row.setOnClickListener { PlayLauncher.playLive(this, ch) }
-            box.addView(row)
+            row.findViewById<TextView>(R.id.prog).text = "En directo"
+            row.findViewById<TextView>(R.id.time).text = slot(nowHour)
+            row.findViewById<TextView>(R.id.timeNext).text = slot(nowHour + 1)
+            val track = row.findViewById<View>(R.id.track); val bar = row.findViewById<View>(R.id.bar)
+            track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
+            val logo = row.findViewById<ImageView>(R.id.logo); val ini = row.findViewById<TextView>(R.id.ini); val lb = row.findViewById<View>(R.id.logoBox)
+            if (ch.logo != null) {
+                ini.text = ""; lb.backgroundTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
+                Glide.with(this).load(ch.logo).override(dp(54), dp(38)).fitCenter().into(logo)
+            } else {
+                ini.text = initials(ch.name); lb.backgroundTintList = ColorStateList.valueOf(colorFor(ch))
+            }
+            paint(row, ch.id == playing?.id)
+            row.setOnClickListener { if (ch.id != playing?.id) play(ch) }
+            box.addView(row); rows.add(ch to row)
         }
     }
 
-    private fun paintHero(ch: Api.Channel) {
-        findViewById<ImageView>(R.id.heroArt).background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
-        val logo = findViewById<ImageView>(R.id.heroLogo); val ini = findViewById<TextView>(R.id.heroIni)
-        if (ch.logo != null) { logo.visibility = View.VISIBLE; ini.visibility = View.GONE; Glide.with(this).load(ch.logo).into(logo) }
-        else { logo.visibility = View.GONE; ini.visibility = View.VISIBLE; ini.text = initials(ch.name) }
-        findViewById<TextView>(R.id.heroName).text = ch.name
-        findViewById<TextView>(R.id.heroDesc).text = "${ch.category} · señal en directo las 24 horas."
+    // Bloques negros redondeados en sus cuatro esquinas (pedido del usuario). El canal que suena: la fila más clara y
+    // más alta, AHORA con borde blanco y texto en negrita, número en blanco y las barritas azules
+    private fun paint(row: View, on: Boolean) {
+        val r = dp(14).toFloat()
+        val bg = if (on) 0xFF262626.toInt() else 0xFF141414.toInt()
+        row.findViewById<View>(R.id.chanCell).background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
+        row.findViewById<View>(R.id.nowCell).background = GradientDrawable().apply {
+            cornerRadius = r; setColor(if (on) 0xFF383838.toInt() else bg); if (on) setStroke(dp(3), 0xFFFFFFFF.toInt())
+        }
+        row.findViewById<View>(R.id.nextCell).background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
+        row.findViewById<View>(R.id.eq).visibility = if (on) View.VISIBLE else View.GONE
+        row.findViewById<View>(R.id.track).setBackgroundColor(if (on) 0xFF5A5A5A.toInt() else 0xFF3A3A3A.toInt())
+        row.findViewById<TextView>(R.id.num).setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFB5B5B5.toInt())
+        row.findViewById<TextView>(R.id.prog).setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+        row.layoutParams = row.layoutParams.apply { height = dp(if (on) 98 else 84) }
     }
+
+    override fun onStart() { super.onStart(); player?.playWhenReady = true }
+    override fun onStop() { super.onStop(); player?.pause() } // al abrir la pantalla completa o salir, se pausa
+    override fun onDestroy() { super.onDestroy(); player?.release(); player = null }
 
     private fun initials(name: String) = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
     private fun colorFor(ch: Api.Channel): Int {
         val colors = intArrayOf(0xFF2563EB.toInt(), 0xFF16A34A.toInt(), 0xFFE11D48.toInt(), 0xFFDB2777.toInt(), 0xFFF97316.toInt(), 0xFF7C3AED.toInt(), 0xFF0EA5E9.toInt())
         return colors[(ch.id.coerceAtLeast(0)) % colors.size]
+    }
+
+    companion object {
+        private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"
     }
 }
