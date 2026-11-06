@@ -339,19 +339,25 @@ class LiveActivity : FragmentActivity() {
 
     private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
-        // Arranque rápido: empezar en ~720p (se ve enseguida) y a los 5 s subir a la máxima calidad y dejarla fija
-        // (el usuario: "con 720p está bien al inicio"). Un solo cambio hacia arriba, sin los saltos de ida y vuelta
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setForceHighestSupportedBitrate(false)
-            .setMaxVideoSize(1280, 720)
-            .build()
-        ui.removeCallbacks(raiseQ); ui.postDelayed(raiseQ, 5000)
+        // Arranque rápido en ~480p (se ve enseguida) y luego SUBE SOLO, en pasos y sin pausa (los cambios en vivo
+        // ocurren entre segmentos): 720p a los 2,5 s y a la máxima —y ahí fija— a los 5 s (pedido del usuario).
+        capQuality(p, 854, 480)
+        ui.removeCallbacks(raiseMid); ui.removeCallbacks(raiseQ)
+        ui.postDelayed(raiseMid, 2500)
+        ui.postDelayed(raiseQ, 5000)
         val item = MediaItem.Builder().setUri(url)
             .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
     }
 
-    // Sube a la máxima calidad y la fija (la mejor, sin más cambios), tras el arranque en 720p
+    private fun capQuality(p: ExoPlayer, w: Int, h: Int) {
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setForceHighestSupportedBitrate(false).setMaxVideoSize(w, h).build()
+    }
+
+    // Paso intermedio: sube a 720p
+    private val raiseMid = Runnable { player?.let { capQuality(it, 1280, 720) } }
+    // Paso final: sube a la máxima calidad y la deja fija (sin más cambios de ida y vuelta)
     private val raiseQ = Runnable {
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)

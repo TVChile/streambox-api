@@ -180,15 +180,20 @@ class PhoneLiveActivity : ComponentActivity() {
 
     private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
-        // Arranque rápido: empezar en ~720p y subir a la máxima a los 5 s, fija (el usuario: "con 720p está bien al inicio")
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setForceHighestSupportedBitrate(false).setMaxVideoSize(1280, 720).build()
-        video.removeCallbacks(raiseQ); video.postDelayed(raiseQ, 5000)
+        // Arranque rápido en ~480p y sube solo, en pasos sin pausa: 720p a los 2,5 s y la máxima (fija) a los 5 s
+        capQuality(p, 854, 480)
+        video.removeCallbacks(raiseMid); video.removeCallbacks(raiseQ)
+        video.postDelayed(raiseMid, 2500); video.postDelayed(raiseQ, 5000)
         val item = MediaItem.Builder().setUri(url)
             .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
     }
 
+    private fun capQuality(p: ExoPlayer, w: Int, h: Int) {
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setForceHighestSupportedBitrate(false).setMaxVideoSize(w, h).build()
+    }
+    private val raiseMid = Runnable { player?.let { capQuality(it, 1280, 720) } }
     private val raiseQ = Runnable {
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
             .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setForceHighestSupportedBitrate(true).build() }
