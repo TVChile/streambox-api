@@ -481,32 +481,31 @@ class LiveActivity : FragmentActivity() {
         else Toast.makeText(this, "No hay canal $n", Toast.LENGTH_SHORT).show()
     }
 
-    // Franja de abajo con el canal que suena (unos segundos): número y logo; barra de avance con la marca de "ahora" en
-    // azul; programa actual y siguiente (sin guía todavía: "En directo" y "Programación")
+    // Franja del canal que suena (unos segundos): número, logo y nombre; AHORA y A CONTINUACIÓN (sin guía todavía:
+    // "En directo" y "Programación")
     private fun showZap(typed: String? = null, chArg: Api.Channel? = null, autoHide: Boolean = true) {
         val ch = chArg ?: playing ?: return
         val box = findViewById<View>(R.id.zap)
         // Al abrir o cambiar de canal la franja sale ABAJO (pedido del usuario, 1.9.44); arriba solo con los recientes
         // (OK o tocar el video). Si venía de arriba, se pasa abajo sin esperar a que termine su salida
         if (!overlay && (box.layoutParams as android.widget.FrameLayout.LayoutParams).gravity != Gravity.BOTTOM) zapToBottom()
+        // 1.9.77 (diseño R1): número grande + logo con el nombre del canal debajo; AHORA (horario, programa, barra) y
+        // A CONTINUACIÓN (programa, horario) en un solo bloque, con la imagen de fondo del canal al inicio
         findViewById<TextView>(R.id.zapNum).text = typed ?: (all.indexOfFirst { it.id == ch.id } + 1).toString()
+        findViewById<TextView>(R.id.zapChName).text = if (typed != null) "" else ch.name
         findViewById<TextView>(R.id.zapTime).text = slotNow
-        findViewById<TextView>(R.id.zapName).text = if (typed != null) "Canal $typed…" else "${ch.name} · En directo"
+        findViewById<TextView>(R.id.zapName).text = if (typed != null) "Canal $typed…" else "En directo"
         findViewById<TextView>(R.id.zapNextTime).text = slotNext
         findViewById<TextView>(R.id.zapNextName).text = "Programación"
-        // Imagen de fondo del canal (subida en /tv), completa y con bordes redondeados; sin imagen, no se muestra
+        // Imagen de fondo del canal (subida en /tv), con bordes redondeados; sin imagen, no se muestra
         val thumb = findViewById<ImageView>(R.id.zapImage)
-        if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(174), dp(98)).centerCrop().into(thumb) }
+        if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(196), dp(110)).centerCrop().into(thumb) }
         else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
-        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(112), dp(98)).fitCenter().into(logo) }
-        else { logo.setImageDrawable(null); ini.text = if (typed != null) typed else initials(ch.name); ini.setTextColor(if (typed != null) 0xFFFFFFFF.toInt() else colorFor(ch)) }
-        val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar); val now = findViewById<View>(R.id.zapNow)
-        track.post {
-            val x = (track.width * (nowMin / 60f)).toInt()
-            bar.layoutParams = bar.layoutParams.apply { width = x }
-            now.translationX = x.toFloat()
-        }
+        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(92), dp(74)).fitCenter().into(logo) }
+        else { logo.setImageDrawable(null); ini.text = if (typed != null) "" else initials(ch.name); ini.setTextColor(colorFor(ch)) }
+        val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar)
+        track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
         // Entra subiendo suave desde abajo mientras aparece (frena al llegar). Si ya estaba, se queda donde está
         if (box.visibility != View.VISIBLE || box.alpha < 1f) {
             if (box.visibility != View.VISIBLE) { box.alpha = 0f; box.translationY = dp(28).toFloat(); box.scaleX = 0.985f; box.scaleY = 0.985f }

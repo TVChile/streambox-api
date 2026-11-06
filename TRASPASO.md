@@ -358,6 +358,13 @@ El usuario preguntó cuánto consume y pidió "reduce un poquito más". Ahora: f
 ### 06-11 (11): la TV se ve igual que el celular en modo TV (1.9.76, code 116)
 El usuario (con fotos de la TV 16:9 y del celular 20:9 en modo TV): en la TV la grilla se veía "con mucho zoom" (p. ej. "DW En Español" se partía en dos líneas y en el celular no). Causa: `TvScale` fijaba solo el alto en 540 dp; el ancho quedaba en 960 dp en la TV 16:9 y ~1200 dp en el celular. Ahora `tvScaledContext` usa la menor de `alto/540` y `ancho/1200` (`DESIGN_WIDTH_DP = 1200`): en la TV 16:9 todo se achica ~20 % (alto pasa a ~675 dp) y queda igual que en el celular; en el celular no cambia. El usuario eligió esta opción sabiendo que la letra en la TV queda ~20 % más chica (excepción anotada en CLAUDE.md, "Legibilidad"). Afecta a todas las pantallas de TV (En vivo, Catálogo, ficha, búsqueda). Falta que el usuario lo vea en la TV real.
 
+### 06-11 (12): franja del canal nueva, diseño R1 (1.9.77, code 117)
+El usuario pidió que la franja de info del canal (la que sale al cambiar de canal o con los recientes) muestre **número y nombre**. Se armaron demos en un lienzo de diseño (https://claude.ai/artifact/QDNVcVpZpcwufnHuDR3b7m: A–E, P1–P4, Q1–Q3, R1–R3) y eligió la **R1**. En `activity_tv_live.xml` (`@id/zap`, 140 dp de alto) y `LiveActivity.showZap`:
+- Izquierda, bloque angosto (ancho según contenido): **número grande** (`zapNum`, 46 sp negrita, ahora visible) + **logo** 92x74 con el **nombre del canal debajo** (`zapChName`, 17 sp).
+- Derecha, **un solo bloque**: imagen de fondo del canal 196x110 (`zapImage`, si tiene) · **AHORA** (etiqueta con borde azul `nv_tag_now` + horario `zapTime`; programa `zapName` 26 sp; barra blanca `zapBar` sobre `#3A3A3A`) · rayita · **A CONTINUACIÓN** (etiqueta con borde gris `nv_tag_next`; programa `zapNextName`; horario `zapNextTime`).
+- Se quitaron el ícono de play y la marca azul de "ahora" (`zapNow`) de la barra. `zapName` ya no lleva el nombre del canal ("En directo"; con números tecleados, "Canal 12…" y el número va en `zapNum`).
+- El usuario rechazó: AHORA y A CONTINUACIÓN en dos bloques separados (P4/Q1–Q3), y el bloque izquierdo ancho (la A original).
+
 ### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".

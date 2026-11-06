@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Etiqueta "AHORA" de la franja del canal (1.9.77, diseño R1 elegido por el usuario): borde azul, sin relleno -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <stroke android:width="2dp" android:color="#1E88E5"/>
+    <corners android:radius="6dp"/>
+</shape>
