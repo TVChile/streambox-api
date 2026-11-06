@@ -36,7 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 //   1) Camino rápido: baja la página y busca un enlace .m3u8 en el HTML (muchos sitios lo dejan a la vista).
 //   2) Si no aparece (lo mete un reproductor por JavaScript o un iframe de otro dominio): abre la página en una
 //      ventana web escondida y atrapa el primer .m3u8 que pida.
-// Luego ExoPlayer reproduce ese m3u8. Se reusa 1 h en memoria y 90 s en el equipo (reabrir la app entra al instante).
+// Luego ExoPlayer reproduce ese m3u8. El último que sirvió se guarda en el equipo SIN vencimiento (1.9.93, pedido del
+// usuario: estos m3u8 duran meses) y se usa al instante; solo si deja de reproducir se busca uno nuevo (fresh).
 //
 // Consumo (REGLA 1): 0 en el Worker (no puede resolverlo: cambia, puede ser http o con certificado propio). En el
 // equipo, 1 (o 2) peticiones por enlace nuevo; 0 mientras se reusa.
@@ -45,7 +46,6 @@ object LiveResolve {
         "Chrome/124.0.0.0 Safari/537.36"
     private const val TIMEOUT_MS = 30_000L
     private const val REUSE_MS = 60 * 60_000L
-    private const val DISK_MS = 90_000L
     private val M3U8_RE = Regex("https?:\\\\?/\\\\?/[^\"'\\s<>()\\\\]+\\.m3u8[^\"'\\s<>()\\\\]*", RegexOption.IGNORE_CASE)
 
     private class Hit(val url: String, val at: Long)
@@ -65,9 +65,18 @@ object LiveResolve {
 
     @Synchronized private fun keep(page: String, url: String) { cache[page] = Hit(url, SystemClock.elapsedRealtime()) }
 
+    // Si ya hay un m3u8 conocido (en memoria, en el equipo o el guardado en el servidor), no se saca nada por
+    // adelantado: abrir la ventana escondida en cada arranque o al pasar por el canal hacía lenta la app
     fun prefetch(a: Activity, page: String) {
-        if (cached(page) != null) return
+        if (cached(page) != null || diskGood(a, page) != null) return
         start(a, page)
+    }
+
+    // m3u8 que ya se sabe que sirve (el guardado en el servidor para todos): queda en memoria y en el equipo
+    fun remember(c: Context, page: String, url: String) {
+        if (cached(page) == url) return
+        keep(page, url)
+        if (diskGood(c, page) != url) persist(c, page, url)
     }
 
     // Solo el camino rápido (HTML + iframes), sin abrir la ventana escondida: para refrescar por detrás sin pesar
@@ -229,9 +238,6 @@ object LiveResolve {
     private fun persist(c: Context, page: String, url: String) {
         runCatching { prefs(c).edit().putString("u_$page", url).putLong("t_$page", System.currentTimeMillis()).apply() }
     }
-    private fun diskGood(c: Context, page: String): String? {
-        val p = prefs(c)
-        val u = p.getString("u_$page", null) ?: return null
-        return if (System.currentTimeMillis() - p.getLong("t_$page", 0L) < DISK_MS) u else null
-    }
+    // El último m3u8 que sirvió, sin vencimiento: si dejó de servir, el reproductor falla y se pide uno nuevo (fresh)
+    private fun diskGood(c: Context, page: String): String? = prefs(c).getString("u_$page", null)
 }

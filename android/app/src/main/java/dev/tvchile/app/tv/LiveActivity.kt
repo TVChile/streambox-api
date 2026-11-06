@@ -134,7 +134,12 @@ class LiveActivity : FragmentActivity() {
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) }
-            all.firstOrNull { LiveResolve.isPage(it.url) }?.let { LiveResolve.prefetch(this@LiveActivity, LiveResolve.pageOf(it.url)) }
+            // page: con m3u8 guardado en el servidor, se recuerda en el equipo; solo se saca por adelantado si no hay ninguno
+            all.filter { LiveResolve.isPage(it.url) }.forEach { ch ->
+                val r = ch.resolved
+                if (r != null) LiveResolve.remember(this@LiveActivity, LiveResolve.pageOf(ch.url), r)
+                else LiveResolve.prefetch(this@LiveActivity, LiveResolve.pageOf(ch.url))
+            }
             loading.visibility = View.GONE
             if (all.isEmpty()) {
                 findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
@@ -323,6 +328,7 @@ class LiveActivity : FragmentActivity() {
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) {
             // page: ya hay un m3u8 guardado por otra app (para TODOS): se usa al instante, sin extraer nada
             prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
+            LiveResolve.remember(this, LiveResolve.pageOf(ch.url), ch.resolved)
             start(p, ch.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)))
             maybeRefreshPage(ch) // si quedó muy viejo, se refresca por detrás (liviano) para los próximos
         } else if (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) {
@@ -374,7 +380,7 @@ class LiveActivity : FragmentActivity() {
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
     private val megaPre = Runnable { megaPending?.let { ch ->
         if (Mega.isMega(ch.url)) Mega.prefetch(this, Mega.idOf(ch.url))
-        else if (LiveResolve.isPage(ch.url)) LiveResolve.prefetch(this, LiveResolve.pageOf(ch.url))
+        else if (LiveResolve.isPage(ch.url) && ch.resolved == null) LiveResolve.prefetch(this, LiveResolve.pageOf(ch.url))
     } }
     private var megaPending: Api.Channel? = null
     private fun megaPrefetch(ch: Api.Channel) { megaPending = ch; ui.removeCallbacks(megaPre); ui.postDelayed(megaPre, 300) }

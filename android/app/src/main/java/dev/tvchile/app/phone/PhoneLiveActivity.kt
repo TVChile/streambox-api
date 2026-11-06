@@ -91,7 +91,12 @@ class PhoneLiveActivity : ComponentActivity() {
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@PhoneLiveActivity, Mega.idOf(it.url)) }
-            all.firstOrNull { LiveResolve.isPage(it.url) }?.let { LiveResolve.prefetch(this@PhoneLiveActivity, LiveResolve.pageOf(it.url)) }
+            // page: con m3u8 guardado en el servidor, se recuerda en el equipo; solo se saca por adelantado si no hay ninguno
+            all.filter { LiveResolve.isPage(it.url) }.forEach { ch ->
+                val r = ch.resolved
+                if (r != null) LiveResolve.remember(this@PhoneLiveActivity, LiveResolve.pageOf(ch.url), r)
+                else LiveResolve.prefetch(this@PhoneLiveActivity, LiveResolve.pageOf(ch.url))
+            }
             if (all.isEmpty()) {
                 findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
                 return@launch
@@ -160,6 +165,7 @@ class PhoneLiveActivity : ComponentActivity() {
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) {
             // page: m3u8 ya guardado por otra app (para todos): al instante
             prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
+            LiveResolve.remember(this, LiveResolve.pageOf(ch.url), ch.resolved)
             start(p, ch.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)))
             maybeRefreshPage(ch)
         } else if (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) {
