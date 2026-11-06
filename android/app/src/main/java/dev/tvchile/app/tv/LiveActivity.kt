@@ -264,13 +264,14 @@ class LiveActivity : FragmentActivity() {
             // Estimación inicial baja: el reproductor arranca en una calidad baja (se ve enseguida) y SUBE SOLO a la
             // mejor a medida que mide la conexión (ABR), entre segmentos y SIN PAUSA. Sin forzar la calidad a mano
             // (forzarla a mitad vaciaba el búfer y hacía las micro pausas al subir, 1.9.72)
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(1_200_000L).build())
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(2_500_000L).build())
             .build().also { p ->
                 // Subtítulos apagados al empezar (como en el resto de la app); CC los activa
-                // Calidad fija: la mejor del canal desde el principio y sin cambiar nunca (pedido del usuario: se notaba el
-                // salto de imagen y el sonido se cortaba al cambiar de calidad)
+                // Subtítulos apagados. Calidad: la elige el reproductor (ABR) pero NUNCA por debajo de 480p (pedido del
+                // usuario, 1.9.73): arranca en 480p y sube. Ajuste fijo desde el inicio (no se cambia a mitad: sin pausas)
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .setMinVideoSize(854, 480)
                     .build()
                 p.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
@@ -407,23 +408,43 @@ class LiveActivity : FragmentActivity() {
     // Blur "falso" del canal detrás de la guía: una foto CHICA del cuadro (PixelCopy, 192x108) estirada a pantalla
     // completa (el estirado la hace borrosa), refrescada cada 1,5 s. ~80 KB de RAM, un copiado barato cada 1,5 s; NO
     // es el desenfoque por cuadro prohibido (RenderEffect/texture_view). Pedido del usuario (1.9.72).
-    private var blurBmp: Bitmap? = null
+    // 1.9.73: foto DIMINUTA (32x18): estirada a pantalla completa queda como manchas de color suaves (no se reconoce
+    // la imagen). Dos bitmaps que se alternan y cada foto nueva se FUNDE con la anterior en 1 s (TransitionDrawable),
+    // así no se nota el cambio a saltos. ~5 KB de RAM.
+    private val blurBmps = arrayOfNulls<Bitmap>(2)
+    private var blurIdx = 0
+    private var blurShown: android.graphics.drawable.Drawable? = null
     private val blurRun = Runnable { captureBlur() }
     private fun startBlur() { if (Build.VERSION.SDK_INT >= 24) { ui.removeCallbacks(blurRun); ui.post(blurRun) } }
     private fun stopBlur() {
         ui.removeCallbacks(blurRun)
         findViewById<ImageView>(R.id.guideBlur).setImageDrawable(null)
+        blurShown = null
     }
     private fun captureBlur() {
         if (Build.VERSION.SDK_INT < 24 || guide.visibility != View.VISIBLE) return
         val sv = video.videoSurfaceView as? SurfaceView
         val p = player
         if (sv != null && sv.width > 0 && sv.height > 0 && p != null && p.isPlaying) {
-            val bmp = blurBmp ?: Bitmap.createBitmap(192, 108, Bitmap.Config.ARGB_8888).also { blurBmp = it }
+            val i = blurIdx
+            val bmp = blurBmps[i] ?: Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888).also { blurBmps[i] = it }
             try {
                 PixelCopy.request(sv, bmp, { res ->
-                    if (res == PixelCopy.SUCCESS && guide.visibility == View.VISIBLE)
-                        findViewById<ImageView>(R.id.guideBlur).setImageBitmap(bmp)
+                    if (res == PixelCopy.SUCCESS && guide.visibility == View.VISIBLE) {
+                        val iv = findViewById<ImageView>(R.id.guideBlur)
+                        // copia propia para el fundido (el bitmap de origen se reusa en 2 vueltas más)
+                        val next = android.graphics.drawable.BitmapDrawable(resources, bmp.copy(Bitmap.Config.ARGB_8888, false))
+                            .apply { isFilterBitmap = true } // estirado con suavizado: sin cuadritos
+                        val prev = blurShown
+                        if (prev == null) iv.setImageDrawable(next)
+                        else android.graphics.drawable.TransitionDrawable(arrayOf(prev, next)).apply {
+                            isCrossFadeEnabled = true
+                            iv.setImageDrawable(this)
+                            startTransition(1000)
+                        }
+                        blurShown = next
+                        blurIdx = 1 - i
+                    }
                 }, ui)
             } catch (_: Exception) {}
         }
@@ -709,7 +730,7 @@ class LiveActivity : FragmentActivity() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
         player?.release(); player = null
-        blurBmp = null
+        blurBmps[0] = null; blurBmps[1] = null
     }
 
     // Sin degradado bajo AHORA / A CONTINUACIÓN (1.9.48, el usuario lo quitó)

@@ -105,11 +105,11 @@ class PhoneLiveActivity : ComponentActivity() {
             .setLoadControl(DefaultLoadControl.Builder()
                 .setBufferDurationsMs(50000, 50000, 1000, 2000).build())
             // ABR con estimación inicial baja: arranca bajo y sube solo, entre segmentos y sin pausa (1.9.72)
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(1_200_000L).build())
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(2_500_000L).build())
             .build().also { p ->
                 // Subtítulos apagados; la calidad la maneja el reproductor solo (ABR), sube sin pausa
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).setMinVideoSize(854, 480).build() // nunca bajo 480p
                 p.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(state: Int) {
                         findViewById<View>(R.id.videoLoading).visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
