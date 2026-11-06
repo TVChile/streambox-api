@@ -438,7 +438,7 @@ class LiveActivity : FragmentActivity() {
                         val prev = blurShown
                         if (prev == null) iv.setImageDrawable(next)
                         else android.graphics.drawable.TransitionDrawable(arrayOf(prev, next)).apply {
-                            isCrossFadeEnabled = true
+                            isCrossFadeEnabled = false // la vieja queda entera y la nueva aparece encima: nunca se ve el negro (1.9.74)
                             iv.setImageDrawable(this)
                             startTransition(1000)
                         }

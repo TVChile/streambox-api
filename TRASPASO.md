@@ -349,6 +349,9 @@ El usuario: el blur "se nota que son imágenes estáticas cambiando, no están u
 - **Blur:** la foto ahora es **32x18** (estirada = manchas de color, no se reconoce la imagen), se estira con suavizado (`isFilterBitmap`) y cada foto nueva **se funde 1 s** con la anterior (`TransitionDrawable`, crossfade) → no se ven saltos. Refresco cada 1,5 s. ~5 KB de RAM.
 - **ABR con piso de 480p:** `setMinVideoSize(854, 480)` en los `trackSelectionParameters` iniciales (TV y celular) + estimación inicial 2,5 Mbps (antes 1,2). Arranca en 480p y sube solo. Es fijo desde el inicio (no se cambia a mitad: sin pausas).
 
+### 06-11 (9): blur sin parpadeo ni fundido a negro (1.9.74, code 114)
+El usuario: el blur ya se ve bien, pero el fundido hacía parpadear una escena quieta y en una con movimiento hacía "fundido a negro". Causa: `TransitionDrawable` con `isCrossFadeEnabled = true` apaga la vieja mientras prende la nueva (a mitad, las dos al ~50 % y se ve el negro del fondo). Ahora `isCrossFadeEnabled = false`: la vieja queda entera y la nueva aparece encima en 1 s. No volver a `true`.
+
 ### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".
