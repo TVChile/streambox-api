@@ -3,6 +3,15 @@
 // Sin .web.vars (p. ej. en la nube) se usan variables de entorno: WEB_API_BASE, WEB_API_KEY, WEB_PAGES_PROJECT.
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { buildEpg } from '../epg/build.js';
+
+// Regenera la guía de TV (EPG) en public/app/epg/ antes de copiar la web, para que cada publicación
+// lleve la guía fresca. Si la fuente no responde, build.js no lanza error y se mantiene lo que había.
+try {
+  await buildEpg();
+} catch (err) {
+  console.warn('[web] EPG no actualizada:', err.message);
+}
 
 const file = existsSync('.web.vars')
   ? Object.fromEntries(
@@ -37,7 +46,8 @@ try {
   cpSync('public/app', '.web-dist', { recursive: true, filter: (src) => !src.endsWith('config.js') });
 }
 // Caché larga para los archivos del motor con versión en el nombre (cambian de nombre si cambian)
-writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/*.apk\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n');
+// La guía (EPG) se refresca al publicar: caché corta (1 h) y CORS abierto para que la app/web la lean.
+writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/*.apk\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n');
 
 // --cwd: desde la carpeta de la web, para que wrangler no lea el wrangler.toml de la API
 execFileSync('npx', ['wrangler', 'pages', 'deploy', '.', '--cwd', '.web-dist', '--project-name', vars.PAGES_PROJECT, '--branch', 'main', '--commit-dirty=true'], {

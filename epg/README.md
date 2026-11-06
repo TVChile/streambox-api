@@ -1,0 +1,52 @@
+# EPG — Guía de TV (programación de los canales en vivo)
+
+Sub-proyecto **dentro de este mismo repo** (no es un Worker aparte, así no gasta nada de los
+límites de Cloudflare: REGLA 1). Junta la programación ("qué están dando ahora y qué sigue") de
+varias fuentes y la deja como **archivos estáticos** en `public/app/epg/`, que Cloudflare Pages
+sirve gratis desde `https://tvchile.pages.dev/epg/…`.
+
+Conecta con la sección **"En vivo"** de la app/web: cada canal en vivo (de `/v1/live`) se empareja
+con un canal de la guía por su `tvg-id` o por un trozo de su dirección (ver `channels.json`), y la
+app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
+
+## Cómo funciona
+
+- `sources/<nombre>.js` — una **fuente**. Exporta `fetchSource()` que devuelve los canales con su
+  parrilla **semanal** (por día de la semana, hora de Chile). Hoy: `mega` (Mega y Mega 2, sacada del
+  HTML público de https://www.mega.cl/programacion/, sin cuenta ni clave).
+- `channels.json` — qué fuentes están activas (`sources`) y cómo emparejar cada canal de la guía con
+  los canales de `/tv` (`match`: por `tvgId` o por `urlHas`, un trozo de la dirección del canal).
+- `build.js` — corre todas las fuentes, calcula la hora de **fin** de cada programa (el inicio del
+  siguiente) y escribe los archivos de salida. Si una fuente no responde, la omite y deja la guía
+  anterior (nunca tira el proceso ni tumba el despliegue de la web).
+
+## Salida (en `public/app/epg/`)
+
+- `index.json` — `{ updated, sources, channels: [{ id, name, source, tz, url, tvgId[], urlHas[] }] }`
+- `<id>.json` — un canal: `{ id, name, source, tz, updated, grid: { "1".."7": [programas] } }`
+  donde `1`=Lunes … `7`=Domingo (día ISO) y cada programa es
+  `{ start, stop, title, image }` con `start`/`stop` en `HH:MM` (24 h, hora de Chile).
+  `stop` menor que `start` = termina de madrugada del día siguiente.
+
+## Cómo la lee el cliente (app/web)
+
+La parrilla es **semanal** (se repite por día de la semana), así que no hay que regenerarla cada
+hora: el cliente toma el **día de la semana** y la **hora de ahora** en la zona del canal
+(`America/Santiago`) y busca el programa en curso (`start ≤ ahora < stop`, con el salto de
+madrugada) y el siguiente. Así la barra de avance y "A continuación" salen sin pedir nada al Worker.
+
+## Publicación y refresco
+
+- Se regenera **en cada publicación de la web** (`scripts/deploy-web.mjs` llama a `build.js` antes de
+  copiar), y además el workflow `publicar.yml` la refresca solo **2 veces al día** (cron) publicando
+  la web. No usa el Worker, D1 ni cuentas de fuentes: solo 1 descarga HTTP a la fuente por vuelta.
+- Probar/generar a mano: `npm run epg:build` (escribe en `public/app/epg/`).
+
+## Agregar una fuente nueva
+
+1. Crear `sources/<nombre>.js` que exporte `fetchSource()` devolviendo
+   `[{ id, name, tz, grid: { "1":[{start,title,image?}], … } }]` (solo la hora de inicio; `build.js`
+   calcula el fin).
+2. Agregar `"<nombre>"` a `sources` en `channels.json` y, si hace falta, el emparejamiento en `match`.
+
+No hay que tocar `build.js` ni la app: toma las fuentes de `channels.json`.

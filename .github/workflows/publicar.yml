@@ -14,6 +14,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Refresco de la guía de TV (EPG): republica solo la web (regenera public/app/epg/ al publicar).
+  # 08:00 y 20:00 de Chile aprox. (la parrilla semanal cambia poco; esto recoge los especiales del día).
+  schedule:
+    - cron: '0 11,23 * * *'
 
 # Un despliegue a la vez y en orden (no se cancela uno a medias)
 concurrency:
@@ -42,6 +46,8 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           all() { echo "api=1" >> "$GITHUB_OUTPUT"; echo "db=1" >> "$GITHUB_OUTPUT"; echo "web=1" >> "$GITHUB_OUTPUT"; }
+          # El cron solo refresca la guía (EPG): publica la web y nada más.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then echo "web=1" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$GITHUB_EVENT_NAME" != push ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then all; exit 0; fi
           files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
           echo "$files"

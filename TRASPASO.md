@@ -2,6 +2,14 @@
 
 Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo). Lo permanente está en `CLAUDE.md` y `AGENTS.md`; aquí va el estado del momento y lo pendiente.
 
+## Último (06-11): EPG (guía de TV) — sub-proyecto `epg/`
+
+- El usuario pidió "un api con varias fuentes de EPG" conectada a "En vivo", en este mismo repo (opción A).
+- Hecho: sub-proyecto `epg/` (ver `epg/README.md`). `epg/sources/mega.js` saca la parrilla semanal de **Mega** y **Mega 2** del HTML público de https://www.mega.cl/programacion/ (sin cuenta ni clave; 1 descarga HTTP por refresco). `epg/build.js` junta todas las fuentes de `epg/channels.json`, calcula la hora de fin de cada programa y escribe `public/app/epg/index.json` + `public/app/epg/<id>.json` (parrilla semanal: día ISO 1-7, `start`/`stop` en HH:MM hora de Chile). Pages lo sirve gratis en `https://tvchile.pages.dev/epg/…` (no toca Worker/D1: REGLA 1).
+- Publicación: `scripts/deploy-web.mjs` regenera el EPG en cada `deploy:web`; `publicar.yml` lo refresca 2 veces al día (cron `0 11,23 * * *`, solo republica la web). Probar a mano: `npm run epg:build`.
+- Probado: el build contra mega.cl real da 2 canales y 232 programas; el cálculo de AHORA/SIGUIENTE en zona de Chile sale correcto (incluye el salto de madrugada). Falta probar el `/epg/…` ya publicado tras el deploy.
+- **Pendiente (próximo paso): conectarlo en la app.** `tv/LiveActivity` y `phone/PhoneLiveActivity` deben leer `/epg/index.json`, emparejar cada canal de `/v1/live` por `tvg-id` o por un trozo de su dirección (`channels.json` → `mega`/`mega2`; Mega lleva el id de Mediastream `631a1d95d3d77c082535e614`), tomar el día de la semana + hora de Chile y llenar AHORA / A CONTINUACIÓN + barra de avance en vez de "● En directo". Es trabajo nativo (Kotlin) + APK nueva. Agregar más fuentes: nuevo `epg/sources/<nombre>.js` + línea en `channels.json`.
+
 ## Qué hay publicado
 
 | Pieza | Dónde | Cómo se publica |
