@@ -20,7 +20,7 @@
          de ayuda): número y logo a la izquierda; a la derecha la barra de avance (marca de "ahora" en azul), el programa
          actual y el siguiente. Todo en bloques negros. -->
     <LinearLayout android:id="@+id/zap" android:layout_width="match_parent" android:layout_height="116dp" android:layout_gravity="bottom"
-        android:layout_marginStart="72dp" android:layout_marginEnd="72dp" android:layout_marginBottom="18dp" android:orientation="horizontal" android:visibility="gone">
+        android:layout_marginStart="48dp" android:layout_marginEnd="48dp" android:layout_marginBottom="10dp" android:orientation="horizontal" android:visibility="gone">
         <LinearLayout android:layout_width="122dp" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:background="@drawable/nv_zap">
             <!-- Sin número arriba (pedido del usuario): solo el logo del canal, grande -->
             <TextView android:id="@+id/zapNum" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="17sp" android:visibility="gone"/>

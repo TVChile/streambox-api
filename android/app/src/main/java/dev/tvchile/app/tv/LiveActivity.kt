@@ -393,7 +393,7 @@ class LiveActivity : FragmentActivity() {
         overlay = true
         val z = findViewById<View>(R.id.zap)
         ui.removeCallbacks(hideZap)
-        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.TOP; topMargin = dp(18); bottomMargin = 0 }
+        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.TOP; topMargin = dp(10); bottomMargin = 0 } // 10 dp del borde (código para la 1.9.59, pedido del usuario: más arriba, sin pegarla)
         findViewById<View>(R.id.liveClock).visibility = View.GONE
         buildRecents()
         showZap(null, cur, autoHide = false)
@@ -428,7 +428,7 @@ class LiveActivity : FragmentActivity() {
         z.animate().cancel()
         z.animate().alpha(0f).translationY(-dp(36).toFloat()).setDuration(200).setInterpolator(ease).withEndAction {
             z.visibility = View.GONE; z.translationY = 0f
-            z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(18) }
+            z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(10) }
             if (!overlay) findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
         }.start()
     }
@@ -475,8 +475,8 @@ class LiveActivity : FragmentActivity() {
             tile.setOnClickListener { if (i != recSel) moveRec(i - recSel) else activateRec() }
             box.addView(tile, LinearLayout.LayoutParams(if (on) dp(160) else dp(150), if (on) dp(146) else dp(138)).apply { marginEnd = (3.5f * resources.displayMetrics.density).toInt() })
         }
-        // El marcado queda siempre al inicio, alineado con la franja de arriba (72 dp); los anteriores se asoman a la izquierda
-        box.setPadding(dp(72), dp(4), resources.displayMetrics.widthPixels, dp(4))
+        // El marcado queda siempre al inicio, alineado con la franja de arriba (48 dp); los anteriores se asoman a la izquierda
+        box.setPadding(dp(48), dp(4), resources.displayMetrics.widthPixels, dp(4)) // alineada con la franja, que empieza a 48 dp
         scrollRec()
     }
 
@@ -501,7 +501,7 @@ class LiveActivity : FragmentActivity() {
     private fun scrollRec() {
         val box = findViewById<LinearLayout>(R.id.recents)
         val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)
-        box.post { box.getChildAt(recSel)?.let { sc.smoothScrollTo((it.left - dp(72)).coerceAtLeast(0), 0) } }
+        box.post { box.getChildAt(recSel)?.let { sc.smoothScrollTo((it.left - dp(48)).coerceAtLeast(0), 0) } }
     }
 
     private fun activateRec() {
@@ -516,7 +516,7 @@ class LiveActivity : FragmentActivity() {
     private fun zapToBottom() {
         val z = findViewById<View>(R.id.zap)
         z.animate().cancel(); z.visibility = View.GONE; z.translationY = 0f
-        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(18) }
+        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(10) }
         findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
     }
 
