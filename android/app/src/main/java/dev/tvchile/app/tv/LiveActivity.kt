@@ -874,7 +874,8 @@ class LiveActivity : FragmentActivity() {
         // Sin guía: el nombre del canal y su descripción (o el texto genérico), como antes.
         if (hSlot?.now != null) {
             heroName.text = hSlot.now.title
-            heroDesc.text = fmtRange(hSlot.now.start, hSlot.now.stop) + (ch.description?.let { "  ·  $it" } ?: "")
+            // Horario arriba y, debajo, la descripción del programa si tiene; si no, la del canal (/tv)
+            heroDesc.text = fmtRange(hSlot.now.start, hSlot.now.stop) + ((hSlot.now.desc ?: ch.description)?.let { "\n$it" } ?: "")
         } else {
             heroName.text = ch.name
             heroDesc.text = ch.description ?: "Canal en directo · ${ch.category} · $slotNow"

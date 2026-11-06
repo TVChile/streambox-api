@@ -12,8 +12,12 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
 ## Cómo funciona
 
 - `sources/<nombre>.js` — una **fuente**. Exporta `fetchSource()` que devuelve los canales con su
-  parrilla **semanal** (por día de la semana, hora de Chile). Hoy: `mega` (Mega y Mega 2, sacada del
-  HTML público de https://www.mega.cl/programacion/, sin cuenta ni clave).
+  parrilla por día de la semana (hora de Chile). Hoy:
+  - `mega` (Mega y Mega 2, del HTML público de https://www.mega.cl/programacion/): parrilla **semanal**.
+  - `pantallazo` (TVN, Chilevisión, Canal 13, TV+, 24 Horas, T13, TV Chile, Bío Bío TV, de
+    https://pantallazo.cl/programacion-tv/<slug>/): trae **solo el día de hoy** (una descarga por
+    canal), con nombre, horario, **descripción** y miniatura. Se guarda bajo el día de hoy (y la
+    madrugada también bajo mañana). Se refresca con el cron (2 veces al día).
 - `channels.json` — qué fuentes están activas (`sources`) y cómo emparejar cada canal de la guía con
   los canales de `/tv` (`match`: por `tvgId` o por `urlHas`, un trozo de la dirección del canal).
 - `build.js` — corre todas las fuentes, calcula la hora de **fin** de cada programa (el inicio del

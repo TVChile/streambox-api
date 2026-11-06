@@ -1,8 +1,16 @@
 {
   "_doc": "Config de la EPG. 'sources' son las fuentes activas (cada una es epg/sources/<nombre>.js). 'match' empareja cada canal de la guía (su id) con los canales de /tv: por tvg-id (lo que el usuario pone en /tv) o por un trozo de la dirección del canal (p. ej. el id de Mediastream de un canal mega:). La app usa esto para saber qué guía mostrar en cada canal en vivo. Para sumar una fuente nueva: crear epg/sources/<nombre>.js (que exporte fetchSource()) y agregar su nombre a 'sources'.",
-  "sources": ["mega"],
+  "sources": ["mega", "pantallazo"],
   "match": {
     "mega": { "tvgId": ["mega", "mega.cl", "Mega.cl"], "urlHas": [] },
-    "mega2": { "tvgId": ["mega2", "mega.2.cl", "Mega2.cl"], "urlHas": ["631a1d95d3d77c082535e614"] }
+    "mega2": { "tvgId": ["mega2", "mega.2.cl", "Mega2.cl"], "urlHas": ["631a1d95d3d77c082535e614"] },
+    "tvn": { "tvgId": ["tvn", "tvn.cl", "TVN.cl"], "urlHas": [] },
+    "chv": { "tvgId": ["chv", "chilevision", "Chilevision.cl", "ChileVision.cl"], "urlHas": [] },
+    "canal13": { "tvgId": ["canal13", "13", "Canal13.cl", "13.cl"], "urlHas": [] },
+    "tvmas": { "tvgId": ["tvmas", "tv+", "TVMas.cl", "TVmas.cl"], "urlHas": [] },
+    "24horas": { "tvgId": ["24horas", "24h", "24Horas.cl"], "urlHas": [] },
+    "t13": { "tvgId": ["t13", "T13.cl"], "urlHas": [] },
+    "tvchile": { "tvgId": ["tvchile", "tv-chile", "TVChile.cl"], "urlHas": [] },
+    "biobiotv": { "tvgId": ["biobiotv", "biobio", "BioBioTV.cl"], "urlHas": [] }
   }
 }

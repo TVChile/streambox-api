@@ -193,7 +193,8 @@ class PhoneLiveActivity : ComponentActivity() {
         val s = dev.tvchile.app.tv.Epg.slotFor(ch)
         if (s?.now != null) {
             findViewById<TextView>(R.id.heroName).text = s.now.title
-            findViewById<TextView>(R.id.heroDesc).text = fmtRange(s.now.start, s.now.stop) + (ch.description?.let { "  ·  $it" } ?: "")
+            // Horario y, debajo, la descripción del programa si tiene; si no, la del canal (/tv)
+            findViewById<TextView>(R.id.heroDesc).text = fmtRange(s.now.start, s.now.stop) + ((s.now.desc ?: ch.description)?.let { "\n$it" } ?: "")
         } else {
             findViewById<TextView>(R.id.heroName).text = ch.name
             findViewById<TextView>(R.id.heroDesc).text = ch.description ?: "Canal en directo · ${ch.category} · ${slot(nowHour)}"

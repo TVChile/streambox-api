@@ -37,6 +37,7 @@ function withStops(items) {
     stop: sorted[(i + 1) % sorted.length].start,
     title: p.title,
     image: p.image || null,
+    desc: p.desc || null,
   }));
 }
 

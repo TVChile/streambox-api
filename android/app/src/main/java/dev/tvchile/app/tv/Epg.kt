@@ -12,7 +12,7 @@ import java.util.TimeZone
 // cuentas (REGLA 1): son archivos de Pages. La parrilla es SEMANAL (por día de la semana, hora de
 // Chile); aquí se calcula el programa de AHORA y el SIGUIENTE con el reloj, en la zona del canal.
 object Epg {
-    data class Prog(val start: String, val stop: String, val title: String, val image: String?)
+    data class Prog(val start: String, val stop: String, val title: String, val image: String?, val desc: String?)
     data class Slot(val now: Prog?, val next: Prog?, val progress: Float)
 
     private class Chan(
@@ -69,7 +69,8 @@ object Epg {
                 val p = a.optJSONObject(i) ?: continue
                 val s = p.optString("start"); if (s.isEmpty()) continue
                 progs.add(Prog(s, p.optString("stop"), p.optString("title"),
-                    p.optString("image").takeIf { it.isNotBlank() && it != "null" }))
+                    p.optString("image").takeIf { it.isNotBlank() && it != "null" },
+                    p.optString("desc").takeIf { it.isNotBlank() && it != "null" }))
             }
             if (progs.isNotEmpty()) out[d] = progs
         }
