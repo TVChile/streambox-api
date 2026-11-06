@@ -18,6 +18,9 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     TV Senado, Cámara de Diputados, y respaldo de Mega/Mega 2): lee la API JSON que usa su propia página
     (`https://pantallazo.cl/programacion-tv/<ruta>/?epg_json=<slug>`), con ~3 días, inicio y fin exactos,
     **descripción** e imagen. Una descarga por canal; se refresca con el cron (2 veces al día).
+  - `tivify` (Love The Planet y DW en español, de la guía anónima de tivify.tv: un JSON por día en
+    `https://mediasync.tvup.cloud/media/carrier/<carrier>/epg/<año>/<mes>/<día>.json`, con todos sus
+    canales; 3 días, sinopsis larga, temporada/episodio, imágenes). 3 descargas grandes (~10-16 MB) por vuelta.
 - **Varias fuentes para un mismo canal se complementan.** Si dos fuentes traen el mismo canal (mismo
   id), la primera de `sources` es la **principal** (pone los horarios) y las demás son **respaldo**:
   completan lo que le falte a cada programa (imagen, descripción; se empareja por título parecido a
