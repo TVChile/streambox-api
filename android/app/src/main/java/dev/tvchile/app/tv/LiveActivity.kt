@@ -185,12 +185,29 @@ class LiveActivity : FragmentActivity() {
         val n = list.adapter?.itemCount ?: 0
         val now = android.os.SystemClock.uptimeMillis()
         val edge = (k == KeyEvent.KEYCODE_DPAD_UP && selected == 0) || (k == KeyEvent.KEYCODE_DPAD_DOWN && selected == n - 1)
-        if (!edge || n < 2) { lastNavAt = now; return false }
-        if (e.repeatCount == 0 && now - lastNavAt >= 450) {
-            lastNavAt = now
-            focusSelected(0, if (k == KeyEvent.KEYCODE_DPAD_UP) n - 1 else 0)
+        if (!edge) { lastNavAt = now; return false }
+        if (e.repeatCount > 0) return true
+        // Primer canal: dos veces seguidas arriba va a las categorías (1.9.52, pedido del usuario); una sola vez, al
+        // último canal (se espera un momento por si llega la segunda)
+        if (k == KeyEvent.KEYCODE_DPAD_UP && upPending) {
+            upPending = false; ui.removeCallbacks(wrapUp); lastNavAt = now
+            val box = findViewById<LinearLayout>(R.id.chips)
+            val cats = listOf("Todos") + all.map { it.category }.distinct()
+            (box.getChildAt(cats.indexOf(filter).coerceAtLeast(0)) ?: box.getChildAt(0))?.requestFocus()
+            return true
         }
+        if (now - lastNavAt < 450) return true // venía rápido: se frena en el borde
+        lastNavAt = now
+        if (k == KeyEvent.KEYCODE_DPAD_UP) { upPending = true; ui.postDelayed(wrapUp, 400) }
+        else if (n > 1) focusSelected(0, 0)
         return true
+    }
+    private var upPending = false
+    private val wrapUp = Runnable {
+        upPending = false
+        val n = list.adapter?.itemCount ?: 0
+        val f = currentFocus
+        if (n > 1 && f != null && isInside(f, list) && selected == 0) { lastNavAt = android.os.SystemClock.uptimeMillis(); focusSelected(0, n - 1) }
     }
 
     // Al volver a la app, el canal que suena queda enfocado y al centro (si la guía está abierta)
