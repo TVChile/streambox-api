@@ -1,0 +1,204 @@
+package dev.tvchile.app
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
+
+// Resolvedor general para canales cuyo m3u8 CAMBIA de servidor cada tanto (p. ej. teleclasica.com): el canal se guarda
+// en /tv con la dirección "page:<url de la página>" y la app encuentra el m3u8 ACTUAL sola al reproducir, así nunca
+// hay que editar el canal cuando mueven de servidor.
+//
+// Cómo (como el respaldo de Mega, pero genérico):
+//   1) Camino rápido: baja la página y busca un enlace .m3u8 en el HTML (muchos sitios lo dejan a la vista).
+//   2) Si no aparece (lo mete un reproductor por JavaScript o un iframe de otro dominio): abre la página en una
+//      ventana web escondida y atrapa el primer .m3u8 que pida.
+// Luego ExoPlayer reproduce ese m3u8. Se reusa 1 h en memoria y 90 s en el equipo (reabrir la app entra al instante).
+//
+// Consumo (REGLA 1): 0 en el Worker (no puede resolverlo: cambia, puede ser http o con certificado propio). En el
+// equipo, 1 (o 2) peticiones por enlace nuevo; 0 mientras se reusa.
+object LiveResolve {
+    const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+        "Chrome/124.0.0.0 Safari/537.36"
+    private const val TIMEOUT_MS = 30_000L
+    private const val REUSE_MS = 60 * 60_000L
+    private const val DISK_MS = 90_000L
+    private val M3U8_RE = Regex("https?:\\\\?/\\\\?/[^\"'\\s<>()\\\\]+\\.m3u8[^\"'\\s<>()\\\\]*", RegexOption.IGNORE_CASE)
+
+    private class Hit(val url: String, val at: Long)
+    private val cache = HashMap<String, Hit>()
+    private val inflight = HashMap<String, Deferred<String?>>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    fun isPage(url: String?) = url != null && url.startsWith("page:", ignoreCase = true)
+    fun pageOf(url: String) = url.substring(url.indexOf(':') + 1).trim()
+
+    @Synchronized fun forget(page: String) { cache.remove(page) }
+
+    @Synchronized private fun cached(page: String): String? {
+        val h = cache[page] ?: return null
+        return if (SystemClock.elapsedRealtime() - h.at < REUSE_MS) h.url else { cache.remove(page); null }
+    }
+
+    @Synchronized private fun keep(page: String, url: String) { cache[page] = Hit(url, SystemClock.elapsedRealtime()) }
+
+    fun prefetch(a: Activity, page: String) {
+        if (cached(page) != null) return
+        start(a, page)
+    }
+
+    // El m3u8 actual del canal, o null si no se pudo.
+    suspend fun resolve(a: Activity, page: String, fresh: Boolean = false): String? {
+        if (fresh) {
+            forget(page)
+        } else {
+            cached(page)?.let { return it }
+            diskGood(a, page)?.let { keep(page, it); return it }
+        }
+        return start(a, page).await()
+    }
+
+    @Synchronized private fun start(a: Activity, page: String): Deferred<String?> {
+        inflight[page]?.takeIf { it.isActive }?.let { return it }
+        val d = scope.async {
+            val u = withContext(Dispatchers.IO) { runCatching { fromHtml(page) }.getOrNull() }
+                ?: runCatching { capture(a, page) }.getOrNull()
+            if (u != null) { keep(page, u); persist(a, page, u) }
+            synchronized(this@LiveResolve) { inflight.remove(page) }
+            u
+        }
+        inflight[page] = d
+        return d
+    }
+
+    // 1) Camino rápido: el m3u8 a la vista en el HTML
+    private fun fromHtml(page: String): String? {
+        val html = httpGet(page) ?: return null
+        val m = M3U8_RE.find(html)?.value ?: return null
+        return m.replace("\\/", "/") // por si venía escapado en un JSON
+    }
+
+    private fun httpGet(url: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 12000; readTimeout = 12000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", UA)
+                setRequestProperty("Accept", "text/html,*/*")
+            }
+            if (conn.responseCode / 100 != 2) return null
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } catch (_: Exception) { null } finally { conn?.disconnect() }
+    }
+
+    // 2) Respaldo: ventana web escondida que carga la página y atrapa el primer .m3u8
+    @SuppressLint("SetJavaScriptEnabled")
+    private suspend fun capture(a: Activity, page: String): String? = withContext(Dispatchers.Main) {
+        if (a.isFinishing || a.isDestroyed) return@withContext null
+        val root = a.findViewById<ViewGroup>(android.R.id.content) ?: return@withContext null
+        val got = CompletableDeferred<String>()
+        val done = AtomicBoolean(false)
+        val ui = Handler(Looper.getMainLooper())
+
+        val box = FrameLayout(a).apply { isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+        val web = WebView(a).apply { isFocusable = false; isFocusableInTouchMode = false }
+        box.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        box.addView(View(a).apply { setBackgroundColor(Color.BLACK) },
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(box, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            userAgentString = UA
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            loadsImagesAutomatically = false
+            blockNetworkImage = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+        }
+        val push = object : Runnable {
+            override fun run() {
+                if (done.get()) return
+                web.evaluateJavascript(
+                    "(function(){try{['#onetrust-accept-btn-handler','#accept-recommended-btn-handler','.cookie-accept','.jw-icon-display','.vjs-big-play-button','button[aria-label*=\"lay\"]'].forEach(function(s){var b=document.querySelector(s);if(b){try{b.click();}catch(e){}}});document.querySelectorAll('video').forEach(function(v){try{v.muted=true;if(v.paused)v.play();}catch(e){}});}catch(e){}})();",
+                    null
+                )
+                ui.postDelayed(this, 700)
+            }
+        }
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val u = request?.url?.toString() ?: return null
+                if (u.contains(".m3u8", true)) {
+                    if (done.compareAndSet(false, true)) got.complete(u)
+                    return empty()
+                }
+                if (done.get() || isJunk(u)) return empty()
+                return null
+            }
+        }
+        try {
+            web.loadUrl(page)
+            val end = SystemClock.elapsedRealtime() + TIMEOUT_MS
+            while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed) delay(100)
+            if (got.isCompleted) got.await() else null
+        } finally {
+            withContext(kotlinx.coroutines.NonCancellable) {
+                done.set(true)
+                ui.removeCallbacks(push)
+                web.stopLoading()
+                web.webViewClient = WebViewClient()
+                root.removeView(box)
+                web.destroy()
+            }
+        }
+    }
+
+    private val JUNK_EXT = Regex("\\.(png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf|css)(\\?|$)")
+    private fun isJunk(url: String): Boolean {
+        val u = url.lowercase()
+        if (u.contains("doubleclick") || u.contains("googletagmanager") || u.contains("google-analytics") ||
+            u.contains("googlesyndication") || u.contains("adservice") || u.contains("facebook") ||
+            u.contains("scorecardresearch") || u.contains("hotjar") || u.contains("amplitude")
+        ) return true
+        return JUNK_EXT.containsMatchIn(u)
+    }
+
+    private fun empty() = WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+    private fun prefs(c: Context) = c.getSharedPreferences("liveresolve", Context.MODE_PRIVATE)
+    private fun persist(c: Context, page: String, url: String) {
+        runCatching { prefs(c).edit().putString("u_$page", url).putLong("t_$page", System.currentTimeMillis()).apply() }
+    }
+    private fun diskGood(c: Context, page: String): String? {
+        val p = prefs(c)
+        val u = p.getString("u_$page", null) ?: return null
+        return if (System.currentTimeMillis() - p.getLong("t_$page", 0L) < DISK_MS) u else null
+    }
+}

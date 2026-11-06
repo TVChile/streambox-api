@@ -350,6 +350,15 @@ class PlayerActivity : ComponentActivity() {
                     ?: throw Exception("No se pudo abrir la señal (solo se ve desde Chile)")
                 return Link(m, true, Mega.headers(), Mega.UA)
             }
+            // page:<url>: canal cuyo m3u8 cambia de servidor; se busca el actual en el equipo (LiveResolve.kt)
+            if (LiveResolve.isPage(u)) {
+                ui.post { showStatus("Conectando con ${req.optString("name").ifEmpty { "el canal" }}…") }
+                val fresh = megaFresh
+                megaFresh = false
+                val m = runBlocking { LiveResolve.resolve(this@PlayerActivity, LiveResolve.pageOf(u), fresh) }
+                    ?: throw Exception("No se pudo abrir la señal del canal")
+                return Link(m, true, emptyMap(), LiveResolve.UA)
+            }
             // Cabeceras y UA opcionales (p. ej. Mega/Mediastream: Referer propio y UA de navegador)
             val dh = mutableMapOf<String, String>()
             req.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> dh[k] = h.getString(k) } }
@@ -674,9 +683,8 @@ class PlayerActivity : ComponentActivity() {
             }
             return
         }
-        // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo con la página
-        // (hasta 3 veces cada 10 min, para no recargarla en bucle)
-        if (Mega.isMega(req.optString("directUrl")) && megaRetry()) {
+        // Mega / page: el enlace en vivo pudo vencer o cambiar de servidor: se saca uno nuevo (hasta 3 veces/10 min)
+        if ((Mega.isMega(req.optString("directUrl")) || LiveResolve.isPage(req.optString("directUrl"))) && megaRetry()) {
             megaFresh = true
             showStatus("Reconectando…")
             load()

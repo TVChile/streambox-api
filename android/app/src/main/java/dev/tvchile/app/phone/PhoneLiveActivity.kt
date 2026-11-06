@@ -31,6 +31,7 @@ import dev.tvchile.app.tv.PlayLauncher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import dev.tvchile.app.Mega
+import dev.tvchile.app.LiveResolve
 import android.os.SystemClock
 
 // "En vivo" en el celular (1.9.32+, pedido del usuario con foto de referencia, con nuestro diseño): el canal suena
@@ -71,12 +72,14 @@ class PhoneLiveActivity : ComponentActivity() {
         findViewById<View>(R.id.full).setOnClickListener { playing?.let { PlayLauncher.playLive(this, it) } }
         LiveAudio.active = true // las barritas siempre se ven en el celular
         prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) } // Mega: adelantar el token
+        prefs.getString("pageLast", null)?.let { LiveResolve.prefetch(this, it) }
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneLiveActivity)
             all = try { Api.live() } catch (e: Exception) { emptyList() }
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@PhoneLiveActivity, Mega.idOf(it.url)) }
+            all.firstOrNull { LiveResolve.isPage(it.url) }?.let { LiveResolve.prefetch(this@PhoneLiveActivity, LiveResolve.pageOf(it.url)) }
             if (all.isEmpty()) {
                 findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
                 return@launch
@@ -112,7 +115,7 @@ class PhoneLiveActivity : ComponentActivity() {
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
                         // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
                         val ch = playing
-                        if (ch != null && Mega.isMega(ch.url) && megaRetry()) { play(ch, fresh = true); return }
+                        if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
                         findViewById<View>(R.id.videoLoading).visibility = View.GONE
                         findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo reproducir ${playing?.name ?: "este canal"}.\nElige otro."; visibility = View.VISIBLE }
                     }
@@ -132,20 +135,25 @@ class PhoneLiveActivity : ComponentActivity() {
         findViewById<TextView>(R.id.heroDesc).text = ch.description ?: "Canal en directo · ${ch.category} · ${slot(nowHour)}"
         val p = ensurePlayer()
         megaJob?.cancel(); megaJob = null
-        if (Mega.isMega(ch.url)) {
-            prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
-            // El enlace con token se saca aquí, en el equipo (unos segundos)
+        if (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) {
+            if (Mega.isMega(ch.url)) prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
+            else prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
+            // El enlace se saca aquí, en el equipo (unos segundos)
             p.stop()
             findViewById<View>(R.id.videoLoading).visibility = View.VISIBLE
             megaJob = lifecycleScope.launch {
-                val u = Mega.resolve(this@PhoneLiveActivity, Mega.idOf(ch.url), fresh)
+                val u = if (Mega.isMega(ch.url)) Mega.resolve(this@PhoneLiveActivity, Mega.idOf(ch.url), fresh)
+                        else LiveResolve.resolve(this@PhoneLiveActivity, LiveResolve.pageOf(ch.url), fresh)
                 if (playing !== ch || isFinishing) return@launch
                 if (u == null) {
                     findViewById<View>(R.id.videoLoading).visibility = View.GONE
-                    findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo abrir ${ch.name}\n(solo se ve desde Chile)."; visibility = View.VISIBLE }
+                    val msg = if (Mega.isMega(ch.url)) "No se pudo abrir ${ch.name}\n(solo se ve desde Chile)." else "No se pudo abrir ${ch.name}."
+                    findViewById<TextView>(R.id.videoMsg).apply { text = msg; visibility = View.VISIBLE }
                     return@launch
                 }
-                start(p, u, Mega.UA, Mega.headers())
+                val ua = if (Mega.isMega(ch.url)) Mega.UA else LiveResolve.UA
+                val hdr = if (Mega.isMega(ch.url)) Mega.headers() else emptyMap()
+                start(p, u, ua, hdr)
             }
         } else start(p, ch.url, UA, emptyMap())
         for ((c, v) in rows) paint(v, c.id == ch.id)

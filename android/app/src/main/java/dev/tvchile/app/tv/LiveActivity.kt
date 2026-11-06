@@ -36,6 +36,7 @@ import dev.tvchile.app.phone.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import dev.tvchile.app.Mega
+import dev.tvchile.app.LiveResolve
 import android.os.SystemClock
 
 // "En vivo" en la TV (1.9.20+, pedido del usuario): el canal suena SIEMPRE de fondo, a pantalla completa y con la imagen
@@ -98,6 +99,7 @@ class LiveActivity : FragmentActivity() {
         // Mega: si la última vez quedó un canal de Mega, empezar a sacar su token YA, en paralelo a cargar la
         // lista (si la app abre directo en ese canal, al autoabrirse el token suele estar listo)
         prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) }
+        prefs.getString("pageLast", null)?.let { LiveResolve.prefetch(this, it) }
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
         list.setHasFixedSize(true); list.setItemViewCacheSize(8) // (1.9.54, rendimiento) filas listas para volver sin rearmarlas
@@ -123,6 +125,7 @@ class LiveActivity : FragmentActivity() {
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) }
+            all.firstOrNull { LiveResolve.isPage(it.url) }?.let { LiveResolve.prefetch(this@LiveActivity, LiveResolve.pageOf(it.url)) }
             loading.visibility = View.GONE
             if (all.isEmpty()) {
                 findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
@@ -263,7 +266,7 @@ class LiveActivity : FragmentActivity() {
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
                         // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
                         val ch = playing
-                        if (ch != null && Mega.isMega(ch.url) && megaRetry()) { play(ch, fresh = true); return }
+                        if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
                         status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
                         showGuide(true)
                     }
@@ -286,20 +289,26 @@ class LiveActivity : FragmentActivity() {
         findViewById<View>(R.id.liveStatus).visibility = View.GONE
         val p = ensurePlayer()
         megaJob?.cancel(); megaJob = null
-        if (Mega.isMega(ch.url)) {
-            prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
-            // El enlace con token se saca aquí, en el equipo (unos segundos): mientras, se calla el canal anterior
+        if (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) {
+            if (Mega.isMega(ch.url)) prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
+            else prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
+            // El enlace se saca aquí, en el equipo (unos segundos): mientras, se calla el canal anterior
             p.stop()
             status("Conectando con ${ch.name}…")
             megaJob = lifecycleScope.launch {
-                val u = Mega.resolve(this@LiveActivity, Mega.idOf(ch.url), fresh)
+                val u = if (Mega.isMega(ch.url)) Mega.resolve(this@LiveActivity, Mega.idOf(ch.url), fresh)
+                        else LiveResolve.resolve(this@LiveActivity, LiveResolve.pageOf(ch.url), fresh)
                 if (playing !== ch || isFinishing) return@launch
                 if (u == null) {
-                    status("No se pudo abrir ${ch.name} (solo se ve desde Chile). Elige otro.")
+                    val msg = if (Mega.isMega(ch.url)) "No se pudo abrir ${ch.name} (solo se ve desde Chile). Elige otro."
+                              else "No se pudo abrir ${ch.name}. Elige otro."
+                    status(msg)
                     if (guide.visibility != View.VISIBLE) showGuide(true)
                     return@launch
                 }
-                start(p, u, Mega.UA, Mega.headers())
+                val ua = if (Mega.isMega(ch.url)) Mega.UA else LiveResolve.UA
+                val hdr = if (Mega.isMega(ch.url)) Mega.headers() else emptyMap()
+                start(p, u, ua, hdr)
             }
         } else start(p, ch.url, UA, emptyMap())
         refreshRows()
@@ -327,7 +336,10 @@ class LiveActivity : FragmentActivity() {
     }
 
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
-    private val megaPre = Runnable { megaPending?.let { Mega.prefetch(this, Mega.idOf(it.url)) } }
+    private val megaPre = Runnable { megaPending?.let { ch ->
+        if (Mega.isMega(ch.url)) Mega.prefetch(this, Mega.idOf(ch.url))
+        else if (LiveResolve.isPage(ch.url)) LiveResolve.prefetch(this, LiveResolve.pageOf(ch.url))
+    } }
     private var megaPending: Api.Channel? = null
     private fun megaPrefetch(ch: Api.Channel) { megaPending = ch; ui.removeCallbacks(megaPre); ui.postDelayed(megaPre, 300) }
 
@@ -561,7 +573,7 @@ class LiveActivity : FragmentActivity() {
         val old = recSel; recSel = n
         box.getChildAt(old)?.let { styleRec(it, false) }
         box.getChildAt(n)?.let { styleRec(it, true) }
-        recentList.getOrNull(n)?.let { if (Mega.isMega(it.url)) megaPrefetch(it) else ui.removeCallbacks(megaPre) }
+        recentList.getOrNull(n)?.let { if (Mega.isMega(it.url) || LiveResolve.isPage(it.url)) megaPrefetch(it) else ui.removeCallbacks(megaPre) }
         scrollRec()
         touchOverlay()
     }
@@ -692,7 +704,7 @@ class LiveActivity : FragmentActivity() {
 
     private fun paintHero(ch: Api.Channel, idx: Int) {
         // Mega: si el canal queda marcado, su enlace se saca de una vez (al tocarlo ya está listo)
-        if (Mega.isMega(ch.url) && ch !== playing) megaPrefetch(ch) else ui.removeCallbacks(megaPre)
+        if ((Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && ch !== playing) megaPrefetch(ch) else ui.removeCallbacks(megaPre)
         heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
         // Imagen de fondo del canal (subida desde /tv): se muestra cuando no hay imagen del programa (EPG)
         when {
