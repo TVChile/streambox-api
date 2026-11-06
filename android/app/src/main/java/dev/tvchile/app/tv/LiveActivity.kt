@@ -186,19 +186,27 @@ class LiveActivity : FragmentActivity() {
         val n = list.adapter?.itemCount ?: 0
         val now = android.os.SystemClock.uptimeMillis()
         val edge = (k == KeyEvent.KEYCODE_DPAD_UP && selected == 0) || (k == KeyEvent.KEYCODE_DPAD_DOWN && selected == n - 1)
+        // Recién dio la vuelta y el foco todavía va en camino: no se cuenta como borde otra vez
+        if (now - wrapAt < 250) return true
         if (!edge) {
             // Bajando o subiendo seguido (tecla mantenida o toques rápidos), la lista se mueve al instante en vez de con
             // animación: así nunca se queda atrás del foco (1.9.54, pedido del usuario: navegar la guía muy rápido)
             (list.layoutManager as? CenterLayoutManager)?.instant = e.repeatCount > 0 || now - lastNavAt < 250
-            lastNavAt = now; return false
+            edgeAt = 0L; lastNavAt = now; return false
         }
-        if (e.repeatCount > 0) return true
-        if (now - lastNavAt < 450) return true // venía rápido (tecla mantenida o toques seguidos): se frena en el borde
-        // Da la vuelta al instante, sin esperar (1.9.57, pedido del usuario: ya no se espera un segundo toque)
-        lastNavAt = now
+        // Con la tecla mantenida o toques seguidos, en el borde hay una pausa leve (0,5 s) y después da la vuelta y sigue
+        // (código para la 1.9.59, pedido del usuario: manteniendo la tecla también tiene que dar la vuelta)
+        if (e.repeatCount > 0 || now - lastNavAt < 450) {
+            if (edgeAt == 0L) edgeAt = now
+            if (now - edgeAt < 500) return true
+        }
+        // Un toque suelto da la vuelta al instante, sin esperar (1.9.57, pedido del usuario)
+        edgeAt = 0L; lastNavAt = now; wrapAt = now
         if (n > 1) focusSelected(0, if (k == KeyEvent.KEYCODE_DPAD_UP) n - 1 else 0)
         return true
     }
+    private var edgeAt = 0L
+    private var wrapAt = 0L
 
     // Botón GUÍA del control con la guía abierta: lleva a las categorías; apretado de nuevo, vuelve al canal elegido
     // (1.9.57, pedido del usuario; reemplaza el "dos veces arriba en el primer canal" de la 1.9.52)
