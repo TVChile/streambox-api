@@ -19,6 +19,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -103,8 +104,10 @@ class PhoneLiveActivity : ComponentActivity() {
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
             .setLoadControl(DefaultLoadControl.Builder()
                 .setBufferDurationsMs(50000, 50000, 1000, 2000).build())
+            // ABR con estimación inicial baja: arranca bajo y sube solo, entre segmentos y sin pausa (1.9.72)
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(1_200_000L).build())
             .build().also { p ->
-                // Calidad fija (la mejor) y subtítulos apagados, como en la TV
+                // Subtítulos apagados; la calidad la maneja el reproductor solo (ABR), sube sin pausa
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                 p.addListener(object : Player.Listener {
@@ -180,24 +183,12 @@ class PhoneLiveActivity : ComponentActivity() {
 
     private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
-        // Arranque rápido en ~480p y sube solo, en pasos sin pausa: 720p a los 2,5 s y la máxima (fija) a los 5 s
-        capQuality(p, 854, 480)
-        video.removeCallbacks(raiseMid); video.removeCallbacks(raiseQ)
-        video.postDelayed(raiseMid, 2500); video.postDelayed(raiseQ, 5000)
+        // La calidad la sube el reproductor solo (ABR), sin pausa; no se fuerza ni se escalona a mano
         val item = MediaItem.Builder().setUri(url)
             .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
     }
 
-    private fun capQuality(p: ExoPlayer, w: Int, h: Int) {
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setForceHighestSupportedBitrate(false).setMaxVideoSize(w, h).build()
-    }
-    private val raiseMid = Runnable { player?.let { capQuality(it, 1280, 720) } }
-    private val raiseQ = Runnable {
-        player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
-            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setForceHighestSupportedBitrate(true).build() }
-    }
 
     private fun megaRetry(): Boolean {
         val now = SystemClock.elapsedRealtime()

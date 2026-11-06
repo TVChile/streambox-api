@@ -68,6 +68,12 @@
     <!-- La guía: aparece encima del video con un oscurecido para que se lea bien -->
     <!-- Fondo de la guía: negro, con una luz suave del canal (desenfocado) que asoma arriba a la derecha (LiveActivity.guideLight) -->
     <FrameLayout android:id="@+id/guide" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000">
+    <!-- Blur "falso" del canal detrás de la guía (1.9.72): una foto chiquita del cuadro (PixelCopy) estirada a pantalla
+         completa; se refresca cada ~1,5 s. Casi no gasta RAM (bitmap ~192x108) y NO es el desenfoque por cuadro que se
+         prohibió (RenderEffect/texture_view). -->
+    <ImageView android:id="@+id/guideBlur" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:contentDescription="@null"/>
+    <!-- Oscurecido encima del blur para que se lea bien (la luz suave arriba a la derecha la pone LiveActivity.guideLight) -->
+    <View android:id="@+id/guideScrim" android:layout_width="match_parent" android:layout_height="match_parent"/>
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:layout_marginStart="72dp">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="16dp">
             <FrameLayout android:layout_width="300dp" android:layout_height="169dp" android:background="@drawable/nv_himg" android:clipToOutline="true">

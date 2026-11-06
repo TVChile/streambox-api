@@ -1,6 +1,10 @@
 package dev.tvchile.app.tv
 
+import android.graphics.Bitmap
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,6 +31,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -109,6 +114,7 @@ class LiveActivity : FragmentActivity() {
         // Tocar el video (guía cerrada) muestra los canales recientes; tocar de nuevo los cierra
         video.setOnClickListener { if (guide.visibility != View.VISIBLE) { if (overlay) hideOverlay() else showOverlay() } }
         guideLight(true) // la guía empieza abierta: el canal asoma como luz suave arriba a la derecha
+        startBlur()
         clockTick.run()
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
@@ -240,7 +246,7 @@ class LiveActivity : FragmentActivity() {
     // Al volver a la app, el canal que suena queda enfocado y al centro (si la guía está abierta)
     override fun onResume() {
         super.onResume()
-        if (list.adapter != null && guide.visibility == View.VISIBLE) focusSelected(0)
+        if (list.adapter != null && guide.visibility == View.VISIBLE) { focusSelected(0); startBlur() }
     }
 
     // ---------- Reproductor en vivo ----------
@@ -255,6 +261,10 @@ class LiveActivity : FragmentActivity() {
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
             .setLoadControl(DefaultLoadControl.Builder()
                 .setBufferDurationsMs(50000, 50000, 1000, 2000).build())
+            // Estimación inicial baja: el reproductor arranca en una calidad baja (se ve enseguida) y SUBE SOLO a la
+            // mejor a medida que mide la conexión (ABR), entre segmentos y SIN PAUSA. Sin forzar la calidad a mano
+            // (forzarla a mitad vaciaba el búfer y hacía las micro pausas al subir, 1.9.72)
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(1_200_000L).build())
             .build().also { p ->
                 // Subtítulos apagados al empezar (como en el resto de la app); CC los activa
                 // Calidad fija: la mejor del canal desde el principio y sin cambiar nunca (pedido del usuario: se notaba el
@@ -339,29 +349,11 @@ class LiveActivity : FragmentActivity() {
 
     private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
-        // Arranque rápido en ~480p (se ve enseguida) y luego SUBE SOLO, en pasos y sin pausa (los cambios en vivo
-        // ocurren entre segmentos): 720p a los 2,5 s y a la máxima —y ahí fija— a los 5 s (pedido del usuario).
-        capQuality(p, 854, 480)
-        ui.removeCallbacks(raiseMid); ui.removeCallbacks(raiseQ)
-        ui.postDelayed(raiseMid, 2500)
-        ui.postDelayed(raiseQ, 5000)
+        // La calidad la maneja el reproductor solo (ABR, estimación inicial baja): arranca bajo y sube a la mejor
+        // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
         val item = MediaItem.Builder().setUri(url)
             .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
-    }
-
-    private fun capQuality(p: ExoPlayer, w: Int, h: Int) {
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-            .setForceHighestSupportedBitrate(false).setMaxVideoSize(w, h).build()
-    }
-
-    // Paso intermedio: sube a 720p
-    private val raiseMid = Runnable { player?.let { capQuality(it, 1280, 720) } }
-    // Paso final: sube a la máxima calidad y la deja fija (sin más cambios de ida y vuelta)
-    private val raiseQ = Runnable {
-        player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
-            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
-            .setForceHighestSupportedBitrate(true).build() }
     }
 
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
@@ -395,9 +387,10 @@ class LiveActivity : FragmentActivity() {
     // fondo negro con un degradado redondo que deja ver un poco del video en esa esquina (sin desenfoque desde la 1.9.53).
     private fun guideLight(show: Boolean) {
         if (show) {
-            guide.post {
+            val scrim = findViewById<View>(R.id.guideScrim)
+            scrim.post {
                 val w = guide.width.toFloat(); val h = guide.height.toFloat()
-                guide.background = GradientDrawable().apply {
+                scrim.background = GradientDrawable().apply {
                     gradientType = GradientDrawable.RADIAL_GRADIENT
                     setGradientCenter(0.80f, 0.20f)
                     // 1.9.32: aún más sutil (pedido del usuario): el negro tarda más en transparentar (paso largo y
@@ -411,6 +404,32 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
+    // Blur "falso" del canal detrás de la guía: una foto CHICA del cuadro (PixelCopy, 192x108) estirada a pantalla
+    // completa (el estirado la hace borrosa), refrescada cada 1,5 s. ~80 KB de RAM, un copiado barato cada 1,5 s; NO
+    // es el desenfoque por cuadro prohibido (RenderEffect/texture_view). Pedido del usuario (1.9.72).
+    private var blurBmp: Bitmap? = null
+    private val blurRun = Runnable { captureBlur() }
+    private fun startBlur() { if (Build.VERSION.SDK_INT >= 24) { ui.removeCallbacks(blurRun); ui.post(blurRun) } }
+    private fun stopBlur() {
+        ui.removeCallbacks(blurRun)
+        findViewById<ImageView>(R.id.guideBlur).setImageDrawable(null)
+    }
+    private fun captureBlur() {
+        if (Build.VERSION.SDK_INT < 24 || guide.visibility != View.VISIBLE) return
+        val sv = video.videoSurfaceView as? SurfaceView
+        val p = player
+        if (sv != null && sv.width > 0 && sv.height > 0 && p != null && p.isPlaying) {
+            val bmp = blurBmp ?: Bitmap.createBitmap(192, 108, Bitmap.Config.ARGB_8888).also { blurBmp = it }
+            try {
+                PixelCopy.request(sv, bmp, { res ->
+                    if (res == PixelCopy.SUCCESS && guide.visibility == View.VISIBLE)
+                        findViewById<ImageView>(R.id.guideBlur).setImageBitmap(bmp)
+                }, ui)
+            } catch (_: Exception) {}
+        }
+        ui.removeCallbacks(blurRun); ui.postDelayed(blurRun, 1500)
+    }
+
     // Las barritas solo miden el sonido mientras se ven (guía abierta). La calidad del video NO se cambia al abrir o
     // cerrar la guía: se notaba el salto de imagen y el sonido se cortaba unos segundos (el usuario lo rechazó, 1.9.26)
     private fun lowRes(on: Boolean) { LiveAudio.active = on }
@@ -420,6 +439,7 @@ class LiveActivity : FragmentActivity() {
         lowRes(show)
         guideLight(show)
         guide.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) startBlur() else stopBlur()
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
             ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).apply { animate().cancel(); visibility = View.GONE }
@@ -684,11 +704,12 @@ class LiveActivity : FragmentActivity() {
     }
 
     override fun onStart() { super.onStart(); player?.playWhenReady = true }
-    override fun onStop() { super.onStop(); player?.pause() }
+    override fun onStop() { super.onStop(); player?.pause(); stopBlur() }
     override fun onDestroy() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
         player?.release(); player = null
+        blurBmp = null
     }
 
     // Sin degradado bajo AHORA / A CONTINUACIÓN (1.9.48, el usuario lo quitó)
