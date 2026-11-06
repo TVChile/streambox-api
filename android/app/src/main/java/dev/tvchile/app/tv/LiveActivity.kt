@@ -403,22 +403,26 @@ class LiveActivity : FragmentActivity() {
         val r = dp(16).toFloat()
         recentList.forEachIndexed { i, ch ->
             val on = i == recSel
+            // Como la foto: logo arriba y nombre abajo (el de "Guía de TV", centrado); fondo gris oscuro algo transparente,
+            // el marcado gris más claro
             val tile = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-                background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xF23E3E42.toInt() else 0xEB1C1C1E.toInt()) }
+                orientation = LinearLayout.VERTICAL
+                gravity = if (ch == null) Gravity.CENTER else Gravity.CENTER_HORIZONTAL or Gravity.TOP
+                if (ch != null) setPadding(0, dp(10), 0, 0)
+                background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xF242403E.toInt() else 0xE01E1E1E.toInt()) }
             }
             if (ch == null) {
-                tile.addView(ImageView(this).apply { setImageResource(R.drawable.ic_guide_list) }, LinearLayout.LayoutParams(dp(58), dp(48)))
+                tile.addView(ImageView(this).apply { setImageResource(R.drawable.ic_guide_list) }, LinearLayout.LayoutParams(dp(60), dp(50)).apply { bottomMargin = dp(6) })
             } else {
                 val logoBox = android.widget.FrameLayout(this).apply {
-                    clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0x00000000) }
+                    clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(0x00000000) }
                 }
                 if (ch.logo != null) {
                     val logo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
                     Glide.with(this).load(ch.logo).override(dp(92), dp(92)).fitCenter().into(logo)
                     logoBox.addView(logo, android.widget.FrameLayout.LayoutParams(-1, -1))
                 } else {
-                    logoBox.background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(colorFor(ch)) }
+                    logoBox.background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(colorFor(ch)) }
                     logoBox.addView(TextView(this).apply {
                         text = initials(ch.name); gravity = Gravity.CENTER; textSize = 30f; setTextColor(0xFFFFFFFF.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
                     }, android.widget.FrameLayout.LayoutParams(-1, -1))
@@ -426,12 +430,12 @@ class LiveActivity : FragmentActivity() {
                 tile.addView(logoBox, LinearLayout.LayoutParams(dp(92), dp(92)))
             }
             tile.addView(TextView(this).apply {
-                text = ch?.name ?: "Guía de TV"; textSize = 17f; setTextColor(0xFFF2F2F2.toInt()); gravity = Gravity.CENTER
-                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8), dp(10), dp(8), 0)
+                text = ch?.name ?: "Guía de TV"; textSize = 18f; setTextColor(0xFFF4F4F4.toInt()); gravity = Gravity.CENTER
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8), dp(if (ch == null) 0 else 8), dp(8), 0)
             }, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Táctil: el primer toque marca, el segundo reproduce (como en la guía)
             tile.setOnClickListener { if (i != recSel) { recSel = i; buildRecents(); touchOverlay() } else activateRec() }
-            box.addView(tile, LinearLayout.LayoutParams(if (on) dp(162) else dp(150), if (on) dp(148) else dp(136)).apply { marginEnd = dp(8) })
+            box.addView(tile, LinearLayout.LayoutParams(if (on) dp(160) else dp(150), if (on) dp(146) else dp(138)).apply { marginEnd = dp(5) })
         }
         // El marcado queda siempre al inicio, alineado con la franja de arriba (72 dp); los anteriores se asoman a la izquierda
         val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)

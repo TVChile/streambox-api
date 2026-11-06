@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Ícono de "Guía de TV": tres filas, cada una con un cuadrito y una barra -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="48dp" android:height="40dp" android:viewportWidth="48" android:viewportHeight="40">
-    <path android:fillColor="#FFFFFF" android:pathData="M0,0h12v11h-12z M15,0h33v11h-33z M0,14.5h12v11h-12z M15,14.5h33v11h-33z M0,29h12v11h-12z M15,29h33v11h-33z"/>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="60dp" android:height="50dp" android:viewportWidth="60" android:viewportHeight="50">
+    <path android:fillColor="#FFFFFF" android:pathData="M0,0h17v14h-17z M20,0h40v14h-40z M0,18h17v14h-17z M20,18h40v14h-40z M0,36h17v14h-17z M20,36h40v14h-40z"/>
 </vector>
