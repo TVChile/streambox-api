@@ -351,7 +351,7 @@ class LiveActivity : FragmentActivity() {
         val ids = prefs.getString("recent", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
         // El canal que suena no va en la fila (ya está en la franja de arriba; pedido del usuario)
         val chans = ids.mapNotNull { id -> all.firstOrNull { it.id == id } }.filter { it.id != cur.id }.take(10)
-        recentList = chans + listOf<Api.Channel?>(null)
+        recentList = listOf<Api.Channel?>(null) + chans // "Guía de TV" primero (como la foto de referencia)
         recSel = 0
         overlay = true
         val z = findViewById<View>(R.id.zap)
@@ -396,51 +396,45 @@ class LiveActivity : FragmentActivity() {
         }.start()
     }
 
+    // Fila de abajo como la foto de referencia del usuario (1.9.41): "Guía de TV" primero y cada canal en un recuadro
+    // del mismo tamaño, con su logo grande y el nombre debajo; el marcado, más claro y un poco más grande
     private fun buildRecents() {
         val box = findViewById<LinearLayout>(R.id.recents); box.removeAllViews()
-        val r = dp(14).toFloat()
+        val r = dp(16).toFloat()
         recentList.forEachIndexed { i, ch ->
             val on = i == recSel
-            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.BOTTOM }
-            if (on && ch != null) col.addView(TextView(this).apply {
-                text = ch.name; textSize = 21f; setTextColor(0xFFFFFFFF.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
-                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setShadowLayer(8f, 0f, 2f, 0xB3000000.toInt())
-                setPadding(dp(2), 0, 0, dp(6))
-            }, LinearLayout.LayoutParams(dp(267), LinearLayout.LayoutParams.WRAP_CONTENT))
-            val tile = android.widget.FrameLayout(this).apply {
-                background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFF262626.toInt() else 0xFF1A1A1A.toInt()) }
-                clipToOutline = true
-                if (on) foreground = GradientDrawable().apply { cornerRadius = r; setStroke(dp(3), 0xFFFFFFFF.toInt()) }
+            val tile = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+                background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xF23E3E42.toInt() else 0xEB1C1C1E.toInt()) }
             }
             if (ch == null) {
-                tile.addView(TextView(this).apply {
-                    text = "☰\nVer guía"; gravity = Gravity.CENTER; textSize = 19f; setTextColor(0xFFE6E6E6.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
-                }, android.widget.FrameLayout.LayoutParams(-1, -1))
+                tile.addView(ImageView(this).apply { setImageResource(R.drawable.ic_guide_list) }, LinearLayout.LayoutParams(dp(58), dp(48)))
             } else {
-                // Imagen de fondo del canal marcado, desenfocada (se baja chiquita y se agranda: desenfoque sin costo)
-                if (on && ch.image != null) {
-                    val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-                    if (android.os.Build.VERSION.SDK_INT >= 31) img.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(14f, 14f, android.graphics.Shader.TileMode.CLAMP))
-                    Glide.with(this).load(ch.image).override(48, 27).centerCrop().into(img)
-                    tile.addView(img, android.widget.FrameLayout.LayoutParams(-1, -1))
-                    tile.addView(View(this).apply { setBackgroundColor(0x59000000) }, android.widget.FrameLayout.LayoutParams(-1, -1))
+                val logoBox = android.widget.FrameLayout(this).apply {
+                    clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0x00000000) }
                 }
-                val lw = if (on) dp(160) else dp(96); val lh = if (on) dp(88) else dp(60)
                 if (ch.logo != null) {
                     val logo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-                    Glide.with(this).load(ch.logo).override(lw, lh).fitCenter().into(logo)
-                    tile.addView(logo, android.widget.FrameLayout.LayoutParams(lw, lh, Gravity.CENTER))
-                } else tile.addView(TextView(this).apply {
-                    text = initials(ch.name); gravity = Gravity.CENTER; textSize = if (on) 40f else 27f; setTextColor(colorFor(ch)); setTypeface(typeface, android.graphics.Typeface.BOLD)
-                }, android.widget.FrameLayout.LayoutParams(-1, -1))
+                    Glide.with(this).load(ch.logo).override(dp(92), dp(92)).fitCenter().into(logo)
+                    logoBox.addView(logo, android.widget.FrameLayout.LayoutParams(-1, -1))
+                } else {
+                    logoBox.background = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(colorFor(ch)) }
+                    logoBox.addView(TextView(this).apply {
+                        text = initials(ch.name); gravity = Gravity.CENTER; textSize = 30f; setTextColor(0xFFFFFFFF.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    }, android.widget.FrameLayout.LayoutParams(-1, -1))
+                }
+                tile.addView(logoBox, LinearLayout.LayoutParams(dp(92), dp(92)))
             }
-            col.addView(tile, LinearLayout.LayoutParams(if (on) dp(267) else dp(142), if (on) dp(150) else dp(108)))
+            tile.addView(TextView(this).apply {
+                text = ch?.name ?: "Guía de TV"; textSize = 17f; setTextColor(0xFFF2F2F2.toInt()); gravity = Gravity.CENTER
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8), dp(10), dp(8), 0)
+            }, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Táctil: el primer toque marca, el segundo reproduce (como en la guía)
             tile.setOnClickListener { if (i != recSel) { recSel = i; buildRecents(); touchOverlay() } else activateRec() }
-            box.addView(col, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(14) })
+            box.addView(tile, LinearLayout.LayoutParams(if (on) dp(162) else dp(150), if (on) dp(148) else dp(136)).apply { marginEnd = dp(8) })
         }
-        val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)
         // El marcado queda siempre al inicio, alineado con la franja de arriba (72 dp); los anteriores se asoman a la izquierda
+        val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)
         box.setPadding(dp(72), dp(4), resources.displayMetrics.widthPixels, dp(4))
         box.post { box.getChildAt(recSel)?.let { sc.smoothScrollTo((it.left - dp(72)).coerceAtLeast(0), 0) } }
     }
