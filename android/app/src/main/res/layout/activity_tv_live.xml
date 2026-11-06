@@ -94,10 +94,11 @@
             <View android:layout_width="10dp" android:layout_height="1dp"/>
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="31" android:text="A CONTINUACIÓN" android:textColor="#FFFFFF" android:textSize="18sp" android:includeFontPadding="false" android:textStyle="bold" android:paddingStart="14dp"/>
         </LinearLayout>
-        <!-- La lista, sin degradado bajo AHORA / A CONTINUACIÓN (1.9.48, el usuario lo quitó) -->
+        <!-- La lista, sin degradado bajo AHORA / A CONTINUACIÓN (1.9.48, el usuario lo quitó). Poco espacio libre al final
+             de la lista: 6 dp (antes 24; el usuario vio que quedaba mucho espacio abajo) -->
         <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
             <androidx.recyclerview.widget.RecyclerView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent"
-            android:clipToPadding="false" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="2dp" android:paddingBottom="24dp" android:overScrollMode="never"/>
+            android:clipToPadding="false" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="2dp" android:paddingBottom="6dp" android:overScrollMode="never"/>
         </FrameLayout>
     </LinearLayout>
 
