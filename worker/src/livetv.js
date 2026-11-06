@@ -50,19 +50,25 @@ export async function liveList(c) {
 // Dirección de la imagen de fondo del canal (o null). Lleva la versión: al subir otra, cambia y los equipos la bajan
 const imagePath = (r) => (r.image_ver ? `/v1/live/img/${r.id}?v=${r.image_ver}` : null);
 
-// GET /v1/live/img/:id: la imagen de fondo de un canal (en memoria hasta 40 imágenes, ~100 KB cada una)
+// GET /v1/live/img/:id?v=…: la imagen de fondo de un canal (en memoria hasta 40 imágenes, ~100 KB cada una).
+// La memoria es de cada instancia del Worker: si se pide una versión distinta a la guardada (se subió otra imagen
+// desde otra instancia), se vuelve a leer de D1. Antes se entregaba la vieja con la dirección nueva y quedaba en la
+// caché del equipo un año (el usuario cambiaba la imagen y seguía la anterior). Solo se guarda en caché larga si la
+// versión pedida es la que hay en D1.
 const imgMemo = new Map();
-export async function liveImage(c, id) {
+export async function liveImage(c, id, ver = 0) {
   let img = imgMemo.get(id);
-  if (!img) {
+  if (!img || (ver && img.updated !== ver)) {
     const row = await c.db.prepare('SELECT type, data, updated FROM live_images WHERE id = ?').bind(id).first();
-    if (!row) return new Response('Sin imagen', { status: 404 });
+    if (!row) { imgMemo.delete(id); return new Response('Sin imagen', { status: 404, headers: { 'Cache-Control': 'no-store' } }); }
     const bin = Uint8Array.from(atob(row.data), (ch) => ch.charCodeAt(0));
-    img = { type: row.type, bin, updated: row.updated };
+    img = { type: row.type, bin, updated: Number(row.updated) };
+    imgMemo.delete(id);
     if (imgMemo.size >= 40) imgMemo.delete(imgMemo.keys().next().value);
     imgMemo.set(id, img);
   }
-  return new Response(img.bin, { headers: { 'Content-Type': img.type, 'Cache-Control': 'public, max-age=31536000, immutable', 'Access-Control-Allow-Origin': '*' } });
+  const exact = ver && img.updated === ver;
+  return new Response(img.bin, { headers: { 'Content-Type': img.type, 'Cache-Control': exact ? 'public, max-age=31536000, immutable' : 'no-cache', 'Access-Control-Allow-Origin': '*' } });
 }
 
 const clean = (s, max = 200) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);

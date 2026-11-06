@@ -175,7 +175,7 @@ async function route(req, c) {
   if (path === '/v1/live') return json(await liveList(c), 200, 60);
   // Imagen de fondo de un canal en vivo (subida desde /tv). Se guarda un año en la caché del equipo (lleva versión)
   const liveImg = /^\/v1\/live\/img\/(\d+)$/.exec(path);
-  if (liveImg) return liveImage(c, Number(liveImg[1]));
+  if (liveImg) return liveImage(c, Number(liveImg[1]), Number(url.searchParams.get('v')) || 0);
 
   if (path === '/v1/mifuente') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
