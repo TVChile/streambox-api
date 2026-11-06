@@ -365,14 +365,23 @@ class LiveActivity : FragmentActivity() {
         player?.release(); player = null
     }
 
-    // El degradado nunca tapa al canal enfocado (1.9.34): solo se ve si hay canales escondidos arriba (la lista bajó
-    // más que un poco) y el canal elegido queda por debajo del degradado. Con el primer canal arriba, no se ve
+    // Degradado bajo los títulos (1.9.35): se ve siempre que el canal enfocado NO esté arriba del todo (desde el canal 2,
+    // aunque la lista no se haya movido), y nunca lo tapa. Entra y sale con un fundido suave
+    private var fadeOn: Boolean? = null
     private fun updateFade() {
         val fade = findViewById<View>(R.id.listFade)
-        val scrolled = list.computeVerticalScrollOffset() > dp(30)
-        val sel = list.findViewHolderForAdapterPosition(selected)?.itemView
-        val clear = sel == null || sel.top >= fade.height.coerceAtLeast(dp(22))
-        fade.visibility = if (scrolled && clear) View.VISIBLE else View.GONE
+        val sel = list.findViewHolderForAdapterPosition(selected)?.itemView ?: return
+        val show = sel.top >= dp(22)
+        if (show == fadeOn) return
+        fadeOn = show
+        fade.animate().cancel()
+        if (show) {
+            if (fade.visibility != View.VISIBLE) { fade.alpha = 0f; fade.visibility = View.VISIBLE }
+            fade.animate().alpha(1f).setDuration(320).setInterpolator(android.view.animation.DecelerateInterpolator()).withEndAction(null).start()
+        } else {
+            fade.animate().alpha(0f).setDuration(220).setInterpolator(android.view.animation.AccelerateInterpolator())
+                .withEndAction { fade.visibility = View.GONE }.start()
+        }
     }
 
     private fun isInside(v: View, parent: View): Boolean {
