@@ -302,6 +302,8 @@ Endpoints confirmados (de `player-5.0.1.min.js` desofuscado): prod `serviceApi =
 
 **Falta probarlo en el equipo desde Chile** (la sesión está fuera de Chile: el CDN del m3u8 da 403 GEO, no se puede verificar la reproducción aquí; el token SÍ se obtuvo). Si el m3u8 que armamos no reprodujera igual, la app cae sola a la ventana web (respaldo).
 
+**1.9.64 (code 104) — arranque del video en vivo más rápido (el usuario, tras la 1.9.63: "sigue siendo lento"; aclaró que TODOS los canales tardan 4–8 s, no solo Mega):** la demora no era el token de Mega (ya instantáneo) sino el arranque de ExoPlayer en vivo. Se bajó solo el **umbral de arranque** (`DefaultLoadControl.setBufferDurationsMs(50000, 50000, 1000, 2000)`: empieza con ~1 s guardado en vez de 2,5 s; afterRebuffer 2 s en vez de 5 s) en `LiveActivity` y `PhoneLiveActivity`. **NO se achicó el búfer protector** (min/máx siguen en 50 s: rechazado en la 1.9.26) ni la calidad (sigue `setForceHighestSupportedBitrate`, sin saltos). Si aún es lento, el costo restante es arrancar en calidad menor y subir (salto de imagen que el usuario no quería): decisión suya.
+
 **Pendiente:**
 - **Agregar el canal en `/tv`** (nombre "Mega 2", enlace `mega:631a1d95d3d77c082535e614`) si el usuario no lo hizo. Las apps viejas (≤1.9.59) no lo pueden reproducir (dirán "No se pudo reproducir").
 - **Probar en el equipo, desde Chile, una reproducción larga** (≥30 min): ver si el token vence y si la re-resolución automática la sostiene sin que se note mucho.
