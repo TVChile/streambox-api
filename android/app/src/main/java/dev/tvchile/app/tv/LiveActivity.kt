@@ -408,11 +408,10 @@ class LiveActivity : FragmentActivity() {
     // Blur "falso" del canal detrás de la guía: una foto CHICA del cuadro (PixelCopy, 192x108) estirada a pantalla
     // completa (el estirado la hace borrosa), refrescada cada 1,5 s. ~80 KB de RAM, un copiado barato cada 1,5 s; NO
     // es el desenfoque por cuadro prohibido (RenderEffect/texture_view). Pedido del usuario (1.9.72).
-    // 1.9.73: foto DIMINUTA (32x18): estirada a pantalla completa queda como manchas de color suaves (no se reconoce
-    // la imagen). Dos bitmaps que se alternan y cada foto nueva se FUNDE con la anterior en 1 s (TransitionDrawable),
-    // así no se nota el cambio a saltos. ~5 KB de RAM.
-    private val blurBmps = arrayOfNulls<Bitmap>(2)
-    private var blurIdx = 0
+    // Blur falso: foto DIMINUTA (32x18) del cuadro, estirada con suavizado (manchas de color). Cada 3 s se toma una
+    // nueva y aparece encima de la anterior en 0,8 s (la vieja queda entera: sin parpadeo ni fundido a negro).
+    // 1.9.75 (pedido del usuario, "reduce un poquito más"): antes cada 1,5 s y fundido de 1 s; ahora la capa se
+    // redibuja ~1/4 del tiempo. Una foto nueva por captura (~2 KB), sin copias extra.
     private var blurShown: android.graphics.drawable.Drawable? = null
     private val blurRun = Runnable { captureBlur() }
     private fun startBlur() { if (Build.VERSION.SDK_INT >= 24) { ui.removeCallbacks(blurRun); ui.post(blurRun) } }
@@ -426,29 +425,25 @@ class LiveActivity : FragmentActivity() {
         val sv = video.videoSurfaceView as? SurfaceView
         val p = player
         if (sv != null && sv.width > 0 && sv.height > 0 && p != null && p.isPlaying) {
-            val i = blurIdx
-            val bmp = blurBmps[i] ?: Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888).also { blurBmps[i] = it }
+            val bmp = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
             try {
                 PixelCopy.request(sv, bmp, { res ->
                     if (res == PixelCopy.SUCCESS && guide.visibility == View.VISIBLE) {
                         val iv = findViewById<ImageView>(R.id.guideBlur)
-                        // copia propia para el fundido (el bitmap de origen se reusa en 2 vueltas más)
-                        val next = android.graphics.drawable.BitmapDrawable(resources, bmp.copy(Bitmap.Config.ARGB_8888, false))
-                            .apply { isFilterBitmap = true } // estirado con suavizado: sin cuadritos
+                        val next = android.graphics.drawable.BitmapDrawable(resources, bmp).apply { isFilterBitmap = true }
                         val prev = blurShown
                         if (prev == null) iv.setImageDrawable(next)
                         else android.graphics.drawable.TransitionDrawable(arrayOf(prev, next)).apply {
-                            isCrossFadeEnabled = false // la vieja queda entera y la nueva aparece encima: nunca se ve el negro (1.9.74)
+                            isCrossFadeEnabled = false // la vieja queda entera y la nueva aparece encima: nunca se ve el negro
                             iv.setImageDrawable(this)
-                            startTransition(1000)
+                            startTransition(800)
                         }
                         blurShown = next
-                        blurIdx = 1 - i
                     }
                 }, ui)
             } catch (_: Exception) {}
         }
-        ui.removeCallbacks(blurRun); ui.postDelayed(blurRun, 1500)
+        ui.removeCallbacks(blurRun); ui.postDelayed(blurRun, 3000)
     }
 
     // Las barritas solo miden el sonido mientras se ven (guía abierta). La calidad del video NO se cambia al abrir o
@@ -730,7 +725,6 @@ class LiveActivity : FragmentActivity() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
         player?.release(); player = null
-        blurBmps[0] = null; blurBmps[1] = null
     }
 
     // Sin degradado bajo AHORA / A CONTINUACIÓN (1.9.48, el usuario lo quitó)

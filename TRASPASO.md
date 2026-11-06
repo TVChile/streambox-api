@@ -352,6 +352,9 @@ El usuario: el blur "se nota que son imágenes estáticas cambiando, no están u
 ### 06-11 (9): blur sin parpadeo ni fundido a negro (1.9.74, code 114)
 El usuario: el blur ya se ve bien, pero el fundido hacía parpadear una escena quieta y en una con movimiento hacía "fundido a negro". Causa: `TransitionDrawable` con `isCrossFadeEnabled = true` apaga la vieja mientras prende la nueva (a mitad, las dos al ~50 % y se ve el negro del fondo). Ahora `isCrossFadeEnabled = false`: la vieja queda entera y la nueva aparece encima en 1 s. No volver a `true`.
 
+### 06-11 (10): blur aún más liviano (1.9.75, code 115)
+El usuario preguntó cuánto consume y pidió "reduce un poquito más". Ahora: foto 32x18 **cada 3 s** (antes 1,5) y fundido de **0,8 s** (antes 1): la capa del fondo se redibuja ~1/4 del tiempo (antes ~2/3). Un bitmap nuevo por captura (~2 KB), sin el doble búfer ni la copia extra de la 1.9.73. Sigue `isCrossFadeEnabled = false`. Consumo: ~5 KB de RAM, 1 PixelCopy chico cada 3 s, 0 red/servidor, solo con la guía abierta.
+
 ### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".
