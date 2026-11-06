@@ -277,3 +277,36 @@ Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo
 - Pedido del usuario: la EPG se verá después, pero por defecto la parrilla debe mostrar bloques de 1 hora con el nombre del canal. Se implementó: la pantalla "En vivo" de la TV ahora tiene dos columnas (Ahora / A continuación, como ViX), `item_live_row2.xml`. Sin EPG real, cada canal muestra un bloque de la hora en curso (p.ej. 22:00 – 23:00) en "Ahora" con barra de avance, y la hora siguiente (23:00 – 00:00) en "A continuación"; el "programa" es el nombre del canal. Enfocado: "Ahora" naranja, "A continuación" gris. Las horas salen del reloj del equipo. En el celular (portrait) la fila muestra la hora en curso.
 - Cuando se conecte la guía XMLTV, se reemplazan los bloques de 1 hora por los programas reales.
 - Probado: compila (APK 1.9.10, versionCode 50). Falta prueba del usuario.
+
+### 06-11: integrar la señal de Mega (Mediastream) — EN CURSO (1.9.50 → 1.9.59)
+
+**Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".
+
+**Lo que se descubrió (clave para entender por qué no es un m3u8 normal):**
+- Mega usa **Mediastream** (`mdstrm.com`). Id de la transmisión **Señal Mega 2: `631a1d95d3d77c082535e614`** (sale de la miniatura `thumbs.cdn.mdstrm.com/thumbs/live-stream/<id>/preview.webp` de su página). Otras señales: Señal en Vivo `53d2c1a32640614e62a0e000`, Meganoticias `561430ae330428c223687e1e`, Megatiempo `56f97fc0b9bb39786b04a3b0`.
+- El m3u8 es `https://mdstrm.com/live-stream-playlist/<id>.m3u8?...&access_token=...`. **NO es fijo**: lleva un `access_token` temporal (acceso cerrado / CLOSED_ACCESS), **atado a la IP** del que mira y que **vence**, y además **geo-bloqueado a Chile** (fuera de Chile: `{"status":"ERROR","data":"GEO"}`). Por eso **no sirve** guardarlo en `live_channels` (vence) ni resolverlo desde el Worker (está fuera de Chile y el token va atado a la IP del usuario). **Hay que resolverlo en el equipo, con la IP de la casa, como Nuve+/NetMirror.**
+- El token lo genera el **JavaScript de la página completa de mega.cl**, no el reproductor suelto: cargar solo `https://mdstrm.com/live-stream/<id>` da `"allowed":false`. Por eso la captura tiene que abrir **la página entera de mega.cl**.
+- **URL de muestra capturada desde Chile (sí reprodujo el token):** `https://mdstrm.com/live-stream-playlist/631a1d95d3d77c082535e614.m3u8?uid=...&sid=...&pid=...&pid_dvr=...&an=site-mega&at=web-app&av=v7.1.8&ref=https%3A%2F%2Fwww.mega.cl%2F&res=340x191&without_cookies=false&dnt=true&access_token=...&adInsertionGoogleStreamId=...&CMCD=...`. El único cerrojo real es `access_token`; `uid/sid/pid/pid_dvr` los inventa el reproductor; `an=site-mega`, `at=web-app`, `av=v7.1.8`, `player=5e5597b9171de20f8f30667a` son fijos de Mega. La petición del m3u8 sale con **Referer = la URL del reproductor de mdstrm** (con el token), UA de escritorio; el cliente real es Android WebView.
+
+**Lo que ya está hecho y publicado (en `main`, 1.9.59, code 99):**
+- `android/.../MegaCapture.kt` (`MegaCaptureActivity`): abre la **página completa de mega.cl** (senal-mega-2) en un **WebView oculto a pantalla completa** (en 1×1 el video no arranca), bloquea imágenes/fuentes/publicidad/analítica (deja pasar CSS y scripts), empuja el autoarranque del video y salta banners de cookies, e **intercepta el `.m3u8`** con `shouldInterceptRequest`. Al atraparlo: lo **copia al portapapeles** (URL + cabeceras) **y abre el reproductor** (ExoPlayer) para probar que reproduce. El id de Mega 2 está fijo (prueba).
+- Entrada **temporal** en `Device.kt` → `showPicker`: 4.ª opción "🛠️ Capturar señal de Mega (prueba)" (abre `MegaCaptureActivity` sin cambiar el dispositivo). Registrada en `AndroidManifest.xml`.
+- `PlayerActivity.kt`: el camino de `directUrl` (canales En vivo) ahora **acepta `headers` y `directUa` opcionales** (antes iban vacíos). Para Mega se le pasan **Referer `https://mdstrm.com/`** y UA de navegador.
+
+**Estado actual (lo que falta confirmar):**
+- ✅ **La captura FUNCIONA**: el usuario, desde Chile, obtuvo el m3u8 con su token (dos veces). O sea, el enfoque "WebView sobre la página completa de mega.cl" es el correcto.
+- ⏳ **PENDIENTE**: que el usuario confirme si **ExoPlayer reproduce** ese m3u8 (la 1.9.59 añadió reproducir tras capturar). Esperando ese resultado. Posibles problemas a vigilar: que el CDN pida otra cabecera, o que el token **caduque al refrescar la lista** (es en vivo: ExoPlayer recarga el m3u8 cada pocos segundos) y se corte a los minutos.
+
+**Próximos pasos (el resolvedor real, cuando se confirme que reproduce):**
+1. Sacar la lógica del WebView a un **resolvedor reutilizable** (p. ej. `MegaResolver`, estilo `NetMirror.kt`/`Nuve.kt`): al tocar Reproducir, abre la página de mega.cl en un WebView oculto, atrapa el m3u8 fresco y se lo pasa a ExoPlayer; luego se apaga.
+2. Dejar **agregar "Mega 2" como canal en `/tv`** guardando una URL especial, p. ej. `mega:631a1d95d3d77c082535e614`. En el backend `worker/src/livetv.js` el `add` hace `lightCheck` que fallaría (el Worker no puede resolver, geo): hay que **saltarse la prueba para urls `mega:`** (no es IPTV: `isIptv()` no la rechaza). `GET /v1/live` la devuelve; la app reconoce `mega:` y resuelve en el equipo antes de reproducir (en `tv/PlayLauncher.playLive` / `tv/LiveActivity`).
+3. **Quitar el botón temporal** "Capturar señal de Mega (prueba)" de `Device.showPicker` cuando el resolvedor real quede andando.
+4. Si se corta a los minutos (token vencido al recargar la lista en vivo): **re-resolver** con el WebView y seguir. Vigilar en las pruebas.
+
+**Consumo (REGLA 1):** 0 en el Worker (todo en el equipo). Por reproducción: 1 carga de la página de mega.cl + 1 petición del token en el equipo; el video va directo del CDN a ExoPlayer. No es IPTV (mdstrm pasa `isIptv()`). Solo funciona desde Chile (geo).
+
+**Notas de sesión (para quien siga):**
+- **Hay otra sesión de Claude trabajando en paralelo en esta misma app** (toca "En vivo"): los números de versión chocaron varias veces. **Antes de compilar: `git fetch origin main` y subir `versionCode`/`versionName` a un número por delante**; si `main` avanzó, rebase (stash → `merge --ff-only` → pop) y recompilar.
+- SDK de Android: en esta sesión se instaló en `/opt/android-sdk` (`sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"`) y `android/local.properties` apunta ahí. Compilar: `export ANDROID_HOME=/opt/android-sdk && npm run build:apk`. Verificar versión: `/opt/android-sdk/build-tools/35.0.0/aapt2 dump badging public/app/apk/app.apk | grep versionName`.
+- Quedó una **rama suelta en el remoto `claude/integrar-canal-mega-asiblq`** con un commit viejo (1.9.50) que **NO sirve** (no se pudo borrar por permisos). Todo lo bueno está en `main`. Ignorarla.
+- Docs de Mediastream sobre el token: https://docs.mediastre.am/en/articles/4539422-how-to-protect-a-live-signal-by-using-tokens-closed-access
