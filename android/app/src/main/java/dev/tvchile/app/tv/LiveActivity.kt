@@ -303,6 +303,9 @@ class LiveActivity : FragmentActivity() {
     private fun showZap(typed: String? = null, chArg: Api.Channel? = null, autoHide: Boolean = true) {
         val ch = chArg ?: playing ?: return
         val box = findViewById<View>(R.id.zap)
+        // Al abrir o cambiar de canal la franja sale ABAJO (pedido del usuario, 1.9.44); arriba solo con los recientes
+        // (OK o tocar el video). Si venía de arriba, se pasa abajo sin esperar a que termine su salida
+        if (!overlay && (box.layoutParams as android.widget.FrameLayout.LayoutParams).gravity != Gravity.BOTTOM) zapToBottom()
         findViewById<TextView>(R.id.zapNum).text = typed ?: (all.indexOfFirst { it.id == ch.id } + 1).toString()
         findViewById<TextView>(R.id.zapTime).text = slotNow
         findViewById<TextView>(R.id.zapName).text = if (typed != null) "Canal $typed…" else "${ch.name} · En directo"
@@ -310,10 +313,10 @@ class LiveActivity : FragmentActivity() {
         findViewById<TextView>(R.id.zapNextName).text = "Programación"
         // Imagen de fondo del canal (subida en /tv), completa y con bordes redondeados; sin imagen, no se muestra
         val thumb = findViewById<ImageView>(R.id.zapImage)
-        if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(142), dp(80)).centerCrop().into(thumb) }
+        if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(160), dp(90)).centerCrop().into(thumb) }
         else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
-        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(100), dp(80)).fitCenter().into(logo) }
+        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(104), dp(90)).fitCenter().into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) typed else initials(ch.name); ini.setTextColor(if (typed != null) 0xFFFFFFFF.toInt() else colorFor(ch)) }
         val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar); val now = findViewById<View>(R.id.zapNow)
         track.post {
@@ -360,16 +363,13 @@ class LiveActivity : FragmentActivity() {
         findViewById<View>(R.id.liveClock).visibility = View.GONE
         buildRecents()
         showZap(null, cur, autoHide = false)
-        // Entrada (1.9.42: más rápida, ~0,3 s, pedido del usuario): la franja baja desde arriba, la fila sube desde abajo y las sombras aparecen con un fundido
+        // Entrada (1.9.42: más rápida, ~0,3 s, pedido del usuario): la franja baja desde arriba y la fila sube desde abajo (sin sombras)
         val ease = android.view.animation.DecelerateInterpolator(2f)
         z.animate().cancel(); z.alpha = 0f; z.translationY = -dp(36).toFloat(); z.scaleX = 1f; z.scaleY = 1f
         z.animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(ease).withEndAction(null).start()
         val rs = findViewById<View>(R.id.recentsScroll)
         rs.animate().cancel(); rs.alpha = 0f; rs.translationY = dp(48).toFloat(); rs.visibility = View.VISIBLE
         rs.animate().alpha(1f).translationY(0f).setDuration(320).setInterpolator(ease).withEndAction(null).start()
-        for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade)) findViewById<View>(id).apply {
-            animate().cancel(); alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(300).withEndAction(null).start()
-        }
         touchOverlay()
     }
 
@@ -379,11 +379,8 @@ class LiveActivity : FragmentActivity() {
         if (!overlay) return
         overlay = false
         ui.removeCallbacks(hideOv)
-        // Salida (1.9.42: más rápida, ~0,2 s): la franja sube y se desvanece, la fila baja y se desvanece, las sombras se apagan
+        // Salida (1.9.42: más rápida, ~0,2 s): la franja sube y se desvanece y la fila baja y se desvanece
         val ease = android.view.animation.AccelerateInterpolator(1.4f)
-        for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade)) findViewById<View>(id).apply {
-            animate().cancel(); animate().alpha(0f).setDuration(220).withEndAction { visibility = View.GONE }.start()
-        }
         findViewById<View>(R.id.recentsScroll).apply {
             animate().cancel(); animate().alpha(0f).translationY(dp(48).toFloat()).setDuration(220).setInterpolator(ease).withEndAction { visibility = View.GONE }.start()
         }
@@ -457,6 +454,14 @@ class LiveActivity : FragmentActivity() {
         if (ch == null) { showGuide(true); return }
         if (ch.id != playing?.id) play(ch)
         showZap()
+    }
+
+    // Deja la franja escondida y en su lugar de abajo (sin esperar a que termine la animación de salida de arriba)
+    private fun zapToBottom() {
+        val z = findViewById<View>(R.id.zap)
+        z.animate().cancel(); z.visibility = View.GONE; z.translationY = 0f
+        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(36) }
+        findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
     }
 
     private fun toggleSubs() {

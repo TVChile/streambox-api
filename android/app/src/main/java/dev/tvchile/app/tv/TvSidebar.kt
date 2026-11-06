@@ -27,6 +27,7 @@ object TvSidebar {
     /** Pone el menú en la pantalla. [onHome]: qué hacer al tocar Inicio estando ya en Inicio. */
     fun attach(a: Activity, section: Section, onHome: (() -> Unit)? = null): LinearLayout {
         if (section != Section.NONE) noAnimSelf(a)
+        fullscreen(a)
         val root = a.findViewById<FrameLayout>(android.R.id.content)
         val bar = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
@@ -82,6 +83,19 @@ object TvSidebar {
             } else if (!inNew && inOld) expand(a, bar, false)
         }
         return bar
+    }
+
+    // La interfaz de TV siempre a pantalla completa (pedido del usuario, 1.9.44): sin barra de estado ni de navegación,
+    // también en un celular en modo TV (deslizando desde el borde aparecen un momento y se vuelven a esconder)
+    fun fullscreen(a: Activity) {
+        if (android.os.Build.VERSION.SDK_INT >= 28) a.window.attributes = a.window.attributes.apply {
+            layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(a.window, false)
+        androidx.core.view.WindowInsetsControllerCompat(a.window, a.window.decorView).apply {
+            hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
     }
 
     private fun isInside(v: View, parent: View): Boolean {

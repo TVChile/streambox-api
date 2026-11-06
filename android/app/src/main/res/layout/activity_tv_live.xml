@@ -10,10 +10,7 @@
         app:use_controller="false" app:resize_mode="fill" app:surface_type="texture_view" app:shutter_background_color="#000000"
         android:focusable="false"/>
 
-    <!-- Sombras detrás de la franja de arriba y de la fila de canales recientes (al apretar OK con el canal a pantalla
-         completa; 1.9.39, pedido del usuario) -->
-    <View android:id="@+id/ovTopShade" android:layout_width="match_parent" android:layout_height="225dp" android:layout_gravity="top" android:background="@drawable/nv_ov_top" android:visibility="gone"/>
-    <View android:id="@+id/ovBottomShade" android:layout_width="match_parent" android:layout_height="315dp" android:layout_gravity="bottom" android:background="@drawable/nv_ov_bottom" android:visibility="gone"/>
+    <!-- Sin sombras detrás de la franja ni de los recientes al apretar OK (1.9.44, pedido del usuario: las quitó) -->
 
     <!-- Franja que aparece abajo unos segundos al cambiar de canal (pedido del usuario, con foto de referencia; sin textos
          de ayuda): número y logo a la izquierda; a la derecha la barra de avance (marca de "ahora" en azul), el programa
@@ -23,16 +20,16 @@
         <LinearLayout android:layout_width="114dp" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:background="@drawable/nv_zap">
             <!-- Sin número arriba (pedido del usuario): solo el logo del canal, grande -->
             <TextView android:id="@+id/zapNum" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="17sp" android:visibility="gone"/>
-            <FrameLayout android:id="@+id/zapLogoBox" android:layout_width="100dp" android:layout_height="80dp">
+            <FrameLayout android:id="@+id/zapLogoBox" android:layout_width="104dp" android:layout_height="90dp">
                 <ImageView android:id="@+id/zapLogo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:contentDescription="@null"/>
-                <TextView android:id="@+id/zapIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textSize="40sp" android:textStyle="bold"/>
+                <TextView android:id="@+id/zapIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textSize="44sp" android:textStyle="bold"/>
             </FrameLayout>
         </LinearLayout>
         <!-- Segunda franja: a la izquierda la imagen de fondo del canal (completa, bordes redondeados; 1.9.37, pedido
              del usuario; si el canal no tiene, no se muestra) y a su lado la barra y los programas -->
         <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="8dp" android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/nv_zap">
-            <ImageView android:id="@+id/zapImage" android:layout_width="142dp" android:layout_height="80dp" android:layout_marginStart="12dp" android:scaleType="centerCrop" android:background="@drawable/nv_zap_thumb" android:clipToOutline="true" android:visibility="gone" android:contentDescription="@null"/>
-        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:paddingHorizontal="18dp" android:paddingTop="16dp">
+            <ImageView android:id="@+id/zapImage" android:layout_width="160dp" android:layout_height="90dp" android:layout_marginStart="12dp" android:scaleType="centerCrop" android:background="@drawable/nv_zap_thumb" android:clipToOutline="true" android:visibility="gone" android:contentDescription="@null"/>
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:orientation="vertical" android:paddingHorizontal="18dp" android:paddingTop="12dp">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
                 <ImageView android:layout_width="16dp" android:layout_height="16dp" android:src="@drawable/ic_play" android:contentDescription="@null"/>
                 <FrameLayout android:id="@+id/zapTrack" android:layout_width="0dp" android:layout_weight="1" android:layout_height="4dp" android:layout_marginStart="14dp" android:background="#5A5A5A">
@@ -42,12 +39,12 @@
             </LinearLayout>
             <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">
                 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-                    <TextView android:id="@+id/zapTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="16sp"/>
-                    <TextView android:id="@+id/zapName" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="20sp" android:maxLines="1" android:ellipsize="end" android:layout_marginTop="2dp"/>
+                    <TextView android:id="@+id/zapTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="17sp"/>
+                    <TextView android:id="@+id/zapName" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="22sp" android:maxLines="1" android:ellipsize="end" android:layout_marginTop="2dp"/>
                 </LinearLayout>
                 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="18dp">
-                    <TextView android:id="@+id/zapNextTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="16sp"/>
-                    <TextView android:id="@+id/zapNextName" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="20sp" android:maxLines="1" android:ellipsize="end" android:layout_marginTop="2dp"/>
+                    <TextView android:id="@+id/zapNextTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="17sp"/>
+                    <TextView android:id="@+id/zapNextName" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="22sp" android:maxLines="1" android:ellipsize="end" android:layout_marginTop="2dp"/>
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
