@@ -355,6 +355,9 @@ El usuario: el blur ya se ve bien, pero el fundido hacía parpadear una escena q
 ### 06-11 (10): blur aún más liviano (1.9.75, code 115)
 El usuario preguntó cuánto consume y pidió "reduce un poquito más". Ahora: foto 32x18 **cada 3 s** (antes 1,5) y fundido de **0,8 s** (antes 1): la capa del fondo se redibuja ~1/4 del tiempo (antes ~2/3). Un bitmap nuevo por captura (~2 KB), sin el doble búfer ni la copia extra de la 1.9.73. Sigue `isCrossFadeEnabled = false`. Consumo: ~5 KB de RAM, 1 PixelCopy chico cada 3 s, 0 red/servidor, solo con la guía abierta.
 
+### 06-11 (11): la TV se ve igual que el celular en modo TV (1.9.76, code 116)
+El usuario (con fotos de la TV 16:9 y del celular 20:9 en modo TV): en la TV la grilla se veía "con mucho zoom" (p. ej. "DW En Español" se partía en dos líneas y en el celular no). Causa: `TvScale` fijaba solo el alto en 540 dp; el ancho quedaba en 960 dp en la TV 16:9 y ~1200 dp en el celular. Ahora `tvScaledContext` usa la menor de `alto/540` y `ancho/1200` (`DESIGN_WIDTH_DP = 1200`): en la TV 16:9 todo se achica ~20 % (alto pasa a ~675 dp) y queda igual que en el celular; en el celular no cambia. El usuario eligió esta opción sabiendo que la letra en la TV queda ~20 % más chica (excepción anotada en CLAUDE.md, "Legibilidad"). Afecta a todas las pantallas de TV (En vivo, Catálogo, ficha, búsqueda). Falta que el usuario lo vea en la TV real.
+
 ### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".
