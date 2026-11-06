@@ -97,6 +97,8 @@ class LiveActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_tv_live)
         heroArt = findViewById(R.id.heroArt); heroLogo = findViewById(R.id.heroLogo); heroIni = findViewById(R.id.heroIni)
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
@@ -499,21 +501,29 @@ class LiveActivity : FragmentActivity() {
         progName.text = if (typed != null) "Canal $typed…" else "En directo"
         // 1.9.79 (pedido del usuario): si el programa de AHORA cabe en 1 línea, el horario baja bajo el nombre (llena la
         // 2.ª línea); si ocupa 2, va al lado de la etiqueta AHORA. Se decide tras medir (la franja entra con fundido)
-        progName.post {
-            val short = progName.lineCount <= 1
-            timeBelow.visibility = if (short) View.VISIBLE else View.GONE
-            timeTop.visibility = if (short) View.GONE else View.VISIBLE
-        }
         val nextTime = findViewById<TextView>(R.id.zapNextTime); val nextTimeBelow = findViewById<TextView>(R.id.zapNextTimeBelow)
         val nextName = findViewById<TextView>(R.id.zapNextName)
         nextTime.text = slotNext; nextTimeBelow.text = slotNext
         nextName.text = "Programación"
         // 1.9.80: misma regla en A CONTINUACIÓN (el usuario vio el horario muy separado del nombre corto): con 1 línea, el
         // horario va bajo el nombre; con 2, en la fila de abajo (que queda reservada para no mover nada)
+        // Tras medir los dos nombres (1.9.82): cada horario va bajo su nombre si este cabe en 1 línea. Y si LOS DOS son
+        // cortos (pedido del usuario), la caja del nombre deja de reservar 2 líneas: etiqueta, nombre y horario quedan
+        // juntos y bajan (la columna se centra en la franja), sin el hueco antes de la barra. Si alguno ocupa 2 líneas,
+        // las cajas vuelven a 70 dp para que las dos columnas queden alineadas
+        val nameBox = findViewById<View>(R.id.zapNameBox); val nextBox = findViewById<View>(R.id.zapNextBox)
         nextName.post {
-            val short = nextName.lineCount <= 1
-            nextTimeBelow.visibility = if (short) View.VISIBLE else View.GONE
-            nextTime.visibility = if (short) View.INVISIBLE else View.VISIBLE
+            val shortNow = progName.lineCount <= 1
+            val shortNext = nextName.lineCount <= 1
+            timeBelow.visibility = if (shortNow) View.VISIBLE else View.GONE
+            timeTop.visibility = if (shortNow) View.GONE else View.VISIBLE
+            nextTimeBelow.visibility = if (shortNext) View.VISIBLE else View.GONE
+            nextTime.visibility = if (shortNext) View.INVISIBLE else View.VISIBLE
+            val h = if (shortNow && shortNext) ViewGroup.LayoutParams.WRAP_CONTENT else dp(70)
+            if (nameBox.layoutParams.height != h) {
+                nameBox.layoutParams = nameBox.layoutParams.apply { height = h }
+                nextBox.layoutParams = nextBox.layoutParams.apply { height = h }
+            }
         }
         // Imagen de fondo del canal (subida en /tv), con bordes redondeados; sin imagen, no se muestra
         val thumb = findViewById<ImageView>(R.id.zapImage)

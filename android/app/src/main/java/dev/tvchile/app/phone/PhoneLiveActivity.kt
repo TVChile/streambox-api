@@ -66,6 +66,8 @@ class PhoneLiveActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_phone_live)
         video = findViewById(R.id.liveVideo)
         // El video ocupa el ancho en 16:9
