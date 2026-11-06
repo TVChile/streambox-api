@@ -94,22 +94,52 @@ object LiveResolve {
         return d
     }
 
-    // 1) Camino rápido: el m3u8 a la vista en el HTML
-    private fun fromHtml(page: String): String? {
-        val html = httpGet(page) ?: return null
-        val m = M3U8_RE.find(html)?.value ?: return null
-        return m.replace("\\/", "/") // por si venía escapado en un JSON
+    private val IFRAME_RE = Regex("<iframe[^>]*\\ssrc=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+
+    // Referer que se manda al reproducir (muchos CDN de estos canales exigen el Referer de la página que lo embebe)
+    fun referer(page: String) = runCatching { URL(page).let { "${it.protocol}://${it.host}/" } }.getOrNull() ?: page
+    fun headers(page: String) = mapOf("Referer" to referer(page))
+
+    // 1) Camino rápido: buscar el m3u8 en el HTML y, si no está, seguir hasta 2 iframes (reproductores embebidos)
+    private fun fromHtml(page: String): String? = dig(page, page, 0)
+
+    private fun dig(url: String, referer: String, depth: Int): String? {
+        val html = httpGet(url, referer) ?: return null
+        findM3u8(html)?.let { return it }
+        if (depth >= 2) return null
+        // seguir los iframes (reproductores): el primero que dé un m3u8 gana
+        for (mt in IFRAME_RE.findAll(html).take(3)) {
+            val src = mt.groupValues[1].replace("&amp;", "&")
+            val abs = absUrl(url, src) ?: continue
+            if (abs == url) continue
+            dig(abs, url, depth + 1)?.let { return it }
+        }
+        return null
     }
 
-    private fun httpGet(url: String): String? {
+    private fun findM3u8(s: String): String? {
+        val raw = M3U8_RE.find(s)?.value ?: return null
+        return raw.replace("\\/", "/").replace("&amp;", "&")
+    }
+
+    private fun absUrl(base: String, src: String): String? = runCatching {
+        when {
+            src.startsWith("http", true) -> src
+            src.startsWith("//") -> URL(base).protocol + ":" + src
+            else -> URL(URL(base), src).toString()
+        }
+    }.getOrNull()
+
+    private fun httpGet(url: String, referer: String? = null): String? {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 12000; readTimeout = 12000
+                connectTimeout = 9000; readTimeout = 9000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", UA)
                 setRequestProperty("Accept", "text/html,*/*")
+                if (referer != null) setRequestProperty("Referer", referer)
             }
             if (conn.responseCode / 100 != 2) return null
             conn.inputStream.bufferedReader().use { it.readText() }

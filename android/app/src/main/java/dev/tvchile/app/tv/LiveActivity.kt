@@ -307,7 +307,7 @@ class LiveActivity : FragmentActivity() {
                     return@launch
                 }
                 val ua = if (Mega.isMega(ch.url)) Mega.UA else LiveResolve.UA
-                val hdr = if (Mega.isMega(ch.url)) Mega.headers() else emptyMap()
+                val hdr = if (Mega.isMega(ch.url)) Mega.headers() else LiveResolve.headers(LiveResolve.pageOf(ch.url))
                 start(p, u, ua, hdr)
             }
         } else start(p, ch.url, UA, emptyMap())

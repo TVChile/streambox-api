@@ -357,7 +357,7 @@ class PlayerActivity : ComponentActivity() {
                 megaFresh = false
                 val m = runBlocking { LiveResolve.resolve(this@PlayerActivity, LiveResolve.pageOf(u), fresh) }
                     ?: throw Exception("No se pudo abrir la señal del canal")
-                return Link(m, true, emptyMap(), LiveResolve.UA)
+                return Link(m, true, LiveResolve.headers(LiveResolve.pageOf(u)), LiveResolve.UA)
             }
             // Cabeceras y UA opcionales (p. ej. Mega/Mediastream: Referer propio y UA de navegador)
             val dh = mutableMapOf<String, String>()
