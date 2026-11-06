@@ -407,12 +407,13 @@ class LiveActivity : FragmentActivity() {
             // el marcado gris más claro
             val tile = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = if (ch == null) Gravity.CENTER else Gravity.CENTER_HORIZONTAL or Gravity.TOP
-                if (ch != null) setPadding(0, dp(10), 0, 0)
-                background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xF242403E.toInt() else 0xE01E1E1E.toInt()) }
+                gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
+                // "Guía de TV" medido de la foto: el ícono empieza a 1/4 de la altura y el texto queda más abajo
+                setPadding(0, if (ch == null) dp(36) else dp(10), 0, 0)
+                background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFA303030.toInt() else 0xF0191919.toInt()) } // colores medidos de la foto de referencia (1.9.43)
             }
             if (ch == null) {
-                tile.addView(ImageView(this).apply { setImageResource(R.drawable.ic_guide_list) }, LinearLayout.LayoutParams(dp(60), dp(50)).apply { bottomMargin = dp(6) })
+                tile.addView(ImageView(this).apply { setImageResource(R.drawable.ic_guide_list) }, LinearLayout.LayoutParams(dp(58), dp(48)).apply { bottomMargin = dp(20) })
             } else {
                 val logoBox = android.widget.FrameLayout(this).apply {
                     clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(0x00000000) }
