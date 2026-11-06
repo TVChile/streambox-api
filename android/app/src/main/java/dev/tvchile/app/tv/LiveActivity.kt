@@ -487,12 +487,21 @@ class LiveActivity : FragmentActivity() {
                 if (has) onFocus(ch, position)
                 updateFade()
             }
+            // Pantalla táctil: el primer toque solo marca el canal (y lo centra); tocar de nuevo el marcado lo reproduce.
+            // Con el control, las flechas ya marcan el canal (foco), así que OK lo reproduce (pedido del usuario)
             holder.itemView.setOnClickListener {
                 val pos = holder.bindingAdapterPosition
-                if (pos != RecyclerView.NO_POSITION && pos != selected) {
+                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+                if (pos != selected) {
                     val old = selected; selected = pos
                     (list.findViewHolderForAdapterPosition(old) as? VH)?.let { paint(it, false) }
-                    paint(holder, true); onFocus(ch, pos)
+                    paint(holder, true); onFocus(ch, pos); updateFade()
+                    val v = holder.itemView
+                    list.post {
+                        val center = (list.paddingTop + list.height - list.paddingBottom) / 2
+                        list.smoothScrollBy(0, v.top + v.height / 2 - center)
+                    }
+                    return@setOnClickListener
                 }
                 onClick(ch)
             }
