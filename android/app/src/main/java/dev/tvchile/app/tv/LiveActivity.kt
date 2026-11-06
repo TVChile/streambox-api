@@ -504,8 +504,17 @@ class LiveActivity : FragmentActivity() {
             timeBelow.visibility = if (short) View.VISIBLE else View.GONE
             timeTop.visibility = if (short) View.GONE else View.VISIBLE
         }
-        findViewById<TextView>(R.id.zapNextTime).text = slotNext
-        findViewById<TextView>(R.id.zapNextName).text = "Programación"
+        val nextTime = findViewById<TextView>(R.id.zapNextTime); val nextTimeBelow = findViewById<TextView>(R.id.zapNextTimeBelow)
+        val nextName = findViewById<TextView>(R.id.zapNextName)
+        nextTime.text = slotNext; nextTimeBelow.text = slotNext
+        nextName.text = "Programación"
+        // 1.9.80: misma regla en A CONTINUACIÓN (el usuario vio el horario muy separado del nombre corto): con 1 línea, el
+        // horario va bajo el nombre; con 2, en la fila de abajo (que queda reservada para no mover nada)
+        nextName.post {
+            val short = nextName.lineCount <= 1
+            nextTimeBelow.visibility = if (short) View.VISIBLE else View.GONE
+            nextTime.visibility = if (short) View.INVISIBLE else View.VISIBLE
+        }
         // Imagen de fondo del canal (subida en /tv), con bordes redondeados; sin imagen, no se muestra
         val thumb = findViewById<ImageView>(R.id.zapImage)
         if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(196), dp(110)).centerCrop().into(thumb) }

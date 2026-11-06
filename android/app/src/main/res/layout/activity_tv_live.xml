@@ -67,8 +67,13 @@
                     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="A CONTINUACIÓN" android:textColor="#C4C4C4" android:textSize="15sp" android:textStyle="bold"
                         android:letterSpacing="0.06" android:background="@drawable/nv_tag_next" android:paddingHorizontal="8dp" android:paddingVertical="1dp"/>
                 </LinearLayout>
-                <TextView android:id="@+id/zapNextName" android:layout_width="match_parent" android:layout_height="60dp" android:layout_marginTop="8dp"
-                    android:textColor="#E6E6E6" android:textSize="21sp" android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false"/>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="60dp" android:layout_marginTop="8dp" android:orientation="vertical">
+                    <TextView android:id="@+id/zapNextName" android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:textColor="#E6E6E6" android:textSize="21sp" android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false"/>
+                    <!-- 1.9.80: igual que en AHORA, con nombre de 1 línea el horario va justo debajo (alineado con el de AHORA) -->
+                    <TextView android:id="@+id/zapNextTimeBelow" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                        android:textColor="#A8A8AE" android:textSize="17sp" android:maxLines="1" android:includeFontPadding="false" android:visibility="gone"/>
+                </LinearLayout>
                 <TextView android:id="@+id/zapNextTime" android:layout_width="wrap_content" android:layout_height="22dp" android:layout_marginTop="8dp" android:gravity="center_vertical"
                     android:textColor="#A8A8AE" android:textSize="17sp" android:maxLines="1"/>
             </LinearLayout>
