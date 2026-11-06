@@ -135,7 +135,7 @@ function render() {
       const initials = (c.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
       el.innerHTML = `<div class="logo">${c.logo ? `<img src="${esc(c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
         ${c.image ? `<div class="thumb" title="Imagen de fondo" style="background-image:url('${esc(imgUrl(c.image))}')"></div>` : ''}
-        <div class="info"><div class="nm">${esc(c.name)}</div><div class="u">${esc(c.url)}</div></div>
+        <div class="info"><div class="nm">${esc(c.name)}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
         <button class="ghost" style="padding:6px 12px">Editar</button>
         <button class="danger" style="padding:6px 12px">Quitar</button>`;
       const [editBtn, delBtn] = el.querySelectorAll('button');
@@ -278,6 +278,8 @@ $('#clearBtn').onclick = async () => {
 };
 
 load();
+
+  function fechaCorta(ms){ try { const d=new Date(Number(ms)); return d.toLocaleString('es-CL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}); } catch(e){ return ''; } }
 </script>
 </body>
 </html>
