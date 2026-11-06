@@ -174,9 +174,9 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
-    // Guía: arriba en el primer canal salta al último y abajo en el último salta al primero (1.9.51, pedido del
-    // usuario). Si se viene bajando/subiendo rápido (tecla mantenida o toques seguidos), primero se frena en el borde:
-    // hay que soltar y esperar un momento para dar la vuelta, así no se pasa de largo sin querer
+    // Guía: arriba en el primer canal salta al último y abajo en el último salta al primero, al instante (1.9.51/1.9.57,
+    // pedido del usuario). Si se viene bajando/subiendo rápido (tecla mantenida o toques seguidos), primero se frena en
+    // el borde, así no se pasa de largo sin querer
     private var lastNavAt = 0L
     private fun wrapList(e: KeyEvent): Boolean {
         val k = e.keyCode
@@ -193,27 +193,21 @@ class LiveActivity : FragmentActivity() {
             lastNavAt = now; return false
         }
         if (e.repeatCount > 0) return true
-        // Primer canal: dos veces seguidas arriba va a las categorías (1.9.52, pedido del usuario); una sola vez, al
-        // último canal (se espera un momento por si llega la segunda)
-        if (k == KeyEvent.KEYCODE_DPAD_UP && upPending) {
-            upPending = false; ui.removeCallbacks(wrapUp); lastNavAt = now
-            val box = findViewById<LinearLayout>(R.id.chips)
-            val cats = listOf("Todos") + all.map { it.category }.distinct()
-            (box.getChildAt(cats.indexOf(filter).coerceAtLeast(0)) ?: box.getChildAt(0))?.requestFocus()
-            return true
-        }
-        if (now - lastNavAt < 450) return true // venía rápido: se frena en el borde
+        if (now - lastNavAt < 450) return true // venía rápido (tecla mantenida o toques seguidos): se frena en el borde
+        // Da la vuelta al instante, sin esperar (1.9.57, pedido del usuario: ya no se espera un segundo toque)
         lastNavAt = now
-        if (k == KeyEvent.KEYCODE_DPAD_UP) { upPending = true; ui.postDelayed(wrapUp, 400) }
-        else if (n > 1) focusSelected(0, 0)
+        if (n > 1) focusSelected(0, if (k == KeyEvent.KEYCODE_DPAD_UP) n - 1 else 0)
         return true
     }
-    private var upPending = false
-    private val wrapUp = Runnable {
-        upPending = false
-        val n = list.adapter?.itemCount ?: 0
+
+    // Botón GUÍA del control con la guía abierta: lleva a las categorías; apretado de nuevo, vuelve al canal elegido
+    // (1.9.57, pedido del usuario; reemplaza el "dos veces arriba en el primer canal" de la 1.9.52)
+    private fun guideKeyInGuide() {
+        val box = findViewById<LinearLayout>(R.id.chips)
         val f = currentFocus
-        if (n > 1 && f != null && isInside(f, list) && selected == 0) { lastNavAt = android.os.SystemClock.uptimeMillis(); focusSelected(0, n - 1) }
+        if (f != null && isInside(f, box)) { focusSelected(0); return }
+        val cats = listOf("Todos") + all.map { it.category }.distinct()
+        (box.getChildAt(cats.indexOf(filter).coerceAtLeast(0)) ?: box.getChildAt(0))?.requestFocus()
     }
 
     // Al volver a la app, el canal que suena queda enfocado y al centro (si la guía está abierta)
@@ -535,6 +529,7 @@ class LiveActivity : FragmentActivity() {
             KeyEvent.KEYCODE_CAPTIONS -> { if (down) toggleSubs(); return true }
         }
         if (guide.visibility == View.VISIBLE && wrapList(e)) return true
+        if (guide.visibility == View.VISIBLE && k == KeyEvent.KEYCODE_GUIDE) { if (down && e.repeatCount == 0) guideKeyInGuide(); return true }
         if (guide.visibility != View.VISIBLE && overlay) {
             when (k) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { if (down) moveRec(-1); return true }

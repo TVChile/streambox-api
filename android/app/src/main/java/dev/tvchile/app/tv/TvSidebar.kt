@@ -52,7 +52,7 @@ object TvSidebar {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
                 setPadding(a.dp(9), 0, a.dp(9), 0); isFocusable = true // 9 dp: el icono de 34 dp cabe entero en la columna cerrada (1.9.51); isClickable = true
                 contentDescription = item.label
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(50)).apply { bottomMargin = a.dp(10) }
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(52)).apply { bottomMargin = a.dp(24) } // más separados (1.9.57, pedido del usuario)
             }
             val ic = ImageView(a).apply {
                 setImageResource(item.icon); setColorFilter(if (active) ACTIVE else IDLE)
