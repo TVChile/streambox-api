@@ -74,8 +74,14 @@
             <View android:layout_width="10dp" android:layout_height="1dp"/>
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="31" android:text="A CONTINUACIÓN" android:textColor="#FFFFFF" android:textSize="18sp" android:includeFontPadding="false" android:textStyle="bold" android:paddingStart="14dp"/>
         </LinearLayout>
-        <androidx.recyclerview.widget.RecyclerView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent"
+        <!-- La lista con un degradado de negro a transparente bajo AHORA / A CONTINUACIÓN: los canales que suben se
+             desvanecen. Solo se ve si hay canales escondidos arriba (LiveActivity.updateFade) -->
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
+            <androidx.recyclerview.widget.RecyclerView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent"
             android:clipToPadding="false" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="2dp" android:paddingBottom="24dp" android:overScrollMode="never"/>
+            <View android:id="@+id/listFade" android:layout_width="match_parent" android:layout_height="44dp" android:layout_gravity="top"
+                android:background="@drawable/nv_guide_fade" android:visibility="gone"/>
+        </FrameLayout>
     </LinearLayout>
 
     </FrameLayout>

@@ -88,6 +88,11 @@ class LiveActivity : FragmentActivity() {
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
+        // Degradado bajo los títulos: solo cuando hay canales escondidos arriba (el canal enfocado está al centro o más
+        // abajo); con los primeros canales arriba del todo no se muestra (pedido del usuario)
+        list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) = updateFade()
+        })
         sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE)
         // Celular en modo TV (táctil): tocar el video abre la guía
         video.setOnClickListener { if (guide.visibility != View.VISIBLE) showGuide(true) }
@@ -357,6 +362,10 @@ class LiveActivity : FragmentActivity() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
         player?.release(); player = null
+    }
+
+    private fun updateFade() {
+        findViewById<View>(R.id.listFade).visibility = if (list.canScrollVertically(-1)) View.VISIBLE else View.GONE
     }
 
     private fun isInside(v: View, parent: View): Boolean {
