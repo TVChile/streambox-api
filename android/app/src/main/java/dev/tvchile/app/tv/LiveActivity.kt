@@ -374,19 +374,20 @@ class LiveActivity : FragmentActivity() {
     private var fadeOn: Boolean? = null
     private fun updateFade() {
         val fade = findViewById<View>(R.id.listFade)
-        val sel = list.findViewHolderForAdapterPosition(selected)?.itemView ?: return
-        val show = sel.top >= fade.height.coerceAtLeast(dp(48))
+        // Se decide por la posición del canal elegido, no por dónde quedó la lista: así se va al instante al enfocar el
+        // primer canal, sin esperar a que la lista termine de moverse (1.9.36, el usuario lo vio lento)
+        val show = selected > 0
         if (show == fadeOn) return
         fadeOn = show
         fade.animate().cancel()
         if (show) {
             if (fade.visibility != View.VISIBLE) { fade.alpha = 0f; fade.visibility = View.VISIBLE }
-            fade.animate().alpha(1f).setDuration(320).setInterpolator(android.view.animation.DecelerateInterpolator()).withEndAction(null).start()
+            fade.animate().alpha(1f).setDuration(260).setInterpolator(android.view.animation.DecelerateInterpolator()).withEndAction(null).start()
         } else {
-            fade.animate().alpha(0f).setDuration(220).setInterpolator(android.view.animation.AccelerateInterpolator())
-                .withEndAction { fade.visibility = View.GONE }.start()
+            fade.animate().alpha(0f).setDuration(120).withEndAction { fade.visibility = View.GONE }.start()
         }
     }
+
 
     private fun isInside(v: View, parent: View): Boolean {
         var p: Any? = v
@@ -480,7 +481,7 @@ class LiveActivity : FragmentActivity() {
                 }
                 paint(holder, holder.bindingAdapterPosition == selected)
                 if (has) onFocus(ch, position)
-                list.post { updateFade() }
+                updateFade()
             }
             holder.itemView.setOnClickListener {
                 val pos = holder.bindingAdapterPosition
