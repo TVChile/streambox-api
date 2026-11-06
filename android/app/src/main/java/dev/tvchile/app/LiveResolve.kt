@@ -70,6 +70,9 @@ object LiveResolve {
         start(a, page)
     }
 
+    // Solo el camino rápido (HTML + iframes), sin abrir la ventana escondida: para refrescar por detrás sin pesar
+    suspend fun resolveHttpOnly(page: String): String? = withContext(Dispatchers.IO) { runCatching { fromHtml(page) }.getOrNull() }
+
     // El m3u8 actual del canal, o null si no se pudo.
     suspend fun resolve(a: Activity, page: String, fresh: Boolean = false): String? {
         if (fresh) {

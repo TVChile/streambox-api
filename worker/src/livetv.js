@@ -16,7 +16,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver, description FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver, description, resolved_url, resolved_at FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -31,7 +31,16 @@ export async function liveList(c) {
     if (!byCat.has(cat)) { byCat.set(cat, []); cats.push(cat); }
     byCat.get(cat).push({ id: r.id, name: r.name, category: cat, url: r.url, logo: r.logo || null, tvgId: r.tvg_id || null });
   }
-  return { categories: cats, channels: rows.map((r) => ({ id: r.id, name: r.name, category: r.category || 'General', url: r.url, logo: r.logo || null, tvgId: r.tvg_id || null, image: imagePath(r), description: r.description || null })) };
+  return {
+    categories: cats,
+    channels: rows.map((r) => ({
+      id: r.id, name: r.name, category: r.category || 'General', url: r.url,
+      logo: r.logo || null, tvgId: r.tvg_id || null, image: imagePath(r), description: r.description || null,
+      // Canales page:<url> (su m3u8 cambia de servidor): el último enlace que sacó una app, para que TODOS lo usen
+      // al instante. La app lo refresca y vuelve a guardar si falla o si quedó muy viejo.
+      ...(/^page:/i.test(r.url || '') ? { resolved: r.resolved_url || null, resolvedAt: r.resolved_at || 0 } : {}),
+    })),
+  };
 }
 
 // Dirección de la imagen de fondo del canal (o null). Lleva la versión: al subir otra, cambia y los equipos la bajan
@@ -217,6 +226,27 @@ const actions = {
       c.db.prepare('DELETE FROM live_images WHERE id = ?').bind(id),
     ]);
     imgMemo.delete(id);
+    memo.at = 0;
+    return { ok: true };
+  },
+
+  // La app guarda el m3u8 actual de un canal page:<url> (ya comprobado que reproduce) para todos los usuarios.
+  // No es IPTV (REGLA 3) y debe ser http(s). 1 escritura, solo cuando cambia.
+  async resolved(c, body) {
+    const id = Number(body.id);
+    const url = clean(body.url, 2000);
+    const cur = (await channels(c, true)).find((r) => r.id === id);
+    if (!cur) throw new Error('Ese canal ya no existe');
+    if (!/^page:/i.test(cur.url || '')) throw new Error('Ese canal no es de tipo page:');
+    let u; try { u = new URL(url); } catch { throw new Error('Enlace no válido'); }
+    if (!/^https?:$/.test(u.protocol)) throw new Error('El enlace debe ser http(s)');
+    if (isIptv(url)) throw new Error('Ese enlace es de tipo IPTV y no se acepta (REGLA 3)');
+    // No escribir si no cambió (REGLA 6)
+    if (cur.resolved_url === url) {
+      await c.db.prepare('UPDATE live_channels SET resolved_at = ? WHERE id = ?').bind(Date.now(), id).run();
+    } else {
+      await c.db.prepare('UPDATE live_channels SET resolved_url = ?, resolved_at = ? WHERE id = ?').bind(url, Date.now(), id).run();
+    }
     memo.at = 0;
     return { ok: true };
   },

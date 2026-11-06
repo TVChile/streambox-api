@@ -18,7 +18,7 @@ object Api {
     @Volatile private var key = ""
 
     data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?)
-    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null)
+    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0)
     data class Row(val title: String, val items: List<Item>)
     data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?)
     data class Season(val number: Int, val episodes: List<Episode>)
@@ -79,7 +79,9 @@ object Api {
             Channel(o.optInt("id"), o.optString("name"), o.optString("category").ifEmpty { "General" }, o.optString("url"), o.optString("logo").ifEmpty { null },
                 o.optString("image").takeIf { it.isNotEmpty() && it != "null" }?.let { url(it) },
                 // descripción por defecto del canal (escrita en /tv): se muestra cuando no hay EPG
-                o.optString("description").takeIf { it.isNotBlank() && it != "null" })
+                o.optString("description").takeIf { it.isNotBlank() && it != "null" },
+                // page:<url>: el m3u8 que dejó guardado otra app, para usarlo al instante (y su fecha, para refrescar)
+                o.optString("resolved").takeIf { it.isNotBlank() && it != "null" }, o.optLong("resolvedAt"))
         }
     }
 
@@ -117,6 +119,32 @@ object Api {
             Item(o.optString("id"), o.optString("type").ifEmpty { "movie" }, o.optString("title"),
                 o.optInt("year").takeIf { it > 0 }, o.optString("poster").ifEmpty { null })
         }
+    }
+
+    // Guarda en el servidor el m3u8 actual de un canal page:<url>, ya comprobado que reproduce, para todos (REGLA 1:
+    // 1 escritura, solo cuando cambia). Falla en silencio: si no se pudo guardar, el canal igual se ve en este equipo.
+    suspend fun saveResolved(id: Int, m3u8: String): Unit = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = JSONObject().put("action", "resolved").put("id", id).put("url", m3u8).toString()
+            post(url("/v1/tv"), body)
+        }
+        Unit
+    }
+
+    private fun post(u: String, body: String): String {
+        val c = URL(u).openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.connectTimeout = 15000; c.readTimeout = 20000
+        c.doOutput = true
+        c.setRequestProperty("Content-Type", "application/json")
+        c.setRequestProperty("Accept", "application/json")
+        return try {
+            c.outputStream.use { it.write(body.toByteArray()) }
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw java.io.IOException("HTTP $code")
+            text
+        } finally { c.disconnect() }
     }
 
     private fun get(u: String): String {

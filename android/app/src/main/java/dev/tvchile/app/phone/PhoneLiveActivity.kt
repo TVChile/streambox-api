@@ -50,6 +50,7 @@ class PhoneLiveActivity : ComponentActivity() {
     // Mega (mega:<id>): el enlace con token lo saca el equipo (Mega.kt); si vence a mitad, se pide otro (3 cada 10 min)
     private var megaJob: Job? = null
     private val megaRetries = ArrayDeque<Long>()
+    private var pagePost: Pair<Int, String>? = null
     private lateinit var video: PlayerView
     private val prefs by lazy { getSharedPreferences("live", MODE_PRIVATE) }
     private val rows = mutableListOf<Pair<Api.Channel, View>>()
@@ -109,7 +110,10 @@ class PhoneLiveActivity : ComponentActivity() {
                 p.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(state: Int) {
                         findViewById<View>(R.id.videoLoading).visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-                        if (state == Player.STATE_READY) findViewById<View>(R.id.videoMsg).visibility = View.GONE
+                        if (state == Player.STATE_READY) {
+                            findViewById<View>(R.id.videoMsg).visibility = View.GONE
+                            pagePost?.let { (id, m) -> pagePost = null; lifecycleScope.launch { Api.saveResolved(id, m) } }
+                        }
                     }
                     override fun onPlayerError(error: PlaybackException) {
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
@@ -135,7 +139,13 @@ class PhoneLiveActivity : ComponentActivity() {
         findViewById<TextView>(R.id.heroDesc).text = ch.description ?: "Canal en directo · ${ch.category} · ${slot(nowHour)}"
         val p = ensurePlayer()
         megaJob?.cancel(); megaJob = null
-        if (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) {
+        pagePost = null
+        if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) {
+            // page: m3u8 ya guardado por otra app (para todos): al instante
+            prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
+            start(p, ch.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)))
+            maybeRefreshPage(ch)
+        } else if (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) {
             if (Mega.isMega(ch.url)) prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
             else prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
             // El enlace se saca aquí, en el equipo (unos segundos)
@@ -153,10 +163,19 @@ class PhoneLiveActivity : ComponentActivity() {
                 }
                 val ua = if (Mega.isMega(ch.url)) Mega.UA else LiveResolve.UA
                 val hdr = if (Mega.isMega(ch.url)) Mega.headers() else LiveResolve.headers(LiveResolve.pageOf(ch.url))
+                if (LiveResolve.isPage(ch.url)) pagePost = ch.id to u
                 start(p, u, ua, hdr)
             }
         } else start(p, ch.url, UA, emptyMap())
         for ((c, v) in rows) paint(v, c.id == ch.id)
+    }
+
+    private fun maybeRefreshPage(ch: Api.Channel) {
+        if (System.currentTimeMillis() - ch.resolvedAt < 24 * 60 * 60_000L) return
+        lifecycleScope.launch {
+            val u = LiveResolve.resolveHttpOnly(LiveResolve.pageOf(ch.url)) ?: return@launch
+            if (u != ch.resolved) Api.saveResolved(ch.id, u)
+        }
     }
 
     private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {

@@ -324,6 +324,14 @@ El usuario: teleclasica.com da un m3u8 directo pero cambian de servidor cada tan
 - **Terceros:** el usuario mencionó cxtvenvivo.com y vivalivetv.com (no oficiales); se le recomendó usar solo la oficial teleclasica.com.
 - **Pendiente:** si el m3u8 solo aparece tras ejecutar JavaScript (XHR), el camino rápido no lo pilla y cae a la ventana escondida (lenta). Para afinar el camino directo hace falta que el usuario pegue un m3u8 de ejemplo de teleclasica y de dónde sale (HTML, iframe o reproductor). Falta que el usuario lo pruebe.
 
+### 06-11 (4): `page:` compartido entre usuarios (1.9.70, code 110, migración 0012)
+Pedido del usuario: el m3u8 que extrae la app de un canal `page:` debe **guardarse en el canal (servidor) y servir a TODOS**; solo cuando falla, se refresca. Mejoras acordadas: guardar solo lo ya comprobado que reproduce; mantener el `page:` como fuente; autocuración para todos; refresco si queda muy viejo; y de regalo la web podría usarlo.
+- **Migración `0012_live_resolved.sql`**: columnas `resolved_url` y `resolved_at` en `live_channels`. El `url` del canal sigue siendo `page:<url>` (la fuente).
+- **`worker/src/livetv.js`**: `GET /v1/live` incluye `resolved`/`resolvedAt` para canales `page:`. Nueva acción `POST /v1/tv {action:'resolved', id, url}`: la app guarda el m3u8 (rechaza si no es canal `page:`, si no es http(s) o si es IPTV; no reescribe si no cambió, REGLA 6). `memo.at=0` para que se note enseguida.
+- **App** (`Api.kt`: `Channel.resolved`/`resolvedAt`, `Api.saveResolved` por POST; `LiveActivity`/`PhoneLiveActivity`): al reproducir un `page:`, si el servidor ya trae `resolved` se usa **al instante** (sin extraer); si no, se extrae en el equipo y, al confirmar que reproduce (`STATE_READY`), se guarda en el servidor para todos (`pagePost`). Si falla, `megaRetry` re-extrae (fresh, ignora el guardado) y guarda el nuevo. Si el guardado tiene más de 1 día, `maybeRefreshPage` lo refresca por detrás **solo por HTTP** (`LiveResolve.resolveHttpOnly`, sin ventana, para no pesar) y guarda si cambió.
+- Solo para `page:` (NO para `mega:`: su token va atado a la IP de cada equipo, no se puede compartir).
+- **Pendiente:** la web aún no usa `resolved` (habría que leerlo en `public/app/tv.js`/player web); el fullscreen (`PlayerActivity` vía `PlayLauncher.playLive`) resuelve por su cuenta (usa el caché local de `LiveResolve`, no el del servidor). Falta que el usuario pruebe teleclasica con esto.
+
 ### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".
