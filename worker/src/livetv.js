@@ -9,7 +9,7 @@
 // Editar un canal: 1 escritura (+1 petición de prueba si cambia el enlace). Imagen de fondo (1.9.30+): subirla es
 // 1 escritura en lote (live_images + image_ver); cada equipo la baja una vez (GET /v1/live/img/:id?v=…, 1 lectura,
 // guardada en caché un año: la versión cambia al subir otra) y el Worker la guarda en memoria.
-import { isIptv, lightCheck } from './health.js';
+import { isIptv } from './health.js';
 
 const MEMO_MS = 60 * 1000;
 let memo = { at: 0, rows: null };
@@ -113,9 +113,8 @@ const actions = {
     validUrl(url);
     const name = clean(body.name, 120);
     if (!name) throw new Error('Ponle un nombre al canal');
-    // Mega no se prueba (solo responde desde Chile y con token): la app lo resuelve al reproducir
-    const check = (isMega(url) || isPage(url)) ? { ok: true } : await lightCheck(c, { url }, { playlists: true });
-    if (!check.ok) throw new Error(`El enlace no responde como video: ${check.reason}`);
+    // No se prueba el enlace: solo se valida el formato (REGLA 3: IPTV rechazado en validUrl) y se guarda (pedido del
+    // usuario, 06-11: "que la web no pruebe y agregue, solo agregue"). Se verifica al reproducir en la app.
     const info = await c.db
       .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description))
@@ -180,9 +179,7 @@ const actions = {
     const url = clean(body.url, 2000) || cur.url;
     let warning = null;
     if (url !== cur.url) {
-      validUrl(url);
-      const check = (isMega(url) || isPage(url)) ? { ok: true } : await lightCheck(c, { url }, { playlists: true });
-      if (!check.ok) throw new Error(`El enlace nuevo no responde como video: ${check.reason}`);
+      validUrl(url); // solo formato (IPTV rechazado); no se prueba el enlace
       if (url.startsWith('http:')) warning = 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por el proxy (gasta). Si hay versión https, mejor usa esa.';
     }
     await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, description = ? WHERE id = ?')

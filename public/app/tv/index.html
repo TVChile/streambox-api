@@ -220,7 +220,7 @@ function editor(c) {
   d.querySelector('[data-act="save"]').onclick = async (e) => {
     const btn = e.target; btn.disabled = true;
     const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
-    say(msg, val('url') !== c.url ? 'Probando el enlace nuevo…' : 'Guardando…');
+    say(msg, 'Guardando…');
     try {
       const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), description: val('description') });
       channels = (await call('state')).channels || [];
@@ -245,7 +245,7 @@ $('#cImg').onchange = async (e) => {
 $('#cImgClear').onclick = clearNewImg;
 
 $('#addBtn').onclick = async () => {
-  const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Probando el enlace…');
+  const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Guardando…');
   try {
     const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, description: $('#cDesc').value });
     let imgNote = '';

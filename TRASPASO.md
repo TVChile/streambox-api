@@ -332,6 +332,10 @@ Pedido del usuario: el m3u8 que extrae la app de un canal `page:` debe **guardar
 - Solo para `page:` (NO para `mega:`: su token va atado a la IP de cada equipo, no se puede compartir).
 - **Pendiente:** la web aún no usa `resolved` (habría que leerlo en `public/app/tv.js`/player web); el fullscreen (`PlayerActivity` vía `PlayLauncher.playLive`) resuelve por su cuenta (usa el caché local de `LiveResolve`, no el del servidor). Falta que el usuario pruebe teleclasica con esto.
 
+### 06-11 (5): `/tv` agrega sin probar + enlaces m3u8/flv (pedido del usuario, 06-11)
+- **El usuario:** "que la web no pruebe y agregue, solo agregue". En `worker/src/livetv.js`, `add` y `update` ya **no llaman `lightCheck`**: solo validan el formato con `validUrl` (IPTV rechazado, REGLA 3; debe ser http(s) o `mega:`/`page:`) y guardan. Se verifica al reproducir en la app. (Se quitó el import de `lightCheck` en livetv.js; `/tv` ya no dice "Probando el enlace…", dice "Guardando…".)
+- **El usuario pidió aceptar enlaces como** `http://clbpktstvhls-3.clarovideo.com/bpk-tv/MEGANOTICIASHD/hls_fk/index.m3u8` (HLS http) y `https://stream-cdn-iad3.vaughnsoft.net/play/live_mega_chavo.flv` (FLV). Ninguno lo rechaza `isIptv()`. El m3u8 lo reproduce la app directo; el **FLV** lo reproduce ExoPlayer/Media3 por el lector progresivo (FlvExtractor, incluido por defecto) — **sin cambios en la app** (el `start()` de los live players no fuerza mime salvo para `.m3u8`, así que `.flv` se sniffa y va por progresivo). Nota: el HTTP-FLV en vivo puede no ser 100% estable en ExoPlayer; si falla, habría que probar otro reproductor o pedir el m3u8 equivalente.
+
 ### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".
