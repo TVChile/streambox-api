@@ -825,6 +825,11 @@ class LiveActivity : FragmentActivity() {
             val c = java.util.Calendar.getInstance()
             val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
             findViewById<TextView>(R.id.liveClock).text = String.format("%d:%02d %s", h12(h), m, ampm(h))
+            // Cada minuto, con la guía abierta, el programa en curso cambia solo (sin navegar): refresca filas y hero
+            if (Epg.ready && guide.visibility == View.VISIBLE) {
+                (list.adapter as? LiveAdapter)?.refreshEpg()
+                shown.getOrNull(selected)?.let { paintHero(it, selected) }
+            }
             ui.postDelayed(this, (60 - c.get(java.util.Calendar.SECOND)) * 1000L)
         }
     }
@@ -899,6 +904,28 @@ class LiveActivity : FragmentActivity() {
         }
         fun indexOf(c: Api.Channel?): Int? = chans.indexOfFirst { it.id == c?.id }.takeIf { it >= 0 }
         fun repaint(h: VH) { val pos = h.bindingAdapterPosition; if (pos != RecyclerView.NO_POSITION) paint(h, pos == selected) }
+
+        // AHORA / A CONTINUACIÓN + barra de avance de una fila (guía real si la hay; si no, el bloque de 1 hora)
+        fun bindEpg(h: VH) {
+            val ch = h.ch ?: return
+            val slot = Epg.slotFor(ch)
+            if (slot?.now != null) {
+                h.prog.text = slot.now.title; h.time.text = fmtRange(slot.now.start, slot.now.stop)
+                h.nameNext.text = slot.next?.title ?: "Programación"
+                h.timeNext.text = slot.next?.let { fmtRange(it.start, it.stop) } ?: ""
+                h.track.post { h.bar.layoutParams = h.bar.layoutParams.apply { width = (h.track.width * slot.progress).toInt() } }
+            } else {
+                h.prog.text = "En directo"; h.time.text = slotNow
+                h.nameNext.text = "Programación"; h.timeNext.text = slotNext
+                h.track.post { h.bar.layoutParams = h.bar.layoutParams.apply { width = (h.track.width * (nowMin / 60f)).toInt() } }
+            }
+        }
+
+        // Rehace AHORA / A CONTINUACIÓN de las filas visibles (sin tocar el foco): se llama cada minuto para que el
+        // programa cambie solo al cruzar la hora, sin tener que navegar.
+        fun refreshEpg() {
+            for (i in 0 until list.childCount) (list.getChildViewHolder(list.getChildAt(i)) as? VH)?.let { bindEpg(it) }
+        }
         // Tamaños fijos puestos una sola vez (1.9.54): todas las filas miden lo mismo que la elegida (1.9.50, pedido del
         // usuario: 90 dp, letra y logo grandes). Así, al moverse por la guía no se vuelve a medir nada
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = VH(LayoutInflater.from(parent.context).inflate(R.layout.item_live_row2, parent, false)).also { h ->
@@ -917,18 +944,7 @@ class LiveActivity : FragmentActivity() {
             // El número es el del canal en la lista completa (el mismo que se marca con los números del control)
             holder.num.text = (all.indexOfFirst { it.id == ch.id } + 1).toString()
             holder.name.text = ch.name
-            // Guía EPG real si la hay (Epg.kt); si no, el bloque de 1 hora de siempre ("En directo" / "Programación")
-            val slot = Epg.slotFor(ch)
-            if (slot?.now != null) {
-                holder.prog.text = slot.now.title; holder.time.text = fmtRange(slot.now.start, slot.now.stop)
-                holder.nameNext.text = slot.next?.title ?: "Programación"
-                holder.timeNext.text = slot.next?.let { fmtRange(it.start, it.stop) } ?: ""
-                holder.track.post { holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.track.width * slot.progress).toInt() } }
-            } else {
-                holder.prog.text = "En directo"; holder.time.text = slotNow
-                holder.nameNext.text = "Programación"; holder.timeNext.text = slotNext
-                holder.track.post { holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.track.width * (nowMin / 60f)).toInt() } }
-            }
+            bindEpg(holder) // AHORA / A CONTINUACIÓN + barra (guía real si la hay; si no, bloque de 1 hora)
             if (ch.logo != null) {
                 holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000) // 1.9.84: sin fondo blanco (asomaba en las esquinas de logos ya redondeados)
                 Glide.with(holder.itemView).load(ch.logo).override(dp(66)).transform(com.bumptech.glide.load.resource.bitmap.CenterCrop(), RoundLogo()).into(holder.logo)

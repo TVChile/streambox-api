@@ -55,6 +55,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private lateinit var video: PlayerView
     private val prefs by lazy { getSharedPreferences("live", MODE_PRIVATE) }
     private val rows = mutableListOf<Pair<Api.Channel, View>>()
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
     // Horarios en 12 horas, bloques de 1 hora (sin guía de programación todavía)
     private val nowHour by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
@@ -257,22 +258,7 @@ class PhoneLiveActivity : ComponentActivity() {
             row.findViewById<View>(R.id.nowCell).layoutParams = row.findViewById<View>(R.id.nowCell).layoutParams.apply { width = nowW }
             row.findViewById<TextView>(R.id.num).text = (all.indexOfFirst { it.id == ch.id } + 1).toString()
             row.findViewById<TextView>(R.id.name).text = ch.name
-            val track = row.findViewById<View>(R.id.track); val bar = row.findViewById<View>(R.id.bar)
-            // Guía EPG real si la hay; si no, el bloque de 1 hora de siempre
-            val slot = dev.tvchile.app.tv.Epg.slotFor(ch)
-            if (slot?.now != null) {
-                row.findViewById<TextView>(R.id.prog).text = slot.now.title
-                row.findViewById<TextView>(R.id.time).text = fmtRange(slot.now.start, slot.now.stop)
-                row.findViewById<TextView>(R.id.nameNext).text = slot.next?.title ?: "Programación"
-                row.findViewById<TextView>(R.id.timeNext).text = slot.next?.let { fmtRange(it.start, it.stop) } ?: ""
-                track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * slot.progress).toInt() } }
-            } else {
-                row.findViewById<TextView>(R.id.prog).text = "En directo"
-                row.findViewById<TextView>(R.id.time).text = slot(nowHour)
-                row.findViewById<TextView>(R.id.nameNext).text = "Programación"
-                row.findViewById<TextView>(R.id.timeNext).text = slot(nowHour + 1)
-                track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
-            }
+            bindRowEpg(ch, row) // AHORA / A CONTINUACIÓN + barra (guía real si la hay; si no, bloque de 1 hora)
             // Logo sin ficha (pedido del usuario); sin logo, las iniciales en el color del canal
             val logo = row.findViewById<ImageView>(R.id.logo); val ini = row.findViewById<TextView>(R.id.ini)
             if (ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(64), dp(44)).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), dev.tvchile.app.tv.RoundLogo()).into(logo) }
@@ -280,6 +266,37 @@ class PhoneLiveActivity : ComponentActivity() {
             paint(row, ch.id == playing?.id)
             row.setOnClickListener { if (ch.id != playing?.id) play(ch) }
             box.addView(row); rows.add(ch to row)
+        }
+    }
+
+    // AHORA / A CONTINUACIÓN + barra de avance de una fila (guía real si la hay; si no, el bloque de 1 hora)
+    private fun bindRowEpg(ch: Api.Channel, row: View) {
+        val track = row.findViewById<View>(R.id.track); val bar = row.findViewById<View>(R.id.bar)
+        val slot = dev.tvchile.app.tv.Epg.slotFor(ch)
+        if (slot?.now != null) {
+            row.findViewById<TextView>(R.id.prog).text = slot.now.title
+            row.findViewById<TextView>(R.id.time).text = fmtRange(slot.now.start, slot.now.stop)
+            row.findViewById<TextView>(R.id.nameNext).text = slot.next?.title ?: "Programación"
+            row.findViewById<TextView>(R.id.timeNext).text = slot.next?.let { fmtRange(it.start, it.stop) } ?: ""
+            track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * slot.progress).toInt() } }
+        } else {
+            row.findViewById<TextView>(R.id.prog).text = "En directo"
+            row.findViewById<TextView>(R.id.time).text = slot(nowHour)
+            row.findViewById<TextView>(R.id.nameNext).text = "Programación"
+            row.findViewById<TextView>(R.id.timeNext).text = slot(nowHour + 1)
+            track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
+        }
+    }
+
+    // Cada minuto refresca AHORA / A CONTINUACIÓN de las filas y el hero, para que el programa cambie solo
+    private val epgTick = object : Runnable {
+        override fun run() {
+            if (dev.tvchile.app.tv.Epg.ready) {
+                for ((c, v) in rows) bindRowEpg(c, v)
+                playing?.let { setHero(it) }
+            }
+            val c = java.util.Calendar.getInstance()
+            ui.postDelayed(this, (60 - c.get(java.util.Calendar.SECOND)) * 1000L)
         }
     }
 
@@ -301,8 +318,8 @@ class PhoneLiveActivity : ComponentActivity() {
         row.layoutParams = row.layoutParams.apply { height = dp(if (on) 98 else 84) }
     }
 
-    override fun onStart() { super.onStart(); player?.playWhenReady = true }
-    override fun onStop() { super.onStop(); player?.pause() } // al abrir la pantalla completa o salir, se pausa
+    override fun onStart() { super.onStart(); player?.playWhenReady = true; ui.removeCallbacks(epgTick); ui.post(epgTick) }
+    override fun onStop() { super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
     override fun onDestroy() { super.onDestroy(); player?.release(); player = null }
 
     private fun initials(name: String) = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
