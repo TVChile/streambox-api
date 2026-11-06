@@ -349,18 +349,27 @@ class LiveActivity : FragmentActivity() {
     private fun showOverlay() {
         val cur = playing ?: return
         val ids = prefs.getString("recent", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
-        val chans = (listOf(cur) + ids.mapNotNull { id -> all.firstOrNull { it.id == id } }.filter { it.id != cur.id }).take(10)
+        // El canal que suena no va en la fila (ya está en la franja de arriba; pedido del usuario)
+        val chans = ids.mapNotNull { id -> all.firstOrNull { it.id == id } }.filter { it.id != cur.id }.take(10)
         recentList = chans + listOf<Api.Channel?>(null)
         recSel = 0
         overlay = true
         val z = findViewById<View>(R.id.zap)
+        ui.removeCallbacks(hideZap)
         z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.TOP; topMargin = dp(30); bottomMargin = 0 }
-        for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade, R.id.recentsScroll)) findViewById<View>(id).apply {
-            animate().cancel(); alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(260).start()
-        }
         findViewById<View>(R.id.liveClock).visibility = View.GONE
         buildRecents()
         showZap(null, cur, autoHide = false)
+        // Entrada con calma: la franja baja desde arriba, la fila sube desde abajo y las sombras aparecen con un fundido
+        val ease = android.view.animation.DecelerateInterpolator(2f)
+        z.animate().cancel(); z.alpha = 0f; z.translationY = -dp(36).toFloat(); z.scaleX = 1f; z.scaleY = 1f
+        z.animate().alpha(1f).translationY(0f).setDuration(520).setInterpolator(ease).withEndAction(null).start()
+        val rs = findViewById<View>(R.id.recentsScroll)
+        rs.animate().cancel(); rs.alpha = 0f; rs.translationY = dp(48).toFloat(); rs.visibility = View.VISIBLE
+        rs.animate().alpha(1f).translationY(0f).setDuration(560).setInterpolator(ease).withEndAction(null).start()
+        for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade)) findViewById<View>(id).apply {
+            animate().cancel(); alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(520).withEndAction(null).start()
+        }
         touchOverlay()
     }
 
@@ -370,13 +379,21 @@ class LiveActivity : FragmentActivity() {
         if (!overlay) return
         overlay = false
         ui.removeCallbacks(hideOv)
-        for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade, R.id.recentsScroll)) findViewById<View>(id).apply {
-            animate().cancel(); animate().alpha(0f).setDuration(200).withEndAction { visibility = View.GONE }.start()
+        // Salida con calma: la franja sube y se desvanece, la fila baja y se desvanece, las sombras se apagan
+        val ease = android.view.animation.AccelerateInterpolator(1.4f)
+        for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade)) findViewById<View>(id).apply {
+            animate().cancel(); animate().alpha(0f).setDuration(380).withEndAction { visibility = View.GONE }.start()
         }
-        findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
+        findViewById<View>(R.id.recentsScroll).apply {
+            animate().cancel(); animate().alpha(0f).translationY(dp(48).toFloat()).setDuration(380).setInterpolator(ease).withEndAction { visibility = View.GONE }.start()
+        }
         val z = findViewById<View>(R.id.zap)
-        z.animate().cancel(); z.visibility = View.GONE
-        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(36) }
+        z.animate().cancel()
+        z.animate().alpha(0f).translationY(-dp(36).toFloat()).setDuration(360).setInterpolator(ease).withEndAction {
+            z.visibility = View.GONE; z.translationY = 0f
+            z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(36) }
+            if (!overlay) findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
+        }.start()
     }
 
     private fun buildRecents() {
@@ -386,10 +403,10 @@ class LiveActivity : FragmentActivity() {
             val on = i == recSel
             val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.BOTTOM }
             if (on && ch != null) col.addView(TextView(this).apply {
-                text = ch.name; textSize = 17f; setTextColor(0xFFFFFFFF.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                text = ch.name; textSize = 21f; setTextColor(0xFFFFFFFF.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setShadowLayer(8f, 0f, 2f, 0xB3000000.toInt())
                 setPadding(dp(2), 0, 0, dp(6))
-            }, LinearLayout.LayoutParams(dp(196), LinearLayout.LayoutParams.WRAP_CONTENT))
+            }, LinearLayout.LayoutParams(dp(267), LinearLayout.LayoutParams.WRAP_CONTENT))
             val tile = android.widget.FrameLayout(this).apply {
                 background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFF262626.toInt() else 0xFF1A1A1A.toInt()) }
                 clipToOutline = true
@@ -397,7 +414,7 @@ class LiveActivity : FragmentActivity() {
             }
             if (ch == null) {
                 tile.addView(TextView(this).apply {
-                    text = "☰\nVer guía"; gravity = Gravity.CENTER; textSize = 15f; setTextColor(0xFFE6E6E6.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    text = "☰\nVer guía"; gravity = Gravity.CENTER; textSize = 19f; setTextColor(0xFFE6E6E6.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
                 }, android.widget.FrameLayout.LayoutParams(-1, -1))
             } else {
                 // Imagen de fondo del canal marcado, desenfocada (se baja chiquita y se agranda: desenfoque sin costo)
@@ -408,29 +425,30 @@ class LiveActivity : FragmentActivity() {
                     tile.addView(img, android.widget.FrameLayout.LayoutParams(-1, -1))
                     tile.addView(View(this).apply { setBackgroundColor(0x59000000) }, android.widget.FrameLayout.LayoutParams(-1, -1))
                 }
-                val lw = if (on) dp(120) else dp(70); val lh = if (on) dp(64) else dp(44)
+                val lw = if (on) dp(160) else dp(96); val lh = if (on) dp(88) else dp(60)
                 if (ch.logo != null) {
                     val logo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
                     Glide.with(this).load(ch.logo).override(lw, lh).fitCenter().into(logo)
                     tile.addView(logo, android.widget.FrameLayout.LayoutParams(lw, lh, Gravity.CENTER))
                 } else tile.addView(TextView(this).apply {
-                    text = initials(ch.name); gravity = Gravity.CENTER; textSize = if (on) 30f else 20f; setTextColor(colorFor(ch)); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    text = initials(ch.name); gravity = Gravity.CENTER; textSize = if (on) 40f else 27f; setTextColor(colorFor(ch)); setTypeface(typeface, android.graphics.Typeface.BOLD)
                 }, android.widget.FrameLayout.LayoutParams(-1, -1))
             }
-            col.addView(tile, LinearLayout.LayoutParams(if (on) dp(196) else dp(99), if (on) dp(102) else dp(75)))
+            col.addView(tile, LinearLayout.LayoutParams(if (on) dp(267) else dp(142), if (on) dp(150) else dp(108)))
             // Táctil: el primer toque marca, el segundo reproduce (como en la guía)
-            tile.setOnClickListener { if (i != recSel) { recSel = i; buildRecents(); recentList[i]?.let { showZap(null, it, autoHide = false) }; touchOverlay() } else activateRec() }
-            box.addView(col, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+            tile.setOnClickListener { if (i != recSel) { recSel = i; buildRecents(); touchOverlay() } else activateRec() }
+            box.addView(col, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(14) })
         }
         val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)
-        box.post { box.getChildAt(recSel)?.let { sc.smoothScrollTo((it.left - dp(40)).coerceAtLeast(0), 0) } }
+        // El marcado queda siempre al inicio, alineado con la franja de arriba (72 dp); los anteriores se asoman a la izquierda
+        box.setPadding(dp(72), dp(4), resources.displayMetrics.widthPixels, dp(4))
+        box.post { box.getChildAt(recSel)?.let { sc.smoothScrollTo((it.left - dp(72)).coerceAtLeast(0), 0) } }
     }
 
     private fun moveRec(d: Int) {
         val n = (recSel + d).coerceIn(0, recentList.size - 1)
         if (n == recSel) return
         recSel = n; buildRecents()
-        recentList[n]?.let { showZap(null, it, autoHide = false) }
         touchOverlay()
     }
 
