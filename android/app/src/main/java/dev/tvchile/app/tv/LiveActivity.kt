@@ -655,7 +655,8 @@ class LiveActivity : FragmentActivity() {
             val chanBg = GradientDrawable().apply { cornerRadius = r }
             val nextBg = GradientDrawable().apply { cornerRadius = r }
             val nowOff = GradientDrawable().apply { cornerRadius = r }
-            val nowOn = GradientDrawable().apply { cornerRadius = r; setColor(0xFF383838.toInt()); setStroke(dp(3), 0xFFFFFFFF.toInt()) }
+            // AHORA del canal elegido (1.9.55, pedido del usuario): mismo azul grisáceo de la fila y borde azul más sutil
+            val nowOn = GradientDrawable().apply { cornerRadius = r; setColor(0xFF222933.toInt()); setStroke(dp(2), 0xB31E88E5.toInt()) }
             var painted: Boolean? = null
         }
         fun indexOf(c: Api.Channel?): Int? = chans.indexOfFirst { it.id == c?.id }.takeIf { it >= 0 }
@@ -665,6 +666,9 @@ class LiveActivity : FragmentActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = VH(LayoutInflater.from(parent.context).inflate(R.layout.item_live_row2, parent, false)).also { h ->
             h.itemView.layoutParams = h.itemView.layoutParams.apply { height = dp(90) }
             h.name.textSize = 19f; h.prog.textSize = 20f; h.time.textSize = 17f
+            // Número del canal en blanco, negrita y más grande en todas las filas (1.9.55, foto de referencia del usuario)
+            h.num.textSize = 22f; h.num.setTextColor(0xFFFFFFFF.toInt()); h.num.setTypeface(h.num.typeface, android.graphics.Typeface.BOLD)
+            h.num.layoutParams = h.num.layoutParams.apply { width = dp(38) }
             h.nameNext.textSize = 20f; h.timeNext.textSize = 17f
             h.logoBox.layoutParams = h.logoBox.layoutParams.apply { width = dp(66); height = width }
             h.chanCell.background = h.chanBg; h.nextCell.background = h.nextBg; h.nowCell.background = h.nowOff
@@ -723,14 +727,14 @@ class LiveActivity : FragmentActivity() {
             if (holder.eq.visibility != eqVis) holder.eq.visibility = eqVis
             if (holder.painted == on) return // nada cambió: no se toca nada (1.9.54, rendimiento)
             holder.painted = on
-            val bg = if (on) 0xFF262626.toInt() else 0xFF141414.toInt()
+            // Canal elegido: azul grisáceo de la foto de referencia del usuario (#222933, 1.9.55; antes gris #262626)
+            val bg = if (on) 0xFF222933.toInt() else 0xFF141414.toInt()
             // Bloque del canal redondeado en sus cuatro esquinas, también al inicio (pedido del usuario, 1.9.33)
             holder.chanBg.setColor(bg); holder.nextBg.setColor(bg); holder.nowOff.setColor(bg)
             // AHORA del canal elegido: más claro que el resto de la fila, borde blanco y texto en negrita (opción 2 elegida)
             holder.nowCell.background = if (on) holder.nowOn else holder.nowOff
             // La línea de la barrita se aclara en la fila elegida para que se siga viendo sobre el fondo más claro
             holder.track.setBackgroundColor(if (on) 0xFF5A5A5A.toInt() else 0xFF3A3A3A.toInt())
-            holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFB5B5B5.toInt())
             holder.prog.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
         }
         override fun getItemCount() = chans.size
