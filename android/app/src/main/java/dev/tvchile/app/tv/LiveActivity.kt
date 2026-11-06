@@ -315,6 +315,10 @@ class LiveActivity : FragmentActivity() {
         val thumb = findViewById<ImageView>(R.id.zapImage)
         if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(174), dp(98)).centerCrop().into(thumb) }
         else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
+        // Arriba (con los recientes) el nombre del canal va bajo el logo, y el logo se achica un poco para que quepa
+        val withName = overlay && typed == null
+        findViewById<TextView>(R.id.zapChName).apply { text = ch.name; visibility = if (withName) View.VISIBLE else View.GONE }
+        findViewById<View>(R.id.zapLogoBox).apply { layoutParams = layoutParams.apply { width = dp(112); height = if (withName) dp(76) else dp(98) } }
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
         if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(112), dp(98)).fitCenter().into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) typed else initials(ch.name); ini.setTextColor(if (typed != null) 0xFFFFFFFF.toInt() else colorFor(ch)) }
@@ -359,7 +363,7 @@ class LiveActivity : FragmentActivity() {
         overlay = true
         val z = findViewById<View>(R.id.zap)
         ui.removeCallbacks(hideZap)
-        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.TOP; topMargin = dp(30); bottomMargin = 0 }
+        z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.TOP; topMargin = dp(18); bottomMargin = 0 }
         findViewById<View>(R.id.liveClock).visibility = View.GONE
         buildRecents()
         showZap(null, cur, autoHide = false)

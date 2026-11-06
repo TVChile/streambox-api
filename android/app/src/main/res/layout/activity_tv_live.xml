@@ -20,13 +20,17 @@
          actual y el siguiente. Todo en bloques negros. -->
     <LinearLayout android:id="@+id/zap" android:layout_width="match_parent" android:layout_height="116dp" android:layout_gravity="bottom"
         android:layout_marginStart="72dp" android:layout_marginEnd="72dp" android:layout_marginBottom="36dp" android:orientation="horizontal" android:visibility="gone">
-        <LinearLayout android:layout_width="122dp" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:background="@drawable/nv_zap">
+        <LinearLayout android:layout_width="132dp" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" android:background="@drawable/nv_zap">
             <!-- Sin número arriba (pedido del usuario): solo el logo del canal, grande -->
             <TextView android:id="@+id/zapNum" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="17sp" android:visibility="gone"/>
             <FrameLayout android:id="@+id/zapLogoBox" android:layout_width="112dp" android:layout_height="98dp">
                 <ImageView android:id="@+id/zapLogo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:contentDescription="@null"/>
                 <TextView android:id="@+id/zapIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textSize="48sp" android:textStyle="bold"/>
             </FrameLayout>
+            <!-- Nombre del canal bajo el logo, solo en la franja de arriba (con los recientes; 1.9.47, pedido del usuario) -->
+            <TextView android:id="@+id/zapChName" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center"
+                android:paddingHorizontal="6dp" android:textColor="#F4F4F4" android:textSize="18sp" android:maxLines="1" android:ellipsize="end"
+                android:includeFontPadding="false" android:layout_marginTop="4dp" android:visibility="gone"/>
         </LinearLayout>
         <!-- Segunda franja: a la izquierda la imagen de fondo del canal (completa, bordes redondeados; 1.9.37, pedido
              del usuario; si el canal no tiene, no se muestra) y a su lado la barra y los programas -->
@@ -60,7 +64,7 @@
     <!-- Canales vistos hace poco (al apretar OK o tocar con el canal a pantalla completa): el marcado va grande, con su
          imagen desenfocada y el logo encima, y su nombre arriba; al final "Ver guía" -->
     <HorizontalScrollView android:id="@+id/recentsScroll" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"
-        android:layout_marginBottom="22dp" android:scrollbars="none" android:clipToPadding="false" android:visibility="gone">
+        android:layout_marginBottom="12dp" android:scrollbars="none" android:clipToPadding="false" android:visibility="gone">
         <LinearLayout android:id="@+id/recents" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="4dp"/>
     </HorizontalScrollView>
 
