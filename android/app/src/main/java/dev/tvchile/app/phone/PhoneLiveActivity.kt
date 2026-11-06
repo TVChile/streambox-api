@@ -159,13 +159,13 @@ class PhoneLiveActivity : ComponentActivity() {
         }
     }
 
-    // Bloques negros redondeados (el del canal, recto al inicio). El canal que suena: la fila más clara y
+    // Bloques negros redondeados en sus cuatro esquinas. El canal que suena: la fila más clara y
     // más alta, AHORA con borde blanco y texto en negrita, número en blanco y las barritas azules
     private fun paint(row: View, on: Boolean) {
         val r = dp(14).toFloat()
         val bg = if (on) 0xFF262626.toInt() else 0xFF141414.toInt()
-        // Bloque del canal: inicio recto junto al número y redondeado a la derecha (pedido del usuario, como en la TV)
-        row.findViewById<View>(R.id.chanCell).background = GradientDrawable().apply { cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f); setColor(bg) }
+        // Bloque del canal redondeado en sus cuatro esquinas, también al inicio (pedido del usuario)
+        row.findViewById<View>(R.id.chanCell).background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
         row.findViewById<View>(R.id.nowCell).background = GradientDrawable().apply {
             cornerRadius = r; setColor(if (on) 0xFF383838.toInt() else bg); if (on) setStroke(dp(3), 0xFFFFFFFF.toInt())
         }

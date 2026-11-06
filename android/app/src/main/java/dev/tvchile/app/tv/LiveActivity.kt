@@ -477,8 +477,8 @@ class LiveActivity : FragmentActivity() {
         private fun paint(holder: VH, on: Boolean) {
             val r = dp(14).toFloat() // bloques bien redondeados (pedido del usuario)
             val bg = if (on) 0xFF262626.toInt() else 0xFF141414.toInt()
-            // Bloque del canal: esquinas rectas a la izquierda (junto al número) y redondeadas a la derecha (pedido del usuario)
-            holder.chanCell.background = GradientDrawable().apply { cornerRadii = floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f); setColor(bg) }
+            // Bloque del canal redondeado en sus cuatro esquinas, también al inicio (pedido del usuario, 1.9.33)
+            holder.chanCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
             // AHORA del canal elegido: más claro que el resto de la fila, borde blanco y texto en negrita (opción 2 elegida)
             holder.nowCell.background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFF383838.toInt() else bg); if (on) setStroke(dp(3), 0xFFFFFFFF.toInt()) }
             holder.nextCell.background = GradientDrawable().apply { cornerRadius = r; setColor(bg) }
