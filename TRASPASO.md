@@ -364,6 +364,7 @@ El usuario pidió que la franja de info del canal (la que sale al cambiar de can
 - Derecha, **un solo bloque**: imagen de fondo del canal 196x110 (`zapImage`, si tiene) · **AHORA** (etiqueta con borde azul `nv_tag_now` + horario `zapTime`; programa `zapName` 26 sp; barra blanca `zapBar` sobre `#3A3A3A`) · rayita · **A CONTINUACIÓN** (etiqueta con borde gris `nv_tag_next`; programa `zapNextName`; horario `zapNextTime`).
 - Se quitaron el ícono de play y la marca azul de "ahora" (`zapNow`) de la barra. `zapName` ya no lleva el nombre del canal ("En directo"; con números tecleados, "Canal 12…" y el número va en `zapNum`).
 - El usuario rechazó: AHORA y A CONTINUACIÓN en dos bloques separados (P4/Q1–Q3), y el bloque izquierdo ancho (la A original).
+- **1.9.78 (code 118):** probado con nombres de programa larguísimos en el demo, el usuario eligió que ocupen **hasta 2 líneas** antes del «…» (no 1): `zapName` 24 sp `maxLines=2`, `zapNextName` 21 sp `maxLines=2`. Caben en los 140 dp de la franja.
 
 ### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
