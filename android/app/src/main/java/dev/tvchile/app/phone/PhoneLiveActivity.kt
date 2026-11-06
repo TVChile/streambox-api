@@ -101,7 +101,7 @@ class PhoneLiveActivity : ComponentActivity() {
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
             // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
             .setLoadControl(DefaultLoadControl.Builder()
@@ -171,7 +171,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 if (LiveResolve.isPage(ch.url)) pagePost = ch.id to u
                 start(p, u, ua, hdr)
             }
-        } else start(p, ch.url, UA, emptyMap())
+        } else start(p, ch.url, UA, emptyMap(), ch.drm)
         for ((c, v) in rows) paint(v, c.id == ch.id)
     }
 
@@ -183,11 +183,11 @@ class PhoneLiveActivity : ComponentActivity() {
         }
     }
 
-    private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {
+    private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>, drm: org.json.JSONObject? = null) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
         // La calidad la sube el reproductor solo (ABR), sin pausa; no se fuerza ni se escalona a mano
-        val item = MediaItem.Builder().setUri(url)
-            .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
+        val item = dev.tvchile.app.tv.LiveDrm.mediaItem(url, drm)
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
     }
 

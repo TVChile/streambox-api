@@ -219,7 +219,7 @@ class PlayerActivity : ComponentActivity() {
     // player: el reproductor de videoapi.la del que salió (para pedir otro servidor si este se traba)
     // torrent: Peerflix (Torrent.kt): el video sale del archivo que va bajando el teléfono, no de una dirección
     // nuve: la cuenta de Nuve+ de la que salió (el video va por UNA conexión y, si falla, se vuelve a pedir)
-    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null)
+    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -363,7 +363,8 @@ class PlayerActivity : ComponentActivity() {
             val dh = mutableMapOf<String, String>()
             req.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> dh[k] = h.getString(k) } }
             val dua = req.optString("directUa").ifEmpty { UA }
-            return Link(u, u.contains(".m3u8", true), dh, dua)
+            // DRM del canal en vivo (ClearKey/Widevine/PlayReady), si trae (1.9.85)
+            return Link(u, u.contains(".m3u8", true), dh, dua, drm = req.optJSONObject("drm"))
         }
         val maxq = maxQuality()
         // nm=1 / np=1: esta versión sabe sacar NetMirror (NetMirror.kt) y NasriPlay (NasriPlay.kt) desde el teléfono
@@ -539,7 +540,7 @@ class PlayerActivity : ComponentActivity() {
                     l.hls && l.nuve == null -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
                     else -> http
                 },
-            ))
+            ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
             // Arranca con 1,5 s de video listo. Tras trabarse espera 5 s (con 2 s volvía a trabarse enseguida en
@@ -616,7 +617,9 @@ class PlayerActivity : ComponentActivity() {
                 onError(error)
             }
         })
-        val item = MediaItem.Builder().setUri(l.url).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        // .mpd (DASH) y/o con DRM: lo arma LiveDrm (1.9.85); lo demás, como siempre
+        val item = if (l.drm != null || l.url.contains(".mpd", true)) dev.tvchile.app.tv.LiveDrm.mediaItem(l.url, l.drm)
+            else MediaItem.Builder().setUri(l.url).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.setMediaItem(item, position)
         p.prepare()
         p.playWhenReady = true

@@ -16,7 +16,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver, description, resolved_url, resolved_at FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver, description, resolved_url, resolved_at, drm FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -39,6 +39,8 @@ export async function liveList(c) {
       // Canales page:<url> (su m3u8 cambia de servidor): el último enlace que sacó una app, para que TODOS lo usen
       // al instante. La app lo refresca y vuelve a guardar si falla o si quedó muy viejo.
       ...(/^page:/i.test(r.url || '') ? { resolved: r.resolved_url || null, resolvedAt: r.resolved_at || 0 } : {}),
+      // DRM del canal (ClearKey / Widevine / PlayReady), ya normalizado: la app lo usa al reproducir (LiveDrm.kt)
+      ...(r.drm ? { drm: safeJson(r.drm) } : {}),
     })),
   };
 }
@@ -74,6 +76,64 @@ const isMega = (url) => /^mega:[0-9a-f]{24}$/i.test(url);
 // (LiveResolve.kt). No es IPTV. 0 peticiones en el Worker.
 const isPage = (url) => /^page:https?:\/\/.+/i.test(url);
 
+// ---------- DRM de los canales (pedido del usuario, 06-11: ".mpd con keys, de todo tipo") ----------
+// Acepta:
+//   ClearKey en JSON:  {"keys":[{"kty":"oct","k":"…","kid":"…"}],"type":"temporary"}  (base64 o base64url)
+//   ClearKey en hex:   kid:clave,kid:clave  (32 caracteres hex cada uno; separados por coma, espacio o salto de línea)
+//   Servidor de licencias (ClearKey, Widevine o PlayReady): la dirección https://… en la 1.ª línea y, si hace falta,
+//   cabeceras en las siguientes ("Nombre: valor").
+// Se guarda normalizado: {type:"clearkey", keys:[{kid,k}]} (base64url sin relleno) o {type, license, headers}.
+// Nota: la clave de la API es pública (va en config.js de la web), así que quien tenga la API puede leer estas claves.
+const safeJson = (t) => { try { return JSON.parse(t); } catch { return null; } };
+const toB64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const hexBytes = (h) => Uint8Array.from(h.match(/../g).map((x) => parseInt(x, 16)));
+const normB64 = (v) => String(v || '').trim().replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64Len = (v) => {
+  try { const t = v.replace(/-/g, '+').replace(/_/g, '/'); return atob(t + '='.repeat((4 - (t.length % 4)) % 4)).length; } catch { return -1; }
+};
+
+export function parseDrm(typeIn, textIn) {
+  const text = String(textIn || '').trim();
+  let type = String(typeIn || '').toLowerCase().trim();
+  if (!text || type === 'none' || type === 'ninguno') return null;
+  if (text.length > 8000) throw new Error('El DRM es demasiado largo');
+  if (!type || type === 'auto') type = text.startsWith('{') ? 'clearkey' : /^https?:\/\//i.test(text) ? 'widevine' : 'clearkey';
+  if (!['clearkey', 'widevine', 'playready'].includes(type)) throw new Error('Tipo de DRM desconocido (usa ClearKey, Widevine o PlayReady)');
+  // Servidor de licencias (cualquiera de los tres tipos)
+  if (/^https?:\/\//i.test(text)) {
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    const license = lines.shift();
+    if (!/^https?:\/\/\S+$/i.test(license)) throw new Error('Pon la dirección del servidor de licencias (https://…) en la primera línea');
+    const headers = {};
+    for (const l of lines) {
+      const i = l.indexOf(':');
+      if (i < 1) throw new Error(`Cabecera no válida: "${l.slice(0, 40)}" (escríbela como Nombre: valor)`);
+      headers[l.slice(0, i).trim()] = l.slice(i + 1).trim();
+    }
+    return { type, license, headers };
+  }
+  if (type !== 'clearkey') throw new Error('Para Widevine o PlayReady pon la dirección del servidor de licencias (https://…)');
+  const keys = [];
+  if (text.startsWith('{') || text.startsWith('[')) {
+    const j = safeJson(text);
+    if (!j) throw new Error('El JSON de claves no es válido');
+    for (const k of (Array.isArray(j) ? j : j.keys) || []) {
+      const kid = normB64(k.kid), key = normB64(k.k);
+      if (b64Len(kid) !== 16 || b64Len(key) !== 16) throw new Error('Una clave del JSON no tiene el largo correcto (16 bytes)');
+      keys.push({ kid, k: key });
+    }
+  } else {
+    for (const pair of text.split(/[\s,;]+/).filter(Boolean)) {
+      const m = /^([0-9a-f]{32}):([0-9a-f]{32})$/i.exec(pair);
+      if (!m) throw new Error(`No entiendo "${pair.slice(0, 40)}": escribe kid:clave en hexadecimal (32 caracteres cada uno)`);
+      keys.push({ kid: toB64url(hexBytes(m[1])), k: toB64url(hexBytes(m[2])) });
+    }
+  }
+  if (!keys.length) throw new Error('No encontré claves');
+  if (keys.length > 50) throw new Error('Son demasiadas claves (máximo 50)');
+  return { type: 'clearkey', keys };
+}
+
 function validUrl(url) {
   if (/^mega:/i.test(url)) {
     if (!isMega(url)) throw new Error('Para Mega escribe mega: y el id de la transmisión (24 letras y números), p. ej. mega:631a1d95d3d77c082535e614');
@@ -104,7 +164,7 @@ function parseExtinf(line) {
 
 const actions = {
   async state(c) {
-    return { channels: (await channels(c, true)).map((r) => ({ ...r, image: imagePath(r) })) };
+    return { channels: (await channels(c, true)).map((r) => ({ ...r, drm: r.drm ? safeJson(r.drm) : null, image: imagePath(r) })) };
   },
 
   // Agregar un canal (se prueba que responda como video). 1 petición + 1 escritura
@@ -115,9 +175,10 @@ const actions = {
     if (!name) throw new Error('Ponle un nombre al canal');
     // No se prueba el enlace: solo se valida el formato (REGLA 3: IPTV rechazado en validUrl) y se guarda (pedido del
     // usuario, 06-11: "que la web no pruebe y agregue, solo agregue"). Se verifica al reproducir en la app.
+    const drm = parseDrm(body.drmType, body.drm);
     const info = await c.db
-      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description))
+      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null)
       .run();
     memo.at = 0;
     return {
@@ -182,8 +243,10 @@ const actions = {
       validUrl(url); // solo formato (IPTV rechazado); no se prueba el enlace
       if (url.startsWith('http:')) warning = 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por el proxy (gasta). Si hay versión https, mejor usa esa.';
     }
-    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, description = ? WHERE id = ?')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, cleanText(body.description), id).run();
+    // DRM: si el formulario lo manda, se reemplaza (vacío = sin DRM); si no lo manda, queda como estaba
+    const drm = body.drm === undefined ? cur.drm : (parseDrm(body.drmType, body.drm) ? JSON.stringify(parseDrm(body.drmType, body.drm)) : null);
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, description = ?, drm = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, cleanText(body.description), drm || null, id).run();
     memo.at = 0;
     return { ok: true, warning };
   },

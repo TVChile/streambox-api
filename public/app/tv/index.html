@@ -58,7 +58,7 @@
         <div><label for="cCat">Categoría</label><input id="cCat" placeholder="Deportes" list="cats"></div>
       </div>
       <datalist id="cats"></datalist>
-      <label for="cUrl">Enlace del canal (m3u8)</label>
+      <label for="cUrl">Enlace del canal (m3u8 o mpd)</label>
       <input id="cUrl" placeholder="https://…/canal.m3u8" autocomplete="off">
       <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Para <b>Mega 2</b> escribe <code>mega:631a1d95d3d77c082535e614</code> (solo se ve en la app de Android, desde Chile: la app saca la señal al reproducir).</p>
       <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Si un canal <b>cambia de servidor</b> cada tanto (su m3u8 cambia), escribe <code>page:</code> y la dirección de su página, p. ej. <code>page:http://teleclasica.com/</code>: la app (1.9.68+) busca el enlace actual al reproducir. Solo en la app.</p>
@@ -66,6 +66,9 @@
       <input id="cLogo" placeholder="https://…/logo.png" autocomplete="off">
       <label for="cDesc">Descripción (opcional: se muestra en la guía de la TV cuando no hay guía de programación)</label>
       <textarea id="cDesc" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas."></textarea>
+      <label for="cDrmType">DRM (opcional: para canales .mpd o .m3u8 protegidos)</label>
+      <select id="cDrmType"><option value="">Sin DRM</option><option value="clearkey">ClearKey (claves)</option><option value="widevine">Widevine (servidor de licencias)</option><option value="playready">PlayReady (servidor de licencias)</option></select>
+      <textarea id="cDrm" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes." style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px"></textarea>
       <label>Imagen de fondo (opcional: se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
       <div class="bgimg" id="cImgPrev">Sin imagen</div>
       <div class="row" style="margin-top:8px">
@@ -135,7 +138,7 @@ function render() {
       const initials = (c.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
       el.innerHTML = `<div class="logo">${c.logo ? `<img src="${esc(c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
         ${c.image ? `<div class="thumb" title="Imagen de fondo" style="background-image:url('${esc(imgUrl(c.image))}')"></div>` : ''}
-        <div class="info"><div class="nm">${esc(c.name)}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
+        <div class="info"><div class="nm">${esc(c.name)}${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
         <button class="ghost" style="padding:6px 12px">Editar</button>
         <button class="danger" style="padding:6px 12px">Quitar</button>`;
       const [editBtn, delBtn] = el.querySelectorAll('button');
@@ -179,10 +182,13 @@ function editor(c) {
       <div><label>Nombre</label><input data-f="name" value="${esc(c.name)}"></div>
       <div><label>Categoría</label><input data-f="category" value="${esc(c.category || 'General')}" list="cats"></div>
     </div>
-    <label>Enlace del canal (m3u8)</label><input data-f="url" value="${esc(c.url)}" autocomplete="off">
+    <label>Enlace del canal (m3u8 o mpd)</label><input data-f="url" value="${esc(c.url)}" autocomplete="off">
     <label>Logo (opcional)</label><input data-f="logo" value="${esc(c.logo || '')}" placeholder="https://…/logo.png" autocomplete="off">
     <label>Descripción (se muestra en la guía de la TV cuando no hay guía de programación)</label>
     <textarea data-f="description" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas.">${esc(c.description || '')}</textarea>
+    <label>DRM (opcional)</label>
+    <select data-f="drmType"><option value="">Sin DRM</option><option value="clearkey" ${c.drm?.type === 'clearkey' ? 'selected' : ''}>ClearKey (claves)</option><option value="widevine" ${c.drm?.type === 'widevine' ? 'selected' : ''}>Widevine (servidor de licencias)</option><option value="playready" ${c.drm?.type === 'playready' ? 'selected' : ''}>PlayReady (servidor de licencias)</option></select>
+    <textarea data-f="drm" style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes.">${esc(drmText(c.drm))}</textarea>
     <label>Imagen de fondo (se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
     <div class="bgimg">${c.image ? '' : 'Sin imagen'}</div>
     <div class="row" style="margin-top:8px">
@@ -222,7 +228,7 @@ function editor(c) {
     const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
     say(msg, 'Guardando…');
     try {
-      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), description: val('description') });
+      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), description: val('description'), drmType: val('drmType'), drm: val('drmType') ? val('drm') : '' });
       channels = (await call('state')).channels || [];
       render();
       if (r.warning) alert(r.warning);
@@ -247,14 +253,14 @@ $('#cImgClear').onclick = clearNewImg;
 $('#addBtn').onclick = async () => {
   const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Guardando…');
   try {
-    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, description: $('#cDesc').value });
+    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, description: $('#cDesc').value, drmType: $('#cDrmType').value, drm: $('#cDrmType').value ? $('#cDrm').value : '' });
     let imgNote = '';
     if (newImg && r.id) {
       try { await call('setImage', { id: r.id, data: newImg }); imgNote = ' Con imagen de fondo.'; }
       catch (err) { imgNote = `\nEl canal quedó, pero la imagen no se pudo guardar: ${err.message}. Súbela desde "Editar".`; }
     }
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
-    for (const id of ['cName', 'cUrl', 'cLogo', 'cDesc']) $(`#${id}`).value = '';
+    for (const id of ['cName', 'cUrl', 'cLogo', 'cDesc', 'cDrm', 'cDrmType']) $(`#${id}`).value = '';
     clearNewImg();
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#addMsg'), e.message, false); }
@@ -280,6 +286,13 @@ $('#clearBtn').onclick = async () => {
 load();
 
   function fechaCorta(ms){ try { const d=new Date(Number(ms)); return d.toLocaleString('es-CL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}); } catch(e){ return ''; } }
+
+  // DRM guardado → texto del formulario (ClearKey: JSON de claves; servidor: dirección + cabeceras)
+  function drmText(d) {
+    if (!d) return '';
+    if (d.license) return [d.license, ...Object.entries(d.headers || {}).map(([k, v]) => `${k}: ${v}`)].join('\n');
+    return JSON.stringify({ keys: (d.keys || []).map((k) => ({ kty: 'oct', k: k.k, kid: k.kid })), type: 'temporary' });
+  }
 </script>
 </body>
 </html>

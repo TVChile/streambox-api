@@ -258,7 +258,7 @@ class LiveActivity : FragmentActivity() {
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setDrmSessionManagerProvider(LiveDrm.provider(http)))
             // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
             .setLoadControl(DefaultLoadControl.Builder()
@@ -336,7 +336,7 @@ class LiveActivity : FragmentActivity() {
                 if (LiveResolve.isPage(ch.url)) pagePost = ch.id to u
                 start(p, u, ua, hdr)
             }
-        } else start(p, ch.url, UA, emptyMap())
+        } else start(p, ch.url, UA, emptyMap(), ch.drm)
         refreshRows()
     }
 
@@ -350,12 +350,12 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
-    private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {
+    private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>, drm: org.json.JSONObject? = null) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
         // La calidad la maneja el reproductor solo (ABR, estimación inicial baja): arranca bajo y sube a la mejor
         // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
-        val item = MediaItem.Builder().setUri(url)
-            .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
+        val item = LiveDrm.mediaItem(url, drm)
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
     }
 

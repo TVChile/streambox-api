@@ -1,0 +1,89 @@
+package dev.tvchile.app.tv
+
+import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManagerProvider
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm
+import androidx.media3.exoplayer.drm.LocalMediaDrmCallback
+import org.json.JSONArray
+import org.json.JSONObject
+
+// Canales en vivo con DRM (1.9.85, pedido del usuario: "de todo tipo"). El DRM de cada canal se guarda en /tv y llega
+// en GET /v1/live ya normalizado por el Worker (livetv.js, parseDrm):
+//   { "type": "clearkey", "keys": [ { "kid": "<base64url>", "k": "<base64url>" }, … ] }   (claves en el equipo)
+//   { "type": "widevine" | "playready" | "clearkey", "license": "https://…", "headers": { … } }  (servidor de licencias)
+// Sirve para DASH (.mpd) y también HLS (.m3u8) si el canal lo usa.
+// ClearKey: las claves se entregan al reproductor desde el equipo (LocalMediaDrmCallback), sin pedir nada a internet.
+// Widevine / PlayReady: el reproductor pide la licencia al servidor indicado, con las cabeceras indicadas.
+@OptIn(UnstableApi::class)
+object LiveDrm {
+
+    fun mimeOf(url: String): String? = when {
+        url.contains(".mpd", true) -> MimeTypes.APPLICATION_MPD
+        url.contains(".m3u8", true) -> MimeTypes.APPLICATION_M3U8
+        else -> null
+    }
+
+    // El MediaItem del canal, con su configuración de DRM (si tiene)
+    fun mediaItem(url: String, drm: JSONObject?): MediaItem {
+        val b = MediaItem.Builder().setUri(url)
+        mimeOf(url)?.let { b.setMimeType(it) }
+        when (drm?.optString("type")) {
+            "clearkey" -> if (drm.optString("license").isEmpty()) {
+                // Claves en el equipo: el JSON va en la marca del item y el proveedor de abajo lo entrega al reproductor
+                b.setDrmConfiguration(MediaItem.DrmConfiguration.Builder(C.CLEARKEY_UUID).build())
+                b.setTag(ClearKeyTag(jwk(drm)))
+            } else license(b, C.CLEARKEY_UUID, drm) // ClearKey con servidor de licencias
+            "widevine", "playready" ->
+                license(b, if (drm.optString("type") == "widevine") C.WIDEVINE_UUID else C.PLAYREADY_UUID, drm)
+        }
+        return b.build()
+    }
+
+    private fun license(b: MediaItem.Builder, uuid: java.util.UUID, drm: JSONObject) {
+        run {
+                val headers = mutableMapOf<String, String>()
+                drm.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.optString(k) } }
+                b.setDrmConfiguration(
+                    MediaItem.DrmConfiguration.Builder(uuid)
+                        .setLicenseUri(drm.optString("license").ifEmpty { null })
+                        .setLicenseRequestHeaders(headers)
+                        .setMultiSession(true)
+                        .build()
+                )
+        }
+    }
+
+    private class ClearKeyTag(val jwk: ByteArray)
+
+    // Respuesta de licencia ClearKey (formato JWK que entiende el CDM de Android)
+    private fun jwk(drm: JSONObject): ByteArray {
+        val arr = JSONArray()
+        val keys = drm.optJSONArray("keys") ?: JSONArray()
+        for (i in 0 until keys.length()) {
+            val o = keys.optJSONObject(i) ?: continue
+            arr.put(JSONObject().put("kty", "oct").put("kid", o.optString("kid")).put("k", o.optString("k")))
+        }
+        return JSONObject().put("keys", arr).put("type", "temporary").toString().toByteArray()
+    }
+
+    // Proveedor de DRM para el reproductor: ClearKey con las claves del canal; Widevine/PlayReady por su servidor
+    fun provider(http: DataSource.Factory): DrmSessionManagerProvider {
+        val def = DefaultDrmSessionManagerProvider().apply { setDrmHttpDataSourceFactory(http) }
+        return DrmSessionManagerProvider { item ->
+            val tag = item.localConfiguration?.tag as? ClearKeyTag
+            if (tag != null) {
+                DefaultDrmSessionManager.Builder()
+                    .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+                    .setMultiSession(true)
+                    .build(LocalMediaDrmCallback(tag.jwk))
+            } else def.get(item)
+        }
+    }
+}

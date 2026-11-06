@@ -16,8 +16,8 @@ android {
         applicationId = "cl.tvchile" // 1.9.29+: nombre interno nuevo (pedido del usuario): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 124
-        versionName = "1.9.84"
+        versionCode = 125
+        versionName = "1.9.85"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
     }
@@ -59,6 +59,7 @@ dependencies {
     // Audio que el equipo no decodifica (AC3, EAC3, DTS, TrueHD…): FFmpeg por software (build de Jellyfin)
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:$media3+1")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
+    implementation("androidx.media3:media3-exoplayer-dash:$media3") // canales .mpd (DASH), con o sin DRM (1.9.85)
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

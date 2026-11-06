@@ -36,6 +36,7 @@ object PlayLauncher {
             .put("native", true).put("live", true)
             .put("api", Api.base()).put("key", Api.key())
             .put("directUrl", ch.url).put("title", ch.name).put("name", ch.name)
+        ch.drm?.let { req.put("drm", it) } // canales con DRM (1.9.85)
         launch(ctx, req)
     }
 
