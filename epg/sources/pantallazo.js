@@ -15,6 +15,8 @@
 // vuelta del build (~35 KB). Si un canal no responde (o lo frena un desafío de Cloudflare), se
 // omite ese canal y los demás siguen.
 
+import { pool, probe, dropImages } from '../images.js';
+
 export const id = 'pantallazo';
 export const name = 'Pantallazo';
 
@@ -71,7 +73,8 @@ async function fetchChannel(ch) {
     const ep = clean(e.episodeTitle);
     const syn = clean(e.synopsis);
     const desc = [ep && ep.toLowerCase() !== title.toLowerCase() ? ep : '', syn].filter(Boolean).join(' · ') || null;
-    const image = Array.isArray(e.pictures) ? e.pictures.find((u) => typeof u === 'string' && u.startsWith('https://')) || null : null;
+    // Sin el logo genérico de pantallazo (viene como ?epg_img=fallback cuando el programa no tiene foto)
+    const image = Array.isArray(e.pictures) ? e.pictures.find((u) => typeof u === 'string' && u.startsWith('https://') && !/[?&]epg_img=fallback\b/.test(u)) || null : null;
     (grid[b.day] ||= []).push({ start: b.hm, stop: f ? f.hm : undefined, title, desc, image });
     n++;
   }
@@ -89,5 +92,25 @@ export async function fetchSource() {
     }
   }
   if (!channels.length) throw new Error('pantallazo: ningún canal respondió');
+  await cleanImages(channels);
   return channels;
+}
+
+// Quita las imágenes que no son del programa (pedido del usuario, 06-11). Además de las marcadas
+// "fallback", pantallazo entrega su logo genérico con el nombre del programa cuando no tiene foto
+// (p. ej. ?epg_img=chvnoticiasinforma). Se pide solo la CABECERA de cada imagen distinta y se descarta
+// si no es una imagen o si es idéntica al logo genérico (misma etiqueta, o mismo tipo y tamaño).
+// Consumo: ~270 cabeceras (sin bajar las imágenes) por vuelta del build, en GitHub Actions.
+async function cleanImages(chans) {
+  const fb = await probe(`https://pantallazo.cl/programacion-tv/tvn/?epg_img=fallback`, { head: true });
+  if (!fb.ok) { console.error('[epg] pantallazo: no se pudo revisar el logo genérico; las imágenes quedan sin revisar'); return; }
+  const urls = [...new Set(chans.flatMap((c) => Object.values(c.grid).flat().map((p) => p.image).filter(Boolean)))];
+  const info = await pool(urls, 8, (u) => probe(u, { head: true }));
+  const bad = new Set();
+  urls.forEach((u, i) => {
+    const r = info[i];
+    if (!r.ok || (fb.etag && r.etag === fb.etag) || (r.type === fb.type && r.size === fb.size)) bad.add(u);
+  });
+  const n = dropImages(chans, bad);
+  console.log(`[epg] pantallazo: ${bad.size} de ${urls.length} imágenes no son del programa (quitadas de ${n} programas)`);
 }

@@ -44,11 +44,12 @@ function local(iso) {
 const clean = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
 
 // La imagen más útil del programa (apaisada, para el recuadro de arriba y la franja): la foto 16:9
-// propia del programa si la hay; si no, el fondo; si no, la genérica del canal que trae Tivify.
+// propia del programa si la hay; si no, el fondo. La genérica del canal no se usa (no es del programa).
 function imageOf(p) {
   if (!p) return null;
   for (const u of [p.photoSrc, p.backgroundSrc]) if (typeof u === 'string' && u.startsWith('https://')) return u;
-  for (const u of [p.photo, p.background]) if (typeof u === 'string' && u.startsWith('/')) return MEDIA + u;
+  // Sin la imagen genérica del canal (/canales/generic_…): no es del programa (pedido del usuario, 06-11)
+  for (const u of [p.photo, p.background]) if (typeof u === 'string' && u.startsWith('/') && !u.startsWith('/canales/generic_')) return MEDIA + u;
   return null;
 }
 

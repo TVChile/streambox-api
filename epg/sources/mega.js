@@ -14,6 +14,8 @@
 // cuentas de las fuentes). Si mega.cl no responde, se lanza un error y build.js simplemente omite
 // esta fuente en esa vuelta (la EPG anterior publicada se mantiene).
 
+import { pool, probe, dropImages } from '../images.js';
+
 export const id = 'mega';
 export const name = 'Mega';
 
@@ -94,5 +96,40 @@ export async function fetchSource() {
   }
   if (!count) throw new Error('mega.cl: no se encontró ningún programa (¿cambió el HTML?)');
 
-  return Object.values(channels).filter((c) => Object.keys(c.grid).length);
+  const out = Object.values(channels).filter((c) => Object.keys(c.grid).length);
+  await cleanImages(out);
+  return out;
+}
+
+// Quita las imágenes que no son del programa (pedido del usuario, 06-11). mega.cl pone a muchos
+// programas sin foto un fondo genérico (bloques azules, un fondo rosado…) y algunas direcciones dan 404.
+// Cada imagen distinta se baja en tamaño chico (?d=300x169, ~4-20 KB) y se descarta si:
+//   1) no es una imagen (404 u otra cosa),
+//   2) el MISMO contenido está en programas con títulos distintos (fondo genérico reutilizado), o
+//   3) pesa menos de 5 KB en ese tamaño: son fondos de colores planos; la imagen real más simple que
+//      se vio (el cartel de "Meganoticias Ahora", solo texto) pesa ~6,4 KB.
+// Consumo: ~60 imágenes chicas (~0,5 MB) por vuelta del build, en GitHub Actions.
+const MIN_BYTES = 5000;
+async function cleanImages(chans) {
+  const titles = new Map(); // dirección -> títulos que la usan
+  for (const ch of chans) for (const list of Object.values(ch.grid)) for (const p of list) {
+    if (!p.image) continue;
+    if (!titles.has(p.image)) titles.set(p.image, new Set());
+    titles.get(p.image).add(p.title.toLowerCase());
+  }
+  const urls = [...titles.keys()];
+  const info = await pool(urls, 6, (u) => probe(`${u}?d=300x169`));
+  const byHash = new Map(); // contenido -> títulos
+  urls.forEach((u, i) => {
+    const r = info[i]; if (!r.ok) return;
+    if (!byHash.has(r.hash)) byHash.set(r.hash, new Set());
+    for (const t of titles.get(u)) byHash.get(r.hash).add(t);
+  });
+  const bad = new Set();
+  urls.forEach((u, i) => {
+    const r = info[i];
+    if (!r.ok || r.size < MIN_BYTES || byHash.get(r.hash).size > 1) bad.add(u);
+  });
+  const n = dropImages(chans, bad);
+  console.log(`[epg] mega: ${bad.size} de ${urls.length} imágenes no son del programa (quitadas de ${n} programas)`);
 }

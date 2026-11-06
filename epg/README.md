@@ -27,6 +27,11 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
   menos de 2 h) y los días que la principal no trae. Si la principal falla, el respaldo entra
   completo. Hoy: Mega y Mega 2 = mega.cl (semana completa) + pantallazo (descripciones, y respaldo
   si mega.cl se cae).
+- **Sin imágenes que no son del programa** (`images.js`): mega.cl (fondos genéricos azules/rosados reusados en
+  programas distintos, archivos de menos de 5 KB o direcciones que dan 404: se baja cada imagen en chico),
+  pantallazo (su logo "fallback", también con el nombre del programa: se compara la cabecera de cada imagen
+  con la del logo) y Tivify (la genérica del canal, `/canales/generic_…`). Lo que falte (imagen o
+  descripción) lo completa el respaldo, primero el mismo día y si no el mismo programa en otro día.
 - `channels.json` — qué fuentes están activas (`sources`, en orden de prioridad) y cómo emparejar cada canal de la guía con
   los canales de `/tv` (`match`: por `tvgId` o por `urlHas`, un trozo de la dirección del canal).
 - `build.js` — corre todas las fuentes, calcula la hora de **fin** de cada programa (el inicio del

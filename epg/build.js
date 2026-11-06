@@ -96,6 +96,14 @@ function mergeChannel(entries) {
         if (!p.desc && q.desc) { p.desc = q.desc; filled++; }
       }
     }
+    // La imagen y la descripción son del PROGRAMA, no del día: lo que siga faltando se toma del mismo
+    // programa (mismo título) en cualquier otro día del respaldo
+    const all = Object.values(ch.grid).flat();
+    for (const p of Object.values(grid).flat()) {
+      if (p.image && p.desc) continue;
+      if (!p.image) { const q = all.find((x) => x.image && sameTitle(p.title, x.title)); if (q) { p.image = q.image; filled++; } }
+      if (!p.desc) { const q = all.find((x) => x.desc && sameTitle(p.title, x.title)); if (q) { p.desc = q.desc; filled++; } }
+    }
   }
   return { ch: { ...first.ch, grid }, sources: entries.map((e) => e.src), filled };
 }
