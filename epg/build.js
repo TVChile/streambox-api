@@ -46,16 +46,29 @@ function withStops(items) {
 const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
   .replace(/\(rr\)|\brepeticion\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 
-// Busca en 'list' (mismo día, otra fuente) el mismo programa que 'p': mismo título (o uno empieza
-// por el otro) y a menos de 2 h de diferencia; el más cercano en hora. Sin título parecido no se
-// empareja (si no, se le pondría la descripción de otro programa).
+// Palabras importantes de un título (sin conectores): "Carmen Gloria Fuerte & Claro" y "Carmen Gloria:
+// Fuerte y claro" dan las mismas → {carmen, gloria, fuerte, claro}
+const STOP = new Set(['y', 'e', 'de', 'del', 'la', 'el', 'los', 'las', 'en', 'a', 'al', 'con', 'por', 'para', 'un', 'una']);
+const words = (s) => new Set(norm(s).split(' ').filter((w) => w && !STOP.has(w)));
+
+// ¿Son el mismo programa? Mismas palabras importantes, o las de uno están todas en el otro (así
+// "Meganoticias Ahora" ≈ "Meganoticias Ahora PM"); al menos 1 palabra de 3+ letras en común.
+function sameTitle(a, b) {
+  const A = words(a); const B = words(b);
+  if (!A.size || !B.size) return false;
+  const [small, big] = A.size <= B.size ? [A, B] : [B, A];
+  for (const w of small) if (!big.has(w)) return false;
+  return [...small].some((w) => w.length >= 3);
+}
+
+// Busca en 'list' (mismo día, otra fuente) el mismo programa que 'p': mismo título (ver sameTitle)
+// y a menos de 2 h de diferencia; el más cercano en hora. Sin título parecido no se empareja (si no,
+// se le pondría la descripción de otro programa).
 function findMatch(p, list) {
-  const t = norm(p.title); const m = mins(p.start);
-  if (t.length < 3) return null;
+  const m = mins(p.start);
   let best = null; let bestD = Infinity;
   for (const q of list) {
-    const tq = norm(q.title);
-    if (tq.length < 3 || !(t === tq || t.startsWith(tq) || tq.startsWith(t))) continue;
+    if (!sameTitle(p.title, q.title)) continue;
     const d = Math.abs(mins(q.start) - m); const dd = Math.min(d, 1440 - d);
     if (dd <= 120 && dd < bestD) { best = q; bestD = dd; }
   }
