@@ -174,6 +174,7 @@ class LiveActivity : FragmentActivity() {
             val v = list.findViewHolderForAdapterPosition(selected)?.itemView
             if (v != null) v.requestFocus()
             else if (tries < 10) focusSelected(tries + 1)
+            list.post { updateFade() }
         }
     }
 
@@ -364,8 +365,14 @@ class LiveActivity : FragmentActivity() {
         player?.release(); player = null
     }
 
+    // El degradado nunca tapa al canal enfocado (1.9.34): solo se ve si hay canales escondidos arriba (la lista bajó
+    // más que un poco) y el canal elegido queda por debajo del degradado. Con el primer canal arriba, no se ve
     private fun updateFade() {
-        findViewById<View>(R.id.listFade).visibility = if (list.canScrollVertically(-1)) View.VISIBLE else View.GONE
+        val fade = findViewById<View>(R.id.listFade)
+        val scrolled = list.computeVerticalScrollOffset() > dp(30)
+        val sel = list.findViewHolderForAdapterPosition(selected)?.itemView
+        val clear = sel == null || sel.top >= fade.height.coerceAtLeast(dp(22))
+        fade.visibility = if (scrolled && clear) View.VISIBLE else View.GONE
     }
 
     private fun isInside(v: View, parent: View): Boolean {
@@ -460,6 +467,7 @@ class LiveActivity : FragmentActivity() {
                 }
                 paint(holder, holder.bindingAdapterPosition == selected)
                 if (has) onFocus(ch, position)
+                list.post { updateFade() }
             }
             holder.itemView.setOnClickListener {
                 val pos = holder.bindingAdapterPosition
