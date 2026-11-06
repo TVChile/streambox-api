@@ -5,9 +5,10 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000">
 
-    <!-- El canal en vivo, de fondo y a pantalla completa. Imagen SIEMPRE estirada (pedido del usuario: sin opción) -->
+    <!-- El canal en vivo, de fondo y a pantalla completa. Imagen SIEMPRE estirada (pedido del usuario: sin opción).
+         SurfaceView (1.9.53): el video lo dibuja el equipo directo, sin redibujar la app en cada cuadro (mucho más liviano en TV) -->
     <androidx.media3.ui.PlayerView android:id="@+id/liveVideo" android:layout_width="match_parent" android:layout_height="match_parent"
-        app:use_controller="false" app:resize_mode="fill" app:surface_type="texture_view" app:shutter_background_color="#000000"
+        app:use_controller="false" app:resize_mode="fill" app:surface_type="surface_view" app:shutter_background_color="#000000"
         android:focusable="false"/>
 
     <!-- Sombras detrás de la franja de arriba y de la fila de canales recientes (al apretar OK con el canal a pantalla

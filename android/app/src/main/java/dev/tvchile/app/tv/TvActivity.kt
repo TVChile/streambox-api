@@ -70,8 +70,14 @@ class TvActivity : FragmentActivity() {
         title.text = c.title
         meta.text = ""; overview.text = ""; logo.visibility = View.GONE
         val tt = if (Regex("^tt\\d+$").matches(c.id)) c.id else null
-        if (tt != null) Glide.with(this).load("https://images.metahub.space/background/medium/$tt/img").centerCrop().into(backdrop)
-        else backdrop.setImageDrawable(null)
+        // El fondo se carga cuando el foco se detiene un momento (1.9.53, rendimiento): al recorrer rápido la fila no se
+        // baja ni decodifica una imagen grande en cada paso
+        ui.removeCallbacksAndMessages("bd")
+        ui.postAtTime({
+            if (focusedId != c.id) return@postAtTime
+            if (tt != null) Glide.with(this).load("https://images.metahub.space/background/medium/$tt/img").centerCrop().into(backdrop)
+            else backdrop.setImageDrawable(null)
+        }, "bd", android.os.SystemClock.uptimeMillis() + 180)
         // La sinopsis/logo se piden con un respiro (no en cada movimiento)
         ui.removeCallbacksAndMessages("hero")
         ui.postAtTime({

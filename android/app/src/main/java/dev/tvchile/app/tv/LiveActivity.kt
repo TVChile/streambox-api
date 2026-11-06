@@ -270,9 +270,8 @@ class LiveActivity : FragmentActivity() {
         playing?.let { if (guide.visibility == View.VISIBLE) paintHero(it, selected) }
     }
 
-    // Con la guía abierta, el canal solo asoma como una luz suave y desenfocada arriba a la derecha (pedido del usuario:
-    // "más sutil"): fondo negro con un degradado redondo que deja ver un poco del video en esa esquina. El desenfoque
-    // necesita Android 12+ (RenderEffect); en equipos más viejos se ve la misma luz, con el video nítido.
+    // Con la guía abierta, el canal solo asoma como una luz suave arriba a la derecha (pedido del usuario: "más sutil"):
+    // fondo negro con un degradado redondo que deja ver un poco del video en esa esquina (sin desenfoque desde la 1.9.53).
     private fun guideLight(show: Boolean) {
         if (show) {
             guide.post {
@@ -286,9 +285,9 @@ class LiveActivity : FragmentActivity() {
                     colors = intArrayOf(0xCC000000.toInt(), 0xE6000000.toInt(), 0xF2000000.toInt(), 0xFA000000.toInt(), 0xFF000000.toInt())
                 }
             }
-            if (android.os.Build.VERSION.SDK_INT >= 31)
-                video.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(48f, 48f, android.graphics.Shader.TileMode.CLAMP))
-        } else if (android.os.Build.VERSION.SDK_INT >= 31) video.setRenderEffect(null)
+            // 1.9.53 (rendimiento): sin desenfoque del video. Desenfocar el video en cada cuadro era lo más pesado en
+            // una TV real; además el video ahora va en SurfaceView (lo dibuja el propio equipo, sin pasar por la app)
+        }
     }
 
     // Las barritas solo miden el sonido mientras se ven (guía abierta). La calidad del video NO se cambia al abrir o
@@ -465,20 +464,36 @@ class LiveActivity : FragmentActivity() {
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8), dp(if (ch == null) 0 else 4), dp(8), 0) // nombre a la misma altura que "Guía de TV" (1.9.51)
             }, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Táctil: el primer toque marca, el segundo reproduce (como en la guía)
-            tile.setOnClickListener { if (i != recSel) { recSel = i; buildRecents(); touchOverlay() } else activateRec() }
+            tile.setOnClickListener { if (i != recSel) moveRec(i - recSel) else activateRec() }
             box.addView(tile, LinearLayout.LayoutParams(if (on) dp(160) else dp(150), if (on) dp(146) else dp(138)).apply { marginEnd = (3.5f * resources.displayMetrics.density).toInt() })
         }
         // El marcado queda siempre al inicio, alineado con la franja de arriba (72 dp); los anteriores se asoman a la izquierda
-        val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)
         box.setPadding(dp(72), dp(4), resources.displayMetrics.widthPixels, dp(4))
-        box.post { box.getChildAt(recSel)?.let { sc.smoothScrollTo((it.left - dp(72)).coerceAtLeast(0), 0) } }
+        scrollRec()
     }
 
+    // Mover la marca solo repinta los dos recuadros que cambian (1.9.53: antes se rearmaba toda la fila y se volvían a
+    // pedir los logos en cada flecha, lo que se notaba lento en la TV)
     private fun moveRec(d: Int) {
         val n = (recSel + d).coerceIn(0, recentList.size - 1)
         if (n == recSel) return
-        recSel = n; buildRecents()
+        val box = findViewById<LinearLayout>(R.id.recents)
+        val old = recSel; recSel = n
+        box.getChildAt(old)?.let { styleRec(it, false) }
+        box.getChildAt(n)?.let { styleRec(it, true) }
+        scrollRec()
         touchOverlay()
+    }
+
+    private fun styleRec(tile: View, on: Boolean) {
+        (tile.background as? GradientDrawable)?.setColor(if (on) 0xFA303030.toInt() else 0xF0191919.toInt()) // colores medidos de la foto de referencia (1.9.43)
+        tile.layoutParams = tile.layoutParams.apply { width = if (on) dp(160) else dp(150); height = if (on) dp(146) else dp(138) }
+    }
+
+    private fun scrollRec() {
+        val box = findViewById<LinearLayout>(R.id.recents)
+        val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)
+        box.post { box.getChildAt(recSel)?.let { sc.smoothScrollTo((it.left - dp(72)).coerceAtLeast(0), 0) } }
     }
 
     private fun activateRec() {

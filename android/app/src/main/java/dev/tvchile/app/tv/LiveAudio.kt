@@ -85,7 +85,7 @@ class LiveRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
 }
 
 // Las 3 barritas azules de "sonando" (graves, medios, agudos): suben rápido con el golpe del sonido y bajan suave,
-// a 60 cuadros por segundo, azul sólido y puntas redondas (pedido del usuario: movimiento "más premium", sin degradado)
+// a 30 cuadros por segundo (1.9.53; antes 60), azul sólido y puntas redondas (pedido del usuario: movimiento "más premium", sin degradado)
 class EqView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null) : View(ctx, attrs) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E88E5.toInt() } // azul activo, sólido (sin degradado)
     private val heights = floatArrayOf(0.2f, 0.2f, 0.2f)
@@ -111,6 +111,7 @@ class EqView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null
             rect.set(x, height - h, x + bw, height.toFloat())
             canvas.drawRoundRect(rect, bw / 2f, bw / 2f, paint)
         }
-        if (isShown) postInvalidateOnAnimation()
+        // 30 cuadros por segundo (1.9.53, rendimiento): a 60 obligaba a redibujar la guía entera el doble de veces
+        if (isShown) postInvalidateDelayed(33)
     }
 }
