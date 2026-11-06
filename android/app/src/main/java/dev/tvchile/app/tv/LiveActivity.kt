@@ -306,7 +306,7 @@ class LiveActivity : FragmentActivity() {
         findViewById<TextView>(R.id.zapNextTime).text = slotNext
         findViewById<TextView>(R.id.zapNextName).text = "Programación"
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
-        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(78), dp(48)).fitCenter().into(logo) }
+        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(100), dp(80)).fitCenter().into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) typed else initials(ch.name); ini.setTextColor(if (typed != null) 0xFFFFFFFF.toInt() else colorFor(ch)) }
         val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar); val now = findViewById<View>(R.id.zapNow)
         track.post {
@@ -322,7 +322,7 @@ class LiveActivity : FragmentActivity() {
             box.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(380)
                 .setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).withEndAction(null).start()
         }
-        ui.removeCallbacks(hideZap); ui.postDelayed(hideZap, 4000)
+        ui.removeCallbacks(hideZap); ui.postDelayed(hideZap, 8000) // dura más (pedido del usuario)
     }
 
     private fun toggleSubs() {
@@ -467,7 +467,7 @@ class LiveActivity : FragmentActivity() {
             holder.track.post { holder.bar.layoutParams = holder.bar.layoutParams.apply { width = (holder.track.width * (nowMin / 60f)).toInt() } }
             if (ch.logo != null) {
                 holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
-                Glide.with(holder.itemView).load(ch.logo).override(dp(56)).centerCrop().into(holder.logo)
+                Glide.with(holder.itemView).load(ch.logo).override(dp(66)).centerCrop().into(holder.logo)
             } else {
                 holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name)
                 holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))
@@ -516,7 +516,7 @@ class LiveActivity : FragmentActivity() {
             holder.prog.textSize = if (on) 20f else 18f
             holder.time.textSize = if (on) 17f else 16f
             holder.nextNameSize(on)
-            holder.logoBox.layoutParams = holder.logoBox.layoutParams.apply { width = dp(if (on) 56 else 46); height = width }
+            holder.logoBox.layoutParams = holder.logoBox.layoutParams.apply { width = dp(if (on) 66 else 56); height = width } // logos más grandes (1.9.37)
         }
         private fun VH.nextNameSize(on: Boolean) { nameNext.textSize = if (on) 20f else 18f; timeNext.textSize = if (on) 17f else 16f }
         override fun getItemCount() = chans.size
