@@ -2,7 +2,12 @@ package dev.tvchile.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -13,9 +18,13 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -27,18 +36,26 @@ import java.util.concurrent.atomic.AtomicBoolean
 // Cómo: abre la PÁGINA COMPLETA de mega.cl en una ventana web escondida (a tamaño real, detrás de un panel negro:
 // en 1x1 el reproductor no arranca), deja que su JavaScript pida el token y atrapa el .m3u8 que pide su reproductor.
 // No baja video: la petición del m3u8 se corta ahí mismo y la ventana se destruye. Luego ExoPlayer lo reproduce con
-// Referer https://mdstrm.com/ y agente de escritorio (validado en la 1.9.59 con MegaCaptureActivity).
+// Referer https://mdstrm.com/ y agente de escritorio (validado en la 1.9.59).
 //
-// Consumo (REGLA 1): 0 en el Worker. Por reproducción, 1 carga de la página (sin imágenes, fuentes, publicidad ni
-// analítica) + la petición del token. El enlace se reusa unos minutos (cambiar de canal y volver no recarga la página).
-// Si el token vence a mitad de la transmisión (la lista en vivo se recarga cada pocos segundos), quien reproduce lo
-// pide de nuevo con fresh = true.
+// Rapidez (1.9.61, el usuario: "se demora demasiado en cargar"):
+// - Modo liviano: solo deja pasar mega.cl y Mediastream (sin publicidad, analítica ni nada de terceros, que es lo que
+//   más tarda). Si en 12 s no sale el enlace, se prueba la página entera y se recuerda en el equipo (7 días).
+// - El arranque del video se empuja apenas empieza la página (no se espera a que termine de cargar todo).
+// - El enlace se reusa hasta 1 h: si ya venció, ExoPlayer falla al instante y se pide uno nuevo (fresh = true).
+// - prefetch(): la guía lo saca en segundo plano cuando el canal de Mega queda marcado, así al tocarlo ya está.
+//   Si ya hay uno sacándose, se espera ese (nunca dos ventanas a la vez).
+//
+// Consumo (REGLA 1): 0 en el Worker. Por enlace nuevo, 1 carga de la página (sin imágenes, fuentes, publicidad ni
+// analítica) + la petición del token; 0 mientras se reusa.
 object Mega {
     const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
         "Chrome/124.0.0.0 Safari/537.36"
     const val REFERER = "https://mdstrm.com/"
     private const val TIMEOUT_MS = 35_000L
-    private const val REUSE_MS = 3 * 60_000L
+    private const val LIGHT_MS = 12_000L
+    private const val REUSE_MS = 60 * 60_000L
+    private const val FULL_DAYS_MS = 7 * 24 * 3_600_000L
 
     // Página de mega.cl de cada transmisión (su JavaScript genera el token). Las que no están aquí usan la página
     // general de la señal en vivo (solo sirve si esa página reproduce esa misma transmisión).
@@ -50,6 +67,8 @@ object Mega {
 
     private class Hit(val url: String, val at: Long)
     private val cache = HashMap<String, Hit>()
+    private val inflight = HashMap<String, Deferred<String?>>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     fun isMega(url: String?) = url != null && url.startsWith("mega:", ignoreCase = true)
     fun idOf(url: String) = url.substringAfter(':').trim()
@@ -65,21 +84,60 @@ object Mega {
 
     @Synchronized private fun keep(id: String, url: String) { cache[id] = Hit(url, SystemClock.elapsedRealtime()) }
 
+    // Despierta el motor de la ventana web (lo más lento la primera vez) sin pedir nada a internet
+    fun warm(ctx: Context) {
+        Handler(Looper.getMainLooper()).post { runCatching { WebView(ctx).destroy() } }
+    }
+
+    // Saca el enlace en segundo plano (la guía, cuando el canal de Mega queda marcado). No hace nada si ya hay uno.
+    fun prefetch(a: Activity, id: String) {
+        if (cached(id) != null) return
+        start(a, id)
+    }
+
     // El m3u8 con token de la transmisión, o null si no se pudo (fuera de Chile, cambió la página, sin internet…).
     // Se puede llamar desde cualquier hilo: la ventana web se arma en el hilo principal de la pantalla `a`.
     suspend fun resolve(a: Activity, id: String, fresh: Boolean = false): String? {
-        if (!fresh) cached(id)?.let { return it }
-        val url = withContext(Dispatchers.Main) { capture(a, id) } ?: return null
-        keep(id, url)
-        return url
+        if (fresh) forget(id) else cached(id)?.let { return it }
+        return start(a, id).await()
+    }
+
+    @Synchronized private fun start(a: Activity, id: String): Deferred<String?> {
+        inflight[id]?.takeIf { it.isActive }?.let { return it }
+        val d = scope.async {
+            val u = runCatching { capture(a, id) }.getOrNull()
+            if (u != null) keep(id, u)
+            synchronized(this@Mega) { inflight.remove(id) }
+            u
+        }
+        inflight[id] = d
+        return d
+    }
+
+    private fun prefs(c: Context) = c.getSharedPreferences("mega", Context.MODE_PRIVATE)
+
+    private suspend fun capture(a: Activity, id: String): String? {
+        val p = prefs(a)
+        val full = System.currentTimeMillis() - p.getLong("fullAt", 0L) < FULL_DAYS_MS
+        if (!full) {
+            val t0 = SystemClock.elapsedRealtime()
+            capture(a, id, light = true, LIGHT_MS)?.let { return it }
+            if (a.isDestroyed) return null
+            // No salió en modo liviano: la página necesita algo de terceros. Se usa la entera y se recuerda
+            val u = capture(a, id, light = false, TIMEOUT_MS - (SystemClock.elapsedRealtime() - t0))
+            if (u != null) p.edit().putLong("fullAt", System.currentTimeMillis()).apply()
+            return u
+        }
+        return capture(a, id, light = false, TIMEOUT_MS)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun capture(a: Activity, id: String): String? {
-        if (a.isFinishing || a.isDestroyed) return null
+    private suspend fun capture(a: Activity, id: String, light: Boolean, timeoutMs: Long): String? {
+        if (a.isFinishing || a.isDestroyed || timeoutMs <= 0) return null
         val root = a.findViewById<ViewGroup>(android.R.id.content) ?: return null
         val got = CompletableDeferred<String>()
         val done = AtomicBoolean(false)
+        val ui = Handler(Looper.getMainLooper())
 
         // Ventana web a pantalla completa DETRÁS de todo, tapada por un panel negro: el usuario no la ve, pero tiene
         // tamaño real y el reproductor de la página arranca
@@ -97,8 +155,31 @@ object Mega {
             userAgentString = UA
             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             loadsImagesAutomatically = false // sin imágenes: gastar lo mínimo
-            cacheMode = WebSettings.LOAD_NO_CACHE
+            blockNetworkImage = true
+            cacheMode = WebSettings.LOAD_DEFAULT // los scripts del sitio quedan en caché: la próxima vez carga más rápido
         }
+
+        // Saltar banners de cookies y empujar el autoarranque, por si el reproductor espera un toque. Se repite cada
+        // 0,7 s desde que empieza la página (no se espera a que termine de cargar todo, que es lo lento)
+        val push = object : Runnable {
+            override fun run() {
+                if (done.get()) return
+                web.evaluateJavascript(
+                    """
+                    (function(){
+                      try {
+                        var sels = ['#onetrust-accept-btn-handler','#accept-recommended-btn-handler',
+                          'button[aria-label*="Aceptar"]','button[title*="Aceptar"]','.cookie-accept','#didomi-notice-agree-button'];
+                        sels.forEach(function(s){ var b=document.querySelector(s); if(b){ try{b.click();}catch(e){} } });
+                        document.querySelectorAll('video').forEach(function(v){ try{ v.muted=true; if(v.paused) v.play(); }catch(e){} });
+                      } catch(e){}
+                    })();
+                    """.trimIndent(), null
+                )
+                ui.postDelayed(this, 700)
+            }
+        }
+
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val u = request?.url?.toString() ?: return null
@@ -108,36 +189,38 @@ object Mega {
                     return empty()
                 }
                 if (done.get() || isJunk(u)) return empty()
+                if (light && !isOwn(request.url)) return empty()
                 return null
             }
 
-            override fun onPageFinished(view: WebView?, url: String?) {
-                // Saltar banners de cookies y empujar el autoarranque, por si el reproductor espera un toque
-                view?.evaluateJavascript(
-                    """
-                    (function(){
-                      try {
-                        var sels = ['#onetrust-accept-btn-handler','#accept-recommended-btn-handler',
-                          'button[aria-label*="Aceptar"]','button[title*="Aceptar"]','.cookie-accept','#didomi-notice-agree-button'];
-                        sels.forEach(function(s){ var b=document.querySelector(s); if(b){ try{b.click();}catch(e){} } });
-                        document.querySelectorAll('video').forEach(function(v){ try{ v.muted=true; v.play(); }catch(e){} });
-                      } catch(e){}
-                    })();
-                    """.trimIndent(), null
-                )
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                ui.removeCallbacks(push); ui.postDelayed(push, 700)
             }
         }
 
         return try {
             web.loadUrl(PAGES[id] ?: DEFAULT_PAGE)
-            withTimeoutOrNull(TIMEOUT_MS) { got.await() }
+            val end = SystemClock.elapsedRealtime() + timeoutMs
+            // Se espera el enlace; se deja de esperar si la pantalla se cierra
+            while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed) delay(100)
+            if (got.isCompleted) got.await() else null
         } finally {
-            done.set(true)
-            web.stopLoading()
-            web.webViewClient = WebViewClient()
-            root.removeView(box)
-            web.destroy()
+            withContext(kotlinx.coroutines.NonCancellable) {
+                done.set(true)
+                ui.removeCallbacks(push)
+                web.stopLoading()
+                web.webViewClient = WebViewClient()
+                root.removeView(box)
+                web.destroy()
+            }
         }
+    }
+
+    // Lo de Mega y de Mediastream (su reproductor y el token)
+    private fun isOwn(u: Uri): Boolean {
+        val h = u.host?.lowercase() ?: return false
+        return h == "mega.cl" || h.endsWith(".mega.cl") || h == "mdstrm.com" || h.endsWith(".mdstrm.com") ||
+            h.endsWith("mediastre.am") || h.endsWith("megamedia.cl")
     }
 
     private val JUNK_EXT = Regex("\\.(png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf)(\\?|$)")

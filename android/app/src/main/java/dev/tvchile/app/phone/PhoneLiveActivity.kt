@@ -72,6 +72,7 @@ class PhoneLiveActivity : ComponentActivity() {
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneLiveActivity)
             all = try { Api.live() } catch (e: Exception) { emptyList() }
+            if (all.any { Mega.isMega(it.url) }) Mega.warm(this@PhoneLiveActivity)
             if (all.isEmpty()) {
                 findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
                 return@launch

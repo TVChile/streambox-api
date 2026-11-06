@@ -116,6 +116,7 @@ class LiveActivity : FragmentActivity() {
         lifecycleScope.launch {
             Api.ensureConfig(this@LiveActivity)
             all = try { Api.live() } catch (e: Exception) { emptyList() }
+            if (all.any { Mega.isMega(it.url) }) Mega.warm(this@LiveActivity)
             loading.visibility = View.GONE
             if (all.isEmpty()) {
                 findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
@@ -300,6 +301,11 @@ class LiveActivity : FragmentActivity() {
             .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
     }
+
+    // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
+    private val megaPre = Runnable { megaPending?.let { Mega.prefetch(this, Mega.idOf(it.url)) } }
+    private var megaPending: Api.Channel? = null
+    private fun megaPrefetch(ch: Api.Channel) { megaPending = ch; ui.removeCallbacks(megaPre); ui.postDelayed(megaPre, 600) }
 
     private fun megaRetry(): Boolean {
         val now = SystemClock.elapsedRealtime()
@@ -531,6 +537,7 @@ class LiveActivity : FragmentActivity() {
         val old = recSel; recSel = n
         box.getChildAt(old)?.let { styleRec(it, false) }
         box.getChildAt(n)?.let { styleRec(it, true) }
+        recentList.getOrNull(n)?.let { if (Mega.isMega(it.url)) megaPrefetch(it) else ui.removeCallbacks(megaPre) }
         scrollRec()
         touchOverlay()
     }
@@ -660,6 +667,8 @@ class LiveActivity : FragmentActivity() {
     }
 
     private fun paintHero(ch: Api.Channel, idx: Int) {
+        // Mega: si el canal queda marcado, su enlace se saca de una vez (al tocarlo ya está listo)
+        if (Mega.isMega(ch.url) && ch !== playing) megaPrefetch(ch) else ui.removeCallbacks(megaPre)
         heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
         // Imagen de fondo del canal (subida desde /tv): se muestra cuando no hay imagen del programa (EPG)
         when {
