@@ -70,6 +70,7 @@ class PhoneLiveActivity : ComponentActivity() {
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         findViewById<View>(R.id.full).setOnClickListener { playing?.let { PlayLauncher.playLive(this, it) } }
         LiveAudio.active = true // las barritas siempre se ven en el celular
+        prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) } // Mega: adelantar el token
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneLiveActivity)
             all = try { Api.live() } catch (e: Exception) { emptyList() }
@@ -101,7 +102,7 @@ class PhoneLiveActivity : ComponentActivity() {
             .build().also { p ->
                 // Calidad fija (la mejor) y subtítulos apagados, como en la TV
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).setForceHighestSupportedBitrate(true).build()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                 p.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(state: Int) {
                         findViewById<View>(R.id.videoLoading).visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
@@ -132,6 +133,7 @@ class PhoneLiveActivity : ComponentActivity() {
         val p = ensurePlayer()
         megaJob?.cancel(); megaJob = null
         if (Mega.isMega(ch.url)) {
+            prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
             // El enlace con token se saca aquí, en el equipo (unos segundos)
             p.stop()
             findViewById<View>(R.id.videoLoading).visibility = View.VISIBLE
@@ -151,9 +153,18 @@ class PhoneLiveActivity : ComponentActivity() {
 
     private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
+        // Arranque rápido: empezar en ~720p y subir a la máxima a los 5 s, fija (el usuario: "con 720p está bien al inicio")
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setForceHighestSupportedBitrate(false).setMaxVideoSize(1280, 720).build()
+        video.removeCallbacks(raiseQ); video.postDelayed(raiseQ, 5000)
         val item = MediaItem.Builder().setUri(url)
             .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
+    }
+
+    private val raiseQ = Runnable {
+        player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE).setForceHighestSupportedBitrate(true).build() }
     }
 
     private fun megaRetry(): Boolean {

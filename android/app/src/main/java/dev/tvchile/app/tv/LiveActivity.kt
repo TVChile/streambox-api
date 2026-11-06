@@ -95,6 +95,9 @@ class LiveActivity : FragmentActivity() {
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
+        // Mega: si la última vez quedó un canal de Mega, empezar a sacar su token YA, en paralelo a cargar la
+        // lista (si la app abre directo en ese canal, al autoabrirse el token suele estar listo)
+        prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) }
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
         list.setHasFixedSize(true); list.setItemViewCacheSize(8) // (1.9.54, rendimiento) filas listas para volver sin rearmarlas
@@ -254,7 +257,6 @@ class LiveActivity : FragmentActivity() {
                 // salto de imagen y el sonido se cortaba al cambiar de calidad)
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                    .setForceHighestSupportedBitrate(true)
                     .build()
                 p.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
@@ -285,6 +287,7 @@ class LiveActivity : FragmentActivity() {
         val p = ensurePlayer()
         megaJob?.cancel(); megaJob = null
         if (Mega.isMega(ch.url)) {
+            prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
             // El enlace con token se saca aquí, en el equipo (unos segundos): mientras, se calla el canal anterior
             p.stop()
             status("Conectando con ${ch.name}…")
@@ -304,9 +307,23 @@ class LiveActivity : FragmentActivity() {
 
     private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
+        // Arranque rápido: empezar en ~720p (se ve enseguida) y a los 5 s subir a la máxima calidad y dejarla fija
+        // (el usuario: "con 720p está bien al inicio"). Un solo cambio hacia arriba, sin los saltos de ida y vuelta
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setForceHighestSupportedBitrate(false)
+            .setMaxVideoSize(1280, 720)
+            .build()
+        ui.removeCallbacks(raiseQ); ui.postDelayed(raiseQ, 5000)
         val item = MediaItem.Builder().setUri(url)
             .apply { if (url.contains(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
+    }
+
+    // Sube a la máxima calidad y la fija (la mejor, sin más cambios), tras el arranque en 720p
+    private val raiseQ = Runnable {
+        player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon()
+            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            .setForceHighestSupportedBitrate(true).build() }
     }
 
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
