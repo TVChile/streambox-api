@@ -649,6 +649,7 @@ class LiveActivity : FragmentActivity() {
                     clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(0x00000000) }
                 }
                 if (ch.logo != null) {
+                    logoBox.clipToOutline = !ch.logoFlat // "No redondear el logo" (/tv): el cuadro no recorta las esquinas
                     val logo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
                     Glide.with(this).load(ch.logo).override(dp(88), dp(88)).transform(*logoTx(ch)).into(logo)
                     logoBox.addView(logo, android.widget.FrameLayout.LayoutParams(-1, -1))
@@ -948,8 +949,13 @@ class LiveActivity : FragmentActivity() {
             bindEpg(holder) // AHORA / A CONTINUACIÓN + barra (guía real si la hay; si no, bloque de 1 hora)
             if (ch.logo != null) {
                 holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000) // 1.9.84: sin fondo blanco (asomaba en las esquinas de logos ya redondeados)
+                // "No redondear el logo" (/tv): el cuadro no recorta las esquinas y el logo va entero (sin estirarlo a
+                // llenar el cuadro). Se pone en cada fila porque las filas se reusan entre canales.
+                holder.logoBox.clipToOutline = !ch.logoFlat
+                holder.logo.scaleType = if (ch.logoFlat) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
                 Glide.with(holder.itemView).load(ch.logo).override(dp(66)).transform(*logoTx(ch, com.bumptech.glide.load.resource.bitmap.CenterCrop())).into(holder.logo)
             } else {
+                holder.logoBox.clipToOutline = true
                 holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name)
                 holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))
             }
