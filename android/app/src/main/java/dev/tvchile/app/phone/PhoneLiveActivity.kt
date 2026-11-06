@@ -186,13 +186,17 @@ class PhoneLiveActivity : ComponentActivity() {
         for ((c, v) in rows) paint(v, c.id == ch.id)
     }
 
-    // Nombre y descripción del canal arriba. Con guía EPG: el programa en curso; si no, la descripción de /tv.
+    // Arriba: con guía, el NOMBRE DEL PROGRAMA en grande y debajo el horario (+ la descripción del canal si tiene);
+    // sin guía, el nombre del canal y su descripción (o el texto genérico), como antes.
     private fun setHero(ch: Api.Channel) {
-        findViewById<TextView>(R.id.heroName).text = ch.name
         val s = dev.tvchile.app.tv.Epg.slotFor(ch)
-        findViewById<TextView>(R.id.heroDesc).text = if (s?.now != null)
-            "Ahora: ${s.now.title} · ${fmtRange(s.now.start, s.now.stop)}"
-        else ch.description ?: "Canal en directo · ${ch.category} · ${slot(nowHour)}"
+        if (s?.now != null) {
+            findViewById<TextView>(R.id.heroName).text = s.now.title
+            findViewById<TextView>(R.id.heroDesc).text = fmtRange(s.now.start, s.now.stop) + (ch.description?.let { "  ·  $it" } ?: "")
+        } else {
+            findViewById<TextView>(R.id.heroName).text = ch.name
+            findViewById<TextView>(R.id.heroDesc).text = ch.description ?: "Canal en directo · ${ch.category} · ${slot(nowHour)}"
+        }
     }
 
     private fun maybeRefreshPage(ch: Api.Channel) {

@@ -541,9 +541,10 @@ class LiveActivity : FragmentActivity() {
                 nextBox.layoutParams = nextBox.layoutParams.apply { height = h }
             }
         }
-        // Imagen de fondo del canal (subida en /tv), con bordes redondeados; sin imagen, no se muestra
+        // Imagen: 1.º la del PROGRAMA en curso (EPG); si no, la de fondo del canal (/tv); sin ninguna, no se muestra
         val thumb = findViewById<ImageView>(R.id.zapImage)
-        if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(196), dp(110)).centerCrop().into(thumb) }
+        val zImg = if (typed == null) (zSlot?.now?.image ?: ch.image) else null
+        if (zImg != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(zImg).override(dp(196), dp(110)).centerCrop().into(thumb) }
         else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
         if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(92), dp(74)).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), RoundLogo()).into(logo) }
@@ -842,8 +843,13 @@ class LiveActivity : FragmentActivity() {
         // Mega: si el canal queda marcado, su enlace se saca de una vez (al tocarlo ya está listo)
         if ((Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && ch !== playing) megaPrefetch(ch) else ui.removeCallbacks(megaPre)
         heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
-        // Imagen de fondo del canal (subida desde /tv): se muestra cuando no hay imagen del programa (EPG)
+        val hSlot = Epg.slotFor(ch)
+        // Imagen: 1.º la del PROGRAMA en curso (EPG); si no, la de fondo del canal (/tv); si no, el logo
         when {
+            hSlot?.now?.image != null -> {
+                heroLogo.visibility = View.GONE; heroIni.visibility = View.GONE
+                Glide.with(this).load(hSlot.now.image).override(dp(300), dp(169)).centerCrop().into(heroArt)
+            }
             ch.image != null -> {
                 heroLogo.visibility = View.GONE; heroIni.visibility = View.GONE
                 Glide.with(this).load(ch.image).override(dp(300), dp(169)).centerCrop().into(heroArt)
@@ -859,12 +865,14 @@ class LiveActivity : FragmentActivity() {
             }
         }
         heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "EN VIVO"
-        heroName.text = ch.name
-        // Con guía EPG: el programa en curso y su horario. Si no, la descripción del canal (de /tv) o el texto genérico.
-        val hSlot = Epg.slotFor(ch)
-        heroDesc.text = when {
-            hSlot?.now != null -> "Ahora: ${hSlot.now.title} · ${fmtRange(hSlot.now.start, hSlot.now.stop)}"
-            else -> ch.description ?: "Canal en directo · ${ch.category} · $slotNow"
+        // Con guía: en grande el NOMBRE DEL PROGRAMA y debajo el horario (+ la descripción del canal si tiene).
+        // Sin guía: el nombre del canal y su descripción (o el texto genérico), como antes.
+        if (hSlot?.now != null) {
+            heroName.text = hSlot.now.title
+            heroDesc.text = fmtRange(hSlot.now.start, hSlot.now.stop) + (ch.description?.let { "  ·  $it" } ?: "")
+        } else {
+            heroName.text = ch.name
+            heroDesc.text = ch.description ?: "Canal en directo · ${ch.category} · $slotNow"
         }
     }
 
