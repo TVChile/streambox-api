@@ -18,6 +18,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -93,6 +94,10 @@ class PhoneLiveActivity : ComponentActivity() {
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http))
+            // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
+            // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
+            .setLoadControl(DefaultLoadControl.Builder()
+                .setBufferDurationsMs(50000, 50000, 1000, 2000).build())
             .build().also { p ->
                 // Calidad fija (la mejor) y subtítulos apagados, como en la TV
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
