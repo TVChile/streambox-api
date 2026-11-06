@@ -31,6 +31,10 @@ const CHANNELS = [
   { id: 't13', slug: 't13-en-vivo', name: 'T13 En Vivo' },
   { id: 'tvchile', slug: 'tv-chile', name: 'TV Chile' },
   { id: 'biobiotv', slug: 'bio-bio-tv', name: 'Bío Bío TV' },
+  // Respaldo de mega.cl (fuente principal de Mega y Mega 2): completa descripción/imagen y, si mega.cl
+  // falla, entra con la parrilla de hoy
+  { id: 'mega', slug: 'mega', name: 'Mega' },
+  { id: 'mega2', slug: 'mega-2', name: 'Mega 2' },
 ];
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';

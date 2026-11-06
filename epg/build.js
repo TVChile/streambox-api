@@ -41,12 +41,59 @@ function withStops(items) {
   }));
 }
 
+// Título normalizado para emparejar el mismo programa entre fuentes ("Meganoticias Ahora (RR)" ≈
+// "meganoticias ahora"): minúsculas, sin tildes, sin "(RR)"/"repetición", solo letras y números.
+const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .replace(/\(rr\)|\brepeticion\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+
+// Busca en 'list' (mismo día, otra fuente) el mismo programa que 'p': mismo título (o uno empieza
+// por el otro) y a menos de 2 h de diferencia; el más cercano en hora. Sin título parecido no se
+// empareja (si no, se le pondría la descripción de otro programa).
+function findMatch(p, list) {
+  const t = norm(p.title); const m = mins(p.start);
+  if (t.length < 3) return null;
+  let best = null; let bestD = Infinity;
+  for (const q of list) {
+    const tq = norm(q.title);
+    if (tq.length < 3 || !(t === tq || t.startsWith(tq) || tq.startsWith(t))) continue;
+    const d = Math.abs(mins(q.start) - m); const dd = Math.min(d, 1440 - d);
+    if (dd <= 120 && dd < bestD) { best = q; bestD = dd; }
+  }
+  return best;
+}
+
+// Une un canal que viene de varias fuentes (en el orden de 'sources' de channels.json: la primera
+// manda). La principal pone los horarios; las de respaldo COMPLETAN lo que le falte a cada programa
+// (imagen, descripción) y los días que la principal no trae. Si la principal falló, la siguiente que
+// respondió pasa a ser la principal (entra completa).
+function mergeChannel(entries) {
+  const [first, ...rest] = entries;
+  const grid = {};
+  for (const d of Object.keys(first.ch.grid)) grid[d] = first.ch.grid[d].map((p) => ({ ...p }));
+  let filled = 0;
+  for (const { ch } of rest) {
+    for (const d of Object.keys(ch.grid)) {
+      if (!grid[d]) { grid[d] = ch.grid[d].map((p) => ({ ...p })); continue; }
+      for (const p of grid[d]) {
+        if (p.image && p.desc) continue;
+        const q = findMatch(p, ch.grid[d]);
+        if (!q) continue;
+        if (!p.image && q.image) { p.image = q.image; filled++; }
+        if (!p.desc && q.desc) { p.desc = q.desc; filled++; }
+      }
+    }
+  }
+  return { ch: { ...first.ch, grid }, sources: entries.map((e) => e.src), filled };
+}
+
 export async function buildEpg() {
   mkdirSync(outDir, { recursive: true });
   const updated = new Date().toISOString();
   const channelsOut = [];
   const okSources = [];
 
+  // 1) Bajar todas las fuentes (en orden de prioridad) y juntar sus canales por id
+  const byId = new Map(); // id -> [{ src, ch }] en orden de prioridad
   for (const srcName of cfg.sources) {
     let mod;
     try {
@@ -57,33 +104,42 @@ export async function buildEpg() {
     }
     try {
       const channels = await mod.fetchSource();
-      let programs = 0;
       for (const ch of channels) {
-        const grid = {};
-        for (const day of Object.keys(ch.grid)) {
-          grid[day] = withStops(ch.grid[day]);
-          programs += grid[day].length;
-        }
-        const match = cfg.match[ch.id] || {};
-        writeFileSync(
-          join(outDir, `${ch.id}.json`),
-          JSON.stringify({ id: ch.id, name: ch.name, source: srcName, tz: ch.tz, updated, grid }),
-        );
-        channelsOut.push({
-          id: ch.id,
-          name: ch.name,
-          source: srcName,
-          tz: ch.tz,
-          url: `${ch.id}.json`,
-          tvgId: match.tvgId || [],
-          urlHas: match.urlHas || [],
-        });
+        if (!byId.has(ch.id)) byId.set(ch.id, []);
+        byId.get(ch.id).push({ src: srcName, ch });
       }
       okSources.push(srcName);
-      console.log(`[epg] ${srcName}: ${channels.length} canal(es), ${programs} programas`);
+      console.log(`[epg] ${srcName}: ${channels.length} canal(es)`);
     } catch (e) {
-      console.error(`[epg] fuente ${srcName} falló: ${e.message} (se omite en esta vuelta)`);
+      console.error(`[epg] fuente ${srcName} falló: ${e.message} (se omite en esta vuelta; si tenía respaldo, lo cubre otra fuente)`);
     }
+  }
+
+  // 2) Un archivo por canal: la fuente principal + lo que completan las de respaldo
+  for (const [id, entries] of byId) {
+    const { ch, sources, filled } = mergeChannel(entries);
+    const grid = {};
+    let programs = 0;
+    for (const day of Object.keys(ch.grid)) {
+      grid[day] = withStops(ch.grid[day]);
+      programs += grid[day].length;
+    }
+    const match = cfg.match[id] || {};
+    writeFileSync(
+      join(outDir, `${id}.json`),
+      JSON.stringify({ id, name: ch.name, source: sources[0], sources, tz: ch.tz, updated, grid }),
+    );
+    channelsOut.push({
+      id,
+      name: ch.name,
+      source: sources[0],
+      sources,
+      tz: ch.tz,
+      url: `${id}.json`,
+      tvgId: match.tvgId || [],
+      urlHas: match.urlHas || [],
+    });
+    console.log(`[epg]   ${id}: ${programs} programas de ${sources.join(' + ')}${filled ? ` (${filled} datos completados por el respaldo)` : ''}`);
   }
 
   // Si NINGUNA fuente respondió y ya hay un index publicado localmente, no lo pisamos con uno vacío

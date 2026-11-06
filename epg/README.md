@@ -18,7 +18,13 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     https://pantallazo.cl/programacion-tv/<slug>/): trae **solo el día de hoy** (una descarga por
     canal), con nombre, horario, **descripción** y miniatura. Se guarda bajo el día de hoy (y la
     madrugada también bajo mañana). Se refresca con el cron (2 veces al día).
-- `channels.json` — qué fuentes están activas (`sources`) y cómo emparejar cada canal de la guía con
+- **Varias fuentes para un mismo canal se complementan.** Si dos fuentes traen el mismo canal (mismo
+  id), la primera de `sources` es la **principal** (pone los horarios) y las demás son **respaldo**:
+  completan lo que le falte a cada programa (imagen, descripción; se empareja por título parecido a
+  menos de 2 h) y los días que la principal no trae. Si la principal falla, el respaldo entra
+  completo. Hoy: Mega y Mega 2 = mega.cl (semana completa) + pantallazo (descripciones, y respaldo
+  si mega.cl se cae).
+- `channels.json` — qué fuentes están activas (`sources`, en orden de prioridad) y cómo emparejar cada canal de la guía con
   los canales de `/tv` (`match`: por `tvgId` o por `urlHas`, un trozo de la dirección del canal).
 - `build.js` — corre todas las fuentes, calcula la hora de **fin** de cada programa (el inicio del
   siguiente) y escribe los archivos de salida. Si una fuente no responde, la omite y deja la guía
