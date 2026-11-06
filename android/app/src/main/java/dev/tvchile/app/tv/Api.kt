@@ -18,7 +18,7 @@ object Api {
     @Volatile private var key = ""
 
     data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?)
-    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0, val drm: JSONObject? = null, val tvgId: String? = null)
+    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0, val drm: JSONObject? = null, val tvgId: String? = null, val logoFlat: Boolean = false)
     data class Row(val title: String, val items: List<Item>)
     data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?)
     data class Season(val number: Int, val episodes: List<Episode>)
@@ -89,7 +89,9 @@ object Api {
                 // DRM del canal (ClearKey con claves, o Widevine/PlayReady con servidor de licencias), ya normalizado
                 o.optJSONObject("drm"),
                 // tvg-id del canal (para emparejarlo con la guía EPG; ver Epg.kt)
-                o.optString("tvgId").takeIf { it.isNotBlank() && it != "null" })
+                o.optString("tvgId").takeIf { it.isNotBlank() && it != "null" },
+                // logo sin las esquinas redondeadas (se elige por canal en /tv)
+                o.optBoolean("logoFlat"))
         }
     }
 

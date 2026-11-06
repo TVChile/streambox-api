@@ -547,7 +547,7 @@ class LiveActivity : FragmentActivity() {
         if (zImg != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(zImg).override(dp(196), dp(110)).centerCrop().into(thumb) }
         else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
-        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(92), dp(74)).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), RoundLogo()).into(logo) }
+        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(92), dp(74)).transform(*logoTx(ch)).into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) "" else initials(ch.name); ini.setTextColor(colorFor(ch)) }
         val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar)
         track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
@@ -650,7 +650,7 @@ class LiveActivity : FragmentActivity() {
                 }
                 if (ch.logo != null) {
                     val logo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-                    Glide.with(this).load(ch.logo).override(dp(88), dp(88)).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), RoundLogo()).into(logo)
+                    Glide.with(this).load(ch.logo).override(dp(88), dp(88)).transform(*logoTx(ch)).into(logo)
                     logoBox.addView(logo, android.widget.FrameLayout.LayoutParams(-1, -1))
                 } else {
                     logoBox.background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(colorFor(ch)) }
@@ -862,7 +862,7 @@ class LiveActivity : FragmentActivity() {
             ch.logo != null -> {
                 Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
                 heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE
-                Glide.with(this).load(ch.logo).override(dp(170), dp(90)).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), RoundLogo()).into(heroLogo)
+                Glide.with(this).load(ch.logo).override(dp(170), dp(90)).transform(*logoTx(ch)).into(heroLogo)
             }
             else -> {
                 Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
@@ -948,7 +948,7 @@ class LiveActivity : FragmentActivity() {
             bindEpg(holder) // AHORA / A CONTINUACIÓN + barra (guía real si la hay; si no, bloque de 1 hora)
             if (ch.logo != null) {
                 holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000) // 1.9.84: sin fondo blanco (asomaba en las esquinas de logos ya redondeados)
-                Glide.with(holder.itemView).load(ch.logo).override(dp(66)).transform(com.bumptech.glide.load.resource.bitmap.CenterCrop(), RoundLogo()).into(holder.logo)
+                Glide.with(holder.itemView).load(ch.logo).override(dp(66)).transform(*logoTx(ch, com.bumptech.glide.load.resource.bitmap.CenterCrop())).into(holder.logo)
             } else {
                 holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name)
                 holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))

@@ -16,7 +16,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver, description, resolved_url, resolved_at, drm FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver, description, resolved_url, resolved_at, drm, logo_flat FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -36,6 +36,8 @@ export async function liveList(c) {
     channels: rows.map((r) => ({
       id: r.id, name: r.name, category: r.category || 'General', url: r.url,
       logo: r.logo || null, tvgId: r.tvg_id || null, image: imagePath(r), description: r.description || null,
+      // Logo sin las esquinas redondeadas (la app las redondea por defecto; se elige por canal en /tv)
+      ...(r.logo_flat ? { logoFlat: true } : {}),
       // Canales page:<url> (su m3u8 cambia de servidor): el último enlace que sacó una app, para que TODOS lo usen
       // al instante. La app lo refresca y vuelve a guardar si falla o si quedó muy viejo.
       ...(/^page:/i.test(r.url || '') ? { resolved: r.resolved_url || null, resolvedAt: r.resolved_at || 0 } : {}),
@@ -188,8 +190,8 @@ const actions = {
     // usuario, 06-11: "que la web no pruebe y agregue, solo agregue"). Se verifica al reproducir en la app.
     const drm = parseDrm(body.drmType, body.drm);
     const info = await c.db
-      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null)
+      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0)
       .run();
     memo.at = 0;
     return {
@@ -258,8 +260,10 @@ const actions = {
     const drm = body.drm === undefined ? cur.drm : (parseDrm(body.drmType, body.drm) ? JSON.stringify(parseDrm(body.drmType, body.drm)) : null);
     // tvg-id (para emparejar con la guía EPG): si el formulario lo manda, se reemplaza (vacío = sin tvg-id)
     const tvgId = body.tvgId === undefined ? (cur.tvg_id || null) : (clean(body.tvgId, 120) || null);
-    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ? WHERE id = ?')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, id).run();
+    // Logo sin redondear: si el formulario lo manda, se reemplaza; si no, queda como estaba
+    const logoFlat = body.logoFlat === undefined ? (cur.logo_flat ? 1 : 0) : (body.logoFlat ? 1 : 0);
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, id).run();
     memo.at = 0;
     return { ok: true, warning };
   },

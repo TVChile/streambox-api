@@ -3,6 +3,7 @@ package dev.tvchile.app.tv
 import android.graphics.Bitmap
 import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool
 import com.bumptech.glide.load.resource.bitmap.BitmapTransformation
+import com.bumptech.glide.load.resource.bitmap.FitCenter
 import com.bumptech.glide.load.resource.bitmap.TransformationUtils
 import java.security.MessageDigest
 
@@ -24,3 +25,8 @@ class RoundLogo(private val ratio: Float = 0.25f) : BitmapTransformation() {
     override fun equals(other: Any?) = other is RoundLogo && other.ratio == ratio
     override fun hashCode() = "dev.tvchile.RoundLogo:$ratio".hashCode()
 }
+
+// Transformaciones del logo de un canal: ajuste (fit) + esquinas redondeadas, salvo que en /tv se haya marcado
+// "No redondear el logo" (logoFlat, pedido del usuario, 06-11): entonces el logo va entero, sin recortar ni redondear.
+fun logoTx(ch: Api.Channel, fit: BitmapTransformation = FitCenter()): Array<BitmapTransformation> =
+    if (ch.logoFlat) arrayOf(FitCenter()) else arrayOf(fit, RoundLogo())
