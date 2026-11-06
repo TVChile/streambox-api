@@ -40,7 +40,7 @@
             <ImageView android:id="@+id/zapImage" android:layout_width="196dp" android:layout_height="110dp" android:layout_marginEnd="10dp" android:scaleType="centerCrop"
                 android:background="@drawable/nv_zap_thumb" android:clipToOutline="true" android:visibility="gone" android:contentDescription="@null"/>
             <!-- 1.9.79: AHORA y A CONTINUACIÓN alineados (pedido del usuario): las dos columnas tienen las mismas tres filas a
-                 la misma altura: etiqueta (26 dp) · nombre (60 dp, siempre el espacio de 2 líneas) · barra / horario (22 dp).
+                 la misma altura: etiqueta (26 dp) · nombre (70 dp, siempre el espacio de 2 líneas; 1.9.81: 28 sp en AHORA y 26 sp en A CONTINUACIÓN) · barra / horario (22 dp).
                  Si el nombre de AHORA cabe en 1 línea, su horario baja bajo el nombre (zapTimeBelow) para llenar ese espacio;
                  si ocupa 2, va al lado de la etiqueta (zapTime). Lo decide LiveActivity.showZap tras medir. -->
             <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="3" android:layout_marginStart="12dp" android:orientation="vertical">
@@ -49,13 +49,13 @@
                         android:letterSpacing="0.06" android:background="@drawable/nv_tag_now" android:paddingHorizontal="8dp" android:paddingVertical="1dp"/>
                     <TextView android:id="@+id/zapTime" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:textColor="#C4C4C4" android:textSize="17sp" android:maxLines="1"/>
                 </LinearLayout>
-                <LinearLayout android:layout_width="match_parent" android:layout_height="60dp" android:layout_marginTop="8dp" android:orientation="vertical">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="70dp" android:layout_marginTop="6dp" android:orientation="vertical">
                     <TextView android:id="@+id/zapName" android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:textColor="#FFFFFF" android:textSize="24sp" android:fontFamily="sans-serif-medium" android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false"/>
+                        android:textColor="#FFFFFF" android:textSize="28sp" android:fontFamily="sans-serif-medium" android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false"/>
                     <TextView android:id="@+id/zapTimeBelow" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
                         android:textColor="#C4C4C4" android:textSize="17sp" android:maxLines="1" android:includeFontPadding="false" android:visibility="gone"/>
                 </LinearLayout>
-                <FrameLayout android:layout_width="match_parent" android:layout_height="22dp" android:layout_marginTop="8dp">
+                <FrameLayout android:layout_width="match_parent" android:layout_height="22dp" android:layout_marginTop="6dp">
                     <FrameLayout android:id="@+id/zapTrack" android:layout_width="match_parent" android:layout_height="4dp" android:layout_gravity="center_vertical" android:background="#3A3A3A">
                         <View android:id="@+id/zapBar" android:layout_width="0dp" android:layout_height="match_parent" android:background="#FFFFFF"/>
                     </FrameLayout>
@@ -67,14 +67,14 @@
                     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="A CONTINUACIÓN" android:textColor="#C4C4C4" android:textSize="15sp" android:textStyle="bold"
                         android:letterSpacing="0.06" android:background="@drawable/nv_tag_next" android:paddingHorizontal="8dp" android:paddingVertical="1dp"/>
                 </LinearLayout>
-                <LinearLayout android:layout_width="match_parent" android:layout_height="60dp" android:layout_marginTop="8dp" android:orientation="vertical">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="70dp" android:layout_marginTop="6dp" android:orientation="vertical">
                     <TextView android:id="@+id/zapNextName" android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:textColor="#E6E6E6" android:textSize="21sp" android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false"/>
+                        android:textColor="#E6E6E6" android:textSize="26sp" android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false"/>
                     <!-- 1.9.80: igual que en AHORA, con nombre de 1 línea el horario va justo debajo (alineado con el de AHORA) -->
                     <TextView android:id="@+id/zapNextTimeBelow" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
                         android:textColor="#A8A8AE" android:textSize="17sp" android:maxLines="1" android:includeFontPadding="false" android:visibility="gone"/>
                 </LinearLayout>
-                <TextView android:id="@+id/zapNextTime" android:layout_width="wrap_content" android:layout_height="22dp" android:layout_marginTop="8dp" android:gravity="center_vertical"
+                <TextView android:id="@+id/zapNextTime" android:layout_width="wrap_content" android:layout_height="22dp" android:layout_marginTop="6dp" android:gravity="center_vertical"
                     android:textColor="#A8A8AE" android:textSize="17sp" android:maxLines="1"/>
             </LinearLayout>
         </LinearLayout>
