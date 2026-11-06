@@ -316,6 +316,14 @@ Endpoints confirmados (de `player-5.0.1.min.js` desofuscado): prod `serviceApi =
 
 **SDK en la nube sin dl.google.com:** si `dl.google.com` está bloqueado, el mismo repositorio oficial responde en `https://edgedl.me.gvt1.com/android/repository/` (`repository2-3.xml` trae las sumas SHA-1). Se bajaron `platform-35_r02.zip`, `build-tools_r35_linux.zip` (carpeta `android-15` → renombrar a `35.0.0`) y `build-tools_r34-linux.zip` (→ `34.0.0`, la pide el AGP) a `/opt/android-sdk`, y `android/local.properties` con `sdk.dir=/opt/android-sdk`.
 
+### 06-11 (3): canales cuyo m3u8 cambia de servidor — `page:<url>` (1.9.68→1.9.69)
+El usuario: teleclasica.com da un m3u8 directo pero cambian de servidor cada tanto y cambia el m3u8; quiere tenerlo siempre sin editar el canal. (No se pudo inspeccionar la página desde la sesión: el entorno no resuelve ese dominio por http y por https da "certificado autofirmado"; el lector web da ENOTFOUND. Por eso el resolvedor es genérico, en el equipo.)
+- **`android/.../LiveResolve.kt`** (objeto `LiveResolve`, estilo Mega): canal guardado como `page:<url de la página>`. Al reproducir: (1) baja el HTML y busca el primer `.m3u8`; si no está, **sigue los iframes** (hasta 2 niveles, `dig`/`IFRAME_RE`/`absUrl`; desescapa `\/` y `&amp;`); (2) si aún no, abre la página en una ventana web escondida y atrapa el primer `.m3u8`. Reuso 1 h en memoria + 90 s en disco (prefs `liveresolve`); `prefetch` al abrir En vivo y al marcar; si cambió/venció, ExoPlayer falla y re-resuelve (`megaRetry`). Al reproducir manda el **Referer de la página** (`headers`/`referer`; muchos CDN lo exigen). UA de escritorio. **NO se toca la seguridad TLS** (se probó aceptar certificado autofirmado y se quitó: lo bloqueó la protección [TLS/Auth Weaken] y no se confirmó que teleclasica tenga certificado malo; además es http://). Cleartext ya permitido en el manifest.
+- **`worker/src/livetv.js`**: `isPage()` acepta `page:https?://…` en `add`/`update` sin `lightCheck`. Aviso en `/tv` y en el `add`.
+- Reconocido en `tv/LiveActivity`, `phone/PhoneLiveActivity` y `PlayerActivity`, junto a `mega:`. Prefs `pageLast`.
+- **Terceros:** el usuario mencionó cxtvenvivo.com y vivalivetv.com (no oficiales); se le recomendó usar solo la oficial teleclasica.com.
+- **Pendiente:** si el m3u8 solo aparece tras ejecutar JavaScript (XHR), el camino rápido no lo pilla y cae a la ventana escondida (lenta). Para afinar el camino directo hace falta que el usuario pegue un m3u8 de ejemplo de teleclasica y de dónde sale (HTML, iframe o reproductor). Falta que el usuario lo pruebe.
+
 ### 06-11: integrar la señal de Mega (Mediastream) — ENFOQUE VALIDADO (1.9.50 → 1.9.59; el resolvedor real quedó en la 1.9.60, ver arriba)
 
 **Objetivo:** el usuario pidió agregar el canal en vivo de Mega (https://www.mega.cl/senal-en-vivo/senal-mega-2/) a "En vivo".
