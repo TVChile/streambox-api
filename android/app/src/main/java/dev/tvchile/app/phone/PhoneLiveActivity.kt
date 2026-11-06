@@ -1,6 +1,5 @@
 package dev.tvchile.app.phone
 
-import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
@@ -135,10 +134,19 @@ class PhoneLiveActivity : ComponentActivity() {
     }
 
     // ---------- Guía ----------
+    // AHORA cae entero en la pantalla y A CONTINUACIÓN solo se asoma (pedido del usuario), en cualquier ancho:
+    // pantalla − margen (16) − canal (112) − separaciones (8 + 8) − lo que se asoma (30)
+    private val nowW by lazy {
+        val screenDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
+        dp((screenDp - 16 - 112 - 8 - 8 - 30).toInt().coerceIn(150, 320))
+    }
+
     private fun show() {
+        findViewById<View>(R.id.hdNow).layoutParams = findViewById<View>(R.id.hdNow).layoutParams.apply { width = nowW + dp(8) }
         val box = findViewById<LinearLayout>(R.id.channels); box.removeAllViews(); rows.clear()
         for (ch in all.filter { filter == "Todos" || it.category == filter }) {
             val row = LayoutInflater.from(this).inflate(R.layout.item_phone_live_row, box, false)
+            row.findViewById<View>(R.id.nowCell).layoutParams = row.findViewById<View>(R.id.nowCell).layoutParams.apply { width = nowW }
             row.findViewById<TextView>(R.id.num).text = (all.indexOfFirst { it.id == ch.id } + 1).toString()
             row.findViewById<TextView>(R.id.name).text = ch.name
             row.findViewById<TextView>(R.id.prog).text = "En directo"
@@ -146,13 +154,10 @@ class PhoneLiveActivity : ComponentActivity() {
             row.findViewById<TextView>(R.id.timeNext).text = slot(nowHour + 1)
             val track = row.findViewById<View>(R.id.track); val bar = row.findViewById<View>(R.id.bar)
             track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
-            val logo = row.findViewById<ImageView>(R.id.logo); val ini = row.findViewById<TextView>(R.id.ini); val lb = row.findViewById<View>(R.id.logoBox)
-            if (ch.logo != null) {
-                ini.text = ""; lb.backgroundTintList = ColorStateList.valueOf(0xFFFFFFFF.toInt())
-                Glide.with(this).load(ch.logo).override(dp(54), dp(38)).fitCenter().into(logo)
-            } else {
-                ini.text = initials(ch.name); lb.backgroundTintList = ColorStateList.valueOf(colorFor(ch))
-            }
+            // Logo sin ficha (pedido del usuario); sin logo, las iniciales en el color del canal
+            val logo = row.findViewById<ImageView>(R.id.logo); val ini = row.findViewById<TextView>(R.id.ini)
+            if (ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(54), dp(38)).fitCenter().into(logo) }
+            else { ini.text = initials(ch.name); ini.setTextColor(colorFor(ch)) }
             paint(row, ch.id == playing?.id)
             row.setOnClickListener { if (ch.id != playing?.id) play(ch) }
             box.addView(row); rows.add(ch to row)
