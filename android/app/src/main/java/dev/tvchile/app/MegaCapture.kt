@@ -20,6 +20,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.content.Intent
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -171,9 +173,19 @@ class MegaCaptureActivity : Activity() {
             val txt = sb.toString()
             (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
                 ?.setPrimaryClip(ClipData.newPlainText("Mega m3u8", txt))
-            status.text = "¡Listo! Copié el enlace al portapapeles.\n\nPégamelo en el chat.\n\n" + m3u8.take(90) + "…"
+            status.text = "¡Listo! Copié el enlace y abro el reproductor…"
             Toast.makeText(this, "Enlace de Mega copiado", Toast.LENGTH_LONG).show()
             web?.let { it.stopLoading(); it.loadUrl("about:blank") }
+
+            // Probar que reproduce en el reproductor de la app (ExoPlayer), con las mismas cabeceras que funcionaron.
+            val play = JSONObject()
+                .put("native", true).put("live", true)
+                .put("directUrl", m3u8)
+                .put("title", "Mega 2").put("name", "Mega 2")
+                .put("directUa", UA)
+                .put("headers", JSONObject().put("Referer", "https://mdstrm.com/"))
+            startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, play.toString()))
+            finish()
         }
     }
 

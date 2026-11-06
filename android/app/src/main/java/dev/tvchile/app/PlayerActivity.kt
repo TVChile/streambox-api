@@ -338,7 +338,11 @@ class PlayerActivity : ComponentActivity() {
         // Canal "En vivo": enlace m3u8 directo, no se pide nada a la API
         req.optString("directUrl").takeIf { it.isNotEmpty() }?.let { u ->
             alternatives = 0
-            return Link(u, u.contains(".m3u8", true), emptyMap(), UA)
+            // Cabeceras y UA opcionales (p. ej. Mega/Mediastream: Referer propio y UA de navegador)
+            val dh = mutableMapOf<String, String>()
+            req.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> dh[k] = h.getString(k) } }
+            val dua = req.optString("directUa").ifEmpty { UA }
+            return Link(u, u.contains(".m3u8", true), dh, dua)
         }
         val maxq = maxQuality()
         // nm=1 / np=1: esta versión sabe sacar NetMirror (NetMirror.kt) y NasriPlay (NasriPlay.kt) desde el teléfono
