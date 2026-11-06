@@ -34,7 +34,8 @@ function withStops(items) {
   const sorted = [...items].sort((a, b) => mins(a.start) - mins(b.start));
   return sorted.map((p, i) => ({
     start: p.start,
-    stop: sorted[(i + 1) % sorted.length].start,
+    // Fin real si la fuente lo trae (pantallazo); si no, el inicio del siguiente
+    stop: p.stop || sorted[(i + 1) % sorted.length].start,
     title: p.title,
     image: p.image || null,
     desc: p.desc || null,

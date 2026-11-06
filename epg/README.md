@@ -14,10 +14,10 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
 - `sources/<nombre>.js` — una **fuente**. Exporta `fetchSource()` que devuelve los canales con su
   parrilla por día de la semana (hora de Chile). Hoy:
   - `mega` (Mega y Mega 2, del HTML público de https://www.mega.cl/programacion/): parrilla **semanal**.
-  - `pantallazo` (TVN, Chilevisión, Canal 13, TV+, 24 Horas, T13, TV Chile, Bío Bío TV, de
-    https://pantallazo.cl/programacion-tv/<slug>/): trae **solo el día de hoy** (una descarga por
-    canal), con nombre, horario, **descripción** y miniatura. Se guarda bajo el día de hoy (y la
-    madrugada también bajo mañana). Se refresca con el cron (2 veces al día).
+  - `pantallazo` (TVN, Chilevisión, Canal 13, TV+, 24 Horas, T13, TV Chile, Bío Bío TV, CHV Noticias,
+    TV Senado, Cámara de Diputados, y respaldo de Mega/Mega 2): lee la API JSON que usa su propia página
+    (`https://pantallazo.cl/programacion-tv/<ruta>/?epg_json=<slug>`), con ~3 días, inicio y fin exactos,
+    **descripción** e imagen. Una descarga por canal; se refresca con el cron (2 veces al día).
 - **Varias fuentes para un mismo canal se complementan.** Si dos fuentes traen el mismo canal (mismo
   id), la primera de `sources` es la **principal** (pone los horarios) y las demás son **respaldo**:
   completan lo que le falte a cada programa (imagen, descripción; se empareja por título parecido a

@@ -1,19 +1,19 @@
-// Fuente EPG: pantallazo.cl (Chile). Cubre muchos canales abiertos chilenos (TVN, CHV, Canal 13,
-// 24 Horas, T13, TV+, Bío Bío TV, TV Chile, etc.). De dónde: la página pública por canal
-// https://pantallazo.cl/programacion-tv/<slug>/ trae la parrilla del DÍA en el HTML, en hora de
-// Chile Continental (UTC-3), sin cuenta ni clave. Cada programa:
-//   <div class="program-item ..."> ... <span class="time-chip">HH:MM</span> ...
-//       <div class="program-name">Nombre</div> <p class="program-desc">Descripción</p>
-//       <div class="program-thumb" style="background-image:url('…?epg_img=…')"> (miniatura)
+// Fuente EPG: pantallazo.cl (Chile). Cubre muchos canales chilenos (TVN, CHV, Canal 13, 24 Horas,
+// T13, TV+, Bío Bío TV, TV Chile, TV Senado, etc.) y es respaldo de Mega y Mega 2.
 //
-// A diferencia de mega.cl (parrilla semanal), pantallazo solo da el DÍA en curso (06:00 → 05:30 del
-// día siguiente). Por eso se guarda bajo el día de HOY, y los programas de madrugada (antes de las
-// 06:00, que en realidad son del día siguiente) se guardan TAMBIÉN bajo el día de mañana, para que
-// de madrugada la guía siga bien. El cliente calcula AHORA/SIGUIENTE con el reloj (zona de Chile).
+// De dónde: la misma API JSON que usa su página para llenar la guía y marcar "AHORA":
+//   https://pantallazo.cl/programacion-tv/<ruta>/?epg_json=<slug>
+// Devuelve { channel, metadata, events: [{ title, beginTime, endTime, synopsis, pictures[], genre,
+// episodeTitle, isLive, ... }] } con ~3 días (desde las 06:00 de hoy), horas con zona de Chile,
+// sin cuenta ni clave. (Antes se leía el HTML, que solo trae lo del servidor y le faltaban
+// programas que la página agrega después con esta API; p. ej. "La ruta del agua" en Mega 2.)
 //
-// Consumo (REGLA 1): corre en GitHub Actions (no en el Worker ni D1). 1 descarga HTTP por canal y
-// por vuelta del build. Si un canal no responde (o lo frena un desafío de Cloudflare), se omite ese
-// canal y los demás siguen.
+// Cada programa se guarda bajo su día de la semana (hora de Chile) con su inicio y su FIN reales.
+// El cliente calcula AHORA/SIGUIENTE con el reloj (zona de Chile).
+//
+// Consumo (REGLA 1): corre en GitHub Actions (no en el Worker ni D1). 1 descarga por canal y por
+// vuelta del build (~35 KB). Si un canal no responde (o lo frena un desafío de Cloudflare), se
+// omite ese canal y los demás siguen.
 
 export const id = 'pantallazo';
 export const name = 'Pantallazo';
@@ -21,83 +21,69 @@ export const name = 'Pantallazo';
 const TZ = 'America/Santiago';
 
 // Canales que se piden. 'id' es el id EPG (con el que se emparejan los canales de /tv en channels.json);
-// 'slug' es la URL de pantallazo; 'name' el nombre que se muestra.
+// 'path' es la ruta de la página en pantallazo y 'slug' el nombre del canal en su API.
 const CHANNELS = [
-  { id: 'tvn', slug: 'tvn', name: 'TVN' },
-  { id: 'chv', slug: 'chv', name: 'Chilevisión' },
-  { id: 'canal13', slug: 'canal-13', name: 'Canal 13' },
-  { id: 'tvmas', slug: 'tv-mas', name: 'TV+' },
-  { id: '24horas', slug: '24-horas', name: '24 Horas' },
-  { id: 't13', slug: 't13-en-vivo', name: 'T13 En Vivo' },
-  { id: 'tvchile', slug: 'tv-chile', name: 'TV Chile' },
-  { id: 'biobiotv', slug: 'bio-bio-tv', name: 'Bío Bío TV' },
+  { id: 'tvn', path: 'tvn', slug: 'tvn', name: 'TVN' },
+  { id: 'chv', path: 'chv', slug: 'chv', name: 'Chilevisión' },
+  { id: 'canal13', path: 'canal-13', slug: 'canal13', name: 'Canal 13' },
+  { id: 'tvmas', path: 'tv-mas', slug: 'tvmas', name: 'TV+' },
+  { id: '24horas', path: '24-horas', slug: '24horas', name: '24 Horas' },
+  { id: 't13', path: 't13-en-vivo', slug: 't13envivo', name: 'T13 En Vivo' },
+  { id: 'tvchile', path: 'tv-chile', slug: 'tvchile', name: 'TV Chile' },
+  { id: 'biobiotv', path: 'bio-bio-tv', slug: 'biobiotv', name: 'Bío Bío TV' },
+  { id: 'chvnoticias', path: 'chv-noticias', slug: 'chvnoticias', name: 'CHV Noticias' },
+  { id: 'tvsenado', path: 'tv-senado', slug: 'tvsenado', name: 'TV Senado' },
+  { id: 'cddtv', path: 'cdtv', slug: 'cddtv', name: 'Cámara de Diputados' },
   // Respaldo de mega.cl (fuente principal de Mega y Mega 2): completa descripción/imagen y, si mega.cl
-  // falla, entra con la parrilla de hoy
-  { id: 'mega', slug: 'mega', name: 'Mega' },
-  { id: 'mega2', slug: 'mega-2', name: 'Mega 2' },
+  // falla, entra con su parrilla
+  { id: 'mega', path: 'mega', slug: 'mega', name: 'Mega' },
+  { id: 'mega2', path: 'mega-2', slug: 'mega2', name: 'Mega 2' },
 ];
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+const DOW = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
+const fmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-function ents(s) {
-  return s
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&')
-    .replace(/&nbsp;/g, ' ').replace(/&aacute;/gi, 'á').replace(/&eacute;/gi, 'é')
-    .replace(/&iacute;/gi, 'í').replace(/&oacute;/gi, 'ó').replace(/&uacute;/gi, 'ú')
-    .replace(/&ntilde;/gi, 'ñ').replace(/\s+/g, ' ').trim();
+// Fecha ISO con zona → { day: 1..7 (lunes..domingo), hm: "HH:MM" } en hora de Chile
+function local(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const p = Object.fromEntries(fmt.formatToParts(d).map((x) => [x.type, x.value]));
+  return { day: DOW[p.weekday], hm: `${p.hour.padStart(2, '0')}:${p.minute}` };
 }
 
-// Día ISO (1=lunes … 7=domingo) de HOY en Chile
-function isoToday() {
-  const name = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'long' }).format(new Date());
-  return { Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6, Sunday: 7 }[name] || 1;
-}
-
-function parsePrograms(html) {
-  const out = [];
-  for (const m of html.matchAll(/<div class="program-item[^"]*"([^]*?)(?=<div class="program-item|<\/section|<\/main)/g)) {
-    const seg = m[1];
-    const time = seg.match(/time-chip[^>]*>\s*(\d{1,2}:\d{2})/);
-    const nameHtml = seg.match(/class="program-name"[^>]*>([^]*?)<\/(?:div|h[1-6]|span)>/);
-    if (!time || !nameHtml) continue;
-    const descHtml = seg.match(/class="program-desc"[^>]*>([^]*?)<\/p>/);
-    const imgRaw = seg.match(/background-image:url\(&#0?39;([^&]+?)&#0?39;/) || seg.match(/background-image:url\(['"]?([^'")]+)/);
-    const title = ents(nameHtml[1]);
-    if (!title) continue;
-    out.push({
-      start: time[1].padStart(5, '0'),
-      title,
-      desc: descHtml ? ents(descHtml[1]) || null : null,
-      image: imgRaw ? imgRaw[1].replace(/&amp;/g, '&') : null,
-    });
-  }
-  return out;
-}
+const clean = (s) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
 
 async function fetchChannel(ch) {
-  const res = await fetch(`https://pantallazo.cl/programacion-tv/${ch.slug}/`, {
-    headers: { 'User-Agent': UA, 'Accept-Language': 'es-CL,es;q=0.9' },
+  const res = await fetch(`https://pantallazo.cl/programacion-tv/${ch.path}/?epg_json=${ch.slug}`, {
+    headers: { 'User-Agent': UA, Accept: 'application/json', 'Accept-Language': 'es-CL,es;q=0.9' },
   });
   if (!res.ok) throw new Error(`${ch.slug} HTTP ${res.status}`);
-  const progs = parsePrograms(await res.text());
-  if (!progs.length) throw new Error(`${ch.slug}: parrilla vacía (¿cambió el HTML o lo frenó Cloudflare?)`);
-  return progs;
+  const data = await res.json();
+  const events = Array.isArray(data?.events) ? data.events : [];
+  const grid = {};
+  let n = 0;
+  for (const e of events) {
+    const title = clean(e.title);
+    const b = local(e.beginTime); const f = local(e.endTime);
+    if (!title || !b) continue;
+    // Si el capítulo tiene nombre propio, va delante de la sinopsis
+    const ep = clean(e.episodeTitle);
+    const syn = clean(e.synopsis);
+    const desc = [ep && ep.toLowerCase() !== title.toLowerCase() ? ep : '', syn].filter(Boolean).join(' · ') || null;
+    const image = Array.isArray(e.pictures) ? e.pictures.find((u) => typeof u === 'string' && u.startsWith('https://')) || null : null;
+    (grid[b.day] ||= []).push({ start: b.hm, stop: f ? f.hm : undefined, title, desc, image });
+    n++;
+  }
+  if (!n) throw new Error(`${ch.slug}: sin programas (¿cambió la API o lo frenó Cloudflare?)`);
+  return grid;
 }
 
 export async function fetchSource() {
-  const today = isoToday();
-  const tomorrow = (today % 7) + 1;
   const channels = [];
   for (const ch of CHANNELS) {
     try {
-      const progs = await fetchChannel(ch);
-      const grid = {};
-      grid[today] = progs; // el día completo de hoy
-      // Los de madrugada (antes de las 06:00) son en realidad del día siguiente: se guardan también ahí
-      const early = progs.filter((p) => p.start < '06:00');
-      if (early.length) grid[tomorrow] = early;
-      channels.push({ id: ch.id, name: ch.name, tz: TZ, source: id, grid });
+      channels.push({ id: ch.id, name: ch.name, tz: TZ, source: id, grid: await fetchChannel(ch) });
     } catch (e) {
       console.error(`[epg] pantallazo ${ch.slug}: ${e.message} (se omite)`);
     }

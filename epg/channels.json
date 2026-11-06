@@ -11,6 +11,9 @@
     "24horas": { "tvgId": ["24horas", "24h", "24Horas.cl"], "urlHas": [] },
     "t13": { "tvgId": ["t13", "T13.cl"], "urlHas": [] },
     "tvchile": { "tvgId": ["tvchile", "tv-chile", "TVChile.cl"], "urlHas": [] },
-    "biobiotv": { "tvgId": ["biobiotv", "biobio", "BioBioTV.cl"], "urlHas": [] }
+    "biobiotv": { "tvgId": ["biobiotv", "biobio", "BioBioTV.cl"], "urlHas": [] },
+    "chvnoticias": { "tvgId": ["chvnoticias", "chv-noticias", "CHVNoticias.cl"], "urlHas": [] },
+    "tvsenado": { "tvgId": ["tvsenado", "senado", "TVSenado.cl"], "urlHas": ["senado.cl"] },
+    "cddtv": { "tvgId": ["cddtv", "cdtv", "camara", "CamaraDiputados.cl"], "urlHas": ["camara.cl"] }
   }
 }
