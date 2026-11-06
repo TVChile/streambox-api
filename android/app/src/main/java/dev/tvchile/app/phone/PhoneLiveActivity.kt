@@ -240,7 +240,7 @@ class PhoneLiveActivity : ComponentActivity() {
             track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
             // Logo sin ficha (pedido del usuario); sin logo, las iniciales en el color del canal
             val logo = row.findViewById<ImageView>(R.id.logo); val ini = row.findViewById<TextView>(R.id.ini)
-            if (ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(64), dp(44)).fitCenter().into(logo) }
+            if (ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(64), dp(44)).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), dev.tvchile.app.tv.RoundLogo()).into(logo) }
             else { ini.text = initials(ch.name); ini.setTextColor(colorFor(ch)) }
             paint(row, ch.id == playing?.id)
             row.setOnClickListener { if (ch.id != playing?.id) play(ch) }

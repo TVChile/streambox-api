@@ -530,7 +530,7 @@ class LiveActivity : FragmentActivity() {
         if (typed == null && ch.image != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(ch.image).override(dp(196), dp(110)).centerCrop().into(thumb) }
         else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
-        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(92), dp(74)).fitCenter().into(logo) }
+        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(92), dp(74)).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), RoundLogo()).into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) "" else initials(ch.name); ini.setTextColor(colorFor(ch)) }
         val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar)
         track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
@@ -633,7 +633,7 @@ class LiveActivity : FragmentActivity() {
                 }
                 if (ch.logo != null) {
                     val logo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-                    Glide.with(this).load(ch.logo).override(dp(88), dp(88)).fitCenter().into(logo)
+                    Glide.with(this).load(ch.logo).override(dp(88), dp(88)).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), RoundLogo()).into(logo)
                     logoBox.addView(logo, android.widget.FrameLayout.LayoutParams(-1, -1))
                 } else {
                     logoBox.background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(colorFor(ch)) }
@@ -807,7 +807,7 @@ class LiveActivity : FragmentActivity() {
             ch.logo != null -> {
                 Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
                 heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE
-                Glide.with(this).load(ch.logo).override(dp(170), dp(90)).fitCenter().into(heroLogo)
+                Glide.with(this).load(ch.logo).override(dp(170), dp(90)).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), RoundLogo()).into(heroLogo)
             }
             else -> {
                 Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
