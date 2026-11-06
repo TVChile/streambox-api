@@ -10,7 +10,10 @@
         app:use_controller="false" app:resize_mode="fill" app:surface_type="texture_view" app:shutter_background_color="#000000"
         android:focusable="false"/>
 
-    <!-- Sin sombras detrás de la franja ni de los recientes al apretar OK (1.9.44, pedido del usuario: las quitó) -->
+    <!-- Sombras detrás de la franja de arriba y de la fila de canales recientes (al apretar OK con el canal a pantalla
+         completa; 1.9.39, pedido del usuario; 1.9.45: mucho más suaves) -->
+    <View android:id="@+id/ovTopShade" android:layout_width="match_parent" android:layout_height="225dp" android:layout_gravity="top" android:background="@drawable/nv_ov_top" android:visibility="gone"/>
+    <View android:id="@+id/ovBottomShade" android:layout_width="match_parent" android:layout_height="315dp" android:layout_gravity="bottom" android:background="@drawable/nv_ov_bottom" android:visibility="gone"/>
 
     <!-- Franja que aparece abajo unos segundos al cambiar de canal (pedido del usuario, con foto de referencia; sin textos
          de ayuda): número y logo a la izquierda; a la derecha la barra de avance (marca de "ahora" en azul), el programa
