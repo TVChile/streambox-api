@@ -256,8 +256,10 @@ const actions = {
     }
     // DRM: si el formulario lo manda, se reemplaza (vacío = sin DRM); si no lo manda, queda como estaba
     const drm = body.drm === undefined ? cur.drm : (parseDrm(body.drmType, body.drm) ? JSON.stringify(parseDrm(body.drmType, body.drm)) : null);
-    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, description = ?, drm = ? WHERE id = ?')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, cleanText(body.description), drm || null, id).run();
+    // tvg-id (para emparejar con la guía EPG): si el formulario lo manda, se reemplaza (vacío = sin tvg-id)
+    const tvgId = body.tvgId === undefined ? (cur.tvg_id || null) : (clean(body.tvgId, 120) || null);
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, id).run();
     memo.at = 0;
     return { ok: true, warning };
   },

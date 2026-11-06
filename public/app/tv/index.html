@@ -64,6 +64,9 @@
       <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Si un canal <b>cambia de servidor</b> cada tanto (su m3u8 cambia), escribe <code>page:</code> y la dirección de su página, p. ej. <code>page:http://teleclasica.com/</code>: la app (1.9.68+) busca el enlace actual al reproducir. Solo en la app.</p>
       <label for="cLogo">Logo (opcional)</label>
       <input id="cLogo" placeholder="https://…/logo.png" autocomplete="off">
+      <label for="cTvg">tvg-id (opcional: para la guía de programación / EPG)</label>
+      <input id="cTvg" placeholder="mega" autocomplete="off">
+      <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Empareja el canal con la guía de programación. Para Mega usa <code>mega</code> y para Mega 2 <code>mega2</code> (los canales <code>mega:</code> ya se emparejan solos). Si no hay guía para ese tvg-id, el canal se ve igual, solo que sin "Ahora / A continuación".</p>
       <label for="cDesc">Descripción (opcional: se muestra en la guía de la TV cuando no hay guía de programación)</label>
       <textarea id="cDesc" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas."></textarea>
       <label for="cDrm">DRM (opcional, se detecta solo: pega las claves ClearKey —JSON o kid:clave— o la dirección del servidor de licencias)</label>
@@ -183,6 +186,7 @@ function editor(c) {
     </div>
     <label>Enlace del canal (m3u8 o mpd)</label><input data-f="url" value="${esc(c.url)}" autocomplete="off">
     <label>Logo (opcional)</label><input data-f="logo" value="${esc(c.logo || '')}" placeholder="https://…/logo.png" autocomplete="off">
+    <label>tvg-id (opcional: para la guía de programación / EPG; Mega: <code>mega</code>, Mega 2: <code>mega2</code>)</label><input data-f="tvgId" value="${esc(c.tvg_id || '')}" placeholder="mega" autocomplete="off">
     <label>Descripción (se muestra en la guía de la TV cuando no hay guía de programación)</label>
     <textarea data-f="description" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas.">${esc(c.description || '')}</textarea>
     <label>DRM (opcional, se detecta solo; vacío = sin DRM)</label>
@@ -226,7 +230,7 @@ function editor(c) {
     const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
     say(msg, 'Guardando…');
     try {
-      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), description: val('description'), drmType: '', drm: val('drm') });
+      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), description: val('description'), drmType: '', drm: val('drm') });
       channels = (await call('state')).channels || [];
       render();
       if (r.warning) alert(r.warning);
@@ -251,14 +255,14 @@ $('#cImgClear').onclick = clearNewImg;
 $('#addBtn').onclick = async () => {
   const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Guardando…');
   try {
-    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value });
+    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value });
     let imgNote = '';
     if (newImg && r.id) {
       try { await call('setImage', { id: r.id, data: newImg }); imgNote = ' Con imagen de fondo.'; }
       catch (err) { imgNote = `\nEl canal quedó, pero la imagen no se pudo guardar: ${err.message}. Súbela desde "Editar".`; }
     }
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
-    for (const id of ['cName', 'cUrl', 'cLogo', 'cDesc', 'cDrm']) $(`#${id}`).value = '';
+    for (const id of ['cName', 'cUrl', 'cLogo', 'cTvg', 'cDesc', 'cDrm']) $(`#${id}`).value = '';
     clearNewImg();
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#addMsg'), e.message, false); }
