@@ -232,14 +232,25 @@ class LiveActivity : FragmentActivity() {
         if (!isInside(f, list)) return false
         val n = list.adapter?.itemCount ?: 0
         val now = android.os.SystemClock.uptimeMillis()
-        val edge = (k == KeyEvent.KEYCODE_DPAD_UP && selected == 0) || (k == KeyEvent.KEYCODE_DPAD_DOWN && selected == n - 1)
         // Recién dio la vuelta y el foco todavía va en camino: no se cuenta como borde otra vez
         if (now - wrapAt < 250) return true
+        // El canal que tiene el foco (no "selected": mientras la lista se mueve rápido pueden no coincidir)
+        val item = list.findContainingItemView(f) ?: return true
+        val pos = list.getChildAdapterPosition(item)
+        if (pos == RecyclerView.NO_POSITION) return true // la fila se está moviendo: se espera al siguiente paso
+        val target = pos + if (k == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
+        val edge = target < 0 || target >= n
         if (!edge) {
             // Bajando o subiendo seguido (tecla mantenida o toques rápidos), la lista se mueve al instante en vez de con
             // animación: así nunca se queda atrás del foco (1.9.54, pedido del usuario: navegar la guía muy rápido)
             (list.layoutManager as? CenterLayoutManager)?.instant = e.repeatCount > 0 || now - lastNavAt < 250
-            edgeAt = 0L; lastNavAt = now; return false
+            edgeAt = 0L; lastNavAt = now
+            // El foco lo mueve la app al canal de al lado, sin dejarlo a la búsqueda de Android: con la tecla mantenida,
+            // a veces la fila siguiente aún no estaba armada y el foco se escapaba a las categorías o al menú lateral
+            // (pedido del usuario, 07-11). Si la fila no está armada, se lleva la lista hasta ella y se enfoca.
+            val next = list.findViewHolderForAdapterPosition(target)?.itemView
+            if (next != null && next.isAttachedToWindow) next.requestFocus() else focusSelected(0, target)
+            return true
         }
         // Con la tecla mantenida o toques seguidos, en el borde hay una pausa leve (0,5 s) y después da la vuelta y sigue
         // (código para la 1.9.59, pedido del usuario: manteniendo la tecla también tiene que dar la vuelta)
