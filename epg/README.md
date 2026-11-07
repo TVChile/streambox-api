@@ -21,9 +21,12 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
   - `tivify` (Love The Planet y DW en español, de la guía anónima de tivify.tv: un JSON por día en
     `https://mediasync.tvup.cloud/media/carrier/<carrier>/epg/<año>/<mes>/<día>.json`, con todos sus
     canales; 3 días, sinopsis larga, temporada/episodio, imágenes). 3 descargas grandes (~10-16 MB) por vuelta.
-  - `mitv` (13C / 13 Cultura, de https://mi.tv/cl, la guía con ~200 canales; para los que no traen las demás
-    fuentes): el trozo de HTML que su página pide por canal y día (`/cl/async/channel/<slug>/<día>/<desfase>`),
-    con 3 días, capítulo, sinopsis e imagen (sin la genérica `fallback_`). 3 descargas (~25 KB) por canal.
+  - `mitv` (**fuente integral**, pedido del usuario 07-11: TODOS los canales de Chile de https://mi.tv/cl, hoy
+    ~143 con programación, para que cualquier canal que se agregue después ya tenga guía): la lista sale de su
+    mapa del sitio y la programación del trozo de HTML que su página pide por canal y día
+    (`/cl/async/channel/<slug>/<día>/<desfase>`): hoy y mañana, con capítulo, sinopsis e imagen (sin la
+    genérica `fallback_`). Los que ya trae otra fuente usan su mismo id (mi.tv de respaldo); los demás, el slug
+    de mi.tv (`la-red`, `cnn-chile`…), que sirve directo como tvg-id. 1 + 2 descargas (~25 KB) por canal.
     Revisado el 07-11 para los canales sin guía: ADN, 13 Viajes, Meganoticias, Mega Tiempo y TeleClásica no
     están en mi.tv, GatoTV ni pantallazo; guia.zappingtv.com solo abre desde Chile y directv.cl pide CAPTCHA.
 - **Varias fuentes para un mismo canal se complementan.** Si dos fuentes traen el mismo canal (mismo
@@ -45,7 +48,12 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
 
 ## Salida (en `public/app/epg/`)
 
-- `index.json` — `{ updated, sources, channels: [{ id, name, source, tz, url, tvgId[], urlHas[] }] }`
+- `index.json` — lo que baja la app (un archivo por canal al abrir En vivo): **solo** los canales de
+  `channels.json` y los que empareja algún canal de `/tv` (build.js lee `GET /v1/live`: 1 petición por
+  refresco; si falla, mantiene los del index anterior). `{ updated, sources, channels: [{ id, name, source,
+  tz, url, tvgId[], urlHas[], logo? }] }`. Un canal recién conectado entra en el próximo refresco.
+- `all.json` — igual, con **todos** los canales de la guía y `inApp` (si está en index.json). Lo usa la
+  página https://tvchile.pages.dev/epg (catálogo con buscador; baja la programación solo de los que usas).
 - `<id>.json` — un canal: `{ id, name, source, tz, updated, grid: { "1".."7": [programas] } }`
   donde `1`=Lunes … `7`=Domingo (día ISO) y cada programa es
   `{ start, stop, title, image }` con `start`/`stop` en `HH:MM` (24 h, hora de Chile).

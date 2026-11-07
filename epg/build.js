@@ -147,6 +147,7 @@ export async function buildEpg() {
       programs += grid[day].length;
     }
     const match = cfg.match[id] || {};
+    const tvgId = match.tvgId || entries.find((e) => e.ch.tvgId)?.ch.tvgId || [];
     writeFileSync(
       join(outDir, `${id}.json`),
       JSON.stringify({ id, name: ch.name, source: sources[0], sources, tz: ch.tz, updated, grid }),
@@ -158,8 +159,9 @@ export async function buildEpg() {
       sources,
       tz: ch.tz,
       url: `${id}.json`,
-      tvgId: match.tvgId || [],
+      tvgId,
       urlHas: match.urlHas || [],
+      ...(entries.find((e) => e.ch.logo) ? { logo: entries.find((e) => e.ch.logo).ch.logo } : {}),
     });
     console.log(`[epg]   ${id}: ${programs} programas de ${sources.join(' + ')}${filled ? ` (${filled} datos completados por el respaldo)` : ''}`);
   }
@@ -172,8 +174,45 @@ export async function buildEpg() {
     console.error('[epg] ninguna fuente respondió; se mantiene el index.json anterior');
     return;
   }
-  writeFileSync(indexPath, JSON.stringify({ updated, sources: okSources, channels: channelsOut }));
-  console.log(`[epg] escrito index.json con ${channelsOut.length} canal(es) en ${outDir}`);
+  // all.json: TODOS los canales de la guía (para la página /epg). index.json: solo los que la app debe
+  // bajar (la app baja un archivo por cada canal del índice al abrir En vivo): los configurados en
+  // channels.json y los que empareja algún canal de /tv. Así una fuente con cientos de canales (mi.tv)
+  // no le agrega descargas a la app. Un canal recién conectado entra en el próximo refresco (2 al día).
+  const used = await usedIds(channelsOut, indexPath);
+  const inApp = channelsOut.filter((c) => cfg.match[c.id] || used.has(c.id));
+  writeFileSync(join(outDir, 'all.json'), JSON.stringify({ updated, sources: okSources, channels: channelsOut.map((c) => ({ ...c, inApp: inApp.includes(c) })) }));
+  writeFileSync(indexPath, JSON.stringify({ updated, sources: okSources, channels: inApp }));
+  console.log(`[epg] escrito index.json con ${inApp.length} canal(es) para la app y all.json con ${channelsOut.length} en ${outDir}`);
+}
+
+// Ids de la guía que usa algún canal de /tv (mismo emparejamiento que la app, tv/Epg.kt: tvg-id igual sin
+// mayúsculas, o un trozo de la dirección). Lee GET /v1/live: 1 petición a la API por refresco (2 al día;
+// la lista vive en memoria del Worker 60 s). Si no se puede leer, se mantienen los del index.json anterior.
+async function usedIds(chans, indexPath) {
+  const vars = existsSync(join(root, '.web.vars'))
+    ? Object.fromEntries(readFileSync(join(root, '.web.vars'), 'utf8').split('\n').map((l) => /^([A-Z_]+)=(.*)$/.exec(l.trim())).filter(Boolean).map((m) => [m[1], m[2]]))
+    : {};
+  const base = vars.API_BASE || process.env.WEB_API_BASE;
+  const key = vars.API_KEY || process.env.WEB_API_KEY;
+  try {
+    if (!base) throw new Error('sin WEB_API_BASE');
+    const res = await fetch(`${base.replace(/\/$/, '')}/v1/live${key ? `?key=${encodeURIComponent(key)}` : ''}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const live = (await res.json()).channels || [];
+    const used = new Set();
+    for (const l of live) {
+      const tvg = (l.tvgId || '').toLowerCase();
+      const g = chans.find((c) => (tvg && c.tvgId.some((t) => t.toLowerCase() === tvg)) || c.urlHas.some((u) => (l.url || '').includes(u)));
+      if (g) used.add(g.id);
+    }
+    console.log(`[epg] canales de /tv con guía: ${used.size} de ${live.length}`);
+    return used;
+  } catch (e) {
+    let prev = [];
+    try { prev = JSON.parse(readFileSync(indexPath, 'utf8')).channels.map((c) => c.id); } catch {}
+    console.error(`[epg] no se pudo leer /v1/live (${e.message}); se mantienen los ${prev.length} canales del index anterior`);
+    return new Set(prev);
+  }
 }
 
 // Si se ejecuta directo (node epg/build.js) corre el build. Si se importa (desde deploy-web.mjs),

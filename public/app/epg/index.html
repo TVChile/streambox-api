@@ -54,6 +54,8 @@
   <section class="card" id="guide" hidden>
     <h2>Canales que tienen guía</h2>
     <p class="muted" id="guideInfo"></p>
+    <input id="q" type="search" placeholder="Buscar un canal (nombre o tvg-id)…" autocomplete="off" style="width:100%;background:#0d0d12;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;margin:4px 0 6px">
+    <p class="muted" id="qInfo" style="margin:0 0 4px"></p>
     <div id="guideList"></div>
   </section>
 </main>
@@ -157,45 +159,64 @@ function render() {
   for (const r of [...rows].sort((a, b) => order(a) - order(b))) {
     const el = document.createElement('div'); el.className = 'ch';
     let st;
-    if (r.m) st = `<div class="st ok">✓ Tiene guía: ${esc(r.m.g.name)} <span class="muted">(por ${esc(r.m.by)})</span></div>${progLine(nowNext(grids[r.m.g.id]))}`;
+    if (r.m) st = `<div class="st ok">✓ Tiene guía: ${esc(r.m.g.name)} <span class="muted">(por ${esc(r.m.by)})</span></div>${r.m.g.inApp === false ? '<div class="muted">Aparece en la app con la próxima actualización de la guía (2 veces al día).</div>' : ''}${progLine(nowNext(grids[r.m.g.id]))}`;
     else if (r.s) st = `<div class="st warn">◐ Puede tener guía: <b>${esc(r.s.name)}</b> — falta ponerle el tvg-id <code>${esc(r.s.id)}</code></div>${progLine(nowNext(grids[r.s.id]))}`;
     else st = '<div class="st no">✗ Sin guía disponible por ahora</div>';
     el.innerHTML = `${logoHtml(r.c.name, r.c.logo)}<div class="info"><div class="nm">${esc(r.c.name)} <span class="muted">· ${esc(r.c.category || 'General')}</span></div>${st}<div class="msg"></div></div>${r.s ? '<button>Conectar guía</button>' : ''}`;
     const btn = el.querySelector('button');
     if (btn) btn.onclick = async () => {
       btn.disabled = true; btn.textContent = 'Guardando…';
-      try { await tvUpdate(r.c, r.s.id); r.c.tvg_id = r.s.id; render(); }
+      try { await tvUpdate(r.c, r.s.id); r.c.tvg_id = r.s.id; await loadGrids([r.s]); render(); }
       catch (e) { btn.disabled = false; btn.textContent = 'Conectar guía'; const m = el.querySelector('.msg'); m.textContent = e.message; m.className = 'msg bad'; }
     };
     box.append(el);
   }
 
   $('#guide').hidden = false;
+  renderGuide(rows);
+}
+
+// Lista de la guía (pueden ser cientos de canales): primero los que usas, luego por nombre; con buscador.
+// La programación de cada uno se baja solo al pedirla (botón «Ver ahora») o si lo usa uno de tus canales.
+function renderGuide(rows = mine.map((c) => ({ c, m: matchFor(c, guide) }))) {
+  const q = norm($('#q').value);
+  const usedBy = (g) => rows.filter((r) => r.m?.g.id === g.id).map((r) => r.c.name);
+  const list = guide
+    .filter((g) => !q || [g.name, g.id, ...g.tvgId].some((t) => norm(t).includes(q)))
+    .map((g) => ({ g, used: usedBy(g) }))
+    .sort((a, b) => (b.used.length > 0) - (a.used.length > 0) || a.g.name.localeCompare(b.g.name, 'es'));
+  const MAX = 60;
+  $('#qInfo').textContent = list.length > MAX ? `Mostrando ${MAX} de ${list.length}: escribe para buscar.` : `${list.length} canal${list.length === 1 ? '' : 'es'}`;
   const gb = $('#guideList'); gb.innerHTML = '';
-  for (const g of guide) {
-    const used = rows.filter((r) => r.m?.g.id === g.id).map((r) => r.c.name);
+  for (const { g, used } of list.slice(0, MAX)) {
     const d = grids[g.id];
     const el = document.createElement('div'); el.className = 'ch';
-    el.innerHTML = `${logoHtml(g.name)}<div class="info"><div class="nm">${esc(g.name)}</div>
-      <div class="muted">tvg-id: ${g.tvgId.map((t) => `<code>${esc(t)}</code>`).join(' ')}${g.urlHas.length ? ` · o dirección con ${g.urlHas.map((u) => `<code>${esc(u)}</code>`).join(' ')}` : ''}</div>
-      <div>${(g.sources || [g.source]).map((s) => `<span class="tag">${esc(SRC[s] || s)}</span>`).join('')}<span class="tag">${d ? `${days(d)} día${days(d) === 1 ? '' : 's'} de guía` : 'guía no disponible'}</span></div>
-      ${progLine(nowNext(d))}
-      <div class="st ${used.length ? 'ok' : 'no'}">${used.length ? `Lo usa: ${esc(used.join(', '))}` : 'Ninguno de tus canales lo usa'}</div></div>`;
+    el.innerHTML = `${logoHtml(g.name, g.logo)}<div class="info"><div class="nm">${esc(g.name)}</div>
+      <div class="muted">tvg-id: <code>${esc(g.id)}</code>${g.urlHas.length ? ` · o dirección con ${g.urlHas.map((u) => `<code>${esc(u)}</code>`).join(' ')}` : ''}</div>
+      <div>${(g.sources || [g.source]).map((s) => `<span class="tag">${esc(SRC[s] || s)}</span>`).join('')}${d ? `<span class="tag">${days(d)} día${days(d) === 1 ? '' : 's'} de guía</span>` : ''}</div>
+      ${d ? progLine(nowNext(d)) : ''}
+      <div class="st ${used.length ? 'ok' : 'no'}">${used.length ? `Lo usa: ${esc(used.join(', '))}` : 'Ninguno de tus canales lo usa'}</div></div>${d ? '' : '<button class="ghost" style="background:#23232d">Ver ahora</button>'}`;
+    const btn = el.querySelector('button');
+    if (btn) btn.onclick = async () => { btn.disabled = true; await loadGrids([g]); renderGuide(); };
     gb.append(el);
   }
 }
 
+async function loadGrids(list) {
+  await Promise.all(list.filter((g) => g && !grids[g.id]).map(async (g) => { try { grids[g.id] = await (await fetch(g.url || `${g.id}.json`)).json(); } catch {} }));
+}
+
 (async () => {
   try {
-    const idx = await (await fetch('index.json', { cache: 'no-cache' })).json();
+    // all.json: todos los canales de la guía; index.json (lo que baja la app) solo si aún no hay all.json
+    const idx = await fetch('all.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : Promise.reject())).catch(() => fetch('index.json', { cache: 'no-cache' }).then((r) => r.json()));
     guide = (idx.channels || []).map((g) => ({ ...g, tvgId: g.tvgId || [], urlHas: g.urlHas || [] }));
     const upd = idx.updated ? new Date(idx.updated).toLocaleString('es-CL', { timeZone: 'America/Santiago', dateStyle: 'short', timeStyle: 'short' }) : '?';
     $('#guideInfo').textContent = `Fuentes: ${(idx.sources || []).map((s) => SRC[s] || s).join(', ')}. Actualizada: ${upd} (se renueva 2 veces al día).`;
-    const [chs] = await Promise.all([
-      tvState().catch((e) => { $('#loadMsg').textContent = `No se pudo leer tus canales: ${e.message}`; $('#loadMsg').className = 'msg bad'; return []; }),
-      ...guide.map(async (g) => { try { grids[g.id] = await (await fetch(g.url || `${g.id}.json`)).json(); } catch {} }),
-    ]);
-    mine = chs;
+    mine = await tvState().catch((e) => { $('#loadMsg').textContent = `No se pudo leer tus canales: ${e.message}`; $('#loadMsg').className = 'msg bad'; return []; });
+    // Programación solo de los canales de la guía que usas o que podrías usar (no de los cientos)
+    await loadGrids(mine.map((c) => matchFor(c, guide)?.g || suggest(c, guide)));
+    $('#q').oninput = () => renderGuide();
     if ($('#loadMsg').textContent === 'Cargando…') $('#loadMsg').hidden = true;
     render();
   } catch (e) { $('#loadMsg').textContent = `No se pudo cargar la guía: ${e.message}`; $('#loadMsg').className = 'msg bad'; }
