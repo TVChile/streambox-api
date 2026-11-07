@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Guía de programación</title>
+  <style>
+    :root { color-scheme: dark; --bg: #000; --card: #16161d; --line: #2a2a35; --text: #f2f2f5; --muted: #a8a8ae; --accent: #1e88e5; --ok: #3fb950; --warn: #e3b341; --bad: #f85149; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    main { max-width: 900px; margin: 0 auto; padding: 28px 16px 64px; }
+    h1 { font-size: 1.8rem; margin: 0 0 6px; }
+    h2 { font-size: 1.2rem; margin: 0 0 10px; }
+    p.lead, .muted { color: var(--muted); }
+    p.lead { margin: 0 0 20px; }
+    .muted { font-size: .95rem; }
+    a { color: #6cb6f7; }
+    .card { background: var(--card); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+    .sum { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+    .sum div { background: var(--card); border-radius: 12px; padding: 10px 16px; font-weight: 600; }
+    .sum b { font-size: 1.4rem; margin-right: 6px; }
+    .ch { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+    .ch:first-of-type { border-top: 0; }
+    .logo { width: 48px; height: 48px; border-radius: 10px; background: #23232d; flex: 0 0 auto; display: grid; place-items: center; font-weight: 700; font-size: 14px; overflow: hidden; }
+    .logo img { width: 100%; height: 100%; object-fit: contain; }
+    .info { flex: 1; min-width: 0; }
+    .nm { font-weight: 600; }
+    .st { font-size: .95rem; }
+    .st.ok { color: var(--ok); } .st.warn { color: var(--warn); } .st.no { color: var(--muted); }
+    .now { color: #c2c6d0; font-size: .95rem; }
+    code { background: #23232d; padding: 1px 6px; border-radius: 6px; word-break: break-all; font-size: .9rem; }
+    button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; flex: 0 0 auto; }
+    button:disabled { opacity: .5; cursor: default; }
+    .msg { margin: 6px 0 0; font-size: .95rem; } .msg.bad { color: var(--bad); }
+    .tag { display: inline-block; font-size: .8rem; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin: 2px 4px 0 0; color: #c2c6d0; }
+    @media (max-width: 600px) { .ch { flex-wrap: wrap; } .ch button { margin-left: 60px; } }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Guía de programación</h1>
+  <p class="lead">Qué canales tienen guía (lo que están dando <b>ahora</b> y lo que viene <b>a continuación</b>) y cuáles podrían tenerla. Un canal muestra la guía en la app cuando su <b>tvg-id</b> (se pone en <a href="/tv/">En vivo · canales</a>) o su dirección coincide con un canal de la guía.</p>
+
+  <div class="msg" id="loadMsg">Cargando…</div>
+  <div class="sum" id="sum" hidden></div>
+
+  <section class="card" id="mine" hidden>
+    <h2>Tus canales en vivo</h2>
+    <div id="mineList"></div>
+  </section>
+
+  <section class="card" id="guide" hidden>
+    <h2>Canales que tienen guía</h2>
+    <p class="muted" id="guideInfo"></p>
+    <div id="guideList"></div>
+  </section>
+</main>
+
+<script type="module">
+import { API_BASE, API_KEY } from '../config.js';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const KEY = API_KEY || new URLSearchParams(location.search).get('key') || (() => { try { return localStorage.getItem('apiKey') || ''; } catch { return ''; } })();
+const SRC = { mega: 'mega.cl', pantallazo: 'pantallazo.cl', tivify: 'Tivify' };
+
+// Gasto: 1 petición a la API (la lista de canales, como la página /tv) y los archivos de la guía,
+// que salen de Pages (gratis, no tocan el Worker ni D1).
+async function tvState() {
+  const res = await fetch(`${API_BASE}/v1/tv${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ action: 'state' }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error?.message || `Error ${res.status}`);
+  return body.channels || [];
+}
+async function tvUpdate(c, tvgId) {
+  // Se manda todo lo del canal tal cual está (DRM y logo sin redondear no se mandan: quedan igual)
+  const res = await fetch(`${API_BASE}/v1/tv${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify({ action: 'update', id: c.id, name: c.name, category: c.category, url: c.url, logo: c.logo || '', description: c.description || '', tvgId }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error?.message || `Error ${res.status}`);
+}
+
+// Mismo emparejamiento que la app (tv/Epg.kt): tvg-id igual (sin mayúsculas) o un trozo de la dirección
+function matchFor(c, guide) {
+  const tvg = (c.tvg_id || '').toLowerCase();
+  for (const g of guide) {
+    if (tvg && g.tvgId.some((t) => t.toLowerCase() === tvg)) return { g, by: `tvg-id «${c.tvg_id}»` };
+    if (g.urlHas.some((u) => (c.url || '').includes(u))) return { g, by: 'su dirección' };
+  }
+  return null;
+}
+// Sugerencia por nombre: "Chilevisión HD" → chv, "Canal 13" → canal13, "TV+" → tvmas
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\+/g, 'mas').replace(/[^a-z0-9]/g, '');
+function suggest(c, guide) {
+  const n = norm(c.name);
+  if (!n) return null;
+  let best = null, bestLen = 0;
+  for (const g of guide) {
+    for (const k of [g.id, g.name, ...g.tvgId].map(norm)) {
+      if (!k) continue;
+      const hit = n === k || (k.length >= 4 && n.includes(k)) || (n.length >= 4 && k.startsWith(n));
+      if (hit && k.length > bestLen) { best = g; bestLen = k.length; }
+    }
+  }
+  return best;
+}
+
+// Ahora y a continuación (hora de Chile; la parrilla es por día de la semana, 1 = lunes)
+function nowChile(tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz || 'America/Santiago', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map((x) => [x.type, x.value]));
+  const day = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(p.weekday) + 1;
+  return { day, min: Number(p.hour) * 60 + Number(p.minute) };
+}
+const mins = (h) => { const [a, b] = String(h || '0:0').split(':'); return Number(a) * 60 + Number(b); };
+const h12 = (h) => { const m = mins(h); const hh = Math.floor(m / 60) % 24; return `${hh % 12 || 12}:${String(m % 60).padStart(2, '0')} ${hh < 12 ? 'a. m.' : 'p. m.'}`; };
+function nowNext(data) {
+  if (!data?.grid) return null;
+  const { day, min } = nowChile(data.tz);
+  // Línea de la semana aplanada: cada programa con inicio y fin en minutos desde el lunes 0:00
+  const W = 7 * 1440, line = [];
+  for (const [d, progs] of Object.entries(data.grid)) {
+    for (const p of progs || []) {
+      const s = (Number(d) - 1) * 1440 + mins(p.start);
+      let e = (Number(d) - 1) * 1440 + mins(p.stop || p.start);
+      if (e <= s) e += 1440;
+      line.push({ ...p, s, e });
+    }
+  }
+  if (!line.length) return null;
+  line.sort((a, b) => a.s - b.s);
+  const t = (day - 1) * 1440 + min;
+  const at = (x) => line.find((p) => (p.s <= x && x < p.e) || (p.s <= x + W && x + W < p.e));
+  const cur = at(t);
+  const next = cur ? line[(line.indexOf(cur) + 1) % line.length] : line.find((p) => p.s > t) || line[0];
+  return { cur, next };
+}
+const days = (data) => Object.values(data?.grid || {}).filter((d) => d?.length).length;
+
+function logoHtml(name, logo) {
+  const ini = esc((name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase());
+  return `<div class="logo">${logo ? `<img src="${esc(logo)}" alt="" onerror="this.replaceWith(document.createTextNode('${ini}'))">` : ini}</div>`;
+}
+const progLine = (nn) => !nn ? '' : `<div class="now">${nn.cur ? `Ahora: <b>${esc(nn.cur.title)}</b> (${h12(nn.cur.start)})` : 'Ahora: sin programa en la guía'}${nn.next ? ` · Después: ${esc(nn.next.title)} (${h12(nn.next.start)})` : ''}</div>`;
+
+let guide = [], grids = {}, mine = [];
+
+function render() {
+  const rows = mine.map((c) => ({ c, m: matchFor(c, guide) }));
+  rows.forEach((r) => { if (!r.m) r.s = suggest(r.c, guide); });
+  const withG = rows.filter((r) => r.m).length, canG = rows.filter((r) => !r.m && r.s).length;
+  $('#sum').hidden = false;
+  $('#sum').innerHTML = `<div><b style="color:var(--ok)">${withG}</b>con guía</div><div><b style="color:var(--warn)">${canG}</b>pueden tener guía</div><div><b>${rows.length - withG - canG}</b>sin guía disponible</div><div><b>${guide.length}</b>canales en la guía</div>`;
+
+  $('#mine').hidden = false;
+  const order = (r) => (r.m ? 1 : r.s ? 0 : 2);
+  const box = $('#mineList');
+  box.innerHTML = rows.length ? '' : '<p class="muted">Todavía no hay canales en vivo. Agrégalos en <a href="/tv/">En vivo · canales</a>.</p>';
+  for (const r of [...rows].sort((a, b) => order(a) - order(b))) {
+    const el = document.createElement('div'); el.className = 'ch';
+    let st;
+    if (r.m) st = `<div class="st ok">✓ Tiene guía: ${esc(r.m.g.name)} <span class="muted">(por ${esc(r.m.by)})</span></div>${progLine(nowNext(grids[r.m.g.id]))}`;
+    else if (r.s) st = `<div class="st warn">◐ Puede tener guía: <b>${esc(r.s.name)}</b> — falta ponerle el tvg-id <code>${esc(r.s.id)}</code></div>${progLine(nowNext(grids[r.s.id]))}`;
+    else st = '<div class="st no">✗ Sin guía disponible por ahora</div>';
+    el.innerHTML = `${logoHtml(r.c.name, r.c.logo)}<div class="info"><div class="nm">${esc(r.c.name)} <span class="muted">· ${esc(r.c.category || 'General')}</span></div>${st}<div class="msg"></div></div>${r.s ? '<button>Conectar guía</button>' : ''}`;
+    const btn = el.querySelector('button');
+    if (btn) btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = 'Guardando…';
+      try { await tvUpdate(r.c, r.s.id); r.c.tvg_id = r.s.id; render(); }
+      catch (e) { btn.disabled = false; btn.textContent = 'Conectar guía'; const m = el.querySelector('.msg'); m.textContent = e.message; m.className = 'msg bad'; }
+    };
+    box.append(el);
+  }
+
+  $('#guide').hidden = false;
+  const gb = $('#guideList'); gb.innerHTML = '';
+  for (const g of guide) {
+    const used = rows.filter((r) => r.m?.g.id === g.id).map((r) => r.c.name);
+    const d = grids[g.id];
+    const el = document.createElement('div'); el.className = 'ch';
+    el.innerHTML = `${logoHtml(g.name)}<div class="info"><div class="nm">${esc(g.name)}</div>
+      <div class="muted">tvg-id: ${g.tvgId.map((t) => `<code>${esc(t)}</code>`).join(' ')}${g.urlHas.length ? ` · o dirección con ${g.urlHas.map((u) => `<code>${esc(u)}</code>`).join(' ')}` : ''}</div>
+      <div>${(g.sources || [g.source]).map((s) => `<span class="tag">${esc(SRC[s] || s)}</span>`).join('')}<span class="tag">${d ? `${days(d)} día${days(d) === 1 ? '' : 's'} de guía` : 'guía no disponible'}</span></div>
+      ${progLine(nowNext(d))}
+      <div class="st ${used.length ? 'ok' : 'no'}">${used.length ? `Lo usa: ${esc(used.join(', '))}` : 'Ninguno de tus canales lo usa'}</div></div>`;
+    gb.append(el);
+  }
+}
+
+(async () => {
+  try {
+    const idx = await (await fetch('index.json', { cache: 'no-cache' })).json();
+    guide = (idx.channels || []).map((g) => ({ ...g, tvgId: g.tvgId || [], urlHas: g.urlHas || [] }));
+    const upd = idx.updated ? new Date(idx.updated).toLocaleString('es-CL', { timeZone: 'America/Santiago', dateStyle: 'short', timeStyle: 'short' }) : '?';
+    $('#guideInfo').textContent = `Fuentes: ${(idx.sources || []).map((s) => SRC[s] || s).join(', ')}. Actualizada: ${upd} (se renueva 2 veces al día).`;
+    const [chs] = await Promise.all([
+      tvState().catch((e) => { $('#loadMsg').textContent = `No se pudo leer tus canales: ${e.message}`; $('#loadMsg').className = 'msg bad'; return []; }),
+      ...guide.map(async (g) => { try { grids[g.id] = await (await fetch(g.url || `${g.id}.json`)).json(); } catch {} }),
+    ]);
+    mine = chs;
+    if ($('#loadMsg').textContent === 'Cargando…') $('#loadMsg').hidden = true;
+    render();
+  } catch (e) { $('#loadMsg').textContent = `No se pudo cargar la guía: ${e.message}`; $('#loadMsg').className = 'msg bad'; }
+})();
+</script>
+</body>
+</html>
