@@ -170,6 +170,15 @@ class PhoneLiveActivity : ComponentActivity() {
         prefs.edit().putInt("lastId", ch.id).apply()
         findViewById<View>(R.id.videoMsg).visibility = View.GONE
         findViewById<TextView>(R.id.videoName).text = ch.name
+        // Logo blanco del canal (subido en /tv): al lado de "EN VIVO", en vez del nombre; sin logo, el nombre como antes
+        val wl = findViewById<ImageView>(R.id.videoWlogo)
+        if (ch.whiteLogo != null) {
+            wl.visibility = View.VISIBLE; findViewById<TextView>(R.id.videoName).visibility = View.GONE
+            Glide.with(this).load(ch.whiteLogo).fitCenter().into(wl)
+        } else {
+            Glide.with(this).clear(wl); wl.setImageDrawable(null); wl.visibility = View.GONE
+            findViewById<TextView>(R.id.videoName).visibility = View.VISIBLE
+        }
         setHero(ch)
         val p = ensurePlayer()
         megaJob?.cancel(); megaJob = null

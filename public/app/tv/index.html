@@ -39,6 +39,7 @@
     textarea { resize: vertical; min-height: 64px; }
     .edit { background: #0d0d12; border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 14px; margin: 0 0 10px; }
     .bgimg { width: 100%; max-width: 384px; aspect-ratio: 16/9; border-radius: 10px; background: #23232d center/cover no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .9rem; margin-top: 4px; }
+    .wl { width: 150px; height: 56px; border-radius: 8px; flex: 0 0 auto; background: #2b2f3a center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .85rem; }
     .ch .thumb { width: 64px; height: 36px; border-radius: 6px; background: #23232d center/cover no-repeat; flex: 0 0 auto; }
     [hidden] { display: none !important; }
   </style>
@@ -98,6 +99,12 @@
       </div>
       <div id="list" style="margin-top:10px"></div>
     </section>
+
+    <section class="card">
+      <h2>Logos blancos</h2>
+      <p class="muted">Sube el logo de cada canal en <b>PNG, todo blanco y con fondo transparente</b>. En la TV se muestra arriba de la guía, al lado de «ESTÁS VIENDO» / «EN VIVO» (y en el celular, al lado de «EN VIVO»). Si un canal no tiene, se ve como siempre.</p>
+      <div id="wlogos" style="margin-top:6px"></div>
+    </section>
   </div>
 </main>
 
@@ -126,7 +133,51 @@ async function load() {
   } catch (e) { $('#app').hidden = false; say($('#loadMsg'), e.message, false); }
 }
 
+// ---------- Logos blancos (pedido del usuario, 07-11) ----------
+// El PNG se achica aquí a 160 px de alto como máximo (en la app se ve a ~28 dp de alto), sin perder la transparencia
+async function shrinkPng(file) {
+  if (!/png/i.test(file.type)) throw new Error('El logo debe ser PNG (con fondo transparente)');
+  const bmp = await createImageBitmap(file);
+  const s = Math.min(1, 160 / bmp.height, 640 / bmp.width);
+  const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(bmp.width * s)); cv.height = Math.max(1, Math.round(bmp.height * s));
+  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+  const data = cv.toDataURL('image/png');
+  if (data.length > 210000) throw new Error('El logo es muy grande; prueba con uno más simple o más chico');
+  return data;
+}
+function renderWlogos() {
+  const box = $('#wlogos');
+  if (!channels.length) { box.innerHTML = '<p class="muted">Primero agrega canales.</p>'; return; }
+  box.innerHTML = '';
+  for (const c of channels) {
+    const el = document.createElement('div'); el.className = 'ch';
+    el.innerHTML = `<div class="wl">${c.whiteLogo ? '' : 'Sin logo'}</div>
+      <div class="info"><div class="nm">${esc(c.name)}</div><div class="msg" style="margin:0"></div></div>
+      <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:6px 12px;cursor:pointer;font-weight:600;font-size:.95rem">${c.whiteLogo ? 'Cambiar' : 'Subir PNG'}<input type="file" accept="image/png" hidden></label>
+      <button class="danger" style="padding:6px 12px" ${c.whiteLogo ? '' : 'hidden'}>Quitar</button>`;
+    const wl = el.querySelector('.wl'), msg = el.querySelector('.msg'), del = el.querySelector('button');
+    if (c.whiteLogo) wl.style.backgroundImage = `url('${imgUrl(c.whiteLogo)}')`;
+    el.querySelector('input[type=file]').onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      say(msg, 'Subiendo…');
+      try {
+        const data = await shrinkPng(f);
+        const r = await call('setWhiteLogo', { id: c.id, data });
+        c.whiteLogo = r.whiteLogo;
+        renderWlogos();
+      } catch (err) { say(msg, err.message, false); }
+      e.target.value = '';
+    };
+    del.onclick = async () => {
+      try { await call('removeWhiteLogo', { id: c.id }); c.whiteLogo = null; renderWlogos(); }
+      catch (err) { say(msg, err.message, false); }
+    };
+    box.append(el);
+  }
+}
+
 function render() {
+  renderWlogos();
   $('#count').textContent = channels.length;
   $('#clearBtn').hidden = channels.length === 0;
   const cats = [...new Set(channels.map((c) => c.category || 'General'))];

@@ -176,6 +176,9 @@ async function route(req, c) {
   // Imagen de fondo de un canal en vivo (subida desde /tv). Se guarda un año en la caché del equipo (lleva versión)
   const liveImg = /^\/v1\/live\/img\/(\d+)$/.exec(path);
   if (liveImg) return liveImage(c, Number(liveImg[1]), Number(url.searchParams.get('v')) || 0);
+  // Logo blanco de un canal en vivo (PNG subido desde /tv; va al lado de "ESTÁS VIENDO"). Igual que la imagen de fondo
+  const liveWlogo = /^\/v1\/live\/wlogo\/(\d+)$/.exec(path);
+  if (liveWlogo) return liveImage(c, Number(liveWlogo[1]), Number(url.searchParams.get('v')) || 0, 'wlogo');
 
   if (path === '/v1/mifuente') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');

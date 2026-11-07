@@ -923,6 +923,10 @@ class LiveActivity : FragmentActivity() {
             }
         }
         heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "EN VIVO"
+        // Logo blanco del canal (subido en /tv) a la izquierda de la etiqueta; sin logo, no aparece
+        val wl = findViewById<ImageView>(R.id.heroWlogo)
+        if (ch.whiteLogo != null) { wl.visibility = View.VISIBLE; Glide.with(this).load(ch.whiteLogo).override(dp(150), dp(26)).fitCenter().into(wl) }
+        else { Glide.with(this).clear(wl); wl.setImageDrawable(null); wl.visibility = View.GONE }
         // Con guía: en grande el NOMBRE DEL PROGRAMA y debajo el horario (+ la descripción del canal si tiene).
         // Sin guía: el nombre del canal y su descripción (o el texto genérico), como antes.
         if (hSlot?.now != null) {

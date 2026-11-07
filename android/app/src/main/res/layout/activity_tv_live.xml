@@ -108,7 +108,11 @@
             </FrameLayout>
             <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="26dp">
                 <!-- Solo la etiqueta y el nombre dejan libre el espacio de la hora; la descripción usa todo el ancho (1.9.55, pedido del usuario) -->
-                <TextView android:id="@+id/heroLabel" android:text="ESTÁS VIENDO" android:includeFontPadding="false" android:layout_marginEnd="120dp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="16sp" android:letterSpacing="0.02"/>
+                <!-- Logo blanco del canal (PNG subido en /tv, 1.9.100) a la izquierda de "ESTÁS VIENDO" / "EN VIVO"; sin logo, no aparece -->
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginEnd="120dp">
+                    <ImageView android:id="@+id/heroWlogo" android:layout_width="wrap_content" android:layout_height="26dp" android:maxWidth="150dp" android:adjustViewBounds="true" android:scaleType="fitStart" android:layout_marginEnd="12dp" android:visibility="gone" android:contentDescription="@null"/>
+                    <TextView android:id="@+id/heroLabel" android:text="ESTÁS VIENDO" android:includeFontPadding="false" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="16sp" android:letterSpacing="0.02"/>
+                </LinearLayout>
                 <TextView android:id="@+id/heroName" android:layout_marginEnd="120dp" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="32sp" android:textStyle="bold" android:layout_marginTop="8dp" android:maxLines="2" android:ellipsize="end" android:lineSpacingMultiplier="1.05"/>
                 <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#AEAEAE" android:textSize="16sp" android:lineSpacingMultiplier="1.35" android:layout_marginTop="12dp" android:maxLines="3" android:ellipsize="end"/>
             </LinearLayout>
