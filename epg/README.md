@@ -21,6 +21,11 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
   - `tivify` (Love The Planet y DW en español, de la guía anónima de tivify.tv: un JSON por día en
     `https://mediasync.tvup.cloud/media/carrier/<carrier>/epg/<año>/<mes>/<día>.json`, con todos sus
     canales; 3 días, sinopsis larga, temporada/episodio, imágenes). 3 descargas grandes (~10-16 MB) por vuelta.
+  - `mitv` (13C / 13 Cultura, de https://mi.tv/cl, la guía con ~200 canales; para los que no traen las demás
+    fuentes): el trozo de HTML que su página pide por canal y día (`/cl/async/channel/<slug>/<día>/<desfase>`),
+    con 3 días, capítulo, sinopsis e imagen (sin la genérica `fallback_`). 3 descargas (~25 KB) por canal.
+    Revisado el 07-11 para los canales sin guía: ADN, 13 Viajes, Meganoticias, Mega Tiempo y TeleClásica no
+    están en mi.tv, GatoTV ni pantallazo; guia.zappingtv.com solo abre desde Chile y directv.cl pide CAPTCHA.
 - **Varias fuentes para un mismo canal se complementan.** Si dos fuentes traen el mismo canal (mismo
   id), la primera de `sources` es la **principal** (pone los horarios) y las demás son **respaldo**:
   completan lo que le falte a cada programa (imagen, descripción; se empareja por título parecido a

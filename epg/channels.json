@@ -3,7 +3,8 @@
   "sources": [
     "mega",
     "pantallazo",
-    "tivify"
+    "tivify",
+    "mitv"
   ],
   "match": {
     "mega": {
@@ -141,6 +142,16 @@
         "dwamdstream",
         "dwstream"
       ]
+    },
+    "13c": {
+      "tvgId": [
+        "13c",
+        "13cultura",
+        "13-cultura",
+        "canal13c",
+        "13C.cl"
+      ],
+      "urlHas": []
     }
   }
 }

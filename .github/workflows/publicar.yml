@@ -2,7 +2,7 @@
 # Así ninguna sesión (de ninguna cuenta de Claude) necesita el token: basta con `git push origin main`.
 #   - API (wrangler deploy): si cambió worker/, wrangler.toml o las dependencias.
 #   - Migraciones de D1: si cambió migrations/ (antes de la API).
-#   - Web (npm run deploy:web): si cambió public/app/.
+#   - Web (npm run deploy:web): si cambió public/app/ o epg/ (la guía se regenera al publicar la web).
 #   - Todo: al ejecutarlo a mano (Actions → Publicar → Run workflow) o si cambió este archivo.
 # Único secreto necesario (Settings → Secrets and variables → Actions): CLOUDFLARE_API_TOKEN. Lo demás no es
 # secreto y va aquí (se puede cambiar con un secreto o variable del mismo nombre). WEB_API_KEY, si no está en
@@ -54,7 +54,7 @@ jobs:
           if grep -q '^\.github/workflows/publicar\.yml$' <<<"$files"; then all; exit 0; fi
           grep -qE '^(worker/|wrangler\.toml$|package(-lock)?\.json$)' <<<"$files" && echo "api=1" >> "$GITHUB_OUTPUT"
           grep -q '^migrations/' <<<"$files" && echo "db=1" >> "$GITHUB_OUTPUT"
-          grep -q '^public/app/' <<<"$files" && echo "web=1" >> "$GITHUB_OUTPUT"
+          grep -qE '^(public/app|epg)/' <<<"$files" && echo "web=1" >> "$GITHUB_OUTPUT"
           true
 
       - name: Secretos

@@ -63,7 +63,7 @@ import { API_BASE, API_KEY } from '../config.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const KEY = API_KEY || new URLSearchParams(location.search).get('key') || (() => { try { return localStorage.getItem('apiKey') || ''; } catch { return ''; } })();
-const SRC = { mega: 'mega.cl', pantallazo: 'pantallazo.cl', tivify: 'Tivify' };
+const SRC = { mega: 'mega.cl', pantallazo: 'pantallazo.cl', tivify: 'Tivify', mitv: 'mi.tv' };
 
 // Gasto: 1 petición a la API (la lista de canales, como la página /tv) y los archivos de la guía,
 // que salen de Pages (gratis, no tocan el Worker ni D1).
