@@ -21,6 +21,15 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
   - `tivify` (Love The Planet y DW en español, de la guía anónima de tivify.tv: un JSON por día en
     `https://mediasync.tvup.cloud/media/carrier/<carrier>/epg/<año>/<mes>/<día>.json`, con todos sus
     canales; 3 días, sinopsis larga, temporada/episodio, imágenes). 3 descargas grandes (~10-16 MB) por vuelta.
+  - `epgcl` (**fuente integral**, pedido del usuario 07-11: guía XMLTV pública
+    https://raw.githubusercontent.com/Puticastillo/EPGCL/main/Publico/guia-de-programacion.xml.gz, ~650
+    canales de Chile —nacionales, regionales, cable, los «13 …» y «Mega …» de streaming— y de Latinoamérica;
+    1 descarga de ~6 MB por vuelta, se actualiza a diario): inicio y fin exactos, descripción e imagen (sin
+    `fallback.jpg` ni el texto «La información de este programa no se encuentra disponible»). Se guardan 4 días.
+    Trae Meganoticias, Megatiempo, 13 Viajes y 13 Cultura (OJO: «13 Cultura» y «13C» son canales distintos).
+    Ids: los que ya trae otra fuente usan el mismo (ALIAS); los demás, el nombre en minúsculas con guiones
+    (`meganoticias`, `13-viajes`, `la-red`: igual que los slugs de mi.tv, así se complementan). Se saltan los
+    de adultos (XXX…) y los de relleno. Va antes que mi.tv (trae la hora de fin real).
   - `mitv` (**fuente integral**, pedido del usuario 07-11: TODOS los canales de Chile de https://mi.tv/cl, hoy
     ~143 con programación, para que cualquier canal que se agregue después ya tenga guía): la lista sale de su
     mapa del sitio y la programación del trozo de HTML que su página pide por canal y día
