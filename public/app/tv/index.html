@@ -39,7 +39,7 @@
     textarea { resize: vertical; min-height: 64px; }
     .edit { background: #0d0d12; border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 14px; margin: 0 0 10px; }
     .bgimg { width: 100%; max-width: 384px; aspect-ratio: 16/9; border-radius: 10px; background: #23232d center/cover no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .9rem; margin-top: 4px; }
-    .wl { width: 150px; height: 56px; border-radius: 8px; flex: 0 0 auto; background: #2b2f3a center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .85rem; }
+    .wl { width: 220px; max-width: 100%; height: 64px; margin-top: 4px; border-radius: 8px; flex: 0 0 auto; background: #2b2f3a center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .85rem; }
     .ch .thumb { width: 64px; height: 36px; border-radius: 6px; background: #23232d center/cover no-repeat; flex: 0 0 auto; }
     [hidden] { display: none !important; }
   </style>
@@ -79,6 +79,12 @@
         <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Elegir imagen<input id="cImg" type="file" accept="image/*" hidden></label>
         <button class="danger" id="cImgClear" style="padding:8px 14px" hidden>Quitar imagen</button>
       </div>
+      <label>Logo blanco (opcional: PNG todo blanco con fondo transparente; en la app va al lado de «ESTÁS VIENDO» / «EN VIVO»)</label>
+      <div class="wl" id="cWlPrev">Sin logo</div>
+      <div class="row" style="margin-top:8px">
+        <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Elegir PNG<input id="cWl" type="file" accept="image/png" hidden></label>
+        <button class="danger" id="cWlClear" style="padding:8px 14px" hidden>Quitar logo blanco</button>
+      </div>
       <div class="row" style="margin-top:12px"><button id="addBtn">Agregar</button></div>
       <div class="msg" id="addMsg"></div>
     </section>
@@ -100,11 +106,6 @@
       <div id="list" style="margin-top:10px"></div>
     </section>
 
-    <section class="card">
-      <h2>Logos blancos</h2>
-      <p class="muted">Sube el logo de cada canal en <b>PNG, todo blanco y con fondo transparente</b>. En la TV se muestra arriba de la guía, al lado de «ESTÁS VIENDO» / «EN VIVO» (y en el celular, al lado de «EN VIVO»). Si un canal no tiene, se ve como siempre.</p>
-      <div id="wlogos" style="margin-top:6px"></div>
-    </section>
   </div>
 </main>
 
@@ -145,39 +146,8 @@ async function shrinkPng(file) {
   if (data.length > 210000) throw new Error('El logo es muy grande; prueba con uno más simple o más chico');
   return data;
 }
-function renderWlogos() {
-  const box = $('#wlogos');
-  if (!channels.length) { box.innerHTML = '<p class="muted">Primero agrega canales.</p>'; return; }
-  box.innerHTML = '';
-  for (const c of channels) {
-    const el = document.createElement('div'); el.className = 'ch';
-    el.innerHTML = `<div class="wl">${c.whiteLogo ? '' : 'Sin logo'}</div>
-      <div class="info"><div class="nm">${esc(c.name)}</div><div class="msg" style="margin:0"></div></div>
-      <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:6px 12px;cursor:pointer;font-weight:600;font-size:.95rem">${c.whiteLogo ? 'Cambiar' : 'Subir PNG'}<input type="file" accept="image/png" hidden></label>
-      <button class="danger" style="padding:6px 12px" ${c.whiteLogo ? '' : 'hidden'}>Quitar</button>`;
-    const wl = el.querySelector('.wl'), msg = el.querySelector('.msg'), del = el.querySelector('button');
-    if (c.whiteLogo) wl.style.backgroundImage = `url('${imgUrl(c.whiteLogo)}')`;
-    el.querySelector('input[type=file]').onchange = async (e) => {
-      const f = e.target.files[0]; if (!f) return;
-      say(msg, 'Subiendo…');
-      try {
-        const data = await shrinkPng(f);
-        const r = await call('setWhiteLogo', { id: c.id, data });
-        c.whiteLogo = r.whiteLogo;
-        renderWlogos();
-      } catch (err) { say(msg, err.message, false); }
-      e.target.value = '';
-    };
-    del.onclick = async () => {
-      try { await call('removeWhiteLogo', { id: c.id }); c.whiteLogo = null; renderWlogos(); }
-      catch (err) { say(msg, err.message, false); }
-    };
-    box.append(el);
-  }
-}
 
 function render() {
-  renderWlogos();
   $('#count').textContent = channels.length;
   $('#clearBtn').hidden = channels.length === 0;
   const cats = [...new Set(channels.map((c) => c.category || 'General'))];
@@ -250,13 +220,42 @@ function editor(c) {
       <label class="ghost" style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Subir imagen<input type="file" accept="image/*" hidden></label>
       <button class="danger" data-act="noimg" style="padding:8px 14px" ${c.image ? '' : 'hidden'}>Quitar imagen</button>
     </div>
+    <label>Logo blanco (PNG todo blanco con fondo transparente; en la app va al lado de «ESTÁS VIENDO» / «EN VIVO»)</label>
+    <div class="wl" data-wl>${c.whiteLogo ? '' : 'Sin logo'}</div>
+    <div class="row" style="margin-top:8px">
+      <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">${c.whiteLogo ? 'Cambiar logo blanco' : 'Subir logo blanco'}<input type="file" accept="image/png" data-wlfile hidden></label>
+      <button class="danger" data-act="nowl" style="padding:8px 14px" ${c.whiteLogo ? '' : 'hidden'}>Quitar logo blanco</button>
+    </div>
     <div class="row" style="margin-top:14px"><button data-act="save">Guardar cambios</button><button class="ghost" data-act="cancel">Cancelar</button></div>
     <div class="msg"></div>`;
   const msg = d.querySelector('.msg');
   const prev = d.querySelector('.bgimg');
   const noImg = d.querySelector('[data-act="noimg"]');
   if (c.image) prev.style.backgroundImage = `url('${imgUrl(c.image)}')`;
-  d.querySelector('input[type=file]').onchange = async (e) => {
+  // Logo blanco: se guarda al elegirlo (como la imagen de fondo)
+  const wlPrev = d.querySelector('[data-wl]'), noWl = d.querySelector('[data-act="nowl"]');
+  if (c.whiteLogo) wlPrev.style.backgroundImage = `url('${imgUrl(c.whiteLogo)}')`;
+  d.querySelector('[data-wlfile]').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    say(msg, 'Subiendo el logo blanco…');
+    try {
+      const data = await shrinkPng(f);
+      const r = await call('setWhiteLogo', { id: c.id, data });
+      c.whiteLogo = r.whiteLogo; wlPrev.style.backgroundImage = `url('${data}')`; wlPrev.textContent = ''; noWl.hidden = false;
+      say(msg, 'Listo: logo blanco guardado.', true);
+      channels = (await call('state')).channels || [];
+    } catch (err) { say(msg, err.message, false); }
+    e.target.value = '';
+  };
+  noWl.onclick = async () => {
+    try {
+      await call('removeWhiteLogo', { id: c.id });
+      c.whiteLogo = null; wlPrev.style.backgroundImage = ''; wlPrev.textContent = 'Sin logo'; noWl.hidden = true;
+      say(msg, 'Logo blanco quitado.', true);
+      channels = (await call('state')).channels || [];
+    } catch (err) { say(msg, err.message, false); }
+  };
+  d.querySelector('input[type=file]:not([data-wlfile])').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     say(msg, 'Achicando y subiendo la imagen…');
     try {
@@ -305,6 +304,19 @@ $('#cImg').onchange = async (e) => {
 };
 $('#cImgClear').onclick = clearNewImg;
 
+// Logo blanco elegido al agregar: se achica al elegirlo y se sube apenas se crea el canal
+let newWl = null;
+function clearNewWl() { newWl = null; $('#cWlPrev').style.backgroundImage = ''; $('#cWlPrev').textContent = 'Sin logo'; $('#cWlClear').hidden = true; }
+$('#cWl').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    newWl = await shrinkPng(f);
+    $('#cWlPrev').style.backgroundImage = `url('${newWl}')`; $('#cWlPrev').textContent = ''; $('#cWlClear').hidden = false;
+  } catch (err) { say($('#addMsg'), err.message, false); }
+  e.target.value = '';
+};
+$('#cWlClear').onclick = clearNewWl;
+
 $('#addBtn').onclick = async () => {
   const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Guardando…');
   try {
@@ -314,10 +326,14 @@ $('#addBtn').onclick = async () => {
       try { await call('setImage', { id: r.id, data: newImg }); imgNote = ' Con imagen de fondo.'; }
       catch (err) { imgNote = `\nEl canal quedó, pero la imagen no se pudo guardar: ${err.message}. Súbela desde "Editar".`; }
     }
+    if (newWl && r.id) {
+      try { await call('setWhiteLogo', { id: r.id, data: newWl }); imgNote += ' Con logo blanco.'; }
+      catch (err) { imgNote += `\nEl canal quedó, pero el logo blanco no se pudo guardar: ${err.message}. Súbelo desde "Editar".`; }
+    }
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
     for (const id of ['cName', 'cUrl', 'cLogo', 'cTvg', 'cDesc', 'cDrm']) $(`#${id}`).value = '';
     $('#cFlat').checked = false;
-    clearNewImg();
+    clearNewImg(); clearNewWl();
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#addMsg'), e.message, false); }
   btn.disabled = false;
