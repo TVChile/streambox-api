@@ -94,20 +94,14 @@ function matchFor(c, guide) {
   }
   return null;
 }
-// Sugerencia por nombre: "Chilevisión HD" → chv, "Canal 13" → canal13, "TV+" → tvmas
+// Sugerencia por nombre: "Chilevisión HD" → chv, "Canal 13" → canal13, "TV+" → tvmas. Solo el nombre
+// exacto, sin agregados como "HD" o "en vivo" (así "Meganoticias" o "Mega Tiempo" no se toman por Mega)
 const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\+/g, 'mas').replace(/[^a-z0-9]/g, '');
+const EXTRA = /\b(hd|fhd|uhd|sd|4k|en vivo|envivo|live|oficial|se[nñ]al)\b/gi;
 function suggest(c, guide) {
-  const n = norm(c.name);
+  const n = norm(String(c.name || '').replace(EXTRA, ' '));
   if (!n) return null;
-  let best = null, bestLen = 0;
-  for (const g of guide) {
-    for (const k of [g.id, g.name, ...g.tvgId].map(norm)) {
-      if (!k) continue;
-      const hit = n === k || (k.length >= 4 && n.includes(k)) || (n.length >= 4 && k.startsWith(n));
-      if (hit && k.length > bestLen) { best = g; bestLen = k.length; }
-    }
-  }
-  return best;
+  return guide.find((g) => [g.id, g.name, ...g.tvgId].some((k) => norm(k) === n)) || null;
 }
 
 // Ahora y a continuación (hora de Chile; la parrilla es por día de la semana, 1 = lunes)
