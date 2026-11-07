@@ -238,6 +238,9 @@ object LiveResolve {
     private fun persist(c: Context, page: String, url: String) {
         runCatching { prefs(c).edit().putString("u_$page", url).putLong("t_$page", System.currentTimeMillis()).apply() }
     }
+    // El m3u8 conocido del canal (el último que sirvió en este equipo), o null
+    fun known(c: Context, page: String): String? = cached(page) ?: diskGood(c, page)
+
     // El último m3u8 que sirvió, sin vencimiento: si dejó de servir, el reproductor falla y se pide uno nuevo (fresh)
     private fun diskGood(c: Context, page: String): String? = prefs(c).getString("u_$page", null)
 }

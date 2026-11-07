@@ -42,6 +42,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import dev.tvchile.app.Mega
 import dev.tvchile.app.LiveResolve
+import dev.tvchile.app.LiveWarm
 import android.os.SystemClock
 
 // "En vivo" en la TV (1.9.20+, pedido del usuario): el canal suena SIEMPRE de fondo, a pantalla completa y con la imagen
@@ -108,6 +109,8 @@ class LiveActivity : FragmentActivity() {
         // lista (si la app abre directo en ese canal, al autoabrirse el token suele estar listo)
         prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) }
         prefs.getString("pageLast", null)?.let { LiveResolve.prefetch(this, it) }
+        // Último canal page: (TeleClásica): abrir ya su sesión, en paralelo a cargar la lista (LiveWarm, 1.9.96)
+        prefs.getString("warmPage", null)?.let { pg -> LiveResolve.known(this, pg)?.let { LiveWarm.warm(it, LiveResolve.UA, LiveResolve.headers(pg)) } }
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
         list.setHasFixedSize(true); list.setItemViewCacheSize(8) // (1.9.54, rendimiento) filas listas para volver sin rearmarlas
@@ -270,6 +273,7 @@ class LiveActivity : FragmentActivity() {
 
     // ---------- Reproductor en vivo ----------
     private var keyStart: LiveKeyStart? = null
+    private var warmFor: Int? = null // canal que empezó con una sesión precargada (LiveWarm)
     private fun ensurePlayer(): ExoPlayer = player ?: run {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
@@ -297,6 +301,9 @@ class LiveActivity : FragmentActivity() {
                 p.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
+                        // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
+                        val wc = playing
+                        if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(p, wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url))); return }
                         // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
                         val ch = playing
                         if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
@@ -327,11 +334,26 @@ class LiveActivity : FragmentActivity() {
         val p = ensurePlayer()
         megaJob?.cancel(); megaJob = null
         pagePost = null
+        warmFor = null
+        // Para precargar la sesión al volver a abrir En vivo: solo si el último canal es page: (LiveWarm)
+        if (LiveResolve.isPage(ch.url)) prefs.edit().putString("warmPage", LiveResolve.pageOf(ch.url)).apply()
+        else prefs.edit().remove("warmPage").apply()
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) {
             // page: ya hay un m3u8 guardado por otra app (para TODOS): se usa al instante, sin extraer nada
             prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
             LiveResolve.remember(this, LiveResolve.pageOf(ch.url), ch.resolved)
-            start(p, ch.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)))
+            // Si la sesión del canal ya se abrió por adelantado (LiveWarm, 1.9.96), se entra directo a la lista
+            // real (se salta el primer paso del servidor, que tarda de 1 a 20 s). Si se está abriendo, se espera
+            val m3u8 = ch.resolved
+            val hdr = LiveResolve.headers(LiveResolve.pageOf(ch.url))
+            LiveWarm.warm(m3u8, LiveResolve.UA, hdr) // sin precarga: se abre aquí (con pedido doble si tarda)
+            if (LiveWarm.pending(m3u8)) p.stop()
+            megaJob = lifecycleScope.launch {
+                val u = LiveWarm.take(m3u8)
+                if (playing !== ch || isFinishing) return@launch
+                warmFor = if (u != null) ch.id else null
+                start(p, u ?: m3u8, LiveResolve.UA, hdr)
+            }
             maybeRefreshPage(ch) // si quedó muy viejo, se refresca por detrás (liviano) para los próximos
         } else if (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) {
             if (Mega.isMega(ch.url)) prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
@@ -383,7 +405,11 @@ class LiveActivity : FragmentActivity() {
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
     private val megaPre = Runnable { megaPending?.let { ch ->
         if (Mega.isMega(ch.url)) Mega.prefetch(this, Mega.idOf(ch.url))
-        else if (LiveResolve.isPage(ch.url) && ch.resolved == null) LiveResolve.prefetch(this, LiveResolve.pageOf(ch.url))
+        else if (LiveResolve.isPage(ch.url)) {
+            val r = ch.resolved
+            if (r != null) LiveWarm.warm(r, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url))) // sesión lista para OK
+            else LiveResolve.prefetch(this, LiveResolve.pageOf(ch.url))
+        }
     } }
     private var megaPending: Api.Channel? = null
     private fun megaPrefetch(ch: Api.Channel) { megaPending = ch; ui.removeCallbacks(megaPre); ui.postDelayed(megaPre, 300) }
