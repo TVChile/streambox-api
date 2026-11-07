@@ -159,7 +159,7 @@ function render() {
   for (const r of [...rows].sort((a, b) => order(a) - order(b))) {
     const el = document.createElement('div'); el.className = 'ch';
     let st;
-    if (r.m) st = `<div class="st ok">✓ Tiene guía: ${esc(r.m.g.name)} <span class="muted">(por ${esc(r.m.by)})</span></div>${r.m.g.inApp === false ? '<div class="muted">Aparece en la app con la próxima actualización de la guía (2 veces al día).</div>' : ''}${progLine(nowNext(grids[r.m.g.id]))}`;
+    if (r.m) st = `<div class="st ok">✓ Tiene guía: ${esc(r.m.g.name)} <span class="muted">(por ${esc(r.m.by)})</span></div>${r.m.g.inApp === false ? '<div class="muted">Para verla en la app: ciérrala y ábrela de nuevo.</div>' : ''}${progLine(nowNext(grids[r.m.g.id]))}`;
     else if (r.s) st = `<div class="st warn">◐ Puede tener guía: <b>${esc(r.s.name)}</b> — falta ponerle el tvg-id <code>${esc(r.s.id)}</code></div>${progLine(nowNext(grids[r.s.id]))}`;
     else st = '<div class="st no">✗ Sin guía disponible por ahora</div>';
     el.innerHTML = `${logoHtml(r.c.name, r.c.logo)}<div class="info"><div class="nm">${esc(r.c.name)} <span class="muted">· ${esc(r.c.category || 'General')}</span></div>${st}<div class="msg"></div></div>${r.s ? '<button>Conectar guía</button>' : ''}`;

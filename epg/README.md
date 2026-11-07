@@ -60,7 +60,11 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
 - `index.json` — lo que baja la app (un archivo por canal al abrir En vivo): **solo** los canales de
   `channels.json` y los que empareja algún canal de `/tv` (build.js lee `GET /v1/live`: 1 petición por
   refresco; si falla, mantiene los del index anterior). `{ updated, sources, channels: [{ id, name, source,
-  tz, url, tvgId[], urlHas[], logo? }] }`. Un canal recién conectado entra en el próximo refresco.
+  tz, url, tvgId[], urlHas[], logo? }] }`. **En la web publicada, `/epg/index.json` lo arma al momento una
+  Pages Function** (`pages/functions/epg/index.json.js`, 07-11): `all.json` filtrado con los canales de
+  `/v1/live` de ese instante, así un canal recién conectado tiene guía al volver a abrir la app (sin esperar
+  el refresco ni APK nueva). Si falla, entrega este archivo fijo. Consumo: 1 invocación por apertura de En
+  vivo y ≤ 1 petición a la API por minuto (memoria de 60 s).
 - `all.json` — igual, con **todos** los canales de la guía y `inApp` (si está en index.json). Lo usa la
   página https://tvchile.pages.dev/epg (catálogo con buscador; baja la programación solo de los que usas).
 - `<id>.json` — un canal: `{ id, name, source, tz, updated, grid: { "1".."7": [programas] } }`

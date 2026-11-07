@@ -1,7 +1,7 @@
 // Publica la app web en Cloudflare Pages (tráfico estático gratis e ilimitado) en la raíz del dominio.
 // Copia public/app a .web-dist/, escribe config.js con la URL y la clave de .web.vars y despliega.
 // Sin .web.vars (p. ej. en la nube) se usan variables de entorno: WEB_API_BASE, WEB_API_KEY, WEB_PAGES_PROJECT.
-import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { buildEpg } from '../epg/build.js';
 
@@ -49,8 +49,15 @@ try {
 // La guía (EPG) se refresca al publicar: caché corta (1 h) y CORS abierto para que la app/web la lean.
 writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/*.apk\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n');
 
-// --cwd: desde la carpeta de la web, para que wrangler no lea el wrangler.toml de la API
-execFileSync('npx', ['wrangler', 'pages', 'deploy', '.', '--cwd', '.web-dist', '--project-name', vars.PAGES_PROJECT, '--branch', 'main', '--commit-dirty=true'], {
+// Funciones de Pages (pages/functions/: p. ej. /epg/index.json armado al momento). wrangler las toma de
+// la carpeta "functions" del directorio desde donde se publica, así que se publica desde .web-fn (que
+// solo tiene functions/) con la web de .web-dist: el código de las funciones no queda como archivo público.
+rmSync('.web-fn', { recursive: true, force: true });
+if (existsSync('pages/functions')) cpSync('pages/functions', '.web-fn/functions', { recursive: true });
+else mkdirSync('.web-fn', { recursive: true });
+
+// --cwd: desde .web-fn, para que wrangler no lea el wrangler.toml de la API
+execFileSync('npx', ['wrangler', 'pages', 'deploy', '../.web-dist', '--cwd', '.web-fn', '--project-name', vars.PAGES_PROJECT, '--branch', 'main', '--commit-dirty=true'], {
   stdio: 'inherit',
   shell: process.platform === 'win32',
 });

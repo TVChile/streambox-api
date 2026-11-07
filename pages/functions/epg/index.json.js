@@ -1,0 +1,49 @@
+// Lista de la guía (EPG) para la app, armada AL MOMENTO (Pages Function; pedido del usuario, 07-11).
+//
+// La app baja /epg/index.json al abrir En vivo y luego un archivo por canal de esa lista. Antes era un
+// archivo fijo que se armaba 2 veces al día: un canal recién conectado en /tv (tvg-id) no tenía guía hasta
+// el próximo refresco. Ahora se toma el catálogo completo (/epg/all.json, archivo estático) y se dejan
+// los canales de siempre (inApp) más los que empareja algún canal de /tv en este momento (GET /v1/live),
+// con el mismo emparejamiento que la app (tv/Epg.kt): tvg-id igual sin mayúsculas, o un trozo de la
+// dirección. Si algo falla, se entrega el index.json fijo (nunca queda sin guía).
+//
+// Consumo (REGLA 1): 1 invocación de Pages Functions por apertura de En vivo (cuenta en las 100.000/día de
+// Workers) y como mucho 1 petición a la API por minuto y por instancia (la respuesta vive 60 s en memoria;
+// /v1/live además vive 60 s en la memoria del Worker). 0 escrituras.
+
+let memo = { at: 0, body: null };
+
+export async function onRequestGet({ request, env }) {
+  if (memo.body && Date.now() - memo.at < 60_000) return reply(memo.body);
+  try {
+    const asset = (p) => env.ASSETS.fetch(new URL(p, request.url));
+    const [allRes, cfgRes] = await Promise.all([asset('/epg/all.json'), asset('/config.js')]);
+    if (!allRes.ok || !cfgRes.ok) throw new Error('sin all.json o config.js');
+    const all = await allRes.json();
+    const cfg = await cfgRes.text();
+    const base = /API_BASE\s*=\s*"([^"]+)"/.exec(cfg)?.[1];
+    const key = /API_KEY\s*=\s*"([^"]*)"/.exec(cfg)?.[1] || '';
+    if (!base) throw new Error('sin API_BASE');
+    const liveRes = await fetch(`${base.replace(/\/$/, '')}/v1/live${key ? `?key=${encodeURIComponent(key)}` : ''}`);
+    if (!liveRes.ok) throw new Error(`/v1/live ${liveRes.status}`);
+    const live = (await liveRes.json()).channels || [];
+    const chans = all.channels || [];
+    const used = new Set();
+    for (const l of live) {
+      const tvg = String(l.tvgId || '').toLowerCase();
+      const g = chans.find((c) => (tvg && (c.tvgId || []).some((t) => String(t).toLowerCase() === tvg)) || (c.urlHas || []).some((u) => String(l.url || '').includes(u)));
+      if (g) used.add(g.id);
+    }
+    const channels = chans.filter((c) => c.inApp || used.has(c.id)).map(({ inApp, ...c }) => c);
+    memo = { at: Date.now(), body: JSON.stringify({ updated: all.updated, sources: all.sources, live: true, channels }) };
+    return reply(memo.body);
+  } catch {
+    // El archivo fijo de siempre (armado en el último refresco de la guía)
+    const res = await env.ASSETS.fetch(request);
+    return new Response(res.body, { status: res.status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=60', 'Access-Control-Allow-Origin': '*' } });
+  }
+}
+
+function reply(body) {
+  return new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=60', 'Access-Control-Allow-Origin': '*' } });
+}
