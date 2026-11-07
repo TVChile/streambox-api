@@ -179,7 +179,7 @@ class PhoneLiveActivity : ComponentActivity() {
             val h = (28 * ch.whiteLogoScale / 100f * d).toInt(); val w = (180 * ch.whiteLogoScale / 100f * d).toInt()
             if (wl.layoutParams.height != h) wl.layoutParams = wl.layoutParams.apply { height = h }
             wl.maxWidth = w
-            Glide.with(this).load(ch.whiteLogo).fitCenter().into(wl)
+            Glide.with(this).load(ch.whiteLogo).transform(dev.tvchile.app.tv.TrimTransparent()).into(wl)
         } else {
             Glide.with(this).clear(wl); wl.setImageDrawable(null); wl.visibility = View.GONE
             findViewById<TextView>(R.id.videoName).visibility = View.VISIBLE

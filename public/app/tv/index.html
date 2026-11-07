@@ -163,9 +163,19 @@ function wireScale(root, initial, getSrc) {
 async function shrinkPng(file) {
   if (!/png/i.test(file.type)) throw new Error('El logo debe ser PNG (con fondo transparente)');
   const bmp = await createImageBitmap(file);
-  const s = Math.min(1, 160 / bmp.height, 640 / bmp.width);
-  const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(bmp.width * s)); cv.height = Math.max(1, Math.round(bmp.height * s));
-  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+  // Sin el borde transparente (1.9.104): así el logo empieza justo donde empieza el título en la app
+  const full = document.createElement('canvas'); full.width = bmp.width; full.height = bmp.height;
+  const fg = full.getContext('2d'); fg.drawImage(bmp, 0, 0);
+  const px = fg.getImageData(0, 0, bmp.width, bmp.height).data;
+  let l = bmp.width, t = bmp.height, r = -1, b = -1;
+  for (let y = 0; y < bmp.height; y++) for (let x = 0; x < bmp.width; x++) {
+    if (px[(y * bmp.width + x) * 4 + 3] > 16) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > b) b = y; }
+  }
+  if (r < 0) throw new Error('El PNG está vacío (todo transparente)');
+  const cw = r - l + 1, ch = b - t + 1;
+  const s = Math.min(1, 160 / ch, 640 / cw);
+  const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(cw * s)); cv.height = Math.max(1, Math.round(ch * s));
+  cv.getContext('2d').drawImage(full, l, t, cw, ch, 0, 0, cv.width, cv.height);
   const data = cv.toDataURL('image/png');
   if (data.length > 210000) throw new Error('El logo es muy grande; prueba con uno más simple o más chico');
   return data;

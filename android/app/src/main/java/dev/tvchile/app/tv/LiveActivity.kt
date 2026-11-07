@@ -930,7 +930,7 @@ class LiveActivity : FragmentActivity() {
             val h = dp(34 * ch.whiteLogoScale / 100); val w = dp(200 * ch.whiteLogoScale / 100)
             if (wl.layoutParams.height != h) wl.layoutParams = wl.layoutParams.apply { height = h }
             wl.maxWidth = w
-            wl.visibility = View.VISIBLE; Glide.with(this).load(ch.whiteLogo).override(w, h).fitCenter().into(wl)
+            wl.visibility = View.VISIBLE; Glide.with(this).load(ch.whiteLogo).transform(TrimTransparent()).into(wl) // sin el borde transparente: empieza junto con el título
         }
         else { Glide.with(this).clear(wl); wl.setImageDrawable(null); wl.visibility = View.GONE }
         // Con guía: en grande el NOMBRE DEL PROGRAMA y debajo el horario (+ la descripción del canal si tiene).

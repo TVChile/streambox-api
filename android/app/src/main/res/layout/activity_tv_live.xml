@@ -99,21 +99,23 @@
     <ImageView android:id="@+id/guideBlur" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:contentDescription="@null"/>
     <!-- Oscurecido encima del blur para que se lea bien (la luz suave arriba a la derecha la pone LiveActivity.guideLight) -->
     <View android:id="@+id/guideScrim" android:layout_width="match_parent" android:layout_height="match_parent"/>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:layout_marginStart="72dp">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="16dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:layout_marginStart="72dp" android:clipChildren="false" android:clipToPadding="false">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="16dp" android:clipChildren="false" android:clipToPadding="false">
             <FrameLayout android:layout_width="300dp" android:layout_height="169dp" android:background="@drawable/nv_himg" android:clipToOutline="true">
                 <ImageView android:id="@+id/heroArt" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
                 <ImageView android:id="@+id/heroLogo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:maxWidth="170dp" android:maxHeight="90dp" android:adjustViewBounds="true" android:contentDescription="@null"/>
                 <TextView android:id="@+id/heroIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="40sp" android:textStyle="bold"/>
             </FrameLayout>
-            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="26dp">
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="26dp" android:clipChildren="false" android:clipToPadding="false">
                 <!-- Solo la etiqueta y el nombre dejan libre el espacio de la hora; la descripción usa todo el ancho (1.9.55, pedido del usuario) -->
                 <!-- Logo blanco del canal (PNG subido en /tv, 1.9.100) a la izquierda de "ESTÁS VIENDO" / "EN VIVO"; sin logo, no aparece -->
-                <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginEnd="120dp">
+                <!-- 1.9.104: la línea tiene alto FIJO (34 dp): un logo más grande (tamaño por canal) sobresale arriba y abajo sin
+                     mover el título (pedido del usuario) -->
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="34dp" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginEnd="120dp" android:clipChildren="false" android:clipToPadding="false">
                     <ImageView android:id="@+id/heroWlogo" android:layout_width="wrap_content" android:layout_height="34dp" android:maxWidth="200dp" android:adjustViewBounds="true" android:scaleType="fitStart" android:layout_marginEnd="12dp" android:visibility="gone" android:contentDescription="@null"/>
                     <TextView android:id="@+id/heroLabel" android:text="ESTÁS VIENDO" android:includeFontPadding="false" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="16sp" android:letterSpacing="0.02"/>
                 </LinearLayout>
-                <TextView android:id="@+id/heroName" android:layout_marginEnd="120dp" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="32sp" android:textStyle="bold" android:layout_marginTop="8dp" android:maxLines="2" android:ellipsize="end" android:lineSpacingMultiplier="1.05"/>
+                <TextView android:id="@+id/heroName" android:layout_marginEnd="120dp" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="36sp" android:textStyle="bold" android:layout_marginTop="8dp" android:maxLines="2" android:ellipsize="end" android:lineSpacingMultiplier="1.05"/>
                 <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#AEAEAE" android:textSize="16sp" android:lineSpacingMultiplier="1.35" android:layout_marginTop="12dp" android:maxLines="3" android:ellipsize="end"/>
             </LinearLayout>
         </LinearLayout>
