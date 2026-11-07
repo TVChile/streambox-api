@@ -1025,8 +1025,8 @@ class LiveActivity : FragmentActivity() {
             holder.itemView.setOnFocusChangeListener { _, has ->
                 val pos = holder.bindingAdapterPosition
                 if (has && pos != RecyclerView.NO_POSITION && pos != selected) {
-                    val old = selected; selected = pos
-                    (list.findViewHolderForAdapterPosition(old) as? VH)?.let { paint(it, false) }
+                    selected = pos
+                    repaintVisible() // todas las filas a la vista, no solo la anterior: siempre UN solo canal marcado (07-11)
                 }
                 paint(holder, holder.bindingAdapterPosition == selected)
                 if (has) onFocus(ch, position)
@@ -1037,8 +1037,8 @@ class LiveActivity : FragmentActivity() {
                 val pos = holder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
                 if (pos != selected) {
-                    val old = selected; selected = pos
-                    (list.findViewHolderForAdapterPosition(old) as? VH)?.let { paint(it, false) }
+                    selected = pos
+                    repaintVisible() // todas las filas a la vista, no solo la anterior: siempre UN solo canal marcado (07-11)
                     paint(holder, true); onFocus(ch, pos)
                     val v = holder.itemView
                     list.post {
@@ -1053,6 +1053,22 @@ class LiveActivity : FragmentActivity() {
         // Tres tarjetas negras: CANAL | AHORA | A CONTINUACIÓN (el canal no se mezcla con la programación). El canal elegido (tenga o no el foco: en el celular en modo TV no hay foco) marca TODA la fila:
         // las tres tarjetas se aclaran (#262626) y solo el programa actual (AHORA) lleva borde blanco, más el número en
         // blanco y las barritas de "sonando" (pedido del usuario, 05-11).
+        // Repinta todas las filas a la vista según "selected". Antes solo se despintaba la anterior si se encontraba en ese
+        // momento; con la lista moviéndose rápido a veces no estaba y quedaban varias marcadas (pedido del usuario, 07-11:
+        // "solo 1 canal debe estar enfocado, nunca varios")
+        fun repaintVisible() {
+            for (i in 0 until list.childCount) {
+                val vh = list.getChildViewHolder(list.getChildAt(i)) as? VH ?: continue
+                paint(vh, vh.bindingAdapterPosition == selected)
+            }
+        }
+        // Las filas que vuelven de la reserva de la lista (recién salidas de pantalla) no pasan por onBind: se repintan al
+        // volver, así nunca reaparece una fila con la marca vieja
+        override fun onViewAttachedToWindow(holder: VH) {
+            super.onViewAttachedToWindow(holder)
+            paint(holder, holder.bindingAdapterPosition == selected)
+        }
+
         private fun paint(holder: VH, on: Boolean) {
             // Barritas: en el canal que está sonando de fondo (no en el que solo está marcado)
             val eqVis = if (holder.ch?.id == playing?.id) View.VISIBLE else View.GONE
