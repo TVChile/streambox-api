@@ -269,6 +269,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     // ---------- Reproductor en vivo ----------
+    private var keyStart: LiveKeyStart? = null
     private fun ensurePlayer(): ExoPlayer = player ?: run {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
@@ -285,6 +286,7 @@ class LiveActivity : FragmentActivity() {
             // (forzarla a mitad vaciaba el búfer y hacía las micro pausas al subir, 1.9.72)
             .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(2_500_000L).build())
             .build().also { p ->
+                keyStart = LiveKeyStart(p) // empezar en la primera imagen completa (1.9.94)
                 // Subtítulos apagados al empezar (como en el resto de la app); CC los activa
                 // Subtítulos apagados. Calidad: la elige el reproductor (ABR) pero NUNCA por debajo de 480p (pedido del
                 // usuario, 1.9.73): arranca en 480p y sube. Ajuste fijo desde el inicio (no se cambia a mitad: sin pausas)
@@ -294,7 +296,7 @@ class LiveActivity : FragmentActivity() {
                     .build()
                 p.addListener(object : Player.Listener {
                     override fun onPlayerError(error: PlaybackException) {
-                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
+                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
                         // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
                         val ch = playing
                         if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
@@ -374,6 +376,7 @@ class LiveActivity : FragmentActivity() {
         // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
         val item = LiveDrm.mediaItem(url, drm)
+        keyStart?.arm()
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
     }
 

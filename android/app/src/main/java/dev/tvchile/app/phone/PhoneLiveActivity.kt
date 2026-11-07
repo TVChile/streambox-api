@@ -33,6 +33,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import dev.tvchile.app.Mega
 import dev.tvchile.app.LiveResolve
+import dev.tvchile.app.tv.LiveKeyStart
 import android.os.SystemClock
 
 // "En vivo" en el celular (1.9.32+, pedido del usuario con foto de referencia, con nuestro diseño): el canal suena
@@ -114,6 +115,7 @@ class PhoneLiveActivity : ComponentActivity() {
     }
 
     // ---------- Reproductor ----------
+    private var keyStart: LiveKeyStart? = null
     private fun ensurePlayer(): ExoPlayer = player ?: run {
         val http = DefaultHttpDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
@@ -127,6 +129,7 @@ class PhoneLiveActivity : ComponentActivity() {
             // ABR con estimación inicial baja: arranca bajo y sube solo, entre segmentos y sin pausa (1.9.72)
             .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(2_500_000L).build())
             .build().also { p ->
+                keyStart = LiveKeyStart(p) // empezar en la primera imagen completa (1.9.94)
                 // Subtítulos apagados; la calidad la maneja el reproductor solo (ABR), sube sin pausa
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).setMinVideoSize(854, 480).build() // nunca bajo 480p
@@ -139,7 +142,7 @@ class PhoneLiveActivity : ComponentActivity() {
                         }
                     }
                     override fun onPlayerError(error: PlaybackException) {
-                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
+                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
                         // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
                         val ch = playing
                         if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
@@ -220,6 +223,7 @@ class PhoneLiveActivity : ComponentActivity() {
         // La calidad la sube el reproductor solo (ABR), sin pausa; no se fuerza ni se escalona a mano
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
         val item = dev.tvchile.app.tv.LiveDrm.mediaItem(url, drm)
+        keyStart?.arm()
         p.setMediaItem(item); p.prepare(); p.playWhenReady = true
     }
 

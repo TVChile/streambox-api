@@ -620,6 +620,8 @@ class PlayerActivity : ComponentActivity() {
         // .mpd (DASH) y/o con DRM: lo arma LiveDrm (1.9.85); lo demás, como siempre
         val item = if (l.drm != null || l.url.contains(".mpd", true)) dev.tvchile.app.tv.LiveDrm.mediaItem(l.url, l.drm)
             else MediaItem.Builder().setUri(l.url).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
+        // En vivo: empezar en la primera imagen completa del trozo (1.9.94, ver LiveKeyStart)
+        if (req.optBoolean("live")) dev.tvchile.app.tv.LiveKeyStart(p).arm()
         p.setMediaItem(item, position)
         p.prepare()
         p.playWhenReady = true
