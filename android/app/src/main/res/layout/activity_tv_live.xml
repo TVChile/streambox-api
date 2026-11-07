@@ -86,7 +86,7 @@
     <!-- Canales vistos hace poco (al apretar OK o tocar con el canal a pantalla completa): el marcado va grande, con su
          imagen desenfocada y el logo encima, y su nombre arriba; al final "Ver guía" -->
     <HorizontalScrollView android:id="@+id/recentsScroll" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"
-        android:layout_marginBottom="12dp" android:scrollbars="none" android:clipToPadding="false" android:visibility="gone">
+        android:layout_marginBottom="4dp" android:scrollbars="none" android:clipToPadding="false" android:visibility="gone">
         <LinearLayout android:id="@+id/recents" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="4dp"/>
     </HorizontalScrollView>
 

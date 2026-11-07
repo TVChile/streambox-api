@@ -676,9 +676,13 @@ class LiveActivity : FragmentActivity() {
 
     // Fila de abajo como la foto de referencia del usuario (1.9.41): "Guía de TV" primero y cada canal en un recuadro
     // del mismo tamaño, con su logo grande y el nombre debajo; el marcado, más claro y un poco más grande
+    // Medidas de la fila de recientes (1.9.99, pedido del usuario: "un poco más grande", ~15 % más que la 1.9.43:
+    // recuadros 150x138 → 172x158, el marcado 160x146 → 184x168, logo 88 → 100, nombre 18 → 20 sp)
+    private val REC_W = 172; private val REC_H = 158; private val REC_W_ON = 184; private val REC_H_ON = 168; private val REC_LOGO = 100
+
     private fun buildRecents() {
         val box = findViewById<LinearLayout>(R.id.recents); box.removeAllViews()
-        val r = dp(16).toFloat()
+        val r = dp(18).toFloat()
         recentList.forEachIndexed { i, ch ->
             val on = i == recSel
             // Como la foto: logo arriba y nombre abajo (el de "Guía de TV", centrado); fondo gris oscuro algo transparente,
@@ -687,35 +691,35 @@ class LiveActivity : FragmentActivity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
                 // "Guía de TV" medido de la foto: el ícono empieza a 1/4 de la altura y el texto queda más abajo
-                setPadding(0, if (ch == null) dp(36) else dp(8), 0, 0)
+                setPadding(0, if (ch == null) dp(41) else dp(9), 0, 0)
                 background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFA303030.toInt() else 0xF0191919.toInt()) } // colores medidos de la foto de referencia (1.9.43)
             }
             if (ch == null) {
-                tile.addView(ImageView(this).apply { setImageResource(R.drawable.ic_guide_list) }, LinearLayout.LayoutParams(dp(58), dp(48)).apply { bottomMargin = dp(20) })
+                tile.addView(ImageView(this).apply { setImageResource(R.drawable.ic_guide_list) }, LinearLayout.LayoutParams(dp(66), dp(55)).apply { bottomMargin = dp(23) })
             } else {
                 val logoBox = android.widget.FrameLayout(this).apply {
-                    clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(0x00000000) }
+                    clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(17).toFloat(); setColor(0x00000000) }
                 }
                 if (ch.logo != null) {
                     logoBox.clipToOutline = !ch.logoFlat // "No redondear el logo" (/tv): el cuadro no recorta las esquinas
                     val logo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-                    Glide.with(this).load(ch.logo).override(dp(88), dp(88)).transform(*logoTx(ch)).into(logo)
+                    Glide.with(this).load(ch.logo).override(dp(REC_LOGO), dp(REC_LOGO)).transform(*logoTx(ch)).into(logo)
                     logoBox.addView(logo, android.widget.FrameLayout.LayoutParams(-1, -1))
                 } else {
-                    logoBox.background = GradientDrawable().apply { cornerRadius = dp(15).toFloat(); setColor(colorFor(ch)) }
+                    logoBox.background = GradientDrawable().apply { cornerRadius = dp(17).toFloat(); setColor(colorFor(ch)) }
                     logoBox.addView(TextView(this).apply {
-                        text = initials(ch.name); gravity = Gravity.CENTER; textSize = 30f; setTextColor(0xFFFFFFFF.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        text = initials(ch.name); gravity = Gravity.CENTER; textSize = 34f; setTextColor(0xFFFFFFFF.toInt()); setTypeface(typeface, android.graphics.Typeface.BOLD)
                     }, android.widget.FrameLayout.LayoutParams(-1, -1))
                 }
-                tile.addView(logoBox, LinearLayout.LayoutParams(dp(88), dp(88)))
+                tile.addView(logoBox, LinearLayout.LayoutParams(dp(REC_LOGO), dp(REC_LOGO)))
             }
             tile.addView(TextView(this).apply {
-                text = ch?.name ?: "Guía de TV"; textSize = 18f; setTextColor(0xFFF4F4F4.toInt()); gravity = Gravity.CENTER
-                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8), dp(if (ch == null) 0 else 4), dp(8), 0) // nombre a la misma altura que "Guía de TV" (1.9.51)
+                text = ch?.name ?: "Guía de TV"; textSize = 20f; setTextColor(0xFFF4F4F4.toInt()); gravity = Gravity.CENTER
+                maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(9), dp(if (ch == null) 0 else 5), dp(9), 0) // nombre a la misma altura que "Guía de TV" (1.9.51)
             }, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Táctil: el primer toque marca, el segundo reproduce (como en la guía)
             tile.setOnClickListener { if (i != recSel) moveRec(i - recSel) else activateRec() }
-            box.addView(tile, LinearLayout.LayoutParams(if (on) dp(160) else dp(150), if (on) dp(146) else dp(138)).apply { marginEnd = (3.5f * resources.displayMetrics.density).toInt() })
+            box.addView(tile, LinearLayout.LayoutParams(dp(if (on) REC_W_ON else REC_W), dp(if (on) REC_H_ON else REC_H)).apply { marginEnd = (3.5f * resources.displayMetrics.density).toInt() })
         }
         // El marcado queda siempre al inicio, alineado con la franja de arriba (48 dp); los anteriores se asoman a la izquierda
         box.setPadding(dp(48), dp(4), resources.displayMetrics.widthPixels, dp(4)) // alineada con la franja, que empieza a 48 dp
@@ -738,7 +742,7 @@ class LiveActivity : FragmentActivity() {
 
     private fun styleRec(tile: View, on: Boolean) {
         (tile.background as? GradientDrawable)?.setColor(if (on) 0xFA303030.toInt() else 0xF0191919.toInt()) // colores medidos de la foto de referencia (1.9.43)
-        tile.layoutParams = tile.layoutParams.apply { width = if (on) dp(160) else dp(150); height = if (on) dp(146) else dp(138) }
+        tile.layoutParams = tile.layoutParams.apply { width = dp(if (on) REC_W_ON else REC_W); height = dp(if (on) REC_H_ON else REC_H) }
     }
 
     private fun scrollRec() {
