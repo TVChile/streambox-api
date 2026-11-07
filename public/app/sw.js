@@ -3,7 +3,7 @@
 // - API (inicio, catálogos, fichas, búsqueda): se sirven desde el navegador mientras valga su Cache-Control.
 //   Vencidas, se muestran igual al instante y se refrescan en segundo plano (1 petición, como sin service worker).
 // - Nunca pasan por aquí prepare/play/status ni el video: deben ser siempre frescos.
-const SHELL = 'shell-v36'; // v36: /mifuente fuera de la caché (se borra la copia vieja)
+const SHELL = 'shell-v37'; // v37: /tv y /epg fuera de la caché (07-11: el usuario veía /tv sin la sección nueva); se borra la copia vieja
 const API = 'api-v2'; // v2: búsquedas con todo videoapi.la (las viejas no se muestran)
 const API_PATHS = /\/v1\/(home|catalogs(\/[^/]+)?|search|(movies|series)\/[^/]+)$/;
 const API_MAX_ENTRIES = 300; // fichas y búsquedas guardadas como máximo (se borran las más viejas)
@@ -24,9 +24,9 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (API_PATHS.test(url.pathname)) return e.respondWith(api(e, req));
-  // La APK, la extensión y /mifuente siempre frescas (nunca una versión vieja desde la caché). /mifuente: con una
+  // La APK, la extensión, /mifuente, /tv y /epg siempre frescas (nunca una versión vieja desde la caché). /mifuente: con una
   // copia vieja se guardaban todos los enlaces de una serie en el mismo capítulo (30-10)
-  if (/^\/(apk|extension|mifuente)(\/|$)/.test(url.pathname)) return;
+  if (/^\/(apk|extension|mifuente|tv|epg)(\/|$)/.test(url.pathname)) return;
   if (url.origin === location.origin && !url.pathname.includes('/v1/')) e.respondWith(shell(e, req));
 });
 
