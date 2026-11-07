@@ -16,7 +16,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -38,6 +38,8 @@ export async function liveList(c) {
       logo: r.logo || null, tvgId: r.tvg_id || null, image: imagePath(r), description: r.description || null,
       // Logo blanco (PNG con transparencia, subido en /tv): va arriba de la guía, al lado de "ESTÁS VIENDO"
       ...(r.wlogo_ver ? { whiteLogo: wlogoPath(r) } : {}),
+      // Tamaño del logo blanco en % del normal (se elige por canal en /tv); solo si no es el normal
+      ...(r.wlogo_ver && r.wlogo_scale && r.wlogo_scale !== 100 ? { whiteLogoScale: r.wlogo_scale } : {}),
       // Logo sin las esquinas redondeadas (la app las redondea por defecto; se elige por canal en /tv)
       ...(r.logo_flat ? { logoFlat: true } : {}),
       // Canales page:<url> (su m3u8 cambia de servidor): el último enlace que sacó una app, para que TODOS lo usen
@@ -78,6 +80,8 @@ export async function liveImage(c, id, ver = 0, kind = 'img') {
   return new Response(img.bin, { headers: { 'Content-Type': img.type, 'Cache-Control': exact ? 'public, max-age=31536000, immutable' : 'no-cache', 'Access-Control-Allow-Origin': '*' } });
 }
 
+// Tamaño del logo blanco: porcentaje entero de 50 a 200 (100 = normal)
+const wlScale = (v, def = 100) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(200, Math.max(50, n)) : def; };
 const clean = (s, max = 200) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 // Descripción del canal (se muestra en la guía cuando no hay EPG): una o dos frases, hasta 300 letras
 const cleanText = (s) => String(s || '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) || null;
@@ -203,8 +207,8 @@ const actions = {
     // usuario, 06-11: "que la web no pruebe y agregue, solo agregue"). Se verifica al reproducir en la app.
     const drm = parseDrm(body.drmType, body.drm);
     const info = await c.db
-      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0)
+      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat, wlogo_scale) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0, wlScale(body.wlogoScale))
       .run();
     memo.at = 0;
     return {
@@ -275,8 +279,10 @@ const actions = {
     const tvgId = body.tvgId === undefined ? (cur.tvg_id || null) : (clean(body.tvgId, 120) || null);
     // Logo sin redondear: si el formulario lo manda, se reemplaza; si no, queda como estaba
     const logoFlat = body.logoFlat === undefined ? (cur.logo_flat ? 1 : 0) : (body.logoFlat ? 1 : 0);
-    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ? WHERE id = ?')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, id).run();
+    // Tamaño del logo blanco: si el formulario lo manda, se reemplaza; si no, queda como estaba
+    const wscale = body.wlogoScale === undefined ? wlScale(cur.wlogo_scale) : wlScale(body.wlogoScale);
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, id).run();
     memo.at = 0;
     return { ok: true, warning };
   },

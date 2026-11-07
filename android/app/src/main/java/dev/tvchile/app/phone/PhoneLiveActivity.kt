@@ -174,6 +174,11 @@ class PhoneLiveActivity : ComponentActivity() {
         val wl = findViewById<ImageView>(R.id.videoWlogo)
         if (ch.whiteLogo != null) {
             wl.visibility = View.VISIBLE; findViewById<TextView>(R.id.videoName).visibility = View.GONE
+            // Tamaño elegido por canal en /tv (100 % = 28 dp de alto, hasta 180 dp de ancho)
+            val d = resources.displayMetrics.density
+            val h = (28 * ch.whiteLogoScale / 100f * d).toInt(); val w = (180 * ch.whiteLogoScale / 100f * d).toInt()
+            if (wl.layoutParams.height != h) wl.layoutParams = wl.layoutParams.apply { height = h }
+            wl.maxWidth = w
             Glide.with(this).load(ch.whiteLogo).fitCenter().into(wl)
         } else {
             Glide.with(this).clear(wl); wl.setImageDrawable(null); wl.visibility = View.GONE

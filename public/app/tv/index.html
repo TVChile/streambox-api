@@ -39,6 +39,9 @@
     textarea { resize: vertical; min-height: 64px; }
     .edit { background: #0d0d12; border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 14px; margin: 0 0 10px; }
     .bgimg { width: 100%; max-width: 384px; aspect-ratio: 16/9; border-radius: 10px; background: #23232d center/cover no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .9rem; margin-top: 4px; }
+    .wlhero { display: flex; align-items: center; gap: 17px; background: #000; border-radius: 10px; padding: 14px 18px; margin-top: 8px; min-height: 70px; overflow: hidden; }
+    .wlhero img { display: block; object-fit: contain; object-position: left center; }
+    .wlhero span { color: #E6E6E6; font-size: 22px; letter-spacing: .02em; white-space: nowrap; }
     .wl { width: 220px; max-width: 100%; height: 64px; margin-top: 4px; border-radius: 8px; flex: 0 0 auto; background: #2b2f3a center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .85rem; }
     .ch .thumb { width: 64px; height: 36px; border-radius: 6px; background: #23232d center/cover no-repeat; flex: 0 0 auto; }
     [hidden] { display: none !important; }
@@ -84,6 +87,11 @@
       <div class="row" style="margin-top:8px">
         <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Elegir PNG<input id="cWl" type="file" accept="image/png" hidden></label>
         <button class="danger" id="cWlClear" style="padding:8px 14px" hidden>Quitar logo blanco</button>
+      </div>
+      <div id="cWlScaleBox">
+      <label>Tamaño del logo blanco en la app: <b data-wlpct>100 %</b> <span style="color:var(--muted)">(cada logo es distinto: ajústalo hasta que se vea bien al lado de «ESTÁS VIENDO»)</span></label>
+      <input type="range" min="50" max="200" step="5" value="100" data-wlscale style="padding:0;border:0;background:none;accent-color:var(--accent)">
+      <div class="wlhero" data-wlhero hidden><img data-wlimg alt=""><span>ESTÁS VIENDO</span></div>
       </div>
       <div class="row" style="margin-top:12px"><button id="addBtn">Agregar</button></div>
       <div class="msg" id="addMsg"></div>
@@ -135,6 +143,22 @@ async function load() {
 }
 
 // ---------- Logos blancos (pedido del usuario, 07-11) ----------
+// Tamaño del logo blanco (50–200 % del normal, que es 34 dp de alto en la TV) con vista previa: el logo al lado de
+// «ESTÁS VIENDO» en las mismas proporciones que arriba de la guía de la TV (1 dp = 1,4 px aquí)
+function wireScale(root, initial, getSrc) {
+  const range = root.querySelector('[data-wlscale]'), pct = root.querySelector('[data-wlpct]');
+  const hero = root.querySelector('[data-wlhero]'), img = root.querySelector('[data-wlimg]');
+  range.value = initial || 100;
+  const paint = () => {
+    const k = Number(range.value) / 100;
+    pct.textContent = `${range.value} %`;
+    img.style.height = `${Math.round(34 * 1.4 * k)}px`; img.style.maxWidth = `${Math.round(200 * 1.4 * k)}px`;
+    const src = getSrc(); hero.hidden = !src; if (src && img.src !== src) img.src = src;
+  };
+  range.oninput = paint; paint();
+  return { paint, value: () => Number(range.value), reset: () => { range.value = 100; paint(); } };
+}
+
 // El PNG se achica aquí a 160 px de alto como máximo (en la app se ve a ~28 dp de alto), sin perder la transparencia
 async function shrinkPng(file) {
   if (!/png/i.test(file.type)) throw new Error('El logo debe ser PNG (con fondo transparente)');
@@ -226,6 +250,9 @@ function editor(c) {
       <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">${c.whiteLogo ? 'Cambiar logo blanco' : 'Subir logo blanco'}<input type="file" accept="image/png" data-wlfile hidden></label>
       <button class="danger" data-act="nowl" style="padding:8px 14px" ${c.whiteLogo ? '' : 'hidden'}>Quitar logo blanco</button>
     </div>
+    <label>Tamaño del logo blanco en la app: <b data-wlpct>100 %</b> <span style="color:var(--muted)">(cada logo es distinto: ajústalo hasta que se vea bien al lado de «ESTÁS VIENDO»)</span></label>
+      <input type="range" min="50" max="200" step="5" value="100" data-wlscale style="padding:0;border:0;background:none;accent-color:var(--accent)">
+      <div class="wlhero" data-wlhero hidden><img data-wlimg alt=""><span>ESTÁS VIENDO</span></div>
     <div class="row" style="margin-top:14px"><button data-act="save">Guardar cambios</button><button class="ghost" data-act="cancel">Cancelar</button></div>
     <div class="msg"></div>`;
   const msg = d.querySelector('.msg');
@@ -235,6 +262,8 @@ function editor(c) {
   // Logo blanco: se guarda al elegirlo (como la imagen de fondo)
   const wlPrev = d.querySelector('[data-wl]'), noWl = d.querySelector('[data-act="nowl"]');
   if (c.whiteLogo) wlPrev.style.backgroundImage = `url('${imgUrl(c.whiteLogo)}')`;
+  let wlSrc = c.whiteLogo ? imgUrl(c.whiteLogo) : null;
+  const scale = wireScale(d, c.wlogo_scale, () => wlSrc);
   d.querySelector('[data-wlfile]').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     say(msg, 'Subiendo el logo blanco…');
@@ -242,6 +271,7 @@ function editor(c) {
       const data = await shrinkPng(f);
       const r = await call('setWhiteLogo', { id: c.id, data });
       c.whiteLogo = r.whiteLogo; wlPrev.style.backgroundImage = `url('${data}')`; wlPrev.textContent = ''; noWl.hidden = false;
+      wlSrc = data; scale.paint();
       say(msg, 'Listo: logo blanco guardado.', true);
       channels = (await call('state')).channels || [];
     } catch (err) { say(msg, err.message, false); }
@@ -251,6 +281,7 @@ function editor(c) {
     try {
       await call('removeWhiteLogo', { id: c.id });
       c.whiteLogo = null; wlPrev.style.backgroundImage = ''; wlPrev.textContent = 'Sin logo'; noWl.hidden = true;
+      wlSrc = null; scale.paint();
       say(msg, 'Logo blanco quitado.', true);
       channels = (await call('state')).channels || [];
     } catch (err) { say(msg, err.message, false); }
@@ -282,7 +313,7 @@ function editor(c) {
     const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
     say(msg, 'Guardando…');
     try {
-      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), logoFlat: d.querySelector('[data-f="logoFlat"]').checked, description: val('description'), drmType: '', drm: val('drm') });
+      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), logoFlat: d.querySelector('[data-f="logoFlat"]').checked, wlogoScale: scale.value(), description: val('description'), drmType: '', drm: val('drm') });
       channels = (await call('state')).channels || [];
       render();
       if (r.warning) alert(r.warning);
@@ -306,12 +337,14 @@ $('#cImgClear').onclick = clearNewImg;
 
 // Logo blanco elegido al agregar: se achica al elegirlo y se sube apenas se crea el canal
 let newWl = null;
-function clearNewWl() { newWl = null; $('#cWlPrev').style.backgroundImage = ''; $('#cWlPrev').textContent = 'Sin logo'; $('#cWlClear').hidden = true; }
+const newScale = wireScale($('#cWlScaleBox'), 100, () => newWl);
+function clearNewWl() { newWl = null; $('#cWlPrev').style.backgroundImage = ''; $('#cWlPrev').textContent = 'Sin logo'; $('#cWlClear').hidden = true; newScale.paint(); }
 $('#cWl').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
   try {
     newWl = await shrinkPng(f);
     $('#cWlPrev').style.backgroundImage = `url('${newWl}')`; $('#cWlPrev').textContent = ''; $('#cWlClear').hidden = false;
+    newScale.paint();
   } catch (err) { say($('#addMsg'), err.message, false); }
   e.target.value = '';
 };
@@ -320,7 +353,7 @@ $('#cWlClear').onclick = clearNewWl;
 $('#addBtn').onclick = async () => {
   const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Guardando…');
   try {
-    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value });
+    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, wlogoScale: newScale.value(), description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value });
     let imgNote = '';
     if (newImg && r.id) {
       try { await call('setImage', { id: r.id, data: newImg }); imgNote = ' Con imagen de fondo.'; }
@@ -333,7 +366,7 @@ $('#addBtn').onclick = async () => {
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
     for (const id of ['cName', 'cUrl', 'cLogo', 'cTvg', 'cDesc', 'cDrm']) $(`#${id}`).value = '';
     $('#cFlat').checked = false;
-    clearNewImg(); clearNewWl();
+    clearNewImg(); clearNewWl(); newScale.reset();
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#addMsg'), e.message, false); }
   btn.disabled = false;

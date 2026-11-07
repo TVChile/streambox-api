@@ -18,7 +18,7 @@ object Api {
     @Volatile private var key = ""
 
     data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?)
-    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0, val drm: JSONObject? = null, val tvgId: String? = null, val logoFlat: Boolean = false, val whiteLogo: String? = null)
+    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0, val drm: JSONObject? = null, val tvgId: String? = null, val logoFlat: Boolean = false, val whiteLogo: String? = null, val whiteLogoScale: Int = 100)
     data class Row(val title: String, val items: List<Item>)
     data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?)
     data class Season(val number: Int, val episodes: List<Episode>)
@@ -93,7 +93,9 @@ object Api {
                 // logo sin las esquinas redondeadas (se elige por canal en /tv)
                 o.optBoolean("logoFlat"),
                 // logo blanco (PNG subido en /tv): arriba de la guía, al lado de "ESTÁS VIENDO" (dirección de la API con versión)
-                o.optString("whiteLogo").takeIf { it.isNotEmpty() && it != "null" }?.let { url(it) })
+                o.optString("whiteLogo").takeIf { it.isNotEmpty() && it != "null" }?.let { url(it) },
+                // tamaño del logo blanco en % del normal (se elige por canal en /tv; 50 a 200)
+                o.optInt("whiteLogoScale", 100).coerceIn(50, 200))
         }
     }
 
