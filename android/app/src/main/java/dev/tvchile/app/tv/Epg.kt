@@ -2,6 +2,7 @@ package dev.tvchile.app.tv
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.Calendar
@@ -26,31 +27,79 @@ object Epg {
 
     val ready get() = chans.isNotEmpty()
 
-    // Carga el índice y cada canal (una sola vez por arranque; se refresca si pasaron >6 h). Falla en
-    // silencio: sin guía, la pantalla "En vivo" sigue mostrando "En directo" como antes.
-    suspend fun ensure() = withContext(Dispatchers.IO) {
-        if (chans.isNotEmpty() && System.currentTimeMillis() - loadedAt < 6 * 60 * 60 * 1000L) return@withContext
-        runCatching {
-            val base = Api.webUrl().trimEnd('/') + "/epg"
-            val arr = JSONObject(Api.getRaw("$base/index.json")).optJSONArray("channels") ?: return@runCatching
-            val list = ArrayList<Chan>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val cid = o.optString("id"); if (cid.isEmpty()) continue
-                val tvgIds = strList(o.optJSONArray("tvgId")).map { it.lowercase() }
-                val urlHas = strList(o.optJSONArray("urlHas"))
-                val tz = o.optString("tz").ifEmpty { "America/Santiago" }
-                val file = o.optString("url").ifEmpty { "$cid.json" }
-                val grid = runCatching { parseGrid(JSONObject(Api.getRaw("$base/$file"))) }.getOrDefault(emptyMap())
-                if (grid.isNotEmpty()) list.add(Chan(cid, tz, tvgIds, urlHas, grid))
-            }
-            if (list.isNotEmpty()) { chans = list; loadedAt = System.currentTimeMillis() }
+    // Guía guardada en el equipo (1.9.98, pedido del usuario): al abrir la app se muestra AL INSTANTE la última guía
+    // bajada (antes la guía vivía solo en memoria y al abrir quedaba unos segundos sin programas) y la nueva se baja
+    // en silencio por detrás; al llegar, reemplaza a la anterior sin dejar la pantalla vacía. Los archivos de cada
+    // canal se bajan en paralelo. Si la red falla, queda la guardada. Falla en silencio: sin guía, "En vivo" sigue
+    // mostrando "En directo" como antes.
+    private const val CACHE_FILE = "epg_cache.json"
+    @Volatile private var refreshing = false
+
+    /**
+     * Deja lista la guía y llama a [onReady] (en el hilo principal) cada vez que cambia: primero con la guardada en el
+     * equipo (si hay) y después con la recién bajada. Se baja de nuevo al abrir la app y luego cada 6 h.
+     */
+    suspend fun ensure(ctx: Context, onReady: () -> Unit = {}) {
+        val app = ctx.applicationContext
+        if (chans.isEmpty()) {
+            val disk = withContext(Dispatchers.IO) { runCatching { readCache(app) }.getOrNull() }
+            if (!disk.isNullOrEmpty() && chans.isEmpty()) { chans = disk; withContext(Dispatchers.Main) { onReady() } }
         }
-        Unit
+        if (loadedAt != 0L && System.currentTimeMillis() - loadedAt < 6 * 60 * 60 * 1000L) return
+        if (refreshing) return
+        refreshing = true
+        try {
+            val fresh = withContext(Dispatchers.IO) { runCatching { download(app) }.getOrNull() }
+            if (!fresh.isNullOrEmpty()) {
+                chans = fresh; loadedAt = System.currentTimeMillis()
+                withContext(Dispatchers.Main) { onReady() }
+            }
+        } finally { refreshing = false }
     }
 
-    // Compat: algunas pantallas pasan el contexto; no hace falta, pero se acepta.
-    suspend fun ensure(ctx: Context) = ensure()
+    // Baja el índice y cada canal (en paralelo) y los guarda en el equipo tal como llegaron
+    private suspend fun download(ctx: Context): List<Chan>? = kotlinx.coroutines.coroutineScope {
+        val base = Api.webUrl().trimEnd('/') + "/epg"
+        val index = JSONObject(Api.getRaw("$base/index.json"))
+        val arr = index.optJSONArray("channels") ?: return@coroutineScope null
+        val files = (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val cid = o.optString("id").ifEmpty { return@mapNotNull null }
+            val file = o.optString("url").ifEmpty { "$cid.json" }
+            cid to async(Dispatchers.IO) { runCatching { JSONObject(Api.getRaw("$base/$file")) }.getOrNull() }
+        }.associate { (cid, job) -> cid to job.await() }
+        val saved = JSONObject().put("index", index).put("files", JSONObject().also { f -> files.forEach { (k, v) -> if (v != null) f.put(k, v) } })
+        val list = parse(saved)
+        if (list.isNotEmpty()) runCatching {
+            val tmp = java.io.File(ctx.filesDir, "$CACHE_FILE.tmp")
+            tmp.writeText(saved.toString())
+            tmp.renameTo(java.io.File(ctx.filesDir, CACHE_FILE))
+        }
+        list
+    }
+
+    private fun readCache(ctx: Context): List<Chan> {
+        val f = java.io.File(ctx.filesDir, CACHE_FILE)
+        if (!f.exists()) return emptyList()
+        return parse(JSONObject(f.readText()))
+    }
+
+    // { index: <index.json>, files: { id: <id>.json } } → canales con su parrilla
+    private fun parse(saved: JSONObject): List<Chan> {
+        val arr = saved.optJSONObject("index")?.optJSONArray("channels") ?: return emptyList()
+        val files = saved.optJSONObject("files") ?: return emptyList()
+        val list = ArrayList<Chan>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val cid = o.optString("id"); if (cid.isEmpty()) continue
+            val tvgIds = strList(o.optJSONArray("tvgId")).map { it.lowercase() }
+            val urlHas = strList(o.optJSONArray("urlHas"))
+            val tz = o.optString("tz").ifEmpty { "America/Santiago" }
+            val grid = files.optJSONObject(cid)?.let { runCatching { parseGrid(it) }.getOrNull() } ?: continue
+            if (grid.isNotEmpty()) list.add(Chan(cid, tz, tvgIds, urlHas, grid))
+        }
+        return list
+    }
 
     private fun strList(a: org.json.JSONArray?): List<String> {
         if (a == null) return emptyList()

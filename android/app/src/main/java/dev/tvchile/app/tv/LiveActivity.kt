@@ -153,11 +153,13 @@ class LiveActivity : FragmentActivity() {
             buildChips(); show()
             // Guía EPG (archivos estáticos de la web, epg/): se carga aparte para no demorar los canales.
             // Al llegar, se refrescan las filas, el recuadro de arriba y la franja con AHORA / A CONTINUACIÓN.
+            // Primero la guía guardada en el equipo (al instante) y después la recién bajada, en silencio (1.9.98)
             lifecycleScope.launch {
-                Epg.ensure()
-                if (Epg.ready && !isFinishing) {
-                    list.adapter?.notifyDataSetChanged()
-                    shown.getOrNull(selected)?.let { paintHero(it, selected) }
+                Epg.ensure(this@LiveActivity) {
+                    if (Epg.ready && !isFinishing) {
+                        list.adapter?.notifyDataSetChanged()
+                        shown.getOrNull(selected)?.let { paintHero(it, selected) }
+                    }
                 }
             }
         }
