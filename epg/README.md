@@ -48,11 +48,14 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     están en mi.tv, GatoTV ni pantallazo; guia.zappingtv.com solo abre desde Chile y directv.cl pide CAPTCHA.
   - `zapping` (**Zapping**, OTT chileno, pedido del usuario 08-11). Usa el **API JSON `nowplaying`** (host
     charly.zappingtv.com): entrega por canal el programa anterior, el actual y los siguientes, con inicio/fin exactos,
-    título e imagen (ventana corta: **ahora + próximos**, no una parrilla de varios días). La lista de canales
-    (nombre, logo y la clave «image» con que nowplaying indexa) sale de `channelswithurl` (host alquinta…), sin
-    cuenta ni token. 2 pedidos por vuelta. Va **última** en `sources` (complemento): para los canales que ya trae otra
-    fuente dona la imagen del programa en curso; para los que ninguna otra tiene, llena AHORA / A CONTINUACIÓN
-    alrededor de la hora del build (se republica cada 3 h). **OJO — geo-bloqueo / por qué este método:** la guía web
+    título e imagen (ventana corta: **ahora + próximos**, no una parrilla de varios días), indexado por el «alias»
+    del canal (slug tipo `tvn`, `hbofamily`, `cnnchile`); vía cl-apig trae el lineup **chileno** (~180 canales). 1
+    pedido por vuelta. Va **última** en `sources` (complemento): para los canales que ya trae otra fuente dona la
+    imagen del programa en curso; para los que ninguna otra tiene (mucho cable: HBO, ESPN, CNN, Disney…), llena
+    AHORA / A CONTINUACIÓN alrededor de la hora del build (se republica cada 3 h). Los **nombres** salen del alias
+    (diccionario `NAMES` + `prettify`), porque la lista con nombres (`channelswithurl`) sin cuenta solo da el lineup
+    gratis de Ecuador; los nacionales se emparejan por `ALIAS` con su canal ya existente (y su nombre lo pone la
+    fuente principal). **OJO — geo-bloqueo / por qué este método:** la guía web
     `guia.zappingtv.com` (que sí trae ~30 h con descripción) BLOQUEA POR PAÍS y, peor, los frontales regionales
     (`cl/br/ec-apig.zappingtv.com`) devuelven **502** para ese host web (sirven el API JSON, no el sitio): confirmado
     en el build del 08-11, por eso NO se raspa su HTML. El API JSON SÍ se alcanza por esos frontales con

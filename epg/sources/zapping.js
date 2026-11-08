@@ -7,10 +7,13 @@
 //     NO se raspa el HTML de la guía: es inalcanzable desde GitHub Actions.
 //   - El API JSON `nowplaying` (host charly.zappingtv.com) SÍ se alcanza por los frontales regionales con
 //     `curl --connect-to` (conserva Host y SNI de charly; TLS validado; SIN cuenta ni token). Entrega, por
-//     canal, el programa anterior, el actual y los siguientes, con inicio/fin ABSOLUTOS, título e imagen.
-//     Es una ventana corta (ahora + próximos), no una parrilla de varios días.
-//   - La lista de canales con nombre/logo (host alquinta.zappingtv.com, `channelswithurl`) se pide igual por
-//     frontal regional (sin token). Da el nombre, el logo y la clave («image») con que `nowplaying` indexa.
+//     canal, el programa anterior, el actual y los siguientes, con inicio/fin ABSOLUTOS, título e imagen,
+//     indexado por el «alias» del canal (slug tipo `tvn`, `hbofamily`, `cnnchile`). Es una ventana corta
+//     (ahora + próximos), no una parrilla de varios días. Vía cl-apig entrega el lineup CHILENO (~180 canales).
+//   - La lista con nombres (host alquinta, `channelswithurl`) sin cuenta solo da el lineup GRATIS de Ecuador
+//     (9 canales, comprobado 08-11): NO sirve para los nombres chilenos. Por eso el nombre se arma del alias
+//     (diccionario `NAMES` para los reconocibles; el resto, `prettify`). Los nacionales igual se emparejan con
+//     su canal ya existente (ALIAS), así que su nombre lo pone la fuente principal.
 //
 // Método de los frontales regionales tomado de la implementación pública de referencia (SPxMM3R1/lista-m3u).
 //
@@ -38,11 +41,9 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 // Frontales regionales públicos de Zapping (sirven el API JSON). Chile primero (para el lineup chileno).
 const CONNECT_HOSTS = ['cl-apig.zappingtv.com', 'br-apig.zappingtv.com', 'ec-apig.zappingtv.com'];
 const NOWPLAYING_URL = 'https://charly.zappingtv.com/v3/webplayer/nowplaying';
-const CHANNELS_URL = 'https://alquinta.zappingtv.com/v31/webplayer/channelswithurl';
 const SKIP = /playboy|venus|private|hot ?go|sextreme|adult|xxx|penthouse|sexy/i;
 
 const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-const slugify = (s) => norm(s).replace(/\+/g, ' mas ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
 // --- Red: POST JSON por frontales regionales (y directo como último recurso) ---
 async function apiPost(url, body) {
@@ -117,64 +118,71 @@ export function gridFromCards(cards) {
   return grid;
 }
 
-// Nombre (normalizado) de un canal de Zapping → id EPG de un canal que ya trae otra fuente, para que
-// Zapping lo COMPLEMENTE en vez de duplicarlo. Los demás usan su propio slug.
-const ALIAS = {
-  'tvn': 'tvn', 'tvn hd': 'tvn', 'tvn chile': 'tvn', 'television nacional': 'tvn',
-  'mega': 'mega', 'mega hd': 'mega', 'megavision': 'mega',
-  'mega 2': 'mega2', 'mega2': 'mega2',
-  'chilevision': 'chv', 'chv': 'chv', 'chilevision hd': 'chv',
-  'canal 13': 'canal13', '13': 'canal13', 'canal 13 hd': 'canal13',
-  'tv+': 'tvmas', 'tv mas': 'tvmas', 'tvmas': 'tvmas',
-  '24 horas': '24horas', '24horas': '24horas', 'tvn 24 horas': '24horas',
-  't13': 't13', 't13 hd': 't13',
-  'tv chile': 'tvchile', 'tvchile': 'tvchile',
-  'biobio tv': 'biobiotv', 'bio bio tv': 'biobiotv',
-  'chv noticias': 'chvnoticias', 'chilevision noticias': 'chvnoticias',
-  'tv senado': 'tvsenado', 'senado': 'tvsenado',
-  'camara de diputados': 'cddtv',
-  '13c': '13c', '13 cable': '13c', 'canal 13c': '13c',
-  'meganoticias': 'meganoticias',
-  'dw': 'dw', 'dw espanol': 'dw', 'dw en espanol': 'dw',
-  'love nature': 'lovetheplanet', 'love the planet': 'lovetheplanet', 'lovenature': 'lovetheplanet',
+// La lista channelswithurl, sin cuenta, solo devuelve el lineup GRATIS de Ecuador (9 canales,
+// comprobado 08-11), inútil para los nombres de los ~180 canales chilenos de nowplaying. Así que el
+// nombre sale del propio alias: diccionario para los reconocibles y, el resto, armado del alias.
+const NAMES = {
+  '13cable': '13 Cable', a3cine: 'A3 Cine', a3int: 'Antena 3 Internacional', a3series: 'A3 Series',
+  aande: 'A&E', adultswim: 'Adult Swim', amcseries: 'AMC', animalplanet: 'Animal Planet',
+  arirang: 'Arirang', bbcnews: 'BBC News', cnnchile: 'CNN Chile', cnnespanol: 'CNN en Español',
+  cnni: 'CNN Internacional', comedy: 'Comedy Central', 'd-science': 'Discovery Science',
+  'd-theater': 'Discovery Theater', 'd-world1': 'Discovery World', discoverykids: 'Discovery Kids',
+  disneychannel: 'Disney Channel', disneyjr: 'Disney Junior', dreamworks: 'DreamWorks',
+  dwe: 'DW Español', elgourmet: 'elGourmet', espn2: 'ESPN 2', espn3: 'ESPN 3', espn4: 'ESPN 4',
+  europaeuropa: 'Europa Europa', filmandarts: 'Film & Arts', food: 'Food Network',
+  fr24es: 'France 24 Español', golf: 'Golf Channel', goldenplus: 'Golden Plus', hbo2: 'HBO 2',
+  hbofamily: 'HBO Family', hbomundi: 'HBO Mundi', hboplus: 'HBO Plus', hbopop: 'HBO Pop',
+  hbosignature: 'HBO Signature', hboxtreme: 'HBO Xtreme', holatv: '¡Hola! TV', homeandgarden: 'Home & Garden',
+  homeandhealth: 'Discovery Home & Health', investigation: 'Investigation Discovery', lared: 'La Red',
+  lasestrellas: 'Las Estrellas', lovenaturecl: 'Love Nature', nickjr: 'Nick Jr.', ntn24: 'NTN24',
+  nhk: 'NHK World', rec: 'REC TV', redbulltv: 'Red Bull TV', rt: 'RT', rtes: 'RT en Español',
+  sbt: 'SBT', senpaitv: 'Senpai TV', sonymovies: 'Sony Movies', syfy: 'Syfy', telefecl: 'Telefe',
+  tntnovelas: 'TNT Novelas', tntseries: 'TNT Series', tntsports3: 'TNT Sports 3', tntsportshd: 'TNT Sports',
+  travelxp: 'Travelxp', turbo: 'Discovery Turbo', tvbrasilint: 'TV Brasil', tvn3: 'TVN 3',
+  tvmas2: 'TV+ 2', tycsports: 'TyC Sports', universal: 'Universal TV', veplus: 'Ve Plus',
+  cdo: 'CDO', etc: 'ETC', tvu: 'TVU', ucv3: 'UCV 3', biobio: 'Bío Bío TV', camara: 'Cámara de Diputados',
+  meganoticias: 'Meganoticias', megatiempo: 'Mega Tiempo', megaficcion: 'Mega Ficción', mega4k: 'Mega 4K',
+  rec2: 'REC 2', nickelodeon: 'Nickelodeon', filmzone: 'FilmZone', zonalatinacl: 'Zona Latina',
+  aljazeeracl: 'Al Jazeera', espn5cl: 'ESPN 5', espn6cl: 'ESPN 6', espn7cl: 'ESPN 7',
+  espnpremiumcl: 'ESPN Premium', hbo2b: 'HBO 2', chvcontigocl: 'CHV Contigo', puranoticiacl: 'Pura Noticia',
+  lanuestracl: 'La Nuestra', 'music-chile': 'Zapping Music', kanaldedramacl: 'Kanal D Drama',
 };
-const epgIdFor = (chName, alias) => ALIAS[norm(chName)] || slugify(chName) || alias;
+// Acrónimos que van en MAYÚSCULA al armar un nombre del alias.
+const ACRON = new Set(['tv', 'hd', 'cnn', 'hbo', 'espn', 'tnt', 'amc', 'mtv', 'tlc', 'dw', 'rt', 'bbc', 'nhk', 'sbt', 'ntn24', 'cdo', 'rec', 'uc', 'ucv', 'vtv', 'isb', 'suc', 'etc', 'nba', 'id', 'cl']);
+// Nombre legible a partir del alias cuando no está en NAMES: quita el sufijo de país, separa los
+// números, separa un «tv»/«hd» pegado al final y pone cada palabra con mayúscula (acrónimos enteros).
+function prettify(alias) {
+  let a = alias.replace(/(?:cl|ec|br)$/, '').replace(/(tv|hd)$/, ' $1');
+  a = a.replace(/([a-z])(\d)/g, '$1 $2').replace(/(\d)([a-z])/g, '$1 $2');
+  const words = a.split(/[-_ ]+/).filter(Boolean);
+  const out = words.map((w) => (ACRON.has(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+  return out || alias;
+}
 
-// El «track» del m3u8 de un canal (ringeling…/v1/<track>/…): clave alterna con que nowplaying puede indexar.
-const trackOf = (url) => /\/v1\/([^/]+)\//.exec(url || '')?.[1] || null;
+// Nombre (normalizado) de un canal → id EPG de un canal que ya trae otra fuente, para que Zapping lo
+// COMPLEMENTE en vez de duplicarlo (emparejamiento por nombre).
+const ALIAS = {
+  tvn: 'tvn', 'tvn chile': 'tvn', 'television nacional': 'tvn',
+  mega: 'mega', megavision: 'mega', 'mega 2': 'mega2',
+  chilevision: 'chv', chv: 'chv', 'canal 13': 'canal13',
+  'tv+': 'tvmas', 'tv mas': 'tvmas', '24 horas': '24horas',
+  t13: 't13', 'tv chile': 'tvchile', 'bio bio tv': 'biobiotv', 'bío bío tv': 'biobiotv',
+  'chv noticias': 'chvnoticias', 'tv senado': 'tvsenado', 'camara de diputados': 'cddtv',
+  'cámara de diputados': 'cddtv', '13c': '13c', meganoticias: 'meganoticias',
+  dw: 'dw', 'dw español': 'dw', 'love nature': 'lovetheplanet',
+};
+// Algunos alias de Zapping que apuntan a un id ya existente (slug distinto al nombre).
+const ALIAS_BY_SLUG = { chilevision: 'chv', lared: 'la-red', rec: 'rec-tv' };
+// id EPG: por alias conocido, por nombre conocido, o el propio alias (slug limpio) como último.
+const epgIdFor = (alias, chName) => ALIAS_BY_SLUG[norm(alias)] || ALIAS[norm(chName)] || norm(alias);
 
 // --- Punto de entrada ---
 export async function fetchSource() {
-  // 1) Lista de canales (nombre, logo, clave «image»). Si falla, se sigue solo con lo que traiga nowplaying.
-  let list = null; let listVia = '';
-  try {
-    const r = await apiPost(CHANNELS_URL, 'token=&quality=auto&hevc=0&is3g=0&lowLatency=0');
-    list = r.json?.data && typeof r.json.data === 'object' ? Object.values(r.json.data) : null;
-    listVia = r.via;
-  } catch (e) {
-    console.log(`[epg] Zapping/diag: channelswithurl falló (${String(e.message).slice(0, 160)})`);
-  }
-
-  // Índice alias → { name, logo }. nowplaying indexa por «image» (principal) y a veces por el track (respaldo).
-  const byAlias = new Map();
-  if (list) {
-    for (const ch of list) {
-      const info = { name: String(ch.name || '').trim(), logo: ch.image ? `https://davinci.zappingtv.com/gato/media/62/canales/white/${ch.image}.png` : null, image: ch.image };
-      const track = trackOf(ch.url);
-      if (track && !byAlias.has(track)) byAlias.set(track, info);
-      if (ch.image) byAlias.set(ch.image, info); // «image» es único y gana
-    }
-    const sample = list.slice(0, 6).map((c) => `${c.name}[${c.image}]`).join(', ');
-    const looksEC = list.filter((c) => /ec$/i.test(c.image || '')).length;
-    console.log(`[epg] Zapping/diag: channelswithurl ${list.length} canales vía ${listVia} (${looksEC} con sufijo "ec"). Muestra: ${sample}`);
-  }
-
-  // 2) nowplaying: programación actual por alias.
   const r = await apiPost(NOWPLAYING_URL, 'data=');
   const schedule = r.json?.data?.schedule;
   if (!schedule || typeof schedule !== 'object') throw new Error('nowplaying sin schedule');
   const aliases = Object.keys(schedule);
-  console.log(`[epg] Zapping/diag: nowplaying ${aliases.length} canales vía ${r.via}. Muestra: ${aliases.slice(0, 10).join(', ')}`);
+  console.log(`[epg] Zapping/diag: nowplaying ${aliases.length} canales vía ${r.via}. Muestra: ${aliases.slice(0, 8).join(', ')}`);
 
   const channels = [];
   const usedId = new Set();
@@ -190,10 +198,9 @@ export async function fetchSource() {
     const grid = gridFromCards(cards);
     if (!Object.keys(grid).length) continue;
 
-    const info = byAlias.get(alias);
-    const chName = info?.name || alias.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    const chName = NAMES[alias] || prettify(alias);
     if (SKIP.test(chName) || SKIP.test(alias)) continue;
-    const cid = epgIdFor(chName, alias);
+    const cid = epgIdFor(alias, chName);
     if (!cid || usedId.has(cid)) continue;
     usedId.add(cid);
 
@@ -204,7 +211,6 @@ export async function fetchSource() {
       source: id,
       grid,
       tvgId: [...new Set([cid, cid.replace(/-/g, ''), alias, chName])],
-      ...(info?.logo ? { logo: info.logo } : {}),
     });
   }
 
