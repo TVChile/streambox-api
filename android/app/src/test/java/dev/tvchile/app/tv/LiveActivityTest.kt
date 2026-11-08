@@ -1,0 +1,63 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertFalse
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+// La pantalla En vivo de la TV abre, arranca el último canal guardado (sin esperar la lista) y se cierra sin errores.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@LooperMode(LooperMode.Mode.PAUSED)
+class LiveActivityTest {
+    private fun open(last: Api.Channel?) {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val e = ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear()
+        if (last != null) e.putInt("lastId", last.id).putString("lastCh", Api.channelJson(last))
+        e.commit()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
+        assertFalse(c.get().isFinishing)
+        c.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    // Reserva: se carga un canal en silencio y luego pasa a la pantalla (como al hacer zapping), y de nuevo otro
+    @Test fun reservaPasaAPrincipal() {
+        val a = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)
+        val b = Api.Channel(2, "B", "Nacionales", "https://example.com/b.m3u8", null)
+        val d = Api.Channel(3, "C", "Nacionales", "https://example.com/c.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 1).putString("lastCh", Api.channelJson(a)).commit()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get()
+        val loop = shadowOf(Looper.getMainLooper())
+        fun call(name: String, vararg args: Any) {
+            val m = LiveActivity::class.java.declaredMethods.first { it.name == name && it.parameterCount == args.size }
+            m.isAccessible = true; m.invoke(act, *args)
+        }
+        fun field(name: String): Any? = LiveActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(act)
+        for (next in listOf(b, d)) {
+            LiveActivity::class.java.getDeclaredField("preloadPending").apply { isAccessible = true }.set(act, next)
+            call("startStandby", next, true)
+            loop.idleFor(java.time.Duration.ofSeconds(2))
+            org.junit.Assert.assertNotNull("la reserva no se armó", field("standby"))
+            call("play", next, false)
+            loop.idleFor(java.time.Duration.ofSeconds(2))
+            org.junit.Assert.assertNull("la reserva no pasó a principal", field("standby"))
+        }
+        assertFalse(act.isFinishing)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    @Test fun sinCanalGuardado() = open(null)
+    @Test fun conCanalNormal() = open(Api.Channel(7, "Prueba", "Nacionales", "https://example.com/live.m3u8", null))
+    @Test fun conCanalMega() = open(Api.Channel(8, "Mega 2", "Nacionales", "mega:631a1d95d3d77c082535e614", null))
+}

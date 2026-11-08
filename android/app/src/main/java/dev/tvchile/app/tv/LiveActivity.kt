@@ -324,7 +324,7 @@ class LiveActivity : FragmentActivity() {
         // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
         // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26).
         // En reserva se frena a ~4 s (gate); al pasar a principal vuelve al búfer grande de siempre
-        val gate = GatedLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50000, 50000, 1000, 2000).build())
+        val gate = GatedLoadControl(50000, 50000, 1000, 2000)
         val p = ExoPlayer.Builder(this, LiveRenderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(dev.tvchile.app.tv.LiveErrorPolicy()).setDrmSessionManagerProvider(LiveDrm.provider(http)))
             .setLoadControl(gate)

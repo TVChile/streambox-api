@@ -9,6 +9,7 @@ plugins {
 val signing = Properties().apply { file("../keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
 
 android {
+    testOptions { unitTests { isIncludeAndroidResources = true; isReturnDefaultValues = true } }
     namespace = "dev.tvchile.app"
     compileSdk = 35
 
@@ -16,8 +17,8 @@ android {
         applicationId = "cl.tvchile" // 1.9.29+: nombre interno nuevo (pedido del usuario): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 155
-        versionName = "1.9.115"
+        versionCode = 156
+        versionName = "1.9.116"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
     }
@@ -61,6 +62,13 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-exoplayer-dash:$media3") // canales .mpd (DASH), con o sin DRM (1.9.85)
     implementation("androidx.media3:media3-ui:$media3")
+    // Pruebas del reproductor en la computadora (Robolectric), sin equipo: ./gradlew testReleaseUnitTest
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.media3:media3-test-utils:$media3")
+    testImplementation("androidx.media3:media3-test-utils-robolectric:$media3")
+    testRuntimeOnly("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
@@ -73,4 +81,9 @@ dependencies {
     implementation("org.libtorrent4j:libtorrent4j:$libtorrent")
     implementation("org.libtorrent4j:libtorrent4j-android-arm64:$libtorrent")
     implementation("org.libtorrent4j:libtorrent4j-android-arm:$libtorrent")
+}
+
+// Pruebas con Robolectric sin internet (si su descargador no puede bajar Android): -ProboDir=<carpeta con el jar>
+tasks.withType<Test>().configureEach {
+    (project.findProperty("roboDir") as String?)?.let { systemProperty("robolectric.offline", "true"); systemProperty("robolectric.dependency.dir", it) }
 }
