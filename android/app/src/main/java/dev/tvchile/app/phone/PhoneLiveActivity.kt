@@ -129,7 +129,7 @@ class PhoneLiveActivity : ComponentActivity() {
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(dev.tvchile.app.tv.LiveErrorPolicy()).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
             // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
             .setLoadControl(DefaultLoadControl.Builder()

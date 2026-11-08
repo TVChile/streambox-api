@@ -46,11 +46,20 @@ import org.json.JSONObject
 // del video al pedir la lista/segmentos, así que esto solo reproduce desde Chile (en casa). Son 2 peticiones chicas:
 // casi instantáneo. El enlace se reusa 1 h; si el token vence (en vivo), ExoPlayer falla y se pide otro al instante.
 //
+// MÁS RÁPIDO (1.9.112, pedido del usuario: «que Mega 2 cargue lo más rápido posible»):
+//   - La `serverKey` NO es de un solo uso (comprobado el 08-11: la misma sirvió varias veces y la página viene de un
+//     caché de mega.cl): se guarda en el equipo y se va directo a la API del token (se ahorra bajar la página, ~1 s).
+//     Si la API la rechaza, se baja la página y se saca una nueva (una vez).
+//   - Mientras se pide el token, se abre por adelantado la conexión con mdstrm.com (el reproductor la reusa: sin
+//     esperar el saludo TLS al empezar).
+//   - Al abrir la app, si hay un enlace guardado de hace menos de 6 h, se prueba (1 petición chica a la lista) A LA
+//     VEZ que se saca uno nuevo: gana el primero que sirva. Si el token viejo sigue vivo, el canal parte al instante.
 // RESPALDO: si el camino rápido falla (Mega cambió el serverKey, la API o los parámetros del m3u8), se cae a la
 // ventana web escondida que carga la página entera de mega.cl y atrapa el m3u8 (lo validado en la 1.9.59).
 //
-// Consumo (REGLA 1): 0 en el Worker. Por enlace nuevo, 2 peticiones chicas (la página ~130 KB y la API); 0 mientras
-// se reusa. No usa cuentas ni reproducciones.
+// Consumo (REGLA 1): 0 en el Worker. Por enlace nuevo, 1 petición a la API (2 si hay que bajar la página por una
+// serverKey nueva) + 1 chica para abrir la conexión con mdstrm.com; al abrir la app con un enlace de < 6 h, 1 más para
+// probarlo. 0 mientras se reusa. No usa cuentas ni reproducciones.
 object Mega {
     const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
         "Chrome/124.0.0.0 Safari/537.36"
@@ -58,6 +67,8 @@ object Mega {
     private const val TIMEOUT_MS = 35_000L
     private const val REUSE_MS = 60 * 60_000L
     private const val DISK_MS = 90_000L // reabrir la app en menos de 1,5 min reusa el último enlace de Mega al instante
+    private const val PROBE_MS = 6 * 60 * 60_000L // enlace guardado de menos de 6 h: se prueba a la vez que se saca otro
+    private const val KEY_MS = 12 * 60 * 60_000L // serverKey guardada: se usa hasta 12 h (si la API la rechaza, otra)
 
     private val PAGES = mapOf(
         "631a1d95d3d77c082535e614" to "https://www.mega.cl/senal-en-vivo/senal-mega-2/",
@@ -101,13 +112,74 @@ object Mega {
             // "Primera vez" de la sesión: si quedó un enlace guardado en el equipo y es reciente, se usa YA (reabrir la
             // app es instantáneo). Si el token ya venció, ExoPlayer falla y se saca uno fresco solo (megaRetry)
             diskGood(a, id)?.let { keep(id, it); return it }
+            // Enlace guardado más viejo (hasta 6 h): se prueba mientras se saca uno nuevo; gana el primero que sirva
+            diskOld(a, id)?.let { old ->
+                val fresh0 = start(a, id)
+                val probe = scope.async(Dispatchers.IO) { if (probeOk(old)) old else null }
+                while (true) {
+                    if (probe.isCompleted) probe.await()?.let { keep(id, it); return it }
+                    if (fresh0.isCompleted) {
+                        fresh0.await()?.let { return it }
+                        return probe.await()?.also { keep(id, it) } // el nuevo falló: queda el viejo si sirve
+                    }
+                    delay(25)
+                }
+            }
         }
         return start(a, id).await()
+    }
+
+    // ¿La lista maestra con ese token responde? (1 petición chica a mdstrm.com; además deja abierta la conexión que
+    // después reusa el reproductor). Tope 2,5 s: si tarda, gana el enlace nuevo.
+    private fun probeOk(url: String): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 2500; readTimeout = 2500; instanceFollowRedirects = true
+                setRequestProperty("User-Agent", UA); setRequestProperty("Referer", REFERER)
+            }
+            if (conn.responseCode != 200) return false
+            val head = ByteArray(16)
+            val n = conn.inputStream.read(head)
+            n > 0 && String(head, 0, n).startsWith("#EXTM3U")
+        } catch (_: Exception) { false } finally { conn?.disconnect() }
+    }
+
+    // Abre la conexión con mdstrm.com por adelantado (el reproductor la reusa del mismo pool del sistema: se ahorra el
+    // saludo TLS). Sin token responde un error corto; no se usa la respuesta.
+    private fun preconnect(id: String) {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL("https://mdstrm.com/live-stream-playlist/$id.m3u8").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4000; readTimeout = 4000
+                setRequestProperty("User-Agent", UA); setRequestProperty("Referer", REFERER)
+            }
+            val code = conn.responseCode
+            (if (code < 400) conn.inputStream else conn.errorStream)?.use { it.readBytes() } // leída entera: vuelve al pool
+        } catch (_: Exception) {} finally { conn?.disconnect() }
     }
 
     private fun prefs(c: Context) = c.getSharedPreferences("mega", Context.MODE_PRIVATE)
     private fun persist(c: Context, id: String, url: String) {
         runCatching { prefs(c).edit().putString("u_$id", url).putLong("t_$id", System.currentTimeMillis()).apply() }
+    }
+    private fun diskOld(c: Context, id: String): String? {
+        val p = prefs(c)
+        val u = p.getString("u_$id", null) ?: return null
+        return if (System.currentTimeMillis() - p.getLong("t_$id", 0L) < PROBE_MS) u else null
+    }
+    @Volatile private var appCtx: Context? = null
+    private fun savedKey(id: String): String? {
+        val p = appCtx?.let { prefs(it) } ?: return null
+        val k = p.getString("k_$id", null) ?: return null
+        return if (System.currentTimeMillis() - p.getLong("kt_$id", 0L) < KEY_MS) k else null
+    }
+    private fun saveKey(id: String, key: String?) {
+        val p = appCtx?.let { prefs(it) } ?: return
+        runCatching {
+            if (key == null) p.edit().remove("k_$id").remove("kt_$id").apply()
+            else p.edit().putString("k_$id", key).putLong("kt_$id", System.currentTimeMillis()).apply()
+        }
     }
     private fun diskGood(c: Context, id: String): String? {
         val p = prefs(c)
@@ -117,6 +189,7 @@ object Mega {
 
     @Synchronized private fun start(a: Activity, id: String): Deferred<String?> {
         inflight[id]?.takeIf { it.isActive }?.let { return it }
+        appCtx = a.applicationContext
         val d = scope.async {
             // 1) Camino rápido por HTTP (casi instantáneo). 2) Si falla, la ventana web (respaldo)
             val u = withContext(Dispatchers.IO) { runCatching { resolveHttp(id) }.getOrNull() }
@@ -131,17 +204,28 @@ object Mega {
 
     // --------- Camino rápido: como el reproductor de mega.cl, pero sin abrir video ---------
     private fun resolveHttp(id: String): String? {
-        val page = PAGES[id] ?: DEFAULT_PAGE
-        val key = fetchServerKey(page)?.takeIf { it.isNotBlank() } ?: return null
-        val api = "https://api.mega.cl/api/v1/mdstrm?id=${enc(id)}&ua=${enc(UA)}&type=live" +
-            "&process=access_token&key=${enc(key)}"
-        val res = httpGet(api, mapOf("Referer" to "https://www.mega.cl/", "Origin" to "https://www.mega.cl")) ?: return null
-        val token = runCatching { JSONObject(res).optString("access_token") }.getOrNull()?.takeIf { it.isNotBlank() }
-            ?: return null
+        // Conexión con mdstrm.com abriéndose mientras se pide el token (hilo aparte, no se espera)
+        Thread { preconnect(id) }.start()
+        // 1.º con la serverKey guardada (sin bajar la página); si no hay o la API la rechaza, una fresca de la página
+        var token = savedKey(id)?.let { tokenFor(id, it) }
+        if (token == null) {
+            val key = fetchServerKey(PAGES[id] ?: DEFAULT_PAGE)?.takeIf { it.isNotBlank() } ?: run { saveKey(id, null); return null }
+            token = tokenFor(id, key)
+            saveKey(id, if (token != null) key else null)
+            if (token == null) return null
+        }
         // m3u8 maestro con el token (los mismos parámetros fijos que manda el reproductor de Mega). El CDN comprueba
         // el país aquí: desde Chile responde la lista; desde fuera, 403 GEO (ahí ExoPlayer falla y se avisa)
         return "https://mdstrm.com/live-stream-playlist/$id.m3u8?an=site-mega&at=web-app&av=v7.1.8" +
             "&ref=${enc("https://www.mega.cl/")}&without_cookies=false&dnt=true&access_token=${enc(token)}"
+    }
+
+    // access_token de la API de mega.cl con esa serverKey, o null si la rechaza
+    private fun tokenFor(id: String, key: String): String? {
+        val api = "https://api.mega.cl/api/v1/mdstrm?id=${enc(id)}&ua=${enc(UA)}&type=live" +
+            "&process=access_token&key=${enc(key)}"
+        val res = httpGet(api, mapOf("Referer" to "https://www.mega.cl/", "Origin" to "https://www.mega.cl")) ?: return null
+        return runCatching { JSONObject(res).optString("access_token") }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
