@@ -127,7 +127,20 @@ class LiveActivity : FragmentActivity() {
             val target = list.findViewHolderForAdapterPosition(selected)?.itemView
             if (target != null && target !== new) target.post { target.requestFocus() }
         }
+        // Último canal: empieza a sonar YA con lo guardado en el equipo, sin esperar la lista de la API (1.9.113)
+        Api.channelFrom(prefs.getString("lastCh", null))?.let { play(it) }
         load()
+    }
+
+    // Llegó la lista: si el canal que ya suena es el mismo (arrancado con lo guardado), solo se toma su versión al
+    // día (nombre, logo, imagen…) sin cortarlo; si no, se reproduce el de la lista
+    private fun playOrAdopt(ch: Api.Channel) {
+        val cur = playing
+        if (cur != null && Api.samePlayback(cur, ch)) {
+            playing = ch
+            prefs.edit().putString("lastCh", Api.channelJson(ch)).apply()
+            refreshRows()
+        } else play(ch)
     }
 
     private fun load() {
@@ -151,7 +164,7 @@ class LiveActivity : FragmentActivity() {
                 return@launch
             }
             val last = prefs.getInt("lastId", -1)
-            play(all.firstOrNull { it.id == last } ?: all[0])
+            playOrAdopt(all.firstOrNull { it.id == last } ?: all[0])
             buildChips(); show()
             // Guía EPG (archivos estáticos de la web, epg/): se carga aparte para no demorar los canales.
             // Al llegar, se refrescan las filas, el recuadro de arriba y la franja con AHORA / A CONTINUACIÓN.
@@ -344,7 +357,7 @@ class LiveActivity : FragmentActivity() {
         val again = playing === ch
         playing = ch
         if (!again) megaRetries.clear()
-        prefs.edit().putInt("lastId", ch.id).apply()
+        prefs.edit().putInt("lastId", ch.id).putString("lastCh", Api.channelJson(ch)).apply()
         rememberRecent(ch)
         findViewById<View>(R.id.liveStatus).visibility = View.GONE
         val p = ensurePlayer()
@@ -366,7 +379,7 @@ class LiveActivity : FragmentActivity() {
             if (LiveWarm.pending(m3u8)) p.stop()
             megaJob = lifecycleScope.launch {
                 val u = LiveWarm.take(m3u8)
-                if (playing !== ch || isFinishing) return@launch
+                if (playing?.id != ch.id || isFinishing) return@launch
                 warmFor = if (u != null) ch.id else null
                 start(p, u ?: m3u8, LiveResolve.UA, hdr)
             }
@@ -380,7 +393,7 @@ class LiveActivity : FragmentActivity() {
             megaJob = lifecycleScope.launch {
                 val u = if (Mega.isMega(ch.url)) Mega.resolve(this@LiveActivity, Mega.idOf(ch.url), fresh)
                         else LiveResolve.resolve(this@LiveActivity, LiveResolve.pageOf(ch.url), fresh)
-                if (playing !== ch || isFinishing) return@launch
+                if (playing?.id != ch.id || isFinishing) return@launch
                 if (u == null) {
                     val msg = if (Mega.isMega(ch.url)) "No se pudo abrir ${ch.name} (solo se ve desde Chile). Elige otro."
                               else "No se pudo abrir ${ch.name}. Elige otro."

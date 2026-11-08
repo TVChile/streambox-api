@@ -52,8 +52,10 @@ import org.json.JSONObject
 //     Si la API la rechaza, se baja la página y se saca una nueva (una vez).
 //   - Mientras se pide el token, se abre por adelantado la conexión con mdstrm.com (el reproductor la reusa: sin
 //     esperar el saludo TLS al empezar).
-//   - Al abrir la app, si hay un enlace guardado de hace menos de 6 h, se prueba (1 petición chica a la lista) A LA
-//     VEZ que se saca uno nuevo: gana el primero que sirva. Si el token viejo sigue vivo, el canal parte al instante.
+//   - Enlace guardado (en memoria o en el equipo) de menos de 2 min: se usa sin más. Más viejo (hasta 6 h): se prueba
+//     (1 petición chica a la lista) A LA VEZ que se saca uno nuevo; gana el primero que sirva, y el nuevo queda listo de
+//     fondo: si el viejo vence a mitad, el reproductor lo toma al instante (1.9.113).
+//   - Al marcar Mega en la guía, si el enlace tiene más de 2 min se saca otro de fondo (al apretar OK está fresco).
 // RESPALDO: si el camino rápido falla (Mega cambió el serverKey, la API o los parámetros del m3u8), se cae a la
 // ventana web escondida que carga la página entera de mega.cl y atrapa el m3u8 (lo validado en la 1.9.59).
 //
@@ -66,9 +68,9 @@ object Mega {
     const val REFERER = "https://mdstrm.com/"
     private const val TIMEOUT_MS = 35_000L
     private const val REUSE_MS = 60 * 60_000L
-    private const val DISK_MS = 90_000L // reabrir la app en menos de 1,5 min reusa el último enlace de Mega al instante
+    private const val FRESH_MS = 2 * 60_000L // enlace de menos de 2 min: se usa sin probarlo
     private const val PROBE_MS = 6 * 60 * 60_000L // enlace guardado de menos de 6 h: se prueba a la vez que se saca otro
-    private const val KEY_MS = 12 * 60 * 60_000L // serverKey guardada: se usa hasta 12 h (si la API la rechaza, otra)
+    private const val KEY_MS = 8 * 60_000L // serverKey: se usa hasta 8 min de edad (comprobado ≥ 8,5 min; si la API la rechaza, otra)
 
     private val PAGES = mapOf(
         "631a1d95d3d77c082535e614" to "https://www.mega.cl/senal-en-vivo/senal-mega-2/",
@@ -95,38 +97,65 @@ object Mega {
         return if (SystemClock.elapsedRealtime() - h.at < REUSE_MS) h.url else { cache.remove(id); null }
     }
 
-    @Synchronized private fun keep(id: String, url: String) { cache[id] = Hit(url, SystemClock.elapsedRealtime()) }
+    @Synchronized private fun keep(id: String, url: String, age: Long = 0L) {
+        // No pisar un enlace más nuevo con uno viejo
+        val cur = cache[id]
+        val at = SystemClock.elapsedRealtime() - age
+        if (cur != null && cur.at > at && cur.url != url) return
+        cache[id] = Hit(url, at)
+    }
 
-    // Saca el enlace en segundo plano (la guía, cuando el canal de Mega queda marcado). No hace nada si ya está.
+    // Saca el enlace en segundo plano (al abrir En vivo y cuando el canal de Mega queda marcado en la guía). Si ya hay
+    // uno de hace menos de 2 min no hace nada; si es más viejo, saca uno nuevo (así al apretar OK está fresco).
     fun prefetch(a: Activity, id: String) {
-        if (cached(id) != null) return
+        val h = synchronized(this) { cache[id] }
+        if (h != null && SystemClock.elapsedRealtime() - h.at < FRESH_MS) return
         start(a, id)
     }
 
+    // Último enlace entregado al reproductor por canal: si falla (fresh), no se vuelve a entregar ese
+    private val given = HashMap<String, String>()
+
     // El m3u8 con token de la transmisión, o null si no se pudo (sin internet, Mega cambió todo…).
     suspend fun resolve(a: Activity, id: String, fresh: Boolean = false): String? {
+        val u = resolve0(a, id, fresh)
+        synchronized(this) { if (u != null) given[id] = u }
+        return u
+    }
+
+    private suspend fun resolve0(a: Activity, id: String, fresh: Boolean): String? {
         if (fresh) {
-            forget(id)
-        } else {
-            cached(id)?.let { return it }
-            // "Primera vez" de la sesión: si quedó un enlace guardado en el equipo y es reciente, se usa YA (reabrir la
-            // app es instantáneo). Si el token ya venció, ExoPlayer falla y se saca uno fresco solo (megaRetry)
-            diskGood(a, id)?.let { keep(id, it); return it }
-            // Enlace guardado más viejo (hasta 6 h): se prueba mientras se saca uno nuevo; gana el primero que sirva
-            diskOld(a, id)?.let { old ->
-                val fresh0 = start(a, id)
-                val probe = scope.async(Dispatchers.IO) { if (probeOk(old)) old else null }
-                while (true) {
-                    if (probe.isCompleted) probe.await()?.let { keep(id, it); return it }
-                    if (fresh0.isCompleted) {
-                        fresh0.await()?.let { return it }
-                        return probe.await()?.also { keep(id, it) } // el nuevo falló: queda el viejo si sirve
-                    }
-                    delay(25)
-                }
+            // El que falló fue el último entregado. Si ya hay otro más nuevo (sacado de fondo mientras se usaba el
+            // viejo, ver abajo), se usa ESE al instante; si se está sacando, se espera; si no, se saca uno nuevo
+            synchronized(this) {
+                val h = cache[id]
+                if (h != null && h.url != given[id]) return h.url
+                cache.remove(id)
             }
+            return start(a, id).await()
         }
-        return start(a, id).await()
+        // Enlace en memoria o en el equipo
+        val memHit = synchronized(this) { cache[id] }
+        val memAge = memHit?.let { SystemClock.elapsedRealtime() - it.at }
+        val (old, age) = when {
+            memHit != null && memAge!! < REUSE_MS -> memHit.url to memAge
+            else -> diskOld(a, id) ?: (null to Long.MAX_VALUE)
+        }
+        if (old == null) return start(a, id).await()
+        // Recién sacado (< 2 min): se usa ya, sin probar nada
+        if (age < FRESH_MS) { keep(id, old, age); return old }
+        // Más viejo: se prueba (1 petición chica a la lista) A LA VEZ que se saca uno nuevo; gana el primero que
+        // sirva. Si gana el viejo, el nuevo igual termina de fondo y queda listo por si el viejo vence a mitad.
+        val fresh0 = start(a, id)
+        val probe = scope.async(Dispatchers.IO) { if (probeOk(old)) old else null }
+        while (true) {
+            if (probe.isCompleted) probe.await()?.let { if (cached(id) == null) keep(id, it, age); return it }
+            if (fresh0.isCompleted) {
+                fresh0.await()?.let { return it }
+                return probe.await()?.also { keep(id, it, age) } // el nuevo falló: queda el viejo si sirve
+            }
+            delay(20)
+        }
     }
 
     // ¿La lista maestra con ese token responde? (1 petición chica a mdstrm.com; además deja abierta la conexión que
@@ -163,16 +192,20 @@ object Mega {
     private fun persist(c: Context, id: String, url: String) {
         runCatching { prefs(c).edit().putString("u_$id", url).putLong("t_$id", System.currentTimeMillis()).apply() }
     }
-    private fun diskOld(c: Context, id: String): String? {
+    private fun diskOld(c: Context, id: String): Pair<String, Long>? {
         val p = prefs(c)
         val u = p.getString("u_$id", null) ?: return null
-        return if (System.currentTimeMillis() - p.getLong("t_$id", 0L) < PROBE_MS) u else null
+        val age = System.currentTimeMillis() - p.getLong("t_$id", 0L)
+        return if (age in 0 until PROBE_MS) u to age else null
     }
     @Volatile private var appCtx: Context? = null
     private fun savedKey(id: String): String? {
         val p = appCtx?.let { prefs(it) } ?: return null
         val k = p.getString("k_$id", null) ?: return null
-        return if (System.currentTimeMillis() - p.getLong("kt_$id", 0L) < KEY_MS) k else null
+        // La llave termina en la hora en que mega.cl la creó (segundos): su edad real (la página viene de un caché,
+        // puede llegar ya con minutos). Si no se puede leer, la hora en que se guardó
+        val born = Regex("(\\d{10})$").find(k)?.groupValues?.get(1)?.toLongOrNull()?.times(1000) ?: p.getLong("kt_$id", 0L)
+        return if (System.currentTimeMillis() - born < KEY_MS) k else null
     }
     private fun saveKey(id: String, key: String?) {
         val p = appCtx?.let { prefs(it) } ?: return
@@ -180,11 +213,6 @@ object Mega {
             if (key == null) p.edit().remove("k_$id").remove("kt_$id").apply()
             else p.edit().putString("k_$id", key).putLong("kt_$id", System.currentTimeMillis()).apply()
         }
-    }
-    private fun diskGood(c: Context, id: String): String? {
-        val p = prefs(c)
-        val u = p.getString("u_$id", null) ?: return null
-        return if (System.currentTimeMillis() - p.getLong("t_$id", 0L) < DISK_MS) u else null
     }
 
     @Synchronized private fun start(a: Activity, id: String): Deferred<String?> {

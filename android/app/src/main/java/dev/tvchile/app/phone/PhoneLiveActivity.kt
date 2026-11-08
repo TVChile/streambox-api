@@ -89,6 +89,8 @@ class PhoneLiveActivity : ComponentActivity() {
         prefs.getString("pageLast", null)?.let { LiveResolve.prefetch(this, it) }
         // Último canal page: (TeleClásica): abrir ya su sesión, en paralelo a cargar la lista (LiveWarm, 1.9.96)
         prefs.getString("warmPage", null)?.let { pg -> LiveResolve.known(this, pg)?.let { LiveWarm.warm(it, LiveResolve.UA, LiveResolve.headers(pg)) } }
+        // Último canal: empieza a sonar YA con lo guardado en el equipo, sin esperar la lista de la API (1.9.113)
+        Api.channelFrom(prefs.getString("lastCh", null))?.let { play(it) }
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneLiveActivity)
             all = try { Api.live() } catch (e: Exception) { emptyList() }
@@ -109,7 +111,7 @@ class PhoneLiveActivity : ComponentActivity() {
             }
             val last = prefs.getInt("lastId", -1)
             buildChips()
-            play(all.firstOrNull { it.id == last } ?: all[0])
+            playOrAdopt(all.firstOrNull { it.id == last } ?: all[0])
             show()
             // Guía EPG (archivos estáticos de la web): aparte para no demorar los canales; al llegar, se repinta
             // Primero la guía guardada en el equipo (al instante) y después la recién bajada, en silencio (1.9.98)
@@ -166,10 +168,23 @@ class PhoneLiveActivity : ComponentActivity() {
             }
     }
 
+    // Llegó la lista: si el canal que ya suena es el mismo (arrancado con lo guardado), solo se toma su versión al
+    // día sin cortarlo; si no, se reproduce el de la lista
+    private fun playOrAdopt(ch: Api.Channel) {
+        val cur = playing
+        if (cur != null && Api.samePlayback(cur, ch)) {
+            playing = ch
+            prefs.edit().putString("lastCh", Api.channelJson(ch)).apply()
+            findViewById<TextView>(R.id.videoName).text = ch.name
+            setHero(ch)
+            for ((c, v) in rows) paint(v, c.id == ch.id)
+        } else play(ch)
+    }
+
     private fun play(ch: Api.Channel, fresh: Boolean = false) {
         if (playing !== ch) megaRetries.clear()
         playing = ch
-        prefs.edit().putInt("lastId", ch.id).apply()
+        prefs.edit().putInt("lastId", ch.id).putString("lastCh", Api.channelJson(ch)).apply()
         findViewById<View>(R.id.videoMsg).visibility = View.GONE
         findViewById<TextView>(R.id.videoName).text = ch.name
         // Logo blanco del canal (subido en /tv): al lado de "EN VIVO", en vez del nombre; sin logo, el nombre como antes
@@ -206,7 +221,7 @@ class PhoneLiveActivity : ComponentActivity() {
             if (LiveWarm.pending(m3u8)) p.stop()
             megaJob = lifecycleScope.launch {
                 val u = LiveWarm.take(m3u8)
-                if (playing !== ch || isFinishing) return@launch
+                if (playing?.id != ch.id || isFinishing) return@launch
                 warmFor = if (u != null) ch.id else null
                 start(p, u ?: m3u8, LiveResolve.UA, hdr)
             }
@@ -220,7 +235,7 @@ class PhoneLiveActivity : ComponentActivity() {
             megaJob = lifecycleScope.launch {
                 val u = if (Mega.isMega(ch.url)) Mega.resolve(this@PhoneLiveActivity, Mega.idOf(ch.url), fresh)
                         else LiveResolve.resolve(this@PhoneLiveActivity, LiveResolve.pageOf(ch.url), fresh)
-                if (playing !== ch || isFinishing) return@launch
+                if (playing?.id != ch.id || isFinishing) return@launch
                 if (u == null) {
                     findViewById<View>(R.id.videoLoading).visibility = View.GONE
                     val msg = if (Mega.isMega(ch.url)) "No se pudo abrir ${ch.name}\n(solo se ve desde Chile)." else "No se pudo abrir ${ch.name}."

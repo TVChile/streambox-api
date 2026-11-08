@@ -19,6 +19,24 @@ object Api {
 
     data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?)
     data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0, val drm: JSONObject? = null, val tvgId: String? = null, val logoFlat: Boolean = false, val whiteLogo: String? = null, val whiteLogoScale: Int = 100)
+    // Último canal en vivo guardado en el equipo (1.9.113): al abrir la app empieza a sonar YA, sin esperar la lista
+    fun channelJson(c: Channel): String = JSONObject().apply {
+        put("id", c.id); put("name", c.name); put("category", c.category); put("url", c.url)
+        c.logo?.let { put("logo", it) }; c.image?.let { put("image", it) }; c.description?.let { put("description", it) }
+        c.resolved?.let { put("resolved", it) }; put("resolvedAt", c.resolvedAt); c.drm?.let { put("drm", it) }
+        c.tvgId?.let { put("tvgId", it) }; put("logoFlat", c.logoFlat); c.whiteLogo?.let { put("whiteLogo", it) }
+        put("whiteLogoScale", c.whiteLogoScale)
+    }.toString()
+    fun channelFrom(s: String?): Channel? = runCatching {
+        val o = JSONObject(s ?: return null)
+        fun str(k: String) = o.optString(k).takeIf { o.has(k) && it.isNotEmpty() }
+        Channel(o.getInt("id"), o.getString("name"), o.optString("category", "General"), o.getString("url").ifEmpty { return null },
+            str("logo"), str("image"), str("description"), str("resolved"), o.optLong("resolvedAt"), o.optJSONObject("drm"),
+            str("tvgId"), o.optBoolean("logoFlat"), str("whiteLogo"), o.optInt("whiteLogoScale", 100))
+    }.getOrNull()
+    // ¿Es el mismo canal para el reproductor? (misma dirección y DRM: no hace falta volver a empezarlo)
+    fun samePlayback(a: Channel, b: Channel) = a.id == b.id && a.url == b.url && a.drm?.toString() == b.drm?.toString()
+
     data class Row(val title: String, val items: List<Item>)
     data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?)
     data class Season(val number: Int, val episodes: List<Episode>)
@@ -35,6 +53,16 @@ object Api {
         val prefs = ctx.getSharedPreferences("tv", Context.MODE_PRIVATE)
         base = prefs.getString("apiBase", "") ?: ""
         key = prefs.getString("apiKey", "") ?: ""
+        // Con la configuración guardada se sigue YA (1.9.113: abrir la app sin esperar a bajar config.js); se
+        // refresca por detrás por si cambió (la próxima petición ya usa la nueva)
+        if (base.isNotEmpty() && key.isNotEmpty()) {
+            Thread { runCatching { refreshConfig(prefs) } }.start()
+            return@withContext
+        }
+        refreshConfig(prefs)
+    }
+
+    private fun refreshConfig(prefs: android.content.SharedPreferences) {
         try {
             val cfg = get(WEB_URL.trimEnd('/') + "/config.js")
             val b = Regex("API_BASE\\s*=\\s*\"([^\"]*)\"").find(cfg)?.groupValues?.get(1)
