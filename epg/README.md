@@ -57,6 +57,12 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
   pantallazo (su logo "fallback", también con el nombre del programa: se compara la cabecera de cada imagen
   con la del logo) y Tivify (la genérica del canal, `/canales/generic_…`). Lo que falte (imagen o
   descripción) lo completa el respaldo, primero el mismo día y si no el mismo programa en otro día.
+- **Imágenes genéricas: último recurso** (pedido del usuario, 08-11). Una imagen puesta a programas que no tienen nada
+  que ver (p. ej. el rollo de cine `?epg_img=imgcine` que pantallazo pone a toda película de Canal 13, o las
+  `fallback_…` de mi.tv) se marca `weak` en `build.js` (`markGeneric`; mi.tv las marca solo). No se quita: si
+  ninguna fuente trae otra, se usa; pero si otra fuente trae una del programa (p. ej. el póster de EPGCL), gana esa,
+  aunque venga de una fuente de respaldo. Las series que repiten imagen con el capítulo en el título («FBI • …»,
+  «9-1-1 • …») no cuentan como genéricas.
 - `channels.json` — qué fuentes están activas (`sources`, en orden de prioridad) y cómo emparejar cada canal de la guía con
   los canales de `/tv` (`match`: por `tvgId` o por `urlHas`, un trozo de la dirección del canal).
 - `build.js` — corre todas las fuentes, calcula la hora de **fin** de cada programa (el inicio del

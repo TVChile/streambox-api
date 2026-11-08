@@ -74,10 +74,12 @@ async function fetchDay(ch, day, offset) {
     const sub = decode(/class="sub-title">([\s\S]*?)<\/span>/.exec(li)?.[1]);
     const syn = decode(/class="synopsis">([\s\S]*?)<\/p>/.exec(li)?.[1]);
     const desc = [sub && norm(sub) !== norm(title) ? sub : '', syn].filter(Boolean).join(' · ') || null;
-    // Sin la imagen genérica de mi.tv (fallback_…): no es del programa
+    // La imagen genérica de mi.tv (fallback_…: cabritas para películas, etc.) no es del programa: se marca 'weak'
+    // (08-11, pedido del usuario: sin otra, sirve; si otra fuente trae una del programa, gana esa; ver build.js)
     const img = /background-image:\s*url\('([^']+)'\)/.exec(li)?.[1] || null;
-    const image = img && img.startsWith('https://') && !/\/fallback_/.test(img) ? img : null;
-    items.push({ m, start: `${time[1].padStart(2, '0')}:${time[2]}`, title, desc, image });
+    const image = img && img.startsWith('https://') ? img : null;
+    const weak = !!image && /\/fallback_/.test(image);
+    items.push({ m, start: `${time[1].padStart(2, '0')}:${time[2]}`, title, desc, image, ...(weak ? { weak } : {}) });
   }
   if (!items.length) throw new Error('sin programas (¿cambió la página?)');
   // Día de cada programa: la lista va en orden y, al pasar la medianoche, la hora vuelve a empezar.
@@ -107,7 +109,7 @@ async function fetchChannel(ch, offset) {
         const k = `${p.day} ${p.start}`;
         if (seen.has(k)) continue; // la madrugada puede venir en dos listas
         seen.add(k);
-        const prog = { start: p.start, title: p.title, desc: p.desc, image: p.image };
+        const prog = { start: p.start, title: p.title, desc: p.desc, image: p.image, ...(p.weak ? { weak: true } : {}) };
         // mi.tv no trae la hora de fin: es el inicio del siguiente, aunque sea del otro día (así un
         // programa que cruza la medianoche no queda cortado). El último lo calcula build.js.
         if (seq.length) seq[seq.length - 1].stop = prog.start;

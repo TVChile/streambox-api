@@ -85,27 +85,67 @@ function mergeChannel(entries) {
   const grid = {};
   for (const d of Object.keys(first.ch.grid)) grid[d] = first.ch.grid[d].map((p) => ({ ...p }));
   let filled = 0;
+  // Imagen: una del programa (de cualquier fuente) le gana a una genérica (weak) de la principal; la genérica
+  // solo queda si ninguna fuente trae una del programa (pedido del usuario, 08-11)
+  const needImg = (p) => !p.image || p.weak;
+  const takeImg = (p, q) => {
+    if (!q?.image) return false;
+    if (!p.image || (p.weak && !q.weak)) { p.image = q.image; p.weak = !!q.weak; filled++; return true; }
+    return false;
+  };
   for (const { ch } of rest) {
     for (const d of Object.keys(ch.grid)) {
       if (!grid[d]) { grid[d] = ch.grid[d].map((p) => ({ ...p })); continue; }
       for (const p of grid[d]) {
-        if (p.image && p.desc) continue;
+        if (!needImg(p) && p.desc) continue;
         const q = findMatch(p, ch.grid[d]);
         if (!q) continue;
-        if (!p.image && q.image) { p.image = q.image; filled++; }
+        takeImg(p, q);
         if (!p.desc && q.desc) { p.desc = q.desc; filled++; }
       }
     }
     // La imagen y la descripción son del PROGRAMA, no del día: lo que siga faltando se toma del mismo
-    // programa (mismo título) en cualquier otro día del respaldo
+    // programa (mismo título) en cualquier otro día del respaldo (primero una imagen del programa)
     const all = Object.values(ch.grid).flat();
     for (const p of Object.values(grid).flat()) {
-      if (p.image && p.desc) continue;
-      if (!p.image) { const q = all.find((x) => x.image && sameTitle(p.title, x.title)); if (q) { p.image = q.image; filled++; } }
+      if (!needImg(p) && p.desc) continue;
+      if (needImg(p)) takeImg(p, all.find((x) => x.image && !x.weak && sameTitle(p.title, x.title)) || all.find((x) => x.image && sameTitle(p.title, x.title)));
       if (!p.desc) { const q = all.find((x) => x.desc && sameTitle(p.title, x.title)); if (q) { p.desc = q.desc; filled++; } }
     }
   }
   return { ch: { ...first.ch, grid }, sources: entries.map((e) => e.src), filled };
+}
+
+// Imágenes GENÉRICAS (pedido del usuario, 08-11): la misma imagen puesta a programas distintos (p. ej. pantallazo
+// pone a toda película de Canal 13 un rollo de cine, ?epg_img=imgcine). No se quitan (sin otra, es mejor que nada),
+// se marcan 'weak' para que la imagen real de otra fuente (p. ej. el póster de EPGCL) les gane. Se agrupan por
+// dirección; en pantallazo, por el nombre de epg_img (cada canal tiene su propia dirección para la misma imagen).
+// Títulos de la misma familia (comparten una palabra importante de 3+ letras, o son iguales): «Teletrece Tarde» y
+// «Teletrece a la hora» pueden compartir imagen sin que sea genérica; «El hombre araña 3» y «Beekeeper», no.
+// Series de nombre corto («FBI», «9-1-1», «40 y 20» con el capítulo detrás): mismo comienzo, sin el artículo.
+const head = (t) => norm(t).replace(/^(el|la|los|las|the|un|una) /, '').replace(/ /g, '');
+const related = (a, b) => {
+  if (norm(a) === norm(b)) return true;
+  const B = words(b);
+  if ([...words(a)].some((w) => w.length >= 3 && B.has(w))) return true;
+  const x = head(a); const y = head(b); const n = Math.min(3, x.length, y.length);
+  return n >= 2 && x.slice(0, n) === y.slice(0, n);
+};
+const imgKey = (u) => { const m = /[?&]epg_img=([^&]+)/.exec(u); return m ? `epg_img:${m[1]}` : u; };
+function markGeneric(channels) {
+  const byImg = new Map();
+  for (const ch of channels) for (const p of Object.values(ch.grid).flat()) {
+    if (!p.image) continue;
+    const k = imgKey(p.image);
+    if (!byImg.has(k)) byImg.set(k, []);
+    byImg.get(k).push(p);
+  }
+  let n = 0;
+  for (const list of byImg.values()) {
+    if (!list.some((p) => !related(p.title, list[0].title))) continue;
+    for (const p of list) { p.weak = true; n++; }
+  }
+  return n;
 }
 
 export async function buildEpg() {
@@ -126,6 +166,8 @@ export async function buildEpg() {
     }
     try {
       const channels = await mod.fetchSource();
+      const weak = markGeneric(channels);
+      if (weak) console.log(`[epg] ${srcName}: ${weak} programa(s) con imagen genérica (otra fuente puede reemplazarla)`);
       for (const ch of channels) {
         if (!byId.has(ch.id)) byId.set(ch.id, []);
         byId.get(ch.id).push({ src: srcName, ch });
