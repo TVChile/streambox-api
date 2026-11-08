@@ -70,7 +70,7 @@ object Mega {
     private const val REUSE_MS = 60 * 60_000L
     private const val FRESH_MS = 2 * 60_000L // enlace de menos de 2 min: se usa sin probarlo
     private const val PROBE_MS = 6 * 60 * 60_000L // enlace guardado de menos de 6 h: se prueba a la vez que se saca otro
-    private const val KEY_MS = 8 * 60_000L // serverKey: se usa hasta 8 min de edad (comprobado ≥ 8,5 min; si la API la rechaza, otra)
+    private const val KEY_MS = 20 * 60_000L // serverKey: se usa hasta 20 min de edad (comprobado ≥ 23 min el 08-11; si la API la rechaza, otra)
 
     private val PAGES = mapOf(
         "631a1d95d3d77c082535e614" to "https://www.mega.cl/senal-en-vivo/senal-mega-2/",

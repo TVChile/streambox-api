@@ -70,8 +70,6 @@ class LiveActivity : FragmentActivity() {
     private var selected = 0
     // El canal que está sonando de fondo
     private var playing: Api.Channel? = null
-    private var player: ExoPlayer? = null
-    private var http: DefaultHttpDataSource.Factory? = null
     // Mega (mega:<id>): el enlace con token lo saca el equipo al reproducir (Mega.kt); si el token vence a mitad de la
     // transmisión se pide de nuevo (hasta 3 veces cada 10 min, para no recargar la página en bucle)
     private var megaJob: Job? = null
@@ -301,56 +299,106 @@ class LiveActivity : FragmentActivity() {
     }
 
     // ---------- Reproductor en vivo ----------
+    // Dos reproductores (1.9.114, pedido del usuario: «que cargue lo más rápido posible»): el PRINCIPAL (el que se ve
+    // y se oye) y uno de RESERVA. Con la guía o los recientes abiertos, cuando el foco se detiene 0,6 s en un canal
+    // que no suena, la reserva lo empieza a cargar en silencio y SIN imagen (token de Mega, conexión, listas y un trozo:
+    // `GatedLoadControl`; sin 2.º decodificador de video). Al apretar OK en ese canal, se suelta el anterior, la reserva
+    // pasa a ser el principal (pantalla, imagen y sonido) y salta al vivo: solo falta bajar el trozo de video. Un solo canal en reserva a la vez; se suelta al mover el foco a
+    // otro canal, al cerrar la guía sin elegirlo o a los 60 s. Sin reserva (o si falló), todo es como antes.
+    // Consumo (REGLA 1): 0 en el Worker/D1/cuentas. En la red de la casa, ~4 s de video por canal en que el foco se
+    // detiene (un trozo). Mega: el mismo token que ya se sacaba al marcarlo.
+    private class Built(val p: ExoPlayer, val http: DefaultHttpDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl)
+    private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?)
+    private class Standby(val ch: Api.Channel, val b: Built, val src: Src)
+
+    private var main: Built? = null
     private var keyStart: LiveKeyStart? = null
     private var warmFor: Int? = null // canal que empezó con una sesión precargada (LiveWarm)
-    private fun ensurePlayer(): ExoPlayer = player ?: run {
+    private var standby: Standby? = null
+    private var standbyJob: kotlinx.coroutines.Job? = null
+
+    private fun buildPlayer(): Built {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
-        this.http = http
-        ExoPlayer.Builder(this, LiveRenderersFactory(this))
+        // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
+        // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26).
+        // En reserva se frena a ~4 s (gate); al pasar a principal vuelve al búfer grande de siempre
+        val gate = GatedLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50000, 50000, 1000, 2000).build())
+        val p = ExoPlayer.Builder(this, LiveRenderersFactory(this))
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(dev.tvchile.app.tv.LiveErrorPolicy()).setDrmSessionManagerProvider(LiveDrm.provider(http)))
-            // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
-            // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
-            .setLoadControl(DefaultLoadControl.Builder()
-                .setBufferDurationsMs(50000, 50000, 1000, 2000).build())
+            .setLoadControl(gate)
             // Estimación inicial baja: el reproductor arranca en una calidad baja (se ve enseguida) y SUBE SOLO a la
             // mejor a medida que mide la conexión (ABR), entre segmentos y SIN PAUSA. Sin forzar la calidad a mano
             // (forzarla a mitad vaciaba el búfer y hacía las micro pausas al subir, 1.9.72)
             .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(2_500_000L).build())
-            .build().also { p ->
-                keyStart = LiveKeyStart(p) // empezar en la primera imagen completa (1.9.94)
-                // Subtítulos apagados al empezar (como en el resto de la app); CC los activa
-                // Subtítulos apagados. Calidad: la elige el reproductor (ABR) pero NUNCA por debajo de 480p (pedido del
-                // usuario, 1.9.73): arranca en 480p y sube. Ajuste fijo desde el inicio (no se cambia a mitad: sin pausas)
-                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                    .setMinVideoSize(854, 480)
-                    .build()
-                p.addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
-                        // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
-                        val wc = playing
-                        if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(p, wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url))); return }
-                        // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
-                        val ch = playing
-                        if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
-                        status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
-                        showGuide(true)
-                    }
-                    override fun onPlaybackStateChanged(state: Int) {
-                        if (state == Player.STATE_READY) {
-                            findViewById<View>(R.id.liveStatus).visibility = View.GONE
-                            // page: reprodujo bien un enlace que saqué yo → lo guardo en el servidor para todos (REGLA 1: 1 vez)
-                            pagePost?.let { (id, m) -> pagePost = null; lifecycleScope.launch { Api.saveResolved(id, m) } }
-                        }
-                    }
-                })
-                video.player = p
-                player = p
-                lowRes(guide.visibility == View.VISIBLE)
+            .build()
+        val ks = LiveKeyStart(p) // empezar en la primera imagen completa (1.9.94)
+        // Subtítulos apagados. Calidad: la elige el reproductor (ABR) pero NUNCA por debajo de 480p (pedido del
+        // usuario, 1.9.73): arranca en 480p y sube. Ajuste fijo desde el inicio (no se cambia a mitad: sin pausas)
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .setMinVideoSize(854, 480)
+            .build()
+        p.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                // La reserva que falla se suelta en silencio (al elegir el canal se abre como siempre)
+                if (main?.p !== p) { if (standby?.b?.p === p) dropStandby(); return }
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
+                // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
+                val wc = playing
+                if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(main!!, Src(wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url)), null, false, null)); return }
+                // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
+                val ch = playing
+                if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
+                status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
+                showGuide(true)
             }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (main?.p !== p) return
+                if (state == Player.STATE_READY) {
+                    findViewById<View>(R.id.liveStatus).visibility = View.GONE
+                    // page: reprodujo bien un enlace que saqué yo → lo guardo en el servidor para todos (REGLA 1: 1 vez)
+                    pagePost?.let { (id, m) -> pagePost = null; lifecycleScope.launch { Api.saveResolved(id, m) } }
+                }
+            }
+        })
+        return Built(p, http, ks, gate)
+    }
+
+    private val player: ExoPlayer? get() = main?.p
+
+    private fun ensurePlayer(): Built = main ?: buildPlayer().also { b -> setMain(b) }
+
+    private fun setMain(b: Built) {
+        b.gate.limited = false
+        b.p.volume = 1f
+        main = b; keyStart = b.ks
+        video.player = b.p
+        lowRes(guide.visibility == View.VISIBLE)
+    }
+
+    // ¿Qué reproducir de este canal? (dirección, agente, cabeceras, DRM). Mega y page: se sacan en el equipo
+    private suspend fun source(ch: Api.Channel, fresh: Boolean): Src? {
+        if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) {
+            // page: ya hay un m3u8 guardado por otra app (para TODOS): se usa al instante, sin extraer nada.
+            // Si la sesión del canal ya se abrió por adelantado (LiveWarm, 1.9.96), se entra directo a la lista real
+            LiveResolve.remember(this, LiveResolve.pageOf(ch.url), ch.resolved)
+            val hdr = LiveResolve.headers(LiveResolve.pageOf(ch.url))
+            LiveWarm.warm(ch.resolved, LiveResolve.UA, hdr)
+            val u = LiveWarm.take(ch.resolved)
+            return Src(u ?: ch.resolved, LiveResolve.UA, hdr, null, u != null, null)
+        }
+        if (Mega.isMega(ch.url)) {
+            val u = Mega.resolve(this, Mega.idOf(ch.url), fresh) ?: return null
+            return Src(u, Mega.UA, Mega.headers(), null, false, null)
+        }
+        if (LiveResolve.isPage(ch.url)) {
+            val u = LiveResolve.resolve(this, LiveResolve.pageOf(ch.url), fresh) ?: return null
+            // lo saqué yo en el equipo; cuando confirme que reproduce, lo guardo en el servidor para todos
+            return Src(u, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)), null, false, u)
+        }
+        return Src(ch.url, UA, emptyMap(), ch.drm, false, null)
     }
 
     private fun play(ch: Api.Channel, fresh: Boolean = false) {
@@ -360,55 +408,101 @@ class LiveActivity : FragmentActivity() {
         prefs.edit().putInt("lastId", ch.id).putString("lastCh", Api.channelJson(ch)).apply()
         rememberRecent(ch)
         findViewById<View>(R.id.liveStatus).visibility = View.GONE
-        val p = ensurePlayer()
         megaJob?.cancel(); megaJob = null
         pagePost = null
         warmFor = null
         // Para precargar la sesión al volver a abrir En vivo: solo si el último canal es page: (LiveWarm)
-        if (LiveResolve.isPage(ch.url)) prefs.edit().putString("warmPage", LiveResolve.pageOf(ch.url)).apply()
+        if (LiveResolve.isPage(ch.url)) prefs.edit().putString("warmPage", LiveResolve.pageOf(ch.url)).putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
         else prefs.edit().remove("warmPage").apply()
-        if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) {
-            // page: ya hay un m3u8 guardado por otra app (para TODOS): se usa al instante, sin extraer nada
-            prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
-            LiveResolve.remember(this, LiveResolve.pageOf(ch.url), ch.resolved)
-            // Si la sesión del canal ya se abrió por adelantado (LiveWarm, 1.9.96), se entra directo a la lista
-            // real (se salta el primer paso del servidor, que tarda de 1 a 20 s). Si se está abriendo, se espera
-            val m3u8 = ch.resolved
+        if (Mega.isMega(ch.url)) prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
+        // ¿Ya estaba cargando en la reserva? Pasa a ser el principal: sale casi al instante
+        val sb = standby
+        if (!fresh && sb != null && Api.samePlayback(sb.ch, ch)) {
+            standby = null; standbyJob = null
+            val old = main
+            old?.p?.release() // primero se suelta el anterior (y su decodificador de video), después se activa la imagen
+            setMain(sb.b)
+            val np = sb.b.p
+            np.trackSelectionParameters = np.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build()
+            // Al vivo: la lista del canal ya está bajada y la conexión abierta, así que solo falta el trozo de video
+            if (np.isCurrentMediaItemLive) np.seekToDefaultPosition()
+            sb.b.ks.arm()
+            np.playWhenReady = true
+            warmFor = if (sb.src.warm) ch.id else null
+            pagePost = sb.src.post?.let { ch.id to it }
+            refreshRows()
+            return
+        }
+        dropStandby()
+        val b = ensurePlayer()
+        if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) maybeRefreshPage(ch) // si quedó viejo, se refresca por detrás
+        val plain = !Mega.isMega(ch.url) && !LiveResolve.isPage(ch.url)
+        if (plain) { start(b, Src(ch.url, UA, emptyMap(), ch.drm, false, null)); refreshRows(); return }
+        // Mega / page: el enlace se saca aquí, en el equipo: mientras, se calla el canal anterior
+        val needsExtract = Mega.isMega(ch.url) || fresh || ch.resolved == null
+        if (needsExtract) { b.p.stop(); status("Conectando con ${ch.name}…") }
+        else {
             val hdr = LiveResolve.headers(LiveResolve.pageOf(ch.url))
-            LiveWarm.warm(m3u8, LiveResolve.UA, hdr) // sin precarga: se abre aquí (con pedido doble si tarda)
-            if (LiveWarm.pending(m3u8)) p.stop()
-            megaJob = lifecycleScope.launch {
-                val u = LiveWarm.take(m3u8)
-                if (playing?.id != ch.id || isFinishing) return@launch
-                warmFor = if (u != null) ch.id else null
-                start(p, u ?: m3u8, LiveResolve.UA, hdr)
+            LiveWarm.warm(ch.resolved!!, LiveResolve.UA, hdr) // sin precarga: se abre aquí (con pedido doble si tarda)
+            if (LiveWarm.pending(ch.resolved)) b.p.stop()
+        }
+        megaJob = lifecycleScope.launch {
+            val src = source(ch, fresh)
+            if (playing?.id != ch.id || isFinishing) return@launch
+            if (src == null) {
+                val msg = if (Mega.isMega(ch.url)) "No se pudo abrir ${ch.name} (solo se ve desde Chile). Elige otro."
+                          else "No se pudo abrir ${ch.name}. Elige otro."
+                status(msg)
+                if (guide.visibility != View.VISIBLE) showGuide(true)
+                return@launch
             }
-            maybeRefreshPage(ch) // si quedó muy viejo, se refresca por detrás (liviano) para los próximos
-        } else if (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) {
-            if (Mega.isMega(ch.url)) prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
-            else prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
-            // El enlace se saca aquí, en el equipo (unos segundos): mientras, se calla el canal anterior
-            p.stop()
-            status("Conectando con ${ch.name}…")
-            megaJob = lifecycleScope.launch {
-                val u = if (Mega.isMega(ch.url)) Mega.resolve(this@LiveActivity, Mega.idOf(ch.url), fresh)
-                        else LiveResolve.resolve(this@LiveActivity, LiveResolve.pageOf(ch.url), fresh)
-                if (playing?.id != ch.id || isFinishing) return@launch
-                if (u == null) {
-                    val msg = if (Mega.isMega(ch.url)) "No se pudo abrir ${ch.name} (solo se ve desde Chile). Elige otro."
-                              else "No se pudo abrir ${ch.name}. Elige otro."
-                    status(msg)
-                    if (guide.visibility != View.VISIBLE) showGuide(true)
-                    return@launch
-                }
-                val ua = if (Mega.isMega(ch.url)) Mega.UA else LiveResolve.UA
-                val hdr = if (Mega.isMega(ch.url)) Mega.headers() else LiveResolve.headers(LiveResolve.pageOf(ch.url))
-                // page: lo saqué yo en el equipo; cuando confirme que reproduce, lo guardo en el servidor para todos
-                if (LiveResolve.isPage(ch.url)) pagePost = ch.id to u
-                start(p, u, ua, hdr)
-            }
-        } else start(p, ch.url, UA, emptyMap(), ch.drm)
+            warmFor = if (src.warm) ch.id else null
+            pagePost = src.post?.let { ch.id to it }
+            start(main ?: b, src)
+        }
         refreshRows()
+    }
+
+    // ---------- Reserva: el canal marcado se carga en silencio para que OK lo muestre al instante ----------
+    private var preloadPending: Api.Channel? = null
+    private val preloadRun = Runnable { preloadPending?.let { startStandby(it) } }
+    private val standbyExpire = Runnable { dropStandby() }
+
+    // Se llama al marcar un canal en la guía o en los recientes: si el foco se queda 0,6 s, se carga en reserva
+    private fun preloadLater(ch: Api.Channel?) {
+        ui.removeCallbacks(preloadRun)
+        preloadPending = ch
+        if (ch == null || ch.id == playing?.id) return
+        if (standby?.ch?.let { Api.samePlayback(it, ch) } == true) return
+        ui.postDelayed(preloadRun, 600)
+    }
+
+    private fun startStandby(ch: Api.Channel) {
+        if (isFinishing || ch.id == playing?.id || ch.drm != null) return // con DRM no (abre otra licencia)
+        if (guide.visibility != View.VISIBLE && !overlay) return
+        if (standby?.ch?.let { Api.samePlayback(it, ch) } == true) return
+        dropStandby()
+        standbyJob = lifecycleScope.launch {
+            val src = source(ch, false) ?: return@launch
+            if (isFinishing || playing?.id == ch.id || preloadPending?.id != ch.id) return@launch
+            val b = buildPlayer()
+            b.gate.limited = true // solo un trozo de video mientras espera
+            b.p.volume = 0f
+            b.p.playWhenReady = false
+            // SIN imagen mientras espera: no se abre un 2.º decodificador de video (muchas TV tienen uno solo y el canal
+            // que suena se podría trabar). Se activa al pasar a principal, ya con el anterior suelto
+            b.p.trackSelectionParameters = b.p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+            standby = Standby(ch, b, src)
+            start(b, src, play = false)
+            ui.removeCallbacks(standbyExpire); ui.postDelayed(standbyExpire, 60_000)
+        }
+    }
+
+    private fun dropStandby() {
+        ui.removeCallbacks(standbyExpire)
+        standbyJob?.cancel(); standbyJob = null
+        standby?.b?.p?.release()
+        standby = null
     }
 
     // page: guardado hace más de 1 día → se busca uno fresco por detrás (solo HTTP, sin ventana) y, si cambió, se
@@ -421,14 +515,14 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
-    private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>, drm: org.json.JSONObject? = null) {
-        http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
+    private fun start(b: Built, src: Src, play: Boolean = true) {
+        b.http.setUserAgent(src.ua).setDefaultRequestProperties(src.hdr)
         // La calidad la maneja el reproductor solo (ABR, estimación inicial baja): arranca bajo y sube a la mejor
         // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
-        val item = LiveDrm.mediaItem(url, drm)
-        keyStart?.arm()
-        p.setMediaItem(item); p.prepare(); p.playWhenReady = true
+        val item = LiveDrm.mediaItem(src.url, src.drm)
+        b.ks.arm()
+        b.p.setMediaItem(item); b.p.prepare(); b.p.playWhenReady = play
     }
 
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
@@ -529,6 +623,7 @@ class LiveActivity : FragmentActivity() {
     private fun lowRes(on: Boolean) { LiveAudio.active = on }
 
     private fun showGuide(show: Boolean) {
+        if (!show && !overlay) { ui.removeCallbacks(preloadRun); ui.removeCallbacks(standbyExpire); ui.postDelayed(standbyExpire, 1500) }
         if (show) hideOverlay()
         lowRes(show)
         guideLight(show)
@@ -678,6 +773,7 @@ class LiveActivity : FragmentActivity() {
     private fun hideOverlay() {
         if (!overlay) return
         overlay = false
+        if (guide.visibility != View.VISIBLE) { ui.removeCallbacks(preloadRun); ui.removeCallbacks(standbyExpire); ui.postDelayed(standbyExpire, 1500) }
         ui.removeCallbacks(hideOv)
         // Salida (1.9.42: más rápida, ~0,2 s): la franja sube y se desvanece, la fila baja y se desvanece, las sombras se apagan
         val ease = android.view.animation.AccelerateInterpolator(1.4f)
@@ -758,6 +854,7 @@ class LiveActivity : FragmentActivity() {
         box.getChildAt(old)?.let { styleRec(it, false) }
         box.getChildAt(n)?.let { styleRec(it, true) }
         recentList.getOrNull(n)?.let { if (Mega.isMega(it.url) || LiveResolve.isPage(it.url)) megaPrefetch(it) else ui.removeCallbacks(megaPre) }
+        preloadLater(recentList.getOrNull(n)) // reserva (1.9.114); "Guía de TV" (null) no carga nada
         scrollRec()
         touchOverlay()
     }
@@ -859,11 +956,12 @@ class LiveActivity : FragmentActivity() {
     }
 
     override fun onStart() { super.onStart(); player?.playWhenReady = true }
-    override fun onStop() { super.onStop(); player?.pause(); stopBlur() }
+    override fun onStop() { super.onStop(); player?.pause(); stopBlur(); dropStandby() }
     override fun onDestroy() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
-        player?.release(); player = null
+        dropStandby()
+        main?.p?.release(); main = null
     }
 
     // Sin degradado bajo AHORA / A CONTINUACIÓN (1.9.48, el usuario lo quitó)
@@ -925,6 +1023,7 @@ class LiveActivity : FragmentActivity() {
     private var heroPending: Pair<Api.Channel, Int>? = null
     private val heroRun = Runnable { heroPending?.let { (c, i) -> heroPending = null; paintHero(c, i) } }
     private fun heroLater(ch: Api.Channel, idx: Int) {
+        preloadLater(ch) // reserva: si el foco se queda 0,6 s en este canal, se empieza a cargar en silencio (1.9.114)
         ui.removeCallbacks(heroRun)
         if ((list.layoutManager as? CenterLayoutManager)?.instant == true) { heroPending = ch to idx; ui.postDelayed(heroRun, 160) }
         else { heroPending = null; paintHero(ch, idx) }
