@@ -358,6 +358,7 @@ class LiveActivity : FragmentActivity() {
                 if (main?.p !== p) return
                 if (state == Player.STATE_READY) {
                     findViewById<View>(R.id.liveStatus).visibility = View.GONE
+                    zapPreloadLater() // zapping: el canal siguiente a la reserva, cuando este ya se ve
                     // page: reprodujo bien un enlace que saqué yo → lo guardo en el servidor para todos (REGLA 1: 1 vez)
                     pagePost?.let { (id, m) -> pagePost = null; lifecycleScope.launch { Api.saveResolved(id, m) } }
                 }
@@ -430,6 +431,7 @@ class LiveActivity : FragmentActivity() {
             np.playWhenReady = true
             warmFor = if (sb.src.warm) ch.id else null
             pagePost = sb.src.post?.let { ch.id to it }
+            zapPreloadLater(1500) // zapping: ya se carga el próximo (por si no llega el aviso de "listo")
             refreshRows()
             return
         }
@@ -466,7 +468,25 @@ class LiveActivity : FragmentActivity() {
     // ---------- Reserva: el canal marcado se carga en silencio para que OK lo muestre al instante ----------
     private var preloadPending: Api.Channel? = null
     private val preloadRun = Runnable { preloadPending?.let { startStandby(it) } }
-    private val standbyExpire = Runnable { dropStandby() }
+    private val standbyExpire = Runnable { dropStandby(); zapPreloadLater() }
+
+    // ---------- Zapping (guía cerrada: arriba/abajo, CH+/CH−; 1.9.115, pedido del usuario) ----------
+    // Mientras se ve un canal a pantalla completa, la reserva tiene cargado el canal SIGUIENTE en la dirección en que
+    // se viene cambiando (al principio, CH+): al cambiar, sale casi al instante y se carga el próximo. Empieza 0,8 s
+    // después de que el canal que suena ya se ve (no le quita internet al arranque). Consumo: un trozo de video (~2 s)
+    // por canal + mantener la lista de la reserva al día; se renueva cada 3 min mientras se mira.
+    private var zapDir = 1
+    private val zapPreRun = Runnable {
+        if (isFinishing || guide.visibility == View.VISIBLE || overlay || all.isEmpty()) return@Runnable
+        val i = all.indexOfFirst { it.id == playing?.id }
+        if (i < 0) return@Runnable
+        val next = all[(i + zapDir + all.size) % all.size]
+        if (next.id == playing?.id) return@Runnable
+        if (standby?.ch?.let { Api.samePlayback(it, next) } == true) return@Runnable
+        preloadPending = next
+        startStandby(next, zapping = true)
+    }
+    private fun zapPreloadLater(delayMs: Long = 800) { ui.removeCallbacks(zapPreRun); ui.postDelayed(zapPreRun, delayMs) }
 
     // Se llama al marcar un canal en la guía o en los recientes: si el foco se queda 0,6 s, se carga en reserva
     private fun preloadLater(ch: Api.Channel?) {
@@ -477,9 +497,9 @@ class LiveActivity : FragmentActivity() {
         ui.postDelayed(preloadRun, 600)
     }
 
-    private fun startStandby(ch: Api.Channel) {
+    private fun startStandby(ch: Api.Channel, zapping: Boolean = false) {
         if (isFinishing || ch.id == playing?.id || ch.drm != null) return // con DRM no (abre otra licencia)
-        if (guide.visibility != View.VISIBLE && !overlay) return
+        if (!zapping && guide.visibility != View.VISIBLE && !overlay) return
         if (standby?.ch?.let { Api.samePlayback(it, ch) } == true) return
         dropStandby()
         standbyJob = lifecycleScope.launch {
@@ -494,7 +514,8 @@ class LiveActivity : FragmentActivity() {
             b.p.trackSelectionParameters = b.p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
             standby = Standby(ch, b, src)
             start(b, src, play = false)
-            ui.removeCallbacks(standbyExpire); ui.postDelayed(standbyExpire, 60_000)
+            // En la guía se suelta al minuto; en zapping dura 3 min y se renueva sola (token y listas al día)
+            ui.removeCallbacks(standbyExpire); ui.postDelayed(standbyExpire, if (zapping) 180_000L else 60_000L)
         }
     }
 
@@ -623,7 +644,8 @@ class LiveActivity : FragmentActivity() {
     private fun lowRes(on: Boolean) { LiveAudio.active = on }
 
     private fun showGuide(show: Boolean) {
-        if (!show && !overlay) { ui.removeCallbacks(preloadRun); ui.removeCallbacks(standbyExpire); ui.postDelayed(standbyExpire, 1500) }
+        // Al cerrar la guía: la reserva pasa a ser la del zapping (el canal siguiente; si no era ese, se cambia)
+        if (!show && !overlay) { ui.removeCallbacks(preloadRun); zapPreloadLater(1500) } else if (show) ui.removeCallbacks(zapPreRun)
         if (show) hideOverlay()
         lowRes(show)
         guideLight(show)
@@ -644,6 +666,7 @@ class LiveActivity : FragmentActivity() {
     // Cambiar de canal sin abrir la guía (arriba/abajo, CH+/CH−)
     private fun zap(delta: Int) {
         if (all.isEmpty()) return
+        zapDir = if (delta < 0) -1 else 1
         val i = all.indexOfFirst { it.id == playing?.id }.coerceAtLeast(0)
         play(all[(i + delta + all.size) % all.size]); showZap()
     }
@@ -773,7 +796,7 @@ class LiveActivity : FragmentActivity() {
     private fun hideOverlay() {
         if (!overlay) return
         overlay = false
-        if (guide.visibility != View.VISIBLE) { ui.removeCallbacks(preloadRun); ui.removeCallbacks(standbyExpire); ui.postDelayed(standbyExpire, 1500) }
+        if (guide.visibility != View.VISIBLE) { ui.removeCallbacks(preloadRun); zapPreloadLater(1500) }
         ui.removeCallbacks(hideOv)
         // Salida (1.9.42: más rápida, ~0,2 s): la franja sube y se desvanece, la fila baja y se desvanece, las sombras se apagan
         val ease = android.view.animation.AccelerateInterpolator(1.4f)
@@ -955,8 +978,8 @@ class LiveActivity : FragmentActivity() {
         return super.dispatchKeyEvent(e)
     }
 
-    override fun onStart() { super.onStart(); player?.playWhenReady = true }
-    override fun onStop() { super.onStop(); player?.pause(); stopBlur(); dropStandby() }
+    override fun onStart() { super.onStart(); player?.playWhenReady = true; zapPreloadLater(2000) }
+    override fun onStop() { super.onStop(); ui.removeCallbacks(zapPreRun); player?.pause(); stopBlur(); dropStandby() }
     override fun onDestroy() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
