@@ -46,6 +46,18 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     de mi.tv (`la-red`, `cnn-chile`…), que sirve directo como tvg-id. 1 + 2 descargas (~25 KB) por canal.
     Revisado el 07-11 para los canales sin guía: ADN, 13 Viajes, Meganoticias, Mega Tiempo y TeleClásica no
     están en mi.tv, GatoTV ni pantallazo; guia.zappingtv.com solo abre desde Chile y directv.cl pide CAPTCHA.
+  - `movistar` (**Movistar TV Chile**, ContentAPI de Telefónica, pedido del usuario 08-11). **La fuente más rica:**
+    ~144 canales (nacionales y mucho cable) con parrilla de **varios días**, inicio/fin exactos, título,
+    **descripción completa, imagen del programa y logo del canal**. API REST pública sin cuenta ni token
+    (`contentapi-cl.cdn.telefonica.com/26/default/es-CL`): canales (`/contents/all?contentTypes=LCH`) + programación
+    (`/schedules?liveChannelPids=…&startTime&endTime`, epoch en segundos). Va **alta** en `sources` (tras pantallazo):
+    es principal en casi todo el cable, y en los nacionales dona imagen/descripción. Cabeceras Referer/Origin de
+    movistartv.cl. Las variantes HD/SD se funden en un id. Consumo: ~1 + lotes de 10 canales (ventana de 72 h por
+    lote; la API da 400 con lotes grandes y ventanas largas) ≈ 20 pedidos por vuelta. Géneros/elenco llegan como PIDs
+    (2.ª llamada): no se piden. Método de referencia: docdemo404/epg-chile.
+  - `epgshare` (**EPGShare**, guía XMLTV pública `epgshare01.online`, archivo de Chile CL1, pedido del usuario 08-11):
+    ~85 canales chilenos (nacionales y cable) con 3–4 días, título, y descripción/imagen donde las trae. Igual que
+    EPGCL (XMLTV `.gz`, 1 descarga). Complementa cobertura; se empareja por nombre con los canales existentes.
   - `zapping` (**Zapping**, OTT chileno, pedido del usuario 08-11). Usa el **API JSON `nowplaying`** (host
     charly.zappingtv.com): entrega por canal el programa anterior, el actual y los siguientes, con inicio/fin exactos,
     título e imagen (ventana corta: **ahora + próximos**, no una parrilla de varios días), indexado por el «alias»
