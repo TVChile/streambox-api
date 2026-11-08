@@ -76,11 +76,19 @@ function findMatch(p, list) {
   return best;
 }
 
+// ¿El minuto 'm' cae dentro del programa p (con salto de medianoche si stop < start)?
+const covers = (p, m) => { const a = mins(p.start); const b = mins(p.stop); return b > a ? (m >= a && m < b) : (m >= a || m < b); };
+// Minuto del medio de un programa (para decidir si un hueco está cubierto).
+const midMin = (q) => { const a = mins(q.start); let b = mins(q.stop); if (b <= a) b += 1440; return Math.floor((a + b) / 2) % 1440; };
+
 // Une un canal que viene de varias fuentes (en el orden de 'sources' de channels.json: la primera
 // manda). La principal pone los horarios; las de respaldo COMPLETAN lo que le falte a cada programa
 // (imagen, descripción) y los días que la principal no trae. Si la principal falló, la siguiente que
 // respondió pasa a ser la principal (entra completa).
-function mergeChannel(entries) {
+// gapFill (solo para canales con prioridad forzada en channels.json 'primary', p. ej. Meganoticias con
+// Zapping): como la principal forzada puede traer una ventana corta (Zapping = ahora + próximos), el
+// respaldo además RELLENA los huecos del día que la principal no cubre, para no perder cobertura.
+export function mergeChannel(entries, gapFill = false) {
   const [first, ...rest] = entries;
   const grid = {};
   for (const d of Object.keys(first.ch.grid)) grid[d] = first.ch.grid[d].map((p) => ({ ...p }));
@@ -103,6 +111,14 @@ function mergeChannel(entries) {
         takeImg(p, q);
         if (!p.desc && q.desc) { p.desc = q.desc; filled++; }
       }
+      // Rellena los huecos del día con los programas del respaldo que la principal no cubre.
+      if (gapFill) {
+        for (const q of ch.grid[d]) {
+          if (grid[d].some((p) => p.start === q.start || covers(p, midMin(q)))) continue;
+          grid[d].push({ ...q });
+          filled++;
+        }
+      }
     }
     // La imagen y la descripción son del PROGRAMA, no del día: lo que siga faltando se toma del mismo
     // programa (mismo título) en cualquier otro día del respaldo (primero una imagen del programa)
@@ -114,6 +130,19 @@ function mergeChannel(entries) {
     }
   }
   return { ch: { ...first.ch, grid }, sources: entries.map((e) => e.src), filled };
+}
+
+// Prioridad por canal (channels.json 'primary', id → fuente o lista de fuentes): reordena las fuentes
+// de ESE canal para que la indicada mande los horarios, sin tocar el orden global de las demás. Pedido
+// del usuario (08-11): Meganoticias con Zapping como principal.
+export function applyPrimary(cfgPrimary, id, entries) {
+  const pref = cfgPrimary?.[id];
+  if (!pref || entries.length < 2) return entries;
+  const prefs = Array.isArray(pref) ? pref : [pref];
+  const firsts = [];
+  for (const name of prefs) { const e = entries.find((x) => x.src === name); if (e && !firsts.includes(e)) firsts.push(e); }
+  if (!firsts.length) return entries;
+  return [...firsts, ...entries.filter((e) => !firsts.includes(e))];
 }
 
 // Imágenes GENÉRICAS (pedido del usuario, 08-11): la misma imagen puesta a programas distintos (p. ej. pantallazo
@@ -181,7 +210,8 @@ export async function buildEpg() {
 
   // 2) Un archivo por canal: la fuente principal + lo que completan las de respaldo
   for (const [id, entries] of byId) {
-    const { ch, sources, filled } = mergeChannel(entries);
+    const ordered = applyPrimary(cfg.primary, id, entries);
+    const { ch, sources, filled } = mergeChannel(ordered, !!cfg.primary?.[id]);
     const grid = {};
     let programs = 0;
     for (const day of Object.keys(ch.grid)) {

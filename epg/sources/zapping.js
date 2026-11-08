@@ -203,7 +203,6 @@ export async function fetchSource() {
     const cid = epgIdFor(alias, chName);
     if (!cid || usedId.has(cid)) continue;
     usedId.add(cid);
-    if (cid === 'meganoticias') console.log(`[epg] Zapping/diagMN alias=${alias} grid=${JSON.stringify(grid)}`);
 
     channels.push({
       id: cid,

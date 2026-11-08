@@ -9,6 +9,10 @@
     "mitv",
     "zapping"
   ],
+  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario (08-11): Meganoticias con Zapping primero.",
+  "primary": {
+    "meganoticias": "zapping"
+  },
   "match": {
     "mega": {
       "tvgId": [
