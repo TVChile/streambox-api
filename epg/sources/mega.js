@@ -83,15 +83,33 @@ export async function fetchSource() {
   // Cada bloque de día: id="day-<canal>-<N>" ... hasta el próximo id="day-..." (o el fin).
   // N: 1=Lunes ... 7=Domingo (coincide con el día ISO de JS/Kotlin).
   const re = /id="day-(mega|megados)-([1-7])"[^>]*>([^]*?)(?=id="day-(?:mega|megados)-[1-7]"|$)/g;
+  // OJO (08-11): mega.cl arma cada día como día de TRANSMISIÓN (de la mañana hasta la madrugada siguiente): en la
+  // columna del domingo, después de la noche vienen «00:00 …», «02:00 Dale Play»… que son de la madrugada del LUNES.
+  // Antes se ponían en la madrugada del mismo día y la app mostraba «Dale Play» el domingo a las 2:55 cuando Mega
+  // daba «Meganoticias Ahora». Ahora, cuando la hora vuelve a empezar dentro de una columna, lo que sigue va al día
+  // siguiente. Si ese día ya trae en su propia columna un programa a la misma hora, manda el de su columna.
+  const own = {}; const overflow = {};
   let count = 0;
   for (const m of html.matchAll(re)) {
     const info = CHANNELS[m[1]];
     if (!info) continue;
-    const day = m[2];
     const items = parseDay(m[3]);
-    if (items.length) {
-      channels[info.id].grid[day] = items;
-      count += items.length;
+    let d = Number(m[2]); let last = -1;
+    for (const it of items) {
+      const [hh, mi] = it.start.split(':').map(Number); const t = hh * 60 + mi;
+      if (last >= 0 && t < last) d = (d % 7) + 1;
+      last = t;
+      const bucket = d === Number(m[2]) ? own : overflow;
+      ((bucket[info.id] ||= {})[d] ||= []).push(it);
+      count++;
+    }
+  }
+  for (const cid of Object.keys(channels)) {
+    for (let d = 1; d <= 7; d++) {
+      const mine = own[cid]?.[d] || [];
+      const starts = new Set(mine.map((p) => p.start));
+      const extra = (overflow[cid]?.[d] || []).filter((p) => !starts.has(p.start));
+      if (mine.length || extra.length) channels[cid].grid[String(d)] = [...extra, ...mine];
     }
   }
   if (!count) throw new Error('mega.cl: no se encontró ningún programa (¿cambió el HTML?)');

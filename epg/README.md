@@ -13,7 +13,10 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
 
 - `sources/<nombre>.js` — una **fuente**. Exporta `fetchSource()` que devuelve los canales con su
   parrilla por día de la semana (hora de Chile). Hoy:
-  - `mega` (Mega y Mega 2, del HTML público de https://www.mega.cl/programacion/): parrilla **semanal**.
+  - `mega` (Mega y Mega 2, del HTML público de https://www.mega.cl/programacion/): parrilla **semanal**. OJO: cada
+    columna es un día de transmisión (de la mañana a la madrugada siguiente): lo que viene después de medianoche va al
+    día siguiente (08-11: antes la madrugada del lunes quedaba en la del domingo). Desde el 08-11 es **respaldo** de
+    pantallazo para Mega y Mega 2 (pantallazo trae inicio y fin exactos y los especiales del día, como la Teletón).
   - `pantallazo` (TVN, Chilevisión, Canal 13, TV+, 24 Horas, T13, TV Chile, Bío Bío TV, CHV Noticias,
     TV Senado, Cámara de Diputados, y respaldo de Mega/Mega 2): lee la API JSON que usa su propia página
     (`https://pantallazo.cl/programacion-tv/<ruta>/?epg_json=<slug>`), con ~3 días, inicio y fin exactos,

@@ -1,8 +1,8 @@
 {
   "_doc": "Config de la EPG. 'sources' son las fuentes activas (cada una es epg/sources/<nombre>.js). 'match' empareja cada canal de la guía (su id) con los canales de /tv: por tvg-id (lo que el usuario pone en /tv) o por un trozo de la dirección del canal (p. ej. el id de Mediastream de un canal mega:). La app usa esto para saber qué guía mostrar en cada canal en vivo. Para sumar una fuente nueva: crear epg/sources/<nombre>.js (que exporte fetchSource()) y agregar su nombre a 'sources'.",
   "sources": [
-    "mega",
     "pantallazo",
+    "mega",
     "tivify",
     "epgcl",
     "mitv"
