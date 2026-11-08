@@ -134,6 +134,8 @@ class LiveActivity : FragmentActivity() {
         lifecycleScope.launch {
             Api.ensureConfig(this@LiveActivity)
             all = try { Api.live() } catch (e: Exception) { emptyList() }
+            WhiteLogos.preload(this@LiveActivity, all) // logos blancos: guardados en el equipo, se bajan solo si faltan
+            LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO) // logos en memoria: salen al instante
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) }
@@ -157,6 +159,7 @@ class LiveActivity : FragmentActivity() {
             lifecycleScope.launch {
                 Epg.ensure(this@LiveActivity) {
                     if (Epg.ready && !isFinishing) {
+                        LiveImages.preloadArt(this@LiveActivity, all) // imagen del programa actual de cada canal
                         list.adapter?.notifyDataSetChanged()
                         shown.getOrNull(selected)?.let { paintHero(it, selected) }
                     }
@@ -592,10 +595,10 @@ class LiveActivity : FragmentActivity() {
         // Imagen: 1.º la del PROGRAMA en curso (EPG); si no, la de fondo del canal (/tv); sin ninguna, no se muestra
         val thumb = findViewById<ImageView>(R.id.zapImage)
         val zImg = if (typed == null) (zSlot?.now?.image ?: ch.image) else null
-        if (zImg != null) { thumb.visibility = View.VISIBLE; Glide.with(this).load(zImg).override(dp(196), dp(110)).centerCrop().into(thumb) }
+        if (zImg != null) { thumb.visibility = View.VISIBLE; LiveImages.zapArt(Glide.with(this), this, zImg).into(thumb) }
         else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
-        if (typed == null && ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(92), dp(74)).transform(*logoTx(ch)).into(logo) }
+        if (typed == null && ch.logo != null) { ini.text = ""; LiveImages.zapLogo(Glide.with(this), this, ch).into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) "" else initials(ch.name); ini.setTextColor(colorFor(ch)) }
         val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar)
         track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
@@ -703,7 +706,7 @@ class LiveActivity : FragmentActivity() {
                 if (ch.logo != null) {
                     logoBox.clipToOutline = !ch.logoFlat // "No redondear el logo" (/tv): el cuadro no recorta las esquinas
                     val logo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
-                    Glide.with(this).load(ch.logo).override(dp(REC_LOGO), dp(REC_LOGO)).transform(*logoTx(ch)).into(logo)
+                    LiveImages.recLogo(Glide.with(this), this, ch, REC_LOGO).into(logo)
                     logoBox.addView(logo, android.widget.FrameLayout.LayoutParams(-1, -1))
                 } else {
                     logoBox.background = GradientDrawable().apply { cornerRadius = dp(17).toFloat(); setColor(colorFor(ch)) }
@@ -879,6 +882,7 @@ class LiveActivity : FragmentActivity() {
             val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
             findViewById<TextView>(R.id.liveClock).text = String.format("%d:%02d %s", h12(h), m, ampm(h))
             // Cada minuto, con la guía abierta, el programa en curso cambia solo (sin navegar): refresca filas y hero
+            if (Epg.ready) LiveImages.preloadArt(this@LiveActivity, all) // programa nuevo: su imagen, lista antes de verla
             if (Epg.ready && guide.visibility == View.VISIBLE) {
                 (list.adapter as? LiveAdapter)?.refreshEpg()
                 shown.getOrNull(selected)?.let { paintHero(it, selected) }
@@ -916,16 +920,16 @@ class LiveActivity : FragmentActivity() {
         when {
             hSlot?.now?.image != null -> {
                 heroLogo.visibility = View.GONE; heroIni.visibility = View.GONE
-                Glide.with(this).load(hSlot.now.image).override(dp(300), dp(169)).centerCrop().into(heroArt)
+                LiveImages.heroArt(Glide.with(this), this, hSlot.now.image).into(heroArt)
             }
             ch.image != null -> {
                 heroLogo.visibility = View.GONE; heroIni.visibility = View.GONE
-                Glide.with(this).load(ch.image).override(dp(300), dp(169)).centerCrop().into(heroArt)
+                LiveImages.heroArt(Glide.with(this), this, ch.image).into(heroArt)
             }
             ch.logo != null -> {
                 Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
                 heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE
-                Glide.with(this).load(ch.logo).override(dp(170), dp(90)).transform(*logoTx(ch)).into(heroLogo)
+                LiveImages.heroLogo(Glide.with(this), this, ch).into(heroLogo)
             }
             else -> {
                 Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
@@ -940,9 +944,9 @@ class LiveActivity : FragmentActivity() {
             val h = dp(34 * ch.whiteLogoScale / 100); val w = dp(200 * ch.whiteLogoScale / 100)
             if (wl.layoutParams.height != h) wl.layoutParams = wl.layoutParams.apply { height = h }
             wl.maxWidth = w
-            wl.visibility = View.VISIBLE; Glide.with(this).load(ch.whiteLogo).transform(TrimTransparent()).into(wl) // sin el borde transparente: empieza junto con el título
+            wl.visibility = View.VISIBLE; WhiteLogos.show(wl, ch) // guardado en el equipo (sale al instante), ya sin el borde transparente
         }
-        else { Glide.with(this).clear(wl); wl.setImageDrawable(null); wl.visibility = View.GONE }
+        else { WhiteLogos.clear(wl); wl.visibility = View.GONE }
         // Con guía: en grande el NOMBRE DEL PROGRAMA y debajo el horario (+ la descripción del canal si tiene).
         // Sin guía: el nombre del canal y su descripción (o el texto genérico), como antes.
         if (hSlot?.now != null) {
@@ -1026,7 +1030,7 @@ class LiveActivity : FragmentActivity() {
                 // llenar el cuadro). Se pone en cada fila porque las filas se reusan entre canales.
                 holder.logoBox.clipToOutline = !ch.logoFlat
                 holder.logo.scaleType = if (ch.logoFlat) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
-                Glide.with(holder.itemView).load(ch.logo).override(dp(66)).transform(*logoTx(ch, com.bumptech.glide.load.resource.bitmap.CenterCrop())).into(holder.logo)
+                LiveImages.rowLogo(Glide.with(holder.itemView), holder.itemView.context, ch).into(holder.logo)
             } else {
                 holder.logoBox.clipToOutline = true
                 holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name)

@@ -1,0 +1,70 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import com.bumptech.glide.Glide
+import com.bumptech.glide.RequestBuilder
+import com.bumptech.glide.RequestManager
+import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.bumptech.glide.load.resource.bitmap.CenterCrop
+import android.graphics.drawable.Drawable
+import dev.tvchile.app.phone.dp
+
+// Logos normales e imágenes de la guía (EPG) de "En vivo" al instante (1.9.110, pedido del usuario).
+// - Cada imagen se pide SIEMPRE con la misma receta (tamaño + recorte) al mostrarla y al precargarla: así la precarga
+//   cae en la memoria de Glide con la misma clave y al mostrarla sale en el mismo cuadro, sin esperar.
+// - DiskCacheStrategy.ALL: en el disco queda ya achicada y redondeada (no se vuelve a decodificar el original) y el
+//   original, así que se baja UNA vez. El disco de Glide está en filesDir (App.kt): Android no lo borra solo.
+// - Al llegar la lista de canales se precargan sus logos; al llegar la guía, la imagen del programa actual de cada
+//   canal (o la de fondo del canal si no hay). Consumo: lo mismo que se mostraría al recorrer la guía, una sola vez
+//   (después sale del disco); 0 peticiones a la API salvo las imágenes de fondo de /tv que se usan (1 por versión).
+object LiveImages {
+    private fun base(rm: RequestManager, url: String) = rm.load(url).diskCacheStrategy(DiskCacheStrategy.ALL)
+
+    // TV
+    fun rowLogo(rm: RequestManager, c: Context, ch: Api.Channel): RequestBuilder<Drawable> =
+        base(rm, ch.logo!!).override(c.dp(66)).transform(*logoTx(ch, CenterCrop()))
+    fun heroLogo(rm: RequestManager, c: Context, ch: Api.Channel): RequestBuilder<Drawable> =
+        base(rm, ch.logo!!).override(c.dp(170), c.dp(90)).transform(*logoTx(ch))
+    fun zapLogo(rm: RequestManager, c: Context, ch: Api.Channel): RequestBuilder<Drawable> =
+        base(rm, ch.logo!!).override(c.dp(92), c.dp(74)).transform(*logoTx(ch))
+    fun recLogo(rm: RequestManager, c: Context, ch: Api.Channel, size: Int): RequestBuilder<Drawable> =
+        base(rm, ch.logo!!).override(c.dp(size), c.dp(size)).transform(*logoTx(ch))
+    fun heroArt(rm: RequestManager, c: Context, url: String): RequestBuilder<Drawable> =
+        base(rm, url).override(c.dp(300), c.dp(169)).centerCrop()
+    fun zapArt(rm: RequestManager, c: Context, url: String): RequestBuilder<Drawable> =
+        base(rm, url).override(c.dp(196), c.dp(110)).centerCrop()
+    // Celular
+    fun phoneLogo(rm: RequestManager, c: Context, ch: Api.Channel): RequestBuilder<Drawable> =
+        base(rm, ch.logo!!).override(c.dp(64), c.dp(44)).transform(*logoTx(ch))
+
+    // Imagen de arriba (y de la franja) del canal: la del programa en curso o, si no, la de fondo del canal
+    fun artOf(ch: Api.Channel): String? = Epg.slotFor(ch)?.now?.image ?: ch.image
+
+    // Logos de todos los canales, con las recetas de la TV o del celular
+    fun preloadLogos(c: Context, channels: List<Api.Channel>, tv: Boolean, recSize: Int = 0) {
+        val rm = Glide.with(c.applicationContext)
+        for (ch in channels) {
+            if (ch.logo == null) continue
+            // Los de la lista van a la memoria (se ven todos al recorrer la guía); los demás tamaños, listos en el
+            // disco ya achicados (sin ocupar memoria: se leen del equipo en milisegundos, sin red)
+            if (tv) {
+                rowLogo(rm, c, ch).preload()
+                heroLogo(rm, c, ch).skipMemoryCache(true).preload(); zapLogo(rm, c, ch).skipMemoryCache(true).preload()
+                if (recSize > 0) recLogo(rm, c, ch, recSize).skipMemoryCache(true).preload()
+            } else phoneLogo(rm, c, ch).preload()
+        }
+    }
+
+    // Imágenes de la guía (TV: recuadro de arriba y franja). Se llama al llegar la guía y cada minuto (cuando cambia
+    // el programa); las ya pedidas no se repiten (Glide las tiene en disco).
+    private val done = java.util.Collections.synchronizedSet(HashSet<String>())
+    fun preloadArt(c: Context, channels: List<Api.Channel>) {
+        val rm = Glide.with(c.applicationContext)
+        for (ch in channels) {
+            val u = artOf(ch) ?: continue
+            if (!done.add(u)) continue
+            // Solo al disco (son grandes: en memoria desplazarían a los logos); al mostrarlas salen del equipo, sin red
+            heroArt(rm, c, u).skipMemoryCache(true).preload(); zapArt(rm, c, u).skipMemoryCache(true).preload()
+        }
+    }
+}

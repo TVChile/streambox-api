@@ -92,6 +92,8 @@ class PhoneLiveActivity : ComponentActivity() {
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneLiveActivity)
             all = try { Api.live() } catch (e: Exception) { emptyList() }
+            dev.tvchile.app.tv.WhiteLogos.preload(this@PhoneLiveActivity, all) // logos blancos: guardados en el equipo
+            dev.tvchile.app.tv.LiveImages.preloadLogos(this@PhoneLiveActivity, all, tv = false) // logos al instante
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@PhoneLiveActivity, Mega.idOf(it.url)) }
@@ -179,9 +181,9 @@ class PhoneLiveActivity : ComponentActivity() {
             val h = (28 * ch.whiteLogoScale / 100f * d).toInt(); val w = (180 * ch.whiteLogoScale / 100f * d).toInt()
             if (wl.layoutParams.height != h) wl.layoutParams = wl.layoutParams.apply { height = h }
             wl.maxWidth = w
-            Glide.with(this).load(ch.whiteLogo).transform(dev.tvchile.app.tv.TrimTransparent()).into(wl)
+            dev.tvchile.app.tv.WhiteLogos.show(wl, ch) // guardado en el equipo: sale al instante
         } else {
-            Glide.with(this).clear(wl); wl.setImageDrawable(null); wl.visibility = View.GONE
+            dev.tvchile.app.tv.WhiteLogos.clear(wl); wl.visibility = View.GONE
             findViewById<TextView>(R.id.videoName).visibility = View.VISIBLE
         }
         setHero(ch)
@@ -310,7 +312,7 @@ class PhoneLiveActivity : ComponentActivity() {
             bindRowEpg(ch, row) // AHORA / A CONTINUACIÓN + barra (guía real si la hay; si no, bloque de 1 hora)
             // Logo sin ficha (pedido del usuario); sin logo, las iniciales en el color del canal
             val logo = row.findViewById<ImageView>(R.id.logo); val ini = row.findViewById<TextView>(R.id.ini)
-            if (ch.logo != null) { ini.text = ""; Glide.with(this).load(ch.logo).override(dp(64), dp(44)).transform(*dev.tvchile.app.tv.logoTx(ch)).into(logo) }
+            if (ch.logo != null) { ini.text = ""; dev.tvchile.app.tv.LiveImages.phoneLogo(Glide.with(this), this, ch).into(logo) }
             else { ini.text = initials(ch.name); ini.setTextColor(colorFor(ch)) }
             paint(row, ch.id == playing?.id)
             row.setOnClickListener { if (ch.id != playing?.id) play(ch) }
