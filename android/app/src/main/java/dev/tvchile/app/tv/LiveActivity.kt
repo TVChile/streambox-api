@@ -995,11 +995,11 @@ class LiveActivity : FragmentActivity() {
         // usuario: 90 dp, letra y logo grandes). Así, al moverse por la guía no se vuelve a medir nada
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = VH(LayoutInflater.from(parent.context).inflate(R.layout.item_live_row2, parent, false)).also { h ->
             h.itemView.layoutParams = h.itemView.layoutParams.apply { height = dp(90) }
-            h.name.textSize = 19f; h.prog.textSize = 20f; h.time.textSize = 17f
+            h.name.textSize = 21f; h.prog.textSize = 22f; h.time.textSize = 18f // 1.9.107: un poco más grandes (pedido del usuario)
             // Número del canal en blanco, negrita y más grande en todas las filas (1.9.55, foto de referencia del usuario)
             h.num.textSize = 22f; h.num.setTextColor(0xFFFFFFFF.toInt()); h.num.setTypeface(h.num.typeface, android.graphics.Typeface.BOLD)
             h.num.layoutParams = h.num.layoutParams.apply { width = dp(38) }
-            h.nameNext.textSize = 20f; h.timeNext.textSize = 17f
+            h.nameNext.textSize = 22f; h.timeNext.textSize = 18f
             h.logoBox.layoutParams = h.logoBox.layoutParams.apply { width = dp(66); height = width }
             h.chanCell.background = h.chanBg; h.nextCell.background = h.nextBg; h.nowCell.background = h.nowOff
         }
