@@ -46,6 +46,20 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     de mi.tv (`la-red`, `cnn-chile`…), que sirve directo como tvg-id. 1 + 2 descargas (~25 KB) por canal.
     Revisado el 07-11 para los canales sin guía: ADN, 13 Viajes, Meganoticias, Mega Tiempo y TeleClásica no
     están en mi.tv, GatoTV ni pantallazo; guia.zappingtv.com solo abre desde Chile y directv.cl pide CAPTCHA.
+  - `zapping` (**Zapping**, OTT chileno, pedido del usuario 08-11: https://guia.zappingtv.com). Su guía pública trae
+    por canal la programación de ahora y ~30 h adelante **con descripción e imagen del programa**, y un índice con
+    ~170 canales (nombre, categoría y logo): nacionales y mucho cable (HBO, ESPN, Discovery, CNN…). 1 pedido al
+    índice + 1 por canal, de a 6 a la vez. Ids: alias para los que ya trae otra fuente (`tvn`, `mega`, `chv`…); los
+    demás, el slug de Zapping. Va **última** en `sources` (complemento): aporta descripción/imagen a lo que ya hay y
+    es principal solo en canales que ninguna otra fuente trae. **OJO — geo-bloqueo:** `guia.zappingtv.com` bloquea
+    por país (fuera de Chile y desde los runners de GitHub devuelve «Acceso denegado: País no permitido»). Se intenta
+    el acceso directo y, si falla, se cae a los frontales regionales de Zapping (`cl-apig`/`br-apig`/`ec-apig`
+    .zappingtv.com) con `curl --connect-to` (conserva Host y SNI de guia; TLS se valida igual; sin cuenta ni token),
+    el método de la implementación pública de referencia (SPxMM3R1/lista-m3u, docdemo404/epg-chile). **No se pudo
+    probar al escribirla** (la sesión no podía enrutar así y la guía está geo-bloqueada; solo se validó el parseo con
+    HTML sintético): la prueba real es el log del build en Actions («[epg] Zapping: N canal(es)»). Si no responde,
+    build.js la omite y mantiene la guía anterior. Si alguna vez se confirma que trae buenos datos, se puede subir en
+    el orden de `sources` para que mande horarios en más canales.
 - **Varias fuentes para un mismo canal se complementan.** Si dos fuentes traen el mismo canal (mismo
   id), la primera de `sources` es la **principal** (pone los horarios) y las demás son **respaldo**:
   completan lo que le falte a cada programa (imagen, descripción; se empareja por título parecido a
