@@ -33,6 +33,11 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     Ids: los que ya trae otra fuente usan el mismo (ALIAS); los demás, el nombre en minúsculas con guiones
     (`meganoticias`, `13-viajes`, `la-red`: igual que los slugs de mi.tv, así se complementan). Se saltan los
     de adultos (XXX…) y los de relleno. Va antes que mi.tv (trae la hora de fin real).
+  - `tuves` (TuVes, pedido del usuario 08-11: https://www.tuves.cl/guia-de-programacion/, que en realidad trae la
+    guía de reportv.com.ar, alineación 2354): ~115 canales (cable —HBO, ESPN, Discovery, Universal…— y los chilenos),
+    ~2 días con título, imagen y nombre del episodio; 1 pedido por canal (POST `/finder/channel`) + 1 para la lista.
+    Sin hora de fin (es el inicio del siguiente). Ids: alias para los que ya trae otra fuente; los demás, el nombre con
+    guiones sin HD/SD (`espn`, `hbo`…). Se saltan los de adultos y las versiones SD/HD repetidas. Va antes que mi.tv.
   - `mitv` (**fuente integral**, pedido del usuario 07-11: TODOS los canales de Chile de https://mi.tv/cl, hoy
     ~143 con programación, para que cualquier canal que se agregue después ya tenga guía): la lista sale de su
     mapa del sitio y la programación del trozo de HTML que su página pide por canal y día
