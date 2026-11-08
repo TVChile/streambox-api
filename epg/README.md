@@ -59,11 +59,13 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     ~85 canales chilenos (nacionales y cable) con 3–4 días, título, y descripción/imagen donde las trae. Igual que
     EPGCL (XMLTV `.gz`, 1 descarga). Complementa cobertura; se empareja por nombre con los canales existentes.
   - `adn` (**ADN**, un solo canal: ADN TV = la radio ADN en video, mismo contenido; pedido del usuario 08-11).
-    ADN TV no estaba en ninguna otra fuente. La programación sale de https://www.adnradio.cl/programacion/ : cada
-    programa trae su **horario semanal en texto** ("De Lunes a Viernes de 07:00 a 09:00", "Sábados de 12.00 a 13.00
-    hrs"…) y se arma la parrilla semanal. 1 descarga por vuelta (con `curl`: el WAF del sitio rechaza el fetch de Node
-    por su huella TLS). El texto es irregular (mezcla 24 h con a.m./p.m., puntos, varias franjas, erratas): el parser
-    las cubre y descarta franjas absurdas (>6 h). Donde la radio no nombra programa (música), queda hueco. Se empareja
+    ADN TV no estaba en ninguna otra fuente. La programación sale de la **API que usa la propia página**
+    https://www.adnradio.cl/programacion/ para armar cada día (`/pf/api/v3/content/fetch/radio-api-program-schedules`,
+    `radioStationId` `022000`): día completo con inicio y fin exactos, sin huecos (lo que no tiene programa propio viene
+    como "Actualidad, Deportes, Noticias", igual que en la página) y la descripción de cada programa. Se piden 7 días
+    (uno por cada día de la semana): 7 descargas de ~2 KB por vuelta, con `curl` (el WAF del sitio rechaza el fetch de
+    Node por su huella TLS). La imagen que trae es la genérica de la radio: no se usa. (Hasta el 08-11 se leía el
+    horario en texto de cada programa: dejaba huecos y la app mostraba un programa ya terminado.) Se empareja
     por `tvgId`/`urlHas` de `adnradio` (match en channels.json) o se conecta desde /epg.
   - `zapping` (**Zapping**, OTT chileno, pedido del usuario 08-11). Usa el **API JSON `nowplaying`** (host
     charly.zappingtv.com): entrega por canal el programa anterior, el actual y los siguientes, con inicio/fin exactos,
