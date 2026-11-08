@@ -9,6 +9,7 @@
     "epgcl",
     "tuves",
     "mitv",
+    "adn",
     "zapping"
   ],
   "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario (08-11): Meganoticias con Zapping primero.",
@@ -16,6 +17,21 @@
     "meganoticias": "zapping"
   },
   "match": {
+    "adn": {
+      "tvgId": [
+        "adn",
+        "adn-tv",
+        "adntv",
+        "adnradio",
+        "ADN",
+        "ADN.cl",
+        "ADNRadio.cl"
+      ],
+      "urlHas": [
+        "adnradio",
+        "adntv"
+      ]
+    },
     "mega": {
       "tvgId": [
         "mega",

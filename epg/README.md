@@ -58,6 +58,13 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
   - `epgshare` (**EPGShare**, guía XMLTV pública `epgshare01.online`, archivo de Chile CL1, pedido del usuario 08-11):
     ~85 canales chilenos (nacionales y cable) con 3–4 días, título, y descripción/imagen donde las trae. Igual que
     EPGCL (XMLTV `.gz`, 1 descarga). Complementa cobertura; se empareja por nombre con los canales existentes.
+  - `adn` (**ADN**, un solo canal: ADN TV = la radio ADN en video, mismo contenido; pedido del usuario 08-11).
+    ADN TV no estaba en ninguna otra fuente. La programación sale de https://www.adnradio.cl/programacion/ : cada
+    programa trae su **horario semanal en texto** ("De Lunes a Viernes de 07:00 a 09:00", "Sábados de 12.00 a 13.00
+    hrs"…) y se arma la parrilla semanal. 1 descarga por vuelta (con `curl`: el WAF del sitio rechaza el fetch de Node
+    por su huella TLS). El texto es irregular (mezcla 24 h con a.m./p.m., puntos, varias franjas, erratas): el parser
+    las cubre y descarta franjas absurdas (>6 h). Donde la radio no nombra programa (música), queda hueco. Se empareja
+    por `tvgId`/`urlHas` de `adnradio` (match en channels.json) o se conecta desde /epg.
   - `zapping` (**Zapping**, OTT chileno, pedido del usuario 08-11). Usa el **API JSON `nowplaying`** (host
     charly.zappingtv.com): entrega por canal el programa anterior, el actual y los siguientes, con inicio/fin exactos,
     título e imagen (ventana corta: **ahora + próximos**, no una parrilla de varios días), indexado por el «alias»
