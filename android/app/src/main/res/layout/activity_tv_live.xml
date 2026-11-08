@@ -100,7 +100,7 @@
     <!-- Oscurecido encima del blur para que se lea bien (la luz suave arriba a la derecha la pone LiveActivity.guideLight) -->
     <View android:id="@+id/guideScrim" android:layout_width="match_parent" android:layout_height="match_parent"/>
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:layout_marginStart="72dp" android:clipChildren="false" android:clipToPadding="false">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="16dp" android:clipChildren="false" android:clipToPadding="false">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="16dp" android:paddingTop="16dp" android:clipChildren="false" android:clipToPadding="false">
             <FrameLayout android:layout_width="300dp" android:layout_height="169dp" android:background="@drawable/nv_himg" android:clipToOutline="true">
                 <ImageView android:id="@+id/heroArt" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
                 <ImageView android:id="@+id/heroLogo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:maxWidth="170dp" android:maxHeight="90dp" android:adjustViewBounds="true" android:contentDescription="@null"/>
@@ -120,11 +120,11 @@
             </LinearLayout>
         </LinearLayout>
 
-        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:paddingStart="16dp" android:paddingTop="16dp" android:clipToPadding="false">
+        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:paddingStart="8dp" android:paddingTop="16dp" android:clipToPadding="false">
             <LinearLayout android:id="@+id/chips" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingVertical="3dp"/>
         </HorizontalScrollView>
 
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="14dp" android:paddingBottom="8dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="16dp" android:paddingTop="14dp" android:paddingBottom="8dp">
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="29" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:paddingStart="12dp"/>
             <View android:layout_width="10dp" android:layout_height="1dp"/>
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="40" android:text="AHORA" android:textColor="#FFFFFF" android:textSize="18sp" android:includeFontPadding="false" android:textStyle="bold" android:paddingStart="14dp"/>
@@ -135,7 +135,7 @@
              de la lista: 6 dp (antes 24; el usuario vio que quedaba mucho espacio abajo) -->
         <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
             <androidx.recyclerview.widget.RecyclerView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent"
-            android:clipToPadding="false" android:paddingStart="16dp" android:paddingEnd="30dp" android:paddingTop="2dp" android:paddingBottom="6dp" android:overScrollMode="never"/>
+            android:clipToPadding="false" android:paddingStart="8dp" android:paddingEnd="16dp" android:paddingTop="2dp" android:paddingBottom="6dp" android:overScrollMode="never"/>
         </FrameLayout>
     </LinearLayout>
 
@@ -143,7 +143,7 @@
 
     <!-- Hora siempre visible, en formato de 12 horas (pedido del usuario) -->
     <TextView android:id="@+id/liveClock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end"
-        android:layout_marginTop="16dp" android:layout_marginEnd="28dp" android:textColor="#FFFFFF" android:textSize="22sp"
+        android:layout_marginTop="16dp" android:layout_marginEnd="16dp" android:textColor="#FFFFFF" android:textSize="22sp"
         android:shadowColor="#99000000" android:shadowRadius="8" android:shadowDy="2"/>
 
     <ProgressBar android:id="@+id/loading" android:layout_width="46dp" android:layout_height="46dp" android:layout_gravity="center" android:indeterminateTint="@color/nv_accent"/>
