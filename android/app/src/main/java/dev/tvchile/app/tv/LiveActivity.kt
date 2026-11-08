@@ -883,6 +883,16 @@ class LiveActivity : FragmentActivity() {
                 (list.adapter as? LiveAdapter)?.refreshEpg()
                 shown.getOrNull(selected)?.let { paintHero(it, selected) }
             }
+            // Guía nueva cada 1 h aunque la TV quede horas en un canal (1.9.109: antes solo al abrir En vivo; la app mostró
+            // «Dale Play» cuando Mega había cambiado su programación por la Teletón). Si no pasó la hora, no hace nada.
+            lifecycleScope.launch {
+                Epg.ensure(this@LiveActivity) {
+                    if (Epg.ready && !isFinishing) {
+                        (list.adapter as? LiveAdapter)?.refreshEpg()
+                        shown.getOrNull(selected)?.let { paintHero(it, selected) }
+                    }
+                }
+            }
             ui.postDelayed(this, (60 - c.get(java.util.Calendar.SECOND)) * 1000L)
         }
     }

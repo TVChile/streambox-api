@@ -37,7 +37,7 @@ object Epg {
 
     /**
      * Deja lista la guía y llama a [onReady] (en el hilo principal) cada vez que cambia: primero con la guardada en el
-     * equipo (si hay) y después con la recién bajada. Se baja de nuevo al abrir la app y luego cada 6 h.
+     * equipo (si hay) y después con la recién bajada. Se baja de nuevo al abrir la app y luego cada 1 h (las pantallas lo llaman cada minuto; si no pasó la hora, no hace nada).
      */
     suspend fun ensure(ctx: Context, onReady: () -> Unit = {}) {
         val app = ctx.applicationContext
@@ -45,7 +45,7 @@ object Epg {
             val disk = withContext(Dispatchers.IO) { runCatching { readCache(app) }.getOrNull() }
             if (!disk.isNullOrEmpty() && chans.isEmpty()) { chans = disk; withContext(Dispatchers.Main) { onReady() } }
         }
-        if (loadedAt != 0L && System.currentTimeMillis() - loadedAt < 6 * 60 * 60 * 1000L) return
+        if (loadedAt != 0L && System.currentTimeMillis() - loadedAt < 60 * 60 * 1000L) return // 1.9.109: cada 1 h (antes 6): los cambios del día (p. ej. la Teletón) llegan antes
         if (refreshing) return
         refreshing = true
         try {

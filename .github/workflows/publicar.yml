@@ -15,9 +15,10 @@ on:
     branches: [main]
   workflow_dispatch:
   # Refresco de la guía de TV (EPG): republica solo la web (regenera public/app/epg/ al publicar).
-  # 08:00 y 20:00 de Chile aprox. (la parrilla semanal cambia poco; esto recoge los especiales del día).
+  # Cada 3 horas (1.9.109, antes 2 veces al día): los cambios del día de los canales (p. ej. Mega por la Teletón)
+  # llegan a tiempo. Minuto 17 para no caer en la hora en punto (GitHub se atrasa ahí). Son ~240 publicaciones al mes.
   schedule:
-    - cron: '0 11,23 * * *'
+    - cron: '17 */3 * * *'
 
 # Un despliegue a la vez y en orden (no se cancela uno a medias)
 concurrency:

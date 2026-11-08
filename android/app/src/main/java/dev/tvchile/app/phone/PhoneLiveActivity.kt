@@ -344,6 +344,12 @@ class PhoneLiveActivity : ComponentActivity() {
                 for ((c, v) in rows) bindRowEpg(c, v)
                 playing?.let { setHero(it) }
             }
+            // Guía nueva cada 1 h aunque la pantalla quede abierta (1.9.109); si no pasó la hora, no hace nada
+            lifecycleScope.launch {
+                dev.tvchile.app.tv.Epg.ensure(this@PhoneLiveActivity) {
+                    if (dev.tvchile.app.tv.Epg.ready && !isFinishing) { for ((c, v) in rows) bindRowEpg(c, v); playing?.let { setHero(it) } }
+                }
+            }
             val c = java.util.Calendar.getInstance()
             ui.postDelayed(this, (60 - c.get(java.util.Calendar.SECOND)) * 1000L)
         }
