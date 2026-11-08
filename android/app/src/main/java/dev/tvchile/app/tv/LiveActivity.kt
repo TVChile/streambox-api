@@ -937,8 +937,9 @@ class LiveActivity : FragmentActivity() {
         // Sin guía: el nombre del canal y su descripción (o el texto genérico), como antes.
         if (hSlot?.now != null) {
             heroName.text = hSlot.now.title
-            // Horario arriba y, debajo, la descripción del programa si tiene; si no, la del canal (/tv)
-            heroDesc.text = fmtRange(hSlot.now.start, hSlot.now.stop) + ((hSlot.now.desc ?: ch.description)?.let { "\n$it" } ?: "")
+            // Solo la descripción del programa (si no tiene, la del canal de /tv); sin la línea del horario (1.9.105,
+            // pedido del usuario: el horario ya está en la fila AHORA)
+            heroDesc.text = hSlot.now.desc ?: ch.description ?: ""
         } else {
             heroName.text = ch.name
             heroDesc.text = ch.description ?: "Canal en directo · ${ch.category} · $slotNow"
