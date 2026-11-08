@@ -31,7 +31,14 @@ const ACRON = new Set(['tv', 'hd', 'cnn', 'hbo', 'tnt', 'espn', 'dw', 'rt', 'bbc
 
 const norm = (s) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const slug = (s) => norm(s).replace(/\+/g, ' mas ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-const https = (u) => (u || '').replace(/^http:/, 'https:');
+// Imágenes de Movistar: media.gvp.telefonica.com CORTA las conexiones https (se resetean; comprobado el 08-11) y
+// solo responde por http, así que esas van por http (la app de Android lo permite: usesCleartextTraffic). Con
+// https la app no las podía cargar y quedaba el fondo de color. Las demás direcciones se pasan a https.
+const https = (u) => {
+  const s = u || '';
+  if (/^https?:\/\/media\.gvp\.telefonica\.com\//i.test(s)) return s.replace(/^https:/i, 'http:');
+  return s.replace(/^http:/, 'https:');
+};
 
 // Nombre de Movistar (MAYÚSCULAS, con "/ … HD", "SPA", etc.) → limpio y legible.
 function cleanName(raw) {

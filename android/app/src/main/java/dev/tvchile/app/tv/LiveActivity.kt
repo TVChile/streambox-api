@@ -594,9 +594,15 @@ class LiveActivity : FragmentActivity() {
         }
         // Imagen: 1.º la del PROGRAMA en curso (EPG); si no, la de fondo del canal (/tv); sin ninguna, no se muestra
         val thumb = findViewById<ImageView>(R.id.zapImage)
-        val zImg = if (typed == null) (zSlot?.now?.image ?: ch.image) else null
-        if (zImg != null) { thumb.visibility = View.VISIBLE; LiveImages.zapArt(Glide.with(this), this, zImg).into(thumb) }
-        else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
+        // Si la del programa no carga, la de fondo del canal; si tampoco, no se muestra (1.9.111)
+        val zArts = if (typed == null) listOfNotNull(zSlot?.now?.image, ch.image).distinct() else emptyList()
+        zapArtId = ch.id
+        if (zArts.isNotEmpty()) {
+            thumb.visibility = View.VISIBLE
+            LiveImages.artChain(Glide.with(this), zArts, { LiveImages.zapArt(Glide.with(this), this, it) }) {
+                ui.post { if (zapArtId == ch.id && !isDestroyed) { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) } }
+            }.into(thumb)
+        } else { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) }
         val logo = findViewById<ImageView>(R.id.zapLogo); val ini = findViewById<TextView>(R.id.zapIni)
         if (typed == null && ch.logo != null) { ini.text = ""; LiveImages.zapLogo(Glide.with(this), this, ch).into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) "" else initials(ch.name); ini.setTextColor(colorFor(ch)) }
@@ -911,31 +917,34 @@ class LiveActivity : FragmentActivity() {
         else { heroPending = null; paintHero(ch, idx) }
     }
 
+    private var heroArtId: Int? = null
+    private var zapArtId: Int? = null
+    // Recuadro de arriba sin imagen: el logo del canal (o sus iniciales)
+    private fun heroNoArt(ch: Api.Channel) {
+        Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
+        if (ch.logo != null) {
+            heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE
+            LiveImages.heroLogo(Glide.with(this), this, ch).into(heroLogo)
+        } else {
+            heroLogo.visibility = View.GONE; heroIni.visibility = View.VISIBLE; heroIni.text = initials(ch.name)
+        }
+    }
+
     private fun paintHero(ch: Api.Channel, idx: Int) {
         // Mega: si el canal queda marcado, su enlace se saca de una vez (al tocarlo ya está listo)
         if ((Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && ch !== playing) megaPrefetch(ch) else ui.removeCallbacks(megaPre)
         heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
         val hSlot = Epg.slotFor(ch)
-        // Imagen: 1.º la del PROGRAMA en curso (EPG); si no, la de fondo del canal (/tv); si no, el logo
-        when {
-            hSlot?.now?.image != null -> {
-                heroLogo.visibility = View.GONE; heroIni.visibility = View.GONE
-                LiveImages.heroArt(Glide.with(this), this, hSlot.now.image).into(heroArt)
-            }
-            ch.image != null -> {
-                heroLogo.visibility = View.GONE; heroIni.visibility = View.GONE
-                LiveImages.heroArt(Glide.with(this), this, ch.image).into(heroArt)
-            }
-            ch.logo != null -> {
-                Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
-                heroLogo.visibility = View.VISIBLE; heroIni.visibility = View.GONE
-                LiveImages.heroLogo(Glide.with(this), this, ch).into(heroLogo)
-            }
-            else -> {
-                Glide.with(this).clear(heroArt); heroArt.setImageDrawable(null)
-                heroLogo.visibility = View.GONE; heroIni.visibility = View.VISIBLE; heroIni.text = initials(ch.name)
-            }
-        }
+        // Imagen: 1.º la del PROGRAMA en curso (EPG); si no carga, la de fondo del canal (/tv); si tampoco, el logo
+        // (1.9.111, pedido del usuario: si la imagen del programa falla, no quedarse con el fondo de color)
+        val arts = listOfNotNull(hSlot?.now?.image, ch.image).distinct()
+        heroArtId = ch.id
+        if (arts.isNotEmpty()) {
+            heroLogo.visibility = View.GONE; heroIni.visibility = View.GONE
+            LiveImages.artChain(Glide.with(this), arts, { LiveImages.heroArt(Glide.with(this), this, it) }) {
+                ui.post { if (heroArtId == ch.id && !isDestroyed) heroNoArt(ch) }
+            }.into(heroArt)
+        } else heroNoArt(ch)
         heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "EN VIVO"
         // Logo blanco del canal (subido en /tv) a la izquierda de la etiqueta; sin logo, no aparece
         val wl = findViewById<ImageView>(R.id.heroWlogo)

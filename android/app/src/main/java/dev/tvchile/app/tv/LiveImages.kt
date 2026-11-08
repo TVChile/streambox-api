@@ -37,6 +37,19 @@ object LiveImages {
     fun phoneLogo(rm: RequestManager, c: Context, ch: Api.Channel): RequestBuilder<Drawable> =
         base(rm, ch.logo!!).override(c.dp(64), c.dp(44)).transform(*logoTx(ch))
 
+    // Varias imágenes en orden (la del programa, luego la de fondo del canal): si una no carga, se prueba la
+    // siguiente; si no carga ninguna, onFail (para mostrar el logo). Misma receta que la precarga (misma clave).
+    fun artChain(rm: RequestManager, urls: List<String>, make: (String) -> RequestBuilder<Drawable>, onFail: () -> Unit): RequestBuilder<Drawable> {
+        var req = make(urls.last()).listener(object : com.bumptech.glide.request.RequestListener<Drawable> {
+            override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?,
+                target: com.bumptech.glide.request.target.Target<Drawable>, isFirstResource: Boolean): Boolean { onFail(); return false }
+            override fun onResourceReady(resource: Drawable, model: Any, target: com.bumptech.glide.request.target.Target<Drawable>?,
+                dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean = false
+        })
+        for (u in urls.dropLast(1).asReversed()) req = make(u).error(req)
+        return req
+    }
+
     // Imagen de arriba (y de la franja) del canal: la del programa en curso o, si no, la de fondo del canal
     fun artOf(ch: Api.Channel): String? = Epg.slotFor(ch)?.now?.image ?: ch.image
 
