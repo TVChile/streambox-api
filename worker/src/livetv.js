@@ -242,7 +242,8 @@ function splitPipe(url) {
 }
 const mergeHeaders = (...hs) => { const o = Object.assign({}, ...hs.filter(Boolean)); return Object.keys(o).length ? o : null; };
 
-// Enlaces de respaldo de un canal (pedido del usuario, 09-11): hasta 4, en orden. Cada uno: { url, drm?, headers? }
+// Enlaces de respaldo de un canal (pedido del usuario, 09-11): hasta 4, en orden. Cada uno: { url, drm?, headers?, tvgId? }
+// (tvgId: la guía del respaldo, si es otra señal con otra programación; sin él, usa la del canal)
 // (url como el principal: m3u8, mpd, page:… o mega:…; drm y cabeceras en el mismo formato que los del canal). Solo se
 // valida el formato (IPTV rechazado, REGLA 3); no se prueban: se prueban al reproducir. Devuelve el JSON o null.
 const MAX_BACKUPS = 4;
@@ -261,7 +262,8 @@ function parseBackups(list, mainUrl) {
     let drm;
     try { drm = typeof b.drm === 'object' && b.drm ? b.drm : parseDrm('', b.drm); } catch (e) { throw new Error(`Respaldo ${n}: ${e.message}`); }
     const headers = mergeHeaders(piped.headers, parseHeaders(b.headers));
-    out.push({ url, ...(drm ? { drm } : {}), ...(headers ? { headers } : {}) });
+    const tvgId = clean(b.tvgId, 120);
+    out.push({ url, ...(drm ? { drm } : {}), ...(headers ? { headers } : {}), ...(tvgId ? { tvgId } : {}) });
     if (out.length > MAX_BACKUPS) throw new Error(`Son demasiados respaldos (máximo ${MAX_BACKUPS})`);
   }
   return out.length ? JSON.stringify(out) : null;

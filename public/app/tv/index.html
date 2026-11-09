@@ -195,7 +195,8 @@ function wireBackups(root, initial) {
     el.innerHTML = `<div class="bkh"><span data-n></span><button type="button" class="ghost" data-up title="Subir">▲</button><button type="button" class="ghost" data-down title="Bajar">▼</button><button type="button" class="danger" data-del>Quitar</button></div>
       <input data-bu placeholder="https://…/canal.m3u8 · https://…/canal.mpd · page:https://… · mega:…" autocomplete="off" value="${esc(b.url || '')}">
       <textarea data-bd placeholder="DRM (opcional, igual que el del canal: claves ClearKey o servidor de licencias)">${esc(drmText(b.drm))}</textarea>
-      <textarea data-bh placeholder="Cabeceras (opcional): Referer: https://…">${esc(hdrText(b.headers))}</textarea>`;
+      <textarea data-bh placeholder="Cabeceras (opcional): Referer: https://…">${esc(hdrText(b.headers))}</textarea>
+      <input data-bt placeholder="tvg-id (opcional: solo si este enlace es otra señal con otra programación)" autocomplete="off" value="${esc(b.tvgId || '')}" style="margin-top:6px">`;
     el.querySelector('[data-del]').onclick = () => { el.remove(); paint(); };
     el.querySelector('[data-up]').onclick = () => { if (el.previousElementSibling) list.insertBefore(el, el.previousElementSibling); paint(); };
     el.querySelector('[data-down]').onclick = () => { if (el.nextElementSibling) list.insertBefore(el.nextElementSibling, el); paint(); };
@@ -209,7 +210,7 @@ function wireBackups(root, initial) {
   add.onclick = () => { item(); paint(); list.lastElementChild.querySelector('[data-bu]').focus(); };
   set(initial);
   return {
-    value: () => [...list.children].map((el) => ({ url: el.querySelector('[data-bu]').value.trim(), drm: el.querySelector('[data-bd]').value.trim(), headers: el.querySelector('[data-bh]').value.trim() })).filter((b) => b.url),
+    value: () => [...list.children].map((el) => ({ url: el.querySelector('[data-bu]').value.trim(), drm: el.querySelector('[data-bd]').value.trim(), headers: el.querySelector('[data-bh]').value.trim(), tvgId: el.querySelector('[data-bt]').value.trim() })).filter((b) => b.url),
     reset: () => set([]),
   };
 }

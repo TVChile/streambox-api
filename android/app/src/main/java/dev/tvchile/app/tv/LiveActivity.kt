@@ -529,6 +529,7 @@ class LiveActivity : FragmentActivity() {
         alt = altIdx ?: if (again) alt else LiveFallback.pick(this, base).first
         val ch = base.variants().getOrElse(alt) { alt = 0; base } // el enlace que se va a reproducir (mismo id y nombre)
         cur = ch
+        LiveFallback.setActive(base, ch, alt) // la guía sigue al enlace que suena
         everReady = false
         prefs.edit().putInt("lastId", base.id).putString("lastCh", Api.channelJson(base)).apply()
         rememberRecent(base)

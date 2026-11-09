@@ -163,6 +163,15 @@ class LiveActivityTest {
         org.junit.Assert.assertNull(LiveFallback.next(a, 2))
         LiveFallback.worked(ctx, a, 0, a.url)
         org.junit.Assert.assertEquals(0, LiveFallback.pick(ctx, a).first)
+        // tvg-id propio del respaldo (otra señal): la variante lo usa; sin él, el del canal
+        val b2 = org.json.JSONArray().put(org.json.JSONObject().put("url", "https://x/samsung.m3u8").put("tvgId", "grjngo-samsung"))
+            .put(org.json.JSONObject().put("url", "https://x/otro.m3u8"))
+        val g = Api.Channel(10, "Grjngo", "N", "https://x/plex.m3u8", null, tvgId = "grjngo", backups = b2)
+        org.junit.Assert.assertEquals(listOf("grjngo", "grjngo-samsung", "grjngo"), g.variants().map { it.tvgId })
+        LiveFallback.setActive(g, g.variants()[1], 1)
+        org.junit.Assert.assertEquals("grjngo-samsung", LiveFallback.active[10]?.tvgId)
+        LiveFallback.setActive(g, g, 0)
+        org.junit.Assert.assertNull(LiveFallback.active[10])
         // Ida y vuelta por el JSON guardado en el equipo
         org.junit.Assert.assertEquals(3, Api.channelFrom(Api.channelJson(a))!!.variants().size)
     }

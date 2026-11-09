@@ -317,7 +317,8 @@ async function usedIds(chans, indexPath) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const live = (await res.json()).channels || [];
     const used = new Set();
-    for (const l of live) {
+    // El canal y sus enlaces de respaldo (cada respaldo puede tener su propia guía: tvgId del respaldo, 09-11)
+    for (const l of live.flatMap((x) => [x, ...(x.backups || []).map((b) => ({ tvgId: b.tvgId || x.tvgId, url: b.url }))])) {
       const tvg = (l.tvgId || '').toLowerCase();
       const g = chans.find((c) => (tvg && c.tvgId.some((t) => t.toLowerCase() === tvg)) || c.urlHas.some((u) => (l.url || '').includes(u)));
       if (g) used.add(g.id);

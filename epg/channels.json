@@ -10,6 +10,7 @@
     "tuves",
     "mitv",
     "plex",
+    "samsung",
     "adn",
     "zapping"
   ],
@@ -229,6 +230,15 @@
       ],
       "urlHas": [
         "/RECHD/"
+      ]
+    },
+    "grjngo-samsung": {
+      "tvgId": [
+        "grjngo-samsung",
+        "ESBC2700002LO"
+      ],
+      "urlHas": [
+        "Samsung-es_GrjngoPeliculasDelOeste"
       ]
     }
   }

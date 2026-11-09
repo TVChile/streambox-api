@@ -33,7 +33,9 @@ object Api {
                 val o = b.optJSONObject(i) ?: continue
                 val u = o.optString("url").trim()
                 if (u.isEmpty()) continue
-                out += copy(url = u, drm = o.optJSONObject("drm"), headers = o.optJSONObject("headers"), resolved = null, resolvedAt = 0)
+                // tvgId del respaldo (otra señal con otra programación, 09-11); sin él, la guía del canal
+                val tvg = o.optString("tvgId").trim().takeIf { it.isNotEmpty() } ?: tvgId
+                out += copy(url = u, drm = o.optJSONObject("drm"), headers = o.optJSONObject("headers"), resolved = null, resolvedAt = 0, tvgId = tvg)
             }
             return out
         }

@@ -29,7 +29,8 @@ export async function onRequestGet({ request, env }) {
     const live = (await liveRes.json()).channels || [];
     const chans = all.channels || [];
     const used = new Set();
-    for (const l of live) {
+    // El canal y sus enlaces de respaldo (cada respaldo puede tener su propia guía: tvgId del respaldo, 09-11)
+    for (const l of live.flatMap((x) => [x, ...(x.backups || []).map((b) => ({ tvgId: b.tvgId || x.tvgId, url: b.url }))])) {
       const tvg = String(l.tvgId || '').toLowerCase();
       const g = chans.find((c) => (tvg && (c.tvgId || []).some((t) => String(t).toLowerCase() === tvg)) || (c.urlHas || []).some((u) => String(l.url || '').includes(u)));
       if (g) used.add(g.id);

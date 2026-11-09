@@ -226,6 +226,7 @@ class PhoneLiveActivity : ComponentActivity() {
         alt = altIdx ?: if (again) alt else dev.tvchile.app.tv.LiveFallback.pick(this, base).first
         val ch = base.variants().getOrElse(alt) { alt = 0; base } // el enlace que se va a reproducir (mismo id y nombre)
         cur = ch
+        dev.tvchile.app.tv.LiveFallback.setActive(base, ch, alt) // la guía sigue al enlace que suena
         everReady = false
         gain.gain = LiveGain.factor(ch.volume) // volumen del canal (puesto en /tv)
         prefs.edit().putInt("lastId", ch.id).putString("lastCh", Api.channelJson(base)).apply()

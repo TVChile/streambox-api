@@ -128,7 +128,10 @@ object Epg {
 
     // Empareja un canal en vivo con uno de la guía: por tvg-id (lo que se puso en /tv) o por un trozo
     // de su dirección (p. ej. el id de Mediastream de un canal mega:). Ver epg/channels.json.
-    private fun matchFor(ch: Api.Channel): Chan? {
+    private fun matchFor(chIn: Api.Channel): Chan? {
+        // Si suena un respaldo de este canal, la guía es la del respaldo (su tvg-id o su dirección), si la tiene
+        LiveFallback.active[chIn.id]?.takeIf { it !== chIn }?.let { v -> matchFor(v.copy(id = -1))?.let { return it } }
+        val ch = chIn
         val tvg = ch.tvgId?.lowercase()?.takeIf { it.isNotEmpty() }
         return chans.firstOrNull { c ->
             (tvg != null && c.tvgIds.contains(tvg)) || c.urlHas.any { ch.url.contains(it) }

@@ -66,6 +66,11 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     ~329 canales, ~3 días, inicio y fin exactos, título y descripción (sin imagen del programa). Repetidos entre
     regiones se juntan. Ids `plex-<nombre>`; Grjngo usa `grjngo` y se empareja solo por su dirección (`urlHas`).
     3 descargas (~4 MB) por vuelta.
+  - `samsung` (**Samsung TV Plus España**, pedido del usuario 09-11): guía XMLTV pública de i.mjh.nz
+    (`https://i.mjh.nz/SamsungTVPlus/es.xml.gz`, ~180 KB): ~189 canales en español con título, descripción e
+    **imagen de cada programa**, pero solo ~5–8 programas hacia adelante (alcanza: se rearma cada 3 h). Ids
+    `samsung-<nombre>`; el Grjngo de Samsung (respaldo del de Plex) es `grjngo-samsung` y se empareja por su dirección
+    (`Samsung-es_GrjngoPeliculasDelOeste`). 1 descarga por vuelta.
   - `adn` (**ADN**, un solo canal: ADN TV = la radio ADN en video, mismo contenido; pedido del usuario 08-11).
     ADN TV no estaba en ninguna otra fuente. La programación sale de la **API que usa la propia página**
     https://www.adnradio.cl/programacion/ para armar cada día (`/pf/api/v3/content/fetch/radio-api-program-schedules`,

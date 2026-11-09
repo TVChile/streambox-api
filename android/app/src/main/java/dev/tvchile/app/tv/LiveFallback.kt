@@ -10,6 +10,14 @@ import android.content.Context
 // ni gasta internet). Consumo: 0 Worker/D1; solo se abre un respaldo cuando el anterior falló.
 object LiveFallback {
     private const val KEEP_MS = 3 * 60 * 60_000L
+
+    // Enlace de respaldo que está sonando de cada canal (id → variante), para que la guía (Epg) muestre la programación
+    // del respaldo si tiene su propio tvg-id (09-11: el Grjngo de Samsung es otra señal que el de Plex). Sin entrada,
+    // la guía del canal como siempre
+    val active = java.util.concurrent.ConcurrentHashMap<Int, Api.Channel>()
+    fun setActive(base: Api.Channel, variant: Api.Channel, idx: Int) {
+        if (idx > 0) active[base.id] = variant else active.remove(base.id)
+    }
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE)
 
     // Qué enlace usar al elegir el canal: el respaldo que funcionó hace poco (si sigue siendo el mismo enlace) o el principal
