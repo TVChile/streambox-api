@@ -186,15 +186,25 @@ async function tmdbSeason(tmdb, season) {
     let d = unescape(/<div class="overview">\s*<p>([\s\S]*?)<\/p>/.exec(chunk)?.[1]);
     if (/^no tenemos/i.test(d)) d = '';
     const file = /media\.themoviedb\.org\/t\/p\/[^/"]+\/([A-Za-z0-9_-]+\.(?:jpg|png|webp))/.exec(chunk)?.[1];
-    out.push({ se: `${season}x${String(Number(m[2])).padStart(2, '0')}`, t: t || null, d: d ? d.slice(0, 300) : null,
+    out.push({ se: `${season}x${String(Number(m[2])).padStart(2, '0')}`, t: t || null, d: d ? (d.length > 200 ? `${d.slice(0, 197).replace(/\s+\S*$/, '')}…` : d) : null,
       img: file ? `https://media.themoviedb.org/t/p/w780/${file}` : null });
   }
   return out;
 }
 
 // Todos los capítulos en orden (sin especiales), hasta cubrir la lista del canal (+40 de margen)
+// Lista guardada en el repositorio (epg/listas/maraton-tmdb.json): la página de TMDB no responde desde GitHub (09-11),
+// y la lista de capítulos de estas series no cambia. Se arma desde un equipo donde TMDB responde con
+// `node epg/sources/maraton.js --tmdb` (ver abajo). Orden: estado reciente → TMDB → lista guardada.
+const BUNDLED = join(here, '../listas/maraton-tmdb.json');
+function bundled(ch) {
+  try { return JSON.parse(readFileSync(BUNDLED, 'utf8'))[ch.id] || null; } catch { return null; }
+}
+
 async function tmdbEpisodes(ch, cache) {
   if (cache?.list?.length && Date.now() - cache.at < TMDB_WEEK) return cache.list;
+  const saved = bundled(ch);
+  if (saved?.length && !process.argv.includes('--tmdb')) return saved;
   const list = [];
   try {
     for (let s = 1; s <= 40 && list.length < ch.total + 40; s++) {
@@ -203,7 +213,7 @@ async function tmdbEpisodes(ch, cache) {
       list.push(...eps);
     }
   } catch (e) { console.error(`[epg] Maratón ${ch.name}: TMDB: ${e.message}`); }
-  if (list.length < ch.total * 0.8) return cache?.list || null; // a medias: mejor la de antes
+  if (list.length < ch.total * 0.8) { console.error(`[epg] Maratón ${ch.name}: TMDB no respondió bien (${list.length} capítulos)`); return cache?.list || saved || null; }
   console.log(`[epg] Maratón ${ch.name}: ${list.length} capítulos en latino desde TMDB`);
   return list;
 }
@@ -300,4 +310,12 @@ export async function fetchSource() {
   try { mkdirSync(outDir, { recursive: true }); writeFileSync(join(outDir, STATE_FILE), JSON.stringify(state)); } catch { /* sin estado */ }
   if (!out.length) throw new Error('ningún canal con lectura');
   return out;
+}
+
+// node epg/sources/maraton.js --tmdb → vuelve a armar epg/listas/maraton-tmdb.json (desde un equipo donde TMDB responde)
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && process.argv.includes('--tmdb')) {
+  const out = {};
+  for (const ch of CHANNELS) out[ch.id] = await tmdbEpisodes(ch, null);
+  writeFileSync(BUNDLED, JSON.stringify(out));
+  console.log(`escrito ${BUNDLED}: ${Object.entries(out).map(([k, v]) => `${k} ${v?.length || 0}`).join(', ')}`);
 }
