@@ -172,13 +172,16 @@ async function route(req, c) {
     const r = await liveAdmin(c, await req.json().catch(() => null));
     return json(r.body, r.status);
   }
-  if (path === '/v1/live') return json(await liveList(c), 200, 60);
+  if (path === '/v1/live') return json(await liveList(c, url.origin), 200, 60);
   // Imagen de fondo de un canal en vivo (subida desde /tv). Se guarda un año en la caché del equipo (lleva versión)
   const liveImg = /^\/v1\/live\/img\/(\d+)$/.exec(path);
   if (liveImg) return liveImage(c, Number(liveImg[1]), Number(url.searchParams.get('v')) || 0);
   // Logo blanco de un canal en vivo (PNG subido desde /tv; va al lado de "ESTÁS VIENDO"). Igual que la imagen de fondo
   const liveWlogo = /^\/v1\/live\/wlogo\/(\d+)$/.exec(path);
   if (liveWlogo) return liveImage(c, Number(liveWlogo[1]), Number(url.searchParams.get('v')) || 0, 'wlogo');
+  // Logo normal SUBIDO de un canal en vivo (desde /tv, 09-11; le gana al logo por dirección). Igual que la imagen de fondo
+  const liveLogo = /^\/v1\/live\/logo\/(\d+)$/.exec(path);
+  if (liveLogo) return liveImage(c, Number(liveLogo[1]), Number(url.searchParams.get('v')) || 0, 'logo');
 
   if (path === '/v1/mifuente') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');

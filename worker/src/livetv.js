@@ -17,26 +17,26 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
 
 // GET /v1/live: los canales para la app, agrupados por categoría
-export async function liveList(c) {
+export async function liveList(c, origin = '') {
   const rows = await channels(c);
   const cats = [];
   const byCat = new Map();
   for (const r of rows) {
     const cat = r.category || 'General';
     if (!byCat.has(cat)) { byCat.set(cat, []); cats.push(cat); }
-    byCat.get(cat).push({ id: r.id, name: r.name, category: cat, url: r.url, logo: r.logo || null, tvgId: r.tvg_id || null });
+    byCat.get(cat).push({ id: r.id, name: r.name, category: cat, url: r.url, logo: logoUrl(c, r, origin), tvgId: r.tvg_id || null });
   }
   return {
     categories: cats,
     channels: rows.map((r) => ({
       id: r.id, name: r.name, category: r.category || 'General', url: r.url,
-      logo: r.logo || null, tvgId: r.tvg_id || null, image: imagePath(r), description: r.description || null,
+      logo: logoUrl(c, r, origin), tvgId: r.tvg_id || null, image: imagePath(r), description: r.description || null,
       // Logo blanco (PNG con transparencia, subido en /tv): va arriba de la guía, al lado de "ESTÁS VIENDO"
       ...(r.wlogo_ver ? { whiteLogo: wlogoPath(r) } : {}),
       // Tamaño del logo blanco en % del normal (se elige por canal en /tv); solo si no es el normal
@@ -56,6 +56,14 @@ export async function liveList(c) {
 const imagePath = (r) => (r.image_ver ? `/v1/live/img/${r.id}?v=${r.image_ver}` : null);
 // Lo mismo para el logo blanco del canal (PNG)
 const wlogoPath = (r) => (r.wlogo_ver ? `/v1/live/wlogo/${r.id}?v=${r.wlogo_ver}` : null);
+// Logo SUBIDO del canal (09-11): le gana al logo por dirección. En /v1/live va como dirección COMPLETA (con la clave
+// pública de la web, la misma de config.js), así la app lo carga como cualquier logo por dirección, sin versión nueva
+const logoPath = (r) => (r.logo_ver ? `/v1/live/logo/${r.id}?v=${r.logo_ver}` : null);
+const logoUrl = (c, r, origin) => {
+  if (!r.logo_ver) return r.logo || null;
+  const key = c.cfg?.apiKey ? `&key=${encodeURIComponent(c.cfg.apiKey)}` : '';
+  return `${origin}${logoPath(r)}${key}`;
+};
 
 // GET /v1/live/img/:id?v=…: la imagen de fondo de un canal (en memoria hasta 40 imágenes, ~100 KB cada una).
 // La memoria es de cada instancia del Worker: si se pide una versión distinta a la guardada (se subió otra imagen
@@ -63,12 +71,13 @@ const wlogoPath = (r) => (r.wlogo_ver ? `/v1/live/wlogo/${r.id}?v=${r.wlogo_ver}
 // caché del equipo un año (el usuario cambiaba la imagen y seguía la anterior). Solo se guarda en caché larga si la
 // versión pedida es la que hay en D1.
 // kind 'wlogo' (GET /v1/live/wlogo/:id?v=…): el logo blanco del canal, igual pero de la tabla live_wlogos.
+// kind 'logo' (GET /v1/live/logo/:id?v=…): el logo normal SUBIDO del canal (tabla live_logos, 09-11).
 const imgMemo = new Map(); // clave: "img:<id>" o "wlogo:<id>"
 export async function liveImage(c, id, ver = 0, kind = 'img') {
   const key = `${kind}:${id}`;
   let img = imgMemo.get(key);
   if (!img || (ver && img.updated !== ver)) {
-    const table = kind === 'wlogo' ? 'live_wlogos' : 'live_images';
+    const table = kind === 'wlogo' ? 'live_wlogos' : kind === 'logo' ? 'live_logos' : 'live_images';
     const row = await c.db.prepare(`SELECT type, data, updated FROM ${table} WHERE id = ?`).bind(id).first();
     if (!row) { imgMemo.delete(key); return new Response('Sin imagen', { status: 404, headers: { 'Cache-Control': 'no-store' } }); }
     const bin = Uint8Array.from(atob(row.data), (ch) => ch.charCodeAt(0));
@@ -195,7 +204,7 @@ function parseExtinf(line) {
 
 const actions = {
   async state(c) {
-    return { channels: (await channels(c, true)).map((r) => ({ ...r, drm: r.drm ? safeJson(r.drm) : null, image: imagePath(r), whiteLogo: wlogoPath(r) })) };
+    return { channels: (await channels(c, true)).map((r) => ({ ...r, drm: r.drm ? safeJson(r.drm) : null, image: imagePath(r), whiteLogo: wlogoPath(r), upLogo: logoPath(r) })) };
   },
 
   // Agregar un canal (se prueba que responda como video). 1 petición + 1 escritura
@@ -316,6 +325,35 @@ const actions = {
     return { ok: true };
   },
 
+  // Logo normal SUBIDO (pedido del usuario, 09-11): PNG, WebP o JPEG ya achicado por el navegador (data:…;base64,…;
+  // tope ~150 KB). Le gana al logo por dirección. 1 escritura en lote; cada equipo lo baja una vez (lleva versión).
+  async setLogo(c, body) {
+    const id = Number(body.id);
+    const m = /^data:(image\/(?:png|webp|jpeg));base64,([A-Za-z0-9+/=]+)$/.exec(String(body.data || ''));
+    if (!m) throw new Error('El logo debe ser una imagen PNG, WebP o JPG');
+    if (m[2].length > 210_000) throw new Error('El logo es muy grande (máximo ~150 KB)');
+    if (!(await channels(c, true)).some((r) => r.id === id)) throw new Error('Ese canal ya no existe');
+    const now = Date.now();
+    await c.db.batch([
+      c.db.prepare('INSERT OR REPLACE INTO live_logos (id, type, data, updated) VALUES (?, ?, ?, ?)').bind(id, m[1], m[2], now),
+      c.db.prepare('UPDATE live_channels SET logo_ver = ? WHERE id = ?').bind(now, id),
+    ]);
+    imgMemo.delete(`logo:${id}`);
+    memo.at = 0;
+    return { ok: true, upLogo: `/v1/live/logo/${id}?v=${now}` };
+  },
+
+  async removeLogo(c, body) {
+    const id = Number(body.id);
+    await c.db.batch([
+      c.db.prepare('DELETE FROM live_logos WHERE id = ?').bind(id),
+      c.db.prepare('UPDATE live_channels SET logo_ver = NULL WHERE id = ?').bind(id),
+    ]);
+    imgMemo.delete(`logo:${id}`);
+    memo.at = 0;
+    return { ok: true };
+  },
+
   // Logo blanco del canal (pedido del usuario, 07-11): PNG con transparencia, ya achicado por el navegador
   // (data:image/png;base64,…; tope ~150 KB). 1 escritura en lote; cada equipo lo baja una vez (lleva versión).
   async setWhiteLogo(c, body) {
@@ -351,8 +389,9 @@ const actions = {
       c.db.prepare('DELETE FROM live_channels WHERE id = ?').bind(id),
       c.db.prepare('DELETE FROM live_images WHERE id = ?').bind(id),
       c.db.prepare('DELETE FROM live_wlogos WHERE id = ?').bind(id),
+      c.db.prepare('DELETE FROM live_logos WHERE id = ?').bind(id),
     ]);
-    imgMemo.delete(`img:${id}`); imgMemo.delete(`wlogo:${id}`);
+    imgMemo.delete(`img:${id}`); imgMemo.delete(`wlogo:${id}`); imgMemo.delete(`logo:${id}`);
     memo.at = 0;
     return { ok: true };
   },
@@ -396,7 +435,7 @@ const actions = {
   },
 
   async clear(c) {
-    await c.db.batch([c.db.prepare('DELETE FROM live_channels'), c.db.prepare('DELETE FROM live_images'), c.db.prepare('DELETE FROM live_wlogos')]);
+    await c.db.batch([c.db.prepare('DELETE FROM live_channels'), c.db.prepare('DELETE FROM live_images'), c.db.prepare('DELETE FROM live_wlogos'), c.db.prepare('DELETE FROM live_logos')]);
     imgMemo.clear();
     memo.at = 0;
     return { ok: true };

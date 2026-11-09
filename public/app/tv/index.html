@@ -46,7 +46,8 @@
     /* Celular: nombre a la vista; flechas y botones bajan a una 2.ª línea, a la derecha, y más grandes para el dedo */
     @media (max-width: 600px) {
       .ch { flex-wrap: wrap; row-gap: 8px; }
-      .ch .thumb { display: none; }
+      .lg { width: 72px; height: 72px; border-radius: 12px; flex: 0 0 auto; background: #2b2f3a center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .8rem; text-align: center; }
+    .ch .thumb { display: none; }
       .ch .info { flex: 1 1 0; min-width: 130px; }
       .ch .arrows { flex-direction: row; gap: 6px; margin-left: auto; }
       .ch .arrows button { line-height: 34px; padding: 0 14px; font-size: 14px; }
@@ -83,8 +84,13 @@
       <input id="cUrl" placeholder="https://…/canal.m3u8" autocomplete="off">
       <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Para <b>Mega 2</b> escribe <code>mega:631a1d95d3d77c082535e614</code> (solo se ve en la app de Android, desde Chile: la app saca la señal al reproducir).</p>
       <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Si un canal <b>cambia de servidor</b> cada tanto (su m3u8 cambia), escribe <code>page:</code> y la dirección de su página, p. ej. <code>page:http://teleclasica.com/</code>: la app (1.9.68+) busca el enlace actual al reproducir. Solo en la app.</p>
-      <label for="cLogo">Logo (opcional)</label>
-      <input id="cLogo" placeholder="https://…/logo.png" autocomplete="off">
+      <label for="cLogo">Logo (opcional): súbelo desde tu equipo o pega su dirección</label>
+      <div class="row" style="align-items:center">
+        <div class="lg" id="cLogoPrev">Sin logo</div>
+        <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Subir logo<input id="cLogoFile" type="file" accept="image/*" hidden></label>
+        <button class="danger" id="cLogoClear" style="padding:8px 14px" hidden>Quitar logo subido</button>
+      </div>
+      <input id="cLogo" placeholder="o pega la dirección: https://…/logo.png" autocomplete="off" style="margin-top:8px">
       <label style="display:flex;align-items:center;gap:8px;margin:8px 0 2px;color:var(--text,#fff);cursor:pointer"><input type="checkbox" id="cFlat" style="width:20px;height:20px;margin:0;flex:0 0 auto"> No redondear el logo <span style="color:var(--muted);font-size:.9em">(la app redondea las esquinas de los logos; márcalo si este se ve mal recortado)</span></label>
       <label for="cTvg">tvg-id (opcional: para la guía de programación / EPG)</label>
       <input id="cTvg" placeholder="mega" autocomplete="off">
@@ -200,6 +206,25 @@ async function shrinkPng(file) {
   return data;
 }
 
+// Logo normal subido (09-11): se achica aquí a 320 px por lado como máximo (en la app se ve a ~66–112 dp), sin
+// perder la transparencia (PNG; si queda pesado, WebP). Sin recortar nada: el logo va entero
+async function shrinkLogo(file) {
+  if (!/^image\//.test(file.type)) throw new Error('Elige una imagen (PNG, JPG, WebP…)');
+  let bmp;
+  try { bmp = await createImageBitmap(file); }
+  catch { // SVG y otros que createImageBitmap no abre: por una <img>
+    bmp = await new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error('No se pudo leer la imagen')); im.src = URL.createObjectURL(file); });
+  }
+  const w0 = bmp.width || 320, h0 = bmp.height || 320;
+  const k = Math.min(1, 320 / Math.max(w0, h0));
+  const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(w0 * k)); cv.height = Math.max(1, Math.round(h0 * k));
+  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+  let data = cv.toDataURL('image/png');
+  if (data.length > 200000) data = cv.toDataURL('image/webp', 0.9);
+  if (!/^data:image\/(png|webp)/.test(data) || data.length > 210000) throw new Error('El logo es muy grande; prueba con uno más simple o más chico');
+  return data;
+}
+
 function render() {
   $('#count').textContent = channels.length;
   $('#clearBtn').hidden = channels.length === 0;
@@ -214,7 +239,7 @@ function render() {
     const initials = (c.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
     el.innerHTML = `<div class="grip" title="Arrastra para cambiar el orden">⠿</div>
       <div class="num" title="Toca para llevarlo a otro número">${i + 1}</div>
-      <div class="logo">${c.logo ? `<img src="${esc(c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
+      <div class="logo">${c.upLogo || c.logo ? `<img src="${esc(c.upLogo ? imgUrl(c.upLogo) : c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
       ${c.image ? `<div class="thumb" title="Imagen de fondo" style="background-image:url('${esc(imgUrl(c.image))}')"></div>` : ''}
       <div class="info"><div class="nm">${esc(c.name)}<span class="tag">${esc(c.category || 'General')}</span>${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
       <div class="arrows"><button class="up" title="Subir" ${i === 0 ? 'disabled' : ''}>▲</button><button class="down" title="Bajar" ${i === channels.length - 1 ? 'disabled' : ''}>▼</button></div>
@@ -321,7 +346,13 @@ function editor(c) {
       <div><label>Categoría</label><input data-f="category" value="${esc(c.category || 'General')}" list="cats"></div>
     </div>
     <label>Enlace del canal (m3u8 o mpd)</label><input data-f="url" value="${esc(c.url)}" autocomplete="off">
-    <label>Logo (opcional)</label><input data-f="logo" value="${esc(c.logo || '')}" placeholder="https://…/logo.png" autocomplete="off">
+    <label>Logo (opcional): súbelo desde tu equipo o pega su dirección (el subido le gana a la dirección)</label>
+    <div class="row" style="align-items:center">
+      <div class="lg" data-lg>${c.upLogo || c.logo ? '' : 'Sin logo'}</div>
+      <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">${c.upLogo ? 'Cambiar logo' : 'Subir logo'}<input type="file" accept="image/*" data-lgfile hidden></label>
+      <button class="danger" data-act="nolg" style="padding:8px 14px" ${c.upLogo ? '' : 'hidden'}>Quitar logo subido</button>
+    </div>
+    <input data-f="logo" value="${esc(c.logo || '')}" placeholder="o pega la dirección: https://…/logo.png" autocomplete="off" style="margin-top:8px">
     <label style="display:flex;align-items:center;gap:8px;margin:8px 0 2px;color:var(--text,#fff);cursor:pointer"><input type="checkbox" data-f="logoFlat" ${c.logo_flat ? 'checked' : ''} style="width:20px;height:20px;margin:0;flex:0 0 auto"> No redondear el logo <span style="color:var(--muted);font-size:.9em">(la app redondea las esquinas de los logos; márcalo si este se ve mal recortado)</span></label>
     <label>tvg-id (opcional: para la guía de programación / EPG; Mega: <code>mega</code>, Mega 2: <code>mega2</code>)</label><input data-f="tvgId" value="${esc(c.tvg_id || '')}" placeholder="mega" autocomplete="off">
     <label>Descripción (se muestra en la guía de la TV cuando no hay guía de programación)</label>
@@ -346,6 +377,30 @@ function editor(c) {
     <div class="row" style="margin-top:14px"><button data-act="save">Guardar cambios</button><button class="ghost" data-act="cancel">Cancelar</button></div>
     <div class="msg"></div>`;
   const msg = d.querySelector('.msg');
+  // Logo subido (09-11): se guarda al elegirlo (como la imagen de fondo); le gana al logo por dirección
+  const lgPrev = d.querySelector('[data-lg]'), noLg = d.querySelector('[data-act="nolg"]');
+  const lgShow = () => { const src = c.upLogo ? imgUrl(c.upLogo) : c.logo; lgPrev.style.backgroundImage = src ? `url('${src}')` : ''; lgPrev.textContent = src ? '' : 'Sin logo'; };
+  lgShow();
+  d.querySelector('[data-lgfile]').onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    say(msg, 'Achicando y subiendo el logo…');
+    try {
+      const data = await shrinkLogo(f);
+      const r = await call('setLogo', { id: c.id, data });
+      c.upLogo = r.upLogo; lgPrev.style.backgroundImage = `url('${data}')`; lgPrev.textContent = ''; noLg.hidden = false;
+      say(msg, 'Listo: logo guardado (en la app se ve al volver a abrirla).', true);
+      channels = (await call('state')).channels || [];
+    } catch (err) { say(msg, err.message, false); }
+    e.target.value = '';
+  };
+  noLg.onclick = async () => {
+    try {
+      await call('removeLogo', { id: c.id });
+      c.upLogo = null; noLg.hidden = true; lgShow();
+      say(msg, c.logo ? 'Logo subido quitado: vuelve el de la dirección.' : 'Logo subido quitado.', true);
+      channels = (await call('state')).channels || [];
+    } catch (err) { say(msg, err.message, false); }
+  };
   const prev = d.querySelector('.bgimg');
   const noImg = d.querySelector('[data-act="noimg"]');
   if (c.image) prev.style.backgroundImage = `url('${imgUrl(c.image)}')`;
@@ -376,7 +431,7 @@ function editor(c) {
       channels = (await call('state')).channels || [];
     } catch (err) { say(msg, err.message, false); }
   };
-  d.querySelector('input[type=file]:not([data-wlfile])').onchange = async (e) => {
+  d.querySelector('input[type=file]:not([data-wlfile]):not([data-lgfile])').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     say(msg, 'Achicando y subiendo la imagen…');
     try {
@@ -413,6 +468,20 @@ function editor(c) {
 }
 
 // Imagen de fondo elegida al agregar: se achica al elegirla y se sube apenas se crea el canal
+// Logo subido al agregar (09-11): se achica al elegirlo y se sube después de crear el canal
+let newLogo = null;
+function clearNewLogo() { newLogo = null; $('#cLogoPrev').style.backgroundImage = ''; $('#cLogoPrev').textContent = 'Sin logo'; $('#cLogoClear').hidden = true; }
+$('#cLogoFile').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    newLogo = await shrinkLogo(f);
+    $('#cLogoPrev').style.backgroundImage = `url('${newLogo}')`; $('#cLogoPrev').textContent = ''; $('#cLogoClear').hidden = false;
+    say($('#addMsg'), '');
+  } catch (err) { clearNewLogo(); say($('#addMsg'), err.message, false); }
+  e.target.value = '';
+};
+$('#cLogoClear').onclick = clearNewLogo;
+
 let newImg = null;
 function clearNewImg() { newImg = null; $('#cImgPrev').style.backgroundImage = ''; $('#cImgPrev').textContent = 'Sin imagen'; $('#cImgClear').hidden = true; }
 $('#cImg').onchange = async (e) => {
@@ -445,9 +514,13 @@ $('#addBtn').onclick = async () => {
   try {
     const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, wlogoScale: newScale.value(), description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value });
     let imgNote = '';
+    if (newLogo && r.id) {
+      try { await call('setLogo', { id: r.id, data: newLogo }); imgNote = ' Con logo.'; }
+      catch (err) { imgNote = `\nEl canal quedó, pero el logo no se pudo guardar: ${err.message}. Súbelo desde "Editar".`; }
+    }
     if (newImg && r.id) {
-      try { await call('setImage', { id: r.id, data: newImg }); imgNote = ' Con imagen de fondo.'; }
-      catch (err) { imgNote = `\nEl canal quedó, pero la imagen no se pudo guardar: ${err.message}. Súbela desde "Editar".`; }
+      try { await call('setImage', { id: r.id, data: newImg }); imgNote += ' Con imagen de fondo.'; }
+      catch (err) { imgNote += `\nEl canal quedó, pero la imagen no se pudo guardar: ${err.message}. Súbela desde "Editar".`; }
     }
     if (newWl && r.id) {
       try { await call('setWhiteLogo', { id: r.id, data: newWl }); imgNote += ' Con logo blanco.'; }
@@ -456,7 +529,7 @@ $('#addBtn').onclick = async () => {
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
     for (const id of ['cName', 'cUrl', 'cLogo', 'cTvg', 'cDesc', 'cDrm']) $(`#${id}`).value = '';
     $('#cFlat').checked = false;
-    clearNewImg(); clearNewWl(); newScale.reset();
+    clearNewImg(); clearNewWl(); clearNewLogo(); newScale.reset();
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#addMsg'), e.message, false); }
   btn.disabled = false;
