@@ -850,7 +850,10 @@ class LiveActivity : FragmentActivity() {
         if (typed == null && ch.logo != null) { ini.text = ""; LiveImages.zapLogo(Glide.with(this), this, ch).into(logo) }
         else { logo.setImageDrawable(null); ini.text = if (typed != null) "" else initials(ch.name); ini.setTextColor(colorFor(ch)) }
         val track = findViewById<View>(R.id.zapTrack); val bar = findViewById<View>(R.id.zapBar)
-        track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * (nowMin / 60f)).toInt() } }
+        // Avance del programa que está en el aire, según su horario (09-11, pedido del usuario: la barra no mostraba cuánto
+        // iba ni cuánto faltaba: usaba los minutos de la hora y fijos desde que se abrió la app). Sin guía, el bloque de 1 h
+        val zProg = if (zSlot?.now != null) zSlot.progress.coerceIn(0f, 1f) else nowMin / 60f
+        track.post { bar.layoutParams = bar.layoutParams.apply { width = (track.width * zProg).toInt() } }
         // Entra subiendo suave desde abajo mientras aparece (frena al llegar). Si ya estaba, se queda donde está
         if (box.visibility != View.VISIBLE || box.alpha < 1f) {
             if (box.visibility != View.VISIBLE) { box.alpha = 0f; box.translationY = dp(28).toFloat(); box.scaleX = 0.985f; box.scaleY = 0.985f }
@@ -1109,8 +1112,9 @@ class LiveActivity : FragmentActivity() {
     }
 
     // Bloques de 1 hora por defecto (sin EPG real todavía): "Ahora" = la hora en curso, "A continuación" = la que viene
-    private val nowHour by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
-    private val nowMin by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE) }
+    private val nowHour: Int get() = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) // la hora de AHORA (antes quedaba fija)
+    // Minuto de la hora AHORA (antes `by lazy`: quedaba fijo en el de cuando se abrió la app)
+    private val nowMin: Int get() = java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE)
     // Horarios en formato de 12 horas (pedido del usuario): "10:00 – 11:00 p. m.", "11:00 p. m. – 12:00 a. m."
     private fun h12(h: Int) = ((h % 24 + 24) % 24).let { if (it % 12 == 0) 12 else it % 12 }
     private fun ampm(h: Int) = if ((h % 24 + 24) % 24 < 12) "a. m." else "p. m."

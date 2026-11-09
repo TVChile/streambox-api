@@ -60,8 +60,8 @@ class PhoneLiveActivity : ComponentActivity() {
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
     // Horarios en 12 horas, bloques de 1 hora (sin guía de programación todavía)
-    private val nowHour by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
-    private val nowMin by lazy { java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE) }
+    private val nowHour: Int get() = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) // la hora de AHORA (antes quedaba fija)
+    private val nowMin: Int get() = java.util.Calendar.getInstance().get(java.util.Calendar.MINUTE) // el minuto de AHORA (antes quedaba fijo)
     private fun h12(h: Int) = ((h % 24 + 24) % 24).let { if (it % 12 == 0) 12 else it % 12 }
     private fun ampm(h: Int) = if ((h % 24 + 24) % 24 < 12) "a. m." else "p. m."
     private fun slot(h: Int) = if (ampm(h) == ampm(h + 1)) "${h12(h)}:00 – ${h12(h + 1)}:00 ${ampm(h)}"
