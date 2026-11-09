@@ -46,7 +46,9 @@ object LiveResolve {
         "Chrome/124.0.0.0 Safari/537.36"
     private const val TIMEOUT_MS = 30_000L
     private const val REUSE_MS = 60 * 60_000L
-    private val M3U8_RE = Regex("https?:\\\\?/\\\\?/[^\"'\\s<>()\\\\]+\\.m3u8[^\"'\\s<>()\\\\]*", RegexOption.IGNORE_CASE)
+    // Acepta también las direcciones escritas dentro de JSON/JS con las barras escapadas ("https:\/\/host\/a.m3u8"),
+    // como las deja Playerjs (diferencia.cl, 09-11): antes la barra invertida cortaba la dirección y no se encontraba nada
+    private val M3U8_RE = Regex("https?:\\\\?/\\\\?/(?:[^\"'\\s<>()\\\\]|\\\\/)+\\.m3u8(?:[^\"'\\s<>()\\\\]|\\\\/)*", RegexOption.IGNORE_CASE)
 
     private class Hit(val url: String, val at: Long)
     private val cache = HashMap<String, Hit>()
@@ -129,7 +131,7 @@ object LiveResolve {
         return null
     }
 
-    private fun findM3u8(s: String): String? {
+    internal fun findM3u8(s: String): String? {
         val raw = M3U8_RE.find(s)?.value ?: return null
         return raw.replace("\\/", "/").replace("&amp;", "&")
     }
@@ -207,6 +209,8 @@ object LiveResolve {
         }
         try {
             web.loadUrl(page)
+            // Muchos reproductores (Playerjs, JW, video.js) no piden el m3u8 hasta tocar Reproducir: se lo aprieta
+            ui.postDelayed(push, 1500)
             val end = SystemClock.elapsedRealtime() + TIMEOUT_MS
             while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed) delay(100)
             if (got.isCompleted) got.await() else null

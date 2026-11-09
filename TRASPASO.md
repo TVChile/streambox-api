@@ -393,6 +393,11 @@ Pedido del usuario: agregar canales **.mpd con DRM, "de todo tipo"**. Ejemplos q
 ### 06-11 (14): Atrás en En vivo (1.9.86, code 126)
 Pedido del usuario: en la guía, Atrás debe cerrarla y dejar el canal de fondo; para salir, Atrás a pantalla completa con un aviso del sistema de "apretar 2 veces". En `LiveActivity.dispatchKeyEvent`: Atrás (sin los recientes abiertos) → con guía abierta y un canal sonando, `showGuide(false)`; si no, `backToExit()` (Toast "Presiona Atrás otra vez para salir"; un 2.º Atrás antes de 2 s hace `finish()`). Atrás ya no abre la guía (siguen Menú, Guía e izquierda/derecha). Con los recientes abiertos, Atrás los cierra como antes. Solo TV (`LiveActivity`).
 
+### 09-11: `page:https://www.diferencia.cl/` no extraía nada (1.9.125, code 165)
+- La página deja el m3u8 a la vista, pero dentro del JSON de Playerjs con las barras escapadas (`"file":"https:\/\/video.radiofm.cl\/memfs\/….m3u8"`). La expresión de `LiveResolve` (`M3U8_RE`) no aceptaba `\` dentro de la dirección, así que el camino rápido no lo encontraba; y la ventana escondida tampoco, porque Playerjs no pide el m3u8 hasta tocar Reproducir y el «apretar Reproducir» (`push`) estaba escrito pero nunca se arrancaba.
+- Arreglo: `M3U8_RE` acepta `\/` dentro de la dirección (luego se desescapa) y la ventana escondida aprieta Reproducir desde 1,5 s (cada 0,7 s). Prueba `LiveResolveTest` (sin red). El m3u8 de diferencia.cl responde sin Referer (maestra de una calidad, 720p).
+- Consumo: igual (1 petición al HTML por enlace nuevo; 0 mientras se reusa). Worker sin cambios.
+
 ### 06-11 (15): catch-up / grabar canales — CONVERSADO, PARA DESPUÉS (nada programado)
 El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/pausar el directo usando el historial (DVR) que traen algunas señales —gratis, sin servidor; Mediastream/Mega lleva `pid_dvr`, hay que comprobar cuánto deja retroceder cada canal—; (2) programas de días anteriores —solo si el proveedor da direcciones de catch-up, y necesita EPG real, que no hay—; (3) grabar nosotros.
 - **El usuario quiere grabar, gratis, en la nube y sin equipo suyo prendido.** Se descartó **GitHub Actions** (va contra sus reglas de uso → riesgo de suspender la cuenta que publica todo; 2.000 min/mes en privado; máquinas fuera de Chile; sin espacio para video).
