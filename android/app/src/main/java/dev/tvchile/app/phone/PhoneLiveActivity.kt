@@ -28,6 +28,7 @@ import dev.tvchile.app.R
 import dev.tvchile.app.tv.Api
 import dev.tvchile.app.tv.LiveAudio
 import dev.tvchile.app.tv.LiveRenderersFactory
+import dev.tvchile.app.tv.LiveGain
 import dev.tvchile.app.tv.PlayLauncher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -125,12 +126,13 @@ class PhoneLiveActivity : ComponentActivity() {
 
     // ---------- Reproductor ----------
     private var keyStart: LiveKeyStart? = null
+    private val gain = LiveGain() // volumen del canal (09-11)
     private var warmFor: Int? = null // canal que empezó con una sesión precargada (LiveWarm)
     private fun ensurePlayer(): ExoPlayer = player ?: run {
         val http = DefaultHttpDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         this.http = http
-        ExoPlayer.Builder(this, LiveRenderersFactory(this))
+        ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
             // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
@@ -176,6 +178,7 @@ class PhoneLiveActivity : ComponentActivity() {
         val cur = playing
         if (cur != null && Api.samePlayback(cur, ch)) {
             playing = ch
+            gain.gain = LiveGain.factor(ch.volume) // si cambió el volumen en /tv, se toma sin cortar
             prefs.edit().putString("lastCh", Api.channelJson(ch)).apply()
             findViewById<TextView>(R.id.videoName).text = ch.name
             setHero(ch)
@@ -197,6 +200,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private fun play(ch: Api.Channel, fresh: Boolean = false) {
         if (playing !== ch) megaRetries.clear()
         playing = ch
+        gain.gain = LiveGain.factor(ch.volume) // volumen del canal (puesto en /tv)
         prefs.edit().putInt("lastId", ch.id).putString("lastCh", Api.channelJson(ch)).apply()
         findViewById<View>(R.id.videoMsg).visibility = View.GONE
         findViewById<TextView>(R.id.videoName).text = ch.name

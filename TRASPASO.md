@@ -2,6 +2,11 @@
 
 Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo). Lo permanente está en `CLAUDE.md` y `AGENTS.md`; aquí va el estado del momento y lo pendiente.
 
+## Último (09-11): volumen por canal en «En vivo» (APK 1.9.126, versionCode 166)
+
+- Pedido del usuario: algunos canales suenan más fuerte y otros más bajo. En `/tv` (agregar y «Editar») hay un control de volumen de 25 a 300 % (100 = normal). Migración `0020` (`live_channels.volume`), `/v1/live` manda `volume` si no es 100. La app lo aplica con `LiveGain` (`tv/LiveAudio.kt`) en TV, celular y pantalla completa.
+- Probado: pruebas de la app (30, con `LiveGainTest`), la API en local (agregar, editar, tope 25–300, sin cambio si no se manda) y la página en el navegador. **Falta probarlo en la TV real** (que el amplificado no distorsione en canales muy fuertes).
+
 ## Último (06-11): EPG (guía de TV) — sub-proyecto `epg/`
 
 - El usuario pidió "un api con varias fuentes de EPG" conectada a "En vivo", en este mismo repo (opción A).

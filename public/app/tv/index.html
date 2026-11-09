@@ -100,6 +100,10 @@
       <label for="cHdr">Cabeceras del video (opcional: si el canal solo funciona con un Referer, Origin o User-Agent propio)</label>
       <textarea id="cHdr" placeholder="Referer: https://sitio-del-canal.com/&#10;User-Agent: Mozilla/5.0 …" style="font-family:ui-monospace,monospace;font-size:14px;min-height:56px"></textarea>
       <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Una por línea, «Nombre: valor». También sirve pegar las líneas <code>#EXTVLCOPT:http-referrer=…</code> de una lista M3U, o el enlace con <code>|Referer=…</code> al final. Solo en la app de Android.</p>
+      <div id="cVolBox">
+      <label>Volumen del canal en la app: <b data-volpct>100 % (normal)</b> <span style="color:var(--muted)">(si este canal suena más bajo o más fuerte que los demás: menos de 100 % lo baja, más de 100 % lo amplifica)</span></label>
+      <div class="row" style="align-items:center;gap:10px;flex-wrap:nowrap"><input type="range" min="25" max="300" step="5" value="100" data-vol style="flex:1;padding:0;border:0;background:none;accent-color:var(--accent)"><button type="button" class="ghost" data-volreset style="padding:6px 12px;flex:0 0 auto">Normal</button></div>
+      </div>
       <label for="cDrm">DRM (opcional, se detecta solo: pega las claves ClearKey —JSON o kid:clave— o la dirección del servidor de licencias)</label>
       <textarea id="cDrm" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes." style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px"></textarea>
       <label>Imagen de fondo (opcional: se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
@@ -168,6 +172,22 @@ async function load() {
     $('#app').hidden = false;
     render();
   } catch (e) { $('#app').hidden = false; say($('#loadMsg'), e.message, false); }
+}
+
+// ---------- Volumen por canal (pedido del usuario, 09-11) ----------
+// Hay canales que suenan más fuerte o más bajo que otros: de 25 a 300 % (100 = normal). La app de Android multiplica
+// el sonido del canal por ese valor (más de 100 % lo amplifica). Se guarda con el canal (sin peticiones extra).
+function wireVol(root, initial) {
+  const range = root.querySelector('[data-vol]'), pct = root.querySelector('[data-volpct]');
+  range.value = initial || 100;
+  const paint = () => {
+    const v = Number(range.value);
+    pct.textContent = v === 100 ? '100 % (normal)' : v < 100 ? `${v} % (más bajo)` : `${v} % (amplificado)`;
+  };
+  range.oninput = paint;
+  root.querySelector('[data-volreset]').onclick = () => { range.value = 100; paint(); };
+  paint();
+  return { value: () => Number(range.value), reset: () => { range.value = 100; paint(); } };
 }
 
 // ---------- Logos blancos (pedido del usuario, 07-11) ----------
@@ -362,6 +382,8 @@ function editor(c) {
     <textarea data-f="description" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas.">${esc(c.description || '')}</textarea>
     <label>Cabeceras del video (opcional: Referer, Origin, User-Agent…; una por línea, «Nombre: valor»; vacío = sin cabeceras)</label>
     <textarea data-f="headers" style="font-family:ui-monospace,monospace;font-size:14px;min-height:56px" placeholder="Referer: https://sitio-del-canal.com/&#10;User-Agent: Mozilla/5.0 …">${esc(hdrText(c.headers))}</textarea>
+    <label>Volumen del canal en la app: <b data-volpct>100 % (normal)</b> <span style="color:var(--muted)">(si este canal suena más bajo o más fuerte que los demás: menos de 100 % lo baja, más de 100 % lo amplifica)</span></label>
+    <div class="row" style="align-items:center;gap:10px;flex-wrap:nowrap"><input type="range" min="25" max="300" step="5" value="100" data-vol style="flex:1;padding:0;border:0;background:none;accent-color:var(--accent)"><button type="button" class="ghost" data-volreset style="padding:6px 12px;flex:0 0 auto">Normal</button></div>
     <label>DRM (opcional, se detecta solo; vacío = sin DRM)</label>
     <textarea data-f="drm" style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes.">${esc(drmText(c.drm))}</textarea>
     <label>Imagen de fondo (se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
@@ -414,6 +436,7 @@ function editor(c) {
   if (c.whiteLogo) wlPrev.style.backgroundImage = `url('${imgUrl(c.whiteLogo)}')`;
   let wlSrc = c.whiteLogo ? imgUrl(c.whiteLogo) : null;
   const scale = wireScale(d, c.wlogo_scale, () => wlSrc);
+  const vol = wireVol(d, c.volume);
   d.querySelector('[data-wlfile]').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     say(msg, 'Subiendo el logo blanco…');
@@ -463,7 +486,7 @@ function editor(c) {
     const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
     say(msg, 'Guardando…');
     try {
-      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), logoFlat: d.querySelector('[data-f="logoFlat"]').checked, wlogoScale: scale.value(), description: val('description'), drmType: '', drm: val('drm'), headers: val('headers') });
+      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), logoFlat: d.querySelector('[data-f="logoFlat"]').checked, wlogoScale: scale.value(), volume: vol.value(), description: val('description'), drmType: '', drm: val('drm'), headers: val('headers') });
       channels = (await call('state')).channels || [];
       render();
       if (r.warning) alert(r.warning);
@@ -502,6 +525,7 @@ $('#cImgClear').onclick = clearNewImg;
 // Logo blanco elegido al agregar: se achica al elegirlo y se sube apenas se crea el canal
 let newWl = null;
 const newScale = wireScale($('#cWlScaleBox'), 100, () => newWl);
+const newVol = wireVol($('#cVolBox'), 100);
 function clearNewWl() { newWl = null; $('#cWlPrev').style.backgroundImage = ''; $('#cWlPrev').textContent = 'Sin logo'; $('#cWlClear').hidden = true; newScale.paint(); }
 $('#cWl').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
@@ -517,7 +541,7 @@ $('#cWlClear').onclick = clearNewWl;
 $('#addBtn').onclick = async () => {
   const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Guardando…');
   try {
-    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, wlogoScale: newScale.value(), description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value, headers: $('#cHdr').value });
+    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, wlogoScale: newScale.value(), volume: newVol.value(), description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value, headers: $('#cHdr').value });
     let imgNote = '';
     if (newLogo && r.id) {
       try { await call('setLogo', { id: r.id, data: newLogo }); imgNote = ' Con logo.'; }
@@ -534,7 +558,7 @@ $('#addBtn').onclick = async () => {
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
     for (const id of ['cName', 'cUrl', 'cLogo', 'cTvg', 'cDesc', 'cDrm', 'cHdr']) $(`#${id}`).value = '';
     $('#cFlat').checked = false;
-    clearNewImg(); clearNewWl(); clearNewLogo(); newScale.reset();
+    clearNewImg(); clearNewWl(); clearNewLogo(); newScale.reset(); newVol.reset();
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#addMsg'), e.message, false); }
   btn.disabled = false;

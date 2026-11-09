@@ -14,6 +14,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.sqrt
@@ -70,16 +72,58 @@ object LiveAudio : TeeAudioProcessor.AudioBufferSink {
     fun band(i: Int): Float = if (SystemClock.uptimeMillis() - updatedAt > 300) 0f else bands[i]
 }
 
-// Igual que el del reproductor de películas, pero el audio pasa también por LiveAudio para medir el nivel
+// Volumen por canal (pedido del usuario, 09-11: hay canales que suenan más fuerte o más bajo que otros). En /tv se
+// elige de 25 a 300 % (columna `volume`); la app multiplica el sonido ya decodificado por ese factor, así se puede
+// BAJAR y también AMPLIFICAR (el volumen del reproductor solo llega a 100 %). Al amplificar, lo que se pasa del máximo
+// se recorta suave (sin chasquidos). 0 peticiones: es solo una cuenta sobre el audio que ya suena.
 @OptIn(UnstableApi::class)
-class LiveRenderersFactory(ctx: Context) : DefaultRenderersFactory(ctx) {
+class LiveGain : BaseAudioProcessor() {
+    @Volatile var gain = 1f
+
+    // Solo PCM de 16 bits (lo que entrega el reproductor en vivo); el sonido que va directo al receptor (Dolby) no se toca
+    override fun onConfigure(f: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
+        if (f.encoding == C.ENCODING_PCM_16BIT) f else AudioProcessor.AudioFormat.NOT_SET
+
+    override fun queueInput(input: ByteBuffer) {
+        val n = input.remaining()
+        if (n == 0) return
+        val out = replaceOutputBuffer(n)
+        val g = gain
+        if (g == 1f) { out.put(input) }
+        else {
+            val inp = input.order(ByteOrder.nativeOrder())
+            while (inp.remaining() >= 2) out.putShort(clip(inp.short * g))
+            if (inp.hasRemaining()) out.put(inp)
+        }
+        out.flip()
+    }
+
+    companion object {
+        // Volumen del canal (en %) como factor; 100 = sin cambio
+        fun factor(pct: Int) = pct.coerceIn(25, 300) / 100f
+        // Hasta el 80 % del máximo, tal cual; de ahí arriba se curva suave hasta el tope (sin cortes bruscos)
+        private const val KNEE = 26214f; private const val MAX = 32767f
+        fun clip(v: Float): Short {
+            val a = kotlin.math.abs(v)
+            if (a <= KNEE) return v.toInt().toShort()
+            val over = (a - KNEE) / (MAX - KNEE)
+            val y = KNEE + (MAX - KNEE) * (over / (1f + over))
+            return (if (v < 0) -y else y).toInt().toShort()
+        }
+    }
+}
+
+// Igual que el del reproductor de películas, pero el audio pasa también por LiveAudio para medir el nivel y por
+// LiveGain para el volumen del canal (cada reproductor tiene el suyo: `gain`)
+@OptIn(UnstableApi::class)
+class LiveRenderersFactory(ctx: Context, val gain: LiveGain = LiveGain()) : DefaultRenderersFactory(ctx) {
     init {
         setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
         setEnableDecoderFallback(true)
     }
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context)
-            .setAudioProcessors(arrayOf(TeeAudioProcessor(LiveAudio)))
+            .setAudioProcessors(arrayOf(gain, TeeAudioProcessor(LiveAudio)))
             .setEnableFloatOutput(false)
             .build()
 }

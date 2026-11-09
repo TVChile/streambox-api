@@ -137,6 +137,7 @@ class LiveActivity : FragmentActivity() {
         val cur = playing
         if (cur != null && Api.samePlayback(cur, ch)) {
             playing = ch
+            main?.gain?.gain = LiveGain.factor(ch.volume) // si cambió el volumen en /tv, se toma sin cortar
             prefs.edit().putString("lastCh", Api.channelJson(ch)).apply()
             refreshRows()
         } else play(ch)
@@ -308,7 +309,7 @@ class LiveActivity : FragmentActivity() {
     // otro canal, al cerrar la guía sin elegirlo o a los 60 s. Sin reserva (o si falló), todo es como antes.
     // Consumo (REGLA 1): 0 en el Worker/D1/cuentas. En la red de la casa, ~4 s de video por canal en que el foco se
     // detiene (las listas; a lo más un trozo si el canal no dice sus códecs en la lista). Mega: el mismo token que ya se sacaba al marcarlo.
-    private class Built(val p: ExoPlayer, val http: DefaultHttpDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl, val policy: LiveErrorPolicy)
+    private class Built(val p: ExoPlayer, val http: DefaultHttpDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl, val policy: LiveErrorPolicy, val gain: LiveGain)
     private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?, val token: Boolean = false)
     private class Standby(val ch: Api.Channel, val b: Built, val src: Src)
 
@@ -408,7 +409,8 @@ class LiveActivity : FragmentActivity() {
         // En reserva se frena a ~4 s (gate); al pasar a principal vuelve al búfer grande de siempre
         val gate = GatedLoadControl(50000, 50000, 1000, 2000)
         val policy = LiveErrorPolicy()
-        val p = ExoPlayer.Builder(this, LiveRenderersFactory(this))
+        val gain = LiveGain() // volumen del canal (09-11)
+        val p = ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http)))
             .setLoadControl(gate)
             // Estimación inicial baja: el reproductor arranca en una calidad baja (se ve enseguida) y SUBE SOLO a la
@@ -452,7 +454,7 @@ class LiveActivity : FragmentActivity() {
                 }
             }
         })
-        return Built(p, http, ks, gate, policy)
+        return Built(p, http, ks, gate, policy, gain)
     }
 
     private val player: ExoPlayer? get() = main?.p
@@ -462,6 +464,7 @@ class LiveActivity : FragmentActivity() {
     private fun setMain(b: Built) {
         b.gate.limited = false
         b.p.volume = 1f
+        b.gain.gain = LiveGain.factor(playing?.volume ?: 100) // volumen del canal que va a sonar
         main = b; keyStart = b.ks
         video.player = b.p
         lowRes(guide.visibility == View.VISIBLE)
@@ -534,6 +537,7 @@ class LiveActivity : FragmentActivity() {
         }
         dropStandby()
         val b = ensurePlayer()
+        b.gain.gain = LiveGain.factor(ch.volume) // volumen del canal (puesto en /tv)
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) maybeRefreshPage(ch) // si quedó viejo, se refresca por detrás
         val plain = !Mega.isMega(ch.url) && !LiveResolve.isPage(ch.url)
         if (plain) { start(b, Src(ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)); refreshRows(); return }

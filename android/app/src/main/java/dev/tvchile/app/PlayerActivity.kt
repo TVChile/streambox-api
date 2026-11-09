@@ -528,7 +528,10 @@ class PlayerActivity : ComponentActivity() {
             .setReadTimeoutMs(20000)
             .setDefaultRequestProperties(l.headers)
         // Audio: primero el decodificador del equipo (en la TV deja pasar Dolby al receptor) y, si no lo tiene, FFmpeg
-        val renderers = DefaultRenderersFactory(this)
+        // Canal en vivo con volumen propio (puesto en /tv, 09-11): el sonido pasa por LiveGain para bajarlo o amplificarlo
+        val liveVol = if (req.optBoolean("live")) req.optInt("volume", 100) else 100
+        val renderers = (if (liveVol != 100) dev.tvchile.app.tv.LiveRenderersFactory(this, dev.tvchile.app.tv.LiveGain().apply { gain = dev.tvchile.app.tv.LiveGain.factor(liveVol) })
+            else DefaultRenderersFactory(this))
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(this, renderers)

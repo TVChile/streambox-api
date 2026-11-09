@@ -41,6 +41,7 @@ object PlayLauncher {
         val extra = ch.extraHeaders()
         if (extra.isNotEmpty()) req.put("headers", JSONObject(extra))
         ch.userAgent()?.let { req.put("directUa", it) }
+        if (ch.volume != 100) req.put("volume", ch.volume) // volumen del canal (09-11)
         launch(ctx, req)
     }
 

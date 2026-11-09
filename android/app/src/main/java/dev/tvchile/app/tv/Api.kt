@@ -20,7 +20,9 @@ object Api {
     data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?)
     data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0, val drm: JSONObject? = null, val tvgId: String? = null, val logoFlat: Boolean = false, val whiteLogo: String? = null, val whiteLogoScale: Int = 100,
         // Cabeceras del video (Referer, Origin, User-Agent…) puestas en /tv: se mandan en cada pedido de este canal (09-11)
-        val headers: JSONObject? = null) {
+        val headers: JSONObject? = null,
+        // Volumen del canal en % (25 a 300; 100 = normal), elegido en /tv para nivelar canales que suenan distinto (09-11)
+        val volume: Int = 100) {
         // User-Agent propio del canal (o null) y el resto de las cabeceras
         fun userAgent(): String? = headers?.optString("User-Agent")?.takeIf { it.isNotBlank() }
         fun extraHeaders(): Map<String, String> = headers?.let { h -> h.keys().asSequence().filter { !it.equals("User-Agent", true) }.associateWith { h.optString(it) } } ?: emptyMap()
@@ -31,14 +33,14 @@ object Api {
         c.logo?.let { put("logo", it) }; c.image?.let { put("image", it) }; c.description?.let { put("description", it) }
         c.resolved?.let { put("resolved", it) }; put("resolvedAt", c.resolvedAt); c.drm?.let { put("drm", it) }
         c.tvgId?.let { put("tvgId", it) }; put("logoFlat", c.logoFlat); c.whiteLogo?.let { put("whiteLogo", it) }
-        put("whiteLogoScale", c.whiteLogoScale); c.headers?.let { put("headers", it) }
+        put("whiteLogoScale", c.whiteLogoScale); c.headers?.let { put("headers", it) }; put("volume", c.volume)
     }.toString()
     fun channelFrom(s: String?): Channel? = runCatching {
         val o = JSONObject(s ?: return null)
         fun str(k: String) = o.optString(k).takeIf { o.has(k) && it.isNotEmpty() }
         Channel(o.getInt("id"), o.getString("name"), o.optString("category", "General"), o.getString("url").ifEmpty { return null },
             str("logo"), str("image"), str("description"), str("resolved"), o.optLong("resolvedAt"), o.optJSONObject("drm"),
-            str("tvgId"), o.optBoolean("logoFlat"), str("whiteLogo"), o.optInt("whiteLogoScale", 100), o.optJSONObject("headers"))
+            str("tvgId"), o.optBoolean("logoFlat"), str("whiteLogo"), o.optInt("whiteLogoScale", 100), o.optJSONObject("headers"), o.optInt("volume", 100).coerceIn(25, 300))
     }.getOrNull()
     // ¿Es el mismo canal para el reproductor? (misma dirección y DRM: no hace falta volver a empezarlo)
     fun samePlayback(a: Channel, b: Channel) = a.id == b.id && a.url == b.url && a.drm?.toString() == b.drm?.toString() &&
@@ -132,7 +134,9 @@ object Api {
                 // tamaño del logo blanco en % del normal (se elige por canal en /tv; 50 a 200)
                 o.optInt("whiteLogoScale", 100).coerceIn(50, 200),
                 // cabeceras del video del canal (Referer, Origin, User-Agent…), si las tiene
-                o.optJSONObject("headers"))
+                o.optJSONObject("headers"),
+                // volumen del canal en % (25 a 300; se elige por canal en /tv)
+                o.optInt("volume", 100).coerceIn(25, 300))
         }
     }
 

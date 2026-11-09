@@ -17,7 +17,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -50,6 +50,8 @@ export async function liveList(c, origin = '') {
       ...(r.drm ? { drm: safeJson(r.drm) } : {}),
       // Cabeceras del video (Referer, Origin, User-Agent…): la app las manda en cada pedido de este canal (09-11)
       ...(r.headers ? { headers: safeJson(r.headers) } : {}),
+      // Volumen del canal en % (25 a 300), para nivelar canales que suenan más fuerte o más bajo; solo si no es 100
+      ...(r.volume && r.volume !== 100 ? { volume: r.volume } : {}),
     })),
   };
 }
@@ -94,6 +96,8 @@ export async function liveImage(c, id, ver = 0, kind = 'img') {
 
 // Tamaño del logo blanco: porcentaje entero de 50 a 200 (100 = normal)
 const wlScale = (v, def = 100) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(200, Math.max(50, n)) : def; };
+// Volumen del canal: porcentaje entero de 25 a 300 (100 = normal)
+const volPct = (v, def = 100) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(300, Math.max(25, n)) : def; };
 const clean = (s, max = 200) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 // Descripción del canal (se muestra en la guía cuando no hay EPG): una o dos frases, hasta 300 letras
 const cleanText = (s) => String(s || '').replace(/[\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) || null;
@@ -265,8 +269,8 @@ const actions = {
     // usuario, 06-11: "que la web no pruebe y agregue, solo agregue"). Se verifica al reproducir en la app.
     const drm = parseDrm(body.drmType, body.drm);
     const info = await c.db
-      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat, wlogo_scale, headers) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0, wlScale(body.wlogoScale), headers ? JSON.stringify(headers) : null)
+      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat, wlogo_scale, headers, volume) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0, wlScale(body.wlogoScale), headers ? JSON.stringify(headers) : null, volPct(body.volume))
       .run();
     memo.at = 0;
     return {
@@ -348,11 +352,13 @@ const actions = {
     const logoFlat = body.logoFlat === undefined ? (cur.logo_flat ? 1 : 0) : (body.logoFlat ? 1 : 0);
     // Tamaño del logo blanco: si el formulario lo manda, se reemplaza; si no, queda como estaba
     const wscale = body.wlogoScale === undefined ? wlScale(cur.wlogo_scale) : wlScale(body.wlogoScale);
+    // Volumen del canal: si el formulario lo manda, se reemplaza; si no, queda como estaba
+    const vol = body.volume === undefined ? volPct(cur.volume) : volPct(body.volume);
     // Cabeceras del video: si el formulario las manda, se reemplazan (vacío = sin cabeceras); si no, quedan como estaban
     const hdrs = body.headers === undefined && !piped.headers ? (cur.headers || null)
       : (() => { const h = mergeHeaders(piped.headers, parseHeaders(body.headers)); return h ? JSON.stringify(h) : null; })();
-    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ?, headers = ? WHERE id = ?')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, hdrs, id).run();
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ?, headers = ?, volume = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, hdrs, vol, id).run();
     memo.at = 0;
     return { ok: true, warning };
   },
