@@ -55,6 +55,8 @@ const ALIAS = {
   '24 horas tvn': '24horas', '24 horas': '24horas', 'cnn chile': 'cnnchile', 'mega 2': 'mega2',
   'red television': 'la-red', 'tv+': 'tvmas', t13: 't13', 'zona latina': 'zonalatinacl', 'via x': 'viaxcl',
   meganoticias: 'meganoticias', 'mega noticias': 'meganoticias', ntv: 'ntv', '13 rec': 'rec',
+  // Mega Tiempo: el mismo id que EPGCL y Zapping (09-11: quedaban dos guías, y la app usaba la de Movistar sola)
+  'mega tiempo': 'megatiempo',
 };
 const epgIdFor = (raw) => { const cn = cleanName(raw); return ALIAS[norm(cn)] || slug(cn); };
 

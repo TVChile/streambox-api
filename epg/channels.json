@@ -12,7 +12,7 @@
     "adn",
     "zapping"
   ],
-  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario: Meganoticias (08-11) y La Red (09-11) con Zapping primero; Mega 2 (09-11) con mega.cl primero (las demás guías tenían la madrugada corrida un día).",
+  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario: Meganoticias (08-11) y La Red (09-11) con Zapping primero; Mega 2 (09-11) con mega.cl primero (las demás guías tenían la madrugada corrida un día); Mega Tiempo (09-11) con Zapping primero.",
   "_doc_descriptions": "Descripciones fijas (pedido del usuario): a todo programa de cualquier canal cuyo título CONTENGA 'title' (sin importar mayúsculas ni tildes) se le pone siempre esta descripción, aunque una fuente traiga otra.",
   "descriptions": [
     {
@@ -23,7 +23,8 @@
   "primary": {
     "meganoticias": "zapping",
     "la-red": "zapping",
-    "mega2": "mega"
+    "mega2": "mega",
+    "megatiempo": "zapping"
   },
   "match": {
     "adn": {
