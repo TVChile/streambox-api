@@ -103,6 +103,7 @@ class LiveActivity : FragmentActivity() {
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
+        heroPreview = findViewById(R.id.heroPreview)
         // Mega: si la última vez quedó un canal de Mega, empezar a sacar su token YA, en paralelo a cargar la
         // lista (si la app abre directo en ese canal, al autoabrirse el token suele estar listo)
         prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) }
@@ -317,6 +318,86 @@ class LiveActivity : FragmentActivity() {
     private var standby: Standby? = null
     private var standbyJob: kotlinx.coroutines.Job? = null
 
+    // ---------- Vista previa en el recuadro de arriba de la guía (pedido del usuario, 09-11) ----------
+    // Si el foco se queda 1,5 s en un canal que no suena, la RESERVA (que ya lo tiene preparado) muestra su imagen en el
+    // recuadro de arriba: chica, SIN sonido (sin decodificador de audio) y en la calidad MÁS BAJA del canal. Aparece con
+    // un fundido cuando llega la primera imagen y se va al mover el foco o cerrar la guía. Si la TV no puede abrir un 2.º
+    // video, la reserva falla en silencio y queda la imagen de siempre (el canal que suena no se toca). Al apretar OK en
+    // ese canal ya está andando y pasa a pantalla completa. Consumo: solo mientras se mira la vista previa, la calidad
+    // más baja del canal (~0,3–0,8 Mb/s); 0 Worker/D1/cuentas.
+    private lateinit var heroPreview: android.view.TextureView
+    private var previewing: Standby? = null
+    private var previewListener: Player.Listener? = null
+    private var previewFor: Int? = null
+    private var previewSince = 0L
+    private val previewRun = object : Runnable {
+        override fun run() {
+            val id = previewFor ?: return
+            if (isFinishing || guide.visibility != View.VISIBLE || playing?.id == id) return
+            val sb = standby
+            if (sb != null && sb.ch.id == id) { startPreview(sb); return }
+            // la reserva todavía se está armando (p. ej. el token de Mega): se espera un poco más
+            if (SystemClock.elapsedRealtime() - previewSince < 8_000) ui.postDelayed(this, 250)
+        }
+    }
+
+    private fun previewLater(ch: Api.Channel?) {
+        hidePreview()
+        ui.removeCallbacks(previewRun)
+        previewFor = ch?.id
+        if (ch == null || ch.id == playing?.id || ch.drm != null || guide.visibility != View.VISIBLE) return
+        previewSince = SystemClock.elapsedRealtime()
+        ui.postDelayed(previewRun, 1500)
+    }
+
+    // Calidad para cada uso: normal (principal), reserva (sin imagen ni sonido) y vista previa (imagen chica, sin sonido)
+    private fun paramsNormal(p: ExoPlayer) = p.trackSelectionParameters.buildUpon()
+        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+        .clearVideoSizeConstraints().setMinVideoSize(854, 480).setForceLowestBitrate(false).build()
+    private fun paramsStandby(p: ExoPlayer) = p.trackSelectionParameters.buildUpon()
+        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+        .clearVideoSizeConstraints().setMinVideoSize(854, 480).setForceLowestBitrate(false).build()
+    private fun paramsPreview(p: ExoPlayer) = p.trackSelectionParameters.buildUpon()
+        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+        .clearVideoSizeConstraints().setMinVideoSize(0, 0).setForceLowestBitrate(true).build()
+
+    private fun startPreview(sb: Standby) {
+        if (previewing === sb) return
+        hidePreview()
+        val p = sb.b.p
+        previewing = sb
+        sb.b.gate.limitUs = 6_000_000L
+        p.trackSelectionParameters = paramsPreview(p)
+        p.volume = 0f
+        p.setVideoTextureView(heroPreview)
+        heroPreview.alpha = 0f; heroPreview.visibility = View.VISIBLE
+        val l = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                if (previewing !== sb) return
+                heroPreview.animate().cancel(); heroPreview.animate().alpha(1f).setDuration(250).start()
+            }
+        }
+        previewListener = l
+        p.addListener(l)
+        if (p.isCurrentMediaItemLive) p.seekToDefaultPosition()
+        p.playWhenReady = true
+    }
+
+    // Quita la vista previa: vuelve la imagen y la reserva queda como antes (sin imagen ni sonido, detenida)
+    private fun hidePreview() {
+        val sb = previewing ?: run { heroPreview.visibility = View.GONE; heroPreview.alpha = 0f; return }
+        previewing = null
+        heroPreview.animate().cancel(); heroPreview.alpha = 0f; heroPreview.visibility = View.GONE
+        val p = sb.b.p
+        previewListener?.let { p.removeListener(it) }; previewListener = null
+        if (standby === sb) {
+            p.playWhenReady = false
+            p.clearVideoTextureView(heroPreview)
+            p.trackSelectionParameters = paramsStandby(p)
+            sb.b.gate.limitUs = 2_000_000L
+        }
+    }
+
     private fun buildPlayer(): Built {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
@@ -426,14 +507,22 @@ class LiveActivity : FragmentActivity() {
         val sb = standby
         if (!fresh && sb != null && Api.samePlayback(sb.ch, ch)) {
             standby = null; standbyJob = null
+            // Si se estaba viendo en el recuadro de arriba, ya va andando: se le saca de ahí y pasa a pantalla completa
+            val wasPreview = previewing === sb
+            if (wasPreview) {
+                previewing = null; previewListener?.let { sb.b.p.removeListener(it) }; previewListener = null
+                sb.b.p.clearVideoTextureView(heroPreview)
+                heroPreview.animate().cancel(); heroPreview.alpha = 0f; heroPreview.visibility = View.GONE
+            }
+            sb.b.gate.limitUs = 2_000_000L
             val old = main
             old?.p?.release() // primero se suelta el anterior (y su decodificador de video), después se activa la imagen
             setMain(sb.b)
             val np = sb.b.p
-            np.trackSelectionParameters = np.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
+            np.trackSelectionParameters = paramsNormal(np) // imagen y sonido, calidad normal (como cualquier canal)
             // Al vivo: la lista del canal ya está bajada y la conexión abierta, así que solo falta el trozo de video
-            if (np.isCurrentMediaItemLive) np.seekToDefaultPosition()
+            // (si venía de la vista previa ya está en el vivo y andando: no se salta)
+            if (np.isCurrentMediaItemLive && !wasPreview) np.seekToDefaultPosition()
             sb.b.ks.arm()
             np.playWhenReady = true
             warmFor = if (sb.src.warm) ch.id else null
@@ -520,8 +609,7 @@ class LiveActivity : FragmentActivity() {
             // ningún decodificador ni salida de sonido y no se guarda video en memoria; la reserva solo deja listos el
             // token, la conexión y las listas del canal (lo que más tiempo ahorra, casi sin memoria). Imagen y sonido se
             // activan al pasar a principal, ya con el anterior suelto (muchas TV tienen un solo decodificador de video)
-            b.p.trackSelectionParameters = b.p.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
+            b.p.trackSelectionParameters = paramsStandby(b.p)
             standby = Standby(ch, b, src)
             start(b, src, play = false)
             // En la guía se suelta al minuto; en zapping dura 3 min y se renueva sola (token y listas al día)
@@ -530,6 +618,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     private fun dropStandby() {
+        hidePreview()
         ui.removeCallbacks(standbyExpire)
         standbyJob?.cancel(); standbyJob = null
         standby?.b?.p?.release()
@@ -666,6 +755,7 @@ class LiveActivity : FragmentActivity() {
 
     private fun showGuide(show: Boolean) {
         // Al cerrar la guía: la reserva pasa a ser la del zapping (el canal siguiente; si no era ese, se cambia)
+        if (!show) { ui.removeCallbacks(previewRun); previewFor = null; hidePreview() } // la vista previa es solo de la guía
         if (!show && !overlay) { ui.removeCallbacks(preloadRun); zapPreloadLater(1500) } else if (show) ui.removeCallbacks(zapPreRun)
         if (show) hideOverlay()
         lowRes(show)
@@ -1000,7 +1090,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     override fun onStart() { super.onStart(); player?.playWhenReady = true; zapPreloadLater(2000) }
-    override fun onStop() { super.onStop(); ui.removeCallbacks(zapPreRun); player?.pause(); stopBlur(); dropStandby() }
+    override fun onStop() { super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); player?.pause(); stopBlur(); dropStandby() }
     override fun onDestroy() {
         super.onDestroy()
         ui.removeCallbacksAndMessages(null)
@@ -1068,6 +1158,7 @@ class LiveActivity : FragmentActivity() {
     private val heroRun = Runnable { heroPending?.let { (c, i) -> heroPending = null; paintHero(c, i) } }
     private fun heroLater(ch: Api.Channel, idx: Int) {
         preloadLater(ch) // reserva: si el foco se queda 0,6 s en este canal, se empieza a cargar en silencio (1.9.114)
+        previewLater(ch) // y si se queda 1,5 s, se ve en el recuadro de arriba (09-11)
         ui.removeCallbacks(heroRun)
         if ((list.layoutManager as? CenterLayoutManager)?.instant == true) { heroPending = ch to idx; ui.postDelayed(heroRun, 160) }
         else { heroPending = null; paintHero(ch, idx) }

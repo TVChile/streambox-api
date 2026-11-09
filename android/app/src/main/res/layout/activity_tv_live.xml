@@ -105,6 +105,9 @@
                 <ImageView android:id="@+id/heroArt" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
                 <ImageView android:id="@+id/heroLogo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:maxWidth="170dp" android:maxHeight="90dp" android:adjustViewBounds="true" android:contentDescription="@null"/>
                 <TextView android:id="@+id/heroIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="40sp" android:textStyle="bold"/>
+                <!-- Vista previa del canal marcado (pedido del usuario, 09-11): aparece sobre la imagen si el foco se queda
+                     1,5 s en un canal que no suena. Chica, sin sonido y en la calidad más baja -->
+                <TextureView android:id="@+id/heroPreview" android:layout_width="match_parent" android:layout_height="match_parent" android:alpha="0" android:visibility="gone"/>
             </FrameLayout>
             <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="26dp" android:clipChildren="false" android:clipToPadding="false">
                 <!-- Solo la etiqueta y el nombre dejan libre el espacio de la hora; la descripción usa todo el ancho (1.9.55, pedido del usuario) -->

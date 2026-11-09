@@ -57,6 +57,40 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // Vista previa (09-11): la reserva se muestra en el recuadro de arriba y, con OK, pasa a principal; mover el foco la quita
+    @Test fun vistaPreviaEnElRecuadro() {
+        val a = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)
+        val b = Api.Channel(2, "B", "Nacionales", "https://example.com/b.m3u8", null)
+        val d = Api.Channel(3, "C", "Nacionales", "https://example.com/c.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 1).putString("lastCh", Api.channelJson(a)).commit()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get()
+        val loop = shadowOf(Looper.getMainLooper())
+        fun call(name: String, vararg args: Any?) {
+            val m = LiveActivity::class.java.declaredMethods.first { it.name == name && it.parameterCount == args.size }
+            m.isAccessible = true; m.invoke(act, *args)
+        }
+        fun field(name: String): Any? = LiveActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(act)
+        fun setField(name: String, v: Any?) = LiveActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.set(act, v)
+        val preview = act.findViewById<android.view.View>(dev.tvchile.app.R.id.heroPreview)
+        // 1) vista previa de B y mover el foco a C: se quita y la reserva queda sin imagen
+        setField("preloadPending", b); call("startStandby", b, true); loop.idleFor(java.time.Duration.ofSeconds(2))
+        call("startPreview", field("standby")); loop.idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertNotNull("no quedó en vista previa", field("previewing"))
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, preview.visibility)
+        call("previewLater", d)
+        org.junit.Assert.assertNull("la vista previa no se quitó", field("previewing"))
+        org.junit.Assert.assertEquals(android.view.View.GONE, preview.visibility)
+        // 2) vista previa de B y OK sobre B: pasa a principal y el recuadro queda limpio
+        call("startPreview", field("standby")); loop.idleFor(java.time.Duration.ofSeconds(1))
+        call("play", b, false); loop.idleFor(java.time.Duration.ofSeconds(2))
+        org.junit.Assert.assertNull(field("standby")); org.junit.Assert.assertNull(field("previewing"))
+        org.junit.Assert.assertEquals(android.view.View.GONE, preview.visibility)
+        assertFalse(act.isFinishing)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     @Test fun sinCanalGuardado() = open(null)
     @Test fun conCanalNormal() = open(Api.Channel(7, "Prueba", "Nacionales", "https://example.com/live.m3u8", null))
     @Test fun conCanalMega() = open(Api.Channel(8, "Mega 2", "Nacionales", "mega:631a1d95d3d77c082535e614", null))

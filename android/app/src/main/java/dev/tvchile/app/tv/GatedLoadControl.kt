@@ -22,9 +22,12 @@ class GatedLoadControl(minBufferMs: Int, maxBufferMs: Int, bufferForPlaybackMs: 
         DEFAULT_BACK_BUFFER_DURATION_MS, DEFAULT_RETAIN_BACK_BUFFER_FROM_KEYFRAME,
     ) {
     @Volatile var limited = false
+    // Cuánto video adelantado se permite con el freno puesto: ~2 s en reserva; en la vista previa de la guía, 6 s (va
+    // reproduciendo y necesita un poco más para no cortarse; es la calidad más baja, pesa poco)
+    @Volatile var limitUs = 2_000_000L
 
     override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
-        if (limited && parameters.bufferedDurationUs >= 2_000_000L) return false
+        if (limited && parameters.bufferedDurationUs >= limitUs) return false
         return super.shouldContinueLoading(parameters)
     }
 }
