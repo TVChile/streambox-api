@@ -6,7 +6,8 @@
 // Consumo (REGLA 1): la lista vive en memoria 60 s (1 lectura de D1 por minuto por instancia, y solo si hay
 // canales). Agregar: 1 petición de prueba + 1 escritura. Importar un M3U: 1 petición (la lista) + 1 escritura en
 // lote; no se prueba canal por canal (serían cientos de peticiones), se prueba al reproducir.
-// Editar un canal: 1 escritura (+1 petición de prueba si cambia el enlace). Imagen de fondo (1.9.30+): subirla es
+// Editar un canal: 1 escritura (+1 petición de prueba si cambia el enlace). Reordenar: 1 lectura + 1 escritura por
+// canal que cambia de lugar, en lote. Imagen de fondo (1.9.30+): subirla es
 // 1 escritura en lote (live_images + image_ver); cada equipo la baja una vez (GET /v1/live/img/:id?v=…, 1 lectura,
 // guardada en caché un año: la versión cambia al subir otra) y el Worker la guarda en memoria.
 import { isIptv } from './health.js';
@@ -375,6 +376,23 @@ const actions = {
     }
     memo.at = 0;
     return { ok: true };
+  },
+
+  // Reordenar los canales desde /tv (pedido del usuario, 09-11): `ids` en el nuevo orden (todos los canales). La app
+  // los muestra y numera en este orden (número = posición). Solo se escriben los que cambian de lugar (REGLA 6): mover
+  // un canal de la posición 9 a la 2 son 8 escrituras, en un lote. Otras instancias del Worker lo ven en ≤ 60 s.
+  async reorder(c, body) {
+    const ids = Array.isArray(body.ids) ? body.ids.map(Number) : [];
+    const { results } = await c.db.prepare('SELECT id, pos FROM live_channels').all();
+    const cur = new Map(results.map((r) => [r.id, r.pos]));
+    if (ids.length !== cur.size || new Set(ids).size !== ids.length || ids.some((id) => !cur.has(id))) {
+      throw new Error('La lista de canales cambió mientras ordenabas: recarga la página e inténtalo de nuevo');
+    }
+    const updates = [];
+    ids.forEach((id, i) => { if (cur.get(id) !== i + 1) updates.push(c.db.prepare('UPDATE live_channels SET pos = ? WHERE id = ?').bind(i + 1, id)); });
+    for (let i = 0; i < updates.length; i += 100) await c.db.batch(updates.slice(i, i + 100));
+    memo.at = 0;
+    return { ok: true, changed: updates.length };
   },
 
   async clear(c) {

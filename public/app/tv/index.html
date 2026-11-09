@@ -34,6 +34,23 @@
     .ch .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ch .u { color: var(--muted); font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cat { margin-top: 14px; font-weight: 700; color: var(--text); }
+    /* Orden de los canales (pedido del usuario, 09-11): mismo orden y número que en la app */
+    .ch .grip { flex: 0 0 auto; width: 26px; height: 44px; display: grid; place-items: center; color: var(--muted); cursor: grab; touch-action: none; user-select: none; font-size: 20px; }
+    .ch .num { flex: 0 0 auto; min-width: 34px; padding: 4px 6px; border-radius: 8px; background: #23232d; color: #fff; font-weight: 700; text-align: center; cursor: pointer; }
+    .ch .num:hover { background: #2f2f3b; }
+    .ch .tag { display: inline-block; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; font-weight: 400; }
+    .ch .arrows { display: flex; flex-direction: column; gap: 2px; flex: 0 0 auto; }
+    .ch .arrows button { padding: 0 9px; line-height: 20px; font-size: 12px; background: #23232d; }
+    .ch.dragging { opacity: .55; background: #1b1b24; border-radius: 10px; }
+    #orderMsg { margin: 0 0 6px; }
+    /* Celular: nombre a la vista; flechas y botones bajan a una 2.ª línea, a la derecha, y más grandes para el dedo */
+    @media (max-width: 600px) {
+      .ch { flex-wrap: wrap; row-gap: 8px; }
+      .ch .thumb { display: none; }
+      .ch .info { flex: 1 1 0; min-width: 130px; }
+      .ch .arrows { flex-direction: row; gap: 6px; margin-left: auto; }
+      .ch .arrows button { line-height: 34px; padding: 0 14px; font-size: 14px; }
+    }
     details { margin-top: 10px; } summary { cursor: pointer; color: #6cb6f7; }
     code { background: #23232d; padding: 2px 6px; border-radius: 6px; word-break: break-all; }
     textarea { resize: vertical; min-height: 64px; }
@@ -111,7 +128,9 @@
         <h2 style="margin:0">Tus canales (<span id="count">0</span>)</h2>
         <button class="danger" id="clearBtn" hidden style="padding:6px 12px">Quitar todos</button>
       </div>
-      <div id="list" style="margin-top:10px"></div>
+      <p class="muted" style="margin:8px 0 0">Los canales salen en la app en este orden y con este número. Para cambiarlo, arrastra un canal desde <b>⠿</b>, usa las flechas <b>▲ ▼</b> o toca su número para llevarlo a otra posición. Se guarda solo; en la app se ve al volver a abrirla (hasta 1 minuto).</p>
+      <div class="msg" id="orderMsg"></div>
+      <div id="list" style="margin-top:6px"></div>
     </section>
 
   </div>
@@ -189,30 +208,91 @@ function render() {
   const box = $('#list');
   if (!channels.length) { box.innerHTML = '<p class="muted">Todavía no agregas ningún canal.</p>'; return; }
   box.innerHTML = '';
-  for (const cat of cats) {
-    const h = document.createElement('div'); h.className = 'cat'; h.textContent = cat; box.append(h);
-    for (const c of channels.filter((x) => (x.category || 'General') === cat)) {
-      const el = document.createElement('div'); el.className = 'ch';
-      const initials = (c.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
-      el.innerHTML = `<div class="logo">${c.logo ? `<img src="${esc(c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
-        ${c.image ? `<div class="thumb" title="Imagen de fondo" style="background-image:url('${esc(imgUrl(c.image))}')"></div>` : ''}
-        <div class="info"><div class="nm">${esc(c.name)}${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
-        <button class="ghost" style="padding:6px 12px">Editar</button>
-        <button class="danger" style="padding:6px 12px">Quitar</button>`;
-      const [editBtn, delBtn] = el.querySelectorAll('button');
-      delBtn.onclick = async () => {
-        if (!confirm(`¿Quitar ${c.name}?`)) return;
-        try { await call('remove', { id: c.id }); channels = channels.filter((x) => x.id !== c.id); render(); }
-        catch (e) { alert(e.message); }
-      };
-      editBtn.onclick = () => {
-        const open = el.nextElementSibling?.classList.contains('edit');
-        document.querySelectorAll('.edit').forEach((x) => x.remove());
-        if (!open) el.after(editor(c));
-      };
-      box.append(el);
+  // Una sola lista en el orden de la app (número = posición, como en el control remoto)
+  channels.forEach((c, i) => {
+    const el = document.createElement('div'); el.className = 'ch'; el.dataset.id = c.id;
+    const initials = (c.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+    el.innerHTML = `<div class="grip" title="Arrastra para cambiar el orden">⠿</div>
+      <div class="num" title="Toca para llevarlo a otro número">${i + 1}</div>
+      <div class="logo">${c.logo ? `<img src="${esc(c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
+      ${c.image ? `<div class="thumb" title="Imagen de fondo" style="background-image:url('${esc(imgUrl(c.image))}')"></div>` : ''}
+      <div class="info"><div class="nm">${esc(c.name)}<span class="tag">${esc(c.category || 'General')}</span>${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
+      <div class="arrows"><button class="up" title="Subir" ${i === 0 ? 'disabled' : ''}>▲</button><button class="down" title="Bajar" ${i === channels.length - 1 ? 'disabled' : ''}>▼</button></div>
+      <button class="ghost edit-btn" style="padding:6px 12px">Editar</button>
+      <button class="danger del-btn" style="padding:6px 12px">Quitar</button>`;
+    el.querySelector('.del-btn').onclick = async () => {
+      if (!confirm(`¿Quitar ${c.name}?`)) return;
+      try { await call('remove', { id: c.id }); channels = channels.filter((x) => x.id !== c.id); render(); }
+      catch (e) { alert(e.message); }
+    };
+    el.querySelector('.edit-btn').onclick = () => {
+      const open = el.nextElementSibling?.classList.contains('edit');
+      document.querySelectorAll('.edit').forEach((x) => x.remove());
+      if (!open) el.after(editor(c));
+    };
+    el.querySelector('.up').onclick = () => moveTo(c.id, i - 1);
+    el.querySelector('.down').onclick = () => moveTo(c.id, i + 1);
+    el.querySelector('.num').onclick = () => {
+      const n = Number(prompt(`¿A qué número llevar «${c.name}»? (1 a ${channels.length})`, String(i + 1)));
+      if (Number.isInteger(n) && n >= 1 && n <= channels.length) moveTo(c.id, n - 1);
+    };
+    dragRow(el, el.querySelector('.grip'));
+    box.append(el);
+  });
+}
+
+// ---------- Orden (pedido del usuario, 09-11) ----------
+// Se guarda solo, 0,7 s después del último cambio (moviendo varias veces seguidas, una sola vez): manda el orden
+// completo y la API escribe solo los canales que cambiaron de lugar.
+let orderTimer = null;
+function moveTo(id, to) {
+  const from = channels.findIndex((x) => x.id === id);
+  if (from < 0 || to < 0 || to >= channels.length || to === from) return;
+  const [c] = channels.splice(from, 1); channels.splice(to, 0, c);
+  render();
+  // que el canal movido quede a la vista
+  document.querySelector(`.ch[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+  saveOrderSoon();
+}
+function saveOrderSoon() {
+  clearTimeout(orderTimer);
+  say($('#orderMsg'), 'Guardando el orden…');
+  orderTimer = setTimeout(async () => {
+    try {
+      await call('reorder', { ids: channels.map((x) => x.id) });
+      say($('#orderMsg'), 'Orden guardado ✓ (en la app se ve al volver a abrirla)', true);
+    } catch (e) {
+      say($('#orderMsg'), e.message, false);
+      channels = (await call('state').catch(() => ({ channels }))).channels || channels; render();
     }
-  }
+  }, 700);
+}
+
+// Arrastrar una fila desde ⠿ (mouse y dedo): la fila se mueve entre las demás mientras se arrastra y al soltar se guarda
+function dragRow(el, grip) {
+  grip.onpointerdown = (ev) => {
+    ev.preventDefault();
+    document.querySelectorAll('.edit').forEach((x) => x.remove());
+    // Se escucha en toda la página (no con captura en ⠿: al mover la fila en la lista el navegador suelta la captura)
+    el.classList.add('dragging');
+    const box = $('#list');
+    const onMove = (e) => {
+      const rows = [...box.querySelectorAll('.ch')].filter((r) => r !== el);
+      const after = rows.find((r) => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+      if (after) { if (el.nextElementSibling !== after) box.insertBefore(el, after); } else if (box.lastElementChild !== el) box.append(el);
+      // cerca de los bordes de la pantalla, se desplaza sola
+      if (e.clientY < 60) window.scrollBy(0, -12); else if (e.clientY > innerHeight - 60) window.scrollBy(0, 12);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove); window.removeEventListener('pointerup', onUp); window.removeEventListener('pointercancel', onUp);
+      el.classList.remove('dragging');
+      const ids = [...box.querySelectorAll('.ch')].map((r) => Number(r.dataset.id));
+      const changed = ids.some((id, i) => id !== channels[i]?.id);
+      if (changed) { channels = ids.map((id) => channels.find((x) => x.id === id)); saveOrderSoon(); }
+      render();
+    };
+    window.addEventListener('pointermove', onMove); window.addEventListener('pointerup', onUp); window.addEventListener('pointercancel', onUp);
+  };
 }
 
 // Dirección de la imagen de fondo (con la clave, como el resto de la API)
