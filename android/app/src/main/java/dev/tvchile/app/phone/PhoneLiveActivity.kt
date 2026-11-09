@@ -49,6 +49,16 @@ class PhoneLiveActivity : ComponentActivity() {
     private var all: List<Api.Channel> = emptyList()
     private var filter = "Todos"
     private var playing: Api.Channel? = null
+    // Enlaces de respaldo (09-11): `cur` es el enlace que suena de `playing` (el principal o un respaldo, índice `alt`)
+    private var cur: Api.Channel? = null
+    private var alt = 0
+    private var everReady = false
+    private fun failover(): Boolean {
+        val base = playing ?: return false
+        dev.tvchile.app.tv.LiveFallback.next(base, alt) ?: return false
+        play(base, altIdx = alt + 1)
+        return true
+    }
     private var player: ExoPlayer? = null
     private var http: DefaultHttpDataSource.Factory? = null
     // Mega (mega:<id>): el enlace con token lo saca el equipo (Mega.kt); si vence a mitad, se pide otro (3 cada 10 min)
@@ -84,7 +94,7 @@ class PhoneLiveActivity : ComponentActivity() {
         // El video ocupa el ancho en 16:9
         video.layoutParams = video.layoutParams.apply { height = resources.displayMetrics.widthPixels * 9 / 16 }
         findViewById<View>(R.id.back).setOnClickListener { finish() }
-        findViewById<View>(R.id.full).setOnClickListener { playing?.let { PlayLauncher.playLive(this, it) } }
+        findViewById<View>(R.id.full).setOnClickListener { (cur ?: playing)?.let { PlayLauncher.playLive(this, it) } }
         LiveAudio.active = true // las barritas siempre se ven en el celular
         prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) } // Mega: adelantar el token
         prefs.getString("pageLast", null)?.let { LiveResolve.prefetch(this, it) }
@@ -150,19 +160,29 @@ class PhoneLiveActivity : ComponentActivity() {
                         findViewById<View>(R.id.videoLoading).visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
                         if (state == Player.STATE_READY) {
                             findViewById<View>(R.id.videoMsg).visibility = View.GONE
+                            // Enlaces de respaldo: este funcionó (si es un respaldo, se recuerda 3 h)
+                            if (!everReady) { everReady = true; val b0 = playing; val c0 = cur; if (b0 != null && c0 != null) dev.tvchile.app.tv.LiveFallback.worked(this@PhoneLiveActivity, b0, alt, c0.url) }
                             pagePost?.let { (id, m) -> pagePost = null; lifecycleScope.launch { Api.saveResolved(id, m) } }
                         }
                     }
                     override fun onPlayerError(error: PlaybackException) {
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
                         // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
-                        val wc = playing
+                        val wc = cur
                         if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(p, wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url))); return }
+                        val base = playing
+                        val ch = cur
+                        // Enlaces de respaldo (09-11): si el enlace NO llegó a arrancar, se pasa enseguida al siguiente
+                        val more = base != null && dev.tvchile.app.tv.LiveFallback.next(base, alt) != null
+                        val special = ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url))
+                        if (more && !everReady && !special && failover()) return
                         // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
-                        val ch = playing
-                        if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
-                        // Cualquier otro canal: se vuelve a intentar solo (hasta 2 veces por minuto) antes de avisar (1.9.118)
-                        if (ch != null && plainRetry(ch.id)) { video.postDelayed({ if (playing?.id == ch.id && !isFinishing) play(ch, fresh = true) }, 700); return }
+                        if (base != null && special && megaRetry()) { play(base, fresh = true); return }
+                        // Cualquier otro canal: se vuelve a intentar solo (hasta 2 veces por minuto; 1 si tiene respaldo) antes de avisar (1.9.118)
+                        if (base != null && ch != null && !special && plainRetry(ch.id * 8 + alt, if (more) 1 else 2)) { val v = ch; video.postDelayed({ if (cur === v && !isFinishing) play(base, fresh = true) }, 700); return }
+                        // Se cortó y el reintento no alcanzó: el siguiente enlace del canal
+                        if (failover()) return
+                        base?.let { dev.tvchile.app.tv.LiveFallback.forget(this@PhoneLiveActivity, it) }
                         findViewById<View>(R.id.videoLoading).visibility = View.GONE
                         findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo reproducir ${playing?.name ?: "este canal"}.\nElige otro."; visibility = View.VISIBLE }
                     }
@@ -188,20 +208,27 @@ class PhoneLiveActivity : ComponentActivity() {
 
     // Reintentos de un canal normal que falló (1.9.118): hasta 2 por canal en 1 minuto
     private val plainRetries = ArrayDeque<Pair<Int, Long>>()
-    private fun plainRetry(id: Int): Boolean {
+    private fun plainRetry(id: Int, max: Int = 2): Boolean {
         val now = android.os.SystemClock.elapsedRealtime()
         while (plainRetries.isNotEmpty() && now - plainRetries.first().second > 60_000L) plainRetries.removeFirst()
-        if (plainRetries.count { it.first == id } >= 2) return false
+        if (plainRetries.count { it.first == id } >= max) return false
         plainRetries.addLast(id to now)
         return true
     }
     private val policy = dev.tvchile.app.tv.LiveErrorPolicy()
 
-    private fun play(ch: Api.Channel, fresh: Boolean = false) {
-        if (playing !== ch) megaRetries.clear()
-        playing = ch
+    // `base` es el canal de la lista; `altIdx`, qué enlace usar (0 = principal, 1.. = respaldos). Sin `altIdx`: si es el
+    // mismo canal (reintento) sigue con el mismo enlace; si no, el respaldo que funcionó hace poco o el principal
+    private fun play(base: Api.Channel, fresh: Boolean = false, altIdx: Int? = null) {
+        val again = playing === base
+        if (!again || altIdx != null) megaRetries.clear()
+        playing = base
+        alt = altIdx ?: if (again) alt else dev.tvchile.app.tv.LiveFallback.pick(this, base).first
+        val ch = base.variants().getOrElse(alt) { alt = 0; base } // el enlace que se va a reproducir (mismo id y nombre)
+        cur = ch
+        everReady = false
         gain.gain = LiveGain.factor(ch.volume) // volumen del canal (puesto en /tv)
-        prefs.edit().putInt("lastId", ch.id).putString("lastCh", Api.channelJson(ch)).apply()
+        prefs.edit().putInt("lastId", ch.id).putString("lastCh", Api.channelJson(base)).apply()
         findViewById<View>(R.id.videoMsg).visibility = View.GONE
         findViewById<TextView>(R.id.videoName).text = ch.name
         // Logo blanco del canal (subido en /tv): al lado de "EN VIVO", en vez del nombre; sin logo, el nombre como antes
@@ -238,7 +265,7 @@ class PhoneLiveActivity : ComponentActivity() {
             if (LiveWarm.pending(m3u8)) p.stop()
             megaJob = lifecycleScope.launch {
                 val u = LiveWarm.take(m3u8)
-                if (playing?.id != ch.id || isFinishing) return@launch
+                if (cur !== ch || isFinishing) return@launch
                 warmFor = if (u != null) ch.id else null
                 start(p, u ?: m3u8, LiveResolve.UA, hdr)
             }
@@ -252,8 +279,9 @@ class PhoneLiveActivity : ComponentActivity() {
             megaJob = lifecycleScope.launch {
                 val u = if (Mega.isMega(ch.url)) Mega.resolve(this@PhoneLiveActivity, Mega.idOf(ch.url), fresh)
                         else LiveResolve.resolve(this@PhoneLiveActivity, LiveResolve.pageOf(ch.url), fresh)
-                if (playing?.id != ch.id || isFinishing) return@launch
+                if (cur !== ch || isFinishing) return@launch
                 if (u == null) {
+                    if (failover()) return@launch // no se pudo sacar el enlace: se sigue con el respaldo
                     findViewById<View>(R.id.videoLoading).visibility = View.GONE
                     val msg = if (Mega.isMega(ch.url)) "No se pudo abrir ${ch.name}\n(solo se ve desde Chile)." else "No se pudo abrir ${ch.name}."
                     findViewById<TextView>(R.id.videoMsg).apply { text = msg; visibility = View.VISIBLE }
@@ -261,7 +289,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 }
                 val ua = if (Mega.isMega(ch.url)) Mega.UA else LiveResolve.UA
                 val hdr = if (Mega.isMega(ch.url)) Mega.headers() else LiveResolve.headers(LiveResolve.pageOf(ch.url))
-                if (LiveResolve.isPage(ch.url)) pagePost = ch.id to u
+                if (LiveResolve.isPage(ch.url) && alt == 0) pagePost = ch.id to u // un respaldo page: no pisa el del principal
                 start(p, u, ua, hdr)
             }
         } else start(p, ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm) // con las cabeceras del canal (09-11)
@@ -292,7 +320,7 @@ class PhoneLiveActivity : ComponentActivity() {
 
     private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>, drm: org.json.JSONObject? = null) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
-        policy.failFast = playing?.let { Mega.isMega(it.url) } == true // solo Mega se rinde al instante ante un 403 (1.9.118)
+        policy.failFast = cur?.let { Mega.isMega(it.url) } == true // solo Mega se rinde al instante ante un 403 (1.9.118)
         // La calidad la sube el reproductor solo (ABR), sin pausa; no se fuerza ni se escalona a mano
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
         val item = dev.tvchile.app.tv.LiveDrm.mediaItem(url, drm)

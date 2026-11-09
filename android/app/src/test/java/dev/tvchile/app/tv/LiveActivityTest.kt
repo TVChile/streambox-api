@@ -41,7 +41,7 @@ class LiveActivityTest {
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
         val act = c.get()
         val loop = shadowOf(Looper.getMainLooper())
-        fun call(name: String, vararg args: Any) {
+        fun call(name: String, vararg args: Any?) {
             val m = LiveActivity::class.java.declaredMethods.first { it.name == name && it.parameterCount == args.size }
             m.isAccessible = true; m.invoke(act, *args)
         }
@@ -51,7 +51,7 @@ class LiveActivityTest {
             call("startStandby", next, true)
             loop.idleFor(java.time.Duration.ofSeconds(2))
             org.junit.Assert.assertNotNull("la reserva no se armó", field("standby"))
-            call("play", next, false)
+            call("play", next, false, null)
             loop.idleFor(java.time.Duration.ofSeconds(2))
             org.junit.Assert.assertNull("la reserva no pasó a principal", field("standby"))
         }
@@ -87,7 +87,7 @@ class LiveActivityTest {
         org.junit.Assert.assertEquals(android.view.View.GONE, preview.visibility)
         // 2) vista previa de B y OK sobre B: pasa a principal y el recuadro queda limpio
         call("startPreview", field("standby")); loop.idleFor(java.time.Duration.ofSeconds(1))
-        call("play", b, false); loop.idleFor(java.time.Duration.ofSeconds(2))
+        call("play", b, false, null); loop.idleFor(java.time.Duration.ofSeconds(2))
         org.junit.Assert.assertNull(field("standby")); org.junit.Assert.assertNull(field("previewing"))
         org.junit.Assert.assertEquals(android.view.View.GONE, preview.visibility)
         assertFalse(act.isFinishing)
@@ -114,7 +114,7 @@ class LiveActivityTest {
         call("startStandby", ck, true); loop.idleFor(java.time.Duration.ofSeconds(2))
         org.junit.Assert.assertNotNull("la reserva no se armó con ClearKey", field("standby"))
         call("startPreview", field("standby")); loop.idleFor(java.time.Duration.ofSeconds(1))
-        call("play", ck, false); loop.idleFor(java.time.Duration.ofSeconds(2))
+        call("play", ck, false, null); loop.idleFor(java.time.Duration.ofSeconds(2))
         org.junit.Assert.assertNull(field("standby"))
         assertFalse(act.isFinishing)
         c.pause().stop().destroy(); loop.idle()
@@ -123,4 +123,47 @@ class LiveActivityTest {
     @Test fun sinCanalGuardado() = open(null)
     @Test fun conCanalNormal() = open(Api.Channel(7, "Prueba", "Nacionales", "https://example.com/live.m3u8", null))
     @Test fun conCanalMega() = open(Api.Channel(8, "Mega 2", "Nacionales", "mega:631a1d95d3d77c082535e614", null))
+
+    // Enlaces de respaldo (09-11): el principal no responde → pasa solo al respaldo; el respaldo que funcionó se recuerda
+    @Test fun respaldoSiFallaElPrincipal() {
+        val bk = org.json.JSONArray().put(org.json.JSONObject().put("url", "http://127.0.0.1:9/respaldo.m3u8"))
+        val a = Api.Channel(7, "A", "Nacionales", "http://127.0.0.1:9/principal.m3u8", null, backups = bk)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 7).putString("lastCh", Api.channelJson(a)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get()
+        val loop = shadowOf(Looper.getMainLooper())
+        fun field(name: String): Any? = LiveActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(act)
+        val until = System.currentTimeMillis() + 20_000
+        while ((field("cur") as? Api.Channel)?.url?.endsWith("respaldo.m3u8") != true && System.currentTimeMillis() < until) {
+            loop.idleFor(java.time.Duration.ofMillis(200)); Thread.sleep(50)
+        }
+        org.junit.Assert.assertEquals("no pasó al respaldo", "http://127.0.0.1:9/respaldo.m3u8", (field("cur") as Api.Channel).url)
+        org.junit.Assert.assertEquals(1, field("alt"))
+        // El canal guardado sigue siendo el de la lista (con su principal y respaldos), no el respaldo
+        org.junit.Assert.assertEquals("http://127.0.0.1:9/principal.m3u8", Api.channelFrom(ctx.getSharedPreferences("live", Context.MODE_PRIVATE).getString("lastCh", null))!!.url)
+        assertFalse(act.isFinishing)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    // Lo que funcionó se recuerda 3 h; el principal que vuelve a funcionar borra el recuerdo
+    @Test fun recuerdaElRespaldo() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+        val bk = org.json.JSONArray().put(org.json.JSONObject().put("url", "https://x/b.mpd").put("drm", org.json.JSONObject().put("type", "clearkey")))
+            .put(org.json.JSONObject().put("url", "page:https://x/"))
+        val a = Api.Channel(9, "A", "N", "https://x/a.m3u8", null, backups = bk)
+        org.junit.Assert.assertEquals(3, a.variants().size)
+        org.junit.Assert.assertEquals("clearkey", a.variants()[1].drm?.optString("type"))
+        org.junit.Assert.assertEquals(0, LiveFallback.pick(ctx, a).first)
+        LiveFallback.worked(ctx, a, 2, "page:https://x/")
+        org.junit.Assert.assertEquals(2, LiveFallback.pick(ctx, a).first)
+        org.junit.Assert.assertNull(LiveFallback.next(a, 2))
+        LiveFallback.worked(ctx, a, 0, a.url)
+        org.junit.Assert.assertEquals(0, LiveFallback.pick(ctx, a).first)
+        // Ida y vuelta por el JSON guardado en el equipo
+        org.junit.Assert.assertEquals(3, Api.channelFrom(Api.channelJson(a))!!.variants().size)
+    }
 }

@@ -38,6 +38,11 @@
     .ch .grip { flex: 0 0 auto; width: 26px; height: 44px; display: grid; place-items: center; color: var(--muted); cursor: grab; touch-action: none; user-select: none; font-size: 20px; }
     .ch .num { flex: 0 0 auto; min-width: 34px; padding: 4px 6px; border-radius: 8px; background: #23232d; color: #fff; font-weight: 700; text-align: center; cursor: pointer; }
     .ch .num:hover { background: #2f2f3b; }
+    .bk { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 8px; }
+    .bk .bkh { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-weight: 600; }
+    .bk .bkh span { flex: 1; }
+    .bk .bkh button { padding: 4px 10px; }
+    .bk textarea { font-family: ui-monospace, monospace; font-size: 14px; min-height: 44px; margin-top: 6px; }
     .ch .tag { display: inline-block; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; font-weight: 400; }
     .ch .arrows { display: flex; flex-direction: column; gap: 2px; flex: 0 0 auto; }
     .ch .arrows button { padding: 0 9px; line-height: 20px; font-size: 12px; background: #23232d; }
@@ -106,6 +111,11 @@
       </div>
       <label for="cDrm">DRM (opcional, se detecta solo: pega las claves ClearKey —JSON o kid:clave— o la dirección del servidor de licencias)</label>
       <textarea id="cDrm" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes." style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px"></textarea>
+      <div id="cBkBox">
+      <label>Enlaces de respaldo (opcional: si el principal falla, la app sigue sola con el siguiente, en este orden)</label>
+      <div data-bklist></div>
+      <button type="button" class="ghost" data-bkadd style="padding:8px 14px;margin-top:6px">+ Agregar respaldo</button>
+      </div>
       <label>Imagen de fondo (opcional: se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
       <div class="bgimg" id="cImgPrev">Sin imagen</div>
       <div class="row" style="margin-top:8px">
@@ -172,6 +182,36 @@ async function load() {
     $('#app').hidden = false;
     render();
   } catch (e) { $('#app').hidden = false; say($('#loadMsg'), e.message, false); }
+}
+
+// ---------- Enlaces de respaldo (pedido del usuario, 09-11: «si falla uno, que siga otro») ----------
+// Hasta 4, en orden. Cada uno con su enlace (m3u8, mpd, page:… o mega:…) y, si hace falta, su DRM y sus cabeceras.
+// La app empieza por el principal (o por el que funcionó hace poco) y, si falla, pasa sola al siguiente.
+function wireBackups(root, initial) {
+  const list = root.querySelector('[data-bklist]'), add = root.querySelector('[data-bkadd]');
+  const MAX = 4;
+  const item = (b = {}) => {
+    const el = document.createElement('div'); el.className = 'bk';
+    el.innerHTML = `<div class="bkh"><span data-n></span><button type="button" class="ghost" data-up title="Subir">▲</button><button type="button" class="ghost" data-down title="Bajar">▼</button><button type="button" class="danger" data-del>Quitar</button></div>
+      <input data-bu placeholder="https://…/canal.m3u8 · https://…/canal.mpd · page:https://… · mega:…" autocomplete="off" value="${esc(b.url || '')}">
+      <textarea data-bd placeholder="DRM (opcional, igual que el del canal: claves ClearKey o servidor de licencias)">${esc(drmText(b.drm))}</textarea>
+      <textarea data-bh placeholder="Cabeceras (opcional): Referer: https://…">${esc(hdrText(b.headers))}</textarea>`;
+    el.querySelector('[data-del]').onclick = () => { el.remove(); paint(); };
+    el.querySelector('[data-up]').onclick = () => { if (el.previousElementSibling) list.insertBefore(el, el.previousElementSibling); paint(); };
+    el.querySelector('[data-down]').onclick = () => { if (el.nextElementSibling) list.insertBefore(el.nextElementSibling, el); paint(); };
+    list.appendChild(el);
+  };
+  const paint = () => {
+    [...list.children].forEach((el, i) => { el.querySelector('[data-n]').textContent = `Respaldo ${i + 1}`; });
+    add.hidden = list.children.length >= MAX;
+  };
+  const set = (arr) => { list.innerHTML = ''; (arr || []).forEach(item); paint(); };
+  add.onclick = () => { item(); paint(); list.lastElementChild.querySelector('[data-bu]').focus(); };
+  set(initial);
+  return {
+    value: () => [...list.children].map((el) => ({ url: el.querySelector('[data-bu]').value.trim(), drm: el.querySelector('[data-bd]').value.trim(), headers: el.querySelector('[data-bh]').value.trim() })).filter((b) => b.url),
+    reset: () => set([]),
+  };
 }
 
 // ---------- Volumen por canal (pedido del usuario, 09-11) ----------
@@ -264,7 +304,7 @@ function render() {
       <div class="num" title="Toca para llevarlo a otro número">${i + 1}</div>
       <div class="logo">${c.upLogo || c.logo ? `<img src="${esc(c.upLogo ? imgUrl(c.upLogo) : c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
       ${c.image ? `<div class="thumb" title="Imagen de fondo" style="background-image:url('${esc(imgUrl(c.image))}')"></div>` : ''}
-      <div class="info"><div class="nm">${esc(c.name)}<span class="tag">${esc(c.category || 'General')}</span>${c.headers && Object.keys(c.headers).length ? ` <span title="${esc(Object.entries(c.headers).map(([k, v]) => `${k}: ${v}`).join('\n'))}" style="font-size:12px;border:1px solid #8a7cf0;border-radius:6px;padding:0 6px;margin-left:6px;color:#c8c0ff">${esc(Object.keys(c.headers).join(' · '))}</span>` : ''}${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
+      <div class="info"><div class="nm">${esc(c.name)}<span class="tag">${esc(c.category || 'General')}</span>${c.headers && Object.keys(c.headers).length ? ` <span title="${esc(Object.entries(c.headers).map(([k, v]) => `${k}: ${v}`).join('\n'))}" style="font-size:12px;border:1px solid #8a7cf0;border-radius:6px;padding:0 6px;margin-left:6px;color:#c8c0ff">${esc(Object.keys(c.headers).join(' · '))}</span>` : ''}${c.backups && c.backups.length ? ` <span title="${esc(c.backups.map((b, i) => `Respaldo ${i + 1}: ${b.url}`).join('\n'))}" style="font-size:12px;border:1px solid #3fb950;border-radius:6px;padding:0 6px;margin-left:6px;color:#9be3a8">+${c.backups.length} respaldo${c.backups.length === 1 ? '' : 's'}</span>` : ''}${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
       <div class="arrows"><button class="up" title="Subir" ${i === 0 ? 'disabled' : ''}>▲</button><button class="down" title="Bajar" ${i === channels.length - 1 ? 'disabled' : ''}>▼</button></div>
       <button class="ghost edit-btn" style="padding:6px 12px">Editar</button>
       <button class="danger del-btn" style="padding:6px 12px">Quitar</button>`;
@@ -386,6 +426,9 @@ function editor(c) {
     <div class="row" style="align-items:center;gap:10px;flex-wrap:nowrap"><input type="range" min="25" max="300" step="5" value="100" data-vol style="flex:1;padding:0;border:0;background:none;accent-color:var(--accent)"><button type="button" class="ghost" data-volreset style="padding:6px 12px;flex:0 0 auto">Normal</button></div>
     <label>DRM (opcional, se detecta solo; vacío = sin DRM)</label>
     <textarea data-f="drm" style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes.">${esc(drmText(c.drm))}</textarea>
+    <label>Enlaces de respaldo (opcional: si el principal falla, la app sigue sola con el siguiente, en este orden)</label>
+      <div data-bklist></div>
+      <button type="button" class="ghost" data-bkadd style="padding:8px 14px;margin-top:6px">+ Agregar respaldo</button>
     <label>Imagen de fondo (se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
     <div class="bgimg">${c.image ? '' : 'Sin imagen'}</div>
     <div class="row" style="margin-top:8px">
@@ -437,6 +480,7 @@ function editor(c) {
   let wlSrc = c.whiteLogo ? imgUrl(c.whiteLogo) : null;
   const scale = wireScale(d, c.wlogo_scale, () => wlSrc);
   const vol = wireVol(d, c.volume);
+  const bk = wireBackups(d, c.backups);
   d.querySelector('[data-wlfile]').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     say(msg, 'Subiendo el logo blanco…');
@@ -486,7 +530,7 @@ function editor(c) {
     const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
     say(msg, 'Guardando…');
     try {
-      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), logoFlat: d.querySelector('[data-f="logoFlat"]').checked, wlogoScale: scale.value(), volume: vol.value(), description: val('description'), drmType: '', drm: val('drm'), headers: val('headers') });
+      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), logoFlat: d.querySelector('[data-f="logoFlat"]').checked, wlogoScale: scale.value(), volume: vol.value(), backups: bk.value(), description: val('description'), drmType: '', drm: val('drm'), headers: val('headers') });
       channels = (await call('state')).channels || [];
       render();
       if (r.warning) alert(r.warning);
@@ -526,6 +570,7 @@ $('#cImgClear').onclick = clearNewImg;
 let newWl = null;
 const newScale = wireScale($('#cWlScaleBox'), 100, () => newWl);
 const newVol = wireVol($('#cVolBox'), 100);
+const newBk = wireBackups($('#cBkBox'), []);
 function clearNewWl() { newWl = null; $('#cWlPrev').style.backgroundImage = ''; $('#cWlPrev').textContent = 'Sin logo'; $('#cWlClear').hidden = true; newScale.paint(); }
 $('#cWl').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
@@ -541,7 +586,7 @@ $('#cWlClear').onclick = clearNewWl;
 $('#addBtn').onclick = async () => {
   const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Guardando…');
   try {
-    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, wlogoScale: newScale.value(), volume: newVol.value(), description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value, headers: $('#cHdr').value });
+    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, wlogoScale: newScale.value(), volume: newVol.value(), backups: newBk.value(), description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value, headers: $('#cHdr').value });
     let imgNote = '';
     if (newLogo && r.id) {
       try { await call('setLogo', { id: r.id, data: newLogo }); imgNote = ' Con logo.'; }
@@ -558,7 +603,7 @@ $('#addBtn').onclick = async () => {
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
     for (const id of ['cName', 'cUrl', 'cLogo', 'cTvg', 'cDesc', 'cDrm', 'cHdr']) $(`#${id}`).value = '';
     $('#cFlat').checked = false;
-    clearNewImg(); clearNewWl(); clearNewLogo(); newScale.reset(); newVol.reset();
+    clearNewImg(); clearNewWl(); clearNewLogo(); newScale.reset(); newVol.reset(); newBk.reset();
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#addMsg'), e.message, false); }
   btn.disabled = false;
@@ -568,7 +613,7 @@ $('#impBtn').onclick = async () => {
   const btn = $('#impBtn'); btn.disabled = true; say($('#impMsg'), 'Leyendo la lista…');
   try {
     const r = await call('importM3u', { url: $('#mUrl').value });
-    say($('#impMsg'), `Agregué ${r.added} canal${r.added === 1 ? '' : 'es'}.` + (r.skipped ? ` ${r.skipped} ya estaban.` : '') + (r.iptv ? ` ${r.iptv} eran IPTV (no se agregan).` : ''), true);
+    say($('#impMsg'), `Agregué ${r.added} canal${r.added === 1 ? '' : 'es'}.` + (r.skipped ? ` ${r.skipped} ya estaban.` : '') + (r.iptv ? ` ${r.iptv} eran IPTV (no se agregan).` : '') + (r.joined ? ` ${r.joined} enlace${r.joined === 1 ? '' : 's'} repetido${r.joined === 1 ? '' : 's'} (mismo nombre) quedaron como respaldo.` : ''), true);
     $('#mUrl').value = '';
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#impMsg'), e.message, false); }

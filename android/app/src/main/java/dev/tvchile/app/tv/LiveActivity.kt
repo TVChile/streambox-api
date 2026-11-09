@@ -314,6 +314,19 @@ class LiveActivity : FragmentActivity() {
     private class Standby(val ch: Api.Channel, val b: Built, val src: Src)
 
     private var main: Built? = null
+    // Enlaces de respaldo (09-11): `cur` es el enlace que suena de `playing` (el principal o un respaldo, índice `alt`)
+    private var cur: Api.Channel? = null
+    private var alt = 0
+    private var everReady = false // ¿el enlace actual ya llegó a verse? (si no, falló al arrancar: respaldo enseguida)
+
+    // Pasa al siguiente enlace del canal que suena; false si no quedan
+    private fun failover(): Boolean {
+        val base = playing ?: return false
+        LiveFallback.next(base, alt) ?: return false
+        dropStandby(); ui.removeCallbacks(zapPreRun)
+        play(base, altIdx = alt + 1)
+        return true
+    }
     private var keyStart: LiveKeyStart? = null
     private var warmFor: Int? = null // canal que empezó con una sesión precargada (LiveWarm)
     private var standby: Standby? = null
@@ -431,22 +444,36 @@ class LiveActivity : FragmentActivity() {
                 if (main?.p !== p) { if (standby?.b?.p === p) dropStandby(); return }
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
                 // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
-                val wc = playing
+                val wc = cur
                 if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(main!!, Src(wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url)), null, false, null)); return }
+                val base = playing
+                val ch = cur
+                // Enlaces de respaldo (09-11): si el enlace NO llegó a arrancar, se pasa enseguida al siguiente
+                val more = base != null && LiveFallback.next(base, alt) != null
+                val special = ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url))
+                if (more && !everReady && !special && failover()) return
                 // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
-                val ch = playing
-                if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
-                // Cualquier otro canal: se vuelve a intentar solo (hasta 2 veces por minuto) antes de avisar (1.9.118):
-                // varios servidores fallan un momento y al reintentar funcionan
+                if (base != null && special && megaRetry()) { play(base, fresh = true); return }
+                // Cualquier otro canal: se vuelve a intentar solo (hasta 2 veces por minuto; 1 si tiene respaldo) antes de
+                // avisar (1.9.118): varios servidores fallan un momento y al reintentar funcionan
                 // Antes se suelta la reserva: si el servidor limita los canales abiertos a la vez desde la casa, que no le
                 // quite el lugar al que se está viendo
-                if (ch != null && plainRetry(ch.id)) { dropStandby(); ui.removeCallbacks(zapPreRun); ui.postDelayed({ if (playing?.id == ch.id && !isFinishing) play(ch, fresh = true) }, 700); return }
+                if (base != null && ch != null && !special && plainRetry(ch.id * 8 + alt, if (more) 1 else 2)) {
+                    val v = ch
+                    dropStandby(); ui.removeCallbacks(zapPreRun)
+                    ui.postDelayed({ if (cur === v && !isFinishing) play(base, fresh = true) }, 700); return
+                }
+                // Se cortó y el reintento no alcanzó: el siguiente enlace del canal
+                if (failover()) return
+                base?.let { LiveFallback.forget(this@LiveActivity, it) }
                 status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
                 showGuide(true)
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (main?.p !== p) return
                 if (state == Player.STATE_READY) {
+                    // Enlaces de respaldo: este funcionó (si es un respaldo, se recuerda 3 h para entrar directo a él)
+                    if (!everReady) { everReady = true; val b0 = playing; val c0 = cur; if (b0 != null && c0 != null) LiveFallback.worked(this@LiveActivity, b0, alt, c0.url) }
                     findViewById<View>(R.id.liveStatus).visibility = View.GONE
                     zapPreloadLater() // zapping: el canal siguiente a la reserva, cuando este ya se ve
                     // page: reprodujo bien un enlace que saqué yo → lo guardo en el servidor para todos (REGLA 1: 1 vez)
@@ -493,12 +520,18 @@ class LiveActivity : FragmentActivity() {
         return Src(ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)
     }
 
-    private fun play(ch: Api.Channel, fresh: Boolean = false) {
-        val again = playing === ch
-        playing = ch
-        if (!again) megaRetries.clear()
-        prefs.edit().putInt("lastId", ch.id).putString("lastCh", Api.channelJson(ch)).apply()
-        rememberRecent(ch)
+    // `base` es el canal de la lista; `altIdx`, qué enlace usar (0 = principal, 1.. = respaldos). Sin `altIdx`: si es el
+    // mismo canal (reintento) sigue con el mismo enlace; si no, el respaldo que funcionó hace poco o el principal
+    private fun play(base: Api.Channel, fresh: Boolean = false, altIdx: Int? = null) {
+        val again = playing === base
+        playing = base
+        if (!again || altIdx != null) megaRetries.clear()
+        alt = altIdx ?: if (again) alt else LiveFallback.pick(this, base).first
+        val ch = base.variants().getOrElse(alt) { alt = 0; base } // el enlace que se va a reproducir (mismo id y nombre)
+        cur = ch
+        everReady = false
+        prefs.edit().putInt("lastId", base.id).putString("lastCh", Api.channelJson(base)).apply()
+        rememberRecent(base)
         findViewById<View>(R.id.liveStatus).visibility = View.GONE
         megaJob?.cancel(); megaJob = null
         pagePost = null
@@ -530,7 +563,7 @@ class LiveActivity : FragmentActivity() {
             sb.b.ks.arm()
             np.playWhenReady = true
             warmFor = if (sb.src.warm) ch.id else null
-            pagePost = sb.src.post?.let { ch.id to it }
+            pagePost = if (alt == 0) sb.src.post?.let { ch.id to it } else null // un respaldo page: no pisa el guardado del principal
             zapPreloadLater(1500) // zapping: ya se carga el próximo (por si no llega el aviso de "listo")
             refreshRows()
             return
@@ -551,8 +584,9 @@ class LiveActivity : FragmentActivity() {
         }
         megaJob = lifecycleScope.launch {
             val src = source(ch, fresh)
-            if (playing?.id != ch.id || isFinishing) return@launch
+            if (playing?.id != ch.id || cur !== ch || isFinishing) return@launch
             if (src == null) {
+                if (failover()) return@launch // no se pudo sacar el enlace: se sigue con el respaldo
                 val msg = if (Mega.isMega(ch.url)) "No se pudo abrir ${ch.name} (solo se ve desde Chile). Elige otro."
                           else "No se pudo abrir ${ch.name}. Elige otro."
                 status(msg)
@@ -560,7 +594,7 @@ class LiveActivity : FragmentActivity() {
                 return@launch
             }
             warmFor = if (src.warm) ch.id else null
-            pagePost = src.post?.let { ch.id to it }
+            pagePost = if (alt == 0) src.post?.let { ch.id to it } else null
             start(main ?: b, src)
         }
         refreshRows()
@@ -598,7 +632,8 @@ class LiveActivity : FragmentActivity() {
         ui.postDelayed(preloadRun, 600)
     }
 
-    private fun startStandby(ch: Api.Channel, zapping: Boolean = false) {
+    private fun startStandby(baseCh: Api.Channel, zapping: Boolean = false) {
+        val ch = LiveFallback.pick(this, baseCh).second // el respaldo que funcionó hace poco, o el principal
         if (isFinishing || ch.id == playing?.id || !LiveDrm.canPreload(ch.drm)) return // DRM con licencia por servidor no (ClearKey con claves sí)
         if (!zapping && guide.visibility != View.VISIBLE && !overlay) return
         if (standby?.ch?.let { Api.samePlayback(it, ch) } == true) return
@@ -665,10 +700,10 @@ class LiveActivity : FragmentActivity() {
 
     // Reintentos de un canal normal que falló (1.9.118): hasta 2 por canal en 1 minuto
     private val plainRetries = ArrayDeque<Pair<Int, Long>>()
-    private fun plainRetry(id: Int): Boolean {
+    private fun plainRetry(id: Int, max: Int = 2): Boolean {
         val now = SystemClock.elapsedRealtime()
         while (plainRetries.isNotEmpty() && now - plainRetries.first().second > 60_000L) plainRetries.removeFirst()
-        if (plainRetries.count { it.first == id } >= 2) return false
+        if (plainRetries.count { it.first == id } >= max) return false
         plainRetries.addLast(id to now)
         return true
     }

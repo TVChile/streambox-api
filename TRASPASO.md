@@ -2,6 +2,11 @@
 
 Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo). Lo permanente está en `CLAUDE.md` y `AGENTS.md`; aquí va el estado del momento y lo pendiente.
 
+## Último (09-11): enlaces de respaldo por canal en «En vivo» (APK 1.9.127, versionCode 167)
+
+- Pedido del usuario: si un enlace falla, que siga otro. En `/tv` hasta 4 respaldos por canal (m3u8, mpd, page:, mega:, cada uno con DRM y cabeceras); al importar un M3U se juntan los del mismo nombre. Migración `0021`. App: `tv/LiveFallback.kt` (ver CLAUDE.md). Recomendaciones aceptadas por el usuario: no arranca → respaldo enseguida; se corta → 1 reintento y respaldo; se queda en el respaldo; recuerda el que funcionó 3 h; máximo 4.
+- Probado: 33 pruebas de la app (incluye el paso real al respaldo en TV y celular), la API en local (agregar, editar, IPTV rechazado, importar juntando) y la página en el navegador. **Falta probarlo en la TV real.**
+
 ## Último (09-11): volumen por canal en «En vivo» (APK 1.9.126, versionCode 166)
 
 - Pedido del usuario: algunos canales suenan más fuerte y otros más bajo. En `/tv` (agregar y «Editar») hay un control de volumen de 25 a 300 % (100 = normal). Migración `0020` (`live_channels.volume`), `/v1/live` manda `volume` si no es 100. La app lo aplica con `LiveGain` (`tv/LiveAudio.kt`) en TV, celular y pantalla completa.

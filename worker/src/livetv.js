@@ -17,7 +17,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -52,6 +52,8 @@ export async function liveList(c, origin = '') {
       ...(r.headers ? { headers: safeJson(r.headers) } : {}),
       // Volumen del canal en % (25 a 300), para nivelar canales que suenan más fuerte o más bajo; solo si no es 100
       ...(r.volume && r.volume !== 100 ? { volume: r.volume } : {}),
+      // Enlaces de respaldo, en orden (cada uno con su DRM y cabeceras): si el principal falla, la app sigue con estos
+      ...(r.backups ? { backups: safeJson(r.backups) || [] } : {}),
     })),
   };
 }
@@ -240,6 +242,31 @@ function splitPipe(url) {
 }
 const mergeHeaders = (...hs) => { const o = Object.assign({}, ...hs.filter(Boolean)); return Object.keys(o).length ? o : null; };
 
+// Enlaces de respaldo de un canal (pedido del usuario, 09-11): hasta 4, en orden. Cada uno: { url, drm?, headers? }
+// (url como el principal: m3u8, mpd, page:… o mega:…; drm y cabeceras en el mismo formato que los del canal). Solo se
+// valida el formato (IPTV rechazado, REGLA 3); no se prueban: se prueban al reproducir. Devuelve el JSON o null.
+const MAX_BACKUPS = 4;
+function parseBackups(list, mainUrl) {
+  if (!Array.isArray(list)) return null;
+  const out = [];
+  const seen = new Set([mainUrl]);
+  for (const [i, b] of list.entries()) {
+    const piped = splitPipe(clean(b?.url, 2500));
+    const url = clean(piped.url, 2000);
+    if (!url) continue;
+    const n = i + 1;
+    try { validUrl(url); } catch (e) { throw new Error(`Respaldo ${n}: ${e.message}`); }
+    if (seen.has(url)) continue; // repetido (o igual al principal)
+    seen.add(url);
+    let drm;
+    try { drm = typeof b.drm === 'object' && b.drm ? b.drm : parseDrm('', b.drm); } catch (e) { throw new Error(`Respaldo ${n}: ${e.message}`); }
+    const headers = mergeHeaders(piped.headers, parseHeaders(b.headers));
+    out.push({ url, ...(drm ? { drm } : {}), ...(headers ? { headers } : {}) });
+    if (out.length > MAX_BACKUPS) throw new Error(`Son demasiados respaldos (máximo ${MAX_BACKUPS})`);
+  }
+  return out.length ? JSON.stringify(out) : null;
+}
+
 async function nextPos(c) {
   const row = await c.db.prepare('SELECT MAX(pos) AS m FROM live_channels').first();
   return (row?.m || 0) + 1;
@@ -254,7 +281,7 @@ function parseExtinf(line) {
 
 const actions = {
   async state(c) {
-    return { channels: (await channels(c, true)).map((r) => ({ ...r, drm: r.drm ? safeJson(r.drm) : null, image: imagePath(r), whiteLogo: wlogoPath(r), upLogo: logoPath(r), headers: r.headers ? safeJson(r.headers) : null })) };
+    return { channels: (await channels(c, true)).map((r) => ({ ...r, drm: r.drm ? safeJson(r.drm) : null, image: imagePath(r), whiteLogo: wlogoPath(r), upLogo: logoPath(r), headers: r.headers ? safeJson(r.headers) : null, backups: r.backups ? safeJson(r.backups) || [] : [] })) };
   },
 
   // Agregar un canal (se prueba que responda como video). 1 petición + 1 escritura
@@ -268,9 +295,10 @@ const actions = {
     // No se prueba el enlace: solo se valida el formato (REGLA 3: IPTV rechazado en validUrl) y se guarda (pedido del
     // usuario, 06-11: "que la web no pruebe y agregue, solo agregue"). Se verifica al reproducir en la app.
     const drm = parseDrm(body.drmType, body.drm);
+    const backups = parseBackups(body.backups, url);
     const info = await c.db
-      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat, wlogo_scale, headers, volume) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0, wlScale(body.wlogoScale), headers ? JSON.stringify(headers) : null, volPct(body.volume))
+      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat, wlogo_scale, headers, volume, backups) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0, wlScale(body.wlogoScale), headers ? JSON.stringify(headers) : null, volPct(body.volume), backups)
       .run();
     memo.at = 0;
     return {
@@ -316,18 +344,31 @@ const actions = {
     if (!found.length) throw new Error('La lista no trae canales válidos (o todos eran de tipo IPTV)');
     // Tope para no pasarse (REGLA 1): hasta 400 canales por importación
     const list = found.slice(0, 400);
+    // Mismo canal varias veces en la lista (mismo nombre): el primero queda de principal y los demás de respaldo, en
+    // orden (hasta 4; pedido del usuario, 09-11). Así si uno falla, la app sigue con el otro
+    const byName = new Map();
+    const grouped = [];
+    for (const ch of list) {
+      const key = String(ch.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const first = key && byName.get(key);
+      if (first) { if (first.backups.length < MAX_BACKUPS) first.backups.push({ url: ch.url, ...(ch.headers ? { headers: ch.headers } : {}) }); continue; }
+      const g = { ...ch, backups: [] };
+      if (key) byName.set(key, g);
+      grouped.push(g);
+    }
     // No duplicar por URL: los que ya están se saltan
     const have = new Set((await channels(c, true)).map((r) => r.url));
-    const nuevos = list.filter((ch) => !have.has(ch.url));
+    const nuevos = grouped.filter((ch) => !have.has(ch.url));
     let pos = await nextPos(c);
     const now = Date.now();
     const stmts = nuevos.map((ch) =>
-      c.db.prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, headers) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(clean(ch.name, 120) || 'Canal', clean(ch.category, 60) || 'General', ch.url, clean(ch.logo, 500) || null, clean(ch.tvgId, 120) || null, pos++, now, ch.headers ? JSON.stringify(ch.headers) : null),
+      c.db.prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, headers, backups) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(clean(ch.name, 120) || 'Canal', clean(ch.category, 60) || 'General', ch.url, clean(ch.logo, 500) || null, clean(ch.tvgId, 120) || null, pos++, now, ch.headers ? JSON.stringify(ch.headers) : null, ch.backups.length ? JSON.stringify(ch.backups) : null),
     );
     for (let i = 0; i < stmts.length; i += 50) await c.db.batch(stmts.slice(i, i + 50));
     memo.at = 0;
-    return { ok: true, added: nuevos.length, skipped: list.length - nuevos.length, iptv };
+    const joined = list.length - grouped.length;
+    return { ok: true, added: nuevos.length, skipped: grouped.length - nuevos.length, iptv, joined };
   },
 
   // Editar un canal (nombre, categoría, enlace y logo). Si cambia el enlace se vuelve a probar. 1 escritura
@@ -354,11 +395,13 @@ const actions = {
     const wscale = body.wlogoScale === undefined ? wlScale(cur.wlogo_scale) : wlScale(body.wlogoScale);
     // Volumen del canal: si el formulario lo manda, se reemplaza; si no, queda como estaba
     const vol = body.volume === undefined ? volPct(cur.volume) : volPct(body.volume);
+    // Respaldos: si el formulario los manda, se reemplazan (lista vacía = sin respaldos); si no, quedan como estaban
+    const backups = body.backups === undefined ? (cur.backups || null) : parseBackups(body.backups, url);
     // Cabeceras del video: si el formulario las manda, se reemplazan (vacío = sin cabeceras); si no, quedan como estaban
     const hdrs = body.headers === undefined && !piped.headers ? (cur.headers || null)
       : (() => { const h = mergeHeaders(piped.headers, parseHeaders(body.headers)); return h ? JSON.stringify(h) : null; })();
-    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ?, headers = ?, volume = ? WHERE id = ?')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, hdrs, vol, id).run();
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ?, headers = ?, volume = ?, backups = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, hdrs, vol, backups, id).run();
     memo.at = 0;
     return { ok: true, warning };
   },
