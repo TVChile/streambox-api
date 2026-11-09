@@ -103,6 +103,13 @@ jobs:
         # deja solo las de wrangler.toml y borra, p. ej., SOURCE_KEYS si se puso como Variable en vez de Secret).
         run: npx wrangler deploy --keep-vars
 
+      # Guía de los canales «maratón» (Los Simpson, Futurama 24/7): se lee el capítulo escrito sobre el video
+      # (epg/sources/maraton.js). ~30 s; si falla, la guía usa la última lectura guardada y se publica igual
+      - name: Lector de texto para la guía (ffmpeg + Tesseract)
+        if: steps.cambios.outputs.web
+        continue-on-error: true
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-spa
+
       - name: Publicar la web
         if: steps.cambios.outputs.web
         run: npm run deploy:web

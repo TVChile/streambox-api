@@ -1,0 +1,242 @@
+// Fuente EPG: canales «maratón» 24/7 que muestran ARRIBA DEL VIDEO qué capítulo va (pedido del usuario 09-11):
+// Los Simpson y Futurama (de vaughnsoft.net). El video dice, p. ej., «[92/360] 5x11 Homero detective
+// 00:16:58/00:21:56»: posición en la lista (que va EN ORDEN y sin pausas entre capítulos: comprobado el 09-11 con
+// dos lecturas, el 93 empezó justo cuando terminaba el 92), temporada x capítulo, nombre, cuánto lleva y cuánto dura.
+//
+// Cómo se arma la guía (cada vez que se rearma la guía, cada 3 h, en GitHub Actions):
+//  1. Se sacan 3 imágenes de cada canal (ffmpeg) y se lee el texto de arriba (Tesseract, en 2 versiones de cada
+//     imagen); se queda lo que más se repite (la lectura tiene errores sueltos, p. ej. «5x121»). La posición se
+//     valida contra el total conocido (360 / 133).
+//  2. Con eso se sabe el capítulo de AHORA, a qué hora empezó y cuándo termina; los siguientes van en orden con la
+//     duración aprendida de cada capítulo o, si no se sabe, la típica del canal (los capítulos duran casi lo mismo).
+//  3. Nombre, descripción e imagen de cada capítulo: de la ficha de la serie en la propia API (TMDB en español
+//     latino + imágenes de metahub). Los Simpson: la posición en la lista es el orden de la serie (92 = 5x11).
+//     Futurama numera distinto que TMDB (cuenta las películas como capítulos): se empareja por el NOMBRE leído;
+//     si no calza, el nombre leído sin imagen.
+//  4. Lo aprendido (duración, nombre y SxE de cada posición leída) se guarda en /epg/maraton-state.json (publicado
+//     con la web) y se vuelve a leer en la vuelta siguiente: la guía se afina sola con el tiempo.
+// Si no hay ffmpeg/Tesseract (p. ej. en un equipo sin ellos) o el video no responde, se usa la última lectura
+// guardada (la lista va en orden: se sigue calculando). Si la lectura tiene más de 3 días, el canal queda sin guía.
+//
+// Consumo (REGLA 1): 0 Worker/D1 salvo 1 petición a /v1/series por serie (fichas en caché de la API) y 1 a
+// la propia web (estado); unos segundos de video por canal cada 3 h, desde GitHub. Sin cuentas.
+
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const run = promisify(execFile);
+
+export const id = 'maraton';
+export const name = 'Maratón (lectura del video)';
+
+const TZ = 'America/Santiago';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+const here = dirname(fileURLToPath(import.meta.url));
+const outDir = join(here, '../../public/app/epg');
+const STATE_FILE = 'maraton-state.json';
+const WEB_URL = process.env.WEB_URL || 'https://tvchile.pages.dev';
+const HOURS = 26; // cuánto hacia adelante se arma (la guía se rearma cada 3 h; sobra si una vuelta falla)
+
+export const CHANNELS = [
+  { id: 'maraton-simpson', name: 'Los Simpson', total: 360, imdb: 'tt0096697', byPosition: true,
+    stream: 'https://stream-cdn-iad.vaughnsoft.net/play/live_simpson_maniahd193.flv' },
+  { id: 'maraton-futurama', name: 'Futurama', total: 133, imdb: 'tt0149460', byPosition: false,
+    stream: 'https://stream-cdn-iad.vaughnsoft.net/play/live_futurama_mania_.flv' },
+];
+
+// ---------- Lectura del texto del video ----------
+const VARIANTS = [
+  'crop=iw*0.6:ih*0.10:0:0,scale=iw*3:-1,format=gray',
+  "crop=iw*0.6:ih*0.10:0:0,scale=iw*3:-1,format=gray,lutyuv=y='if(gt(val,200),0,255)'",
+];
+
+const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim();
+// ¿Mismo nombre? (iguales, uno contiene al otro, o comparten la mayoría de las palabras: tolera errores de lectura)
+export function similar(a, b) {
+  const x = norm(a); const y = norm(b);
+  if (!x || !y) return false;
+  if (x === y || (Math.min(x.length, y.length) >= 6 && (x.includes(y) || y.includes(x)))) return true;
+  const wx = new Set(x.split(' ').filter((w) => w.length > 2)); const wy = new Set(y.split(' ').filter((w) => w.length > 2));
+  if (!wx.size || !wy.size) return false;
+  let both = 0; for (const w of wx) if (wy.has(w)) both++;
+  return both / Math.max(wx.size, wy.size) >= 0.6;
+}
+
+// Texto leído → { p, se, title, elapsed, dur } o null
+export function parseOverlay(text, total) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  const mp = new RegExp(`(\\d{1,3})\\s*[/|]\\s*${total}`).exec(t);
+  const mt = /(\d{2})\s*:\s*(\d{2})\s*\/\s*\d{2}\s*:\s*(\d{2})\s*:\s*(\d{2})/.exec(t);
+  if (!mp || !mt) return null;
+  const p = Number(mp[1]);
+  const elapsed = Number(mt[1]) * 60 + Number(mt[2]);
+  const dur = Number(mt[3]) * 60 + Number(mt[4]);
+  if (!(p >= 1 && p <= total) || !(dur >= 15 * 60 && dur <= 45 * 60) || !(elapsed >= 0 && elapsed <= dur)) return null;
+  const after = t.slice(mp.index + mp[0].length, mt.index);
+  const ms = /(\d{1,2})\s*[x×X\-]\s*(\d{2})(?!\d)/.exec(after);
+  const se = ms ? `${Number(ms[1])}x${ms[2]}` : null;
+  let title = ms ? after.slice(ms.index + ms[0].length) : '';
+  // Sin el nombre de la serie, signos sueltos ni palabras sin letras al final (basura de la lectura)
+  title = title.replace(/^[^A-Za-zÁÉÍÓÚÑáéíóúñ¿¡]+/, '').replace(/^futurama\s*/i, '').replace(/[|_—–=~<>{}\[\]]/g, ' ');
+  const words = title.split(' ').filter(Boolean);
+  while (words.length && !/[A-Za-zÁÉÍÓÚÑáéíóúñ]{2}/.test(words[words.length - 1])) words.pop();
+  title = words.join(' ').trim();
+  return { p, se, title: title.length >= 3 ? title : null, elapsed, dur };
+}
+
+async function hasCmd(cmd) {
+  try { await run(cmd, ['-version'], { timeout: 10_000 }); return true; } catch {
+    try { await run(cmd, ['--version'], { timeout: 10_000 }); return true; } catch { return false; }
+  }
+}
+
+// Lee el canal: 3 imágenes × 2 versiones → lo que más se repite. { p, start, dur, se, title } o null
+async function readChannel(ch) {
+  const dir = mkdtempSync(join(tmpdir(), 'maraton-'));
+  const reads = [];
+  try {
+    for (let i = 0; i < 3; i++) {
+      const frame = join(dir, `f${i}.png`);
+      try {
+        await run('ffmpeg', ['-loglevel', 'error', '-y', '-user_agent', UA, '-headers', 'Referer: https://vaughnlive.tv/\r\n',
+          '-i', `${ch.stream}?`, '-frames:v', '1', frame], { timeout: 45_000 });
+      } catch (e) { console.error(`[epg] Maratón ${ch.name}: no se pudo sacar la imagen ${i + 1} (${e.message.split('\n')[0]})`); continue; }
+      const at = Date.now();
+      for (const [k, vf] of VARIANTS.entries()) {
+        const img = join(dir, `f${i}v${k}.png`);
+        try {
+          await run('ffmpeg', ['-loglevel', 'error', '-y', '-i', frame, '-vf', vf, img], { timeout: 20_000 });
+          const { stdout } = await run('tesseract', [img, 'stdout', '--psm', '6', '-l', 'spa'], { timeout: 30_000 });
+          const r = parseOverlay(stdout, ch.total);
+          if (r) reads.push({ ...r, start: at - r.elapsed * 1000 });
+        } catch { /* esa versión no se pudo leer */ }
+      }
+      if (i < 2) await new Promise((res) => setTimeout(res, 2000));
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+  if (!reads.length) return null;
+  const mode = (arr) => { const n = new Map(); for (const x of arr) if (x != null) n.set(x, (n.get(x) || 0) + 1); return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null; };
+  const p = mode(reads.map((r) => r.p));
+  const same = reads.filter((r) => r.p === p);
+  const starts = same.map((r) => r.start).sort((a, b) => a - b);
+  const start = starts[Math.floor(starts.length / 2)];
+  const dur = mode(same.map((r) => r.dur));
+  const se = mode(same.map((r) => r.se));
+  // El nombre: el que más se parece a los demás (los errores de lectura no se repiten igual)
+  const titles = same.map((r) => r.title).filter(Boolean);
+  const title = titles.map((t) => [t, titles.filter((u) => similar(t, u)).length]).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0]?.[0] || null;
+  console.log(`[epg] Maratón ${ch.name}: [${p}/${ch.total}] ${se || '?'} ${title || '?'} (lecturas que calzan: ${same.length} de ${reads.length})`);
+  return { p, start, dur, se, title, at: Date.now() };
+}
+
+// ---------- Fichas de la API (nombre, descripción e imagen de cada capítulo) ----------
+async function apiConfig() {
+  let base = process.env.WEB_API_BASE; let key = process.env.WEB_API_KEY;
+  if (!base || !key) {
+    try {
+      const cfg = await (await fetch(`${WEB_URL}/config.js`)).text();
+      base ||= /API_BASE\s*=\s*"([^"]+)"/.exec(cfg)?.[1];
+      key ||= /API_KEY\s*=\s*"([^"]*)"/.exec(cfg)?.[1];
+    } catch { /* sin configuración */ }
+  }
+  return base ? { base: base.replace(/\/$/, ''), key: key || '' } : null;
+}
+
+async function episodes(cfg, imdb) {
+  if (!cfg) return [];
+  try {
+    const r = await fetch(`${cfg.base}/v1/series/${imdb}${cfg.key ? `?key=${encodeURIComponent(cfg.key)}` : ''}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const m = await r.json();
+    return (m.seasons || []).flatMap((s) => s.episodes || [])
+      .filter((e) => Number(e.season) > 0)
+      .sort((a, b) => Number(a.season) - Number(b.season) || Number(a.episode) - Number(b.episode))
+      .map((e) => ({ se: `${Number(e.season)}x${String(e.episode).padStart(2, '0')}`, t: e.title || null, d: e.overview || null, img: e.thumbnail || null }));
+  } catch (e) { console.error(`[epg] Maratón: ficha ${imdb}: ${e.message}`); return []; }
+}
+
+// posición → { se, t, d, img } (de la ficha de la API)
+function metaFor(ch, st, eps) {
+  const meta = {};
+  if (ch.byPosition) for (let p = 1; p <= Math.min(ch.total, eps.length); p++) meta[p] = eps[p - 1];
+  // Lo leído en el video manda: si el nombre leído no calza con el de esa posición, se busca por nombre
+  for (const [p, title] of Object.entries(st.titles || {})) {
+    if (meta[p] && similar(meta[p].t, title)) continue;
+    const e = eps.find((x) => similar(x.t, title));
+    if (e) meta[p] = { ...e, se: null }; else delete meta[p];
+  }
+  return meta;
+}
+
+// ---------- La guía (horarios en hora de Chile) ----------
+const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const WD = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
+function local(ms) {
+  const p = Object.fromEntries(fmt.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return { day: WD[p.weekday], hm: `${p.hour}:${p.minute}` };
+}
+
+export function buildGrid(ch, st, meta, now = Date.now()) {
+  if (!st?.anchor) return null;
+  if (now - st.anchor.start > 3 * 86400000) return null; // lectura muy vieja: mejor sin guía que una equivocada
+  const known = Object.values(st.durs || {}).sort((a, b) => a - b);
+  const typical = known.length ? known[Math.floor(known.length / 2)] : 22 * 60;
+  const dur = (p) => (st.durs?.[p] || typical) * 1000;
+  const next = (p) => (p >= ch.total ? 1 : p + 1);
+  let p = st.anchor.p; let t = st.anchor.start;
+  while (t + dur(p) <= now) { t += dur(p); p = next(p); }
+  const grid = {};
+  const end = now + HOURS * 3600000;
+  for (let n = 0; t < end && n < 200; n++) {
+    const s = local(t); const e = local(t + dur(p));
+    const m = meta[p] || {};
+    const se = st.se?.[p] || m.se;
+    const name = m.t || st.titles?.[p];
+    const title = se && name ? `${se} · ${name}` : name || (se ? `${ch.name} ${se}` : `${ch.name} · capítulo ${p}`);
+    (grid[s.day] ||= []).push({ start: s.hm, stop: e.hm, title, desc: m.d || null, image: m.img || null });
+    t += dur(p); p = next(p);
+  }
+  return grid;
+}
+
+// ---------- Estado aprendido (se publica con la web y se relee en la vuelta siguiente) ----------
+async function loadState() {
+  const local = join(outDir, STATE_FILE);
+  try { if (existsSync(local)) return JSON.parse(readFileSync(local, 'utf8')); } catch { /* sigue */ }
+  try { const r = await fetch(`${WEB_URL}/epg/${STATE_FILE}`); if (r.ok) return await r.json(); } catch { /* primera vez */ }
+  return {};
+}
+
+export async function fetchSource() {
+  const state = await loadState();
+  const tools = (await hasCmd('ffmpeg')) && (await hasCmd('tesseract'));
+  if (!tools) console.error('[epg] Maratón: sin ffmpeg/Tesseract en este equipo: se usa la última lectura guardada');
+  const cfg = await apiConfig();
+  const out = [];
+  for (const ch of CHANNELS) {
+    const st = (state[ch.id] ||= { durs: {}, titles: {}, se: {} });
+    st.durs ||= {}; st.titles ||= {}; st.se ||= {};
+    if (tools) {
+      try {
+        const r = await readChannel(ch);
+        if (r) {
+          st.anchor = { p: r.p, start: r.start, at: r.at };
+          st.durs[r.p] = r.dur;
+          if (r.se) st.se[r.p] = r.se;
+          if (r.title) st.titles[r.p] = r.title;
+        } else console.error(`[epg] Maratón ${ch.name}: no se pudo leer el texto del video (se usa la lectura anterior)`);
+      } catch (e) { console.error(`[epg] Maratón ${ch.name}: ${e.message}`); }
+    }
+    const meta = metaFor(ch, st, await episodes(cfg, ch.imdb));
+    const grid = buildGrid(ch, st, meta);
+    if (!grid) { console.error(`[epg] Maratón ${ch.name}: sin lectura reciente, sin guía`); continue; }
+    out.push({ id: ch.id, name: ch.name, tz: TZ, source: id, grid, tvgId: [ch.id] });
+  }
+  try { mkdirSync(outDir, { recursive: true }); writeFileSync(join(outDir, STATE_FILE), JSON.stringify(state)); } catch { /* sin estado */ }
+  if (!out.length) throw new Error('ningún canal con lectura');
+  return out;
+}

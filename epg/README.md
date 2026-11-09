@@ -71,6 +71,17 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     **imagen de cada programa**, pero solo ~5–8 programas hacia adelante (alcanza: se rearma cada 3 h). Ids
     `samsung-<nombre>`; el Grjngo de Samsung (respaldo del de Plex) es `grjngo-samsung` y se empareja por su dirección
     (`Samsung-es_GrjngoPeliculasDelOeste`). 1 descarga por vuelta.
+  - `maraton` (**canales 24/7 de Los Simpson y Futurama**, vaughnsoft.net; pedido del usuario 09-11). No tienen guía en
+    ninguna parte, pero el video muestra arriba «[92/360] 5x11 Homero detective 00:16:58/00:21:56». En cada vuelta (en
+    GitHub, con ffmpeg + Tesseract, que instala `publicar.yml`) se sacan 3 imágenes por canal y se lee ese texto en 2
+    versiones de cada una; gana lo que más se repite (la posición se valida con el total 360/133). La lista va EN
+    ORDEN y sin pausas (comprobado el 09-11): con la lectura se sabe el capítulo de ahora (inicio y fin exactos) y los
+    siguientes, con la duración aprendida de cada capítulo o la típica del canal. Nombre, descripción e imagen: de la
+    ficha de la serie en la propia API (`/v1/series/<imdb>`; Los Simpson por posición, Futurama por el nombre leído,
+    porque numera distinto que TMDB). Lo aprendido se guarda en `/epg/maraton-state.json` (publicado con la web) y se
+    relee en la vuelta siguiente. Sin lectura de los últimos 3 días, el canal queda sin guía. Se empareja por la
+    dirección (`live_simpson_maniahd193`, `live_futurama_mania_`). Ojo: el repositorio es privado (2.000 minutos de
+    Actions al mes): por eso se lee cada 3 h con la guía y no cada 1 h en un proceso aparte.
   - `adn` (**ADN**, un solo canal: ADN TV = la radio ADN en video, mismo contenido; pedido del usuario 08-11).
     ADN TV no estaba en ninguna otra fuente. La programación sale de la **API que usa la propia página**
     https://www.adnradio.cl/programacion/ para armar cada día (`/pf/api/v3/content/fetch/radio-api-program-schedules`,

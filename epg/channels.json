@@ -11,6 +11,7 @@
     "mitv",
     "plex",
     "samsung",
+    "maraton",
     "adn",
     "zapping"
   ],
@@ -239,6 +240,24 @@
       ],
       "urlHas": [
         "Samsung-es_GrjngoPeliculasDelOeste"
+      ]
+    },
+    "maraton-simpson": {
+      "tvgId": [
+        "maraton-simpson",
+        "los-simpson-24-7"
+      ],
+      "urlHas": [
+        "live_simpson_maniahd193"
+      ]
+    },
+    "maraton-futurama": {
+      "tvgId": [
+        "maraton-futurama",
+        "futurama-24-7"
+      ],
+      "urlHas": [
+        "live_futurama_mania_"
       ]
     }
   }
