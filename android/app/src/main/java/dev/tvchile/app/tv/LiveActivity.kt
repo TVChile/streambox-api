@@ -319,7 +319,7 @@ class LiveActivity : FragmentActivity() {
     private var standbyJob: kotlinx.coroutines.Job? = null
 
     // ---------- Vista previa en el recuadro de arriba de la guía (pedido del usuario, 09-11) ----------
-    // Si el foco se queda 1,5 s en un canal que no suena, la RESERVA (que ya lo tiene preparado) muestra su imagen en el
+    // Si el foco se queda 3 s (1.9.121, pedido del usuario: 1,5 s era muy poco) en un canal que no suena, la RESERVA (que ya lo tiene preparado) muestra su imagen en el
     // recuadro de arriba: chica, SIN sonido (sin decodificador de audio) y en la calidad MÁS BAJA del canal. Aparece con
     // un fundido cuando llega la primera imagen y se va al mover el foco o cerrar la guía. Si la TV no puede abrir un 2.º
     // video, la reserva falla en silencio y queda la imagen de siempre (el canal que suena no se toca). Al apretar OK en
@@ -330,6 +330,7 @@ class LiveActivity : FragmentActivity() {
     private var previewListener: Player.Listener? = null
     private var previewFor: Int? = null
     private var previewSince = 0L
+    private val PREVIEW_DELAY_MS = 3000L // cuánto tiene que quedarse el foco en un canal para ver la vista previa
     private val previewRun = object : Runnable {
         override fun run() {
             val id = previewFor ?: return
@@ -347,7 +348,7 @@ class LiveActivity : FragmentActivity() {
         previewFor = ch?.id
         if (ch == null || ch.id == playing?.id || !LiveDrm.canPreload(ch.drm) || guide.visibility != View.VISIBLE) return
         previewSince = SystemClock.elapsedRealtime()
-        ui.postDelayed(previewRun, 1500)
+        ui.postDelayed(previewRun, PREVIEW_DELAY_MS)
     }
 
     // Calidad para cada uso: normal (principal), reserva (sin imagen ni sonido) y vista previa (imagen chica, sin sonido)
@@ -1158,7 +1159,7 @@ class LiveActivity : FragmentActivity() {
     private val heroRun = Runnable { heroPending?.let { (c, i) -> heroPending = null; paintHero(c, i) } }
     private fun heroLater(ch: Api.Channel, idx: Int) {
         preloadLater(ch) // reserva: si el foco se queda 0,6 s en este canal, se empieza a cargar en silencio (1.9.114)
-        previewLater(ch) // y si se queda 1,5 s, se ve en el recuadro de arriba (09-11)
+        previewLater(ch) // y si se queda 3 s, se ve en el recuadro de arriba (09-11)
         ui.removeCallbacks(heroRun)
         if ((list.layoutManager as? CenterLayoutManager)?.instant == true) { heroPending = ch to idx; ui.postDelayed(heroRun, 160) }
         else { heroPending = null; paintHero(ch, idx) }
