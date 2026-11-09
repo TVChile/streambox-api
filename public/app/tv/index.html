@@ -97,6 +97,9 @@
       <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Empareja el canal con la guía de programación. Para Mega usa <code>mega</code> y para Mega 2 <code>mega2</code> (los canales <code>mega:</code> ya se emparejan solos). Si no hay guía para ese tvg-id, el canal se ve igual, solo que sin "Ahora / A continuación".</p>
       <label for="cDesc">Descripción (opcional: se muestra en la guía de la TV cuando no hay guía de programación)</label>
       <textarea id="cDesc" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas."></textarea>
+      <label for="cHdr">Cabeceras del video (opcional: si el canal solo funciona con un Referer, Origin o User-Agent propio)</label>
+      <textarea id="cHdr" placeholder="Referer: https://sitio-del-canal.com/&#10;User-Agent: Mozilla/5.0 …" style="font-family:ui-monospace,monospace;font-size:14px;min-height:56px"></textarea>
+      <p class="lead" style="font-size:.9em;margin:.3em 0 .8em">Una por línea, «Nombre: valor». También sirve pegar las líneas <code>#EXTVLCOPT:http-referrer=…</code> de una lista M3U, o el enlace con <code>|Referer=…</code> al final. Solo en la app de Android.</p>
       <label for="cDrm">DRM (opcional, se detecta solo: pega las claves ClearKey —JSON o kid:clave— o la dirección del servidor de licencias)</label>
       <textarea id="cDrm" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes." style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px"></textarea>
       <label>Imagen de fondo (opcional: se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
@@ -241,7 +244,7 @@ function render() {
       <div class="num" title="Toca para llevarlo a otro número">${i + 1}</div>
       <div class="logo">${c.upLogo || c.logo ? `<img src="${esc(c.upLogo ? imgUrl(c.upLogo) : c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
       ${c.image ? `<div class="thumb" title="Imagen de fondo" style="background-image:url('${esc(imgUrl(c.image))}')"></div>` : ''}
-      <div class="info"><div class="nm">${esc(c.name)}<span class="tag">${esc(c.category || 'General')}</span>${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
+      <div class="info"><div class="nm">${esc(c.name)}<span class="tag">${esc(c.category || 'General')}</span>${c.headers && Object.keys(c.headers).length ? ` <span title="${esc(Object.entries(c.headers).map(([k, v]) => `${k}: ${v}`).join('\n'))}" style="font-size:12px;border:1px solid #8a7cf0;border-radius:6px;padding:0 6px;margin-left:6px;color:#c8c0ff">${esc(Object.keys(c.headers).join(' · '))}</span>` : ''}${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
       <div class="arrows"><button class="up" title="Subir" ${i === 0 ? 'disabled' : ''}>▲</button><button class="down" title="Bajar" ${i === channels.length - 1 ? 'disabled' : ''}>▼</button></div>
       <button class="ghost edit-btn" style="padding:6px 12px">Editar</button>
       <button class="danger del-btn" style="padding:6px 12px">Quitar</button>`;
@@ -357,6 +360,8 @@ function editor(c) {
     <label>tvg-id (opcional: para la guía de programación / EPG; Mega: <code>mega</code>, Mega 2: <code>mega2</code>)</label><input data-f="tvgId" value="${esc(c.tvg_id || '')}" placeholder="mega" autocomplete="off">
     <label>Descripción (se muestra en la guía de la TV cuando no hay guía de programación)</label>
     <textarea data-f="description" maxlength="300" placeholder="Noticias, deportes y entretenimiento las 24 horas.">${esc(c.description || '')}</textarea>
+    <label>Cabeceras del video (opcional: Referer, Origin, User-Agent…; una por línea, «Nombre: valor»; vacío = sin cabeceras)</label>
+    <textarea data-f="headers" style="font-family:ui-monospace,monospace;font-size:14px;min-height:56px" placeholder="Referer: https://sitio-del-canal.com/&#10;User-Agent: Mozilla/5.0 …">${esc(hdrText(c.headers))}</textarea>
     <label>DRM (opcional, se detecta solo; vacío = sin DRM)</label>
     <textarea data-f="drm" style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes.">${esc(drmText(c.drm))}</textarea>
     <label>Imagen de fondo (se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
@@ -458,7 +463,7 @@ function editor(c) {
     const val = (f) => d.querySelector(`[data-f="${f}"]`).value;
     say(msg, 'Guardando…');
     try {
-      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), logoFlat: d.querySelector('[data-f="logoFlat"]').checked, wlogoScale: scale.value(), description: val('description'), drmType: '', drm: val('drm') });
+      const r = await call('update', { id: c.id, name: val('name'), category: val('category'), url: val('url'), logo: val('logo'), tvgId: val('tvgId'), logoFlat: d.querySelector('[data-f="logoFlat"]').checked, wlogoScale: scale.value(), description: val('description'), drmType: '', drm: val('drm'), headers: val('headers') });
       channels = (await call('state')).channels || [];
       render();
       if (r.warning) alert(r.warning);
@@ -512,7 +517,7 @@ $('#cWlClear').onclick = clearNewWl;
 $('#addBtn').onclick = async () => {
   const btn = $('#addBtn'); btn.disabled = true; say($('#addMsg'), 'Guardando…');
   try {
-    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, wlogoScale: newScale.value(), description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value });
+    const r = await call('add', { name: $('#cName').value, category: $('#cCat').value, url: $('#cUrl').value, logo: $('#cLogo').value, tvgId: $('#cTvg').value, logoFlat: $('#cFlat').checked, wlogoScale: newScale.value(), description: $('#cDesc').value, drmType: '', drm: $('#cDrm').value, headers: $('#cHdr').value });
     let imgNote = '';
     if (newLogo && r.id) {
       try { await call('setLogo', { id: r.id, data: newLogo }); imgNote = ' Con logo.'; }
@@ -527,7 +532,7 @@ $('#addBtn').onclick = async () => {
       catch (err) { imgNote += `\nEl canal quedó, pero el logo blanco no se pudo guardar: ${err.message}. Súbelo desde "Editar".`; }
     }
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);
-    for (const id of ['cName', 'cUrl', 'cLogo', 'cTvg', 'cDesc', 'cDrm']) $(`#${id}`).value = '';
+    for (const id of ['cName', 'cUrl', 'cLogo', 'cTvg', 'cDesc', 'cDrm', 'cHdr']) $(`#${id}`).value = '';
     $('#cFlat').checked = false;
     clearNewImg(); clearNewWl(); clearNewLogo(); newScale.reset();
     channels = (await call('state')).channels || []; render();
@@ -556,6 +561,7 @@ load();
   function fechaCorta(ms){ try { const d=new Date(Number(ms)); return d.toLocaleString('es-CL',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}); } catch(e){ return ''; } }
 
   // DRM guardado → texto del formulario (ClearKey: JSON de claves; servidor: dirección + cabeceras)
+  function hdrText(h) { return h ? Object.entries(h).map(([k, v]) => `${k}: ${v}`).join('\n') : ''; }
   function drmText(d) {
     if (!d) return '';
     if (d.license) return [`${d.type}: ${d.license}`, ...Object.entries(d.headers || {}).map(([k, v]) => `${k}: ${v}`)].join('\n');

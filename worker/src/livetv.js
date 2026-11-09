@@ -17,7 +17,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -48,6 +48,8 @@ export async function liveList(c, origin = '') {
       ...(/^page:/i.test(r.url || '') ? { resolved: r.resolved_url || null, resolvedAt: r.resolved_at || 0 } : {}),
       // DRM del canal (ClearKey / Widevine / PlayReady), ya normalizado: la app lo usa al reproducir (LiveDrm.kt)
       ...(r.drm ? { drm: safeJson(r.drm) } : {}),
+      // Cabeceras del video (Referer, Origin, User-Agent…): la app las manda en cada pedido de este canal (09-11)
+      ...(r.headers ? { headers: safeJson(r.headers) } : {}),
     })),
   };
 }
@@ -190,6 +192,50 @@ function validUrl(url) {
   return u;
 }
 
+// Cabeceras del video de un canal (09-11, pedido del usuario: «¿existe para poner Referer?»). Acepta, una por línea:
+//   «Referer: https://…», «User-Agent=…», las de las listas M3U «#EXTVLCOPT:http-referrer=…», «http-user-agent=…»,
+//   «http-origin=…», o un JSON {"Referer":"…"} (#EXTHTTP). Devuelve un objeto con nombres normales o null. Hasta 8,
+//   sin saltos de línea; no se aceptan las que manejan la conexión (Host, Content-Length…).
+const HEADER_NAMES = { referer: 'Referer', referrer: 'Referer', 'http-referrer': 'Referer', 'http-referer': 'Referer',
+  'user-agent': 'User-Agent', 'http-user-agent': 'User-Agent', useragent: 'User-Agent', origin: 'Origin', 'http-origin': 'Origin',
+  cookie: 'Cookie', authorization: 'Authorization' };
+const HEADER_BLOCK = /^(host|content-length|connection|transfer-encoding|range|accept-encoding)$/i;
+export function parseHeaders(input) {
+  if (input == null) return null;
+  const out = {};
+  const put = (k, v) => {
+    let name = String(k || '').trim().replace(/^#EXTVLCOPT:/i, '');
+    const value = String(v ?? '').replace(/[\r\n]+/g, ' ').trim().replace(/^["']|["']$/g, '');
+    if (!name || !value) return;
+    name = HEADER_NAMES[name.toLowerCase()] || name.replace(/(^|-)([a-z])/g, (_, a, b) => a + b.toUpperCase());
+    if (!/^[A-Za-z0-9-]{1,40}$/.test(name) || HEADER_BLOCK.test(name) || /^http-/i.test(name)) return;
+    if (Object.keys(out).length < 8) out[name] = value.slice(0, 500);
+  };
+  if (typeof input === 'object') { for (const [k, v] of Object.entries(input)) put(k, v); }
+  else {
+    const text = String(input).trim();
+    if (!text) return null;
+    const json = text.replace(/^#EXTHTTP:/i, '');
+    if (json.startsWith('{')) { try { for (const [k, v] of Object.entries(JSON.parse(json))) put(k, v); } catch { /* no era JSON */ } }
+    else {
+      // Una por línea; el «&» solo separa en la forma «Nombre=valor&Nombre=valor» (no dentro de «Referer: …?a=1&b=2»)
+      const parts = text.split(/\r?\n/).flatMap((ln) => (/^\s*(#EXTVLCOPT:|[A-Za-z0-9-]+\s*:)/i.test(ln) ? [ln] : ln.split(/&(?=[A-Za-z][A-Za-z0-9-]*=)/)));
+      for (const line of parts) {
+        const l = line.trim().replace(/^#EXTVLCOPT:/i, '');
+        const m = /^([A-Za-z0-9-]+)\s*[:=]\s*(.+)$/.exec(l);
+        if (m) put(m[1], m[2]);
+      }
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+// «enlace|Referer=…&User-Agent=…» (forma de Kodi/algunas listas): separa el enlace de sus cabeceras
+function splitPipe(url) {
+  const i = String(url || '').indexOf('|');
+  return i < 0 ? { url, headers: null } : { url: url.slice(0, i).trim(), headers: parseHeaders(url.slice(i + 1)) };
+}
+const mergeHeaders = (...hs) => { const o = Object.assign({}, ...hs.filter(Boolean)); return Object.keys(o).length ? o : null; };
+
 async function nextPos(c) {
   const row = await c.db.prepare('SELECT MAX(pos) AS m FROM live_channels').first();
   return (row?.m || 0) + 1;
@@ -204,21 +250,23 @@ function parseExtinf(line) {
 
 const actions = {
   async state(c) {
-    return { channels: (await channels(c, true)).map((r) => ({ ...r, drm: r.drm ? safeJson(r.drm) : null, image: imagePath(r), whiteLogo: wlogoPath(r), upLogo: logoPath(r) })) };
+    return { channels: (await channels(c, true)).map((r) => ({ ...r, drm: r.drm ? safeJson(r.drm) : null, image: imagePath(r), whiteLogo: wlogoPath(r), upLogo: logoPath(r), headers: r.headers ? safeJson(r.headers) : null })) };
   },
 
   // Agregar un canal (se prueba que responda como video). 1 petición + 1 escritura
   async add(c, body) {
-    const url = clean(body.url, 2000);
+    const piped = splitPipe(clean(body.url, 2500));
+    const url = clean(piped.url, 2000);
     validUrl(url);
+    const headers = mergeHeaders(piped.headers, parseHeaders(body.headers));
     const name = clean(body.name, 120);
     if (!name) throw new Error('Ponle un nombre al canal');
     // No se prueba el enlace: solo se valida el formato (REGLA 3: IPTV rechazado en validUrl) y se guarda (pedido del
     // usuario, 06-11: "que la web no pruebe y agregue, solo agregue"). Se verifica al reproducir en la app.
     const drm = parseDrm(body.drmType, body.drm);
     const info = await c.db
-      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat, wlogo_scale) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0, wlScale(body.wlogoScale))
+      .prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, description, drm, logo_flat, wlogo_scale, headers) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, clean(body.tvgId, 120) || null, await nextPos(c), Date.now(), cleanText(body.description), drm ? JSON.stringify(drm) : null, body.logoFlat ? 1 : 0, wlScale(body.wlogoScale), headers ? JSON.stringify(headers) : null)
       .run();
     memo.at = 0;
     return {
@@ -242,15 +290,23 @@ const actions = {
     const seenInList = new Set();
     let meta = null;
     let iptv = 0;
+    let opts = []; // cabeceras del canal que viene (#EXTVLCOPT:http-referrer=…, #EXTHTTP:{…}), 09-11
     for (const line of lines) {
       const t = line.trim();
-      if (t.startsWith('#EXTINF')) meta = parseExtinf(t);
+      if (t.startsWith('#EXTINF')) { meta = parseExtinf(t); opts = []; }
+      else if (/^#EXTVLCOPT:http-/i.test(t) || /^#EXTHTTP:/i.test(t)) opts.push(t);
       else if (t && !t.startsWith('#')) {
-        if (/^https?:\/\//i.test(t)) {
-          if (isIptv(t)) iptv++;
-          else if (!seenInList.has(t)) { seenInList.add(t); found.push({ name: meta?.name || t, category: meta?.category || 'General', url: t, logo: meta?.logo || null, tvgId: meta?.tvgId || null }); }
+        const piped = splitPipe(t);
+        const u = piped.url;
+        if (/^https?:\/\//i.test(u)) {
+          if (isIptv(u)) iptv++;
+          else if (!seenInList.has(u)) {
+            seenInList.add(u);
+            const headers = mergeHeaders(...opts.map((o) => parseHeaders(o)), piped.headers);
+            found.push({ name: meta?.name || u, category: meta?.category || 'General', url: u, logo: meta?.logo || null, tvgId: meta?.tvgId || null, headers });
+          }
         }
-        meta = null;
+        meta = null; opts = [];
       }
     }
     if (!found.length) throw new Error('La lista no trae canales válidos (o todos eran de tipo IPTV)');
@@ -262,8 +318,8 @@ const actions = {
     let pos = await nextPos(c);
     const now = Date.now();
     const stmts = nuevos.map((ch) =>
-      c.db.prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(clean(ch.name, 120) || 'Canal', clean(ch.category, 60) || 'General', ch.url, clean(ch.logo, 500) || null, clean(ch.tvgId, 120) || null, pos++, now),
+      c.db.prepare('INSERT INTO live_channels (name, category, url, logo, tvg_id, pos, added, headers) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(clean(ch.name, 120) || 'Canal', clean(ch.category, 60) || 'General', ch.url, clean(ch.logo, 500) || null, clean(ch.tvgId, 120) || null, pos++, now, ch.headers ? JSON.stringify(ch.headers) : null),
     );
     for (let i = 0; i < stmts.length; i += 50) await c.db.batch(stmts.slice(i, i + 50));
     memo.at = 0;
@@ -277,7 +333,8 @@ const actions = {
     if (!cur) throw new Error('Ese canal ya no existe');
     const name = clean(body.name, 120);
     if (!name) throw new Error('Ponle un nombre al canal');
-    const url = clean(body.url, 2000) || cur.url;
+    const piped = splitPipe(clean(body.url, 2500));
+    const url = clean(piped.url, 2000) || cur.url;
     let warning = null;
     if (url !== cur.url) {
       validUrl(url); // solo formato (IPTV rechazado); no se prueba el enlace
@@ -291,8 +348,11 @@ const actions = {
     const logoFlat = body.logoFlat === undefined ? (cur.logo_flat ? 1 : 0) : (body.logoFlat ? 1 : 0);
     // Tamaño del logo blanco: si el formulario lo manda, se reemplaza; si no, queda como estaba
     const wscale = body.wlogoScale === undefined ? wlScale(cur.wlogo_scale) : wlScale(body.wlogoScale);
-    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ? WHERE id = ?')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, id).run();
+    // Cabeceras del video: si el formulario las manda, se reemplazan (vacío = sin cabeceras); si no, quedan como estaban
+    const hdrs = body.headers === undefined && !piped.headers ? (cur.headers || null)
+      : (() => { const h = mergeHeaders(piped.headers, parseHeaders(body.headers)); return h ? JSON.stringify(h) : null; })();
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ?, headers = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, hdrs, id).run();
     memo.at = 0;
     return { ok: true, warning };
   },

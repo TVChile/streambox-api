@@ -18,24 +18,31 @@ object Api {
     @Volatile private var key = ""
 
     data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?)
-    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0, val drm: JSONObject? = null, val tvgId: String? = null, val logoFlat: Boolean = false, val whiteLogo: String? = null, val whiteLogoScale: Int = 100)
+    data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0, val drm: JSONObject? = null, val tvgId: String? = null, val logoFlat: Boolean = false, val whiteLogo: String? = null, val whiteLogoScale: Int = 100,
+        // Cabeceras del video (Referer, Origin, User-Agent…) puestas en /tv: se mandan en cada pedido de este canal (09-11)
+        val headers: JSONObject? = null) {
+        // User-Agent propio del canal (o null) y el resto de las cabeceras
+        fun userAgent(): String? = headers?.optString("User-Agent")?.takeIf { it.isNotBlank() }
+        fun extraHeaders(): Map<String, String> = headers?.let { h -> h.keys().asSequence().filter { !it.equals("User-Agent", true) }.associateWith { h.optString(it) } } ?: emptyMap()
+    }
     // Último canal en vivo guardado en el equipo (1.9.113): al abrir la app empieza a sonar YA, sin esperar la lista
     fun channelJson(c: Channel): String = JSONObject().apply {
         put("id", c.id); put("name", c.name); put("category", c.category); put("url", c.url)
         c.logo?.let { put("logo", it) }; c.image?.let { put("image", it) }; c.description?.let { put("description", it) }
         c.resolved?.let { put("resolved", it) }; put("resolvedAt", c.resolvedAt); c.drm?.let { put("drm", it) }
         c.tvgId?.let { put("tvgId", it) }; put("logoFlat", c.logoFlat); c.whiteLogo?.let { put("whiteLogo", it) }
-        put("whiteLogoScale", c.whiteLogoScale)
+        put("whiteLogoScale", c.whiteLogoScale); c.headers?.let { put("headers", it) }
     }.toString()
     fun channelFrom(s: String?): Channel? = runCatching {
         val o = JSONObject(s ?: return null)
         fun str(k: String) = o.optString(k).takeIf { o.has(k) && it.isNotEmpty() }
         Channel(o.getInt("id"), o.getString("name"), o.optString("category", "General"), o.getString("url").ifEmpty { return null },
             str("logo"), str("image"), str("description"), str("resolved"), o.optLong("resolvedAt"), o.optJSONObject("drm"),
-            str("tvgId"), o.optBoolean("logoFlat"), str("whiteLogo"), o.optInt("whiteLogoScale", 100))
+            str("tvgId"), o.optBoolean("logoFlat"), str("whiteLogo"), o.optInt("whiteLogoScale", 100), o.optJSONObject("headers"))
     }.getOrNull()
     // ¿Es el mismo canal para el reproductor? (misma dirección y DRM: no hace falta volver a empezarlo)
-    fun samePlayback(a: Channel, b: Channel) = a.id == b.id && a.url == b.url && a.drm?.toString() == b.drm?.toString()
+    fun samePlayback(a: Channel, b: Channel) = a.id == b.id && a.url == b.url && a.drm?.toString() == b.drm?.toString() &&
+        a.headers?.toString() == b.headers?.toString()
 
     data class Row(val title: String, val items: List<Item>)
     data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?)
@@ -123,7 +130,9 @@ object Api {
                 // logo blanco (PNG subido en /tv): arriba de la guía, al lado de "ESTÁS VIENDO" (dirección de la API con versión)
                 o.optString("whiteLogo").takeIf { it.isNotEmpty() && it != "null" }?.let { url(it) },
                 // tamaño del logo blanco en % del normal (se elige por canal en /tv; 50 a 200)
-                o.optInt("whiteLogoScale", 100).coerceIn(50, 200))
+                o.optInt("whiteLogoScale", 100).coerceIn(50, 200),
+                // cabeceras del video del canal (Referer, Origin, User-Agent…), si las tiene
+                o.optJSONObject("headers"))
         }
     }
 

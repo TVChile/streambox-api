@@ -260,7 +260,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 if (LiveResolve.isPage(ch.url)) pagePost = ch.id to u
                 start(p, u, ua, hdr)
             }
-        } else start(p, ch.url, UA, emptyMap(), ch.drm)
+        } else start(p, ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm) // con las cabeceras del canal (09-11)
         for ((c, v) in rows) paint(v, c.id == ch.id)
     }
 

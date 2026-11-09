@@ -487,7 +487,7 @@ class LiveActivity : FragmentActivity() {
             // lo saqué yo en el equipo; cuando confirme que reproduce, lo guardo en el servidor para todos
             return Src(u, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)), null, false, u)
         }
-        return Src(ch.url, UA, emptyMap(), ch.drm, false, null)
+        return Src(ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)
     }
 
     private fun play(ch: Api.Channel, fresh: Boolean = false) {
@@ -536,7 +536,7 @@ class LiveActivity : FragmentActivity() {
         val b = ensurePlayer()
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) maybeRefreshPage(ch) // si quedó viejo, se refresca por detrás
         val plain = !Mega.isMega(ch.url) && !LiveResolve.isPage(ch.url)
-        if (plain) { start(b, Src(ch.url, UA, emptyMap(), ch.drm, false, null)); refreshRows(); return }
+        if (plain) { start(b, Src(ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)); refreshRows(); return }
         // Mega / page: el enlace se saca aquí, en el equipo: mientras, se calla el canal anterior
         val needsExtract = Mega.isMega(ch.url) || fresh || ch.resolved == null
         if (needsExtract) { b.p.stop(); status("Conectando con ${ch.name}…") }

@@ -37,6 +37,10 @@ object PlayLauncher {
             .put("api", Api.base()).put("key", Api.key())
             .put("directUrl", ch.url).put("title", ch.name).put("name", ch.name)
         ch.drm?.let { req.put("drm", it) } // canales con DRM (1.9.85)
+        // Cabeceras del video del canal (Referer, Origin…) y su User-Agent, si las tiene (09-11): PlayerActivity ya las usa
+        val extra = ch.extraHeaders()
+        if (extra.isNotEmpty()) req.put("headers", JSONObject(extra))
+        ch.userAgent()?.let { req.put("directUa", it) }
         launch(ctx, req)
     }
 
