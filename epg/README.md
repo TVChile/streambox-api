@@ -110,6 +110,11 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
   ninguna fuente trae otra, se usa; pero si otra fuente trae una del programa (p. ej. el póster de EPGCL), gana esa,
   aunque venga de una fuente de respaldo. Las series que repiten imagen con el capítulo en el título («FBI • …»,
   «9-1-1 • …») no cuentan como genéricas.
+- **Mismo canal con ids distintos** (`unify` en `channels.json`, 09-11, pedido del usuario): cada fuente le pone su
+  id a un canal (13 Rec: `rec` en Movistar, `13-rec` en EPGCL, `rec-tv` en TuVes/mi.tv/Zapping) y así no se
+  complementaban. `unify` dice qué id pasa a cuál (`"rec": "rec-tv"`); `build.js` los junta en uno solo antes de
+  armarlo y deja el id viejo como tvg-id (lo que estaba conectado con el viejo sigue emparejando). Los tvg-id del canal
+  son ahora los de todas sus fuentes juntos (antes solo los de la primera).
 - `channels.json` — qué fuentes están activas (`sources`, en orden de prioridad) y cómo emparejar cada canal de la guía con
   los canales de `/tv` (`match`: por `tvgId` o por `urlHas`, un trozo de la dirección del canal).
 - `build.js` — corre todas las fuentes, calcula la hora de **fin** de cada programa (el inicio del

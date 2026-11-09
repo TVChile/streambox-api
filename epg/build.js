@@ -236,7 +236,11 @@ export async function buildEpg() {
       const channels = await mod.fetchSource();
       const weak = markGeneric(channels);
       if (weak) console.log(`[epg] ${srcName}: ${weak} programa(s) con imagen genérica (otra fuente puede reemplazarla)`);
-      for (const ch of channels) {
+      for (const raw of channels) {
+        // Ids distintos del mismo canal en distintas fuentes (`unify` en channels.json, p. ej. rec / 13-rec → rec-tv):
+        // se juntan en uno solo, así las fuentes se complementan; el id viejo queda como tvg-id (sigue emparejando)
+        const to = cfg.unify?.[raw.id];
+        const ch = to && to !== raw.id ? { ...raw, id: to, tvgId: [...(raw.tvgId || []), raw.id] } : raw;
         if (!byId.has(ch.id)) byId.set(ch.id, []);
         byId.get(ch.id).push({ src: srcName, ch });
       }
@@ -259,7 +263,8 @@ export async function buildEpg() {
     }
     applyDescriptions(cfg.descriptions, grid);
     const match = cfg.match[id] || {};
-    const tvgId = match.tvgId || entries.find((e) => e.ch.tvgId)?.ch.tvgId || [];
+    // tvg-ids: los de channels.json o, si no hay, los de todas las fuentes del canal juntos (sin repetir)
+    const tvgId = match.tvgId || [...new Set(entries.flatMap((e) => e.ch.tvgId || []))];
     writeFileSync(
       join(outDir, `${id}.json`),
       JSON.stringify({ id, name: ch.name, source: sources[0], sources, tz: ch.tz, updated, grid }),

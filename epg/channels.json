@@ -26,6 +26,11 @@
     "la-red": "zapping",
     "megatiempo": "zapping"
   },
+  "_doc_unify": "Ids distintos del MISMO canal en distintas fuentes: el de la izquierda pasa a ser el de la derecha (build.js), así las fuentes se complementan en un solo canal. El id viejo queda como tvg-id.",
+  "unify": {
+    "rec": "rec-tv",
+    "13-rec": "rec-tv"
+  },
   "match": {
     "adn": {
       "tvgId": [
@@ -207,6 +212,23 @@
       ],
       "urlHas": [
         "grjngo"
+      ]
+    },
+    "rec-tv": {
+      "tvgId": [
+        "rec-tv",
+        "rectv",
+        "rec",
+        "13-rec",
+        "13rec",
+        "13-re",
+        "REC TV",
+        "13 REC",
+        "13 Rec",
+        "13 Rec TV"
+      ],
+      "urlHas": [
+        "/RECHD/"
       ]
     }
   }
