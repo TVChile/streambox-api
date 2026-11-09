@@ -122,9 +122,19 @@ export function mergeChannel(entries, gapFill = false) {
           return sorted.map((x, i) => (x.stop ? x : { ...x, stop: sorted[i + 1]?.start || hhmmOf(mins(x.start) + 60) }));
         };
         const prim = fill(grid[d]);
-        for (const q of fill(ch.grid[d])) {
-          if (prim.some((p) => p.start === q.start || covers(p, midMin(q)))) continue;
-          grid[d].push({ ...q });
+        for (const q0 of fill(ch.grid[d])) {
+          if (prim.some((p) => p.start === q0.start || covers(p, midMin(q0)))) continue;
+          // Solo el trozo que la principal no cubre (09-11: «Hispania» 23:00–02:00 del respaldo se encimaba con
+          // la «Filarmónica» 22:00–00:00 de Zapping y la app mostraba Hispania a las 23:30): si un programa de la
+          // principal cubre su inicio, empieza cuando ese termina; si uno de la principal empieza a mitad, termina ahí
+          const q = { ...q0 };
+          for (const p of prim) if (covers(p, mins(q.start)) && p.stop) q.start = p.stop;
+          // Si el recorte pasa la medianoche, ese trozo es del día siguiente (lo cubre la guía de ese día): fuera
+          if (mins(q.start) < mins(q0.start)) continue;
+          const len = (a, b) => (mins(b) - mins(a) + 1440) % 1440;
+          for (const p of prim) { const off = len(q.start, p.start); if (off > 0 && off < len(q.start, q.stop)) q.stop = p.start; }
+          if (q.start === q.stop || len(q.start, q.stop) === 0 || prim.some((p) => p.start === q.start)) continue;
+          grid[d].push(q);
           filled++;
         }
       }
