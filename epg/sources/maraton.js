@@ -42,9 +42,11 @@ const WEB_URL = process.env.WEB_URL || 'https://tvchile.pages.dev';
 const HOURS = 26; // cuánto hacia adelante se arma (la guía se rearma cada 3 h; sobra si una vuelta falla)
 
 export const CHANNELS = [
-  { id: 'maraton-simpson', name: 'Los Simpson', total: 360, imdb: 'tt0096697', byPosition: true,
+  // tmdb: id de la serie en TMDB. La lista del canal va en el orden de TMDB (temporadas sin especiales): Futurama
+  // numera como TMDB (la temporada 6 son los capítulos de 2010, sin las 4 películas), no como IMDb/Cinemeta
+  { id: 'maraton-simpson', name: 'Los Simpson', total: 360, imdb: 'tt0096697', tmdb: 456, byPosition: true,
     stream: 'https://stream-cdn-iad.vaughnsoft.net/play/live_simpson_maniahd193.flv' },
-  { id: 'maraton-futurama', name: 'Futurama', total: 133, imdb: 'tt0149460', byPosition: false,
+  { id: 'maraton-futurama', name: 'Futurama', total: 133, imdb: 'tt0149460', tmdb: 615, byPosition: true,
     stream: 'https://stream-cdn-iad.vaughnsoft.net/play/live_futurama_mania_.flv' },
 ];
 
@@ -159,13 +161,68 @@ async function episodes(cfg, imdb) {
   } catch (e) { console.error(`[epg] Maratón: ficha ${imdb}: ${e.message}`); return []; }
 }
 
-// posición → { se, t, d, img } (de la ficha de la API)
+// ---------- Capítulos en español latino desde la página pública de TMDB (09-11) ----------
+// La API trae los nombres en latino solo de las primeras 10 temporadas y con la numeración de IMDb (en Futurama
+// no calza con el canal). La página de cada temporada de themoviedb.org en es-MX trae, con la numeración de TMDB
+// (la del canal), el nombre, una sinopsis corta y la imagen de cada capítulo, sin clave. Se guarda en el estado y se
+// renueva 1 vez por semana (Los Simpson ~17 páginas, Futurama ~8; 0 en las demás vueltas).
+const TMDB_WEEK = 7 * 86400000;
+const unescape = (s) => String(s || '').replace(/<[^>]+>/g, ' ')
+  .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)))
+  .replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+  .replace(/\s+/g, ' ').trim();
+
+async function tmdbSeason(tmdb, season) {
+  const r = await fetch(`https://www.themoviedb.org/tv/${tmdb}/season/${season}?language=es-MX`, {
+    headers: { 'User-Agent': UA, 'Accept-Language': 'es-MX,es;q=0.9' }, redirect: 'follow', signal: AbortSignal.timeout(30000),
+  });
+  if (!r.ok) return null;
+  const html = await r.text();
+  const out = [];
+  for (const chunk of html.split('<div class="card" data-object-id=').slice(1)) {
+    const m = /data-url="\/tv\/[^"]*\/season\/(\d+)\/episode\/(\d+)/.exec(chunk);
+    if (!m || Number(m[1]) !== season) continue;
+    const t = unescape(/<div class="episode_title">\s*<h3>\s*<a[^>]*>([\s\S]*?)<\/a>/.exec(chunk)?.[1]);
+    let d = unescape(/<div class="overview">\s*<p>([\s\S]*?)<\/p>/.exec(chunk)?.[1]);
+    if (/^no tenemos/i.test(d)) d = '';
+    const file = /media\.themoviedb\.org\/t\/p\/[^/"]+\/([A-Za-z0-9_-]+\.(?:jpg|png|webp))/.exec(chunk)?.[1];
+    out.push({ se: `${season}x${String(Number(m[2])).padStart(2, '0')}`, t: t || null, d: d ? d.slice(0, 300) : null,
+      img: file ? `https://media.themoviedb.org/t/p/w780/${file}` : null });
+  }
+  return out;
+}
+
+// Todos los capítulos en orden (sin especiales), hasta cubrir la lista del canal (+40 de margen)
+async function tmdbEpisodes(ch, cache) {
+  if (cache?.list?.length && Date.now() - cache.at < TMDB_WEEK) return cache.list;
+  const list = [];
+  try {
+    for (let s = 1; s <= 40 && list.length < ch.total + 40; s++) {
+      const eps = await tmdbSeason(ch.tmdb, s);
+      if (!eps || !eps.length) break;
+      list.push(...eps);
+    }
+  } catch (e) { console.error(`[epg] Maratón ${ch.name}: TMDB: ${e.message}`); }
+  if (list.length < ch.total * 0.8) return cache?.list || null; // a medias: mejor la de antes
+  console.log(`[epg] Maratón ${ch.name}: ${list.length} capítulos en latino desde TMDB`);
+  return list;
+}
+
+const seKey = (se) => { const m = /(\d+)\s*x\s*(\d+)/.exec(se || ''); return m ? `${Number(m[1])}x${Number(m[2])}` : null; };
+
+// posición → { se, t, d, img }
 function metaFor(ch, st, eps) {
   const meta = {};
-  if (ch.byPosition) for (let p = 1; p <= Math.min(ch.total, eps.length); p++) meta[p] = eps[p - 1];
+  // Alineación con lo leído en el video: la posición de la última lectura con «temporada x capítulo» dice dónde cae
+  // ese capítulo en la lista (si el canal salta o cambia la lista, la guía se corrige sola)
+  let off = 0;
+  const ref = st.anchor && st.se?.[st.anchor.p] ? st.anchor.p : Object.keys(st.se || {}).map(Number).pop();
+  if (ref) { const i = eps.findIndex((e) => seKey(e.se) === seKey(st.se[ref])); if (i >= 0) off = i - (ref - 1); }
+  if (ch.byPosition) for (let p = 1; p <= ch.total; p++) { const e = eps[p - 1 + off]; if (e) meta[p] = e; }
   // Lo leído en el video manda: si el nombre leído no calza con el de esa posición, se busca por nombre
   for (const [p, title] of Object.entries(st.titles || {})) {
-    if (meta[p] && similar(meta[p].t, title)) continue;
+    // Si el «temporada x capítulo» leído calza con la lista, manda la lista (el nombre leído puede venir con errores)
+    if (meta[p] && (similar(meta[p].t, title) || (st.se?.[p] && seKey(st.se[p]) === seKey(meta[p].se)))) continue;
     const e = eps.find((x) => similar(x.t, title));
     if (e) meta[p] = { ...e, se: null }; else delete meta[p];
   }
@@ -231,7 +288,11 @@ export async function fetchSource() {
         } else console.error(`[epg] Maratón ${ch.name}: no se pudo leer el texto del video (se usa la lectura anterior)`);
       } catch (e) { console.error(`[epg] Maratón ${ch.name}: ${e.message}`); }
     }
-    const meta = metaFor(ch, st, await episodes(cfg, ch.imdb));
+    // Capítulos: los de TMDB en latino (guardados 1 semana); si no se pudo, la ficha de la API
+    const cache = state._tmdb?.[ch.id];
+    const tm = ch.tmdb ? await tmdbEpisodes(ch, cache) : null;
+    if (tm && tm !== cache?.list) ((state._tmdb ||= {})[ch.id] = { at: Date.now(), list: tm });
+    const meta = metaFor(ch, st, tm || await episodes(cfg, ch.imdb));
     const grid = buildGrid(ch, st, meta);
     if (!grid) { console.error(`[epg] Maratón ${ch.name}: sin lectura reciente, sin guía`); continue; }
     out.push({ id: ch.id, name: ch.name, tz: TZ, source: id, grid, tvgId: [ch.id] });

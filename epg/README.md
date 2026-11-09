@@ -77,8 +77,11 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     versiones de cada una; gana lo que más se repite (la posición se valida con el total 360/133). La lista va EN
     ORDEN y sin pausas (comprobado el 09-11): con la lectura se sabe el capítulo de ahora (inicio y fin exactos) y los
     siguientes, con la duración aprendida de cada capítulo o la típica del canal. Nombre, descripción e imagen: de la
-    ficha de la serie en la propia API (`/v1/series/<imdb>`; Los Simpson por posición, Futurama por el nombre leído,
-    porque numera distinto que TMDB). Lo aprendido se guarda en `/epg/maraton-state.json` (publicado con la web) y se
+    página pública de cada temporada en themoviedb.org en **es-MX** (nombre, sinopsis corta e imagen; sin clave;
+    se guarda en el estado y se renueva 1 vez por semana). La lista del canal va en el **orden de TMDB**: Futurama
+    numera como TMDB (su temporada 6 son los capítulos de 2010, SIN las 4 películas que IMDb/Cinemeta ponen ahí), y la
+    API solo traía en latino las 10 primeras temporadas. La posición se alinea con el «temporada x capítulo» leído (si
+    el canal salta, se corrige solo); si TMDB no responde, la ficha de la API (`/v1/series/<imdb>`). Lo aprendido se guarda en `/epg/maraton-state.json` (publicado con la web) y se
     relee en la vuelta siguiente. Sin lectura de los últimos 3 días, el canal queda sin guía. Se empareja por la
     dirección (`live_simpson_maniahd193`, `live_futurama_mania_`). Ojo: el repositorio es privado (2.000 minutos de
     Actions al mes): por eso se lee cada 3 h con la guía y no cada 1 h en un proceso aparte.
