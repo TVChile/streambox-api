@@ -58,6 +58,14 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
   - `epgshare` (**EPGShare**, guía XMLTV pública `epgshare01.online`, archivo de Chile CL1, pedido del usuario 08-11):
     ~85 canales chilenos (nacionales y cable) con 3–4 días, título, y descripción/imagen donde las trae. Igual que
     EPGCL (XMLTV `.gz`, 1 descarga). Complementa cobertura; se empareja por nombre con los canales existentes.
+  - `plex` (**Plex**, canales gratis de Plex, pedido del usuario 09-11: guía para **Grjngo**, cuyo video sale de
+    `plex.wurl.tv`). Plex no tiene guía pública sin cuenta (su sesión anónima crea un usuario en plex.tv: no se usa);
+    se lee la guía XMLTV que publica i.mjh.nz (Matt Huisman) en GitHub con todos sus canales, por región:
+    `https://i.mjh.nz/Plex/<región>.xml.gz`. **Solo canales en español**: todos los de `mx` y `es`, y de `us` los que
+    se ven en español por el nombre (ahí está «Grjngo - Películas Del Oeste»; el «Western Movies» es en inglés). Hoy
+    ~329 canales, ~3 días, inicio y fin exactos, título y descripción (sin imagen del programa). Repetidos entre
+    regiones se juntan. Ids `plex-<nombre>`; Grjngo usa `grjngo` y se empareja solo por su dirección (`urlHas`).
+    3 descargas (~4 MB) por vuelta.
   - `adn` (**ADN**, un solo canal: ADN TV = la radio ADN en video, mismo contenido; pedido del usuario 08-11).
     ADN TV no estaba en ninguna otra fuente. La programación sale de la **API que usa la propia página**
     https://www.adnradio.cl/programacion/ para armar cada día (`/pf/api/v3/content/fetch/radio-api-program-schedules`,

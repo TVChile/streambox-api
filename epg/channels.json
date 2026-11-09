@@ -9,6 +9,7 @@
     "epgcl",
     "tuves",
     "mitv",
+    "plex",
     "adn",
     "zapping"
   ],
@@ -197,6 +198,16 @@
         "13C.cl"
       ],
       "urlHas": []
+    },
+    "grjngo": {
+      "tvgId": [
+        "grjngo",
+        "Grjngo",
+        "grjngo-peliculas-del-oeste"
+      ],
+      "urlHas": [
+        "grjngo"
+      ]
     }
   }
 }
