@@ -50,6 +50,19 @@
       ],
       "urlHas": []
     },
+    "chilevision-contigo": {
+      "tvgId": [
+        "chilevision-contigo",
+        "chilevisioncontigo",
+        "chvcontigocl",
+        "chvcontigo",
+        "Chilevisión Contigo",
+        "CHV Contigo"
+      ],
+      "urlHas": [
+        "chvcontigo"
+      ]
+    },
     "mega2": {
       "tvgId": [
         "mega2",

@@ -91,7 +91,14 @@ function progOf(card) {
   const title = String(card.title || card.program_title || '').trim();
   if (!title) return null;
   const epTitle = card.episode_info?.title ? String(card.episode_info.title).trim() : '';
-  return { start, stop, title, image: IMG(card.image_wide || card.parent_image_wide), desc: epTitle && norm(epTitle) !== norm(title) ? epTitle : null };
+  // Descripción del programa (09-11, pedido del usuario: la guía de Zapping la muestra y la app no la tenía). El nombre
+  // del campo no se pudo ver desde la sesión (Zapping no responde ahí): se toma el primero que venga con texto
+  const txt = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
+  const syn = [card.description, card.synopsis, card.short_description, card.long_description, card.program_description,
+    card.episode_info?.description, card.episode_info?.synopsis, card.parent_description].map(txt).find((x) => x.length > 15) || '';
+  const ep = epTitle && norm(epTitle) !== norm(title) ? epTitle : '';
+  const desc = [ep, syn].filter(Boolean).join('. ') || null;
+  return { start, stop, title, image: IMG(card.image_wide || card.parent_image_wide), desc };
 }
 
 // Parrilla semanal { "1".."7":[...] } a partir de programas con inicio/fin absolutos (máx. 7 días).
@@ -172,7 +179,8 @@ const ALIAS = {
   dw: 'dw', 'dw español': 'dw', 'love nature': 'lovetheplanet',
 };
 // Algunos alias de Zapping que apuntan a un id ya existente (slug distinto al nombre).
-const ALIAS_BY_SLUG = { chilevision: 'chv', lared: 'la-red', rec: 'rec-tv' };
+// chvcontigocl → la misma guía que EPGCL (09-11: eran dos y la de la app no tenía descripciones)
+const ALIAS_BY_SLUG = { chilevision: 'chv', lared: 'la-red', rec: 'rec-tv', chvcontigocl: 'chilevision-contigo' };
 // id EPG: por alias conocido, por nombre conocido, o el propio alias (slug limpio) como último.
 const epgIdFor = (alias, chName) => ALIAS_BY_SLUG[norm(alias)] || ALIAS[norm(chName)] || norm(alias);
 
@@ -183,6 +191,11 @@ export async function fetchSource() {
   if (!schedule || typeof schedule !== 'object') throw new Error('nowplaying sin schedule');
   const aliases = Object.keys(schedule);
   console.log(`[epg] Zapping/diag: nowplaying ${aliases.length} canales vía ${r.via}. Muestra: ${aliases.slice(0, 8).join(', ')}`);
+  // Diagnóstico (09-11): qué campos trae un programa, para confirmar de dónde sale la descripción
+  try {
+    const any = Object.values(schedule).map((e) => (Array.isArray(e?.now) ? e.now[0] : e?.now)).find((x) => x && typeof x === 'object');
+    if (any) console.log(`[epg] Zapping/diag: campos de un programa: ${Object.keys(any).join(', ')}${any.episode_info ? ` | episode_info: ${Object.keys(any.episode_info).join(', ')}` : ''}`);
+  } catch {}
 
   const channels = [];
   const usedId = new Set();
