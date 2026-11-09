@@ -216,6 +216,14 @@ export async function fetchSource() {
     const cid = epgIdFor(alias, chName);
     if (!cid || usedId.has(cid)) continue;
     usedId.add(cid);
+    // Diagnóstico (09-11, pedido del usuario: qué dice cada fuente que da ahora Mega 2): el programa en curso y el
+    // siguiente según Zapping, en hora de Chile
+    if (cid === 'mega2') {
+      const fmtT = (sec) => chileParts(Number(sec)).hhmm;
+      const one = (v) => (Array.isArray(v) ? v[0] : v);
+      const nowC = one(entry.now); const nextC = one(entry.next);
+      console.log(`[epg] Zapping/diag Mega 2 (${alias}): AHORA ${nowC ? `${nowC.title || nowC.program_title} ${fmtT(nowC.start_time)}–${fmtT(nowC.end_time)}` : '—'} | SIGUE ${nextC ? `${nextC.title || nextC.program_title} ${fmtT(nextC.start_time)}` : '—'}`);
+    }
 
     channels.push({
       id: cid,
