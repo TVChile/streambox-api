@@ -307,8 +307,8 @@ class LiveActivity : FragmentActivity() {
     // otro canal, al cerrar la guía sin elegirlo o a los 60 s. Sin reserva (o si falló), todo es como antes.
     // Consumo (REGLA 1): 0 en el Worker/D1/cuentas. En la red de la casa, ~4 s de video por canal en que el foco se
     // detiene (las listas; a lo más un trozo si el canal no dice sus códecs en la lista). Mega: el mismo token que ya se sacaba al marcarlo.
-    private class Built(val p: ExoPlayer, val http: DefaultHttpDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl)
-    private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?)
+    private class Built(val p: ExoPlayer, val http: DefaultHttpDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl, val policy: LiveErrorPolicy)
+    private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?, val token: Boolean = false)
     private class Standby(val ch: Api.Channel, val b: Built, val src: Src)
 
     private var main: Built? = null
@@ -325,8 +325,9 @@ class LiveActivity : FragmentActivity() {
         // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26).
         // En reserva se frena a ~4 s (gate); al pasar a principal vuelve al búfer grande de siempre
         val gate = GatedLoadControl(50000, 50000, 1000, 2000)
+        val policy = LiveErrorPolicy()
         val p = ExoPlayer.Builder(this, LiveRenderersFactory(this))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(dev.tvchile.app.tv.LiveErrorPolicy()).setDrmSessionManagerProvider(LiveDrm.provider(http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http)))
             .setLoadControl(gate)
             // Estimación inicial baja: el reproductor arranca en una calidad baja (se ve enseguida) y SUBE SOLO a la
             // mejor a medida que mide la conexión (ABR), entre segmentos y SIN PAUSA. Sin forzar la calidad a mano
@@ -351,6 +352,11 @@ class LiveActivity : FragmentActivity() {
                 // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
                 val ch = playing
                 if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
+                // Cualquier otro canal: se vuelve a intentar solo (hasta 2 veces por minuto) antes de avisar (1.9.118):
+                // varios servidores fallan un momento y al reintentar funcionan
+                // Antes se suelta la reserva: si el servidor limita los canales abiertos a la vez desde la casa, que no le
+                // quite el lugar al que se está viendo
+                if (ch != null && plainRetry(ch.id)) { dropStandby(); ui.removeCallbacks(zapPreRun); ui.postDelayed({ if (playing?.id == ch.id && !isFinishing) play(ch, fresh = true) }, 700); return }
                 status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
                 showGuide(true)
             }
@@ -364,7 +370,7 @@ class LiveActivity : FragmentActivity() {
                 }
             }
         })
-        return Built(p, http, ks, gate)
+        return Built(p, http, ks, gate, policy)
     }
 
     private val player: ExoPlayer? get() = main?.p
@@ -392,7 +398,7 @@ class LiveActivity : FragmentActivity() {
         }
         if (Mega.isMega(ch.url)) {
             val u = Mega.resolve(this, Mega.idOf(ch.url), fresh) ?: return null
-            return Src(u, Mega.UA, Mega.headers(), null, false, null)
+            return Src(u, Mega.UA, Mega.headers(), null, false, null, token = true)
         }
         if (LiveResolve.isPage(ch.url)) {
             val u = LiveResolve.resolve(this, LiveResolve.pageOf(ch.url), fresh) ?: return null
@@ -542,6 +548,7 @@ class LiveActivity : FragmentActivity() {
 
     private fun start(b: Built, src: Src, play: Boolean = true) {
         b.http.setUserAgent(src.ua).setDefaultRequestProperties(src.hdr)
+        b.policy.failFast = src.token // solo Mega se rinde al instante ante un 403 (token vencido)
         // La calidad la maneja el reproductor solo (ABR, estimación inicial baja): arranca bajo y sube a la mejor
         // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
@@ -561,6 +568,16 @@ class LiveActivity : FragmentActivity() {
     } }
     private var megaPending: Api.Channel? = null
     private fun megaPrefetch(ch: Api.Channel) { megaPending = ch; ui.removeCallbacks(megaPre); ui.postDelayed(megaPre, 300) }
+
+    // Reintentos de un canal normal que falló (1.9.118): hasta 2 por canal en 1 minuto
+    private val plainRetries = ArrayDeque<Pair<Int, Long>>()
+    private fun plainRetry(id: Int): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        while (plainRetries.isNotEmpty() && now - plainRetries.first().second > 60_000L) plainRetries.removeFirst()
+        if (plainRetries.count { it.first == id } >= 2) return false
+        plainRetries.addLast(id to now)
+        return true
+    }
 
     private fun megaRetry(): Boolean {
         val now = SystemClock.elapsedRealtime()

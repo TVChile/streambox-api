@@ -131,7 +131,7 @@ class PhoneLiveActivity : ComponentActivity() {
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(dev.tvchile.app.tv.LiveErrorPolicy()).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
             // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
             .setLoadControl(DefaultLoadControl.Builder()
@@ -159,6 +159,8 @@ class PhoneLiveActivity : ComponentActivity() {
                         // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
                         val ch = playing
                         if (ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && megaRetry()) { play(ch, fresh = true); return }
+                        // Cualquier otro canal: se vuelve a intentar solo (hasta 2 veces por minuto) antes de avisar (1.9.118)
+                        if (ch != null && plainRetry(ch.id)) { video.postDelayed({ if (playing?.id == ch.id && !isFinishing) play(ch, fresh = true) }, 700); return }
                         findViewById<View>(R.id.videoLoading).visibility = View.GONE
                         findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo reproducir ${playing?.name ?: "este canal"}.\nElige otro."; visibility = View.VISIBLE }
                     }
@@ -180,6 +182,17 @@ class PhoneLiveActivity : ComponentActivity() {
             for ((c, v) in rows) paint(v, c.id == ch.id)
         } else play(ch)
     }
+
+    // Reintentos de un canal normal que falló (1.9.118): hasta 2 por canal en 1 minuto
+    private val plainRetries = ArrayDeque<Pair<Int, Long>>()
+    private fun plainRetry(id: Int): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        while (plainRetries.isNotEmpty() && now - plainRetries.first().second > 60_000L) plainRetries.removeFirst()
+        if (plainRetries.count { it.first == id } >= 2) return false
+        plainRetries.addLast(id to now)
+        return true
+    }
+    private val policy = dev.tvchile.app.tv.LiveErrorPolicy()
 
     private fun play(ch: Api.Channel, fresh: Boolean = false) {
         if (playing !== ch) megaRetries.clear()
@@ -275,6 +288,7 @@ class PhoneLiveActivity : ComponentActivity() {
 
     private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>, drm: org.json.JSONObject? = null) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
+        policy.failFast = playing?.let { Mega.isMega(it.url) } == true // solo Mega se rinde al instante ante un 403 (1.9.118)
         // La calidad la sube el reproductor solo (ABR), sin pausa; no se fuerza ni se escalona a mano
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
         val item = dev.tvchile.app.tv.LiveDrm.mediaItem(url, drm)
