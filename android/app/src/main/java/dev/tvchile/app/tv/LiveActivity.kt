@@ -345,7 +345,7 @@ class LiveActivity : FragmentActivity() {
         hidePreview()
         ui.removeCallbacks(previewRun)
         previewFor = ch?.id
-        if (ch == null || ch.id == playing?.id || ch.drm != null || guide.visibility != View.VISIBLE) return
+        if (ch == null || ch.id == playing?.id || !LiveDrm.canPreload(ch.drm) || guide.visibility != View.VISIBLE) return
         previewSince = SystemClock.elapsedRealtime()
         ui.postDelayed(previewRun, 1500)
     }
@@ -594,7 +594,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     private fun startStandby(ch: Api.Channel, zapping: Boolean = false) {
-        if (isFinishing || ch.id == playing?.id || ch.drm != null) return // con DRM no (abre otra licencia)
+        if (isFinishing || ch.id == playing?.id || !LiveDrm.canPreload(ch.drm)) return // DRM con licencia por servidor no (ClearKey con claves sí)
         if (!zapping && guide.visibility != View.VISIBLE && !overlay) return
         if (standby?.ch?.let { Api.samePlayback(it, ch) } == true) return
         dropStandby()

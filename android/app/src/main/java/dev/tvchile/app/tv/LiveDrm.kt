@@ -31,6 +31,13 @@ object LiveDrm {
     }
 
     // El MediaItem del canal, con su configuración de DRM (si tiene)
+    // ¿Se puede cargar en la reserva y en la vista previa de la guía? Sin DRM, o ClearKey con las claves en el canal
+    // (09-11, pedido del usuario: Chilevisión, Mega Tiempo, CHV Contigo): no pide licencia a ningún servidor ni usa el
+    // decodificador protegido. Widevine/PlayReady (y ClearKey con servidor) NO: piden una licencia por cada carga y
+    // suelen usar el decodificador protegido, del que muchas TV tienen uno solo (el del canal que suena).
+    fun canPreload(drm: JSONObject?): Boolean =
+        drm == null || (drm.optString("type") == "clearkey" && drm.optString("license").isEmpty() && (drm.optJSONArray("keys")?.length() ?: 0) > 0)
+
     fun mediaItem(url: String, drm: JSONObject?): MediaItem {
         val b = MediaItem.Builder().setUri(url)
         mimeOf(url)?.let { b.setMimeType(it) }
