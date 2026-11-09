@@ -12,6 +12,7 @@
     "plex",
     "samsung",
     "maraton",
+    "fijo",
     "adn",
     "zapping"
   ],
@@ -258,6 +259,16 @@
       ],
       "urlHas": [
         "live_futurama_mania_"
+      ]
+    },
+    "chavo-del-8-24h": {
+      "tvgId": [
+        "chavo-del-8-24h",
+        "el-chavo-del-8-24h"
+      ],
+      "urlHas": [
+        "live_mega_chavo",
+        "giatv-211465"
       ]
     }
   }

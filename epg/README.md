@@ -85,6 +85,10 @@ app rellena "AHORA" y "A CONTINUACIÓN" con datos reales en vez de "En directo".
     relee en la vuelta siguiente. Sin lectura de los últimos 3 días, el canal queda sin guía. Se empareja por la
     dirección (`live_simpson_maniahd193`, `live_futurama_mania_`). Ojo: el repositorio es privado (2.000 minutos de
     Actions al mes): por eso se lee cada 3 h con la guía y no cada 1 h en un proceso aparte.
+  - `fijo` (**guías fijas**, pedido del usuario 09-11): para canales 24/7 de los que no se puede saber qué va. Hoy el
+    Chavo del 8 (vaughnsoft `live_mega_chavo`, respaldo bozztv `giatv-211465`): el video no trae texto y su página solo
+    dice «serie completa las 24 horas». La guía dice solo «El Chavo del 8», en bloques de 1 hora, sin descripción ni
+    imagen. 0 descargas.
   - `adn` (**ADN**, un solo canal: ADN TV = la radio ADN en video, mismo contenido; pedido del usuario 08-11).
     ADN TV no estaba en ninguna otra fuente. La programación sale de la **API que usa la propia página**
     https://www.adnradio.cl/programacion/ para armar cada día (`/pf/api/v3/content/fetch/radio-api-program-schedules`,
