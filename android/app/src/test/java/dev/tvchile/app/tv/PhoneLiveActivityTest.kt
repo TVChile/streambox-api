@@ -23,6 +23,7 @@ class PhoneLiveActivityTest {
         val e = ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear()
         if (last != null) e.putInt("lastId", last.id).putString("lastCh", Api.channelJson(last))
         e.commit()
+        SinRed.aplicar()
         val c = Robolectric.buildActivity(PhoneLiveActivity::class.java).setup()
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
         assertFalse(c.get().isFinishing)
