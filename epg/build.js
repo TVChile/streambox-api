@@ -77,6 +77,7 @@ function findMatch(p, list) {
 }
 
 // ¿El minuto 'm' cae dentro del programa p (con salto de medianoche si stop < start)?
+const hhmmOf = (m) => { const x = ((m % 1440) + 1440) % 1440; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
 const covers = (p, m) => { const a = mins(p.start); const b = mins(p.stop); return b > a ? (m >= a && m < b) : (m >= a || m < b); };
 // Minuto del medio de un programa (para decidir si un hueco está cubierto).
 const midMin = (q) => { const a = mins(q.start); let b = mins(q.stop); if (b <= a) b += 1440; return Math.floor((a + b) / 2) % 1440; };
@@ -113,8 +114,16 @@ export function mergeChannel(entries, gapFill = false) {
       }
       // Rellena los huecos del día con los programas del respaldo que la principal no cubre.
       if (gapFill) {
-        for (const q of ch.grid[d]) {
-          if (grid[d].some((p) => p.start === q.start || covers(p, midMin(q)))) continue;
+        // Algún programa puede venir SIN hora de término (Zapping: el último de su ventana; 09-11, La Red rompía la
+        // guía con «reading 'split'»). Para decidir huecos se usa el fin conocido o, si falta, el inicio del
+        // siguiente de la misma fuente (si es el último, 1 h después).
+        const fill = (list) => {
+          const sorted = [...list].sort((a, b) => mins(a.start) - mins(b.start));
+          return sorted.map((x, i) => (x.stop ? x : { ...x, stop: sorted[i + 1]?.start || hhmmOf(mins(x.start) + 60) }));
+        };
+        const prim = fill(grid[d]);
+        for (const q of fill(ch.grid[d])) {
+          if (prim.some((p) => p.start === q.start || covers(p, midMin(q)))) continue;
           grid[d].push({ ...q });
           filled++;
         }
