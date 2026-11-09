@@ -12,9 +12,10 @@
     "adn",
     "zapping"
   ],
-  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario (08-11): Meganoticias con Zapping primero.",
+  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario: Meganoticias (08-11) y La Red (09-11) con Zapping primero.",
   "primary": {
-    "meganoticias": "zapping"
+    "meganoticias": "zapping",
+    "la-red": "zapping"
   },
   "match": {
     "adn": {
