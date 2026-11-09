@@ -301,12 +301,12 @@ class LiveActivity : FragmentActivity() {
     // ---------- Reproductor en vivo ----------
     // Dos reproductores (1.9.114, pedido del usuario: «que cargue lo más rápido posible»): el PRINCIPAL (el que se ve
     // y se oye) y uno de RESERVA. Con la guía o los recientes abiertos, cuando el foco se detiene 0,6 s en un canal
-    // que no suena, la reserva lo empieza a cargar en silencio y SIN imagen (token de Mega, conexión, listas y un trozo:
-    // `GatedLoadControl`; sin 2.º decodificador de video). Al apretar OK en ese canal, se suelta el anterior, la reserva
+    // que no suena, la reserva lo prepara SIN imagen ni sonido (1.9.117: token de Mega, conexión y listas; sin
+    // decodificadores ni video en memoria: lo menos de RAM posible; `GatedLoadControl` frena por si acaso). Al apretar OK en ese canal, se suelta el anterior, la reserva
     // pasa a ser el principal (pantalla, imagen y sonido) y salta al vivo: solo falta bajar el trozo de video. Un solo canal en reserva a la vez; se suelta al mover el foco a
     // otro canal, al cerrar la guía sin elegirlo o a los 60 s. Sin reserva (o si falló), todo es como antes.
     // Consumo (REGLA 1): 0 en el Worker/D1/cuentas. En la red de la casa, ~4 s de video por canal en que el foco se
-    // detiene (un trozo). Mega: el mismo token que ya se sacaba al marcarlo.
+    // detiene (las listas; a lo más un trozo si el canal no dice sus códecs en la lista). Mega: el mismo token que ya se sacaba al marcarlo.
     private class Built(val p: ExoPlayer, val http: DefaultHttpDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl)
     private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?)
     private class Standby(val ch: Api.Channel, val b: Built, val src: Src)
@@ -424,7 +424,8 @@ class LiveActivity : FragmentActivity() {
             old?.p?.release() // primero se suelta el anterior (y su decodificador de video), después se activa la imagen
             setMain(sb.b)
             val np = sb.b.p
-            np.trackSelectionParameters = np.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build()
+            np.trackSelectionParameters = np.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
             // Al vivo: la lista del canal ya está bajada y la conexión abierta, así que solo falta el trozo de video
             if (np.isCurrentMediaItemLive) np.seekToDefaultPosition()
             sb.b.ks.arm()
@@ -509,9 +510,12 @@ class LiveActivity : FragmentActivity() {
             b.gate.limited = true // solo un trozo de video mientras espera
             b.p.volume = 0f
             b.p.playWhenReady = false
-            // SIN imagen mientras espera: no se abre un 2.º decodificador de video (muchas TV tienen uno solo y el canal
-            // que suena se podría trabar). Se activa al pasar a principal, ya con el anterior suelto
-            b.p.trackSelectionParameters = b.p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+            // SIN imagen NI sonido mientras espera (1.9.117, pedido del usuario: lo menos de RAM posible): no se abre
+            // ningún decodificador ni salida de sonido y no se guarda video en memoria; la reserva solo deja listos el
+            // token, la conexión y las listas del canal (lo que más tiempo ahorra, casi sin memoria). Imagen y sonido se
+            // activan al pasar a principal, ya con el anterior suelto (muchas TV tienen un solo decodificador de video)
+            b.p.trackSelectionParameters = b.p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
             standby = Standby(ch, b, src)
             start(b, src, play = false)
             // En la guía se suelta al minuto; en zapping dura 3 min y se renueva sola (token y listas al día)

@@ -30,6 +30,28 @@ class GatedLoadControlTest {
         p.release()
     }
 
+    // Reserva sin imagen ni sonido (1.9.117): prepara sin elegir pistas; al pasar a principal vuelven las dos y reproduce
+    @Test fun reservaSinPistasRecuperaImagenYSonido() {
+        val gate = GatedLoadControl(50000, 50000, 1000, 2000).apply { limited = true }
+        val p = androidx.media3.test.utils.TestExoPlayerBuilder(ApplicationProvider.getApplicationContext()).setLoadControl(gate).build()
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, true).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, true).build()
+        p.setMediaSource(FakeMediaSource(FakeTimeline(), androidx.media3.test.utils.ExoPlayerTestRunner.VIDEO_FORMAT, androidx.media3.test.utils.ExoPlayerTestRunner.AUDIO_FORMAT))
+        p.prepare()
+        TestPlayerRunHelper.run(p).untilState(Player.STATE_READY)
+        org.junit.Assert.assertFalse(p.currentTracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_VIDEO))
+        org.junit.Assert.assertFalse(p.currentTracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_AUDIO))
+        // pasa a principal
+        gate.limited = false
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, false).setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, false).build()
+        p.play()
+        TestPlayerRunHelper.run(p).untilState(Player.STATE_ENDED)
+        org.junit.Assert.assertTrue(p.currentTracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_VIDEO))
+        org.junit.Assert.assertTrue(p.currentTracks.isTypeSelected(androidx.media3.common.C.TRACK_TYPE_AUDIO))
+        p.release()
+    }
+
     @Test fun principal() = run(false)
     @Test fun reserva() = run(true)
 }
