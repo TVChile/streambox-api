@@ -151,6 +151,21 @@ export function mergeChannel(entries, gapFill = false) {
   return { ch: { ...first.ch, grid }, sources: entries.map((e) => e.src), filled };
 }
 
+// Descripciones fijas (channels.json 'descriptions', pedido del usuario 09-11): a todo programa cuyo título CONTENGA
+// el texto indicado (sin mayúsculas ni tildes; p. ej. «Lugares que hablan • Celebración») se le pone siempre esa
+// descripción, aunque la fuente traiga otra.
+export function applyDescriptions(rules, grid) {
+  const list = (rules || []).filter((r) => r?.title && r?.desc).map((r) => ({ key: norm(r.title), desc: r.desc }));
+  if (!list.length) return 0;
+  let n = 0;
+  for (const p of Object.values(grid).flat()) {
+    const t = norm(p.title);
+    const r = list.find((x) => t.includes(x.key));
+    if (r && p.desc !== r.desc) { p.desc = r.desc; n++; }
+  }
+  return n;
+}
+
 // Prioridad por canal (channels.json 'primary', id → fuente o lista de fuentes): reordena las fuentes
 // de ESE canal para que la indicada mande los horarios, sin tocar el orden global de las demás. Pedido
 // del usuario (08-11): Meganoticias con Zapping como principal.
@@ -237,6 +252,7 @@ export async function buildEpg() {
       grid[day] = withStops(ch.grid[day]);
       programs += grid[day].length;
     }
+    applyDescriptions(cfg.descriptions, grid);
     const match = cfg.match[id] || {};
     const tvgId = match.tvgId || entries.find((e) => e.ch.tvgId)?.ch.tvgId || [];
     writeFileSync(
