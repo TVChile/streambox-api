@@ -122,6 +122,11 @@ export function mergeChannel(entries, gapFill = false) {
           return sorted.map((x, i) => (x.stop ? x : { ...x, stop: sorted[i + 1]?.start || hhmmOf(mins(x.start) + 60) }));
         };
         const prim = fill(grid[d]);
+        // El último programa de la principal del día ANTERIOR sigue después de medianoche hasta su primer programa de
+        // este día (09-11, Mega 2: «Detrás del Muro» 22:00 del domingo seguía a las 0:30 del lunes y el relleno ponía
+        // «Dale Color» de otra guía). Ese tramo cuenta como cubierto (no se rellena).
+        const prevD = String(((Number(d) + 5) % 7) + 1);
+        if (prim.length && first.ch.grid[prevD]?.length && prim[0].start !== '00:00') prim.unshift({ start: '00:00', stop: prim[0].start, title: '' });
         for (const q0 of fill(ch.grid[d])) {
           if (prim.some((p) => p.start === q0.start || covers(p, midMin(q0)))) continue;
           // Solo el trozo que la principal no cubre (09-11: «Hispania» 23:00–02:00 del respaldo se encimaba con
