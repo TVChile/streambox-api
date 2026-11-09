@@ -94,12 +94,23 @@ export async function fetchSource() {
     const info = CHANNELS[m[1]];
     if (!info) continue;
     const items = parseDay(m[3]);
-    let d = Number(m[2]); let last = -1;
-    for (const it of items) {
-      const [hh, mi] = it.start.split(':').map(Number); const t = hh * 60 + mi;
+    const col = Number(m[2]);
+    const mins = items.map((it) => { const [hh, mi] = it.start.split(':').map(Number); return hh * 60 + mi; });
+    // OJO 2 (09-11, Mega 2): su columna viene ORDENADA POR HORA del reloj, con la madrugada ARRIBA: en la del domingo,
+    // «02:00 Familia por el Mundo» es la madrugada del LUNES (la página lo marcaba en vivo el lunes a las 2:13 y el
+    // usuario lo vio en la TV; la app decía «Genios de la carne», que es la madrugada del martes). Si una columna no
+    // da la vuelta (siempre sube) y empieza antes de las 8:00 (cuando arranca el día de Mega 2), lo que va antes del
+    // primer programa de las 8:00 o más es del día siguiente.
+    const ascending = mins.every((t, i) => i === 0 || t >= mins[i - 1]);
+    const firstDay = mins.findIndex((t) => t >= 8 * 60);
+    const earlyNext = ascending && mins.length && mins[0] < 8 * 60 && firstDay > 0 ? firstDay : 0;
+    let d = col; let last = -1;
+    for (const [i, it] of items.entries()) {
+      const t = mins[i];
+      if (i < earlyNext) { d = (col % 7) + 1; } else if (i === earlyNext && earlyNext > 0) { d = col; last = -1; }
       if (last >= 0 && t < last) d = (d % 7) + 1;
       last = t;
-      const bucket = d === Number(m[2]) ? own : overflow;
+      const bucket = d === col ? own : overflow;
       ((bucket[info.id] ||= {})[d] ||= []).push(it);
       count++;
     }
