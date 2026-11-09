@@ -17,7 +17,7 @@ import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveList } from './livetv.js';
-import { drmCheck } from './drmcheck.js';
+import { drmCheck, adminToken } from './drmcheck.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
@@ -134,6 +134,8 @@ async function route(req, c) {
   }
   // Prueba de un manifiesto/segmento DRM desde los nodos de Cloudflare (ver drmcheck.js)
   if (path === '/v1/internal/drmcheck') return drmCheck(c, req);
+  // Siembra del token admin para drmcheck (requiere API_KEY; una sola vez)
+  if (path === '/v1/internal/admin-token') return adminToken(c, req);
 
   // Clave opcional: cabecera X-Api-Key o ?key=
   if (c.cfg.apiKey && req.headers.get('x-api-key') !== c.cfg.apiKey && q.get('key') !== c.cfg.apiKey) {
