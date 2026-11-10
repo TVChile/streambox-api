@@ -1254,10 +1254,10 @@ class LiveActivity : FragmentActivity() {
             heroName.text = hSlot.now.title
             // Solo la descripción del programa (si no tiene, la del canal de /tv); sin la línea del horario (1.9.105,
             // pedido del usuario: el horario ya está en la fila AHORA)
-            heroDesc.text = hSlot.now.desc ?: ch.description ?: ""
+            SentenceFit.set(heroDesc, hSlot.now.desc ?: ch.description ?: "") // corta en el último punto que cabe
         } else {
             heroName.text = ch.name
-            heroDesc.text = ch.description ?: "Canal en directo · ${ch.category} · $slotNow"
+            SentenceFit.set(heroDesc, ch.description ?: "Canal en directo · ${ch.category} · $slotNow")
         }
     }
 
