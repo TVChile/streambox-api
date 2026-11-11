@@ -1,0 +1,138 @@
+package dev.tvchile.app
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+// VidRift (embed.vidrift.net, el reproductor de 7movies.ac), pedido del usuario 11-11: "dual gratis".
+// Por TMDB entrega un m3u8 maestro que suele traer VARIAS pistas de audio en el mismo video (latino + inglés): el
+// reproductor empieza en latino (pickAudio) y el inglés queda en el menú de audio.
+//
+// El Worker no le pide nada (su API exige las cabeceras de su página y el enlace va firmado): manda en el play
+// `vidrift` = { embed, parent, type, tmdb, season?, episode? } y aquí, al tocar Reproducir:
+//  1. boot: 1 petición con los datos del título (el maestro "BigBang", el "Vexon" y los doblajes de "Orion").
+//  2. Se leen los maestros BigBang y Vexon (a la vez, solo la lista: nada de video) y se queda con el que trae
+//     pista latina; entre los que la traen, el que además trae inglés y luego la mejor resolución.
+//  3. Si ninguno trae latino: el doblaje latino de Orion (un solo idioma) y, si tampoco, se les pregunta a los
+//     demás servidores de VidRift de a uno, hasta encontrar latino (tope de tiempo: no hace esperar de más).
+// Sin latino → NotFound (la app pasa sola a la siguiente fuente). Solo latino: "Spanish" a secas es castellano.
+object VidRift {
+    const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    private val SERVERS = listOf("orion", "titan", "atlas", "lyra", "selfhost", "evion", "vexon")
+    private const val BUDGET_MS = 20_000L // tope para preguntar a los demás servidores
+
+    class NotFound(message: String) : Exception(message)
+
+    data class Video(val url: String, val headers: Map<String, String>, val dual: Boolean, val height: Int)
+
+    // Lo que dice un maestro HLS: ¿trae latino?, ¿trae inglés?, la mejor resolución (alto)
+    data class Master(val latino: Boolean, val english: Boolean, val height: Int)
+
+    private val LATINO = Regex("""latin|latino|es[-_](419|mx|la|us)|\bmx\b|m[eé]xic""", RegexOption.IGNORE_CASE)
+    private val ENGLISH = Regex("""\b(en|eng|english|ingl[eé]s|original)\b|en[-_](us|gb)""", RegexOption.IGNORE_CASE)
+    private val AUDIO = Regex("""#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*""", RegexOption.IGNORE_CASE)
+    private val NAME = Regex("""NAME="([^"]*)"""", RegexOption.IGNORE_CASE)
+    private val LANG = Regex("""LANGUAGE="([^"]*)"""", RegexOption.IGNORE_CASE)
+    private val RES = Regex("""RESOLUTION=\d+x(\d+)""", RegexOption.IGNORE_CASE)
+
+    fun parseMaster(text: String): Master {
+        var latino = false
+        var english = false
+        for (m in AUDIO.findAll(text)) {
+            val label = "${NAME.find(m.value)?.groupValues?.get(1).orEmpty()} ${LANG.find(m.value)?.groupValues?.get(1).orEmpty()}"
+            if (LATINO.containsMatchIn(label)) latino = true
+            else if (ENGLISH.containsMatchIn(label)) english = true
+        }
+        val height = RES.findAll(text).maxOfOrNull { it.groupValues[1].toIntOrNull() ?: 0 } ?: 0
+        return Master(latino, english, height)
+    }
+
+    // Etiqueta de un doblaje de Orion u otro servidor ("Orion · Latin American Spanish"): ¿es latino?
+    fun isLatinoLabel(label: String): Boolean = LATINO.containsMatchIn(label.substringAfterLast('·'))
+
+    // El enlace a reproducir, o NotFound si no trae latino (IOException si falla la red)
+    fun resolve(info: JSONObject): Video {
+        val embed = info.getString("embed").trimEnd('/')
+        val parent = info.getString("parent").trimEnd('/')
+        val type = info.getString("type")
+        val tmdb = info.getString("tmdb")
+        val path = if (type == "series") "tv/$tmdb/${info.getInt("season")}/${info.getInt("episode")}" else "movie/$tmdb"
+        val play = mapOf("Origin" to embed, "Referer" to "$embed/embed2/play")
+        val (code, body) = http("$embed/api/boot/$path?shell=1", mapOf(
+            "Accept" to "application/json", "x-embed-parent" to parent, "Origin" to parent, "Referer" to "$parent/"))
+        if (code == 404) throw NotFound("VidRift no lo tiene")
+        if (code != 200) throw IOException("VidRift HTTP $code")
+        val meta = runCatching { JSONObject(body).optJSONObject("meta") }.getOrNull() ?: throw NotFound("VidRift sin datos")
+        val abs = { u: String -> if (u.startsWith("/")) embed + u else u }
+
+        // 2) Maestros BigBang y Vexon, a la vez (solo la lista: unos KB)
+        val masters = listOf(meta.optString("bigbangUrl"), meta.optString("vexonUrl")).filter { it.isNotEmpty() }.map(abs)
+        if (masters.isNotEmpty()) {
+            val pool = Executors.newFixedThreadPool(masters.size)
+            try {
+                val read = masters.map { u -> pool.submit(Callable { runCatching { val (c, t) = http(u, emptyMap()); if (c == 200) parseMaster(t) else null }.getOrNull() }) }
+                    .mapIndexedNotNull { i, f -> runCatching { f.get(12, TimeUnit.SECONDS) }.getOrNull()?.let { masters[i] to it } }
+                read.filter { it.second.latino }
+                    .maxWithOrNull(compareBy<Pair<String, Master>>({ it.second.english }, { it.second.height }))
+                    ?.let { (u, m) -> return Video(u, emptyMap(), m.english, m.height) }
+            } finally {
+                pool.shutdownNow()
+            }
+        }
+
+        // 3) Doblaje latino de Orion (ya viene en el boot)
+        latinoFrom(meta.optJSONArray("orionStreams"), abs, play)?.let { return it }
+
+        // 3b) Los demás servidores, de a uno, hasta encontrar latino
+        val token = meta.optString("playbackToken")
+        if (token.isEmpty()) throw NotFound("VidRift no lo tiene en latino")
+        val start = System.currentTimeMillis()
+        for (server in SERVERS) {
+            if (System.currentTimeMillis() - start > BUDGET_MS) break
+            val q = "$embed/api/source/$path?token=${enc(token)}&provider=$server&parent=${enc(parent.substringAfter("://"))}"
+            val (c, t) = runCatching { http(q, mapOf("Accept" to "application/json, text/plain, */*", "x-embed-parent" to parent) + play) }.getOrNull() ?: continue
+            if (c != 200) continue
+            latinoFrom(runCatching { JSONObject(t).optJSONArray("streams") }.getOrNull(), abs, play, server)?.let { return it }
+        }
+        throw NotFound("VidRift no lo tiene en latino")
+    }
+
+    // El primer doblaje latino de una lista de VidRift ({ url, name, provider })
+    private fun latinoFrom(list: JSONArray?, abs: (String) -> String, play: Map<String, String>, server: String = "orion"): Video? {
+        list ?: return null
+        for (i in 0 until list.length()) {
+            val s = list.optJSONObject(i) ?: continue
+            val url = s.optString("url")
+            if (url.isEmpty()) continue
+            val provider = s.optString("provider").ifEmpty { server }
+            if (!isLatinoLabel(s.optString("name").ifEmpty { provider })) continue
+            val u = abs(url)
+            // Orion exige el Referer de su reproductor también para el video
+            return Video(u, if (u.contains("/api/orion/")) play else emptyMap(), false, 0)
+        }
+        return null
+    }
+
+    private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+
+    private fun http(url: String, headers: Map<String, String>): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 10000
+        c.readTimeout = 12000
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", UA)
+        headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+        return try {
+            val code = c.responseCode
+            val body = runCatching { (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } }.getOrNull() ?: ""
+            Pair(code, body)
+        } finally {
+            c.disconnect()
+        }
+    }
+}

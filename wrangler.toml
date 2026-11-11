@@ -96,6 +96,14 @@ NASRIPLAY_ENABLED = "1"
 # el dispositivo (embed → m3u8). Sin clave ni cuenta. "0" la apaga.
 TONPLAYER_ENABLED = "1"
 
+# VidRift (vidrift.js, 11-11, pedido del usuario: "dual gratis"): el reproductor de 7movies.ac. Por TMDB entrega un
+# m3u8 con varias pistas de audio (latino + inglés). Lo saca la app de Android al tocar Reproducir (vr=1); el
+# Worker no le pide nada. Solo cuenta si trae audio latino. Si cambian de dominio, se cambia aquí (sin APK nueva).
+# "0" la apaga.
+VIDRIFT_ENABLED = "1"
+VIDRIFT_URL = "https://embed.vidrift.net"
+VIDRIFT_PARENT = "https://7movies.ac"
+
 # Nuve+ en el dispositivo (nuve.js, 02-11, pedido del usuario): el Worker NO usa las cuentas de Nuve+ para nada
 # (ni catálogo, ni búsqueda, ni fichas, ni play). La app de Android de la casa le pide los enlaces al tocar
 # Reproducir. Usa UNA cuenta: la última de Nuve+ en SOURCES / SOURCES_EXTRA (o "nuve=…" en SOURCE_KEYS).

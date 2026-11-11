@@ -112,6 +112,10 @@ export function getConfig(env) {
     nasriplayKey: env.NASRIPLAY_KEY || sourceKeys.nasriplay || '',
     // TONPlayer (tonplayer.js): servidores multi-idioma por TMDB. Sin clave, sin cuenta. "0" la apaga.
     tonplayerEnabled: (env.TONPLAYER_ENABLED ?? '1') !== '0',
+    // VidRift (vidrift.js): m3u8 con audio dual (latino + inglés), lo saca la app de Android. "0" la apaga.
+    vidriftEnabled: (env.VIDRIFT_ENABLED ?? '1') !== '0',
+    vidriftUrl: String(env.VIDRIFT_URL || 'https://embed.vidrift.net').replace(/\/$/, ''),
+    vidriftParent: String(env.VIDRIFT_PARENT || 'https://7movies.ac').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.
     peerflixEnabled: (env.PEERFLIX_ENABLED ?? '1') !== '0',
     peerflixUrl: String(env.PEERFLIX_URL || 'https://peerflix.mov').replace(/\/$/, ''),

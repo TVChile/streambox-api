@@ -18,7 +18,7 @@ const API = 'https://nsrplay.space';
 // ---------- Resolver IMDb -> TMDB ----------
 // Los ids propios de videoapi (va-movie-123 / va-tv-123) ya traen el tmdb. Los IMDb (tt...) se convierten con
 // TMDB /find (cacheado 30 días: una vez por título). nsrplay busca por TMDB, no por IMDb.
-async function toTmdb(c, type, titleId) {
+export async function toTmdb(c, type, titleId) {
   const va = /^va-(?:movie|tv)-(\d+)$/.exec(titleId);
   if (va) return va[1];
   if (!/^tt\d+$/.test(titleId) || !c.cfg.tmdbKey) return null;

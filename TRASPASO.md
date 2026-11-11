@@ -447,3 +447,13 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - SDK de Android: en esta sesión se instaló en `/opt/android-sdk` (`sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"`) y `android/local.properties` apunta ahí. Compilar: `export ANDROID_HOME=/opt/android-sdk && npm run build:apk`. Verificar versión: `/opt/android-sdk/build-tools/35.0.0/aapt2 dump badging public/app/apk/app.apk | grep versionName`.
 - Quedó una **rama suelta en el remoto `claude/integrar-canal-mega-asiblq`** con un commit viejo (1.9.50) que **NO sirve** (no se pudo borrar por permisos). Todo lo bueno está en `main`. Ignorarla.
 - Docs de Mediastream sobre el token: https://docs.mediastre.am/en/articles/4539422-how-to-protect-a-live-signal-by-using-tokens-closed-access
+
+### 11-11: VidRift, audio dual gratis (app 1.9.135)
+
+- Pedido del usuario: una fuente con latino e inglés en el mismo video, gratis. Elegida tras revisar addons de Stremio y proveedores de Nuvio en GitHub: VidRift (`embed.vidrift.net`, el reproductor de 7movies.ac; código de referencia: `ticolibre/NuvioLatam`, `providers/7movies.js`).
+- API: `worker/src/vidrift.js` (candidato con `vrExtract` = `{ embed, parent, type, tmdb, season?, episode? }`, solo si la app manda `vr=1`), `/v1/status` la muestra. Orden al reproducir: Mi fuente → Nuve+ → **VidRift** → el resto. `toTmdb` ahora se exporta de `nasriplay.js` y VidRift usa la misma caché (0 peticiones extra a TMDB).
+- App: `VidRift.kt` (boot con las cabeceras de 7movies; lee los maestros BigBang y Vexon y se queda con el que trae latino, mejor si también inglés y con más resolución; si no, el doblaje latino de Orion; si no, los demás servidores de a uno, tope 20 s; sin latino → la siguiente fuente). El reproductor ya elige solo la pista latina (`pickAudio`) y el inglés queda en el menú de audio. Prueba `VidRiftTest` (servidor local que hace de VidRift).
+- **No se probó contra VidRift real** (la sesión no pudo consultarlo): hay que probarlo en el equipo con una película conocida. Si su API cambió, la app pasa sola a la siguiente fuente (no se rompe el play).
+- Arreglo de paso: TONPlayer se ofrecía a la app y a la web (`np=1`) pero ninguna sabe abrirlo (no hay código para `tonplayer` en el play): ese intento fallaba siempre. Ahora solo va con `tp=1` (ningún cliente lo manda todavía).
+- Consumo: Worker 0 subpeticiones a VidRift, 0 escrituras (salvo la caché del TMDB la 1.ª vez por título, la misma de NasriPlay); 0 reproducciones de cuentas. En el teléfono: 3 peticiones por play (boot + 2 listas), hasta 7 más solo si los maestros no traen latino.
+

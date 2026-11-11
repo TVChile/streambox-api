@@ -371,7 +371,8 @@ class PlayerActivity : ComponentActivity() {
         // pf=1: y reproducir los torrents latinos de Peerflix (Torrent.kt). Solo en equipos ARM (el motor de torrents
         // viene solo para ARM: casi todos los celulares y TV)
         // nv=1: y pedirle los enlaces a Nuve+ desde la casa (Nuve.kt): la API ya no le pide nada a Nuve+
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1")
+        // vr=1: y sacar VidRift (audio dual latino + inglés) desde el teléfono (VidRift.kt)
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1")
         if (Torrent.supported) q.append("&pf=1")
         // Pantalla 4K: los códecs que el equipo decodifica en 4K (sin esto la API nunca elige 4K)
         if (maxq >= 2160) uhdCodecs().takeIf { it.isNotEmpty() }?.let { q.append("&uhd=").append(it) }
@@ -419,6 +420,20 @@ class PlayerActivity : ComponentActivity() {
                 return null
             }
             return Link(url, true, emptyMap(), UA)
+        }
+        // VidRift: m3u8 con audio dual (latino + inglés), sacado desde el teléfono. Sin latino: la siguiente opción
+        r.optJSONObject("vidrift")?.let { vr ->
+            extractFailed = false
+            val v = try {
+                VidRift.resolve(vr)
+            } catch (e: VidRift.NotFound) {
+                return null // no lo tiene o no trae latino: la siguiente alternativa
+            } catch (e: Exception) {
+                extractFailed = true
+                unsure = true
+                return null
+            }
+            return Link(v.url, true, v.headers, VidRift.UA)
         }
         // Nuve+: la lista y la redirección se piden desde aquí (la casa), solo ahora que se tocó Reproducir (Nuve.kt)
         r.optJSONObject("nuve")?.let { nv ->
