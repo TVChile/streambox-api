@@ -495,3 +495,11 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - Regla nueva en AGENTS.md: nunca cuentas ajenas (`isForeignAccount`).
 - Consumo: NoTorrent como cualquier fuente pública (1 subpetición por lista, en caché; la verificación del cron le pregunta por títulos). 0 reproducciones de cuentas.
 
+
+### 11-11 (6): volumen parejo entre canales (app 1.9.139)
+
+- Pedido del usuario: revisar el volumen de TODOS los canales y emparejarlos.
+- Medido desde la sesión con ffmpeg (30 s, LUFS): solo se pudieron 19 enlaces. Los de Claro (~40), mundogo con DRM (~25), Mega y page: dan 403 o cortan fuera de Chile. Lo medido: Futurama −11,2, Chavo −11,7, T13 −12,2, Los Simpson −13,5, Love Nature (respaldo) −16,1, Bío Bío −17,2, TV+ −17,8, ADN −17,8, 13 Cultura −18,7, 13 Viajes −21,4, TV Senado −22,4, Grjngo −22,9, RT −23,1, DW −23,9, Love The Planet −24,5, Telemundo PR −24,8, Sony Cine −24,8, UCV −38,3 (casi mudo en ese momento). CHV Noticias: silencio en la muestra.
+- Por eso lo hace la app (`tv/LiveLevel.kt` + `LiveGain`): mide cada canal en el equipo y lo lleva a −18 LUFS. Ver CLAUDE.md («Volumen parejo»). El volumen de `/tv` queda para los primeros 10 s de un canal no medido o con la opción apagada; los valores que ya había (40–60 % en Claro, 145 % el Chavo) no se tocaron.
+- Probado: `LiveLevelTest` (mide un tono como ffmpeg ±0,3 dB, uno fuerte y uno bajo quedan iguales, recuerda el canal, ignora el silencio, apagado no toca nada) + las 52 pruebas de siempre. Falta que el usuario lo escuche en la TV: si queda todo muy bajo o muy alto, se cambia `TARGET`.
+- Consumo: 0 peticiones, 0 lecturas/escrituras de D1. En el equipo: un filtro sobre el sonido ya decodificado (poco CPU) y una escritura local cada ~12 s.

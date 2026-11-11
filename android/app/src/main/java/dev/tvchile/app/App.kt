@@ -15,6 +15,7 @@ import java.io.File
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        dev.tvchile.app.tv.LiveLevel.init(this) // volumen parejo de En vivo: lo ya medido en este equipo (11-11)
         val mem = MemorySizeCalculator.Builder(this).setMemoryCacheScreens(4f).build()
         Glide.init(this, GlideBuilder()
             .setDiskCache(DiskLruCacheFactory({ File(filesDir, "glide") }, 500L * 1024 * 1024))

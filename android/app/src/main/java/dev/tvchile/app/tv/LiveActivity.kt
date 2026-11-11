@@ -139,7 +139,7 @@ class LiveActivity : FragmentActivity() {
         val cur = playing
         if (cur != null && Api.samePlayback(cur, ch)) {
             playing = ch
-            main?.gain?.gain = LiveGain.factor(ch.volume) // si cambió el volumen en /tv, se toma sin cortar
+            main?.gain?.setChannel(LiveLevel.key(this.cur ?: ch), ch.volume) // si cambió el volumen en /tv, se toma sin cortar
             prefs.edit().putString("lastCh", Api.channelJson(ch)).apply()
             refreshRows()
         } else play(ch)
@@ -498,7 +498,7 @@ class LiveActivity : FragmentActivity() {
     private fun setMain(b: Built) {
         b.gate.limited = false
         b.p.volume = 1f
-        b.gain.gain = LiveGain.factor(playing?.volume ?: 100) // volumen del canal que va a sonar
+        b.gain.setChannel((cur ?: playing)?.let { LiveLevel.key(it) }, playing?.volume ?: 100) // volumen del canal que va a sonar (parejo, 11-11)
         main = b; keyStart = b.ks
         video.player = b.p
         lowRes(guide.visibility == View.VISIBLE)
@@ -579,7 +579,7 @@ class LiveActivity : FragmentActivity() {
         }
         dropStandby()
         val b = ensurePlayer()
-        b.gain.gain = LiveGain.factor(ch.volume) // volumen del canal (puesto en /tv)
+        b.gain.setChannel(LiveLevel.key(ch), ch.volume) // volumen del canal (parejo o el de /tv)
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) maybeRefreshPage(ch) // si quedó viejo, se refresca por detrás
         val plain = !Mega.isMega(ch.url) && !LiveResolve.isPage(ch.url)
         if (plain) { start(b, Src(ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)); refreshRows(); return }

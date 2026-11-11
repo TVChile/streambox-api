@@ -78,21 +78,77 @@ object LiveAudio : TeeAudioProcessor.AudioBufferSink {
 // se recorta suave (sin chasquidos). 0 peticiones: es solo una cuenta sobre el audio que ya suena.
 @OptIn(UnstableApi::class)
 class LiveGain : BaseAudioProcessor() {
+    // Volumen puesto en /tv (factor). Con «Volumen parejo» (LiveLevel, 11-11) solo se usa mientras el canal aún no
+    // está medido (sus primeros 10 s en este equipo); después manda la medición
     @Volatile var gain = 1f
+    @Volatile private var levelKey: String? = null
+    @Volatile private var jump = true
+
+    // Canal que va a sonar: su clave de medición (LiveLevel.key) y su volumen de /tv
+    fun setChannel(key: String?, pct: Int) {
+        gain = factor(pct)
+        if (key != levelKey) { levelKey = key; jump = true }
+    }
+
+    private var applied = 1f
+    private var chans = 0; private var rate = 0
+    private var filters: Array<KWeight> = emptyArray()
+    private var measuredKey: String? = null
+    private var blockSum = 0.0; private var blockFrames = 0; private var blockSize = 0
 
     // Solo PCM de 16 bits (lo que entrega el reproductor en vivo); el sonido que va directo al receptor (Dolby) no se toca
-    override fun onConfigure(f: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
-        if (f.encoding == C.ENCODING_PCM_16BIT) f else AudioProcessor.AudioFormat.NOT_SET
+    override fun onConfigure(f: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (f.encoding != C.ENCODING_PCM_16BIT) return AudioProcessor.AudioFormat.NOT_SET
+        chans = f.channelCount; rate = f.sampleRate
+        return f
+    }
+
+    override fun onFlush() { resetMeter() }
+    override fun onReset() { resetMeter(); chans = 0; rate = 0 }
+
+    private fun resetMeter() {
+        // Se miden izquierdo, derecho y centro (en 5.1 el canal de graves no cuenta, como en la norma)
+        filters = Array(minOf(chans, 3).coerceAtLeast(0)) { KWeight(rate.coerceAtLeast(8000)) }
+        blockSum = 0.0; blockFrames = 0; blockSize = (rate * 0.4).toInt().coerceAtLeast(1)
+        measuredKey = null
+    }
 
     override fun queueInput(input: ByteBuffer) {
         val n = input.remaining()
         if (n == 0) return
         val out = replaceOutputBuffer(n)
-        val g = gain
-        if (g == 1f) { out.put(input) }
+        val key = levelKey
+        val measure = LiveLevel.enabled && key != null && chans > 0
+        if (measure && key != measuredKey) { resetMeter(); measuredKey = key }
+        // Volumen a aplicar: el medido (volumen parejo) o el de /tv; al cambiar de canal, al instante; si la medición
+        // se va afinando, se acerca suave (~2 s) para que no se note
+        val want = (if (measure) LiveLevel.factor(key!!) else null) ?: gain
+        if (jump) { applied = want; jump = false }
+        else if (applied != want) {
+            val frames = if (chans > 0) n / (2 * chans) else 0
+            val step = if (rate > 0) (frames.toFloat() / (rate * 2f)).coerceAtMost(1f) else 1f
+            applied += (want - applied) * step
+            if (kotlin.math.abs(applied - want) < 0.002f) applied = want
+        }
+        val g = applied
+        if (!measure && g == 1f) { out.put(input) }
         else {
             val inp = input.order(ByteOrder.nativeOrder())
-            while (inp.remaining() >= 2) out.putShort(clip(inp.short * g))
+            val fs = filters; val nf = fs.size; var c = 0
+            while (inp.remaining() >= 2) {
+                val s = inp.short
+                if (measure) {
+                    if (c < nf) { val y = fs[c].apply(s / 32768.0); blockSum += y * y }
+                    if (++c == chans) {
+                        c = 0
+                        if (++blockFrames >= blockSize) {
+                            LiveLevel.add(key!!, blockSum / blockFrames)
+                            blockSum = 0.0; blockFrames = 0
+                        }
+                    }
+                }
+                out.putShort(if (g == 1f) s else clip(s * g))
+            }
             if (inp.hasRemaining()) out.put(inp)
         }
         out.flip()
