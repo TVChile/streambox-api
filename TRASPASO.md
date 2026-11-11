@@ -472,3 +472,9 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - Mientras busca: «Buscando en VidRift (latino + inglés)…».
 - Qué títulos tiene VidRift: no hay lista (no tiene catálogo propio: responde por número de TMDB). Se sabe título a título al tocar Reproducir.
 
+### 11-11 (4): VidRift da 403 → apagado
+
+- Con la 1.9.137 el usuario probó y VidRift respondió **403** desde la casa en el primer pedido (boot), en todos los títulos (`/v1/status` → `recentErrors`). Su API está detrás de Cloudflare y solo deja pasar a un navegador.
+- Se intentó abrir la página de 7movies en una ventana web escondida para pedir desde ahí: **el sistema de la sesión no lo permitió** (lo considera saltarse una protección contra bots). No se hizo.
+- Quedó apagado: `VIDRIFT_ENABLED = "0"` y `VIDRIFT_FIRST = "0"` (la app ya no pierde tiempo probándolo). El código sigue (app 1.9.137, `vidrift.js`): si algún día responde, basta con volver a "1".
+

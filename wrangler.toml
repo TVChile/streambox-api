@@ -100,12 +100,12 @@ TONPLAYER_ENABLED = "1"
 # m3u8 con varias pistas de audio (latino + inglés). Lo saca la app de Android al tocar Reproducir (vr=1); el
 # Worker no le pide nada. Solo cuenta si trae audio latino. Si cambian de dominio, se cambia aquí (sin APK nueva).
 # "0" la apaga.
-VIDRIFT_ENABLED = "1"
+VIDRIFT_ENABLED = "0"
 VIDRIFT_URL = "https://embed.vidrift.net"
 VIDRIFT_PARENT = "https://7movies.ac"
 # PRUEBA (11-11, pedido del usuario): "1" = VidRift va antes que Nuve+ para todos, para poder probarlo. Si no trae
 # latino, la app pasa sola a Nuve+. Volver a "0" cuando termine la prueba (la opción por equipo queda en la app).
-VIDRIFT_FIRST = "1"
+VIDRIFT_FIRST = "0"
 
 # Nuve+ en el dispositivo (nuve.js, 02-11, pedido del usuario): el Worker NO usa las cuentas de Nuve+ para nada
 # (ni catálogo, ni búsqueda, ni fichas, ni play). La app de Android de la casa le pide los enlaces al tocar
