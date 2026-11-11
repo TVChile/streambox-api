@@ -17,7 +17,7 @@
 // Coste por título: 1-2 listas + hasta 3 verificaciones de 1 byte; 1 escritura en D1 (la verificación).
 import { fetchJson, getPools } from './accounts.js';
 import { addTitles } from './catalog.js';
-import { isIptv, lightCheck } from './health.js';
+import { streamAllowed, lightCheck } from './health.js';
 import { describe, permanentUrl, saveLink } from './streams.js';
 import { videoapiHas } from './videoapi.js';
 import { netmirrorCheck } from './netmirror.js';
@@ -225,7 +225,7 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
     const own = new URL(account.baseUrl).host;
     const direct = (s) => (/^https:/.test(s.stream.url) && new URL(s.stream.url).host !== own ? 1 : 0);
     const best = streams
-      .filter((s) => s.url && !s.behaviorHints?.proxyHeaders && !isIptv(s.url)) // IPTV excluidos (health.js)
+      .filter((s) => !s.behaviorHints?.proxyHeaders && streamAllowed(pool, s)) // IPTV excluidos (health.js)
       .map((stream) => ({ stream, info: describe(stream) }))
       .sort((a, b) => direct(b) - direct(a) || b.info.quality - a.info.quality)
       .slice(0, CANDIDATES);

@@ -24,6 +24,7 @@ class Account {
     this.id = def.id;
     this.index = def.index;
     this.label = def.label;
+    this.latinoOnly = Boolean(def.latinoOnly);
     this.baseUrl = def.url.replace(/\/manifest\.json$/, '');
     this.manifest = manifest;
     this.pausedUntil = state?.paused_until || 0;
@@ -162,6 +163,11 @@ class Pool {
 
   get available() {
     return this.accounts.some((a) => a.available);
+  }
+
+  // Fuente marcada "+latino" (config.js): solo sus enlaces latinos
+  get latinoOnly() {
+    return this.accounts.some((a) => a.latinoOnly);
   }
 
   supports(resource, type, id) {

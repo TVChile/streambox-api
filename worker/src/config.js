@@ -16,6 +16,8 @@ export function getConfig(env) {
       .map((entry, index) => {
         const m = /^([^=\s/]+)=(https?:\/\/.+)$/.exec(entry);
         const def = m ? { label: m[1], url: m[2] } : { label: null, url: entry };
+        // "nombre+latino=url": de esa fuente solo cuentan los enlaces latinos (streamAllowed en health.js)
+        if (def.label?.endsWith('+latino')) Object.assign(def, { label: def.label.slice(0, -7), latinoOnly: true });
         // Solo la dirección del addon ("https://videoapi.la"): se le agrega /manifest.json, como hace Stremio
         if (!/\/manifest\.json$/.test(def.url)) def.url = `${def.url.replace(/\/+$/, '')}/manifest.json`;
         return { ...def, index };

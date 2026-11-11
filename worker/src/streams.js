@@ -1,5 +1,5 @@
 import { getPools } from './accounts.js';
-import { checkStream, isDecoyFp, isIptv } from './health.js';
+import { checkStream, isDecoyFp, isIptv, isForeignAccount, streamAllowed } from './health.js';
 import { setPlayable } from './verify.js';
 import { isVideoapiId, videoapiStream } from './videoapi.js';
 import { NETMIRROR_ID, netmirrorCandidate } from './netmirror.js';
@@ -67,7 +67,7 @@ async function fetchList(c, type, id, { disabled, onLate } = {}) {
     // Tope corto: una fuente caída no hace esperar el play (están las demás y los enlaces guardados)
     const { data, account } = await pool.request(path, undefined, c.cfg.listTimeoutMs);
     return (data.streams || [])
-      .filter((s) => s.url && !isIptv(s.url)) // las apps solo reproducen enlaces HTTP; IPTV excluidos (health.js)
+      .filter((s) => streamAllowed(pool, s)) // solo HTTP; sin IPTV ni cuentas ajenas; "+latino": solo latinos (health.js)
       .map((stream) => ({ accountId: account.id, stream, info: describe(stream) }));
   });
   const merge = (results) => {
@@ -217,7 +217,7 @@ async function savedLinks(c, titleKey, list, disabled) {
   const pools = await getPools(c);
   const known = new Set(list.flatMap((s) => [s.stream.url, s.check?.finalUrl]));
   return results
-    .filter((r) => !known.has(r.url) && !disabled?.has(r.pool) && !isIptv(r.url))
+    .filter((r) => !known.has(r.url) && !disabled?.has(r.pool) && !isIptv(r.url) && !isForeignAccount(r.url))
     .map((r) => {
       const info = JSON.parse(r.info);
       const at = pools.findIndex((p) => p.id === r.pool);

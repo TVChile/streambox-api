@@ -8,6 +8,20 @@ import { parseMkvHeader } from './mkv-info.js';
 const IPTV_RE = /^https?:\/\/(\d{1,3}(\.\d{1,3}){3}|[\w-]+\.sslip\.io|[^/]*iptv[^/]*)(:\d+)?\/|\/live\/play\/|\/(movie|series|live)\/[^/]+\/[^/]+\/\d+/i;
 export const isIptv = (url) => IPTV_RE.test(String(url || ''));
 
+// Enlaces que usan cuentas AJENAS (11-11, pedido del usuario: nunca): agregadores que pasan sus propias cuentas de
+// debrid (Latinobrid de AMOKIN) o una cuenta de Nuve+ que no es nuestra. Ninguna fuente los trae al play ni al catálogo
+const FOREIGN_RE = /latinobrid\.|nuvehub\.|real-?debrid\.|premiumize\.|torbox\.|alldebrid\.|debrid-link\./i;
+export const isForeignAccount = (url) => FOREIGN_RE.test(String(url || ''));
+
+// Fuentes marcadas "+latino" en SOURCES_PUBLIC (p. ej. NoTorrent, que mezcla inglés, turco y castellano): solo
+// cuentan sus enlaces latinos (REGLA 2: un título no aparece por un enlace sin latino)
+const LATINO_RE = /🇲🇽|\blatino\b|\blat\b|es-419|\blatam\b/i;
+export function streamAllowed(pool, s) {
+  if (!s?.url || isIptv(s.url) || isForeignAccount(s.url)) return false;
+  if (pool?.latinoOnly) return LATINO_RE.test(`${s.name || ''} ${s.title || ''} ${s.description || ''}`);
+  return true;
+}
+
 const HEADER_BYTES = 65536; // lo que se lee al verificar (alcanza para el encabezado del MKV)
 
 const VIDEO_TYPES = [

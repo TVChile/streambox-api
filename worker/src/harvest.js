@@ -8,7 +8,7 @@
 // Coste por vuelta: hasta harvestPerRun × (1 lista + 2 verificaciones) subpeticiones, unas pocas lecturas
 // por clave y 1 escritura por enlace nuevo + 1 de avance.
 import { getPools } from './accounts.js';
-import { lightCheck, isIptv } from './health.js';
+import { lightCheck, streamAllowed } from './health.js';
 import { describe, permanentUrl, saveLink } from './streams.js';
 
 const PASS_EVERY_MS = 30 * 24 * 3600 * 1000;
@@ -41,7 +41,7 @@ export async function harvestStep(c, state) {
         continue; // la fuente no respondió: esta película queda para la próxima pasada
       }
       const best = streams
-        .filter((s) => s.url && !s.behaviorHints?.proxyHeaders && !isIptv(s.url))
+        .filter((s) => !s.behaviorHints?.proxyHeaders && streamAllowed(pool, s))
         .map((stream) => ({ stream, info: describe(stream) }))
         .sort((a, b) => b.info.quality - a.info.quality)
         .slice(0, PER_SOURCE);

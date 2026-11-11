@@ -488,3 +488,10 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - Se intentó abrir la página de 7movies en una ventana web escondida para pedir desde ahí: **el sistema de la sesión no lo permitió** (lo considera saltarse una protección contra bots). No se hizo.
 - Quedó apagado: `VIDRIFT_ENABLED = "0"` y `VIDRIFT_FIRST = "0"` (la app ya no pierde tiempo probándolo). El código sigue (app 1.9.137, `vidrift.js`): si algún día responde, basta con volver a "1".
 
+### 11-11 (5): NoTorrent (solo latino) y nada de cuentas ajenas
+
+- El usuario pidió «mejores fuentes en GitHub». Revisados ~15 repos (proveedores de Nuvio, Stremio, CloudStream, Kino): casi todos raspan las mismas páginas (cuevana, sololatino, lamovie, embed69…). Descartados: videasy (servicio externo para descifrar), cinemacity (Cloudflare «Just a moment» + sesión ajena pegada en el código), sololatino (Turnstile), VidRift (403, ver arriba).
+- El usuario eligió «cinemacity y AMOKIN»: cinemacity no se puede (protección contra bots + cuenta ajena). AMOKIN: lo que trae dual/1080p usa cuentas ajenas (Latinobrid con las de debrid de su creador, una cuenta de Nuve+); lo suyo es anime subtitulado; el resto lo saca de NoTorrent. Se agregó **NoTorrent directo** en `SOURCES_PUBLIC` con la marca nueva `+latino` (solo sus enlaces latinos: en Interestelar, 1 de 21; probado 1 byte: m3u8 200).
+- Regla nueva en AGENTS.md: nunca cuentas ajenas (`isForeignAccount`).
+- Consumo: NoTorrent como cualquier fuente pública (1 subpetición por lista, en caché; la verificación del cron le pregunta por títulos). 0 reproducciones de cuentas.
+
