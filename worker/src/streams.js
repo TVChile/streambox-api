@@ -205,6 +205,12 @@ export async function saveLink(c, titleKey, url, poolId, s) {
 // si la fuente ya no está, van al final. Siempre disponibles: no dependen de ninguna cuenta.
 const SAVED_SRC = { id: 'saved', available: true, limit() {}, recovered() {} };
 
+// "Enlace guardado de Addon Latam": el nombre que traía el enlace (1.ª línea) o, si no, el id de su fuente
+function savedName(info, poolId) {
+  const from = String(info?.name || '').split('\n')[0].replace(/[^\p{L}\p{N} +._-]/gu, '').trim() || String(poolId || '').replace(/^[a-z]+\./, '');
+  return from ? `enlace guardado de ${from}` : 'enlace guardado';
+}
+
 async function savedLinks(c, titleKey, list, disabled) {
   const { results } = await c.db.prepare('SELECT url, pool, info FROM saved_links WHERE title_key = ?').bind(titleKey).all();
   if (!results.length) return [];
@@ -220,7 +226,8 @@ async function savedLinks(c, titleKey, list, disabled) {
         info: { quality: info.quality, codec: info.codec, hdr: info.hdr, languages: info.languages || [] },
         accountId: SAVED_SRC.id,
         src: SAVED_SRC,
-        pool: at >= 0 ? pools[at] : { id: r.pool, name: 'Guardado', available: true },
+        // Fuente que ya no está (p. ej. Addon Latam): se nombra por la de origen, no "Guardado" a secas
+        pool: at >= 0 ? pools[at] : { id: r.pool, name: savedName(info, r.pool), available: true },
         priority: at >= 0 ? at : pools.length,
         saved: true,
       };

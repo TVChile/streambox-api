@@ -465,3 +465,10 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - **Aviso de la fuente:** el play devuelve `source` (nombre de la fuente) y el reproductor muestra «Fuente: VidRift» (o Nuve+, DeepFlix…) una vez, cuando el video empieza a verse. En vivo no.
 - Consumo: 0 peticiones nuevas; con VidRift primero se ahorran reproducciones de Nuve+ en lo que VidRift tiene en latino.
 
+### 11-11 (3): «Fuente: Guardado» y por qué falla VidRift (app 1.9.137)
+
+- El usuario vio «Fuente: Guardado»: era un enlace de `saved_links` de una fuente que ya no existe (Addon Latam). Para ese título VidRift no dio el video y Nuve+ tampoco. Ahora se llama «enlace guardado de <fuente de origen>» (`savedName` en `streams.js`).
+- VidRift ahora explica por qué no sirvió: en pantalla («VidRift no lo tiene en latino (trae: English, Spanish). Probando otra fuente…», «VidRift falló: el servidor respondió error 403», «respuesta rara del servidor: …») y la app lo manda a la API en el pedido siguiente (`vrerr`). Las últimas 15 quedan en `/v1/status` → fuente `vidrift` → `recentErrors` (kv `vidrift:errors`; 1 lectura + 1 escritura por fallo, nada si funciona). **Revisarlo ahí antes de preguntarle al usuario.**
+- Mientras busca: «Buscando en VidRift (latino + inglés)…».
+- Qué títulos tiene VidRift: no hay lista (no tiene catálogo propio: responde por número de TMDB). Se sabe título a título al tocar Reproducir.
+

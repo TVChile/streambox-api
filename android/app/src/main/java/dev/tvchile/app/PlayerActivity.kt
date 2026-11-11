@@ -160,6 +160,7 @@ class PlayerActivity : ComponentActivity() {
     private var extractFailed = false // no se pudo sacar el enlace de videoapi.la (red): no es motivo para darlo por caído
     private var unsure = false // NetMirror no se pudo consultar (pase, red) en algún intento: no se da el título por caído
     private var nmBusy = false // NetMirror respondió "ocupado" (bloqueo temporal por muchas peticiones): no es caído
+    private var vrError: String? = null // por qué VidRift no dio el video (se avisa en pantalla y va a la API: vrerr)
     private var nmError: String? = null // por qué falló NetMirror (se muestra y va a la API en el siguiente pedido: registros)
     private var apiRetries = 0 // la API dijo "no hay enlace" (videoapi.la tardó): se reintenta antes de rendirse
     private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
@@ -385,6 +386,8 @@ class PlayerActivity : ComponentActivity() {
         req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(URLEncoder.encode(it, "UTF-8")) }
         req.optString("disabled").takeIf { it.isNotEmpty() }?.let { q.append("&disabled=").append(URLEncoder.encode(it, "UTF-8")) }
         nmError?.let { q.append("&nmerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
+        vrError?.let { q.append("&vrerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
+        vrError = null
         val (code, body) = httpGet(apiUrl("play") + q)
         val r = JSONObject(body)
         if (code != 200) throw ApiError(code, r.optJSONObject("error")?.optString("code"), r.optJSONObject("error")?.optString("message") ?: "Error $code")
@@ -431,11 +434,14 @@ class PlayerActivity : ComponentActivity() {
         // VidRift: m3u8 con audio dual (latino + inglés), sacado desde el teléfono. Sin latino: la siguiente opción
         r.optJSONObject("vidrift")?.let { vr ->
             extractFailed = false
+            ui.post { showStatus("Buscando en VidRift (latino + inglés)…") }
             val v = try {
                 VidRift.resolve(vr)
             } catch (e: VidRift.NotFound) {
+                vidriftFailed("VidRift ${e.message}")
                 return null // no lo tiene o no trae latino: la siguiente alternativa
             } catch (e: Exception) {
+                vidriftFailed("VidRift falló: " + (e.message ?: e.javaClass.simpleName))
                 extractFailed = true
                 unsure = true
                 return null
@@ -864,6 +870,12 @@ class PlayerActivity : ComponentActivity() {
         }
         DownloadService.enqueue(this, job)
         toast(if (job.toBucket && !job.toPhone) "Descargando para subir a tu fuente… mira el aviso de arriba." else "Descargando… mira el aviso de arriba.")
+    }
+
+    // VidRift no dio el video: se dice en pantalla (y a la API en el pedido siguiente) y se prueba la otra fuente
+    private fun vidriftFailed(why: String) {
+        vrError = why
+        ui.post { toast("$why. Probando otra fuente…") }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()

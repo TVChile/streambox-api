@@ -40,9 +40,20 @@ export async function vidriftCandidate(c, type, id, { priority }) {
   }];
 }
 
+// ---------- Por qué falló en el teléfono (para verlo en /v1/status sin preguntarle al usuario) ----------
+// La app manda vrerr en el pedido siguiente. Se guardan las últimas 15 (1 lectura + 1 escritura por fallo; nada si
+// VidRift funciona)
+const ERR_KEY = 'vidrift:errors';
+export async function vidriftReport(c, type, id, msg) {
+  const prev = (await c.cache.get(ERR_KEY).catch(() => null))?.value || [];
+  const list = [{ at: new Date().toISOString(), title: `${type}:${id}`, error: String(msg).slice(0, 200) }, ...prev].slice(0, 15);
+  await c.cache.set(ERR_KEY, list, 7 * 86400000);
+}
+
 // ---------- /v1/status ----------
-export function vidriftStatus(c) {
+export async function vidriftStatus(c) {
   const on = Boolean(c.cfg.vidriftEnabled);
+  const errors = (await c.cache.get(ERR_KEY).catch(() => null))?.value || [];
   return {
     id: VIDRIFT_ID,
     name: 'VidRift (dual latino + inglés, solo app de Android)',
@@ -53,8 +64,10 @@ export function vidriftStatus(c) {
       paused: false,
       pausedForSeconds: 0,
       available: on,
-      lastError: !on ? 'apagada (VIDRIFT_ENABLED)' : null,
+      lastError: !on ? 'apagada (VIDRIFT_ENABLED)' : errors[0]?.error || null,
       host: c.cfg.vidriftUrl.replace(/^https?:\/\//, ''),
+      first: Boolean(c.cfg.vidriftFirst),
+      recentErrors: errors,
     }],
   };
 }

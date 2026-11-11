@@ -19,7 +19,7 @@ import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveList } from './livetv.js';
 import { drmCheck, adminToken } from './drmcheck.js';
 import { tonplayerStatus } from './tonplayer.js';
-import { vidriftStatus } from './vidrift.js';
+import { vidriftReport, vidriftStatus } from './vidrift.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -155,7 +155,7 @@ async function route(req, c) {
     if (c.cfg.netmirrorEnabled) sources.push({ ...(await netmirrorStatus(c)), savedLinks: 0 });
     if (c.cfg.nasriplayEnabled) sources.push({ ...nasriplayStatus(c), savedLinks: 0 });
     if (c.cfg.tonplayerEnabled) sources.push({ ...tonplayerStatus(c), savedLinks: 0 });
-    if (c.cfg.vidriftEnabled) sources.push({ ...vidriftStatus(c), savedLinks: 0 });
+    if (c.cfg.vidriftEnabled) sources.push({ ...(await vidriftStatus(c)), savedLinks: 0 });
     if (c.cfg.peerflixEnabled) sources.push({ ...peerflixStatus(c), savedLinks: 0 });
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
@@ -327,6 +327,8 @@ async function route(req, c) {
     // nm=1: la app de Android sabe sacar NetMirror desde el teléfono
     // nmerr: por qué falló NetMirror en el teléfono en el intento anterior (solo al registro, para diagnosticar)
     if (q.get('nmerr')) console.log('[netmirror] app', type, id, c.colo || '', q.get('nmerr').slice(0, 200));
+    // vrerr: por qué VidRift no dio el video en el teléfono (se ve en /v1/status, fuente vidrift)
+    if (q.get('vrerr')) c.ctx.waitUntil(vidriftReport(c, type, id, q.get('vrerr')).catch(() => {}));
     // np=1: el cliente (app/web) sabe sacar NasriPlay desde el dispositivo (el servidor no alcanza nsrplay)
     // pf=1: la app de Android sabe reproducir torrents de Peerflix desde el teléfono (Torrent.kt)
     // nv=1: la app le pide los enlaces a Nuve+ desde la casa (Nuve.kt); sin nv=1 (la web) no hay Nuve+

@@ -31,7 +31,7 @@ object VidRift {
     data class Video(val url: String, val headers: Map<String, String>, val dual: Boolean, val height: Int)
 
     // Lo que dice un maestro HLS: ¿trae latino?, ¿trae inglés?, la mejor resolución (alto)
-    data class Master(val latino: Boolean, val english: Boolean, val height: Int)
+    data class Master(val latino: Boolean, val english: Boolean, val height: Int, val audios: List<String> = emptyList())
 
     private val LATINO = Regex("""latin|latino|es[-_](419|mx|la|us)|\bmx\b|m[eé]xic""", RegexOption.IGNORE_CASE)
     private val ENGLISH = Regex("""\b(en|eng|english|ingl[eé]s|original)\b|en[-_](us|gb)""", RegexOption.IGNORE_CASE)
@@ -43,13 +43,15 @@ object VidRift {
     fun parseMaster(text: String): Master {
         var latino = false
         var english = false
+        val audios = mutableListOf<String>()
         for (m in AUDIO.findAll(text)) {
             val label = "${NAME.find(m.value)?.groupValues?.get(1).orEmpty()} ${LANG.find(m.value)?.groupValues?.get(1).orEmpty()}"
+            NAME.find(m.value)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }?.let { audios += it }
             if (LATINO.containsMatchIn(label)) latino = true
             else if (ENGLISH.containsMatchIn(label)) english = true
         }
         val height = RES.findAll(text).maxOfOrNull { it.groupValues[1].toIntOrNull() ?: 0 } ?: 0
-        return Master(latino, english, height)
+        return Master(latino, english, height, audios)
     }
 
     // Etiqueta de un doblaje de Orion u otro servidor ("Orion · Latin American Spanish"): ¿es latino?
@@ -65,11 +67,13 @@ object VidRift {
         val play = mapOf("Origin" to embed, "Referer" to "$embed/embed2/play")
         val (code, body) = http("$embed/api/boot/$path?shell=1", mapOf(
             "Accept" to "application/json", "x-embed-parent" to parent, "Origin" to parent, "Referer" to "$parent/"))
-        if (code == 404) throw NotFound("VidRift no lo tiene")
-        if (code != 200) throw IOException("VidRift HTTP $code")
-        val meta = runCatching { JSONObject(body).optJSONObject("meta") }.getOrNull() ?: throw NotFound("VidRift sin datos")
+        if (code == 404) throw NotFound("no lo tiene")
+        if (code != 200) throw IOException("el servidor respondió error $code")
+        val meta = runCatching { JSONObject(body).optJSONObject("meta") }.getOrNull()
+            ?: throw IOException("respuesta rara del servidor: " + body.take(80).replace(Regex("\\s+"), " "))
         val abs = { u: String -> if (u.startsWith("/")) embed + u else u }
 
+        var heard = emptyList<String>() // audios que traía (para el aviso si no hay latino)
         // 2) Maestros BigBang y Vexon, a la vez (solo la lista: unos KB)
         val masters = listOf(meta.optString("bigbangUrl"), meta.optString("vexonUrl")).filter { it.isNotEmpty() }.map(abs)
         if (masters.isNotEmpty()) {
@@ -80,6 +84,7 @@ object VidRift {
                 read.filter { it.second.latino }
                     .maxWithOrNull(compareBy<Pair<String, Master>>({ it.second.english }, { it.second.height }))
                     ?.let { (u, m) -> return Video(u, emptyMap(), m.english, m.height) }
+                heard = read.flatMap { it.second.audios }.distinct()
             } finally {
                 pool.shutdownNow()
             }
@@ -90,7 +95,8 @@ object VidRift {
 
         // 3b) Los demás servidores, de a uno, hasta encontrar latino
         val token = meta.optString("playbackToken")
-        if (token.isEmpty()) throw NotFound("VidRift no lo tiene en latino")
+        val sinLatino = if (heard.isEmpty()) "no lo tiene en latino" else "no lo tiene en latino (trae: ${heard.take(4).joinToString(", ")})"
+        if (token.isEmpty()) throw NotFound(sinLatino)
         val start = System.currentTimeMillis()
         for (server in SERVERS) {
             if (System.currentTimeMillis() - start > BUDGET_MS) break
@@ -99,7 +105,7 @@ object VidRift {
             if (c != 200) continue
             latinoFrom(runCatching { JSONObject(t).optJSONArray("streams") }.getOrNull(), abs, play, server)?.let { return it }
         }
-        throw NotFound("VidRift no lo tiene en latino")
+        throw NotFound(sinLatino)
     }
 
     // El primer doblaje latino de una lista de VidRift ({ url, name, provider })
