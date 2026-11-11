@@ -11,6 +11,25 @@
         app:use_controller="false" app:resize_mode="fill" app:surface_type="surface_view" app:shutter_background_color="#000000"
         android:focusable="false"/>
 
+    <!-- Pantalla de carga al cambiar de canal (1.9.133, pedido del usuario con un video de referencia: «se ve premium»):
+         de fondo la imagen del programa que está al aire (oscurecida), al centro el logo blanco del canal latiendo (como en las películas).
+         Se desvanece al salir la primera imagen del canal. -->
+    <FrameLayout android:id="@+id/loadCard" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:background="#000000" android:visibility="gone" android:focusable="false">
+        <ImageView android:id="@+id/loadArt" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="centerCrop" android:contentDescription="@null"/>
+        <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="#B3000000"/>
+        <!-- Sin ruedita (pedido del usuario): el logo es la carga, latiendo como en las películas; detrás, una copia tenue -->
+        <FrameLayout android:id="@+id/loadPulse" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center">
+            <ImageView android:id="@+id/loadLogoBack" android:layout_width="wrap_content" android:layout_height="68dp" android:alpha="0.2"
+                android:adjustViewBounds="true" android:scaleType="fitCenter" android:contentDescription="@null"/>
+            <ImageView android:id="@+id/loadLogo" android:layout_width="wrap_content" android:layout_height="68dp"
+                android:adjustViewBounds="true" android:scaleType="fitCenter" android:contentDescription="@null"/>
+            <TextView android:id="@+id/loadName" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="#FFFFFF" android:textSize="34sp" android:textStyle="bold" android:visibility="gone"/>
+        </FrameLayout>
+    </FrameLayout>
+
     <!-- Sombras detrás de la franja de arriba y de la fila de canales recientes (al apretar OK con el canal a pantalla
          completa; 1.9.39, pedido del usuario; 1.9.45: mucho más suaves) -->
     <View android:id="@+id/ovTopShade" android:layout_width="match_parent" android:layout_height="225dp" android:layout_gravity="top" android:background="@drawable/nv_ov_top" android:visibility="gone"/>

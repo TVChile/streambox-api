@@ -105,6 +105,7 @@ class LiveActivity : FragmentActivity() {
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
         heroPreview = findViewById(R.id.heroPreview)
+        loadCard = findViewById(R.id.loadCard)
         // Mega: si la última vez quedó un canal de Mega, empezar a sacar su token YA, en paralelo a cargar la
         // lista (si la app abre directo en ese canal, al autoabrirse el token suele estar listo)
         prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) }
@@ -175,6 +176,7 @@ class LiveActivity : FragmentActivity() {
                 Epg.ensure(this@LiveActivity) {
                     if (Epg.ready && !isFinishing) {
                         LiveImages.preloadArt(this@LiveActivity, all) // imagen del programa actual de cada canal
+                        playing?.let { if (loadFor == it.id) paintLoadArt(it) }
                         prefetchHeroArt()
                         list.adapter?.notifyDataSetChanged()
                         shown.getOrNull(selected)?.let { paintHero(it, selected) }
@@ -472,9 +474,11 @@ class LiveActivity : FragmentActivity() {
                 status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
                 showGuide(true)
             }
+            override fun onRenderedFirstFrame() { if (main?.p === p) hideLoadCard() }
             override fun onPlaybackStateChanged(state: Int) {
                 if (main?.p !== p) return
                 if (state == Player.STATE_READY) {
+                    if (loadFor != null) { ui.removeCallbacks(loadFallback); ui.postDelayed(loadFallback, 2500) }
                     // Enlaces de respaldo: este funcionó (si es un respaldo, se recuerda 3 h para entrar directo a él)
                     if (!everReady) { everReady = true; val b0 = playing; val c0 = cur; if (b0 != null && c0 != null) LiveFallback.worked(this@LiveActivity, b0, alt, c0.url) }
                     findViewById<View>(R.id.liveStatus).visibility = View.GONE
@@ -528,6 +532,7 @@ class LiveActivity : FragmentActivity() {
     private fun play(base: Api.Channel, fresh: Boolean = false, altIdx: Int? = null) {
         val again = playing === base
         playing = base
+        if (!again && loadFor != base.id) showLoadCard(base) // pantalla de carga (no en los reintentos del mismo canal)
         if (!again || altIdx != null) megaRetries.clear()
         alt = altIdx ?: if (again) alt else LiveFallback.pick(this, base).first
         val ch = base.variants().getOrElse(alt) { alt = 0; base } // el enlace que se va a reproducir (mismo id y nombre)
@@ -722,6 +727,71 @@ class LiveActivity : FragmentActivity() {
 
     private fun status(msg: String) {
         findViewById<TextView>(R.id.liveStatus).apply { text = msg; visibility = View.VISIBLE }
+        if (msg.startsWith("No se pudo")) hideLoadCard() // error: se quita la pantalla de carga para que se lea el aviso
+    }
+
+    // ---------- Pantalla de carga al cambiar de canal (1.9.133, pedido del usuario con un video de referencia) ----------
+    // Mientras el canal carga: la imagen del programa que está al aire de fondo (o la del canal; si no hay, su color),
+    // oscurecida, y al centro el logo blanco del canal (o su nombre) latiendo, sin ruedita. Sale al instante: la imagen y el logo
+    // ya están en el equipo (EpgArt / WhiteLogos), 0 peticiones. Se desvanece con la primera imagen del canal.
+    private lateinit var loadCard: View
+    private var loadFor: Int? = null
+    private val loadFallback = Runnable { if (main?.p?.isPlaying == true) hideLoadCard() } // canales sin video (radio)
+
+    private fun paintLoadArt(ch: Api.Channel) {
+        val art = findViewById<ImageView>(R.id.loadArt)
+        val bmp = listOfNotNull(Epg.slotFor(ch)?.now?.image, ch.image).firstNotNullOfOrNull { if (EpgArt.failed(it)) null else EpgArt.get(it) }
+        if (bmp != null) { art.background = null; art.setImageBitmap(bmp) }
+        else { art.setImageDrawable(null); art.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt())) }
+    }
+
+    private fun showLoadCard(ch: Api.Channel) {
+        loadFor = ch.id
+        ui.removeCallbacks(loadFallback)
+        paintLoadArt(ch)
+        val logo = findViewById<ImageView>(R.id.loadLogo); val back = findViewById<ImageView>(R.id.loadLogoBack)
+        val name = findViewById<TextView>(R.id.loadName)
+        if (ch.whiteLogo != null) {
+            // El doble del tamaño de arriba de la guía, con el tamaño elegido para ese canal en /tv
+            val h = dp(68 * ch.whiteLogoScale / 100); val w = dp(400 * ch.whiteLogoScale / 100)
+            for (v in listOf(logo, back)) {
+                if (v.layoutParams.height != h) v.layoutParams = v.layoutParams.apply { height = h }
+                v.maxWidth = w; v.visibility = View.VISIBLE
+                WhiteLogos.show(v, ch)
+            }
+            name.visibility = View.GONE
+        } else {
+            WhiteLogos.clear(logo); WhiteLogos.clear(back); logo.visibility = View.GONE; back.visibility = View.GONE
+            name.text = ch.name; name.visibility = View.VISIBLE
+        }
+        loadCard.animate().cancel(); loadCard.alpha = 1f; loadCard.visibility = View.VISIBLE
+        startLoadPulse()
+    }
+
+    // Latido de las películas (PlayerActivity, de Stremio): 2 s, opacidad 0,4 → 1 → 0,4 y tamaño 1 → 1,05 → 1
+    private var loadPulse: android.animation.ValueAnimator? = null
+    private fun startLoadPulse() {
+        if (loadPulse?.isRunning == true) return
+        val box = findViewById<View>(R.id.loadPulse)
+        val front = listOf(findViewById<View>(R.id.loadLogo), findViewById<View>(R.id.loadName))
+        loadPulse = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2000; repeatCount = android.animation.ValueAnimator.INFINITE
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener {
+                val f = ((1 - kotlin.math.cos(2 * Math.PI * (it.animatedValue as Float))) / 2).toFloat()
+                front.forEach { v -> v.alpha = 0.4f + 0.6f * f }
+                val sc = 1f + 0.05f * f; box.scaleX = sc; box.scaleY = sc
+            }
+            start()
+        }
+    }
+
+    private fun hideLoadCard() {
+        ui.removeCallbacks(loadFallback)
+        loadFor = null
+        if (loadCard.visibility != View.VISIBLE) return
+        loadCard.animate().cancel()
+        loadCard.animate().alpha(0f).setDuration(250).withEndAction { if (loadFor == null) { loadCard.visibility = View.GONE; loadPulse?.cancel() } }.start()
     }
 
     // Repinta las filas visibles (barritas en el canal que suena) sin rearmar la lista (no pierde el foco)
@@ -1140,6 +1210,7 @@ class LiveActivity : FragmentActivity() {
     override fun onStop() { super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); player?.pause(); stopBlur(); dropStandby() }
     override fun onDestroy() {
         super.onDestroy()
+        loadPulse?.cancel()
         ui.removeCallbacksAndMessages(null)
         dropStandby()
         main?.p?.release(); main = null
