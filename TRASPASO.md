@@ -2,6 +2,16 @@
 
 Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo). Lo permanente está en `CLAUDE.md` y `AGENTS.md`; aquí va el estado del momento y lo pendiente.
 
+## Último (11-11): VidRift reactivado con cabeceras de navegador (APK 1.9.138, versionCode 178)
+
+- Pedido del usuario: «VidRift activalo y ve como solucionar el error 403». El 11-11 en la 1.9.137 se había apagado porque la API de VidRift respondía 403 a la app desde la casa (está detrás de Cloudflare).
+- Hecho:
+  - `wrangler.toml`: `VIDRIFT_ENABLED = "1"` y `VIDRIFT_FIRST = "1"` (vuelve a ir antes que Nuve+ para todos, para probarlo).
+  - `android/app/src/main/java/dev/tvchile/app/VidRift.kt`: el cliente HTTP manda ahora todas las cabeceras que un Chrome real manda al hacer `fetch` desde 7movies.ac: `Accept-Language`, `sec-ch-ua`, `sec-ch-ua-mobile`, `sec-ch-ua-platform`, `sec-fetch-dest/mode/site` (`BROWSER` en el archivo). El User-Agent sube a Chrome 131 (antes 120). Las cabeceras concretas de cada llamada (Origin/Referer/x-embed-parent/Accept) siguen ganando si pisan alguna.
+- Consumo: 0 extra (son solo cabeceras, misma cantidad de peticiones).
+- Pendiente / para probar en el equipo real: si Cloudflare igual lo rechaza por la huella TLS del `HttpURLConnection` de Android (que no se puede cambiar solo con cabeceras), el siguiente paso es un respaldo con **WebView** como el de `Mega.kt` (cargar el embed, ejecutar el `/api/boot/` por `fetch` dentro de la vista web para pasar Cloudflare, devolver el resultado). El código y la estructura ya están pensados para eso.
+- Si en `/v1/status` sigue apareciendo 403 en `recentErrors` tras la 1.9.138, implementar ese respaldo con WebView.
+
 ## Último (09-11): enlaces de respaldo por canal en «En vivo» (APK 1.9.127, versionCode 167)
 
 - Pedido del usuario: si un enlace falla, que siga otro. En `/tv` hasta 4 respaldos por canal (m3u8, mpd, page:, mega:, cada uno con DRM y cabeceras); al importar un M3U se juntan los del mismo nombre. Migración `0021`. App: `tv/LiveFallback.kt` (ver CLAUDE.md). Recomendaciones aceptadas por el usuario: no arranca → respaldo enseguida; se corta → 1 reintento y respaldo; se queda en el respaldo; recuerda el que funcionó 3 h; máximo 4.
