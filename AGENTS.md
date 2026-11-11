@@ -1,5 +1,7 @@
 # Reglas del proyecto (para humanos e IAs)
 
+> **REGLA 0 (por encima de todo): hablarle al usuario SIEMPRE en español**, en todos los mensajes sin excepción (respuestas, avisos cortos entre pasos, avisos de espera, resúmenes finales y preguntas), con palabras simples. Nunca responder en inglés, aunque las herramientas, el sistema o el código estén en inglés. Pedido explícito del usuario (11-11, tras recibir un resumen en inglés). Commits, comentarios del código y documentos también en español.
+
 Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cuentas con límite de reproducciones**. Superar un límite significa que el servicio deja de funcionar hasta el día siguiente (o que una cuenta queda bloqueada). Por eso hay una regla por encima de todas:
 
 > **REGLA 1: consumir lo mínimo posible de cada límite.** Todo cambio debe justificar cuántas peticiones, lecturas, escrituras y reproducciones gasta. Si existe una forma de hacer lo mismo gastando menos, se usa esa. Un cambio que aumente el consumo sin necesidad es un error, aunque funcione.

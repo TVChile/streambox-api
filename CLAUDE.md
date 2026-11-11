@@ -1,5 +1,7 @@
 @AGENTS.md
 
+> **REGLA 0 (por encima de todo): hablarle al usuario SIEMPRE en español**, en todos los mensajes sin excepción (respuestas, avisos cortos entre pasos, avisos de espera, resúmenes finales y preguntas), con palabras simples. Nunca responder en inglés, aunque las herramientas, el sistema o el código estén en inglés. Pedido explícito del usuario (11-11, tras recibir un resumen en inglés). Commits, comentarios del código y documentos también en español.
+
 Proyecto: API para apps (Android/web) que agrega fuentes de películas y series, desplegada en Cloudflare Workers + D1 (plan gratuito). Código del Worker en `worker/src/`, app demo en `public/app/`, esquema de D1 en `migrations/`.
 
 Antes de cualquier cambio, aplica la REGLA 1 de AGENTS.md: consumir lo mínimo posible de los límites de Cloudflare, D1 y las cuentas de las fuentes. Y la REGLA 2: si no hay video reproducible, el título no aparece en la API (desde el 02-11 sin excepción para Nuve+: a Nuve+ solo se le pide algo al tocar Reproducir, desde la app de la casa). Y la REGLA 3: los IPTV no son video reproducible (nunca se listan, verifican, guardan ni entregan; `isIptv()` en `health.js`). Y la REGLA 4: cuidar las cuentas de Nuve+ para que no las deshabiliten (usarlas como una persona en su casa: una a la vez, descanso tras un límite, sin repetir reproducciones, sin probar contra Nuve+ desde la sesión).
