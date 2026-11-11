@@ -751,18 +751,30 @@ class LiveActivity : FragmentActivity() {
 
     // Fondo de la pantalla de carga: desenfocado y oscurecido 80 % de una vez, en una imagen de 128x72 (≈18 KB) que el
     // equipo estira. Se hace 1 vez por imagen (se guardan las últimas 8); nada se recalcula mientras se ve.
-    private val loadBlur = android.util.LruCache<String, android.graphics.Bitmap>(160) // ≈18 KB c/u: todos los canales
-    private fun loadArtUrls(ch: Api.Channel) = listOfNotNull(Epg.slotFor(ch)?.now?.image, ch.image).filter { !EpgArt.failed(it) }
-    private fun blurDark(src: android.graphics.Bitmap): android.graphics.Bitmap {
-        val tiny = android.graphics.Bitmap.createScaledBitmap(src, 32, 18, true)
-        src.recycle()
-        val out = android.graphics.Bitmap.createScaledBitmap(tiny, 128, 72, true)
-        tiny.recycle()
-        val o = if (out.isMutable) out else out.copy(android.graphics.Bitmap.Config.RGB_565, true).also { out.recycle() }
-        android.graphics.Canvas(o).drawColor(0xCC000000.toInt())
-        return o
+    // ≈50 KB c/u (150x84): todos los canales caben (tope 8 MB)
+    private val loadBlur = object : android.util.LruCache<String, android.graphics.Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(k: String, v: android.graphics.Bitmap) = v.byteCount
     }
-    private fun darken(c: Int) = android.graphics.Color.rgb(android.graphics.Color.red(c) / 5, android.graphics.Color.green(c) / 5, android.graphics.Color.blue(c) / 5)
+    private fun loadArtUrls(ch: Api.Channel) = listOfNotNull(Epg.slotFor(ch)?.now?.image, ch.image).filter { !EpgArt.failed(it) }
+    // Fondo elegido por el usuario (demo 11-11): la imagen chica (150x84) que el equipo estira (queda suave, sin
+    // desenfoque aparte) y oscurecida en un degradado suave: 76 % al centro → 88 % en las esquinas. Se calcula 1 vez
+    // por imagen en segundo plano (12.600 píxeles); mientras se ve no se recalcula nada.
+    private fun blurDark(src: android.graphics.Bitmap): android.graphics.Bitmap {
+        val w = 150; val h = 84
+        val sc = android.graphics.Bitmap.createScaledBitmap(src, w, h, true)
+        if (sc !== src) src.recycle()
+        val px = IntArray(w * h); sc.getPixels(px, 0, w, 0, 0, w, h); sc.recycle()
+        val cx = w / 2f; val cy = h / 2f
+        for (y in 0 until h) for (x in 0 until w) {
+            val dx = (x - cx) / cx; val dy = (y - cy) / cy
+            val d = (kotlin.math.sqrt(dx * dx + dy * dy) / 1.4142f).coerceIn(0f, 1f)
+            val keep = 1f - (0.76f + 0.12f * d)
+            val p = px[y * w + x]
+            px[y * w + x] = (0xFF shl 24) or ((((p shr 16) and 0xFF) * keep).toInt() shl 16) or ((((p shr 8) and 0xFF) * keep).toInt() shl 8) or ((p and 0xFF) * keep).toInt()
+        }
+        return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+    private fun darken(c: Int) = android.graphics.Color.rgb(android.graphics.Color.red(c) * 24 / 100, android.graphics.Color.green(c) * 24 / 100, android.graphics.Color.blue(c) * 24 / 100)
 
     private fun showLoadCard(ch: Api.Channel) {
         loadFor = ch.id
@@ -771,8 +783,7 @@ class LiveActivity : FragmentActivity() {
         val logo = findViewById<ImageView>(R.id.loadLogo); val back = findViewById<ImageView>(R.id.loadLogoBack)
         val name = findViewById<TextView>(R.id.loadName)
         if (ch.whiteLogo != null) {
-            // El doble del tamaño de arriba de la guía, con el tamaño elegido para ese canal en /tv
-            val (w, h) = loadLogoSize(ch)
+                        val (w, h) = loadLogoSize(ch)
             for (v in listOf(logo, back)) {
                 if (v.layoutParams.height != h) v.layoutParams = v.layoutParams.apply { height = h }
                 v.maxWidth = w; v.visibility = View.VISIBLE
@@ -787,7 +798,8 @@ class LiveActivity : FragmentActivity() {
         startLoadPulse()
     }
 
-    private fun loadLogoSize(ch: Api.Channel) = dp(400 * ch.whiteLogoScale / 100) to dp(68 * ch.whiteLogoScale / 100)
+    // Logo grande (demo aprobada 11-11): 143 dp de alto al 100 % (×4,2 el de la guía), con el tamaño de cada canal
+    private fun loadLogoSize(ch: Api.Channel) = dp(728 * ch.whiteLogoScale / 100) to dp(143 * ch.whiteLogoScale / 100)
 
     // Para que al hacer zapping la pantalla de carga salga en el mismo cuadro: el fondo (desenfocado y oscuro) y el
     // logo al tamaño de la carga de TODOS los canales se dejan listos en segundo plano al llegar la lista, la guía y
