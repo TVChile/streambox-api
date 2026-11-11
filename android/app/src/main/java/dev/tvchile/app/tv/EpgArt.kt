@@ -1,0 +1,175 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.util.LruCache
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingDeque
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+// Imágenes del recuadro de arriba de la guía de la TV (EPG) AL INSTANTE y siempre listas (1.9.131, pedido del usuario:
+// «que carguen al instante y estén siempre cargadas»). Antes las ponía Glide: aunque estuvieran precargadas en el
+// disco, al mostrarlas las leía en otro hilo (1–3 cuadros con el recuadro vacío) y solo se precargaba la del programa
+// en curso (la del siguiente se bajaba recién al empezar). Ahora:
+// - Se bajan por adelantado, para TODOS los canales: la del programa actual, la del siguiente y la de fondo del canal.
+// - Se guardan en el equipo ya recortadas al tamaño del recuadro (JPEG chico, ~30 KB: filesDir/epgart/), para siempre
+//   mientras se usen (las que nadie usa en 3 días se borran), así al abrir la app ya están sin red.
+// - En memoria quedan los JPEG de todas (~30 KB c/u) y las últimas imágenes ya listas para dibujar (RGB_565: la mitad de
+//   RAM; sin transparencia, no la necesitan). Al mostrar una se pone en el mismo cuadro, sin hilos ni esperas.
+// Consumo: cada imagen se baja UNA vez (las mismas que ya se veían; la del siguiente programa se baja antes en vez de
+// al empezar). 0 peticiones a la API salvo las imágenes de fondo de /tv (1 por versión, como antes).
+object EpgArt {
+    private const val KEEP_MS = 3L * 24 * 3600 * 1000  // sin usarse 3 días: se borra del equipo
+    private const val RETRY_MS = 30L * 60 * 1000       // una que falló no se vuelve a pedir en 30 min
+    private val main = Handler(Looper.getMainLooper())
+    // 2 descargas a la vez como máximo; las pedidas para mostrar ya van primero (cola LIFO para las de adelanto)
+    private val queue = LinkedBlockingDeque<Runnable>()
+    private val io = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, queue).apply { allowCoreThreadTimeOut(true) }
+    private val disk = Executors.newSingleThreadExecutor()
+
+    private val bytes = object : LruCache<String, ByteArray>(32 * 1024 * 1024) { override fun sizeOf(k: String, v: ByteArray) = v.size }
+    private val bmps = object : LruCache<String, Bitmap>(14 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
+    private val pending = ConcurrentHashMap.newKeySet<String>()
+    private val failed = ConcurrentHashMap<String, Long>()
+    private val waiters = ConcurrentHashMap<String, MutableList<() -> Unit>>()
+    @Volatile private var w = 0; @Volatile private var h = 0
+    @Volatile private var dir: File? = null
+    @Volatile private var loaded = false
+
+    fun init(c: Context) {
+        if (dir != null) return
+        val d = File(c.applicationContext.filesDir, "epgart").apply { mkdirs() }
+        // Tamaño del recuadro (300x169 dp en la TV)
+        w = c.resources.displayMetrics.density.let { (300 * it).toInt() }; h = c.resources.displayMetrics.density.let { (169 * it).toInt() }
+        dir = d
+        // Las guardadas pasan a memoria de una vez (en otro hilo): al abrir la app ya están todas
+        disk.execute {
+            val files = d.listFiles()?.filter { it.name.endsWith(".jpg") }?.sortedByDescending { it.lastModified() } ?: emptyList()
+            for (f in files) {
+                val k = f.name.removeSuffix(".jpg")
+                if (bytes.get(k) == null) try { bytes.put(k, f.readBytes()) } catch (_: Exception) {}
+                if (bytes.size() >= bytes.maxSize() * 9 / 10) break
+            }
+            loaded = true
+        }
+    }
+
+    private fun key(url: String): String =
+        MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    // La imagen ya lista para ponerla (al instante), o null si todavía no está en el equipo
+    fun get(url: String): Bitmap? {
+        val k = key(url)
+        bmps.get(k)?.let { return it }
+        val b = bytes.get(k) ?: dir?.let { d -> File(d, "$k.jpg").takeIf { it.exists() }?.let { f -> try { f.readBytes().also { bytes.put(k, it) } } catch (_: Exception) { null } } }
+            ?: return null
+        val bmp = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }) ?: return null
+        bmps.put(k, bmp)
+        return bmp
+    }
+
+    fun has(url: String) = get(url) != null
+    // Falló hace poco (404, no es imagen…): se salta y se usa la siguiente (o el logo)
+    fun failed(url: String) = (failed[url] ?: 0L) > System.currentTimeMillis() - RETRY_MS
+
+    // Pide que se baje ya (para mostrarla); al terminar (bien o mal) llama a done en el hilo principal
+    fun fetchNow(url: String, done: () -> Unit) {
+        waiters.getOrPut(url) { java.util.Collections.synchronizedList(ArrayList()) }.add(done)
+        if (has(url) || failed(url)) { flush(url); return }
+        if (pending.add(url)) { queue.offerFirst(Job(url) { work(url) }); io.prestartCoreThread() }
+        else { // ya estaba en cola: se adelanta
+            val r = queue.firstOrNull { (it as? Job)?.url == url }
+            if (r != null && queue.remove(r)) queue.offerFirst(r)
+        }
+    }
+
+    private class Job(val url: String, val run: () -> Unit) : Runnable { override fun run() = run.invoke() }
+
+    // Adelanto: todas las de la lista que falten (las ya guardadas solo se marcan como usadas)
+    fun prefetch(c: Context, urls: Collection<String>) {
+        init(c)
+        val list = urls.toList()
+        disk.execute {
+            val d = dir ?: return@execute
+            val now = System.currentTimeMillis()
+            for (u in list) {
+                val f = File(d, key(u) + ".jpg")
+                if (f.exists()) { if (now - f.lastModified() > 3600_000) f.setLastModified(now); continue }
+                if (failed(u) || !pending.add(u)) continue
+                io.execute(Job(u) { work(u) })
+            }
+            // Limpieza: las que nadie usó en 3 días
+            d.listFiles()?.forEach { f -> if (now - f.lastModified() > KEEP_MS) { bytes.remove(f.name.removeSuffix(".jpg")); bmps.remove(f.name.removeSuffix(".jpg")); f.delete() } }
+        }
+    }
+
+    private fun work(url: String) {
+        try {
+            val k = key(url); val d = dir ?: return
+            if (!File(d, "$k.jpg").exists()) {
+                val raw = download(url)
+                val out = raw?.let { shrink(it) }
+                if (out == null) failed[url] = System.currentTimeMillis()
+                else {
+                    val tmp = File(d, "$k.tmp"); tmp.writeBytes(out); tmp.renameTo(File(d, "$k.jpg"))
+                    bytes.put(k, out); failed.remove(url)
+                }
+            }
+        } catch (_: Exception) { failed[url] = System.currentTimeMillis() }
+        finally { pending.remove(url); flush(url) }
+    }
+
+    private fun flush(url: String) {
+        val l = waiters.remove(url) ?: return
+        main.post { synchronized(l) { l.toList() }.forEach { it() } }
+    }
+
+    // Bajada con redirecciones a mano (también de http a https, que HttpURLConnection no sigue sola)
+    private fun download(start: String): ByteArray? {
+        var u = start
+        repeat(5) {
+            val c = URL(u).openConnection() as HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 15000; c.instanceFollowRedirects = false
+            try {
+                val code = c.responseCode
+                if (code in 300..399) { u = URL(URL(u), c.getHeaderField("Location") ?: return null).toString(); return@repeat }
+                if (code != 200) return null
+                return c.inputStream.use { it.readBytes() }
+            } finally { c.disconnect() }
+        }
+        return null
+    }
+
+    // Recortada al centro y achicada al tamaño del recuadro (como centerCrop), en JPEG
+    private fun shrink(raw: ByteArray): ByteArray? {
+        val tw = w.takeIf { it > 0 } ?: 600; val th = h.takeIf { it > 0 } ?: 338
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
+        if (o.outWidth <= 0 || o.outHeight <= 0) return null
+        var s = 1
+        while (o.outWidth / (s * 2) >= tw && o.outHeight / (s * 2) >= th) s *= 2
+        val src = BitmapFactory.decodeByteArray(raw, 0, raw.size, BitmapFactory.Options().apply { inSampleSize = s }) ?: return null
+        val k = maxOf(tw.toFloat() / src.width, th.toFloat() / src.height)
+        val cw = (tw / k).toInt().coerceIn(1, src.width); val ch = (th / k).toInt().coerceIn(1, src.height)
+        val sx = (src.width - cw) / 2; val sy = (src.height - ch) / 2
+        val dst = Bitmap.createBitmap(minOf(tw, cw), minOf(th, ch), Bitmap.Config.ARGB_8888)
+        Canvas(dst).apply { drawColor(0xFF000000.toInt()) }
+            .drawBitmap(src, Rect(sx, sy, sx + cw, sy + ch), Rect(0, 0, dst.width, dst.height), Paint(Paint.FILTER_BITMAP_FLAG))
+        val bo = java.io.ByteArrayOutputStream()
+        dst.compress(Bitmap.CompressFormat.JPEG, 88, bo)
+        src.recycle(); dst.recycle()
+        return bo.toByteArray()
+    }
+}

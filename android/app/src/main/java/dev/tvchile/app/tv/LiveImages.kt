@@ -68,7 +68,7 @@ object LiveImages {
         }
     }
 
-    // Imágenes de la guía (TV: recuadro de arriba y franja). Se llama al llegar la guía y cada minuto (cuando cambia
+    // Imágenes de la guía de la franja (TV; las del recuadro de arriba, EpgArt). Se llama al llegar la guía y cada minuto (cuando cambia
     // el programa); las ya pedidas no se repiten (Glide las tiene en disco).
     private val done = java.util.Collections.synchronizedSet(HashSet<String>())
     fun preloadArt(c: Context, channels: List<Api.Channel>) {
@@ -77,7 +77,7 @@ object LiveImages {
             val u = artOf(ch) ?: continue
             if (!done.add(u)) continue
             // Solo al disco (son grandes: en memoria desplazarían a los logos); al mostrarlas salen del equipo, sin red
-            heroArt(rm, c, u).skipMemoryCache(true).preload(); zapArt(rm, c, u).skipMemoryCache(true).preload()
+            zapArt(rm, c, u).skipMemoryCache(true).preload() // la del recuadro de arriba la tiene EpgArt (1.9.131)
         }
     }
 }

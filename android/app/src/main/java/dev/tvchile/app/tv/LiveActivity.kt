@@ -96,6 +96,7 @@ class LiveActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        EpgArt.init(this) // imágenes del recuadro de arriba: las guardadas pasan a memoria desde ya
         // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_tv_live)
@@ -149,6 +150,7 @@ class LiveActivity : FragmentActivity() {
             all = try { Api.live() } catch (e: Exception) { emptyList() }
             WhiteLogos.preload(this@LiveActivity, all) // logos blancos: guardados en el equipo, se bajan solo si faltan
             LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO) // logos en memoria: salen al instante
+            prefetchHeroArt() // imágenes del recuadro de arriba (con la guía guardada, también las de los programas)
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) }
@@ -173,6 +175,7 @@ class LiveActivity : FragmentActivity() {
                 Epg.ensure(this@LiveActivity) {
                     if (Epg.ready && !isFinishing) {
                         LiveImages.preloadArt(this@LiveActivity, all) // imagen del programa actual de cada canal
+                        prefetchHeroArt()
                         list.adapter?.notifyDataSetChanged()
                         shown.getOrNull(selected)?.let { paintHero(it, selected) }
                     }
@@ -1178,7 +1181,7 @@ class LiveActivity : FragmentActivity() {
             val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
             findViewById<TextView>(R.id.liveClock).text = String.format("%d:%02d %s", h12(h), m, ampm(h))
             // Cada minuto, con la guía abierta, el programa en curso cambia solo (sin navegar): refresca filas y hero
-            if (Epg.ready) LiveImages.preloadArt(this@LiveActivity, all) // programa nuevo: su imagen, lista antes de verla
+            if (Epg.ready) { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // programa nuevo: su imagen, lista antes de verla
             if (Epg.ready && guide.visibility == View.VISIBLE) {
                 (list.adapter as? LiveAdapter)?.refreshEpg()
                 shown.getOrNull(selected)?.let { paintHero(it, selected) }
@@ -1222,6 +1225,34 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
+    // Imagen del recuadro de arriba AL INSTANTE (1.9.131, pedido del usuario): sale de EpgArt, ya guardada en el equipo
+    // y en memoria, en el mismo cuadro. Si la del programa todavía no está, mientras se baja (va primero en la cola) se
+    // ve la de fondo del canal si ya está o, si no, el logo; al llegar se pone sola (si el canal sigue marcado). Si una
+    // falla, la siguiente; si fallan todas, el logo (como en la 1.9.111).
+    private fun showHeroArt(ch: Api.Channel, arts: List<String>) {
+        val first = arts.firstOrNull { !EpgArt.failed(it) } ?: return heroNoArt(ch)
+        val bmp = EpgArt.get(first)
+        if (bmp != null) { setHeroArt(bmp); return }
+        val later = arts.dropWhile { it != first }.drop(1).firstNotNullOfOrNull { if (EpgArt.failed(it)) null else EpgArt.get(it) }
+        if (later != null) setHeroArt(later) else heroNoArt(ch)
+        EpgArt.fetchNow(first) { if (heroArtId == ch.id && !isDestroyed) showHeroArt(ch, arts) }
+    }
+    private fun setHeroArt(b: android.graphics.Bitmap) {
+        heroLogo.visibility = View.GONE; heroIni.visibility = View.GONE
+        if ((heroArt.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap === b) return
+        Glide.with(this).clear(heroArt); heroArt.setImageBitmap(b)
+    }
+
+    // Adelanto de las imágenes del recuadro de arriba de TODOS los canales: programa actual, el siguiente y el fondo
+    // del canal (las ya guardadas no se vuelven a bajar)
+    private fun prefetchHeroArt() {
+        if (all.isEmpty()) return
+        val urls = LinkedHashSet<String>()
+        for (ch in all) { val s = Epg.slotFor(ch); s?.now?.image?.let { urls.add(it) }; ch.image?.let { urls.add(it) } }
+        for (ch in all) Epg.slotFor(ch)?.next?.image?.let { urls.add(it) }
+        EpgArt.prefetch(this, urls)
+    }
+
     private fun paintHero(ch: Api.Channel, idx: Int) {
         // Mega: si el canal queda marcado, su enlace se saca de una vez (al tocarlo ya está listo)
         if ((Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && ch !== playing) megaPrefetch(ch) else ui.removeCallbacks(megaPre)
@@ -1231,12 +1262,7 @@ class LiveActivity : FragmentActivity() {
         // (1.9.111, pedido del usuario: si la imagen del programa falla, no quedarse con el fondo de color)
         val arts = listOfNotNull(hSlot?.now?.image, ch.image).distinct()
         heroArtId = ch.id
-        if (arts.isNotEmpty()) {
-            heroLogo.visibility = View.GONE; heroIni.visibility = View.GONE
-            LiveImages.artChain(Glide.with(this), arts, { LiveImages.heroArt(Glide.with(this), this, it) }) {
-                ui.post { if (heroArtId == ch.id && !isDestroyed) heroNoArt(ch) }
-            }.into(heroArt)
-        } else heroNoArt(ch)
+        showHeroArt(ch, arts)
         heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "EN VIVO"
         // Logo blanco del canal (subido en /tv) a la izquierda de la etiqueta; sin logo, no aparece
         val wl = findViewById<ImageView>(R.id.heroWlogo)
