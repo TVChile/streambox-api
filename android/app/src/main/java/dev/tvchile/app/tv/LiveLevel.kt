@@ -11,8 +11,11 @@ import kotlin.math.pow
 // ANTES del volumen (con el filtro K de la norma de volumen percibido BS.1770, el mismo que usa ffmpeg para los LUFS)
 // y aquí se lleva el promedio de cada canal (y de cada enlace de respaldo, que puede sonar distinto) de los últimos
 // ~10 min escuchados. Con 10 s medidos ya se usa: el canal se lleva a TARGET LUFS, de −12 a +9,5 dB (25–300 %).
-// Se guarda en el equipo (SharedPreferences `liveLoud`): al volver a un canal ya medido suena parejo desde el inicio.
-// 0 peticiones: es solo una cuenta sobre el sonido que ya está llegando.
+// Se guarda en el equipo (SharedPreferences `liveLoud`) y, además, SE COMPARTE (pedido del usuario: «no debe solo
+// guardarse en el equipo»): con 60 s medidos la app manda la medida a la API (`POST /v1/tv` `loud`, que la promedia con
+// la de otros equipos) y `/v1/live` la entrega a todos en `loud`. Así un canal medido en una TV suena parejo en todas
+// desde el primer segundo. Mientras este equipo no tenga 60 s propios, manda la medida compartida.
+// Consumo: 1 petición por enlace a lo más cada 6 h y solo si difiere 1 LU o más de la compartida (0–1 escritura en D1).
 object LiveLevel {
     const val TARGET = -18.0      // LUFS al que se llevan todos los canales
     const val MAX_UP = 9.542      // dB (300 %, el mismo tope que el volumen de /tv)
@@ -22,8 +25,17 @@ object LiveLevel {
     private const val GATE_ABS = -60.0   // más bajo que esto es silencio: no cuenta
     private const val GATE_REL = -20.0   // un bloque 20 LU bajo el promedio (pausa, silencio) no cuenta
     private const val MAX_KEYS = 400
+    const val REPORT_BLOCKS = 150                 // 60 s propios: desde ahí manda la medida del equipo y se comparte
+    private const val REPORT_EVERY_MS = 6 * 3600_000L
+    private const val REPORT_DIFF = 1.0           // solo si difiere 1 LU o más de la compartida
 
-    private class Stat(var e: Double, var n: Int)
+    // Medidas compartidas (de /v1/live), por clave "id:hex"
+    private val server = HashMap<String, Double>()
+    private val reported = HashMap<String, Long>()
+    // Quién manda la medida al servidor (se cambia en las pruebas). Corre en un hilo aparte
+    @Volatile var reporter: (Int, String, Double) -> Double? = { id, hex, l -> Api.reportLoud(id, hex, l) }
+
+    private class Stat(var e: Double, var n: Int, var chk: Int = 0)
     private val map = LinkedHashMap<String, Stat>(64, 0.75f, true)
     private var prefs: SharedPreferences? = null
     private var unsaved = 0
@@ -43,6 +55,16 @@ object LiveLevel {
                 val e = en[0].toDoubleOrNull() ?: continue; val n = en[1].toIntOrNull() ?: continue
                 if (e > 0 && n > 0) map[kv[0]] = Stat(e, n)
             }
+            server.clear()
+            for (it in (p.getString("s", "") ?: "").split(';')) {
+                val kv = it.split('='); if (kv.size != 2) continue
+                kv[1].toDoubleOrNull()?.let { v -> server[kv[0]] = v }
+            }
+            reported.clear()
+            for (it in (p.getString("r", "") ?: "").split(';')) {
+                val kv = it.split('='); if (kv.size != 2) continue
+                kv[1].toLongOrNull()?.let { v -> reported[kv[0]] = v }
+            }
         }
     }
 
@@ -52,12 +74,29 @@ object LiveLevel {
 
     fun lufs(meanSquare: Double): Double = -0.691 + 10 * log10(meanSquare)
 
-    // Factor para el canal (null = aún sin medir lo suficiente: se usa el volumen de /tv)
+    // Factor para el canal: la medida propia con 60 s, si no la compartida, si no la propia con 10 s
+    // (null = nada todavía: se usa el volumen de /tv)
     @Synchronized fun factor(key: String): Float? {
-        val s = map[key] ?: return null
-        if (s.n < MIN_BLOCKS) return null
-        return gainFor(lufs(s.e))
+        val s = map[key]
+        if (s != null && s.n >= REPORT_BLOCKS) return gainFor(lufs(s.e))
+        server[key]?.let { return gainFor(it) }
+        if (s != null && s.n >= MIN_BLOCKS) return gainFor(lufs(s.e))
+        return null
     }
+
+    // Llegó la lista de canales: las medidas compartidas de cada enlace ({hex: LUFS}). Se guardan en el equipo
+    // (así sirven también al abrir sin red); solo se escribe si cambió algo
+    @Synchronized fun seed(id: Int, loud: org.json.JSONObject?) {
+        val pre = "$id:"
+        var changed = server.keys.removeAll { it.startsWith(pre) && (loud == null || !loud.has(it.substring(pre.length))) }
+        if (loud != null) for (hex in loud.keys()) {
+            val v = loud.optDouble(hex); if (v.isNaN()) continue
+            if (server.put(pre + hex, v) != v) changed = true
+        }
+        if (changed) saveServer()
+    }
+
+    @Synchronized fun shared(key: String): Double? = server[key]
 
     fun gainFor(loud: Double): Float = 10.0.pow((TARGET - loud).coerceIn(MAX_DOWN, MAX_UP) / 20).toFloat()
 
@@ -73,9 +112,30 @@ object LiveLevel {
         s.e += (meanSquare - s.e) / w
         s.n = w
         dirty()
+        // Cada 60 s medidos: ¿hay que compartir la medida? (60 s propios, 6 h desde la última vez y 1 LU de diferencia)
+        if (++s.chk >= REPORT_BLOCKS && s.n >= REPORT_BLOCKS) { s.chk = 0; maybeReport(key, lufs(s.e)) }
     }
 
-    @Synchronized fun clear() { map.clear(); unsaved = 0; prefs?.edit()?.remove("v")?.apply() }
+    private fun maybeReport(key: String, l: Double) {
+        val now = System.currentTimeMillis()
+        if (now - (reported[key] ?: 0L) < REPORT_EVERY_MS) return
+        server[key]?.let { if (kotlin.math.abs(it - l) < REPORT_DIFF) return }
+        val i = key.indexOf(':'); if (i <= 0) return
+        val id = key.substring(0, i).toIntOrNull() ?: return; val hex = key.substring(i + 1)
+        reported[key] = now
+        prefs?.edit()?.putString("r", reported.entries.joinToString(";") { "${it.key}=${it.value}" })?.apply()
+        val rep = reporter
+        Thread {
+            val v = rep(id, hex, l) ?: return@Thread
+            synchronized(this) { server[key] = v; saveServer() }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun saveServer() {
+        prefs?.edit()?.putString("s", server.entries.joinToString(";") { "${it.key}=${it.value}" })?.apply()
+    }
+
+    @Synchronized fun clear() { map.clear(); server.clear(); reported.clear(); unsaved = 0; prefs?.edit()?.remove("v")?.remove("s")?.remove("r")?.apply() }
 
     // Para las pruebas
     @Synchronized fun blocks(key: String): Int = map[key]?.n ?: 0

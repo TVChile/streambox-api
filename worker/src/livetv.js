@@ -17,7 +17,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups, loud FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -54,6 +54,8 @@ export async function liveList(c, origin = '') {
       ...(r.volume && r.volume !== 100 ? { volume: r.volume } : {}),
       // Enlaces de respaldo, en orden (cada uno con su DRM y cabeceras): si el principal falla, la app sigue con estos
       ...(r.backups ? { backups: safeJson(r.backups) || [] } : {}),
+      // Volumen medido (LUFS) de cada enlace del canal, medido por las apps (volumen parejo, 11-11): {clave: LUFS}
+      ...(r.loud ? { loud: safeJson(r.loud) || {} } : {}),
     })),
   };
 }
@@ -99,6 +101,12 @@ export async function liveImage(c, id, ver = 0, kind = 'img') {
 // Tamaño del logo blanco: porcentaje entero de 25 a 200 (25 desde la 1.9.132: los logos muy anchos necesitan menos de 50) (100 = normal)
 const wlScale = (v, def = 100) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(200, Math.max(25, n)) : def; };
 // Volumen del canal: porcentaje entero de 25 a 300 (100 = normal)
+// Igual que String.hashCode() de Java/Kotlin, en hexadecimal (Integer.toHexString): la clave de cada enlace en la app
+function javaHashHex(str) {
+  let h = 0;
+  for (let i = 0; i < str.length; i++) h = (Math.imul(31, h) + str.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(16);
+}
 const volPct = (v, def = 100) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(300, Math.max(25, n)) : def; };
 const clean = (s, max = 200) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);
 // Descripción del canal (se muestra en la guía cuando no hay EPG): una o dos frases, hasta 300 letras
@@ -406,6 +414,33 @@ const actions = {
       .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, hdrs, vol, backups, id).run();
     memo.at = 0;
     return { ok: true, warning };
+  },
+
+  // Volumen parejo (11-11): una app midió cuánto suena un enlace del canal (LUFS) y lo comparte con todos los equipos.
+  // La clave debe ser la de un enlace del canal (principal o respaldo). Se promedia con lo que ya había (otros equipos)
+  // y solo se escribe si cambia 0,5 LU o más (REGLA 1: la app manda cada enlace a lo más 1 vez cada 6 h). 0–1 escritura
+  async loud(c, body) {
+    const id = Number(body.id);
+    const key = String(body.key || '');
+    const lufs = Number(body.lufs);
+    if (!/^-?[0-9a-f]{1,8}$/.test(key)) throw new Error('Clave inválida');
+    if (!Number.isFinite(lufs) || lufs < -70 || lufs > 0) throw new Error('Volumen fuera de rango');
+    const cur = (await channels(c)).find((r) => r.id === id);
+    if (!cur) throw new Error('Ese canal ya no existe');
+    const urls = [cur.url, ...((safeJson(cur.backups) || []).map((b) => b && b.url).filter(Boolean))];
+    if (!urls.some((u) => javaHashHex(u) === key)) throw new Error('Ese enlace no es de este canal');
+    const map = safeJson(cur.loud) || {};
+    const old = Number(map[key]);
+    const val = Math.round((Number.isFinite(old) ? (old + lufs) / 2 : lufs) * 10) / 10;
+    if (Number.isFinite(old) && Math.abs(val - old) < 0.5) return { ok: true, lufs: old, changed: false };
+    // Solo las claves de enlaces que siguen en el canal (si se cambió un enlace, la medida vieja se descarta)
+    const keep = {};
+    for (const u of urls) { const k = javaHashHex(u); if (map[k] !== undefined) keep[k] = map[k]; }
+    keep[key] = val;
+    const json = JSON.stringify(keep);
+    await c.db.prepare('UPDATE live_channels SET loud = ? WHERE id = ?').bind(json, id).run();
+    cur.loud = json; // la lista en memoria ya lo trae (sin volver a leer D1)
+    return { ok: true, lufs: val, changed: true };
   },
 
   // Imagen de fondo del canal: llega ya achicada por el navegador (data:image/jpeg;base64,…). Tope 400 KB

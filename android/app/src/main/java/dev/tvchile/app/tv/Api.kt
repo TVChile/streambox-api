@@ -132,6 +132,8 @@ object Api {
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("url").isEmpty()) return@mapNotNull null
+            // Volumen medido de cada enlace del canal, compartido por todos los equipos (volumen parejo, 11-11)
+            LiveLevel.seed(o.optInt("id"), o.optJSONObject("loud"))
             // image: imagen de fondo subida desde /tv (dirección de la API con versión; se baja una vez y queda en caché)
             Channel(o.optInt("id"), o.optString("name"), o.optString("category").ifEmpty { "General" }, o.optString("url"), o.optString("logo").ifEmpty { null },
                 o.optString("image").takeIf { it.isNotEmpty() && it != "null" }?.let { url(it) },
@@ -203,6 +205,14 @@ object Api {
         }
         Unit
     }
+
+    // Volumen parejo (11-11): este equipo ya midió cuánto suena un enlace del canal; se comparte para que los demás
+    // equipos lo usen desde el primer segundo. 1 petición por enlace a lo más cada 6 h (LiveLevel decide); en silencio.
+    // Devuelve el valor que quedó en el servidor (promediado con otros equipos) o null si falló
+    fun reportLoud(id: Int, hex: String, lufs: Double): Double? = runCatching {
+        val body = JSONObject().put("action", "loud").put("id", id).put("key", hex).put("lufs", Math.round(lufs * 10) / 10.0).toString()
+        JSONObject(post(url("/v1/tv"), body)).optDouble("lufs").takeIf { !it.isNaN() }
+    }.getOrNull()
 
     private fun post(u: String, body: String): String {
         val c = URL(u).openConnection() as HttpURLConnection

@@ -22,7 +22,12 @@ import kotlin.math.sqrt
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class LiveLevelTest {
-    @Before fun limpiar() { LiveLevel.enabled = true; LiveLevel.clear() }
+    private val enviados = java.util.concurrent.CopyOnWriteArrayList<Triple<Int, String, Double>>()
+    @Before fun limpiar() {
+        LiveLevel.enabled = true; LiveLevel.clear(); enviados.clear()
+        LiveLevel.reporter = { id, hex, l -> enviados.add(Triple(id, hex, l)); l }
+    }
+    private fun esperarEnvios(n: Int) { val t = System.currentTimeMillis() + 3000; while (enviados.size < n && System.currentTimeMillis() < t) Thread.sleep(20) }
 
     // Tono de 1 kHz en estéreo a `dbfs` (pico), `secs` segundos, en trozos de 20 ms como el reproductor.
     // Devuelve el nivel (RMS, dBFS) de lo que sale en el último segundo
@@ -94,5 +99,40 @@ class LiveLevelTest {
     @Test fun topes() {
         assertEquals(3.0f, LiveLevel.gainFor(-60.0), 0.01f) // muy bajo: hasta 300 %
         assertEquals(0.251f, LiveLevel.gainFor(10.0), 0.01f) // muy fuerte: hasta 25 %
+    }
+
+    // Compartido (11-11, «no debe solo guardarse en el equipo»): lo que midió otro equipo se usa desde el primer trozo
+    @Test fun usaLaMedidaCompartidaDesdeElInicio() {
+        LiveLevel.seed(8, org.json.JSONObject().put("abc", -8.0))
+        val out = tocar(nuevo("8:abc", 100), -8.0, 1.0)
+        assertTrue("salió a $out", out < -15.0)
+        assertEquals(-8.0, LiveLevel.shared("8:abc")!!, 0.01)
+    }
+
+    @Test fun mandaSuMedidaTras60s() {
+        tocar(nuevo("9:def"), -12.0, 59.0)
+        assertEquals(0, enviados.size)
+        tocar(nuevo("9:def"), -12.0, 3.0)
+        esperarEnvios(1)
+        assertEquals(1, enviados.size)
+        assertEquals(9, enviados[0].first); assertEquals("def", enviados[0].second)
+        assertEquals(-12.0, enviados[0].third, 0.5)
+        // No vuelve a mandar en las próximas 6 h aunque siga sonando
+        tocar(nuevo("9:def"), -12.0, 65.0)
+        Thread.sleep(200)
+        assertEquals(1, enviados.size)
+    }
+
+    @Test fun noMandaSiCoincideConLaCompartida() {
+        LiveLevel.seed(10, org.json.JSONObject().put("aaa", -12.2))
+        tocar(nuevo("10:aaa"), -12.0, 62.0)
+        Thread.sleep(200)
+        assertEquals(0, enviados.size)
+    }
+
+    @Test fun laListaQuitaMedidasViejas() {
+        LiveLevel.seed(11, org.json.JSONObject().put("x1", -20.0).put("x2", -22.0))
+        LiveLevel.seed(11, org.json.JSONObject().put("x2", -21.0))
+        assertNull(LiveLevel.shared("11:x1")); assertEquals(-21.0, LiveLevel.shared("11:x2")!!, 0.01)
     }
 }

@@ -503,3 +503,8 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - Por eso lo hace la app (`tv/LiveLevel.kt` + `LiveGain`): mide cada canal en el equipo y lo lleva a −18 LUFS. Ver CLAUDE.md («Volumen parejo»). El volumen de `/tv` queda para los primeros 10 s de un canal no medido o con la opción apagada; los valores que ya había (40–60 % en Claro, 145 % el Chavo) no se tocaron.
 - Probado: `LiveLevelTest` (mide un tono como ffmpeg ±0,3 dB, uno fuerte y uno bajo quedan iguales, recuerda el canal, ignora el silencio, apagado no toca nada) + las 52 pruebas de siempre. Falta que el usuario lo escuche en la TV: si queda todo muy bajo o muy alto, se cambia `TARGET`.
 - Consumo: 0 peticiones, 0 lecturas/escrituras de D1. En el equipo: un filtro sobre el sonido ya decodificado (poco CPU) y una escritura local cada ~12 s.
+
+### 11-11 (7): el volumen medido se comparte (app 1.9.140)
+
+- Pedido del usuario: «no debe solo guardarse en el equipo». Ahora la medida va a la API y todos los equipos la usan (ver CLAUDE.md, «Volumen parejo»). Migración `0022` (columna `loud`), acción `loud` de `POST /v1/tv`, campo `loud` de `/v1/live`. Probado en local con `wrangler dev` (guarda, promedia, no escribe si cambia < 0,5 LU, rechaza enlaces ajenos al canal) y con `LiveLevelTest` (56 pruebas bien).
+- Se sembraron desde la sesión las 19 medidas que sí se pudieron sacar (ver 11-11 (6)), así esos canales ya salen parejos sin esperar a que un equipo los mida.
