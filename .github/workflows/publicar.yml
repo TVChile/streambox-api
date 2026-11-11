@@ -108,7 +108,11 @@ jobs:
       - name: Lector de texto para la guía (ffmpeg + Tesseract)
         if: steps.cambios.outputs.web
         continue-on-error: true
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-spa
+        # Tope de 4 min (11-11): el servidor de paquetes de Ubuntu se colgó y la instalación se comió los 15 min del
+        # trabajo, así que se cancelaba todo y la web/guía no se publicaba. Si se pasa, se sigue sin ffmpeg (la guía
+        # usa la última lectura guardada y no revisa imágenes de relleno en esa vuelta)
+        timeout-minutes: 4
+        run: sudo apt-get update -qq -o Acquire::Retries=2 -o Acquire::http::Timeout=20 && sudo apt-get install -y -qq --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-spa
 
       - name: Publicar la web
         if: steps.cambios.outputs.web
