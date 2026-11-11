@@ -16,6 +16,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { dropPlaceholders } from './placeholders.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -252,6 +253,7 @@ export async function buildEpg() {
   }
 
   // 2) Un archivo por canal: la fuente principal + lo que completan las de respaldo
+  const files = new Map(); // id → contenido de <id>.json
   for (const [id, entries] of byId) {
     const ordered = applyPrimary(cfg.primary, id, entries);
     const { ch, sources, filled } = mergeChannel(ordered, !!cfg.primary?.[id]);
@@ -265,10 +267,7 @@ export async function buildEpg() {
     const match = cfg.match[id] || {};
     // tvg-ids: los de channels.json o, si no hay, los de todas las fuentes del canal juntos (sin repetir)
     const tvgId = match.tvgId || [...new Set(entries.flatMap((e) => e.ch.tvgId || []))];
-    writeFileSync(
-      join(outDir, `${id}.json`),
-      JSON.stringify({ id, name: ch.name, source: sources[0], sources, tz: ch.tz, updated, grid }),
-    );
+    files.set(id, { id, name: ch.name, source: sources[0], sources, tz: ch.tz, updated, grid }); // se escribe después
     channelsOut.push({
       id,
       name: ch.name,
@@ -297,6 +296,9 @@ export async function buildEpg() {
   // no le agrega descargas a la app. Un canal recién conectado entra en el próximo refresco (2 al día).
   const used = await usedIds(channelsOut, indexPath);
   const inApp = channelsOut.filter((c) => cfg.match[c.id] || used.has(c.id));
+  // Sin imágenes de relleno (fondo oscuro con un logo, 11-11) en los canales que usa la app
+  await dropPlaceholders(inApp.map((c) => files.get(c.id).grid), outDir);
+  for (const [id, f] of files) writeFileSync(join(outDir, `${id}.json`), JSON.stringify(f));
   writeFileSync(join(outDir, 'all.json'), JSON.stringify({ updated, sources: okSources, channels: channelsOut.map((c) => ({ ...c, inApp: inApp.includes(c) })) }));
   writeFileSync(indexPath, JSON.stringify({ updated, sources: okSources, channels: inApp }));
   console.log(`[epg] escrito index.json con ${inApp.length} canal(es) para la app y all.json con ${channelsOut.length} en ${outDir}`);
