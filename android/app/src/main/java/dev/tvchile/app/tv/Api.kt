@@ -148,7 +148,7 @@ object Api {
                 // logo blanco (PNG subido en /tv): arriba de la guía, al lado de "ESTÁS VIENDO" (dirección de la API con versión)
                 o.optString("whiteLogo").takeIf { it.isNotEmpty() && it != "null" }?.let { url(it) },
                 // tamaño del logo blanco en % del normal (se elige por canal en /tv; 50 a 200)
-                o.optInt("whiteLogoScale", 100).coerceIn(50, 200),
+                o.optInt("whiteLogoScale", 100).coerceIn(25, 200),
                 // cabeceras del video del canal (Referer, Origin, User-Agent…), si las tiene
                 o.optJSONObject("headers"),
                 // volumen del canal en % (25 a 300; se elige por canal en /tv)

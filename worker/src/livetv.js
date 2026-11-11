@@ -96,8 +96,8 @@ export async function liveImage(c, id, ver = 0, kind = 'img') {
   return new Response(img.bin, { headers: { 'Content-Type': img.type, 'Cache-Control': exact ? 'public, max-age=31536000, immutable' : 'no-cache', 'Access-Control-Allow-Origin': '*' } });
 }
 
-// Tamaño del logo blanco: porcentaje entero de 50 a 200 (100 = normal)
-const wlScale = (v, def = 100) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(200, Math.max(50, n)) : def; };
+// Tamaño del logo blanco: porcentaje entero de 25 a 200 (25 desde la 1.9.132: los logos muy anchos necesitan menos de 50) (100 = normal)
+const wlScale = (v, def = 100) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(200, Math.max(25, n)) : def; };
 // Volumen del canal: porcentaje entero de 25 a 300 (100 = normal)
 const volPct = (v, def = 100) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(300, Math.max(25, n)) : def; };
 const clean = (s, max = 200) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max);

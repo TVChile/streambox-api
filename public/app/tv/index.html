@@ -130,7 +130,7 @@
       </div>
       <div id="cWlScaleBox">
       <label>Tamaño del logo blanco en la app: <b data-wlpct>100 %</b> <span style="color:var(--muted)">(cada logo es distinto: ajústalo hasta que se vea bien al lado de «ESTÁS VIENDO»)</span></label>
-      <input type="range" min="50" max="200" step="5" value="100" data-wlscale style="padding:0;border:0;background:none;accent-color:var(--accent)">
+      <input type="range" min="25" max="200" step="5" value="100" data-wlscale style="padding:0;border:0;background:none;accent-color:var(--accent)">
       <div class="wlhero" data-wlhero hidden><img data-wlimg alt=""><span>ESTÁS VIENDO</span></div>
       </div>
       <div class="row" style="margin-top:12px"><button id="addBtn">Agregar</button></div>
@@ -232,7 +232,7 @@ function wireVol(root, initial) {
 }
 
 // ---------- Logos blancos (pedido del usuario, 07-11) ----------
-// Tamaño del logo blanco (50–200 % del normal, que es 34 dp de alto en la TV) con vista previa: el logo al lado de
+// Tamaño del logo blanco (25–200 % del normal, que es 34 dp de alto en la TV) con vista previa: el logo al lado de
 // «ESTÁS VIENDO» en las mismas proporciones que arriba de la guía de la TV (1 dp = 1,4 px aquí)
 function wireScale(root, initial, getSrc) {
   const range = root.querySelector('[data-wlscale]'), pct = root.querySelector('[data-wlpct]');
@@ -443,7 +443,7 @@ function editor(c) {
       <button class="danger" data-act="nowl" style="padding:8px 14px" ${c.whiteLogo ? '' : 'hidden'}>Quitar logo blanco</button>
     </div>
     <label>Tamaño del logo blanco en la app: <b data-wlpct>100 %</b> <span style="color:var(--muted)">(cada logo es distinto: ajústalo hasta que se vea bien al lado de «ESTÁS VIENDO»)</span></label>
-      <input type="range" min="50" max="200" step="5" value="100" data-wlscale style="padding:0;border:0;background:none;accent-color:var(--accent)">
+      <input type="range" min="25" max="200" step="5" value="100" data-wlscale style="padding:0;border:0;background:none;accent-color:var(--accent)">
       <div class="wlhero" data-wlhero hidden><img data-wlimg alt=""><span>ESTÁS VIENDO</span></div>
     <div class="row" style="margin-top:14px"><button data-act="save">Guardar cambios</button><button class="ghost" data-act="cancel">Cancelar</button></div>
     <div class="msg"></div>`;
