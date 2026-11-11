@@ -43,7 +43,7 @@ object TvSidebar {
             Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section != Section.SEARCH) goSection(a, Intent(a, SearchActivity::class.java)) },
             Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section != Section.LIVE) goLive(a) },
             Item(R.drawable.ic_tv_catalog, "Catálogo", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goSection(a, catalogIntent(a)) },
-            Item(R.drawable.ic_tv_settings, "Configuración", Section.NONE) { dev.tvchile.app.Device.showPicker(a) },
+            Item(R.drawable.ic_tv_settings, "Configuración", Section.NONE) { dev.tvchile.app.Device.showSettings(a) },
         )
         var activeRow: View? = null
         for (item in items) {

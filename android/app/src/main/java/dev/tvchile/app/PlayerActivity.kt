@@ -146,6 +146,10 @@ class PlayerActivity : ComponentActivity() {
     private var skip = 0 // opciones que se saltan sin pedirlas (Nuve+ no lo tiene: tampoco su cuenta de respaldo)
     private var autoEpisodes = 0 // episodios seguidos que empezaron solos, sin tocar nada
     private var link: Link? = null
+    // De qué fuente sale el video (lo dice la API: "VidRift", "Nuve+"…); se avisa una vez al empezar a verse
+    @Volatile private var pendingSource: String? = null
+    private var source: String? = null
+    private var sourceShown = true
     private var position = 0L
     private var reconnects = 0
     @Volatile private var megaFresh = false
@@ -374,6 +378,8 @@ class PlayerActivity : ComponentActivity() {
         // vr=1: y sacar VidRift (audio dual latino + inglés) desde el teléfono (VidRift.kt)
         val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1")
         if (Torrent.supported) q.append("&pf=1")
+        // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
+        if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
         // Pantalla 4K: los códecs que el equipo decodifica en 4K (sin esto la API nunca elige 4K)
         if (maxq >= 2160) uhdCodecs().takeIf { it.isNotEmpty() }?.let { q.append("&uhd=").append(it) }
         req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(URLEncoder.encode(it, "UTF-8")) }
@@ -383,6 +389,7 @@ class PlayerActivity : ComponentActivity() {
         val r = JSONObject(body)
         if (code != 200) throw ApiError(code, r.optJSONObject("error")?.optString("code"), r.optJSONObject("error")?.optString("message") ?: "Error $code")
         alternatives = r.optInt("remaining", 0)
+        pendingSource = r.optString("source").ifEmpty { null }
         val headers = mutableMapOf<String, String>()
         r.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.getString(k) } }
         // NetMirror: se saca aquí, desde el teléfono (su pase no se da a servidores). La 1.ª vez el pase tarda ~40 s
@@ -522,6 +529,9 @@ class PlayerActivity : ComponentActivity() {
 
     private fun play(l: Link) {
         link = l
+        source = pendingSource
+        pendingSource = null
+        sourceShown = false
         // Fuera de la app (llegó un reintento mientras tanto): no suena de fondo; empieza al volver (onStart)
         if (!started) {
             resumeOnStart = true
@@ -592,6 +602,8 @@ class PlayerActivity : ComponentActivity() {
                         resumed = false
                         if (p.currentPosition > 3000) reconnects = 0
                         link?.nuve?.let { Nuve.recovered(prefs, it) }
+                        // Al empezar a verse: de qué fuente sale (una vez por enlace; no en los canales en vivo)
+                        if (!sourceShown) { sourceShown = true; source?.let { toast("Fuente: $it") } }
                     }
                     Player.STATE_BUFFERING -> {
                         showStatus("")

@@ -331,9 +331,10 @@ async function route(req, c) {
     // pf=1: la app de Android sabe reproducir torrents de Peerflix desde el teléfono (Torrent.kt)
     // nv=1: la app le pide los enlaces a Nuve+ desde la casa (Nuve.kt); sin nv=1 (la web) no hay Nuve+
     // vr=1: la app de Android saca VidRift (audio dual) desde el teléfono (VidRift.kt)
+    // vrfirst=1: ese equipo pidió probar VidRift antes que Nuve+ (Configuración de la app)
     // tp=1: el cliente sabe abrir TONPlayer (hoy ninguno: la app y la web mandaban np=1 y recibían un TONPlayer que no
     // sabían abrir, y ese intento fallaba siempre)
-    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', tp: q.get('tp') === '1', attempt: Number(q.get('attempt')) || 0, disabled });
+    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', tp: q.get('tp') === '1', attempt: Number(q.get('attempt')) || 0, disabled });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);

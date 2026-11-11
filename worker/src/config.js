@@ -115,6 +115,9 @@ export function getConfig(env) {
     // VidRift (vidrift.js): m3u8 con audio dual (latino + inglés), lo saca la app de Android. "0" la apaga.
     vidriftEnabled: (env.VIDRIFT_ENABLED ?? '1') !== '0',
     vidriftUrl: String(env.VIDRIFT_URL || 'https://embed.vidrift.net').replace(/\/$/, ''),
+    // "1": VidRift va ANTES que Nuve+ para todos (prueba, pedido del usuario 11-11). Cada equipo también puede pedirlo
+    // con vrfirst=1 (Configuración → "Probar VidRift primero")
+    vidriftFirst: env.VIDRIFT_FIRST === '1',
     vidriftParent: String(env.VIDRIFT_PARENT || 'https://7movies.ac').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.
     peerflixEnabled: (env.PEERFLIX_ENABLED ?? '1') !== '0',

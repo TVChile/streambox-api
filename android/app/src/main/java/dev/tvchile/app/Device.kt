@@ -21,6 +21,26 @@ object Device {
         return false
     }
 
+    // Configuración (menú lateral de la TV y barra inferior del celular): el dispositivo y la prueba de VidRift
+    fun showSettings(a: Activity) {
+        val player = a.getSharedPreferences("player", Context.MODE_PRIVATE)
+        val vr = player.getBoolean("vrFirst", false)
+        val opciones = arrayOf("📺  ¿En qué dispositivo estás?", "🎬  Probar VidRift primero: " + if (vr) "SÍ (tocar para apagar)" else "NO (tocar para encender)")
+        AlertDialog.Builder(a)
+            .setTitle("Configuración")
+            .setItems(opciones) { _, which ->
+                if (which == 0) showPicker(a)
+                else {
+                    // Solo en este equipo: las películas y series se piden primero a VidRift (audio latino + inglés);
+                    // si no lo tiene en latino, sigue con Nuve+ como siempre
+                    player.edit().putBoolean("vrFirst", !vr).apply()
+                    android.widget.Toast.makeText(a, if (!vr) "Listo: VidRift va primero en este equipo" else "Listo: VidRift vuelve a su lugar", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Cerrar", null)
+            .show()
+    }
+
     fun showPicker(a: Activity) {
         val opciones = arrayOf("📺  TV", "📱  Celular o tablet", "💻  Computador")
         AlertDialog.Builder(a)

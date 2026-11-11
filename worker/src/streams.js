@@ -364,7 +364,7 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
 // attempt=N salta los N primeros (la app lo usa si el anterior no se pudo reproducir).
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, tp, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, tp, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
@@ -411,7 +411,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // Nuve+ sigue yendo primero. Además, un título propio ya no gasta una reproducción de Nuve+ (REGLA 1 y 4).
     // VidRift (audio dual latino + inglés, pedido del usuario 11-11) va justo después: antes que las fuentes de un solo
     // idioma. Si no trae latino, la app pasa sola a la siguiente (attempt+1)
-    const usable = [...ranked.filter((s) => s.mine), ...ranked.filter((s) => s.nuve), ...ranked.filter((s) => s.vrExtract), ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract)];
+    // Para probarlo (VIDRIFT_FIRST o vrfirst=1 del equipo) VidRift va antes que Nuve+; si no trae latino, la app sigue con Nuve+
+    const vrAhead = vrfirst || c.cfg.vidriftFirst;
+    const nuveItems = ranked.filter((s) => s.nuve);
+    const vrList = ranked.filter((s) => s.vrExtract);
+    const usable = [...ranked.filter((s) => s.mine), ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract)];
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/VidRift/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
@@ -420,6 +424,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       const media = chosen.check?.media || null;
       return {
         url: chosen.check?.finalUrl || chosen.stream.url,
+        // Nombre de la fuente, para que la app muestre de dónde sale el video ("Fuente: VidRift")
+        source: chosen.pool?.name || null,
         headers: chosen.stream.behaviorHints?.proxyHeaders?.request || chosen.headers || null,
         quality: chosen.info.quality ? `${chosen.info.quality}p` : null,
         codec: media?.video?.codec || chosen.info.codec,

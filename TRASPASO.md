@@ -457,3 +457,11 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - Arreglo de paso: TONPlayer se ofrecía a la app y a la web (`np=1`) pero ninguna sabe abrirlo (no hay código para `tonplayer` en el play): ese intento fallaba siempre. Ahora solo va con `tp=1` (ningún cliente lo manda todavía).
 - Consumo: Worker 0 subpeticiones a VidRift, 0 escrituras (salvo la caché del TMDB la 1.ª vez por título, la misma de NasriPlay); 0 reproducciones de cuentas. En el teléfono: 3 peticiones por play (boot + 2 listas), hasta 7 más solo si los maestros no traen latino.
 
+### 11-11 (2): probar VidRift (app 1.9.136)
+
+- Pedido del usuario: saber qué títulos salen con VidRift para probarlo. En la app Nuve+ iba primero en TODO (no se sabe de antemano qué tiene), así que VidRift casi nunca entraba.
+- **Prueba general, sin APK:** `VIDRIFT_FIRST = "1"` en `wrangler.toml` pone VidRift antes que Nuve+ para todos (Mi fuente sigue primero). **Pendiente: volver a `"0"` cuando el usuario termine de probar.**
+- **Por equipo (APK 1.9.136):** Configuración ahora abre un menú (`Device.showSettings`): «¿En qué dispositivo estás?» y «Probar VidRift primero: SÍ/NO» (SharedPreferences `player`, `vrFirst`; la app manda `vrfirst=1`).
+- **Aviso de la fuente:** el play devuelve `source` (nombre de la fuente) y el reproductor muestra «Fuente: VidRift» (o Nuve+, DeepFlix…) una vez, cuando el video empieza a verse. En vivo no.
+- Consumo: 0 peticiones nuevas; con VidRift primero se ahorran reproducciones de Nuve+ en lo que VidRift tiene en latino.
+
