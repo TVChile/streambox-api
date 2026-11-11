@@ -14,11 +14,12 @@
     <!-- Pantalla de carga al cambiar de canal (1.9.133, pedido del usuario con un video de referencia: «se ve premium»):
          de fondo la imagen del programa que está al aire (oscurecida), al centro el logo blanco del canal latiendo (como en las películas).
          Se desvanece al salir la primera imagen del canal. -->
+    <!-- Lo menos de recursos posible: el fondo ya viene desenfocado y oscurecido en una imagen diminuta (128x72) que el
+         equipo estira; sin capa negra encima ni fondo propio (una sola capa a pantalla completa) -->
     <FrameLayout android:id="@+id/loadCard" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:background="#000000" android:visibility="gone" android:focusable="false">
+        android:visibility="gone" android:focusable="false">
         <ImageView android:id="@+id/loadArt" android:layout_width="match_parent" android:layout_height="match_parent"
             android:scaleType="centerCrop" android:contentDescription="@null"/>
-        <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="#B3000000"/>
         <!-- Sin ruedita (pedido del usuario): el logo es la carga, latiendo como en las películas; detrás, una copia tenue -->
         <FrameLayout android:id="@+id/loadPulse" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center">
             <ImageView android:id="@+id/loadLogoBack" android:layout_width="wrap_content" android:layout_height="68dp" android:alpha="0.2"

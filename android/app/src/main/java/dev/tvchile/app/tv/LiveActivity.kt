@@ -740,10 +740,29 @@ class LiveActivity : FragmentActivity() {
 
     private fun paintLoadArt(ch: Api.Channel) {
         val art = findViewById<ImageView>(R.id.loadArt)
-        val bmp = listOfNotNull(Epg.slotFor(ch)?.now?.image, ch.image).firstNotNullOfOrNull { if (EpgArt.failed(it)) null else EpgArt.get(it) }
+        // Ya preparado en segundo plano (prepareLoadCards): aquí solo se pone; si justo no está, se hace al momento (~1 ms)
+        val bmp = loadArtUrls(ch).firstNotNullOfOrNull { u -> loadBlur.get(u) ?: EpgArt.tiny(u)?.let { blurDark(it) }?.also { loadBlur.put(u, it) } }
         if (bmp != null) { art.background = null; art.setImageBitmap(bmp) }
-        else { art.setImageDrawable(null); art.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt())) }
+        else {
+            art.setImageDrawable(null)
+            art.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(darken(colorFor(ch)), 0xFF000000.toInt()))
+        }
     }
+
+    // Fondo de la pantalla de carga: desenfocado y oscurecido 80 % de una vez, en una imagen de 128x72 (≈18 KB) que el
+    // equipo estira. Se hace 1 vez por imagen (se guardan las últimas 8); nada se recalcula mientras se ve.
+    private val loadBlur = android.util.LruCache<String, android.graphics.Bitmap>(160) // ≈18 KB c/u: todos los canales
+    private fun loadArtUrls(ch: Api.Channel) = listOfNotNull(Epg.slotFor(ch)?.now?.image, ch.image).filter { !EpgArt.failed(it) }
+    private fun blurDark(src: android.graphics.Bitmap): android.graphics.Bitmap {
+        val tiny = android.graphics.Bitmap.createScaledBitmap(src, 32, 18, true)
+        src.recycle()
+        val out = android.graphics.Bitmap.createScaledBitmap(tiny, 128, 72, true)
+        tiny.recycle()
+        val o = if (out.isMutable) out else out.copy(android.graphics.Bitmap.Config.RGB_565, true).also { out.recycle() }
+        android.graphics.Canvas(o).drawColor(0xCC000000.toInt())
+        return o
+    }
+    private fun darken(c: Int) = android.graphics.Color.rgb(android.graphics.Color.red(c) / 5, android.graphics.Color.green(c) / 5, android.graphics.Color.blue(c) / 5)
 
     private fun showLoadCard(ch: Api.Channel) {
         loadFor = ch.id
@@ -753,7 +772,7 @@ class LiveActivity : FragmentActivity() {
         val name = findViewById<TextView>(R.id.loadName)
         if (ch.whiteLogo != null) {
             // El doble del tamaño de arriba de la guía, con el tamaño elegido para ese canal en /tv
-            val h = dp(68 * ch.whiteLogoScale / 100); val w = dp(400 * ch.whiteLogoScale / 100)
+            val (w, h) = loadLogoSize(ch)
             for (v in listOf(logo, back)) {
                 if (v.layoutParams.height != h) v.layoutParams = v.layoutParams.apply { height = h }
                 v.maxWidth = w; v.visibility = View.VISIBLE
@@ -768,12 +787,36 @@ class LiveActivity : FragmentActivity() {
         startLoadPulse()
     }
 
+    private fun loadLogoSize(ch: Api.Channel) = dp(400 * ch.whiteLogoScale / 100) to dp(68 * ch.whiteLogoScale / 100)
+
+    // Para que al hacer zapping la pantalla de carga salga en el mismo cuadro: el fondo (desenfocado y oscuro) y el
+    // logo al tamaño de la carga de TODOS los canales se dejan listos en segundo plano al llegar la lista, la guía y
+    // las imágenes nuevas (cada minuto). Solo se calcula lo que falta; memoria total ≈ 2–3 MB.
+    private fun prepareLoadCards() {
+        val chans = all.toList(); if (chans.isEmpty()) return
+        val app = applicationContext
+        val jobs = chans.map { ch -> Triple(ch, loadArtUrls(ch).firstOrNull(), loadLogoSize(ch)) }
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            for ((ch, url, size) in jobs) {
+                if (url != null && loadBlur.get(url) == null) EpgArt.tiny(url)?.let { loadBlur.put(url, blurDark(it)) }
+                if (ch.whiteLogo != null) WhiteLogos.prepare(app, ch, size.first, size.second)
+            }
+        }
+    }
+
+    private fun stopLoadPulse() {
+        loadPulse?.cancel(); loadPulse = null
+        listOf(R.id.loadLogo, R.id.loadName).forEach { findViewById<View>(it).setLayerType(View.LAYER_TYPE_NONE, null) }
+    }
+
     // Latido de las películas (PlayerActivity, de Stremio): 2 s, opacidad 0,4 → 1 → 0,4 y tamaño 1 → 1,05 → 1
     private var loadPulse: android.animation.ValueAnimator? = null
     private fun startLoadPulse() {
         if (loadPulse?.isRunning == true) return
         val box = findViewById<View>(R.id.loadPulse)
         val front = listOf(findViewById<View>(R.id.loadLogo), findViewById<View>(R.id.loadName))
+        // Capa propia en la GPU: el latido solo cambia transparencia y tamaño, el logo no se vuelve a dibujar
+        front.forEach { it.setLayerType(View.LAYER_TYPE_HARDWARE, null) }
         loadPulse = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 2000; repeatCount = android.animation.ValueAnimator.INFINITE
             interpolator = android.view.animation.LinearInterpolator()
@@ -791,7 +834,7 @@ class LiveActivity : FragmentActivity() {
         loadFor = null
         if (loadCard.visibility != View.VISIBLE) return
         loadCard.animate().cancel()
-        loadCard.animate().alpha(0f).setDuration(250).withEndAction { if (loadFor == null) { loadCard.visibility = View.GONE; loadPulse?.cancel() } }.start()
+        loadCard.animate().alpha(0f).setDuration(250).withEndAction { if (loadFor == null) { loadCard.visibility = View.GONE; stopLoadPulse() } }.start()
     }
 
     // Repinta las filas visibles (barritas en el canal que suena) sin rearmar la lista (no pierde el foco)
@@ -1322,6 +1365,7 @@ class LiveActivity : FragmentActivity() {
         for (ch in all) { val s = Epg.slotFor(ch); s?.now?.image?.let { urls.add(it) }; ch.image?.let { urls.add(it) } }
         for (ch in all) Epg.slotFor(ch)?.next?.image?.let { urls.add(it) }
         EpgArt.prefetch(this, urls)
+        prepareLoadCards()
     }
 
     private fun paintHero(ch: Api.Channel, idx: Int) {

@@ -86,6 +86,10 @@ object WhiteLogos {
         }
     }
 
+    // Deja listo (en segundo plano) el logo ya guardado al tamaño de una vista que aún no existe: al mostrarlo sale sin
+    // calcular nada (pantalla de carga al hacer zapping)
+    fun prepare(ctx: Context, ch: Api.Channel, maxW: Int, maxH: Int) { cached(ctx, ch)?.let { sized(ch, it, maxW, maxH) } }
+
     // Achicado una sola vez por tamaño (queda en memoria junto al original)
     private fun sized(ch: Api.Channel, b: Bitmap, maxW: Int, maxH: Int): Bitmap {
         if (maxH <= 0) return b

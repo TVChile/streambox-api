@@ -81,6 +81,14 @@ object EpgArt {
     }
 
     fun has(url: String) = get(url) != null
+
+    // Versión mínima (1/8 del tamaño) leída directo del JPEG guardado, SIN pasar por la memoria de las imágenes
+    // grandes (así preparar el fondo de la pantalla de carga de todos los canales no desplaza a las del recuadro)
+    fun tiny(url: String): Bitmap? {
+        val k = key(url)
+        val b = bytes.get(k) ?: dir?.let { d -> File(d, "$k.jpg").takeIf { it.exists() }?.let { f -> try { f.readBytes() } catch (_: Exception) { null } } } ?: return null
+        return BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = 8; inPreferredConfig = Bitmap.Config.RGB_565 })
+    }
     // Falló hace poco (404, no es imagen…): se salta y se usa la siguiente (o el logo)
     fun failed(url: String) = (failed[url] ?: 0L) > System.currentTimeMillis() - RETRY_MS
 
