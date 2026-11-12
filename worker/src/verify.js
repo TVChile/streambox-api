@@ -22,7 +22,6 @@ import { describe, permanentUrl, saveLink } from './streams.js';
 import { videoapiHas } from './videoapi.js';
 import { netmirrorCheck } from './netmirror.js';
 import { mifuenteCheck } from './mifuente.js';
-import { gnulaCheck } from './gnula.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
@@ -252,12 +251,7 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   const nm = await netmirrorCheck(c, type, id);
   if (nm === 1) return 1;
   if (nm === null) why.push('netmirror: no se sabe');
-  // GnulaHD (solo latino), igual: solo si nadie más lo confirmó (4-6 subpeticiones la 1.ª vez; 0 si ya se sabe que
-  // no lo tiene, por la caché de 3 días)
-  const gn = await gnulaCheck(c, type, id);
-  if (gn === 1) return 1;
-  if (gn === null) why.push('gnula: no se sabe');
-  return nm === null || gn === null || checks.some((x) => x.value === null) ? null : 0;
+  return nm === null || checks.some((x) => x.value === null) ? null : 0;
 }
 
 // Verifica hasta BATCH títulos en esta invocación y guarda el resultado

@@ -110,10 +110,10 @@ VIDRIFT_PARENT = "https://7movies.ac"
 # latino, la app pasa sola a Nuve+. Volver a "0" cuando termine la prueba (la opción por equipo queda en la app).
 VIDRIFT_FIRST = "1"
 
-# GnulaHD (gnula.js, 12-11, pedido del usuario): películas, series y anime en LATINO hasta 1080p, sin cuenta. Solo
-# cuenta el latino. El Worker la verifica (aporta títulos al catálogo); al reproducir, la app nueva (gn=1) saca el
-# enlace de Vidara (1080p, va atado a la IP del equipo) o Savefiles; la app vieja recibe el de Savefiles (720p) ya
-# sacado. La web no la usa. Si cambian de dominio (ww3 → ww4…), se cambia aquí (sin APK nueva). "0" la apaga.
+# GnulaHD (gnula.js, 12-11, pedido del usuario): películas, series y anime en LATINO hasta 1080p, sin cuenta. A los
+# servidores de Cloudflare no les muestra el sitio, así que el Worker no le pide nada: la app de Android (gn=1) busca
+# el título y saca el enlace desde la casa al tocar Reproducir. Solo cuenta el latino. No agrega títulos al catálogo.
+# Si cambian de dominio (ww3 → ww4…), se cambia aquí (sin APK nueva). "0" la apaga.
 GNULA_ENABLED = "1"
 GNULA_URL = "https://ww3.gnulahd.nu"
 

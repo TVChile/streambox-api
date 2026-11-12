@@ -160,6 +160,7 @@ class PlayerActivity : ComponentActivity() {
     private var extractFailed = false // no se pudo sacar el enlace de videoapi.la (red): no es motivo para darlo por caído
     private var unsure = false // NetMirror no se pudo consultar (pase, red) en algún intento: no se da el título por caído
     private var nmBusy = false // NetMirror respondió "ocupado" (bloqueo temporal por muchas peticiones): no es caído
+    private var gnError: String? = null // por qué GnulaHD no dio el video (va a la API: gnerr, se ve en /v1/status)
     private var vrError: String? = null // por qué VidRift no dio el video (se avisa en pantalla y va a la API: vrerr)
     private var nmError: String? = null // por qué falló NetMirror (se muestra y va a la API en el siguiente pedido: registros)
     private var apiRetries = 0 // la API dijo "no hay enlace" (videoapi.la tardó): se reintenta antes de rendirse
@@ -389,6 +390,8 @@ class PlayerActivity : ComponentActivity() {
         nmError?.let { q.append("&nmerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         vrError?.let { q.append("&vrerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         vrError = null
+        gnError?.let { q.append("&gnerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
+        gnError = null
         val (code, body) = httpGet(apiUrl("play") + q)
         val r = JSONObject(body)
         if (code != 200) throw ApiError(code, r.optJSONObject("error")?.optString("code"), r.optJSONObject("error")?.optString("message") ?: "Error $code")
@@ -449,14 +452,17 @@ class PlayerActivity : ComponentActivity() {
             }
             return Link(v.url, true, v.headers, VidRift.UA)
         }
-        // GnulaHD: la API ya ubicó los servidores latinos; el enlace se saca aquí (el de Vidara lleva la IP del equipo)
+        // GnulaHD: se busca y se saca el enlace aquí, desde la casa (a los servidores GnulaHD no les muestra el sitio)
         r.optJSONObject("gnula")?.let { gn ->
             extractFailed = false
+            ui.post { showStatus("Buscando en GnulaHD (latino)…") }
             val v = try {
                 Gnula.resolve(gn)
             } catch (e: Gnula.NotFound) {
-                return null // no dio el video: la siguiente alternativa
+                gnError = "GnulaHD ${e.message}"
+                return null // no lo tiene en latino: la siguiente alternativa
             } catch (e: Exception) {
+                gnError = "GnulaHD falló: " + (e.message ?: e.javaClass.simpleName)
                 extractFailed = true
                 unsure = true
                 return null

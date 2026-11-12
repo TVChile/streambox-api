@@ -539,11 +539,12 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - `/tv`: «Hacer principal» en cada respaldo (y ▲ en el respaldo 1). Probado en un navegador contra `wrangler dev` local: cambia y guarda bien.
 - Consumo: 0 peticiones nuevas.
 
-### 12-11: GnulaHD, latino hasta 1080p (app 1.9.144)
+### 12-11: GnulaHD, latino hasta 1080p (app 1.9.144 → 1.9.145)
 
 - Pedido del usuario: «busca más fuentes, alta calidad, idealmente latino e inglés». Revisados repos de proveedores de Nuvio, Kino, CloudStream y addons de Stremio. Elegida **GnulaHD** (ww3.gnulahd.nu; código de referencia: `JuanDEVYT/GnulaHD_plugin`): responde sin protección contra bots, trae Latino/Subtitulado/Castellano por título, 1080p.
 - Descartadas: FlixLatam/Embed69 (desafío anti-bots en cada título), La.Movie y PlayHubMax (no respondieron), WebStreamr (abandonado), Primer Latino (de pago), y los clones de Cuevana/PelisPlus/SoloLatino (mismos servidores, varios con protección). Opciones legales pendientes de evaluar desde Chile: Pluto TV a la carta (m3u8 sin DRM, 720p, con avisos).
-- API: `worker/src/gnula.js`. Verificación en `verify.js` (después de NetMirror, solo si nadie más lo confirmó), candidato en `streams.js` (sin subpeticiones hasta que le toca: `gnulaResolve`), `/v1/status`, `GNULA_ENABLED`/`GNULA_URL`.
-- App: `Gnula.kt` (Vidara → Savefiles), `gn=1` en el play. Prueba `GnulaTest` (servidor local).
-- Probado: el módulo contra GnulaHD real UNA vez (Interestelar y Breaking Bad: encontrados, verificados, servidores 3x5; un título inexistente da «no lo tiene»), y el play y la verificación en `wrangler dev` local con TMDB simulado. **Falta verlo en el equipo** (que Vidara 1080p reproduzca desde la casa).
-- Consumo: ver la cabecera de `gnula.js`. Play: 0 subpeticiones si no lo tiene; si le toca, 1-2 (+2 para la app vieja). Verificación: 4-6 la 1.ª vez. 0 reproducciones de cuentas.
+- **Primera versión (1.9.144): el Worker buscaba en GnulaHD y la verificaba. Publicada, no funcionó:** a las peticiones que salen de Cloudflare GnulaHD les responde una página de 1110 B «Mira películas… en el sitio oficial» que redirige a la portada (protección contra espejos; se vio con el diagnóstico de `/v1/status`). No se salta.
+- **Ahora (1.9.145):** el Worker no le pide nada a GnulaHD; manda en el play los datos de TMDB y la app (`Gnula.kt`, `gn=1`) busca, confirma la ficha por las imágenes de TMDB, toma los servidores latinos y saca el enlace de Vidara (1080p) o Savefiles (720p), desde la casa. Como VidRift: no agrega títulos al catálogo; es una opción más al reproducir, después de Nuve+ y VidRift. Fallos en el teléfono → `gnerr` → `/v1/status` (fuente `gnula`, `recentErrors`): **revisarlo ahí antes de preguntarle al usuario.** La 1.9.144 recibe datos que no entiende y pasa sola a la siguiente fuente (no se rompe).
+- App: `Gnula.kt`, prueba `GnulaTest` (servidor local que hace de GnulaHD, Vidara y Savefiles; 5 casos). 82 pruebas bien.
+- Probado: el mismo camino (buscar → ficha → servidores → Vidara/Savefiles) contra GnulaHD real UNA vez desde la sesión (Interestelar, Breaking Bad 3x5). **Falta verlo en el equipo de la casa.**
+- Consumo: Worker 0 subpeticiones a GnulaHD (TMDB de la caché de 30 días, 1 la 1.ª vez por título); 0 escrituras salvo un fallo (1 lectura + 1 escritura). Teléfono: 4-6 peticiones por play. 0 reproducciones de cuentas.

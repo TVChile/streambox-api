@@ -1,82 +1,180 @@
 package dev.tvchile.app
 
+import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.Normalizer
 
-// GnulaHD (12-11, pedido del usuario): latino hasta 1080p. La API ya ubicó el título y manda en el play
-// `gnula` = { servers: [{ host: "vidara"|"savefiles", code }], ua } (solo servidores latinos, Vidara primero).
-// Aquí, al tocar Reproducir, se saca el enlace desde el teléfono:
-//   - Vidara (1080p): POST /api/stream → streaming_url. El enlace lleva la IP de quien lo pide: por eso se pide
-//     desde aquí y no desde la API.
-//   - Savefiles (720p, respaldo): POST /dl → el m3u8 sale en la página.
-// 1 petición por servidor (2 a lo más). Sin cuenta. Si ninguno da el enlace: NotFound (la siguiente fuente).
+// GnulaHD (12-11, pedido del usuario): latino hasta 1080p. A los servidores (Cloudflare) GnulaHD no les muestra el
+// sitio (protección contra espejos), así que se busca desde aquí, la casa, al tocar Reproducir: como una persona que
+// entra al sitio. La API manda en el play `gnula` = { base, type, name, original, year, images, season?, episode? }.
+//   1. Buscador (/?s=nombre latino; si no, el original) → tarjetas con año
+//   2. La ficha (hasta 2): se confirma por las imágenes de TMDB (o nombre y año iguales). Película: _gnrdPid/_gnrdTok;
+//      serie: cada episodio con data-s/data-e/data-id/data-t
+//   3. /wp-json/gnrd/v1/player → { p } ofuscado (XOR de 4 bytes) → idiomas y servidores. Solo el LATINO.
+//   4. Vidara (1080p; el enlace lleva la IP del equipo) y, si falla, Savefiles (720p)
+// 4-6 peticiones por play. Sin cuenta. Sin latino: NotFound (la siguiente fuente).
 object Gnula {
+    private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     // Se cambian solo en las pruebas (servidor local)
     internal var vidaraBase = "https://vidara.to"
     internal var savefilesBase = "https://savefiles.com"
-    private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     private val M3U8 = Regex("""https?://[^\s"'<>]+\.m3u8[^\s"'<>]*""")
+    private val CARD = Regex("""<a class="gnrd-card" href="([^"]+)" title="([^"]+)">([\s\S]*?)</a>""")
+    private val CARD_YEAR = Regex("""<div class="gnrd-card-metaline">[\s\S]*?<span>((?:19|20)\d\d)</span>""")
+    private val EPC = Regex("""class="gnrd-epc"[^>]*>""")
+    private val VIDARA = Regex("""//(?:www\.)?vidara+\.[a-z]+/(?:e/)?([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    private val SAVEFILES = Regex("""//(?:www\.)?savefiles\.[a-z]+/(?:e/)?([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
 
     class NotFound(message: String) : Exception(message)
     class Video(val url: String, val headers: Map<String, String>, val ua: String)
+    data class Card(val url: String, val title: String, val year: Int?)
+    data class Server(val host: String, val code: String)
 
     fun resolve(info: JSONObject): Video {
-        val ua = info.optString("ua").ifEmpty { UA }
-        val servers = info.optJSONArray("servers") ?: throw NotFound("sin servidores")
-        var lastError: Exception? = null
-        for (i in 0 until servers.length()) {
-            val s = servers.optJSONObject(i) ?: continue
-            val code = s.optString("code").takeIf { it.matches(Regex("[A-Za-z0-9_-]+")) } ?: continue
-            try {
-                val v = when (s.optString("host")) {
-                    "vidara" -> vidara(code, ua)
-                    "savefiles" -> savefiles(code, ua)
-                    else -> null
+        val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
+        val type = info.optString("type")
+        val (pid, tok, page) = locate(info, base, type)
+        val (code, body) = http("$base/wp-json/gnrd/v1/player?id=$pid&t=" + URLEncoder.encode(tok, "UTF-8"), mapOf("Referer" to page, "Accept" to "application/json"))
+        if (code != 200) throw IOException("GnulaHD servidores HTTP $code")
+        val p = runCatching { JSONObject(body).optString("p") }.getOrDefault("")
+        if (p.isEmpty()) throw NotFound("no trae servidores")
+        val servers = latinServers(unpack(p))
+        if (servers.isEmpty()) throw NotFound("no lo tiene en latino")
+        return pickVideo(servers)
+    }
+
+    // La película o el episodio: (id, token, dirección de la ficha)
+    private fun locate(info: JSONObject, base: String, type: String): Triple<String, String, String> {
+        val name = info.optString("name")
+        val original = info.optString("original")
+        val year = info.optInt("year", 0).takeIf { it > 0 }
+        val images = info.optJSONArray("images")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() } } ?: emptyList()
+        val tried = HashSet<String>()
+        for (q in listOf(name, original).filter { it.isNotEmpty() }.distinct()) {
+            if (tried.size >= 2) break
+            val (code, html) = http("$base/?s=" + URLEncoder.encode(q, "UTF-8"), mapOf("Referer" to "$base/"))
+            if (code != 200) throw IOException("GnulaHD buscador HTTP $code")
+            val cards = parseCards(html).filter { (year == null || it.year == null || Math.abs(it.year - year) <= 1) && it.url !in tried }
+                .sortedByDescending { same(it.title, name) || same(it.title, original) }
+            for (k in cards.take(2 - tried.size)) {
+                tried.add(k.url)
+                val (pc, page) = http(k.url, mapOf("Referer" to "$base/"))
+                if (pc != 200) continue
+                val sameArt = images.any { page.contains(it) }
+                if (!sameArt && !((same(k.title, name) || same(k.title, original)) && k.year == year)) continue
+                if (type == "series") {
+                    val ep = episode(page, info.optInt("season"), info.optInt("episode")) ?: throw NotFound("no tiene ese episodio")
+                    return Triple(ep.first, ep.second, k.url)
                 }
+                val pid = Regex("""_gnrdPid\s*=\s*(\d+)""").find(page)?.groupValues?.get(1)
+                val tok = Regex("""_gnrdTok\s*=\s*"([^"]+)"""").find(page)?.groupValues?.get(1)
+                if (pid != null && tok != null) return Triple(pid, tok, k.url)
+            }
+        }
+        throw NotFound("no lo tiene")
+    }
+
+    internal fun parseCards(html: String): List<Card> = CARD.findAll(html).map { m ->
+        Card(m.groupValues[1], decode(m.groupValues[2]), CARD_YEAR.find(m.groupValues[3])?.groupValues?.get(1)?.toIntOrNull())
+    }.toList()
+
+    internal fun episode(html: String, season: Int, ep: Int): Pair<String, String>? {
+        for (m in EPC.findAll(html)) {
+            val a = m.value
+            fun attr(n: String) = Regex("""data-$n="([^"]*)"""").find(a)?.groupValues?.get(1)
+            if (attr("s")?.toIntOrNull() == season && attr("e")?.toIntOrNull() == ep) {
+                val id = attr("id"); val t = attr("t")
+                if (!id.isNullOrEmpty() && !t.isNullOrEmpty()) return Pair(id, t)
+            }
+        }
+        return null
+    }
+
+    internal fun unpack(p: String): JSONObject {
+        val b = Base64.decode(p, Base64.DEFAULT)
+        val k = intArrayOf(103, 78, 55, 100)
+        for (i in b.indices) b[i] = (b[i].toInt() xor k[i and 3]).toByte()
+        return JSONObject(String(b, Charsets.UTF_8))
+    }
+
+    // Servidores latinos que sabemos abrir; Vidara primero (1080p)
+    internal fun latinServers(data: JSONObject): List<Server> {
+        val out = ArrayList<Server>()
+        val langs = data.optJSONArray("langs") ?: JSONArray()
+        for (i in 0 until langs.length()) {
+            val l = langs.optJSONObject(i) ?: continue
+            val label = l.optString("label").trim()
+            if (!Regex("latino|^lat$", RegexOption.IGNORE_CASE).containsMatchIn(label) && l.optString("flag") != "MX") continue
+            val servers = l.optJSONArray("servers") ?: continue
+            for (j in 0 until servers.length()) {
+                val src = servers.optJSONObject(j)?.optString("src") ?: continue
+                VIDARA.find(src)?.let { out.add(Server("vidara", it.groupValues[1])) }
+                    ?: SAVEFILES.find(src)?.let { out.add(Server("savefiles", it.groupValues[1])) }
+            }
+        }
+        return out.sortedBy { if (it.host == "vidara") 0 else 1 }
+    }
+
+    private fun pickVideo(servers: List<Server>): Video {
+        var lastError: Exception? = null
+        for (s in servers) {
+            try {
+                val v = if (s.host == "vidara") vidara(s.code) else savefiles(s.code)
                 if (v != null) return v
             } catch (e: IOException) {
                 lastError = e
             }
         }
         lastError?.let { throw it }
-        throw NotFound("GnulaHD no dio el video")
+        throw NotFound("los servidores no dieron el video")
     }
 
-    private fun vidara(code: String, ua: String): Video? {
+    private fun vidara(code: String): Video? {
         val page = "$vidaraBase/e/$code"
-        val body = JSONObject().put("filecode", code).put("device", "desktop")
-            .put("codecs", org.json.JSONArray().put("h264").put("aac")).toString()
-        val (status, text) = post("$vidaraBase/api/stream", body, "application/json",
-            mapOf("User-Agent" to ua, "Referer" to page, "Origin" to vidaraBase, "Accept" to "application/json"))
+        val body = JSONObject().put("filecode", code).put("device", "desktop").put("codecs", JSONArray().put("h264").put("aac")).toString()
+        val (status, text) = post("$vidaraBase/api/stream", body, "application/json", mapOf("Referer" to page, "Origin" to vidaraBase, "Accept" to "application/json"))
         if (status != 200) throw IOException("Vidara HTTP $status")
         val url = runCatching { JSONObject(text).optString("streaming_url") }.getOrDefault("")
-        return if (url.startsWith("http")) Video(url, mapOf("Referer" to page), ua) else null
+        return if (url.startsWith("http")) Video(url, mapOf("Referer" to page), UA) else null
     }
 
-    private fun savefiles(code: String, ua: String): Video? {
+    private fun savefiles(code: String): Video? {
         val page = "$savefilesBase/e/$code"
-        val form = "op=embed&file_code=" + URLEncoder.encode(code, "UTF-8") + "&auto=1&referer=" +
-            URLEncoder.encode("https://ww3.gnulahd.nu/", "UTF-8")
-        val (status, text) = post("$savefilesBase/dl", form, "application/x-www-form-urlencoded",
-            mapOf("User-Agent" to ua, "Referer" to page, "Origin" to savefilesBase))
+        val form = "op=embed&file_code=" + URLEncoder.encode(code, "UTF-8") + "&auto=1&referer=" + URLEncoder.encode("https://ww3.gnulahd.nu/", "UTF-8")
+        val (status, text) = post("$savefilesBase/dl", form, "application/x-www-form-urlencoded", mapOf("Referer" to page, "Origin" to savefilesBase))
         if (status != 200) throw IOException("Savefiles HTTP $status")
         val url = M3U8.find(text)?.value ?: return null
-        return Video(url, mapOf("Referer" to page), ua)
+        return Video(url, mapOf("Referer" to page), UA)
     }
 
-    private fun post(url: String, body: String, type: String, headers: Map<String, String>): Pair<Int, String> {
+    private fun norm(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
+        .replace(Regex("[\\u0300-\\u036f'’`´]"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+    private fun same(a: String, b: String) = b.isNotEmpty() && norm(a) == norm(b)
+    private fun decode(s: String) = s.replace("&amp;", "&").replace("&#039;", "'").replace("&#39;", "'").replace("&#8217;", "'").replace("&quot;", "\"").replace("&#8211;", "–")
+
+    private fun http(url: String, headers: Map<String, String>): Pair<Int, String> = request(url, null, null, headers)
+    private fun post(url: String, body: String, type: String, headers: Map<String, String>) = request(url, body, type, headers)
+
+    private fun request(url: String, body: String?, type: String?, headers: Map<String, String>): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10000
         c.readTimeout = 15000
-        c.requestMethod = "POST"
-        c.doOutput = true
-        c.setRequestProperty("Content-Type", type)
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("User-Agent", UA)
+        c.setRequestProperty("Accept-Language", "es-419,es;q=0.9")
         headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+        if (body != null) {
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", type)
+        }
         return try {
-            c.outputStream.use { it.write(body.toByteArray()) }
+            if (body != null) c.outputStream.use { it.write(body.toByteArray()) }
             val code = c.responseCode
             val text = runCatching { (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } }.getOrNull() ?: ""
             Pair(code, text)

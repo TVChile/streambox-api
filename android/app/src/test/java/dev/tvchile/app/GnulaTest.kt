@@ -1,5 +1,6 @@
 package dev.tvchile.app
 
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -14,16 +15,18 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 
-// GnulaHD (12-11): un servidor local hace de Vidara y de Savefiles (nunca se prueba contra los reales). Se comprueba
-// que Vidara va primero, que si falla se usa Savefiles, que se mandan las cabeceras de su página y que sin enlace en
-// ninguno se pasa a la siguiente fuente (NotFound).
+// GnulaHD (12-11): un servidor local hace de GnulaHD, Vidara y Savefiles (nunca se prueba contra los reales). Se
+// comprueba: buscar y confirmar la ficha por sus imágenes, que solo cuenta el latino, Vidara antes que Savefiles,
+// el episodio pedido de una serie, y que sin latino se pasa a la siguiente fuente (NotFound).
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class GnulaTest {
     private lateinit var server: ServerSocket
     private var port = 0
-    private val routes = ConcurrentHashMap<String, String>() // ruta → cuerpo
-    private val seen = ConcurrentHashMap<String, Pair<Map<String, String>, String>>() // ruta → cabeceras, cuerpo
+    private val routes = ConcurrentHashMap<String, String>() // ruta (con ?…) → cuerpo
+    private val seen = ConcurrentHashMap<String, String>() // ruta → cuerpo enviado
+
+    private val base get() = "http://127.0.0.1:$port/g"
 
     @Before fun up() {
         server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")); port = server.localPort
@@ -34,13 +37,13 @@ class GnulaTest {
                     sock.use { s ->
                         val input = s.getInputStream().bufferedReader()
                         val first = input.readLine() ?: return@use
-                        val path = (first.split(" ").getOrNull(1) ?: "/").substringBefore('?')
+                        val full = first.split(" ").getOrNull(1) ?: "/"
                         val h = HashMap<String, String>()
                         while (true) { val l = input.readLine() ?: break; if (l.isEmpty()) break; val i = l.indexOf(':'); if (i > 0) h[l.substring(0, i).trim().lowercase()] = l.substring(i + 1).trim() }
                         val len = h["content-length"]?.toIntOrNull() ?: 0
                         val body = CharArray(len).also { var n = 0; while (n < len) { val r = input.read(it, n, len - n); if (r < 0) break; n += r } }
-                        seen[path] = h to String(body)
-                        val reply = routes[path]
+                        seen[full.substringBefore('?')] = String(body)
+                        val reply = routes[full] ?: routes[full.substringBefore('?')]
                         val bytes = (reply ?: "no").toByteArray()
                         val out = s.getOutputStream()
                         out.write("HTTP/1.1 ${if (reply != null) "200 OK" else "404 Not Found"}\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
@@ -55,31 +58,65 @@ class GnulaTest {
 
     @After fun down() { server.close() }
 
-    private fun info(vararg s: Pair<String, String>) = JSONObject().put("servers",
-        JSONArray().apply { s.forEach { (host, code) -> put(JSONObject().put("host", host).put("code", code)) } })
+    private fun pack(json: JSONObject): String {
+        val b = json.toString().toByteArray()
+        val k = intArrayOf(103, 78, 55, 100)
+        for (i in b.indices) b[i] = (b[i].toInt() xor k[i and 3]).toByte()
+        return JSONObject().put("p", Base64.encodeToString(b, Base64.NO_WRAP)).toString()
+    }
 
-    @Test fun vidaraPrimero() {
+    private fun card(slug: String, title: String, year: Int) =
+        """<a class="gnrd-card" href="$base/ver/$slug/" title="$title"><div class="gnrd-card-metaline"><span class="gnrd-cm-rating">★ 8</span><span>$year</span></div></a>"""
+
+    private fun langs(vararg l: Pair<String, List<String>>) = JSONObject().put("langs", JSONArray().apply {
+        l.forEach { (label, srcs) -> put(JSONObject().put("label", label).put("servers", JSONArray().apply { srcs.forEach { put(JSONObject().put("src", it)) } })) }
+    })
+
+    private fun info(type: String = "movie") = JSONObject().put("base", base).put("type", type).put("name", "Interestelar")
+        .put("original", "Interstellar").put("year", 2014).put("images", JSONArray().put("8sNiAPPYU14PUepFNeSNGUTiHW"))
+
+    private fun peliculaConServidores(vararg l: Pair<String, List<String>>) {
+        routes["/g/"] = card("la-ciencia-de-interstellar", "La ciencia de Interstellar", 2014) + card("interestelar", "Interestelar", 2014)
+        routes["/g/ver/la-ciencia-de-interstellar/"] = """<script>_gnrdPid = 1; _gnrdTok = "x";</script><img src="otra.jpg">"""
+        routes["/g/ver/interestelar/"] = """<div style="background:url('https://image.tmdb.org/t/p/w1280/8sNiAPPYU14PUepFNeSNGUTiHW.jpg')"></div><script>var _gnrdPid = 206802; var _gnrdTok = "tok1";</script>"""
+        routes["/g/wp-json/gnrd/v1/player?id=206802&t=tok1"] = pack(langs(*l))
+    }
+
+    @Test fun peliculaLatinoPorVidara() {
+        peliculaConServidores("Subtitulado" to listOf("https://vidara.to/e/SUBXX"), "Latino" to listOf("https://vidaraa.cc/e/LAT11", "https://savefiles.com/e/SF22"))
         routes["/vd/api/stream"] = """{"streaming_url":"https://cdn.example/hls/abc/master.m3u8?token=1"}"""
-        routes["/sf/dl"] = """<script>file:"https://s4.example/hls2/x/master.m3u8?t=2"</script>"""
-        val v = Gnula.resolve(info("vidara" to "AAA", "savefiles" to "BBB"))
+        val v = Gnula.resolve(info())
         assertEquals("https://cdn.example/hls/abc/master.m3u8?token=1", v.url)
-        assertEquals("http://127.0.0.1:$port/vd/e/AAA", v.headers["Referer"])
-        val (h, body) = seen["/vd/api/stream"]!!
-        assertEquals("http://127.0.0.1:$port/vd/e/AAA", h["referer"])
-        assertEquals("AAA", JSONObject(body).getString("filecode"))
+        assertEquals("LAT11", JSONObject(seen["/vd/api/stream"]!!).getString("filecode")) // el latino, no el subtitulado
         assertTrue("no debe pedir Savefiles si Vidara sirvió", seen["/sf/dl"] == null)
     }
 
     @Test fun siVidaraFallaUsaSavefiles() {
+        peliculaConServidores("Latino" to listOf("https://vidaraa.cc/e/LAT11", "https://savefiles.com/e/SF22"))
         routes["/sf/dl"] = """<script>sources:[{file:"https://s4.example/hls2/x/master.m3u8?t=2&i=0.0"}]</script>"""
-        val v = Gnula.resolve(info("vidara" to "AAA", "savefiles" to "BBB"))
+        val v = Gnula.resolve(info())
         assertEquals("https://s4.example/hls2/x/master.m3u8?t=2&i=0.0", v.url)
-        assertTrue(seen["/sf/dl"]!!.second.contains("file_code=BBB"))
+        assertTrue(seen["/sf/dl"]!!.contains("file_code=SF22"))
     }
 
-    @Test(expected = Gnula.NotFound::class) fun sinEnlaceEsNotFound() {
-        routes["/vd/api/stream"] = """{"streaming_url":null}"""
-        routes["/sf/dl"] = "<html>archivo borrado</html>"
-        Gnula.resolve(info("vidara" to "AAA", "savefiles" to "BBB"))
+    @Test(expected = Gnula.NotFound::class) fun sinLatinoEsNotFound() {
+        peliculaConServidores("Subtitulado" to listOf("https://vidara.to/e/SUBXX"), "Castellano" to listOf("https://savefiles.com/e/ES33"))
+        Gnula.resolve(info())
+    }
+
+    @Test fun serieElEpisodioPedido() {
+        routes["/g/"] = card("breaking-bad", "Breaking Bad", 2008)
+        routes["/g/ver/breaking-bad/"] = """<a class="gnrd-epc" href="x" data-id="501" data-t="t11" data-s="1" data-e="1"></a>
+            <a class="gnrd-epc" href="y" data-id="535" data-t="t35" data-s="3" data-e="5"></a>"""
+        routes["/g/wp-json/gnrd/v1/player?id=535&t=t35"] = pack(langs("Latino" to listOf("https://vidara.to/e/EP35")))
+        routes["/vd/api/stream"] = """{"streaming_url":"https://cdn.example/ep35.m3u8"}"""
+        val i = JSONObject().put("base", base).put("type", "series").put("name", "Breaking Bad").put("original", "Breaking Bad")
+            .put("year", 2008).put("images", JSONArray()).put("season", 3).put("episode", 5)
+        assertEquals("https://cdn.example/ep35.m3u8", Gnula.resolve(i).url)
+    }
+
+    @Test(expected = Gnula.NotFound::class) fun noLoTiene() {
+        routes["/g/"] = "<html>sin resultados</html>"
+        Gnula.resolve(info())
     }
 }

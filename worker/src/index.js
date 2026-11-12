@@ -20,7 +20,7 @@ import { liveAdmin, liveImage, liveList } from './livetv.js';
 import { drmCheck, adminToken } from './drmcheck.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
-import { gnulaStatus } from './gnula.js';
+import { gnulaReport, gnulaStatus } from './gnula.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -331,12 +331,14 @@ async function route(req, c) {
     if (q.get('nmerr')) console.log('[netmirror] app', type, id, c.colo || '', q.get('nmerr').slice(0, 200));
     // vrerr: por qué VidRift no dio el video en el teléfono (se ve en /v1/status, fuente vidrift)
     if (q.get('vrerr')) c.ctx.waitUntil(vidriftReport(c, type, id, q.get('vrerr')).catch(() => {}));
+    // gnerr: por qué GnulaHD no dio el video en el teléfono (se ve en /v1/status, fuente gnula)
+    if (q.get('gnerr')) c.ctx.waitUntil(gnulaReport(c, type, id, q.get('gnerr')).catch(() => {}));
     // np=1: el cliente (app/web) sabe sacar NasriPlay desde el dispositivo (el servidor no alcanza nsrplay)
     // pf=1: la app de Android sabe reproducir torrents de Peerflix desde el teléfono (Torrent.kt)
     // nv=1: la app le pide los enlaces a Nuve+ desde la casa (Nuve.kt); sin nv=1 (la web) no hay Nuve+
     // vr=1: la app de Android saca VidRift (audio dual) desde el teléfono (VidRift.kt)
     // vrfirst=1: ese equipo pidió probar VidRift antes que Nuve+ (Configuración de la app)
-    // gn=1: la app saca el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
+    // gn=1: la app busca en GnulaHD y saca el enlace latino desde el teléfono (Gnula.kt)
     // tp=1: el cliente sabe abrir TONPlayer (hoy ninguno: la app y la web mandaban np=1 y recibían un TONPlayer que no
     // sabían abrir, y ese intento fallaba siempre)
     const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', tp: q.get('tp') === '1', attempt: Number(q.get('attempt')) || 0, disabled });

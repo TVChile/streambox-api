@@ -6,7 +6,7 @@ import { NETMIRROR_ID, netmirrorCandidate } from './netmirror.js';
 import { NASRIPLAY_ID, nasriplayCandidate } from './nasriplay.js';
 import { TONPLAYER_ID, tonplayerCandidate } from './tonplayer.js';
 import { VIDRIFT_ID, vidriftCandidate } from './vidrift.js';
-import { GNULA_ID, gnulaCandidate, gnulaResolve } from './gnula.js';
+import { GNULA_ID, gnulaCandidate } from './gnula.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
 import { NUVE_ID, nuveCandidate } from './nuve.js';
@@ -399,9 +399,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       round === 0 && tp && !disabled?.has(TONPLAYER_ID) ? tonplayerCandidate(c, type, id, { priority: pools.length }) : [],
       // VidRift (vidrift.js): audio dual, lo saca la app de Android (vr=1). 0 subpeticiones a VidRift
       round === 0 && vr && !disabled?.has(VIDRIFT_ID) ? vidriftCandidate(c, type, id, { priority: pools.length }) : [],
-      // GnulaHD (gnula.js): latino hasta 1080p. Aquí solo la caché de si lo tiene (0 subpeticiones); los servidores
-      // se piden recién si le toca (gnulaResolve, más abajo)
-      round === 0 && !disabled?.has(GNULA_ID) ? gnulaCandidate(c, type, id, { gn, web, priority: pools.length }).catch(() => []) : [],
+      // GnulaHD (gnula.js): latino hasta 1080p, lo saca la app de Android (gn=1). 0 subpeticiones a GnulaHD
+      round === 0 && gn && !disabled?.has(GNULA_ID) ? gnulaCandidate(c, type, id, { gn, priority: pools.length }).catch(() => []) : [],
     ]).then(([l, v, n, p, t, r, g]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items, p, t, r, g]));
     await attachChecks(c, live);
     const saved = await savedLinks(c, titleKey, live, disabled);
@@ -426,18 +425,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const vrAhead = vrfirst || c.cfg.vidriftFirst;
     const nuveItems = ranked.filter((s) => s.nuve);
     const vrList = ranked.filter((s) => s.vrExtract);
-    // GnulaHD en la app nueva (latino 1080p; pedido del usuario 12-11) justo después de VidRift: antes que las demás
-    // fuentes. En la app vieja (720p, Savefiles) compite por calidad con el resto, como cualquier fuente
-    const gnFirst = (s) => s.gnula && s.gnLazy.gn;
-    const gnList = ranked.filter(gnFirst);
-    const usable = [...ranked.filter((s) => s.mine), ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnList, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !gnFirst(s))];
-    let chosen = await pick(c, usable.slice(attempt), titleKey);
-    // GnulaHD se resuelve recién ahora que le toca: si no tiene video latino, se quita y se elige la siguiente (el
-    // fallo se recuerda 30 min, así los intentos siguientes ya no la cuentan y no se corren los números de attempt)
-    while (chosen?.gnLazy && !(await gnulaResolve(c, chosen))) {
-      usable.splice(usable.indexOf(chosen), 1);
-      chosen = await pick(c, usable.slice(attempt), titleKey);
-    }
+    // GnulaHD (latino 1080p; pedido del usuario 12-11) justo después de VidRift: antes que las demás fuentes. Si no lo
+    // tiene en latino, la app pasa sola a la siguiente (attempt+1)
+    const gnList = ranked.filter((s) => s.gnula);
+    const usable = [...ranked.filter((s) => s.mine), ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnList, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula)];
+    const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/VidRift/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
     if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract && !chosen.nvExtract && !chosen.vrExtract && !chosen.gnExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
@@ -471,7 +463,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         tonplayer: chosen.tpExtract || null,
         // VidRift: la app de Android saca el m3u8 dual desde el teléfono con estos datos (VidRift.kt)
         vidrift: chosen.vrExtract || null,
-        // GnulaHD: servidores latinos (Vidara 1080p / Savefiles); la app saca el enlace desde el teléfono (Gnula.kt)
+        // GnulaHD: la app busca el título y saca el enlace latino desde el teléfono con estos datos (Gnula.kt)
         gnula: chosen.gnExtract || null,
         // Peerflix: la app de Android pide los torrents latinos y los reproduce desde el teléfono (Torrent.kt)
         peerflix: chosen.pfExtract || null,
