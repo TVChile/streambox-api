@@ -43,6 +43,7 @@ class TvActivity : FragmentActivity() {
     private lateinit var logo: ImageView
     private lateinit var title: TextView
     private lateinit var meta: TextView
+    private lateinit var tags: TextView
     private lateinit var overview: TextView
     private lateinit var rows: RecyclerView
     private val ui = Handler(Looper.getMainLooper())
@@ -62,13 +63,11 @@ class TvActivity : FragmentActivity() {
         val bdFade = findViewById<View>(R.id.tvBdFade)
         info = findViewById(R.id.tvInfo); logo = findViewById(R.id.tvLogo)
         title = findViewById(R.id.tvTitle); meta = findViewById(R.id.tvMeta); overview = findViewById(R.id.tvOverview)
+        tags = findViewById(R.id.tvTags)
         rows = findViewById(R.id.tvRows)
-        // Fondo: desde arriba hasta un poco por debajo del comienzo de las filas (se funde con ellas), 16:9 y como
-        // mínimo el 62 % del ancho. En una TV 16:9 (675 dp de alto) queda más grande que en un celular en modo TV (540).
+        // El fondo ocupa toda la pantalla (1.9.143); solo se oscurece la parte izquierda (60 % del ancho), donde va el texto
         val dm = resources.displayMetrics
-        val h = dm.heightPixels - dp(300 - 64)
-        val w = (h * 16 / 9).coerceIn((dm.widthPixels * 0.62).toInt(), (dm.widthPixels * 0.78).toInt())
-        for (v in listOf(backdrop, backdrop2, bdFade)) v.layoutParams = v.layoutParams.apply { width = w; height = h }
+        bdFade.layoutParams = bdFade.layoutParams.apply { width = (dm.widthPixels * 0.62).toInt() }
         fade = Crossfade(backdrop, backdrop2)
         // Con más alto (TV 16:9) cabe una línea más de sinopsis
         overview.maxLines = if (dm.heightPixels >= dp(620)) 3 else 2
@@ -107,6 +106,7 @@ class TvActivity : FragmentActivity() {
         Glide.with(this).clear(logo); logo.visibility = View.GONE
         title.text = c.title; title.visibility = View.VISIBLE
         meta.text = CatalogUi.meta(c.type, c.year, null)
+        tags.text = CatalogUi.tags(c.type, null)
         overview.text = ""
         // El fondo se carga cuando el foco se detiene un momento (1.9.53, rendimiento): al recorrer rápido la fila no
         // se baja ni decodifica una imagen grande en cada paso
@@ -123,26 +123,18 @@ class TvActivity : FragmentActivity() {
     // known = la ficha ya estaba en memoria: el logo sale casi seguro al instante, así que no se muestra antes el nombre
     private fun fill(c: Card, d: Api.Details, known: Boolean = false) {
         meta.text = CatalogUi.meta(c.type, c.year, d)
+        tags.text = CatalogUi.tags(c.type, d)
         overview.text = d.overview ?: ""
         fade.show(d.backdrop ?: CatalogUi.backdropOf(c.id))
         title.text = d.title.ifEmpty { c.title }
-        if (d.logo == null) { Glide.with(this).clear(logo); logo.visibility = View.GONE; title.visibility = View.VISIBLE; return }
-        // El logo del título reemplaza al nombre escrito en cuanto está listo (si falla, queda el nombre)
-        if (known) { title.visibility = View.GONE; logo.visibility = View.VISIBLE } else title.visibility = View.VISIBLE
-        Glide.with(this).load(d.logo).listener(object : RequestListener<Drawable> {
-            override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
-                logo.post { if (focusedId == c.id) { logo.visibility = View.GONE; title.visibility = View.VISIBLE } }
-                return false
-            }
-            override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
-                logo.post { if (focusedId == c.id) { logo.visibility = View.VISIBLE; title.visibility = View.GONE } }
-                return false
-            }
-        }).into(logo)
+        // El nombre como imagen (logo del título): el de la ficha (en latino) o, si no hay, el de Cinemeta
+        val urls = listOfNotNull(d.logo, CatalogUi.logoOf(c.id))
+        if (known && urls.isNotEmpty()) { title.visibility = View.GONE; logo.visibility = View.VISIBLE } else title.visibility = View.VISIBLE
+        CatalogUi.titleArt(logo, title, urls) { focusedId == c.id }
     }
 
     private fun openDetail(type: String, id: String) =
-        startActivity(Intent(this, DetailActivity::class.java).putExtra("type", type).putExtra("id", id))
+        startActivity(Intent(this, DetailActivity::class.java).putExtra("type", type).putExtra("id", id).putExtra(TvSidebar.EXTRA_FROM, "home"))
 
     // Mientras llega el inicio por primera vez: filas de tarjetas vacías (después se muestra al instante el guardado)
     private fun showSkeleton() {

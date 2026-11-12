@@ -44,6 +44,8 @@ class CapturasTest {
         assumeTrue(System.getProperty("capturas") != null)
         org.robolectric.shadows.ShadowLog.stream = System.out
         server = ApiDeMentira(false).also { it.start() }
+        // El inicio ya bajado, como cuando se entra a una ficha desde el Catálogo
+        kotlinx.coroutines.runBlocking { runCatching { Api.home(20, ctx) } }
         // "Continuar viendo": una serie a medias y una película
         val cw = JSONArray()
             .put(JSONObject().put("id", "tt0903747").put("type", "series").put("title", "Breaking Bad").put("backdrop", CatalogUi.backdropOf("tt0903747")).put("pos", 1260.0).put("dur", 2820.0).put("season", 2).put("episode", 5))
@@ -78,9 +80,9 @@ class CapturasTest {
         File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun <T : Activity> abrir(cls: Class<T>, intent: Intent? = null, seg: Int = 9, antes: (T) -> Unit = {}): T {
+    private fun <T : Activity> abrir(cls: Class<T>, intent: Intent? = null, seg: Int = 9, dedo: Boolean = !cls.name.contains(".tv."), antes: (T) -> Unit = {}): T {
         // Las pantallas de TV se manejan con el control (hay foco); las del celular, con el dedo (no lo hay)
-        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!cls.name.contains(".tv."))
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(dedo)
         val c = if (intent != null) Robolectric.buildActivity(cls, intent) else Robolectric.buildActivity(cls)
         val a = c.setup().get()
         actual = a
@@ -141,6 +143,10 @@ class CapturasTest {
     // ---------- Celular en modo TV (2400x1080: 540 dp de alto, lo más apretado) ----------
     @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xxhdpi")
     @Test fun tvAngostoInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tvmovil-inicio") }
+
+    // Celular en modo TV, con el dedo (sin foco): como la captura que mandó el usuario
+    @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xxhdpi")
+    @Test fun tvAngostoFichaPeliculaDedo() { guardar(abrir(DetailActivity::class.java, ficha("movie", "tt12042730"), dedo = true), "tvmovil-ficha-pelicula-dedo") }
 
     @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xxhdpi")
     @Test fun tvAngostoFichaSerie() { guardar(abrir(DetailActivity::class.java, ficha("series", "tt0903747")), "tvmovil-ficha-serie") }

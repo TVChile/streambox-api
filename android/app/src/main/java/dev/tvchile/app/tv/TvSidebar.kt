@@ -24,9 +24,13 @@ object TvSidebar {
     private const val ACTIVE = 0xFF1E88E5.toInt()
     private const val IDLE = 0xFFE0E3E8.toInt()
 
-    /** Pone el menú en la pantalla. [onHome]: qué hacer al tocar la sección en la que ya se está (Catálogo: volver arriba). */
-    fun attach(a: Activity, section: Section, onHome: (() -> Unit)? = null): LinearLayout {
-        if (section != Section.NONE) noAnimSelf(a)
+    /**
+     * Pone el menú en la pantalla. [onHome]: qué hacer al tocar la sección en la que ya se está (Catálogo: volver arriba).
+     * [sub] = una pantalla que está DENTRO de una sección (la ficha): marca esa sección en el menú, igual que su
+     * pantalla principal (1.9.143, pedido del usuario: dentro de una ficha el menú no decía en qué sección estaba).
+     */
+    fun attach(a: Activity, section: Section, sub: Boolean = false, onHome: (() -> Unit)? = null): LinearLayout {
+        if (section != Section.NONE && !sub) noAnimSelf(a)
         fullscreen(a)
         val root = a.findViewById<FrameLayout>(android.R.id.content)
         val bar = LinearLayout(a).apply {
@@ -40,7 +44,7 @@ object TvSidebar {
         val items = listOf(
             // 1.9.49 (pedido del usuario, con imagen de referencia): Búsqueda, En vivo, Catálogo (películas y series) y
             // Configuración, con sus iconos; En vivo es la sección que se abre siempre al entrar
-            Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section != Section.SEARCH) goSection(a, Intent(a, SearchActivity::class.java)) },
+            Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section == Section.SEARCH) onHome?.invoke() else goSection(a, Intent(a, SearchActivity::class.java)) },
             Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section != Section.LIVE) goLive(a) },
             Item(R.drawable.ic_tv_catalog, "Catálogo", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goSection(a, catalogIntent(a)) },
             Item(R.drawable.ic_tv_settings, "Configuración", Section.NONE) { dev.tvchile.app.Device.showSettings(a) },
@@ -123,6 +127,17 @@ object TvSidebar {
     /** Android viejo: quita la animación del cambio que se acaba de pedir (llamar justo después de abrir o cerrar). */
     @Suppress("DEPRECATION")
     fun noAnim(a: Activity) { a.overridePendingTransition(0, 0) }
+
+    /** De qué sección viene una ficha ("search" o "home"): la ficha marca esa sección en el menú. */
+    const val EXTRA_FROM = "from"
+    fun sectionOf(from: String?) = if (from == "search") Section.SEARCH else Section.HOME
+
+    /** Desde una ficha, volver a la pantalla principal de su sección (la que ya está abierta debajo, sin recargarla). */
+    fun backToSection(a: Activity, section: Section) {
+        val target = if (section == Section.SEARCH) Intent(a, SearchActivity::class.java) else catalogIntent(a)
+        a.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        a.finish(); noAnim(a)
+    }
 
     /** El catálogo (películas y series) es TvActivity con esta marca; sin ella, TvActivity abre En vivo (1.9.49). */
     const val EXTRA_CATALOG = "catalog"

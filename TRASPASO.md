@@ -2,6 +2,13 @@
 
 Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo). Lo permanente está en `CLAUDE.md` y `AGENTS.md`; aquí va el estado del momento y lo pendiente.
 
+## Último (12-11): Catálogo de la TV rehecho de verdad (APK 1.9.143, versionCode 183)
+
+- El usuario probó la 1.9.142 en el celular en modo TV y mandó una foto de una ficha: «es una vergüenza, no cambiaste casi nada, sigue siendo horrible» y «al entrar a una ficha el menú no indica en qué sección estoy». En su foto: fondo oscurecido entero, los dos botones grises (sin foco, con el dedo, ninguno quedaba blanco), nombre escrito (el logo nunca cargaba: Glide no podía medir la vista oculta) y abajo solo el título «También te puede gustar» suelto.
+- Hecho (reglas en `CLAUDE.md`, punto «1.9.143»): fondo a pantalla completa y vivo, oscurecido solo a la izquierda y abajo, en el inicio y la ficha; logo del título con respaldo de Cinemeta (y arreglado para que cargue); datos en dos líneas; un botón siempre blanco; las tarjetas se asoman debajo de la ficha; los episodios quedan centrados al bajar; el menú lateral marca Catálogo o Búsqueda dentro de la ficha.
+- Consumo: igual. Si se abre la ficha de una película desde la Búsqueda sin haber abierto el Catálogo, «También te puede gustar» pide el inicio una vez (la misma petición del Catálogo, que después queda guardada).
+- Probado: 82 pruebas (con las capturas), capturas de TV 16:9 y del celular en modo TV con el dedo (como la foto del usuario). **Falta que el usuario lo vea en su equipo.**
+
 ## Último (11-11): Catálogo nuevo «como plataforma de pago» en TV y celular (APK 1.9.142, versionCode 182)
 
 - Pedido del usuario: «mejora a full la APK en la sección Catálogo, sobre todo en TV pero igual en móvil: home limpio, el hero, las fichas, toda la interfaz, premium como Netflix, DGO, Disney». Durante el trabajo vio capturas y corrigió: **no quiere** el filtro «Todo / Películas / Series»; «Mi fuente: series» y las filas por fuente se ven poco profesionales; la nota debe decir de dónde es (IMDb); la primera ficha de TV le pareció «igual que antes y toda amontonada»; pidió pensar la navegación con el mando.

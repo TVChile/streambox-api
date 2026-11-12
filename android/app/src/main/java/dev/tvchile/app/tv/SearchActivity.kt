@@ -54,7 +54,7 @@ class SearchActivity : FragmentActivity() {
 
     private fun show(cards: List<Card>) {
         results.adapter = TvCardsAdapter(cards, onFocus = {}, onClick = { c ->
-            startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
+            startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id).putExtra(TvSidebar.EXTRA_FROM, "search"))
         }, tall = tall, gapV = 6)
     }
 

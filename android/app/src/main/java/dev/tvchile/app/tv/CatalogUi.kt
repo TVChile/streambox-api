@@ -6,7 +6,9 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.view.View
 import android.widget.ImageView
+import android.widget.TextView
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.DataSource
 import com.bumptech.glide.load.engine.GlideException
@@ -42,11 +44,16 @@ object CatalogUi {
         return if (m < 1) null else "Quedan ${runtime(m)}"
     }
 
-    /** Línea de datos: Película · 2024 · 2 h 10 min · [IMDb] 8,1 · Acción, Aventura. */
-    fun meta(type: String, year: Int?, d: Api.Details?, genres: Int = 3, sep: String = "   ·   "): CharSequence {
+    /** Logo del título (la imagen con el nombre) de Cinemeta, para ids de IMDb: lo hay para casi todo y no gasta la API. */
+    fun logoOf(id: String): String? = if (isImdb(id)) "https://images.metahub.space/logo/medium/$id/img" else null
+
+    /**
+     * Línea de datos, corta (1.9.143): 2026   ·   2 h 37 min   ·   [IMDb] 6.9 (series: «5 temporadas»). El tipo y los
+     * géneros van en otra línea ([tags]), así no queda una tira larga de datos.
+     */
+    fun meta(type: String, year: Int?, d: Api.Details?, sep: String = "   ·   "): CharSequence {
         val out = SpannableStringBuilder()
         fun add(s: CharSequence) { if (out.isNotEmpty()) out.append(sep); out.append(s) }
-        add(kind(type))
         (d?.year ?: year)?.let { add(it.toString()) }
         if (d != null) {
             if (type == "series") { val n = d.seasons.size; if (n > 0) add(if (n == 1) "1 temporada" else "$n temporadas") }
@@ -62,9 +69,37 @@ object CatalogUi {
                 out.setSpan(ForegroundColorSpan(0xFFFFFFFF.toInt()), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 out.setSpan(StyleSpan(Typeface.BOLD), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
-            d.genres.take(genres).joinToString(", ").takeIf { it.isNotEmpty() }?.let { add(it) }
         }
         return out
+    }
+
+    /** Segunda línea: Película  •  Ciencia ficción  •  Misterio  •  Acción */
+    fun tags(type: String, d: Api.Details?, genres: Int = 3): String =
+        (listOf(kind(type)) + (d?.genres?.take(genres) ?: emptyList())).joinToString("   •   ")
+
+    /**
+     * Pone el nombre del título como imagen (su logo) en [logo] y deja [title] escrito solo si no hay logo. Prueba las
+     * direcciones en orden (el logo en latino de la ficha y, si no hay o falla, el de Cinemeta). [current] dice si
+     * la pantalla sigue mostrando ese título (si el foco ya se fue a otro, no se toca nada).
+     */
+    fun titleArt(logo: ImageView, title: TextView, urls: List<String>, current: () -> Boolean) {
+        val list = urls.distinct()
+        if (list.isEmpty()) { Glide.with(logo).clear(logo); logo.visibility = View.GONE; title.visibility = View.VISIBLE; return }
+        // Tamaño fijo (el máximo del logo): la vista está oculta mientras carga y Glide no puede medirla
+        // (en la 1.9.142 por eso el logo nunca aparecía en la ficha). Se le recorta el borde transparente, así empieza
+        // justo donde empiezan los textos de abajo.
+        val w = logo.maxWidth.takeIf { it in 1..4000 } ?: 800
+        val h = logo.maxHeight.takeIf { it in 1..4000 } ?: 300
+        Glide.with(logo).load(list[0]).override(w, h).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent()).listener(object : RequestListener<Drawable> {
+            override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
+                logo.post { if (current()) titleArt(logo, title, list.drop(1), current) }
+                return true
+            }
+            override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
+                logo.post { if (current()) { logo.visibility = View.VISIBLE; title.visibility = View.GONE } }
+                return false
+            }
+        }).into(logo)
     }
 
     /**
