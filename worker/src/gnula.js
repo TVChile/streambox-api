@@ -40,7 +40,7 @@ async function get(url, referer, accept = 'text/html') {
 const ERR_KEY = 'gnula:errors';
 async function noteError(c, title, msg) {
   const prev = (await c.cache.get(ERR_KEY).catch(() => null))?.value || [];
-  await c.cache.set(ERR_KEY, [{ at: new Date().toISOString(), title, error: String(msg).slice(0, 200) }, ...prev].slice(0, 10), 7 * DAY);
+  await c.cache.set(ERR_KEY, [{ at: new Date().toISOString(), title, error: String(msg).slice(0, 400) }, ...prev].slice(0, 10), 7 * DAY);
 }
 
 // ---------- 1-2. Dónde está el título en GnulaHD ----------
@@ -97,7 +97,7 @@ export function parsePage(html) {
 const finding = new Map(); // une búsquedas simultáneas del mismo título
 export async function gnulaFind(c, type, imdbId) {
   if (!c.cfg.gnulaEnabled || !/^tt\d+$/.test(imdbId)) return null;
-  const key = `gnula:find2:${type}:${imdbId}`;
+  const key = `gnula:find3:${type}:${imdbId}`;
   const hit = await c.cache.get(key);
   if (hit) return hit.value?.url || null;
   if (!finding.has(key)) {
@@ -124,23 +124,32 @@ async function search(c, type, imdbId) {
   const same = (a, b) => normalize(a) === normalize(b);
   const near = (y) => !t.year || !y || Math.abs(y - t.year) <= 1;
   const tried = new Set();
+  const why = []; // por qué no se encontró (a /v1/status si el buscador respondió algo raro)
   for (const q of [t.name, t.original].filter((x, i, a) => x && a.indexOf(x) === i)) {
-    const cards = parseCards(await get(`${base}/?s=${encodeURIComponent(q)}`, `${base}/`)).filter((k) => near(k.year) && !tried.has(k.url));
+    const html = await get(`${base}/?s=${encodeURIComponent(q)}`, `${base}/`);
+    const all = parseCards(html);
+    if (!all.length) why.push(`«${q}»: 0 tarjetas en ${html.length} B: ${html.replace(/\s+/g, ' ').slice(0, 120)}`);
+    const cards = all.filter((k) => near(k.year) && !tried.has(k.url));
     // Primero los de nombre igual; luego el resto (el buscador ya los ordena por parecido). Hasta 2 fichas
     cards.sort((a, b) => Number(same(b.title, t.name) || same(b.title, t.original)) - Number(same(a.title, t.name) || same(a.title, t.original)));
     for (const k of cards.slice(0, 2 - tried.size)) {
       tried.add(k.url);
       const html = await get(k.url, `${base}/`);
       const page = parsePage(html);
-      if (!page || page.kind !== type) continue;
+      if (!page || page.kind !== type) {
+        why.push(`${k.url}: ficha ${page?.kind || 'sin datos'} (${html.length} B)`);
+        continue;
+      }
       const sameArt = t.images.some((img) => html.includes(img));
       if (sameArt || ((same(k.title, t.name) || same(k.title, t.original)) && k.year === t.year)) {
         // La ficha ya está bajada: queda en caché para pedir sus servidores sin volver a bajarla
         await c.cache.set(`gnula:page:${k.url}`, page, DAY, 7 * DAY).catch(() => {});
         return k.url;
       }
+      why.push(`${k.url}: otras imágenes`);
     }
   }
+  if (why.some((w) => /tarjetas|sin datos/.test(w))) await noteError(c, `${type}:${imdbId}`, `no encontrado: ${why.join(' | ')}`).catch(() => {});
   return null;
 }
 
