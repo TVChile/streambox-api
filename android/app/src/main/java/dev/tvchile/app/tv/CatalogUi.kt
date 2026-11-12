@@ -1,0 +1,141 @@
+package dev.tvchile.app.tv
+
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
+import android.widget.ImageView
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.DataSource
+import com.bumptech.glide.load.engine.GlideException
+import com.bumptech.glide.request.RequestListener
+import com.bumptech.glide.request.target.Target
+import kotlin.math.roundToInt
+
+// Piezas comunes del Catálogo (TV y celular), diseño 1.9.142: textos de datos, imágenes grandes y el fundido de fondos.
+// Nada de aquí le pide algo a la API: las imágenes salen de images.metahub.space / image.tmdb.org (REGLA 1).
+object CatalogUi {
+    private val IMDB = Regex("^tt\\d+$")
+    const val GOLD = 0xFFFFD54A.toInt()
+
+    fun isImdb(id: String) = IMDB.matches(id)
+
+    /** Fondo apaisado del título (solo ids de IMDb); los demás lo traen en su ficha. */
+    fun backdropOf(id: String): String? = if (isImdb(id)) "https://images.metahub.space/background/medium/$id/img" else null
+
+    /** El mismo póster en más calidad, para la portada grande del celular (780 px de ancho). */
+    fun bigPoster(url: String?): String? = url
+        ?.replace(Regex("images\\.metahub\\.space/poster/(small|medium)/"), "images.metahub.space/poster/large/")
+        ?.replace(Regex("image\\.tmdb\\.org/t/p/w\\d+/"), "image.tmdb.org/t/p/w780/")
+
+    fun kind(type: String) = if (type == "series") "Serie" else "Película"
+
+    /** 145 → "2 h 25 min" */
+    fun runtime(min: Int) = if (min >= 60) "${min / 60} h" + (if (min % 60 > 0) " ${min % 60} min" else "") else "$min min"
+
+    /** "Quedan 43 min" (o null si no se sabe o ya casi termina) */
+    fun remaining(pos: Double, dur: Double): String? {
+        if (dur <= 0 || pos <= 0) return null
+        val m = ((dur - pos) / 60).roundToInt()
+        return if (m < 1) null else "Quedan ${runtime(m)}"
+    }
+
+    /** Línea de datos: Película · 2024 · 2 h 10 min · [IMDb] 8,1 · Acción, Aventura. */
+    fun meta(type: String, year: Int?, d: Api.Details?, genres: Int = 3, sep: String = "   ·   "): CharSequence {
+        val out = SpannableStringBuilder()
+        fun add(s: CharSequence) { if (out.isNotEmpty()) out.append(sep); out.append(s) }
+        add(kind(type))
+        (d?.year ?: year)?.let { add(it.toString()) }
+        if (d != null) {
+            if (type == "series") { val n = d.seasons.size; if (n > 0) add(if (n == 1) "1 temporada" else "$n temporadas") }
+            else d.runtime?.let { add(runtime(it)) }
+            // La nota es la de IMDb (viene de Cinemeta): se dice de dónde es, con su etiqueta amarilla
+            d.rating?.let {
+                if (out.isNotEmpty()) out.append(sep)
+                val a = out.length
+                out.append("IMDb")
+                out.setSpan(ImdbBadgeSpan(), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                val b = out.length
+                out.append(" ${"%.1f".format(it)}")
+                out.setSpan(ForegroundColorSpan(0xFFFFFFFF.toInt()), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                out.setSpan(StyleSpan(Typeface.BOLD), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            d.genres.take(genres).joinToString(", ").takeIf { it.isNotEmpty() }?.let { add(it) }
+        }
+        return out
+    }
+
+    /**
+     * "También te puede gustar": otros títulos del inicio ya bajado (no pide nada). Primero los de las filas donde
+     * está este título, después los demás de su mismo tipo; sin repetir y sin él mismo.
+     */
+    fun similar(home: List<Api.Row>, id: String, type: String, max: Int): List<Api.Item> {
+        val (own, rest) = home.partition { r -> r.items.any { it.id == id } }
+        return (own + rest).flatMap { it.items }.filter { it.id != id && it.type == type && it.poster != null }.distinctBy { it.id }.take(max)
+    }
+
+    /** "Reparto: A, B, C" con la etiqueta en blanco y los nombres en gris claro. */
+    fun credit(label: String, names: List<String>, max: Int): CharSequence? {
+        if (names.isEmpty()) return null
+        val out = SpannableStringBuilder("$label: ")
+        out.setSpan(ForegroundColorSpan(0xFFFFFFFF.toInt()), 0, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        out.setSpan(StyleSpan(Typeface.BOLD), 0, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        out.append(names.take(max).joinToString(", "))
+        return out
+    }
+}
+
+// Etiqueta "IMDb": rectángulo amarillo redondeado con letras negras (así se sabe de dónde es la nota).
+class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
+    private val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF5C518.toInt() }
+    private fun label(p: android.graphics.Paint) = android.graphics.Paint(p).apply {
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = p.textSize * 0.76f; color = 0xFF000000.toInt()
+    }
+    private fun pad(p: android.graphics.Paint) = p.textSize * 0.30f
+
+    override fun getSize(paint: android.graphics.Paint, text: CharSequence?, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int =
+        (label(paint).measureText("IMDb") + 2 * pad(paint)).roundToInt()
+
+    override fun draw(canvas: android.graphics.Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: android.graphics.Paint) {
+        val tp = label(paint)
+        val w = tp.measureText("IMDb") + 2 * pad(paint)
+        val cy = y + (paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2
+        val h = paint.textSize * 1.12f
+        val r = paint.textSize * 0.22f
+        canvas.drawRoundRect(android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2), r, r, bg)
+        canvas.drawText("IMDb", x + pad(paint), cy - (tp.fontMetrics.ascent + tp.fontMetrics.descent) / 2, tp)
+    }
+}
+
+// Dos imágenes una sobre otra que se turnan: la nueva aparece con fundido sobre la anterior (nunca parpadea a negro
+// entre un título y otro). La imagen se decodifica al tamaño de la vista (Glide), no al de la descarga.
+class Crossfade(private val a: ImageView, private val b: ImageView, private val ms: Long = 320) {
+    private var front = a
+    private var current: String? = null
+
+    init { a.alpha = 0f; b.alpha = 0f }
+
+    fun show(url: String?) {
+        if (url == current) return
+        current = url
+        if (url == null) { front.animate().alpha(0f).setDuration(ms).start(); return }
+        val back = if (front === a) b else a
+        Glide.with(back).load(url).centerCrop().listener(object : RequestListener<Drawable> {
+            override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
+                if (current == url) front.post { front.animate().alpha(0f).setDuration(ms).start() }
+                return false
+            }
+            override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
+                back.post {
+                    if (current != url) return@post
+                    back.animate().alpha(1f).setDuration(ms).start()
+                    if (front !== back) front.animate().alpha(0f).setDuration(ms).start()
+                    front = back
+                }
+                return false
+            }
+        }).into(back)
+    }
+}

@@ -5,32 +5,40 @@ import android.os.Bundle
 import android.view.View
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import dev.tvchile.app.phone.Card
-import dev.tvchile.app.phone.Hero
 import dev.tvchile.app.phone.HomeAdapter
 import dev.tvchile.app.phone.PhoneDetailActivity
 import dev.tvchile.app.phone.PhoneSearchActivity
 import dev.tvchile.app.phone.RowModel
 import dev.tvchile.app.tv.Api
+import dev.tvchile.app.tv.CatalogUi
 import dev.tvchile.app.tv.ContinueWatching
+import dev.tvchile.app.tv.PlayLauncher
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-// Inicio del celular con el diseño de Nuvio: portada arriba, "Continuar viendo" y filas de pósters, barra inferior.
+// Catálogo del celular (1.9.142, diseño tipo plataformas de pago): inicio limpio, sin filtros ni barras arriba
+// (el usuario no quiso el filtro Todo / Películas / Series: no volver a ponerlo);
+// portada con un carrusel de destacados (póster grande + Reproducir / Información), "Continuar viendo" y las filas.
+// Consumo (REGLA 1): la portada sale de las filas ya bajadas (antes pedía una ficha al abrir: ahora 0); el inicio se
+// muestra al instante desde el equipo y solo se vuelve a pedir si el guardado tiene más de 5 min.
 class MainActivity : ComponentActivity() {
     private val adapter = HomeAdapter(
         onCard = { type, id -> openDetail(type, id) },
-        onHero = { h -> openDetail(h.type, h.id) },
+        onHeroPlay = { c -> playHero(c) },
+        onHeroInfo = { c -> openDetail(c.type, c.id) },
     )
     private lateinit var loading: ProgressBar
     private lateinit var empty: TextView
-    private var hero: Hero? = null
-    private var homeRows: List<RowModel> = emptyList()
-    private var loaded = false
+    private lateinit var rows: RecyclerView
+    private var home: List<Api.Row> = emptyList()
+    private var shownKey = ""      // lo que está dibujado (para no redibujar si nada cambió)
+    private var opening = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,11 +46,10 @@ class MainActivity : ComponentActivity() {
         setContentView(R.layout.activity_main)
         loading = findViewById(R.id.loading)
         empty = findViewById(R.id.empty)
-        findViewById<RecyclerView>(R.id.rows).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
-            adapter = this@MainActivity.adapter
-        }
-        findViewById<View>(R.id.navHome).setOnClickListener { findViewById<RecyclerView>(R.id.rows).smoothScrollToPosition(0) }
+        rows = findViewById(R.id.rows)
+        rows.layoutManager = LinearLayoutManager(this)
+        rows.adapter = adapter
+        findViewById<View>(R.id.navHome).setOnClickListener { rows.smoothScrollToPosition(0) }
         findViewById<View>(R.id.navSearch).setOnClickListener { startActivity(Intent(this, PhoneSearchActivity::class.java)) }
         findViewById<View>(R.id.navLive).setOnClickListener { startActivity(Intent(this, dev.tvchile.app.phone.PhoneLiveActivity::class.java)) }
         findViewById<View>(R.id.navSettings).setOnClickListener { Device.showSettings(this) }
@@ -53,51 +60,76 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (loaded) render()
+        if (home.isNotEmpty()) render() // "Continuar viendo" pudo cambiar al volver del reproductor
     }
 
     private fun openDetail(type: String, id: String) {
         startActivity(Intent(this, PhoneDetailActivity::class.java).putExtra("type", type).putExtra("id", id))
     }
 
+    // "Reproducir" de la portada: pide la ficha (la misma petición que abrirla) y empieza donde quedó o desde el principio
+    private fun playHero(c: Card) {
+        if (opening) return
+        opening = true
+        lifecycleScope.launch {
+            val d = runCatching { Api.details(c.type, c.id) }.getOrNull()
+            opening = false
+            if (d == null) { Toast.makeText(this@MainActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); return@launch }
+            if (!PlayLauncher.playBest(this@MainActivity, d)) openDetail(c.type, c.id)
+        }
+    }
+
     private fun load() {
-        loading.visibility = View.VISIBLE
         lifecycleScope.launch {
             Api.ensureConfig(this@MainActivity)
-            homeRows = try {
-                Api.home(20).map { r -> RowModel(r.title, r.items.map { i -> Card(i.id, i.type, i.title, null, i.poster, false) }) }
-            } catch (e: Exception) { emptyList() }
-            // Portada: el primer título de la primera fila (su backdrop y sinopsis)
-            val first = homeRows.firstOrNull { it.cards.isNotEmpty() }?.cards?.firstOrNull()
-            if (first != null) {
-                hero = try {
-                    val d = Api.details(first.type, first.id)
-                    Hero(d.id, d.type, d.title, d.overview, d.backdrop ?: d.poster)
-                } catch (e: Exception) { Hero(first.id, first.type, first.title, null, first.image) }
+            // Al instante lo guardado en el equipo; lo nuevo lo reemplaza en silencio (solo si cambió)
+            Api.homeCached(this@MainActivity)?.let { home = it; render() }
+            loading.visibility = if (home.isEmpty()) View.VISIBLE else View.GONE
+            if (!Api.homeFresh()) {
+                val fresh = try { Api.home(20, this@MainActivity) } catch (e: Exception) { emptyList() }
+                if (fresh.isNotEmpty() && fresh != home) { home = fresh; render() }
             }
-            loaded = true
             loading.visibility = View.GONE
-            render()
-            empty.visibility = if (homeRows.isEmpty()) View.VISIBLE else View.GONE
-            if (homeRows.isEmpty()) empty.text = "No se pudo cargar. Revisa tu internet y vuelve a entrar."
+            empty.visibility = if (home.isEmpty()) View.VISIBLE else View.GONE
+            if (home.isEmpty()) empty.text = "No se pudo cargar. Revisa tu internet y vuelve a entrar."
         }
     }
 
     private fun render() {
         val list = ArrayList<RowModel>()
-        hero?.let { list.add(RowModel("", emptyList(), it)) }
+        val shown = home.map { r -> RowModel(r.title, r.items.map { i -> Card(i.id, i.type, i.title, null, i.poster, false, year = i.year) }, type = r.type) }
+        val heroes = heroesOf(shown)
+        if (heroes.isNotEmpty()) list.add(RowModel("", emptyList(), heroes))
         val cw = ContinueWatching.load(this).map { cwCard(it) }
         if (cw.isNotEmpty()) list.add(RowModel("Continuar viendo", cw))
-        list.addAll(homeRows)
+        list.addAll(shown)
+        // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: las filas quedan donde estaban
+        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + System.identityHashCode(home)
+        if (key == shownKey) return
+        shownKey = key
         adapter.submit(list)
     }
 
-    private fun cwCard(o: JSONObject): Card {
-        val type = o.optString("type")
-        val badge = if (type == "series") "T${o.optInt("season")}:E${o.optInt("episode")}" else "Seguir"
-        val img = o.optString("backdrop").ifEmpty { o.optString("poster") }.ifEmpty { null }
-        val pos = o.optDouble("pos", 0.0); val dur = o.optDouble("dur", 0.0)
-        val prog = if (dur > 0) (pos / dur).toFloat() else 0f
-        return Card(o.optString("id"), type, o.optString("title"), badge, img, true, prog)
+    // Destacados de la portada: el primero de cada fila (así se mezclan películas y series), hasta 5 distintos
+    private fun heroesOf(rows: List<RowModel>): List<Card> {
+        val out = ArrayList<Card>(); val seen = HashSet<String>()
+        for (pick in 0..1) for (r in rows) {
+            val c = r.cards.getOrNull(pick) ?: continue
+            if (c.image != null && seen.add(c.id)) out.add(c)
+            if (out.size == 5) return out
+        }
+        return out
+    }
+
+    companion object {
+        /** Tarjeta de "Continuar viendo" (la usan el celular y la TV): episodio y cuánto falta. */
+        fun cwCard(o: JSONObject): Card {
+            val type = o.optString("type")
+            val pos = o.optDouble("pos", 0.0); val dur = o.optDouble("dur", 0.0)
+            val left = CatalogUi.remaining(pos, dur)
+            val sub = listOfNotNull(if (type == "series") "T${o.optInt("season")}:E${o.optInt("episode")}" else null, left).joinToString("  ·  ").ifEmpty { null }
+            val img = o.optString("backdrop").ifEmpty { o.optString("poster") }.ifEmpty { null }
+            return Card(o.optString("id"), type, o.optString("title"), sub, img, true, if (dur > 0) (pos / dur).toFloat() else 0f)
+        }
     }
 }

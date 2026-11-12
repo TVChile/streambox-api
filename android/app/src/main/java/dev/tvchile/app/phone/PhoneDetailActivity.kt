@@ -1,125 +1,229 @@
 package dev.tvchile.app.phone
 
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Drawable
 import android.os.Bundle
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.DataSource
+import com.bumptech.glide.load.engine.GlideException
+import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
+import com.bumptech.glide.request.RequestListener
+import com.bumptech.glide.request.target.Target
 import dev.tvchile.app.R
 import dev.tvchile.app.tv.Api
+import dev.tvchile.app.tv.CatalogUi
 import dev.tvchile.app.tv.ContinueWatching
 import dev.tvchile.app.tv.PlayLauncher
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
-// Ficha del celular con el diseño de Nuvio: fondo grande, título, botones redondeados, datos (nota en dorado),
-// sinopsis, reparto y, en series, temporadas en chips con la lista de episodios.
+// Ficha del celular (1.9.142, diseño tipo plataformas de pago): fondo grande que se funde con el negro, logo del
+// título (o su nombre), datos con la nota en dorado, botón blanco grande de Reproducir / Continuar a todo el ancho
+// con la barra de dónde quedó, sinopsis, reparto y, en las series, las temporadas y los episodios con imagen.
+// Es una sola lista: los episodios se van armando al deslizar (una temporada de 200 capítulos ya no se arma entera
+// ni baja 200 imágenes de golpe). Consumo: la misma ficha de siempre (0 si ya estaba en memoria).
 class PhoneDetailActivity : ComponentActivity() {
     private lateinit var detail: Api.Details
+    private lateinit var header: View
+    private lateinit var list: RecyclerView
+    private val chips = ArrayList<TextView>()
+    private var season: Api.Season? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_phone_detail)
         findViewById<View>(R.id.back).setOnClickListener { finish() }
+        list = findViewById(R.id.list)
+        list.layoutManager = LinearLayoutManager(this)
+        list.itemAnimator = null
+        header = LayoutInflater.from(this).inflate(R.layout.phone_detail_header, list, false)
+        // Fondo 16:9 un poco más alto (tope 320 dp en tablets o apaisado)
+        val w = resources.displayMetrics.widthPixels
+        header.findViewById<View>(R.id.backdropBox).apply { layoutParams = layoutParams.apply { height = minOf(w * 2 / 3, dp(320)) } }
         val type = intent.getStringExtra("type") ?: "movie"
         val id = intent.getStringExtra("id") ?: return finish()
+        CatalogUi.backdropOf(id)?.let { showBackdrop(it) } // el fondo empieza a cargar ya (no gasta la API)
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneDetailActivity)
             try { detail = Api.details(type, id); bind() }
-            catch (e: Exception) { Toast.makeText(this@PhoneDetailActivity, "No se pudo abrir la ficha: ${e.message}", Toast.LENGTH_LONG).show(); finish() }
+            catch (e: Exception) { Toast.makeText(this@PhoneDetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish() }
         }
     }
 
-    override fun onResume() { super.onResume(); if (::detail.isInitialized) buildButtons() }
+    // Al volver del reproductor: el botón ("Continuar…") y el avance de los episodios pueden haber cambiado
+    override fun onResume() {
+        super.onResume()
+        if (!::detail.isInitialized) return
+        buildButtons()
+        (list.adapter as? Adapter)?.refresh()
+    }
+
+    private fun showBackdrop(url: String) {
+        Glide.with(this).load(url).centerCrop().transition(DrawableTransitionOptions.withCrossFade(250)).into(header.findViewById<ImageView>(R.id.backdrop))
+    }
+
+    private fun cw(): JSONObject? = ContinueWatching.load(this).firstOrNull { it.optString("id") == detail.id }
 
     private fun bind() {
-        findViewById<TextView>(R.id.title).text = detail.title
-        (detail.backdrop ?: detail.poster)?.let { Glide.with(this).load(it).centerCrop().into(findViewById<ImageView>(R.id.backdrop)) }
-        // Datos, con la nota en dorado (como Nuvio)
-        val meta = SpannableStringBuilder()
-        detail.rating?.let {
-            val s = "★ ${"%.1f".format(it)}"; val a = meta.length; meta.append(s)
-            meta.setSpan(ForegroundColorSpan(0xFFFFD700.toInt()), a, meta.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        findViewById<View>(R.id.loading).visibility = View.GONE
+        (detail.backdrop ?: detail.poster)?.let { if (CatalogUi.backdropOf(detail.id) != it) showBackdrop(it) }
+        val title = header.findViewById<TextView>(R.id.title); val logo = header.findViewById<ImageView>(R.id.logo)
+        title.text = detail.title
+        // El logo del título reemplaza al nombre escrito cuando está listo (si no carga, queda el nombre)
+        detail.logo?.let { url ->
+            Glide.with(this).load(url).listener(object : RequestListener<Drawable> {
+                override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean) = false
+                override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
+                    logo.post { logo.visibility = View.VISIBLE; title.visibility = View.GONE }
+                    return false
+                }
+            }).into(logo)
         }
-        val more = listOfNotNull(detail.year?.toString(), detail.runtime?.let { "$it min" }, detail.genres.take(3).joinToString(", ").ifEmpty { null })
-        for (m in more) { if (meta.isNotEmpty()) meta.append("   ·   "); meta.append(m) }
-        findViewById<TextView>(R.id.meta).text = meta
-        findViewById<TextView>(R.id.overview).text = detail.overview ?: ""
-        val side = findViewById<TextView>(R.id.side)
-        if (detail.cast.isNotEmpty()) { side.text = "Reparto: ${detail.cast.take(6).joinToString(", ")}" }
-        else side.visibility = View.GONE
+        header.findViewById<TextView>(R.id.meta).text = CatalogUi.meta(detail.type, detail.year, detail, sep = "  ·  ")
+        header.findViewById<TextView>(R.id.overview).apply {
+            text = detail.overview ?: ""; visibility = if (detail.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
+        }
+        val side = header.findViewById<TextView>(R.id.side)
+        val credits = listOfNotNull(CatalogUi.credit("Reparto", detail.cast, 6), CatalogUi.credit("Dirección", detail.directors, 2))
+        if (credits.isEmpty()) side.visibility = View.GONE
+        else side.text = android.text.SpannableStringBuilder().apply { credits.forEachIndexed { i, c -> if (i > 0) append("\n"); append(c) } }
         buildButtons()
         buildSeasons()
+        list.adapter = Adapter()
+        if (!(detail.type == "series" && detail.seasons.isNotEmpty())) buildMore()
     }
 
-    private fun buildButtons() {
-        val box = findViewById<LinearLayout>(R.id.actions); box.removeAllViews()
-        val cw = ContinueWatching.load(this).firstOrNull { it.optString("id") == detail.id }
-        val pos = cw?.optDouble("pos", 0.0) ?: 0.0
-        if (detail.type == "series") {
-            if (cw != null) pill("▶ Continuar T${cw.optInt("season")}:E${cw.optInt("episode")}", true) { PlayLauncher.playEpisode(this, detail, cw.optInt("season"), cw.optInt("episode"), pos) }
-            detail.seasons.firstOrNull()?.episodes?.firstOrNull()?.let { f -> pill(if (cw != null) "Desde el principio" else "▶ Reproducir", cw == null) { PlayLauncher.playEpisode(this, detail, f.season, f.episode) } }
-        } else {
-            if (cw != null) pill("▶ Continuar", true) { PlayLauncher.playMovie(this, detail, pos) }
-            pill(if (cw != null) "Desde el inicio" else "▶ Reproducir", cw == null) { PlayLauncher.playMovie(this, detail) }
+    // "También te puede gustar" (películas): del inicio ya bajado, sin pedir nada
+    private fun buildMore() {
+        lifecycleScope.launch {
+            val items = CatalogUi.similar(Api.homeCached(this@PhoneDetailActivity).orEmpty(), detail.id, detail.type, 16)
+            if (items.isEmpty()) return@launch
+            val more = header.findViewById<RecyclerView>(R.id.more)
+            more.layoutManager = LinearLayoutManager(this@PhoneDetailActivity, LinearLayoutManager.HORIZONTAL, false)
+            more.adapter = CardsAdapter(items.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }) { c ->
+                startActivity(android.content.Intent(this@PhoneDetailActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
+            }
+            more.visibility = View.VISIBLE
+            header.findViewById<View>(R.id.moreTitle).visibility = View.VISIBLE
         }
-        detail.trailer?.let { url -> pill("Tráiler", false) { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay app para el tráiler.", Toast.LENGTH_SHORT).show() } } }
     }
 
-    private fun pill(text: String, primary: Boolean, onClick: () -> Unit) {
-        val box = findViewById<LinearLayout>(R.id.actions)
+    // ---------- Botones ----------
+    private fun buildButtons() {
+        val cw = cw()
+        val pos = cw?.optDouble("pos", 0.0) ?: 0.0
+        val dur = cw?.optDouble("dur", 0.0) ?: 0.0
+        val series = detail.type == "series"
+        val first = detail.seasons.firstOrNull()?.episodes?.firstOrNull()
+        // Principal: seguir donde quedó o empezar
+        header.findViewById<TextView>(R.id.playText).text = when {
+            cw != null && series -> "Continuar T${cw.optInt("season")}:E${cw.optInt("episode")}"
+            cw != null -> "Continuar"
+            else -> "Reproducir"
+        }
+        header.findViewById<View>(R.id.play).apply {
+            visibility = if (series && first == null) View.GONE else View.VISIBLE
+            setOnClickListener { PlayLauncher.playBest(this@PhoneDetailActivity, detail) }
+        }
+        val left = CatalogUi.remaining(pos, dur)
+        header.findViewById<View>(R.id.resumeBox).visibility = if (cw != null && dur > 0) View.VISIBLE else View.GONE
+        if (cw != null && dur > 0) {
+            header.findViewById<View>(R.id.resumeBar).apply { pivotX = 0f; scaleX = (pos / dur).toFloat().coerceIn(0.03f, 1f) }
+            header.findViewById<TextView>(R.id.resumeText).text = left ?: ""
+        }
+        // Secundarios, en una fila que se reparte el ancho
+        val box = header.findViewById<LinearLayout>(R.id.actions); box.removeAllViews()
+        if (cw != null) {
+            if (series) first?.let { f -> pill("Desde el principio") { PlayLauncher.playEpisode(this, detail, f.season, f.episode) } }
+            else pill("Desde el inicio") { PlayLauncher.playMovie(this, detail) }
+        }
+        detail.trailer?.let { url -> pill("Tráiler") { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_SHORT).show() } } }
+        box.visibility = if (box.childCount == 0) View.GONE else View.VISIBLE
+    }
+
+    private fun pill(text: String, onClick: () -> Unit) {
         val tv = TextView(this).apply {
             this.text = text; textSize = 16f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
-            setPadding(dp(24), dp(11), dp(24), dp(11))
-            background = getDrawable(if (primary) R.drawable.nv_btn_primary else R.drawable.nv_btn_ghost)
-            setTextColor(if (primary) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
+            setBackgroundResource(R.drawable.pm_btn_gray); setTextColor(0xFFFFFFFF.toInt()); maxLines = 1
             isClickable = true; isFocusable = true; setOnClickListener { onClick() }
         }
-        box.addView(tv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(12) })
+        header.findViewById<LinearLayout>(R.id.actions).addView(tv, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(10) })
     }
 
+    // ---------- Temporadas ----------
     private fun buildSeasons() {
-        val bar = findViewById<LinearLayout>(R.id.seasonBar)
-        val list = findViewById<LinearLayout>(R.id.episodes)
-        bar.removeAllViews(); list.removeAllViews()
-        if (detail.type != "series" || detail.seasons.isEmpty()) return
-        val chips = ArrayList<TextView>()
-        detail.seasons.forEachIndexed { i, s ->
+        val bar = header.findViewById<LinearLayout>(R.id.seasonBar)
+        bar.removeAllViews(); chips.clear()
+        val series = detail.type == "series" && detail.seasons.isNotEmpty()
+        header.findViewById<View>(R.id.episodesTitle).visibility = if (series) View.VISIBLE else View.GONE
+        header.findViewById<View>(R.id.seasonScroll).visibility = if (series && detail.seasons.size > 1) View.VISIBLE else View.GONE
+        if (!series) return
+        for (s in detail.seasons) {
             val chip = TextView(this).apply {
-                text = "T${s.number}"; textSize = 15f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
-                setPadding(dp(14), dp(6), dp(14), dp(6)); background = getDrawable(R.drawable.nv_chip)
-                setTextColor(0xFFFFFFFF.toInt()); isClickable = true; isFocusable = true; isSelected = i == 0
-                setOnClickListener { chips.forEach { c -> c.isSelected = false; c.setTextColor(0xFFFFFFFF.toInt()) }; isSelected = true; setTextColor(0xFF000000.toInt()); showEpisodes(s) }
+                text = "Temporada ${s.number}"; textSize = 15f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(16), dp(8), dp(16), dp(8)); setBackgroundResource(R.drawable.pm_tab)
+                isClickable = true; isFocusable = true; tag = s
+                setOnClickListener { pick(s); (list.adapter as? Adapter)?.refresh() }
             }
-            if (i == 0) chip.setTextColor(0xFF000000.toInt())
             chips.add(chip)
             bar.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
         }
-        showEpisodes(detail.seasons.first())
+        // Se abre en la temporada del episodio en que se quedó (o la primera)
+        val at = cw()?.optInt("season")
+        pick(detail.seasons.firstOrNull { it.number == at } ?: detail.seasons.first())
     }
 
-    private fun showEpisodes(s: Api.Season) {
-        val list = findViewById<LinearLayout>(R.id.episodes); list.removeAllViews()
-        for (e in s.episodes) {
-            val row = LayoutInflater.from(this).inflate(R.layout.item_episode_row, list, false)
-            row.findViewById<TextView>(R.id.num).text = e.episode.toString()
-            row.findViewById<TextView>(R.id.epTitle).text = e.title
-            val ov = row.findViewById<TextView>(R.id.epOverview)
-            if (e.overview.isNullOrEmpty()) ov.visibility = View.GONE else ov.text = e.overview
-            val thumb = row.findViewById<ImageView>(R.id.thumb)
-            if (e.thumbnail != null) Glide.with(this).load(e.thumbnail).centerCrop().into(thumb)
-            row.setOnClickListener { PlayLauncher.playEpisode(this, detail, e.season, e.episode) }
-            list.addView(row)
+    private fun pick(s: Api.Season) {
+        season = s
+        for (c in chips) { val on = c.tag === s; c.isSelected = on; c.setTextColor(if (on) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()) }
+    }
+
+    // La lista: posición 0 = la cabecera; después, los episodios de la temporada elegida
+    private inner class Adapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        private var eps: List<Api.Episode> = season?.episodes ?: emptyList()
+        private var cw: JSONObject? = cw()
+
+        fun refresh() { eps = season?.episodes ?: emptyList(); cw = cw(); notifyDataSetChanged() }
+
+        inner class Head(v: View) : RecyclerView.ViewHolder(v)
+        inner class Ep(v: View) : RecyclerView.ViewHolder(v) {
+            val thumb: ImageView = v.findViewById(R.id.thumb); val title: TextView = v.findViewById(R.id.epTitle)
+            val sub: TextView = v.findViewById(R.id.epSub); val overview: TextView = v.findViewById(R.id.epOverview)
+            val track: View = v.findViewById(R.id.epTrack); val bar: View = v.findViewById(R.id.epBar)
+        }
+
+        override fun getItemViewType(position: Int) = if (position == 0) 0 else 1
+        override fun getItemCount() = 1 + eps.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
+            if (viewType == 0) Head(header) else Ep(LayoutInflater.from(parent.context).inflate(R.layout.item_episode_row, parent, false))
+
+        override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
+            if (h !is Ep) return
+            val e = eps[position - 1]
+            h.title.text = "${e.episode}. ${e.title}"
+            h.overview.text = e.overview ?: ""; h.overview.visibility = if (e.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
+            h.thumb.loadFade(e.thumbnail)
+            // El episodio en que se quedó: barra de avance y cuánto falta
+            val c = cw?.takeIf { it.optInt("season") == e.season && it.optInt("episode") == e.episode }
+            val pos = c?.optDouble("pos", 0.0) ?: 0.0; val dur = c?.optDouble("dur", 0.0) ?: 0.0
+            val on = c != null && dur > 0
+            h.track.visibility = if (on) View.VISIBLE else View.GONE
+            h.sub.visibility = if (on) View.VISIBLE else View.GONE
+            if (on) { h.bar.pivotX = 0f; h.bar.scaleX = (pos / dur).toFloat().coerceIn(0.03f, 1f); h.sub.text = CatalogUi.remaining(pos, dur) ?: "Lo estabas viendo" }
+            h.itemView.setOnClickListener { PlayLauncher.playEpisode(this@PhoneDetailActivity, detail, e.season, e.episode, if (on) pos else 0.0) }
         }
     }
 }

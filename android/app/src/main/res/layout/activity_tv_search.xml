@@ -1,14 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Búsqueda de la TV (1.9.142): campo grande con lupa, y debajo sugerencias (antes de escribir) o los resultados -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@color/nv_bg"
     android:paddingStart="72dp">
-    <EditText android:id="@+id/query" android:layout_width="520dp" android:layout_height="60dp"
-        android:layout_margin="40dp" android:background="@drawable/nv_btn_ghost" android:paddingHorizontal="20dp"
-        android:hint="Buscar película o serie" android:textColorHint="#B8B8C2" android:textColor="#FFFFFF" android:textSize="20sp"
-        android:inputType="text" android:imeOptions="actionSearch" android:maxLines="1" android:singleLine="true"/>
+    <LinearLayout android:layout_width="560dp" android:layout_height="58dp" android:layout_marginStart="40dp" android:layout_marginTop="28dp"
+        android:background="@drawable/pm_search_field" android:addStatesFromChildren="true"
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="20dp">
+        <ImageView android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_tv_search" android:tint="#E6E8EC" android:contentDescription="@null"/>
+        <EditText android:id="@+id/query" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginStart="14dp"
+            android:background="@null" android:hint="Buscar película o serie" android:textColorHint="#B8B8C2" android:textColor="#FFFFFF" android:textSize="20sp"
+            android:inputType="text" android:imeOptions="actionSearch" android:maxLines="1" android:singleLine="true"/>
+    </LinearLayout>
+    <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingStart="44dp" android:paddingEnd="44dp" android:paddingTop="18dp" android:paddingBottom="4dp"
+        android:text="Sugerencias" android:textColor="#FFFFFF" android:textSize="20sp" android:textStyle="bold"/>
     <androidx.recyclerview.widget.RecyclerView android:id="@+id/results"
         android:layout_width="match_parent" android:layout_height="match_parent" android:clipToPadding="false"
-        android:paddingHorizontal="40dp" android:paddingBottom="40dp" android:overScrollMode="never"/>
-    <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="Escribe para buscar" android:textColor="@color/nv_muted" android:padding="40dp" android:textSize="19sp"/>
+        android:paddingHorizontal="40dp" android:paddingTop="10dp" android:paddingBottom="40dp" android:overScrollMode="never"/>
 </LinearLayout>

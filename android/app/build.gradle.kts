@@ -17,8 +17,8 @@ android {
         applicationId = "cl.tvchile" // 1.9.29+: nombre interno nuevo (pedido del usuario): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 181
-        versionName = "1.9.141"
+        versionCode = 182
+        versionName = "1.9.142"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
     }
@@ -86,4 +86,6 @@ dependencies {
 // Pruebas con Robolectric sin internet (si su descargador no puede bajar Android): -ProboDir=<carpeta con el jar>
 tasks.withType<Test>().configureEach {
     (project.findProperty("roboDir") as String?)?.let { systemProperty("robolectric.offline", "true"); systemProperty("robolectric.dependency.dir", it) }
+    // Capturas de las pantallas del Catálogo (CapturasTest): -Pcapturas=<carpeta donde dejar los PNG>. Sin esto, no corre.
+    (project.findProperty("capturas") as String?)?.let { systemProperty("capturas", it); systemProperty("robolectric.pixelCopyRenderMode", "hardware"); maxHeapSize = "3g" }
 }

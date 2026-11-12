@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Episodio en la ficha de la TV: imagen 16:9 grande con el número y la barra de avance (si se empezó), nombre y
+     sinopsis. El ancho y el alto de la imagen los pone el adaptador según la pantalla. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="288dp" android:layout_height="wrap_content" android:orientation="vertical"
+    android:layout_marginHorizontal="9dp" android:clickable="true" android:focusable="true">
+    <FrameLayout android:id="@+id/epFrame" android:layout_width="match_parent" android:layout_height="162dp"
+        android:background="@drawable/nv_card" android:clipToOutline="true">
+        <ImageView android:id="@+id/epThumb" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="centerCrop" android:contentDescription="@null"/>
+        <TextView android:id="@+id/epNum" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="top|start" android:layout_margin="10dp" android:background="@drawable/nv_badge"
+            android:paddingHorizontal="10dp" android:paddingVertical="3dp" android:textColor="#FFFFFF" android:textSize="17sp" android:textStyle="bold"/>
+        <FrameLayout android:id="@+id/epTrack" android:layout_width="match_parent" android:layout_height="5dp" android:layout_gravity="bottom"
+            android:background="#59FFFFFF" android:visibility="gone">
+            <View android:id="@+id/epBar" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_accent2"/>
+        </FrameLayout>
+    </FrameLayout>
+    <TextView android:id="@+id/epTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
+        android:textColor="#FFFFFF" android:textSize="19sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"/>
+    <TextView android:id="@+id/epOverview" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+        android:textColor="@color/nv_muted" android:textSize="16sp" android:lineSpacingMultiplier="1.2" android:lines="3" android:ellipsize="end" android:includeFontPadding="false"/>
+</LinearLayout>

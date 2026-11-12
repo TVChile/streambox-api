@@ -62,7 +62,8 @@ object Api {
     fun samePlayback(a: Channel, b: Channel) = a.id == b.id && a.url == b.url && a.drm?.toString() == b.drm?.toString() &&
         a.headers?.toString() == b.headers?.toString()
 
-    data class Row(val title: String, val items: List<Item>)
+    // type: "movie" | "series" (para filtrar el inicio por Películas / Series sin pedir nada); id: el catálogo de la fila
+    data class Row(val title: String, val items: List<Item>, val type: String = "", val id: String = "")
     data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?)
     data class Season(val number: Int, val episodes: List<Episode>)
     data class Details(
@@ -70,6 +71,7 @@ object Api {
         val poster: String?, val backdrop: String?, val logo: String?, val overview: String?,
         val genres: List<String>, val rating: Double?, val runtime: Int?,
         val cast: List<String>, val trailer: String?, val seasons: List<Season>,
+        val directors: List<String> = emptyList(),
     )
 
     // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
@@ -112,12 +114,91 @@ object Api {
         return "${base.trimEnd('/')}$path${if (key.isNotEmpty()) "${sep}key=${enc(key)}" else ""}${if (extra.isNotEmpty()) "&$extra" else ""}"
     }
 
-    suspend fun home(limit: Int = 20): List<Row> = withContext(Dispatchers.IO) {
-        val rows = JSONObject(get(url("/v1/home", "limit=$limit"))).optJSONArray("rows") ?: JSONArray()
-        (0 until rows.length()).mapNotNull { i ->
+    // ---------- Inicio (filas del catálogo) ----------
+    // Se guarda en memoria y en el equipo: al abrir el Catálogo se muestra al instante el guardado y el nuevo lo
+    // reemplaza en silencio (igual que la guía EPG). Si el de memoria tiene menos de 5 min (lo mismo que la API lo
+    // guarda en su caché), no se vuelve a pedir: ir y volver entre En vivo y Catálogo ya no gasta una petición cada vez.
+    @Volatile private var homeMem: List<Row>? = null
+    @Volatile private var homeAt = 0L
+    private const val HOME_FRESH_MS = 5 * 60_000L
+    private const val HOME_KEEP_MS = 24 * 3600_000L // el guardado en el equipo se muestra solo si es de hoy
+
+    private fun cleanRowTitle(t: String) = t.replace(Regex("\\s*\\((videoapi\\.la|[a-z0-9.-]+\\.[a-z]{2,})\\)\\s*$", RegexOption.IGNORE_CASE), "").trim()
+
+    private fun parseHome(text: String): List<Row> {
+        val rows = JSONObject(text).optJSONArray("rows") ?: JSONArray()
+        return arrange((0 until rows.length()).mapNotNull { i ->
             val r = rows.optJSONObject(i) ?: return@mapNotNull null
-            Row(r.optString("title"), items(r.optJSONArray("items")))
-        }.filter { it.items.isNotEmpty() }
+            Row(cleanRowTitle(r.optString("title")), items(r.optJSONArray("items")), r.optString("type"), r.optString("id"))
+        }.filter { it.items.isNotEmpty() })
+    }
+
+    // El inicio como en las plataformas de pago (1.9.142, pedido del usuario: «catalogado por fuentes se ve poco
+    // profesional, así no lo hace Netflix»): la API entrega las filas por fuente («Mi fuente: series», «Netflix»,
+    // «Películas (videoapi.la)»…) y aquí se ordenan por tema, sin nombrar de dónde sale cada cosa:
+    //  - lo agregado a mano (Mi fuente) va primero, junto, en «Destacados»;
+    //  - los catálogos por plataforma de una fuente (Netflix, Disney+, Prime Video…) se juntan en una sola fila;
+    //  - las demás filas llevan un nombre por lo que son (populares, aclamadas, anime, telenovelas…).
+    // No pide nada: usa las mismas filas que ya llegaron (REGLA 1). No volver a mostrar nombres de fuentes en el inicio.
+    private val ROW_NAMES = mapOf(
+        "cinemeta~movie.top" to "Películas populares",
+        "cinemeta~series.top" to "Series populares",
+        "cinemeta~movie.imdbRating" to "Películas aclamadas",
+        "cinemeta~series.imdbRating" to "Series aclamadas",
+        "videoapi~movie" to "Películas para esta noche",
+        "videoapi~tv" to "Series para descubrir",
+        "videoapi~anime" to "Anime",
+        "videoapi~novel" to "Telenovelas",
+        "videoapi~wwe" to "Lucha libre",
+    )
+    private val PLATFORM = Regex("netflix|disney|prime|amazon|apple|hbo|max|paramount|hulu|peacock|star|crunchyroll", RegexOption.IGNORE_CASE)
+
+    internal fun arrange(rows: List<Row>): List<Row> {
+        val out = ArrayList<Row>()
+        var mineAt = -1; var seriesAt = -1; var moviesAt = -1
+        val mine = ArrayList<Item>(); val series = ArrayList<Item>(); val movies = ArrayList<Item>()
+        for (r in rows) {
+            val known = ROW_NAMES[r.id]
+            when {
+                r.id.startsWith("mifuente~") -> { if (mineAt < 0) { mineAt = out.size; out.add(r) }; mine += r.items }
+                known != null -> out.add(r.copy(title = known))
+                // Catálogo de una fuente con nombre de plataforma: se junta con los demás del mismo tipo
+                !r.id.startsWith("cinemeta~") && !r.id.startsWith("videoapi~") && PLATFORM.containsMatchIn(r.title) ->
+                    if (r.type == "movie") { if (moviesAt < 0) { moviesAt = out.size; out.add(r) }; movies += r.items }
+                    else { if (seriesAt < 0) { seriesAt = out.size; out.add(r) }; series += r.items }
+                else -> out.add(r)
+            }
+        }
+        // Las filas juntadas, sin títulos repetidos (una misma serie suele estar en varias plataformas)
+        fun mix(at: Int, items: List<Item>, title: String, type: String) { if (at >= 0) out[at] = Row(title, items.distinctBy { it.id }, type, out[at].id) }
+        mix(mineAt, mine, "Destacados", "")
+        mix(seriesAt, series, "Series para maratonear", "series")
+        mix(moviesAt, movies, "Películas de estreno", "movie")
+        return out
+    }
+
+    private fun homeFile(ctx: Context) = java.io.File(ctx.filesDir, "home_cache.json")
+
+    /** El inicio ya bajado (memoria o equipo) para mostrarlo al instante; null si no hay. No pide nada. */
+    suspend fun homeCached(ctx: Context): List<Row>? = withContext(Dispatchers.IO) {
+        homeMem ?: runCatching {
+            val f = homeFile(ctx)
+            if (!f.exists() || System.currentTimeMillis() - f.lastModified() > HOME_KEEP_MS) null else parseHome(f.readText())
+        }.getOrNull()?.takeIf { it.isNotEmpty() }?.also { homeMem = it }
+    }
+
+    /** ¿El inicio en memoria es reciente? (entonces no hace falta pedirlo otra vez) */
+    fun homeFresh() = homeMem != null && System.currentTimeMillis() - homeAt < HOME_FRESH_MS
+    fun homeMemory(): List<Row>? = homeMem
+
+    suspend fun home(limit: Int = 20, ctx: Context? = null): List<Row> = withContext(Dispatchers.IO) {
+        val text = get(url("/v1/home", "limit=$limit"))
+        val rows = parseHome(text)
+        if (rows.isNotEmpty()) {
+            homeMem = rows; homeAt = System.currentTimeMillis()
+            ctx?.let { runCatching { homeFile(it).writeText(text) } }
+        }
+        rows
     }
 
     suspend fun search(q: String, type: String? = null): List<Item> = withContext(Dispatchers.IO) {
@@ -160,7 +241,21 @@ object Api {
         }
     }
 
+    // ---------- Fichas ----------
+    // En memoria 30 min (la API las guarda 6 h): volver a enfocar un título en el inicio o abrir su ficha después de
+    // verlo en la portada no gasta otra petición.
+    private const val DETAILS_KEEP_MS = 30 * 60_000L
+    private val detailsMem = object : LinkedHashMap<String, Pair<Long, Details>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, Details>>?) = size > 80
+    }
+
+    /** La ficha si ya está en memoria (no pide nada). */
+    fun detailsCached(type: String, id: String): Details? = synchronized(detailsMem) {
+        detailsMem["$type:$id"]?.takeIf { System.currentTimeMillis() - it.first < DETAILS_KEEP_MS }?.second
+    }
+
     suspend fun details(type: String, id: String): Details = withContext(Dispatchers.IO) {
+        detailsCached(type, id)?.let { return@withContext it }
         val kind = if (type == "series") "series" else "movies"
         val o = JSONObject(get(url("/v1/$kind/${enc(id)}")))
         val seasons = o.optJSONArray("seasons")?.let { arr ->
@@ -170,21 +265,27 @@ object Api {
                 Season(s.optInt("number"), (0 until eps.length()).map { j ->
                     val e = eps.getJSONObject(j)
                     Episode(e.optInt("season"), e.optInt("episode"), e.optString("title"),
-                        e.optString("overview").ifEmpty { null }, e.optString("thumbnail").ifEmpty { null })
+                        text(e, "overview"), text(e, "thumbnail"))
                 })
             }
         } ?: emptyList()
+        fun list(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() && it != "null" } } ?: emptyList()
         Details(
             o.optString("id"), o.optString("type").ifEmpty { type }, o.optString("title"),
-            o.optInt("year").takeIf { it > 0 }, o.optString("poster").ifEmpty { null },
-            o.optString("backdrop").ifEmpty { null }, o.optString("logo").ifEmpty { null },
-            o.optString("overview").ifEmpty { null },
-            o.optJSONArray("genres")?.let { g -> (0 until g.length()).map { g.getString(it) } } ?: emptyList(),
-            o.optDouble("rating").takeIf { !it.isNaN() && it > 0 }, o.optInt("runtime").takeIf { it > 0 },
-            o.optJSONArray("cast")?.let { c -> (0 until c.length()).map { c.getString(it) } } ?: emptyList(),
-            o.optString("trailer").ifEmpty { null }, seasons,
-        )
+            o.optInt("year").takeIf { it > 0 }, text(o, "poster"),
+            text(o, "backdrop"), text(o, "logo"),
+            text(o, "overview"),
+            list("genres"),
+            o.optDouble("rating").takeIf { !it.isNaN() && it > 0 },
+            // La duración llega como "145 min" (Cinemeta) o como número: se toma el primer número
+            Regex("\\d+").find(o.optString("runtime"))?.value?.toIntOrNull()?.takeIf { it > 0 },
+            list("cast"),
+            text(o, "trailer"), seasons, list("directors"),
+        ).also { d -> synchronized(detailsMem) { detailsMem["$type:$id"] = System.currentTimeMillis() to d } }
     }
+
+    // Texto de un campo; vacío o "null" (JSON null leído como texto) = no hay
+    private fun text(o: JSONObject, k: String): String? = if (o.isNull(k)) null else o.optString(k).takeIf { it.isNotBlank() && it != "null" }
 
     private fun items(arr: JSONArray?): List<Item> {
         if (arr == null) return emptyList()
@@ -192,7 +293,7 @@ object Api {
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("id").isEmpty()) return@mapNotNull null
             Item(o.optString("id"), o.optString("type").ifEmpty { "movie" }, o.optString("title"),
-                o.optInt("year").takeIf { it > 0 }, o.optString("poster").ifEmpty { null })
+                o.optInt("year").takeIf { it > 0 }, text(o, "poster"))
         }
     }
 

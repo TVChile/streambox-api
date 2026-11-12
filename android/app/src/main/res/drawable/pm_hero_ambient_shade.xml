@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Oscurece la luz de fondo de la portada: arriba deja ver el color, abajo termina en el negro de la pantalla -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:angle="90" android:startColor="#FF000000" android:centerColor="#A6000000" android:endColor="#73000000" android:centerY="0.45"/>
+</shape>

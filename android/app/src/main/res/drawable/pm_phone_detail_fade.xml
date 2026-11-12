@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ficha del celular: el fondo termina en el negro de la pantalla (y arriba se oscurece un poco para el botón Volver) -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><gradient android:angle="90" android:startColor="#FF000000" android:centerColor="#59000000" android:endColor="#00000000" android:centerY="0.35"/></shape></item>
+    <item><shape android:shape="rectangle"><gradient android:angle="270" android:startColor="#73000000" android:centerColor="#00000000" android:endColor="#00000000" android:centerY="0.3"/></shape></item>
+</layer-list>

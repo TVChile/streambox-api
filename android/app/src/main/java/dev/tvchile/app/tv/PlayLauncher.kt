@@ -30,6 +30,19 @@ object PlayLauncher {
         launch(ctx, req)
     }
 
+    /** Lo que toca ver de un título: donde quedó (si está en "Continuar viendo") o desde el principio. false = no hay qué reproducir. */
+    fun playBest(ctx: Context, d: Api.Details): Boolean {
+        val cw = ContinueWatching.load(ctx).firstOrNull { it.optString("id") == d.id }
+        val pos = cw?.optDouble("pos", 0.0) ?: 0.0
+        if (d.type == "series") {
+            val first = d.seasons.firstOrNull()?.episodes?.firstOrNull()
+            if (cw != null) playEpisode(ctx, d, cw.optInt("season"), cw.optInt("episode"), pos)
+            else if (first != null) playEpisode(ctx, d, first.season, first.episode)
+            else return false
+        } else playMovie(ctx, d, pos)
+        return true
+    }
+
     // Canal "En vivo": enlace m3u8 directo (no pasa por el play de la API)
     fun playLive(ctx: Context, ch: Api.Channel) {
         val req = JSONObject()

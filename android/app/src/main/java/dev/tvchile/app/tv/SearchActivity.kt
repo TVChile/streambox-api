@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
-import android.view.View
 import android.widget.EditText
 import android.widget.TextView
 import androidx.fragment.app.FragmentActivity
@@ -13,17 +12,21 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import dev.tvchile.app.R
 import dev.tvchile.app.phone.Card
+import dev.tvchile.app.phone.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// Búsqueda de la TV (Nuvio): campo arriba + cuadrícula de pósters con foco azul.
+// Búsqueda de la TV (1.9.142): campo grande con lupa y cuadrícula de pósters con foco. Antes de escribir muestra
+// sugerencias sacadas del inicio ya bajado (no pide nada); al escribir, los resultados (1 petición por búsqueda,
+// como antes, tras 0,35 s sin teclear).
 class SearchActivity : FragmentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
 
     private var job: Job? = null
     private lateinit var results: RecyclerView
     private lateinit var hint: TextView
+    private var tall = 189
 
     // Atrás vuelve a En vivo sin animación (igual que el menú)
     override fun finish() { super.finish(); TvSidebar.noAnim(this) }
@@ -33,7 +36,12 @@ class SearchActivity : FragmentActivity() {
         setContentView(R.layout.activity_tv_search)
         TvSidebar.attach(this, TvSidebar.Section.SEARCH)
         hint = findViewById(R.id.hint); results = findViewById(R.id.results)
-        results.layoutManager = GridLayoutManager(this, 7)
+        results.layoutManager = GridLayoutManager(this, COLUMNS)
+        results.itemAnimator = null
+        // Los pósters llenan justo las 7 columnas (8 dp de aire entre ellos)
+        val dm = resources.displayMetrics
+        val cellDp = ((dm.widthPixels - dp(72 + 80)) / COLUMNS / dm.density).toInt()
+        tall = (cellDp - 8) * 3 / 2
         val q = findViewById<EditText>(R.id.query)
         q.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) = search(s?.toString().orEmpty())
@@ -41,22 +49,53 @@ class SearchActivity : FragmentActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         q.requestFocus()
-        lifecycleScope.launch { Api.ensureConfig(this@SearchActivity) }
+        lifecycleScope.launch { Api.ensureConfig(this@SearchActivity); if (q.text.isNullOrBlank()) suggest() }
+    }
+
+    private fun show(cards: List<Card>) {
+        results.adapter = TvCardsAdapter(cards, onFocus = {}, onClick = { c ->
+            startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
+        }, tall = tall, gapV = 6)
+    }
+
+    // Antes de escribir: algunos títulos del inicio ya bajado (memoria o equipo), sin pedir nada
+    private fun suggest() {
+        lifecycleScope.launch {
+            val cards = suggestions(Api.homeCached(this@SearchActivity).orEmpty(), COLUMNS * 2)
+            hint.text = if (cards.isEmpty()) "Escribe el nombre de una película o serie" else "Sugerencias"
+            show(cards)
+        }
     }
 
     private fun search(query: String) {
         job?.cancel()
-        if (query.trim().length < 2) { results.adapter = null; hint.text = "Escribe para buscar"; hint.visibility = View.VISIBLE; return }
+        if (query.trim().length < 2) { suggest(); return }
         job = lifecycleScope.launch {
             delay(350)
             Api.ensureConfig(this@SearchActivity)
             val found = try { Api.search(query) } catch (e: Exception) { emptyList() }
-            val cards = found.map { Card(it.id, it.type, it.title, null, it.poster, false) }
-            results.adapter = TvCardsAdapter(cards, onFocus = {}, onClick = { c ->
-                startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
-            })
-            hint.visibility = if (cards.isEmpty()) View.VISIBLE else View.GONE
-            if (cards.isEmpty()) hint.text = "Sin resultados para «$query»"
+            val cards = found.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }
+            show(cards)
+            hint.text = if (cards.isEmpty()) "Sin resultados para «${query.trim()}»" else "Resultados para «${query.trim()}»"
+        }
+    }
+
+    companion object {
+        const val COLUMNS = 7
+
+        /** Sugerencias: de a uno por fila del inicio (se mezclan películas y series), sin repetir. */
+        fun suggestions(home: List<Api.Row>, max: Int): List<Card> {
+            val out = ArrayList<Card>(); val seen = HashSet<String>()
+            var i = 0
+            while (out.size < max && home.any { it.items.size > i }) {
+                for (r in home) {
+                    val it = r.items.getOrNull(i) ?: continue
+                    if (it.poster != null && seen.add(it.id)) out.add(Card(it.id, it.type, it.title, null, it.poster, false, year = it.year))
+                    if (out.size == max) break
+                }
+                i++
+            }
+            return out
         }
     }
 }

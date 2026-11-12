@@ -2,6 +2,23 @@
 
 Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo). Lo permanente está en `CLAUDE.md` y `AGENTS.md`; aquí va el estado del momento y lo pendiente.
 
+## Último (11-11): Catálogo nuevo «como plataforma de pago» en TV y celular (APK 1.9.142, versionCode 182)
+
+- Pedido del usuario: «mejora a full la APK en la sección Catálogo, sobre todo en TV pero igual en móvil: home limpio, el hero, las fichas, toda la interfaz, premium como Netflix, DGO, Disney». Durante el trabajo vio capturas y corrigió: **no quiere** el filtro «Todo / Películas / Series»; «Mi fuente: series» y las filas por fuente se ven poco profesionales; la nota debe decir de dónde es (IMDb); la primera ficha de TV le pareció «igual que antes y toda amontonada»; pidió pensar la navegación con el mando.
+- Hecho (detalle y reglas en `CLAUDE.md`, «Catálogo como plataforma de pago»):
+  - **TV, inicio** (`tv/TvActivity`, `tv/TvAdapters.kt`, `activity_tv.xml`): portada del título enfocado más grande y con fundido, logo, línea de datos con «IMDb», sinopsis; filas con el foco fijo (`AnchorLayoutManager`), «Continuar viendo» apaisado grande con barra y «Quedan…», tarjetas vacías mientras carga la primera vez, Atrás vuelve arriba.
+  - **TV, ficha** (`tv/DetailActivity`, `activity_tv_detail.xml`, `item_tv_episode.xml`): dos niveles (portada limpia → episodios / «También te puede gustar»).
+  - **TV, búsqueda** (`tv/SearchActivity`): campo grande con lupa, sugerencias del inicio guardado, «Resultados para…».
+  - **Celular** (`MainActivity`, `phone/Adapters.kt`, `phone/PhoneDetailActivity`, `phone/PhoneSearchActivity`): carrusel de destacados, filas, ficha en una lista con botón grande, búsqueda con sugerencias.
+  - **Inicio por temas, sin fuentes** (`Api.arrange`), fichas en memoria e inicio guardado en el equipo (`tv/Api.kt`), piezas comunes en `tv/CatalogUi.kt`.
+- Consumo: igual o menos (ver CLAUDE.md). El Worker no cambió.
+- Se juntó con lo que otra sesión publicó mientras tanto (1.9.139–1.9.141, volumen parejo de En vivo): por eso esta es la **1.9.142**.
+- Probado: 67 pruebas de la app (11 nuevas en `CatalogoTest`: abrir cada pantalla con datos de ejemplo, bajar a los episodios con el control y volver con Atrás, inicio sin red, orden del inicio) y capturas reales de todas las pantallas con `CapturasTest` (TV 16:9, celular en modo TV y celular). APK con la misma firma. **Falta verlo en la TV real** (fluidez con el mando en un equipo lento, tamaño de letra de lejos).
+- Pendiente / ideas que quedaron fuera:
+  - **Filas por género de verdad** (Acción, Comedia, Terror…): hoy la API no entrega géneros por título; habría que agregar filas `top/genre=…` de Cinemeta en el Worker (≈1 subpetición y ≤100 lecturas por fila cada 30 min, solo cuando alguien abre el inicio). Solo salen los títulos reproducibles, así que cada fila puede quedar corta (hoy «Películas populares» deja 9 de 100).
+  - «Mi lista» guardada en el equipo (no se hizo: un título guardado puede dejar de ser reproducible, REGLA 2).
+  - La búsqueda no muestra sugerencias hasta que se abrió el Catálogo una vez (salen del inicio guardado, para no gastar).
+
 ## Último (11-11): VidRift reactivado con cabeceras de navegador (APK 1.9.138, versionCode 178)
 
 - Pedido del usuario: «VidRift activalo y ve como solucionar el error 403». El 11-11 en la 1.9.137 se había apagado porque la API de VidRift respondía 403 a la app desde la casa (está detrás de Cloudflare).

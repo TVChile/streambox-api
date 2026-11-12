@@ -1,0 +1,61 @@
+package dev.tvchile.app.tv
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.InetAddress
+import java.net.ServerSocket
+
+// API local de mentira para las pruebas y las capturas del Catálogo: responde /v1/home, las fichas y /v1/search con
+// datos de ejemplo guardados en src/test/resources/capturas (no gasta la API real). sinRed = true: además cambia las
+// direcciones de las imágenes y los ids para que la app no intente bajar nada de internet (las pruebas no salen a la red).
+class ApiDeMentira(private val sinRed: Boolean) {
+    private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+
+    private fun res(name: String): String? = javaClass.getResourceAsStream("/capturas/$name")?.bufferedReader()?.use { it.readText() }
+    private fun out(s: String) = if (sinRed) s.replace("https://", "http://127.0.0.1:9/").replace("http://image.", "http://127.0.0.1:9/image.").replace("\"tt", "\"pp") else s
+
+    fun start() {
+        val home = res("home.json")!!
+        val items = HashMap<String, JSONObject>()
+        val rows = JSONObject(home).getJSONArray("rows")
+        for (i in 0 until rows.length()) { val a = rows.getJSONObject(i).getJSONArray("items"); for (j in 0 until a.length()) a.getJSONObject(j).let { items[it.getString("id")] = it } }
+        Thread {
+            while (!server.isClosed) {
+                val sock = runCatching { server.accept() }.getOrNull() ?: break
+                Thread {
+                    runCatching {
+                        sock.use { k ->
+                            val line = k.getInputStream().bufferedReader().readLine() ?: return@use
+                            val path = line.split(" ").getOrElse(1) { "/" }.substringBefore('?')
+                            val body = when {
+                                path == "/v1/home" -> home
+                                path == "/v1/search" -> JSONObject().put("results", JSONArray(items.values.filter { it.optString("title").contains("the", true) }.take(21))).toString()
+                                else -> {
+                                    val id = path.substringAfterLast('/').replace(Regex("^pp"), "tt")
+                                    // Fichas: las de ejemplo; para el resto, una armada con lo que trae el inicio
+                                    res("$id.json") ?: items[id]?.let {
+                                        JSONObject(it.toString()).put("backdrop", CatalogUi.backdropOf(id))
+                                            .put("overview", "Una historia que atrapa desde el primer minuto: secretos, decisiones difíciles y un final que nadie espera.")
+                                            .put("genres", JSONArray(listOf("Drama", "Suspenso"))).put("rating", 7.6).put("runtime", "118 min").toString()
+                                    }
+                                }
+                            }
+                            val bytes = out(body ?: "{}").toByteArray()
+                            k.getOutputStream().apply {
+                                write("HTTP/1.1 ${if (body == null) 404 else 200} OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                write(bytes); flush()
+                            }
+                        }
+                    }
+                }.start()
+            }
+        }.start()
+        // La app apunta a esta API, y se olvida de lo que tuviera en memoria de otra prueba
+        for ((name, v) in listOf("base" to "http://127.0.0.1:${server.localPort}", "key" to "prueba", "homeMem" to null, "homeAt" to 0L)) {
+            Api::class.java.getDeclaredField(name).apply { isAccessible = true }.set(Api, v)
+        }
+        (Api::class.java.getDeclaredField("detailsMem").apply { isAccessible = true }.get(Api) as MutableMap<*, *>).clear()
+    }
+
+    fun stop() { server.close() }
+}

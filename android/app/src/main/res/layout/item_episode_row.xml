@@ -1,16 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Episodio en la ficha del celular: imagen con el botón de reproducir (y la barra de avance si se empezó), número y
+     nombre al lado, y la sinopsis debajo a todo el ancho -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
-    android:gravity="center_vertical" android:paddingHorizontal="16dp" android:paddingVertical="12dp"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+    android:paddingHorizontal="16dp" android:paddingVertical="11dp"
     android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
-    <TextView android:id="@+id/num" android:layout_width="26dp" android:layout_height="wrap_content" android:gravity="center"
-        android:textColor="@color/nv_muted" android:textSize="22sp"/>
-    <FrameLayout android:layout_width="120dp" android:layout_height="68dp" android:layout_marginStart="12dp"
-        android:background="@drawable/nv_card" android:clipToOutline="true">
-        <ImageView android:id="@+id/thumb" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
-    </FrameLayout>
-    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="12dp">
-        <TextView android:id="@+id/epTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/nv_text" android:textSize="17sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
-        <TextView android:id="@+id/epOverview" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/nv_muted" android:textSize="15sp" android:maxLines="2" android:ellipsize="end" android:layout_marginTop="3dp"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <FrameLayout android:layout_width="136dp" android:layout_height="76dp" android:background="@drawable/nv_card" android:clipToOutline="true">
+            <ImageView android:id="@+id/thumb" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
+            <ImageView android:layout_width="32dp" android:layout_height="32dp" android:layout_gravity="center"
+                android:background="@drawable/pm_play_circle" android:padding="6dp" android:src="@drawable/ic_play" android:contentDescription="@null"/>
+            <FrameLayout android:id="@+id/epTrack" android:layout_width="match_parent" android:layout_height="4dp" android:layout_gravity="bottom"
+                android:background="#59FFFFFF" android:visibility="gone">
+                <View android:id="@+id/epBar" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_accent2"/>
+            </FrameLayout>
+        </FrameLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="12dp">
+            <TextView android:id="@+id/epTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
+            <TextView android:id="@+id/epSub" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/nv_accent2" android:textSize="14sp" android:textStyle="bold" android:layout_marginTop="2dp" android:visibility="gone"/>
+        </LinearLayout>
     </LinearLayout>
+    <TextView android:id="@+id/epOverview" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/nv_muted" android:textSize="15sp" android:lineSpacingMultiplier="1.25" android:maxLines="3" android:ellipsize="end" android:layout_marginTop="8dp"/>
 </LinearLayout>

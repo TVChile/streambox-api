@@ -9,7 +9,7 @@
     <ProgressBar android:id="@+id/loading" android:layout_width="46dp" android:layout_height="46dp"
         android:layout_gravity="center" android:indeterminateTint="@color/nv_accent"/>
     <TextView android:id="@+id/empty" android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:layout_gravity="center" android:textColor="@color/nv_muted" android:textSize="15sp"
+        android:layout_gravity="center" android:textColor="@color/nv_muted" android:textSize="16sp"
         android:visibility="gone" android:padding="24dp" android:gravity="center"/>
 
     <!-- Barra inferior de Nuvio (celular) -->

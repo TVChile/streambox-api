@@ -1,0 +1,145 @@
+package dev.tvchile.app.tv
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Looper
+import android.view.View
+import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
+import androidx.test.core.app.ApplicationProvider
+import dev.tvchile.app.MainActivity
+import dev.tvchile.app.R
+import dev.tvchile.app.phone.PhoneDetailActivity
+import dev.tvchile.app.phone.PhoneSearchActivity
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+// Catálogo (1.9.142): el inicio, la ficha y la búsqueda de la TV y del celular abren, se llenan y se cierran sin
+// errores, con una API local de mentira (no salen a internet); y el inicio queda ordenado por temas, sin fuentes.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@LooperMode(LooperMode.Mode.PAUSED)
+class CatalogoTest {
+    private lateinit var api: ApiDeMentira
+    private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
+    private val loop get() = shadowOf(Looper.getMainLooper())
+
+    @Before fun preparar() {
+        api = ApiDeMentira(true).also { it.start() }
+        java.io.File(ctx.filesDir, "home_cache.json").delete()
+        // Una serie a medias, para que haya "Continuar viendo" y un episodio con avance
+        val cw = JSONArray().put(JSONObject().put("id", "pp0903747").put("type", "series").put("title", "Breaking Bad").put("pos", 1260.0).put("dur", 2820.0).put("season", 2).put("episode", 5))
+        ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().clear().putString("continue", cw.toString()).commit()
+    }
+
+    @After fun cerrar() { api.stop() }
+
+    // control = true: como en la TV, con control remoto (hay foco); si no, como con el dedo
+    private fun <T : Activity> abrir(cls: Class<T>, intent: Intent? = null, control: Boolean = false, ver: (T) -> Unit = {}) {
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!control)
+        val c: ActivityController<T> = if (intent != null) Robolectric.buildActivity(cls, intent) else Robolectric.buildActivity(cls)
+        val a = c.setup().get()
+        val until = System.currentTimeMillis() + 6000
+        while (System.currentTimeMillis() < until) { loop.idleFor(java.time.Duration.ofMillis(150)); Thread.sleep(40) }
+        assertFalse("la pantalla se cerró sola", a.isFinishing)
+        ver(a)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    private fun ficha(type: String, id: String) = Intent().putExtra("type", type).putExtra("id", id)
+    private fun titulos(rows: RecyclerView): List<String> = (0 until rows.childCount).mapNotNull { rows.getChildAt(it).findViewById<TextView>(R.id.rowTitle)?.text?.toString() }
+
+    @Test fun tvInicio() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)) { a ->
+        val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+        assertTrue("no hay filas", rows.adapter!!.itemCount >= 8)
+        assertEquals("Continuar viendo", titulos(rows).first())
+        // La portada muestra el primer título, con su nota de IMDb
+        assertTrue(a.findViewById<TextView>(R.id.tvMeta).text.contains("IMDb"))
+    }
+
+    @Test fun tvFichaSerie() = abrir(DetailActivity::class.java, ficha("series", "pp0903747"), control = true) { a ->
+        assertEquals(View.VISIBLE, a.findViewById<View>(R.id.page2).visibility)
+        // Abre en la temporada del episodio en que se quedó (T2, 13 episodios)
+        val strip = a.findViewById<RecyclerView>(R.id.strip)
+        assertEquals(13, strip.adapter!!.itemCount)
+        // Con el control: abajo desde los botones pasa a los episodios (la portada se va) y Atrás vuelve a la portada
+        fun tecla(code: Int) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code)); loop.idleFor(java.time.Duration.ofMillis(600)) }
+        fun nivel() = DetailActivity::class.java.getDeclaredField("level").apply { isAccessible = true }.getInt(a)
+        a.findViewById<android.view.ViewGroup>(R.id.actions).getChildAt(0).requestFocus()
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(1, nivel())
+        assertEquals(0f, a.findViewById<View>(R.id.page1).alpha, 0.01f)
+        assertTrue("el foco no bajó a los episodios", a.window.decorView.findFocus()?.let { f -> generateSequence(f as View?) { it.parent as? View }.any { it === strip } } == true)
+        a.onBackPressedDispatcher.onBackPressed(); loop.idleFor(java.time.Duration.ofMillis(600))
+        assertEquals(0, nivel())
+        assertFalse(a.isFinishing)
+    }
+
+    @Test fun tvFichaPelicula() = abrir(DetailActivity::class.java, ficha("movie", "pp22084616")) { a ->
+        assertTrue(a.findViewById<TextView>(R.id.meta).text.contains("2 h 25 min"))
+        assertTrue(a.findViewById<TextView>(R.id.meta).text.contains("IMDb"))
+    }
+
+    @Test fun tvBusqueda() = abrir(SearchActivity::class.java)
+
+    @Test fun celInicio() = abrir(MainActivity::class.java) { a ->
+        val rows = a.findViewById<RecyclerView>(R.id.rows)
+        assertTrue("no hay filas", rows.adapter!!.itemCount >= 9) // portada + continuar viendo + filas
+    }
+
+    @Test fun celFichaSerie() = abrir(PhoneDetailActivity::class.java, ficha("series", "pp0903747")) { a ->
+        assertEquals(1 + 13, a.findViewById<RecyclerView>(R.id.list).adapter!!.itemCount) // cabecera + episodios de la T2
+    }
+
+    @Test fun celFichaPelicula() = abrir(PhoneDetailActivity::class.java, ficha("movie", "pp22084616"))
+
+    @Test fun celBusqueda() = abrir(PhoneSearchActivity::class.java)
+
+    // Sin internet: el inicio no se cierra ni falla (queda vacío con su aviso)
+    @Test fun inicioSinRed() {
+        api.stop(); SinRed.aplicar()
+        abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true))
+        abrir(MainActivity::class.java)
+    }
+
+    // El inicio se ordena por temas: nada de «Mi fuente», nombres de fuentes ni una fila por plataforma
+    @Test fun inicioSinFuentes() {
+        fun item(id: String) = Api.Item(id, "series", id, 2020, "p")
+        val rows = Api.arrange(listOf(
+            Api.Row("Mi fuente: películas", listOf(item("a")), "movie", "mifuente~movie"),
+            Api.Row("Mi fuente: series", listOf(item("b")), "series", "mifuente~series"),
+            Api.Row("Películas destacadas", listOf(item("c")), "movie", "cinemeta~movie.imdbRating"),
+            Api.Row("Netflix", listOf(item("d"), item("e")), "series", "com.x~netflix"),
+            Api.Row("Disney+", listOf(item("e"), item("f")), "series", "com.x~disney"),
+            Api.Row("Anime", listOf(item("g")), "series", "videoapi~anime"),
+            Api.Row("Novelas", listOf(item("h")), "series", "videoapi~novel"),
+        ))
+        assertEquals(listOf("Destacados", "Películas aclamadas", "Series para maratonear", "Anime", "Telenovelas"), rows.map { it.title })
+        assertEquals(listOf("a", "b"), rows[0].items.map { it.id })
+        assertEquals(listOf("d", "e", "f"), rows[2].items.map { it.id }) // juntas y sin repetir
+    }
+
+    @Test fun textos() {
+        assertEquals("2 h 25 min", CatalogUi.runtime(145))
+        assertEquals("2 h", CatalogUi.runtime(120))
+        assertEquals("49 min", CatalogUi.runtime(49))
+        assertEquals("Quedan 26 min", CatalogUi.remaining(1260.0, 2820.0))
+        assertEquals(null, CatalogUi.remaining(0.0, 0.0))
+        val home = listOf(Api.Row("A", listOf(Api.Item("1", "movie", "x", null, "p"), Api.Item("2", "movie", "y", null, "p"))), Api.Row("B", listOf(Api.Item("3", "series", "z", null, "p"), Api.Item("4", "movie", "w", null, "p"))))
+        assertEquals(listOf("2", "4"), CatalogUi.similar(home, "1", "movie", 10).map { it.id })
+    }
+}

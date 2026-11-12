@@ -1,0 +1,168 @@
+package dev.tvchile.app.tv
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import androidx.test.core.app.ApplicationProvider
+import dev.tvchile.app.MainActivity
+import dev.tvchile.app.phone.PhoneDetailActivity
+import dev.tvchile.app.phone.PhoneSearchActivity
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.LooperMode
+import java.io.File
+
+// Herramienta de diseño (no es una prueba): dibuja las pantallas del Catálogo de verdad (TV y celular) y las guarda
+// como PNG, sin equipo. Solo corre si se le dice dónde dejarlas:
+//   ./gradlew testReleaseUnitTest --tests '*CapturasTest*' -Pcapturas=/carpeta -ProboDir=/opt/robo
+// No gasta la API: una API local de mentira (ApiDeMentira) responde con datos de ejemplo guardados en
+// src/test/resources/capturas (el inicio y tres fichas). Las imágenes (pósters, fondos, logos) sí se bajan de sus servidores públicos.
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@LooperMode(LooperMode.Mode.PAUSED)
+class CapturasTest {
+    private var server: ApiDeMentira? = null
+    private var actual: Activity? = null
+    private val out by lazy { File(System.getProperty("capturas")!!).apply { mkdirs() } }
+    private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
+
+    @Before fun apiLocal() {
+        assumeTrue(System.getProperty("capturas") != null)
+        org.robolectric.shadows.ShadowLog.stream = System.out
+        server = ApiDeMentira(false).also { it.start() }
+        // "Continuar viendo": una serie a medias y una película
+        val cw = JSONArray()
+            .put(JSONObject().put("id", "tt0903747").put("type", "series").put("title", "Breaking Bad").put("backdrop", CatalogUi.backdropOf("tt0903747")).put("pos", 1260.0).put("dur", 2820.0).put("season", 2).put("episode", 5))
+            .put(JSONObject().put("id", "tt22084616").put("type", "movie").put("title", "Spider-Man: Un nuevo día").put("backdrop", CatalogUi.backdropOf("tt22084616")).put("pos", 3100.0).put("dur", 8700.0))
+        ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().putString("continue", cw.toString()).commit()
+    }
+
+    @After fun cerrar() { server?.stop() }
+
+    // Deja pasar el tiempo (la app pide, dibuja y baja imágenes en otros hilos)
+    private fun esperar(seg: Int) {
+        val loop = shadowOf(Looper.getMainLooper())
+        val until = System.currentTimeMillis() + seg * 1000L
+        while (System.currentTimeMillis() < until) {
+            loop.idleFor(java.time.Duration.ofMillis(120)); Thread.sleep(60)
+            // Glide espera el aviso "a punto de dibujar" para saber el tamaño de cada imagen; aquí hay que darlo a mano
+            actual?.window?.decorView?.viewTreeObserver?.dispatchOnPreDraw()
+        }
+    }
+
+    private fun guardar(a: Activity, name: String) {
+        val v = a.window.decorView
+        val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        // Dos veces: la primera echa a andar los fundidos de las imágenes; la segunda (medio segundo después) ya las trae
+        repeat(2) {
+            var done = false
+            PixelCopy.request(a.window, bmp, { done = true }, Handler(Looper.getMainLooper()))
+            val until = System.currentTimeMillis() + 10_000
+            while (!done && System.currentTimeMillis() < until) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(20) }
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600))
+        }
+        File(out, "$name.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun <T : Activity> abrir(cls: Class<T>, intent: Intent? = null, seg: Int = 9, antes: (T) -> Unit = {}): T {
+        // Las pantallas de TV se manejan con el control (hay foco); las del celular, con el dedo (no lo hay)
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!cls.name.contains(".tv."))
+        val c = if (intent != null) Robolectric.buildActivity(cls, intent) else Robolectric.buildActivity(cls)
+        val a = c.setup().get()
+        actual = a
+        esperar(2); antes(a); esperar(seg)
+        return a
+    }
+
+    private fun ficha(type: String, id: String) = Intent().putExtra("type", type).putExtra("id", id)
+
+    // ---------- TV 16:9 (1920x1080) ----------
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tv-inicio") }
+
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvInicioSegundaFila() {
+        val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), 6)
+        // Baja a la tercera fila y avanza dos tarjetas (como con el control)
+        val rows = a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.tvRows)
+        (rows.findViewHolderForAdapterPosition(1) as? TvRowsAdapter.VH)?.list?.getChildAt(0)?.requestFocus()
+        esperar(2)
+        (rows.findViewHolderForAdapterPosition(2) as? TvRowsAdapter.VH)?.list?.getChildAt(0)?.requestFocus()
+        esperar(1)
+        (rows.findViewHolderForAdapterPosition(2) as? TvRowsAdapter.VH)?.list?.getChildAt(1)?.requestFocus()
+        esperar(1)
+        (rows.findViewHolderForAdapterPosition(2) as? TvRowsAdapter.VH)?.list?.getChildAt(2)?.requestFocus()
+        esperar(8)
+        guardar(a, "tv-inicio-fila3")
+    }
+
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvFichaPelicula() { guardar(abrir(DetailActivity::class.java, ficha("movie", "tt22084616")), "tv-ficha-pelicula") }
+
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvFichaSerie() { guardar(abrir(DetailActivity::class.java, ficha("series", "tt0903747")), "tv-ficha-serie") }
+
+    // Los episodios: abajo desde los botones (como con el control)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvFichaSerieEpisodios() {
+        val a = abrir(DetailActivity::class.java, ficha("series", "tt0903747"), 7)
+        a.findViewById<android.view.ViewGroup>(dev.tvchile.app.R.id.actions).getChildAt(0).requestFocus()
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        esperar(6)
+        guardar(a, "tv-ficha-serie-episodios")
+    }
+
+    @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xxhdpi")
+    @Test fun tvAngostoFichaSerieEpisodios() {
+        val a = abrir(DetailActivity::class.java, ficha("series", "tt0903747"), 7)
+        a.findViewById<android.view.ViewGroup>(dev.tvchile.app.R.id.actions).getChildAt(0).requestFocus()
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        esperar(6)
+        guardar(a, "tvmovil-ficha-serie-episodios")
+    }
+
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvBusqueda() { guardar(abrir(SearchActivity::class.java), "tv-busqueda") }
+
+    // ---------- Celular en modo TV (2400x1080: 540 dp de alto, lo más apretado) ----------
+    @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xxhdpi")
+    @Test fun tvAngostoInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tvmovil-inicio") }
+
+    @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xxhdpi")
+    @Test fun tvAngostoFichaSerie() { guardar(abrir(DetailActivity::class.java, ficha("series", "tt0903747")), "tvmovil-ficha-serie") }
+
+    // ---------- Celular ----------
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celInicio() { guardar(abrir(MainActivity::class.java), "cel-inicio") }
+
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celInicioFilas() {
+        val a = abrir(MainActivity::class.java, null, 5)
+        a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.rows).scrollBy(0, (620 * a.resources.displayMetrics.density).toInt())
+        esperar(7)
+        guardar(a, "cel-inicio-filas")
+    }
+
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celFichaPelicula() { guardar(abrir(PhoneDetailActivity::class.java, ficha("movie", "tt22084616")), "cel-ficha-pelicula") }
+
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celFichaSerie() { guardar(abrir(PhoneDetailActivity::class.java, ficha("series", "tt0903747")), "cel-ficha-serie") }
+
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celBusqueda() { guardar(abrir(PhoneSearchActivity::class.java), "cel-busqueda") }
+}

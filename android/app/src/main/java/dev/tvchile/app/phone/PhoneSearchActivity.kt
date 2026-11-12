@@ -13,11 +13,13 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import dev.tvchile.app.R
 import dev.tvchile.app.tv.Api
+import dev.tvchile.app.tv.SearchActivity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// Búsqueda del celular (Nuvio): campo arriba + cuadrícula de pósters.
+// Búsqueda del celular (1.9.142): campo con lupa y cuadrícula de pósters. Antes de escribir muestra sugerencias
+// sacadas del inicio ya bajado (no pide nada); al escribir, los resultados (1 petición por búsqueda, como antes).
 class PhoneSearchActivity : ComponentActivity() {
     private var job: Job? = null
     private lateinit var results: RecyclerView
@@ -36,6 +38,10 @@ class PhoneSearchActivity : ComponentActivity() {
         gridWidth = (w - dp(20)) / span - dp(8)
         results.layoutManager = GridLayoutManager(this, span)
         results.setHasFixedSize(true)
+        // Aire entre las filas de pósters
+        results.addItemDecoration(object : RecyclerView.ItemDecoration() {
+            override fun getItemOffsets(out: android.graphics.Rect, view: View, parent: RecyclerView, state: RecyclerView.State) { out.bottom = dp(8) }
+        })
 
         val query = findViewById<EditText>(R.id.query)
         query.addTextChangedListener(object : TextWatcher {
@@ -44,22 +50,33 @@ class PhoneSearchActivity : ComponentActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         query.requestFocus()
-        lifecycleScope.launch { Api.ensureConfig(this@PhoneSearchActivity) }
+        lifecycleScope.launch { Api.ensureConfig(this@PhoneSearchActivity); if (query.text.isNullOrBlank()) suggest() }
+    }
+
+    private fun show(cards: List<Card>) {
+        results.adapter = CardsAdapter(cards, gridWidth) { c ->
+            startActivity(Intent(this@PhoneSearchActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
+        }
+    }
+
+    // Antes de escribir: algunos títulos del inicio ya bajado (memoria o equipo), sin pedir nada
+    private fun suggest() {
+        lifecycleScope.launch {
+            val cards = SearchActivity.suggestions(Api.homeCached(this@PhoneSearchActivity).orEmpty(), span * 4)
+            hint.text = if (cards.isEmpty()) "Escribe el nombre de una película o serie" else "Sugerencias"
+            show(cards)
+        }
     }
 
     private fun search(q: String) {
         job?.cancel()
-        if (q.trim().length < 2) { results.adapter = null; hint.text = "Escribe para buscar"; hint.visibility = View.VISIBLE; return }
+        if (q.trim().length < 2) { suggest(); return }
         job = lifecycleScope.launch {
             delay(350)
             Api.ensureConfig(this@PhoneSearchActivity)
             val found = try { Api.search(q) } catch (e: Exception) { emptyList() }
-            val cards = found.map { Card(it.id, it.type, it.title, null, it.poster, false) }
-            results.adapter = CardsAdapter(cards, gridWidth) { c ->
-                startActivity(Intent(this@PhoneSearchActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
-            }
-            hint.visibility = if (cards.isEmpty()) View.VISIBLE else View.GONE
-            if (cards.isEmpty()) hint.text = "Sin resultados para «$q»"
+            show(found.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) })
+            hint.text = if (found.isEmpty()) "Sin resultados para «${q.trim()}»" else "Resultados para «${q.trim()}»"
         }
     }
 }
