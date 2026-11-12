@@ -538,3 +538,12 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - Pedido del usuario: al abrir, la app mostraba la guía y no el canal. Ahora abre el canal a pantalla completa (la 1.ª vez el canal 1; después el último visto) con la franja del canal abajo; la guía se abre con Menú/Guía/izquierda-derecha. Prueba en `LiveActivityTest` (`open`).
 - `/tv`: «Hacer principal» en cada respaldo (y ▲ en el respaldo 1). Probado en un navegador contra `wrangler dev` local: cambia y guarda bien.
 - Consumo: 0 peticiones nuevas.
+
+### 12-11: GnulaHD, latino hasta 1080p (app 1.9.144)
+
+- Pedido del usuario: «busca más fuentes, alta calidad, idealmente latino e inglés». Revisados repos de proveedores de Nuvio, Kino, CloudStream y addons de Stremio. Elegida **GnulaHD** (ww3.gnulahd.nu; código de referencia: `JuanDEVYT/GnulaHD_plugin`): responde sin protección contra bots, trae Latino/Subtitulado/Castellano por título, 1080p.
+- Descartadas: FlixLatam/Embed69 (desafío anti-bots en cada título), La.Movie y PlayHubMax (no respondieron), WebStreamr (abandonado), Primer Latino (de pago), y los clones de Cuevana/PelisPlus/SoloLatino (mismos servidores, varios con protección). Opciones legales pendientes de evaluar desde Chile: Pluto TV a la carta (m3u8 sin DRM, 720p, con avisos).
+- API: `worker/src/gnula.js`. Verificación en `verify.js` (después de NetMirror, solo si nadie más lo confirmó), candidato en `streams.js` (sin subpeticiones hasta que le toca: `gnulaResolve`), `/v1/status`, `GNULA_ENABLED`/`GNULA_URL`.
+- App: `Gnula.kt` (Vidara → Savefiles), `gn=1` en el play. Prueba `GnulaTest` (servidor local).
+- Probado: el módulo contra GnulaHD real UNA vez (Interestelar y Breaking Bad: encontrados, verificados, servidores 3x5; un título inexistente da «no lo tiene»), y el play y la verificación en `wrangler dev` local con TMDB simulado. **Falta verlo en el equipo** (que Vidara 1080p reproduzca desde la casa).
+- Consumo: ver la cabecera de `gnula.js`. Play: 0 subpeticiones si no lo tiene; si le toca, 1-2 (+2 para la app vieja). Verificación: 4-6 la 1.ª vez. 0 reproducciones de cuentas.

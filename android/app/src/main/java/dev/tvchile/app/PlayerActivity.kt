@@ -377,7 +377,8 @@ class PlayerActivity : ComponentActivity() {
         // viene solo para ARM: casi todos los celulares y TV)
         // nv=1: y pedirle los enlaces a Nuve+ desde la casa (Nuve.kt): la API ya no le pide nada a Nuve+
         // vr=1: y sacar VidRift (audio dual latino + inglés) desde el teléfono (VidRift.kt)
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1")
+        // gn=1: y sacar el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1")
         if (Torrent.supported) q.append("&pf=1")
         // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
         if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
@@ -447,6 +448,20 @@ class PlayerActivity : ComponentActivity() {
                 return null
             }
             return Link(v.url, true, v.headers, VidRift.UA)
+        }
+        // GnulaHD: la API ya ubicó los servidores latinos; el enlace se saca aquí (el de Vidara lleva la IP del equipo)
+        r.optJSONObject("gnula")?.let { gn ->
+            extractFailed = false
+            val v = try {
+                Gnula.resolve(gn)
+            } catch (e: Gnula.NotFound) {
+                return null // no dio el video: la siguiente alternativa
+            } catch (e: Exception) {
+                extractFailed = true
+                unsure = true
+                return null
+            }
+            return Link(v.url, true, v.headers, v.ua)
         }
         // Nuve+: la lista y la redirección se piden desde aquí (la casa), solo ahora que se tocó Reproducir (Nuve.kt)
         r.optJSONObject("nuve")?.let { nv ->

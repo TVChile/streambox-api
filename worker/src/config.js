@@ -121,6 +121,9 @@ export function getConfig(env) {
     // con vrfirst=1 (Configuración → "Probar VidRift primero")
     vidriftFirst: env.VIDRIFT_FIRST === '1',
     vidriftParent: String(env.VIDRIFT_PARENT || 'https://7movies.ac').replace(/\/$/, ''),
+    // GnulaHD (gnula.js, 12-11): latino hasta 1080p. El Worker verifica y la app saca el enlace. "0" la apaga.
+    gnulaEnabled: (env.GNULA_ENABLED ?? '1') !== '0',
+    gnulaUrl: String(env.GNULA_URL || 'https://ww3.gnulahd.nu').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.
     peerflixEnabled: (env.PEERFLIX_ENABLED ?? '1') !== '0',
     peerflixUrl: String(env.PEERFLIX_URL || 'https://peerflix.mov').replace(/\/$/, ''),
