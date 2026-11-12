@@ -508,3 +508,9 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 
 - Pedido del usuario: «no debe solo guardarse en el equipo». Ahora la medida va a la API y todos los equipos la usan (ver CLAUDE.md, «Volumen parejo»). Migración `0022` (columna `loud`), acción `loud` de `POST /v1/tv`, campo `loud` de `/v1/live`. Probado en local con `wrangler dev` (guarda, promedia, no escribe si cambia < 0,5 LU, rechaza enlaces ajenos al canal) y con `LiveLevelTest` (56 pruebas bien).
 - Se sembraron desde la sesión las 19 medidas que sí se pudieron sacar (ver 11-11 (6)), así esos canales ya salen parejos sin esperar a que un equipo los mida.
+
+### 12-11: la TV abre con el canal, y respaldos que pasan a principal (app 1.9.141)
+
+- Pedido del usuario: al abrir, la app mostraba la guía y no el canal. Ahora abre el canal a pantalla completa (la 1.ª vez el canal 1; después el último visto) con la franja del canal abajo; la guía se abre con Menú/Guía/izquierda-derecha. Prueba en `LiveActivityTest` (`open`).
+- `/tv`: «Hacer principal» en cada respaldo (y ▲ en el respaldo 1). Probado en un navegador contra `wrangler dev` local: cambia y guarda bien.
+- Consumo: 0 peticiones nuevas.

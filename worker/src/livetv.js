@@ -410,8 +410,11 @@ const actions = {
     // Cabeceras del video: si el formulario las manda, se reemplazan (vacío = sin cabeceras); si no, quedan como estaban
     const hdrs = body.headers === undefined && !piped.headers ? (cur.headers || null)
       : (() => { const h = mergeHeaders(piped.headers, parseHeaders(body.headers)); return h ? JSON.stringify(h) : null; })();
-    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ?, headers = ?, volume = ?, backups = ? WHERE id = ?')
-      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, hdrs, vol, backups, id).run();
+    // Si cambió el enlace principal (p. ej. un respaldo pasó a principal, 12-11), el m3u8 extraído de un page: era del
+    // enlace viejo: se borra (la app saca el del nuevo al reproducirlo)
+    const same = url === cur.url;
+    await c.db.prepare('UPDATE live_channels SET name = ?, category = ?, url = ?, logo = ?, tvg_id = ?, description = ?, drm = ?, logo_flat = ?, wlogo_scale = ?, headers = ?, volume = ?, backups = ?, resolved_url = ?, resolved_at = ? WHERE id = ?')
+      .bind(name, clean(body.category, 60) || 'General', url, clean(body.logo, 500) || null, tvgId, cleanText(body.description), drm || null, logoFlat, wscale, hdrs, vol, backups, same ? (cur.resolved_url || null) : null, same ? (cur.resolved_at || 0) : 0, id).run();
     memo.at = 0;
     return { ok: true, warning };
   },

@@ -26,6 +26,10 @@ class LiveActivityTest {
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
         assertFalse(c.get().isFinishing)
+        // Al abrir con un canal guardado: el canal a pantalla completa, sin la guía encima (12-11). Sin canal y sin
+        // lista (estas pruebas no tienen red): la guía, para poder ir a otra sección
+        val guide = c.get().findViewById<android.view.View>(dev.tvchile.app.R.id.guide)
+        org.junit.Assert.assertEquals(if (last != null) android.view.View.GONE else android.view.View.VISIBLE, guide.visibility)
         c.pause().stop().destroy()
         shadowOf(Looper.getMainLooper()).idle()
     }

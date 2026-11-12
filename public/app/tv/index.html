@@ -112,7 +112,7 @@
       <label for="cDrm">DRM (opcional, se detecta solo: pega las claves ClearKey —JSON o kid:clave— o la dirección del servidor de licencias)</label>
       <textarea id="cDrm" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes." style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px"></textarea>
       <div id="cBkBox">
-      <label>Enlaces de respaldo (opcional: si el principal falla, la app sigue sola con el siguiente, en este orden)</label>
+      <label>Enlaces de respaldo (opcional: si el principal falla, la app sigue sola con el siguiente, en este orden; «Hacer principal» o ▲ en el respaldo 1 lo cambia por el principal)</label>
       <div data-bklist></div>
       <button type="button" class="ghost" data-bkadd style="padding:8px 14px;margin-top:6px">+ Agregar respaldo</button>
       </div>
@@ -187,23 +187,48 @@ async function load() {
 // ---------- Enlaces de respaldo (pedido del usuario, 09-11: «si falla uno, que siga otro») ----------
 // Hasta 4, en orden. Cada uno con su enlace (m3u8, mpd, page:… o mega:…) y, si hace falta, su DRM y sus cabeceras.
 // La app empieza por el principal (o por el que funcionó hace poco) y, si falla, pasa sola al siguiente.
-function wireBackups(root, initial) {
+// `main` son los campos del enlace principal (url, drm, cabeceras, tvg-id): «Hacer principal» (o ▲ en el respaldo 1)
+// cambia ese respaldo por el principal, que pasa a ser respaldo en su lugar (pedido del usuario, 12-11)
+function wireBackups(root, initial, main) {
   const list = root.querySelector('[data-bklist]'), add = root.querySelector('[data-bkadd]');
   const MAX = 4;
   const item = (b = {}) => {
     const el = document.createElement('div'); el.className = 'bk';
-    el.innerHTML = `<div class="bkh"><span data-n></span><button type="button" class="ghost" data-up title="Subir">▲</button><button type="button" class="ghost" data-down title="Bajar">▼</button><button type="button" class="danger" data-del>Quitar</button></div>
+    el.innerHTML = `<div class="bkh"><span data-n></span>${main ? '<button type="button" class="ghost" data-main title="Usar este enlace como principal (el principal pasa a ser este respaldo)">Hacer principal</button>' : ''}<button type="button" class="ghost" data-up title="Subir">▲</button><button type="button" class="ghost" data-down title="Bajar">▼</button><button type="button" class="danger" data-del>Quitar</button></div>
       <input data-bu placeholder="https://…/canal.m3u8 · https://…/canal.mpd · page:https://… · mega:…" autocomplete="off" value="${esc(b.url || '')}">
       <textarea data-bd placeholder="DRM (opcional, igual que el del canal: claves ClearKey o servidor de licencias)">${esc(drmText(b.drm))}</textarea>
       <textarea data-bh placeholder="Cabeceras (opcional): Referer: https://…">${esc(hdrText(b.headers))}</textarea>
       <input data-bt placeholder="tvg-id (opcional: solo si este enlace es otra señal con otra programación)" autocomplete="off" value="${esc(b.tvgId || '')}" style="margin-top:6px">`;
     el.querySelector('[data-del]').onclick = () => { el.remove(); paint(); };
-    el.querySelector('[data-up]').onclick = () => { if (el.previousElementSibling) list.insertBefore(el, el.previousElementSibling); paint(); };
+    el.querySelector('[data-up]').onclick = () => {
+      if (el.previousElementSibling) list.insertBefore(el, el.previousElementSibling);
+      else if (main) promote(el); // ▲ en el respaldo 1: pasa a principal
+      paint();
+    };
+    if (main) el.querySelector('[data-main]').onclick = () => { promote(el); paint(); };
     el.querySelector('[data-down]').onclick = () => { if (el.nextElementSibling) list.insertBefore(el.nextElementSibling, el); paint(); };
     list.appendChild(el);
   };
+  // Cambia el respaldo `el` por el principal. tvg-id: vacío en un respaldo = «la guía del canal»; si el respaldo traía
+  // uno propio, pasa a ser el del canal y el viejo principal se queda con el que tenía el canal
+  const promote = (el) => {
+    const q = (k) => el.querySelector(k);
+    const b = { url: q('[data-bu]').value.trim(), drm: q('[data-bd]').value, headers: q('[data-bh]').value, tvgId: q('[data-bt]').value.trim() };
+    if (!b.url) return;
+    const m = main.get();
+    const tvg = b.tvgId || m.tvgId;
+    main.set({ url: b.url, drm: b.drm, headers: b.headers, tvgId: tvg });
+    q('[data-bu]').value = m.url; q('[data-bd]').value = m.drm; q('[data-bh]').value = m.headers;
+    q('[data-bt]').value = m.tvgId && m.tvgId !== tvg ? m.tvgId : '';
+    list.insertBefore(el, list.firstElementChild); // el viejo principal queda como respaldo 1
+    el.style.outline = '2px solid #3fb950'; setTimeout(() => { el.style.outline = ''; }, 1200);
+    main.flash && main.flash();
+  };
   const paint = () => {
-    [...list.children].forEach((el, i) => { el.querySelector('[data-n]').textContent = `Respaldo ${i + 1}`; });
+    [...list.children].forEach((el, i) => {
+      el.querySelector('[data-n]').textContent = `Respaldo ${i + 1}`;
+      if (main) el.querySelector('[data-up]').title = i === 0 ? 'Pasar a principal' : 'Subir';
+    });
     add.hidden = list.children.length >= MAX;
   };
   const set = (arr) => { list.innerHTML = ''; (arr || []).forEach(item); paint(); };
@@ -427,7 +452,7 @@ function editor(c) {
     <div class="row" style="align-items:center;gap:10px;flex-wrap:nowrap"><input type="range" min="25" max="300" step="5" value="100" data-vol style="flex:1;padding:0;border:0;background:none;accent-color:var(--accent)"><button type="button" class="ghost" data-volreset style="padding:6px 12px;flex:0 0 auto">Normal</button></div>
     <label>DRM (opcional, se detecta solo; vacío = sin DRM)</label>
     <textarea data-f="drm" style="margin-top:8px;font-family:ui-monospace,monospace;font-size:14px" placeholder="Pega las claves ClearKey en JSON ({&quot;keys&quot;:[{&quot;kty&quot;:&quot;oct&quot;,&quot;k&quot;:&quot;…&quot;,&quot;kid&quot;:&quot;…&quot;}]}) o como kid:clave en hexadecimal separados por coma; o, para Widevine/PlayReady (o ClearKey por servidor), la dirección del servidor de licencias en la 1.ª línea y cabeceras «Nombre: valor» en las siguientes.">${esc(drmText(c.drm))}</textarea>
-    <label>Enlaces de respaldo (opcional: si el principal falla, la app sigue sola con el siguiente, en este orden)</label>
+    <label>Enlaces de respaldo (opcional: si el principal falla, la app sigue sola con el siguiente, en este orden; «Hacer principal» o ▲ en el respaldo 1 lo cambia por el principal)</label>
       <div data-bklist></div>
       <button type="button" class="ghost" data-bkadd style="padding:8px 14px;margin-top:6px">+ Agregar respaldo</button>
     <label>Imagen de fondo (se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
@@ -481,7 +506,13 @@ function editor(c) {
   let wlSrc = c.whiteLogo ? imgUrl(c.whiteLogo) : null;
   const scale = wireScale(d, c.wlogo_scale, () => wlSrc);
   const vol = wireVol(d, c.volume);
-  const bk = wireBackups(d, c.backups);
+  // Campos del enlace principal, para cambiarlo por un respaldo
+  const fld = (k) => d.querySelector(`[data-f="${k}"]`);
+  const bk = wireBackups(d, c.backups, {
+    get: () => ({ url: fld('url').value.trim(), drm: fld('drm').value, headers: fld('headers').value, tvgId: fld('tvgId').value.trim() }),
+    set: (v) => { fld('url').value = v.url; fld('drm').value = v.drm; fld('headers').value = v.headers; fld('tvgId').value = v.tvgId; },
+    flash: () => { fld('url').style.outline = '2px solid #3fb950'; setTimeout(() => { fld('url').style.outline = ''; }, 1200); say(msg, 'Listo: cambié el principal. Toca «Guardar» para que quede así.', true); },
+  });
   d.querySelector('[data-wlfile]').onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     say(msg, 'Subiendo el logo blanco…');
@@ -571,7 +602,10 @@ $('#cImgClear').onclick = clearNewImg;
 let newWl = null;
 const newScale = wireScale($('#cWlScaleBox'), 100, () => newWl);
 const newVol = wireVol($('#cVolBox'), 100);
-const newBk = wireBackups($('#cBkBox'), []);
+const newBk = wireBackups($('#cBkBox'), [], {
+  get: () => ({ url: $('#cUrl').value.trim(), drm: $('#cDrm').value, headers: $('#cHdr').value, tvgId: $('#cTvg').value.trim() }),
+  set: (v) => { $('#cUrl').value = v.url; $('#cDrm').value = v.drm; $('#cHdr').value = v.headers; $('#cTvg').value = v.tvgId; },
+});
 function clearNewWl() { newWl = null; $('#cWlPrev').style.backgroundImage = ''; $('#cWlPrev').textContent = 'Sin logo'; $('#cWlClear').hidden = true; newScale.paint(); }
 $('#cWl').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;

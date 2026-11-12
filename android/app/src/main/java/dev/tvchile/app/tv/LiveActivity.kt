@@ -119,8 +119,12 @@ class LiveActivity : FragmentActivity() {
         // Celular en modo TV (táctil): tocar el video abre la guía
         // Tocar el video (guía cerrada) muestra los canales recientes; tocar de nuevo los cierra
         video.setOnClickListener { if (guide.visibility != View.VISIBLE) { if (overlay) hideOverlay() else showOverlay() } }
-        guideLight(true) // la guía empieza abierta: el canal asoma como luz suave arriba a la derecha
-        startBlur()
+        // Al abrir: el canal a pantalla completa, SIN la guía encima (pedido del usuario, 12-11: «muestra la lista epg,
+        // no el canal»). La 1.ª vez el canal 1 de la lista; después, el último visto (lastCh/lastId). La guía se abre
+        // con Menú, Guía o izquierda/derecha, como siempre
+        guide.visibility = View.GONE; sidebar.visibility = View.GONE
+        guideLight(false)
+        video.requestFocus()
         clockTick.run()
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
@@ -163,12 +167,19 @@ class LiveActivity : FragmentActivity() {
             }
             loading.visibility = View.GONE
             if (all.isEmpty()) {
-                findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
+                // Sin lista (sin canales o sin red): si ya suena el último canal guardado, se sigue viendo a pantalla
+                // completa; si no, el aviso y la guía con el menú lateral, para poder ir a otra sección
+                if (playing == null) {
+                    findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
+                    showGuide(true)
+                }
                 return@launch
             }
             val last = prefs.getInt("lastId", -1)
             playOrAdopt(all.firstOrNull { it.id == last } ?: all[0])
             buildChips(); show()
+            // Al abrir, la franja del canal abajo unos segundos (número, logo y programa), como al hacer zapping
+            if (!openZap && guide.visibility != View.VISIBLE) { openZap = true; showZap() }
             // Guía EPG (archivos estáticos de la web, epg/): se carga aparte para no demorar los canales.
             // Al llegar, se refrescan las filas, el recuadro de arriba y la franja con AHORA / A CONTINUACIÓN.
             // Primero la guía guardada en el equipo (al instante) y después la recién bajada, en silencio (1.9.98)
@@ -217,6 +228,8 @@ class LiveActivity : FragmentActivity() {
     private val prefs by lazy { getSharedPreferences("live", MODE_PRIVATE) }
 
     private var shown: List<Api.Channel> = emptyList()
+
+    private var openZap = false
 
     private fun show() {
         shown = all.filter { filter == "Todos" || it.category == filter }
