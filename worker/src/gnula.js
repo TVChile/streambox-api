@@ -40,7 +40,7 @@ async function get(url, referer, accept = 'text/html') {
 const ERR_KEY = 'gnula:errors';
 async function noteError(c, title, msg) {
   const prev = (await c.cache.get(ERR_KEY).catch(() => null))?.value || [];
-  await c.cache.set(ERR_KEY, [{ at: new Date().toISOString(), title, error: String(msg).slice(0, 400) }, ...prev].slice(0, 10), 7 * DAY);
+  await c.cache.set(ERR_KEY, [{ at: new Date().toISOString(), title, error: String(msg).slice(0, 1500) }, ...prev].slice(0, 10), 7 * DAY);
 }
 
 // ---------- 1-2. Dónde está el título en GnulaHD ----------
@@ -97,7 +97,7 @@ export function parsePage(html) {
 const finding = new Map(); // une búsquedas simultáneas del mismo título
 export async function gnulaFind(c, type, imdbId) {
   if (!c.cfg.gnulaEnabled || !/^tt\d+$/.test(imdbId)) return null;
-  const key = `gnula:find3:${type}:${imdbId}`;
+  const key = `gnula:find4:${type}:${imdbId}`;
   const hit = await c.cache.get(key);
   if (hit) return hit.value?.url || null;
   if (!finding.has(key)) {
@@ -128,7 +128,7 @@ async function search(c, type, imdbId) {
   for (const q of [t.name, t.original].filter((x, i, a) => x && a.indexOf(x) === i)) {
     const html = await get(`${base}/?s=${encodeURIComponent(q)}`, `${base}/`);
     const all = parseCards(html);
-    if (!all.length) why.push(`«${q}»: 0 tarjetas en ${html.length} B: ${html.replace(/\s+/g, ' ').slice(0, 120)}`);
+    if (!all.length) why.push(`«${q}»: 0 tarjetas en ${html.length} B: ${html.replace(/\s+/g, ' ').slice(html.length < 3000 ? 150 : 0, html.length < 3000 ? 1250 : 120)}`);
     const cards = all.filter((k) => near(k.year) && !tried.has(k.url));
     // Primero los de nombre igual; luego el resto (el buscador ya los ordena por parecido). Hasta 2 fichas
     cards.sort((a, b) => Number(same(b.title, t.name) || same(b.title, t.original)) - Number(same(a.title, t.name) || same(a.title, t.original)));
