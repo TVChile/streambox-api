@@ -32,8 +32,15 @@ const SRC = { id: GNULA_ID, available: true, limit() {}, recovered() {} };
 
 async function get(url, referer, accept = 'text/html') {
   const res = await fetch(url, { headers: { 'User-Agent': UA, Referer: referer, Accept: accept, 'Accept-Language': 'es-419,es;q=0.9' }, signal: AbortSignal.timeout(TIMEOUT) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status} en ${new URL(url).host}${res.headers.get('cf-mitigated') ? ' (desafío anti-bots)' : ''}`);
   return res.text();
+}
+
+// Últimos errores (para /v1/status): 1 lectura + 1 escritura por error, nada si funciona
+const ERR_KEY = 'gnula:errors';
+async function noteError(c, title, msg) {
+  const prev = (await c.cache.get(ERR_KEY).catch(() => null))?.value || [];
+  await c.cache.set(ERR_KEY, [{ at: new Date().toISOString(), title, error: String(msg).slice(0, 200) }, ...prev].slice(0, 10), 7 * DAY);
 }
 
 // ---------- 1-2. Dónde está el título en GnulaHD ----------
@@ -41,9 +48,11 @@ async function get(url, referer, accept = 'text/html') {
 // Nombre en latino, nombre original, año e imágenes de TMDB (1 subpetición, 30 días)
 async function tmdbInfo(c, type, imdbId) {
   if (!c.cfg.tmdbKey) return null;
-  return c.cache.swr(`gnula:tmdb:${type}:${imdbId}`, 30 * DAY, async () => {
+  return c.cache.swr(`gnula:tmdb2:${type}:${imdbId}`, 30 * DAY, async () => {
     const field = type === 'series' ? 'tv_results' : 'movie_results';
-    const r = (await tmdbGet(c, `/find/${imdbId}`, { external_source: 'imdb_id', language: c.cfg.tmdbLang }))?.[field]?.[0];
+    const d = await tmdbGet(c, `/find/${imdbId}`, { external_source: 'imdb_id', language: c.cfg.tmdbLang });
+    if (!d) throw new Error('TMDB no respondió'); // no se guarda como «no existe»
+    const r = d[field]?.[0];
     if (!r) return null;
     const date = r.release_date || r.first_air_date || '';
     const img = (p) => (p ? p.replace(/^\//, '').replace(/\.\w+$/, '') : null);
@@ -88,12 +97,19 @@ export function parsePage(html) {
 const finding = new Map(); // une búsquedas simultáneas del mismo título
 export async function gnulaFind(c, type, imdbId) {
   if (!c.cfg.gnulaEnabled || !/^tt\d+$/.test(imdbId)) return null;
-  const key = `gnula:find:${type}:${imdbId}`;
+  const key = `gnula:find2:${type}:${imdbId}`;
   const hit = await c.cache.get(key);
   if (hit) return hit.value?.url || null;
   if (!finding.has(key)) {
     finding.set(key, (async () => {
-      const url = await search(c, type, imdbId);
+      let url;
+      try {
+        url = await search(c, type, imdbId);
+      } catch (err) {
+        // GnulaHD no respondió: se recuerda 1 h (sin reintentar en cada play) y se anota para /v1/status
+        await Promise.all([c.cache.set(key, { url: null, error: err.message }, 3600000), noteError(c, `${type}:${imdbId}`, err.message)]).catch(() => {});
+        throw err;
+      }
       await c.cache.set(key, { url }, url ? 30 * DAY : 3 * DAY);
       return url;
     })().finally(() => finding.delete(key)));
@@ -260,6 +276,7 @@ export async function gnulaResolve(c, s) {
     }
   } catch (err) {
     console.log('[gnula] play', key, err.message);
+    await noteError(c, key, err.message).catch(() => {});
   }
   if (failed.size > 2000) failed.clear();
   failed.set(key, Date.now());
@@ -267,8 +284,9 @@ export async function gnulaResolve(c, s) {
 }
 
 // ---------- /v1/status ----------
-export function gnulaStatus(c) {
+export async function gnulaStatus(c) {
   const on = Boolean(c.cfg.gnulaEnabled);
+  const errors = (await c.cache.get(ERR_KEY).catch(() => null))?.value || [];
   return {
     id: GNULA_ID,
     name: 'GnulaHD (latino, hasta 1080p en la app)',
@@ -279,8 +297,9 @@ export function gnulaStatus(c) {
       paused: false,
       pausedForSeconds: 0,
       available: on,
-      lastError: on ? null : 'apagada (GNULA_ENABLED)',
+      lastError: !on ? 'apagada (GNULA_ENABLED)' : errors[0]?.error || null,
       host: c.cfg.gnulaUrl.replace(/^https?:\/\//, ''),
+      recentErrors: errors,
     }],
   };
 }

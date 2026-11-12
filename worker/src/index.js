@@ -157,7 +157,7 @@ async function route(req, c) {
     if (c.cfg.nasriplayEnabled) sources.push({ ...nasriplayStatus(c), savedLinks: 0 });
     if (c.cfg.tonplayerEnabled) sources.push({ ...tonplayerStatus(c), savedLinks: 0 });
     if (c.cfg.vidriftEnabled) sources.push({ ...(await vidriftStatus(c)), savedLinks: 0 });
-    if (c.cfg.gnulaEnabled) sources.push({ ...gnulaStatus(c), savedLinks: 0 });
+    if (c.cfg.gnulaEnabled) sources.push({ ...(await gnulaStatus(c)), savedLinks: 0 });
     if (c.cfg.peerflixEnabled) sources.push({ ...peerflixStatus(c), savedLinks: 0 });
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
