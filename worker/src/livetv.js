@@ -425,7 +425,9 @@ const actions = {
     const lufs = Number(body.lufs);
     if (!/^-?[0-9a-f]{1,8}$/.test(key)) throw new Error('Clave inválida');
     if (!Number.isFinite(lufs) || lufs < -70 || lufs > 0) throw new Error('Volumen fuera de rango');
-    const cur = (await channels(c)).find((r) => r.id === id);
+    // Se lee la fila al momento (1 lectura): con la lista en memoria, dos medidas seguidas del mismo canal que caían en
+    // instancias distintas se pisaban (pasó con los dos enlaces de Grjngo)
+    const cur = await c.db.prepare('SELECT id, url, backups, loud FROM live_channels WHERE id = ?').bind(id).first();
     if (!cur) throw new Error('Ese canal ya no existe');
     const urls = [cur.url, ...((safeJson(cur.backups) || []).map((b) => b && b.url).filter(Boolean))];
     if (!urls.some((u) => javaHashHex(u) === key)) throw new Error('Ese enlace no es de este canal');
@@ -439,7 +441,8 @@ const actions = {
     keep[key] = val;
     const json = JSON.stringify(keep);
     await c.db.prepare('UPDATE live_channels SET loud = ? WHERE id = ?').bind(json, id).run();
-    cur.loud = json; // la lista en memoria ya lo trae (sin volver a leer D1)
+    const mem = memo.rows && memo.rows.find((r) => r.id === id);
+    if (mem) mem.loud = json; // la lista en memoria de esta instancia ya lo trae (sin volver a leer D1)
     return { ok: true, lufs: val, changed: true };
   },
 
