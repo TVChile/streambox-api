@@ -123,6 +123,8 @@ export function getConfig(env) {
     vidriftParent: String(env.VIDRIFT_PARENT || 'https://7movies.ac').replace(/\/$/, ''),
     // GnulaHD (gnula.js, 12-11): latino hasta 1080p. El Worker verifica y la app saca el enlace. "0" la apaga.
     gnulaEnabled: (env.GNULA_ENABLED ?? '1') !== '0',
+    // "1": GnulaHD va PRIMERA para todos, antes que Mi fuente, Nuve+ y VidRift (prueba, pedido del usuario 13-11)
+    gnulaFirst: env.GNULA_FIRST === '1',
     gnulaUrl: String(env.GNULA_URL || 'https://ww3.gnulahd.nu').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.
     peerflixEnabled: (env.PEERFLIX_ENABLED ?? '1') !== '0',

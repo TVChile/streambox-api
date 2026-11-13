@@ -548,3 +548,8 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - App: `Gnula.kt`, prueba `GnulaTest` (servidor local que hace de GnulaHD, Vidara y Savefiles; 5 casos). 82 pruebas bien.
 - Probado: el mismo camino (buscar → ficha → servidores → Vidara/Savefiles) contra GnulaHD real UNA vez desde la sesión (Interestelar, Breaking Bad 3x5). **Falta verlo en el equipo de la casa.**
 - Consumo: Worker 0 subpeticiones a GnulaHD (TMDB de la caché de 30 días, 1 la 1.ª vez por título); 0 escrituras salvo un fallo (1 lectura + 1 escritura). Teléfono: 4-6 peticiones por play. 0 reproducciones de cuentas.
+
+### 13-11: GnulaHD primera, para probarla
+
+- Pedido del usuario: «colócala de la primera, para probarla». `GNULA_FIRST = "1"` en `wrangler.toml`: en la app 1.9.145+ GnulaHD va antes que todo (Mi fuente, Nuve+, VidRift); si no lo tiene en latino, la app pasa sola a la siguiente. Sin APK nueva. **Pendiente: volver a "0" cuando el usuario termine de probar.** Revisar `/v1/status` → fuente `gnula` → `recentErrors`.
+- Consumo: 0 peticiones nuevas en el Worker; mientras dure la prueba, cada play gasta antes las 4-6 peticiones del teléfono a GnulaHD (y ahorra reproducciones de Nuve+ en lo que GnulaHD tiene).

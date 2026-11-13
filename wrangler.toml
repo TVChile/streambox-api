@@ -116,6 +116,9 @@ VIDRIFT_FIRST = "1"
 # Si cambian de dominio (ww3 → ww4…), se cambia aquí (sin APK nueva). "0" la apaga.
 GNULA_ENABLED = "1"
 GNULA_URL = "https://ww3.gnulahd.nu"
+# PRUEBA (13-11, pedido del usuario): "1" = GnulaHD va primera de todas (antes que Mi fuente, Nuve+ y VidRift), para
+# probarla. Si no lo tiene en latino, la app pasa sola a la siguiente. Volver a "0" cuando termine la prueba.
+GNULA_FIRST = "1"
 
 # Nuve+ en el dispositivo (nuve.js, 02-11, pedido del usuario): el Worker NO usa las cuentas de Nuve+ para nada
 # (ni catálogo, ni búsqueda, ni fichas, ni play). La app de Android de la casa le pide los enlaces al tocar

@@ -428,7 +428,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // GnulaHD (latino 1080p; pedido del usuario 12-11) justo después de VidRift: antes que las demás fuentes. Si no lo
     // tiene en latino, la app pasa sola a la siguiente (attempt+1)
     const gnList = ranked.filter((s) => s.gnula);
-    const usable = [...ranked.filter((s) => s.mine), ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnList, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula)];
+    // Para probarla (GNULA_FIRST, pedido del usuario 13-11) va primera de todas; si no lo tiene en latino, la app sigue
+    // con la siguiente (Mi fuente, Nuve+…)
+    const gnFirst = c.cfg.gnulaFirst ? gnList : [];
+    const gnAfter = c.cfg.gnulaFirst ? [] : gnList;
+    const usable = [...gnFirst, ...ranked.filter((s) => s.mine), ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula)];
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/VidRift/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
