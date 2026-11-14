@@ -3,10 +3,16 @@ package dev.tvchile.app
 import android.app.Activity
 import android.app.Application
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -28,6 +34,11 @@ import java.security.MessageDigest
 //   ofrecer al abrir la app otra vez (como mucho cada 6 h).
 // - Al salir de la app (queda en segundo plano): en Android 12+ y si la versión instalada la puso esta misma app (desde
 //   la 2.ª actualización automática), se instala sin preguntar nada; al volver a abrirla ya está la nueva.
+// - Una vez al día, aunque nadie abra la app (1.9.148, pedido del usuario 14-11: «hazlo», que se actualice en
+//   silencio): una tarea de Android (JobScheduler, sin librerías; sobrevive a reinicios) revisa version.json. En
+//   Android 12+ (desde la 2.ª actualización) la instala sin preguntar si la app no está a la vista; en los demás
+//   equipos solo deja la APK bajada para que el aviso salga al instante al abrirla. En segundo plano la APK solo se
+//   baja por wifi/cable (no gasta datos móviles del celular). Consumo: 1 consulta de ~100 bytes a Pages al día.
 // - Android exige la firma de siempre (tvchile.jks): una APK con otra firma no se instala.
 object Updater {
     private const val TAG = "Updater"
@@ -35,6 +46,7 @@ object Updater {
     private const val CHECK_EVERY_MS = 10 * 60_000L      // al abrir/volver, como mucho una consulta cada 10 min
     private const val ASK_AGAIN_MS = 6 * 3600_000L       // si se canceló el aviso, se vuelve a ofrecer a las 6 h
     private const val ACTION_STATUS = "cl.tvchile.UPDATE_STATUS"
+    private const val JOB_ID = 7301
 
     private val main = Handler(Looper.getMainLooper())
     private lateinit var app: Application
@@ -42,8 +54,8 @@ object Updater {
     @Volatile private var installing = false
     private var started = 0                 // pantallas de la app visibles
     private var top: Activity? = null       // la que está al frente
-    private var ready: File? = null         // APK nueva ya bajada y comprobada
-    private var readyCode = 0
+    @Volatile private var ready: File? = null   // APK nueva ya bajada y comprobada
+    @Volatile private var readyCode = 0
 
     private fun versionUrl() = BuildConfig.WEB_URL + "apk/version.json"
     private fun apkUrl() = BuildConfig.WEB_URL + "apk/app.apk"
@@ -55,6 +67,7 @@ object Updater {
         if (Build.FINGERPRINT == "robolectric") return
         app = a
         cleanOld()
+        schedule()
         a.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(act: Activity) {
                 if (started++ == 0) onForeground()
@@ -68,6 +81,37 @@ object Updater {
             override fun onActivitySaveInstanceState(act: Activity, b: Bundle) {}
             override fun onActivityDestroyed(act: Activity) {}
         })
+    }
+
+    // Revisión diaria en segundo plano (persistente: sigue tras reiniciar el equipo)
+    private fun schedule() {
+        try {
+            val js = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && js.getPendingJob(JOB_ID) != null) return
+            js.schedule(JobInfo.Builder(JOB_ID, ComponentName(app, UpdateJob::class.java))
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPeriodic(24 * 3600_000L)
+                .setPersisted(true)
+                .build())
+        } catch (e: Exception) { Log.w(TAG, "sin revisión diaria: ${e.message}") }
+    }
+
+    // La tarea diaria (otro hilo): revisa, baja si hay wifi/cable y, si se puede sin preguntar, instala
+    internal fun runJob(ctx: Context) {
+        if (!::app.isInitialized) return
+        if (working) return
+        working = true
+        try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            check(allowDownload = !cm.isActiveNetworkMetered)
+            prefs().edit().putLong("lastCheck", System.currentTimeMillis()).apply()
+        } catch (e: Exception) { Log.w(TAG, "revisión diaria: ${e.message}") }
+        finally { working = false }
+        val f = ready ?: return
+        if (started == 0 && !installing && !DownloadService.busy() && canSilent()) {
+            installing = true
+            commit(f, silent = true)
+        }
     }
 
     // Borra las APK bajadas que ya no sirven (la instalada es igual o más nueva)
@@ -93,7 +137,7 @@ object Updater {
     }
 
     // Pregunta la versión publicada y, si es nueva, baja la APK (si no está ya bajada)
-    private fun check() {
+    private fun check(allowDownload: Boolean = true) {
         val info = JSONObject(get(versionUrl()).toString(Charsets.UTF_8))
         val code = info.optInt("code")
         if (code <= BuildConfig.VERSION_CODE) return
@@ -101,6 +145,7 @@ object Updater {
         val sha = info.optString("sha256").lowercase()
         val file = File(dir(), "app-$code.apk")
         if (file.exists() && file.length() == size && sha256(file) == sha) { setReady(file, code); return }
+        if (!allowDownload) return
         val part = File(dir(), "app-$code.part")
         part.delete()
         val c = open(apkUrl())
@@ -114,7 +159,7 @@ object Updater {
         setReady(file, code)
     }
 
-    private fun setReady(f: File, code: Int) = main.post { ready = f; readyCode = code }
+    private fun setReady(f: File, code: Int) { readyCode = code; ready = f }
 
     private fun open(url: String): HttpURLConnection {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -162,7 +207,10 @@ object Updater {
 
     private fun install(f: File, silent: Boolean) {
         installing = true
-        Thread({
+        Thread({ commit(f, silent) }, "instalar").start()
+    }
+
+    private fun commit(f: File, silent: Boolean) {
             try {
                 val pi = app.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -185,7 +233,6 @@ object Updater {
                 Log.w(TAG, "no se pudo instalar: ${e.message}")
                 main.post { installing = false }
             }
-        }, "instalar").start()
     }
 
     // Respuesta de Android a la instalación
@@ -209,6 +256,15 @@ object Updater {
             }
         }
     }
+}
+
+// La revisión diaria: corre en un hilo aparte y avisa a Android al terminar
+class UpdateJob : JobService() {
+    override fun onStartJob(p: JobParameters): Boolean {
+        Thread({ try { Updater.runJob(applicationContext) } finally { jobFinished(p, false) } }, "actualizar-diario").start()
+        return true
+    }
+    override fun onStopJob(p: JobParameters) = false
 }
 
 class UpdateReceiver : BroadcastReceiver() {

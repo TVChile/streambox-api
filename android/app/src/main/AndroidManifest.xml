@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- La app se actualiza sola (1.9.146): instala la APK nueva que baja de la web -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- La revisión diaria de actualizaciones sigue programada tras reiniciar el equipo -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Android TV: sin pantalla táctil ni control obligatorio -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -90,6 +92,11 @@
         <receiver
             android:name=".UpdateReceiver"
             android:exported="false" />
+        <!-- Revisión diaria de actualizaciones, aunque nadie abra la app (Updater.kt) -->
+        <service
+            android:name=".UpdateJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <activity
             android:name=".PlayerActivity"
