@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- La app se actualiza sola (1.9.146): instala la APK nueva que baja de la web -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Android TV: sin pantalla táctil ni control obligatorio -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -83,6 +85,11 @@
             android:name=".DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Respuesta de Android al instalar una actualización (Updater.kt) -->
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
 
         <activity
             android:name=".PlayerActivity"
