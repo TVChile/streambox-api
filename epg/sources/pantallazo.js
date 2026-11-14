@@ -66,6 +66,9 @@ async function fetchChannel(ch) {
   const grid = {};
   let n = 0;
   for (const e of events) {
+    // Bloques de relleno (14-11: «Mega» de 06:00 a 10:00…, con fallback: true y totalEvents 0) cuando
+    // pantallazo no tiene la programación: se saltan, así no tapan a Movistar/EPGCL que sí la traen.
+    if (e.fallback === true) continue;
     const title = clean(e.title);
     const b = local(e.beginTime); const f = local(e.endTime);
     if (!title || !b) continue;

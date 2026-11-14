@@ -90,6 +90,19 @@ const midMin = (q) => { const a = mins(q.start); let b = mins(q.stop); if (b <= 
 // gapFill (solo para canales con prioridad forzada en channels.json 'primary', p. ej. Meganoticias con
 // Zapping): como la principal forzada puede traer una ventana corta (Zapping = ahora + próximos), el
 // respaldo además RELLENA los huecos del día que la principal no cubre, para no perder cobertura.
+// Minutos del día que cubren los programas (sin hora de fin: hasta el siguiente o 1 h)
+const dayCover = (list) => {
+  const sorted = [...list].sort((a, b) => mins(a.start) - mins(b.start));
+  let total = 0;
+  sorted.forEach((p, i) => {
+    const a = mins(p.start);
+    const stop = p.stop ?? sorted[i + 1]?.start;
+    const len = stop != null ? (mins(stop) - a + 1440) % 1440 : 60;
+    total += Math.min(len || 0, 1440 - a);
+  });
+  return Math.min(total, 1440);
+};
+
 export function mergeChannel(entries, gapFill = false) {
   const [first, ...rest] = entries;
   const grid = {};
@@ -113,8 +126,10 @@ export function mergeChannel(entries, gapFill = false) {
         takeImg(p, q);
         if (!p.desc && q.desc) { p.desc = q.desc; filled++; }
       }
-      // Rellena los huecos del día con los programas del respaldo que la principal no cubre.
-      if (gapFill) {
+      // Rellena los huecos del día con los programas del respaldo que la principal no cubre. También sin prioridad
+      // forzada si la principal trae ese día casi vacío (menos de 12 h cubiertas; 14-11: Movistar traía 1 solo
+      // programa el viernes y ese día no se completaba con EPGCL)
+      if (gapFill || dayCover(grid[d]) < 720) {
         // Algún programa puede venir SIN hora de término (Zapping: el último de su ventana; 09-11, La Red rompía la
         // guía con «reading 'split'»). Para decidir huecos se usa el fin conocido o, si falta, el inicio del
         // siguiente de la misma fuente (si es el último, 1 h después).
@@ -217,6 +232,34 @@ function markGeneric(channels) {
   return n;
 }
 
+// Relleno de una fuente que no tiene la programación (14-11: pantallazo mandó «Mega» de 06:00 a 10:00, «Chilevisión»…
+// y como era la principal tapaba a Movistar/EPGCL, que sí la traían): un bloque de 3 h o más, sin descripción, cuyo
+// título es solo el nombre del canal. Si el canal tiene otras fuentes, ese relleno se quita (de cualquier fuente) y
+// una fuente que queda sin nada se descarta: así manda el respaldo. Si todas son relleno, queda como estaba.
+const isFiller = (p, ch) => {
+  if (p.desc) return false;
+  const t = norm(p.title);
+  if (!t || (t !== norm(ch.name) && t !== norm(ch.id))) return false;
+  const len = p.stop ? (mins(p.stop) - mins(p.start) + 1440) % 1440 : 0;
+  return len >= 180;
+};
+export function dropFiller(entries) {
+  if (entries.length < 2) return entries;
+  const out = [];
+  for (const e of entries) {
+    const grid = {};
+    let n = 0; let cut = 0;
+    for (const [d, list] of Object.entries(e.ch.grid)) {
+      const keep = list.filter((p) => !isFiller(p, e.ch));
+      cut += list.length - keep.length;
+      if (keep.length) { grid[d] = keep; n += keep.length; }
+    }
+    if (cut) console.log(`[epg] ${e.src} ${e.ch.id}: ${cut} bloque(s) de relleno quitados${n ? '' : ' (sin programas: manda el respaldo)'}`);
+    if (n) out.push(cut ? { ...e, ch: { ...e.ch, grid } } : e);
+  }
+  return out.length ? out : entries;
+}
+
 export async function buildEpg() {
   mkdirSync(outDir, { recursive: true });
   const updated = new Date().toISOString();
@@ -255,7 +298,7 @@ export async function buildEpg() {
   // 2) Un archivo por canal: la fuente principal + lo que completan las de respaldo
   const files = new Map(); // id → contenido de <id>.json
   for (const [id, entries] of byId) {
-    const ordered = applyPrimary(cfg.primary, id, entries);
+    const ordered = applyPrimary(cfg.primary, id, dropFiller(entries));
     const { ch, sources, filled } = mergeChannel(ordered, !!cfg.primary?.[id]);
     const grid = {};
     let programs = 0;
