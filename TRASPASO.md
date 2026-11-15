@@ -581,3 +581,10 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - Pruebas `NetMirrorTest` (6): placeholderRefrescaPaseYReintenta, nuncaReproduceElAvisoStop, pideElPaseYLoManda, más las 3 anteriores. Todas las de la app: 98, 0 fallas. Compilado APK 1.9.166.
 - **Falta verlo en la TV de la casa.** Si el código de NetMirror cambia, la app lo verá como «placeholder» y pasará a la siguiente fuente sin mostrar el aviso. Si eso ocurre con frecuencia, actualizar el código en `OTP_CODE` (o hacerlo dinámico leyendo la imagen con OCR, más complejo).
 - Consumo: Worker igual que antes (0 subpeticiones mientras NetMirror siga respondiendo 403 a Cloudflare). Teléfono: 4–8 pedidos por play (1 otp.php la primera vez cada 18 h, 1 search.php, 1 post.php, 1 player.php, 1 m3u8). 0 reproducciones de cuentas (NetMirror no usa cuentas).
+
+### 15-11 (noche): backdrop sin texto/logo en las fichas
+
+- Pedido del usuario tras probar NetMirror con Spider-Man: Brand New Day: el fondo de la pantalla de carga venía con el logo de la película dibujado, y el logo que la app pone encima chocaba (dos «Spider-Man» encimados).
+- `catalog.js`: nueva función `textlessBackdrop(images)` elige los backdrops de TMDB con `iso_639_1 = null` (textless), en orden de voto. Se piden añadiendo `null` a `include_image_language` en `tmdbMovieExtras` y `tmdbSeries` (0 subpeticiones extra: la petición ya existía). Si TMDB no tiene uno textless, se usa el de Cinemeta como antes (`backdropRaw`).
+- Clave de caché subida a `meta:es3`: las fichas se regeneran una vez al abrirlas y luego SWR 6 h. Sin APK nueva.
+- Consumo: 0 subpeticiones extra en el play, 0 en el cron. Una ola única de rebuilds a medida que la gente abre fichas (misma cantidad de subpeticiones que un refresh normal de SWR).

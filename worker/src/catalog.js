@@ -365,6 +365,16 @@ export function latinTrailer(videos) {
   return ok[0] ? `https://www.youtube.com/watch?v=${ok[0].key}` : null;
 }
 
+// Backdrop sin texto/logo incrustado (pedido del usuario, 15-11): la pantalla de carga de la ficha superpone el
+// logo del título, y si el backdrop ya trae el logo dibujado quedan dos logos encimados (se vio con Spider-Man:
+// Brand New Day). TMDB marca cada imagen con su idioma: iso_639_1 = null significa "sin texto" (textless).
+export function textlessBackdrop(images) {
+  const list = images?.backdrops || [];
+  const textless = list.filter((b) => b.file_path && (b.iso_639_1 === null || b.iso_639_1 === ""));
+  const best = textless.sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0))[0];
+  return best ? `https://image.tmdb.org/t/p/original${best.file_path}` : null;
+}
+
 // Logo (el título dibujado) en latino; si no hay, en inglés (pedido del usuario, 30-10). TMDB marca cada logo con
 // su idioma y, en los nuevos, su país: el español de España (ES) suele traer otro título ("Gru" / "Mi villano
 // favorito"), así que no cuenta como latino. Español sin país: se acepta (casi siempre es el mismo en todos lados).
@@ -385,19 +395,20 @@ async function tmdbSeries(c, tvId, seasons) {
   const data = await tmdbGet(c, `/tv/${tvId}`, {
     language: c.cfg.tmdbLang,
     include_video_language: 'es',
-    include_image_language: 'es,en',
+    include_image_language: 'es,en,null',
     append_to_response: ['videos', 'images', ...list.map((n) => `season/${n}`)].join(','),
   });
   const eps = new Map();
   for (const n of list) for (const e of data?.[`season/${n}`]?.episodes || []) eps.set(`${n}:${e.episode_number}`, e);
-  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images) };
+  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images) };
 }
 
 // Películas: tráiler y logo van aparte porque /find no los trae (1 subpetición: los mismos de antes, solo videos
 // en español y logos en español o inglés)
 async function tmdbMovieExtras(c, movieId) {
-  const data = await tmdbGet(c, `/movie/${movieId}`, { include_video_language: 'es', include_image_language: 'es,en', append_to_response: 'videos,images' });
-  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images) };
+  // include_image_language con "null" al final: TMDB incluye los backdrops textless (sin texto) en la respuesta
+  const data = await tmdbGet(c, `/movie/${movieId}`, { include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images' });
+  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images) };
 }
 
 async function buildDetails(c, type, id) {
@@ -412,7 +423,9 @@ async function buildDetails(c, type, id) {
     year: yearOf(m),
     // Póster en latino (TMDB es-MX, misma consulta del título); si no hay, el de la fuente o Cinemeta
     poster: es?.poster_path ? `https://image.tmdb.org/t/p/w500${es.poster_path}` : src?.poster || extra?.poster || null,
-    backdrop: m.background || null,
+    // Backdrop textless (sin logo incrustado) va primero: así la pantalla de carga no encima dos logos
+    backdrop: null, // se rellena más abajo con "more.backdrop" si viene de TMDB
+    backdropRaw: m.background || null,
     logo: extra?.logo || null,
     overview: es?.overview || extra?.description || src?.description || null,
     genres: esGenres.length ? esGenres : extra?.genres || extra?.genre || [],
@@ -424,6 +437,7 @@ async function buildDetails(c, type, id) {
   };
   if (type === 'movie' && es?.id) {
     const more = await tmdbMovieExtras(c, es.id);
+    if (more.backdrop) details.backdrop = more.backdrop;
     details.trailer = more.trailer || details.trailer;
     details.logo = more.logo || details.logo;
   }
@@ -436,6 +450,7 @@ async function buildDetails(c, type, id) {
     const latin = tv?.eps || new Map();
     if (tv?.trailer) details.trailer = tv.trailer;
     if (tv?.logo) details.logo = tv.logo;
+    if (tv?.backdrop) details.backdrop = tv.backdrop;
     const seasons = new Map();
     for (const v of videos) {
       const key = `${v.season}:${v.episode}`;
@@ -456,10 +471,16 @@ async function buildDetails(c, type, id) {
       .sort((a, b) => a[0] - b[0])
       .map(([number, eps]) => ({ number, episodes: eps.sort((a, b) => a.episode - b.episode) }));
   }
+  // Fallback: si TMDB no tenía backdrop textless, se usa el que venía de Cinemeta (que puede traer logo incrustado)
+  if (!details.backdrop) details.backdrop = details.backdropRaw;
+  delete details.backdropRaw;
   return details;
 }
 
 export function getDetails(c, type, id) {
   const build = isVideoapiId(id) ? () => videoapiDetails(c, type, id) : () => buildDetails(c, type, id);
-  return c.cache.swr(`meta:es2:${type}:${id}`, c.cfg.metaTtl, build).catch(() => null);
+  // es3: desde el 15-11 la ficha incluye backdrop sin texto/logo (pedido del usuario; antes venía de Cinemeta con
+  // el logo de la película dibujado y chocaba con el logo que la app pone encima). Cambiar la clave regenera
+  // las fichas una vez a medida que se abren; después, SWR cada 6 h.
+  return c.cache.swr(`meta:es3:${type}:${id}`, c.cfg.metaTtl, build).catch(() => null);
 }
