@@ -881,6 +881,8 @@ class LiveActivity : FragmentActivity() {
 
     private fun showLoadCard(ch: Api.Channel) {
         loadFor = ch.id
+        // La ruedita de «cargando la lista» no va encima del logo: el logo ya es la carga (1.9.157, pedido del usuario)
+        loading.visibility = View.GONE
         ui.removeCallbacks(loadFallback)
         paintLoadArt(ch)
         val logo = findViewById<ImageView>(R.id.loadLogo); val back = findViewById<ImageView>(R.id.loadLogoBack)
