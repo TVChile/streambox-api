@@ -38,6 +38,9 @@
     .ch .grip { flex: 0 0 auto; width: 26px; height: 44px; display: grid; place-items: center; color: var(--muted); cursor: grab; touch-action: none; user-select: none; font-size: 20px; }
     .ch .num { flex: 0 0 auto; min-width: 34px; padding: 4px 6px; border-radius: 8px; background: #23232d; color: #fff; font-weight: 700; text-align: center; cursor: pointer; }
     .ch .num:hover { background: #2f2f3b; }
+    /* Canal oculto (15-11): no sale en la app; se ve tenue aquí y sin número */
+    .ch.oculto { opacity: .5; }
+    .ch.oculto .num { background: #1a1a20; color: #9a9aa6; }
     .bk { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 8px; }
     .bk .bkh { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-weight: 600; }
     .bk .bkh span { flex: 1; }
@@ -315,7 +318,9 @@ async function shrinkLogo(file) {
 }
 
 function render() {
-  $('#count').textContent = channels.length;
+  // Número = posición en la app, contando solo los visibles (los ocultos no están en la app: van sin número)
+  const vis = channels.filter((x) => !x.hidden);
+  $('#count').textContent = vis.length + (vis.length !== channels.length ? ` (+${channels.length - vis.length} oculto${channels.length - vis.length === 1 ? '' : 's'})` : '');
   $('#clearBtn').hidden = channels.length === 0;
   const cats = [...new Set(channels.map((c) => c.category || 'General'))];
   $('#cats').innerHTML = cats.map((c) => `<option value="${esc(c)}">`).join('');
@@ -324,16 +329,23 @@ function render() {
   box.innerHTML = '';
   // Una sola lista en el orden de la app (número = posición, como en el control remoto)
   channels.forEach((c, i) => {
-    const el = document.createElement('div'); el.className = 'ch'; el.dataset.id = c.id;
+    const el = document.createElement('div'); el.className = 'ch' + (c.hidden ? ' oculto' : ''); el.dataset.id = c.id;
+    const no = c.hidden ? 0 : vis.indexOf(c) + 1;
     const initials = (c.name || '?').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
     el.innerHTML = `<div class="grip" title="Arrastra para cambiar el orden">⠿</div>
-      <div class="num" title="Toca para llevarlo a otro número">${i + 1}</div>
+      <div class="num" title="${c.hidden ? 'Oculto: no se ve en la app' : 'Toca para llevarlo a otro número'}">${c.hidden ? '—' : no}</div>
       <div class="logo">${c.upLogo || c.logo ? `<img src="${esc(c.upLogo ? imgUrl(c.upLogo) : c.logo)}" alt="" style="width:100%;height:100%;object-fit:cover" onerror="this.replaceWith(document.createTextNode('${esc(initials)}'))">` : esc(initials)}</div>
       ${c.image ? `<div class="thumb" title="Imagen de fondo" style="background-image:url('${esc(imgUrl(c.image))}')"></div>` : ''}
-      <div class="info"><div class="nm">${esc(c.name)}<span class="tag">${esc(c.category || 'General')}</span>${c.headers && Object.keys(c.headers).length ? ` <span title="${esc(Object.entries(c.headers).map(([k, v]) => `${k}: ${v}`).join('\n'))}" style="font-size:12px;border:1px solid #8a7cf0;border-radius:6px;padding:0 6px;margin-left:6px;color:#c8c0ff">${esc(Object.keys(c.headers).join(' · '))}</span>` : ''}${c.backups && c.backups.length ? ` <span title="${esc(c.backups.map((b, i) => `Respaldo ${i + 1}: ${b.url}`).join('\n'))}" style="font-size:12px;border:1px solid #3fb950;border-radius:6px;padding:0 6px;margin-left:6px;color:#9be3a8">+${c.backups.length} respaldo${c.backups.length === 1 ? '' : 's'}</span>` : ''}${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
+      <div class="info"><div class="nm">${esc(c.name)}<span class="tag">${esc(c.category || 'General')}</span>${c.hidden ? ' <span title="No se ve en la app; tócalo en «Mostrar» para que vuelva" style="font-size:12px;border:1px solid #9a9aa6;border-radius:6px;padding:0 6px;margin-left:6px;color:#c8c8cc">Oculto</span>' : ''}${c.headers && Object.keys(c.headers).length ? ` <span title="${esc(Object.entries(c.headers).map(([k, v]) => `${k}: ${v}`).join('\n'))}" style="font-size:12px;border:1px solid #8a7cf0;border-radius:6px;padding:0 6px;margin-left:6px;color:#c8c0ff">${esc(Object.keys(c.headers).join(' · '))}</span>` : ''}${c.backups && c.backups.length ? ` <span title="${esc(c.backups.map((b, i) => `Respaldo ${i + 1}: ${b.url}`).join('\n'))}" style="font-size:12px;border:1px solid #3fb950;border-radius:6px;padding:0 6px;margin-left:6px;color:#9be3a8">+${c.backups.length} respaldo${c.backups.length === 1 ? '' : 's'}</span>` : ''}${c.drm ? ` <span title="Canal con DRM" style="font-size:12px;border:1px solid #1e88e5;border-radius:6px;padding:0 6px;margin-left:6px;color:#9cc9f5">DRM ${esc(String(c.drm.type || '').toUpperCase())}</span>` : ''}</div><div class="u">${esc(c.url)}</div>${/^page:/i.test(c.url||'') ? `<div class="u" style="opacity:.85">${c.resolved_url ? `▶ extraído: ${esc(c.resolved_url)}${c.resolved_at ? ` · ${fechaCorta(c.resolved_at)}` : ''}` : '▶ aún sin extraer (se guarda cuando alguien lo reproduce en la app)'}</div>` : ''}</div>
       <div class="arrows"><button class="up" title="Subir" ${i === 0 ? 'disabled' : ''}>▲</button><button class="down" title="Bajar" ${i === channels.length - 1 ? 'disabled' : ''}>▼</button></div>
       <button class="ghost edit-btn" style="padding:6px 12px">Editar</button>
+      <button class="ghost hide-btn" style="padding:6px 12px" title="${c.hidden ? 'Que vuelva a verse en la app' : 'Que no se vea en la app (queda guardado aquí)'}">${c.hidden ? 'Mostrar' : 'Ocultar'}</button>
       <button class="danger del-btn" style="padding:6px 12px">Quitar</button>`;
+    el.querySelector('.hide-btn').onclick = async () => {
+      const b = el.querySelector('.hide-btn'); b.disabled = true;
+      try { await call('setHidden', { id: c.id, hidden: !c.hidden }); c.hidden = c.hidden ? 0 : 1; render(); say($('#orderMsg'), c.hidden ? `${c.name} quedó oculto (en la app desaparece al volver a abrirla)` : `${c.name} vuelve a verse en la app al volver a abrirla`, true); }
+      catch (e) { alert(e.message); b.disabled = false; }
+    };
     el.querySelector('.del-btn').onclick = async () => {
       if (!confirm(`¿Quitar ${c.name}?`)) return;
       try { await call('remove', { id: c.id }); channels = channels.filter((x) => x.id !== c.id); render(); }
@@ -347,8 +359,10 @@ function render() {
     el.querySelector('.up').onclick = () => moveTo(c.id, i - 1);
     el.querySelector('.down').onclick = () => moveTo(c.id, i + 1);
     el.querySelector('.num').onclick = () => {
-      const n = Number(prompt(`¿A qué número llevar «${c.name}»? (1 a ${channels.length})`, String(i + 1)));
-      if (Number.isInteger(n) && n >= 1 && n <= channels.length) moveTo(c.id, n - 1);
+      if (c.hidden) { alert('Este canal está oculto: no tiene número en la app. Tócalo en «Mostrar» si quieres que vuelva.'); return; }
+      const n = Number(prompt(`¿A qué número llevar «${c.name}»? (1 a ${vis.length})`, String(no)));
+      // el número es el de la app (solo visibles): se lleva al lugar del canal visible que hoy tiene ese número
+      if (Number.isInteger(n) && n >= 1 && n <= vis.length) moveTo(c.id, channels.indexOf(vis[n - 1]));
     };
     dragRow(el, el.querySelector('.grip'));
     box.append(el);

@@ -17,14 +17,15 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups, loud FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups, loud, hidden FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
 
 // GET /v1/live: los canales para la app, agrupados por categoría
 export async function liveList(c, origin = '') {
-  const rows = await channels(c);
+  // Los canales ocultos desde /tv (15-11) no llegan a la app; siguen guardados y se vuelven a mostrar desde /tv
+  const rows = (await channels(c)).filter((r) => !r.hidden);
   const cats = [];
   const byCat = new Map();
   for (const r of rows) {
@@ -290,6 +291,16 @@ function parseExtinf(line) {
 }
 
 const actions = {
+  // Ocultar o mostrar un canal en la app (15-11, pedido del usuario). 1 escritura
+  async setHidden(c, body) {
+    const id = Number(body.id);
+    const hidden = body.hidden ? 1 : 0;
+    const r = await c.db.prepare('UPDATE live_channels SET hidden = ? WHERE id = ?').bind(hidden, id).run();
+    if (!r.meta?.changes) throw new Error('Ese canal ya no existe');
+    memo.at = 0;
+    return { ok: true, hidden: !!hidden };
+  },
+
   async state(c) {
     return { channels: (await channels(c, true)).map((r) => ({ ...r, drm: r.drm ? safeJson(r.drm) : null, image: imagePath(r), whiteLogo: wlogoPath(r), upLogo: logoPath(r), headers: r.headers ? safeJson(r.headers) : null, backups: r.backups ? safeJson(r.backups) || [] : [] })) };
   },
