@@ -138,18 +138,21 @@ class LiveActivity : FragmentActivity() {
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         fixHeroHeight()
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
-        // El canal elegido queda SIEMPRE al centro, también el primero y el último (1.9.154, pedido del usuario): la lista
-        // deja arriba y abajo un margen de media lista menos media fila (antes 2 y 6 dp: en los extremos quedaba arriba/abajo)
-        list.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
-            val rv = v as RecyclerView
-            val row = rv.getChildAt(0)?.let { c -> val lp = c.layoutParams as? android.view.ViewGroup.MarginLayoutParams; c.height + (lp?.topMargin ?: 0) + (lp?.bottomMargin ?: 0) } ?: return@addOnLayoutChangeListener
-            val pad = ((bottom - top - row) / 2).coerceAtLeast(0)
-            if (rv.paddingTop != pad || rv.paddingBottom != pad) rv.post {
-                rv.setPadding(rv.paddingLeft, pad, rv.paddingRight, pad)
-                if (guide.visibility == View.VISIBLE && rv.findFocus() == null) focusSelected(0)
-                else rv.findFocus()?.let { f -> rv.findContainingItemView(f)?.let { iv -> val c = (rv.height) / 2; rv.scrollBy(0, iv.top + iv.height / 2 - c) } }
+        // El canal elegido queda SIEMPRE al centro, también el primero y el último (1.9.154, pedido del usuario): el primer
+        // canal lleva arriba, y el último abajo, un espacio de media lista menos media fila. 1.9.155: va como decoración de
+        // la lista (se calcula en el mismo paso en que se dibuja); en la 1.9.154 era un margen puesto un instante después
+        // y por un momento el canal quedaba arriba y luego saltaba al centro
+        list.setPadding(list.paddingLeft, 0, list.paddingRight, 0)
+        list.addItemDecoration(object : RecyclerView.ItemDecoration() {
+            override fun getItemOffsets(out: android.graphics.Rect, v: View, parent: RecyclerView, state: RecyclerView.State) {
+                val pos = parent.getChildAdapterPosition(v); if (pos == RecyclerView.NO_POSITION) return
+                val half = ((parent.height - dp(90)) / 2).coerceAtLeast(0)
+                if (pos == 0) out.top = half
+                if (pos == state.itemCount - 1) out.bottom = (half - dp(6)).coerceAtLeast(0) // la fila ya trae 6 dp abajo
             }
-        }
+        })
+        // si cambia el alto de la lista, se recalcula ese espacio
+        list.addOnLayoutChangeListener { v, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot) (v as RecyclerView).invalidateItemDecorations() }
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
         heroPreview = findViewById(R.id.heroPreview)
         loadCard = findViewById(R.id.loadCard)
