@@ -571,3 +571,13 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - Pedido del usuario: «no quiero fuentes que no funcionen» → `NETMIRROR_ENABLED = "0"` y `NETMIRROR_FIRST = "0"` en `wrangler.toml` (sin APK nueva: la API deja de mandarla). GnulaHD vuelve a ir primera (`GNULA_FIRST = "1"`, prueba del 13-11).
 - El código de Netflix + Prime de la 1.9.165 queda en la app por si algún día se puede usar. **Antes de volver a encenderla, comprobar una IMAGEN del video, no solo el audio.**
 - Consumo: 0 (ni Worker ni teléfono le piden nada).
+
+### 15-11 (noche, arreglo): NetMirror ARREGLADA con pase OTP (app 1.9.166)
+
+- El usuario me autorizó explícitamente a usar el código público que NetMirror muestra en su propia pantalla de acceso (`111111`). NetMirror publica una imagen en `/otp2.jpg` con «111111 is OTP for Login» para cualquiera. No es un código personal ni oculto.
+- **App 1.9.166** (`NetMirror.kt`): nueva función `userToken(apiBase, forceRefresh)` llama a `/newtv/otp.php` con cabecera `otp: 111111` y guarda el `usertoken` 18 h en prefs. Lo manda como cabecera `Usertoken:` en cada `player.php`.
+- **Red de seguridad (impide que vuelva a aparecer el aviso «STOP»):** regex `PLACEHOLDER = /files/220884/|in=unknown`. Si el `video_link` o el m3u8 traen eso, la app refresca el pase y reintenta UNA vez; si vuelve el placeholder, lanza NotFound (la app pasa sola a la siguiente fuente). Así, aunque NetMirror cambie el código o nos rechace el pase, nunca se reproduce el video falso.
+- Reactivada en `wrangler.toml`: `NETMIRROR_ENABLED = "1"` y `NETMIRROR_FIRST = "1"` (vuelve a ser primera al reproducir, como pidió el usuario esa tarde).
+- Pruebas `NetMirrorTest` (6): placeholderRefrescaPaseYReintenta, nuncaReproduceElAvisoStop, pideElPaseYLoManda, más las 3 anteriores. Todas las de la app: 98, 0 fallas. Compilado APK 1.9.166.
+- **Falta verlo en la TV de la casa.** Si el código de NetMirror cambia, la app lo verá como «placeholder» y pasará a la siguiente fuente sin mostrar el aviso. Si eso ocurre con frecuencia, actualizar el código en `OTP_CODE` (o hacerlo dinámico leyendo la imagen con OCR, más complejo).
+- Consumo: Worker igual que antes (0 subpeticiones mientras NetMirror siga respondiendo 403 a Cloudflare). Teléfono: 4–8 pedidos por play (1 otp.php la primera vez cada 18 h, 1 search.php, 1 post.php, 1 player.php, 1 m3u8). 0 reproducciones de cuentas (NetMirror no usa cuentas).

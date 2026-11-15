@@ -31,6 +31,17 @@ object NetMirror {
     // "Too Many Requests / STOP Abuse / Netmirror.app" en vez del video o del JSON. No es "no lo tiene":
     // es "ocupado, esperar unos minutos". Ese texto nunca sale en una respuesta real.
     private val RATE_LIMITED = Regex("too many requests|stop abuse|netmirror\\.app", RegexOption.IGNORE_CASE)
+    // Video falso de invitado: NetMirror sin pase devuelve SIEMPRE /files/220884/<res>/… con ?in=unknown en vez
+    // de la película (el video tiene 10 min con el aviso «STOP Abuse»). Hay que reconocerlo y tratarlo como
+    // "no funciona", no como "la película" (visto el 15-11: con audio parecía bien; el video era el aviso).
+    private val PLACEHOLDER = Regex("/files/220884/|in=unknown")
+    // Pase compartido: NetMirror publica un código en una imagen de su propia pantalla de acceso (el mismo para
+    // todos). Hoy es "111111". Al autenticarnos con otp.php (cabecera Ott no requerida; solo X-Requested-With)
+    // devuelve un usertoken que sirve para pedir el video real a player.php. Vence (comprobado el 15-11:
+    // documentación del proyecto «projector-remote» lo describe como ~24 h), se refresca al primer fallo.
+    private const val OTP_CODE = "111111"
+    // Edad máxima que confiamos en un pase guardado antes de pedir otro
+    private const val TOKEN_MAX_AGE_MS = 18 * 3600_000L
 
     private val NEWTV_DOMAINS = listOf(
         "aHR0cHM6Ly9tb2JpbGVkZXRlY3RzLmNvbQ==",
@@ -74,10 +85,42 @@ object NetMirror {
         if (prefs == null) prefs = ctx.applicationContext.getSharedPreferences("netmirror", Context.MODE_PRIVATE)
     }
 
+    // Solo para pruebas: olvidar el pase y la URL de la API guardados, para empezar limpio cada vez
+    @androidx.annotation.VisibleForTesting
+    internal fun resetForTests(ctx: Context) {
+        prefs = null
+        init(ctx)
+        prefs?.edit()?.clear()?.commit()
+    }
+
     fun warmUp() {
         val p = prefs ?: return
         if (p.getString("newTvBase", null) != null) return
         Thread { runCatching { resolveApiUrl() } }.start()
+    }
+
+    // Pase guardado si no está vencido; si no, se pide uno nuevo con otp.php (código público). Se guarda en el
+    // equipo para reutilizarlo en el próximo play.
+    @Synchronized
+    private fun userToken(apiBase: String, forceRefresh: Boolean = false): String {
+        val p = prefs
+        if (p != null && !forceRefresh) {
+            val tok = p.getString("usertoken", null)
+            val at = p.getLong("usertokenAt", 0L)
+            if (!tok.isNullOrEmpty() && System.currentTimeMillis() - at < TOKEN_MAX_AGE_MS) return tok
+        }
+        // POST no: la cabecera "otp" se manda en GET como describe el servicio. No requiere "Ott".
+        val (code, body) = http("$apiBase/newtv/otp.php", newTvHeaders(mapOf("otp" to OTP_CODE)))
+        if (code != 200) throw IOException("NetMirror otp.php HTTP $code")
+        if (RATE_LIMITED.containsMatchIn(body)) markBusy()
+        val resp = JSONObject(body)
+        val tok = resp.optString("usertoken")
+        if (resp.optString("status") != "ok" || tok.isEmpty()) {
+            val err = resp.optString("error_msg", "sin usertoken")
+            throw IOException("NetMirror otp.php: $err")
+        }
+        p?.edit()?.putString("usertoken", tok)?.putLong("usertokenAt", System.currentTimeMillis())?.apply()
+        return tok
     }
 
     fun needsPass(base: String) = false
@@ -171,18 +214,27 @@ object NetMirror {
         } else {
             nmId = show.getString("id")
         }
-        val player = JSONObject(apiCall(apiBase, "/newtv/player.php?id=$nmId", mapOf("Usertoken" to ""), ott))
-        // La API /newtv/ devuelve status "otp" (no "ok") junto con un video_link válido: basta con que haya enlace
-        // (más abajo se comprueba el m3u8 y el audio latino).
-        if (player.optString("video_link").isEmpty()) {
-            throw NotFound("NetMirror: player sin video")
+        // Con pase real: player.php devuelve un video_link con ?in=<token>. Sin él (o con el pase vencido) la
+        // respuesta es status=otp y el video_link apunta a /files/220884/… (placeholder "STOP Abuse")
+        var tok = userToken(apiBase)
+        var player = JSONObject(apiCall(apiBase, "/newtv/player.php?id=$nmId", mapOf("Usertoken" to tok), ott))
+        var rawUrl = player.optString("video_link")
+        if (player.optString("status") == "otp" || PLACEHOLDER.containsMatchIn(rawUrl)) {
+            // El pase ya no sirve: pedimos otro una sola vez y reintentamos
+            tok = userToken(apiBase, forceRefresh = true)
+            player = JSONObject(apiCall(apiBase, "/newtv/player.php?id=$nmId", mapOf("Usertoken" to tok), ott))
+            rawUrl = player.optString("video_link")
         }
-        val url = player.getString("video_link")
+        if (rawUrl.isEmpty()) throw NotFound("NetMirror: player sin video")
+        if (PLACEHOLDER.containsMatchIn(rawUrl)) throw NotFound("NetMirror: solo entrega el aviso «STOP» (pase rechazado)")
+        val url = rawUrl
         val referer = player.optString("referer").ifEmpty { info.optString("base", "https://net52.cc").trimEnd('/') + "/" }
         val headers = mapOf("Referer" to referer, "Cookie" to "hd=on")
         val (code, m3u8) = http(url, headers + ("User-Agent" to NEWTV_UA))
         if (RATE_LIMITED.containsMatchIn(m3u8)) markBusy()
         if (code != 200 || !m3u8.startsWith("#EXTM3U")) throw IOException("NetMirror: m3u8 HTTP $code")
+        // Red de seguridad: si el m3u8 también apunta al placeholder (no debería, pero por si acaso), lo rechazamos
+        if (PLACEHOLDER.containsMatchIn(m3u8)) throw NotFound("NetMirror: m3u8 con placeholder")
         // La primera pista "spa" que no diga España: en Netflix "Spanish" es la latina ("European Spanish" la de
         // España); en Prime vienen dos "Spanish" y la primera es la latina
         val latino = AUDIO.findAll(m3u8).map { line ->

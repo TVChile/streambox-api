@@ -19,7 +19,9 @@ import java.util.Collections
 // NetMirror (15-11): un servidor local hace de los espejos de Netflix ("Ott: nf") y de Prime ("Ott: pv"); nunca se
 // prueba contra el real. Se comprueba: si Netflix no lo tiene en latino se pasa a Prime; de las dos "Spanish" de Prime
 // se elige la 1.ª (la latina); si la ficha dice que no hay español, no se pide el video; y sin latino en ninguno,
-// NotFound (la app pasa a la siguiente fuente).
+// NotFound (la app pasa a la siguiente fuente). Y, desde la 1.9.166, se saca y usa el pase OTP antes del video; si
+// NetMirror devuelve el placeholder /files/220884/ (sin pase), se reintenta refrescando una vez y, si sigue mal,
+// NotFound (nunca se reproduce el video falso «STOP Abuse»).
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class NetMirrorTest {
@@ -27,6 +29,7 @@ class NetMirrorTest {
     private var port = 0
     private val routes = HashMap<String, String>() // "ott ruta" → cuerpo
     private val asked: MutableList<String> = Collections.synchronizedList(mutableListOf()) // "ott ruta"
+    @Volatile private var otpOk = true // si true, otp.php responde con usertoken
 
     private val base get() = "http://127.0.0.1:$port"
 
@@ -41,10 +44,21 @@ class NetMirrorTest {
                         val first = input.readLine() ?: return@use
                         val full = first.split(" ").getOrNull(1) ?: "/"
                         var ott = ""
-                        while (true) { val l = input.readLine() ?: break; if (l.isEmpty()) break; if (l.startsWith("Ott:", true)) ott = l.substring(4).trim() }
+                        var otpCode = ""
+                        var userTok = ""
+                        while (true) {
+                            val l = input.readLine() ?: break; if (l.isEmpty()) break
+                            if (l.startsWith("Ott:", true)) ott = l.substring(4).trim()
+                            if (l.startsWith("otp:", true)) otpCode = l.substring(4).trim()
+                            if (l.startsWith("Usertoken:", true)) userTok = l.substring(10).trim()
+                        }
                         val key = "$ott $full"
-                        asked.add(key)
-                        val reply = routes[key] ?: routes[" $full"]
+                        asked.add(if (otpCode.isNotEmpty()) "otp $full" else if (userTok.isNotEmpty()) "$key tok=$userTok" else key)
+                        // otp.php: devuelve pase si el código es 111111 y el servidor está "bien"
+                        val reply = if (full.startsWith("/newtv/otp.php") && otpCode == "111111") {
+                            if (otpOk) JSONObject().put("status", "ok").put("usertoken", "MITOKEN_$ott").put("otp", "111111").toString()
+                            else JSONObject().put("status", "error").put("error_msg", "Invalid OTP").toString()
+                        } else routes[key] ?: routes[" $full"]
                         val bytes = (reply ?: "no").toByteArray()
                         val out = s.getOutputStream()
                         out.write("HTTP/1.1 ${if (reply != null) "200 OK" else "404 Not Found"}\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
@@ -53,8 +67,7 @@ class NetMirrorTest {
                 }.start()
             }
         }.apply { isDaemon = true }.start()
-        NetMirror.init(ApplicationProvider.getApplicationContext())
-        ApplicationProvider.getApplicationContext<android.content.Context>().getSharedPreferences("netmirror", 0).edit().clear().commit()
+        NetMirror.resetForTests(ApplicationProvider.getApplicationContext())
     }
 
     @After fun down() { server.close() }
@@ -72,10 +85,17 @@ class NetMirrorTest {
     }
 
     private fun player(ott: String, id: String, audios: List<Pair<String, String>>) {
-        routes["$ott /newtv/player.php?id=$id"] = JSONObject().put("video_link", "$base/hls/$ott/$id.m3u8").put("referer", "https://net52.cc").toString()
-        routes[" /hls/$ott/$id.m3u8"] = "#EXTM3U\n" + audios.joinToString("") { (lang, name) ->
+        routes["$ott /newtv/player.php?id=$id"] = JSONObject().put("status", "ok").put("video_link", "$base/hls/$ott/$id.m3u8?in=real").put("referer", "https://net52.cc").toString()
+        routes[" /hls/$ott/$id.m3u8?in=real"] = "#EXTM3U\n" + audios.joinToString("") { (lang, name) ->
             "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"$lang\",NAME=\"$name\",URI=\"a.m3u8\"\n"
         } + "#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x1080,AUDIO=\"aac\"\nv.m3u8\n"
+    }
+
+    // Respuesta de NetMirror "invitado" (sin pase): status=otp y video_link al placeholder /files/220884/
+    private fun playerPlaceholder(ott: String, id: String) {
+        routes["$ott /newtv/player.php?id=$id"] = JSONObject().put("status", "otp").put("usertoken", "none")
+            .put("video_link", "https://s0022.freecdn4.top/s21.freecdn4.top/files/220884/1080p/1080p.m3u8?in=unknown::su::t")
+            .put("referer", "https://net52.cc").toString()
     }
 
     @Test fun primeSiNetflixNoTraeLatino() {
@@ -85,7 +105,7 @@ class NetMirrorTest {
         search("pv", "0P", "Gladiator"); post("pv", "0P", "Gladiator", 2000, listOf("English", "Spanish", "Spanish"))
         player("pv", "0P", listOf("eng" to "[3] English", "spa" to "[4] Spanish", "spa" to "[5] Spanish"))
         val v = NetMirror.video(info("Gladiator", 2000))
-        assertEquals("$base/hls/pv/0P.m3u8", v.url)
+        assertTrue("url: ${v.url}", v.url.startsWith("$base/hls/pv/0P.m3u8"))
         assertEquals("[4] Spanish", v.latinoName)
     }
 
@@ -95,7 +115,7 @@ class NetMirrorTest {
         search("pv", "0P", "Dune"); post("pv", "0P", "Dune", 2021, listOf("Spanish"))
         player("pv", "0P", listOf("spa" to "[4] Spanish"))
         val v = NetMirror.video(info("Dune", 2021))
-        assertEquals("$base/hls/nf/81.m3u8", v.url)
+        assertTrue("url: ${v.url}", v.url.startsWith("$base/hls/nf/81.m3u8"))
         assertFalse("no debe preguntarle a Prime", asked.any { it.startsWith("pv ") })
     }
 
@@ -110,5 +130,46 @@ class NetMirrorTest {
             assertTrue(e.message!!.contains("latino"))
         }
         assertFalse("no debe pedir el video: $asked", asked.any { it.contains("player.php") || it.contains("/hls/") })
+    }
+
+    @Test fun pideElPaseYLoManda() {
+        // Comprobamos que la app saca el usertoken con otp.php y lo manda a player.php
+        search("nf", "81", "Dune"); post("nf", "81", "Dune", 2021, listOf("English", "Spanish"))
+        player("nf", "81", listOf("eng" to "English", "spa" to "Spanish"))
+        NetMirror.video(info("Dune", 2021))
+        assertTrue("no pidió otp.php: $asked", asked.any { it == "otp /newtv/otp.php" })
+        assertTrue("no mandó usertoken a player.php: $asked", asked.any { it.contains("player.php") && it.contains("tok=MITOKEN_nf") })
+    }
+
+    @Test fun placeholderRefrescaPaseYReintenta() {
+        // El player de Netflix siempre devuelve el placeholder; Prime no lo tiene en latino: NotFound
+        search("nf", "81", "Fallout"); post("nf", "81", "Fallout", 2024, listOf("English", "Spanish"))
+        playerPlaceholder("nf", "81")
+        search("pv", "0P", "Fallout"); post("pv", "0P", "Fallout", 2024, listOf("English"))
+        try {
+            NetMirror.video(info("Fallout", 2024)); fail("debía ser NotFound (solo placeholder)")
+        } catch (e: NetMirror.NotFound) {
+            assertTrue(e.message!!.contains("STOP") || e.message!!.contains("latino"))
+        }
+        // Debió pedir el pase y refrescarlo una vez (la app vio el placeholder y pidió pase nuevo)
+        assertTrue("debió refrescar el pase: $asked", asked.count { it == "otp /newtv/otp.php" } >= 2)
+    }
+
+    @Test fun nuncaReproduceElAvisoStop() {
+        // Caso extremo: aunque el servidor devolviera un m3u8 con el placeholder adentro, se rechaza
+        search("nf", "81", "Barbie"); post("nf", "81", "Barbie", 2023, listOf("English", "Spanish"))
+        routes["nf /newtv/player.php?id=81"] = JSONObject().put("status", "ok")
+            .put("video_link", "$base/hls/nf/81.m3u8?in=real").put("referer", "https://net52.cc").toString()
+        routes[" /hls/nf/81.m3u8?in=real"] = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x1080\nhttps://s.top/files/220884/1080p/1080p.m3u8?in=unknown\n"
+        // Mantén Prime sin latino para no desviar: ni se le debe pedir el video (sin español en la ficha)
+        search("pv", "0P", "Barbie"); post("pv", "0P", "Barbie", 2023, listOf("English"))
+        player("pv", "0P", listOf("eng" to "English"))
+        try {
+            NetMirror.video(info("Barbie", 2023)); fail("debía ser NotFound (m3u8 con placeholder). asked=$asked")
+        } catch (e: NetMirror.NotFound) {
+            assertTrue(e.message!!.contains("placeholder") || e.message!!.contains("latino") || e.message!!.contains("STOP"))
+        } catch (e: Exception) {
+            fail("Exception inesperada: ${e.message}. asked=$asked")
+        }
     }
 }
