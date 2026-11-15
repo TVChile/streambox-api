@@ -413,8 +413,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
     const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
     const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...nm, ...npItems, ...tpItems, ...pfItems, ...vapi];
-    // NetMirror en el teléfono (app): si se sabe que lo tiene, como una opción más; si no, solo cuando no queda otra
-    if (nmExtract && (nmExtract.known || !list.some(isUsable))) list.push(nmExtract);
+    // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
+    // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
+    // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)
+    if (nmExtract) list.push(nmExtract);
     const ranked = rank(list, codecs, maxq, kbps, uhd, web, type).filter(isUsable);
     // Mi fuente primero (pedido del usuario, 04-11: verlo desde el bucket y dejar Nuve+ de respaldo), sin mirar la
     // calidad (de un video propio casi nunca se sabe); luego Nuve+ y después el resto. Sin Mi fuente para el título,
@@ -432,7 +434,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // con la siguiente (Mi fuente, Nuve+…)
     const gnFirst = c.cfg.gnulaFirst ? gnList : [];
     const gnAfter = c.cfg.gnulaFirst ? [] : gnList;
-    const usable = [...gnFirst, ...ranked.filter((s) => s.mine), ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula)];
+    // NetMirror primero (NETMIRROR_FIRST): el que saca la app y, si algún día el Worker vuelve a alcanzarlo, el suyo
+    const isNm = (s) => Boolean(s.nmExtract) || s.pool?.id === NETMIRROR_ID;
+    const nmFirst = c.cfg.netmirrorFirst ? ranked.filter(isNm) : [];
+    const usable = [...nmFirst, ...gnFirst, ...ranked.filter((s) => s.mine), ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula && !(nmFirst.length && isNm(s)))];
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/VidRift/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)

@@ -88,6 +88,9 @@ VIDEOAPI_ENABLED = "1"
 # La API ya no va por aquí: usa /newtv/ con descubrimiento dinámico (netmirror.js). "0" la apaga.
 NETMIRROR_ENABLED = "1"
 NETMIRROR_URL = "https://net52.cc"
+# NetMirror responde 403 a Cloudflare: el play se lo pasa a la app (Netflix y, desde la 1.9.165, Prime), que lo saca
+# desde la casa. "1" = primera al reproducir (pedido del usuario 15-11: «si funciona, que quede de primera»).
+NETMIRROR_FIRST = "1"
 
 # NasriPlay (nasriplay.js): API de embeds por TMDB ID (nsrplay.space). Solo latino, entrega enlace m3u8 directo
 # de vimeos (libre, i=0.0: reproduce en web y app sin extensión). Su API Key va en el secreto único SOURCE_KEYS

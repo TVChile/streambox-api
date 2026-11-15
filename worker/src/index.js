@@ -12,7 +12,7 @@ import { autoPlay, prepareLinks } from './streams.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
-import { netmirrorStatus, netmirrorStep } from './netmirror.js';
+import { netmirrorReport, netmirrorStatus, netmirrorStep } from './netmirror.js';
 import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
@@ -328,7 +328,11 @@ async function route(req, c) {
     // ext=1: la web tiene la extensión que pone el Referer de NetMirror (netmirror.js); sin ella, NetMirror va al final.
     // nm=1: la app de Android sabe sacar NetMirror desde el teléfono
     // nmerr: por qué falló NetMirror en el teléfono en el intento anterior (solo al registro, para diagnosticar)
-    if (q.get('nmerr')) console.log('[netmirror] app', type, id, c.colo || '', q.get('nmerr').slice(0, 200));
+    if (q.get('nmerr')) {
+      console.log('[netmirror] app', type, id, c.colo || '', q.get('nmerr').slice(0, 200));
+      // Los fallos reales se ven en /v1/status (fuente netmirror, recentErrors)
+      c.ctx.waitUntil(netmirrorReport(c, type, id, q.get('nmerr')).catch(() => {}));
+    }
     // vrerr: por qué VidRift no dio el video en el teléfono (se ve en /v1/status, fuente vidrift)
     if (q.get('vrerr')) c.ctx.waitUntil(vidriftReport(c, type, id, q.get('vrerr')).catch(() => {}));
     // gnerr: por qué GnulaHD no dio el video en el teléfono (se ve en /v1/status, fuente gnula)

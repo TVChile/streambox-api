@@ -10,7 +10,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-// NetMirror (espejo de Netflix) usando la API /newtv/ que no necesita pase (cookie t_hash_t).
+// NetMirror (espejos de Netflix y de Prime Video) usando la API /newtv/ que no necesita pase (cookie t_hash_t).
+// El catálogo se elige con la cabecera Ott: "nf" (Netflix) o "pv" (Prime, 1.9.165, pedido del usuario 15-11: trae
+// latino + inglés en 1080p en muchos títulos que el de Netflix no tiene). Primero Netflix; si no lo tiene en latino,
+// Prime.
 // La URL de la API se resuelve desde dominios de descubrimiento (/checknewtv.php → token_hash en base64).
 // Solo español latino: un título cuenta solo si su m3u8 trae una pista de audio "spa".
 object NetMirror {
@@ -60,7 +63,10 @@ object NetMirror {
     // NetMirror ocupado (bloqueo temporal por muchas peticiones): no es que no lo tenga; esperar unos minutos.
     class Busy(message: String) : Exception(message)
 
-    data class Video(val url: String, val headers: Map<String, String>)
+    // latinoName: el NAME de la pista latina en el m3u8 (Prime trae dos "Spanish": la 1.ª es latina y la 2.ª de
+    // España; comprobado el 15-11 escuchándolas), para que el reproductor elija esa y no la otra
+    data class Video(val url: String, val headers: Map<String, String>, val latinoName: String? = null)
+    private val OTTS = listOf("nf", "pv")
 
     private var prefs: SharedPreferences? = null
 
@@ -104,7 +110,7 @@ object NetMirror {
         throw IOException("NetMirror: no se pudo resolver la URL de la API")
     }
 
-    private fun newTvHeaders(extra: Map<String, String> = emptyMap()): Map<String, String> {
+    private fun newTvHeaders(extra: Map<String, String> = emptyMap(), ott: String = "nf"): Map<String, String> {
         val h = mutableMapOf(
             "Cache-Control" to "no-cache, no-store, must-revalidate",
             "Pragma" to "no-cache",
@@ -112,7 +118,7 @@ object NetMirror {
             "X-Requested-With" to "NetmirrorNewTV v1.0",
             "User-Agent" to NEWTV_UA,
             "Accept" to "application/json, text/plain, */*",
-            "Ott" to "nf",
+            "Ott" to ott,
         )
         h.putAll(extra)
         return h
@@ -122,7 +128,17 @@ object NetMirror {
         // En pausa por un bloqueo reciente: no se le pide nada (se trata como "ocupado")
         if (System.currentTimeMillis() < (prefs?.getLong("blockedUntil", 0L) ?: 0L)) throw Busy("NetMirror en pausa")
         val apiBase = resolveApiUrl(info.optString("newTvBase", "").ifEmpty { null })
-        return find(info, apiBase)
+        // Primero el espejo de Netflix y, si no lo tiene o no trae latino, el de Prime. Ocupado o error de red: se
+        // corta ahí (no se sigue pidiendo)
+        val misses = mutableListOf<String>()
+        for (ott in OTTS) {
+            try {
+                return find(info, apiBase, ott)
+            } catch (e: NotFound) {
+                misses.add("${if (ott == "nf") "Netflix" else "Prime"}: ${e.message.orEmpty().removePrefix("NetMirror").trimStart(':', ' ')}")
+            }
+        }
+        throw NotFound("NetMirror no lo tiene en latino (" + misses.joinToString("; ") + ")")
     }
 
     // Recuerda el bloqueo para no seguir pidiéndole por un rato (se levanta solo)
@@ -131,28 +147,31 @@ object NetMirror {
         throw Busy("NetMirror ocupado")
     }
 
-    private fun find(info: JSONObject, apiBase: String): Video {
+    private fun find(info: JSONObject, apiBase: String, ott: String): Video {
         val type = info.getString("type")
         val imdb = info.getString("imdb")
-        val show = if (info.has("id")) {
+        // El id que guardó la API es del catálogo de Netflix
+        val show = if (ott == "nf" && info.has("id")) {
             JSONObject().put("id", info.getString("id")).put("title", info.optString("name"))
                 .put("seasons", info.optJSONArray("seasons") ?: JSONArray())
         } else {
-            lookup(apiBase, type, imdb, info.getString("name"), info.optInt("year", 0))
+            lookup(apiBase, ott, type, imdb, info.getString("name"), info.optInt("year", 0))
                 ?: throw NotFound("NetMirror no lo tiene")
         }
+        // La ficha ya dice los idiomas: sin ningún español no se pide el video (menos pedidos, REGLA 1)
+        if (show.optBoolean("noSpanish")) throw NotFound("NetMirror: sin audio latino")
         val title = show.optString("title")
         val nmId: String
         if (type == "series") {
             val season = info.getInt("season")
             val episode = info.getInt("episode")
-            nmId = info.optString("episodeId").ifEmpty { null }
-                ?: episodeId(apiBase, show, season, episode)
+            nmId = (if (ott == "nf") info.optString("episodeId").ifEmpty { null } else null)
+                ?: episodeId(apiBase, ott, show, season, episode)
                 ?: throw NotFound("NetMirror no tiene el episodio")
         } else {
             nmId = show.getString("id")
         }
-        val player = JSONObject(apiCall(apiBase, "/newtv/player.php?id=$nmId", mapOf("Usertoken" to "")))
+        val player = JSONObject(apiCall(apiBase, "/newtv/player.php?id=$nmId", mapOf("Usertoken" to ""), ott))
         // La API /newtv/ devuelve status "otp" (no "ok") junto con un video_link válido: basta con que haya enlace
         // (más abajo se comprueba el m3u8 y el audio latino).
         if (player.optString("video_link").isEmpty()) {
@@ -164,23 +183,27 @@ object NetMirror {
         val (code, m3u8) = http(url, headers + ("User-Agent" to NEWTV_UA))
         if (RATE_LIMITED.containsMatchIn(m3u8)) markBusy()
         if (code != 200 || !m3u8.startsWith("#EXTM3U")) throw IOException("NetMirror: m3u8 HTTP $code")
-        val latino = AUDIO.findAll(m3u8).any { line ->
+        // La primera pista "spa" que no diga España: en Netflix "Spanish" es la latina ("European Spanish" la de
+        // España); en Prime vienen dos "Spanish" y la primera es la latina
+        val latino = AUDIO.findAll(m3u8).map { line ->
             val lang = Regex("LANGUAGE=\"([^\"]*)\"").find(line.value)?.groupValues?.get(1).orEmpty()
             val name = Regex("NAME=\"([^\"]*)\"").find(line.value)?.groupValues?.get(1).orEmpty()
+            lang to name
+        }.firstOrNull { (lang, name) ->
             lang.matches(Regex("spa|es-419|es-mx|es-la", RegexOption.IGNORE_CASE)) && !SPAIN.containsMatchIn(name)
-        }
-        if (!latino) throw NotFound("NetMirror: sin audio latino")
-        return Video(url, headers)
+        } ?: throw NotFound("NetMirror: sin audio latino")
+        return Video(url, headers, latino.second.ifEmpty { null })
     }
 
-    private fun lookup(apiBase: String, type: String, imdb: String, name: String, year: Int): JSONObject? {
-        val key = "id:$type:$imdb"
+    private fun lookup(apiBase: String, ott: String, type: String, imdb: String, name: String, year: Int): JSONObject? {
+        // Netflix con la clave de siempre (lo ya guardado sigue sirviendo); Prime con la suya
+        val key = if (ott == "nf") "id:$type:$imdb" else "id:$ott:$type:$imdb"
         prefs?.getString(key, null)?.let { saved ->
             val o = JSONObject(saved)
             if (System.currentTimeMillis() - o.optLong("at") < ID_TTL) return o.optJSONObject("show")
         }
         val nameNorm = norm(name)
-        val found = JSONObject(apiCall(apiBase, "/newtv/search.php?s=${enc(name)}"))
+        val found = JSONObject(apiCall(apiBase, "/newtv/search.php?s=${enc(name)}", ott = ott))
             .optJSONArray("searchResult") ?: JSONArray()
         val exact = mutableListOf<JSONObject>()
         val rest = mutableListOf<JSONObject>()
@@ -193,7 +216,7 @@ object NetMirror {
         val candidates = (exact + rest).take(2)
         var show: JSONObject? = null
         for (r in candidates) {
-            val post = JSONObject(apiCall(apiBase, "/newtv/post.php?id=${r.getString("id")}", mapOf("Lastep" to "", "Usertoken" to "")))
+            val post = JSONObject(apiCall(apiBase, "/newtv/post.php?id=${r.getString("id")}", mapOf("Lastep" to "", "Usertoken" to ""), ott))
             val series = post.optString("type") == "t" || (post.optJSONArray("episodes")?.let { eps -> (0 until eps.length()).any { !eps.isNull(it) } } ?: false)
             if (series != (type == "series")) continue
             if (year > 0 && kotlin.math.abs((post.optString("year").toIntOrNull() ?: 0) - year) > 1) continue
@@ -207,17 +230,24 @@ object NetMirror {
                 }
             }
             show = JSONObject().put("id", playId).put("title", post.optString("title", name)).put("seasons", seasons)
+            // Idiomas de la ficha ([{l: "Spanish", s: "spa"}…]): si los trae y ninguno es español, ni se pide el video
+            post.optJSONArray("lang")?.takeIf { it.length() > 0 }?.let { langs ->
+                val spanish = (0 until langs.length()).any { i ->
+                    langs.optJSONObject(i)?.let { it.optString("s").startsWith("spa", true) || it.optString("s").startsWith("es", true) || it.optString("l").contains("spanish", true) } == true
+                }
+                if (!spanish) show.put("noSpanish", true)
+            }
             break
         }
         prefs?.edit()?.putString(key, JSONObject().put("at", System.currentTimeMillis()).put("show", show ?: JSONObject.NULL).toString())?.apply()
         return show
     }
 
-    private fun episodeId(apiBase: String, show: JSONObject, season: Int, episode: Int): String? {
+    private fun episodeId(apiBase: String, ott: String, show: JSONObject, season: Int, episode: Int): String? {
         val seasons = show.optJSONArray("seasons") ?: return null
         val sid = (0 until seasons.length()).map { seasons.getJSONObject(it) }.firstOrNull { it.optInt("n") == season }?.optString("id") ?: return null
         for (page in 1..5) {
-            val d = JSONObject(apiCall(apiBase, "/newtv/episodes.php?id=$sid&page=$page"))
+            val d = JSONObject(apiCall(apiBase, "/newtv/episodes.php?id=$sid&page=$page", ott = ott))
             val eps = d.optJSONArray("episodes") ?: break
             for (i in 0 until eps.length()) {
                 val e = eps.optJSONObject(i) ?: continue
@@ -228,8 +258,8 @@ object NetMirror {
         return null
     }
 
-    private fun apiCall(apiBase: String, path: String, extraHeaders: Map<String, String> = emptyMap()): String {
-        val (code, body) = http(apiBase + path, newTvHeaders(extraHeaders))
+    private fun apiCall(apiBase: String, path: String, extraHeaders: Map<String, String> = emptyMap(), ott: String = "nf"): String {
+        val (code, body) = http(apiBase + path, newTvHeaders(extraHeaders, ott))
         if (code != 200) throw IOException("NetMirror HTTP $code")
         if (RATE_LIMITED.containsMatchIn(body)) markBusy()
         return body

@@ -29,6 +29,27 @@ function markBusy() {
   throw new NetMirrorBusy('NetMirror ocupado (límite de peticiones)');
 }
 
+// NetMirror responde 403 a todo lo que sale de Cloudflare (registros del 15-11: cada play y cada verificación);
+// desde una casa sí responde. Tras un 403 el Worker no le pide nada por 6 h y el play se lo pasa a la app, que lo
+// saca desde el teléfono (appCandidate). Así no se gastan subpeticiones en vano (REGLA 1): 1 escritura cada 6 h.
+class NetMirrorCfBlocked extends Error {}
+const CF_BLOCK_KEY = 'netmirror:cfblock';
+const CF_BLOCK_MS = 6 * 3600000;
+let cfBlock = { checkedAt: 0, until: 0 };
+async function cfBlocked(c) {
+  if (cfBlock.until > Date.now()) return true;
+  if (Date.now() - cfBlock.checkedAt < 5 * 60000) return false;
+  cfBlock.checkedAt = Date.now();
+  cfBlock.until = (await c.cache.get(CF_BLOCK_KEY).catch(() => null))?.value?.until || 0;
+  return cfBlock.until > Date.now();
+}
+function markCfBlocked(c) {
+  const fresh = cfBlock.until <= Date.now();
+  cfBlock = { checkedAt: Date.now(), until: Date.now() + CF_BLOCK_MS };
+  if (fresh) c.ctx?.waitUntil?.(c.cache.set(CF_BLOCK_KEY, { until: cfBlock.until }, CF_BLOCK_MS).catch(() => {}));
+  throw new NetMirrorCfBlocked('NetMirror HTTP 403 (bloquea a Cloudflare: lo saca la app)');
+}
+
 // ---------- Cabeceras y dominios de la API /newtv/ ----------
 
 const NEWTV_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0 /OS.GatuNewTV v1.0';
@@ -146,6 +167,7 @@ async function api(c, path, extraHeaders = {}) {
   const res = await nmFetch(c, `${apiBase}${path}`, {
     headers: { ...NEWTV_BASE_HEADERS, ...extraHeaders },
   });
+  if (res.status === 403) markCfBlocked(c);
   if (!res.ok) throw new Error(`NetMirror HTTP ${res.status}`);
   const text = await res.text();
   if (RATE_LIMITED.test(text)) markBusy();
@@ -166,9 +188,20 @@ export async function netmirrorStep(c) {
   }
 }
 
+// Por qué falló NetMirror en el teléfono (nmerr del play). Solo los fallos reales: "no lo tiene", "sin audio
+// latino" o "sin el episodio" no son fallas (la app pasa sola a la siguiente fuente). 1 escritura por fallo real.
+const ERR_KEY = 'netmirror:apperrors';
+const NOT_A_FAILURE = /no lo tiene|no tiene el episodio|sin audio latino|sin video/i;
+export async function netmirrorReport(c, type, id, msg) {
+  if (NOT_A_FAILURE.test(String(msg))) return;
+  const prev = (await c.cache.get(ERR_KEY).catch(() => null))?.value || [];
+  await c.cache.set(ERR_KEY, [{ at: new Date().toISOString(), title: `${type}:${id}`, error: String(msg).slice(0, 300) }, ...prev].slice(0, 15), 7 * DAY);
+}
+
 export async function netmirrorStatus(c) {
   let apiUrl = null;
   try { apiUrl = await resolveNewTvUrl(c); } catch { /* sin URL resuelta */ }
+  const errors = (await c.cache.get(ERR_KEY).catch(() => null))?.value || [];
   return {
     id: NETMIRROR_ID,
     name: 'NetMirror (solo latino)',
@@ -179,8 +212,13 @@ export async function netmirrorStatus(c) {
       paused: false,
       pausedForSeconds: 0,
       available: c.cfg.netmirrorEnabled && Boolean(apiUrl),
-      lastError: !c.cfg.netmirrorEnabled ? 'apagada (NETMIRROR_ENABLED)' : apiUrl ? null : 'sin URL de la API resuelta',
+      lastError: !c.cfg.netmirrorEnabled ? 'apagada (NETMIRROR_ENABLED)' : !apiUrl ? 'sin URL de la API resuelta' : errors[0]?.error || null,
       apiUrl,
+      // Bloquea a Cloudflare: el Worker no le pregunta y lo saca la app desde el teléfono (Netflix y Prime)
+      blockedForServer: await cfBlocked(c),
+      firstOnPlay: Boolean(c.cfg.netmirrorFirst),
+      // Fallos reales en el teléfono (no cuenta "no lo tiene" ni "sin latino"): nmerr del play
+      recentErrors: errors,
     }],
   };
 }
@@ -274,6 +312,7 @@ async function master(c, nmId) {
   const url = player.video_link;
   const referer = player.referer || `${cdnBase(c)}/`;
   const res = await nmFetch(c, url, { headers: { 'User-Agent': NEWTV_UA, Referer: referer, Cookie: 'hd=on' } });
+  if (res.status === 403) markCfBlocked(c);
   if (!res.ok) throw new Error(`m3u8 HTTP ${res.status}`);
   const text = await res.text();
   if (RATE_LIMITED.test(text)) markBusy();
@@ -291,6 +330,8 @@ async function latinoVideo(c, type, id, why = []) {
   if (!c.cfg.netmirrorEnabled) return why.push('apagada'), null;
   // En pausa por un bloqueo reciente: no se le pide nada (se trata como "ocupado", no como caído)
   if (nmBlocked()) throw new NetMirrorBusy('NetMirror en pausa (bloqueo reciente)');
+  // Bloquea a Cloudflare: ni se le pregunta (0 subpeticiones); el play se lo pasa a la app
+  if (await cfBlocked(c)) throw new NetMirrorCfBlocked('bloquea a Cloudflare: lo saca la app');
   const [imdbId, season, episode] = id.split(':');
   if (!/^tt\d+$/.test(imdbId)) return why.push('sin IMDb'), null;
   const show = await lookup(c, type, imdbId);
@@ -315,7 +356,7 @@ export async function netmirrorCheck(c, type, id) {
     if (why[0] !== 'apagada') logMiss(c, 'verificación', id, why.join('; '));
     return 0;
   } catch (err) {
-    logMiss(c, 'verificación', id, `error: ${err.message}`);
+    if (!(err instanceof NetMirrorCfBlocked)) logMiss(c, 'verificación', id, `error: ${err.message}`);
     return null;
   }
 }
@@ -327,9 +368,10 @@ function buildHeaders(referer) { return { Referer: referer, Cookie: 'hd=on' }; }
 export async function netmirrorCandidate(c, type, id, { web, ext, priority, app }) {
   const why = [];
   let unknown = false;
-  const v = await latinoVideo(c, type, id, why).catch((err) => ((unknown = true), why.push(`error: ${err.message}`), null));
+  let cfBlockedNow = false;
+  const v = await latinoVideo(c, type, id, why).catch((err) => ((unknown = true), (cfBlockedNow = err instanceof NetMirrorCfBlocked), why.push(`error: ${err.message}`), null));
   if (!v) {
-    if (why[0] !== 'sin IMDb' && why[0] !== 'apagada') logMiss(c, 'play', id, why.join('; '));
+    if (why[0] !== 'sin IMDb' && why[0] !== 'apagada' && !cfBlockedNow) logMiss(c, 'play', id, why.join('; '));
     const extract = unknown && app && !web ? await appCandidate(c, type, id, priority).catch(() => null) : null;
     return { items: [], unknown, extract };
   }

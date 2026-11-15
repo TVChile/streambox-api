@@ -168,6 +168,8 @@ class PlayerActivity : ComponentActivity() {
     private var started = false // la pantalla está visible (entre onStart y onStop). Lifecycle aún dice CREATED
                                 // DENTRO de onStart: por eso al volver se quedaba cargando para siempre
     private var audioPicked = false // ya se eligió el audio de este enlace
+    // Nombre de la pista latina que indicó la fuente (NetMirror/Prime trae dos "Spanish": la 1.ª es la latina)
+    private var latinoHint: String? = null
     private var userAudio: Format? = null // audio elegido a mano: se mantiene al reconectar o cambiar de servidor
     private val stalls = ArrayDeque<Long>() // trabadas recientes (no las de un salto)
     private var lastSeekAt = 0L
@@ -388,6 +390,7 @@ class PlayerActivity : ComponentActivity() {
         req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(URLEncoder.encode(it, "UTF-8")) }
         req.optString("disabled").takeIf { it.isNotEmpty() }?.let { q.append("&disabled=").append(URLEncoder.encode(it, "UTF-8")) }
         nmError?.let { q.append("&nmerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
+        nmError = null // se avisa una vez (antes se repetía en cada intento siguiente)
         vrError?.let { q.append("&vrerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         vrError = null
         gnError?.let { q.append("&gnerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
@@ -397,6 +400,7 @@ class PlayerActivity : ComponentActivity() {
         if (code != 200) throw ApiError(code, r.optJSONObject("error")?.optString("code"), r.optJSONObject("error")?.optString("message") ?: "Error $code")
         alternatives = r.optInt("remaining", 0)
         pendingSource = r.optString("source").ifEmpty { null }
+        latinoHint = null // solo la pone NetMirror, para su propio enlace
         val headers = mutableMapOf<String, String>()
         r.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.getString(k) } }
         // NetMirror: se saca aquí, desde el teléfono (su pase no se da a servidores). La 1.ª vez el pase tarda ~40 s
@@ -419,6 +423,7 @@ class PlayerActivity : ComponentActivity() {
                 unsure = true
                 return null
             }
+            latinoHint = v.latinoName
             return Link(v.url, true, v.headers, NetMirror.UA)
         }
         // NasriPlay: se saca aquí, desde el teléfono (el servidor no alcanza nsrplay). Enlace directo de vimeos (libre)
@@ -1381,7 +1386,11 @@ class PlayerActivity : ComponentActivity() {
             .takeIf { it.isNotBlank() && !it.equals(iso, true) && !it.equals(lang, true) }
             ?.replaceFirstChar { it.titlecase(ES) } ?: return null
         val code = "$lang $label"
+        // NetMirror dijo cuál es la latina: esa es Latinoamérica y la otra "Spanish" sin más datos, España
+        val hint = latinoHint
         val region = when {
+            iso == "es" && hint != null && (f.label == hint || f.label?.endsWith(hint) == true) -> "Latinoamérica"
+            iso == "es" && hint != null && !LATINO.containsMatchIn(code) -> "España"
             iso == "es" && CASTILIAN.containsMatchIn(code) -> "España"
             iso == "es" && LATINO.containsMatchIn(code) -> "Latinoamérica"
             iso == "pt" && Regex("""\bbr\b|brasil|brazil|pt-br""").containsMatchIn(code) -> "Brasil"
@@ -1415,8 +1424,10 @@ class PlayerActivity : ComponentActivity() {
             if (!g.isTrackSupported(i)) continue
             val f = g.getTrackFormat(i)
             val mine = userAudio?.let { u -> u.language == f.language && u.label == f.label } == true
+            // La pista que la fuente dijo que es la latina (NetMirror): le gana a lo recordado, no a lo elegido aquí
+            val hinted = latinoHint?.let { h -> f.label == h || f.label?.endsWith(h) == true } == true
             // El elegido en este video; si no, el que se eligió antes en el equipo; si no, el español latino
-            val score = if (mine) 1000 else savedScore(f, "audio") * 10 + spanishScore(f)
+            val score = if (mine) 1000 else if (hinted) 500 else savedScore(f, "audio") * 10 + spanishScore(f)
             if (score > bestScore) { bestScore = score; best = g to i }
         }
         val (g, i) = best ?: return
