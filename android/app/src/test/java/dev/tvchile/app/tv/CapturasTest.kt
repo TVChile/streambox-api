@@ -92,6 +92,20 @@ class CapturasTest {
 
     private fun ficha(type: String, id: String) = Intent().putExtra("type", type).putExtra("id", id)
 
+    // En vivo de la TV: la parte de arriba de la guía con un título y una descripción largos (1.9.151)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoArriba() {
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val a = abrir(LiveActivity::class.java, seg = 3)
+        a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroLabel).text = "EN VIVO"
+        a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroName).text = "Misterios en el museo : Hank Williams, los soldados y el hombre de la máscara"
+        a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroDesc).text = "La muerte de una leyenda de la música country; instrumentos de cirugía vinculados a un misterio médico; el caso más viejo de gripa en la historia humana."
+        a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroIni).text = ""
+        a.findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.heroArt).setImageDrawable(android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF8899AA.toInt(), 0xFF223344.toInt())))
+        esperar(1)
+        guardar(a, "tv-envivo-arriba")
+    }
+
     // ---------- TV 16:9 (1920x1080) ----------
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tv-inicio") }
