@@ -141,7 +141,6 @@ class LiveActivity : FragmentActivity() {
         guide.visibility = View.GONE; sidebar.visibility = View.GONE
         guideLight(false)
         video.requestFocus()
-        clockTick.run()
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
             if (new == null || !isInside(new, list) || (old != null && isInside(old, list))) return@addOnGlobalFocusChangeListener
@@ -679,7 +678,10 @@ class LiveActivity : FragmentActivity() {
         standbyJob = lifecycleScope.launch {
             val src = source(ch, false) ?: return@launch
             if (isFinishing || playing?.id == ch.id || preloadPending?.id != ch.id) return@launch
-            val b = buildPlayer()
+            // El reproductor se reusa (1.9.152): rearmar uno nuevo (hilos, búferes, conexiones) en cada canal que se marca
+            // o en cada renovación de 3 min costaba más procesador y memoria que volver a prepararlo
+            val b = spare?.also { spare = null } ?: buildPlayer()
+            b.gate.limitUs = 2_000_000L
             b.gate.limited = true // solo un trozo de video mientras espera
             b.p.volume = 0f
             b.p.playWhenReady = false
@@ -699,8 +701,23 @@ class LiveActivity : FragmentActivity() {
         hidePreview()
         ui.removeCallbacks(standbyExpire)
         standbyJob?.cancel(); standbyJob = null
-        standby?.b?.p?.release()
+        standby?.b?.let { recycle(it) }
         standby = null
+    }
+
+    // Reproductor de repuesto (1.9.152): la reserva que se suelta queda detenida y vacía (sin decodificadores, sin
+    // video en memoria) para la próxima. Uno solo; con la app cerrándose se suelta del todo
+    private var spare: Built? = null
+    private fun recycle(b: Built) {
+        if (isFinishing || isDestroyed || spare != null) { b.p.release(); return }
+        try {
+            b.p.playWhenReady = false
+            b.p.stop(); b.p.clearMediaItems(); b.p.clearVideoSurface()
+            b.p.volume = 0f
+            b.p.trackSelectionParameters = paramsStandby(b.p)
+            b.gate.limitUs = 2_000_000L; b.gate.limited = true
+            spare = b
+        } catch (_: Exception) { b.p.release() }
     }
 
     // page: guardado hace más de 1 día → se busca uno fresco por detrás (solo HTTP, sin ventana) y, si cambió, se
@@ -793,15 +810,21 @@ class LiveActivity : FragmentActivity() {
         val sc = android.graphics.Bitmap.createScaledBitmap(src, w, h, true)
         if (sc !== src) src.recycle()
         val px = IntArray(w * h); sc.getPixels(px, 0, w, 0, 0, w, h); sc.recycle()
-        val cx = w / 2f; val cy = h / 2f
+        val vig = vignette
         for (y in 0 until h) for (x in 0 until w) {
-            val dx = (x - cx) / cx; val dy = (y - cy) / cy
-            val d = (kotlin.math.sqrt(dx * dx + dy * dy) / 1.4142f).coerceIn(0f, 1f)
-            val keep = 1f - (0.76f + 0.12f * d)
+            val keep = vig[y * w + x]
             val p = px[y * w + x]
             px[y * w + x] = (0xFF shl 24) or ((((p shr 16) and 0xFF) * keep).toInt() shl 16) or ((((p shr 8) and 0xFF) * keep).toInt() shl 8) or ((p and 0xFF) * keep).toInt()
         }
         return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+    // Cuánto se deja de cada píxel (76 % oscuro al centro → 88 % en las esquinas): se calcula una sola vez (1.9.152)
+    private val vignette: FloatArray by lazy {
+        val w = 150; val h = 84; val cx = w / 2f; val cy = h / 2f
+        FloatArray(w * h) { i ->
+            val dx = (i % w - cx) / cx; val dy = (i / w - cy) / cy
+            1f - (0.76f + 0.12f * (kotlin.math.sqrt(dx * dx + dy * dy) / 1.4142f).coerceIn(0f, 1f))
+        }
     }
     private fun darken(c: Int) = android.graphics.Color.rgb(android.graphics.Color.red(c) * 24 / 100, android.graphics.Color.green(c) * 24 / 100, android.graphics.Color.blue(c) * 24 / 100)
 
@@ -833,17 +856,28 @@ class LiveActivity : FragmentActivity() {
     // Para que al hacer zapping la pantalla de carga salga en el mismo cuadro: el fondo (desenfocado y oscuro) y el
     // logo al tamaño de la carga de TODOS los canales se dejan listos en segundo plano al llegar la lista, la guía y
     // las imágenes nuevas (cada minuto). Solo se calcula lo que falta; memoria total ≈ 2–3 MB.
+    // 1.9.152, mismo resultado con menos trabajo: si nada cambió desde la vuelta anterior (mismas imágenes y logos) no
+    // se recorre nada; nunca dos vueltas a la vez; y el cálculo de qué imagen toca a cada canal va fuera del hilo de la pantalla
+    private var loadPrepJob: kotlinx.coroutines.Job? = null
+    @Volatile private var loadSig = ""
     private fun prepareLoadCards() {
         val chans = all.toList(); if (chans.isEmpty()) return
+        if (loadPrepJob?.isActive == true) { loadPrepAgain = true; return }
         val app = applicationContext
-        val jobs = chans.map { ch -> Triple(ch, loadArtUrls(ch).firstOrNull(), loadLogoSize(ch)) }
-        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        val sizes = chans.map { loadLogoSize(it) }
+        loadPrepJob = lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            val jobs = chans.mapIndexed { i, ch -> Triple(ch, loadArtUrls(ch).firstOrNull(), sizes[i]) }
+            val sig = jobs.joinToString("|") { (ch, url, s) -> "${ch.id}:$url:${ch.whiteLogo}:${s.second}" }
+            if (sig == loadSig) return@launch
+            var complete = true // si alguna imagen aún no está en el equipo, la próxima vuelta lo vuelve a intentar
             for ((ch, url, size) in jobs) {
-                if (url != null && loadBlur.get(url) == null) EpgArt.tiny(url)?.let { loadBlur.put(url, blurDark(it)) }
+                if (url != null && loadBlur.get(url) == null) EpgArt.tiny(url)?.let { loadBlur.put(url, blurDark(it)) } ?: run { complete = false }
                 if (ch.whiteLogo != null) WhiteLogos.prepare(app, ch, size.first, size.second)
             }
-        }
+            if (complete) loadSig = sig
+        }.also { j -> j.invokeOnCompletion { ui.post { if (loadPrepAgain) { loadPrepAgain = false; prepareLoadCards() } } } }
     }
+    private var loadPrepAgain = false
 
     private fun stopLoadPulse() {
         loadPulse?.cancel(); loadPulse = null
@@ -1297,13 +1331,29 @@ class LiveActivity : FragmentActivity() {
         return super.dispatchKeyEvent(e)
     }
 
-    override fun onStart() { super.onStart(); player?.playWhenReady = true; zapPreloadLater(2000) }
-    override fun onStop() { super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); player?.pause(); stopBlur(); dropStandby() }
+    // El reloj y las tareas de cada minuto solo corren con la pantalla a la vista (1.9.152: antes seguían en segundo plano)
+    override fun onStart() { super.onStart(); player?.playWhenReady = true; zapPreloadLater(2000); ui.removeCallbacks(clockTick); clockTick.run() }
+    override fun onStop() {
+        super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); ui.removeCallbacks(clockTick); player?.pause(); stopBlur(); dropStandby()
+        spare?.p?.release(); spare = null // en segundo plano no se guarda el reproductor de repuesto
+    }
+
+    // Android pide memoria (1.9.152): se suelta lo que se puede rearmar sin cortar lo que suena ni la reserva
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) return
+        spare?.p?.release(); spare = null
+        EpgArt.trim(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) loadBlur.evictAll()
+        else loadBlur.trimToSize(loadBlur.maxSize() / 2)
+        loadSig = "" // lo soltado se vuelve a preparar en la próxima vuelta
+    }
     override fun onDestroy() {
         super.onDestroy()
         loadPulse?.cancel()
         ui.removeCallbacksAndMessages(null)
         dropStandby()
+        spare?.p?.release(); spare = null
         main?.p?.release(); main = null
     }
 
@@ -1407,11 +1457,20 @@ class LiveActivity : FragmentActivity() {
 
     // Adelanto de las imágenes del recuadro de arriba de TODOS los canales: programa actual, el siguiente y el fondo
     // del canal (las ya guardadas no se vuelven a bajar)
+    private var heroSig = 0
+    private var heroSigAt = 0L
     private fun prefetchHeroArt() {
         if (all.isEmpty()) return
         val urls = LinkedHashSet<String>()
-        for (ch in all) { val s = Epg.slotFor(ch); s?.now?.image?.let { urls.add(it) }; ch.image?.let { urls.add(it) } }
-        for (ch in all) Epg.slotFor(ch)?.next?.image?.let { urls.add(it) }
+        val nexts = ArrayList<String>()
+        for (ch in all) { val s = Epg.slotFor(ch); s?.now?.image?.let { urls.add(it) }; ch.image?.let { urls.add(it) }; s?.next?.image?.let { nexts.add(it) } }
+        urls.addAll(nexts)
+        // Cada minuto: si son las mismas imágenes que la vez anterior, no hay nada nuevo que bajar ni preparar (1.9.152)
+        // (cada 30 min se repasa igual: reintenta las que fallaron y las que faltaban)
+        val sig = urls.hashCode() * 31 + all.size
+        val now = SystemClock.elapsedRealtime()
+        if (sig == heroSig && now - heroSigAt < 30 * 60_000L) { prepareLoadCards(); return }
+        heroSig = sig; heroSigAt = now
         EpgArt.prefetch(this, urls)
         prepareLoadCards()
     }

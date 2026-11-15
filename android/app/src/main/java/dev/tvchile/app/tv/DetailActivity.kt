@@ -100,7 +100,7 @@ class DetailActivity : FragmentActivity() {
     }
 
     private fun showBackdrop(url: String) {
-        Glide.with(this).load(url).centerCrop().transition(DrawableTransitionOptions.withCrossFade(250)).into(findViewById<ImageView>(R.id.backdrop))
+        Glide.with(this).load(url).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop().transition(DrawableTransitionOptions.withCrossFade(250)).into(findViewById<ImageView>(R.id.backdrop))
     }
 
     private fun cw(): JSONObject? = ContinueWatching.load(this).firstOrNull { it.optString("id") == detail.id }

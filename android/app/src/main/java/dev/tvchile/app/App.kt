@@ -20,6 +20,9 @@ class App : Application() {
         val mem = MemorySizeCalculator.Builder(this).setMemoryCacheScreens(4f).build()
         Glide.init(this, GlideBuilder()
             .setDiskCache(DiskLruCacheFactory({ File(filesDir, "glide") }, 500L * 1024 * 1024))
-            .setMemoryCache(LruResourceCache(mem.memoryCacheSize.toLong())))
+            .setMemoryCache(LruResourceCache(mem.memoryCacheSize.toLong()))
+            // Imágenes con la mitad de memoria (1.9.152): RGB_565 en las que no tienen transparencia; Glide pasa solo a
+            // ARGB_8888 en los logos con fondo transparente. Los fondos a pantalla completa piden ARGB (sin bandas)
+            .setDefaultRequestOptions(com.bumptech.glide.request.RequestOptions().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)))
     }
 }

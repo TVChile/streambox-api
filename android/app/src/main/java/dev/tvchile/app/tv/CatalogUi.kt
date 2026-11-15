@@ -157,7 +157,7 @@ class Crossfade(private val a: ImageView, private val b: ImageView, private val 
         current = url
         if (url == null) { front.animate().alpha(0f).setDuration(ms).start(); return }
         val back = if (front === a) b else a
-        Glide.with(back).load(url).centerCrop().listener(object : RequestListener<Drawable> {
+        Glide.with(back).load(url).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop().listener(object : RequestListener<Drawable> {
             override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
                 if (current == url) front.post { front.animate().alpha(0f).setDuration(ms).start() }
                 return false

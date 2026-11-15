@@ -82,6 +82,16 @@ object EpgArt {
 
     fun has(url: String) = get(url) != null
 
+    // Android pide memoria (1.9.152): se suelta lo que se puede volver a leer del disco al instante
+    fun trim(level: Int) {
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            bmps.evictAll(); bytes.trimToSize(bytes.maxSize() / 4)
+        } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            bmps.trimToSize(bmps.maxSize() / 2); bytes.trimToSize(bytes.maxSize() / 2)
+        }
+    }
+    @Volatile private var lastClean = 0L
+
     // Versión chica (1/4 del tamaño, ~150x84) leída directo del JPEG guardado, SIN pasar por la memoria de las imágenes
     // grandes (así preparar el fondo de la pantalla de carga de todos los canales no desplaza a las del recuadro)
     fun tiny(url: String): Bitmap? {
@@ -118,7 +128,9 @@ object EpgArt {
                 if (failed(u) || !pending.add(u)) continue
                 io.execute(Job(u) { work(u) })
             }
-            // Limpieza: las que nadie usó en 3 días
+            // Limpieza: las que nadie usó en 3 días (1 vez por hora: antes se recorría la carpeta cada minuto)
+            if (now - lastClean < 3600_000) return@execute
+            lastClean = now
             d.listFiles()?.forEach { f -> if (now - f.lastModified() > KEEP_MS) { bytes.remove(f.name.removeSuffix(".jpg")); bmps.remove(f.name.removeSuffix(".jpg")); f.delete() } }
         }
     }
