@@ -588,3 +588,16 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - `catalog.js`: nueva función `textlessBackdrop(images)` elige los backdrops de TMDB con `iso_639_1 = null` (textless), en orden de voto. Se piden añadiendo `null` a `include_image_language` en `tmdbMovieExtras` y `tmdbSeries` (0 subpeticiones extra: la petición ya existía). Si TMDB no tiene uno textless, se usa el de Cinemeta como antes (`backdropRaw`).
 - Clave de caché subida a `meta:es3`: las fichas se regeneran una vez al abrirlas y luego SWR 6 h. Sin APK nueva.
 - Consumo: 0 subpeticiones extra en el play, 0 en el cron. Una ola única de rebuilds a medida que la gente abre fichas (misma cantidad de subpeticiones que un refresh normal de SWR).
+
+### 15-11 (madrugada): LaMovie, torrents dual latino+inglés 1080p (app 1.9.167)
+
+- Pedido del usuario: agregar los torrents «Latino/Inglés Dual 1080p» de lamovie.org que vi en la búsqueda del 15-11.
+- `worker/src/lamovie.js`: nueva fuente. 0 subpeticiones a LaMovie (la app lo saca desde casa). Datos de TMDB de caché (los mismos que ya usa GnulaHD). `LAMOVIE_ENABLED = "1"`, `LAMOVIE_URL = "https://lamovie.org"` en wrangler.toml.
+- `android/.../LaMovie.kt`: busca el postId por slug (nombre latino + año, luego original), llama `/wp-api/v1/player?postId=…&demo=0` y extrae el magnet del download con `provider: "utorrent"` y `language` que incluya «dual» o «latino/inglés». Series: pasa por `/wp-api/v1/single/episodes/list`.
+- `Torrent.kt`: nuevo `candidatesFromMagnet(magnet, title)` arma un `Cand` desde un magnet directo (hash + trackers) sin pedir nada a Peerflix.mov.
+- `PlayerActivity.kt`: nueva rama `r.optJSONObject("lamovie")` justo antes de peerflix: saca el magnet con LaMovie.resolve y lo pasa a Torrent.open. `&lm=1` en el play. `lmerr` para fallos reales en el teléfono.
+- Orden en `streams.js`: LaMovie va **antes de Peerflix** (más dirigido, un solo torrent limpio) y después de Nuve+ / GnulaHD / Mi fuente / VidRift / NetMirror.
+- Prueba `LaMovieTest` (4): devuelve el magnet dual, sin dual pasa a la siguiente, serie encuentra el episodio por número, slugify normaliza acentos y espacios. Todas las de la app: 102, 0 fallas.
+- APK 1.9.167 compilada.
+- Consumo: Worker 0 subpeticiones a LaMovie, 1 lectura TMDB solo la 1.ª vez (30 días caché). Teléfono: 2-4 pedidos a LaMovie por play (slug, player.php; en series + episodios). El magnet luego lo baja Peerflix.
+- **Falta verlo en la TV de la casa.** LaMovie responde sin protección a Cloudflare (lo comprobé el 15-11), pero el magnet y el torrent dependen de seeds.

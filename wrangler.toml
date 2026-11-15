@@ -118,6 +118,11 @@ VIDRIFT_FIRST = "1"
 # el título y saca el enlace desde la casa al tocar Reproducir. Solo cuenta el latino. No agrega títulos al catálogo.
 # Si cambian de dominio (ww3 → ww4…), se cambia aquí (sin APK nueva). "0" la apaga.
 GNULA_ENABLED = "1"
+
+# LaMovie (lamovie.js, 15-11, pedido del usuario): trae torrents «Latino/Inglés Dual 1080p» por título.
+# Solo en la app de Android (lm=1): la app saca el magnet desde la casa y lo reproduce con Peerflix. "0" la apaga.
+LAMOVIE_ENABLED = "1"
+LAMOVIE_URL = "https://lamovie.org"
 GNULA_URL = "https://ww3.gnulahd.nu"
 # PRUEBA (13-11, pedido del usuario): "1" = GnulaHD va primera de todas (antes que Mi fuente, Nuve+ y VidRift), para
 # probarla. Si no lo tiene en latino, la app pasa sola a la siguiente. Volver a "0" cuando termine la prueba.

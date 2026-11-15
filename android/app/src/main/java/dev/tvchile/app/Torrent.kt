@@ -100,6 +100,16 @@ object Torrent {
 
     // ---------- Lista de Peerflix (desde el teléfono) ----------
 
+    // Un torrent concreto (p. ej. el magnet dual latino que entrega LaMovie): parsea el magnet, saca hash y
+    // trackers, y arma un único Cand listo para open(). La calidad y el idioma se declaran por fuera (el que
+    // llama ya los sabe). file_idx = -1: el que abra lo elegirá por tamaño (pickFile).
+    fun candidatesFromMagnet(magnet: String, title: String, quality: Int = 1080): List<Cand> {
+        val m = Regex("^magnet:\\?xt=urn:btih:([0-9a-fA-F]{40})").find(magnet) ?: return emptyList()
+        val hash = m.groupValues[1].lowercase()
+        val trackers = Regex("[?&]tr=([^&]+)").findAll(magnet).map { java.net.URLDecoder.decode(it.groupValues[1], "UTF-8") }.toList()
+        return listOf(Cand(hash = hash, fileIdx = -1, trackers = trackers, size = 0L, seeds = 1, quality = quality, score = 1.0, title = title))
+    }
+
     // Los torrents latinos de este título, del mejor al peor. info = el `peerflix` del play: { base, type, id }
     fun candidates(ctx: Context, info: JSONObject, device: Device): List<Cand> {
         val base = info.getString("base").trimEnd('/')

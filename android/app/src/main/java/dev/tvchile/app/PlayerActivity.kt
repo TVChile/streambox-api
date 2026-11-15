@@ -162,7 +162,8 @@ class PlayerActivity : ComponentActivity() {
     private var nmBusy = false // NetMirror respondió "ocupado" (bloqueo temporal por muchas peticiones): no es caído
     private var gnError: String? = null // por qué GnulaHD no dio el video (va a la API: gnerr, se ve en /v1/status)
     private var vrError: String? = null // por qué VidRift no dio el video (se avisa en pantalla y va a la API: vrerr)
-    private var nmError: String? = null // por qué falló NetMirror (se muestra y va a la API en el siguiente pedido: registros)
+    private var nmError: String? = null // por qué falló NetMirror
+    private var lmError: String? = null // por qué falló LaMovie (se avisa una vez y se ve en /v1/status) (se muestra y va a la API en el siguiente pedido: registros)
     private var apiRetries = 0 // la API dijo "no hay enlace" (videoapi.la tardó): se reintenta antes de rendirse
     private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
     private var started = false // la pantalla está visible (entre onStart y onStop). Lifecycle aún dice CREATED
@@ -381,7 +382,7 @@ class PlayerActivity : ComponentActivity() {
         // nv=1: y pedirle los enlaces a Nuve+ desde la casa (Nuve.kt): la API ya no le pide nada a Nuve+
         // vr=1: y sacar VidRift (audio dual latino + inglés) desde el teléfono (VidRift.kt)
         // gn=1: y sacar el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1")
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&lm=1")
         if (Torrent.supported) q.append("&pf=1")
         // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
         if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
@@ -395,6 +396,8 @@ class PlayerActivity : ComponentActivity() {
         vrError = null
         gnError?.let { q.append("&gnerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         gnError = null
+        lmError?.let { q.append("&lmerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
+        lmError = null
         val (code, body) = httpGet(apiUrl("play") + q)
         val r = JSONObject(body)
         if (code != 200) throw ApiError(code, r.optJSONObject("error")?.optString("code"), r.optJSONObject("error")?.optString("message") ?: "Error $code")
@@ -502,6 +505,33 @@ class PlayerActivity : ComponentActivity() {
                 return null
             }
             return Link(v.url, v.hls, v.headers, Nuve.UA, nuve = base)
+        }
+        // LaMovie: torrent dual latino+inglés 1080p, lo saca la app desde la casa y se reproduce con Peerflix
+        r.optJSONObject("lamovie")?.let { lm ->
+            extractFailed = false
+            val magnet = try {
+                LaMovie.resolve(lm)
+            } catch (e: LaMovie.NotFound) {
+                lmError = e.message
+                return null // no lo tiene o sin dual: la siguiente alternativa
+            } catch (e: Throwable) {
+                lmError = e.message ?: e.javaClass.simpleName
+                extractFailed = true
+                unsure = true
+                return null
+            }
+            val stream = try {
+                val cands = Torrent.candidatesFromMagnet(magnet.uri, magnet.title)
+                ui.post { showStatus("Buscando el video…") }
+                Torrent.open(this, cands, { !isFinishing && !isDestroyed }) { t -> ui.post { showStatus(t) } }
+            } catch (e: Torrent.NotFound) {
+                return null
+            } catch (e: Throwable) {
+                extractFailed = true
+                unsure = true
+                return null
+            }
+            return Link("torrent://${stream.hash}/${stream.fileIdx}", false, emptyMap(), UA, torrent = stream)
         }
         // Peerflix: torrent latino, bajado y reproducido desde el teléfono SIN compartir (Torrent.kt)
         r.optJSONObject("peerflix")?.let { pf ->
