@@ -140,7 +140,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private val gain = LiveGain() // volumen del canal (09-11)
     private var warmFor: Int? = null // canal que empezó con una sesión precargada (LiveWarm)
     private fun ensurePlayer(): ExoPlayer = player ?: run {
-        val http = DefaultHttpDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true)
+        val http = DefaultHttpDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true).setTransferListener(dev.tvchile.app.tv.LiveRedirect.listener)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
@@ -150,7 +150,7 @@ class PhoneLiveActivity : ComponentActivity() {
             .setLoadControl(DefaultLoadControl.Builder()
                 .setBufferDurationsMs(50000, 50000, 1000, 2000).build())
             // ABR con estimación inicial baja: arranca bajo y sube solo, entre segmentos y sin pausa (1.9.72)
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(2_500_000L).build())
+            .setBandwidthMeter(dev.tvchile.app.tv.LiveBandwidth.get(this)) // una sola medición, recordada (1.9.163)
             .build().also { p ->
                 keyStart = LiveKeyStart(p) // empezar en la primera imagen completa (1.9.94)
                 // Subtítulos apagados; la calidad la maneja el reproductor solo (ABR), sube sin pausa
@@ -171,6 +171,8 @@ class PhoneLiveActivity : ComponentActivity() {
                         // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
                         val wc = cur
                         if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(p, wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url))); return }
+                        // Dirección final recordada (salto del redirector) que ya no sirve: se olvida y se abre la original (1.9.163)
+                        if (wc != null && !everReady && dev.tvchile.app.tv.LiveRedirect.has(wc.url)) { dev.tvchile.app.tv.LiveRedirect.forget(wc.url); start(p, wc.url, wc.userAgent() ?: UA, wc.extraHeaders(), wc.drm); return }
                         val base = playing
                         val ch = cur
                         // Enlaces de respaldo (09-11): si el enlace NO llegó a arrancar, se pasa enseguida al siguiente
@@ -294,7 +296,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 if (LiveResolve.isPage(ch.url) && alt == 0) pagePost = ch.id to u // un respaldo page: no pisa el del principal
                 start(p, u, ua, hdr)
             }
-        } else start(p, ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm) // con las cabeceras del canal (09-11)
+        } else start(p, dev.tvchile.app.tv.LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm) // con las cabeceras del canal (09-11); sin el salto del redirector si ya se conoce (1.9.163)
         for ((c, v) in rows) paint(v, c.id == ch.id)
     }
 
@@ -448,7 +450,7 @@ class PhoneLiveActivity : ComponentActivity() {
         ui.removeCallbacks(epgTick); ui.post(epgTick)
     }
     private var stoppedAt = 0L
-    override fun onStop() { stoppedAt = android.os.SystemClock.elapsedRealtime(); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
+    override fun onStop() { stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
     override fun onDestroy() { super.onDestroy(); player?.release(); player = null }
 
     private fun initials(name: String) = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()

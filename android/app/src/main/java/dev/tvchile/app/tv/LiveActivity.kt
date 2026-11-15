@@ -192,6 +192,12 @@ class LiveActivity : FragmentActivity() {
             WhiteLogos.preload(this@LiveActivity, all) // logos blancos: guardados en el equipo, se bajan solo si faltan
             // logos de todos los canales e imágenes del recuadro de arriba: cuando el canal ya se ve (afterStart)
             afterStart("logos") { LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO); prefetchHeroArt() }
+            // Nombres de los servidores de los canales (~15) resueltos por adelantado (1.9.163): el primer canal de cada
+            // servidor no espera la consulta de DNS. Solo DNS: 0 peticiones a los servidores de video
+            afterStart("dns") {
+                val hosts = all.flatMap { c -> c.variants().map { it.url } }.mapNotNull { runCatching { android.net.Uri.parse(it).host }.getOrNull() }.distinct()
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { for (h in hosts) runCatching { java.net.InetAddress.getAllByName(h) } }
+            }
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) }
@@ -474,7 +480,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     private fun buildPlayer(): Built {
-        val http = DefaultHttpDataSource.Factory()
+        val http = DefaultHttpDataSource.Factory().setTransferListener(LiveRedirect.listener) // anota los saltos (1.9.163)
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
@@ -489,7 +495,7 @@ class LiveActivity : FragmentActivity() {
             // Estimación inicial baja: el reproductor arranca en una calidad baja (se ve enseguida) y SUBE SOLO a la
             // mejor a medida que mide la conexión (ABR), entre segmentos y SIN PAUSA. Sin forzar la calidad a mano
             // (forzarla a mitad vaciaba el búfer y hacía las micro pausas al subir, 1.9.72)
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(2_500_000L).build())
+            .setBandwidthMeter(LiveBandwidth.get(this)) // una sola medición para todos, recordada en el equipo (1.9.163)
             .build()
         val ks = LiveKeyStart(p) // empezar en la primera imagen completa (1.9.94)
         // Subtítulos apagados. Calidad: la elige el reproductor (ABR) pero NUNCA por debajo de 480p (pedido del
@@ -503,6 +509,8 @@ class LiveActivity : FragmentActivity() {
                 // La reserva que falla se suelta en silencio (al elegir el canal se abre como siempre)
                 if (main?.p !== p) { if (standby?.b?.p === p) dropStandby(); return }
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
+                // Dirección final recordada (salto del redirector) que ya no sirve: se olvida y se abre la original (1.9.163)
+                cur?.let { c -> val base0 = playing; if (!everReady && base0 != null && LiveRedirect.has(c.url)) { LiveRedirect.forget(c.url); play(base0, fresh = true); return } }
                 // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
                 val wc = cur
                 if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(main!!, Src(wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url)), null, false, null)); return }
@@ -579,7 +587,7 @@ class LiveActivity : FragmentActivity() {
             // lo saqué yo en el equipo; cuando confirme que reproduce, lo guardo en el servidor para todos
             return Src(u, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url)), null, false, u)
         }
-        return Src(ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)
+        return Src(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)
     }
 
     // `base` es el canal de la lista; `altIdx`, qué enlace usar (0 = principal, 1.. = respaldos). Sin `altIdx`: si es el
@@ -638,7 +646,7 @@ class LiveActivity : FragmentActivity() {
         b.gain.setChannel(LiveLevel.key(ch), ch.volume) // volumen del canal (parejo o el de /tv)
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) maybeRefreshPage(ch) // si quedó viejo, se refresca por detrás
         val plain = !Mega.isMega(ch.url) && !LiveResolve.isPage(ch.url)
-        if (plain) { start(b, Src(ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)); refreshRows(); return }
+        if (plain) { start(b, Src(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)); refreshRows(); return }
         // Mega / page: el enlace se saca aquí, en el equipo: mientras, se calla el canal anterior
         val needsExtract = Mega.isMega(ch.url) || fresh || ch.resolved == null
         if (needsExtract) { b.p.stop(); status("Conectando con ${ch.name}…") }
@@ -1451,6 +1459,7 @@ class LiveActivity : FragmentActivity() {
     private var stoppedAt = 0L
     override fun onStop() {
         stoppedAt = SystemClock.elapsedRealtime()
+        LiveBandwidth.save(this)
         super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); ui.removeCallbacks(clockTick); player?.pause(); stopBlur(); dropStandby()
         spare?.p?.release(); spare = null // en segundo plano no se guarda el reproductor de repuesto
     }
