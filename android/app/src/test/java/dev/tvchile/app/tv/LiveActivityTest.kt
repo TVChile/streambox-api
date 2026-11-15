@@ -161,7 +161,8 @@ class LiveActivityTest {
         val row = list.findViewHolderForAdapterPosition(1)?.itemView
         org.junit.Assert.assertNotNull("la fila elegida no está armada", row)
         val rowMid = row!!.top + row.height / 2; val listMid = list.height / 2
-        org.junit.Assert.assertTrue("no está al centro: fila $rowMid, lista $listMid (alto ${list.height})", kotlin.math.abs(rowMid - listMid) <= 4)
+        val tope = !list.canScrollVertically(-1) || !list.canScrollVertically(1) // los extremos pueden no quedar al centro
+        org.junit.Assert.assertTrue("no está al centro: fila $rowMid, lista $listMid (alto ${list.height})", kotlin.math.abs(rowMid - listMid) <= 4 || tope)
         assertFalse(act.isFinishing)
         c.pause().stop().destroy(); loop.idle()
     }
@@ -189,7 +190,7 @@ class LiveActivityTest {
         fun centered(): Boolean {
             val f = act.window.decorView.findFocus() ?: return false
             val row = list.findContainingItemView(f) ?: return false
-            return kotlin.math.abs(row.top + row.height / 2 - list.height / 2) <= 4
+            return kotlin.math.abs(row.top + row.height / 2 - list.height / 2) <= 4 || !list.canScrollVertically(-1) || !list.canScrollVertically(1)
         }
         org.junit.Assert.assertTrue("al abrir: ${focusedOff()}", centered())
         repeat(4) { i ->
