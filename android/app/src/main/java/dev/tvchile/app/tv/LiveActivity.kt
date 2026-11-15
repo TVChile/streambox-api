@@ -1709,7 +1709,9 @@ class CenterLayoutManager(ctx: android.content.Context) : LinearLayoutManager(ct
         val childCenter = getDecoratedTop(child) + getDecoratedMeasuredHeight(child) / 2
         val dy = childCenter - parentCenter
         if (dy == 0) return false
-        if (immediate || instant) { parent.stopScroll(); parent.scrollBy(0, dy) } else parent.smoothScrollBy(0, dy)
+        // Siempre al instante, sin animación de desplazamiento (1.9.153, pedido del usuario: no le gusta el «scroll» al
+        // navegar la guía); `instant` sigue sirviendo para demorar el recuadro de arriba al navegar rápido
+        parent.stopScroll(); parent.scrollBy(0, dy)
         return true
     }
 }
