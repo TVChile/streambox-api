@@ -118,7 +118,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 else LiveResolve.prefetch(this@PhoneLiveActivity, LiveResolve.pageOf(ch.url))
             }
             if (all.isEmpty()) {
-                findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
+                findViewById<TextView>(R.id.empty).apply { text = "No hay canales."; visibility = View.VISIBLE }
                 return@launch
             }
             val last = prefs.getInt("lastId", -1)

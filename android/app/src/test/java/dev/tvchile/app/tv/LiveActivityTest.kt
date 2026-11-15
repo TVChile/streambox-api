@@ -124,6 +124,41 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // Marcar canales con los números del control (15-11: se cerraba): 0, uno en rango, uno mayor que el último, y el
+    // que ya suena; la franja sale al cargar
+    @Test fun canalesPorNumero() {
+        val chans = (1..5).map { Api.Channel(it, "C$it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 1).putString("lastCh", Api.channelJson(chans[0])).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get()
+        val loop = shadowOf(Looper.getMainLooper())
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, chans)
+        fun press(vararg keys: Int) {
+            for (k in keys) {
+                act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k))
+                act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k))
+                loop.idleFor(java.time.Duration.ofMillis(300))
+            }
+            loop.idleFor(java.time.Duration.ofSeconds(3))
+        }
+        fun playingId() = (LiveActivity::class.java.getDeclaredField("playing").apply { isAccessible = true }.get(act) as Api.Channel?)?.id
+        press(android.view.KeyEvent.KEYCODE_3); org.junit.Assert.assertEquals(3, playingId())
+        press(android.view.KeyEvent.KEYCODE_0); org.junit.Assert.assertEquals(1, playingId())
+        press(android.view.KeyEvent.KEYCODE_9, android.view.KeyEvent.KEYCODE_9); org.junit.Assert.assertEquals(5, playingId())
+        press(android.view.KeyEvent.KEYCODE_5); org.junit.Assert.assertEquals(5, playingId())
+        // Con la guía abierta: el número enfoca el canal en la guía y no lo pone a sonar
+        LiveActivity::class.java.declaredMethods.first { it.name == "show" && it.parameterCount == 0 }.apply { isAccessible = true }.invoke(act)
+        LiveActivity::class.java.declaredMethods.first { it.name == "showGuide" && it.parameterCount == 1 }.apply { isAccessible = true }.invoke(act, true)
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        press(android.view.KeyEvent.KEYCODE_2)
+        org.junit.Assert.assertEquals(5, playingId())
+        org.junit.Assert.assertEquals(1, LiveActivity::class.java.getDeclaredField("selected").apply { isAccessible = true }.get(act))
+        assertFalse(act.isFinishing)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     @Test fun sinCanalGuardado() = open(null)
     @Test fun conCanalNormal() = open(Api.Channel(7, "Prueba", "Nacionales", "https://example.com/live.m3u8", null))
     @Test fun conCanalMega() = open(Api.Channel(8, "Mega 2", "Nacionales", "mega:631a1d95d3d77c082535e614", null))

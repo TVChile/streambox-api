@@ -89,7 +89,24 @@ class LiveActivity : FragmentActivity() {
             .withEndAction { z.visibility = View.GONE }.start()
     }
     private var digits = ""
-    private val goDigits = Runnable { jumpTo(digits); digits = ""; digitBox?.visibility = View.GONE }
+    private val goDigits = Runnable {
+        if (guide.visibility == View.VISIBLE) guideJump(digits) else jumpTo(digits)
+        digits = ""; digitBox?.visibility = View.GONE
+    }
+
+    // Con la guía abierta, el número marcado enfoca ese canal en la guía (no lo pone a sonar; OK lo reproduce)
+    // (1.9.154, pedido del usuario). Fuera de rango, el primero o el último. Si la categoría elegida no lo tiene, pasa a «Todos»
+    private fun guideJump(num: String) {
+        val n = num.toIntOrNull() ?: return
+        if (all.isEmpty()) return
+        val ch = all[n.coerceIn(1, all.size) - 1]
+        if (shown.none { it.id == ch.id }) { filter = "Todos"; buildChips(); show() }
+        val idx = shown.indexOfFirst { it.id == ch.id }
+        if (idx < 0) return
+        selected = idx
+        (list.adapter as? LiveAdapter)?.repaintVisible()
+        focusSelected(0, idx)
+    }
     // Al marcar un número, la franja de abajo sale recién cuando el canal ya carga (pedido del usuario, 15-11);
     // mientras se marca, solo el número arriba a la izquierda
     private var zapAfterLoad = false
@@ -100,7 +117,8 @@ class LiveActivity : FragmentActivity() {
             setShadowLayer(dp(6).toFloat(), 0f, 0f, 0xCC000000.toInt())
             setPadding(dp(20), dp(10), dp(20), dp(10))
             background = android.graphics.drawable.GradientDrawable().apply { setColor(0xB0000000.toInt()); cornerRadius = dp(14).toFloat() }
-            (findViewById<android.view.ViewGroup>(android.R.id.content)).addView(this,
+            // OJO: dentro de apply, findViewById sería el del TextView (null): la 1.9.152 se cerraba al marcar un número
+            this@LiveActivity.findViewById<android.view.ViewGroup>(android.R.id.content).addView(this,
                 android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
                     .apply { gravity = Gravity.TOP or Gravity.START; leftMargin = dp(48); topMargin = dp(24) })
         }.also { digitBox = it }
@@ -118,7 +136,20 @@ class LiveActivity : FragmentActivity() {
         setContentView(R.layout.activity_tv_live)
         heroArt = findViewById(R.id.heroArt); heroLogo = findViewById(R.id.heroLogo); heroIni = findViewById(R.id.heroIni)
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
+        fixHeroHeight()
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
+        // El canal elegido queda SIEMPRE al centro, también el primero y el último (1.9.154, pedido del usuario): la lista
+        // deja arriba y abajo un margen de media lista menos media fila (antes 2 y 6 dp: en los extremos quedaba arriba/abajo)
+        list.addOnLayoutChangeListener { v, _, top, _, bottom, _, _, _, _ ->
+            val rv = v as RecyclerView
+            val row = rv.getChildAt(0)?.let { c -> val lp = c.layoutParams as? android.view.ViewGroup.MarginLayoutParams; c.height + (lp?.topMargin ?: 0) + (lp?.bottomMargin ?: 0) } ?: return@addOnLayoutChangeListener
+            val pad = ((bottom - top - row) / 2).coerceAtLeast(0)
+            if (rv.paddingTop != pad || rv.paddingBottom != pad) rv.post {
+                rv.setPadding(rv.paddingLeft, pad, rv.paddingRight, pad)
+                if (guide.visibility == View.VISIBLE && rv.findFocus() == null) focusSelected(0)
+                else rv.findFocus()?.let { f -> rv.findContainingItemView(f)?.let { iv -> val c = (rv.height) / 2; rv.scrollBy(0, iv.top + iv.height / 2 - c) } }
+            }
+        }
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
         heroPreview = findViewById(R.id.heroPreview)
         loadCard = findViewById(R.id.loadCard)
@@ -185,7 +216,7 @@ class LiveActivity : FragmentActivity() {
                 // Sin lista (sin canales o sin red): si ya suena el último canal guardado, se sigue viendo a pantalla
                 // completa; si no, el aviso y la guía con el menú lateral, para poder ir a otra sección
                 if (playing == null) {
-                    findViewById<TextView>(R.id.empty).apply { text = "Todavía no hay canales. Agrégalos en la web, en /tv."; visibility = View.VISIBLE }
+                    findViewById<TextView>(R.id.empty).apply { text = "No hay canales."; visibility = View.VISIBLE }
                     showGuide(true)
                 }
                 return@launch
@@ -195,7 +226,7 @@ class LiveActivity : FragmentActivity() {
             playing?.let { warmZap(it) } // con la lista ya se conocen sus vecinos
             buildChips(); show()
             // Al abrir, la franja del canal abajo unos segundos (número, logo y programa), como al hacer zapping
-            if (!openZap && guide.visibility != View.VISIBLE) { openZap = true; showZap() }
+            if (!openZap && guide.visibility != View.VISIBLE) { openZap = true; zapWhenLoaded() }
             // Guía EPG (archivos estáticos de la web, epg/): se carga aparte para no demorar los canales.
             // Al llegar, se refrescan las filas, el recuadro de arriba y la franja con AHORA / A CONTINUACIÓN.
             // Primero la guía guardada en el equipo (al instante) y después la recién bajada, en silencio (1.9.98)
@@ -253,7 +284,7 @@ class LiveActivity : FragmentActivity() {
         list.adapter = LiveAdapter(shown, onFocus = { ch, idx -> heroLater(ch, idx) }, onClick = { ch ->
             // OK sobre un canal: pasa a sonar de fondo y la guía se cierra
             if (ch.id != playing?.id) play(ch)
-            showGuide(false); showZap()
+            showGuide(false); zapWhenLoaded()
         })
         if (shown.isNotEmpty()) { paintHero(shown[selected], selected); focusSelected(0) }
     }
@@ -1038,12 +1069,23 @@ class LiveActivity : FragmentActivity() {
     }
     private fun startedSoon() { if (!heavyOk) { heavyTimer = true; ui.removeCallbacks(heavyRun); ui.postDelayed(heavyRun, 1500) } }
 
+    // La franja de abajo sale cuando el canal YA se ve (1.9.154, pedido del usuario con foto: salía sobre la pantalla de
+    // carga): si está cargando, espera a la primera imagen (hideLoadCard); si ya suena, sale al momento. Vale para
+    // flechas, CH+/CH−, números, la guía, los recientes y al abrir la app
+    private fun zapWhenLoaded() {
+        val ch = playing ?: return
+        if (loadFor == ch.id) {
+            zapAfterLoad = true
+            ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).apply { animate().cancel(); visibility = View.GONE }
+        } else { zapAfterLoad = false; showZap() }
+    }
+
     // Cambiar de canal sin abrir la guía (arriba/abajo, CH+/CH−)
     private fun zap(delta: Int) {
         if (all.isEmpty()) return
         zapDir = if (delta < 0) -1 else 1
         val i = all.indexOfFirst { it.id == playing?.id }.coerceAtLeast(0)
-        play(all[(i + delta + all.size) % all.size]); showZap()
+        play(all[(i + delta + all.size) % all.size]); zapWhenLoaded()
     }
 
     private fun jumpTo(num: String) {
@@ -1053,7 +1095,7 @@ class LiveActivity : FragmentActivity() {
         val ch = all[n.coerceIn(1, all.size) - 1]
         if (ch !== playing) play(ch)
         // Si está cargando, la franja espera a la primera imagen del canal (hideLoadCard); si ya suena, sale al momento
-        if (loadFor == ch.id) zapAfterLoad = true else showZap()
+        zapWhenLoaded()
     }
 
     // Franja del canal que suena (unos segundos): número, logo y nombre; AHORA y A CONTINUACIÓN (sin guía todavía:
@@ -1288,7 +1330,7 @@ class LiveActivity : FragmentActivity() {
         hideOverlay()
         if (ch == null) { showGuide(true); return }
         if (ch.id != playing?.id) play(ch)
-        showZap()
+        zapWhenLoaded()
     }
 
     // Deja la franja escondida y en su lugar de abajo (sin esperar a que termine la animación de salida de arriba)
@@ -1336,6 +1378,15 @@ class LiveActivity : FragmentActivity() {
             return true
         }
         if (guide.visibility == View.VISIBLE && wrapList(e)) return true
+        // Números con la guía abierta: enfocan ese canal en la guía (1.9.154)
+        if (guide.visibility == View.VISIBLE && all.isNotEmpty() && k in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
+            if (down) {
+                digits = (digits + (k - KeyEvent.KEYCODE_0)).takeLast(4)
+                showDigits(digits)
+                ui.removeCallbacks(goDigits); ui.postDelayed(goDigits, 1500)
+            }
+            return true
+        }
         if (guide.visibility == View.VISIBLE && k == KeyEvent.KEYCODE_GUIDE) { if (down && e.repeatCount == 0) guideKeyInGuide(); return true }
         if (guide.visibility != View.VISIBLE && overlay) {
             when (k) {
@@ -1451,6 +1502,25 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
+    // Recuadro de arriba con ALTO FIJO (1.9.154, pedido del usuario: «no debe cambiar todo el tiempo»): el de un nombre
+    // de 2 líneas + 2 de descripción (o 1 línea de nombre + 3 de descripción, lo que sea mayor). La imagen ocupa ese alto
+    // siempre; la descripción usa las líneas que dejan libres el nombre (3 con nombre de 1 línea, 2 con nombre de 2)
+    private fun fixHeroHeight() {
+        val row = heroName.parent.parent as View
+        val nameLH = heroName.lineHeight; val descLH = heroDesc.lineHeight
+        val head = dp(34) + dp(8) + dp(12)
+        val text = maxOf(head + 2 * nameLH + 2 * descLH, head + nameLH + 3 * descLH)
+        heroTextH = text
+        row.layoutParams = row.layoutParams.apply { height = row.paddingTop + maxOf(text, dp(169)) }
+    }
+    private var heroTextH = 0
+    private fun descLinesFor(name: String): Int {
+        val w = heroName.width - heroName.paddingLeft - heroName.paddingRight
+        val nameLines = if (w > 0 && heroName.paint.measureText(name) > w) 2 else 1
+        val free = heroTextH - dp(34) - dp(8) - dp(12) - nameLines * heroName.lineHeight
+        return (free / heroDesc.lineHeight).coerceIn(1, 3)
+    }
+
     // Mientras se navega rápido, el recuadro de arriba (imagen, nombre y descripción) se actualiza cuando el foco se
     // detiene un momento, no en cada canal que se pasa (1.9.54, rendimiento); un paso suelto lo actualiza al instante
     private var heroPending: Pair<Api.Channel, Int>? = null
@@ -1538,6 +1608,7 @@ class LiveActivity : FragmentActivity() {
         else { WhiteLogos.clear(wl); wl.visibility = View.GONE }
         // Con guía: en grande el NOMBRE DEL PROGRAMA y debajo el horario (+ la descripción del canal si tiene).
         // Sin guía: el nombre del canal y su descripción (o el texto genérico), como antes.
+        heroDesc.maxLines = descLinesFor(if (hSlot?.now != null) hSlot.now.title else ch.name)
         if (hSlot?.now != null) {
             heroName.text = hSlot.now.title
             // Solo la descripción del programa (si no tiene, la del canal de /tv); sin la línea del horario (1.9.105,
@@ -1647,7 +1718,7 @@ class LiveActivity : FragmentActivity() {
                     val v = holder.itemView
                     list.post {
                         val center = (list.paddingTop + list.height - list.paddingBottom) / 2
-                        list.smoothScrollBy(0, v.top + v.height / 2 - center)
+                        list.scrollBy(0, v.top + v.height / 2 - center) // al instante (1.9.154)
                     }
                     return@setOnClickListener
                 }
