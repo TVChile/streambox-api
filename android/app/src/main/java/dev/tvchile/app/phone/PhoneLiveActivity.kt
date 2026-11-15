@@ -128,7 +128,7 @@ class PhoneLiveActivity : ComponentActivity() {
             // Guía EPG (archivos estáticos de la web): aparte para no demorar los canales; al llegar, se repinta
             // Primero la guía guardada en el equipo (al instante) y después la recién bajada, en silencio (1.9.98)
             lifecycleScope.launch {
-                dev.tvchile.app.tv.Epg.ensure(this@PhoneLiveActivity) {
+                dev.tvchile.app.tv.Epg.ensure(this@PhoneLiveActivity, all) {
                     if (dev.tvchile.app.tv.Epg.ready && !isFinishing) { show(); playing?.let { setHero(it) } }
                 }
             }

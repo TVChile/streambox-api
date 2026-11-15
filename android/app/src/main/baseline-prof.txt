@@ -1,0 +1,3 @@
+# Perfil de arranque (1.9.152): el código de la app que se usa al abrir y en En vivo, compilado de antemano al instalar
+HSPLdev/tvchile/app/**;->**(**)**
+Ldev/tvchile/app/**;

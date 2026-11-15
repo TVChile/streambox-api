@@ -54,16 +54,10 @@ object EpgArt {
         // Tamaño del recuadro (300x169 dp en la TV)
         w = c.resources.displayMetrics.density.let { (300 * it).toInt() }; h = c.resources.displayMetrics.density.let { (169 * it).toInt() }
         dir = d
-        // Las guardadas pasan a memoria de una vez (en otro hilo): al abrir la app ya están todas
-        disk.execute {
-            val files = d.listFiles()?.filter { it.name.endsWith(".jpg") }?.sortedByDescending { it.lastModified() } ?: emptyList()
-            for (f in files) {
-                val k = f.name.removeSuffix(".jpg")
-                if (bytes.get(k) == null) try { bytes.put(k, f.readBytes()) } catch (_: Exception) {}
-                if (bytes.size() >= bytes.maxSize() * 9 / 10) break
-            }
-            loaded = true
-        }
+        // 1.9.152: ya no pasan TODAS las guardadas a memoria al abrir (hasta 32 MB, con las de programas siguientes y de
+        // días anteriores): solo las que están al aire y los fondos de cada canal (prefetch, `warm`). Las demás se leen
+        // del equipo al pedirlas (get, ~30 KB: milisegundos, en el mismo cuadro)
+        loaded = true
     }
 
     private fun key(url: String): String =
@@ -116,7 +110,8 @@ object EpgArt {
     private class Job(val url: String, val run: () -> Unit) : Runnable { override fun run() = run.invoke() }
 
     // Adelanto: todas las de la lista que falten (las ya guardadas solo se marcan como usadas)
-    fun prefetch(c: Context, urls: Collection<String>) {
+    // `warm`: las que se ven ya (programa al aire y fondo de cada canal): las guardadas pasan a memoria
+    fun prefetch(c: Context, urls: Collection<String>, warm: Set<String> = emptySet()) {
         init(c)
         val list = urls.toList()
         disk.execute {
@@ -124,7 +119,11 @@ object EpgArt {
             val now = System.currentTimeMillis()
             for (u in list) {
                 val f = File(d, key(u) + ".jpg")
-                if (f.exists()) { if (now - f.lastModified() > 3600_000) f.setLastModified(now); continue }
+                if (f.exists()) {
+                    if (now - f.lastModified() > 3600_000) f.setLastModified(now)
+                    if (u in warm) { val k = key(u); if (bytes.get(k) == null) try { bytes.put(k, f.readBytes()) } catch (_: Exception) {} }
+                    continue
+                }
                 if (failed(u) || !pending.add(u)) continue
                 io.execute(Job(u) { work(u) })
             }

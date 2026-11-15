@@ -169,8 +169,8 @@ class LiveActivity : FragmentActivity() {
             Api.ensureConfig(this@LiveActivity)
             all = try { Api.live() } catch (e: Exception) { emptyList() }
             WhiteLogos.preload(this@LiveActivity, all) // logos blancos: guardados en el equipo, se bajan solo si faltan
-            LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO) // logos en memoria: salen al instante
-            prefetchHeroArt() // imágenes del recuadro de arriba (con la guía guardada, también las de los programas)
+            // logos de todos los canales e imágenes del recuadro de arriba: cuando el canal ya se ve (afterStart)
+            afterStart("logos") { LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO); prefetchHeroArt() }
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) }
@@ -200,11 +200,10 @@ class LiveActivity : FragmentActivity() {
             // Al llegar, se refrescan las filas, el recuadro de arriba y la franja con AHORA / A CONTINUACIÓN.
             // Primero la guía guardada en el equipo (al instante) y después la recién bajada, en silencio (1.9.98)
             lifecycleScope.launch {
-                Epg.ensure(this@LiveActivity) {
+                Epg.ensure(this@LiveActivity, all) {
                     if (Epg.ready && !isFinishing) {
-                        LiveImages.preloadArt(this@LiveActivity, all) // imagen del programa actual de cada canal
                         playing?.let { if (loadFor == it.id) paintLoadArt(it) }
-                        prefetchHeroArt()
+                        afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // imagen del programa actual de cada canal
                         list.adapter?.notifyDataSetChanged()
                         shown.getOrNull(selected)?.let { paintHero(it, selected) }
                     }
@@ -503,7 +502,7 @@ class LiveActivity : FragmentActivity() {
                 status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
                 showGuide(true)
             }
-            override fun onRenderedFirstFrame() { if (main?.p === p) hideLoadCard() }
+            override fun onRenderedFirstFrame() { if (main?.p === p) { hideLoadCard(); startedSoon() } }
             override fun onPlaybackStateChanged(state: Int) {
                 if (main?.p !== p) return
                 if (state == Player.STATE_READY) {
@@ -1021,6 +1020,24 @@ class LiveActivity : FragmentActivity() {
         for (c in near) if (c.logo != null) LiveImages.zapLogo(rm, this, c).priority(com.bumptech.glide.Priority.HIGH).preload()
     }
 
+    // Al abrir, lo que es para más tarde (logos en todos los tamaños, imágenes de todos los canales, pantallas de carga)
+    // espera a que el canal ya se vea + 1,5 s (o 5 s como máximo), para no competir con él por la red y el procesador
+    // (1.9.152). Lo pedido antes se junta y corre una sola vez (la última versión de cada tarea)
+    private var heavyOk = false
+    private val heavyQueue = LinkedHashMap<String, () -> Unit>()
+    private val heavyRun = Runnable {
+        heavyOk = true
+        val jobs = heavyQueue.values.toList(); heavyQueue.clear()
+        if (!isDestroyed) jobs.forEach { it() }
+    }
+    private var heavyTimer = false
+    private fun afterStart(key: String, job: () -> Unit) {
+        if (heavyOk) { job(); return }
+        heavyQueue[key] = job
+        if (!heavyTimer) { heavyTimer = true; ui.postDelayed(heavyRun, 5000) }
+    }
+    private fun startedSoon() { if (!heavyOk) { heavyTimer = true; ui.removeCallbacks(heavyRun); ui.postDelayed(heavyRun, 1500) } }
+
     // Cambiar de canal sin abrir la guía (arriba/abajo, CH+/CH−)
     private fun zap(delta: Int) {
         if (all.isEmpty()) return
@@ -1415,7 +1432,7 @@ class LiveActivity : FragmentActivity() {
             val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
             findViewById<TextView>(R.id.liveClock).text = String.format("%d:%02d %s", h12(h), m, ampm(h))
             // Cada minuto, con la guía abierta, el programa en curso cambia solo (sin navegar): refresca filas y hero
-            if (Epg.ready) { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // programa nuevo: su imagen, lista antes de verla
+            if (Epg.ready) afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // programa nuevo: su imagen, lista antes de verla
             if (Epg.ready && guide.visibility == View.VISIBLE) {
                 (list.adapter as? LiveAdapter)?.refreshEpg()
                 shown.getOrNull(selected)?.let { paintHero(it, selected) }
@@ -1486,6 +1503,7 @@ class LiveActivity : FragmentActivity() {
         val urls = LinkedHashSet<String>()
         val nexts = ArrayList<String>()
         for (ch in all) { val s = Epg.slotFor(ch); s?.now?.image?.let { urls.add(it) }; ch.image?.let { urls.add(it) }; s?.next?.image?.let { nexts.add(it) } }
+        val warm = HashSet<String>(urls) // al aire + fondos: las que pasan a memoria (las siguientes quedan en el equipo)
         urls.addAll(nexts)
         // Cada minuto: si son las mismas imágenes que la vez anterior, no hay nada nuevo que bajar ni preparar (1.9.152)
         // (cada 30 min se repasa igual: reintenta las que fallaron y las que faltaban)
@@ -1493,7 +1511,7 @@ class LiveActivity : FragmentActivity() {
         val now = SystemClock.elapsedRealtime()
         if (sig == heroSig && now - heroSigAt < 30 * 60_000L) { prepareLoadCards(); return }
         heroSig = sig; heroSigAt = now
-        EpgArt.prefetch(this, urls)
+        EpgArt.prefetch(this, urls, warm)
         prepareLoadCards()
     }
 

@@ -39,13 +39,23 @@ object Epg {
      * Deja lista la guía y llama a [onReady] (en el hilo principal) cada vez que cambia: primero con la guardada en el
      * equipo (si hay) y después con la recién bajada. Se baja de nuevo al abrir la app y luego cada 1 h (las pantallas lo llaman cada minuto; si no pasó la hora, no hace nada).
      */
-    suspend fun ensure(ctx: Context, onReady: () -> Unit = {}) {
+    // 1.9.152: al abrir la app ya no se baja de nuevo si la guardada tiene menos de 1 h (la misma regla que con la app
+    // abierta; antes eran ~86 pedidos en cada apertura). Excepción: si un canal de la lista tiene un tvg-id que la
+    // guardada no trae (recién conectado en /tv), se baja igual (una vez por apertura)
+    @Volatile private var forced = false
+    suspend fun ensure(ctx: Context, channels: List<Api.Channel> = emptyList(), onReady: () -> Unit = {}) {
         val app = ctx.applicationContext
         if (chans.isEmpty()) {
             val disk = withContext(Dispatchers.IO) { runCatching { readCache(app) }.getOrNull() }
-            if (!disk.isNullOrEmpty() && chans.isEmpty()) { chans = disk; withContext(Dispatchers.Main) { onReady() } }
+            if (!disk.isNullOrEmpty() && chans.isEmpty()) {
+                chans = disk
+                if (loadedAt == 0L) loadedAt = java.io.File(app.filesDir, CACHE_FILE).lastModified().coerceAtMost(System.currentTimeMillis())
+                withContext(Dispatchers.Main) { onReady() }
+            }
         }
-        if (loadedAt != 0L && System.currentTimeMillis() - loadedAt < 60 * 60 * 1000L) return // 1.9.109: cada 1 h (antes 6): los cambios del día (p. ej. la Teletón) llegan antes
+        val missing = !forced && channels.any { c -> c.tvgId?.lowercase()?.takeIf { it.isNotEmpty() }?.let { t -> chans.none { t in it.tvgIds } } == true }
+        if (missing) forced = true
+        if (!missing && loadedAt != 0L && System.currentTimeMillis() - loadedAt < 60 * 60 * 1000L) return // 1.9.109: cada 1 h (antes 6): los cambios del día (p. ej. la Teletón) llegan antes
         if (refreshing) return
         refreshing = true
         try {

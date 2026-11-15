@@ -1,6 +1,7 @@
 package dev.tvchile.app.tv
 
 import android.content.Context
+import com.bumptech.glide.Priority.LOW
 import com.bumptech.glide.Glide
 import com.bumptech.glide.RequestBuilder
 import com.bumptech.glide.RequestManager
@@ -61,10 +62,11 @@ object LiveImages {
             // Los de la lista van a la memoria (se ven todos al recorrer la guía); los demás tamaños, listos en el
             // disco ya achicados (sin ocupar memoria: se leen del equipo en milisegundos, sin red)
             if (tv) {
-                rowLogo(rm, c, ch).preload()
-                heroLogo(rm, c, ch).skipMemoryCache(true).preload(); zapLogo(rm, c, ch).skipMemoryCache(true).preload()
-                if (recSize > 0) recLogo(rm, c, ch, recSize).skipMemoryCache(true).preload()
-            } else phoneLogo(rm, c, ch).preload()
+                // prioridad baja (1.9.152): lo que se está mostrando se carga primero
+                rowLogo(rm, c, ch).priority(LOW).preload()
+                heroLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).preload(); zapLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).preload()
+                if (recSize > 0) recLogo(rm, c, ch, recSize).skipMemoryCache(true).priority(LOW).preload()
+            } else phoneLogo(rm, c, ch).priority(LOW).preload()
         }
     }
 
@@ -77,7 +79,7 @@ object LiveImages {
             val u = artOf(ch) ?: continue
             if (!done.add(u)) continue
             // Solo al disco (son grandes: en memoria desplazarían a los logos); al mostrarlas salen del equipo, sin red
-            zapArt(rm, c, u).skipMemoryCache(true).preload() // la del recuadro de arriba la tiene EpgArt (1.9.131)
+            zapArt(rm, c, u).skipMemoryCache(true).priority(LOW).preload() // la del recuadro de arriba la tiene EpgArt (1.9.131)
         }
     }
 }

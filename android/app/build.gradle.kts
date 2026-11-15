@@ -78,6 +78,9 @@ dependencies {
     implementation("com.github.bumptech.glide:glide:4.16.0")
     // Interfaz nativa del celular (phone/): listas con RecyclerView
     implementation("androidx.recyclerview:recyclerview:1.3.2")
+    // Perfil de arranque (1.9.152): al instalar, Android deja compilado de antemano lo que se usa al abrir (la app y las
+    // librerías que traen el suyo: Media3, RecyclerView…). Abre más rápido y gasta menos procesador; nada cambia a la vista
+    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     // Peerflix (Torrent.kt): motor de torrents libtorrent. Solo ARM (celulares y TV); los x86 casi no existen
     val libtorrent = "2.1.0-39"
     implementation("org.libtorrent4j:libtorrent4j:$libtorrent")
