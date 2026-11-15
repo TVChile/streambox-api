@@ -1,4 +1,4 @@
-// Imágenes VERTICALES en la guía (pedido del usuario, 15-11: «TV Chile muestra imágenes verticales; que sean menos
+// Imágenes VERTICALES (y VACÍAS, 15-11) en la guía (pedido del usuario, 15-11: «TV Chile muestra imágenes verticales; que sean menos
 // prioritarias y se prioricen las anchas, en general»). Algunas fuentes (p. ej. tvpassport, que trae epgshare) entregan
 // un póster vertical dentro de una imagen ancha de 960x540 con franjas negras a los lados: en la app se ve un póster
 // angosto con negro alrededor. Se reconoce por su forma: las franjas de los lados son de un solo tono (sin detalle) y
@@ -9,14 +9,14 @@
 // Si ninguna fuente trae una ancha, queda la vertical (es lo último, pero mejor que nada).
 //
 // Cómo: cada imagen se baja una vez (con agente de navegador: tvpassport no la entrega a ffmpeg directo) y ffmpeg la
-// deja en 64x36 gris. El resultado se guarda en /epg/portrait-state.json (se publica con la web y se relee la vuelta
+// deja en 64x36 gris. El resultado se guarda en /epg/images-state.json (se publica con la web y se relee la vuelta
 // siguiente). Sin ffmpeg no se cambia nada. Consumo (REGLA 1): corre en GitHub Actions; 0 Worker, 0 D1, 0 de la app.
 
 import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-const STATE = 'portrait-state.json';
+const STATE = 'images-state.json'; // 15-11: antes portrait-state.json (sin la marca de vacías: se revisan todas de nuevo una vez)
 const WEB_URL = 'https://tvchile.pages.dev';
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36';
 
@@ -62,6 +62,14 @@ export function isPillarbox(px) {
   return flat < 4 && det / 16 > 10 && Math.abs(lm - rm) < 25;
 }
 
+// true si la imagen está VACÍA: de un solo color (blanca, negra o de cualquier tono), sin nada adentro (15-11: «Antena 3D»
+// de La Red venía de Zapping toda blanca). Medido: la blanca da 0,6 de variación; una foto real, decenas
+export function isBlank(px) {
+  let s = 0; for (const v of px) s += v;
+  const m = s / px.length; let v2 = 0; for (const v of px) v2 += (v - m) ** 2;
+  return Math.sqrt(v2 / px.length) < 4;
+}
+
 async function loadState(outDir) {
   const local = join(outDir, STATE);
   try { if (existsSync(local)) return JSON.parse(readFileSync(local, 'utf8')); } catch { /* sigue */ }
@@ -87,7 +95,8 @@ export async function preferWide(channels, outDir, { findMatch, sameTitle, skip 
       while (i < todo.length) {
         const u = todo[i++];
         const px = await pixels(u);
-        if (px) state[u] = isPillarbox(px) ? 1 : 0; // si no se pudo bajar, se reintenta en la próxima vuelta
+        // 2 = vacía (un solo color), 1 = vertical con franjas, 0 = ancha. Si no se pudo bajar, se reintenta la próxima vuelta
+        if (px) state[u] = isBlank(px) ? 2 : isPillarbox(px) ? 1 : 0;
       }
     }));
   };
@@ -96,10 +105,10 @@ export async function preferWide(channels, outDir, { findMatch, sameTitle, skip 
   const imgs = progs.map((p) => p.image).filter(Boolean);
   await check(imgs);
   // 2) A las verticales, la del mismo programa en otra fuente que sea ancha
-  let changed = 0;
+  let changed = 0; let blanks = 0;
   for (const { grid, entries } of channels) {
     const verticals = [];
-    for (const [d, list] of Object.entries(grid)) for (const p of list) if (p.image && state[p.image] === 1) verticals.push([d, p]);
+    for (const [d, list] of Object.entries(grid)) for (const p of list) if (p.image && state[p.image] >= 1) verticals.push([d, p]);
     if (!verticals.length) continue;
     const cands = new Map(); // programa → imágenes candidatas en orden (mismo día/horario primero, luego mismo título)
     for (const [d, p] of verticals) {
@@ -115,12 +124,14 @@ export async function preferWide(channels, outDir, { findMatch, sameTitle, skip 
     for (const [p, list] of cands) {
       const wide = list.find((u) => state[u] === 0);
       if (wide) { p.image = wide; changed++; }
+      // Vacía y sin otra: mejor sin imagen (la app pone la del canal o su logo) que un recuadro blanco
+      else if (state[p.image] === 2) { p.image = list.find((u) => state[u] === 1) || null; blanks++; }
     }
   }
   // Solo se guardan las que se usan o se revisaron como candidatas en esta vuelta (el archivo no crece sin fin)
   const keep = Object.fromEntries(Object.entries(state).filter(([u]) => seen.has(u)));
   try { writeFileSync(join(outDir, STATE), JSON.stringify(keep)); } catch { /* sin estado */ }
   const left = channels.flatMap(({ grid }) => Object.values(grid).flat()).filter((p) => p.image && state[p.image] === 1).length;
-  console.log(`[epg] imágenes verticales: ${changed} programa(s) pasaron a una imagen ancha; ${left} siguen con la vertical (ninguna fuente trae otra)`);
+  console.log(`[epg] imágenes verticales o vacías: ${changed} programa(s) pasaron a una imagen ancha; ${left} siguen con la vertical (ninguna fuente trae otra); ${blanks} vacía(s) quitada(s) sin reemplazo`);
   return changed;
 }
