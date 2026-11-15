@@ -91,7 +91,8 @@ object EpgArt {
     fun tiny(url: String): Bitmap? {
         val k = key(url)
         val b = bytes.get(k) ?: dir?.let { d -> File(d, "$k.jpg").takeIf { it.exists() }?.let { f -> try { f.readBytes() } catch (_: Exception) { null } } } ?: return null
-        return BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = 4; inPreferredConfig = Bitmap.Config.RGB_565 })
+        // ARGB_8888 (1.9.155): en RGB_565 quedaban pocos tonos y, al oscurecerla para la pantalla de carga, se veían escalones
+        return BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = 4; inPreferredConfig = Bitmap.Config.ARGB_8888 })
     }
     // Falló hace poco (404, no es imagen…): se salta y se usa la siguiente (o el logo)
     fun failed(url: String) = (failed[url] ?: 0L) > System.currentTimeMillis() - RETRY_MS

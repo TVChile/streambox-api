@@ -20,11 +20,11 @@
         android:visibility="gone" android:focusable="false">
         <ImageView android:id="@+id/loadArt" android:layout_width="match_parent" android:layout_height="match_parent"
             android:scaleType="centerCrop" android:contentDescription="@null"/>
-        <!-- Sin ruedita (pedido del usuario): el logo es la carga, latiendo como en las películas; detrás, una copia tenue -->
+        <!-- Sin ruedita (pedido del usuario): el logo es la carga; 1.9.155: crece un poco y se aclara cada 2,6 s y una luz suave lo cruza («B + C»). La copia tenue de detrás ya no se usa -->
         <FrameLayout android:id="@+id/loadPulse" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center">
             <ImageView android:id="@+id/loadLogoBack" android:layout_width="wrap_content" android:layout_height="68dp" android:alpha="0.2"
                 android:adjustViewBounds="true" android:scaleType="fitCenter" android:contentDescription="@null"/>
-            <ImageView android:id="@+id/loadLogo" android:layout_width="wrap_content" android:layout_height="68dp"
+            <dev.tvchile.app.tv.SheenImageView android:id="@+id/loadLogo" android:layout_width="wrap_content" android:layout_height="68dp"
                 android:adjustViewBounds="true" android:scaleType="fitCenter" android:contentDescription="@null"/>
             <TextView android:id="@+id/loadName" android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:textColor="#FFFFFF" android:textSize="34sp" android:textStyle="bold" android:visibility="gone"/>

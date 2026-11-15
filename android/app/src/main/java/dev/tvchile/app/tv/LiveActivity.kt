@@ -854,7 +854,20 @@ class LiveActivity : FragmentActivity() {
             val p = px[y * w + x]
             px[y * w + x] = (0xFF shl 24) or ((((p shr 16) and 0xFF) * keep).toInt() shl 16) or ((((p shr 8) and 0xFF) * keep).toInt() shl 8) or ((p and 0xFF) * keep).toInt()
         }
+        // 1.9.155: suavizado (3x3, dos pasadas) para que al estirarla a pantalla completa no se vean escalones
+        // (pedido del usuario con foto: «el fondo se ve un poco pixeleado»)
+        repeat(2) { boxBlur(px, w, h) }
         return android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+    private fun boxBlur(px: IntArray, w: Int, h: Int) {
+        val src = px.copyOf()
+        for (y in 0 until h) for (x in 0 until w) {
+            var r = 0; var g = 0; var b = 0; var n = 0
+            for (dy in -1..1) { val yy = y + dy; if (yy < 0 || yy >= h) continue
+                for (dx in -1..1) { val xx = x + dx; if (xx < 0 || xx >= w) continue
+                    val p = src[yy * w + xx]; r += (p shr 16) and 0xFF; g += (p shr 8) and 0xFF; b += p and 0xFF; n++ } }
+            px[y * w + x] = (0xFF shl 24) or ((r / n) shl 16) or ((g / n) shl 8) or (b / n)
+        }
     }
     // Cuánto se deja de cada píxel (76 % oscuro al centro → 88 % en las esquinas): se calcula una sola vez (1.9.152)
     private val vignette: FloatArray by lazy {
@@ -874,11 +887,10 @@ class LiveActivity : FragmentActivity() {
         val name = findViewById<TextView>(R.id.loadName)
         if (ch.whiteLogo != null) {
                         val (w, h) = loadLogoSize(ch)
-            for (v in listOf(logo, back)) {
-                if (v.layoutParams.height != h) v.layoutParams = v.layoutParams.apply { height = h }
-                v.maxWidth = w; v.visibility = View.VISIBLE
-                WhiteLogos.show(v, ch)
-            }
+            if (logo.layoutParams.height != h) logo.layoutParams = logo.layoutParams.apply { height = h }
+            logo.maxWidth = w; logo.visibility = View.VISIBLE
+            WhiteLogos.show(logo, ch)
+            WhiteLogos.clear(back); back.visibility = View.GONE // 1.9.155: sin la copia tenue de detrás
             name.visibility = View.GONE
         } else {
             WhiteLogos.clear(logo); WhiteLogos.clear(back); logo.visibility = View.GONE; back.visibility = View.GONE
@@ -919,10 +931,12 @@ class LiveActivity : FragmentActivity() {
 
     private fun stopLoadPulse() {
         loadPulse?.cancel(); loadPulse = null
+        findViewById<SheenImageView>(R.id.loadLogo).sheen = -1f
         listOf(R.id.loadLogo, R.id.loadName).forEach { findViewById<View>(it).setLayerType(View.LAYER_TYPE_NONE, null) }
     }
 
-    // Latido de las películas (PlayerActivity, de Stremio): 2 s, opacidad 0,4 → 1 → 0,4 y tamaño 1 → 1,05 → 1
+    // 1.9.155 (demo «B + C», elegida por el usuario 15-11; antes el latido de 2 s, 0,4 → 1 y 1 → 1,05): cada 2,6 s el logo
+    // crece a 1,035 y se aclara (60 % → 85 %), y una luz suave lo cruza de lado a lado (SheenImageView)
     private var loadPulse: android.animation.ValueAnimator? = null
     private fun startLoadPulse() {
         if (loadPulse?.isRunning == true) return
@@ -930,13 +944,16 @@ class LiveActivity : FragmentActivity() {
         val front = listOf(findViewById<View>(R.id.loadLogo), findViewById<View>(R.id.loadName))
         // Capa propia en la GPU: el latido solo cambia transparencia y tamaño, el logo no se vuelve a dibujar
         front.forEach { it.setLayerType(View.LAYER_TYPE_HARDWARE, null) }
+        val sheen = findViewById<SheenImageView>(R.id.loadLogo)
         loadPulse = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 2000; repeatCount = android.animation.ValueAnimator.INFINITE
+            duration = 2600; repeatCount = android.animation.ValueAnimator.INFINITE
             interpolator = android.view.animation.LinearInterpolator()
             addUpdateListener {
-                val f = ((1 - kotlin.math.cos(2 * Math.PI * (it.animatedValue as Float))) / 2).toFloat()
-                front.forEach { v -> v.alpha = 0.4f + 0.6f * f }
-                val sc = 1f + 0.05f * f; box.scaleX = sc; box.scaleY = sc
+                val u = it.animatedValue as Float
+                val f = ((1 - kotlin.math.cos(2 * Math.PI * u)) / 2).toFloat()
+                front.forEach { v -> v.alpha = (0.70f + 0.30f * f) * 0.85f }
+                val sc = 1f + 0.035f * f; box.scaleX = sc; box.scaleY = sc
+                sheen.sheen = u
             }
             start()
         }
