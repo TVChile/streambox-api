@@ -563,3 +563,11 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - El espejo de Disney/Hotstar (`Ott: hs`) responde pero solo trae idiomas de la India: no sirve.
 - Consumo: Worker menos que antes (0 subpeticiones a NetMirror mientras dure el bloqueo; 1 escritura cada 6 h; 1 escritura por fallo real del teléfono). Teléfono: 3–8 pedidos a NetMirror por play (búsqueda, ficha, player y m3u8; Prime solo si Netflix no sirve; la búsqueda queda guardada 7 días).
 - **Falta verlo en la TV de la casa** (desde la sesión la API de NetMirror responde; desde Cloudflare no). Revisar `/v1/status` → `netmirror` → `recentErrors`.
+
+### 15-11 (noche): NetMirror apagada otra vez
+
+- El usuario probó la 1.9.165 en la TV y salió una imagen «Too Many Requests in Short Period of Time / STOP Abuse / Visit Now Netmirror.app» en vez de la película.
+- Revisado una vez desde la sesión: la API /newtv/ responde `"status":"otp","usertoken":"none"` y el m3u8 de video de TODOS los títulos (Spider-Man de Netflix, Jack Reacher de Prime) es el mismo `…/files/220884/1080p/1080p.m3u8?in=unknown::su::t`: 60 trozos (10 min) con ese aviso (se sacó una imagen del primer trozo). El audio sí es el de la película (por eso en la revisión anterior, que solo escuchó el audio, pareció funcionar). NetMirror exige ahora la sesión de su propia app, que se activa con un código (OTP).
+- Pedido del usuario: «no quiero fuentes que no funcionen» → `NETMIRROR_ENABLED = "0"` y `NETMIRROR_FIRST = "0"` en `wrangler.toml` (sin APK nueva: la API deja de mandarla). GnulaHD vuelve a ir primera (`GNULA_FIRST = "1"`, prueba del 13-11).
+- El código de Netflix + Prime de la 1.9.165 queda en la app por si algún día se puede usar. **Antes de volver a encenderla, comprobar una IMAGEN del video, no solo el audio.**
+- Consumo: 0 (ni Worker ni teléfono le piden nada).
