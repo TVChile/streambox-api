@@ -89,7 +89,23 @@ class LiveActivity : FragmentActivity() {
             .withEndAction { z.visibility = View.GONE }.start()
     }
     private var digits = ""
-    private val goDigits = Runnable { jumpTo(digits); digits = "" }
+    private val goDigits = Runnable { jumpTo(digits); digits = ""; digitBox?.visibility = View.GONE }
+    // Al marcar un número, la franja de abajo sale recién cuando el canal ya carga (pedido del usuario, 15-11);
+    // mientras se marca, solo el número arriba a la izquierda
+    private var zapAfterLoad = false
+    private var digitBox: TextView? = null
+    private fun showDigits(d: String) {
+        val tv = digitBox ?: TextView(this).apply {
+            textSize = 44f; setTextColor(0xFFFFFFFF.toInt()); typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setShadowLayer(dp(6).toFloat(), 0f, 0f, 0xCC000000.toInt())
+            setPadding(dp(20), dp(10), dp(20), dp(10))
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(0xB0000000.toInt()); cornerRadius = dp(14).toFloat() }
+            (findViewById<android.view.ViewGroup>(android.R.id.content)).addView(this,
+                android.widget.FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { gravity = Gravity.TOP or Gravity.START; leftMargin = dp(48); topMargin = dp(24) })
+        }.also { digitBox = it }
+        tv.text = d; tv.visibility = View.VISIBLE; tv.bringToFront()
+    }
 
     // Atrás (con la guía abierta) sale de la app: En vivo es la base desde la 1.9.49
     override fun finish() { super.finish(); TvSidebar.noAnim(this) }
@@ -740,7 +756,7 @@ class LiveActivity : FragmentActivity() {
 
     private fun status(msg: String) {
         findViewById<TextView>(R.id.liveStatus).apply { text = msg; visibility = View.VISIBLE }
-        if (msg.startsWith("No se pudo")) hideLoadCard() // error: se quita la pantalla de carga para que se lea el aviso
+        if (msg.startsWith("No se pudo")) hideLoadCard(failed = true) // error: se quita la pantalla de carga para que se lea el aviso
     }
 
     // ---------- Pantalla de carga al cambiar de canal (1.9.133, pedido del usuario con un video de referencia) ----------
@@ -854,9 +870,10 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
-    private fun hideLoadCard() {
+    private fun hideLoadCard(failed: Boolean = false) {
         ui.removeCallbacks(loadFallback)
         loadFor = null
+        if (zapAfterLoad) { zapAfterLoad = false; if (!failed && guide.visibility != View.VISIBLE && !overlay) showZap() }
         if (loadCard.visibility != View.VISIBLE) return
         loadCard.animate().cancel()
         loadCard.animate().alpha(0f).setDuration(250).withEndAction { if (loadFor == null) { loadCard.visibility = View.GONE; stopLoadPulse() } }.start()
@@ -966,8 +983,12 @@ class LiveActivity : FragmentActivity() {
 
     private fun jumpTo(num: String) {
         val n = num.toIntOrNull() ?: return
-        if (n in 1..all.size) { play(all[n - 1]); showZap() }
-        else Toast.makeText(this, "No hay canal $n", Toast.LENGTH_SHORT).show()
+        if (all.isEmpty()) return
+        // Fuera de rango va al más cercano (pedido del usuario, 15-11): 0 → el primero; más que el último → el último
+        val ch = all[n.coerceIn(1, all.size) - 1]
+        if (ch !== playing) play(ch)
+        // Si está cargando, la franja espera a la primera imagen del canal (hideLoadCard); si ya suena, sale al momento
+        if (loadFor == ch.id) zapAfterLoad = true else showZap()
     }
 
     // Franja del canal que suena (unos segundos): número, logo y nombre; AHORA y A CONTINUACIÓN (sin guía todavía:
@@ -1264,7 +1285,9 @@ class LiveActivity : FragmentActivity() {
                 in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
                     if (down) {
                         digits = (digits + (k - KeyEvent.KEYCODE_0)).takeLast(4)
-                        showZap(digits)
+                        zapAfterLoad = false
+                        ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).apply { animate().cancel(); visibility = View.GONE }
+                        showDigits(digits)
                         ui.removeCallbacks(goDigits); ui.postDelayed(goDigits, 1500)
                     }
                     return true
