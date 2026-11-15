@@ -201,6 +201,17 @@ class LiveActivityTest {
             loop.idleFor(java.time.Duration.ofMillis(400))
             org.junit.Assert.assertTrue("bajada ${i + 1}, después: ${focusedOff()}", centered())
         }
+        // Con el dedo (celular en modo TV): tocar el canal de abajo lo centra en el mismo instante en que se marca
+        run {
+            val sel = LiveActivity::class.java.getDeclaredField("selected").apply { isAccessible = true }
+            val cur = sel.get(act) as Int
+            val below = list.findViewHolderForAdapterPosition(cur + 1)!!.itemView
+            below.performClick()
+            val mid = below.top + below.height / 2
+            org.junit.Assert.assertEquals(cur + 1, sel.get(act))
+            org.junit.Assert.assertTrue("al tocar: fila $mid, lista ${list.height / 2}", kotlin.math.abs(mid - list.height / 2) <= 4 || !list.canScrollVertically(1))
+            loop.idleFor(java.time.Duration.ofMillis(400))
+        }
         c.pause().stop().destroy(); loop.idle()
     }
 

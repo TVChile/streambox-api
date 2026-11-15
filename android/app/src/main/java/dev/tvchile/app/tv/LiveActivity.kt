@@ -1739,14 +1739,16 @@ class LiveActivity : FragmentActivity() {
                 val pos = holder.bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
                 if (pos != selected) {
+                    // 1.9.162 (pedido del usuario: «sigue enfocando y después centrando»; usa un celular en modo TV con el
+                    // dedo): PRIMERO se centra la fila tocada y DESPUÉS se marca, en el mismo cuadro (antes se marcaba y el
+                    // centrado iba al cuadro siguiente con post)
+                    val v = holder.itemView
+                    val center = (list.paddingTop + list.height - list.paddingBottom) / 2
+                    val dy = v.top + v.height / 2 - center
+                    if (dy != 0) { list.stopScroll(); list.scrollBy(0, dy) }
                     selected = pos
                     repaintVisible() // todas las filas a la vista, no solo la anterior: siempre UN solo canal marcado (07-11)
                     paint(holder, true); onFocus(ch, pos)
-                    val v = holder.itemView
-                    list.post {
-                        val center = (list.paddingTop + list.height - list.paddingBottom) / 2
-                        list.scrollBy(0, v.top + v.height / 2 - center) // al instante (1.9.154)
-                    }
                     return@setOnClickListener
                 }
                 onClick(ch)
