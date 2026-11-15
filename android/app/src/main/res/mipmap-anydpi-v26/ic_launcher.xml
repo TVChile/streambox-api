@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono adaptable (1.9.159): fondo celeste → azul y las 3 líneas blancas por separado. Con el icono de una sola imagen,
+     los celulares nuevos lo achicaban sobre un fondo blanco (en el escritorio y al abrir la app) -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_bg"/>
+    <foreground android:drawable="@mipmap/ic_launcher_fg"/>
+</adaptive-icon>
