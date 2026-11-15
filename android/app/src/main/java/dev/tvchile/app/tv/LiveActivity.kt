@@ -192,6 +192,7 @@ class LiveActivity : FragmentActivity() {
             }
             val last = prefs.getInt("lastId", -1)
             playOrAdopt(all.firstOrNull { it.id == last } ?: all[0])
+            playing?.let { warmZap(it) } // con la lista ya se conocen sus vecinos
             buildChips(); show()
             // Al abrir, la franja del canal abajo unos segundos (número, logo y programa), como al hacer zapping
             if (!openZap && guide.visibility != View.VISIBLE) { openZap = true; showZap() }
@@ -569,6 +570,7 @@ class LiveActivity : FragmentActivity() {
         everReady = false
         prefs.edit().putInt("lastId", base.id).putString("lastCh", Api.channelJson(base)).apply()
         rememberRecent(base)
+        warmZap(base)
         findViewById<View>(R.id.liveStatus).visibility = View.GONE
         megaJob?.cancel(); megaJob = null
         pagePost = null
@@ -692,8 +694,11 @@ class LiveActivity : FragmentActivity() {
             b.p.trackSelectionParameters = paramsStandby(b.p)
             standby = Standby(ch, b, src)
             start(b, src, play = false)
-            // En la guía se suelta al minuto; en zapping dura 3 min y se renueva sola (token y listas al día)
-            ui.removeCallbacks(standbyExpire); ui.postDelayed(standbyExpire, if (zapping) 180_000L else 60_000L)
+            // En la guía se suelta al minuto. En zapping se renueva cada 3 min solo si su enlace vence (Mega, token); los
+            // demás mantienen su lista al día solos y el trozo guardado igual se pide de nuevo al cambiar (salta al vivo):
+            // renovarlos volvía a bajar lista principal, lista y un trozo cada 3 min sin ganar nada (1.9.152)
+            ui.removeCallbacks(standbyExpire)
+            if (!zapping) ui.postDelayed(standbyExpire, 60_000L) else if (src.token) ui.postDelayed(standbyExpire, 180_000L)
         }
     }
 
@@ -1007,6 +1012,15 @@ class LiveActivity : FragmentActivity() {
         } else video.requestFocus()
     }
 
+    // Logo de la franja ya en memoria para el canal que va a sonar y sus vecinos (a donde se hace zapping) (1.9.152):
+    // la franja sale con el logo en el mismo cuadro. Solo esos pocos (los demás siguen en el disco): 0 peticiones
+    private fun warmZap(ch: Api.Channel) {
+        val i = all.indexOfFirst { it.id == ch.id }
+        val near = if (i < 0) listOf(ch) else listOf(ch, all[(i + 1) % all.size], all[(i - 1 + all.size) % all.size])
+        val rm = Glide.with(this)
+        for (c in near) if (c.logo != null) LiveImages.zapLogo(rm, this, c).priority(com.bumptech.glide.Priority.HIGH).preload()
+    }
+
     // Cambiar de canal sin abrir la guía (arriba/abajo, CH+/CH−)
     private fun zap(delta: Int) {
         if (all.isEmpty()) return
@@ -1076,7 +1090,15 @@ class LiveActivity : FragmentActivity() {
         // Si la del programa no carga, la de fondo del canal; si tampoco, no se muestra (1.9.111)
         val zArts = if (typed == null) listOfNotNull(zSlot?.now?.image, ch.image).distinct() else emptyList()
         zapArtId = ch.id
-        if (zArts.isNotEmpty()) {
+        // La misma imagen que ya tiene el recuadro de arriba (EpgArt, en memoria o en el equipo): sale en el mismo cuadro
+        // (1.9.152, pedido del usuario: la guía la tenía y la franja todavía no). Si no está, como antes con Glide
+        val zReady = zArts.firstNotNullOfOrNull { u -> if (EpgArt.failed(u)) null else EpgArt.get(u) }
+        if (zReady != null) {
+            Glide.with(this).clear(thumb); thumb.setImageBitmap(zReady); thumb.visibility = View.VISIBLE
+            if (zArts.first().let { EpgArt.get(it) == null && !EpgArt.failed(it) }) EpgArt.fetchNow(zArts.first()) {
+                if (zapArtId == ch.id && !isDestroyed) EpgArt.get(zArts.first())?.let { thumb.setImageBitmap(it) } // llegó la del programa
+            }
+        } else if (zArts.isNotEmpty()) {
             thumb.visibility = View.VISIBLE
             LiveImages.artChain(Glide.with(this), zArts, { LiveImages.zapArt(Glide.with(this), this, it) }) {
                 ui.post { if (zapArtId == ch.id && !isDestroyed) { thumb.visibility = View.GONE; Glide.with(this).clear(thumb) } }
