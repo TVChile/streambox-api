@@ -17,6 +17,7 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { dropPlaceholders } from './placeholders.js';
+import { preferWide } from './portrait.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -341,6 +342,12 @@ export async function buildEpg() {
   const inApp = channelsOut.filter((c) => cfg.match[c.id] || used.has(c.id));
   // Sin imágenes de relleno (fondo oscuro con un logo, 11-11) en los canales que usa la app
   await dropPlaceholders(inApp.map((c) => files.get(c.id).grid), outDir);
+  // Imágenes verticales (póster con franjas a los lados, 15-11): se cambian por una ancha del mismo programa de otra
+  // fuente del canal, si alguna la trae (sin usar las de relleno que se acaban de quitar)
+  let relleno = {};
+  try { relleno = JSON.parse(readFileSync(join(outDir, 'placeholders-state.json'), 'utf8')); } catch { /* sin estado */ }
+  await preferWide(inApp.map((c) => ({ grid: files.get(c.id).grid, entries: byId.get(c.id) || [] })), outDir,
+    { findMatch, sameTitle, skip: (u) => relleno[u] === 1 });
   for (const [id, f] of files) writeFileSync(join(outDir, `${id}.json`), JSON.stringify(f));
   writeFileSync(join(outDir, 'all.json'), JSON.stringify({ updated, sources: okSources, channels: channelsOut.map((c) => ({ ...c, inApp: inApp.includes(c) })) }));
   writeFileSync(indexPath, JSON.stringify({ updated, sources: okSources, channels: inApp }));
