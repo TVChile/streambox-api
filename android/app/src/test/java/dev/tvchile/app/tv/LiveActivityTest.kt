@@ -155,6 +155,13 @@ class LiveActivityTest {
         press(android.view.KeyEvent.KEYCODE_2)
         org.junit.Assert.assertEquals(5, playingId())
         org.junit.Assert.assertEquals(1, LiveActivity::class.java.getDeclaredField("selected").apply { isAccessible = true }.get(act))
+        // y queda al centro de la lista (15-11: quedaba arriba un momento)
+        loop.idleFor(java.time.Duration.ofMillis(500))
+        val list = act.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list)
+        val row = list.findViewHolderForAdapterPosition(1)?.itemView
+        org.junit.Assert.assertNotNull("la fila elegida no está armada", row)
+        val rowMid = row!!.top + row.height / 2; val listMid = list.height / 2
+        org.junit.Assert.assertTrue("no está al centro: fila $rowMid, lista $listMid (alto ${list.height})", kotlin.math.abs(rowMid - listMid) <= 4)
         assertFalse(act.isFinishing)
         c.pause().stop().destroy(); loop.idle()
     }

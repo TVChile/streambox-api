@@ -296,10 +296,10 @@ class LiveActivity : FragmentActivity() {
     // enfoca. Si la lista todavía no lo dibujó, reintenta en el siguiente cuadro (unas pocas veces).
     private fun focusSelected(tries: Int, pos: Int = selected) {
         list.post {
-            if (tries == 0) {
-                val h = list.height - list.paddingTop - list.paddingBottom
-                (list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(pos, ((h - dp(90)) / 2).coerceAtLeast(0))
-            }
+            // 1.9.158: el centro se calcula en el mismo paso en que la lista se acomoda (con su alto real); antes se usaba
+            // el alto de antes de abrir la guía (0 la primera vez) y el canal quedaba arriba un momento antes de centrarse
+            if (tries == 0) (list.layoutManager as? CenterLayoutManager)?.centerOn(pos, dp(90))
+                ?: (list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(pos, 0)
             val v = list.findViewHolderForAdapterPosition(pos)?.itemView
             if (v != null) v.requestFocus()
             else if (tries < 10) focusSelected(tries + 1, pos)
@@ -1797,6 +1797,18 @@ class LiveActivity : FragmentActivity() {
 class CenterLayoutManager(ctx: android.content.Context) : LinearLayoutManager(ctx) {
     /** true mientras se navega rápido: el centrado es instantáneo (sin animación que se quede atrás). */
     var instant = false
+    private var pendingCenter = -1
+    private var rowH = 0
+    /** Deja la fila `pos` al centro en la próxima vez que la lista se acomode (antes de dibujarse) */
+    fun centerOn(pos: Int, row: Int) { pendingCenter = pos; rowH = row; requestLayout() }
+    override fun onLayoutChildren(recycler: RecyclerView.Recycler, state: RecyclerView.State) {
+        if (pendingCenter >= 0 && height > 0 && state.itemCount > 0) {
+            val off = ((height - paddingTop - paddingBottom - rowH) / 2).coerceAtLeast(0)
+            val p = pendingCenter.coerceIn(0, state.itemCount - 1); pendingCenter = -1
+            scrollToPositionWithOffset(p, off)
+        }
+        super.onLayoutChildren(recycler, state)
+    }
     override fun requestChildRectangleOnScreen(parent: RecyclerView, child: View, rect: android.graphics.Rect, immediate: Boolean, focusedChildVisible: Boolean): Boolean {
         val parentCenter = (parent.paddingTop + parent.height - parent.paddingBottom) / 2
         val childCenter = getDecoratedTop(child) + getDecoratedMeasuredHeight(child) / 2
