@@ -334,7 +334,13 @@ class LiveActivity : FragmentActivity() {
             // a veces la fila siguiente aún no estaba armada y el foco se escapaba a las categorías o al menú lateral
             // (pedido del usuario, 07-11). Si la fila no está armada, se lleva la lista hasta ella y se enfoca.
             val next = list.findViewHolderForAdapterPosition(target)?.itemView
-            if (next != null && next.isAttachedToWindow) next.requestFocus() else focusSelected(0, target)
+            // 1.9.160 (pedido del usuario: «nunca debe estar enfocado uno no centrado»): PRIMERO se mueve la lista para que
+            // el canal de al lado quede al centro y DESPUÉS recibe el foco; así ningún cuadro lo muestra enfocado fuera del centro
+            if (next != null && next.isAttachedToWindow) {
+                val dy = next.top + next.height / 2 - list.height / 2
+                if (dy != 0) { list.stopScroll(); list.scrollBy(0, dy) }
+                next.requestFocus()
+            } else focusSelected(0, target)
             return true
         }
         // Con la tecla mantenida o toques seguidos, en el borde hay una pausa leve (0,5 s) y después da la vuelta y sigue
@@ -1444,8 +1450,20 @@ class LiveActivity : FragmentActivity() {
     }
 
     // El reloj y las tareas de cada minuto solo corren con la pantalla a la vista (1.9.152: antes seguían en segundo plano)
-    override fun onStart() { super.onStart(); player?.playWhenReady = true; zapPreloadLater(2000); ui.removeCallbacks(clockTick); clockTick.run() }
+    override fun onStart() {
+        super.onStart()
+        // Fuera de la app más de 1 min (1.9.160, pedido del usuario): el canal se vuelve a cargar al vivo, con la pantalla
+        // de carga, en vez de seguir desde donde quedó pausado
+        val away = if (stoppedAt > 0) SystemClock.elapsedRealtime() - stoppedAt else 0L
+        val base = playing
+        if (away > 60_000L && base != null && main != null) { showLoadCard(base); play(base) }
+        else player?.playWhenReady = true
+        stoppedAt = 0L
+        zapPreloadLater(2000); ui.removeCallbacks(clockTick); clockTick.run()
+    }
+    private var stoppedAt = 0L
     override fun onStop() {
+        stoppedAt = SystemClock.elapsedRealtime()
         super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); ui.removeCallbacks(clockTick); player?.pause(); stopBlur(); dropStandby()
         spare?.p?.release(); spare = null // en segundo plano no se guarda el reproductor de repuesto
     }

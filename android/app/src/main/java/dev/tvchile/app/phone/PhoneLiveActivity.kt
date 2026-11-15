@@ -438,8 +438,17 @@ class PhoneLiveActivity : ComponentActivity() {
         row.layoutParams = row.layoutParams.apply { height = dp(if (on) 98 else 84) }
     }
 
-    override fun onStart() { super.onStart(); player?.playWhenReady = true; ui.removeCallbacks(epgTick); ui.post(epgTick) }
-    override fun onStop() { super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
+    override fun onStart() {
+        super.onStart()
+        // Fuera más de 1 min (1.9.160, pedido del usuario): el canal se vuelve a cargar al vivo, no sigue lo de antes
+        val away = if (stoppedAt > 0) android.os.SystemClock.elapsedRealtime() - stoppedAt else 0L
+        val base = playing
+        if (away > 60_000L && base != null && player != null) play(base) else player?.playWhenReady = true
+        stoppedAt = 0L
+        ui.removeCallbacks(epgTick); ui.post(epgTick)
+    }
+    private var stoppedAt = 0L
+    override fun onStop() { stoppedAt = android.os.SystemClock.elapsedRealtime(); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
     override fun onDestroy() { super.onDestroy(); player?.release(); player = null }
 
     private fun initials(name: String) = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()

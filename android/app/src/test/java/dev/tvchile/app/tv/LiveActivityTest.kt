@@ -166,6 +166,65 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // Guía: al bajar con la flecha, el canal enfocado ya está al centro en el mismo instante (15-11: se veía abajo y luego
+    // se centraba)
+    @Test fun guiaCentradaAlBajar() {
+        val chans = (1..12).map { Api.Channel(it, "C$it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 3).putString("lastCh", Api.channelJson(chans[2])).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, chans)
+        LiveActivity::class.java.declaredMethods.first { it.name == "show" && it.parameterCount == 0 }.apply { isAccessible = true }.invoke(act)
+        LiveActivity::class.java.declaredMethods.first { it.name == "showGuide" && it.parameterCount == 1 }.apply { isAccessible = true }.invoke(act, true)
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        val list = act.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list)
+        fun focusedOff(): String {
+            val f = act.window.decorView.findFocus() ?: return "sin foco"
+            val row = list.findContainingItemView(f) ?: return "foco fuera de la lista"
+            val pos = list.getChildAdapterPosition(row)
+            return "pos=$pos fila=${row.top + row.height / 2} lista=${list.height / 2}"
+        }
+        fun centered(): Boolean {
+            val f = act.window.decorView.findFocus() ?: return false
+            val row = list.findContainingItemView(f) ?: return false
+            return kotlin.math.abs(row.top + row.height / 2 - list.height / 2) <= 4
+        }
+        org.junit.Assert.assertTrue("al abrir: ${focusedOff()}", centered())
+        repeat(4) { i ->
+            act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+            // sin esperar nada: lo que se dibujaría en el cuadro siguiente
+            org.junit.Assert.assertTrue("bajada ${i + 1}, recién apretada: ${focusedOff()}", centered())
+            act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+            loop.idleFor(java.time.Duration.ofMillis(400))
+            org.junit.Assert.assertTrue("bajada ${i + 1}, después: ${focusedOff()}", centered())
+        }
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    // Fuera de la app más de 1 min: al volver, el canal se recarga (pantalla de carga) en vez de seguir lo de antes
+    @Test fun recargaAlVolver() {
+        val a = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 1).putString("lastCh", Api.channelJson(a)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(2))
+        val card = act.findViewById<android.view.View>(dev.tvchile.app.R.id.loadCard)
+        LiveActivity::class.java.declaredMethods.first { it.name == "hideLoadCard" && it.parameterCount == 1 }.apply { isAccessible = true }.invoke(act, false)
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        // fuera 20 s: sigue como estaba (sin pantalla de carga)
+        c.pause().stop(); loop.idleFor(java.time.Duration.ofSeconds(20)); c.restart().resume()
+        org.junit.Assert.assertNotEquals("con 20 s fuera no debe recargar", android.view.View.VISIBLE, card.visibility)
+        // fuera 90 s: se recarga el canal (sale la pantalla de carga)
+        c.pause().stop(); loop.idleFor(java.time.Duration.ofSeconds(90)); c.restart().resume()
+        org.junit.Assert.assertEquals("con 90 s fuera debe recargar", android.view.View.VISIBLE, card.visibility)
+        assertFalse(act.isFinishing)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     @Test fun sinCanalGuardado() = open(null)
     @Test fun conCanalNormal() = open(Api.Channel(7, "Prueba", "Nacionales", "https://example.com/live.m3u8", null))
     @Test fun conCanalMega() = open(Api.Channel(8, "Mega 2", "Nacionales", "mega:631a1d95d3d77c082535e614", null))
