@@ -649,7 +649,8 @@ class LiveActivity : FragmentActivity() {
         if (plain) { start(b, Src(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)); refreshRows(); return }
         // Mega / page: el enlace se saca aquí, en el equipo: mientras, se calla el canal anterior
         val needsExtract = Mega.isMega(ch.url) || fresh || ch.resolved == null
-        if (needsExtract) { b.p.stop(); status("Conectando con ${ch.name}…") }
+        // Sin el aviso «Conectando con …» (1.9.164, pedido del usuario: tapaba el logo de la pantalla de carga, que ya es la carga)
+        if (needsExtract) b.p.stop()
         else {
             val hdr = LiveResolve.headers(LiveResolve.pageOf(ch.url))
             LiveWarm.warm(ch.resolved!!, LiveResolve.UA, hdr) // sin precarga: se abre aquí (con pedido doble si tarda)
