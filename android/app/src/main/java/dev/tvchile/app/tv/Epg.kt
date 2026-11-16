@@ -20,7 +20,19 @@ object Epg {
         val id: String, val tz: String,
         val tvgIds: List<String>, val urlHas: List<String>,
         val grid: Map<Int, List<Prog>>,
-    )
+    ) {
+        // Línea de tiempo de la semana ya ordenada, armada UNA vez por guía (1.9.169, rendimiento de la guía en la TV:
+        // antes se armaba y ordenaba de nuevo en cada fila que aparecía al navegar)
+        val starts: IntArray
+        val progs: Array<Prog>
+        init {
+            val flat = ArrayList<Pair<Int, Prog>>()
+            for (d in 1..7) for (p in grid[d] ?: emptyList()) flat.add(((d - 1) * 1440 + mins(p.start)) to p)
+            flat.sortBy { it.first }
+            starts = IntArray(flat.size) { flat[it].first }
+            progs = Array(flat.size) { flat[it].second }
+        }
+    }
 
     @Volatile private var chans: List<Chan> = emptyList()
     @Volatile private var loadedAt = 0L
@@ -143,9 +155,34 @@ object Epg {
         LiveFallback.active[chIn.id]?.takeIf { it !== chIn }?.let { v -> matchFor(v.copy(id = -1))?.let { return it } }
         val ch = chIn
         val tvg = ch.tvgId?.lowercase()?.takeIf { it.isNotEmpty() }
-        return chans.firstOrNull { c ->
+        // Emparejado recordado mientras no cambie la guía (1.9.169): antes recorría todos los canales de la guía en cada fila
+        val list = chans
+        if (matchOf !== list) { matchCache.clear(); slotCache.clear(); matchOf = list }
+        val key = (tvg ?: "") + "\u0000" + ch.url
+        matchCache[key]?.let { return it.getOrNull(0) }
+        val found = list.firstOrNull { c ->
             (tvg != null && c.tvgIds.contains(tvg)) || c.urlHas.any { ch.url.contains(it) }
         }
+        matchCache[key] = if (found != null) arrayOf(found) else emptyArray()
+        return found
+    }
+    @Volatile private var matchOf: List<Chan>? = null
+    private val matchCache = java.util.concurrent.ConcurrentHashMap<String, Array<Chan>>()
+    // AHORA / SIGUIENTE ya calculado para cada canal de la guía en el minuto actual (cambia solo al pasar el minuto)
+    private class SlotAt(val minute: Long, val slot: Slot)
+    private val slotCache = java.util.concurrent.ConcurrentHashMap<Chan, SlotAt>()
+    // Minuto de la semana por zona horaria, calculado una vez por minuto (Calendar es caro de crear)
+    private class MowAt(val minute: Long, val mow: Int)
+    private val mowCache = java.util.concurrent.ConcurrentHashMap<String, MowAt>()
+    private fun nowMow(tz: String, minute: Long): Int {
+        mowCache[tz]?.takeIf { it.minute == minute }?.let { return it.mow }
+        val cal = Calendar.getInstance(TimeZone.getTimeZone(tz))
+        // Calendar: Domingo=1..Sábado=7 -> ISO Lunes=1..Domingo=7
+        val iso = ((cal.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1
+        val cur = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val mow = (iso - 1) * 1440 + cur
+        mowCache[tz] = MowAt(minute, mow)
+        return mow
     }
 
     fun has(ch: Api.Channel) = matchFor(ch) != null
@@ -159,24 +196,22 @@ object Epg {
     // (minuto de la semana, 0..10079) para resolver bien los saltos de medianoche y de fin de semana.
     fun slotFor(ch: Api.Channel): Slot? {
         val c = matchFor(ch) ?: return null
-        val flat = ArrayList<Pair<Int, Prog>>()
-        for (d in 1..7) for (p in c.grid[d] ?: emptyList()) flat.add(((d - 1) * 1440 + mins(p.start)) to p)
-        if (flat.isEmpty()) return null
-        flat.sortBy { it.first }
-        val cal = Calendar.getInstance(TimeZone.getTimeZone(c.tz))
-        // Calendar: Domingo=1..Sábado=7 -> ISO Lunes=1..Domingo=7
-        val iso = ((cal.get(Calendar.DAY_OF_WEEK) + 5) % 7) + 1
-        val cur = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val nowMow = (iso - 1) * 1440 + cur
-        val n = flat.size
-        var idx = -1
-        for (i in 0 until n) { if (flat[i].first <= nowMow) idx = i else break }
+        val n = c.starts.size
+        if (n == 0) return null
+        val minute = System.currentTimeMillis() / 60_000L
+        slotCache[c]?.takeIf { it.minute == minute }?.let { return it.slot }
+        val nowMow = nowMow(c.tz, minute)
+        // Último programa que empezó a esta hora o antes (búsqueda binaria sobre la semana ya ordenada)
+        var lo = 0; var hi = n - 1; var idx = -1
+        while (lo <= hi) { val m = (lo + hi) ushr 1; if (c.starts[m] <= nowMow) { idx = m; lo = m + 1 } else hi = m - 1 }
         if (idx == -1) idx = n - 1 // antes del primero del lunes: viene del domingo (envuelve la semana)
-        val startNow = flat[idx].first
-        val startNext = flat[(idx + 1) % n].first
+        val startNow = c.starts[idx]
+        val startNext = c.starts[(idx + 1) % n]
         val dur = (((startNext - startNow) % 10080) + 10080) % 10080
         val el = (((nowMow - startNow) % 10080) + 10080) % 10080
         val prog = if (dur > 0) (el.toFloat() / dur).coerceIn(0f, 1f) else 0f
-        return Slot(flat[idx].second, flat[(idx + 1) % n].second, prog)
+        val slot = Slot(c.progs[idx], c.progs[(idx + 1) % n], prog)
+        slotCache[c] = SlotAt(minute, slot)
+        return slot
     }
 }

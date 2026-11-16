@@ -173,6 +173,8 @@ class LiveActivityTest {
         val chans = (1..12).map { Api.Channel(it, "C$it", "Nacionales", "https://example.com/$it.m3u8", null) }
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 3).putString("lastCh", Api.channelJson(chans[2])).commit()
+        // Con el control (sin modo táctil): si no, las filas no pueden recibir el foco y las flechas no bajan
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         SinRed.aplicar()
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
         val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
@@ -200,6 +202,9 @@ class LiveActivityTest {
             act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
             loop.idleFor(java.time.Duration.ofMillis(400))
             org.junit.Assert.assertTrue("bajada ${i + 1}, después: ${focusedOff()}", centered())
+            // y el foco de verdad bajó un canal (empieza en el 3, posición 2) y el recuadro de arriba lo muestra (1.9.169)
+            org.junit.Assert.assertTrue("bajada ${i + 1}, posición: ${focusedOff()}", focusedOff().startsWith("pos=${3 + i} "))
+            org.junit.Assert.assertEquals("bajada ${i + 1}, recuadro", "C${4 + i}", act.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroName).text.toString())
         }
         // Con el dedo (celular en modo TV): tocar el canal de abajo lo centra en el mismo instante en que se marca
         run {

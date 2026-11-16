@@ -151,7 +151,7 @@ class LiveActivity : FragmentActivity() {
         prefs.getString("warmPage", null)?.let { pg -> LiveResolve.known(this, pg)?.let { LiveWarm.warm(it, LiveResolve.UA, LiveResolve.headers(pg)) } }
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
-        list.setHasFixedSize(true); list.setItemViewCacheSize(8) // (1.9.54, rendimiento) filas listas para volver sin rearmarlas
+        list.setHasFixedSize(true); list.setItemViewCacheSize(16) // (1.9.54; 16 desde la 1.9.169) filas listas para volver sin rearmarlas
         sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE)
         // Celular en modo TV (táctil): tocar el video abre la guía
         // Tocar el video (guía cerrada) muestra los canales recientes; tocar de nuevo los cierra
@@ -306,7 +306,7 @@ class LiveActivity : FragmentActivity() {
     private fun wrapList(e: KeyEvent): Boolean {
         val k = e.keyCode
         if (e.action != KeyEvent.ACTION_DOWN || (k != KeyEvent.KEYCODE_DPAD_UP && k != KeyEvent.KEYCODE_DPAD_DOWN)) return false
-        val f = currentFocus ?: return false
+        val f = window.decorView.findFocus() ?: return false
         if (!isInside(f, list)) return false
         val n = list.adapter?.itemCount ?: 0
         val now = android.os.SystemClock.uptimeMillis()
@@ -1567,10 +1567,13 @@ class LiveActivity : FragmentActivity() {
         previewLater(ch) // y si se queda 7 s, se ve en el recuadro de arriba (09-11)
         ui.removeCallbacks(heroRun)
         if ((list.layoutManager as? CenterLayoutManager)?.instant == true) { heroPending = ch to idx; ui.postDelayed(heroRun, 160) }
-        else { heroPending = null; paintHero(ch, idx) }
+        // Un paso suelto: en el cuadro siguiente (1.9.169), así el cambio de canal en la lista se dibuja primero y no
+        // espera a que se arme el recuadro de arriba (imagen, logo y textos)
+        else { heroPending = ch to idx; ui.post(heroRun) }
     }
 
     private var heroArtId: Int? = null
+    private val heroBgs = HashMap<Int, GradientDrawable>()
     private var zapArtId: Int? = null
     // Recuadro de arriba sin imagen: el logo del canal (o sus iniciales)
     private fun heroNoArt(ch: Api.Channel) {
@@ -1625,7 +1628,7 @@ class LiveActivity : FragmentActivity() {
     private fun paintHero(ch: Api.Channel, idx: Int) {
         // Mega: si el canal queda marcado, su enlace se saca de una vez (al tocarlo ya está listo)
         if ((Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && ch !== playing) megaPrefetch(ch) else ui.removeCallbacks(megaPre)
-        heroArt.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt()))
+        heroArt.background = heroBgs.getOrPut(colorFor(ch)) { GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt())) }
         val hSlot = Epg.slotFor(ch)
         // Imagen: 1.º la del PROGRAMA en curso (EPG); si no carga, la de fondo del canal (/tv); si tampoco, el logo
         // (1.9.111, pedido del usuario: si la imagen del programa falla, no quedarse con el fondo de color)
@@ -1685,17 +1688,26 @@ class LiveActivity : FragmentActivity() {
         fun bindEpg(h: VH) {
             val ch = h.ch ?: return
             val slot = Epg.slotFor(ch)
+            // 1.9.169 (rendimiento): los textos solo se tocan si cambian (cambiar un texto vuelve a medir la fila) y la barra
+            // de avance se dibuja con escala en vez de cambiarle el ancho: antes cada fila nueva al navegar dejaba pendiente
+            // un cambio de ancho que obligaba a rearmar TODA la lista en el cuadro siguiente
             if (slot?.now != null) {
-                h.prog.text = slot.now.title; h.time.text = fmtRange(slot.now.start, slot.now.stop)
-                h.nameNext.text = slot.next?.title ?: "Programación"
-                h.timeNext.text = slot.next?.let { fmtRange(it.start, it.stop) } ?: ""
-                h.track.post { h.bar.layoutParams = h.bar.layoutParams.apply { width = (h.track.width * slot.progress).toInt() } }
+                setIf(h.prog, slot.now.title); setIf(h.time, rangeOf(slot.now))
+                setIf(h.nameNext, slot.next?.title ?: "Programación")
+                setIf(h.timeNext, slot.next?.let { rangeOf(it) } ?: "")
+                h.bar.scaleX = slot.progress
             } else {
-                h.prog.text = "En directo"; h.time.text = slotNow
-                h.nameNext.text = "Programación"; h.timeNext.text = slotNext
-                h.track.post { h.bar.layoutParams = h.bar.layoutParams.apply { width = (h.track.width * (nowMin / 60f)).toInt() } }
+                setIf(h.prog, "En directo"); setIf(h.time, slotNow)
+                setIf(h.nameNext, "Programación"); setIf(h.timeNext, slotNext)
+                h.bar.scaleX = nowMin / 60f
             }
         }
+        private fun setIf(tv: TextView, t: String) { if (tv.text.toString() != t) tv.text = t }
+        // Horario «10:00 – 11:00 p. m.» de cada programa, armado una sola vez
+        private val ranges = HashMap<Epg.Prog, String>()
+        private fun rangeOf(p: Epg.Prog) = ranges.getOrPut(p) { fmtRange(p.start, p.stop) }
+        // Número de cada canal en la lista completa, calculado una vez (antes se buscaba en toda la lista en cada fila)
+        private val numOf: Map<Int, String> = HashMap<Int, String>().also { m -> all.forEachIndexed { i, c -> m[c.id] = (i + 1).toString() } }
 
         // Rehace AHORA / A CONTINUACIÓN de las filas visibles (sin tocar el foco): se llama cada minuto para que el
         // programa cambie solo al cruzar la hora, sin tener que navegar.
@@ -1713,56 +1725,65 @@ class LiveActivity : FragmentActivity() {
             h.nameNext.textSize = 22f; h.timeNext.textSize = 18f
             h.logoBox.layoutParams = h.logoBox.layoutParams.apply { width = dp(66); height = width }
             h.chanCell.background = h.chanBg; h.nextCell.background = h.nextBg; h.nowCell.background = h.nowOff
-        }
-        override fun onBindViewHolder(holder: VH, position: Int) {
-            val ch = chans[position]
-            holder.ch = ch
-            // El número es el del canal en la lista completa (el mismo que se marca con los números del control)
-            holder.num.text = (all.indexOfFirst { it.id == ch.id } + 1).toString()
-            holder.name.text = ch.name
-            bindEpg(holder) // AHORA / A CONTINUACIÓN + barra (guía real si la hay; si no, bloque de 1 hora)
-            if (ch.logo != null) {
-                holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000) // 1.9.84: sin fondo blanco (asomaba en las esquinas de logos ya redondeados)
-                // "No redondear el logo" (/tv): el cuadro no recorta las esquinas y el logo va entero (sin estirarlo a
-                // llenar el cuadro). Se pone en cada fila porque las filas se reusan entre canales.
-                holder.logoBox.clipToOutline = !ch.logoFlat
-                holder.logo.scaleType = if (ch.logoFlat) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
-                LiveImages.rowLogo(Glide.with(holder.itemView), holder.itemView.context, ch).into(holder.logo)
-            } else {
-                holder.logoBox.clipToOutline = true
-                holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name)
-                holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))
-            }
-            paint(holder, position == selected)
-            holder.itemView.setOnFocusChangeListener { _, has ->
-                val pos = holder.bindingAdapterPosition
+            h.bar.layoutParams = h.bar.layoutParams.apply { width = ViewGroup.LayoutParams.MATCH_PARENT }
+            h.bar.pivotX = 0f; h.bar.scaleX = 0f
+            // Escuchas creadas UNA vez por fila (1.9.169): antes se creaban de nuevo en cada fila que aparecía al navegar
+            h.itemView.setOnFocusChangeListener { _, has ->
+                val pos = h.bindingAdapterPosition
                 if (has && pos != RecyclerView.NO_POSITION && pos != selected) {
                     selected = pos
                     repaintVisible() // todas las filas a la vista, no solo la anterior: siempre UN solo canal marcado (07-11)
                 }
-                paint(holder, holder.bindingAdapterPosition == selected)
-                if (has) onFocus(ch, position)
+                paint(h, h.bindingAdapterPosition == selected)
+                val ch = h.ch
+                if (has && ch != null && pos != RecyclerView.NO_POSITION) onFocus(ch, pos)
             }
             // Pantalla táctil: el primer toque solo marca el canal (y lo centra); tocar de nuevo el marcado lo reproduce.
             // Con el control, las flechas ya marcan el canal (foco), así que OK lo reproduce (pedido del usuario)
-            holder.itemView.setOnClickListener {
-                val pos = holder.bindingAdapterPosition
-                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
+            h.itemView.setOnClickListener {
+                val pos = h.bindingAdapterPosition
+                val ch = h.ch
+                if (pos == RecyclerView.NO_POSITION || ch == null) return@setOnClickListener
                 if (pos != selected) {
                     // 1.9.162 (pedido del usuario: «sigue enfocando y después centrando»; usa un celular en modo TV con el
                     // dedo): PRIMERO se centra la fila tocada y DESPUÉS se marca, en el mismo cuadro (antes se marcaba y el
                     // centrado iba al cuadro siguiente con post)
-                    val v = holder.itemView
+                    val v = h.itemView
                     val center = (list.paddingTop + list.height - list.paddingBottom) / 2
                     val dy = v.top + v.height / 2 - center
                     if (dy != 0) { list.stopScroll(); list.scrollBy(0, dy) }
                     selected = pos
                     repaintVisible() // todas las filas a la vista, no solo la anterior: siempre UN solo canal marcado (07-11)
-                    paint(holder, true); onFocus(ch, pos)
+                    paint(h, true); onFocus(ch, pos)
                     return@setOnClickListener
                 }
                 onClick(ch)
             }
+        }
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val ch = chans[position]
+            val same = holder.ch === ch // la misma fila vuelve con el mismo canal: logo y nombre ya están puestos
+            holder.ch = ch
+            // El número es el del canal en la lista completa (el mismo que se marca con los números del control)
+            setIf(holder.num, numOf[ch.id] ?: "")
+            setIf(holder.name, ch.name)
+            bindEpg(holder) // AHORA / A CONTINUACIÓN + barra (guía real si la hay; si no, bloque de 1 hora)
+            if (!same) {
+                if (ch.logo != null) {
+                    holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000) // 1.9.84: sin fondo blanco (asomaba en las esquinas de logos ya redondeados)
+                    // "No redondear el logo" (/tv): el cuadro no recorta las esquinas y el logo va entero (sin estirarlo a
+                    // llenar el cuadro). Se pone en cada fila porque las filas se reusan entre canales.
+                    holder.logoBox.clipToOutline = !ch.logoFlat
+                    holder.logo.scaleType = if (ch.logoFlat) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+                    LiveImages.rowLogo(Glide.with(holder.itemView), holder.itemView.context, ch).into(holder.logo)
+                } else {
+                    Glide.with(holder.itemView).clear(holder.logo)
+                    holder.logoBox.clipToOutline = true
+                    holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name)
+                    holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))
+                }
+            }
+            paint(holder, position == selected)
         }
         // Tres tarjetas negras: CANAL | AHORA | A CONTINUACIÓN (el canal no se mezcla con la programación). El canal elegido (tenga o no el foco: en el celular en modo TV no hay foco) marca TODA la fila:
         // las tres tarjetas se aclaran (#262626) y solo el programa actual (AHORA) lleva borde blanco, más el número en

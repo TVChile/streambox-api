@@ -29,6 +29,7 @@ class ApiDeMentira(private val sinRed: Boolean) {
                             val path = line.split(" ").getOrElse(1) { "/" }.substringBefore('?')
                             val body = when {
                                 path == "/v1/home" -> home
+                                path == "/v1/live" -> res("live.json") // canales de ejemplo para la guía de En vivo
                                 path == "/v1/search" -> JSONObject().put("results", JSONArray(items.values.filter { it.optString("title").contains("the", true) }.take(21))).toString()
                                 else -> {
                                     val id = path.substringAfterLast('/').replace(Regex("^pp"), "tt")

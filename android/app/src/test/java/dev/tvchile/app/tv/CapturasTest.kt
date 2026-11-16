@@ -106,6 +106,18 @@ class CapturasTest {
         guardar(a, "tv-envivo-arriba")
     }
 
+    // En vivo de la TV con la guía abierta, tras bajar varios canales con el control (1.9.169: rendimiento de la guía)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoGuia() {
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val a = abrir(LiveActivity::class.java, seg = 3)
+        fun tecla(k: Int) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k)); a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k)); esperar(1) }
+        tecla(android.view.KeyEvent.KEYCODE_MENU)
+        repeat(7) { tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        esperar(2)
+        guardar(a, "tv-envivo-guia")
+    }
+
     // ---------- TV 16:9 (1920x1080) ----------
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tv-inicio") }
