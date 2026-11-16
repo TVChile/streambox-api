@@ -911,6 +911,11 @@ class LiveActivity : FragmentActivity() {
             WhiteLogos.clear(logo); WhiteLogos.clear(back); logo.visibility = View.GONE; back.visibility = View.GONE
             name.text = ch.name; name.visibility = View.VISIBLE
         }
+        // Número del canal (posición en la lista, como en el control); sin lista todavía, no se muestra
+        findViewById<TextView>(R.id.loadNum).apply {
+            val n = all.indexOfFirst { it.id == ch.id } + 1
+            if (n > 0) { text = n.toString(); visibility = View.VISIBLE } else visibility = View.GONE
+        }
         loadCard.animate().cancel(); loadCard.alpha = 1f; loadCard.visibility = View.VISIBLE
         startLoadPulse()
     }

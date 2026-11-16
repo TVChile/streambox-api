@@ -29,6 +29,13 @@
             <TextView android:id="@+id/loadName" android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:textColor="#FFFFFF" android:textSize="34sp" android:textStyle="bold" android:visibility="gone"/>
         </FrameLayout>
+        <!-- Número del canal arriba a la izquierda (1.9.172, demo «K» elegida por el usuario 16-11): igual que el que sale
+             al marcar un número con el control (mismo recuadro, letra y lugar), así al marcar no salta -->
+        <TextView android:id="@+id/loadNum" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="top|start" android:layout_marginStart="48dp" android:layout_marginTop="24dp"
+            android:paddingStart="20dp" android:paddingEnd="20dp" android:paddingTop="10dp" android:paddingBottom="10dp"
+            android:background="@drawable/nv_digit_box" android:textColor="#FFFFFF" android:textSize="44sp" android:textStyle="bold"
+            android:shadowColor="#CC000000" android:shadowRadius="18" android:visibility="gone"/>
     </FrameLayout>
 
     <!-- Sombras detrás de la franja de arriba y de la fila de canales recientes (al apretar OK con el canal a pantalla

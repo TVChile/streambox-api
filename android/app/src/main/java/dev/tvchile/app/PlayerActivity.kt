@@ -298,6 +298,9 @@ class PlayerActivity : ComponentActivity() {
                         dismissNext()
                         if (player?.playbackState == Player.STATE_ENDED) finish()
                     }
+                    // Atrás con los controles a la vista los cierra y sigue la película (1.9.172, pedido del usuario 16-11);
+                    // un segundo Atrás, ya sin controles, sale del reproductor. Si falló, sale de una
+                    controls.visibility == View.VISIBLE && loaded && !failed -> setControls(false)
                     else -> finish()
                 }
             }

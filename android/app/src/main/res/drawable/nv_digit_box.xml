@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Recuadro del número del canal: el mismo que sale al marcar un número con el control -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#B0000000"/>
+    <corners android:radius="14dp"/>
+</shape>
