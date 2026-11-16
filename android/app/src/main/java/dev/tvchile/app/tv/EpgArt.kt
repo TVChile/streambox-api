@@ -36,8 +36,8 @@ object EpgArt {
     private val main = Handler(Looper.getMainLooper())
     // 2 descargas a la vez como máximo; las pedidas para mostrar ya van primero (cola LIFO para las de adelanto)
     private val queue = LinkedBlockingDeque<Runnable>()
-    private val io = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, queue).apply { allowCoreThreadTimeOut(true) }
-    private val disk = Executors.newSingleThreadExecutor()
+    private val io = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, queue, LowPriority.factory("epgart")).apply { allowCoreThreadTimeOut(true) } // prioridad baja (1.9.173)
+    private val disk = Executors.newSingleThreadExecutor(LowPriority.factory("epgart-disco"))
 
     private val bytes = object : LruCache<String, ByteArray>(32 * 1024 * 1024) { override fun sizeOf(k: String, v: ByteArray) = v.size }
     private val bmps = object : LruCache<String, Bitmap>(14 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }

@@ -38,6 +38,7 @@ import androidx.media3.ui.PlayerView
 import com.bumptech.glide.Glide
 import dev.tvchile.app.R
 import dev.tvchile.app.phone.dp
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import dev.tvchile.app.Mega
@@ -377,7 +378,11 @@ class LiveActivity : FragmentActivity() {
     // otro canal, al cerrar la guía sin elegirlo o a los 60 s. Sin reserva (o si falló), todo es como antes.
     // Consumo (REGLA 1): 0 en el Worker/D1/cuentas. En la red de la casa, ~4 s de video por canal en que el foco se
     // detiene (las listas; a lo más un trozo si el canal no dice sus códecs en la lista). Mega: el mismo token que ya se sacaba al marcarlo.
-    private class Built(val p: ExoPlayer, val http: DefaultHttpDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl, val policy: LiveErrorPolicy, val gain: LiveGain)
+    private class Built(val p: ExoPlayer, val http: DefaultHttpDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl, val policy: LiveErrorPolicy, val gain: LiveGain) {
+        var dec: String? = null    // decodificador de video abierto (LiveDecoder, 1.9.173)
+        var hwTries = 0            // intentos de volver al de hardware en este canal
+        var swCap = false          // ¿quedó en 720p/30 por no conseguir el de hardware? (solo mientras se ve este canal)
+    }
     private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?, val token: Boolean = false)
     private class Standby(val ch: Api.Channel, val b: Built, val src: Src)
 
@@ -483,6 +488,46 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
+    // ---------- Decodificador por hardware (1.9.173, ver LiveDecoder) ----------
+    private var hwFixFor: Built? = null
+    private val hwFixRun = Runnable {
+        val b = hwFixFor ?: return@Runnable
+        hwFixFor = null
+        if (main !== b || isFinishing || !onSoftware(b)) return@Runnable
+        // Se cierra y se vuelve a abrir la imagen: el reproductor pide de nuevo el decodificador, primero el de hardware
+        val p = b.p
+        // (el «abrir» va un momento después: si van seguidos, el reproductor solo ve el último y no cierra nada)
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+        ui.postDelayed({ if (main === b && !isFinishing) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build() }, 250)
+    }
+
+    private fun onSoftware(b: Built): Boolean {
+        val name = b.dec ?: return false
+        val mime = b.p.videoFormat?.sampleMimeType ?: return false
+        return LiveDecoder.isSoftware(name, mime) && LiveDecoder.hasHardware(mime)
+    }
+
+    // Canal nuevo en este reproductor: se vuelve a la calidad normal si el anterior quedó en 720p por software
+    private fun newChannelDecoder(b: Built) {
+        if (hwFixFor === b) { ui.removeCallbacks(hwFixRun); hwFixFor = null }
+        b.hwTries = 0
+        if (b.swCap) { b.swCap = false; if (main === b) b.p.trackSelectionParameters = paramsNormal(b.p) }
+    }
+
+    // Cuando el canal ya se ve: si quedó con el decodificador por software teniendo la TV uno por hardware, se reintenta
+    private fun checkDecoder(b: Built) {
+        if (main !== b || !onSoftware(b)) return
+        if (b.hwTries >= LiveDecoder.MAX_TRIES) {
+            // No se pudo: este canal sigue por software, pero liviano (720p, 30 imágenes por segundo) mientras se ve
+            if (!b.swCap) { b.swCap = true; b.p.trackSelectionParameters = b.p.trackSelectionParameters.buildUpon().setMaxVideoSize(1280, 720).setMaxVideoFrameRate(30).build() }
+            return
+        }
+        b.hwTries++
+        ui.removeCallbacks(hwFixRun)
+        hwFixFor = b
+        ui.postDelayed(hwFixRun, LiveDecoder.delayFor(b.hwTries))
+    }
+
     private fun buildPlayer(): Built {
         val http = DefaultHttpDataSource.Factory().setTransferListener(LiveRedirect.listener) // anota los saltos (1.9.163)
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
@@ -511,7 +556,13 @@ class LiveActivity : FragmentActivity() {
             .build()
         // TV que no da abasto (bota muchas imágenes): pasa a modo liviano en ese momento y queda recordado (1.9.170)
         p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                val b = main?.takeIf { it.p === p } ?: standby?.b?.takeIf { it.p === p } ?: spare?.takeIf { it.p === p } ?: return
+                b.dec = decoderName
+            }
             override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                // Con el decodificador por software de paso (chip ocupado un momento) no cuenta como «TV lenta» (1.9.173)
+                if (main?.p === p && onSoftware(main!!)) return
                 if (main?.p !== p || !LiveLight.onDropped(this@LiveActivity, droppedFrames)) return
                 p.trackSelectionParameters = LiveLight.cap(this@LiveActivity, p.trackSelectionParameters.buildUpon()).build()
                 hidePreview(); ui.removeCallbacks(previewRun)
@@ -550,7 +601,7 @@ class LiveActivity : FragmentActivity() {
                 status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
                 showGuide(true)
             }
-            override fun onRenderedFirstFrame() { if (main?.p === p) { hideLoadCard(); startedSoon() } }
+            override fun onRenderedFirstFrame() { if (main?.p === p) { hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
             override fun onPlaybackStateChanged(state: Int) {
                 if (main?.p !== p) return
                 if (state == Player.STATE_READY) {
@@ -643,6 +694,8 @@ class LiveActivity : FragmentActivity() {
             setMain(sb.b)
             val np = sb.b.p
             np.trackSelectionParameters = paramsNormal(np) // imagen y sonido, calidad normal (como cualquier canal)
+            newChannelDecoder(sb.b) // al activar la imagen abre su decodificador (o sigue el de la vista previa)
+            if (wasPreview) ui.postDelayed({ main?.let { if (it === sb.b) checkDecoder(it) } }, 300)
             // Al vivo: la lista del canal ya está bajada y la conexión abierta, así que solo falta el trozo de video
             // (si venía de la vista previa ya está en el vivo y andando: no se salta)
             if (np.isCurrentMediaItemLive && !wasPreview) np.seekToDefaultPosition()
@@ -790,6 +843,7 @@ class LiveActivity : FragmentActivity() {
         // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
         val item = LiveDrm.mediaItem(src.url, src.drm)
+        newChannelDecoder(b)
         b.ks.arm()
         b.p.setMediaItem(item); b.p.prepare(); b.p.playWhenReady = play
     }
@@ -937,7 +991,7 @@ class LiveActivity : FragmentActivity() {
         if (loadPrepJob?.isActive == true) { loadPrepAgain = true; return }
         val app = applicationContext
         val sizes = chans.map { loadLogoSize(it) }
-        loadPrepJob = lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        loadPrepJob = lifecycleScope.launch(lowDispatcher) { // prioridad baja: el video primero (1.9.173)
             val jobs = chans.mapIndexed { i, ch -> Triple(ch, loadArtUrls(ch).firstOrNull(), sizes[i]) }
             val sig = jobs.joinToString("|") { (ch, url, s) -> "${ch.id}:$url:${ch.whiteLogo}:${s.second}" }
             if (sig == loadSig) return@launch
@@ -950,6 +1004,7 @@ class LiveActivity : FragmentActivity() {
         }.also { j -> j.invokeOnCompletion { ui.post { if (loadPrepAgain) { loadPrepAgain = false; prepareLoadCards() } } } }
     }
     private var loadPrepAgain = false
+    private val lowDispatcher by lazy { LowPriority.single.asCoroutineDispatcher() }
 
     private fun stopLoadPulse() {
         loadPulse?.cancel(); loadPulse = null
