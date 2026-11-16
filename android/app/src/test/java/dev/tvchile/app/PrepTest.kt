@@ -77,4 +77,14 @@ class PrepTest {
         assertNull(waitFor("/movies/tt2"))
         assertTrue(asked.none { it.contains("plus.example") })
     }
+
+    @Test fun ningunaFuenteLoTieneVaDirectoANuve() {
+        // La única opción es un enlace que no responde con video: la carrera termina sin ganador
+        val port = server { p -> JSONObject().put("url", "http://127.0.0.1:$p/v1/no-es-video").put("source", "DeepFlix").toString() }
+        Prep.prepare(ctx, req(port, "tt3"))
+        Prep.await("/movies/tt3", 5_000L)
+        assertNull(Prep.take("/movies/tt3"))
+        assertTrue(Prep.onlyNuve("/movies/tt3"))
+        assertFalse(Prep.onlyNuve("/movies/tt1"))
+    }
 }

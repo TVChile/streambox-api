@@ -38,6 +38,19 @@ object Prep {
 
     private val ready = ConcurrentHashMap<String, Ready>()
     private val started = ConcurrentHashMap<String, Long>()
+    private val running = ConcurrentHashMap.newKeySet<String>()
+    // Títulos en que la carrera terminó y NINGUNA fuente lo tenía (sin contar Nuve+, que no se probó): al tocar
+    // Reproducir se va directo a Nuve+ en vez de repetir la carrera (pedido del usuario 16-11: «sería lento si la
+    // película solamente está en Nuve+»). A Nuve+ se le pide recién al tocar Reproducir, como siempre
+    private val missed = ConcurrentHashMap<String, Long>()
+
+    fun onlyNuve(item: String): Boolean = missed[item]?.let { SystemClock.elapsedRealtime() - it < FRESH_MS } ?: false
+
+    // Si se tocó Reproducir mientras se preparaba: se espera esa preparación (hasta maxMs) en vez de hacer otra igual
+    fun await(item: String, maxMs: Long) {
+        val end = SystemClock.elapsedRealtime() + maxMs
+        while (item in running && SystemClock.elapsedRealtime() < end) Thread.sleep(50)
+    }
 
     fun itemKey(req: JSONObject) = req.optString("path") +
         (if (req.has("season")) ":${req.optInt("season")}:${req.optInt("episode")}" else "")
@@ -56,10 +69,13 @@ object Prep {
         ready[item]?.let { if (now - it.at < FRESH_MS) return }
         started[item]?.let { if (now - it < FRESH_MS) return }
         started[item] = now
+        missed.remove(item)
         val app = ctx.applicationContext
         NetMirror.init(app)
+        running.add(item)
         Thread({
             try { run(app, req, item) } catch (e: Throwable) { Log.w(TAG, "no se pudo preparar: ${e.message}") }
+            finally { running.remove(item) }
         }, "preparar-video").start()
     }
 
@@ -85,7 +101,7 @@ object Prep {
         val entries = ArrayList<JSONObject>()
         entries.add(r)
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
-        val win = race(ctx, entries, item) ?: return
+        val win = race(ctx, entries, item) ?: run { missed[item] = SystemClock.elapsedRealtime(); return }
         ready[item] = win
         Log.i(TAG, "listo $item: ${win.source}")
     }

@@ -409,6 +409,8 @@ class PlayerActivity : ComponentActivity() {
         // Nunca es de Nuve+. Si falla, next() vuelve a empezar con la API desde la opción 0
         if (attempt == 0 && !prepTried) {
             prepTried = true
+            // Se tocó Reproducir mientras se preparaba: se espera esa preparación (no se hace otra igual desde cero)
+            Prep.await(itemKey(), 10_000L)
             Prep.take(itemKey())?.let { p ->
                 fromPrep = true
                 pendingSource = p.source
@@ -436,7 +438,8 @@ class PlayerActivity : ComponentActivity() {
         val item = itemKey()
         if (sessionItem != item) {
             sessionItem = item
-            sessionPrefer = SourceMemory.preferred(this, showKey())
+            // Al preparar, ninguna otra fuente lo tenía: directo a Nuve+ (sin repetir la carrera). Si Nuve+ tampoco, sigue el resto
+            sessionPrefer = if (Prep.onlyNuve(item)) "app.nuvehub.plus" else SourceMemory.preferred(this, showKey())
             sessionSkip = SourceMemory.skipped(this, item)
             tried.clear(); runs.clear(); total = 0
         }
