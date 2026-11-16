@@ -161,6 +161,50 @@ object Updater {
 
     private fun setReady(f: File, code: Int) { readyCode = code; ready = f }
 
+    // Configuración → «Buscar actualizaciones» (1.9.172, pedido del usuario 16-11): revisa al momento, sin esperar
+    // a la revisión de cada 10 min ni a la diaria. Si hay una versión nueva la baja (comprobada como siempre) y abre el
+    // aviso de Android para instalarla; si no, dice que ya está al día. Consumo: 1 consulta a Pages (+ la APK si hay nueva)
+    fun checkNow(a: Activity) {
+        val dlg = android.app.AlertDialog.Builder(a).setTitle("Actualizaciones").setMessage("Buscando actualizaciones…")
+            .setNegativeButton("Cerrar", null).show()
+        fun say(msg: String, installBtn: (() -> Unit)? = null) = main.post {
+            if (a.isFinishing || a.isDestroyed) return@post
+            dlg.setMessage(msg)
+            if (installBtn != null) {
+                dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.text = "Instalar"
+                dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setOnClickListener { dlg.dismiss(); installBtn() }
+                dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
+            }
+        }
+        Thread({
+            try {
+                val info = JSONObject(get(versionUrl()).toString(Charsets.UTF_8))
+                val code = info.optInt("code")
+                val name = info.optString("name").ifEmpty { code.toString() }
+                if (code <= BuildConfig.VERSION_CODE) {
+                    say("Ya tienes la última versión (${BuildConfig.VERSION_NAME}).")
+                } else {
+                    if (ready == null || readyCode != code) say("Hay una versión nueva: $name.\nBajándola…")
+                    while (working) Thread.sleep(200) // la revisión de fondo ya la está bajando: se espera
+                    working = true
+                    try { check() } finally { working = false }
+                    prefs().edit().putLong("lastCheck", System.currentTimeMillis()).apply()
+                    val f = ready
+                    if (f != null && readyCode == code) {
+                        say("Hay una versión nueva: $name (tienes la ${BuildConfig.VERSION_NAME}).") {
+                            prefs().edit().putInt("askedCode", code).putLong("askedAt", System.currentTimeMillis()).apply()
+                            installing = false // pedido a mano: se vuelve a ofrecer aunque un intento anterior quedara a medias
+                            install(f, silent = false)
+                        }
+                    } else say("No se pudo bajar la versión nueva. Prueba de nuevo en un rato.")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "buscar a mano: ${e.message}")
+                say("No se pudo revisar. Revisa la conexión a internet y prueba de nuevo.")
+            }
+        }, "buscar-actualizacion").start()
+    }
+
     private fun open(url: String): HttpURLConnection {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000; c.readTimeout = 30_000
