@@ -75,6 +75,10 @@ object Mega {
     private val PAGES = mapOf(
         "631a1d95d3d77c082535e614" to "https://www.mega.cl/senal-en-vivo/senal-mega-2/",
         "53d2c1a32640614e62a0e000" to "https://www.mega.cl/senal-en-vivo/",
+        // Meganoticias y Megatiempo (1.9.176, pedido del usuario 16-11: Claro no funciona con Starlink): misma
+        // empresa y mismo sistema de llave, cada una con su página
+        "561430ae330428c223687e1e" to "https://www.meganoticias.cl/senal-en-vivo/meganoticias",
+        "56f97fc0b9bb39786b04a3b0" to "https://www.meganoticias.cl/senal-en-vivo/megatiempo",
     )
     private const val DEFAULT_PAGE = "https://www.mega.cl/senal-en-vivo/"
     private val KEY_RE = Regex("serverKey\\s*:\\s*'([^']*)'")
@@ -335,7 +339,9 @@ object Mega {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val u = request?.url?.toString() ?: return null
-                if (u.contains(".m3u8") && (u.contains(id) || u.contains("live-stream-playlist"))) {
+                // Solo la señal pedida (1.9.176): antes aceptaba cualquier live-stream-playlist y, en una página con
+                // varias señales, podía quedarse con otra (p. ej. Mega en vez de Meganoticias)
+                if (u.contains(".m3u8") && u.contains(id)) {
                     if (done.compareAndSet(false, true)) got.complete(u)
                     return empty()
                 }
