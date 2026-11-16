@@ -93,10 +93,15 @@ object NetMirror {
         prefs?.edit()?.clear()?.commit()
     }
 
+    // Al abrir la app: la dirección de la API y el PASE quedan listos de fondo (1.9.172), así al tocar Reproducir no se
+    // espera por ellos. Solo si faltan o el pase vence en menos de 2 h: a lo más 2 pedidos a NetMirror cada ~16 h
     fun warmUp() {
         val p = prefs ?: return
-        if (p.getString("newTvBase", null) != null) return
-        Thread { runCatching { resolveApiUrl() } }.start()
+        if (android.os.Build.FINGERPRINT == "robolectric") return // pruebas: sin internet
+        val tok = p.getString("usertoken", null)
+        val passOk = !tok.isNullOrEmpty() && System.currentTimeMillis() - p.getLong("usertokenAt", 0L) < TOKEN_MAX_AGE_MS - 2 * 3600_000L
+        if (p.getString("newTvBase", null) != null && passOk) return
+        Thread { runCatching { val api = resolveApiUrl(); if (!passOk) userToken(api, forceRefresh = true) } }.start()
     }
 
     // Pase guardado si no está vencido; si no, se pide uno nuevo con otp.php (código público). Se guarda en el

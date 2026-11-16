@@ -96,6 +96,10 @@ class PlayerActivity : ComponentActivity() {
         private const val RECONNECTS = 3 // reintentos del mismo enlace si se corta a mitad de la película
         private const val NET_RETRIES = 6 // sin internet: reintentos con espera creciente (1, 2, 4, 8, 15, 15 s)
         private const val SKIP_MS = 10_000L
+        // Carrera de fuentes (1.9.172): ventaja de las de más arriba y espera máxima de cada una
+        private const val RACE_GRACE_MS = 2_500L
+        private const val RACE_TIMEOUT_MS = 8_000L
+        private const val RACE_STAGGER_MS = 800L
         private const val HIDE_MS = 4_000L
         private const val NEXT_SHOW_MS = 40_000L // el aviso "Siguiente episodio" aparece en los últimos 40 s (créditos)
         private const val NEXT_COUNTDOWN = 5 // al terminar, segundos antes de empezar el siguiente solo
@@ -144,6 +148,18 @@ class PlayerActivity : ComponentActivity() {
     private var alternatives = 0 // enlaces que quedan después de este (de la API)
     private var nuveCached = false // el enlace de Nuve+ salió de lo guardado (no se le pidió a Nuve+)
     private var skip = 0 // opciones que se saltan sin pedirlas (Nuve+ no lo tiene: tampoco su cuenta de respaldo)
+    // Carrera (1.9.172, pedido del usuario 16-11: «que reproduzca de forma instantánea»): la API manda junto con la
+    // opción elegida las siguientes que el teléfono puede sacar (NetMirror, GnulaHD, VidRift y enlaces ya verificados)
+    // y se prueban A LA VEZ. Las de más arriba tienen RACE_GRACE_MS de ventaja; pasado eso parte la primera lista.
+    // Las que terminan de fondo quedan guardadas: si la elegida falla, se pasa a otra sin volver a la API.
+    private var total = 0 // opciones en total (de la API)
+    private val tried: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet() // opciones ya probadas (o descartadas) en este título/episodio
+    private val runs = java.util.concurrent.ConcurrentHashMap<Int, RaceRun>()
+    @Volatile private var pendingSourceId: String? = null
+    private var sourceId: String? = null
+    private var sessionItem: String? = null // título/episodio de la memoria de fuentes (SourceMemory)
+    private var sessionPrefer: String? = null
+    private var sessionSkip: List<String> = emptyList()
     private var autoEpisodes = 0 // episodios seguidos que empezaron solos, sin tocar nada
     private var link: Link? = null
     // De qué fuente sale el video (lo dice la API: "VidRift", "Nuve+"…); se avisa una vez al empezar a verse
@@ -228,7 +244,16 @@ class PlayerActivity : ComponentActivity() {
     // player: el reproductor de videoapi.la del que salió (para pedir otro servidor si este se traba)
     // torrent: Peerflix (Torrent.kt): el video sale del archivo que va bajando el teléfono, no de una dirección
     // nuve: la cuenta de Nuve+ de la que salió (el video va por UNA conexión y, si falla, se vuelve a pedir)
-    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null)
+    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null, val latino: String? = null)
+
+    // Una opción de la carrera sacándose de fondo (en su propio hilo: los pedidos no se pueden cortar a la mitad)
+    private class RaceRun(val entry: JSONObject) {
+        val at = SystemClock.elapsedRealtime()
+        @Volatile var done = false
+        @Volatile var link: Link? = null
+        val source: String? get() = entry.optString("source").ifEmpty { null }
+        val sourceId: String? get() = entry.optString("sourceId").ifEmpty { null }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -392,7 +417,18 @@ class PlayerActivity : ComponentActivity() {
         // Pantalla 4K: los códecs que el equipo decodifica en 4K (sin esto la API nunca elige 4K)
         if (maxq >= 2160) uhdCodecs().takeIf { it.isNotEmpty() }?.let { q.append("&uhd=").append(it) }
         req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(URLEncoder.encode(it, "UTF-8")) }
-        req.optString("disabled").takeIf { it.isNotEmpty() }?.let { q.append("&disabled=").append(URLEncoder.encode(it, "UTF-8")) }
+        // Memoria de fuentes (1.9.172): la que ya funcionó en este título va primera y las que no lo tienen se saltan.
+        // Se fija una vez por título/episodio: así el número de cada opción (attempt) no cambia a mitad de camino
+        val item = itemKey()
+        if (sessionItem != item) {
+            sessionItem = item
+            sessionPrefer = SourceMemory.preferred(this, showKey())
+            sessionSkip = SourceMemory.skipped(this, item)
+            tried.clear(); runs.clear(); total = 0
+        }
+        val dis = (req.optString("disabled").split(',') + sessionSkip).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (dis.isNotEmpty()) q.append("&disabled=").append(URLEncoder.encode(dis.joinToString(","), "UTF-8"))
+        sessionPrefer?.let { q.append("&prefer=").append(URLEncoder.encode(it, "UTF-8")) }
         nmError?.let { q.append("&nmerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         nmError = null // se avisa una vez (antes se repetía en cada intento siguiente)
         vrError?.let { q.append("&vrerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
@@ -407,6 +443,10 @@ class PlayerActivity : ComponentActivity() {
         alternatives = r.optInt("remaining", 0)
         pendingSource = r.optString("source").ifEmpty { null }
         latinoHint = null // solo la pone NetMirror, para su propio enlace
+        total = attempt + alternatives + 1
+        pendingSourceId = r.optString("sourceId").ifEmpty { null }
+        // Carrera: la elegida y las siguientes, a la vez (no con Nuve+, torrents ni videoapi.la: esas van solas)
+        r.optJSONArray("race")?.takeIf { it.length() > 0 && raceable(r) }?.let { return runRace(r, it) }
         val headers = mutableMapOf<String, String>()
         r.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.getString(k) } }
         // NetMirror: se saca aquí, desde el teléfono (su pase no se da a servidores). La 1.ª vez el pase tarda ~40 s
@@ -422,6 +462,7 @@ class PlayerActivity : ComponentActivity() {
                 return null
             } catch (e: NetMirror.NotFound) {
                 nmError = e.message
+                SourceMemory.notHave(this, itemKey(), "netmirror")
                 return null // no lo tiene o no trae latino: la siguiente alternativa
             } catch (e: Exception) {
                 nmError = e.message ?: e.javaClass.simpleName
@@ -453,6 +494,7 @@ class PlayerActivity : ComponentActivity() {
             val v = try {
                 VidRift.resolve(vr)
             } catch (e: VidRift.NotFound) {
+                SourceMemory.notHave(this, itemKey(), "vidrift")
                 vidriftFailed("VidRift ${e.message}")
                 return null // no lo tiene o no trae latino: la siguiente alternativa
             } catch (e: Exception) {
@@ -470,6 +512,7 @@ class PlayerActivity : ComponentActivity() {
             val v = try {
                 Gnula.resolve(gn)
             } catch (e: Gnula.NotFound) {
+                SourceMemory.notHave(this, itemKey(), "gnula")
                 gnError = "GnulaHD ${e.message}"
                 return null // no lo tiene en latino: la siguiente alternativa
             } catch (e: Exception) {
@@ -563,6 +606,120 @@ class PlayerActivity : ComponentActivity() {
         return Link(url, hls, headers, if (extract != null) DESKTOP_UA else UA, player)
     }
 
+    // Título y episodio para la memoria de fuentes: la película o la serie, y el episodio aparte
+    private fun showKey() = req.optString("path")
+    private fun itemKey() = showKey() + (if (req.has("season")) ":${req.optInt("season")}:${req.optInt("episode")}" else "")
+
+    // ¿La opción elegida puede ir en la carrera? Sí las que saca el teléfono sin cuenta y los enlaces directos
+    private fun raceable(r: JSONObject) = listOf("nuve", "peerflix", "lamovie", "nasriplay", "tonplayer", "extract").none { r.optJSONObject(it) != null }
+
+    private fun startRun(e: JSONObject): RaceRun {
+        val run = RaceRun(e)
+        Thread {
+            run.link = try { resolveEntry(e) } catch (_: Throwable) { unsure = true; extractFailed = true; null }
+            run.done = true
+        }.start()
+        return run
+    }
+
+    // Saca el enlace de UNA opción de la carrera (en su hilo). null = no sirve (no lo tiene, sin latino o falló)
+    private fun resolveEntry(e: JSONObject): Link? {
+        val item = itemKey()
+        e.optJSONObject("netmirror")?.let { nm ->
+            return try {
+                val v = NetMirror.video(nm)
+                Link(v.url, true, v.headers, NetMirror.UA, latino = v.latinoName)
+            } catch (x: NetMirror.Busy) {
+                nmBusy = true; null
+            } catch (x: NetMirror.NotFound) {
+                nmError = x.message; SourceMemory.notHave(this, item, "netmirror"); null
+            } catch (x: Exception) {
+                nmError = x.message ?: x.javaClass.simpleName; unsure = true; extractFailed = true; null
+            }
+        }
+        e.optJSONObject("gnula")?.let { gn ->
+            return try {
+                val v = Gnula.resolve(gn)
+                Link(v.url, true, v.headers, v.ua)
+            } catch (x: Gnula.NotFound) {
+                gnError = "GnulaHD ${x.message}"; SourceMemory.notHave(this, item, "gnula"); null
+            } catch (x: Exception) {
+                gnError = "GnulaHD falló: " + (x.message ?: x.javaClass.simpleName); unsure = true; extractFailed = true; null
+            }
+        }
+        e.optJSONObject("vidrift")?.let { vr ->
+            return try {
+                val v = VidRift.resolve(vr)
+                Link(v.url, true, v.headers, VidRift.UA)
+            } catch (x: VidRift.NotFound) {
+                vrError = "VidRift ${x.message}"; SourceMemory.notHave(this, item, "vidrift"); null
+            } catch (x: Exception) {
+                vrError = "VidRift falló: " + (x.message ?: x.javaClass.simpleName); unsure = true; extractFailed = true; null
+            }
+        }
+        val url = e.optString("url").ifEmpty { null } ?: return null
+        val h = mutableMapOf<String, String>()
+        e.optJSONObject("headers")?.let { o -> o.keys().forEach { k -> h[k] = o.getString(k) } }
+        val hls = e.optString("contentType").contains("mpegurl", true) || url.contains(".m3u8")
+        return Link(url, hls, h, UA)
+    }
+
+    // La carrera: todas a la vez; gana la de más arriba que esté lista, pero las de abajo solo pueden ganar pasado
+    // RACE_GRACE_MS (así una fuente mejor y rápida no pierde contra un enlace de menos calidad). Cada opción tiene
+    // RACE_TIMEOUT_MS: si no responde, se da por fallida (antes una fuente caída trababa 15–20 s por pedido)
+    private fun runRace(r: JSONObject, race: org.json.JSONArray): Link? {
+        extractFailed = false
+        val entries = ArrayList<JSONObject>()
+        entries.add(r.put("attempt", attempt))
+        for (i in 0 until race.length()) race.optJSONObject(i)?.let { if (it.optInt("attempt", -1) >= 0) entries.add(it) }
+        val list = entries.filter { it.optInt("attempt") !in tried || it.optInt("attempt") == attempt }
+        val direct = { e: JSONObject -> listOf("netmirror", "gnula", "vidrift").none { e.optJSONObject(it) != null } }
+        for (e in list) {
+            val a = e.optInt("attempt")
+            val old = runs[a]
+            // La elegida siempre se saca de nuevo si ya había terminado (puede ser un enlace vencido); las demás se reusan.
+            // Las de abajo que se sacan en el teléfono parten RACE_STAGGER_MS después: si la elegida está al tiro, no se
+            // les pide nada (los enlaces directos no piden nada: van desde ya)
+            if (a == attempt && (old == null || old.done)) runs[a] = startRun(e)
+            else if (old == null && direct(e)) runs[a] = startRun(e)
+        }
+        val t0 = SystemClock.elapsedRealtime()
+        while (!isFinishing && !isDestroyed) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - t0 >= RACE_STAGGER_MS) for (e in list) { val a = e.optInt("attempt"); if (a !in tried && runs[a] == null) runs[a] = startRun(e) }
+            var winner: RaceRun? = null
+            var waiting = false
+            for (e in list) {
+                val a = e.optInt("attempt")
+                if (a in tried && a != attempt) continue
+                val run = runs[a]
+                if (run == null) { waiting = true; if (now - t0 < RACE_GRACE_MS) break else continue } // aún no parte
+                if (!run.done) {
+                    if (now - run.at > RACE_TIMEOUT_MS) continue // no respondió a tiempo: se da por fallida
+                    waiting = true
+                    if (now - t0 < RACE_GRACE_MS) break // las de más arriba aún tienen ventaja
+                    continue
+                }
+                if (run.link != null) { winner = run; break }
+            }
+            if (winner != null) {
+                val a = winner.entry.optInt("attempt")
+                // Las de más arriba que ya fallaron quedan probadas; la ganadora pasa a ser la actual
+                for (e in list) { val b = e.optInt("attempt"); val run = runs[b]; if (b != a && run != null && run.done && run.link == null) tried.add(b) }
+                attempt = a
+                pendingSource = winner.source
+                pendingSourceId = winner.sourceId
+                latinoHint = winner.link?.latino
+                return winner.link
+            }
+            if (!waiting) break
+            Thread.sleep(40)
+        }
+        // Ninguna sirvió: todas quedan probadas y sigue la siguiente opción de la API (p. ej. Nuve+)
+        for (e in list) tried.add(e.optInt("attempt"))
+        return null
+    }
+
     private fun extractVideoapi(playerUrl: String): String? {
         if (!VIDEOAPI_PLAYER.containsMatchIn(playerUrl)) return null
         var last: String? = null
@@ -596,6 +753,8 @@ class PlayerActivity : ComponentActivity() {
         link = l
         source = pendingSource
         pendingSource = null
+        sourceId = pendingSourceId
+        pendingSourceId = null
         sourceShown = false
         // Fuera de la app (llegó un reintento mientras tanto): no suena de fondo; empieza al volver (onStart)
         if (!started) {
@@ -614,7 +773,7 @@ class PlayerActivity : ComponentActivity() {
         val http = DefaultHttpDataSource.Factory()
             .setUserAgent(l.ua)
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
+            .setConnectTimeoutMs(8000) // 1.9.172: un servidor caído ya no traba 15 s antes de pasar a otro
             .setReadTimeoutMs(20000)
             .setDefaultRequestProperties(l.headers)
         // Audio: primero el decodificador del equipo (en la TV deja pasar Dolby al receptor) y, si no lo tiene, FFmpeg
@@ -641,10 +800,11 @@ class PlayerActivity : ComponentActivity() {
             // Arranca con 1,5 s de video listo. Tras trabarse espera 5 s (con 2 s volvía a trabarse enseguida en
             // servidores lentos como videoapi.la) y guarda hasta 2 min por delante para aguantar baches de la red
             // HLS (videoapi.la): empieza con 5 s listos; con 1,5 s se trababa el primer minuto
+            // 1.9.172: los demás HLS empiezan con 2,5 s (arrancan antes); videoapi.la sigue con 5 s
             // Tras trabarse junta 12 s (no 5): se traba menos veces en servidores lentos como videoapi.la
             // Torrent: empieza con 2,5 s y, tras trabarse, junta 10 s (las piezas llegan a tirones, no de corrido)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000,
-                if (l.hls) 5_000 else if (torrent != null) 2_500 else 1_500, if (l.hls) 12_000 else if (torrent != null) 10_000 else 5_000).build())
+                if (l.hls && l.player != null) 5_000 else if (l.hls) 2_500 else if (torrent != null) 2_500 else 1_500, if (l.hls) 12_000 else if (torrent != null) 10_000 else 5_000).build())
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
             // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
             .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(10_000_000).build())
@@ -670,7 +830,11 @@ class PlayerActivity : ComponentActivity() {
                         if (p.currentPosition > 3000) reconnects = 0
                         link?.nuve?.let { Nuve.recovered(prefs, it) }
                         // Al empezar a verse: de qué fuente sale (una vez por enlace; no en los canales en vivo)
-                        if (!sourceShown) { sourceShown = true; source?.let { toast("Fuente: $it") } }
+                        if (!sourceShown) {
+                            sourceShown = true; source?.let { toast("Fuente: $it") }
+                            // Se recuerda la fuente que funcionó: la próxima vez de este título va directo a ella
+                            if (!req.optBoolean("live")) SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId)
+                        }
                     }
                     Player.STATE_BUFFERING -> {
                         showStatus("")
@@ -843,10 +1007,24 @@ class PlayerActivity : ComponentActivity() {
     private fun next() {
         val jump = skip.coerceAtLeast(0)
         skip = 0
-        if (alternatives - jump > 0) {
-            attempt += 1 + jump
+        tried.add(attempt)
+        for (k in 1..jump) tried.add(attempt + k)
+        // La siguiente opción que no se probó (con la carrera puede ser una de más arriba, como Nuve+)
+        val n = (0 until total).firstOrNull { it !in tried }
+        if (n != null) {
+            attempt = n
             reconnects = 0
             refetched = false
+            // Ya sacada de fondo en la carrera: se reproduce al instante, sin volver a la API
+            val run = runs[n]
+            val l = run?.link
+            if (run != null && run.done && l != null) {
+                pendingSource = run.source
+                pendingSourceId = run.sourceId
+                latinoHint = l.latino
+                play(l)
+                return
+            }
             load()
             return
         }
@@ -1311,6 +1489,8 @@ class PlayerActivity : ComponentActivity() {
         link = null
         attempt = 0
         alternatives = 0
+        sessionItem = null // otro episodio: memoria de fuentes y carrera de nuevo
+        tried.clear(); runs.clear(); total = 0
         position = 0
         reconnects = 0
         refetched = false

@@ -319,6 +319,28 @@ async function pick(c, candidates, titleKey) {
   return null;
 }
 
+// Carrera en el teléfono (app 1.9.172, pedido del usuario 16-11: «que reproduzca de forma instantánea»): las opciones
+// siguientes que la app puede probar al mismo tiempo que la elegida, con sus datos (sin volver a pedirle a la API):
+// las que saca el teléfono sin cuenta (NetMirror, GnulaHD, VidRift) y los enlaces que la API ya verificó. Nunca Nuve+
+// (REGLA 4: solo si todas las demás fallan), ni torrents, ni videoapi.la. Se arma con lo ya calculado: 0 subpeticiones.
+const RACE_MAX = 5;
+function raceEntries(usable, attempt) {
+  const out = [];
+  for (let i = attempt + 1; i < usable.length && out.length < RACE_MAX; i++) {
+    const s = usable[i];
+    const base = { attempt: i, source: s.pool?.name || null, sourceId: s.pool?.id || null };
+    if (s.nmExtract) out.push({ ...base, netmirror: s.nmExtract });
+    else if (s.gnExtract) out.push({ ...base, gnula: s.gnExtract });
+    else if (s.vrExtract) out.push({ ...base, vidrift: s.vrExtract });
+    else if (!s.extract && !s.needsExtension && !s.nvExtract && !s.npExtract && !s.tpExtract && !s.pfExtract && !s.lmExtract &&
+      s.pool?.id !== VIDEOAPI_POOL.id && s.check?.ok) {
+      out.push({ ...base, url: s.check.finalUrl || s.stream.url, contentType: s.check.contentType || null,
+        headers: s.stream.behaviorHints?.proxyHeaders?.request || s.headers || null });
+    }
+  }
+  return out;
+}
+
 // Pista de audio recomendada: español primero; entre varias en español, la marcada por defecto
 const SPANISH = /^(spa|es|esp|lat|spa-419|es-419|es-mx|es-la)$/i;
 function preferredAudio(tracks) {
@@ -373,7 +395,7 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
 // attempt=N salta los N primeros (la app lo usa si el anterior no se pudo reproducir).
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, tp, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, tp, prefer, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
@@ -441,6 +463,12 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const isNm = (s) => Boolean(s.nmExtract) || s.pool?.id === NETMIRROR_ID;
     const nmFirst = c.cfg.netmirrorFirst ? ranked.filter(isNm) : [];
     const usable = [...nmFirst, ...gnFirst, ...ranked.filter((s) => s.mine), ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula && !(nmFirst.length && isNm(s)))];
+    // La fuente que ya funcionó en este título en el equipo (prefer=<id>, app 1.9.172) va primera: se va directo a ella
+    if (prefer) {
+      const isPref = (x) => x.pool?.id === prefer || x.accountId === prefer;
+      const pref = usable.filter(isPref);
+      if (pref.length) usable.splice(0, usable.length, ...pref, ...usable.filter((x) => !isPref(x)));
+    }
     const chosen = await pick(c, usable.slice(attempt), titleKey);
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/VidRift/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
@@ -451,6 +479,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         url: chosen.check?.finalUrl || chosen.stream.url,
         // Nombre de la fuente, para que la app muestre de dónde sale el video ("Fuente: VidRift")
         source: chosen.pool?.name || null,
+        // Id de la fuente: la app recuerda cuál funcionó en cada título (prefer=) y cuál no lo tiene (disabled=)
+        sourceId: chosen.pool?.id || null,
         headers: chosen.stream.behaviorHints?.proxyHeaders?.request || chosen.headers || null,
         quality: chosen.info.quality ? `${chosen.info.quality}p` : null,
         codec: media?.video?.codec || chosen.info.codec,
@@ -490,6 +520,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         remaining: Math.max(0, usable.length - attempt - 1),
         // Las demás opciones, en orden: el cliente cambia al instante (attempt=N) si una falla o si
         // la red no alcanza para su tasa de bits, sin tener que adivinar
+        // Carrera (app 1.9.172): las opciones que la app prueba A LA VEZ que esta (raceEntries). 0 subpeticiones
+        race: app ? raceEntries(usable, attempt) : [],
         alternatives: usable.slice(attempt + 1).map((s, i) => ({
           attempt: attempt + 1 + i,
           quality: s.info.quality ? `${s.info.quality}p` : null,

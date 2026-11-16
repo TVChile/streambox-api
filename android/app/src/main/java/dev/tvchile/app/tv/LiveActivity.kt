@@ -194,6 +194,8 @@ class LiveActivity : FragmentActivity() {
             afterStart("logos") { LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO); prefetchHeroArt() }
             // Nombres de los servidores de los canales (~15) resueltos por adelantado (1.9.163): el primer canal de cada
             // servidor no espera la consulta de DNS. Solo DNS: 0 peticiones a los servidores de video
+            // Pase de NetMirror listo de fondo (1.9.172): al tocar Reproducir en una película no se espera por él
+            afterStart("netmirror") { dev.tvchile.app.NetMirror.init(this@LiveActivity); dev.tvchile.app.NetMirror.warmUp() }
             afterStart("dns") {
                 val hosts = all.flatMap { c -> c.variants().map { it.url } }.mapNotNull { runCatching { android.net.Uri.parse(it).host }.getOrNull() }.distinct()
                 lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { for (h in hosts) runCatching { java.net.InetAddress.getAllByName(h) } }

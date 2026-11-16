@@ -1,0 +1,68 @@
+package dev.tvchile.app
+
+import android.content.Context
+
+// Memoria de fuentes en el equipo (1.9.172, pedido del usuario 16-11: «que reproduzca de forma instantánea»).
+// - Qué fuente funcionó en cada título (película o serie): la próxima vez la API la pone primera (prefer=).
+// - Qué fuente NO tiene un título o episodio (NetMirror, GnulaHD o VidRift dijeron «no lo tengo» o «sin latino»):
+//   durante 7 días no se le vuelve a preguntar (disabled=).
+// Todo queda en el equipo (SharedPreferences «srcmem»): 0 peticiones, y menos pedidos a las fuentes que antes.
+object SourceMemory {
+    private const val OK_MS = 30L * 24 * 3600_000 // lo que funcionó se recuerda 30 días
+    private const val NO_MS = 7L * 24 * 3600_000 // lo que no lo tiene, 7 días (puede que lo agreguen)
+    private const val MAX_KEYS = 400
+    // Solo estas se saltan por «no lo tiene»: las demás o ya las revisa la API o son de respaldo
+    val SKIPPABLE = setOf("netmirror", "gnula", "vidrift")
+
+    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("srcmem", Context.MODE_PRIVATE)
+
+    private fun fresh(v: String?, maxAge: Long, now: Long): String? {
+        val i = v?.lastIndexOf('|') ?: return null
+        if (i <= 0) return null
+        val at = v.substring(i + 1).toLongOrNull() ?: return null
+        return if (now - at in 0..maxAge) v.substring(0, i) else null
+    }
+
+    // La fuente que funcionó en este título (película o serie), si es reciente
+    fun preferred(ctx: Context, show: String, now: Long = System.currentTimeMillis()): String? =
+        fresh(prefs(ctx).getString("ok:$show", null), OK_MS, now)
+
+    // Las fuentes que hace poco dijeron que no tienen este título/episodio
+    fun skipped(ctx: Context, item: String, now: Long = System.currentTimeMillis()): List<String> {
+        val p = prefs(ctx)
+        return SKIPPABLE.filter { fresh(p.getString("no:$item|$it", null), NO_MS, now) != null }
+    }
+
+    fun notHave(ctx: Context, item: String, sourceId: String?, now: Long = System.currentTimeMillis()) {
+        if (sourceId == null || sourceId !in SKIPPABLE) return
+        val p = prefs(ctx)
+        prune(p, now)
+        p.edit().putString("no:$item|$sourceId", "1|$now").apply()
+    }
+
+    // Empezó a verse: se recuerda la fuente para el título y se olvida un «no lo tiene» viejo de esa misma fuente
+    fun worked(ctx: Context, show: String, item: String, sourceId: String?, now: Long = System.currentTimeMillis()) {
+        if (sourceId.isNullOrEmpty()) return
+        val p = prefs(ctx)
+        if (fresh(p.getString("ok:$show", null), OK_MS, now) == sourceId && !p.contains("no:$item|$sourceId")) return // nada cambió: no se escribe
+        prune(p, now)
+        p.edit().putString("ok:$show", "$sourceId|$now").remove("no:$item|$sourceId").apply()
+    }
+
+    // Que no crezca sin fin: pasado el tope se borran los vencidos y, si aún sobra, los más viejos
+    private fun prune(p: android.content.SharedPreferences, now: Long) {
+        val all = p.all
+        if (all.size < MAX_KEYS) return
+        val ed = p.edit()
+        val dated = all.mapNotNull { (k, v) ->
+            val at = (v as? String)?.substringAfterLast('|')?.toLongOrNull() ?: return@mapNotNull k to 0L
+            k to at
+        }.sortedBy { it.second }
+        var left = all.size
+        for ((k, at) in dated) {
+            val max = if (k.startsWith("ok:")) OK_MS else NO_MS
+            if (now - at > max || left > MAX_KEYS * 3 / 4) { ed.remove(k); left-- }
+        }
+        ed.apply()
+    }
+}
