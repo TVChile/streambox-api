@@ -45,7 +45,7 @@ object Updater {
     private const val PREFS = "update"
     private const val CHECK_EVERY_MS = 10 * 60_000L      // al abrir/volver, como mucho una consulta cada 10 min
     private const val ASK_AGAIN_MS = 6 * 3600_000L       // si se canceló el aviso, se vuelve a ofrecer a las 6 h
-    private const val ACTION_STATUS = "cl.tvchile.UPDATE_STATUS"
+    private const val ACTION_STATUS = "tv.chile.UPDATE_STATUS"
     private const val JOB_ID = 7301
 
     private val main = Handler(Looper.getMainLooper())
