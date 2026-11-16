@@ -31,6 +31,8 @@ class MainActivity : ComponentActivity() {
     private val adapter = HomeAdapter(
         onCard = { type, id -> openDetail(type, id) },
         onHeroPlay = { c -> playHero(c) },
+        // Destacado en pantalla 3 s: su enlace queda listo (ficha de la caché de 30 min + Prep, sin Nuve+ ni video)
+        onHeroShown = { c -> lifecycleScope.launch { runCatching { Api.details(c.type, c.id) }.getOrNull()?.let { PlayLauncher.prepareBest(this@MainActivity, it, precache = false) } } },
         onHeroInfo = { c -> openDetail(c.type, c.id) },
     )
     private lateinit var loading: ProgressBar

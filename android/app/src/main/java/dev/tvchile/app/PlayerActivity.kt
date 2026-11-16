@@ -105,6 +105,7 @@ class PlayerActivity : ComponentActivity() {
         private const val NEXT_COUNTDOWN = 5 // al terminar, segundos antes de empezar el siguiente solo
         private const val MAX_AUTO_EPISODES = 3 // seguidos sin tocar nada: después pregunta "¿Sigues viendo?"
         private const val MIN_EPISODE_MS = 5 * 60_000L // videos más cortos: sin aviso antes de terminar
+        private const val NEXT_PREP_MS = 4 * 60_000L // a 4 min del final se deja listo el siguiente episodio (Prep, sin Nuve+)
         private val ES = Locale("es")
         private val SPANISH = Regex("espa|spanish|latin|castell")
         private val ENGLISH = Regex("english|ingl[eé]s")
@@ -157,6 +158,7 @@ class PlayerActivity : ComponentActivity() {
     private val runs = java.util.concurrent.ConcurrentHashMap<Int, RaceRun>()
     @Volatile private var pendingSourceId: String? = null
     private var sourceId: String? = null
+    private var nextPrepped = false // ya se preparó el siguiente episodio (Prep)
     private var prepTried = false // ya se miró si había un video preparado al abrir la ficha (Prep)
     private var fromPrep = false // el que suena salió de lo preparado: si falla, se empieza con la API
     private var sessionItem: String? = null // título/episodio de la memoria de fuentes (SourceMemory)
@@ -793,6 +795,9 @@ class PlayerActivity : ComponentActivity() {
         player?.release()
         prefetcher.shutdown()
         prefetcher = HlsPrefetcher()
+        // Comienzo guardado al preparar (VideoStart): el adelantador de trozos conoce ya las listas m3u8
+        val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null
+        if (vod) VideoStart.playlists(l.url).forEach { (u, t) -> prefetcher.onPlaylist(u, t) }
         // Se pasó a otra fuente: el torrent anterior se borra (no sigue bajando de fondo)
         if (l.torrent == null) Thread { Torrent.release() }.start()
         val torrent = l.torrent
@@ -819,7 +824,7 @@ class PlayerActivity : ComponentActivity() {
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
                     l.hls && l.nuve == null -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
                     else -> http
-                },
+                }.let { up -> if (vod) VideoStart.wrap(this, up) else up }, // películas y series: primero el comienzo guardado
             ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
@@ -1414,6 +1419,12 @@ class PlayerActivity : ComponentActivity() {
             if (near && !nextDismissed && nextUp.visibility != View.VISIBLE) showNext("Siguiente episodio")
             else if (!near && nextUp.visibility == View.VISIBLE) { nextUp.visibility = View.GONE; nextDismissed = false }
         }
+        // Siguiente episodio listo de fondo (1.9.175, pedido del usuario): a 4 min del final se prepara como al abrir
+        // una ficha (Prep: NUNCA Nuve+), así al pasar al siguiente parte al instante
+        if (!nextPrepped && duration >= MIN_EPISODE_MS && duration - p.currentPosition <= NEXT_PREP_MS) nextEp()?.let { ep ->
+            nextPrepped = true
+            Prep.prepare(this, JSONObject(req.toString()).put("season", ep.season).put("episode", ep.episode).put("start", 0.0))
+        }
         if (!dragging && pendingSeek == null) {
             seek.progress = (p.currentPosition / 1000).toInt()
             seek.secondaryProgress = (p.bufferedPosition / 1000).toInt()
@@ -1531,7 +1542,7 @@ class PlayerActivity : ComponentActivity() {
         attempt = 0
         alternatives = 0
         sessionItem = null // otro episodio: memoria de fuentes y carrera de nuevo
-        prepTried = false; fromPrep = false
+        prepTried = false; fromPrep = false; nextPrepped = false
         tried.clear(); runs.clear(); total = 0
         position = 0
         reconnects = 0

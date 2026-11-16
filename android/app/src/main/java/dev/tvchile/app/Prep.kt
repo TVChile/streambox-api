@@ -104,6 +104,8 @@ object Prep {
         val win = race(ctx, entries, item) ?: run { missed[item] = SystemClock.elapsedRealtime(); return }
         ready[item] = win
         Log.i(TAG, "listo $item: ${win.source}")
+        // El comienzo del video (o donde quedó) guardado en el equipo, solo con wifi/cable (VideoStart)
+        if (req.optBoolean("precache", true)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx))
     }
 
     private class Run { @Volatile var done = false; @Volatile var link: Ready? = null; val at = SystemClock.elapsedRealtime() }

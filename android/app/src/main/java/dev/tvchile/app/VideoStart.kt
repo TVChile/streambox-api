@@ -1,0 +1,142 @@
+package dev.tvchile.app
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceInputStream
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import java.io.File
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+
+// El COMIENZO del video guardado en el equipo (1.9.175, pedido del usuario 16-11: «que una película/serie reproduzca
+// al instante»; eligió «Precargar el comienzo»). Cuando Prep deja un enlace listo al abrir la ficha, aquí se bajan
+// los primeros ~10 s (o los de donde quedó, en «Continuar viendo") y se guardan en un caché de disco. Al tocar
+// Reproducir, el reproductor los lee del equipo (CacheDataSource): la imagen sale casi en el acto.
+// - Nunca Nuve+ ni torrents (Prep no los prepara; el reproductor no lee el caché para ellos).
+// - Solo con wifi o cable (red no medida): con datos móviles no se baja nada por adelantado.
+// - Como mucho ~25 MB por título y 250 MB en total (se borra lo más viejo).
+// Consumo: 0 API; lo que se baja es lo mismo que bajaría el reproductor al empezar (si se ve).
+@OptIn(UnstableApi::class)
+object VideoStart {
+    private const val TAG = "VideoStart"
+    private const val TOTAL_BYTES = 250L * 1024 * 1024
+    private const val MAX_PER_TITLE = 25L * 1024 * 1024
+    private const val TARGET_SEC = 10.0
+    private const val DIRECT_BYTES = 4L * 1024 * 1024 // archivo directo (MP4/MKV): el comienzo
+    private const val PICK_BPS = 7_000_000 // el reproductor parte suponiendo 10 Mb/s × 0,7: elige la calidad ≤ 7 Mb/s
+
+    @Volatile private var cache: SimpleCache? = null
+    // Listas m3u8 ya guardadas, para avisarle al adelantador de trozos del reproductor (HlsPrefetcher)
+    private val lists = ConcurrentHashMap<String, MutableMap<String, String>>()
+
+    fun cache(ctx: Context): SimpleCache = cache ?: synchronized(this) {
+        cache ?: SimpleCache(File(ctx.applicationContext.cacheDir, "vstart"), LeastRecentlyUsedCacheEvictor(TOTAL_BYTES),
+            StandaloneDatabaseProvider(ctx.applicationContext)).also { cache = it }
+    }
+
+    // Para el reproductor: lee primero lo guardado y lo que falta lo pide como siempre (no escribe mientras se ve)
+    fun wrap(ctx: Context, upstream: DataSource.Factory): DataSource.Factory = CacheDataSource.Factory()
+        .setCache(cache(ctx)).setUpstreamDataSourceFactory(upstream).setCacheWriteDataSinkFactory(null)
+        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+    // Listas m3u8 guardadas de este enlace (dirección → texto)
+    fun playlists(url: String): Map<String, String> = lists[url].orEmpty()
+
+    @androidx.annotation.VisibleForTesting internal var testUnmetered: Boolean? = null
+    fun unmetered(ctx: Context): Boolean = testUnmetered ?: try {
+        (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered.not()
+    } catch (_: Exception) { false }
+
+    fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int) {
+        if (!url.startsWith("http") || !unmetered(ctx)) return
+        val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(6000).setReadTimeoutMs(10000).setDefaultRequestProperties(headers)
+        val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(http)
+        var budget = MAX_PER_TITLE
+        fun write(uri: String, pos: Long = 0, len: Long = androidx.media3.common.C.LENGTH_UNSET.toLong()): Long {
+            if (budget <= 0) return 0
+            var got = 0L
+            CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len).build(), null) { _, cached, _ -> got = cached }.cache()
+            budget -= got
+            return got
+        }
+        fun text(uri: String): String {
+            write(uri)
+            return DataSourceInputStream(ds.createDataSource(), DataSpec(Uri.parse(uri))).use { it.readBytes() }.toString(Charsets.UTF_8)
+        }
+        try {
+            if (!hls) {
+                if (startSec <= 1.0) write(url, 0, DIRECT_BYTES) // en un archivo directo solo se sabe dónde está el comienzo
+                return
+            }
+            val saved = ConcurrentHashMap<String, String>().also { lists[url] = it }
+            val master = text(url)
+            saved[url] = master
+            if (!master.contains("#EXT-X-STREAM-INF")) { segments(url, master, startSec, ::write); return }
+            val lines = master.lines()
+            // Calidad que elegirá el reproductor: la más alta ≤ 7 Mb/s y ≤ la pantalla
+            data class V(val bw: Long, val h: Int, val uri: String, val audio: String?)
+            val vs = ArrayList<V>()
+            for ((i, l) in lines.withIndex()) {
+                if (!l.startsWith("#EXT-X-STREAM-INF")) continue
+                val u = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") } ?: continue
+                val bw = Regex("""[:,]BANDWIDTH=(\d+)""").find(l)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+                val h = Regex("""RESOLUTION=\d+x(\d+)""").find(l)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                val au = Regex("""AUDIO="([^"]+)"""").find(l)?.groupValues?.get(1)
+                vs += V(bw, h, URL(URL(url), u.trim()).toString(), au)
+            }
+            val fit = vs.filter { it.h <= maxq || it.h == 0 }
+            val v = fit.filter { it.bw <= PICK_BPS }.maxByOrNull { it.bw } ?: fit.minByOrNull { it.bw } ?: vs.minByOrNull { it.bw } ?: return
+            val vText = text(v.uri); saved[v.uri] = vText
+            // Audio en lista aparte (NetMirror): la latina (o la española, o la marcada por defecto)
+            val audio = v.audio?.let { g ->
+                val rs = lines.filter { it.startsWith("#EXT-X-MEDIA") && it.contains("TYPE=AUDIO") && it.contains("GROUP-ID=\"$g\"") && it.contains("URI=") }
+                fun attr(l: String, k: String) = Regex("""$k="([^"]*)"""").find(l)?.groupValues?.get(1)
+                (rs.firstOrNull { latino != null && attr(it, "NAME") == latino }
+                    ?: rs.firstOrNull { attr(it, "LANGUAGE")?.lowercase()?.let { x -> x.startsWith("es") || x.startsWith("spa") } == true }
+                    ?: rs.firstOrNull { it.contains("DEFAULT=YES") })?.let { attr(it, "URI") }?.let { URL(URL(url), it).toString() }
+            }
+            val aText = audio?.let { a -> text(a).also { saved[a] = it } }
+            segments(v.uri, vText, startSec, ::write)
+            if (audio != null && aText != null) segments(audio, aText, startSec, ::write)
+        } catch (e: Exception) {
+            Log.w(TAG, "no se pudo guardar el comienzo: ${e.message}")
+        }
+    }
+
+    // Los trozos desde startSec hasta juntar ~10 s (y la clave AES y el trozo de inicio, si los hay)
+    private fun segments(base: String, playlist: String, startSec: Double, write: (String, Long, Long) -> Long) {
+        if (playlist.contains("#EXT-X-BYTERANGE")) return // trozos por rangos: el reproductor los pide distinto
+        val unset = androidx.media3.common.C.LENGTH_UNSET.toLong()
+        var t = 0.0
+        var dur = 0.0
+        var collected = 0.0
+        for (l in playlist.lines()) {
+            val line = l.trim()
+            when {
+                line.startsWith("#EXTINF:") -> dur = line.removePrefix("#EXTINF:").substringBefore(',').toDoubleOrNull() ?: 0.0
+                line.startsWith("#EXT-X-KEY") || line.startsWith("#EXT-X-MAP") ->
+                    Regex("""URI="([^"]+)"""").find(line)?.groupValues?.get(1)?.let { write(URL(URL(base), it).toString(), 0, unset) }
+                line.isNotEmpty() && !line.startsWith("#") -> {
+                    if (t + dur > startSec) {
+                        if (write(URL(URL(base), line).toString(), 0, unset) <= 0) return
+                        collected += dur
+                        if (collected >= TARGET_SEC) return
+                    }
+                    t += dur; dur = 0.0
+                }
+            }
+        }
+    }
+}

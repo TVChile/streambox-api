@@ -81,6 +81,7 @@ class HomeAdapter(
     private val onCard: (String, String) -> Unit,
     private val onHeroPlay: (Card) -> Unit,
     private val onHeroInfo: (Card) -> Unit,
+    private val onHeroShown: (Card) -> Unit = {},
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private var rows: List<RowModel> = emptyList()
     private val pool = RecyclerView.RecycledViewPool()
@@ -110,13 +111,13 @@ class HomeAdapter(
                     if (state != RecyclerView.SCROLL_STATE_IDLE) return
                     val p = (rv.layoutManager as LinearLayoutManager).findFirstCompletelyVisibleItemPosition()
                     if (p >= 0) { page = p; paintDots() }
-                    start()
+                    start(); prepSoon()
                 }
             })
         }
 
         fun bind(heroes: List<Card>) {
-            count = heroes.size; page = 0
+            count = heroes.size; page = 0; this.heroes = heroes; prepSoon()
             pager.adapter = HeroPagesAdapter(heroes, onHeroPlay, onHeroInfo)
             dots.removeAllViews()
             if (count > 1) repeat(count) {
@@ -126,9 +127,15 @@ class HomeAdapter(
             paintDots(); start()
         }
 
+        // Destacado que queda 3 s en pantalla: se deja listo su enlace (1.9.175, pedido del usuario), para que
+        // «Reproducir» de la portada parta al instante. Solo el enlace (sin bajar video) y nunca Nuve+ (Prep)
+        private var heroes: List<Card> = emptyList()
+        private val prep = Runnable { heroes.getOrNull(page)?.let { onHeroShown(it) } }
+        private fun prepSoon() { ui.removeCallbacks(prep); ui.postDelayed(prep, 3000) }
+
         private fun paintDots() { for (i in 0 until dots.childCount) dots.getChildAt(i).alpha = if (i == page) 1f else 0.35f }
         fun start() { ui.removeCallbacks(next); if (count > 1) ui.postDelayed(next, HERO_EVERY_MS) }
-        fun stop() { ui.removeCallbacks(next) }
+        fun stop() { ui.removeCallbacks(next); ui.removeCallbacks(prep) }
     }
 
     inner class RowVH(v: View) : RecyclerView.ViewHolder(v) {
