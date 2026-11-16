@@ -422,19 +422,21 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
+    private val lightOn get() = LiveLight.isOn(this)
     private fun previewLater(ch: Api.Channel?) {
         hidePreview()
         ui.removeCallbacks(previewRun)
         previewFor = ch?.id
         if (ch == null || ch.id == playing?.id || !LiveDrm.canPreload(ch.drm) || guide.visibility != View.VISIBLE) return
+        if (lightOn) return // modo liviano (TV lenta): sin vista previa, que es un 2.º video (1.9.170)
         previewSince = SystemClock.elapsedRealtime()
         ui.postDelayed(previewRun, PREVIEW_DELAY_MS)
     }
 
     // Calidad para cada uso: normal (principal), reserva (sin imagen ni sonido) y vista previa (imagen chica, sin sonido)
-    private fun paramsNormal(p: ExoPlayer) = p.trackSelectionParameters.buildUpon()
+    private fun paramsNormal(p: ExoPlayer) = LiveLight.cap(this, p.trackSelectionParameters.buildUpon()
         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
-        .clearVideoSizeConstraints().setMinVideoSize(854, 480).setForceLowestBitrate(false).build()
+        .clearVideoSizeConstraints().setMinVideoSize(854, 480).setForceLowestBitrate(false)).build()
     private fun paramsStandby(p: ExoPlayer) = p.trackSelectionParameters.buildUpon()
         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
         .clearVideoSizeConstraints().setMinVideoSize(854, 480).setForceLowestBitrate(false).build()
@@ -500,10 +502,19 @@ class LiveActivity : FragmentActivity() {
         val ks = LiveKeyStart(p) // empezar en la primera imagen completa (1.9.94)
         // Subtítulos apagados. Calidad: la elige el reproductor (ABR) pero NUNCA por debajo de 480p (pedido del
         // usuario, 1.9.73): arranca en 480p y sube. Ajuste fijo desde el inicio (no se cambia a mitad: sin pausas)
-        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+        // Modo liviano para TV lentas (1.9.170): tope de 720p y 30 imágenes por segundo (ver LiveLight)
+        p.trackSelectionParameters = LiveLight.cap(this, p.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            .setMinVideoSize(854, 480)
+            .setMinVideoSize(854, 480))
             .build()
+        // TV que no da abasto (bota muchas imágenes): pasa a modo liviano en ese momento y queda recordado (1.9.170)
+        p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                if (main?.p !== p || !LiveLight.onDropped(this@LiveActivity, droppedFrames)) return
+                p.trackSelectionParameters = LiveLight.cap(this@LiveActivity, p.trackSelectionParameters.buildUpon()).build()
+                hidePreview(); ui.removeCallbacks(previewRun)
+            }
+        })
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 // La reserva que falla se suelta en silencio (al elegir el canal se abre como siempre)
