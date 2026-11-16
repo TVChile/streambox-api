@@ -139,10 +139,30 @@ const b64Len = (v) => {
 };
 
 export function parseDrm(typeIn, textIn) {
-  const text = String(textIn || '').trim();
+  let text = String(textIn || '').trim();
   let type = String(typeIn || '').toLowerCase().trim();
   if (!text || type === 'none' || type === 'ninguno') return null;
   if (text.length > 8000) throw new Error('El DRM es demasiado largo');
+  // Formato KODIPROP (listas de Kodi, pedido del usuario): líneas #KODIPROP:inputstream.adaptive.license_type=… y
+  // license_key=…. Se saca el tipo y la clave (JSON de ClearKey, kid:clave o URL de licencia); el resto del parser
+  // ya los entiende. license_key con cabeceras al final (…|Nombre=valor&Otra=valor) pasa a líneas "Nombre: valor".
+  if (/#KODIPROP:/i.test(text)) {
+    const lt = /#KODIPROP:inputstream\.adaptive\.license_type\s*=\s*(.+)$/im.exec(text);
+    const lk = /#KODIPROP:inputstream\.adaptive\.license_key\s*=\s*(.+)$/im.exec(text);
+    if (lt) {
+      const t = lt[1].toLowerCase();
+      type = /widevine/.test(t) ? 'widevine' : /playready/.test(t) ? 'playready' : 'clearkey';
+    }
+    if (lk) {
+      let key = lk[1].trim();
+      // URL de licencia con cabeceras pegadas (url|Header=valor&Header2=valor): se separan en líneas
+      if (/^https?:\/\//i.test(key) && key.includes('|')) {
+        const [u, hdrs] = key.split('|');
+        key = u.trim() + hdrs.split('&').map((h) => '\n' + h.replace('=', ': ')).join('');
+      }
+      text = key;
+    }
+  }
   // Tipo detectado solo (pedido del usuario: "debería detectar qué DRM es"): claves (JSON o kid:clave) → ClearKey; un
   // servidor de licencias → por su dirección: "playready"/"rightsmanager" → PlayReady, "clearkey" → ClearKey, si no
   // Widevine (el que traen casi todos los equipos Android). Igual se puede forzar con "playready:https://…" etc.
