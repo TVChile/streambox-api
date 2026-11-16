@@ -321,9 +321,9 @@ async function pick(c, candidates, titleKey) {
 
 // Carrera en el teléfono (app 1.9.172, pedido del usuario 16-11: «que reproduzca de forma instantánea»): las opciones
 // siguientes que la app puede probar al mismo tiempo que la elegida, con sus datos (sin volver a pedirle a la API):
-// las que saca el teléfono sin cuenta (NetMirror, GnulaHD, VidRift) y los enlaces que la API ya verificó. Nunca Nuve+
+// las que saca el teléfono sin cuenta (NetMirror, GnulaHD, VidRift) y los enlaces directos de las fuentes. Nunca Nuve+
 // (REGLA 4: solo si todas las demás fallan), ni torrents, ni videoapi.la. Se arma con lo ya calculado: 0 subpeticiones.
-const RACE_MAX = 5;
+const RACE_MAX = 6;
 function raceEntries(usable, attempt) {
   const out = [];
   for (let i = attempt + 1; i < usable.length && out.length < RACE_MAX; i++) {
@@ -332,9 +332,11 @@ function raceEntries(usable, attempt) {
     if (s.nmExtract) out.push({ ...base, netmirror: s.nmExtract });
     else if (s.gnExtract) out.push({ ...base, gnula: s.gnExtract });
     else if (s.vrExtract) out.push({ ...base, vidrift: s.vrExtract });
+    // Enlaces directos: también los que la API aún no revisó (1.9.173): el teléfono los prueba con un pedido chico
+    // antes de darlos por buenos (PlayerActivity.probe). Los que ya fallaron no van
     else if (!s.extract && !s.needsExtension && !s.nvExtract && !s.npExtract && !s.tpExtract && !s.pfExtract && !s.lmExtract &&
-      s.pool?.id !== VIDEOAPI_POOL.id && s.check?.ok) {
-      out.push({ ...base, url: s.check.finalUrl || s.stream.url, contentType: s.check.contentType || null,
+      s.pool?.id !== VIDEOAPI_POOL.id && s.check?.ok !== false) {
+      out.push({ ...base, url: s.check?.finalUrl || s.stream.url, contentType: s.check?.contentType || null, verified: Boolean(s.check?.ok),
         headers: s.stream.behaviorHints?.proxyHeaders?.request || s.headers || null });
     }
   }
