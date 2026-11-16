@@ -6,7 +6,11 @@ import { parseMkvHeader } from './mkv-info.js';
 // la dirección: IP directa, sslip.io (health.js la usa para las IP), servidores con "iptv" en el nombre
 // (vod.xuperiptv.com, vod-r2.lioniptv.us…), /live/play/…, /movie|series/<usuario>/<clave>/<id>
 const IPTV_RE = /^https?:\/\/(\d{1,3}(\.\d{1,3}){3}|[\w-]+\.sslip\.io|[^/]*iptv[^/]*)(:\d+)?\/|\/live\/play\/|\/(movie|series|live)\/[^/]+\/[^/]+\/\d+/i;
-export const isIptv = (url) => IPTV_RE.test(String(url || ''));
+// Excepción pedida por el usuario (16-11): iptvperu.tv sí se acepta. Lo usa lacancha.tv para canales En Vivo con un
+// m3u8 abierto (Wowza, sin usuario/clave ni token): no es un panel Xtream, solo cae en la regla por llevar "iptv" en
+// el nombre. La excepción es solo por el nombre del host; los paneles con /live/play/ o /usuario/clave/id siguen fuera.
+const IPTV_ALLOW = /(^|\.)iptvperu\.tv(:|\/|$)/i;
+export const isIptv = (url) => { const u = String(url || ''); return !IPTV_ALLOW.test(u) && IPTV_RE.test(u); };
 
 // Enlaces que usan cuentas AJENAS (11-11, pedido del usuario: nunca): agregadores que pasan sus propias cuentas de
 // debrid (Latinobrid de AMOKIN) o una cuenta de Nuve+ que no es nuestra. Ninguna fuente los trae al play ni al catálogo
