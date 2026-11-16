@@ -641,8 +641,8 @@ class PlayerActivity : ComponentActivity() {
             return try {
                 val v = Gnula.resolve(gn)
                 // Su servidor a veces da 404 o tarda mucho: se comprueba antes de darlo por bueno (1.9.173)
-                if (!probe(v.url, v.headers, v.ua)) { gnError = "GnulaHD: el video no respondió"; return null }
-                Link(v.url, true, v.headers, v.ua)
+                val ok = probe(v.url, v.headers, v.ua) ?: run { gnError = "GnulaHD: el video no respondió"; return null }
+                Link(ok, true, v.headers, v.ua)
             } catch (x: Gnula.NotFound) {
                 gnError = "GnulaHD ${x.message}"; SourceMemory.notHave(this, item, "gnula"); null
             } catch (x: Exception) {
@@ -664,25 +664,28 @@ class PlayerActivity : ComponentActivity() {
         e.optJSONObject("headers")?.let { o -> o.keys().forEach { k -> h[k] = o.getString(k) } }
         val hls = e.optString("contentType").contains("mpegurl", true) || url.contains(".m3u8")
         // Enlace directo de una fuente: puede no estar revisado por la API; se prueba con un pedido chico (1.9.173)
-        if (!probe(url, h, UA)) return null
-        return Link(url, hls, h, UA)
+        val ok = probe(url, h, UA) ?: return null
+        return Link(ok, hls, h, UA)
     }
 
     // ¿El enlace responde con video de verdad? Un pedido de 4 KB (la lista m3u8 o el comienzo del archivo), con poca
     // espera: así un enlace caído o lento pierde la carrera en vez de trabar el reproductor 8–15 s
-    private fun probe(url: String, h: Map<String, String>, ua: String): Boolean {
-        if (!url.startsWith("http")) return true
-        val c = try { URL(url).openConnection() as HttpURLConnection } catch (_: Exception) { return false }
+    // Devuelve la dirección FINAL (tras los saltos) para que el reproductor no repita el salto, o null si no sirve
+    private fun probe(url: String, h: Map<String, String>, ua: String): String? {
+        if (!url.startsWith("http")) return url
+        val c = try { URL(url).openConnection() as HttpURLConnection } catch (_: Exception) { return null }
         c.connectTimeout = 4000; c.readTimeout = 5000
         c.setRequestProperty("User-Agent", ua)
         h.forEach { (k, v) -> c.setRequestProperty(k, v) }
         c.setRequestProperty("Range", "bytes=0-4095")
         return try {
-            if (c.responseCode !in 200..299) return false
+            if (c.responseCode !in 200..299) return null
             val b = c.inputStream.use { inp -> val buf = ByteArray(4096); var n = 0; while (n < buf.size) { val r = inp.read(buf, n, buf.size - n); if (r < 0) break; n += r }; buf.copyOf(n) }
             val head = String(b, Charsets.ISO_8859_1).trimStart().take(15).lowercase()
-            b.isNotEmpty() && !head.startsWith("<!doctype") && !head.startsWith("<html") && !head.startsWith("{")
-        } catch (_: Exception) { false } finally { c.disconnect() }
+            val good = b.isNotEmpty() && !head.startsWith("<!doctype") && !head.startsWith("<html") && !head.startsWith("{")
+            // Solo se usa la final si el salto quedó en el mismo tipo de enlace (https); si no, la original
+            if (!good) null else c.url.toString().takeIf { it.startsWith("https") || !url.startsWith("https") } ?: url
+        } catch (_: Exception) { null } finally { c.disconnect() }
     }
 
     // La carrera: todas a la vez; gana la de más arriba que esté lista, pero las de abajo solo pueden ganar pasado
