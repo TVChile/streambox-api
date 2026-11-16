@@ -148,7 +148,7 @@ class PhoneLiveActivity : ComponentActivity() {
             // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
             .setLoadControl(DefaultLoadControl.Builder()
-                .setBufferDurationsMs(50000, 50000, 1000, 2000).build())
+                .setBufferDurationsMs(50000, 50000, 1000, 2000).setTargetBufferBytes(dev.tvchile.app.tv.GatedLoadControl.LIVE_BUFFER_BYTES).build())
             // ABR con estimación inicial baja: arranca bajo y sube solo, entre segmentos y sin pausa (1.9.72)
             .setBandwidthMeter(dev.tvchile.app.tv.LiveBandwidth.get(this)) // una sola medición, recordada (1.9.163)
             .build().also { p ->

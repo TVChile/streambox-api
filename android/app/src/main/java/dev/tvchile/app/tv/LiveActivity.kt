@@ -1529,6 +1529,7 @@ class LiveActivity : FragmentActivity() {
         val base = playing
         if (away > 60_000L && base != null && main != null) { showLoadCard(base); play(base) }
         else player?.playWhenReady = true
+        ui.removeCallbacks(bgRelease)
         stoppedAt = 0L
         zapPreloadLater(2000); ui.removeCallbacks(clockTick); clockTick.run()
     }
@@ -1538,7 +1539,11 @@ class LiveActivity : FragmentActivity() {
         LiveBandwidth.save(this)
         super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); ui.removeCallbacks(clockTick); player?.pause(); stopBlur(); dropStandby()
         spare?.p?.release(); spare = null // en segundo plano no se guarda el reproductor de repuesto
+        ui.removeCallbacks(bgRelease); ui.postDelayed(bgRelease, 65_000L)
     }
+    // 1.9.174 (menos RAM): pasado 1 min atrás, al volver el canal se recarga igual (onStart), así que se suelta ya el
+    // video guardado y el decodificador (queda el reproductor vacío, listo para volver a cargar)
+    private val bgRelease = Runnable { if (stoppedAt > 0) { player?.stop(); loadBlur.evictAll(); loadSig = ""; WhiteLogos.trim() } }
 
     // Android pide memoria (1.9.152): se suelta lo que se puede rearmar sin cortar lo que suena ni la reserva
     override fun onTrimMemory(level: Int) {
@@ -1548,6 +1553,7 @@ class LiveActivity : FragmentActivity() {
         EpgArt.trim(level)
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) loadBlur.evictAll()
         else loadBlur.trimToSize(loadBlur.maxSize() / 2)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) WhiteLogos.trim() // se releen del equipo
         loadSig = "" // lo soltado se vuelve a preparar en la próxima vuelta
     }
     override fun onDestroy() {

@@ -18,9 +18,14 @@ class GatedLoadControl(minBufferMs: Int, maxBufferMs: Int, bufferForPlaybackMs: 
     DefaultLoadControl(
         DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
         minBufferMs, maxBufferMs, bufferForPlaybackMs, bufferAfterRebufferMs,
-        DEFAULT_TARGET_BUFFER_BYTES, DEFAULT_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS,
+        LIVE_BUFFER_BYTES, DEFAULT_PRIORITIZE_TIME_OVER_SIZE_THRESHOLDS,
         DEFAULT_BACK_BUFFER_DURATION_MS, DEFAULT_RETAIN_BACK_BUFFER_FROM_KEYFRAME,
     ) {
+    companion object {
+        // 1.9.174 (menos RAM): tope de memoria del búfer en vivo (antes ~140 MB por reproductor). En vivo el búfer real
+        // es de ~20–30 s (no se puede bajar más allá del borde del vivo): con 32 MB no cambia nada de lo que se ve
+        const val LIVE_BUFFER_BYTES = 32 * 1024 * 1024
+    }
     @Volatile var limited = false
     // Cuánto video adelantado se permite con el freno puesto: ~2 s en reserva; en la vista previa de la guía, 6 s (va
     // reproduciendo y necesita un poco más para no cortarse; es la calidad más baja, pesa poco)

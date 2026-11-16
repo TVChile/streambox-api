@@ -101,4 +101,7 @@ object WhiteLogos {
     private fun forget(n: String) { mem.keys.removeAll { it == n || it.startsWith("$n@") } }
 
     fun clear(iv: ImageView) { iv.tag = null; iv.setImageDrawable(null) }
+
+    // Android pide memoria o la app quedó atrás (1.9.174): se sueltan todos (se vuelven a leer del equipo al mostrarlos)
+    fun trim() { mem.clear() }
 }

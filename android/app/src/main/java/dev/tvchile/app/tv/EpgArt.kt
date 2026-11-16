@@ -39,8 +39,10 @@ object EpgArt {
     private val io = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, queue, LowPriority.factory("epgart")).apply { allowCoreThreadTimeOut(true) } // prioridad baja (1.9.173)
     private val disk = Executors.newSingleThreadExecutor(LowPriority.factory("epgart-disco"))
 
-    private val bytes = object : LruCache<String, ByteArray>(32 * 1024 * 1024) { override fun sizeOf(k: String, v: ByteArray) = v.size }
-    private val bmps = object : LruCache<String, Bitmap>(14 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
+    // 1.9.174 (menos RAM): 12 MB de JPEG (antes 32; alcanza para las de todos los canales al aire y sus fondos) y 8 MB
+    // de imágenes listas (antes 14); lo demás se lee del equipo (~30 KB, milisegundos)
+    private val bytes = object : LruCache<String, ByteArray>(12 * 1024 * 1024) { override fun sizeOf(k: String, v: ByteArray) = v.size }
+    private val bmps = object : LruCache<String, Bitmap>(8 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
     private val pending = ConcurrentHashMap.newKeySet<String>()
     private val failed = ConcurrentHashMap<String, Long>()
     private val waiters = ConcurrentHashMap<String, MutableList<() -> Unit>>()
