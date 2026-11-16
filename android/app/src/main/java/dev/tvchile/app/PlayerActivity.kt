@@ -157,6 +157,8 @@ class PlayerActivity : ComponentActivity() {
     private val runs = java.util.concurrent.ConcurrentHashMap<Int, RaceRun>()
     @Volatile private var pendingSourceId: String? = null
     private var sourceId: String? = null
+    private var prepTried = false // ya se miró si había un video preparado al abrir la ficha (Prep)
+    private var fromPrep = false // el que suena salió de lo preparado: si falla, se empieza con la API
     private var sessionItem: String? = null // título/episodio de la memoria de fuentes (SourceMemory)
     private var sessionPrefer: String? = null
     private var sessionSkip: List<String> = emptyList()
@@ -402,6 +404,18 @@ class PlayerActivity : ComponentActivity() {
             val dua = req.optString("directUa").ifEmpty { UA }
             // DRM del canal en vivo (ClearKey/Widevine/PlayReady), si trae (1.9.85)
             return Link(u, u.contains(".m3u8", true), dh, dua, drm = req.optJSONObject("drm"))
+        }
+        // Video ya preparado al abrir la ficha (Prep, 1.9.175): se usa directo, sin esperar a la API ni a las fuentes.
+        // Nunca es de Nuve+. Si falla, next() vuelve a empezar con la API desde la opción 0
+        if (attempt == 0 && !prepTried) {
+            prepTried = true
+            Prep.take(itemKey())?.let { p ->
+                fromPrep = true
+                pendingSource = p.source
+                pendingSourceId = p.sourceId
+                latinoHint = p.latino
+                return Link(p.url, p.hls, p.headers, p.ua, latino = p.latino)
+            }
         }
         val maxq = maxQuality()
         // nm=1 / np=1: esta versión sabe sacar NetMirror (NetMirror.kt) y NasriPlay (NasriPlay.kt) desde el teléfono
@@ -671,22 +685,7 @@ class PlayerActivity : ComponentActivity() {
     // ¿El enlace responde con video de verdad? Un pedido de 4 KB (la lista m3u8 o el comienzo del archivo), con poca
     // espera: así un enlace caído o lento pierde la carrera en vez de trabar el reproductor 8–15 s
     // Devuelve la dirección FINAL (tras los saltos) para que el reproductor no repita el salto, o null si no sirve
-    private fun probe(url: String, h: Map<String, String>, ua: String): String? {
-        if (!url.startsWith("http")) return url
-        val c = try { URL(url).openConnection() as HttpURLConnection } catch (_: Exception) { return null }
-        c.connectTimeout = 4000; c.readTimeout = 5000
-        c.setRequestProperty("User-Agent", ua)
-        h.forEach { (k, v) -> c.setRequestProperty(k, v) }
-        c.setRequestProperty("Range", "bytes=0-4095")
-        return try {
-            if (c.responseCode !in 200..299) return null
-            val b = c.inputStream.use { inp -> val buf = ByteArray(4096); var n = 0; while (n < buf.size) { val r = inp.read(buf, n, buf.size - n); if (r < 0) break; n += r }; buf.copyOf(n) }
-            val head = String(b, Charsets.ISO_8859_1).trimStart().take(15).lowercase()
-            val good = b.isNotEmpty() && !head.startsWith("<!doctype") && !head.startsWith("<html") && !head.startsWith("{")
-            // Solo se usa la final si el salto quedó en el mismo tipo de enlace (https); si no, la original
-            if (!good) null else c.url.toString().takeIf { it.startsWith("https") || !url.startsWith("https") } ?: url
-        } catch (_: Exception) { null } finally { c.disconnect() }
-    }
+    private fun probe(url: String, h: Map<String, String>, ua: String): String? = Prep.probe(url, h, ua)
 
     // La carrera: todas a la vez; gana la de más arriba que esté lista, pero las de abajo solo pueden ganar pasado
     // RACE_GRACE_MS (así una fuente mejor y rápida no pierde contra un enlace de menos calidad). Cada opción tiene
@@ -1034,6 +1033,16 @@ class PlayerActivity : ComponentActivity() {
         e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
 
     private fun next() {
+        // Falló el enlace preparado al abrir la ficha: se empieza como siempre, con la API desde la opción 0
+        if (fromPrep) {
+            fromPrep = false
+            skip = 0
+            attempt = 0
+            reconnects = 0
+            refetched = false
+            load()
+            return
+        }
         val jump = skip.coerceAtLeast(0)
         skip = 0
         tried.add(attempt)
@@ -1519,6 +1528,7 @@ class PlayerActivity : ComponentActivity() {
         attempt = 0
         alternatives = 0
         sessionItem = null // otro episodio: memoria de fuentes y carrera de nuevo
+        prepTried = false; fromPrep = false
         tried.clear(); runs.clear(); total = 0
         position = 0
         reconnects = 0

@@ -86,7 +86,7 @@ class DetailActivity : FragmentActivity() {
         CatalogUi.backdropOf(id)?.let { showBackdrop(it) }
         lifecycleScope.launch {
             Api.ensureConfig(this@DetailActivity)
-            try { detail = Api.details(type, id); bind() }
+            try { detail = Api.details(type, id); bind(); PlayLauncher.prepareBest(this@DetailActivity, detail) /* video listo de fondo (Prep) */ }
             catch (e: Exception) { Toast.makeText(this@DetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish() }
         }
     }

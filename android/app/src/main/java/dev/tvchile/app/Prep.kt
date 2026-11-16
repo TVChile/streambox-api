@@ -1,0 +1,188 @@
+package dev.tvchile.app
+
+import android.content.Context
+import android.media.MediaCodecList
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import android.view.WindowManager
+import androidx.media3.common.MimeTypes
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
+
+// Video preparado de fondo AL ABRIR LA FICHA (1.9.175, pedido del usuario 16-11: «una película/serie debe cargar al
+// instante»; eligió «al abrir la ficha»). Mientras se mira la ficha, la app pide a la API el mismo play que al tocar
+// Reproducir, corre la carrera de fuentes y deja el enlace ganador ya comprobado. Al tocar Reproducir, PlayerActivity
+// lo usa directo (0 espera de API y de fuentes); si ese enlace falla, sigue como siempre (API desde el principio).
+//
+// NUNCA NUVE+ (pedido explícito del usuario: «NUVE+ NO»; REGLA 4): el pedido va SIN nv=1, así la API ni siquiera la
+// incluye, y si llegara algo de Nuve+ se descarta. Tampoco torrents (sin pf/lm: bajarían video) ni videoapi.la.
+// Consumo: 1 consulta a la API por ficha abierta (como mucho 1 por título cada 10 min) + los pedidos de la carrera
+// a fuentes gratis desde el teléfono. A Nuve+, nada.
+object Prep {
+    private const val TAG = "Prep"
+    private const val FRESH_MS = 10 * 60_000L // un enlace preparado vale 10 min (los firmados duran más)
+    private const val GRACE_MS = 2_500L
+    private const val TIMEOUT_MS = 8_000L
+    private const val STAGGER_MS = 800L
+    const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+
+    class Ready(
+        val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String,
+        val source: String?, val sourceId: String?, val latino: String?, val at: Long = SystemClock.elapsedRealtime(),
+    )
+
+    private val ready = ConcurrentHashMap<String, Ready>()
+    private val started = ConcurrentHashMap<String, Long>()
+
+    fun itemKey(req: JSONObject) = req.optString("path") +
+        (if (req.has("season")) ":${req.optInt("season")}:${req.optInt("episode")}" else "")
+
+    // El enlace preparado de este título/episodio, si está fresco (se entrega una sola vez)
+    fun take(item: String): Ready? {
+        val r = ready.remove(item) ?: return null
+        return r.takeIf { SystemClock.elapsedRealtime() - it.at < FRESH_MS }
+    }
+
+    fun prepare(ctx: Context, req: JSONObject) {
+        if (req.optBoolean("live") || req.optString("path").isEmpty()) return
+        val item = itemKey(req)
+        val now = SystemClock.elapsedRealtime()
+        // Ya preparado o preparándose hace poco: no se repite
+        ready[item]?.let { if (now - it.at < FRESH_MS) return }
+        started[item]?.let { if (now - it < FRESH_MS) return }
+        started[item] = now
+        val app = ctx.applicationContext
+        NetMirror.init(app)
+        Thread({
+            try { run(app, req, item) } catch (e: Throwable) { Log.w(TAG, "no se pudo preparar: ${e.message}") }
+        }, "preparar-video").start()
+    }
+
+    private fun run(ctx: Context, req: JSONObject, item: String) {
+        val ep = if (req.has("season")) "/${req.getInt("season")}/${req.getInt("episode")}" else ""
+        // SIN nv=1 (Nuve+), SIN pf/lm (torrents): la API no los incluye
+        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&prep=1")
+        SourceMemory.preferred(ctx, req.optString("path"))?.takeIf { it != "app.nuvehub.plus" }?.let { q.append("&prefer=").append(enc(it)) }
+        val dis = (req.optString("disabled").split(',') + SourceMemory.skipped(ctx, item) + "app.nuvehub.plus").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        q.append("&disabled=").append(enc(dis.joinToString(",")))
+        req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(enc(it)) }
+        val url = "${req.getString("api").trimEnd('/')}/v1${req.getString("path")}/play$ep$q"
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 10_000; c.readTimeout = 15_000
+        c.setRequestProperty("User-Agent", UA)
+        val r = try {
+            if (c.responseCode != 200) return
+            JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+        } finally { c.disconnect() }
+        // Solo lo que se puede sacar sin cuenta y sin bajar video (nunca Nuve+, torrents ni videoapi.la)
+        val blocked = listOf("nuve", "peerflix", "lamovie", "nasriplay", "tonplayer", "extract")
+        if (blocked.any { r.optJSONObject(it) != null }) return
+        val entries = ArrayList<JSONObject>()
+        entries.add(r)
+        r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
+        val win = race(ctx, entries, item) ?: return
+        ready[item] = win
+        Log.i(TAG, "listo $item: ${win.source}")
+    }
+
+    private class Run { @Volatile var done = false; @Volatile var link: Ready? = null; val at = SystemClock.elapsedRealtime() }
+
+    private fun race(ctx: Context, entries: List<JSONObject>, item: String): Ready? {
+        val runs = arrayOfNulls<Run>(entries.size)
+        fun start(i: Int) {
+            val run = Run(); runs[i] = run
+            Thread { run.link = try { resolve(ctx, entries[i], item) } catch (_: Throwable) { null }; run.done = true }.start()
+        }
+        val direct = { e: JSONObject -> listOf("netmirror", "gnula", "vidrift").none { e.optJSONObject(it) != null } }
+        entries.forEachIndexed { i, e -> if (i == 0 || direct(e)) start(i) }
+        val t0 = SystemClock.elapsedRealtime()
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - t0 >= STAGGER_MS) entries.indices.forEach { if (runs[it] == null) start(it) }
+            var waiting = false
+            for (i in entries.indices) {
+                val run = runs[i]
+                if (run == null || !run.done) {
+                    if (run != null && now - run.at > TIMEOUT_MS) continue
+                    waiting = true
+                    if (now - t0 < GRACE_MS) break else continue
+                }
+                run.link?.let { return it }
+            }
+            if (!waiting) return null
+            Thread.sleep(40)
+        }
+    }
+
+    private fun resolve(ctx: Context, e: JSONObject, item: String): Ready? {
+        val source = e.optString("source").ifEmpty { null }
+        val sourceId = e.optString("sourceId").ifEmpty { null }
+        e.optJSONObject("netmirror")?.let { nm ->
+            return try {
+                val v = NetMirror.video(nm)
+                Ready(v.url, true, v.headers, NetMirror.UA, source, sourceId, v.latinoName)
+            } catch (_: NetMirror.NotFound) { SourceMemory.notHave(ctx, item, "netmirror"); null }
+        }
+        e.optJSONObject("gnula")?.let { gn ->
+            return try {
+                val v = Gnula.resolve(gn)
+                probe(v.url, v.headers, v.ua)?.let { Ready(it, true, v.headers, v.ua, source, sourceId, null) }
+            } catch (_: Gnula.NotFound) { SourceMemory.notHave(ctx, item, "gnula"); null }
+        }
+        e.optJSONObject("vidrift")?.let { vr ->
+            return try {
+                val v = VidRift.resolve(vr)
+                Ready(v.url, true, v.headers, VidRift.UA, source, sourceId, null)
+            } catch (_: VidRift.NotFound) { SourceMemory.notHave(ctx, item, "vidrift"); null }
+        }
+        val url = e.optString("url").ifEmpty { null } ?: return null
+        val h = mutableMapOf<String, String>()
+        e.optJSONObject("headers")?.let { o -> o.keys().forEach { k -> h[k] = o.getString(k) } }
+        val hls = e.optString("contentType").contains("mpegurl", true) || url.contains(".m3u8")
+        val ok = probe(url, h, UA) ?: return null
+        return Ready(ok, hls, h, UA, source, sourceId, null)
+    }
+
+    // ¿El enlace responde con video de verdad? Un pedido de 4 KB (la lista m3u8 o el comienzo del archivo), con poca
+    // espera. Devuelve la dirección FINAL (tras los saltos), para no repetir el salto, o null si no sirve
+    fun probe(url: String, h: Map<String, String>, ua: String): String? {
+        if (!url.startsWith("http")) return url
+        val c = try { URL(url).openConnection() as HttpURLConnection } catch (_: Exception) { return null }
+        c.connectTimeout = 4000; c.readTimeout = 5000
+        c.setRequestProperty("User-Agent", ua)
+        h.forEach { (k, v) -> c.setRequestProperty(k, v) }
+        c.setRequestProperty("Range", "bytes=0-4095")
+        return try {
+            if (c.responseCode !in 200..299) return null
+            val b = c.inputStream.use { inp -> val buf = ByteArray(4096); var n = 0; while (n < buf.size) { val r = inp.read(buf, n, buf.size - n); if (r < 0) break; n += r }; buf.copyOf(n) }
+            val head = String(b, Charsets.ISO_8859_1).trimStart().take(15).lowercase()
+            val good = b.isNotEmpty() && !head.startsWith("<!doctype") && !head.startsWith("<html") && !head.startsWith("{")
+            // Solo se usa la final si el salto quedó en el mismo tipo de enlace (https); si no, la original
+            if (!good) null else c.url.toString().takeIf { it.startsWith("https") || !url.startsWith("https") } ?: url
+        } catch (_: Exception) { null } finally { c.disconnect() }
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    private fun has(mime: String) = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+        !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
+    }
+
+    private fun codecs(): String = listOfNotNull(
+        "h264".takeIf { has(MimeTypes.VIDEO_H264) },
+        "h265".takeIf { has(MimeTypes.VIDEO_H265) },
+        "av1".takeIf { has(MimeTypes.VIDEO_AV1) },
+    ).joinToString(",")
+
+    private fun maxQuality(ctx: Context): Int {
+        val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        @Suppress("DEPRECATION") val mode = wm.defaultDisplay.mode
+        val short = mode?.let { minOf(it.physicalHeight, it.physicalWidth) } ?: 1080
+        return if (short >= 2160) 2160 else 1080
+    }
+}

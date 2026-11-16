@@ -14,6 +14,18 @@ object PlayLauncher {
         launch(ctx, req)
     }
 
+    // Al abrir la ficha (1.9.175): se deja preparado de fondo el video del botón principal (lo que reproduciría
+    // playBest: donde quedó o el comienzo), para que al tocar Reproducir parta al instante. Nunca Nuve+ (Prep)
+    fun prepareBest(ctx: Context, d: Api.Details) {
+        val cw = ContinueWatching.load(ctx).firstOrNull { it.optString("id") == d.id }
+        val req = if (d.type == "series") {
+            val first = d.seasons.firstOrNull()?.episodes?.firstOrNull()
+            val (s, e) = if (cw != null) cw.optInt("season") to cw.optInt("episode") else (first?.season ?: return) to first.episode
+            base(ctx, d, "/series/${d.id}", d.title).put("season", s).put("episode", e)
+        } else base(ctx, d, "/movies/${d.id}", d.title)
+        dev.tvchile.app.Prep.prepare(ctx, req)
+    }
+
     fun playEpisode(ctx: Context, d: Api.Details, season: Int, episode: Int, startSec: Double = 0.0) {
         val all = d.seasons.flatMap { it.episodes }
         val ep = all.firstOrNull { it.season == season && it.episode == episode }
