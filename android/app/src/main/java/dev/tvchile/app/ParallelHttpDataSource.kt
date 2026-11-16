@@ -233,8 +233,9 @@ class ParallelHttpDataSource(
 // videoapi.la). Un salto a otro punto cancela lo bajado por adelantado.
 class HlsPrefetcher {
     companion object {
-        private const val PREFETCH = 3
-        private const val MAX_READY = 8 // video y audio (en listas aparte) llevan cada uno los suyos
+        // 1.9.174 (menos RAM): 2 por adelantado (antes 3) y como mucho 4 guardados (antes 8, ≈ 56 MB en videoapi.la)
+        private const val PREFETCH = 2
+        private const val MAX_READY = 4 // video y audio (en listas aparte) llevan cada uno los suyos
     }
 
     private val playlists = ConcurrentHashMap<String, List<String>>()

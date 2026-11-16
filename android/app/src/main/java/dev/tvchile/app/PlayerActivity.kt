@@ -827,8 +827,13 @@ class PlayerActivity : ComponentActivity() {
             // 1.9.172: los demás HLS empiezan con 2,5 s (arrancan antes); videoapi.la sigue con 5 s
             // Tras trabarse junta 12 s (no 5): se traba menos veces en servidores lentos como videoapi.la
             // Torrent: empieza con 2,5 s y, tras trabarse, junta 10 s (las piezas llegan a tirones, no de corrido)
+            // 1.9.174 (pedido del usuario: «optimizar el uso de RAM»): el búfer tiene además un TOPE DE MEMORIA (48 MB;
+            // 32 MB en equipos de poca RAM). Antes podía llegar a ~140 MB (2 min de un 1080p de 10 Mb/s). Con 48 MB quedan
+            // ~1,5 min de un video de 4 Mb/s y ~40 s de uno de 10 Mb/s: igual sobra para los baches de la red
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000,
-                if (l.hls && l.player != null) 5_000 else if (l.hls) 2_500 else if (torrent != null) 2_500 else 1_500, if (l.hls) 12_000 else if (torrent != null) 10_000 else 5_000).build())
+                if (l.hls && l.player != null) 5_000 else if (l.hls) 2_500 else if (torrent != null) 2_500 else 1_500, if (l.hls) 12_000 else if (torrent != null) 10_000 else 5_000)
+                .setTargetBufferBytes(if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 32 * 1024 * 1024 else 48 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false).build())
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
             // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
             .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(10_000_000).build())

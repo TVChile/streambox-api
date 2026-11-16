@@ -18,11 +18,28 @@ class App : Application() {
         dev.tvchile.app.tv.LiveLevel.init(this) // volumen parejo de En vivo: lo ya medido en este equipo (11-11)
         Updater.init(this) // la app se actualiza sola (1.9.146)
         val mem = MemorySizeCalculator.Builder(this).setMemoryCacheScreens(4f).build()
+        // 1.9.174 (pedido del usuario: «optimizar el uso de RAM»): con topes fijos. «4 pantallas» en una TV que dice ser
+        // 4K eran ~130 MB; los logos de toda la guía caben de sobra en 24 MB (12 en equipos de poca RAM). Las imágenes
+        // reusables (bitmap pool), como mucho 8 MB (4)
+        val weak = dev.tvchile.app.tv.LiveLight.weakDevice(this)
+        val memCap = (if (weak) 12L else 24L) * 1024 * 1024
+        val poolCap = (if (weak) 4L else 8L) * 1024 * 1024
         Glide.init(this, GlideBuilder()
             .setDiskCache(DiskLruCacheFactory({ File(filesDir, "glide") }, 500L * 1024 * 1024))
-            .setMemoryCache(LruResourceCache(mem.memoryCacheSize.toLong()))
+            .setMemoryCache(LruResourceCache(minOf(mem.memoryCacheSize.toLong(), memCap)))
+            .setBitmapPool(com.bumptech.glide.load.engine.bitmap_recycle.LruBitmapPool(minOf(mem.bitmapPoolSize.toLong(), poolCap)))
             // Imágenes con la mitad de memoria (1.9.152): RGB_565 en las que no tienen transparencia; Glide pasa solo a
             // ARGB_8888 en los logos con fondo transparente. Los fondos a pantalla completa piden ARGB (sin bandas)
             .setDefaultRequestOptions(com.bumptech.glide.request.RequestOptions().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)))
+    }
+
+    // Con la app atrás, se sueltan las imágenes guardadas en memoria (se vuelven a leer del equipo al volver) (1.9.174).
+    // Glide suelta las suyas solo
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            dev.tvchile.app.tv.EpgArt.trim(level)
+            dev.tvchile.app.tv.WhiteLogos.trim()
+        }
     }
 }

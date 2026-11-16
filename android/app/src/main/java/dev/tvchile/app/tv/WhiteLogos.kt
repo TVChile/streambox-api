@@ -19,7 +19,7 @@ import java.util.concurrent.Executors
 // Consumo: 1 petición por logo y por versión, una sola vez en la vida de la app (antes, cada vez que Glide lo perdía).
 object WhiteLogos {
     private val mem = ConcurrentHashMap<String, Bitmap>()
-    private val io = Executors.newSingleThreadExecutor()
+    private val io = Executors.newSingleThreadExecutor(LowPriority.factory("wlogo")) // prioridad baja (1.9.173)
     private val main = Handler(Looper.getMainLooper())
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "wlogo").apply { mkdirs() }
@@ -101,4 +101,7 @@ object WhiteLogos {
     private fun forget(n: String) { mem.keys.removeAll { it == n || it.startsWith("$n@") } }
 
     fun clear(iv: ImageView) { iv.tag = null; iv.setImageDrawable(null) }
+
+    // Android pide memoria o la app quedó atrás (1.9.174): se sueltan todos (se vuelven a leer del equipo al mostrarlos)
+    fun trim() { mem.clear() }
 }
