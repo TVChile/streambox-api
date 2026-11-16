@@ -1437,8 +1437,10 @@ class LiveActivity : FragmentActivity() {
             when (k) {
                 // OK con el canal a pantalla completa: los canales recientes (ya no abre la guía; pedido del usuario)
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> { if (e.action == KeyEvent.ACTION_UP && !overlay) showOverlay(); return true }
-                KeyEvent.KEYCODE_DPAD_UP -> { if (down) zap(+1); return true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) zap(-1); return true }
+                // Flechas como en la guía (1.9.171, pedido del usuario 16-11): abajo = canal siguiente (del 1 al 2),
+                // arriba = el anterior (del 1 da la vuelta al último). Antes era al revés
+                KeyEvent.KEYCODE_DPAD_UP -> { if (down) zap(-1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) zap(+1); return true }
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
                 KeyEvent.KEYCODE_GUIDE -> { if (e.action == KeyEvent.ACTION_UP) showGuide(true); return true }
                 in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {

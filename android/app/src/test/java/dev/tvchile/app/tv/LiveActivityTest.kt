@@ -169,6 +169,33 @@ class LiveActivityTest {
 
     // Guía: al bajar con la flecha, el canal enfocado ya está al centro en el mismo instante (15-11: se veía abajo y luego
     // se centraba)
+    // Zapping a pantalla completa con las flechas, como en la guía (1.9.171): abajo = siguiente, arriba = anterior
+    @Test fun zappingConFlechas() {
+        val chans = (1..5).map { Api.Channel(it, "C$it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 1).putString("lastCh", Api.channelJson(chans[0])).commit()
+        SinRed.aplicar()
+        val act = Robolectric.buildActivity(LiveActivity::class.java).setup().get(); val loop = shadowOf(Looper.getMainLooper())
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, chans)
+        loop.idleFor(java.time.Duration.ofMillis(300))
+        val playing = LiveActivity::class.java.getDeclaredField("playing").apply { isAccessible = true }
+        fun tecla(k: Int) {
+            act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k))
+            act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k))
+            loop.idleFor(java.time.Duration.ofMillis(300))
+        }
+        fun ahora() = (playing.get(act) as Api.Channel).id
+        org.junit.Assert.assertEquals(1, ahora())
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        org.junit.Assert.assertEquals("abajo desde el 1 va al 2", 2, ahora())
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_UP)
+        org.junit.Assert.assertEquals("arriba desde el 2 vuelve al 1", 1, ahora())
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_UP)
+        org.junit.Assert.assertEquals("arriba desde el 1 da la vuelta al último", 5, ahora())
+        tecla(android.view.KeyEvent.KEYCODE_CHANNEL_UP)
+        org.junit.Assert.assertEquals("CH+ desde el último da la vuelta al 1", 1, ahora())
+    }
+
     @Test fun guiaCentradaAlBajar() {
         val chans = (1..12).map { Api.Channel(it, "C$it", "Nacionales", "https://example.com/$it.m3u8", null) }
         val ctx = ApplicationProvider.getApplicationContext<Context>()
