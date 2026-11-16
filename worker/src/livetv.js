@@ -180,11 +180,12 @@ export function parseDrm(typeIn, textIn) {
       keys.push({ kid, k: key });
     }
   } else {
-    for (const pair of text.split(/[\s,;]+/).filter(Boolean)) {
-      const m = /^([0-9a-f]{32}):([0-9a-f]{32})$/i.exec(pair);
-      if (!m) throw new Error(`No entiendo "${pair.slice(0, 40)}": escribe kid:clave en hexadecimal (32 caracteres cada uno)`);
-      keys.push({ kid: toB64url(hexBytes(m[1])), k: toB64url(hexBytes(m[2])) });
-    }
+    // Pares kid:clave (32 hex : 32 hex). Se sacan de donde sea: ignora "--key", comas, saltos de línea y demás texto
+    // alrededor (1.9.x, pedido del usuario: pegar la salida de una herramienta con "--key kid:clave" debe funcionar)
+    const re = /([0-9a-f]{32}):([0-9a-f]{32})/ig;
+    let m;
+    while ((m = re.exec(text))) keys.push({ kid: toB64url(hexBytes(m[1])), k: toB64url(hexBytes(m[2])) });
+    if (!keys.length) throw new Error('No encontré claves: escribe kid:clave en hexadecimal (32 caracteres cada uno)');
   }
   if (!keys.length) throw new Error('No encontré claves');
   if (keys.length > 50) throw new Error('Son demasiadas claves (máximo 50)');
