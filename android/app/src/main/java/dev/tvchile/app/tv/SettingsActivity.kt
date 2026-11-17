@@ -191,7 +191,9 @@ class SettingsActivity : FragmentActivity() {
         setPadding(dp(20), 0, dp(16), 0); isFocusable = true; isClickable = true
         layoutParams = LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(10) }
         setOnFocusChangeListener { _, has -> if (has) showCategory(i); paintCategories() }
-        setOnClickListener { focusFirstOption() }
+        // Con el dedo (celular en modo TV, 1.9.186): tocar la categoría muestra sus opciones (sin foco no cambiaba nada);
+        // con el control, OK entra a las opciones como siempre
+        setOnClickListener { if (hasFocus()) focusFirstOption() else { showCategory(i); paintCategories() } }
         setOnKeyListener { _, code, ev ->
             if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
             when (code) {
@@ -258,7 +260,16 @@ class SettingsActivity : FragmentActivity() {
             value.text = valueText(o)
             return true
         }
-        row.setOnClickListener { if (o.action != null) o.action.invoke() else step(1) }
+        // Con el dedo (1.9.186): tocar la mitad izquierda del valor («‹») va al valor anterior y el resto al siguiente;
+        // la explicación de abajo sale al tocar (sin foco no salía)
+        var touchX = -1f
+        row.setOnTouchListener { _, ev -> if (ev.action == android.view.MotionEvent.ACTION_DOWN) touchX = ev.x; false }
+        row.setOnClickListener {
+            helpText.text = o.help
+            if (o.action != null) o.action.invoke()
+            else step(if (touchX >= 0 && touchX < value.left + value.width / 2f) -1 else 1)
+            touchX = -1f
+        }
         row.setOnKeyListener { _, code, ev ->
             if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
             when (code) {

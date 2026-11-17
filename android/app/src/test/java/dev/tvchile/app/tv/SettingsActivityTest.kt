@@ -87,4 +87,31 @@ class SettingsActivityTest {
         assertTrue("no apareció el modo prueba", all().contains("MODO PRUEBA"))
         c.pause().stop().destroy(); loop.idle()
     }
+
+    // 1.9.186: con el dedo (celular en modo TV): tocar una categoría muestra sus opciones y tocar «‹» va hacia atrás
+    @Test fun conElDedo() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit()
+        val c = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val a = c.get(); val loop = shadowOf(Looper.getMainLooper()); loop.idle()
+        val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
+        val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
+        a.window.decorView.findFocus()?.clearFocus(); loop.idle()
+        cats.getChildAt(2).performClick(); loop.idle() // «Reloj», tocado
+        val first = (opts.getChildAt(0) as android.view.ViewGroup).getChildAt(0) as android.widget.TextView
+        assertEquals("Mostrar el reloj", first.text.toString())
+        // Tamaño: tocar a la derecha sube, tocar «‹» (izquierda del valor) baja
+        val row = opts.getChildAt(1) as android.view.ViewGroup
+        val value = row.getChildAt(1)
+        row.layout(0, 0, 1000, 100); value.layout(700, 0, 1000, 100)
+        fun tap(x: Float) {
+            row.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, x, 50f, 0))
+            row.performClick(); loop.idle()
+        }
+        val before = LiveClock.size(a)
+        tap(950f); assertEquals(before + 1, LiveClock.size(a))
+        tap(720f); assertEquals(before, LiveClock.size(a))
+        LiveClock.setSize(a, 1)
+        c.pause().stop().destroy(); loop.idle()
+    }
 }
