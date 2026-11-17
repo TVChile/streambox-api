@@ -604,8 +604,7 @@ class LiveActivity : FragmentActivity() {
                 // Se cortó y el reintento no alcanzó: el siguiente enlace del canal
                 if (failover()) return
                 base?.let { LiveFallback.forget(this@LiveActivity, it) }
-                status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
-                showGuide(true)
+                showDown(playing) // aviso claro de canal caído (1.9.180), sin abrir la guía
             }
             override fun onRenderedFirstFrame() { if (main?.p === p) { hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
             override fun onPlaybackStateChanged(state: Int) {
@@ -733,10 +732,7 @@ class LiveActivity : FragmentActivity() {
             if (playing?.id != ch.id || cur !== ch || isFinishing) return@launch
             if (src == null) {
                 if (failover()) return@launch // no se pudo sacar el enlace: se sigue con el respaldo
-                val msg = if (Mega.isMega(ch.url)) "No se pudo abrir ${ch.name} (solo se ve desde Chile). Elige otro."
-                          else "No se pudo abrir ${ch.name}. Elige otro."
-                status(msg)
-                if (guide.visibility != View.VISIBLE) showGuide(true)
+                showDown(playing ?: ch) // aviso claro de canal caído (1.9.180), sin abrir la guía
                 return@launch
             }
             warmFor = if (src.warm) ch.id else null
@@ -986,6 +982,7 @@ class LiveActivity : FragmentActivity() {
 
     private fun showLoadCard(ch: Api.Channel) {
         loadFor = ch.id
+        findViewById<View>(R.id.loadErr).visibility = View.GONE; findViewById<View>(R.id.loadPulse).visibility = View.VISIBLE
         // La ruedita de «cargando la lista» no va encima del logo: el logo ya es la carga (1.9.157, pedido del usuario)
         loading.visibility = View.GONE
         ui.removeCallbacks(loadFallback)
@@ -1070,6 +1067,27 @@ class LiveActivity : FragmentActivity() {
             }
             start()
         }
+    }
+
+    // Canal caído (1.9.180, demo «A» elegida por el usuario 17-11: «un mensaje claro de que está temporalmente caído, con
+    // diseño profesional»; antes salía «No se pudo reproducir… Elige otro.» y se abría la guía sola, que el usuario no
+    // quiere). Sobre el fondo de la carga (imagen del programa oscurecida), el logo blanco tenue y el mensaje. Se quita al
+    // cambiar de canal (vuelve la pantalla de carga normal) o si el canal llega a verse.
+    private fun showDown(ch: Api.Channel?) {
+        findViewById<TextView>(R.id.liveStatus).visibility = View.GONE
+        val c = ch ?: return
+        ui.removeCallbacks(loadFallback)
+        loadFor = null
+        stopLoadPulse()
+        paintLoadArt(c)
+        findViewById<View>(R.id.loadPulse).visibility = View.GONE
+        val logo = findViewById<ImageView>(R.id.errLogo); val name = findViewById<TextView>(R.id.errName)
+        if (c.whiteLogo != null) { logo.visibility = View.VISIBLE; name.visibility = View.GONE; WhiteLogos.show(logo, c) }
+        else { WhiteLogos.clear(logo); logo.visibility = View.GONE; name.text = c.name; name.visibility = View.VISIBLE }
+        findViewById<TextView>(R.id.errText).text = "${c.name} no está transmitiendo en este momento.\nVuelve a intentarlo en unos minutos."
+        findViewById<View>(R.id.loadErr).visibility = View.VISIBLE
+        findViewById<TextView>(R.id.loadNum).apply { val n = all.indexOfFirst { it.id == c.id } + 1; if (n > 0) { text = n.toString(); visibility = View.VISIBLE } else visibility = View.GONE }
+        loadCard.animate().cancel(); loadCard.alpha = 1f; loadCard.visibility = View.VISIBLE
     }
 
     // La pantalla de carga sigue a la vista: vuelve a poner el logo y el fondo (por si llegaron después de mostrarla)

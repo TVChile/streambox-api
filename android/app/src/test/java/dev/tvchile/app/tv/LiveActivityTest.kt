@@ -49,6 +49,22 @@ class LiveActivityTest {
         c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
     }
 
+    // 1.9.180 (demo «A»): un canal caído muestra el aviso claro sobre el fondo de la carga y NO abre la guía
+    @Test fun canalCaidoSinAbrirGuia() {
+        val ch = Api.Channel(9, "Nueve", "Nacionales", "https://example.com/9.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 9).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val a = c.get()
+        LiveActivity::class.java.getDeclaredMethod("showDown", Api.Channel::class.java).apply { isAccessible = true }.invoke(a, ch)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, a.findViewById<android.view.View>(dev.tvchile.app.R.id.loadErr).visibility)
+        org.junit.Assert.assertEquals(android.view.View.GONE, a.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility)
+        org.junit.Assert.assertTrue(a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.errText).text.contains("Nueve"))
+        c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
+    }
+
     // Reserva: se carga un canal en silencio y luego pasa a la pantalla (como al hacer zapping), y de nuevo otro
     @Test fun reservaPasaAPrincipal() {
         val a = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)

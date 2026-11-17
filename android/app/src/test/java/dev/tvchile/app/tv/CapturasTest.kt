@@ -118,6 +118,25 @@ class CapturasTest {
         guardar(a, "tv-envivo-guia")
     }
 
+    // En vivo de la TV con un canal caído (1.9.180, demo «A»): el logo tenue y el mensaje sobre el fondo de la carga
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoCaido() {
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val a = abrir(LiveActivity::class.java, seg = 3)
+        val all = LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.get(a) as List<*>
+        val ch = (all.firstOrNull() as? Api.Channel) ?: Api.Channel(1, "Mega", "Nacionales", "https://example.com/1.m3u8", null)
+        LiveActivity::class.java.getDeclaredMethod("showDown", Api.Channel::class.java).apply { isAccessible = true }.invoke(a, ch)
+        // Imágenes de ejemplo (en la app salen del equipo): fondo del programa y logo blanco
+        System.getProperty("capturas")?.let { "$it/fondo.jpg" }?.let { f -> android.graphics.BitmapFactory.decodeFile(f)?.let { b ->
+            val dark = LiveActivity::class.java.getDeclaredMethod("blurDark", android.graphics.Bitmap::class.java).apply { isAccessible = true }.invoke(a, b.copy(android.graphics.Bitmap.Config.ARGB_8888, true)) as android.graphics.Bitmap
+            a.findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.loadArt).setImageBitmap(dark) } }
+        System.getProperty("capturas")?.let { "$it/logo.png" }?.let { f -> android.graphics.BitmapFactory.decodeFile(f)?.let { b ->
+            a.findViewById<android.view.View>(dev.tvchile.app.R.id.errName).visibility = android.view.View.GONE
+            a.findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.errLogo).apply { visibility = android.view.View.VISIBLE; setImageBitmap(b) } } }
+        esperar(1)
+        guardar(a, "tv-envivo-caido")
+    }
+
     // ---------- TV 16:9 (1920x1080) ----------
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tv-inicio") }
