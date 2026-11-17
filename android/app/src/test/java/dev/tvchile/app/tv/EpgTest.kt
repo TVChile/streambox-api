@@ -17,8 +17,16 @@ import java.util.TimeZone
 // recuerda por minuto). Usa la guía guardada en el equipo (sin red).
 @RunWith(RobolectricTestRunner::class)
 class EpgTest {
+    // La guía vive en memoria entre pruebas: si otra prueba (p. ej. En vivo) la dejó cargada o bajando, esta no leería
+    // la guía guardada de ejemplo. Se parte de cero.
+    private fun limpiarGuia() {
+        for ((n, v) in listOf("chans" to emptyList<Any>(), "loadedAt" to 0L, "refreshing" to false, "forced" to false, "matchOf" to null))
+            runCatching { Epg::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Epg, v) }
+    }
+
     @Test fun ahoraYSiguiente() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
+        limpiarGuia()
         // Cada día: programas a las 00, 06, 12 y 18 h, con el día y la hora en el título
         val grid = JSONObject()
         for (d in 1..7) grid.put(d.toString(), JSONArray().apply {

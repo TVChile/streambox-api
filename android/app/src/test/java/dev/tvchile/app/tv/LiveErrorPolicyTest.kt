@@ -35,4 +35,16 @@ class LiveErrorPolicyTest {
         assertEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(403)))
         assertNotEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(503))) // otros errores sí se reintentan
     }
+
+    // 1.9.181: mientras el canal no se ha visto, un 404 o un servidor que no existe no se reintentan (aviso al instante);
+    // un 503 sí; y ya visto, todo vuelve a reintentarse como siempre
+    @Test fun alArrancarNoInsisteConUnCanalMuerto() {
+        val p = LiveErrorPolicy().apply { startup = true }
+        assertEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(404)))
+        assertNotEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(503)))
+        assertEquals(1, p.getMinimumLoadableRetryCount(C.DATA_TYPE_MANIFEST))
+        org.junit.Assert.assertTrue(LiveErrorPolicy.definitive(IOException(java.net.UnknownHostException("x"))))
+        p.startup = false
+        assertNotEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(404)))
+    }
 }

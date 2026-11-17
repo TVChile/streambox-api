@@ -65,6 +65,44 @@ class LiveActivityTest {
         c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
     }
 
+    // 1.9.181 (pedido del usuario: «tarda en aparecer»): un canal sin respaldo cuyo servidor dice «no existe» (404)
+    // muestra el aviso de canal caído enseguida, y uno cuyo servidor no contesta nunca, a los 20 s como máximo
+    private fun caido(srv: (java.net.Socket) -> Unit): Long {
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val keep = java.util.Collections.synchronizedList(mutableListOf<java.net.Socket>())
+        Thread { try { while (true) { val s = server.accept(); keep.add(s); Thread { try { srv(s) } catch (_: Exception) {} }.start() } } catch (_: Exception) {} }.start()
+        try {
+            val ch = Api.Channel(11, "Once", "Nacionales", "http://127.0.0.1:${server.localPort}/muerto.m3u8", null)
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+            ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 11).putString("lastCh", Api.channelJson(ch)).commit()
+            SinRed.aplicar()
+            val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+            val a = c.get()
+            val loop = shadowOf(Looper.getMainLooper())
+            val err = a.findViewById<android.view.View>(dev.tvchile.app.R.id.loadErr)
+            var simulado = 0L
+            val until = System.currentTimeMillis() + 40_000
+            while (err.visibility != android.view.View.VISIBLE && System.currentTimeMillis() < until) {
+                loop.idleFor(java.time.Duration.ofMillis(250)); simulado += 250; Thread.sleep(30)
+            }
+            org.junit.Assert.assertEquals("no salió el aviso", android.view.View.VISIBLE, err.visibility)
+            org.junit.Assert.assertEquals(android.view.View.GONE, a.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility)
+            c.pause().stop().destroy(); loop.idle()
+            return simulado
+        } finally { server.close(); keep.forEach { try { it.close() } catch (_: Exception) {} } }
+    }
+
+    @Test fun canalMuertoAvisaEnseguida() {
+        val t = caido { s -> s.getOutputStream().write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); s.close() }
+        org.junit.Assert.assertTrue("tardó $t ms", t <= 6_000)
+    }
+
+    @Test fun canalQueNoContestaAvisaALos20s() {
+        val t = caido { s -> s.getInputStream().read(ByteArray(4096)); Thread.sleep(120_000) } // acepta y nunca responde
+        org.junit.Assert.assertTrue("tardó $t ms", t <= 22_000)
+    }
+
     // Reserva: se carga un canal en silencio y luego pasa a la pantalla (como al hacer zapping), y de nuevo otro
     @Test fun reservaPasaAPrincipal() {
         val a = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)
@@ -280,7 +318,15 @@ class LiveActivityTest {
 
     // Fuera de la app más de 1 min: al volver, el canal se recarga (pantalla de carga) en vez de seguir lo de antes
     @Test fun recargaAlVolver() {
-        val a = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)
+        // Un servidor que acepta y no contesta: el canal sigue «cargando» sin fallar (1.9.181: un enlace muerto ahora
+        // avisa enseguida, y aquí se prueba solo el volver a la app)
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val keep = java.util.Collections.synchronizedList(mutableListOf<java.net.Socket>())
+        Thread { try { while (true) keep.add(server.accept()) } catch (_: Exception) {} }.start()
+        try { recargaAlVolver(server.localPort) } finally { server.close(); keep.forEach { try { it.close() } catch (_: Exception) {} } }
+    }
+    private fun recargaAlVolver(port: Int) {
+        val a = Api.Channel(1, "A", "Nacionales", "http://127.0.0.1:$port/a.m3u8", null)
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 1).putString("lastCh", Api.channelJson(a)).commit()
         SinRed.aplicar()

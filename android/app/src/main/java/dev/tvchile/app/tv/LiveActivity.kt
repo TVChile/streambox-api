@@ -398,6 +398,23 @@ class LiveActivity : FragmentActivity() {
     private var alt = 0
     private var everReady = false // ¿el enlace actual ya llegó a verse? (si no, falló al arrancar: respaldo enseguida)
 
+    // Canal muerto (1.9.181, pedido del usuario 17-11: «tarda en aparecer… si un canal está muerto y sin respaldo debe
+    // ser claro que no funciona»): si un enlace normal (no Mega ni page:) no llega a verse en DEAD_MS, se da por caído:
+    // se pasa al respaldo si hay y, si no, sale el aviso. Antes un servidor que no contestaba podía tener la pantalla
+    // de carga más de un minuto (15 s de conexión por intento, varios intentos). 0 peticiones (al contrario: corta antes).
+    private val deadWatch: Runnable = Runnable {
+        val base = playing ?: return@Runnable
+        val c = cur ?: return@Runnable
+        if (everReady || isFinishing || Mega.isMega(c.url) || LiveResolve.isPage(c.url)) return@Runnable
+        // Con la app atrás no se declara caído (nadie lo ve; al volver se recarga o sigue): se espera otro plazo
+        if (stoppedAt > 0) { ui.postDelayed(deadWatch, DEAD_MS); return@Runnable }
+        if (main?.p?.playbackState == Player.STATE_READY) return@Runnable
+        main?.p?.stop()
+        if (failover()) return@Runnable
+        LiveFallback.forget(this, base)
+        showDown(base)
+    }
+
     // Pasa al siguiente enlace del canal que suena; false si no quedan
     private fun failover(): Boolean {
         val base = playing ?: return false
@@ -423,6 +440,7 @@ class LiveActivity : FragmentActivity() {
     private var previewListener: Player.Listener? = null
     private var previewFor: Int? = null
     private var previewSince = 0L
+    private val DEAD_MS = 20_000L // un enlace normal que no se ve en este tiempo se da por caído (1.9.181)
     private val PREVIEW_DELAY_MS = 7000L // cuánto tiene que quedarse el foco en un canal para ver la vista previa
     private val previewRun = object : Runnable {
         override fun run() {
@@ -596,7 +614,10 @@ class LiveActivity : FragmentActivity() {
                 // avisar (1.9.118): varios servidores fallan un momento y al reintentar funcionan
                 // Antes se suelta la reserva: si el servidor limita los canales abiertos a la vez desde la casa, que no le
                 // quite el lugar al que se está viendo
-                if (base != null && ch != null && !special && plainRetry(ch.id * 8 + alt, if (more) 1 else 2)) {
+                // Si el enlace todavía no se había visto (1.9.181): 1 solo reintento, y ninguno si el servidor dijo que no
+                // (404, 410…) o no existe: un canal muerto avisa enseguida en vez de quedarse cargando
+                val tries = if (!everReady) (if (LiveErrorPolicy.definitive(error)) 0 else 1) else if (more) 1 else 2
+                if (base != null && ch != null && !special && tries > 0 && plainRetry(ch.id * 8 + alt, tries)) {
                     val v = ch
                     dropStandby(); ui.removeCallbacks(zapPreRun)
                     ui.postDelayed({ if (cur === v && !isFinishing) play(base, fresh = true) }, 700); return
@@ -608,8 +629,10 @@ class LiveActivity : FragmentActivity() {
             }
             override fun onRenderedFirstFrame() { if (main?.p === p) { hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
             override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) policy.startup = false // ya se ve: los cortes se reintentan como siempre
                 if (main?.p !== p) return
                 if (state == Player.STATE_READY) {
+                    ui.removeCallbacks(deadWatch)
                     if (loadFor != null) { ui.removeCallbacks(loadFallback); ui.postDelayed(loadFallback, 2500) }
                     // Enlaces de respaldo: este funcionó (si es un respaldo, se recuerda 3 h para entrar directo a él)
                     if (!everReady) { everReady = true; val b0 = playing; val c0 = cur; if (b0 != null && c0 != null) LiveFallback.worked(this@LiveActivity, b0, alt, c0.url) }
@@ -663,6 +686,8 @@ class LiveActivity : FragmentActivity() {
     // mismo canal (reintento) sigue con el mismo enlace; si no, el respaldo que funcionó hace poco o el principal
     private fun play(base: Api.Channel, fresh: Boolean = false, altIdx: Int? = null) {
         val again = playing === base
+        // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
+        if (!again || altIdx != null) ui.removeCallbacks(deadWatch)
         playing = base
         if (!again && loadFor != base.id) showLoadCard(base) // pantalla de carga (no en los reintentos del mismo canal)
         if (!again || altIdx != null) megaRetries.clear()
@@ -709,6 +734,7 @@ class LiveActivity : FragmentActivity() {
             warmFor = if (sb.src.warm) ch.id else null
             pagePost = if (alt == 0) sb.src.post?.let { ch.id to it } else null // un respaldo page: no pisa el guardado del principal
             zapPreloadLater(1500) // zapping: ya se carga el próximo (por si no llega el aviso de "listo")
+            if (np.playbackState != Player.STATE_READY) ui.postDelayed(deadWatch, DEAD_MS) // la reserva aún no estaba lista
             refreshRows()
             return
         }
@@ -717,7 +743,11 @@ class LiveActivity : FragmentActivity() {
         b.gain.setChannel(ch.volume) // volumen del canal (el de /tv)
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) maybeRefreshPage(ch) // si quedó viejo, se refresca por detrás
         val plain = !Mega.isMega(ch.url) && !LiveResolve.isPage(ch.url)
-        if (plain) { start(b, Src(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)); refreshRows(); return }
+        if (plain) {
+            start(b, Src(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null))
+            if (!again || altIdx != null) ui.postDelayed(deadWatch, DEAD_MS)
+            refreshRows(); return
+        }
         // Mega / page: el enlace se saca aquí, en el equipo: mientras, se calla el canal anterior
         val needsExtract = Mega.isMega(ch.url) || fresh || ch.resolved == null
         // Sin el aviso «Conectando con …» (1.9.164, pedido del usuario: tapaba el logo de la pantalla de carga, que ya es la carga)
@@ -841,6 +871,7 @@ class LiveActivity : FragmentActivity() {
     private fun start(b: Built, src: Src, play: Boolean = true) {
         b.http.setUserAgent(src.ua).setDefaultRequestProperties(src.hdr)
         b.policy.failFast = src.token // solo Mega se rinde al instante ante un 403 (token vencido)
+        b.policy.startup = true // hasta que se vea, un canal muerto no se reintenta una y otra vez (1.9.181)
         // La calidad la maneja el reproductor solo (ABR, estimación inicial baja): arranca bajo y sube a la mejor
         // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
@@ -1074,6 +1105,7 @@ class LiveActivity : FragmentActivity() {
     // quiere). Sobre el fondo de la carga (imagen del programa oscurecida), el logo blanco tenue y el mensaje. Se quita al
     // cambiar de canal (vuelve la pantalla de carga normal) o si el canal llega a verse.
     private fun showDown(ch: Api.Channel?) {
+        ui.removeCallbacks(deadWatch)
         findViewById<TextView>(R.id.liveStatus).visibility = View.GONE
         val c = ch ?: return
         ui.removeCallbacks(loadFallback)
@@ -1084,7 +1116,7 @@ class LiveActivity : FragmentActivity() {
         val logo = findViewById<ImageView>(R.id.errLogo); val name = findViewById<TextView>(R.id.errName)
         if (c.whiteLogo != null) { logo.visibility = View.VISIBLE; name.visibility = View.GONE; WhiteLogos.show(logo, c) }
         else { WhiteLogos.clear(logo); logo.visibility = View.GONE; name.text = c.name; name.visibility = View.VISIBLE }
-        findViewById<TextView>(R.id.errText).text = "${c.name} no está transmitiendo en este momento.\nVuelve a intentarlo en unos minutos."
+        findViewById<TextView>(R.id.errText).text = "${c.name} no está funcionando en este momento.\nPrueba con otro canal o vuelve más tarde."
         findViewById<View>(R.id.loadErr).visibility = View.VISIBLE
         findViewById<TextView>(R.id.loadNum).apply { val n = all.indexOfFirst { it.id == c.id } + 1; if (n > 0) { text = n.toString(); visibility = View.VISIBLE } else visibility = View.GONE }
         loadCard.animate().cancel(); loadCard.alpha = 1f; loadCard.visibility = View.VISIBLE

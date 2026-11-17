@@ -31,17 +31,20 @@
         </FrameLayout>
         <!-- Canal caído (1.9.180, demo «A» elegida por el usuario 17-11): sobre el mismo fondo de la carga, el logo tenue al
              centro y debajo un mensaje claro. Sin abrir la guía; se cambia de canal como siempre -->
+        <!-- Canal caído (1.9.180, demo «A»; 1.9.181, pedido del usuario 17-11: «se ve como muy chico»): letras más
+             grandes (título 46 sp, antes 30; texto 26 sp, antes 18) y el texto más claro, que se lea de lejos -->
         <LinearLayout android:id="@+id/loadErr" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_gravity="center" android:orientation="vertical" android:gravity="center_horizontal" android:visibility="gone">
-            <ImageView android:id="@+id/errLogo" android:layout_width="wrap_content" android:layout_height="115dp" android:alpha="0.5"
+            <ImageView android:id="@+id/errLogo" android:layout_width="wrap_content" android:layout_height="125dp" android:alpha="0.55"
                 android:adjustViewBounds="true" android:scaleType="fitCenter" android:maxWidth="560dp" android:contentDescription="@null"/>
-            <TextView android:id="@+id/errName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:alpha="0.5"
-                android:textColor="#FFFFFF" android:textSize="34sp" android:textStyle="bold" android:visibility="gone"/>
-            <TextView android:id="@+id/errTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="28dp"
-                android:text="Señal temporalmente caída" android:textColor="#FFFFFF" android:textSize="30sp" android:fontFamily="sans-serif-medium"/>
-            <TextView android:id="@+id/errText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="11dp"
-                android:maxWidth="590dp" android:gravity="center" android:lineSpacingMultiplier="1.15"
-                android:textColor="#C8C8CC" android:textSize="18sp"/>
+            <TextView android:id="@+id/errName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:alpha="0.55"
+                android:textColor="#FFFFFF" android:textSize="40sp" android:textStyle="bold" android:visibility="gone"/>
+            <TextView android:id="@+id/errTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="30dp"
+                android:text="Señal temporalmente caída" android:textColor="#FFFFFF" android:textSize="46sp" android:textStyle="bold"
+                android:shadowColor="#CC000000" android:shadowRadius="16"/>
+            <TextView android:id="@+id/errText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp"
+                android:maxWidth="900dp" android:gravity="center" android:lineSpacingMultiplier="1.15"
+                android:textColor="#E6E6EA" android:textSize="26sp" android:shadowColor="#CC000000" android:shadowRadius="12"/>
         </LinearLayout>
         <!-- Número del canal arriba a la izquierda (1.9.172, demo «K» elegida por el usuario 16-11): igual que el que sale
              al marcar un número con el control (mismo recuadro, letra y lugar), así al marcar no salta -->
