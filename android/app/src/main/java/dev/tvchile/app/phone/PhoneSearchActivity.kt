@@ -50,6 +50,9 @@ class PhoneSearchActivity : ComponentActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         query.requestFocus()
+        // Buscar con la voz (1.9.180)
+        val voice = dev.tvchile.app.VoiceSearch(this, query)
+        findViewById<View>(R.id.mic).setOnClickListener { voice.start() }
         lifecycleScope.launch { Api.ensureConfig(this@PhoneSearchActivity); if (query.text.isNullOrBlank()) suggest() }
     }
 

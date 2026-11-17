@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Micrófono negro sobre el botón blanco cuando está enfocado; blanco el resto del tiempo -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true" android:color="#000000"/>
+    <item android:color="#E6E8EC"/>
+</selector>

@@ -49,7 +49,16 @@ class SearchActivity : FragmentActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         q.requestFocus()
+        // Buscar con la voz (1.9.180): el botón del micrófono, y también la tecla de búsqueda/voz del control si llega a la app
+        voice = dev.tvchile.app.VoiceSearch(this, q)
+        findViewById<android.view.View>(R.id.mic).setOnClickListener { voice.start() }
         lifecycleScope.launch { Api.ensureConfig(this@SearchActivity); if (q.text.isNullOrBlank()) suggest() }
+    }
+    private lateinit var voice: dev.tvchile.app.VoiceSearch
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_SEARCH || keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) { voice.start(); return true }
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun show(cards: List<Card>) {

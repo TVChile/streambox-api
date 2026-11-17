@@ -14,6 +14,10 @@
                 android:background="@null" android:hint="Buscar película o serie" android:textColorHint="#B8B8C2" android:textColor="#FFFFFF" android:textSize="17sp"
                 android:inputType="text" android:imeOptions="actionSearch" android:maxLines="1" android:singleLine="true"/>
         </LinearLayout>
+        <!-- Buscar con la voz (1.9.180, pedido del usuario 17-11) -->
+        <ImageButton android:id="@+id/mic" android:layout_width="50dp" android:layout_height="50dp" android:layout_marginStart="8dp"
+            android:background="@drawable/pm_mic_btn" android:src="@drawable/ic_mic" android:tint="@color/pm_mic_tint" android:padding="12dp"
+            android:scaleType="fitCenter" android:contentDescription="Buscar con la voz"/>
     </LinearLayout>
     <TextView android:id="@+id/hint" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:paddingHorizontal="16dp" android:paddingTop="14dp" android:paddingBottom="4dp"
