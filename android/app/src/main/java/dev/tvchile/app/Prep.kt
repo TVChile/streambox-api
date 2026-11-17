@@ -184,6 +184,20 @@ object Prep {
         }, "preparar-video").start()
     }
 
+    // 1.9.192: ninguna fuente gratis lo tuvo al prepararlo: se avisa a la API (las que dijeron «no lo tengo»), así los
+    // demás equipos no las vuelven a probar (`/seen`, como al reproducir). 1 pedido, solo cuando falla todo
+    private fun reportMiss(ctx: Context, req: JSONObject, item: String) {
+        val miss = SourceMemory.skipped(ctx, item)
+        if (miss.isEmpty()) return
+        runCatching {
+            val ep = if (req.has("season")) "/${req.getInt("season")}/${req.getInt("episode")}" else ""
+            val key = req.optString("key").takeIf { it.isNotEmpty() }?.let { "key=" + enc(it) + "&" } ?: ""
+            val c = URL("${req.getString("api").trimEnd('/')}/v1${req.getString("path")}/seen$ep?${key}miss=" + enc(miss.joinToString(","))).openConnection() as HttpURLConnection
+            c.connectTimeout = 8000; c.readTimeout = 8000
+            c.inputStream.use { it.readBytes() }
+        }
+    }
+
     private fun run(ctx: Context, req: JSONObject, item: String) {
         // 1.9.190: con plan guardado, la carrera parte ya, sin preguntar a la API
         fromPlan(ctx, item, req.optString("path"))?.let { win ->
@@ -213,7 +227,7 @@ object Prep {
         entries.add(r)
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
         val pref = SourceMemory.preferred(ctx, req.optString("path"))
-        val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS) ?: run { missed[item] = SystemClock.elapsedRealtime(); return }
+        val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS) ?: run { missed[item] = SystemClock.elapsedRealtime(); reportMiss(ctx, req, item); return }
         savePlan(ctx, item, r) // solo si alguna opción sirvió (1.9.191: un título solo de Nuve+ no deja un plan inútil)
         ready[item] = win
         Log.i(TAG, "listo $item: ${win.source}")
@@ -260,6 +274,7 @@ object Prep {
             } catch (_: NetMirror.NotFound) { SourceMemory.notHave(ctx, item, "netmirror"); null }
         }
         e.optJSONObject("gnula")?.let { gn ->
+            dev.tvchile.app.tv.LiveSearch.rememberGnula(ctx, gn.optString("base")) // la búsqueda en vivo usa el mismo dominio
             return try {
                 val v = Gnula.resolve(gn)
                 probe(v.url, v.headers, v.ua)?.let { Ready(it, true, v.headers, v.ua, source, sourceId, null) }

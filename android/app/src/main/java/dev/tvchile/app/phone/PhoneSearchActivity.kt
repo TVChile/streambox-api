@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import dev.tvchile.app.R
 import dev.tvchile.app.tv.Api
+import dev.tvchile.app.tv.LiveSearch
 import dev.tvchile.app.tv.SearchActivity
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -53,7 +54,7 @@ class PhoneSearchActivity : ComponentActivity() {
         // Buscar con la voz (1.9.180)
         val voice = dev.tvchile.app.VoiceSearch(this, query)
         findViewById<View>(R.id.mic).setOnClickListener { voice.start() }
-        lifecycleScope.launch { Api.ensureConfig(this@PhoneSearchActivity); if (query.text.isNullOrBlank()) suggest() }
+        lifecycleScope.launch { Api.ensureConfig(this@PhoneSearchActivity); LiveSearch.preconnect(this@PhoneSearchActivity); if (query.text.isNullOrBlank()) suggest() }
     }
 
     private fun show(cards: List<Card>) {
@@ -75,11 +76,15 @@ class PhoneSearchActivity : ComponentActivity() {
         job?.cancel()
         if (q.trim().length < 2) { suggest(); return }
         job = lifecycleScope.launch {
-            delay(350)
+            delay(250)
             Api.ensureConfig(this@PhoneSearchActivity)
-            val found = try { Api.search(q) } catch (e: Exception) { emptyList() }
-            show(found.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) })
-            hint.text = if (found.isEmpty()) "Sin resultados para «${q.trim()}»" else "Resultados para «${q.trim()}»"
+            // 1.9.192: API + fuentes a la vez, mostrando cada parte apenas llega (LiveSearch)
+            hint.text = "Buscando «${q.trim()}»…"
+            var shown = -1
+            LiveSearch.search(this@PhoneSearchActivity, q) { found, done ->
+                if (found.size != shown) { show(found.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }); shown = found.size }
+                hint.text = if (found.isEmpty()) (if (done) "Sin resultados para «${q.trim()}»" else "Buscando «${q.trim()}»…") else "Resultados para «${q.trim()}»"
+            }
         }
     }
 }

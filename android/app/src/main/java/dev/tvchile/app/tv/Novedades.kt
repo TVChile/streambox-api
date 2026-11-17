@@ -1,0 +1,75 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+// Novedades del día en el inicio (1.9.192, pedido del usuario 17-11: «no se muestra todo el catálogo que sí hay
+// fuentes que tienen»). La portada de GnulaHD trae «Novedades · Películas» y «Novedades · Series», cada una con la
+// marca LAT de lo que tiene audio latino. La app la lee desde el equipo (a Cloudflare no le muestra el sitio) como
+// mucho 1 vez por hora (~70 KB comprimidos), identifica cada título con la API (`/v1/resolve`, una vez para todos los
+// equipos) y suma dos filas al inicio: «Películas nuevas» y «Series nuevas» (el inicio no nombra fuentes). Se guarda
+// en el equipo (filesDir/novedades.json): al abrir sale al instante; vale 24 h si no se puede renovar.
+object Novedades {
+    private const val FILE = "novedades.json"
+    private const val FRESH_MS = 3600_000L
+    private const val KEEP_MS = 24 * 3600_000L
+    private const val PER_ROW = 20
+    private val SECTIONS = listOf("Novedades · Películas" to ("Películas nuevas" to "movie"), "Novedades · Series" to ("Series nuevas" to "series"))
+    @Volatile private var mem: Pair<Long, List<Api.Row>>? = null
+
+    /** Lo guardado (memoria o equipo), sin pedir nada. */
+    fun cached(ctx: Context): List<Api.Row> {
+        mem?.let { if (System.currentTimeMillis() - it.first < KEEP_MS) return it.second }
+        return runCatching {
+            val j = JSONObject(java.io.File(ctx.filesDir, FILE).readText())
+            val t = j.optLong("t")
+            if (System.currentTimeMillis() - t > KEEP_MS) return emptyList()
+            parse(j.optJSONArray("rows")).also { mem = t to it }
+        }.getOrDefault(emptyList())
+    }
+
+    /** Si lo guardado tiene más de 1 h, se renueva (null si no hacía falta o falló). */
+    suspend fun refresh(ctx: Context): List<Api.Row>? = withContext(Dispatchers.IO) {
+        val f = java.io.File(ctx.filesDir, FILE)
+        val at = mem?.first ?: runCatching { JSONObject(f.readText()).optLong("t") }.getOrDefault(0L)
+        if (System.currentTimeMillis() - at < FRESH_MS) return@withContext null
+        val html = runCatching { LiveSearch.fetch(LiveSearch.gnulaBase(ctx) + "/", 10000) }.getOrNull() ?: return@withContext null
+        val rows = ArrayList<Api.Row>()
+        for ((head, row) in SECTIONS) {
+            val start = html.indexOf(">$head<").takeIf { it >= 0 } ?: continue
+            val end = html.indexOf("<h2", start + head.length).let { if (it < 0) html.length else it }
+            val found = LiveSearch.cards(html.substring(start, end), type = row.second).distinctBy { it.name + it.year }.take(PER_ROW)
+            val items = found.chunked(12).flatMap { runCatching { LiveSearch.resolve(it) }.getOrDefault(emptyList()) }.distinctBy { it.id }
+            if (items.size >= 3) rows.add(Api.Row(row.first, items, row.second, "novedades~${row.second}"))
+        }
+        if (rows.isEmpty()) return@withContext null
+        val now = System.currentTimeMillis()
+        mem = now to rows
+        runCatching { f.writeText(JSONObject().put("t", now).put("rows", toJson(rows)).toString()) }
+        rows
+    }
+
+    /** Las filas del inicio con las novedades después de «Destacados» (o al principio), sin repetir filas. */
+    fun merge(home: List<Api.Row>, nov: List<Api.Row>): List<Api.Row> {
+        if (nov.isEmpty()) return home
+        val base = home.filter { !it.id.startsWith("novedades~") }
+        val at = if (base.firstOrNull()?.title == "Destacados") 1 else 0
+        return base.take(at) + nov + base.drop(at)
+    }
+
+    private fun toJson(rows: List<Api.Row>) = JSONArray().apply {
+        rows.forEach { r ->
+            put(JSONObject().put("title", r.title).put("type", r.type).put("id", r.id).put("items", JSONArray().apply {
+                r.items.forEach { i -> put(JSONObject().put("id", i.id).put("type", i.type).put("title", i.title).put("year", i.year ?: 0).put("poster", i.poster ?: "")) }
+            }))
+        }
+    }
+
+    private fun parse(a: JSONArray?): List<Api.Row> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
+        val o = a!!.optJSONObject(i) ?: return@mapNotNull null
+        Api.Row(o.optString("title"), Api.items(o.optJSONArray("items")), o.optString("type"), o.optString("id"))
+    }
+}

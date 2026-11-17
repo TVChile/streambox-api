@@ -8,5 +8,6 @@ object SinRed {
         for ((name, v) in listOf("base" to "http://127.0.0.1:9", "key" to "prueba")) {
             Api::class.java.getDeclaredField(name).apply { isAccessible = true }.set(Api, v)
         }
+        LiveSearch.offline = true // la búsqueda en vivo y las novedades tampoco salen a internet (1.9.192)
     }
 }

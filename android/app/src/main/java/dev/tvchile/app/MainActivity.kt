@@ -19,6 +19,7 @@ import dev.tvchile.app.tv.Api
 import dev.tvchile.app.tv.CatalogUi
 import dev.tvchile.app.tv.ContinueWatching
 import dev.tvchile.app.tv.PlayLauncher
+import dev.tvchile.app.tv.Novedades
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -87,12 +88,15 @@ class MainActivity : ComponentActivity() {
             // 1.9.189: lo primero de «Continuar viendo» queda preparado de fondo (al tocarlo parte al instante)
             ContinueWatching.load(this@MainActivity).firstOrNull()?.let { PlayLauncher.prepareQuick(this@MainActivity, it.optString("type"), it.optString("id")) }
             // Al instante lo guardado en el equipo; lo nuevo lo reemplaza en silencio (solo si cambió)
-            Api.homeCached(this@MainActivity)?.let { home = it; render() }
+            val nov0 = Novedades.cached(this@MainActivity) // 1.9.192: novedades del día (Novedades.kt), al instante lo guardado
+            Api.homeCached(this@MainActivity)?.let { home = Novedades.merge(it, nov0); render() }
             loading.visibility = if (home.isEmpty()) View.VISIBLE else View.GONE
             if (!Api.homeFresh()) {
-                val fresh = try { Api.home(20, this@MainActivity) } catch (e: Exception) { emptyList() }
+                val fresh = try { Api.home(20, this@MainActivity) } catch (e: Exception) { emptyList() }.let { Novedades.merge(it, nov0) }
                 if (fresh.isNotEmpty() && fresh != home) { home = fresh; render() }
             }
+            // Las novedades se renuevan como mucho cada 1 h; solo se redibuja si cambiaron
+            Novedades.refresh(this@MainActivity)?.takeIf { it != nov0 && home.isNotEmpty() }?.let { home = Novedades.merge(home, it); render() }
             loading.visibility = View.GONE
             empty.visibility = if (home.isEmpty()) View.VISIBLE else View.GONE
             if (home.isEmpty()) empty.text = "No se pudo cargar. Revisa tu internet y vuelve a entrar."

@@ -52,7 +52,7 @@ class SearchActivity : FragmentActivity() {
         // Buscar con la voz (1.9.180): el botón del micrófono, y también la tecla de búsqueda/voz del control si llega a la app
         voice = dev.tvchile.app.VoiceSearch(this, q)
         findViewById<android.view.View>(R.id.mic).setOnClickListener { voice.start() }
-        lifecycleScope.launch { Api.ensureConfig(this@SearchActivity); if (q.text.isNullOrBlank()) suggest() }
+        lifecycleScope.launch { Api.ensureConfig(this@SearchActivity); LiveSearch.preconnect(this@SearchActivity); if (q.text.isNullOrBlank()) suggest() }
     }
     private lateinit var voice: dev.tvchile.app.VoiceSearch
 
@@ -80,12 +80,16 @@ class SearchActivity : FragmentActivity() {
         job?.cancel()
         if (query.trim().length < 2) { suggest(); return }
         job = lifecycleScope.launch {
-            delay(350)
+            delay(250)
             Api.ensureConfig(this@SearchActivity)
-            val found = try { Api.search(query) } catch (e: Exception) { emptyList() }
-            val cards = found.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }
-            show(cards)
-            hint.text = if (cards.isEmpty()) "Sin resultados para «${query.trim()}»" else "Resultados para «${query.trim()}»"
+            // 1.9.192: API + fuentes a la vez, mostrando cada parte apenas llega (LiveSearch)
+            hint.text = "Buscando «${query.trim()}»…"
+            var shown = -1
+            LiveSearch.search(this@SearchActivity, query) { found, done ->
+                val cards = found.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }
+                if (cards.size != shown || done) { if (cards.size != shown) show(cards); shown = cards.size }
+                hint.text = if (cards.isEmpty()) (if (done) "Sin resultados para «${query.trim()}»" else "Buscando «${query.trim()}»…") else "Resultados para «${query.trim()}»"
+            }
         }
     }
 

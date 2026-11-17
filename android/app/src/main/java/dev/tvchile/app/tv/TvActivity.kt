@@ -150,11 +150,14 @@ class TvActivity : FragmentActivity() {
         lifecycleScope.launch {
             Api.ensureConfig(this@TvActivity)
             // Al instante lo guardado en el equipo; lo nuevo lo reemplaza en silencio (solo si cambió)
-            Api.homeCached(this@TvActivity)?.let { home = it; render() }
+            val nov0 = Novedades.cached(this@TvActivity) // 1.9.192: novedades del día (Novedades.kt), al instante lo guardado
+            Api.homeCached(this@TvActivity)?.let { home = Novedades.merge(it, nov0); render() }
             if (!Api.homeFresh()) {
-                val fresh = try { Api.home(20, this@TvActivity) } catch (e: Exception) { emptyList() }
+                val fresh = try { Api.home(20, this@TvActivity) } catch (e: Exception) { emptyList() }.let { Novedades.merge(it, nov0) }
                 if (fresh.isNotEmpty() && fresh != home) { home = fresh; render() }
             }
+            // Las novedades se renuevan como mucho cada 1 h; solo se redibuja si cambiaron
+            Novedades.refresh(this@TvActivity)?.takeIf { it != nov0 && home.isNotEmpty() }?.let { home = Novedades.merge(home, it); render() }
             if (home.isEmpty()) {
                 adapter.submit(emptyList())
                 Toast.makeText(this@TvActivity, "No se pudo cargar el catálogo. Revisa tu internet.", Toast.LENGTH_LONG).show()

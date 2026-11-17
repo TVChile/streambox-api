@@ -315,6 +315,38 @@ object NetMirror {
         return null
     }
 
+    // ---------- Búsqueda en vivo (1.9.192): qué tiene NetMirror (Netflix y Prime) en latino AHORA ----------
+    // search.php (~0,5 KB) + post.php de los primeros resultados (año, tipo e idiomas). Solo lo que trae español
+    // ("spa"; en Netflix es el latino). Sin pase: no se pide video. ~3 pedidos por espejo, desde el equipo.
+    data class Found(val name: String, val year: Int?, val type: String)
+
+    fun searchLatino(q: String, max: Int = 3): List<Found> {
+        if (System.currentTimeMillis() < (prefs?.getLong("blockedUntil", 0L) ?: 0L)) return emptyList()
+        val apiBase = resolveApiUrl()
+        val out = java.util.Collections.synchronizedList(ArrayList<Found>())
+        val threads = OTTS.map { ott ->
+            Thread {
+                runCatching {
+                    val found = JSONObject(apiCall(apiBase, "/newtv/search.php?s=${enc(q)}", ott = ott)).optJSONArray("searchResult") ?: return@runCatching
+                    val ids = (0 until minOf(found.length(), max)).mapNotNull { found.optJSONObject(it)?.optString("id")?.takeIf { s -> s.isNotEmpty() } }
+                    ids.map { id ->
+                        Thread {
+                            runCatching {
+                                val post = JSONObject(apiCall(apiBase, "/newtv/post.php?id=$id", mapOf("Lastep" to "", "Usertoken" to ""), ott))
+                                val langs = post.optString("lang")
+                                if (!Regex("'s':\\s*'(spa|es|es-419)'", RegexOption.IGNORE_CASE).containsMatchIn(langs)) return@runCatching // «European Spanish» (eu_spa) no cuenta
+                                val name = post.optString("title").ifEmpty { return@runCatching }
+                                out.add(Found(name, post.optString("year").toIntOrNull(), if (post.optString("type") == "t") "series" else "movie"))
+                            }
+                        }.also { it.start() }
+                    }.forEach { it.join(6000) }
+                }
+            }.also { it.start() }
+        }
+        threads.forEach { it.join(8000) }
+        return out.toList().distinctBy { it.name.lowercase() + it.year }
+    }
+
     private fun apiCall(apiBase: String, path: String, extraHeaders: Map<String, String> = emptyMap(), ott: String = "nf"): String {
         val (code, body) = http(apiBase + path, newTvHeaders(extraHeaders, ott))
         if (code != 200) throw IOException("NetMirror HTTP $code")

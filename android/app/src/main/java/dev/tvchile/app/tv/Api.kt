@@ -335,7 +335,7 @@ object Api {
     // Texto de un campo; vacío o "null" (JSON null leído como texto) = no hay
     private fun text(o: JSONObject, k: String): String? = if (o.isNull(k)) null else o.optString(k).takeIf { it.isNotBlank() && it != "null" }
 
-    private fun items(arr: JSONArray?): List<Item> {
+    internal fun items(arr: JSONArray?): List<Item> {
         if (arr == null) return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
