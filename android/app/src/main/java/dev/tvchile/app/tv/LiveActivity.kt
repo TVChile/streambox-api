@@ -193,7 +193,9 @@ class LiveActivity : FragmentActivity() {
         lifecycleScope.launch {
             Api.ensureConfig(this@LiveActivity)
             all = try { Api.live(this@LiveActivity) } catch (e: Exception) { emptyList() }
-            WhiteLogos.preload(this@LiveActivity, all) // logos blancos: guardados en el equipo, se bajan solo si faltan
+            // logos blancos: guardados en el equipo, se bajan solo si faltan. Al terminar, si la pantalla de carga sigue
+            // sin logo (no estaba guardado o falló al abrir), se pone (1.9.177)
+            WhiteLogos.preload(this@LiveActivity, all) { refreshLoadCard() }
             // logos de todos los canales e imágenes del recuadro de arriba: cuando el canal ya se ve (afterStart)
             afterStart("logos") { LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO); prefetchHeroArt() }
             // Nombres de los servidores de los canales (~15) resueltos por adelantado (1.9.163): el primer canal de cada
@@ -899,11 +901,41 @@ class LiveActivity : FragmentActivity() {
     private fun paintLoadArt(ch: Api.Channel) {
         val art = findViewById<ImageView>(R.id.loadArt)
         // Ya preparado en segundo plano (prepareLoadCards): aquí solo se pone; si justo no está, se hace al momento (~1 ms)
-        val bmp = loadArtUrls(ch).firstNotNullOfOrNull { u -> loadBlur.get(u) ?: EpgArt.tiny(u)?.let { blurDark(it) }?.also { loadBlur.put(u, it) } }
-        if (bmp != null) { art.background = null; art.setImageBitmap(bmp) }
+        val urls = loadArtUrls(ch)
+        val bmp = urls.firstNotNullOfOrNull { u -> loadBlur.get(u) ?: EpgArt.tiny(u)?.let { blurDark(it) }?.also { loadBlur.put(u, it) } }
+            ?: loadSnapshot(ch) // 1.9.177: el fondo que tuvo este canal la última vez (al abrir la app, sin guía ni imágenes aún)
+        if (bmp != null) { art.background = null; art.setImageBitmap(bmp); saveSnapshot(ch, bmp) }
         else {
             art.setImageDrawable(null)
             art.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(darken(colorFor(ch)), 0xFF000000.toInt()))
+        }
+        // 1.9.177 (pedido del usuario con foto: al abrir salía solo el fondo de color): si la imagen aún no está en el
+        // equipo se pide YA, primera en la cola (antes esperaba a que el canal se viera), y al llegar se repinta
+        // (la del programa es la preferida: si se puso la de fondo o la guardada, igual se pide la del programa)
+        val want = urls.firstOrNull { loadBlur.get(it) == null } ?: return
+        if (urls.indexOf(want) > 0 && loadBlur.get(urls[0]) != null) return
+        if (loadAsked.add(want)) EpgArt.fetchNow(want) { if (loadFor == ch.id && !isFinishing) paintLoadArt(playing ?: ch) }
+    }
+    private val loadAsked = HashSet<String>() // cada imagen se pide de urgencia una sola vez (sin vueltas si falla)
+
+    // Fondo de la pantalla de carga del último canal, guardado en el equipo (150x84, ~10 KB): al abrir la app sale al
+    // instante aunque la guía todavía no se lea o la imagen del programa haya cambiado de dirección
+    private var snapSaved: android.graphics.Bitmap? = null
+    private fun loadSnapshot(ch: Api.Channel): android.graphics.Bitmap? {
+        if (prefs.getInt("loadSnapId", -1) != ch.id) return null
+        return runCatching { android.graphics.BitmapFactory.decodeFile(java.io.File(filesDir, "loadcard.png").path) }.getOrNull()
+    }
+    private fun saveSnapshot(ch: Api.Channel, bmp: android.graphics.Bitmap) {
+        if (snapSaved === bmp || ch.id != playing?.id) return
+        snapSaved = bmp
+        val f = java.io.File(filesDir, "loadcard.png")
+        LowPriority.single.execute {
+            runCatching {
+                val tmp = java.io.File(filesDir, "loadcard.tmp")
+                tmp.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                tmp.renameTo(f)
+                prefs.edit().putInt("loadSnapId", ch.id).apply()
+            }
         }
     }
 
@@ -1039,6 +1071,16 @@ class LiveActivity : FragmentActivity() {
             }
             start()
         }
+    }
+
+    // La pantalla de carga sigue a la vista: vuelve a poner el logo y el fondo (por si llegaron después de mostrarla)
+    private fun refreshLoadCard() {
+        val id = loadFor ?: return
+        if (loadCard.visibility != View.VISIBLE || isFinishing) return
+        val ch = all.firstOrNull { it.id == id } ?: playing?.takeIf { it.id == id } ?: return
+        if (ch.whiteLogo != null) findViewById<ImageView>(R.id.loadLogo).let { if (it.drawable == null) WhiteLogos.show(it, ch) }
+        paintLoadArt(ch)
+        findViewById<TextView>(R.id.loadNum).apply { val n = all.indexOfFirst { it.id == id } + 1; if (n > 0) { text = n.toString(); visibility = View.VISIBLE } }
     }
 
     private fun hideLoadCard(failed: Boolean = false) {

@@ -57,7 +57,7 @@ object WhiteLogos {
 
     // Al llegar la lista de canales: deja en memoria los guardados, baja los que falten y borra los de canales que ya
     // no tienen logo blanco (solo de canales que vinieron en la lista: si la lista no llegó, no se toca nada).
-    fun preload(ctx: Context, channels: List<Api.Channel>) {
+    fun preload(ctx: Context, channels: List<Api.Channel>, done: (() -> Unit)? = null) {
         if (channels.isEmpty()) return
         val app = ctx.applicationContext
         io.execute {
@@ -65,6 +65,7 @@ object WhiteLogos {
             val without = channels.filter { it.whiteLogo == null }.map { "${it.id}_" }
             d.listFiles()?.forEach { f -> if (without.any { f.name.startsWith(it) }) { forget(f.name); f.delete() } }
             channels.filter { it.whiteLogo != null }.forEach { fetch(app, it) }
+            done?.let { main.post(it) }
         }
     }
 

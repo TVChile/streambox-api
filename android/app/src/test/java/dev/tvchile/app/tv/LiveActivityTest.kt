@@ -34,6 +34,21 @@ class LiveActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    // 1.9.177 (foto del usuario: al abrir salía solo el fondo de color): la pantalla de carga del último canal sale al
+    // instante con el fondo que tuvo la vez anterior (guardado en el equipo), aunque todavía no haya guía ni imágenes
+    @Test fun cargaConFondoGuardado() {
+        val ch = Api.Channel(7, "Siete", "Nacionales", "https://example.com/7.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val bmp = android.graphics.Bitmap.createBitmap(150, 84, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF336699.toInt()) }
+        java.io.File(ctx.filesDir, "loadcard.png").outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 7).putString("lastCh", Api.channelJson(ch)).putInt("loadSnapId", 7).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val art = c.get().findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.loadArt)
+        org.junit.Assert.assertNotNull("sin el fondo guardado", art.drawable)
+        c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
+    }
+
     // Reserva: se carga un canal en silencio y luego pasa a la pantalla (como al hacer zapping), y de nuevo otro
     @Test fun reservaPasaAPrincipal() {
         val a = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)
