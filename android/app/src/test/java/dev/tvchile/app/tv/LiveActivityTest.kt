@@ -165,6 +165,28 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 1.9.187: con la franja del canal a la vista, Atrás la cierra (y no avisa para salir)
+    @Test fun atrasCierraLaFranja() {
+        val ch = Api.Channel(3, "Tres", "Nacionales", "https://example.com/3.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 3).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        LiveActivity::class.java.declaredMethods.first { it.name == "showZap" && it.parameterCount == 3 }.apply { isAccessible = true }.invoke(act, null, ch, true)
+        loop.idleFor(java.time.Duration.ofMillis(600))
+        val zap = act.findViewById<android.view.View>(dev.tvchile.app.R.id.zap)
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, zap.visibility)
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK))
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK))
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertEquals("la franja sigue a la vista", android.view.View.GONE, zap.visibility)
+        org.junit.Assert.assertEquals(0L, LiveActivity::class.java.getDeclaredField("backAt").apply { isAccessible = true }.get(act))
+        assertFalse(act.isFinishing)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     // 1.9.183: el reloj sale como se eligió en Configuración (escondido, o más grande y transparente)
     @Test fun relojAGusto() {
         val ch = Api.Channel(5, "Cinco", "Nacionales", "https://example.com/5.m3u8", null)

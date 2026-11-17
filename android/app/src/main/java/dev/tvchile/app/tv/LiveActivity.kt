@@ -1705,7 +1705,11 @@ class LiveActivity : FragmentActivity() {
         // app. Con los recientes abiertos (overlay), Atrás los cierra (más abajo, como antes)
         if (k == KeyEvent.KEYCODE_BACK && !overlay) {
             if (e.action == KeyEvent.ACTION_UP) {
-                if (guide.visibility == View.VISIBLE && playing != null) showGuide(false) else backToExit()
+                // 1.9.187 (pedido del usuario con foto): con la franja del canal a la vista, Atrás la cierra primero
+                val z = findViewById<View>(R.id.zap)
+                if (guide.visibility == View.VISIBLE && playing != null) showGuide(false)
+                else if (z.visibility == View.VISIBLE && z.alpha > 0.05f) { ui.removeCallbacks(hideZap); hideZap.run() }
+                else backToExit()
             }
             return true
         }
