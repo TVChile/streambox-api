@@ -124,6 +124,9 @@ GNULA_ENABLED = "1"
 LAMOVIE_ENABLED = "1"
 LAMOVIE_URL = "https://lamovie.org"
 GNULA_URL = "https://ww3.gnulahd.nu"
+# Catálogo de Nuve+ guardado en D1 (17-11, pedido del usuario: «descarga el catálogo de Nuve y guárdalo en D1»):
+# solo las listas (nunca videos), con la cuenta principal y sin insistir; "0" lo apaga (nuvecat.js)
+NUVE_CATALOG = "1"
 # PRUEBA (13-11, pedido del usuario): "1" = GnulaHD va primera de todas (antes que Mi fuente, Nuve+ y VidRift), para
 # probarla. Si no lo tiene en latino, la app pasa sola a la siguiente. Volver a "0" cuando termine la prueba.
 GNULA_FIRST = "1"

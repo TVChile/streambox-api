@@ -10,6 +10,7 @@ import { discoverStep } from './discover.js';
 import { posterStep } from './posters.js';
 import { autoPlay, prepareLinks, reportSeen } from './streams.js';
 import { resolveItems } from './resolve.js';
+import { nuveCatalogStep, nuveCatalogStatus } from './nuvecat.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
@@ -166,7 +167,9 @@ async function route(req, c) {
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
     if (mine) sources.unshift({ ...mine, savedLinks: 0 });
     sources.push({ ...videoapiStatus(c), savedLinks: 0 });
-    return json({ ok: true, index, sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
+    // Catálogo de Nuve+ guardado en D1 (nuvecat.js): cuánto lleva bajado
+    const nuveCatalog = c.cfg.nuveCatalog ? await nuveCatalogStatus(c).catch(() => null) : null;
+    return json({ ok: true, index, nuveCatalog, sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
 
   // Mi fuente (mifuente.js): la página /mifuente administra los buckets propios. POST con cuerpo text/plain (sin
@@ -434,6 +437,10 @@ export default {
     // NetMirror (netmirror.js): refresca la URL de la API /newtv/ (1-2 subpeticiones cada 6 h; las demás vueltas, nada)
     const nm = await netmirrorStep(c).catch((err) => ({ error: err.message }));
     if (!nm.skipped) console.log('[netmirror]', JSON.stringify(nm));
+    // Catálogo de Nuve+ a D1 (nuvecat.js, pedido del usuario 17-11): 3 páginas por vuelta hasta completarlo; luego,
+    // las novedades una vez al día. Nunca videos ni enlaces
+    const nc = await nuveCatalogStep(c).catch((err) => ({ error: err.message }));
+    if (!nc.skipped) console.log('[catálogo Nuve+]', JSON.stringify(nc));
     const state = await readState(env.DB);
     const result = await crawlStep(c, state).catch((err) => ({ error: err.message }));
     if (!result.skipped) console.log('[índice]', JSON.stringify(result));

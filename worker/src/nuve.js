@@ -65,6 +65,14 @@ export async function nuveAccount(c) {
 // ¿La cuenta (0 principal, 1 respaldo) está descansando? Cuánto le falta, en ms
 const pausedFor = (slot) => Math.max(0, (memo.pause[slot]?.until || 0) - Date.now());
 
+// La cuenta principal para bajar el catálogo (nuvecat.js, 1.9.196, pedido del usuario): null si no hay o descansa
+export async function nuveCatalogAccount(c) {
+  const urls = await nuveAccounts(c);
+  const i = memo.slots.indexOf(0);
+  if (i < 0 || pausedFor(0)) return null;
+  return urls[i];
+}
+
 const ACCOUNT_URL = /^https:\/\/[^/?#]*nuvehub[^/?#]*\/[^?#\s]+\/manifest\.json$/i;
 
 // POST /v1/nuve { action: "set", url, backup? } | { action: "remove", backup? } | { action: "status" }.

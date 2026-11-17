@@ -123,6 +123,8 @@ export function getConfig(env) {
     vidriftParent: String(env.VIDRIFT_PARENT || 'https://7movies.ac').replace(/\/$/, ''),
     // GnulaHD (gnula.js, 12-11): latino hasta 1080p. El Worker verifica y la app saca el enlace. "0" la apaga.
     gnulaEnabled: (env.GNULA_ENABLED ?? '1') !== '0',
+    // Catálogo de Nuve+ guardado en D1 (nuvecat.js, pedido del usuario 17-11; excepción a la REGLA 4 solo para las listas)
+    nuveCatalog: (env.NUVE_CATALOG ?? '1') !== '0',
     // "1": GnulaHD va PRIMERA para todos, antes que Mi fuente, Nuve+ y VidRift (prueba, pedido del usuario 13-11)
     gnulaFirst: env.GNULA_FIRST === '1',
     // NetMirror (Netflix y Prime, lo saca la app) primero al reproducir (pedido del usuario 15-11)
