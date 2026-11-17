@@ -21,22 +21,35 @@ import dev.tvchile.app.phone.dp
 object LiveImages {
     private fun base(rm: RequestManager, url: String) = rm.load(url).diskCacheStrategy(DiskCacheStrategy.ALL)
 
+    // Logo del canal: primero la copia en Pages (LogoMirror, 1.9.176) y, si no está, la dirección original, las dos
+    // con la misma receta (tamaño y recorte)
+    private fun logo(rm: RequestManager, ch: Api.Channel, recipe: (RequestBuilder<Drawable>) -> RequestBuilder<Drawable>): RequestBuilder<Drawable> {
+        val orig = ch.logo!!
+        val copy = LogoMirror.of(orig) ?: return recipe(base(rm, orig))
+        return recipe(base(rm, copy)).listener(object : com.bumptech.glide.request.RequestListener<Drawable> {
+            override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?,
+                target: com.bumptech.glide.request.target.Target<Drawable>, isFirstResource: Boolean): Boolean { LogoMirror.failed(orig); return false }
+            override fun onResourceReady(resource: Drawable, model: Any, target: com.bumptech.glide.request.target.Target<Drawable>?,
+                dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean = false
+        }).error(recipe(base(rm, orig)))
+    }
+
     // TV
     fun rowLogo(rm: RequestManager, c: Context, ch: Api.Channel): RequestBuilder<Drawable> =
-        base(rm, ch.logo!!).override(c.dp(66)).transform(*logoTx(ch, CenterCrop()))
+        logo(rm, ch) { it.override(c.dp(66)).transform(*logoTx(ch, CenterCrop())) }
     fun heroLogo(rm: RequestManager, c: Context, ch: Api.Channel): RequestBuilder<Drawable> =
-        base(rm, ch.logo!!).override(c.dp(170), c.dp(90)).transform(*logoTx(ch))
+        logo(rm, ch) { it.override(c.dp(170), c.dp(90)).transform(*logoTx(ch)) }
     fun zapLogo(rm: RequestManager, c: Context, ch: Api.Channel): RequestBuilder<Drawable> =
-        base(rm, ch.logo!!).override(c.dp(92), c.dp(74)).transform(*logoTx(ch))
+        logo(rm, ch) { it.override(c.dp(92), c.dp(74)).transform(*logoTx(ch)) }
     fun recLogo(rm: RequestManager, c: Context, ch: Api.Channel, size: Int): RequestBuilder<Drawable> =
-        base(rm, ch.logo!!).override(c.dp(size), c.dp(size)).transform(*logoTx(ch))
+        logo(rm, ch) { it.override(c.dp(size), c.dp(size)).transform(*logoTx(ch)) }
     fun heroArt(rm: RequestManager, c: Context, url: String): RequestBuilder<Drawable> =
         base(rm, url).override(c.dp(300), c.dp(169)).centerCrop()
     fun zapArt(rm: RequestManager, c: Context, url: String): RequestBuilder<Drawable> =
         base(rm, url).override(c.dp(196), c.dp(110)).centerCrop()
     // Celular
     fun phoneLogo(rm: RequestManager, c: Context, ch: Api.Channel): RequestBuilder<Drawable> =
-        base(rm, ch.logo!!).override(c.dp(64), c.dp(44)).transform(*logoTx(ch))
+        logo(rm, ch) { it.override(c.dp(64), c.dp(44)).transform(*logoTx(ch)) }
 
     // Varias imágenes en orden (la del programa, luego la de fondo del canal): si una no carga, se prueba la
     // siguiente; si no carga ninguna, onFail (para mostrar el logo). Misma receta que la precarga (misma clave).

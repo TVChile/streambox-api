@@ -15,6 +15,7 @@ import java.io.File
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco
         dev.tvchile.app.tv.LiveLevel.init(this) // volumen parejo de En vivo: lo ya medido en este equipo (11-11)
         Updater.init(this) // la app se actualiza sola (1.9.146)
         val mem = MemorySizeCalculator.Builder(this).setMemoryCacheScreens(4f).build()

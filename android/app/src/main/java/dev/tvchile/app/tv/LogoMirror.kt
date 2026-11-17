@@ -1,0 +1,46 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import java.security.MessageDigest
+
+// Logos de los canales desde la copia en Cloudflare Pages (1.9.176, pedido del usuario 17-11: «que en lugar de depender
+// de un servidor tercero, Cloudflare lo guarde y entregue lo más rápido posible»). Cada vuelta de la guía en GitHub
+// copia los logos por dirección de /tv a https://tvchile.pages.dev/epg/logo/<huella>.webp (epg/mirror.js); la huella
+// es el SHA-1 de la dirección original (16 letras), así que la app arma la dirección de la copia sin pedir nada.
+// Si la copia aún no existe (canal recién agregado) o falla, se usa la original y esa copia no se vuelve a probar en
+// 12 h (así no se pierde un pedido cada vez). Los logos subidos en /tv (ya en Cloudflare) no cambian.
+// Consumo: 0 Worker/D1; el logo sale de Pages (gratis) en vez del sitio de cada logo.
+object LogoMirror {
+    private const val BASE = "https://tvchile.pages.dev/epg/logo/"
+    private const val RETRY_MS = 12L * 3600 * 1000
+    private var prefs: android.content.SharedPreferences? = null
+    private val missing = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun init(c: Context) {
+        if (prefs != null) return
+        val p = c.applicationContext.getSharedPreferences("logomirror", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        for ((k, v) in p.all) (v as? Long)?.takeIf { now - it < RETRY_MS }?.let { missing[k] = it }
+        prefs = p
+    }
+
+    fun hash(url: String): String =
+        MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+
+    /** Dirección de la copia en Pages, o null si no corresponde (logo subido, sin http) o si falló hace poco. */
+    fun of(url: String): String? {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        if (url.contains("/v1/live/") || url.startsWith("https://tvchile.pages.dev/")) return null
+        val h = hash(url)
+        val at = missing[h]
+        if (at != null && System.currentTimeMillis() - at < RETRY_MS) return null
+        return "$BASE$h.webp"
+    }
+
+    /** La copia no cargó: se usa la original por 12 h. */
+    fun failed(url: String) {
+        val h = hash(url); val now = System.currentTimeMillis()
+        missing[h] = now
+        prefs?.edit()?.putLong(h, now)?.apply()
+    }
+}

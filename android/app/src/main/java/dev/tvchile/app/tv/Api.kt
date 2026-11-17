@@ -207,10 +207,60 @@ object Api {
         items(JSONObject(get(url("/v1/search", extra))).optJSONArray("results"))
     }
 
-    // Canales "En vivo" (livetv.js). Sin guía EPG todavía: solo nombre, categoría, logo y enlace.
-    suspend fun live(): List<Channel> = withContext(Dispatchers.IO) {
-        val arr = JSONObject(get(url("/v1/live"))).optJSONArray("channels") ?: JSONArray()
-        (0 until arr.length()).mapNotNull { i ->
+    // Canales "En vivo" (livetv.js).
+    // Lista guardada en el equipo (1.9.176, pedido del usuario 17-11: «si falla la API, que sigan los canales»):
+    // cada lista que llega bien se guarda (filesDir/live_cache.json + su huella ETag en prefs `tv`/`liveEtag`). Al
+    // pedirla se manda la huella (If-None-Match): si no cambió nada, la API responde 304 sin cuerpo y se usa la
+    // guardada (0 KB en vez de ~14 KB comprimidos). Si la API no responde (sin red, caída, error), se usa la guardada:
+    // se puede seguir cambiando entre todos los canales. Consumo: las mismas peticiones al Worker y lecturas de D1 que
+    // antes (el 304 sale de la lista en memoria del Worker), menos datos.
+    private const val LIVE_FILE = "live_cache.json"
+
+    suspend fun live(ctx: Context? = null): List<Channel> = withContext(Dispatchers.IO) {
+        if (ctx == null) return@withContext parseLive(get(url("/v1/live")))
+        val app = ctx.applicationContext
+        val prefs = app.getSharedPreferences("tv", Context.MODE_PRIVATE)
+        val file = java.io.File(app.filesDir, LIVE_FILE)
+        val saved = runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull()?.takeIf { it.isNotBlank() }
+        val etag = if (saved != null) prefs.getString("liveEtag", null) else null
+        // Con lista guardada se espera menos a una API caída (5 s para conectar, 8 para leer; sin guardada, lo de siempre)
+        val r = try { getCond(url("/v1/live"), etag, quick = saved != null) } catch (e: Exception) {
+            if (saved != null) return@withContext runCatching { parseLive(saved) }.getOrElse { throw e }
+            throw e
+        }
+        if (r.code == 304 && saved != null) return@withContext parseLive(saved)
+        val list = parseLive(r.text) // si no es una lista válida, falla aquí y no se guarda
+        runCatching {
+            val tmp = java.io.File(app.filesDir, "$LIVE_FILE.tmp")
+            tmp.writeText(r.text)
+            if (tmp.renameTo(file)) prefs.edit().apply { if (r.etag != null) putString("liveEtag", r.etag) else remove("liveEtag") }.apply()
+        }
+        list
+    }
+
+    private class CondResult(val code: Int, val text: String, val etag: String?)
+
+    // GET con huella: 304 = sin cambios (sin cuerpo). Android pide y descomprime gzip solo.
+    private fun getCond(u: String, etag: String?, quick: Boolean): CondResult {
+        val c = URL(u).openConnection() as HttpURLConnection
+        c.connectTimeout = if (quick) 5000 else 15000
+        c.readTimeout = if (quick) 8000 else 25000
+        c.setRequestProperty("Accept", "application/json")
+        if (etag != null) c.setRequestProperty("If-None-Match", etag)
+        return try {
+            val code = c.responseCode
+            if (code == 304) return CondResult(304, "", etag)
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw java.io.IOException("HTTP $code")
+            CondResult(code, text, c.getHeaderField("ETag"))
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun parseLive(text: String): List<Channel> {
+        val arr = JSONObject(text).optJSONArray("channels") ?: JSONArray()
+        return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("url").isEmpty()) return@mapNotNull null
             // Volumen medido de cada enlace del canal, compartido por todos los equipos (volumen parejo, 11-11)

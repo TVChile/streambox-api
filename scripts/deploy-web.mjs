@@ -7,10 +7,29 @@ import { buildEpg } from '../epg/build.js';
 
 // Regenera la guía de TV (EPG) en public/app/epg/ antes de copiar la web, para que cada publicación
 // lleve la guía fresca. Si la fuente no responde, build.js no lanza error y se mantiene lo que había.
+let fp = null;
 try {
-  await buildEpg();
+  fp = await buildEpg();
 } catch (err) {
   console.warn('[web] EPG no actualizada:', err.message);
+}
+
+// Vuelta del cron (EPG_ONLY_IF_CHANGED=1, 17-11): si lo que la app va a mostrar hoy y mañana no cambió (misma huella
+// que la publicada) y lo publicado tiene menos de 6 h, no se publica: ahorra publicaciones de Pages (límite 500 al
+// mes). Las copias de imágenes y los estados quedan en la caché de GitHub para la vuelta siguiente.
+if (process.env.EPG_ONLY_IF_CHANGED === '1' && fp) {
+  try {
+    const r = await fetch(`${process.env.WEB_URL || 'https://tvchile.pages.dev'}/epg/fingerprint.json`, { cache: 'no-store' });
+    const pub = r.ok && (r.headers.get('content-type') || '').includes('json') ? await r.json() : null;
+    const age = pub?.at ? Date.now() - Date.parse(pub.at) : Infinity;
+    if (pub?.fp === fp && age < 6 * 3600 * 1000) {
+      console.log(`[web] la guía no cambió (huella ${fp}, publicada hace ${Math.round(age / 60000)} min): no se publica`);
+      process.exit(0);
+    }
+    console.log(`[web] la guía cambió o ya pasaron 6 h (antes ${pub?.fp || 'nada'}, ahora ${fp}): se publica`);
+  } catch (err) {
+    console.warn('[web] no se pudo leer la huella publicada, se publica:', err.message);
+  }
 }
 
 const file = existsSync('.web.vars')

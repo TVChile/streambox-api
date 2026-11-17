@@ -189,7 +189,7 @@ class LiveActivity : FragmentActivity() {
     private fun load() {
         lifecycleScope.launch {
             Api.ensureConfig(this@LiveActivity)
-            all = try { Api.live() } catch (e: Exception) { emptyList() }
+            all = try { Api.live(this@LiveActivity) } catch (e: Exception) { emptyList() }
             WhiteLogos.preload(this@LiveActivity, all) // logos blancos: guardados en el equipo, se bajan solo si faltan
             // logos de todos los canales e imágenes del recuadro de arriba: cuando el canal ya se ve (afterStart)
             afterStart("logos") { LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO); prefetchHeroArt() }

@@ -183,3 +183,11 @@ madrugada) y el siguiente. Así la barra de avance y "A continuación" salen sin
 2. Agregar `"<nombre>"` a `sources` en `channels.json` y, si hace falta, el emparejamiento en `match`.
 
 No hay que tocar `build.js` ni la app: toma las fuentes de `channels.json`.
+
+## Copias de imágenes y logos en Pages (17-11)
+
+`mirror.js` copia las imágenes de los programas de los canales de la app (WebP ≤ 960x540) a `/epg/img/` y los logos
+por dirección de `/tv` (WebP sin pérdida ≤ 512 px) a `/epg/logo/`, con el nombre `<SHA-1 de la dirección, 16 letras>.webp`.
+La guía apunta a las copias; la app arma la dirección del logo con la misma huella (`LogoMirror.kt`). Las copias se
+guardan entre vueltas con `actions/cache` y, si faltan, se rebajan de Pages. La vuelta del cron solo publica si cambió
+lo de hoy o mañana (`fingerprint.json`) o si lo publicado tiene más de 6 h.

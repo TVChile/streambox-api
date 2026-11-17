@@ -22,6 +22,28 @@ async function channels(c, fresh = false) {
   return results;
 }
 
+// GET /v1/live ya convertido a texto, con su huella (ETag, 17-11): la app guarda la lista en el equipo y la vuelve a
+// pedir con If-None-Match; si no cambió nada, la respuesta es un 304 vacío (~0 KB en vez de ~14 KB comprimidos) y la
+// app usa la guardada. El texto y la huella se arman UNA vez por cada lectura de D1 (misma lista en memoria = mismo
+// texto), así que un 304 no gasta ni CPU de más ni lecturas. La huella sale del contenido: es la misma en todas las
+// instancias de Cloudflare.
+let listMemo = null;
+export async function liveListText(c, origin = '') {
+  const rows = await channels(c);
+  if (listMemo && listMemo.rows === rows && listMemo.origin === origin) return listMemo;
+  const text = JSON.stringify(await liveList(c, origin));
+  // FNV-1a de 32 bits dos veces (con semillas distintas): 16 hex, rápido (~46 KB en < 1 ms) y sin async
+  let a = 0x811c9dc5, b = 0x9747b28c;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    a = Math.imul(a ^ ch, 16777619);
+    b = Math.imul(b ^ ch, 0x5bd1e995);
+  }
+  const hex = (n) => (n >>> 0).toString(16).padStart(8, '0');
+  listMemo = { rows, origin, text, etag: `W/"${hex(a)}${hex(b)}"` };
+  return listMemo;
+}
+
 // GET /v1/live: los canales para la app, agrupados por categoría
 export async function liveList(c, origin = '') {
   // Los canales ocultos desde /tv (15-11) no llegan a la app; siguen guardados y se vuelven a mostrar desde /tv
@@ -478,6 +500,7 @@ const actions = {
     await c.db.prepare('UPDATE live_channels SET loud = ? WHERE id = ?').bind(json, id).run();
     const mem = memo.rows && memo.rows.find((r) => r.id === id);
     if (mem) mem.loud = json; // la lista en memoria de esta instancia ya lo trae (sin volver a leer D1)
+    listMemo = null; // el texto de /v1/live ya armado cambia (otra huella)
     return { ok: true, lufs: val, changed: true };
   },
 

@@ -6,3 +6,7 @@ data/
 .web.vars
 .web-dist/
 .web-fn/
+public/app/epg/img/
+public/app/epg/logo/
+public/app/epg/fingerprint.json
+public/app/epg/*-state.json

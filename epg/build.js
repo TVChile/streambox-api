@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { dropPlaceholders } from './placeholders.js';
 import { preferWide } from './portrait.js';
+import { mirrorImages } from './mirror.js';
+import { createHash } from 'node:crypto';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -338,7 +340,7 @@ export async function buildEpg() {
   // bajar (la app baja un archivo por cada canal del índice al abrir En vivo): los configurados en
   // channels.json y los que empareja algún canal de /tv. Así una fuente con cientos de canales (mi.tv)
   // no le agrega descargas a la app. Un canal recién conectado entra en el próximo refresco (2 al día).
-  const used = await usedIds(channelsOut, indexPath);
+  const { used, logos } = await usedIds(channelsOut, indexPath);
   const inApp = channelsOut.filter((c) => cfg.match[c.id] || used.has(c.id));
   // Sin imágenes de relleno (fondo oscuro con un logo, 11-11) en los canales que usa la app
   await dropPlaceholders(inApp.map((c) => files.get(c.id).grid), outDir);
@@ -348,10 +350,35 @@ export async function buildEpg() {
   try { relleno = JSON.parse(readFileSync(join(outDir, 'placeholders-state.json'), 'utf8')); } catch { /* sin estado */ }
   await preferWide(inApp.map((c) => ({ grid: files.get(c.id).grid, entries: byId.get(c.id) || [] })), outDir,
     { findMatch, sameTitle, skip: (u) => relleno[u] === 1 });
+  // Copias de las imágenes y de los logos en Pages (17-11): la guía apunta a las copias, no al servidor de origen
+  await mirrorImages(inApp.map((c) => files.get(c.id).grid), logos, outDir);
   for (const [id, f] of files) writeFileSync(join(outDir, `${id}.json`), JSON.stringify(f));
   writeFileSync(join(outDir, 'all.json'), JSON.stringify({ updated, sources: okSources, channels: channelsOut.map((c) => ({ ...c, inApp: inApp.includes(c) })) }));
   writeFileSync(indexPath, JSON.stringify({ updated, sources: okSources, channels: inApp }));
   console.log(`[epg] escrito index.json con ${inApp.length} canal(es) para la app y all.json con ${channelsOut.length} en ${outDir}`);
+  const fp = fingerprint(inApp, files, logos);
+  writeFileSync(join(outDir, 'fingerprint.json'), JSON.stringify({ fp, at: updated }));
+  return fp;
+}
+
+// Huella de lo que la app va a mostrar pronto (17-11, «publicar solo si cambió»): los canales de la app y sus programas
+// de HOY y MAÑANA (día de la semana en Chile) con horario, nombre, descripción e imagen, más los logos copiados. Si la
+// huella es la misma que la publicada, la vuelta del cron no publica (deploy-web.mjs). Los canales maratón (guía
+// adivinada, cambia en cada lectura) no cuentan: se publican igual al menos cada 6 h.
+const CL_DOW = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Santiago', weekday: 'short' });
+const DOWS = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
+export function fingerprint(inApp, files, logos, now = new Date()) {
+  const today = DOWS[CL_DOW.format(now)];
+  const days = [String(today), String((today % 7) + 1)];
+  const h = createHash('sha1');
+  for (const c of inApp) {
+    h.update(`|${c.id}|${c.name}|${c.url}|${(c.tvgId || []).join(',')}|${(c.urlHas || []).join(',')}`);
+    if (c.source === 'maraton') continue;
+    const g = files.get(c.id)?.grid || {};
+    for (const d of days) for (const p of g[d] || []) h.update(`${d}${p.start}-${p.stop}${p.title}\u0001${p.desc || ''}\u0001${p.image || ''}`);
+  }
+  for (const u of [...logos].sort()) h.update(`L${u}`);
+  return h.digest('hex').slice(0, 20);
 }
 
 // Ids de la guía que usa algún canal de /tv (mismo emparejamiento que la app, tv/Epg.kt: tvg-id igual sin
@@ -369,6 +396,9 @@ async function usedIds(chans, indexPath) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const live = (await res.json()).channels || [];
     const used = new Set();
+    // Logos por dirección de los canales (para copiarlos a Pages); no los subidos en /tv (ya están en Cloudflare)
+    const apiHost = new URL(base).host;
+    const logos = [...new Set(live.map((l) => l.logo).filter((u) => /^https?:\/\//.test(u || '') && !u.includes(apiHost) && !u.includes('tvchile.pages.dev')))];
     // El canal y sus enlaces de respaldo (cada respaldo puede tener su propia guía: tvgId del respaldo, 09-11)
     for (const l of live.flatMap((x) => [x, ...(x.backups || []).map((b) => ({ tvgId: b.tvgId || x.tvgId, url: b.url }))])) {
       const tvg = (l.tvgId || '').toLowerCase();
@@ -376,12 +406,12 @@ async function usedIds(chans, indexPath) {
       if (g) used.add(g.id);
     }
     console.log(`[epg] canales de /tv con guía: ${used.size} de ${live.length}`);
-    return used;
+    return { used, logos };
   } catch (e) {
     let prev = [];
     try { prev = JSON.parse(readFileSync(indexPath, 'utf8')).channels.map((c) => c.id); } catch {}
     console.error(`[epg] no se pudo leer /v1/live (${e.message}); se mantienen los ${prev.length} canales del index anterior`);
-    return new Set(prev);
+    return { used: new Set(prev), logos: [] };
   }
 }
 

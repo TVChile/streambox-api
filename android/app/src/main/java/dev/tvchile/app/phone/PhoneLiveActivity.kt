@@ -105,7 +105,7 @@ class PhoneLiveActivity : ComponentActivity() {
         Api.channelFrom(prefs.getString("lastCh", null))?.let { play(it) }
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneLiveActivity)
-            all = try { Api.live() } catch (e: Exception) { emptyList() }
+            all = try { Api.live(this@PhoneLiveActivity) } catch (e: Exception) { emptyList() }
             dev.tvchile.app.tv.WhiteLogos.preload(this@PhoneLiveActivity, all) // logos blancos: guardados en el equipo
             dev.tvchile.app.tv.LiveImages.preloadLogos(this@PhoneLiveActivity, all, tv = false) // logos al instante
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):

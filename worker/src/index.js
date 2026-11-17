@@ -17,7 +17,7 @@ import { lamovieReport, lamovieStatus } from './lamovie.js';
 import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
-import { liveAdmin, liveImage, liveList } from './livetv.js';
+import { liveAdmin, liveImage, liveListText } from './livetv.js';
 import { drmCheck, adminToken } from './drmcheck.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
@@ -183,7 +183,16 @@ async function route(req, c) {
     const r = await liveAdmin(c, await req.json().catch(() => null));
     return json(r.body, r.status);
   }
-  if (path === '/v1/live') return json(await liveList(c, url.origin), 200, 60);
+  if (path === '/v1/live') {
+    // Con huella (ETag): si la app ya tiene esta misma lista guardada, 304 sin cuerpo (17-11). Cloudflare puede
+    // volver «débil» la huella al comprimir, por eso se compara sin el «W/»
+    const { text, etag } = await liveListText(c, url.origin);
+    const strip = (t) => String(t || '').replace(/^W\//, '').trim();
+    const inm = req.headers.get('if-none-match');
+    const head = { ...CORS, 'Cache-Control': 'public, max-age=60', ETag: etag };
+    if (inm && inm.split(',').some((t) => strip(t) === strip(etag))) return new Response(null, { status: 304, headers: head });
+    return new Response(text, { status: 200, headers: { ...head, 'Content-Type': 'application/json; charset=utf-8' } });
+  }
   // Imagen de fondo de un canal en vivo (subida desde /tv). Se guarda un año en la caché del equipo (lleva versión)
   const liveImg = /^\/v1\/live\/img\/(\d+)$/.exec(path);
   if (liveImg) return liveImage(c, Number(liveImg[1]), Number(url.searchParams.get('v')) || 0);
