@@ -37,8 +37,8 @@ object PlayLauncher {
         val cw = ContinueWatching.load(ctx).firstOrNull { it.optString("id") == id }
         val req = JSONObject().put("native", true).put("api", Api.base()).put("key", Api.key())
         if (type == "series") {
-            if (cw == null) return
-            req.put("path", "/series/$id").put("season", cw.optInt("season")).put("episode", cw.optInt("episode"))
+            // 1.9.193: una serie que no se ha visto parte casi siempre por el 1×1: se prepara ese sin esperar la ficha
+            req.put("path", "/series/$id").put("season", cw?.optInt("season") ?: 1).put("episode", cw?.optInt("episode") ?: 1)
         } else req.put("path", "/movies/$id")
         req.put("start", cw?.optDouble("pos", 0.0) ?: 0.0)
         dev.tvchile.app.Prep.prepare(ctx, req)

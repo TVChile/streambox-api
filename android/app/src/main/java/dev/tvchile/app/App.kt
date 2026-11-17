@@ -24,7 +24,9 @@ class App : Application() {
         val weak = dev.tvchile.app.tv.LiveLight.weakDevice(this)
         // 1.9.180 (pedido del usuario 17-11: «tiene que ser extremadamente lite»): 12 MB y 4 MB en todos los equipos (antes
         // 24 y 8; en poca RAM ya eran 12 y 4). Lo que no quepa se vuelve a leer del disco de Glide en milisegundos
-        val memCap = 12L * 1024 * 1024
+        // 1.9.193: 16 MB (antes 12): los fondos ahora se leen a 1280x720 (~3,7 MB en vez de ~8), así caben varios y volver a
+        // un título no lo vuelve a leer del disco; en total se usa menos memoria que antes
+        val memCap = 16L * 1024 * 1024
         val poolCap = 4L * 1024 * 1024
         Glide.init(this, GlideBuilder()
             .setDiskCache(DiskLruCacheFactory({ File(filesDir, "glide") }, 500L * 1024 * 1024))

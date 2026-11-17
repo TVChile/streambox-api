@@ -864,7 +864,7 @@ class PlayerActivity : ComponentActivity() {
             // 32 MB en equipos de poca RAM). Antes podía llegar a ~140 MB (2 min de un 1080p de 10 Mb/s). Con 48 MB quedan
             // ~1,5 min de un video de 4 Mb/s y ~40 s de uno de 10 Mb/s: igual sobra para los baches de la red
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000,
-                if (l.hls && l.player != null) 5_000 else if (l.hls) 1_500 else if (torrent != null) 2_500 else 1_500, /* 1.9.189: HLS parte con 1,5 s (antes 2,5) */ if (l.hls) 12_000 else if (torrent != null) 10_000 else 5_000)
+                if (l.hls && l.player != null) 5_000 else if (l.hls) 1_500 else if (torrent != null) 2_500 else 1_500, /* 1.9.189: HLS parte con 1,5 s (antes 2,5) */ if (l.hls && l.player != null) 12_000 else if (l.hls) 6_000 /* 1.9.193: tras trabarse espera 6 s (antes 12: «hay que esperar mucho»); si se repite baja la calidad o cambia de fuente */ else if (torrent != null) 10_000 else 5_000)
                 .setTargetBufferBytes(if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 32 * 1024 * 1024 else 48 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false).build())
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
@@ -979,7 +979,9 @@ class PlayerActivity : ComponentActivity() {
     // reproductor, sin pasar por la API. Hasta 3 cambios por video
     private fun onStall() {
         val l = link ?: return
-        if (!loaded || l.player == null || serverSwitches >= 3) return
+        // 1.9.193 (pedido del usuario: «se queda pegado, hay que esperar mucho y luego se queda pegado de nuevo»)
+        if (l.player == null) { stallFix(l); return }
+        if (!loaded || serverSwitches >= 3) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastSeekAt < 3000) return
         stalls.addLast(now)
@@ -1007,6 +1009,44 @@ class PlayerActivity : ComponentActivity() {
             showStatus("Cambiando de servidor…")
             play(Link(other, true, emptyMap(), DESKTOP_UA, l.player))
         }
+    }
+
+    // Trabadas seguidas en cualquier fuente (antes solo videoapi.la cambiaba de servidor; las demás seguían igual y se
+    // volvían a trabar). Con 2 trabadas en 90 s: 1.º se baja la calidad (si el video trae varias), así internet alcanza;
+    // si sigue trabándose (o no hay otra calidad), se pasa a otra fuente que la carrera ya dejó lista, en el mismo punto
+    // y sin preguntar a la API. Nunca a Nuve+ por esto (REGLA 4: solo si las demás fallan). 0 peticiones a la API
+    private var stallStep = 0
+    private fun stallFix(l: Link) {
+        val p = player ?: return
+        if (!loaded || l.torrent != null || req.optBoolean("live")) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSeekAt < 3000) return
+        stalls.addLast(now)
+        while (stalls.isNotEmpty() && now - stalls.first() > 90_000) stalls.removeFirst()
+        if (stalls.size < 2) return
+        stalls.clear()
+        val fmt = p.videoFormat
+        val qualities = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.sumOf { it.length }
+        if (stallStep == 0 && fmt != null && fmt.bitrate > 0 && qualities > 1) {
+            stallStep = 1
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setMaxVideoBitrate((fmt.bitrate * 0.6).toInt()).build()
+            toast("Internet lento: calidad más baja")
+            return
+        }
+        stallStep = 2
+        // Otra fuente ya sacada en la carrera (lista para usar), que no sea la actual ni Nuve+
+        val alt = runs.entries.firstOrNull { (a, r) -> a != attempt && a !in tried && r.done && r.link != null && r.link?.nuve == null }
+        if (alt == null) return
+        Prep.forget(this, itemKey()) // este enlace se traba: no se vuelve a usar al reabrir
+        if (p.currentPosition > 0) position = p.currentPosition
+        tried.add(attempt)
+        attempt = alt.key
+        pendingSource = alt.value.source
+        pendingSourceId = alt.value.sourceId
+        latinoHint = alt.value.link?.latino
+        stallStep = 0
+        showStatus("Cambiando de fuente…")
+        play(alt.value.link!!)
     }
 
     // Se cortó. Sin red: se reintenta con espera creciente (nunca cambia de servidor ni da el título por caído).

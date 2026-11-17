@@ -62,42 +62,71 @@ object LiveSearch {
         }.apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
-    /** Busca y llama a [update] (en el hilo principal) cada vez que llega una parte, con la lista completa hasta ahí. */
+    // Tope para mostrar los resultados TODOS JUNTOS (1.9.193, pedido del usuario: «primero encuentra un par de títulos
+    // y luego carga un montón más; me gustaría que todos se carguen a la vez»). Casi siempre todo llega antes (~1–1,5 s);
+    // lo que llegue después del tope queda guardado para la próxima búsqueda igual, sin mover la lista que se ve
+    private const val TOTAL_MS = 3000L
+    private val bg = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+
+    /** Busca y llama a [update] (en el hilo principal) UNA vez, con todos los resultados juntos. */
     suspend fun search(ctx: Context, q: String, update: (List<Api.Item>, Boolean) -> Unit) {
         val key = q.trim().lowercase()
         lock.withLock { cache[key] }?.takeIf { System.currentTimeMillis() - it.at < CACHE_MS }?.let { update(it.items, true); return }
         val app = ctx.applicationContext
-        val apiItems = ArrayList<Api.Item>()
-        val sourceItems = ArrayList<Api.Item>()
         val m = Mutex()
-        suspend fun emit(done: Boolean) {
-            val all = m.withLock {
-                val seen = HashSet<String>()
-                (apiItems + sourceItems).filter { seen.add(it.id) }
-            }
-            withContext(Dispatchers.Main) { update(all, done) }
+        var apiItems: List<Api.Item> = emptyList()
+        val sourceItems = ArrayList<Api.Item>()
+        fun merged(): List<Api.Item> {
+            val seen = HashSet<String>()
+            // Lo más parecido primero (a igual parecido, el orden de la API y luego el de las fuentes)
+            return (apiItems + sourceItems).filter { seen.add(it.id) }.withIndex()
+                .sortedWith(compareBy({ score(it.value.title, q) }, { it.index })).map { it.value }
         }
-        coroutineScope {
-            // La API por partes: cada línea reemplaza lo anterior de la API
-            val api = launch(Dispatchers.IO) {
-                runCatching {
-                    streamApi(q) { list -> launch { m.withLock { apiItems.clear(); apiItems.addAll(list) }; emit(false) } }
-                }
+        // La API por partes (la 1.ª línea en 0,2–0,5 s; la completa reemplaza a la anterior)
+        val api = bg.launch { runCatching { streamApi(q) { list -> kotlinx.coroutines.runBlocking { m.withLock { apiItems = list } } } } }
+        // Las fuentes, directo desde el equipo; solo lo que se parece a lo buscado (GnulaHD busca también en las sinopsis)
+        val gnula = bg.async { runCatching { gnula(gnulaBase(app), q) }.getOrDefault(emptyList()) }
+        val nm = bg.async { runCatching { if (offline) emptyList() else { NetMirror.init(app); NetMirror.searchLatino(q).map { Found(it.name, it.year, it.type, null) } } }.getOrDefault(emptyList()) }
+        val sources = bg.launch {
+            val found = (gnula.await() + nm.await()).filter { relevant(it.name, q) }.distinctBy { norm(it.name) + it.year }
+            // Lo que la API ya trajo no se vuelve a identificar (sin esperarla: todo va en paralelo)
+            val known = m.withLock { apiItems.map { norm(it.title) + it.year }.toSet() }
+            val todo = found.filter { norm(it.name) + it.year !in known }
+            if (todo.isNotEmpty()) {
+                val ids = todo.chunked(12).flatMap { runCatching { resolve(it) }.getOrDefault(emptyList()) }
+                m.withLock { sourceItems.addAll(ids) }
             }
-            // Las fuentes, directo desde el equipo, y luego identificadas por la API
-            val gnula = async(Dispatchers.IO) { withTimeoutOrNull(6000) { runCatching { gnula(gnulaBase(app), q) }.getOrNull() } ?: emptyList() }
-            val nm = async(Dispatchers.IO) { withTimeoutOrNull(7000) { runCatching { if (offline) return@runCatching emptyList(); NetMirror.init(app); NetMirror.searchLatino(q).map { Found(it.name, it.year, it.type, null) } }.getOrNull() } ?: emptyList() }
-            for (part in listOf(gnula, nm)) launch(Dispatchers.IO) {
-                val found = part.await()
-                if (found.isEmpty()) return@launch
-                val ids = runCatching { resolve(found) }.getOrDefault(emptyList())
-                if (ids.isNotEmpty()) { m.withLock { sourceItems.addAll(ids) }; emit(false) }
-            }
-            api.join()
         }
-        emit(true)
-        val final = m.withLock { val seen = HashSet<String>(); (apiItems + sourceItems).filter { seen.add(it.id) } }
-        lock.withLock { cache[key] = Cached(System.currentTimeMillis(), final) }
+        val all = bg.launch { api.join(); sources.join() }
+        withTimeoutOrNull(TOTAL_MS) { all.join() }
+        val list = m.withLock { merged() }
+        withContext(Dispatchers.Main) { update(list, true) }
+        lock.withLock { cache[key] = Cached(System.currentTimeMillis(), list) }
+        // Lo que llegue tarde queda para la próxima búsqueda igual (no mueve lo que se está viendo)
+        if (all.isActive) bg.launch { all.join(); val late = m.withLock { merged() }; lock.withLock { cache[key] = Cached(System.currentTimeMillis(), late) } }
+    }
+
+    internal fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    /** ¿El nombre tiene todas las palabras buscadas? («vision» está en «VisionQuest»; «Hooper» no) */
+    internal fun relevant(name: String, q: String): Boolean {
+        val n = norm(name); val nc = n.replace(" ", "")
+        val words = norm(q).split(" ").filter { it.isNotEmpty() }
+        return words.isNotEmpty() && words.all { n.contains(it) || nc.contains(it) }
+    }
+
+    /** 0 igual, 1 empieza igual, 2 una palabra empieza igual, 3 lo tiene adentro, 4 nada */
+    internal fun score(name: String, q: String): Int {
+        val n = norm(name); val qn = norm(q)
+        if (qn.isEmpty()) return 4
+        return when {
+            n == qn -> 0
+            n.startsWith(qn) || n.replace(" ", "").startsWith(qn.replace(" ", "")) -> 1
+            n.split(" ").any { it.startsWith(qn.split(" ").first()) } -> 2
+            relevant(name, q) -> 3
+            else -> 4
+        }
     }
 
     internal data class Found(val name: String, val year: Int?, val type: String?, val img: String?)
@@ -108,7 +137,7 @@ object LiveSearch {
         val html = async(Dispatchers.IO) { runCatching { get("$base/?s=${enc(q)}", 6000) }.getOrDefault("") }
         val types = HashMap<String, String>()
         json.await()?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { o -> types[o.optString("url")] = if (o.optString("type").startsWith("Serie", true)) "series" else "movie" } }
-        cards(html.await(), types).take(8)
+        cards(html.await(), types).filter { relevant(it.name, q) }.take(12)
     }
 
     /** Las tarjetas de una página de GnulaHD que tienen audio latino (marca LAT). [types]: dirección → tipo, si se sabe. */
@@ -133,7 +162,7 @@ object LiveSearch {
 
     // /v1/search?stream=1: una línea JSON por parte (la 1.ª, lo del índice, al instante)
     private fun streamApi(q: String, onPart: (List<Api.Item>) -> Unit) {
-        val c = URL(Api.base().trimEnd('/') + "/v1/search?q=${enc(q)}&limit=40&stream=1&key=" + enc(Api.key())).openConnection() as HttpURLConnection
+        val c = URL(Api.base().trimEnd('/') + "/v1/search?q=${enc(q)}&limit=40&stream=1&wait=1500&key=" + enc(Api.key())).openConnection() as HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 12000
         c.setRequestProperty("Accept", "application/x-ndjson")
         if (c.responseCode !in 200..299) { c.inputStream.close(); return }

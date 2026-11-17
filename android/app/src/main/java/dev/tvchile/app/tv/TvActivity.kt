@@ -129,7 +129,7 @@ class TvActivity : FragmentActivity() {
         meta.text = CatalogUi.meta(c.type, c.year, d)
         tags.text = CatalogUi.tags(c.type, d)
         overview.text = d.overview ?: ""
-        fade.show(d.backdrop ?: CatalogUi.backdropOf(c.id))
+        fade.fallback(d.backdrop ?: CatalogUi.backdropOf(c.id)) // 1.9.193: sin cambiar de un fondo a otro
         title.text = d.title.ifEmpty { c.title }
         // El nombre como imagen (logo del título): el de la ficha (en latino) o, si no hay, el de Cinemeta
         val urls = listOfNotNull(d.logo, CatalogUi.logoOf(c.id))

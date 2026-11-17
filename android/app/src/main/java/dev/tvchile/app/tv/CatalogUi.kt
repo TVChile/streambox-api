@@ -25,6 +25,13 @@ object CatalogUi {
     fun isImdb(id: String) = IMDB.matches(id)
 
     /** Fondo apaisado del título (solo ids de IMDb); los demás lo traen en su ficha. */
+    // 1.9.193: los fondos de TMDB en 1280 (no el original, que puede ser 4K: ~2–5 veces más datos y mucho más
+    // procesador al abrirlo, para verse igual en la TV)
+    fun sized(url: String?): String? = url?.replace("/t/p/original/", "/t/p/w1280/")
+    // Los fondos se leen a 1280x720 (el equipo los estira): ~3,7 MB cada uno en vez de ~8 MB a 1920x1080
+    const val BACK_W = 1280
+    const val BACK_H = 720
+
     fun backdropOf(id: String): String? = if (isImdb(id)) "https://images.metahub.space/background/medium/$id/img" else null
 
     /** El mismo póster en más calidad, para la portada grande del celular (780 px de ancho). */
@@ -149,17 +156,23 @@ class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
 class Crossfade(private val a: ImageView, private val b: ImageView, private val ms: Long = 320) {
     private var front = a
     private var current: String? = null
+    private var failed = false // el fondo actual no cargó
+
+    /** 1.9.193 (pedido del usuario: «a veces carga un background y luego carga otro»): el fondo de la ficha solo si el
+     *  de Cinemeta (el que ya se está mostrando) no existe o falló; así nunca cambia de una imagen a otra. */
+    fun fallback(url: String?) { if (current == null || failed) show(url) }
 
     init { a.alpha = 0f; b.alpha = 0f }
 
     fun show(url: String?) {
         if (url == current) return
         current = url
+        failed = false
         if (url == null) { front.animate().alpha(0f).setDuration(ms).start(); return }
         val back = if (front === a) b else a
-        Glide.with(back).load(url).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop().listener(object : RequestListener<Drawable> {
+        Glide.with(back).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop().listener(object : RequestListener<Drawable> {
             override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
-                if (current == url) front.post { front.animate().alpha(0f).setDuration(ms).start() }
+                if (current == url) { failed = true; front.post { front.animate().alpha(0f).setDuration(ms).start() } }
                 return false
             }
             override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {

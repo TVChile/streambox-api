@@ -55,6 +55,7 @@ class SearchActivity : FragmentActivity() {
         lifecycleScope.launch { Api.ensureConfig(this@SearchActivity); LiveSearch.preconnect(this@SearchActivity); if (q.text.isNullOrBlank()) suggest() }
     }
     private lateinit var voice: dev.tvchile.app.VoiceSearch
+    private val prepUi = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
         if (keyCode == android.view.KeyEvent.KEYCODE_SEARCH || keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) { voice.start(); return true }
@@ -62,7 +63,11 @@ class SearchActivity : FragmentActivity() {
     }
 
     private fun show(cards: List<Card>) {
-        results.adapter = TvCardsAdapter(cards, onFocus = {}, onClick = { c ->
+        results.adapter = TvCardsAdapter(cards, onFocus = { c ->
+            // 1.9.193: foco quieto 1,2 s en un resultado → su video se prepara de fondo (al abrirlo parte antes)
+            prepUi.removeCallbacksAndMessages(null)
+            prepUi.postDelayed({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, 1200)
+        }, onClick = { c ->
             startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id).putExtra(TvSidebar.EXTRA_FROM, "search"))
         }, tall = tall, gapV = 6)
     }

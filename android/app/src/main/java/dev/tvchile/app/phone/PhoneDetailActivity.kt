@@ -71,15 +71,29 @@ class PhoneDetailActivity : ComponentActivity() {
         (list.adapter as? Adapter)?.refresh()
     }
 
+    private var backFailed = false
+
     private fun showBackdrop(url: String) {
-        Glide.with(this).load(url).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop().transition(DrawableTransitionOptions.withCrossFade(250)).into(header.findViewById<ImageView>(R.id.backdrop))
+        // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
+        Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
+            .transition(DrawableTransitionOptions.withCrossFade(250))
+            .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+                override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, isFirstResource: Boolean): Boolean {
+                    backFailed = true
+                    if (::detail.isInitialized) (detail.backdrop ?: detail.poster)?.takeIf { it != url }?.let { u -> runOnUiThread { showBackdrop(u) } }
+                    return false
+                }
+                override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean) = false
+            })
+            .into(header.findViewById<ImageView>(R.id.backdrop))
     }
 
     private fun cw(): JSONObject? = ContinueWatching.load(this).firstOrNull { it.optString("id") == detail.id }
 
     private fun bind() {
         findViewById<View>(R.id.loading).visibility = View.GONE
-        (detail.backdrop ?: detail.poster)?.let { if (CatalogUi.backdropOf(detail.id) != it) showBackdrop(it) }
+        // 1.9.193: el fondo de la ficha solo si el de Cinemeta no existe o falló (antes se cambiaba de uno a otro)
+        if (CatalogUi.backdropOf(detail.id) == null || backFailed) (detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }
         val title = header.findViewById<TextView>(R.id.title); val logo = header.findViewById<ImageView>(R.id.logo)
         title.text = detail.title
         // El logo del título reemplaza al nombre escrito cuando está listo (si no carga, queda el nombre)

@@ -335,13 +335,18 @@ object Api {
     // Texto de un campo; vacío o "null" (JSON null leído como texto) = no hay
     private fun text(o: JSONObject, k: String): String? = if (o.isNull(k)) null else o.optString(k).takeIf { it.isNotBlank() && it != "null" }
 
+    // 1.9.193 (pedido del usuario: «hay títulos que tienen portadas raras»): algunos pósters llegaban chicos (TMDB w185,
+    // Cinemeta «small») y se veían borrosos en la TV: siempre el tamaño de las tarjetas (w342 / medium)
+    internal fun posterOf(u: String?): String? = u?.replace("/t/p/w185/", "/t/p/w342/")?.replace("/t/p/w92/", "/t/p/w342/")?.replace("/t/p/w154/", "/t/p/w342/")
+        ?.replace("metahub.space/poster/small/", "metahub.space/poster/medium/")
+
     internal fun items(arr: JSONArray?): List<Item> {
         if (arr == null) return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("id").isEmpty()) return@mapNotNull null
             Item(o.optString("id"), o.optString("type").ifEmpty { "movie" }, o.optString("title"),
-                o.optInt("year").takeIf { it > 0 }, text(o, "poster"))
+                o.optInt("year").takeIf { it > 0 }, posterOf(text(o, "poster")))
         }
     }
 
