@@ -64,7 +64,7 @@ class TvCardsAdapter(
         val c = cards[position]
         val ctx = holder.itemView.context
         if (holder is Cw) CardsAdapter.bindCw(holder.title, holder.badge, holder.bar, holder.cover, c)
-        else if (holder is Poster) { holder.name.text = c.title; holder.img.loadFade(c.image) }
+        else if (holder is Poster) { holder.name.text = c.title; holder.img.loadFade(c.image, c.alt) }
         val v = holder.itemView
         v.isFocusable = c.id.isNotEmpty() // las tarjetas vacías de "cargando" no se enfocan
         v.setOnFocusChangeListener { _, has ->

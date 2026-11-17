@@ -22,7 +22,17 @@ import dev.tvchile.app.tv.CatalogUi
 data class Card(
     val id: String, val type: String, val title: String, val subtitle: String?, val image: String?, val wide: Boolean,
     val progress: Float = 0f, val year: Int? = null,
+    // 1.9.194: otra imagen por si la primera no existe (búsqueda: el póster oficial de Cinemeta y, si no hay, el del índice)
+    val alt: String? = null,
 )
+
+/** Tarjeta de un resultado de búsqueda: el póster OFICIAL (Cinemeta, el mismo del inicio) y de respaldo el que trajo
+ *  la búsqueda (1.9.194, pedido del usuario: «hay títulos que tienen portadas raras»: el índice a veces guardaba otra
+ *  imagen de TMDB, no el póster). */
+fun searchCard(it: dev.tvchile.app.tv.Api.Item): Card {
+    val official = if (it.id.matches(Regex("tt\\d+"))) "https://images.metahub.space/poster/medium/${it.id}/img" else null
+    return Card(it.id, it.type, it.title, null, official ?: it.poster, false, year = it.year, alt = if (official != null) it.poster else null)
+}
 
 // Fila de inicio. heroes != null -> es la portada (carrusel de destacados); si no, una fila de tarjetas.
 // type: "movie" | "series" | "" (para el filtro Todo / Películas / Series).
@@ -31,8 +41,9 @@ class RowModel(val title: String, val cards: List<Card>, val heroes: List<Card>?
 fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
 /** Carga una imagen con un fundido corto (aparece suave en vez de "saltar"); sin dirección, deja la tarjeta vacía. */
-fun ImageView.loadFade(url: String?) {
-    if (url != null) Glide.with(context).load(url).centerCrop().transition(DrawableTransitionOptions.withCrossFade(180)).into(this)
+fun ImageView.loadFade(url: String?, alt: String? = null) {
+    if (url != null) Glide.with(context).load(url).centerCrop().transition(DrawableTransitionOptions.withCrossFade(180))
+        .let { r -> if (alt != null) r.error(Glide.with(context).load(alt).centerCrop()) else r }.into(this)
     else { Glide.with(context).clear(this); setImageDrawable(null) }
 }
 
@@ -59,7 +70,7 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val c = cards[position]
         if (holder is Cw) bindCw(holder.title, holder.badge, holder.bar, holder.cover, c)
-        else if (holder is Poster) { holder.name.text = c.title; holder.img.loadFade(c.image) }
+        else if (holder is Poster) { holder.name.text = c.title; holder.img.loadFade(c.image, c.alt) }
         holder.itemView.setOnClickListener { onClick(c) }
     }
 

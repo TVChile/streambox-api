@@ -717,6 +717,10 @@ class PlayerActivity : ComponentActivity() {
     // La carrera: todas a la vez; gana la de más arriba que esté lista, pero las de abajo solo pueden ganar pasado
     // RACE_GRACE_MS (así una fuente mejor y rápida no pierde contra un enlace de menos calidad). Cada opción tiene
     // RACE_TIMEOUT_MS: si no responde, se da por fallida (antes una fuente caída trababa 15–20 s por pedido)
+    // Enlace directo de la carrera que la API todavía no revisó: si falla en el teléfono, se le pide a la API
+    private fun apiCanRetry(e: JSONObject) = e.optString("url").startsWith("http") && !e.optBoolean("verified", true) &&
+        listOf("netmirror", "gnula", "vidrift", "nuve").none { e.optJSONObject(it) != null }
+
     private fun runRace(r: JSONObject, race: org.json.JSONArray): Link? {
         extractFailed = false
         val entries = ArrayList<JSONObject>()
@@ -769,8 +773,10 @@ class PlayerActivity : ComponentActivity() {
             if (!waiting) break
             Thread.sleep(40)
         }
-        // Ninguna sirvió: todas quedan probadas y sigue la siguiente opción de la API (p. ej. Nuve+)
-        for (e in list) tried.add(e.optInt("attempt"))
+        // Ninguna sirvió: todas quedan probadas y sigue la siguiente opción de la API (p. ej. Nuve+). 1.9.194: un enlace
+        // directo que la API aún no había revisado NO se da por perdido: al pedir ese intento, la API lo resuelve y
+        // entrega el video final (DeepFlix pasa por un intermediario que solo responde al servidor)
+        for (e in list) if (!apiCanRetry(e) || e.optInt("attempt") == attempt) tried.add(e.optInt("attempt")) else runs.remove(e.optInt("attempt"))
         return null
     }
 
@@ -1787,11 +1793,20 @@ class PlayerActivity : ComponentActivity() {
 
         val audioNames = Uniq()
         var n = 0
+        // 1.9.194 (pedido del usuario: «eso de Audio 1, no; todo tiene que tener idioma»): una pista sin idioma ni nombre
+        // se llama por lo que es. Todas las fuentes de películas y series entregan solo títulos con audio latino, así que
+        // la 1.ª sin nombre es el latino y la siguiente, el idioma original; en los canales en vivo, español
+        var unnamed = 0
+        fun guess(): String = when {
+            req.optBoolean("live") -> if (unnamed++ == 0) "Español" else "Otro idioma"
+            unnamed++ == 0 -> "Español (Latinoamérica)"
+            else -> "Idioma original"
+        }
         for (g in audio) for (i in 0 until g.length) {
             n++
             val f = g.getTrackFormat(i)
             val ok = g.isTrackSupported(i)
-            val name = audioNames.of(trackName(f) ?: "Audio $n")
+            val name = audioNames.of(trackName(f) ?: guess())
             addRow(audioList, name, if (ok) channelBadge(f) else "No compatible", g.isTrackSelected(i), ok) { userAudio = f; saveAudio(f); select(g, i) }
         }
         if (n == 0) addRow(audioList, "Sin pistas de audio", null, false, false) {}

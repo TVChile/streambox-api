@@ -65,7 +65,7 @@ object LiveSearch {
     // Tope para mostrar los resultados TODOS JUNTOS (1.9.193, pedido del usuario: «primero encuentra un par de títulos
     // y luego carga un montón más; me gustaría que todos se carguen a la vez»). Casi siempre todo llega antes (~1–1,5 s);
     // lo que llegue después del tope queda guardado para la próxima búsqueda igual, sin mover la lista que se ve
-    private const val TOTAL_MS = 3000L
+    private const val TOTAL_MS = 2500L
     private val bg = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
 
     /** Busca y llama a [update] (en el hilo principal) UNA vez, con todos los resultados juntos. */
@@ -87,23 +87,31 @@ object LiveSearch {
         // Las fuentes, directo desde el equipo; solo lo que se parece a lo buscado (GnulaHD busca también en las sinopsis)
         val gnula = bg.async { runCatching { gnula(gnulaBase(app), q) }.getOrDefault(emptyList()) }
         val nm = bg.async { runCatching { if (offline) emptyList() else { NetMirror.init(app); NetMirror.searchLatino(q).map { Found(it.name, it.year, it.type, null) } } }.getOrDefault(emptyList()) }
-        val sources = bg.launch {
-            val found = (gnula.await() + nm.await()).filter { relevant(it.name, q) }.distinctBy { norm(it.name) + it.year }
-            // Lo que la API ya trajo no se vuelve a identificar (sin esperarla: todo va en paralelo)
-            val known = m.withLock { apiItems.map { norm(it.title) + it.year }.toSet() }
-            val todo = found.filter { norm(it.name) + it.year !in known }
-            if (todo.isNotEmpty()) {
+        // Cada fuente por su cuenta (1.9.194: antes GnulaHD esperaba a NetMirror, que en la TV tarda más, y quedaba fuera)
+        val apiSoFar = suspend { m.withLock { apiItems.map { norm(it.title) + it.year }.toSet() } }
+        val parts = listOf(gnula, nm).map { part ->
+            bg.launch {
+                val found = part.await().filter { relevant(it.name, q) }.distinctBy { norm(it.name) + it.year }
+                val known = apiSoFar()
+                val todo = found.filter { norm(it.name) + it.year !in known } // lo que la API ya trajo no se identifica otra vez
+                if (todo.isEmpty()) return@launch
                 val ids = todo.chunked(12).flatMap { runCatching { resolve(it) }.getOrDefault(emptyList()) }
                 m.withLock { sourceItems.addAll(ids) }
             }
         }
-        val all = bg.launch { api.join(); sources.join() }
+        val all = bg.launch { api.join(); parts.forEach { it.join() } }
         withTimeoutOrNull(TOTAL_MS) { all.join() }
         val list = m.withLock { merged() }
-        withContext(Dispatchers.Main) { update(list, true) }
+        withContext(Dispatchers.Main) { update(list, all.isCompleted) }
         lock.withLock { cache[key] = Cached(System.currentTimeMillis(), list) }
-        // Lo que llegue tarde queda para la próxima búsqueda igual (no mueve lo que se está viendo)
-        if (all.isActive) bg.launch { all.join(); val late = m.withLock { merged() }; lock.withLock { cache[key] = Cached(System.currentTimeMillis(), late) } }
+        // Si algo llega después del tope, se suma una sola vez más (antes se perdía hasta la próxima búsqueda: así no
+        // aparecía VisionQuest en una TV más lenta)
+        if (all.isActive) {
+            all.join()
+            val late = m.withLock { merged() }
+            lock.withLock { cache[key] = Cached(System.currentTimeMillis(), late) }
+            if (late.map { it.id } != list.map { it.id }) withContext(Dispatchers.Main) { update(late, true) }
+        }
     }
 
     internal fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)

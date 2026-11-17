@@ -82,7 +82,7 @@ class PhoneSearchActivity : ComponentActivity() {
             hint.text = "Buscando «${q.trim()}»…"
             var shown = -1
             LiveSearch.search(this@PhoneSearchActivity, q) { found, done ->
-                if (found.size != shown) { show(found.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }); shown = found.size }
+                if (found.size != shown) { show(found.map { searchCard(it) }); shown = found.size }
                 hint.text = if (found.isEmpty()) (if (done) "Sin resultados para «${q.trim()}»" else "Buscando «${q.trim()}»…") else "Resultados para «${q.trim()}»"
             }
         }

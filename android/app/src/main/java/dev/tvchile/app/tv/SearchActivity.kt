@@ -91,7 +91,7 @@ class SearchActivity : FragmentActivity() {
             hint.text = "Buscando «${query.trim()}»…"
             var shown = -1
             LiveSearch.search(this@SearchActivity, query) { found, done ->
-                val cards = found.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }
+                val cards = found.map { dev.tvchile.app.phone.searchCard(it) }
                 if (cards.size != shown || done) { if (cards.size != shown) show(cards); shown = cards.size }
                 hint.text = if (cards.isEmpty()) (if (done) "Sin resultados para «${query.trim()}»" else "Buscando «${query.trim()}»…") else "Resultados para «${query.trim()}»"
             }
