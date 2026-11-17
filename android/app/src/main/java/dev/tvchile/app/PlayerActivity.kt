@@ -855,7 +855,19 @@ class PlayerActivity : ComponentActivity() {
             // los del mismo idioma en este y en los próximos videos
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, prefs.getString("subs", null) != "on")
             .build()
-        dev.tvchile.app.tv.Tunnel.apply(this, p) // modo túnel si se encendió en Configuración (1.9.182)
+        dev.tvchile.app.tv.Tunnel.apply(this, p) // modo túnel (de fábrica en la TV desde la 1.9.185)
+        // Protección (1.9.185): si con túnel el video suena pero no muestra imagen en 5 s, se sigue sin túnel
+        if (dev.tvchile.app.tv.Tunnel.active(p)) p.addListener(object : Player.Listener {
+            var framed = false
+            val check = Runnable {
+                if (!framed && dev.tvchile.app.tv.Tunnel.active(p) && p.playbackState == Player.STATE_READY && p.currentTracks.containsType(C.TRACK_TYPE_VIDEO))
+                    dev.tvchile.app.tv.Tunnel.setFor(p, false)
+            }
+            override fun onRenderedFirstFrame() { framed = true }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY && !framed) { window.decorView.removeCallbacks(check); window.decorView.postDelayed(check, 5000) }
+            }
+        })
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {

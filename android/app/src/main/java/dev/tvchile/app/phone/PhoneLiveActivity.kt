@@ -151,6 +151,9 @@ class PhoneLiveActivity : ComponentActivity() {
                 .setBufferDurationsMs(50000, 50000, 1000, 2000).setTargetBufferBytes(dev.tvchile.app.tv.GatedLoadControl.LIVE_BUFFER_BYTES).build())
             // ABR con estimación inicial baja: arranca bajo y sube solo, entre segmentos y sin pausa (1.9.72)
             .setBandwidthMeter(dev.tvchile.app.tv.LiveBandwidth.get(this)) // una sola medición, recordada (1.9.163)
+            // Menos cambios de calidad (1.9.185): sube igual, pero solo baja si le quedan menos de 8 s de video
+            .setTrackSelector(androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this,
+                androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(10_000, 8_000, 25_000, 0.75f)))
             .build().also { p ->
                 keyStart = LiveKeyStart(p) // empezar en la primera imagen completa (1.9.94)
                 // Subtítulos apagados; la calidad la maneja el reproductor solo (ABR), sube sin pausa

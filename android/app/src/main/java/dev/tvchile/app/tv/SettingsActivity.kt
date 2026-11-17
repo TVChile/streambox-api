@@ -108,11 +108,15 @@ class SettingsActivity : FragmentActivity() {
                     LiveLight.setMode(this, listOf("auto", "on", "off")[i])
                     if (i == 0) player.edit().remove("lightAuto").apply() // «Automático» de nuevo vuelve a medir desde cero
                 }),
-            Option("Modo túnel (prueba)",
-                "El video va directo al chip de la TV: usa mucho menos procesador. Si ves la pantalla negra o sin sonido, apágalo. Se aplica al volver a abrir la app.",
-                values = { listOf("Apagado", "Encendido") },
+            Option("Modo túnel",
+                "El video va directo al chip de la TV: usa mucho menos procesador. Si un canal queda en negro con él, la app lo abre sin túnel sola. Se aplica al volver a abrir la app.",
+                values = { listOf("Apagado", "Encendido (recomendado)") },
                 current = { if (Tunnel.isOn(this)) 1 else 0 },
                 choose = { i -> Tunnel.set(this, i == 1) }),
+            Option("Precarga del zapping",
+                "Reserva: un 2.º reproductor deja listo el canal siguiente. Liviana: sin 2.º reproductor, solo la conexión y las listas al día (mucha menos memoria). Viene en Liviana.",
+                values = { listOf("Reserva", "Liviana (recomendada)") }, current = { if (LivePreheat.on(this)) 1 else 0 },
+                choose = { i -> LivePreheat.set(this, i == 1) }),
         )),
         // Reloj de En vivo a gusto (1.9.183, pedido del usuario)
         Category("Reloj", listOf(
@@ -141,10 +145,6 @@ class SettingsActivity : FragmentActivity() {
                 "Un recuadro en En vivo con la memoria, el procesador, los hilos, las imágenes botadas y cuánto tardó en partir cada canal.",
                 values = { listOf("No", "Sí") }, current = { if (LiveMonitor.on(this)) 1 else 0 },
                 choose = { i -> LiveMonitor.set(this, i == 1) }),
-            Option("Precarga del zapping",
-                "Reserva: un 2.º reproductor deja listo el canal siguiente. Liviana: sin 2.º reproductor, solo la conexión y las listas al día (mucha menos memoria). Compáralas con el monitor.",
-                values = { listOf("Reserva (normal)", "Liviana") }, current = { if (LivePreheat.on(this)) 1 else 0 },
-                choose = { i -> LivePreheat.set(this, i == 1) }),
         )),
     )) + listOf(
         Category("Actualizaciones", listOf(

@@ -16,7 +16,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 
 // 1.9.182: Configuración de la TV como sección. Con el control: bajar a «Imagen y reproductor», entrar con →, bajar al
-// modo túnel y encenderlo con →; Atrás vuelve a las categorías.
+// modo túnel (encendido de fábrica) y cambiarlo con →; Atrás vuelve a las categorías.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -41,9 +41,11 @@ class SettingsActivityTest {
         assertEquals("Imagen y reproductor", (a.window.decorView.findFocus() as android.widget.TextView).text)
         key(KeyEvent.KEYCODE_DPAD_RIGHT) // a la primera opción (modo liviano)
         key(KeyEvent.KEYCODE_DPAD_DOWN)  // modo túnel
-        assertFalse(Tunnel.isOn(a))
+        assertTrue("el modo túnel viene encendido de fábrica (1.9.185)", Tunnel.isOn(a))
         key(KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue("no se encendió el modo túnel", Tunnel.isOn(a))
+        assertFalse("no se apagó el modo túnel", Tunnel.isOn(a))
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue("no se volvió a encender", Tunnel.isOn(a))
         key(KeyEvent.KEYCODE_BACK) // vuelve a las categorías
         assertEquals("Imagen y reproductor", (a.window.decorView.findFocus() as android.widget.TextView).text)
         c.pause().stop().destroy(); loop.idle()
@@ -64,6 +66,25 @@ class SettingsActivityTest {
         assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Reloj", "Modo prueba", "Actualizaciones"), names())
         repeat(7) { opts.getChildAt(0).performClick(); loop.idle() }
         assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Reloj", "Actualizaciones"), names())
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    // 1.9.185: la Configuración del celular es una pantalla propia; el modo prueba aparece con 7 toques en la versión
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celularConModoPrueba() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit()
+        val c = Robolectric.buildActivity(dev.tvchile.app.phone.PhoneSettingsActivity::class.java).setup()
+        val a = c.get(); val loop = shadowOf(Looper.getMainLooper()); loop.idle()
+        fun texts(v: android.view.View, out: MutableList<android.widget.TextView> = mutableListOf()): List<android.widget.TextView> {
+            if (v is android.widget.TextView) out.add(v)
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) texts(v.getChildAt(i), out)
+            return out
+        }
+        fun all() = texts(a.window.decorView).map { it.text.toString() }
+        assertTrue(all().contains("Versión instalada")); assertFalse(all().contains("MODO PRUEBA"))
+        repeat(7) { (texts(a.window.decorView).first { it.text == "Versión instalada" }.parent.parent as android.view.View).performClick(); loop.idle() }
+        assertTrue("no apareció el modo prueba", all().contains("MODO PRUEBA"))
         c.pause().stop().destroy(); loop.idle()
     }
 }

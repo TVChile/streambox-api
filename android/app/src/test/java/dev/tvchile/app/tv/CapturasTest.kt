@@ -262,6 +262,13 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celFichaSerie() { guardar(abrir(PhoneDetailActivity::class.java, ficha("series", "tt0903747")), "cel-ficha-serie") }
 
+    // 1.9.185: Configuración del celular como pantalla propia (con el modo prueba encendido, para ver todas las secciones)
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celConfiguracion() {
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("testMode", true).commit()
+        guardar(abrir(dev.tvchile.app.phone.PhoneSettingsActivity::class.java, seg = 2), "cel-configuracion")
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("testMode").commit()
+    }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celBusqueda() { guardar(abrir(PhoneSearchActivity::class.java), "cel-busqueda") }
 }

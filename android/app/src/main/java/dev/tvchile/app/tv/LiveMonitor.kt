@@ -16,6 +16,8 @@ object LiveMonitor {
 
     // Lo que avisa la pantalla de En vivo
     @Volatile var dropped = 0L
+    @Volatile var qualityChanges = 0 // cambios de resolución del video (cada uno puede ser un parpadeo en algunas TV)
+    @Volatile var unfrozen = 0 // veces que se reabrió una imagen pegada (1.9.185)
     @Volatile var lastStartMs = -1L
     @Volatile var lastStartKind = ""
     @Volatile private var startAt = 0L

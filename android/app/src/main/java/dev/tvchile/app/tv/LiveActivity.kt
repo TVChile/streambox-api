@@ -389,6 +389,7 @@ class LiveActivity : FragmentActivity() {
         var hwTries = 0            // intentos de volver al de hardware en este canal
         var swCap = false          // ¿quedó en 720p/30 por no conseguir el de hardware? (solo mientras se ve este canal)
         var src: Src? = null       // qué está cargado (para estacionarlo al cambiar de canal, 1.9.184)
+        var framed = false         // ¿ya mostró una imagen? (protección del modo túnel, 1.9.185)
     }
     private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?, val token: Boolean = false)
     private class Standby(val ch: Api.Channel, val b: Built, val src: Src)
@@ -414,6 +415,16 @@ class LiveActivity : FragmentActivity() {
         if (failover()) return@Runnable
         LiveFallback.forget(this, base)
         showDown(base)
+    }
+
+    // Modo túnel sin imagen (1.9.185): el canal suena con túnel pero en 5 s no mostró ninguna imagen → sin túnel para
+    // ese canal (se recuerda) y se reabre la imagen al momento
+    private val tunnelWatch = Runnable {
+        val m = main ?: return@Runnable
+        if (m.framed || !Tunnel.active(m.p) || m.p.playbackState != Player.STATE_READY) return@Runnable
+        if (!m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO)) return@Runnable // radio: sin imagen es normal
+        m.src?.url?.let { Tunnel.failed(this, it) }
+        Tunnel.setFor(m.p, false)
     }
 
     // Pasa al siguiente enlace del canal que suena; false si no quedan
@@ -526,6 +537,32 @@ class LiveActivity : FragmentActivity() {
         ui.postDelayed({ if (main === b && !isFinishing) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build() }, 250)
     }
 
+    // ---------- Imagen pegada (1.9.185, «canales que se pegan») ----------
+    // Si el canal suena (el sonido avanza) pero no llega ninguna imagen nueva en 3 s, se cierra y se vuelve a abrir SOLO
+    // la imagen (como el arreglo del decodificador): el sonido no se corta ni se recarga el canal. Hasta 3 veces por
+    // minuto por canal (si sigue pegado es la señal, no el equipo). Se revisa cada segundo, sin pedir nada a internet.
+    private var frozenCount = -1; private var frozenSince = 0L
+    private val unfreezes = ArrayDeque<Long>()
+    private val freezeWatch: Runnable = object : Runnable {
+        override fun run() {
+            ui.postDelayed(this, 1000)
+            val b = main ?: return
+            val p = b.p
+            if (!b.framed || !p.isPlaying || !p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) { frozenCount = -1; return }
+            val c = p.videoDecoderCounters ?: return
+            c.ensureUpdated()
+            val n = c.renderedOutputBufferCount + c.skippedOutputBufferCount + c.droppedBufferCount
+            val now = SystemClock.elapsedRealtime()
+            if (n != frozenCount) { frozenCount = n; frozenSince = now; return }
+            if (now - frozenSince < 3000) return
+            while (unfreezes.isNotEmpty() && now - unfreezes.first() > 60_000L) unfreezes.removeFirst()
+            if (unfreezes.size >= 3) return
+            unfreezes.addLast(now); frozenSince = now; LiveMonitor.unfrozen++
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+            ui.postDelayed({ if (main === b && !isFinishing) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build() }, 250)
+        }
+    }
+
     private fun onSoftware(b: Built): Boolean {
         val name = b.dec ?: return false
         val mime = b.p.videoFormat?.sampleMimeType ?: return false
@@ -571,6 +608,12 @@ class LiveActivity : FragmentActivity() {
             // mejor a medida que mide la conexión (ABR), entre segmentos y SIN PAUSA. Sin forzar la calidad a mano
             // (forzarla a mitad vaciaba el búfer y hacía las micro pausas al subir, 1.9.72)
             .setBandwidthMeter(LiveBandwidth.get(this)) // una sola medición para todos, recordada en el equipo (1.9.163)
+            // Menos cambios de calidad (1.9.185, «canales con parpadeos negros y que se pegan»): cada cambio de
+            // resolución reinicia el chip de video y en muchas TV eso es un parpadeo negro o un pegón. Sube como antes
+            // (10 s estables), pero solo BAJA si le quedan menos de 8 s de video (antes bajaba con 25 s guardados
+            // ante cualquier titubeo de internet y después volvía a subir: ida y vuelta = 2 parpadeos)
+            .setTrackSelector(androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this,
+                androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(10_000, 8_000, 25_000, 0.75f)))
             .build()
         val ks = LiveKeyStart(p) // empezar en la primera imagen completa (1.9.94)
         // Subtítulos apagados. Calidad: la elige el reproductor (ABR) pero NUNCA por debajo de 480p (pedido del
@@ -581,8 +624,10 @@ class LiveActivity : FragmentActivity() {
             .setMinVideoSize(854, 480))
             .build()
         // TV que no da abasto (bota muchas imágenes): pasa a modo liviano en ese momento y queda recordado (1.9.170)
-        Tunnel.apply(this, p) // modo túnel si se encendió en Configuración (1.9.182)
         p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onVideoInputFormatChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, format: androidx.media3.common.Format, decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?) {
+                if (main?.p === p) LiveMonitor.qualityChanges++ // monitor: cada cambio de resolución
+            }
             override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
                 val b = main?.takeIf { it.p === p } ?: standby?.b?.takeIf { it.p === p } ?: spare?.takeIf { it.p === p } ?: return
                 b.dec = decoderName
@@ -631,12 +676,13 @@ class LiveActivity : FragmentActivity() {
                 base?.let { LiveFallback.forget(this@LiveActivity, it) }
                 showDown(playing) // aviso claro de canal caído (1.9.180), sin abrir la guía
             }
-            override fun onRenderedFirstFrame() { if (main?.p === p) { LiveMonitor.firstFrame(); hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
+            override fun onRenderedFirstFrame() { (main?.takeIf { it.p === p } ?: standby?.b?.takeIf { it.p === p })?.framed = true; if (main?.p === p) { LiveMonitor.firstFrame(); hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) policy.startup = false // ya se ve: los cortes se reintentan como siempre
                 if (main?.p !== p) return
                 if (state == Player.STATE_READY) {
                     ui.removeCallbacks(deadWatch)
+                    main?.let { m -> if (Tunnel.active(m.p) && !m.framed) { ui.removeCallbacks(tunnelWatch); ui.postDelayed(tunnelWatch, 5000) } }
                     if (loadFor != null) { ui.removeCallbacks(loadFallback); ui.postDelayed(loadFallback, 2500) }
                     // Enlaces de respaldo: este funcionó (si es un respaldo, se recuerda 3 h para entrar directo a él)
                     if (!everReady) { everReady = true; val b0 = playing; val c0 = cur; if (b0 != null && c0 != null) LiveFallback.worked(this@LiveActivity, b0, alt, c0.url) }
@@ -938,6 +984,8 @@ class LiveActivity : FragmentActivity() {
         b.policy.failFast = src.token // solo Mega se rinde al instante ante un 403 (token vencido)
         b.policy.startup = true // hasta que se vea, un canal muerto no se reintenta una y otra vez (1.9.181)
         b.src = src
+        b.framed = false
+        Tunnel.setFor(b.p, Tunnel.want(this, src.url)) // modo túnel (de fábrica en la TV), salvo en canales que fallaron con él
         // La calidad la maneja el reproductor solo (ABR, estimación inicial baja): arranca bajo y sube a la mejor
         // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
@@ -1711,6 +1759,7 @@ class LiveActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         setupMonitor() // monitor de recursos (modo prueba), como se eligió en Configuración
+        ui.removeCallbacks(freezeWatch); ui.postDelayed(freezeWatch, 1000) // imagen pegada (1.9.185)
         // Reloj como se eligió en Configuración (1.9.183): al volver de ahí se aplica al momento
         findViewById<TextView>(R.id.liveClock).let { LiveClock.style(it); LiveClock.show(it, !overlay) }
         // Fuera de la app más de 1 min (1.9.160, pedido del usuario): el canal se vuelve a cargar al vivo, con la pantalla
@@ -1727,7 +1776,7 @@ class LiveActivity : FragmentActivity() {
     override fun onStop() {
         stoppedAt = SystemClock.elapsedRealtime()
         LiveBandwidth.save(this)
-        LivePreheat.stop(); ui.removeCallbacks(monitorTick); dropPrev()
+        LivePreheat.stop(); ui.removeCallbacks(monitorTick); ui.removeCallbacks(freezeWatch); dropPrev()
         super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); ui.removeCallbacks(clockTick); player?.pause(); stopBlur(); dropStandby()
         spare?.p?.release(); spare = null // en segundo plano no se guarda el reproductor de repuesto
         ui.removeCallbacks(bgRelease); ui.postDelayed(bgRelease, 65_000L)
@@ -1813,7 +1862,7 @@ class LiveActivity : FragmentActivity() {
                 val start = if (LiveMonitor.lastStartMs >= 0) "%.1f s (%s)".format(LiveMonitor.lastStartMs / 1000f, LiveMonitor.lastStartKind) else "—"
                 val pre = if (LivePreheat.on(this@LiveActivity)) "liviana" else "reserva"
                 // La resolución del canal en su propia línea (pedido del usuario 17-11)
-                "Resolución del canal $q\nÚltimo canal partió en $start\nImágenes botadas ${LiveMonitor.dropped}\nDecodificador $dec\nPrecarga del zapping: $pre"
+                "Resolución del canal $q\nÚltimo canal partió en $start\nImágenes botadas ${LiveMonitor.dropped}  ·  Cambios de calidad ${LiveMonitor.qualityChanges}  ·  Imagen pegada reabierta ${LiveMonitor.unfrozen}\nDecodificador $dec\nPrecarga del zapping: $pre"
             } catch (e: Throwable) { monitorFailed(); return }
             lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
                 val head = try { val (mb, cpu, th) = LiveMonitor.sample(); "Memoria $mb MB  ·  Procesador $cpu %  ·  Hilos $th" } catch (_: Throwable) { "Memoria —" }

@@ -5,15 +5,15 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 // Precarga liviana del zapping (1.9.183, pedido del usuario 17-11: «la precarga optimizarla al máximo, que use cosas
-// más lite pero que hagan la pega»). Opción de PRUEBA (Configuración → Modo prueba), apagada de fábrica: lo normal
-// sigue siendo la reserva (un 2.º reproductor que deja el canal siguiente preparado). Con la precarga liviana no hay
+// más lite pero que hagan la pega»). Desde la 1.9.185 ENCENDIDA de fábrica (pedido del usuario); la alternativa es la reserva (un 2.º reproductor que deja el canal siguiente preparado). Con la precarga liviana no hay
 // 2.º reproductor: un solo hilo de prioridad baja mantiene «caliente» el canal siguiente (DNS, conexión segura abierta
 // y sus listas al día, cada 20 s); al cambiar, el reproductor principal lo abre con todo eso listo. Usa mucha menos
 // memoria; se compara con el monitor de recursos (tiempo de partida de cada canal) para ver si parte igual de rápido.
 // Solo canales normales (m3u8 sin DRM); Mega y page: siguen con su precarga de siempre. 0 peticiones a la API.
 object LivePreheat {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("player", Context.MODE_PRIVATE)
-    fun on(ctx: Context) = prefs(ctx).getBoolean("testMode", false) && prefs(ctx).getBoolean("lightPreload", false)
+    // 1.9.185: encendida de fábrica (pedido del usuario 17-11) y fuera del modo prueba (Configuración → Imagen y reproductor)
+    fun on(ctx: Context) = prefs(ctx).getBoolean("lightPreload", true)
     fun set(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("lightPreload", v).apply() }
 
     @Volatile private var target: String? = null
