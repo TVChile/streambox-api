@@ -413,7 +413,8 @@ class PlayerActivity : ComponentActivity() {
             prepTried = true
             // Se tocó Reproducir mientras se preparaba: se espera esa preparación (no se hace otra igual desde cero)
             Prep.await(itemKey(), 10_000L)
-            Prep.take(itemKey())?.let { p ->
+            // 1.9.189: si no hay uno recién preparado, el último enlace que se vio bien (salir y volver a entrar: al instante)
+            (Prep.take(itemKey()) ?: Prep.lastGood(this, itemKey()))?.let { p ->
                 fromPrep = true
                 pendingSource = p.source
                 pendingSourceId = p.sourceId
@@ -712,6 +713,9 @@ class PlayerActivity : ComponentActivity() {
             else if (old == null && direct(e)) runs[a] = startRun(e)
         }
         val t0 = SystemClock.elapsedRealtime()
+        // 1.9.189: si la elegida es la fuente que ya funcionó en este título, las demás no le ganan antes de 6 s
+        // («cada vez lo reproduce en una fuente distinta»)
+        val prefWait = if (sessionPrefer != null && r.optString("sourceId") == sessionPrefer) Prep.PREFERRED_GRACE_MS else RACE_GRACE_MS
         while (!isFinishing && !isDestroyed) {
             val now = SystemClock.elapsedRealtime()
             if (now - t0 >= RACE_STAGGER_MS) for (e in list) { val a = e.optInt("attempt"); if (a !in tried && runs[a] == null) runs[a] = startRun(e) }
@@ -721,11 +725,12 @@ class PlayerActivity : ComponentActivity() {
                 val a = e.optInt("attempt")
                 if (a in tried && a != attempt) continue
                 val run = runs[a]
-                if (run == null) { waiting = true; if (now - t0 < RACE_GRACE_MS) break else continue } // aún no parte
+                val grace = if (a == attempt) prefWait else RACE_GRACE_MS
+                if (run == null) { waiting = true; if (now - t0 < grace) break else continue } // aún no parte
                 if (!run.done) {
                     if (now - run.at > RACE_TIMEOUT_MS) continue // no respondió a tiempo: se da por fallida
                     waiting = true
-                    if (now - t0 < RACE_GRACE_MS) break // las de más arriba aún tienen ventaja
+                    if (now - t0 < grace) break // las de más arriba aún tienen ventaja
                     continue
                 }
                 if (run.link != null) { winner = run; break }
@@ -838,7 +843,7 @@ class PlayerActivity : ComponentActivity() {
             // 32 MB en equipos de poca RAM). Antes podía llegar a ~140 MB (2 min de un 1080p de 10 Mb/s). Con 48 MB quedan
             // ~1,5 min de un video de 4 Mb/s y ~40 s de uno de 10 Mb/s: igual sobra para los baches de la red
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000,
-                if (l.hls && l.player != null) 5_000 else if (l.hls) 2_500 else if (torrent != null) 2_500 else 1_500, if (l.hls) 12_000 else if (torrent != null) 10_000 else 5_000)
+                if (l.hls && l.player != null) 5_000 else if (l.hls) 1_500 else if (torrent != null) 2_500 else 1_500, /* 1.9.189: HLS parte con 1,5 s (antes 2,5) */ if (l.hls) 12_000 else if (torrent != null) 10_000 else 5_000)
                 .setTargetBufferBytes(if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 32 * 1024 * 1024 else 48 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false).build())
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
@@ -883,6 +888,10 @@ class PlayerActivity : ComponentActivity() {
                             sourceShown = true; source?.let { toast("Fuente: $it") }
                             // Se recuerda la fuente que funcionó: la próxima vez de este título va directo a ella
                             if (!req.optBoolean("live")) SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId)
+                            // 1.9.189: el enlace que se está viendo queda guardado 3 h para volver a abrirlo al instante
+                            // (nunca Nuve+, torrents, videoapi.la, DRM ni En vivo)
+                            link?.let { lk -> if (!req.optBoolean("live") && lk.nuve == null && lk.torrent == null && lk.player == null && lk.drm == null)
+                                Prep.remember(this@PlayerActivity, itemKey(), lk.url, lk.hls, lk.headers, lk.ua, source, sourceId, lk.latino) }
                         }
                     }
                     Player.STATE_BUFFERING -> {
@@ -1057,6 +1066,7 @@ class PlayerActivity : ComponentActivity() {
         // Falló el enlace preparado al abrir la ficha: se empieza como siempre, con la API desde la opción 0
         if (fromPrep) {
             fromPrep = false
+            Prep.forget(this, itemKey()) // ese enlace ya no sirve: no se vuelve a usar (1.9.189)
             skip = 0
             attempt = 0
             reconnects = 0

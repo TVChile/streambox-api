@@ -28,6 +28,27 @@ object PlayLauncher {
         dev.tvchile.app.Prep.prepare(ctx, req)
     }
 
+    // 1.9.189 (pedido del usuario: «que reproduzca al instante… optimiza al MÁXIMO»): preparar ANTES, sin esperar la
+    // ficha. Película: lo que se reproduciría (donde quedó o el comienzo). Serie: solo si está en «Continuar viendo»
+    // (sin la ficha no se sabe cuál es su primer episodio). Lo usan el foco quieto sobre una tarjeta del catálogo, el
+    // abrir la ficha (antes de que llegue) y «Continuar viendo» del celular. Prep no repite lo ya preparado
+    fun prepareQuick(ctx: Context, type: String, id: String) {
+        if (id.isEmpty()) return
+        val cw = ContinueWatching.load(ctx).firstOrNull { it.optString("id") == id }
+        val req = JSONObject().put("native", true).put("api", Api.base()).put("key", Api.key())
+        if (type == "series") {
+            if (cw == null) return
+            req.put("path", "/series/$id").put("season", cw.optInt("season")).put("episode", cw.optInt("episode"))
+        } else req.put("path", "/movies/$id")
+        req.put("start", cw?.optDouble("pos", 0.0) ?: 0.0)
+        dev.tvchile.app.Prep.prepare(ctx, req)
+    }
+
+    // Un episodio puntual (el foco quieto sobre su tarjeta en la ficha): queda preparado por si se elige
+    fun prepareEpisode(ctx: Context, d: Api.Details, season: Int, episode: Int, startSec: Double = 0.0) {
+        dev.tvchile.app.Prep.prepare(ctx, base(ctx, d, "/series/${d.id}", d.title).put("season", season).put("episode", episode).put("start", startSec))
+    }
+
     fun playEpisode(ctx: Context, d: Api.Details, season: Int, episode: Int, startSec: Double = 0.0) {
         val all = d.seasons.flatMap { it.episodes }
         val ep = all.firstOrNull { it.season == season && it.episode == episode }

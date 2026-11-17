@@ -84,6 +84,8 @@ class MainActivity : ComponentActivity() {
     private fun load() {
         lifecycleScope.launch {
             Api.ensureConfig(this@MainActivity)
+            // 1.9.189: lo primero de «Continuar viendo» queda preparado de fondo (al tocarlo parte al instante)
+            ContinueWatching.load(this@MainActivity).firstOrNull()?.let { PlayLauncher.prepareQuick(this@MainActivity, it.optString("type"), it.optString("id")) }
             // Al instante lo guardado en el equipo; lo nuevo lo reemplaza en silencio (solo si cambió)
             Api.homeCached(this@MainActivity)?.let { home = it; render() }
             loading.visibility = if (home.isEmpty()) View.VISIBLE else View.GONE

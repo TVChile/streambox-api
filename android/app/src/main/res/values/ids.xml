@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 1.9.189: la tarea de preparar un episodio cuando el foco se queda quieto sobre su tarjeta -->
+    <item name="prepTag" type="id" />
+</resources>

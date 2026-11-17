@@ -27,6 +27,9 @@ object Prep {
     private const val TAG = "Prep"
     private const val FRESH_MS = 10 * 60_000L // un enlace preparado vale 10 min (los firmados duran más)
     private const val GRACE_MS = 2_500L
+    // La fuente que ya funcionó en este título espera hasta 6 s antes de que otra pueda ganarle (1.9.189: «cada vez lo
+    // reproduce en una fuente distinta»: con 2,5 s ganaba la que respondiera primero y cambiaba de una vez a otra)
+    const val PREFERRED_GRACE_MS = 6_000L
     private const val TIMEOUT_MS = 8_000L
     private const val STAGGER_MS = 800L
     const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
@@ -58,7 +61,47 @@ object Prep {
     // El enlace preparado de este título/episodio, si está fresco (se entrega una sola vez)
     fun take(item: String): Ready? {
         val r = ready.remove(item) ?: return null
+        started.remove(item) // 1.9.189: ya se usó; si se vuelve a abrir la ficha se puede preparar de nuevo
         return r.takeIf { SystemClock.elapsedRealtime() - it.at < FRESH_MS }
+    }
+
+    // ---------- Último enlace que se VIO bien (1.9.189, pedido del usuario: «al salir y volver a entrar igual tarda
+    // mucho… optimiza al MÁXIMO») ----------
+    // Cuando un video (película o episodio) empieza a verse, su enlace queda guardado en el equipo 3 h. Si se vuelve a
+    // abrir (salir y entrar, o reabrir la app), se usa directo: sin preguntar a la API ni volver a probar las fuentes.
+    // Si tiene más de 2 min se comprueba antes con 1 pedido corto (4 KB); si ya no sirve se olvida y se sigue como
+    // siempre. Nunca Nuve+, torrents, videoapi.la ni canales en vivo. Hasta 30 títulos. 0 peticiones a la API.
+    private const val GOOD_MS = 3 * 3600_000L
+    private const val GOOD_MAX = 30
+    private fun goodPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("lastgood", Context.MODE_PRIVATE)
+
+    fun remember(ctx: Context, item: String, url: String, hls: Boolean, headers: Map<String, String>, ua: String, source: String?, sourceId: String?, latino: String?) {
+        if (item.isEmpty() || !url.startsWith("http")) return
+        val now = System.currentTimeMillis()
+        val j = JSONObject().put("url", url).put("hls", hls).put("ua", ua).put("t", now)
+            .put("h", JSONObject(headers as Map<*, *>)).put("src", source ?: "").put("sid", sourceId ?: "").put("lat", latino ?: "")
+        val p = goodPrefs(ctx)
+        val e = p.edit().putString(item, j.toString())
+        // Que no crezca: se quedan los más nuevos
+        val all = p.all
+        if (all.size >= GOOD_MAX) all.entries.sortedBy { (it.value as? String)?.let { v -> runCatching { JSONObject(v).optLong("t") }.getOrNull() } ?: 0L }
+            .take(all.size - GOOD_MAX + 1).forEach { e.remove(it.key) }
+        e.apply()
+    }
+
+    fun forget(ctx: Context, item: String) { goodPrefs(ctx).edit().remove(item).apply() }
+
+    /** El último enlace que se vio bien de este título/episodio (comprobado si tiene más de 2 min), o null. */
+    fun lastGood(ctx: Context, item: String): Ready? {
+        val j = goodPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+        val age = System.currentTimeMillis() - j.optLong("t")
+        if (age !in 0..GOOD_MS) { forget(ctx, item); return null }
+        val h = mutableMapOf<String, String>()
+        j.optJSONObject("h")?.let { o -> o.keys().forEach { k -> h[k] = o.optString(k) } }
+        val ua = j.optString("ua").ifEmpty { UA }
+        var url = j.optString("url")
+        if (age > 120_000L) url = probe(url, h, ua) ?: run { forget(ctx, item); return null }
+        return Ready(url, j.optBoolean("hls"), h, ua, j.optString("src").ifEmpty { null }, j.optString("sid").ifEmpty { null }, j.optString("lat").ifEmpty { null })
     }
 
     fun prepare(ctx: Context, req: JSONObject) {
@@ -68,6 +111,9 @@ object Prep {
         // Ya preparado o preparándose hace poco: no se repite
         ready[item]?.let { if (now - it.at < FRESH_MS) return }
         started[item]?.let { if (now - it < FRESH_MS) return }
+        // 1.9.189: ya hay un enlace que se vio bien hace menos de 3 h: no hace falta preparar nada (0 peticiones)
+        goodPrefs(ctx).getString(item, null)?.let { v -> val t = runCatching { JSONObject(v).optLong("t") }.getOrDefault(0L)
+            if (System.currentTimeMillis() - t in 0..(GOOD_MS - 600_000L)) return } // vence en más de 10 min: sirve
         started[item] = now
         missed.remove(item)
         val app = ctx.applicationContext
@@ -101,7 +147,8 @@ object Prep {
         val entries = ArrayList<JSONObject>()
         entries.add(r)
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
-        val win = race(ctx, entries, item) ?: run { missed[item] = SystemClock.elapsedRealtime(); return }
+        val pref = SourceMemory.preferred(ctx, req.optString("path"))
+        val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS) ?: run { missed[item] = SystemClock.elapsedRealtime(); return }
         ready[item] = win
         Log.i(TAG, "listo $item: ${win.source}")
         // El comienzo del video (o donde quedó) guardado en el equipo, solo con wifi/cable (VideoStart)
@@ -110,7 +157,7 @@ object Prep {
 
     private class Run { @Volatile var done = false; @Volatile var link: Ready? = null; val at = SystemClock.elapsedRealtime() }
 
-    private fun race(ctx: Context, entries: List<JSONObject>, item: String): Ready? {
+    private fun race(ctx: Context, entries: List<JSONObject>, item: String, grace: Long = GRACE_MS): Ready? {
         val runs = arrayOfNulls<Run>(entries.size)
         fun start(i: Int) {
             val run = Run(); runs[i] = run
@@ -128,7 +175,7 @@ object Prep {
                 if (run == null || !run.done) {
                     if (run != null && now - run.at > TIMEOUT_MS) continue
                     waiting = true
-                    if (now - t0 < GRACE_MS) break else continue
+                    if (now - t0 < (if (i == 0) grace else GRACE_MS)) break else continue
                 }
                 run.link?.let { return it }
             }

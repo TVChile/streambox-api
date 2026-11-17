@@ -102,6 +102,8 @@ class TvActivity : FragmentActivity() {
         if (c.id.isEmpty() || c.id == focusedId) return
         focusedId = c.id
         ui.removeCallbacksAndMessages(TOKEN)
+        // 1.9.189: si el foco se queda 1,2 s en este título, su video se prepara de fondo (reproducir al instante)
+        ui.postAtTime({ if (focusedId == c.id && !isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 1200)
         val known = Api.detailsCached(c.type, c.id)
         if (known != null) { fill(c, known, true); return }
         // Al instante lo que ya se sabe (nombre, tipo y año); el logo, la nota y la sinopsis llegan con la ficha

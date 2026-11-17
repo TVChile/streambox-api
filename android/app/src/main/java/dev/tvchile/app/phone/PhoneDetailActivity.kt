@@ -57,6 +57,7 @@ class PhoneDetailActivity : ComponentActivity() {
         CatalogUi.backdropOf(id)?.let { showBackdrop(it) } // el fondo empieza a cargar ya (no gasta la API)
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneDetailActivity)
+            PlayLauncher.prepareQuick(this@PhoneDetailActivity, type, id) // 1.9.189: se prepara ya, sin esperar la ficha
             try { detail = Api.details(type, id); bind(); PlayLauncher.prepareBest(this@PhoneDetailActivity, detail) /* video listo de fondo (Prep) */ }
             catch (e: Exception) { Toast.makeText(this@PhoneDetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish() }
         }

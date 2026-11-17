@@ -86,6 +86,7 @@ class DetailActivity : FragmentActivity() {
         CatalogUi.backdropOf(id)?.let { showBackdrop(it) }
         lifecycleScope.launch {
             Api.ensureConfig(this@DetailActivity)
+            PlayLauncher.prepareQuick(this@DetailActivity, type, id) // 1.9.189: se prepara ya, sin esperar la ficha
             try { detail = Api.details(type, id); bind(); PlayLauncher.prepareBest(this@DetailActivity, detail) /* video listo de fondo (Prep) */ }
             catch (e: Exception) { Toast.makeText(this@DetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish() }
         }
@@ -344,6 +345,10 @@ class DetailActivity : FragmentActivity() {
             if (on) { h.bar.pivotX = 0f; h.bar.scaleX = progress.coerceIn(0.03f, 1f) }
             val v = h.itemView
             v.setOnFocusChangeListener { _, has ->
+                // 1.9.189: el foco quieto 0,9 s sobre un episodio lo deja preparado (si se elige, parte al instante)
+                v.removeCallbacks(v.getTag(R.id.prepTag) as? Runnable)
+                if (has) Runnable { if (v.hasFocus() && !isFinishing) PlayLauncher.prepareEpisode(this@DetailActivity, detail, e.season, e.episode, if (on) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0) }
+                    .also { v.setTag(R.id.prepTag, it); v.postDelayed(it, 900) }
                 h.frame.foreground = if (has) getDrawable(R.drawable.nv_focus_ring) else null
                 v.animate().scaleX(if (has) 1.05f else 1f).scaleY(if (has) 1.05f else 1f).setDuration(120).start()
             }
