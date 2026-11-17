@@ -774,6 +774,60 @@ class PlayerActivity : ComponentActivity() {
         return null
     }
 
+    // ---------- videoapi.la: el servidor más rápido, sin hacer esperar (1.9.193, pedido del usuario: «videoapi.la anda
+    // pegado… que no se espere tanto en reproducir») ----------
+    // La película parte al tiro con el servidor que tocó. Mientras se ve, de fondo y una vez por título, se piden otros
+    // servidores a su página (4 a la vez) y se mide cuánto tarda cada uno en bajar el primer trozo de video (512 KB).
+    // A la PRIMERA trabada se salta al más rápido medido, en el mismo minuto (antes: tras 2 trabadas, a uno al azar).
+    // Consumo: 4 pedidos a su página + 1 trozo por servidor, una vez por título; 0 a la API.
+    private val vaAlts = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Long>>() // (dirección, bytes/s), el más rápido primero
+    @Volatile private var vaScouted: String? = null
+
+    private fun scoutVideoapi(l: Link) {
+        val player = l.player ?: return
+        if (vaScouted == player) return
+        vaScouted = player
+        vaAlts.clear()
+        val current = runCatching { URL(l.url).host }.getOrNull()
+        Thread {
+            val urls = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+            (1..4).map { Thread { runCatching {
+                val (code, html) = httpGet(player, desktop = true)
+                if (code == 200) M3U8.find(html.replace("\\/", "/"))?.value?.let { u ->
+                    val h = URL(u).host
+                    if (!h.equals(current, true) && !h.equals("p3.vimeos.zip", true) && urls.none { URL(it).host == h }) urls.add(u)
+                }
+            } }.also { it.start() } }.forEach { it.join(8000) }
+            val measured = java.util.Collections.synchronizedList(ArrayList<Pair<String, Long>>())
+            urls.toList().map { u -> Thread { vaSpeed(u)?.let { measured.add(u to it) } }.also { it.start() } }.forEach { it.join(12000) }
+            if (vaScouted == player) { vaAlts.clear(); vaAlts.addAll(measured.sortedByDescending { it.second }) }
+        }.apply { priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    /** Velocidad de un servidor de videoapi.la (bytes/s) bajando 512 KB de su primer trozo, o null si no sirve. */
+    private fun vaSpeed(url: String): Long? = runCatching {
+        fun text(u: String) = (URL(u).openConnection() as HttpURLConnection).run {
+            connectTimeout = 5000; readTimeout = 6000; setRequestProperty("User-Agent", DESKTOP_UA)
+            if (responseCode != 200) null else inputStream.bufferedReader().use { it.readText() }
+        }
+        var u = url
+        var list = text(u) ?: return null
+        if (list.contains("#EXT-X-STREAM-INF")) {
+            val v = list.lines().firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim() ?: return null
+            u = URL(URL(u), v).toString(); list = text(u) ?: return null
+        }
+        val seg = list.lines().firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim() ?: return null
+        val c = URL(URL(u), seg).openConnection() as HttpURLConnection
+        c.connectTimeout = 5000; c.readTimeout = 6000
+        c.setRequestProperty("User-Agent", DESKTOP_UA); c.setRequestProperty("Range", "bytes=0-524287")
+        val t0 = SystemClock.elapsedRealtime()
+        if (c.responseCode !in 200..299) return null
+        var n = 0L
+        c.inputStream.use { inp -> val buf = ByteArray(32 * 1024); while (n < 524288) { val r = inp.read(buf); if (r < 0) break; n += r } }
+        val ms = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1)
+        if (n < 64 * 1024) null else n * 1000 / ms
+    }.getOrNull()
+
     private fun extractVideoapi(playerUrl: String): String? {
         if (!VIDEOAPI_PLAYER.containsMatchIn(playerUrl)) return null
         var last: String? = null
@@ -805,6 +859,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun play(l: Link) {
         link = l
+        if (l.player != null) scoutVideoapi(l) // 1.9.193: mide sus otros servidores mientras se ve (sin hacer esperar)
         source = pendingSource
         pendingSource = null
         sourceId = pendingSourceId
@@ -864,7 +919,7 @@ class PlayerActivity : ComponentActivity() {
             // 32 MB en equipos de poca RAM). Antes podía llegar a ~140 MB (2 min de un 1080p de 10 Mb/s). Con 48 MB quedan
             // ~1,5 min de un video de 4 Mb/s y ~40 s de uno de 10 Mb/s: igual sobra para los baches de la red
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000,
-                if (l.hls && l.player != null) 5_000 else if (l.hls) 1_500 else if (torrent != null) 2_500 else 1_500, /* 1.9.189: HLS parte con 1,5 s (antes 2,5) */ if (l.hls && l.player != null) 12_000 else if (l.hls) 6_000 /* 1.9.193: tras trabarse espera 6 s (antes 12: «hay que esperar mucho»); si se repite baja la calidad o cambia de fuente */ else if (torrent != null) 10_000 else 5_000)
+                if (l.hls && l.player != null) 3_000 /* 1.9.193: 3 s (antes 5): si se traba, salta al servidor más rápido */ else if (l.hls) 1_500 else if (torrent != null) 2_500 else 1_500, /* 1.9.189: HLS parte con 1,5 s (antes 2,5) */ if (l.hls && l.player != null) 6_000 else if (l.hls) 6_000 /* 1.9.193: tras trabarse espera 6 s (antes 12: «hay que esperar mucho»); si se repite baja la calidad o cambia de fuente */ else if (torrent != null) 10_000 else 5_000)
                 .setTargetBufferBytes(if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 32 * 1024 * 1024 else 48 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false).build())
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
@@ -984,6 +1039,16 @@ class PlayerActivity : ComponentActivity() {
         if (!loaded || serverSwitches >= 3) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastSeekAt < 3000) return
+        // 1.9.193: a la PRIMERA trabada, el servidor más rápido ya medido (sin esperar otra trabada ni pedir nada)
+        vaAlts.firstOrNull()?.let { (fast, _) ->
+            vaAlts.removeAt(0)
+            val p = player ?: return
+            serverSwitches++
+            if (p.currentPosition > 0) position = p.currentPosition
+            showStatus("Cambiando a un servidor más rápido…")
+            play(Link(fast, true, emptyMap(), DESKTOP_UA, l.player))
+            return
+        }
         stalls.addLast(now)
         while (stalls.isNotEmpty() && now - stalls.first() > 90_000) stalls.removeFirst()
         if (stalls.size < 2) return
