@@ -125,6 +125,9 @@ class SettingsActivity : FragmentActivity() {
             Option("Transparencia", "Más transparente, la hora tapa menos la imagen del canal.",
                 values = { LiveClock.OPACITY.map { it.first } }, current = { LiveClock.opacity(this) },
                 choose = { i -> LiveClock.setOpacity(this, i) }),
+            Option("Sombra", "Más sombra hace que la hora se lea mejor sobre imágenes claras. «Con fondo» le pone un recuadro oscuro detrás.",
+                values = { LiveClock.SHADOWS }, current = { LiveClock.shadow(this) },
+                choose = { i -> LiveClock.setShadow(this, i) }),
         )),
     ) + (if (!testMode()) emptyList() else listOf(
         // Solo en modo prueba (pedido del usuario 17-11: «no incluyas las fuentes, a menos que se active modo prueba»)

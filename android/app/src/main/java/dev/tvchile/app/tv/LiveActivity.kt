@@ -388,6 +388,7 @@ class LiveActivity : FragmentActivity() {
         var dec: String? = null    // decodificador de video abierto (LiveDecoder, 1.9.173)
         var hwTries = 0            // intentos de volver al de hardware en este canal
         var swCap = false          // ¿quedó en 720p/30 por no conseguir el de hardware? (solo mientras se ve este canal)
+        var src: Src? = null       // qué está cargado (para estacionarlo al cambiar de canal, 1.9.184)
     }
     private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?, val token: Boolean = false)
     private class Standby(val ch: Api.Channel, val b: Built, val src: Src)
@@ -651,7 +652,36 @@ class LiveActivity : FragmentActivity() {
 
     private val player: ExoPlayer? get() = main?.p
 
-    private fun ensurePlayer(): Built = main ?: buildPlayer().also { b -> setMain(b) }
+    private fun ensurePlayer(): Built = main ?: (spare?.also { spare = null; it.p.trackSelectionParameters = paramsNormal(it.p) } ?: buildPlayer()).also { b -> setMain(b) }
+
+    // ---------- Canal anterior estacionado (1.9.184, pedido del usuario 17-11: «en Mega 2, si voy al canal de arriba o
+    // al de abajo y vuelvo de inmediato, que cargue al instante») ----------
+    // Al cambiar de canal, el que se deja no se suelta: queda 60 s SIN imagen ni sonido (como la reserva: solo listas y
+    // conexión al día, sin decodificadores) y si se vuelve a él sale casi al instante, sin sacar otra vez el enlace de
+    // Mega ni bajar sus listas. Vale para todos los canales. Pasado el minuto se suelta solo (o al salir de la app).
+    // Consumo: 0 API; mientras está estacionado, la lista del canal al día (como la reserva).
+    private val PREV_MS = 60_000L
+    private var prev: Standby? = null
+    private val prevExpire = Runnable { dropPrev() }
+    private fun dropPrev() {
+        ui.removeCallbacks(prevExpire)
+        prev?.b?.let { recycle(it) }
+        prev = null
+    }
+    /** Estaciona [m] (el reproductor del canal [c] que se deja); false si no corresponde (no llegó a verse). */
+    private fun park(m: Built, c: Api.Channel?, wasReady: Boolean): Boolean {
+        val s = m.src ?: return false
+        if (c == null || !wasReady || isFinishing) return false
+        dropPrev()
+        try {
+            m.p.playWhenReady = false; m.p.volume = 0f
+            m.p.trackSelectionParameters = paramsStandby(m.p) // sin imagen ni sonido: suelta sus decodificadores
+            m.gate.limitUs = 2_000_000L; m.gate.limited = true
+        } catch (_: Exception) { return false }
+        prev = Standby(c, m, s)
+        ui.postDelayed(prevExpire, PREV_MS)
+        return true
+    }
 
     private fun setMain(b: Built) {
         b.gate.limited = false
@@ -689,6 +719,8 @@ class LiveActivity : FragmentActivity() {
     // mismo canal (reintento) sigue con el mismo enlace; si no, el respaldo que funcionó hace poco o el principal
     private fun play(base: Api.Channel, fresh: Boolean = false, altIdx: Int? = null) {
         val again = playing === base
+        val leaving = if (again) null else cur // el enlace que sonaba (para estacionarlo, 1.9.184)
+        val leavingReady = everReady
         // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
         if (!again || altIdx != null) ui.removeCallbacks(deadWatch)
         playing = base
@@ -710,6 +742,10 @@ class LiveActivity : FragmentActivity() {
         if (LiveResolve.isPage(ch.url)) prefs.edit().putString("warmPage", LiveResolve.pageOf(ch.url)).putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
         else prefs.edit().remove("warmPage").apply()
         if (Mega.isMega(ch.url)) prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
+        // ¿Es el canal recién dejado (estacionado)? Pasa por el mismo camino que la reserva: sale casi al instante
+        prev?.let { pv -> if (!fresh && Api.samePlayback(pv.ch, ch) && standby?.ch?.let { Api.samePlayback(it, ch) } != true) {
+            ui.removeCallbacks(prevExpire); prev = null; dropStandby(); standby = pv
+        } }
         // ¿Ya estaba cargando en la reserva? Pasa a ser el principal: sale casi al instante
         val sb = standby
         if (!fresh && sb != null && Api.samePlayback(sb.ch, ch)) {
@@ -724,10 +760,17 @@ class LiveActivity : FragmentActivity() {
             }
             sb.b.gate.limitUs = 2_000_000L
             val old = main
-            old?.p?.release() // primero se suelta el anterior (y su decodificador de video), después se activa la imagen
+            // El anterior queda estacionado 60 s (1.9.184) o, si no corresponde, se suelta; primero suelta su
+            // decodificador de video y después se activa la imagen del nuevo
+            val parked = old != null && park(old, leaving, leavingReady)
+            if (!parked) old?.p?.release()
             setMain(sb.b)
             val np = sb.b.p
-            np.trackSelectionParameters = paramsNormal(np) // imagen y sonido, calidad normal (como cualquier canal)
+            if (parked && !wasPreview) {
+                // Sonido ya; imagen un instante después, cuando el estacionado ya soltó su decodificador (muchas TV tienen uno)
+                np.trackSelectionParameters = paramsNormal(np).buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+                ui.postDelayed({ if (main === sb.b && !isFinishing) { np.trackSelectionParameters = paramsNormal(np); newChannelDecoder(sb.b) } }, 150)
+            } else np.trackSelectionParameters = paramsNormal(np) // imagen y sonido, calidad normal (como cualquier canal)
             newChannelDecoder(sb.b) // al activar la imagen abre su decodificador (o sigue el de la vista previa)
             if (wasPreview) ui.postDelayed({ main?.let { if (it === sb.b) checkDecoder(it) } }, 300)
             // Al vivo: la lista del canal ya está bajada y la conexión abierta, así que solo falta el trozo de video
@@ -748,6 +791,8 @@ class LiveActivity : FragmentActivity() {
             LivePreheat.stop() // el que suena no se sigue precalentando (el siguiente se pide al verse este)
         }
         dropStandby()
+        // Canal nuevo sin reserva: el que sonaba queda estacionado 60 s (1.9.184) y este va en otro reproductor
+        if (!again) main?.let { m -> if (park(m, leaving, leavingReady)) main = null }
         val b = ensurePlayer()
         b.gain.setChannel(ch.volume) // volumen del canal (el de /tv)
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) maybeRefreshPage(ch) // si quedó viejo, se refresca por detrás
@@ -892,6 +937,7 @@ class LiveActivity : FragmentActivity() {
         b.http.setUserAgent(src.ua).setDefaultRequestProperties(src.hdr)
         b.policy.failFast = src.token // solo Mega se rinde al instante ante un 403 (token vencido)
         b.policy.startup = true // hasta que se vea, un canal muerto no se reintenta una y otra vez (1.9.181)
+        b.src = src
         // La calidad la maneja el reproductor solo (ABR, estimación inicial baja): arranca bajo y sube a la mejor
         // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
@@ -1681,7 +1727,7 @@ class LiveActivity : FragmentActivity() {
     override fun onStop() {
         stoppedAt = SystemClock.elapsedRealtime()
         LiveBandwidth.save(this)
-        LivePreheat.stop(); ui.removeCallbacks(monitorTick)
+        LivePreheat.stop(); ui.removeCallbacks(monitorTick); dropPrev()
         super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); ui.removeCallbacks(clockTick); player?.pause(); stopBlur(); dropStandby()
         spare?.p?.release(); spare = null // en segundo plano no se guarda el reproductor de repuesto
         ui.removeCallbacks(bgRelease); ui.postDelayed(bgRelease, 65_000L)
@@ -1741,7 +1787,8 @@ class LiveActivity : FragmentActivity() {
 
     // ---------- Monitor de recursos (1.9.183, solo en modo prueba) ----------
     private var monitorView: TextView? = null
-    private fun setupMonitor() {
+    private fun setupMonitor() = try { setupMonitor0() } catch (_: Throwable) { monitorFailed() }
+    private fun setupMonitor0() {
         val root = findViewById<android.widget.FrameLayout>(android.R.id.content)
         if (!LiveMonitor.on(this)) { monitorView?.let { root.removeView(it) }; monitorView = null; ui.removeCallbacks(monitorTick); return }
         if (monitorView == null) monitorView = TextView(this).apply {
@@ -1754,22 +1801,31 @@ class LiveActivity : FragmentActivity() {
     private val monitorTick: Runnable = object : Runnable {
         override fun run() {
             val v = monitorView ?: return
-            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-                val (mb, cpu, th) = LiveMonitor.sample()
+            // 1.9.184: lo del reproductor se lee AQUÍ, en el hilo principal (la 1.9.183 lo leía en otro hilo y el
+            // reproductor cerraba la app: con el monitor encendido la app se cerraba al abrir). Si algo falla, el
+            // monitor se apaga solo en vez de cerrar la app.
+            val info = try {
                 val b = main
                 val f = b?.p?.videoFormat
-                val q = if (f != null) "${f.width}x${f.height}" + (if (f.frameRate > 0) " ${f.frameRate.toInt()} fps" else "") else "—"
+                val q = if (f != null && f.width > 0) "${f.width}x${f.height}" + (if (f.height >= 2160) " (4K)" else if (f.height >= 1080) " (Full HD)" else if (f.height >= 720) " (HD)" else "") +
+                    (if (f.frameRate > 0) " · ${f.frameRate.toInt()} fps" else "") else "—"
                 val dec = b?.dec?.let { if (LiveDecoder.isSoftware(it, f?.sampleMimeType)) "$it (software)" else it } ?: "—"
                 val start = if (LiveMonitor.lastStartMs >= 0) "%.1f s (%s)".format(LiveMonitor.lastStartMs / 1000f, LiveMonitor.lastStartKind) else "—"
                 val pre = if (LivePreheat.on(this@LiveActivity)) "liviana" else "reserva"
-                val text = "Memoria $mb MB  ·  Procesador $cpu %  ·  Hilos $th\n" +
-                    "Último canal partió en $start\n" +
-                    "Imágenes botadas ${LiveMonitor.dropped}  ·  $q\n" +
-                    "Decodificador $dec\nPrecarga del zapping: $pre"
-                ui.post { v.text = text }
+                // La resolución del canal en su propia línea (pedido del usuario 17-11)
+                "Resolución del canal $q\nÚltimo canal partió en $start\nImágenes botadas ${LiveMonitor.dropped}\nDecodificador $dec\nPrecarga del zapping: $pre"
+            } catch (e: Throwable) { monitorFailed(); return }
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                val head = try { val (mb, cpu, th) = LiveMonitor.sample(); "Memoria $mb MB  ·  Procesador $cpu %  ·  Hilos $th" } catch (_: Throwable) { "Memoria —" }
+                ui.post { if (monitorView === v) v.text = head + "\n" + info }
             }
             ui.postDelayed(this, 2000)
         }
+    }
+    private fun monitorFailed() {
+        LiveMonitor.set(this, false)
+        ui.removeCallbacks(monitorTick)
+        monitorView?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }; monitorView = null
     }
 
     // Hora siempre visible arriba a la derecha (12 horas), se actualiza sola

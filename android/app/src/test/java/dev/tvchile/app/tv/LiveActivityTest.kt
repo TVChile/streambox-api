@@ -120,8 +120,48 @@ class LiveActivityTest {
         org.junit.Assert.assertTrue(LivePreheat.isWarm("https://example.com/b.m3u8"))
         val mon = LiveActivity::class.java.getDeclaredField("monitorView").apply { isAccessible = true }.get(act) as android.view.View?
         org.junit.Assert.assertNotNull("no salió el monitor", mon)
+        // 1.9.184: el monitor no debe tocar el reproductor desde otro hilo (en la 1.9.183 eso cerraba la app en la TV)
+        val errores = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+        val antes = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> errores.add(e) }
+        val mainB = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act)
+        repeat(5) { loop.idleFor(java.time.Duration.ofSeconds(2)); Thread.sleep(150) }
+        Thread.setDefaultUncaughtExceptionHandler(antes)
+        org.junit.Assert.assertTrue("el monitor falló en otro hilo: $errores", errores.isEmpty())
+        org.junit.Assert.assertNotNull(mainB)
+        org.junit.Assert.assertTrue("el monitor se apagó", LiveMonitor.on(act))
         LivePreheat.stop()
         ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("testMode").remove("lightPreload").remove("monitor").commit()
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    // 1.9.184: el canal que se deja queda estacionado 60 s y, si se vuelve a él, sale con el mismo reproductor (al instante)
+    @Test fun volverAlCanalAnteriorAlInstante() {
+        val a1 = Api.Channel(1, "Mega 2", "Nacionales", "https://example.com/a.m3u8", null)
+        val b = Api.Channel(2, "B", "Nacionales", "https://example.com/b.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 1).putString("lastCh", Api.channelJson(a1)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        fun f(n: String) = LiveActivity::class.java.getDeclaredField(n).apply { isAccessible = true }
+        val play = LiveActivity::class.java.getDeclaredMethod("play", Api.Channel::class.java, Boolean::class.javaPrimitiveType, Int::class.javaObjectType).apply { isAccessible = true }
+        val mainA = f("main").get(act)
+        f("everReady").set(act, true) // A ya se estaba viendo
+        play.invoke(act, b, false, null); loop.idleFor(java.time.Duration.ofSeconds(1))
+        val prev = f("prev").get(act)
+        org.junit.Assert.assertNotNull("A no quedó estacionado", prev)
+        org.junit.Assert.assertNotSame(mainA, f("main").get(act))
+        play.invoke(act, a1, false, null); loop.idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertSame("al volver no usó el reproductor estacionado", mainA, f("main").get(act))
+        // A los 60 s sin volver, el estacionado se suelta solo
+        f("everReady").set(act, true)
+        play.invoke(act, b, false, null); loop.idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertNotNull(f("prev").get(act))
+        loop.idleFor(java.time.Duration.ofSeconds(61))
+        org.junit.Assert.assertNull("no se soltó a los 60 s", f("prev").get(act))
+        assertFalse(act.isFinishing)
         c.pause().stop().destroy(); loop.idle()
     }
 
@@ -130,7 +170,7 @@ class LiveActivityTest {
         val ch = Api.Channel(5, "Cinco", "Nacionales", "https://example.com/5.m3u8", null)
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 5).putString("lastCh", Api.channelJson(ch)).commit()
-        LiveClock.setOn(ctx, true); LiveClock.setSize(ctx, 3); LiveClock.setOpacity(ctx, 2)
+        LiveClock.setOn(ctx, true); LiveClock.setSize(ctx, 4); LiveClock.setOpacity(ctx, 2); LiveClock.setShadow(ctx, 3)
         SinRed.aplicar()
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
         val clock = c.get().findViewById<android.widget.TextView>(dev.tvchile.app.R.id.liveClock)
@@ -138,11 +178,12 @@ class LiveActivityTest {
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, clock.visibility)
         org.junit.Assert.assertEquals(0.6f, clock.alpha, 0.01f)
         org.junit.Assert.assertEquals(46f, clock.textSize / clock.resources.displayMetrics.scaledDensity, 0.5f)
+        org.junit.Assert.assertNotNull("sin el recuadro oscuro de «Con fondo»", clock.background)
         // Apagado en Configuración: al volver a la pantalla ya no está
         LiveClock.setOn(ctx, false)
         c.pause().stop().restart().resume(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
         org.junit.Assert.assertEquals(android.view.View.GONE, clock.visibility)
-        LiveClock.setOn(ctx, true); LiveClock.setSize(ctx, 1); LiveClock.setOpacity(ctx, 0)
+        LiveClock.setOn(ctx, true); LiveClock.setSize(ctx, 1); LiveClock.setOpacity(ctx, 0); LiveClock.setShadow(ctx, 0)
         c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
     }
 

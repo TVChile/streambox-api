@@ -118,6 +118,23 @@ class CapturasTest {
         guardar(a, "tv-envivo-guia")
     }
 
+    // 1.9.184: el reloj en «Mediano» con cada sombra (para elegir)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoRelojSombras() {
+        for ((i, n) in listOf("suave", "fuerte", "muy-fuerte", "con-fondo").withIndex()) {
+            LiveClock.setSize(ctx, 2); LiveClock.setShadow(ctx, i)
+            val a = abrir(LiveActivity::class.java, seg = 3)
+            // Una imagen clara detrás de la hora (lo más difícil de leer), justo debajo del reloj
+            val clock = a.findViewById<android.view.View>(dev.tvchile.app.R.id.liveClock)
+            val parent = clock.parent as android.view.ViewGroup
+            parent.addView(android.view.View(a).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF8FA6BF.toInt(), 0xFFF2F5F8.toInt())) },
+                parent.indexOfChild(clock), android.view.ViewGroup.LayoutParams(-1, -1))
+            esperar(1)
+            guardar(a, "tv-reloj-$n")
+        }
+        LiveClock.setSize(ctx, 1); LiveClock.setShadow(ctx, 0)
+    }
+
     // 1.9.183: monitor de recursos (modo prueba) en En vivo de la TV
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoMonitor() {
