@@ -48,6 +48,14 @@ async function fromPages(rel, file) {
   } catch { return false; }
 }
 
+// Wikipedia/Wikimedia rechaza (429) a quien no dice quién es («Mozilla/5.0» o el de Android): pide un nombre propio con
+// una dirección de contacto (su política de User-Agent). Pasó con el logo de TVN (17-11: no se copiaba y en la app no
+// salía). A los demás sitios se les sigue pidiendo como navegador, que es lo que ya funcionaba.
+const WIKI_UA = 'TVChileGuia/1.0 (+https://tvchile.pages.dev/epg)';
+export function agentFor(u) {
+  return /^https?:\/\/([a-z0-9-]+\.)*(wikimedia|wikipedia)\.org\//i.test(u) ? WIKI_UA : 'Mozilla/5.0';
+}
+
 // Hace las copias que falten. kind 'img' (fotos) o 'logo' (con transparencia). Devuelve Map dirección → nombre.
 async function mirrorAll(urls, dir, kind) {
   mkdirSync(dir, { recursive: true });
@@ -68,7 +76,7 @@ async function mirrorAll(urls, dir, kind) {
       const vf = kind === 'logo'
         ? ['-vf', "scale='min(512,iw)':'min(512,ih)':force_original_aspect_ratio=decrease", '-pix_fmt', 'yuva420p', '-lossless', '1']
         : ['-vf', "scale='min(960,iw)':'min(540,ih)':force_original_aspect_ratio=decrease", '-quality', '72'];
-      const ok = await ffmpeg(['-user_agent', 'Mozilla/5.0', '-i', u, ...vf, '-frames:v', '1', '-c:v', 'libwebp', file], 25000);
+      const ok = await ffmpeg(['-user_agent', agentFor(u), '-i', u, ...vf, '-frames:v', '1', '-c:v', 'libwebp', file], 25000);
       if (ok && existsSync(file) && statSync(file).size > 0) { out.set(u, name); made++; } else { rmSync(file, { force: true }); failed++; }
     }
   }));
