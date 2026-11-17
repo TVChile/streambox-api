@@ -216,6 +216,7 @@ class PlayerActivity : ComponentActivity() {
     private val ui = Handler(Looper.getMainLooper())
     private val downloads = Executors.newFixedThreadPool(6) // conexiones a la vez para los trozos de un HLS
     private var prefetcher = HlsPrefetcher() // trozos siguientes bajados por adelantado (uno nuevo por enlace)
+    private var readAhead: ReadAhead? = null // minutos siguientes al disco (1.9.195)
     private val hideControls = Runnable { setControls(false) }
     private val hideHint = Runnable { seekHint.visibility = View.GONE }
     private val countdownTick = object : Runnable {
@@ -884,6 +885,11 @@ class PlayerActivity : ComponentActivity() {
         prefetcher = HlsPrefetcher()
         // Comienzo guardado al preparar (VideoStart): el adelantador de trozos conoce ya las listas m3u8
         val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null
+        // 1.9.195: minutos por adelantado al disco mientras se ve (nunca Nuve+, torrents ni En vivo: `vod`)
+        readAhead?.stop()
+        readAhead = if (vod && l.url.startsWith("http") && l.drm == null) ReadAhead(this, l.url, l.hls, l.headers, l.ua).also { ra ->
+            prefetcher.listener = { u, t -> ra.onPlaylist(u, t) }; ra.start()
+        } else null
         if (vod) VideoStart.playlists(l.url).forEach { (u, t) -> prefetcher.onPlaylist(u, t) }
         // Se pasó a otra fuente: el torrent anterior se borra (no sigue bajando de fondo)
         if (l.torrent == null) Thread { Torrent.release() }.start()
@@ -1606,6 +1612,7 @@ class PlayerActivity : ComponentActivity() {
     private fun updateProgress() {
         val p = player ?: return
         val duration = p.duration
+        readAhead?.progress(p.currentPosition, p.bufferedPosition, duration)
         if (duration == C.TIME_UNSET || duration <= 0) {
             seek.isEnabled = false
             // «EN VIVO» solo en un canal en vivo (1.9.188: en una película cuyo video no dice su duración salía «EN VIVO»)
@@ -2149,6 +2156,7 @@ class PlayerActivity : ComponentActivity() {
         player?.release()
         player = null
         prefetcher.shutdown()
+        readAhead?.stop(); readAhead = null
         downloads.shutdownNow()
         // Peerflix: se borra lo bajado y se apaga el torrent (nada queda conectado al salir)
         if (isFinishing) Thread { Torrent.release() }.start()

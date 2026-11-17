@@ -243,7 +243,11 @@ class HlsPrefetcher {
     private val coordinator = Executors.newCachedThreadPool()
     val pool: ExecutorService = Executors.newFixedThreadPool(3) // conexiones propias: nunca atrasan el trozo actual
 
+    // 1.9.195: el adelanto al disco (ReadAhead) se entera de las listas de trozos que usa el reproductor
+    @Volatile var listener: ((String, String) -> Unit)? = null
+
     fun onPlaylist(uri: String, text: String) {
+        listener?.invoke(uri, text)
         if (!text.contains("#EXTINF")) return // lista maestra (calidades): no tiene trozos
         val base = runCatching { URL(uri) }.getOrNull() ?: return
         playlists[uri] = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }

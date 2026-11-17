@@ -68,6 +68,12 @@ class SearchActivity : FragmentActivity() {
             prepUi.removeCallbacksAndMessages(null)
             prepUi.postDelayed({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, 1200)
         }, onClick = { c ->
+            // 1.9.195: un resultado de una fuente aún sin identificar se identifica al abrirlo
+            if (c.id.startsWith("?")) lifecycleScope.launch {
+                val real = LiveSearch.open(Api.Item(c.id, c.type, c.title, c.year, c.image))
+                if (real == null) android.widget.Toast.makeText(this@SearchActivity, "No se pudo abrir este título", android.widget.Toast.LENGTH_LONG).show()
+                else startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", real.type).putExtra("id", real.id).putExtra(TvSidebar.EXTRA_FROM, "search"))
+            } else
             startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id).putExtra(TvSidebar.EXTRA_FROM, "search"))
         }, tall = tall, gapV = 6)
     }

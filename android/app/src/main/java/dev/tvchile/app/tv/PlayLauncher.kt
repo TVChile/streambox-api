@@ -33,7 +33,7 @@ object PlayLauncher {
     // (sin la ficha no se sabe cuál es su primer episodio). Lo usan el foco quieto sobre una tarjeta del catálogo, el
     // abrir la ficha (antes de que llegue) y «Continuar viendo» del celular. Prep no repite lo ya preparado
     fun prepareQuick(ctx: Context, type: String, id: String) {
-        if (id.isEmpty()) return
+        if (id.isEmpty() || id.startsWith("?")) return // «?»: resultado de búsqueda aún sin identificar
         val cw = ContinueWatching.load(ctx).firstOrNull { it.optString("id") == id }
         val req = JSONObject().put("native", true).put("api", Api.base()).put("key", Api.key())
         if (type == "series") {

@@ -30,7 +30,9 @@ import java.util.concurrent.ConcurrentHashMap
 @OptIn(UnstableApi::class)
 object VideoStart {
     private const val TAG = "VideoStart"
-    private const val TOTAL_BYTES = 250L * 1024 * 1024
+    // 1.9.195: 600 MB (antes 250): aquí van también los minutos adelantados mientras se ve (ReadAhead); lo más viejo
+    // se borra solo
+    private const val TOTAL_BYTES = 600L * 1024 * 1024
     private const val MAX_PER_TITLE = 25L * 1024 * 1024
     private const val TARGET_SEC = 10.0
     private const val DIRECT_BYTES = 4L * 1024 * 1024 // archivo directo (MP4/MKV): el comienzo

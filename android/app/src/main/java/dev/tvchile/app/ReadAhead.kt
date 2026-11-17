@@ -1,0 +1,122 @@
+package dev.tvchile.app
+
+import android.content.Context
+import android.util.Log
+import androidx.media3.common.C
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+
+// Minutos de video bajados por adelantado AL DISCO (1.9.195, pedido del usuario 17-11: «hay fuentes que aún se pegan
+// mucho, debe descargar más minutos del video por adelantado»). El reproductor guarda en memoria como mucho 48 MB
+// (~40 s de un 1080p): con un servidor lento eso se acababa y se trababa. Ahora, mientras se ve, un solo hilo de
+// prioridad baja baja de corrido los trozos siguientes (HLS) o los bytes siguientes (archivo MP4/MKV/TS) hasta 5 min
+// por delante de lo que se está viendo, al caché de disco (`cacheDir/vstart`, el mismo del comienzo guardado), y el
+// reproductor los lee de ahí (VideoStart.wrap). No gasta memoria; el disco se recicla solo (los más viejos se borran).
+// Una conexión, empezando donde termina lo que el reproductor ya tiene en memoria (no baja dos veces lo mismo).
+// NUNCA para Nuve+ (REGLA 4: sin bajar por adelantado), torrents ni En vivo. Consumo: 0 API; los mismos datos que se
+// verían (solo se pierde lo adelantado si se sale antes).
+class ReadAhead(private val ctx: Context, private val url: String, private val hls: Boolean, headers: Map<String, String>, ua: String) {
+    companion object {
+        private const val TAG = "ReadAhead"
+        const val AHEAD_MS = 5 * 60_000L // hasta 5 min por delante de lo que se ve
+        private const val DIRECT_CHUNK = 4L * 1024 * 1024
+    }
+
+    private val ds = CacheDataSource.Factory().setCache(VideoStart.cache(ctx)).setUpstreamDataSourceFactory(
+        DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers))
+
+    // HLS: las listas de trozos que el reproductor está usando (dirección → [(trozo, inicio en ms)]); se queda con las
+    // 2 más recientes (video y, si va aparte, el audio): un cambio de calidad reemplaza la del video
+    private class Seg(val uri: String, val startMs: Long)
+    private val lists = ConcurrentHashMap<String, List<Seg>>()
+    private val order = ArrayDeque<String>()
+    @Volatile private var positionMs = 0L
+    @Volatile private var bufferedMs = 0L
+    @Volatile private var durationMs = 0L
+    @Volatile private var stopped = false
+    private var length = -1L
+    private val thread = Thread({ loop() }, "adelanto").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }
+
+    fun start() { thread.start() }
+    fun stop() { stopped = true; thread.interrupt() }
+
+    /** Lo avisa el reproductor a cada rato: dónde va, hasta dónde tiene en memoria y cuánto dura. */
+    fun progress(position: Long, buffered: Long, duration: Long) { positionMs = position; bufferedMs = buffered; durationMs = duration }
+
+    /** Una lista de trozos que el reproductor acaba de leer (o pidió un trozo de ella). */
+    @Synchronized fun onPlaylist(uri: String, text: String) {
+        if (!text.contains("#EXTINF") || text.contains("#EXT-X-BYTERANGE")) return
+        val base = runCatching { URL(uri) }.getOrNull() ?: return
+        var t = 0L
+        var dur = 0L
+        val segs = ArrayList<Seg>()
+        for (line in text.lineSequence().map { it.trim() }) {
+            when {
+                line.startsWith("#EXTINF:") -> dur = ((line.substringAfter(':').substringBefore(',').toDoubleOrNull() ?: 0.0) * 1000).toLong()
+                line.isNotEmpty() && !line.startsWith("#") -> { runCatching { URL(base, line).toString() }.getOrNull()?.let { segs.add(Seg(it, t)) }; t += dur }
+            }
+        }
+        if (segs.isEmpty()) return
+        lists[uri] = segs
+        order.remove(uri); order.addLast(uri)
+        while (order.size > 2) lists.remove(order.removeFirst())
+    }
+
+    private fun loop() {
+        try {
+            Thread.sleep(3000) // primero que el reproductor arranque tranquilo
+            while (!stopped) {
+                val did = if (hls) stepHls() else stepDirect()
+                if (!did) Thread.sleep(2000)
+            }
+        } catch (_: InterruptedException) {
+        } catch (e: Throwable) { Log.w(TAG, "adelanto detenido: ${e.message}") }
+    }
+
+    // HLS: el siguiente trozo que falta entre lo que el reproductor ya tiene y 5 min por delante
+    private fun stepHls(): Boolean {
+        val from = maxOf(bufferedMs, positionMs)
+        val until = positionMs + AHEAD_MS
+        for (segs in lists.values.toList()) {
+            val next = segs.firstOrNull { it.startMs >= from && it.startMs < until && !cached(it.uri) } ?: continue
+            write(next.uri, 0, C.LENGTH_UNSET.toLong())
+            return true
+        }
+        return false
+    }
+
+    // Archivo directo: de a 4 MB, desde donde termina lo que tiene el reproductor (proporcional a la duración)
+    private fun stepDirect(): Boolean {
+        val dur = durationMs
+        if (dur <= 0) return false
+        if (length < 0) length = runCatching { contentLength() }.getOrDefault(0L)
+        if (length <= 0) return false
+        val bps = length.toDouble() / dur
+        val from = (maxOf(bufferedMs, positionMs) * bps).toLong()
+        val until = minOf(length, ((positionMs + AHEAD_MS) * bps).toLong())
+        var pos = from - from % DIRECT_CHUNK
+        while (pos < until) {
+            if (!VideoStart.cache(ctx).isCached(url, pos, DIRECT_CHUNK)) { write(url, pos, minOf(DIRECT_CHUNK, length - pos)); return true }
+            pos += DIRECT_CHUNK
+        }
+        return false
+    }
+
+    private fun cached(uri: String) = VideoStart.cache(ctx).getCachedBytes(uri, 0, Long.MAX_VALUE).let { it > 0 && VideoStart.cache(ctx).getContentMetadata(uri).get("exo_len", -1L).let { len -> len < 0 || it >= len } }
+
+    private fun write(uri: String, pos: Long, len: Long) {
+        runCatching { CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len).build(), null, null).cache() }
+            .onFailure { if (it is InterruptedException) throw it; Thread.sleep(3000) }
+    }
+
+    private fun contentLength(): Long {
+        val c = URL(url).openConnection() as java.net.HttpURLConnection
+        c.requestMethod = "HEAD"; c.connectTimeout = 8000; c.readTimeout = 8000
+        return try { c.contentLengthLong } finally { c.disconnect() }
+    }
+}

@@ -15,6 +15,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 
 // Búsqueda en vivo (1.9.192, pedido del usuario 17-11: «no se muestra todo el catálogo que sí hay fuentes que
 // tienen, ej. VisionQuest» y «optimiza al máximo esas respuestas al buscar»).
@@ -78,29 +79,45 @@ object LiveSearch {
         val sourceItems = ArrayList<Api.Item>()
         fun merged(): List<Api.Item> {
             val seen = HashSet<String>()
+            val names = HashSet<String>() // el mismo título por la API y por una fuente: una sola vez
             // Lo más parecido primero (a igual parecido, el orden de la API y luego el de las fuentes)
-            return (apiItems + sourceItems).filter { seen.add(it.id) }.withIndex()
+            return (apiItems + sourceItems).filter { seen.add(it.id) && names.add(norm(it.title) + "|" + (it.year ?: 0)) }.withIndex()
                 .sortedWith(compareBy({ score(it.value.title, q) }, { it.index })).map { it.value }
         }
         // La API por partes (la 1.ª línea en 0,2–0,5 s; la completa reemplaza a la anterior)
         val api = bg.launch { runCatching { streamApi(q) { list -> kotlinx.coroutines.runBlocking { m.withLock { apiItems = list } } } } }
         // Las fuentes, directo desde el equipo; solo lo que se parece a lo buscado (GnulaHD busca también en las sinopsis)
-        val gnula = bg.async { runCatching { gnula(gnulaBase(app), q) }.getOrDefault(emptyList()) }
+        val gnula = bg.async { runCatching { gnula(app, gnulaBase(app), q) }.getOrElse { e -> diag(app, "gnula", "«$q»: ${e.javaClass.simpleName} ${e.message}"); emptyList() } }
         val nm = bg.async { runCatching { if (offline) emptyList() else { NetMirror.init(app); NetMirror.searchLatino(q).map { Found(it.name, it.year, it.type, null) } } }.getOrDefault(emptyList()) }
         // Cada fuente por su cuenta (1.9.194: antes GnulaHD esperaba a NetMirror, que en la TV tarda más, y quedaba fuera)
         val apiSoFar = suspend { m.withLock { apiItems.map { norm(it.title) + it.year }.toSet() } }
-        val parts = listOf(gnula, nm).map { part ->
+        // 1.9.195: lo de las fuentes se muestra APENAS llega, con su nombre y su portada, sin esperar a identificarlo
+        // (en la TV eso tardaba y quedaba fuera: no salía VisionQuest). Se identifica de fondo y, si no alcanza, al abrirlo
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val parts = listOf("gnula" to gnula, "netmirror" to nm).map { (src, part) ->
             bg.launch {
-                val found = part.await().filter { relevant(it.name, q) }.distinctBy { norm(it.name) + it.year }
+                val raw = part.await()
+                val found = raw.filter { relevant(it.name, q) }.distinctBy { norm(it.name) + it.year }
                 val known = apiSoFar()
                 val todo = found.filter { norm(it.name) + it.year !in known } // lo que la API ya trajo no se identifica otra vez
                 if (todo.isEmpty()) return@launch
-                val ids = todo.chunked(12).flatMap { runCatching { resolve(it) }.getOrDefault(emptyList()) }
-                m.withLock { sourceItems.addAll(ids) }
+                val provisional = todo.map { f -> pendingItem(f) }
+                m.withLock { sourceItems.addAll(provisional) }
+                val ids = todo.chunked(12).flatMap { ch -> runCatching { resolveAligned(ch) }.getOrDefault(ch.map { null }) }
+                m.withLock {
+                    provisional.forEachIndexed { i, p ->
+                        val at = sourceItems.indexOf(p)
+                        val real = ids.getOrNull(i)
+                        if (at >= 0) { if (real != null) sourceItems[at] = real }
+                    }
+                }
             }
         }
         val all = bg.launch { api.join(); parts.forEach { it.join() } }
         withTimeoutOrNull(TOTAL_MS) { all.join() }
+        // Diagnóstico (solo si algo falló o tardó): se ve en /v1/diag?list=1
+        if (all.isActive) diag(app, "busqueda", "«$q»: a los ${android.os.SystemClock.elapsedRealtime() - t0} ms faltaba " +
+            listOf("api" to api, "gnula" to parts[0], "netmirror" to parts[1]).filter { it.second.isActive }.joinToString { it.first })
         val list = m.withLock { merged() }
         withContext(Dispatchers.Main) { update(list, all.isCompleted) }
         lock.withLock { cache[key] = Cached(System.currentTimeMillis(), list) }
@@ -137,15 +154,44 @@ object LiveSearch {
         }
     }
 
+    // Resultado de una fuente aún sin identificar: se muestra igual (nombre, año, portada de la fuente) y se identifica al
+    // abrirlo (`open`). El id empieza con «?» para reconocerlo
+    private val pending = ConcurrentHashMap<String, Found>()
+    private fun pendingItem(f: Found): Api.Item {
+        val id = "?" + norm(f.name).replace(' ', '-') + "-" + (f.year ?: 0)
+        pending[id] = f
+        return Api.Item(id, f.type ?: "movie", f.name, f.year, f.img)
+    }
+
+    /** El título de verdad (IMDb) de un resultado; si aún no estaba identificado, lo identifica ahora (1 pedido a la API). */
+    suspend fun open(item: Api.Item): Api.Item? = withContext(Dispatchers.IO) {
+        if (!item.id.startsWith("?")) return@withContext item
+        val f = pending[item.id] ?: return@withContext null
+        runCatching { resolveAligned(listOf(f)).firstOrNull() }.getOrNull()
+    }
+
+    private fun diag(ctx: Context, src: String, msg: String) {
+        if (offline) return
+        bg.launch {
+            runCatching {
+                get(Api.base().trimEnd('/') + "/v1/diag?key=" + enc(Api.key()) + "&src=" + enc(src) + "&msg=" + enc(msg.take(280)) + "&v=" + enc(dev.tvchile.app.BuildConfig.VERSION_NAME), 6000)
+            }
+        }
+    }
+
     internal data class Found(val name: String, val year: Int?, val type: String?, val img: String?)
 
     // GnulaHD: el buscador JSON (tipo) y la página de resultados (marca LAT), a la vez
-    private suspend fun gnula(base: String, q: String): List<Found> = coroutineScope {
+    private suspend fun gnula(app: Context, base: String, q: String): List<Found> = coroutineScope {
         val json = async(Dispatchers.IO) { runCatching { JSONObject(get("$base/wp-json/gnrd/v1/search?q=${enc(q)}", 5000)).optJSONArray("results") }.getOrNull() }
         val html = async(Dispatchers.IO) { runCatching { get("$base/?s=${enc(q)}", 6000) }.getOrDefault("") }
         val types = HashMap<String, String>()
         json.await()?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { o -> types[o.optString("url")] = if (o.optString("type").startsWith("Serie", true)) "series" else "movie" } }
-        cards(html.await(), types).filter { relevant(it.name, q) }.take(12)
+        val page = html.await()
+        val all = cards(page, types)
+        // Diagnóstico: el buscador JSON trajo resultados pero de la página no salió ninguna tarjeta (¿otra página en la TV?)
+        if (all.isEmpty() && types.isNotEmpty()) diag(app, "gnula", "«$q»: ${types.size} en JSON, 0 tarjetas en la página (${page.length} letras: ${page.take(120).replace(Regex("\\s+"), " ")})")
+        all.filter { relevant(it.name, q) }.take(12)
     }
 
     /** Las tarjetas de una página de GnulaHD que tienen audio latino (marca LAT). [types]: dirección → tipo, si se sabe. */
@@ -160,6 +206,14 @@ object LiveSearch {
     internal fun fetch(u: String, timeout: Int = 8000) = get(u, timeout)
 
     // nombre/año/imagen → título de IMDb (la API lo averigua una vez para todos los equipos)
+    /** Como [resolve], pero en el mismo orden que [found] (null si ese no se pudo identificar). */
+    internal fun resolveAligned(found: List<Found>): List<Api.Item?> {
+        val items = JSONArray()
+        found.forEach { f -> items.put(JSONObject().put("name", f.name).put("year", f.year ?: 0).put("type", f.type ?: "").put("img", f.img ?: "")) }
+        val res = JSONObject(post(Api.base().trimEnd('/') + "/v1/resolve?key=" + enc(Api.key()), JSONObject().put("items", items).toString())).optJSONArray("results")
+        return found.indices.map { i -> res?.optJSONObject(i)?.let { Api.items(JSONArray().put(it)).firstOrNull() } }
+    }
+
     internal fun resolve(found: List<Found>): List<Api.Item> {
         val items = JSONArray()
         found.forEach { f -> items.put(JSONObject().put("name", f.name).put("year", f.year ?: 0).put("type", f.type ?: "").put("img", f.img ?: "")) }

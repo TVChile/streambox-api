@@ -59,6 +59,12 @@ class PhoneSearchActivity : ComponentActivity() {
 
     private fun show(cards: List<Card>) {
         results.adapter = CardsAdapter(cards, gridWidth) { c ->
+            // 1.9.195: un resultado de una fuente aún sin identificar se identifica al abrirlo
+            if (c.id.startsWith("?")) lifecycleScope.launch {
+                val real = LiveSearch.open(dev.tvchile.app.tv.Api.Item(c.id, c.type, c.title, c.year, c.image))
+                if (real == null) android.widget.Toast.makeText(this@PhoneSearchActivity, "No se pudo abrir este título", android.widget.Toast.LENGTH_LONG).show()
+                else startActivity(Intent(this@PhoneSearchActivity, PhoneDetailActivity::class.java).putExtra("type", real.type).putExtra("id", real.id))
+            } else
             startActivity(Intent(this@PhoneSearchActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
         }
     }
