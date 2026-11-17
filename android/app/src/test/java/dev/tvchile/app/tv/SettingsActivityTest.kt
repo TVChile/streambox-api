@@ -57,13 +57,13 @@ class SettingsActivityTest {
         val a = c.get(); val loop = shadowOf(Looper.getMainLooper()); loop.idle()
         val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
         fun names() = (0 until cats.childCount).map { (cats.getChildAt(it) as android.widget.TextView).text.toString() }
-        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Actualizaciones"), names())
-        cats.getChildAt(2).requestFocus(); loop.idle()
+        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Reloj", "Actualizaciones"), names())
+        cats.getChildAt(3).requestFocus(); loop.idle()
         val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
         repeat(7) { opts.getChildAt(0).performClick(); loop.idle() }
-        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Fuentes", "Actualizaciones"), names())
+        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Reloj", "Modo prueba", "Actualizaciones"), names())
         repeat(7) { opts.getChildAt(0).performClick(); loop.idle() }
-        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Actualizaciones"), names())
+        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Reloj", "Actualizaciones"), names())
         c.pause().stop().destroy(); loop.idle()
     }
 }

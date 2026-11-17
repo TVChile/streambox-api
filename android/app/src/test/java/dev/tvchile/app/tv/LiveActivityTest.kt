@@ -103,6 +103,49 @@ class LiveActivityTest {
         org.junit.Assert.assertTrue("tardó $t ms", t <= 22_000)
     }
 
+    // 1.9.183 (modo prueba): con la precarga liviana el zapping no arma un 2.º reproductor, y el monitor se ve
+    @Test fun precargaLivianaYMonitor() {
+        val a1 = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("testMode", true).putBoolean("lightPreload", true).putBoolean("monitor", true).commit()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 1).putString("lastCh", Api.channelJson(a1)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        val b = Api.Channel(2, "B", "Nacionales", "https://example.com/b.m3u8", null)
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, listOf(a1, b))
+        LiveActivity::class.java.getDeclaredMethod("zapPreloadLater", Long::class.javaPrimitiveType).apply { isAccessible = true }.invoke(act, 10L)
+        loop.idleFor(java.time.Duration.ofSeconds(3))
+        org.junit.Assert.assertNull("armó un 2.º reproductor", LiveActivity::class.java.getDeclaredField("standby").apply { isAccessible = true }.get(act))
+        org.junit.Assert.assertTrue(LivePreheat.isWarm("https://example.com/b.m3u8"))
+        val mon = LiveActivity::class.java.getDeclaredField("monitorView").apply { isAccessible = true }.get(act) as android.view.View?
+        org.junit.Assert.assertNotNull("no salió el monitor", mon)
+        LivePreheat.stop()
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("testMode").remove("lightPreload").remove("monitor").commit()
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    // 1.9.183: el reloj sale como se eligió en Configuración (escondido, o más grande y transparente)
+    @Test fun relojAGusto() {
+        val ch = Api.Channel(5, "Cinco", "Nacionales", "https://example.com/5.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 5).putString("lastCh", Api.channelJson(ch)).commit()
+        LiveClock.setOn(ctx, true); LiveClock.setSize(ctx, 3); LiveClock.setOpacity(ctx, 2)
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val clock = c.get().findViewById<android.widget.TextView>(dev.tvchile.app.R.id.liveClock)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, clock.visibility)
+        org.junit.Assert.assertEquals(0.6f, clock.alpha, 0.01f)
+        org.junit.Assert.assertEquals(46f, clock.textSize / clock.resources.displayMetrics.scaledDensity, 0.5f)
+        // Apagado en Configuración: al volver a la pantalla ya no está
+        LiveClock.setOn(ctx, false)
+        c.pause().stop().restart().resume(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertEquals(android.view.View.GONE, clock.visibility)
+        LiveClock.setOn(ctx, true); LiveClock.setSize(ctx, 1); LiveClock.setOpacity(ctx, 0)
+        c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
+    }
+
     // Reserva: se carga un canal en silencio y luego pasa a la pantalla (como al hacer zapping), y de nuevo otro
     @Test fun reservaPasaAPrincipal() {
         val a = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)

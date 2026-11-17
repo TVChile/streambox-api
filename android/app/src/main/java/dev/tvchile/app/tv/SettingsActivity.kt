@@ -114,14 +114,34 @@ class SettingsActivity : FragmentActivity() {
                 current = { if (Tunnel.isOn(this)) 1 else 0 },
                 choose = { i -> Tunnel.set(this, i == 1) }),
         )),
+        // Reloj de En vivo a gusto (1.9.183, pedido del usuario)
+        Category("Reloj", listOf(
+            Option("Mostrar el reloj", "La hora arriba a la derecha en En vivo.",
+                values = { listOf("Sí", "No") }, current = { if (LiveClock.on(this)) 0 else 1 },
+                choose = { i -> LiveClock.setOn(this, i == 0) }),
+            Option("Tamaño", "Qué tan grande se ve la hora.",
+                values = { LiveClock.SIZES.map { it.first } }, current = { LiveClock.size(this) },
+                choose = { i -> LiveClock.setSize(this, i) }),
+            Option("Transparencia", "Más transparente, la hora tapa menos la imagen del canal.",
+                values = { LiveClock.OPACITY.map { it.first } }, current = { LiveClock.opacity(this) },
+                choose = { i -> LiveClock.setOpacity(this, i) }),
+        )),
     ) + (if (!testMode()) emptyList() else listOf(
         // Solo en modo prueba (pedido del usuario 17-11: «no incluyas las fuentes, a menos que se active modo prueba»)
-        Category("Fuentes", listOf(
+        Category("Modo prueba", listOf(
             Option("Probar VidRift primero",
                 "Solo en este equipo: las películas y series se piden primero a VidRift (audio latino + inglés).",
                 values = { listOf("No", "Sí") },
                 current = { if (player.getBoolean("vrFirst", false)) 1 else 0 },
                 choose = { i -> player.edit().putBoolean("vrFirst", i == 1).apply() }),
+            Option("Monitor de recursos",
+                "Un recuadro en En vivo con la memoria, el procesador, los hilos, las imágenes botadas y cuánto tardó en partir cada canal.",
+                values = { listOf("No", "Sí") }, current = { if (LiveMonitor.on(this)) 1 else 0 },
+                choose = { i -> LiveMonitor.set(this, i == 1) }),
+            Option("Precarga del zapping",
+                "Reserva: un 2.º reproductor deja listo el canal siguiente. Liviana: sin 2.º reproductor, solo la conexión y las listas al día (mucha menos memoria). Compáralas con el monitor.",
+                values = { listOf("Reserva (normal)", "Liviana") }, current = { if (LivePreheat.on(this)) 1 else 0 },
+                choose = { i -> LivePreheat.set(this, i == 1) }),
         )),
     )) + listOf(
         Category("Actualizaciones", listOf(

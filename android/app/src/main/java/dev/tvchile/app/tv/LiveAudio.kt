@@ -157,8 +157,21 @@ class LiveGain(private val meter: Boolean = true) : BaseAudioProcessor() {
 @OptIn(UnstableApi::class)
 class LiveRenderersFactory(ctx: Context, val gain: LiveGain = LiveGain()) : DefaultRenderersFactory(ctx) {
     init {
-        setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)
+        // 1.9.183: FFmpeg (librería de sonido de reserva, ~1,4 MB nativa + su memoria) solo si este equipo NO trae sus
+        // propios decodificadores de los sonidos de los canales; casi todas las TV y celulares los traen, así que en
+        // ellos no se carga nunca. Antes se cargaba siempre al abrir el primer canal.
+        setExtensionRendererMode(if (platformAudioOk) EXTENSION_RENDERER_MODE_OFF else EXTENSION_RENDERER_MODE_ON)
         setEnableDecoderFallback(true)
+    }
+    companion object {
+        // AAC (casi todos), AC3/E-AC3 (Dolby, canales de cable) y MPEG capa 2 (algunos canales en TS). Se revisa una vez.
+        val platformAudioOk: Boolean by lazy {
+            runCatching {
+                val names = android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos
+                    .filter { !it.isEncoder }.flatMap { it.supportedTypes.toList() }.map { it.lowercase() }.toSet()
+                listOf("audio/mp4a-latm", "audio/ac3", "audio/eac3", "audio/mpeg-l2").all { it in names }
+            }.getOrDefault(false)
+        }
     }
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context)

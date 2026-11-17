@@ -19,7 +19,7 @@ import java.util.concurrent.Executors
 // Consumo: 1 petición por logo y por versión, una sola vez en la vida de la app (antes, cada vez que Glide lo perdía).
 object WhiteLogos {
     private val mem = ConcurrentHashMap<String, Bitmap>()
-    private val io = Executors.newSingleThreadExecutor(LowPriority.factory("wlogo")) // prioridad baja (1.9.173)
+    private val io = LowPriority.idle1(LowPriority.factory("wlogo")) // prioridad baja (1.9.173); se apaga solo sin trabajo (1.9.183)
     private val main = Handler(Looper.getMainLooper())
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "wlogo").apply { mkdirs() }

@@ -60,5 +60,11 @@ object LowPriority {
     fun factory(name: String, prio: Int = Process.THREAD_PRIORITY_BACKGROUND + Process.THREAD_PRIORITY_MORE_FAVORABLE) =
         ThreadFactory { r -> Thread({ try { Process.setThreadPriority(prio) } catch (_: Throwable) {}; r.run() }, name) }
     /** Un hilo para cálculos de fondo (pantallas de carga de todos los canales) */
-    val single: ExecutorService by lazy { Executors.newSingleThreadExecutor(factory("tv-fondo", Process.THREAD_PRIORITY_BACKGROUND)) }
+    val single: ExecutorService by lazy { idle1(factory("tv-fondo", Process.THREAD_PRIORITY_BACKGROUND)) }
+
+    /** Un hilo que se apaga solo tras 30 s sin trabajo y vuelve a encenderse al instante al llegar algo (1.9.183: no
+     *  quedan hilos dormidos ocupando memoria; mismo orden y misma rapidez que un hilo fijo). */
+    fun idle1(f: java.util.concurrent.ThreadFactory): ExecutorService =
+        java.util.concurrent.ThreadPoolExecutor(1, 1, 30, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue(), f)
+            .apply { allowCoreThreadTimeOut(true) }
 }

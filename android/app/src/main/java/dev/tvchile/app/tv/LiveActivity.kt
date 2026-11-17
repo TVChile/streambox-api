@@ -587,6 +587,7 @@ class LiveActivity : FragmentActivity() {
                 b.dec = decoderName
             }
             override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+                if (main?.p === p) LiveMonitor.dropped += droppedFrames // monitor de recursos (modo prueba)
                 // Con el decodificador por software de paso (chip ocupado un momento) no cuenta como «TV lenta» (1.9.173)
                 if (main?.p === p && onSoftware(main!!)) return
                 if (main?.p !== p || !LiveLight.onDropped(this@LiveActivity, droppedFrames)) return
@@ -629,7 +630,7 @@ class LiveActivity : FragmentActivity() {
                 base?.let { LiveFallback.forget(this@LiveActivity, it) }
                 showDown(playing) // aviso claro de canal caído (1.9.180), sin abrir la guía
             }
-            override fun onRenderedFirstFrame() { if (main?.p === p) { hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
+            override fun onRenderedFirstFrame() { if (main?.p === p) { LiveMonitor.firstFrame(); hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) policy.startup = false // ya se ve: los cortes se reintentan como siempre
                 if (main?.p !== p) return
@@ -713,6 +714,7 @@ class LiveActivity : FragmentActivity() {
         val sb = standby
         if (!fresh && sb != null && Api.samePlayback(sb.ch, ch)) {
             standby = null; standbyJob = null
+            LiveMonitor.started("reserva") // monitor: el canal sale de la reserva
             // Si se estaba viendo en el recuadro de arriba, ya va andando: se le saca de ahí y pasa a pantalla completa
             val wasPreview = previewing === sb
             if (wasPreview) {
@@ -739,6 +741,11 @@ class LiveActivity : FragmentActivity() {
             if (np.playbackState != Player.STATE_READY) ui.postDelayed(deadWatch, DEAD_MS) // la reserva aún no estaba lista
             refreshRows()
             return
+        }
+        if (!again || altIdx != null) {
+            val warm = LivePreheat.isWarm(LiveRedirect.use(ch.url) ?: ch.url)
+            LiveMonitor.started(if (warm) "precarga liviana" else "sin precarga")
+            LivePreheat.stop() // el que suena no se sigue precalentando (el siguiente se pide al verse este)
         }
         dropStandby()
         val b = ensurePlayer()
@@ -793,7 +800,18 @@ class LiveActivity : FragmentActivity() {
         if (next.id == playing?.id) return@Runnable
         if (standby?.ch?.let { Api.samePlayback(it, next) } == true) return@Runnable
         preloadPending = next
+        // Precarga liviana (1.9.183, prueba): sin 2.º reproductor; solo se mantiene caliente el canal siguiente
+        if (LivePreheat.on(this)) { preheat(next); return@Runnable }
         startStandby(next, zapping = true)
+    }
+    private fun preheat(next: Api.Channel) {
+        dropStandby(); spare?.p?.release(); spare = null // fuera el 2.º reproductor (y su memoria)
+        val ch = LiveFallback.pick(this, next).second
+        when {
+            Mega.isMega(ch.url) -> Mega.prefetch(this, Mega.idOf(ch.url))
+            LiveResolve.isPage(ch.url) -> ch.resolved?.let { LiveWarm.warm(it, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url))) }
+            ch.drm == null -> LivePreheat.warm(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders())
+        }
     }
     private fun zapPreloadLater(delayMs: Long = 800) { ui.removeCallbacks(zapPreRun); ui.postDelayed(zapPreRun, delayMs) }
 
@@ -1463,7 +1481,7 @@ class LiveActivity : FragmentActivity() {
         z.animate().alpha(0f).translationY(-dp(36).toFloat()).setDuration(200).setInterpolator(ease).withEndAction {
             z.visibility = View.GONE; z.translationY = 0f
             z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(10) }
-            if (!overlay) findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
+            if (!overlay) LiveClock.show(findViewById(R.id.liveClock), true)
         }.start()
     }
 
@@ -1558,7 +1576,7 @@ class LiveActivity : FragmentActivity() {
         val z = findViewById<View>(R.id.zap)
         z.animate().cancel(); z.visibility = View.GONE; z.translationY = 0f
         z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(10) }
-        findViewById<View>(R.id.liveClock).visibility = View.VISIBLE
+        LiveClock.show(findViewById(R.id.liveClock), true)
     }
 
     private fun toggleSubs() {
@@ -1646,6 +1664,9 @@ class LiveActivity : FragmentActivity() {
     // El reloj y las tareas de cada minuto solo corren con la pantalla a la vista (1.9.152: antes seguían en segundo plano)
     override fun onStart() {
         super.onStart()
+        setupMonitor() // monitor de recursos (modo prueba), como se eligió en Configuración
+        // Reloj como se eligió en Configuración (1.9.183): al volver de ahí se aplica al momento
+        findViewById<TextView>(R.id.liveClock).let { LiveClock.style(it); LiveClock.show(it, !overlay) }
         // Fuera de la app más de 1 min (1.9.160, pedido del usuario): el canal se vuelve a cargar al vivo, con la pantalla
         // de carga, en vez de seguir desde donde quedó pausado
         val away = if (stoppedAt > 0) SystemClock.elapsedRealtime() - stoppedAt else 0L
@@ -1660,6 +1681,7 @@ class LiveActivity : FragmentActivity() {
     override fun onStop() {
         stoppedAt = SystemClock.elapsedRealtime()
         LiveBandwidth.save(this)
+        LivePreheat.stop(); ui.removeCallbacks(monitorTick)
         super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); ui.removeCallbacks(clockTick); player?.pause(); stopBlur(); dropStandby()
         spare?.p?.release(); spare = null // en segundo plano no se guarda el reproductor de repuesto
         ui.removeCallbacks(bgRelease); ui.postDelayed(bgRelease, 65_000L)
@@ -1715,6 +1737,39 @@ class LiveActivity : FragmentActivity() {
         val (ah, am) = hmOf(a); val (bh, bm) = hmOf(b)
         return if (ampm(ah) == ampm(bh)) String.format("%d:%02d – %d:%02d %s", h12(ah), am, h12(bh), bm, ampm(ah))
         else String.format("%d:%02d %s – %d:%02d %s", h12(ah), am, ampm(ah), h12(bh), bm, ampm(bh))
+    }
+
+    // ---------- Monitor de recursos (1.9.183, solo en modo prueba) ----------
+    private var monitorView: TextView? = null
+    private fun setupMonitor() {
+        val root = findViewById<android.widget.FrameLayout>(android.R.id.content)
+        if (!LiveMonitor.on(this)) { monitorView?.let { root.removeView(it) }; monitorView = null; ui.removeCallbacks(monitorTick); return }
+        if (monitorView == null) monitorView = TextView(this).apply {
+            textSize = 16f; setTextColor(0xFFFFFFFF.toInt()); setPadding(dp(14), dp(10), dp(14), dp(10)); elevation = dp(20).toFloat()
+            background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(0xCC000000.toInt()) }
+            root.addView(this, android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { leftMargin = dp(48); topMargin = dp(104) })
+        }
+        ui.removeCallbacks(monitorTick); monitorTick.run()
+    }
+    private val monitorTick: Runnable = object : Runnable {
+        override fun run() {
+            val v = monitorView ?: return
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                val (mb, cpu, th) = LiveMonitor.sample()
+                val b = main
+                val f = b?.p?.videoFormat
+                val q = if (f != null) "${f.width}x${f.height}" + (if (f.frameRate > 0) " ${f.frameRate.toInt()} fps" else "") else "—"
+                val dec = b?.dec?.let { if (LiveDecoder.isSoftware(it, f?.sampleMimeType)) "$it (software)" else it } ?: "—"
+                val start = if (LiveMonitor.lastStartMs >= 0) "%.1f s (%s)".format(LiveMonitor.lastStartMs / 1000f, LiveMonitor.lastStartKind) else "—"
+                val pre = if (LivePreheat.on(this@LiveActivity)) "liviana" else "reserva"
+                val text = "Memoria $mb MB  ·  Procesador $cpu %  ·  Hilos $th\n" +
+                    "Último canal partió en $start\n" +
+                    "Imágenes botadas ${LiveMonitor.dropped}  ·  $q\n" +
+                    "Decodificador $dec\nPrecarga del zapping: $pre"
+                ui.post { v.text = text }
+            }
+            ui.postDelayed(this, 2000)
+        }
     }
 
     // Hora siempre visible arriba a la derecha (12 horas), se actualiza sola

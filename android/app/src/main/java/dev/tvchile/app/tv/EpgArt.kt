@@ -37,7 +37,7 @@ object EpgArt {
     // 2 descargas a la vez como máximo; las pedidas para mostrar ya van primero (cola LIFO para las de adelanto)
     private val queue = LinkedBlockingDeque<Runnable>()
     private val io = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, queue, LowPriority.factory("epgart")).apply { allowCoreThreadTimeOut(true) } // prioridad baja (1.9.173)
-    private val disk = Executors.newSingleThreadExecutor(LowPriority.factory("epgart-disco"))
+    private val disk = LowPriority.idle1(LowPriority.factory("epgart-disco")) // se apaga solo sin trabajo (1.9.183)
 
     // 1.9.174 (menos RAM): 12 MB de JPEG (antes 32; alcanza para las de todos los canales al aire y sus fondos) y 8 MB
     // de imágenes listas (antes 14); lo demás se lee del equipo (~30 KB, milisegundos)

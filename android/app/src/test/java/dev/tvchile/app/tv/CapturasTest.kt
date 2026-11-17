@@ -118,6 +118,15 @@ class CapturasTest {
         guardar(a, "tv-envivo-guia")
     }
 
+    // 1.9.183: monitor de recursos (modo prueba) en En vivo de la TV
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoMonitor() {
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("testMode", true).putBoolean("monitor", true).commit()
+        val a = abrir(LiveActivity::class.java, seg = 4)
+        guardar(a, "tv-envivo-monitor")
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("testMode").remove("monitor").commit()
+    }
+
     // En vivo de la TV con un canal caído (1.9.180, demo «A»): el logo tenue y el mensaje sobre el fondo de la carga
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoCaido() {
@@ -180,6 +189,17 @@ class CapturasTest {
         a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
         esperar(6)
         guardar(a, "tvmovil-ficha-serie-episodios")
+    }
+
+    // 1.9.183: Configuración → Reloj
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvConfiguracionReloj() {
+        val a = abrir(SettingsActivity::class.java, seg = 2)
+        val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
+        val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
+        cats.getChildAt(2).requestFocus(); esperar(1)
+        opts.getChildAt(1).requestFocus(); esperar(1)
+        guardar(a, "tv-configuracion-reloj")
     }
 
     // 1.9.182: Configuración como sección (categorías a la izquierda, opciones a la derecha); se enfoca una opción

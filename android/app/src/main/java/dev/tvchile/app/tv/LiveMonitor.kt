@@ -1,0 +1,47 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import android.os.Debug
+import android.os.SystemClock
+
+// Monitor de recursos (1.9.183, pedido del usuario 17-11: medir en la TV real antes y después de cada optimización).
+// Solo en modo prueba (Configuración → Modo prueba → Monitor de recursos). Un recuadro chico en En vivo con: memoria de
+// la app, procesador que usa la app, hilos, imágenes botadas por el video, cuánto tardó en verse el último canal (y con
+// qué precarga partió), la calidad que suena y su decodificador. Se mide cada 2 s en un hilo de fondo; apagado no
+// mide nada. 0 peticiones.
+object LiveMonitor {
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("player", Context.MODE_PRIVATE)
+    fun on(ctx: Context) = prefs(ctx).getBoolean("testMode", false) && prefs(ctx).getBoolean("monitor", false)
+    fun set(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("monitor", v).apply() }
+
+    // Lo que avisa la pantalla de En vivo
+    @Volatile var dropped = 0L
+    @Volatile var lastStartMs = -1L
+    @Volatile var lastStartKind = ""
+    @Volatile private var startAt = 0L
+    @Volatile private var startKind = ""
+    fun started(kind: String) { startAt = SystemClock.elapsedRealtime(); startKind = kind }
+    fun firstFrame() { if (startAt > 0) { lastStartMs = SystemClock.elapsedRealtime() - startAt; lastStartKind = startKind; startAt = 0 } }
+
+    private var lastCpu = -1L
+    private var lastWall = 0L
+    private val cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+
+    /** Memoria (MB, PSS de la app), procesador (% del total del equipo) e hilos. Llamar fuera del hilo principal. */
+    fun sample(): Triple<Int, Int, Int> {
+        val mi = Debug.MemoryInfo(); Debug.getMemoryInfo(mi)
+        val mb = mi.totalPss / 1024
+        val cpu = runCatching {
+            val f = java.io.File("/proc/self/stat").readText().substringAfterLast(')').trim().split(' ')
+            val ticks = f[11].toLong() + f[12].toLong() // utime + stime (campos 14 y 15)
+            val now = SystemClock.elapsedRealtime()
+            val pct = if (lastCpu >= 0 && now > lastWall) ((ticks - lastCpu) * 10_000 / (now - lastWall) / cores).toInt() else 0 // tick = 10 ms
+            lastCpu = ticks; lastWall = now
+            pct.coerceIn(0, 100)
+        }.getOrDefault(0)
+        val threads = runCatching {
+            java.io.File("/proc/self/status").readLines().firstOrNull { it.startsWith("Threads:") }?.substringAfter(':')?.trim()?.toInt() ?: 0
+        }.getOrDefault(0)
+        return Triple(mb, cpu, threads)
+    }
+}
