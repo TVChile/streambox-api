@@ -262,6 +262,30 @@ async function videoapiCandidate(c, type, id) {
   }];
 }
 
+// videoapi.la para la app: se pide igual (queda en caché para cuando haga falta), pero el play no la espera. Devuelve
+// una función: al llamarla (cuando lo demás ya está listo) da lo que haya llegado o, si no llegó, un lugar reservado
+// (la app nunca la mete en la carrera; si llega a pedirla con attempt=N, ese pedido la saca de verdad)
+function lateVideoapi(c, type, id, timed, onLate) {
+  const p = timed('videoapi', videoapiCandidate(c, type, id)).catch(() => []);
+  let got = null;
+  p.then((v) => (got = v));
+  c.ctx.waitUntil(p);
+  const take = async (alone) => {
+    await new Promise((r) => setTimeout(r, 0));
+    if (got) return got;
+    if (alone) return p; // no hay nada más: se la espera (es lo único)
+    onLate();
+    return [{
+      stream: { url: 'https://videoapi.la/', name: 'videoapi.la HLS (pendiente)' },
+      info: { quality: 0, codec: null, hdr: 'SDR', languages: ['es'] },
+      accountId: VIDEOAPI_SRC.id, src: VIDEOAPI_SRC, pool: VIDEOAPI_POOL, priority: 99, extract: true, last: true, pending: true,
+      check: { ok: true, checkedAt: Date.now(), finalUrl: 'https://videoapi.la/', contentType: 'text/html' },
+    }];
+  };
+  take.full = p;
+  return Promise.resolve(take);
+}
+
 // Carga las verificaciones ya guardadas (sin gastar reproducciones)
 async function attachChecks(c, list) {
   await Promise.all(
@@ -410,26 +434,37 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   let nmUnknown = false; // NetMirror no se pudo consultar (sin pase, red): no se sabe si lo tiene
   let nmExtract = null; // NetMirror para que lo saque la app desde el teléfono (netmirror.js)
   const free = () => pools.reduce((n, p) => n + p.accounts.filter((a) => a.available).length, 0);
+  // Cuánto tarda cada parte del play (pedido del usuario 17-11: «optimiza al máximo»): va en la respuesta (`timing`,
+  // y en la cabecera Server-Timing) para medir sin adivinar. 0 subpeticiones, 0 lecturas
+  const t0 = Date.now();
+  const timing = [];
+  const timed = (name, p) => Promise.resolve(p).then((v) => (timing.push(`${name};dur=${Date.now() - t0}`), v), (e) => (timing.push(`${name};dur=${Date.now() - t0}`), Promise.reject(e)));
+  // App (nm=1), 1.er pedido: videoapi.la va siempre ÚLTIMA y la app nunca la mete en la carrera, así que no se la espera
+  // (tardaba ~1 s en cada play). Si aún no respondió cuando lo demás está listo, va un lugar reservado al final con los
+  // mismos números de intento; si la app llega a pedirla (attempt=N), ese pedido la saca de verdad
+  let vapiLate = false;
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
     const [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
-      listStreams(c, type, id, { refresh: round > 0, disabled }),
-      round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? videoapiCandidate(c, type, id) : [],
+      timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled })),
+      round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? (app && attempt === 0 ? lateVideoapi(c, type, id, timed, () => (vapiLate = true)) : timed('videoapi', videoapiCandidate(c, type, id))) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
-      round === 0 && !disabled?.has(NETMIRROR_ID) ? netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length }) : { items: [] },
+      round === 0 && !disabled?.has(NETMIRROR_ID) ? timed('netmirror', netmirrorCandidate(c, type, id, { web, ext, app, priority: pools.length })) : { items: [] },
       // NasriPlay (nasriplay.js): lo resuelve el dispositivo (np=1). Después de las configuradas, antes de videoapi.la
       round === 0 && np && !disabled?.has(NASRIPLAY_ID) ? nasriplayCandidate(c, type, id, { priority: pools.length }) : [],
       // TONPlayer (tonplayer.js): servidores latinos por TMDB, sin clave. Solo si el cliente sabe abrirlo (tp=1)
       round === 0 && tp && !disabled?.has(TONPLAYER_ID) ? tonplayerCandidate(c, type, id, { priority: pools.length }) : [],
       // VidRift (vidrift.js): audio dual, lo saca la app de Android (vr=1). 0 subpeticiones a VidRift
-      round === 0 && vr && !disabled?.has(VIDRIFT_ID) ? vidriftCandidate(c, type, id, { priority: pools.length }) : [],
+      round === 0 && vr && !disabled?.has(VIDRIFT_ID) ? timed('vidrift', vidriftCandidate(c, type, id, { priority: pools.length })) : [],
       // GnulaHD (gnula.js): latino hasta 1080p, lo saca la app de Android (gn=1). 0 subpeticiones a GnulaHD
-      round === 0 && gn && !disabled?.has(GNULA_ID) ? gnulaCandidate(c, type, id, { gn, priority: pools.length }).catch(() => []) : [],
+      round === 0 && gn && !disabled?.has(GNULA_ID) ? timed('gnula', gnulaCandidate(c, type, id, { gn, priority: pools.length })).catch(() => []) : [],
       // LaMovie (lamovie.js): torrents dual latino+inglés 1080p, lo saca la app (lm=1). 0 subpeticiones
       round === 0 && lm && !disabled?.has(LAMOVIE_ID) ? lamovieCandidate(c, type, id, { lm, priority: pools.length + 1 }).catch(() => []) : [],
     ]).then(([l, v, n, p, t, r, g, lmItems]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items, p, t, r, g, lmItems]));
-    await attachChecks(c, live);
+    // videoapi.la sin respuesta aún (app): espera hasta que lo demás esté listo, no más
+    const vapiItems = typeof vapi === 'function' ? await vapi(!(live.length || nm.length || npItems.length || tpItems.length || vrItems.length || gnItems.length || lmItems.length || nmExtract)) : vapi;
+    await timed('verificadas', attachChecks(c, live));
     const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
     // Mi fuente (mifuente.js): videos propios en buckets R2/B2. Sin buckets, ni una lectura
@@ -439,7 +474,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const pfItems = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }) : [];
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
     const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapi];
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)
@@ -471,7 +506,9 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       const pref = usable.filter(isPref);
       if (pref.length) usable.splice(0, usable.length, ...pref, ...usable.filter((x) => !isPref(x)));
     }
-    const chosen = await pick(c, usable.slice(attempt), titleKey);
+    let chosen = await timed('elegir', pick(c, usable.slice(attempt), titleKey));
+    // Se llegó al lugar reservado de videoapi.la (todo lo demás falló): ahora sí se espera la de verdad
+    if (chosen?.pending) chosen = (await vapi.full)[0] || null;
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/VidRift/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
     if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract && !chosen.nvExtract && !chosen.vrExtract && !chosen.gnExtract && !chosen.lmExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
@@ -519,6 +556,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         videoapiPlayer: chosen.pool?.id === VIDEOAPI_POOL.id ? chosen.stream.player || null : null,
         preferredAudio: preferredAudio(media?.audio),
         attempt,
+        timing: timing.join(', '),
         remaining: Math.max(0, usable.length - attempt - 1),
         // Las demás opciones, en orden: el cliente cambia al instante (attempt=N) si una falla o si
         // la red no alcanza para su tasa de bits, sin tener que adivinar

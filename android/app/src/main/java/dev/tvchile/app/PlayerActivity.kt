@@ -421,6 +421,14 @@ class PlayerActivity : ComponentActivity() {
                 latinoHint = p.latino
                 return Link(p.url, p.hls, p.headers, p.ua, latino = p.latino)
             }
+            // 1.9.190: el plan guardado de este título (qué fuentes lo tienen): la carrera parte ya, sin esperar a la API
+            if (!Prep.onlyNuve(itemKey())) Prep.fromPlan(this, itemKey(), showKey())?.let { p ->
+                fromPrep = true
+                pendingSource = p.source
+                pendingSourceId = p.sourceId
+                latinoHint = p.latino
+                return Link(p.url, p.hls, p.headers, p.ua, latino = p.latino)
+            }
         }
         val maxq = maxQuality()
         // nm=1 / np=1: esta versión sabe sacar NetMirror (NetMirror.kt) y NasriPlay (NasriPlay.kt) desde el teléfono
@@ -465,6 +473,7 @@ class PlayerActivity : ComponentActivity() {
         latinoHint = null // solo la pone NetMirror, para su propio enlace
         total = attempt + alternatives + 1
         pendingSourceId = r.optString("sourceId").ifEmpty { null }
+        if (attempt == 0) Prep.savePlan(this, itemKey(), r) // 1.9.190: la próxima vez parte sin esperar a la API
         // Carrera: la elegida y las siguientes, a la vez (no con Nuve+, torrents ni videoapi.la: esas van solas)
         r.optJSONArray("race")?.takeIf { it.length() > 0 && raceable(r) }?.let { return runRace(r, it) }
         val headers = mutableMapOf<String, String>()

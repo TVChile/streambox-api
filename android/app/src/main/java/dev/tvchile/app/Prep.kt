@@ -91,6 +91,64 @@ object Prep {
 
     fun forget(ctx: Context, item: String) { goodPrefs(ctx).edit().remove(item).apply() }
 
+    // ---------- Plan de cada título (1.9.190, pedido del usuario 17-11: «sigue siendo insuficiente, optimiza al máximo»)
+    // La API tardaba de 1 a 14 s en cada play (medido desde la sesión). Pero lo que entrega casi no cambia: qué fuentes
+    // lo tienen y los datos para sacarlo desde el teléfono (NetMirror, GnulaHD, VidRift) o sus enlaces directos. Ese
+    // «plan» se guarda en el equipo 24 h por título/episodio; la próxima vez la carrera parte de inmediato con él, SIN
+    // esperar a la API (y sin gastarla). Si ninguna opción del plan sirve, se olvida y se pregunta a la API como siempre.
+    // Nunca Nuve+, torrents ni videoapi.la (no entran al plan). Hasta 60 títulos
+    private const val PLAN_MS = 24 * 3600_000L
+    private const val PLAN_MAX = 60
+    private val PLAN_KEYS = listOf("url", "contentType", "headers", "source", "sourceId", "netmirror", "gnula", "vidrift", "verified")
+    private val BLOCKED = listOf("nuve", "peerflix", "lamovie", "nasriplay", "tonplayer", "extract")
+    private fun planPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("plan", Context.MODE_PRIVATE)
+
+    /** Guarda el plan de un play de la API (la opción elegida + las de la carrera), si se puede usar sin cuenta. */
+    fun savePlan(ctx: Context, item: String, r: JSONObject) {
+        if (item.isEmpty()) return
+        val all = ArrayList<JSONObject>()
+        all.add(r)
+        r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { all.add(it) } }
+        val out = JSONArray()
+        for (e in all) {
+            if (BLOCKED.any { e.optJSONObject(it) != null } || e.optString("sourceId") == "videoapi.la") continue
+            if (listOf("netmirror", "gnula", "vidrift").none { e.optJSONObject(it) != null } && !e.optString("url").startsWith("http")) continue
+            val o = JSONObject()
+            for (k in PLAN_KEYS) if (e.has(k) && !e.isNull(k)) o.put(k, e.get(k))
+            out.put(o)
+        }
+        if (out.length() == 0) return
+        val p = planPrefs(ctx)
+        val ed = p.edit().putString(item, JSONObject().put("t", System.currentTimeMillis()).put("e", out).toString())
+        val saved = p.all
+        if (saved.size >= PLAN_MAX) saved.entries.sortedBy { (it.value as? String)?.let { v -> runCatching { JSONObject(v).optLong("t") }.getOrNull() } ?: 0L }
+            .take(saved.size - PLAN_MAX + 1).forEach { ed.remove(it.key) }
+        ed.apply()
+    }
+
+    fun hasPlan(ctx: Context, item: String): Boolean = planEntries(ctx, item) != null
+
+    private fun planEntries(ctx: Context, item: String): List<JSONObject>? {
+        val j = planPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+        if (System.currentTimeMillis() - j.optLong("t") !in 0..PLAN_MS) { planPrefs(ctx).edit().remove(item).apply(); return null }
+        val a = j.optJSONArray("e") ?: return null
+        val skip = SourceMemory.skipped(ctx, item).toSet()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.filter { it.optString("sourceId") !in skip }.takeIf { it.isNotEmpty() }
+    }
+
+    /** La carrera con el plan guardado (sin la API). La fuente que ya funcionó en el título va primera. Null si no hay
+     *  plan o ninguna opción sirvió (entonces el plan se olvida). Bloquea: llamar fuera del hilo principal. */
+    fun fromPlan(ctx: Context, item: String, path: String): Ready? {
+        val entries = planEntries(ctx, item) ?: return null
+        val pref = SourceMemory.preferred(ctx, path)
+        val ordered = entries.sortedBy { if (pref != null && it.optString("sourceId") == pref) 0 else 1 }
+        val grace = if (pref != null && ordered.first().optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS
+        val win = race(ctx, ordered, item, grace)
+        if (win == null) planPrefs(ctx).edit().remove(item).apply()
+        else Log.i(TAG, "plan guardado $item: ${win.source}")
+        return win
+    }
+
     /** El último enlace que se vio bien de este título/episodio (comprobado si tiene más de 2 min), o null. */
     fun lastGood(ctx: Context, item: String): Ready? {
         val j = goodPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
@@ -126,6 +184,12 @@ object Prep {
     }
 
     private fun run(ctx: Context, req: JSONObject, item: String) {
+        // 1.9.190: con plan guardado, la carrera parte ya, sin preguntar a la API
+        fromPlan(ctx, item, req.optString("path"))?.let { win ->
+            ready[item] = win
+            if (req.optBoolean("precache", true)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx))
+            return
+        }
         val ep = if (req.has("season")) "/${req.getInt("season")}/${req.getInt("episode")}" else ""
         // SIN nv=1 (Nuve+), SIN pf/lm (torrents): la API no los incluye
         val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&prep=1")
@@ -144,6 +208,7 @@ object Prep {
         // Solo lo que se puede sacar sin cuenta y sin bajar video (nunca Nuve+, torrents ni videoapi.la)
         val blocked = listOf("nuve", "peerflix", "lamovie", "nasriplay", "tonplayer", "extract")
         if (blocked.any { r.optJSONObject(it) != null }) return
+        savePlan(ctx, item, r)
         val entries = ArrayList<JSONObject>()
         entries.add(r)
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
