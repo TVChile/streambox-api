@@ -259,8 +259,11 @@ class PlayerActivity : ComponentActivity() {
         val sourceId: String? get() = entry.optString("sourceId").ifEmpty { null }
     }
 
+    override fun onResume() { super.onResume(); dev.tvchile.app.Perf.stage = "pelicula" }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.tvchile.app.Perf.watch(this) // informe de rendimiento (1.9.178)
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
         NetMirror.init(this)
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo

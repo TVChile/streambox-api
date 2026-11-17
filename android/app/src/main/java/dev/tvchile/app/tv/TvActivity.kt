@@ -53,6 +53,7 @@ class TvActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.tvchile.app.Perf.watch(this) // informe de rendimiento (1.9.178)
         if (dev.tvchile.app.Device.redirectIfNeeded(this)) return
         // Al abrir la app se entra siempre a En vivo (1.9.49, pedido del usuario); el catálogo se abre desde el menú
         if (!intent.getBooleanExtra(TvSidebar.EXTRA_CATALOG, false)) {
@@ -93,7 +94,7 @@ class TvActivity : FragmentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onResume() { super.onResume(); if (home.isNotEmpty()) render() }
+    override fun onResume() { super.onResume(); dev.tvchile.app.Perf.stage = "catalogo"; if (home.isNotEmpty()) render() }
 
     // ---------- Portada del título enfocado ----------
     private fun showHero(c: Card) {

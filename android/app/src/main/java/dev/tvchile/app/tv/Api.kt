@@ -89,6 +89,9 @@ object Api {
         refreshConfig(prefs)
     }
 
+    // Lo mismo sin corrutina (para hilos sueltos, p. ej. el informe de rendimiento)
+    fun ensureConfigBlocking(ctx: Context) = kotlinx.coroutines.runBlocking { ensureConfig(ctx) }
+
     private fun refreshConfig(prefs: android.content.SharedPreferences) {
         try {
             val cfg = get(WEB_URL.trimEnd('/') + "/config.js")

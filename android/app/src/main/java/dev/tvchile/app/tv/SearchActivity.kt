@@ -31,8 +31,11 @@ class SearchActivity : FragmentActivity() {
     // Atrás vuelve a En vivo sin animación (igual que el menú)
     override fun finish() { super.finish(); TvSidebar.noAnim(this) }
 
+    override fun onResume() { super.onResume(); dev.tvchile.app.Perf.stage = "busqueda" }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.tvchile.app.Perf.watch(this) // informe de rendimiento (1.9.178)
         setContentView(R.layout.activity_tv_search)
         TvSidebar.attach(this, TvSidebar.Section.SEARCH)
         hint = findViewById(R.id.hint); results = findViewById(R.id.results)

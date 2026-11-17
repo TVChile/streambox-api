@@ -15,6 +15,7 @@ import java.io.File
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        Perf.mark("app")
         dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco
         dev.tvchile.app.tv.LiveLevel.init(this) // volumen parejo de En vivo: lo ya medido en este equipo (11-11)
         Updater.init(this) // la app se actualiza sola (1.9.146)
@@ -32,6 +33,7 @@ class App : Application() {
             // Imágenes con la mitad de memoria (1.9.152): RGB_565 en las que no tienen transparencia; Glide pasa solo a
             // ARGB_8888 en los logos con fondo transparente. Los fondos a pantalla completa piden ARGB (sin bandas)
             .setDefaultRequestOptions(com.bumptech.glide.request.RequestOptions().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)))
+        Perf.mark("appLista")
     }
 
     // Con la app atrás, se sueltan las imágenes guardadas en memoria (se vuelven a leer del equipo al volver) (1.9.174).

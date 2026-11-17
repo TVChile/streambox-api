@@ -58,6 +58,7 @@ class DetailActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.tvchile.app.Perf.watch(this) // informe de rendimiento (1.9.178)
         setContentView(R.layout.activity_tv_detail)
         // El menú marca la sección de donde se abrió la ficha (Catálogo o Búsqueda); tocarla vuelve a esa pantalla
         val section = TvSidebar.sectionOf(intent.getStringExtra(TvSidebar.EXTRA_FROM))
@@ -93,7 +94,7 @@ class DetailActivity : FragmentActivity() {
 
     // Al volver del reproductor: el botón ("Continuar…") y el avance de los episodios pueden haber cambiado
     override fun onResume() {
-        super.onResume()
+        super.onResume(); dev.tvchile.app.Perf.stage = "ficha"
         if (!::detail.isInitialized) return
         buildButtons(false)
         season?.let { showSeason(it, false) }
