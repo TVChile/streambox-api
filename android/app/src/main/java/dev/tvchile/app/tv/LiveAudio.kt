@@ -133,26 +133,33 @@ class LiveGain : BaseAudioProcessor() {
         val g = applied
         if (!measure && g == 1f) { out.put(input) }
         else {
-            val inp = input.order(ByteOrder.nativeOrder())
-            val fs = filters; val nf = fs.size; var c = 0
-            while (inp.remaining() >= 2) {
-                val s = inp.short
-                if (measure) {
-                    if (c < nf) { val y = fs[c].apply(s / 32768.0); blockSum += y * y }
-                    if (++c == chans) {
+            // 1.9.180 (menos procesador, mismo sonido): las muestras se leen y se escriben de a bloque (un arreglo) en vez
+            // de una por una con getShort/putShort, que en una TV lenta era lo más caro de todo el audio
+            val count = n / 2
+            if (pcm.size < count) pcm = ShortArray(count)
+            val a = pcm
+            input.order(ByteOrder.nativeOrder()).asShortBuffer().get(a, 0, count)
+            input.position(input.position() + count * 2)
+            if (measure) {
+                val fs = filters; val nf = fs.size; val ch = chans; val bs = blockSize
+                var c = 0; var sum = blockSum; var frames = blockFrames
+                for (i in 0 until count) {
+                    if (c < nf) { val y = fs[c].apply(a[i] / 32768.0); sum += y * y }
+                    if (++c == ch) {
                         c = 0
-                        if (++blockFrames >= blockSize) {
-                            LiveLevel.add(key!!, blockSum / blockFrames)
-                            blockSum = 0.0; blockFrames = 0
-                        }
+                        if (++frames >= bs) { LiveLevel.add(key!!, sum / frames); sum = 0.0; frames = 0 }
                     }
                 }
-                out.putShort(if (g == 1f) s else clip(s * g))
+                blockSum = sum; blockFrames = frames
             }
-            if (inp.hasRemaining()) out.put(inp)
+            if (g != 1f) for (i in 0 until count) a[i] = clip(a[i] * g)
+            out.order(ByteOrder.nativeOrder()).asShortBuffer().put(a, 0, count)
+            out.position(out.position() + count * 2)
+            if (input.hasRemaining()) out.put(input)
         }
         out.flip()
     }
+    private var pcm = ShortArray(0)
 
     companion object {
         // Volumen del canal (en %) como factor; 100 = sin cambio
@@ -211,7 +218,14 @@ class EqView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? = null
             rect.set(x, height - h, x + bw, height.toFloat())
             canvas.drawRoundRect(rect, bw / 2f, bw / 2f, paint)
         }
-        // 30 cuadros por segundo (1.9.53, rendimiento): a 60 obligaba a redibujar la guía entera el doble de veces
-        if (isShown) postInvalidateDelayed(33)
+        // 30 cuadros por segundo (1.9.53, rendimiento): a 60 obligaba a redibujar la guía entera el doble de veces.
+        // En la TV la mueve el reloj único de la guía (`driven`, 1.9.180): junto con el fondo borroso, en el mismo cuadro
+        if (isShown && !driven) postInvalidateDelayed(33)
     }
+
+    /** La mueve otro (el reloj de la guía de la TV) en vez de pedirse cuadros sola. */
+    var driven = false
+
+    /** Quieta: sin sonido y las barritas ya abajo (no hace falta redibujarla). */
+    fun idle(): Boolean = (0..2).all { LiveAudio.band(it) == 0f && heights[it] < 0.16f }
 }

@@ -373,7 +373,7 @@ class LiveActivity : FragmentActivity() {
     // Al volver a la app, el canal que suena queda enfocado y al centro (si la guía está abierta)
     override fun onResume() {
         super.onResume()
-        if (list.adapter != null && guide.visibility == View.VISIBLE) { focusSelected(0); startBlur() }
+        if (list.adapter != null && guide.visibility == View.VISIBLE) { focusSelected(0); startBlur(); guideTickOn() }
     }
 
     // ---------- Reproductor en vivo ----------
@@ -1133,8 +1133,30 @@ class LiveActivity : FragmentActivity() {
     private fun stopBlur() {
         ui.removeCallbacks(blurRun)
         findViewById<ImageView>(R.id.guideBlur).setImageDrawable(null)
-        blurShown = null
+        blurShown = null; blurFade = null
     }
+    // Reloj único de la guía (1.9.180): 30 veces por segundo mueve las barritas de «sonando» y el fundido del fondo
+    // borroso en el MISMO cuadro. Si no hay nada que mover (sin sonido y sin fundido), no pide cuadros.
+    private var blurFade: android.graphics.drawable.Drawable? = null
+    private var blurFadeAt = 0L
+    private var guideTicking = false
+    private val guideTick = object : Runnable {
+        override fun run() {
+            if (guide.visibility != View.VISIBLE || isFinishing) { guideTicking = false; return }
+            blurFade?.let { d ->
+                val t = ((SystemClock.uptimeMillis() - blurFadeAt) / 800f).coerceIn(0f, 1f)
+                d.alpha = (t * 255).toInt()
+                if (t >= 1f) { findViewById<ImageView>(R.id.guideBlur).setImageDrawable(d); blurFade = null }
+            }
+            for (i in 0 until list.childCount) {
+                val eq = list.getChildAt(i).findViewById<EqView>(R.id.eq) ?: continue
+                if (eq.visibility == View.VISIBLE && !eq.idle()) eq.invalidate()
+            }
+            ui.postDelayed(this, 33)
+        }
+    }
+    private fun guideTickOn() { if (!guideTicking) { guideTicking = true; ui.post(guideTick) } }
+
     private fun captureBlur() {
         if (Build.VERSION.SDK_INT < 24 || guide.visibility != View.VISIBLE) return
         val sv = video.videoSurfaceView as? SurfaceView
@@ -1148,10 +1170,13 @@ class LiveActivity : FragmentActivity() {
                         val next = android.graphics.drawable.BitmapDrawable(resources, bmp).apply { isFilterBitmap = true }
                         val prev = blurShown
                         if (prev == null) iv.setImageDrawable(next)
-                        else android.graphics.drawable.TransitionDrawable(arrayOf(prev, next)).apply {
-                            isCrossFadeEnabled = false // la vieja queda entera y la nueva aparece encima: nunca se ve el negro
-                            iv.setImageDrawable(this)
-                            startTransition(800)
+                        else {
+                            // La vieja queda entera y la nueva aparece encima en 0,8 s (nunca se ve el negro). 1.9.180: el
+                            // fundido lo avanza el reloj de la guía, en los mismos cuadros que las barritas (antes, una
+                            // transición propia pedía cuadros aparte y la guía se redibujaba hasta 60 veces por segundo)
+                            next.alpha = 0
+                            iv.setImageDrawable(android.graphics.drawable.LayerDrawable(arrayOf(prev, next)))
+                            blurFade = next; blurFadeAt = SystemClock.uptimeMillis(); guideTickOn()
                         }
                         blurShown = next
                     }
@@ -1173,7 +1198,7 @@ class LiveActivity : FragmentActivity() {
         lowRes(show)
         guideLight(show)
         guide.visibility = if (show) View.VISIBLE else View.GONE
-        if (show) startBlur() else stopBlur()
+        if (show) { startBlur(); guideTickOn() } else stopBlur()
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
             ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).apply { animate().cancel(); visibility = View.GONE }
@@ -1795,7 +1820,7 @@ class LiveActivity : FragmentActivity() {
             val nowCell: View = v.findViewById(R.id.nowCell); val nextCell: View = v.findViewById(R.id.nextCell)
             val prog: TextView = v.findViewById(R.id.prog)
             val num: TextView = v.findViewById(R.id.num); val logo: ImageView = v.findViewById(R.id.logo); val ini: TextView = v.findViewById(R.id.ini)
-            val logoBox: View = v.findViewById(R.id.logoBox); val eq: View = v.findViewById(R.id.eq)
+            val logoBox: View = v.findViewById(R.id.logoBox); val eq: View = v.findViewById<View>(R.id.eq).also { (it as? EqView)?.driven = true }
             val name: TextView = v.findViewById(R.id.name); val time: TextView = v.findViewById(R.id.time)
             val track: View = v.findViewById(R.id.track); val bar: View = v.findViewById(R.id.bar)
             val nameNext: TextView = v.findViewById(R.id.nameNext); val timeNext: TextView = v.findViewById(R.id.timeNext)
