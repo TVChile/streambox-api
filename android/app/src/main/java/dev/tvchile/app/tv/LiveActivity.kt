@@ -146,8 +146,11 @@ class LiveActivity : FragmentActivity() {
         loadCard = findViewById(R.id.loadCard)
         // Mega: si la última vez quedó un canal de Mega, empezar a sacar su token YA, en paralelo a cargar la
         // lista (si la app abre directo en ese canal, al autoabrirse el token suele estar listo)
-        prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) }
-        prefs.getString("pageLast", null)?.let { LiveResolve.prefetch(this, it) }
+        // 1.9.177 (arranque más liviano): solo si el canal que va a sonar es ese; antes se hacía siempre que alguna vez
+        // se vio Mega o un page: (al abrir con otro canal, ese trabajo competía con el canal que arranca)
+        val lastUrl = Api.channelFrom(prefs.getString("lastCh", null))?.url.orEmpty()
+        prefs.getString("megaLast", null)?.takeIf { Mega.isMega(lastUrl) && Mega.idOf(lastUrl) == it }?.let { Mega.prefetch(this, it) }
+        prefs.getString("pageLast", null)?.takeIf { LiveResolve.isPage(lastUrl) && LiveResolve.pageOf(lastUrl) == it }?.let { LiveResolve.prefetch(this, it) }
         // Último canal page: (TeleClásica): abrir ya su sesión, en paralelo a cargar la lista (LiveWarm, 1.9.96)
         prefs.getString("warmPage", null)?.let { pg -> LiveResolve.known(this, pg)?.let { LiveWarm.warm(it, LiveResolve.UA, LiveResolve.headers(pg)) } }
         list.layoutManager = CenterLayoutManager(this)
@@ -203,12 +206,14 @@ class LiveActivity : FragmentActivity() {
             }
             // Mega: su enlace se saca en segundo plano apenas se abre En vivo (1.9.62, el usuario lo quiere instantáneo):
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
-            all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) }
+            // 1.9.177: cuando el canal que suena ya se ve (afterStart), no mientras arranca: si el camino rápido de Mega falla
+            // se abre una ventana web escondida, que en una TV lenta pesa varios segundos
+            afterStart("mega") { all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) } }
             // page: con m3u8 guardado en el servidor, se recuerda en el equipo; solo se saca por adelantado si no hay ninguno
             all.filter { LiveResolve.isPage(it.url) }.forEach { ch ->
                 val r = ch.resolved
                 if (r != null) LiveResolve.remember(this@LiveActivity, LiveResolve.pageOf(ch.url), r)
-                else LiveResolve.prefetch(this@LiveActivity, LiveResolve.pageOf(ch.url))
+                else afterStart("page:" + ch.id) { LiveResolve.prefetch(this@LiveActivity, LiveResolve.pageOf(ch.url)) }
             }
             loading.visibility = View.GONE
             if (all.isEmpty()) {

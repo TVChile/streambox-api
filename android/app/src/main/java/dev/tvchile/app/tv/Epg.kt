@@ -61,7 +61,7 @@ object Epg {
             val disk = withContext(Dispatchers.IO) { runCatching { readCache(app) }.getOrNull() }
             if (!disk.isNullOrEmpty() && chans.isEmpty()) {
                 chans = disk
-                if (loadedAt == 0L) loadedAt = java.io.File(app.filesDir, CACHE_FILE).lastModified().coerceAtMost(System.currentTimeMillis())
+                if (loadedAt == 0L) loadedAt = java.io.File(app.filesDir, BIN_FILE).lastModified().coerceAtMost(System.currentTimeMillis())
                 withContext(Dispatchers.Main) { onReady() }
             }
         }
@@ -92,18 +92,71 @@ object Epg {
         }.associate { (cid, job) -> cid to job.await() }
         val saved = JSONObject().put("index", index).put("files", JSONObject().also { f -> files.forEach { (k, v) -> if (v != null) f.put(k, v) } })
         val list = parse(saved)
-        if (list.isNotEmpty()) runCatching {
-            val tmp = java.io.File(ctx.filesDir, "$CACHE_FILE.tmp")
-            tmp.writeText(saved.toString())
-            tmp.renameTo(java.io.File(ctx.filesDir, CACHE_FILE))
-        }
+        if (list.isNotEmpty()) runCatching { writeBin(ctx, list) }
         list
     }
 
+    // Guía guardada en formato binario (1.9.177, «la app en TV anda muy lenta al abrirla»): antes se guardaba el JSON tal
+    // como llegó (~2 MB, ~7.300 programas) y al abrir se volvía a leer y armar entero con org.json: en una TV lenta, segundos
+    // de procesador y mucha basura para el recolector justo mientras arranca el canal. Ahora se guarda ya armada (solo lo
+    // que usa la app) y se lee de corrido. El JSON viejo (epg_cache.json) se lee una vez si no hay binario y se borra.
+    private const val BIN_FILE = "epg_cache.bin"
+    private const val BIN_MAGIC = 0x45504731 // "EPG1"
+
+    private fun writeBin(ctx: Context, list: List<Chan>) {
+        val tmp = java.io.File(ctx.filesDir, "$BIN_FILE.tmp")
+        java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(tmp), 64 * 1024)).use { o ->
+            fun str(v: String?) { if (v == null) o.writeInt(-1) else { val b = v.toByteArray(Charsets.UTF_8); o.writeInt(b.size); o.write(b) } }
+            o.writeInt(BIN_MAGIC); o.writeInt(list.size)
+            for (c in list) {
+                str(c.id); str(c.tz)
+                o.writeInt(c.tvgIds.size); c.tvgIds.forEach { str(it) }
+                o.writeInt(c.urlHas.size); c.urlHas.forEach { str(it) }
+                o.writeInt(c.grid.size)
+                for ((d, progs) in c.grid) {
+                    o.writeInt(d); o.writeInt(progs.size)
+                    for (p in progs) { str(p.start); str(p.stop); str(p.title); str(p.image); str(p.desc) }
+                }
+            }
+        }
+        tmp.renameTo(java.io.File(ctx.filesDir, BIN_FILE))
+    }
+
+    private fun readBin(f: java.io.File): List<Chan> {
+        java.io.DataInputStream(java.io.BufferedInputStream(java.io.FileInputStream(f), 64 * 1024)).use { i ->
+            val buf = ByteArray(4096)
+            fun str(): String? {
+                val n = i.readInt(); if (n < 0) return null
+                val b = if (n <= buf.size) buf else ByteArray(n)
+                i.readFully(b, 0, n); return String(b, 0, n, Charsets.UTF_8)
+            }
+            if (i.readInt() != BIN_MAGIC) return emptyList()
+            val count = i.readInt()
+            val list = ArrayList<Chan>(count)
+            repeat(count) {
+                val id = str() ?: ""; val tz = str() ?: "America/Santiago"
+                val tvg = List(i.readInt()) { str() ?: "" }
+                val urlHas = List(i.readInt()) { str() ?: "" }
+                val grid = HashMap<Int, List<Prog>>()
+                repeat(i.readInt()) {
+                    val d = i.readInt(); val n = i.readInt()
+                    grid[d] = List(n) { Prog(str() ?: "", str() ?: "", str() ?: "", str(), str()) }
+                }
+                list.add(Chan(id, tz, tvg, urlHas, grid))
+            }
+            return list
+        }
+    }
+
     private fun readCache(ctx: Context): List<Chan> {
+        val bin = java.io.File(ctx.filesDir, BIN_FILE)
+        if (bin.exists()) runCatching { readBin(bin) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
         val f = java.io.File(ctx.filesDir, CACHE_FILE)
         if (!f.exists()) return emptyList()
-        return parse(JSONObject(f.readText()))
+        val list = parse(JSONObject(f.readText()))
+        // Pasa al formato nuevo una vez (con la misma fecha, para no adelantar la próxima bajada)
+        if (list.isNotEmpty()) runCatching { writeBin(ctx, list); bin.setLastModified(f.lastModified()); f.delete() }
+        return list
     }
 
     // { index: <index.json>, files: { id: <id>.json } } → canales con su parrilla

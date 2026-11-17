@@ -1,7 +1,6 @@
 package dev.tvchile.app.tv
 
 import android.content.Context
-import java.security.MessageDigest
 
 // Logos de los canales desde la copia en Cloudflare Pages (1.9.176, pedido del usuario 17-11: «que en lugar de depender
 // de un servidor tercero, Cloudflare lo guarde y entregue lo más rápido posible»). Cada vuelta de la guía en GitHub
@@ -24,8 +23,8 @@ object LogoMirror {
         prefs = p
     }
 
-    fun hash(url: String): String =
-        MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+    private val hashes = java.util.concurrent.ConcurrentHashMap<String, String>()
+    fun hash(url: String): String = hashes.getOrPut(url) { sha1Hex(url).take(16) }
 
     /** Dirección de la copia en Pages, o null si no corresponde (logo subido, sin http) o si falló hace poco. */
     fun of(url: String): String? {

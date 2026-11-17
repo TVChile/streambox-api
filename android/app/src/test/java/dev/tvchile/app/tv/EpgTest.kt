@@ -53,5 +53,14 @@ class EpgTest {
         assertEquals("d$iso-h$h", Epg.slotFor(Api.Channel(2, "Uno bis", "General", "https://x.example/canal-uno/live.m3u8", null))!!.now!!.title)
         // Sin guía
         assertNull(Epg.slotFor(Api.Channel(3, "Otro", "General", "https://x.example/otro.m3u8", null)))
+
+        // 1.9.177: la guía guardada pasa al formato binario (el JSON viejo se borra) y se lee igual
+        org.junit.Assert.assertTrue(java.io.File(ctx.filesDir, "epg_cache.bin").exists())
+        org.junit.Assert.assertFalse(java.io.File(ctx.filesDir, "epg_cache.json").exists())
+        val read = Epg::class.java.getDeclaredMethod("readCache", Context::class.java).apply { isAccessible = true }.invoke(Epg, ctx) as List<*>
+        assertEquals(1, read.size)
+        val progs = read[0]!!.javaClass.getDeclaredField("progs").apply { isAccessible = true }.get(read[0]) as Array<*>
+        assertEquals(28, progs.size)
+        assertEquals("d1-h0", (progs[0] as Epg.Prog).title)
     }
 }

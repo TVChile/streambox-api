@@ -62,8 +62,9 @@ object EpgArt {
         loaded = true
     }
 
-    private fun key(url: String): String =
-        MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+    // Recordada (1.9.177): se pide la misma varias veces por minuto (recuadro, franja, pantallas de carga)
+    private val keys = object : LruCache<String, String>(1024) {}
+    private fun key(url: String): String = keys.get(url) ?: sha1Hex(url).also { keys.put(url, it) }
 
     // La imagen ya lista para ponerla (al instante), o null si todavía no está en el equipo
     fun get(url: String): Bitmap? {
@@ -194,4 +195,13 @@ object EpgArt {
         src.recycle(); dst.recycle()
         return bo.toByteArray()
     }
+}
+
+// Huella en hexadecimal sin String.format (1.9.177: "%02x".format por cada byte era lo más lento al pedir imágenes)
+internal fun sha1Hex(s: String): String {
+    val d = java.security.MessageDigest.getInstance("SHA-1").digest(s.toByteArray())
+    val hex = "0123456789abcdef"
+    val out = CharArray(d.size * 2)
+    for (i in d.indices) { val b = d[i].toInt() and 0xff; out[i * 2] = hex[b ushr 4]; out[i * 2 + 1] = hex[b and 15] }
+    return String(out)
 }
