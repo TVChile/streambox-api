@@ -270,15 +270,18 @@ async function route(req, c) {
       ? videoapiSearch(c, query, type ? [type] : ['movie', 'series']).then((l) => videoapiVisible(c, l.map(({ trusted, ...i }) => i), disabled)).catch(() => [])
       : Promise.resolve([]);
     const more = needsLive || pending.length > 0 || withVa;
+    // wait=<ms> (app 1.9.193): la app muestra todo junto y no quiere esperar los 3 s; lo que tarde más sigue de fondo y
+    // queda guardado (índice, memoria) para la próxima vez, igual que antes
+    const waitMs = Math.max(500, Math.min(SEARCH_WAIT_MS, Number(q.get('wait')) || SEARCH_WAIT_MS));
     const complete = async () => {
       // Tope de espera para la 2.ª parte: lo que tarde más sigue en segundo plano y queda guardado (índice,
       // memoria), así la misma búsqueda lo trae al instante la próxima vez
       const upTo = (p, empty) => {
         c.ctx.waitUntil(Promise.resolve(p).catch(() => {}));
-        return Promise.race([p, new Promise((r) => setTimeout(() => r(empty), SEARCH_WAIT_MS))]);
+        return Promise.race([p, new Promise((r) => setTimeout(() => r(empty), waitMs))]);
       };
       const [verified, live, va] = await Promise.all([
-        verifyMany(c, pending, { batch: 2, waitMs: SEARCH_WAIT_MS, checkMs: QUICK_CHECK_MS }),
+        verifyMany(c, pending, { batch: 2, waitMs: waitMs, checkMs: QUICK_CHECK_MS }),
         needsLive ? upTo(liveSearch(c, query, type).catch(() => []), []) : [],
         upTo(vaP, []),
       ]);
