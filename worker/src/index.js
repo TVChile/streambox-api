@@ -204,6 +204,18 @@ async function route(req, c) {
   const liveLogo = /^\/v1\/live\/logo\/(\d+)$/.exec(path);
   if (liveLogo) return liveImage(c, Number(liveLogo[1]), Number(url.searchParams.get('v')) || 0, 'logo');
 
+  // Diagnóstico de la app (1.9.195): por qué una fuente de la búsqueda en vivo falló o tardó en un equipo real
+  // (GnulaHD/NetMirror no se pueden probar desde aquí igual que desde la casa). La app solo avisa cuando algo falla.
+  // Se guardan los últimos 30 (1 escritura por aviso); ?list=1 los muestra
+  if (path === '/v1/diag') {
+    const key = 'diag:app';
+    const cur = (await c.cache.get(key).catch(() => null))?.value || [];
+    if (q.get('list') === '1') return json({ items: cur });
+    const item = { at: new Date().toISOString(), src: String(q.get('src') || '').slice(0, 30), msg: String(q.get('msg') || '').slice(0, 300), v: String(q.get('v') || '').slice(0, 20) };
+    if (item.src) await c.cache.set(key, [item, ...cur].slice(0, 30), 7 * 24 * 3600 * 1000);
+    return json({ ok: true });
+  }
+
   // Resultados que la app encontró directamente en las fuentes (búsqueda en vivo, 1.9.192): nombre/año/imagen → IMDb
   if (path === '/v1/resolve') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
