@@ -183,23 +183,6 @@ async function route(req, c) {
     const r = await liveAdmin(c, await req.json().catch(() => null));
     return json(r.body, r.status);
   }
-  // Informes de rendimiento de la app (1.9.178, pedido del usuario 17-11: buscar cuellos de botella en el equipo real).
-  // La app manda a lo más 2 por equipo y por versión (a los 3 y a los 20 min); se guardan 30 días en kv (1 escritura
-  // cada uno). GET los lista (los últimos 40), para revisarlos desde la sesión. Lectura por rango de la clave primaria.
-  if (path === '/v1/perf') {
-    if (req.method === 'POST') {
-      const body = await req.json().catch(() => null);
-      const text = JSON.stringify(body?.report || null);
-      const dev = String(body?.device || '').replace(/[^a-z0-9-]/gi, '').slice(0, 16);
-      const phase = String(body?.phase || '').replace(/[^a-z0-9]/gi, '').slice(0, 10);
-      if (!dev || !body?.report || text.length > 20000) return fail(400, 'bad_request', 'Informe inválido');
-      const ver = String(body.report.version || '').replace(/[^0-9.]/g, '').slice(0, 12);
-      await c.cache.set(`perf:${ver}:${dev}:${phase}`, { at: Date.now(), colo: c.colo, report: body.report }, 30 * 24 * 3600 * 1000);
-      return json({ ok: true });
-    }
-    const { results } = await c.db.prepare("SELECT key, value FROM kv WHERE key >= 'perf:' AND key < 'perf;' AND expires > ? ORDER BY key DESC LIMIT 40").bind(Date.now()).all();
-    return json({ reports: results.map((r) => ({ key: r.key, ...JSON.parse(r.value) })) });
-  }
   if (path === '/v1/live') {
     // Con huella (ETag): si la app ya tiene esta misma lista guardada, 304 sin cuerpo (17-11). Cloudflare puede
     // volver «débil» la huella al comprimir, por eso se compara sin el «W/»

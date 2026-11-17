@@ -131,10 +131,6 @@ class LiveActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        dev.tvchile.app.Perf.mark("envivo")
-        dev.tvchile.app.Perf.watch(this)
-        dev.tvchile.app.Perf.scheduleSend(this)
-        window.decorView.post { dev.tvchile.app.Perf.mark("primerCuadro") }
         EpgArt.init(this) // imágenes del recuadro de arriba: las guardadas pasan a memoria desde ya
         // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -197,7 +193,6 @@ class LiveActivity : FragmentActivity() {
         lifecycleScope.launch {
             Api.ensureConfig(this@LiveActivity)
             all = try { Api.live(this@LiveActivity) } catch (e: Exception) { emptyList() }
-            dev.tvchile.app.Perf.mark("lista")
             // logos blancos: guardados en el equipo, se bajan solo si faltan. Al terminar, si la pantalla de carga sigue
             // sin logo (no estaba guardado o falló al abrir), se pone (1.9.177)
             WhiteLogos.preload(this@LiveActivity, all) { refreshLoadCard() }
@@ -244,7 +239,6 @@ class LiveActivity : FragmentActivity() {
             lifecycleScope.launch {
                 Epg.ensure(this@LiveActivity, all) {
                     if (Epg.ready && !isFinishing) {
-                        dev.tvchile.app.Perf.mark("guia")
                         playing?.let { if (loadFor == it.id) paintLoadArt(it) }
                         afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // imagen del programa actual de cada canal
                         list.adapter?.notifyDataSetChanged()
@@ -379,7 +373,6 @@ class LiveActivity : FragmentActivity() {
     // Al volver a la app, el canal que suena queda enfocado y al centro (si la guía está abierta)
     override fun onResume() {
         super.onResume()
-        if (dev.tvchile.app.Perf.stage != "arranque") dev.tvchile.app.Perf.stage = if (guide.visibility == View.VISIBLE) "guia" else "pantallaCompleta"
         if (list.adapter != null && guide.visibility == View.VISIBLE) { focusSelected(0); startBlur() }
     }
 
@@ -615,7 +608,7 @@ class LiveActivity : FragmentActivity() {
                 status("No se pudo reproducir ${playing?.name ?: "este canal"}. Elige otro.")
                 showGuide(true)
             }
-            override fun onRenderedFirstFrame() { if (main?.p === p) { dev.tvchile.app.Perf.mark("canalSeVe"); hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
+            override fun onRenderedFirstFrame() { if (main?.p === p) { hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
             override fun onPlaybackStateChanged(state: Int) {
                 if (main?.p !== p) return
                 if (state == Player.STATE_READY) {
@@ -1173,7 +1166,6 @@ class LiveActivity : FragmentActivity() {
     private fun lowRes(on: Boolean) { LiveAudio.active = on }
 
     private fun showGuide(show: Boolean) {
-        if (dev.tvchile.app.Perf.stage != "arranque") dev.tvchile.app.Perf.stage = if (show) "guia" else "pantallaCompleta"
         // Al cerrar la guía: la reserva pasa a ser la del zapping (el canal siguiente; si no era ese, se cambia)
         if (!show) { ui.removeCallbacks(previewRun); previewFor = null; hidePreview() } // la vista previa es solo de la guía
         if (!show && !overlay) { ui.removeCallbacks(preloadRun); zapPreloadLater(1500) } else if (show) ui.removeCallbacks(zapPreRun)
@@ -1210,7 +1202,6 @@ class LiveActivity : FragmentActivity() {
     private val heavyQueue = LinkedHashMap<String, () -> Unit>()
     private val heavyRun = Runnable {
         heavyOk = true
-        dev.tvchile.app.Perf.mark("tareasDeFondo"); ui.postDelayed({ if (dev.tvchile.app.Perf.stage == "arranque") dev.tvchile.app.Perf.stage = if (guide.visibility == View.VISIBLE) "guia" else "pantallaCompleta" }, 15_000)
         val jobs = heavyQueue.values.toList(); heavyQueue.clear()
         if (!isDestroyed) jobs.forEach { it() }
     }
