@@ -17,7 +17,7 @@ import dev.tvchile.app.phone.dp
 // 72 dp que se abre con los nombres al enfocarla y se cierra al salir de ella. Se pone encima del contenido de la
 // pantalla (el contenido deja libres los 72 dp de la izquierda). No pide nada a la API.
 object TvSidebar {
-    enum class Section { HOME, SEARCH, LIVE, NONE }
+    enum class Section { HOME, SEARCH, LIVE, SETTINGS, NONE }
 
     private const val COLLAPSED = 72
     private const val EXPANDED = 248
@@ -47,7 +47,8 @@ object TvSidebar {
             Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section == Section.SEARCH) onHome?.invoke() else goSection(a, Intent(a, SearchActivity::class.java)) },
             Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section != Section.LIVE) goLive(a) },
             Item(R.drawable.ic_tv_catalog, "Catálogo", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goSection(a, catalogIntent(a)) },
-            Item(R.drawable.ic_tv_settings, "Configuración", Section.NONE) { dev.tvchile.app.Device.showSettings(a) },
+            // 1.9.182 (pedido del usuario): Configuración es una sección propia (antes, un cuadro de diálogo)
+            Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section != Section.SETTINGS) goSection(a, Intent(a, SettingsActivity::class.java)) },
         )
         var activeRow: View? = null
         for (item in items) {

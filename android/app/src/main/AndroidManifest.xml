@@ -79,6 +79,12 @@
             android:exported="false"
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.TVChile" />
+        <activity
+            android:name=".tv.SettingsActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.TVChile" />
 
         <!-- Descargas: servicio en primer plano con aviso de progreso -->
         <service

@@ -563,6 +563,7 @@ class LiveActivity : FragmentActivity() {
         val policy = LiveErrorPolicy()
         val gain = LiveGain() // volumen del canal (09-11)
         val p = ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
+            .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http)))
             .setLoadControl(gate)
             // Estimación inicial baja: el reproductor arranca en una calidad baja (se ve enseguida) y SUBE SOLO a la
@@ -579,6 +580,7 @@ class LiveActivity : FragmentActivity() {
             .setMinVideoSize(854, 480))
             .build()
         // TV que no da abasto (bota muchas imágenes): pasa a modo liviano en ese momento y queda recordado (1.9.170)
+        Tunnel.apply(this, p) // modo túnel si se encendió en Configuración (1.9.182)
         p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
                 val b = main?.takeIf { it.p === p } ?: standby?.b?.takeIf { it.p === p } ?: spare?.takeIf { it.p === p } ?: return

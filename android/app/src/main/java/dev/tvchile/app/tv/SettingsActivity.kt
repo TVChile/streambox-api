@@ -1,0 +1,267 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.fragment.app.FragmentActivity
+import dev.tvchile.app.BuildConfig
+import dev.tvchile.app.Device
+import dev.tvchile.app.Updater
+import dev.tvchile.app.phone.dp
+
+// Configuración de la TV como SECCIÓN propia (1.9.182, pedido del usuario 17-11 con una imagen de referencia: «quiero
+// que Configuración sea una sección»; antes era un cuadro de diálogo encima de la pantalla). A la izquierda las
+// categorías y a la derecha sus opciones: las que tienen varios valores se cambian con ← → (o OK) y muestran
+// «‹ valor ›»; las que hacen algo dicen «… ›». Abajo, una línea que explica la opción enfocada. Atrás desde una opción
+// vuelve a las categorías y desde las categorías, a En vivo. Letra grande y foco blanco (la usa gente mayor). El
+// celular sigue con su cuadro de Configuración. Sin indicaciones de teclas abajo (el usuario las quitó). 0 peticiones (salvo «Buscar actualizaciones», 1 a Pages).
+class SettingsActivity : FragmentActivity() {
+    override fun attachBaseContext(newBase: Context) { super.attachBaseContext(tvScaledContext(newBase)) }
+    override fun finish() { super.finish(); TvSidebar.noAnim(this) }
+
+    // Una opción: con valores (‹ › los recorren) o una acción (OK)
+    private class Option(
+        val label: String,
+        val help: String,
+        val values: (() -> List<String>)? = null,
+        val current: (() -> Int)? = null,
+        val choose: ((Int) -> Unit)? = null,
+        val value: (() -> String)? = null,
+        val action: (() -> Unit)? = null,
+    )
+    private class Category(val name: String, val options: List<Option>)
+
+    private lateinit var cats: List<Category>
+    private lateinit var catList: LinearLayout
+    private lateinit var optList: LinearLayout
+    private lateinit var helpText: TextView
+    private var catIndex = 0
+
+    private val player get() = getSharedPreferences("player", MODE_PRIVATE)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        cats = buildCategories()
+        setContentView(buildLayout())
+        TvSidebar.attach(this, TvSidebar.Section.SETTINGS)
+        showCategory(0)
+        catList.getChildAt(0).requestFocus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Vuelve de elegir el dispositivo o de una actualización: los valores se repintan
+        if (::optList.isInitialized) refreshValues()
+    }
+
+    // Modo prueba (escondido, elegido por el usuario 17-11): OK 7 veces seguidas sobre «Versión instalada» lo activa o
+    // lo apaga (como las opciones de desarrollador de Android). Muestra la categoría «Fuentes». Se guarda en el equipo.
+    private fun testMode() = player.getBoolean("testMode", false)
+    private var taps = 0
+    private var lastTap = 0L
+    private fun versionTapped() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        taps = if (now - lastTap < 1500) taps + 1 else 1
+        lastTap = now
+        if (taps < 7) return
+        taps = 0
+        val on = !testMode()
+        player.edit().putBoolean("testMode", on).apply()
+        Toast.makeText(this, if (on) "Modo prueba activado" else "Modo prueba desactivado", Toast.LENGTH_LONG).show()
+        rebuild()
+    }
+
+    // Vuelve a armar las categorías (aparece o se va «Fuentes») y deja el foco en «Versión instalada»
+    private fun rebuild() {
+        cats = buildCategories()
+        catList.removeAllViews()
+        cats.forEachIndexed { i, c -> catList.addView(categoryView(i, c)) }
+        val up = cats.indexOfFirst { it.name == "Actualizaciones" }
+        // Primero el foco a la categoría (si el foco queda en una opción que se borra, Android lo pasa a la primera
+        // categoría y el panel saltaba a «Dispositivo»)
+        catList.getChildAt(up).requestFocus()
+        showCategory(up, force = true)
+        optList.getChildAt(0)?.requestFocus()
+    }
+
+    private fun buildCategories(): List<Category> = listOf(
+        Category("Dispositivo", listOf(
+            Option("¿En qué dispositivo estás?", "Elige TV o celular: la app cambia a la pantalla que corresponde.",
+                value = { if (Device.mode(this) == "phone") "Celular o tablet ›" else "TV ›" },
+                action = { Device.showPicker(this) }),
+        )),
+        Category("Imagen y reproductor", listOf(
+            Option("Modo liviano para TV lenta",
+                "Automático: se enciende solo si esta TV no da abasto. Siempre: canales en vivo hasta 720p. Se aplica al volver a abrir En vivo.",
+                values = { listOf(if (LiveLight.isOn(this) && LiveLight.mode(this) == "auto") "Automático (encendido)" else if (LiveLight.mode(this) == "auto") "Automático (apagado)" else "Automático", "Siempre", "Nunca") },
+                current = { listOf("auto", "on", "off").indexOf(LiveLight.mode(this)).coerceAtLeast(0) },
+                choose = { i ->
+                    LiveLight.setMode(this, listOf("auto", "on", "off")[i])
+                    if (i == 0) player.edit().remove("lightAuto").apply() // «Automático» de nuevo vuelve a medir desde cero
+                }),
+            Option("Modo túnel (prueba)",
+                "El video va directo al chip de la TV: usa mucho menos procesador. Si ves la pantalla negra o sin sonido, apágalo. Se aplica al volver a abrir la app.",
+                values = { listOf("Apagado", "Encendido") },
+                current = { if (Tunnel.isOn(this)) 1 else 0 },
+                choose = { i -> Tunnel.set(this, i == 1) }),
+        )),
+    ) + (if (!testMode()) emptyList() else listOf(
+        // Solo en modo prueba (pedido del usuario 17-11: «no incluyas las fuentes, a menos que se active modo prueba»)
+        Category("Fuentes", listOf(
+            Option("Probar VidRift primero",
+                "Solo en este equipo: las películas y series se piden primero a VidRift (audio latino + inglés).",
+                values = { listOf("No", "Sí") },
+                current = { if (player.getBoolean("vrFirst", false)) 1 else 0 },
+                choose = { i -> player.edit().putBoolean("vrFirst", i == 1).apply() }),
+        )),
+    )) + listOf(
+        Category("Actualizaciones", listOf(
+            Option("Versión instalada", "La versión de la app que tienes en esta TV.",
+                value = { BuildConfig.VERSION_NAME + if (testMode()) "  ·  modo prueba" else "" },
+                action = { versionTapped() }),
+            Option("Buscar actualizaciones", "Revisa si hay una versión nueva; si la hay, la baja y te ofrece instalarla.",
+                value = { "Buscar ahora ›" }, action = { Updater.checkNow(this) }),
+        )),
+    )
+
+    // ---------- Pantalla ----------
+    private fun buildLayout(): View {
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(getColor(dev.tvchile.app.R.color.nv_bg)) // negro, como las demás secciones (pedido del usuario)
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(72 + 48), dp(40), dp(48), dp(24))
+        }
+        col.addView(TextView(this).apply {
+            text = "Configuración"; setTextColor(WHITE); textSize = 30f; setTypeface(typeface, Typeface.BOLD)
+        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(26) })
+        val body = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        catList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        cats.forEachIndexed { i, c -> catList.addView(categoryView(i, c)) }
+        body.addView(catList, LinearLayout.LayoutParams(dp(290), -2))
+        optList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(optList, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(28) })
+        col.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+        helpText = TextView(this).apply { setTextColor(SECONDARY); textSize = 18f; setLineSpacing(0f, 1.15f) }
+        col.addView(helpText, LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(290 + 28) })
+        root.addView(col, FrameLayout.LayoutParams(-1, -1))
+        return root
+    }
+
+    private fun pill(color: Int, stroke: Int = 0) = GradientDrawable().apply {
+        cornerRadius = dp(12).toFloat(); setColor(color)
+        if (stroke != 0) setStroke(dp(2), stroke)
+    }
+
+    private fun categoryView(i: Int, c: Category): TextView = TextView(this).apply {
+        text = c.name; textSize = 19f; gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(20), 0, dp(16), 0); isFocusable = true; isClickable = true
+        layoutParams = LinearLayout.LayoutParams(-1, dp(54)).apply { bottomMargin = dp(10) }
+        setOnFocusChangeListener { _, has -> if (has) showCategory(i); paintCategories() }
+        setOnClickListener { focusFirstOption() }
+        setOnKeyListener { _, code, ev ->
+            if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { focusFirstOption(); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> i == cats.size - 1 // no se sale por abajo
+                KeyEvent.KEYCODE_DPAD_UP -> i == 0
+                else -> false
+            }
+        }
+    }
+
+    private fun paintCategories() {
+        for (i in 0 until catList.childCount) {
+            val v = catList.getChildAt(i) as TextView
+            when {
+                v.hasFocus() -> { v.background = pill(WHITE); v.setTextColor(BLACK); v.setTypeface(null, Typeface.BOLD) }
+                i == catIndex -> { v.background = pill(0xFF2A3445.toInt()); v.setTextColor(WHITE); v.setTypeface(null, Typeface.BOLD) }
+                else -> { v.background = pill(0xFF1A202B.toInt()); v.setTextColor(0xFFDADDE2.toInt()); v.setTypeface(null, Typeface.NORMAL) }
+            }
+        }
+    }
+
+    private fun showCategory(i: Int, force: Boolean = false) {
+        if (!force && i == catIndex && optList.childCount > 0) return
+        catIndex = i
+        optList.removeAllViews()
+        cats[i].options.forEachIndexed { j, o -> optList.addView(optionView(j, o)) }
+        helpText.text = ""
+        paintCategories()
+    }
+
+    private fun focusFirstOption() { optList.getChildAt(0)?.requestFocus() }
+
+    private fun valueText(o: Option): String {
+        val vs = o.values?.invoke()
+        if (vs != null) return "‹  ${vs[o.current!!.invoke().coerceIn(0, vs.size - 1)]}  ›"
+        return o.value?.invoke().orEmpty()
+    }
+
+    private fun optionView(j: Int, o: Option): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(22), 0, dp(22), 0); isFocusable = true; isClickable = true
+            layoutParams = LinearLayout.LayoutParams(-1, dp(58)).apply { bottomMargin = dp(10) }
+        }
+        val label = TextView(this).apply { text = o.label; textSize = 19f; maxLines = 1 }
+        val value = TextView(this).apply { text = valueText(o); textSize = 19f; gravity = Gravity.END; maxLines = 1 }
+        row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(value, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(16) })
+        row.tag = o
+        fun paint(has: Boolean) {
+            row.background = if (has) pill(WHITE) else pill(0xFF1A202B.toInt())
+            label.setTextColor(if (has) BLACK else 0xFFDADDE2.toInt())
+            value.setTextColor(if (has) BLACK else WHITE)
+            label.setTypeface(null, if (has) Typeface.BOLD else Typeface.NORMAL)
+            value.setTypeface(null, if (has) Typeface.BOLD else Typeface.NORMAL)
+        }
+        paint(false)
+        row.setOnFocusChangeListener { _, has -> paint(has); if (has) helpText.text = o.help }
+        fun step(d: Int): Boolean {
+            val vs = o.values?.invoke() ?: return false
+            val n = (o.current!!.invoke() + d + vs.size) % vs.size
+            o.choose!!.invoke(n)
+            value.text = valueText(o)
+            return true
+        }
+        row.setOnClickListener { if (o.action != null) o.action.invoke() else step(1) }
+        row.setOnKeyListener { _, code, ev ->
+            if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { step(1); true } // nunca se va a otro lado por la derecha
+                KeyEvent.KEYCODE_DPAD_LEFT -> if (o.values != null) step(-1) else { catList.getChildAt(catIndex).requestFocus(); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> j == cats[catIndex].options.size - 1
+                KeyEvent.KEYCODE_DPAD_UP -> j == 0
+                KeyEvent.KEYCODE_BACK -> { catList.getChildAt(catIndex).requestFocus(); true }
+                else -> false
+            }
+        }
+        return row
+    }
+
+    private fun refreshValues() {
+        for (k in 0 until optList.childCount) {
+            val row = optList.getChildAt(k) as? ViewGroup ?: continue
+            val o = row.tag as? Option ?: continue
+            (row.getChildAt(1) as? TextView)?.text = valueText(o)
+        }
+    }
+
+    companion object {
+        private const val WHITE = 0xFFFFFFFF.toInt()
+        private const val BLACK = 0xFF000000.toInt()
+        private const val SECONDARY = 0xFFC8C8CC.toInt()
+        private const val TERTIARY = 0xFFA8A8AE.toInt()
+    }
+}

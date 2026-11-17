@@ -182,6 +182,17 @@ class CapturasTest {
         guardar(a, "tvmovil-ficha-serie-episodios")
     }
 
+    // 1.9.182: Configuración como sección (categorías a la izquierda, opciones a la derecha); se enfoca una opción
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvConfiguracion() {
+        val a = abrir(SettingsActivity::class.java, seg = 2)
+        val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
+        val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
+        cats.getChildAt(1).requestFocus(); esperar(1)
+        opts.getChildAt(1).requestFocus(); esperar(1)
+        guardar(a, "tv-configuracion")
+    }
+
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvBusqueda() { guardar(abrir(SearchActivity::class.java), "tv-busqueda") }
 

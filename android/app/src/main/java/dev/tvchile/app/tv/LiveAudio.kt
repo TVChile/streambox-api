@@ -77,7 +77,7 @@ object LiveAudio : TeeAudioProcessor.AudioBufferSink {
 // BAJAR y también AMPLIFICAR (el volumen del reproductor solo llega a 100 %). Al amplificar, lo que se pasa del máximo
 // se recorta suave (sin chasquidos). 0 peticiones: es solo una cuenta sobre el audio que ya suena.
 @OptIn(UnstableApi::class)
-class LiveGain : BaseAudioProcessor() {
+class LiveGain(private val meter: Boolean = true) : BaseAudioProcessor() {
     // Volumen puesto en /tv (factor). 1.9.180: sin «Volumen parejo» (pedido del usuario 17-11: «quita lo de medir
     // volumen… que se ahorre esos recursos»): solo se aplica el volumen de /tv; en 100 % el sonido pasa sin tocarse
     @Volatile var gain = 1f
@@ -97,9 +97,11 @@ class LiveGain : BaseAudioProcessor() {
     override fun onConfigure(f: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (f.encoding != C.ENCODING_PCM_16BIT) return AudioProcessor.AudioFormat.NOT_SET
         chans = f.channelCount; rate = f.sampleRate
+        if (meter) LiveAudio.flush(rate, chans, C.ENCODING_PCM_16BIT)
         return f
     }
 
+    override fun onFlush() { if (meter && chans > 0) LiveAudio.flush(rate, chans, C.ENCODING_PCM_16BIT) }
     override fun onReset() { chans = 0; rate = 0 }
 
     override fun queueInput(input: ByteBuffer) {
@@ -129,6 +131,9 @@ class LiveGain : BaseAudioProcessor() {
             if (input.hasRemaining()) out.put(input)
         }
         out.flip()
+        // Las barritas (1.9.182): se miden aquí mismo, sobre lo que ya salió, solo con la guía abierta. Antes el
+        // sonido pasaba además por un 2.º paso (TeeAudioProcessor) que lo copiaba entero otra vez, siempre
+        if (meter && LiveAudio.active) LiveAudio.handleBuffer(out)
     }
     private var pcm = ShortArray(0)
 
@@ -147,8 +152,8 @@ class LiveGain : BaseAudioProcessor() {
     }
 }
 
-// Igual que el del reproductor de películas, pero el audio pasa también por LiveAudio para medir el nivel y por
-// LiveGain para el volumen del canal (cada reproductor tiene el suyo: `gain`)
+// Igual que el del reproductor de películas, pero el audio pasa por LiveGain, que aplica el volumen del canal y mide
+// el nivel para las barritas (cada reproductor tiene el suyo: `gain`)
 @OptIn(UnstableApi::class)
 class LiveRenderersFactory(ctx: Context, val gain: LiveGain = LiveGain()) : DefaultRenderersFactory(ctx) {
     init {
@@ -157,7 +162,7 @@ class LiveRenderersFactory(ctx: Context, val gain: LiveGain = LiveGain()) : Defa
     }
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
         DefaultAudioSink.Builder(context)
-            .setAudioProcessors(arrayOf(gain, TeeAudioProcessor(LiveAudio)))
+            .setAudioProcessors(arrayOf(gain)) // volumen y barritas en una sola pasada (1.9.182)
             .setEnableFloatOutput(false)
             .build()
 }

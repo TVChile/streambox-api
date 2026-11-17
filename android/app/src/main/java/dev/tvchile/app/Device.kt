@@ -25,15 +25,23 @@ object Device {
     fun showSettings(a: Activity) {
         val player = a.getSharedPreferences("player", Context.MODE_PRIVATE)
         val vr = player.getBoolean("vrFirst", false)
-        val opciones = arrayOf("📺  ¿En qué dispositivo estás?", "🎬  Probar VidRift primero: " + if (vr) "SÍ (tocar para apagar)" else "NO (tocar para encender)",
-            "🐢  Modo liviano para TV lenta: " + lightLabel(a),
-            "⬇️  Buscar actualizaciones (versión ${BuildConfig.VERSION_NAME})")
+        // «Probar VidRift primero» solo en modo prueba (1.9.182, pedido del usuario: las fuentes no se muestran salvo en
+        // modo prueba; se activa en la Configuración de la TV, OK 7 veces sobre «Versión instalada»)
+        val test = player.getBoolean("testMode", false)
+        val items = listOfNotNull("device", if (test) "vidrift" else null, "light", "update")
+        val labels = items.map { when (it) {
+            "device" -> "📺  ¿En qué dispositivo estás?"
+            "vidrift" -> "🎬  Probar VidRift primero: " + if (vr) "SÍ (tocar para apagar)" else "NO (tocar para encender)"
+            "light" -> "🐢  Modo liviano para TV lenta: " + lightLabel(a)
+            else -> "⬇️  Buscar actualizaciones (versión ${BuildConfig.VERSION_NAME})"
+        } }.toTypedArray()
         AlertDialog.Builder(a)
             .setTitle("Configuración")
-            .setItems(opciones) { _, which ->
-                if (which == 0) showPicker(a)
-                else if (which == 3) Updater.checkNow(a) // 1.9.172: revisar a mano si hay una versión nueva
-                else if (which == 2) showLight(a)
+            .setItems(labels) { _, which ->
+                val it = items[which]
+                if (it == "device") showPicker(a)
+                else if (it == "update") Updater.checkNow(a) // 1.9.172: revisar a mano si hay una versión nueva
+                else if (it == "light") showLight(a)
                 else {
                     // Solo en este equipo: las películas y series se piden primero a VidRift (audio latino + inglés);
                     // si no lo tiene en latino, sigue con Nuve+ como siempre

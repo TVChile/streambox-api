@@ -810,11 +810,13 @@ class PlayerActivity : ComponentActivity() {
         // Audio: primero el decodificador del equipo (en la TV deja pasar Dolby al receptor) y, si no lo tiene, FFmpeg
         // Canal en vivo con volumen propio (puesto en /tv, 09-11): el sonido pasa por LiveGain para bajarlo o amplificarlo
         val liveVol = if (req.optBoolean("live")) req.optInt("volume", 100) else 100
-        val renderers = (if (liveVol != 100) dev.tvchile.app.tv.LiveRenderersFactory(this, dev.tvchile.app.tv.LiveGain().apply { setChannel(liveVol) })
+        val renderers = (if (liveVol != 100) dev.tvchile.app.tv.LiveRenderersFactory(this, dev.tvchile.app.tv.LiveGain(meter = false).apply { setChannel(liveVol) })
             else DefaultRenderersFactory(this))
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(this, renderers)
+            // 1.9.182: el motor solo despierta cuando tiene algo que hacer (antes cada ~10 ms, aunque no hubiera nada)
+            .experimentalSetDynamicSchedulingEnabled(true)
             // HLS (videoapi.la y otros): cada trozo por 6 conexiones a la vez y los 3 siguientes por adelantado
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
                 when {
@@ -853,6 +855,7 @@ class PlayerActivity : ComponentActivity() {
             // los del mismo idioma en este y en los próximos videos
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, prefs.getString("subs", null) != "on")
             .build()
+        dev.tvchile.app.tv.Tunnel.apply(this, p) // modo túnel si se encendió en Configuración (1.9.182)
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {

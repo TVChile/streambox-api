@@ -1,0 +1,69 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import android.os.Looper
+import android.view.KeyEvent
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+// 1.9.182: Configuración de la TV como sección. Con el control: bajar a «Imagen y reproductor», entrar con →, bajar al
+// modo túnel y encenderlo con →; Atrás vuelve a las categorías.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+@LooperMode(LooperMode.Mode.PAUSED)
+class SettingsActivityTest {
+    @Test fun encenderModoTunelConElControl() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit()
+        val c = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val a = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        fun key(code: Int) {
+            val f = a.window.decorView.findFocus()!!
+            if (!f.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))) {
+                // Lo que la pantalla no maneja (bajar entre opciones) lo hace la búsqueda de foco de Android
+                val dir = when (code) { KeyEvent.KEYCODE_DPAD_DOWN -> android.view.View.FOCUS_DOWN; KeyEvent.KEYCODE_DPAD_UP -> android.view.View.FOCUS_UP; else -> android.view.View.FOCUS_RIGHT }
+                f.focusSearch(dir)?.requestFocus()
+            }
+            loop.idle()
+        }
+        loop.idle()
+        assertEquals("Dispositivo", (a.window.decorView.findFocus() as android.widget.TextView).text)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals("Imagen y reproductor", (a.window.decorView.findFocus() as android.widget.TextView).text)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT) // a la primera opción (modo liviano)
+        key(KeyEvent.KEYCODE_DPAD_DOWN)  // modo túnel
+        assertFalse(Tunnel.isOn(a))
+        key(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue("no se encendió el modo túnel", Tunnel.isOn(a))
+        key(KeyEvent.KEYCODE_BACK) // vuelve a las categorías
+        assertEquals("Imagen y reproductor", (a.window.decorView.findFocus() as android.widget.TextView).text)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    // «Fuentes» solo en modo prueba: escondido; OK 7 veces sobre «Versión instalada» lo activa (y otras 7 lo apagan)
+    @Test fun fuentesSoloEnModoPrueba() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().clear().commit()
+        val c = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val a = c.get(); val loop = shadowOf(Looper.getMainLooper()); loop.idle()
+        val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
+        fun names() = (0 until cats.childCount).map { (cats.getChildAt(it) as android.widget.TextView).text.toString() }
+        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Actualizaciones"), names())
+        cats.getChildAt(2).requestFocus(); loop.idle()
+        val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
+        repeat(7) { opts.getChildAt(0).performClick(); loop.idle() }
+        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Fuentes", "Actualizaciones"), names())
+        repeat(7) { opts.getChildAt(0).performClick(); loop.idle() }
+        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Actualizaciones"), names())
+        c.pause().stop().destroy(); loop.idle()
+    }
+}
