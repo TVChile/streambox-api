@@ -421,8 +421,54 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
 
 // Elige el mejor enlace que funcione ahora para este dispositivo.
 // attempt=N salta los N primeros (la app lo usa si el anterior no se pudo reproducir).
+// ---------- Quién tiene cada título, para TODOS los equipos (1.9.191, pedido del usuario 17-11: «títulos no antes
+// reproducidos tardan un montón, y los de Nuve+ también») ----------
+// Cuando un equipo descubre que NetMirror/GnulaHD/VidRift no tienen un título (en latino), o cuál fuente lo reprodujo,
+// lo avisa una vez (`/seen`). La API lo recuerda y al próximo play de CUALQUIER equipo salta las que no lo tienen
+// (7 días: después se vuelven a probar) y pone primera la que funcionó (30 días). Así un título que solo está en
+// Nuve+ va directo a Nuve+ desde la 2.ª vez en toda la casa, sin la carrera de ~8 s. A Nuve+ no se le pide nada nuevo.
+// Consumo: 1 lectura de D1 por play (con memoria de la instancia) y 1 escritura solo cuando algo cambia.
+const SEEN_SKIPPABLE = new Set([NETMIRROR_ID, GNULA_ID, VIDRIFT_ID]);
+const SEEN_MISS_MS = 7 * 24 * 3600 * 1000;
+const SEEN_WON_MS = 30 * 24 * 3600 * 1000;
+const seenKey = (type, id) => `seen:${type}:${id}`;
+
+async function sharedSeen(c, type, id) {
+  const e = await c.cache.get(seenKey(type, id)).catch(() => null);
+  const v = e?.value;
+  if (!v) return { won: null, miss: new Set() };
+  const now = Date.now();
+  const won = v.w && now - (v.wt || 0) < SEEN_WON_MS ? v.w : null;
+  const miss = new Set(Object.entries(v.m || {}).filter(([k, t]) => SEEN_SKIPPABLE.has(k) && k !== won && now - t < SEEN_MISS_MS).map(([k]) => k));
+  return { won, miss };
+}
+
+export async function reportSeen(c, type, id, { won, miss = [] }) {
+  const key = seenKey(type, id);
+  const cur = (await c.cache.get(key).catch(() => null))?.value || { m: {} };
+  cur.m ||= {};
+  const now = Date.now();
+  let changed = false;
+  if (won && /^[\w.#-]{1,60}$/.test(won)) {
+    // Ya anotada hace menos de 1 día: no se vuelve a escribir
+    if (cur.w !== won || now - (cur.wt || 0) > 24 * 3600 * 1000) (cur.w = won), (cur.wt = now), (changed = true);
+    if (cur.m[won]) delete cur.m[won], (changed = true);
+  }
+  for (const m of miss) {
+    if (!SEEN_SKIPPABLE.has(m) || m === won) continue;
+    if (cur.m[m] && now - cur.m[m] < 24 * 3600 * 1000) continue;
+    cur.m[m] = now;
+    changed = true;
+  }
+  if (changed) await c.cache.set(key, cur, SEEN_WON_MS);
+  return changed;
+}
+
 export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, tp, prefer, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
+  // Lo que ya saben los otros equipos de la casa (solo la app: la web no saca fuentes desde el equipo)
+  const seen = app ? await sharedSeen(c, type, id) : { won: null, miss: new Set() };
+  if (!prefer && seen.won) prefer = seen.won;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
   const pools = await getPools(c);
@@ -500,6 +546,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const isNm = (s) => Boolean(s.nmExtract) || s.pool?.id === NETMIRROR_ID;
     const nmFirst = c.cfg.netmirrorFirst ? ranked.filter(isNm) : [];
     const usable = [...nmFirst, ...gnFirst, ...ranked.filter((s) => s.mine), ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula && !(nmFirst.length && isNm(s)))];
+    // Las que otro equipo ya vio que no lo tienen se saltan (siempre las mismas en todos los intentos de este play)
+    if (seen.miss.size) usable.splice(0, usable.length, ...usable.filter((x) => !seen.miss.has(x.pool?.id)));
     // La fuente que ya funcionó en este título en el equipo (prefer=<id>, app 1.9.172) va primera: se va directo a ella
     if (prefer) {
       const isPref = (x) => x.pool?.id === prefer || x.accountId === prefer;
@@ -562,6 +610,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         // la red no alcanza para su tasa de bits, sin tener que adivinar
         // Carrera (app 1.9.172): las opciones que la app prueba A LA VEZ que esta (raceEntries). 0 subpeticiones
         race: app ? raceEntries(usable, attempt) : [],
+        // Nuve+ de respaldo (1.9.191): sus datos ya van aquí, así si la carrera falla la app va directo a Nuve+ sin
+        // volver a preguntarle a la API (~1 s menos). No le pide nada a Nuve+: solo se usa si se llega a ella
+        standby: app ? usable.map((s, i) => [s, i]).filter(([s, i]) => i > attempt && s.nvExtract)
+          .map(([s, i]) => ({ attempt: i, source: s.pool?.name || 'Nuve+', sourceId: s.pool?.id || NUVE_ID, nuve: s.nvExtract })) : [],
         alternatives: usable.slice(attempt + 1).map((s, i) => ({
           attempt: attempt + 1 + i,
           quality: s.info.quality ? `${s.info.quality}p` : null,

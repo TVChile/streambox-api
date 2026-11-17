@@ -139,8 +139,9 @@ object Prep {
     /** La carrera con el plan guardado (sin la API). La fuente que ya funcionó en el título va primera. Null si no hay
      *  plan o ninguna opción sirvió (entonces el plan se olvida). Bloquea: llamar fuera del hilo principal. */
     fun fromPlan(ctx: Context, item: String, path: String): Ready? {
-        val entries = planEntries(ctx, item) ?: return null
         val pref = SourceMemory.preferred(ctx, path)
+        if (pref == "app.nuvehub.plus") return null // lo tiene Nuve+ (no va en el plan): directo a la API, sin perder tiempo
+        val entries = planEntries(ctx, item) ?: return null
         val ordered = entries.sortedBy { if (pref != null && it.optString("sourceId") == pref) 0 else 1 }
         val grace = if (pref != null && ordered.first().optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS
         val win = race(ctx, ordered, item, grace)
@@ -208,12 +209,12 @@ object Prep {
         // Solo lo que se puede sacar sin cuenta y sin bajar video (nunca Nuve+, torrents ni videoapi.la)
         val blocked = listOf("nuve", "peerflix", "lamovie", "nasriplay", "tonplayer", "extract")
         if (blocked.any { r.optJSONObject(it) != null }) return
-        savePlan(ctx, item, r)
         val entries = ArrayList<JSONObject>()
         entries.add(r)
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
         val pref = SourceMemory.preferred(ctx, req.optString("path"))
         val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS) ?: run { missed[item] = SystemClock.elapsedRealtime(); return }
+        savePlan(ctx, item, r) // solo si alguna opción sirvió (1.9.191: un título solo de Nuve+ no deja un plan inútil)
         ready[item] = win
         Log.i(TAG, "listo $item: ${win.source}")
         // El comienzo del video (o donde quedó) guardado en el equipo, solo con wifi/cable (VideoStart)

@@ -154,6 +154,10 @@ class PlayerActivity : ComponentActivity() {
     // y se prueban A LA VEZ. Las de más arriba tienen RACE_GRACE_MS de ventaja; pasado eso parte la primera lista.
     // Las que terminan de fondo quedan guardadas: si la elegida falla, se pasa a otra sin volver a la API.
     private var total = 0 // opciones en total (de la API)
+    // Nuve+ de respaldo que ya vino en la 1.ª respuesta (1.9.191): si se llega a ella, sin volver a la API
+    private val standby = java.util.concurrent.ConcurrentHashMap<Int, JSONObject>()
+    private var planCandidate: JSONObject? = null // la 1.ª respuesta de la API, para el plan del título
+    private var seenSent: String? = null // ya se avisó a la API qué fuente reprodujo este título/episodio
     private val tried: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet() // opciones ya probadas (o descartadas) en este título/episodio
     private val runs = java.util.concurrent.ConcurrentHashMap<Int, RaceRun>()
     @Volatile private var pendingSourceId: String? = null
@@ -452,7 +456,7 @@ class PlayerActivity : ComponentActivity() {
             // Al preparar, ninguna otra fuente lo tenía: directo a Nuve+ (sin repetir la carrera). Si Nuve+ tampoco, sigue el resto
             sessionPrefer = if (Prep.onlyNuve(item)) "app.nuvehub.plus" else SourceMemory.preferred(this, showKey())
             sessionSkip = SourceMemory.skipped(this, item)
-            tried.clear(); runs.clear(); total = 0
+            tried.clear(); runs.clear(); total = 0; standby.clear()
         }
         val dis = (req.optString("disabled").split(',') + sessionSkip).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (dis.isNotEmpty()) q.append("&disabled=").append(URLEncoder.encode(dis.joinToString(","), "UTF-8"))
@@ -465,15 +469,23 @@ class PlayerActivity : ComponentActivity() {
         gnError = null
         lmError?.let { q.append("&lmerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         lmError = null
-        val (code, body) = httpGet(apiUrl("play") + q)
-        val r = JSONObject(body)
-        if (code != 200) throw ApiError(code, r.optJSONObject("error")?.optString("code"), r.optJSONObject("error")?.optString("message") ?: "Error $code")
+        // 1.9.191: la carrera falló y lo que sigue es Nuve+, cuyos datos ya vinieron: directo, sin volver a la API
+        val sb = standby.remove(attempt)
+        val r = if (sb != null) JSONObject().put("nuve", sb.getJSONObject("nuve")).put("source", sb.optString("source"))
+            .put("sourceId", sb.optString("sourceId")).put("attempt", attempt).put("remaining", (total - attempt - 1).coerceAtLeast(0))
+        else {
+            val (code, body) = httpGet(apiUrl("play") + q)
+            val j = JSONObject(body)
+            if (code != 200) throw ApiError(code, j.optJSONObject("error")?.optString("code"), j.optJSONObject("error")?.optString("message") ?: "Error $code")
+            j.optJSONArray("standby")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (e.optJSONObject("nuve") != null) standby[e.optInt("attempt")] = e } }
+            j
+        }
         alternatives = r.optInt("remaining", 0)
         pendingSource = r.optString("source").ifEmpty { null }
         latinoHint = null // solo la pone NetMirror, para su propio enlace
         total = attempt + alternatives + 1
         pendingSourceId = r.optString("sourceId").ifEmpty { null }
-        if (attempt == 0) Prep.savePlan(this, itemKey(), r) // 1.9.190: la próxima vez parte sin esperar a la API
+        if (attempt == 0 && sb == null) planCandidate = r // 1.9.190: se guarda al verse bien (la próxima vez parte sin la API)
         // Carrera: la elegida y las siguientes, a la vez (no con Nuve+, torrents ni videoapi.la: esas van solas)
         r.optJSONArray("race")?.takeIf { it.length() > 0 && raceable(r) }?.let { return runRace(r, it) }
         val headers = mutableMapOf<String, String>()
@@ -897,10 +909,14 @@ class PlayerActivity : ComponentActivity() {
                             sourceShown = true; source?.let { toast("Fuente: $it") }
                             // Se recuerda la fuente que funcionó: la próxima vez de este título va directo a ella
                             if (!req.optBoolean("live")) SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId)
+                            if (!req.optBoolean("live")) reportSeen(sourceId)
                             // 1.9.189: el enlace que se está viendo queda guardado 3 h para volver a abrirlo al instante
                             // (nunca Nuve+, torrents, videoapi.la, DRM ni En vivo)
                             link?.let { lk -> if (!req.optBoolean("live") && lk.nuve == null && lk.torrent == null && lk.player == null && lk.drm == null)
                                 Prep.remember(this@PlayerActivity, itemKey(), lk.url, lk.hls, lk.headers, lk.ua, source, sourceId, lk.latino) }
+                            // El plan solo se guarda si lo que se ve salió de él (no de Nuve+ ni de un torrent)
+                            link?.let { lk -> if (lk.nuve == null && lk.torrent == null) planCandidate?.let { Prep.savePlan(this@PlayerActivity, itemKey(), it) } }
+                            planCandidate = null
                         }
                     }
                     Player.STATE_BUFFERING -> {
@@ -1118,6 +1134,18 @@ class PlayerActivity : ComponentActivity() {
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
         // videoapi.la (red), no: el título puede estar bien
         if (!extractFailed && !unsure) lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
+    }
+
+    // 1.9.191: qué fuente reprodujo este título y cuáles no lo tenían, para los DEMÁS equipos de la casa (la API lo
+    // recuerda: el próximo play de cualquier equipo salta las que no lo tienen). 1 pedido por título/episodio visto
+    private fun reportSeen(won: String?) {
+        val item = itemKey()
+        if (won.isNullOrEmpty() || seenSent == item || !req.has("path")) return
+        seenSent = item
+        val miss = SourceMemory.skipped(this, item).filter { it != won }
+        val url = apiUrl("seen") + keyParam().ifEmpty { "?" } +
+            "&won=" + URLEncoder.encode(won, "UTF-8") + (if (miss.isNotEmpty()) "&miss=" + URLEncoder.encode(miss.joinToString(","), "UTF-8") else "")
+        lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(url) } }
     }
 
     // Una cuenta de Nuve+ avisó límite o rechazo: la API deja de mandarla mientras descansa (1 escritura, solo entonces)

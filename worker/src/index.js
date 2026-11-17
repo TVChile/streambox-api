@@ -8,7 +8,7 @@ import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { posterStep } from './posters.js';
-import { autoPlay, prepareLinks } from './streams.js';
+import { autoPlay, prepareLinks, reportSeen } from './streams.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
@@ -325,8 +325,8 @@ async function route(req, c) {
   //   play:    al tocar Reproducir. Verifica el mejor enlace (1 reproducción) y lo entrega listo;
   //            con attempt=N pasa a la alternativa N (se verifica solo entonces).
   if (
-    (m = /^\/v1\/(movies)\/([^/]+)\/(prepare|play)$/.exec(path)) ||
-    (m = /^\/v1\/(series)\/([^/]+)\/(prepare|play)\/(\d+)\/(\d+)$/.exec(path))
+    (m = /^\/v1\/(movies)\/([^/]+)\/(prepare|play|seen)$/.exec(path)) ||
+    (m = /^\/v1\/(series)\/([^/]+)\/(prepare|play|seen)\/(\d+)\/(\d+)$/.exec(path))
   ) {
     const [, kind, titleId, action, season, episode] = m;
     const type = kind === 'series' ? 'series' : 'movie';
@@ -334,6 +334,11 @@ async function route(req, c) {
     const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
     const device = { codecs: list('codecs'), maxq: Number(q.get('maxq')) || 0, kbps: Number(q.get('kbps')) || 0, uhd: list('uhd') };
     if (action === 'prepare') return json(await prepareLinks(c, type, id, { disabled }));
+    // La app avisa qué fuente lo reprodujo y cuáles no lo tenían (1.9.191): sirve a los demás equipos (reportSeen)
+    if (action === 'seen') {
+      await reportSeen(c, type, id, { won: q.get('won') || null, miss: list('miss') });
+      return json({ ok: true });
+    }
     // Navegador (envía Origin o Sec-Fetch-Site): se prefiere https, que no necesita el proxy
     const web = Boolean(req.headers.get('origin') || req.headers.get('sec-fetch-site'));
     // ext=1: la web tiene la extensión que pone el Referer de NetMirror (netmirror.js); sin ella, NetMirror va al final.
