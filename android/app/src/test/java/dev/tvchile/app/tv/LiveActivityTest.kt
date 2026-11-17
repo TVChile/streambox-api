@@ -187,6 +187,27 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 1.9.188: con En vivo atrás (una película encima), aunque algo intente abrir un canal, no suena; al volver, sí
+    @Test fun noSuenaConLaPantallaAtras() {
+        val a1 = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)
+        val b = Api.Channel(2, "B", "Nacionales", "https://example.com/b.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 1).putString("lastCh", Api.channelJson(a1)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        c.pause().stop(); loop.idle()
+        val play = LiveActivity::class.java.getDeclaredMethod("play", Api.Channel::class.java, Boolean::class.javaPrimitiveType, Int::class.javaObjectType).apply { isAccessible = true }
+        play.invoke(act, b, false, null); loop.idleFor(java.time.Duration.ofSeconds(1))
+        val main = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act)
+        val p = main!!.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(main) as androidx.media3.exoplayer.ExoPlayer
+        org.junit.Assert.assertFalse("el canal quedó para sonar con la pantalla atrás", p.playWhenReady)
+        c.restart().resume(); loop.idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertTrue("al volver no se reanudó", p.playWhenReady)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     // 1.9.183: el reloj sale como se eligió en Configuración (escondido, o más grande y transparente)
     @Test fun relojAGusto() {
         val ch = Api.Channel(5, "Cinco", "Nacionales", "https://example.com/5.m3u8", null)

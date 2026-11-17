@@ -155,6 +155,10 @@ class PhoneLiveActivity : ComponentActivity() {
             .setTrackSelector(androidx.media3.exoplayer.trackselection.DefaultTrackSelector(this,
                 androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection.Factory(10_000, 8_000, 25_000, 0.75f)))
             .build().also { p ->
+                // Candado (1.9.188): con la pantalla atrás (pantalla completa, una película, otra app) el canal no suena
+                p.addListener(object : androidx.media3.common.Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying && stoppedAt > 0) p.playWhenReady = false }
+                })
                 keyStart = LiveKeyStart(p) // empezar en la primera imagen completa (1.9.94)
                 // Subtítulos apagados; la calidad la maneja el reproductor solo (ABR), sube sin pausa
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -447,9 +451,9 @@ class PhoneLiveActivity : ComponentActivity() {
         super.onStart()
         // Fuera más de 1 min (1.9.160, pedido del usuario): el canal se vuelve a cargar al vivo, no sigue lo de antes
         val away = if (stoppedAt > 0) android.os.SystemClock.elapsedRealtime() - stoppedAt else 0L
+        stoppedAt = 0L // primero «a la vista» (candado 1.9.188)
         val base = playing
         if (away > 60_000L && base != null && player != null) play(base) else player?.playWhenReady = true
-        stoppedAt = 0L
         ui.removeCallbacks(epgTick); ui.post(epgTick)
     }
     private var stoppedAt = 0L

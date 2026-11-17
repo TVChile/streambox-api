@@ -642,6 +642,11 @@ class LiveActivity : FragmentActivity() {
             }
         })
         p.addListener(object : Player.Listener {
+            // Candado (1.9.188, pedido del usuario: «reproduce el canal en vivo y la película»): con En vivo fuera de la
+            // vista (una película, el catálogo, otra app) ningún reproductor de esta pantalla puede sonar, aunque una
+            // tarea atrasada (la lista que llega, un reintento, un respaldo) lo vuelva a abrir. Al volver, onStart lo reanuda
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying && stoppedAt > 0) p.playWhenReady = false }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { if (playWhenReady && stoppedAt > 0) ui.post { if (stoppedAt > 0) p.playWhenReady = false } }
             override fun onPlayerError(error: PlaybackException) {
                 // La reserva que falla se suelta en silencio (al elegir el canal se abre como siempre)
                 if (main?.p !== p) { if (standby?.b?.p === p) dropStandby(); return }
@@ -992,7 +997,7 @@ class LiveActivity : FragmentActivity() {
         val item = LiveDrm.mediaItem(src.url, src.drm)
         newChannelDecoder(b)
         b.ks.arm()
-        b.p.setMediaItem(item); b.p.prepare(); b.p.playWhenReady = play
+        b.p.setMediaItem(item); b.p.prepare(); b.p.playWhenReady = play && stoppedAt == 0L // con la pantalla atrás, no suena
     }
 
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
@@ -1769,11 +1774,11 @@ class LiveActivity : FragmentActivity() {
         // Fuera de la app más de 1 min (1.9.160, pedido del usuario): el canal se vuelve a cargar al vivo, con la pantalla
         // de carga, en vez de seguir desde donde quedó pausado
         val away = if (stoppedAt > 0) SystemClock.elapsedRealtime() - stoppedAt else 0L
+        stoppedAt = 0L // primero «a la vista» (el candado de 1.9.188 deja sonar solo con la pantalla a la vista)
         val base = playing
         if (away > 60_000L && base != null && main != null) { showLoadCard(base); play(base) }
         else player?.playWhenReady = true
         ui.removeCallbacks(bgRelease)
-        stoppedAt = 0L
         zapPreloadLater(2000); ui.removeCallbacks(clockTick); clockTick.run()
     }
     private var stoppedAt = 0L

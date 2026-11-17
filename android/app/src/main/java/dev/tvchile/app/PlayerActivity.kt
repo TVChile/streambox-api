@@ -1185,20 +1185,36 @@ class PlayerActivity : ComponentActivity() {
 
     private fun dp(v: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
+    // 1.9.188 (pedido del usuario con fotos: al abrir salía negro con la ruedita, después el fondo con la ruedita y al
+    // final el logo): el fondo y el logo salen del caché de imágenes que ya usó la ficha (Glide, sin internet: casi al
+    // instante) y, si la película tiene logo, la ruedita sola no aparece mientras llega (hasta 1,5 s): sale todo junto
+    private var openedAt = 0L
+    private var logoExpected = false
+    private var pendingStatus: String? = null
+    private val spinnerFallback = Runnable { logoExpected = false; pendingStatus?.let { if (!loaded && !failed) showStatus(it) } }
+    private fun cachedBitmap(url: String, maxW: Int): Bitmap? = runCatching {
+        com.bumptech.glide.Glide.with(applicationContext).asBitmap().load(url)
+            .submit(maxW, com.bumptech.glide.request.target.Target.SIZE_ORIGINAL).get(10, java.util.concurrent.TimeUnit.SECONDS)
+    }.getOrNull() ?: loadBitmap(url, maxW)
+
     private fun showArt() {
         val backdrop = req.optString("backdrop")
         val logo = req.optString("logo")
+        openedAt = android.os.SystemClock.elapsedRealtime()
+        logoExpected = logo.isNotEmpty()
         if (backdrop.isNotEmpty()) artBg.visibility = View.VISIBLE
         lifecycleScope.launch {
-            val bg = async(Dispatchers.IO) { backdrop.takeIf { it.isNotEmpty() }?.let { loadBitmap(it, 1280) } }
-            val lg = async(Dispatchers.IO) { logo.takeIf { it.isNotEmpty() }?.let { loadBitmap(it, 600) } }
+            val bg = async(Dispatchers.IO) { backdrop.takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 1280) } }
+            val lg = async(Dispatchers.IO) { logo.takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 600) } }
             bg.await()?.let { if (!loaded) artBg.setImageBitmap(it) }
-            lg.await()?.let {
-                bufLogo.setImageBitmap(it)
-                bufLogoBack.setImageBitmap(it)
+            val lgb = lg.await()
+            if (lgb != null) {
+                bufLogo.setImageBitmap(lgb)
+                bufLogoBack.setImageBitmap(lgb)
                 logoReady = true
-                if (loading.visibility == View.VISIBLE) showStatus(status.text.toString()) // pasa del círculo al logo
-            }
+                ui.removeCallbacks(spinnerFallback)
+                if (!loaded && !failed && (loading.visibility == View.VISIBLE || pendingStatus != null)) showStatus(pendingStatus ?: status.text.toString()) // pasa del círculo (o de nada) al logo
+            } else { logoExpected = false; ui.removeCallbacks(spinnerFallback); pendingStatus?.let { if (!loaded && !failed) showStatus(it) } }
         }
     }
 
@@ -1245,6 +1261,17 @@ class PlayerActivity : ComponentActivity() {
 
     // null: sin aviso; "": solo la carga (logo o círculo); texto: además el aviso (abajo si está el logo)
     private fun showStatus(text: String?, logo: Boolean = true) {
+        // Todavía esperando el logo (1.9.188): nada de ruedita sola; se muestra todo junto cuando llegue (o a los 1,5 s)
+        if (logo && text != null && text.isEmpty() && !logoReady && logoExpected) {
+            val wait = 1500 - (android.os.SystemClock.elapsedRealtime() - openedAt)
+            if (wait > 0) {
+                pendingStatus = text
+                loading.visibility = View.GONE
+                ui.removeCallbacks(spinnerFallback); ui.postDelayed(spinnerFallback, wait)
+                return
+            }
+        }
+        pendingStatus = null
         val withLogo = logo && logoReady && text != null
         buffering.visibility = if (withLogo) View.VISIBLE else View.GONE
         if (withLogo) startPulse() else pulse?.cancel()
@@ -1282,7 +1309,7 @@ class PlayerActivity : ComponentActivity() {
         updateNextButton()
         // Imagen: "Completa" (todo el cuadro; franjas si la pantalla tiene otra forma), "Estirada" (llena la pantalla
         // sin recortar: se ensancha un poco) o "Recortada" (llena la pantalla recortando arriba/abajo o a los lados).
-        // El botón pasa de una a otra y se recuerda. Los subtítulos van en su propia capa: siempre se ven enteros
+        // El botón pasa de una a otra. Los subtítulos van en su propia capa: siempre se ven enteros
         val fitButton = findViewById<TextView>(R.id.fitButton)
         val modes = listOf(
             AspectRatioFrameLayout.RESIZE_MODE_FIT to "Imagen: completa",
@@ -1293,11 +1320,13 @@ class PlayerActivity : ComponentActivity() {
             video.resizeMode = modes[i].first
             fitButton.text = modes[i].second
         }
-        applyMode(prefs.getInt("imageMode", 0).coerceIn(modes.indices))
+        // 1.9.188 (pedido del usuario): SIEMPRE parte en «estirada»; el botón la cambia solo para lo que se está viendo
+        // (no se recuerda: la próxima vez vuelve a abrir estirada)
+        var mode = 1
+        applyMode(mode)
         fitButton.setOnClickListener {
-            val i = (prefs.getInt("imageMode", 0) + 1) % modes.size
-            prefs.edit().putInt("imageMode", i).apply()
-            applyMode(i)
+            mode = (mode + 1) % modes.size
+            applyMode(mode)
             scheduleHide()
         }
         findViewById<View>(R.id.panelClose).setOnClickListener { closePanel() }
@@ -1421,7 +1450,8 @@ class PlayerActivity : ComponentActivity() {
         val duration = p.duration
         if (duration == C.TIME_UNSET || duration <= 0) {
             seek.isEnabled = false
-            timeLeft.text = if (p.isCurrentMediaItemLive) "EN VIVO" else ""
+            // «EN VIVO» solo en un canal en vivo (1.9.188: en una película cuyo video no dice su duración salía «EN VIVO»)
+            timeLeft.text = if (req.optBoolean("live")) "EN VIVO" else ""
             return
         }
         seek.isEnabled = true
