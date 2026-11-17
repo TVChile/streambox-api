@@ -183,7 +183,7 @@ class LiveActivity : FragmentActivity() {
         val cur = playing
         if (cur != null && Api.samePlayback(cur, ch)) {
             playing = ch
-            main?.gain?.setChannel(LiveLevel.key(this.cur ?: ch), ch.volume) // si cambió el volumen en /tv, se toma sin cortar
+            main?.gain?.setChannel(ch.volume, smooth = true) // si cambió el volumen en /tv, se toma sin cortar
             prefs.edit().putString("lastCh", Api.channelJson(ch)).apply()
             refreshRows()
         } else play(ch)
@@ -200,8 +200,7 @@ class LiveActivity : FragmentActivity() {
             afterStart("logos") { LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO); prefetchHeroArt() }
             // Nombres de los servidores de los canales (~15) resueltos por adelantado (1.9.163): el primer canal de cada
             // servidor no espera la consulta de DNS. Solo DNS: 0 peticiones a los servidores de video
-            // Pase de NetMirror listo de fondo (1.9.172): al tocar Reproducir en una película no se espera por él
-            afterStart("netmirror") { dev.tvchile.app.NetMirror.init(this@LiveActivity); dev.tvchile.app.NetMirror.warmUp() }
+            // Pase de NetMirror (1.9.172): desde la 1.9.180 se saca al entrar al catálogo (TvActivity), no al abrir En vivo
             afterStart("dns") {
                 val hosts = all.flatMap { c -> c.variants().map { it.url } }.mapNotNull { runCatching { android.net.Uri.parse(it).host }.getOrNull() }.distinct()
                 lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { for (h in hosts) runCatching { java.net.InetAddress.getAllByName(h) } }
@@ -632,7 +631,7 @@ class LiveActivity : FragmentActivity() {
     private fun setMain(b: Built) {
         b.gate.limited = false
         b.p.volume = 1f
-        b.gain.setChannel((cur ?: playing)?.let { LiveLevel.key(it) }, playing?.volume ?: 100) // volumen del canal que va a sonar (parejo, 11-11)
+        b.gain.setChannel(playing?.volume ?: 100) // volumen del canal que va a sonar (el de /tv)
         main = b; keyStart = b.ks
         video.player = b.p
         lowRes(guide.visibility == View.VISIBLE)
@@ -716,7 +715,7 @@ class LiveActivity : FragmentActivity() {
         }
         dropStandby()
         val b = ensurePlayer()
-        b.gain.setChannel(LiveLevel.key(ch), ch.volume) // volumen del canal (parejo o el de /tv)
+        b.gain.setChannel(ch.volume) // volumen del canal (el de /tv)
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) maybeRefreshPage(ch) // si quedó viejo, se refresca por detrás
         val plain = !Mega.isMega(ch.url) && !LiveResolve.isPage(ch.url)
         if (plain) { start(b, Src(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null)); refreshRows(); return }

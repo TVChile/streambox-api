@@ -809,10 +809,8 @@ class PlayerActivity : ComponentActivity() {
             .setDefaultRequestProperties(l.headers)
         // Audio: primero el decodificador del equipo (en la TV deja pasar Dolby al receptor) y, si no lo tiene, FFmpeg
         // Canal en vivo con volumen propio (puesto en /tv, 09-11): el sonido pasa por LiveGain para bajarlo o amplificarlo
-        // Volumen parejo (11-11): el canal en vivo se mide y se empareja igual que en la guía (misma clave de medición)
         val liveVol = if (req.optBoolean("live")) req.optInt("volume", 100) else 100
-        val levelKey = if (req.optBoolean("live")) req.optString("levelKey").takeIf { it.isNotEmpty() } else null
-        val renderers = (if (liveVol != 100 || levelKey != null) dev.tvchile.app.tv.LiveRenderersFactory(this, dev.tvchile.app.tv.LiveGain().apply { setChannel(levelKey, liveVol) })
+        val renderers = (if (liveVol != 100) dev.tvchile.app.tv.LiveRenderersFactory(this, dev.tvchile.app.tv.LiveGain().apply { setChannel(liveVol) })
             else DefaultRenderersFactory(this))
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)

@@ -59,6 +59,8 @@ class TvActivity : FragmentActivity() {
             startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return
         }
         setContentView(R.layout.activity_tv)
+        // Pase de NetMirror listo de fondo para las películas (1.9.180: antes se sacaba al abrir En vivo)
+        dev.tvchile.app.NetMirror.init(this); dev.tvchile.app.NetMirror.warmUp()
         val backdrop = findViewById<ImageView>(R.id.tvBackdrop); val backdrop2 = findViewById<ImageView>(R.id.tvBackdrop2)
         val bdFade = findViewById<View>(R.id.tvBdFade)
         info = findViewById(R.id.tvInfo); logo = findViewById(R.id.tvLogo)

@@ -78,23 +78,20 @@ object LiveAudio : TeeAudioProcessor.AudioBufferSink {
 // se recorta suave (sin chasquidos). 0 peticiones: es solo una cuenta sobre el audio que ya suena.
 @OptIn(UnstableApi::class)
 class LiveGain : BaseAudioProcessor() {
-    // Volumen puesto en /tv (factor). Con «Volumen parejo» (LiveLevel, 11-11) solo se usa mientras el canal aún no
-    // está medido (sus primeros 10 s en este equipo); después manda la medición
+    // Volumen puesto en /tv (factor). 1.9.180: sin «Volumen parejo» (pedido del usuario 17-11: «quita lo de medir
+    // volumen… que se ahorre esos recursos»): solo se aplica el volumen de /tv; en 100 % el sonido pasa sin tocarse
     @Volatile var gain = 1f
-    @Volatile private var levelKey: String? = null
     @Volatile private var jump = true
 
-    // Canal que va a sonar: su clave de medición (LiveLevel.key) y su volumen de /tv
-    fun setChannel(key: String?, pct: Int) {
+    // Volumen del canal que va a sonar (de /tv). Al cambiar de canal se aplica al instante; `smooth` (el mismo canal con
+    // otro volumen puesto en /tv) se acerca suave (~2 s)
+    fun setChannel(pct: Int, smooth: Boolean = false) {
         gain = factor(pct)
-        if (key != levelKey) { levelKey = key; jump = true }
+        if (!smooth) jump = true
     }
 
     private var applied = 1f
     private var chans = 0; private var rate = 0
-    private var filters: Array<KWeight> = emptyArray()
-    private var measuredKey: String? = null
-    private var blockSum = 0.0; private var blockFrames = 0; private var blockSize = 0
 
     // Solo PCM de 16 bits (lo que entrega el reproductor en vivo); el sonido que va directo al receptor (Dolby) no se toca
     override fun onConfigure(f: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -103,26 +100,13 @@ class LiveGain : BaseAudioProcessor() {
         return f
     }
 
-    override fun onFlush() { resetMeter() }
-    override fun onReset() { resetMeter(); chans = 0; rate = 0 }
-
-    private fun resetMeter() {
-        // Se miden izquierdo, derecho y centro (en 5.1 el canal de graves no cuenta, como en la norma)
-        filters = Array(minOf(chans, 3).coerceAtLeast(0)) { KWeight(rate.coerceAtLeast(8000)) }
-        blockSum = 0.0; blockFrames = 0; blockSize = (rate * 0.4).toInt().coerceAtLeast(1)
-        measuredKey = null
-    }
+    override fun onReset() { chans = 0; rate = 0 }
 
     override fun queueInput(input: ByteBuffer) {
         val n = input.remaining()
         if (n == 0) return
         val out = replaceOutputBuffer(n)
-        val key = levelKey
-        val measure = LiveLevel.enabled && key != null && chans > 0
-        if (measure && key != measuredKey) { resetMeter(); measuredKey = key }
-        // Volumen a aplicar: el medido (volumen parejo) o el de /tv; al cambiar de canal, al instante; si la medición
-        // se va afinando, se acerca suave (~2 s) para que no se note
-        val want = (if (measure) LiveLevel.factor(key!!) else null) ?: gain
+        val want = gain
         if (jump) { applied = want; jump = false }
         else if (applied != want) {
             val frames = if (chans > 0) n / (2 * chans) else 0
@@ -131,28 +115,15 @@ class LiveGain : BaseAudioProcessor() {
             if (kotlin.math.abs(applied - want) < 0.002f) applied = want
         }
         val g = applied
-        if (!measure && g == 1f) { out.put(input) }
+        if (g == 1f) { out.put(input) }
         else {
-            // 1.9.180 (menos procesador, mismo sonido): las muestras se leen y se escriben de a bloque (un arreglo) en vez
-            // de una por una con getShort/putShort, que en una TV lenta era lo más caro de todo el audio
+            // De a bloque (un arreglo) en vez de muestra por muestra (1.9.180: menos procesador, mismo sonido)
             val count = n / 2
             if (pcm.size < count) pcm = ShortArray(count)
             val a = pcm
             input.order(ByteOrder.nativeOrder()).asShortBuffer().get(a, 0, count)
             input.position(input.position() + count * 2)
-            if (measure) {
-                val fs = filters; val nf = fs.size; val ch = chans; val bs = blockSize
-                var c = 0; var sum = blockSum; var frames = blockFrames
-                for (i in 0 until count) {
-                    if (c < nf) { val y = fs[c].apply(a[i] / 32768.0); sum += y * y }
-                    if (++c == ch) {
-                        c = 0
-                        if (++frames >= bs) { LiveLevel.add(key!!, sum / frames); sum = 0.0; frames = 0 }
-                    }
-                }
-                blockSum = sum; blockFrames = frames
-            }
-            if (g != 1f) for (i in 0 until count) a[i] = clip(a[i] * g)
+            for (i in 0 until count) a[i] = clip(a[i] * g)
             out.order(ByteOrder.nativeOrder()).asShortBuffer().put(a, 0, count)
             out.position(out.position() + count * 2)
             if (input.hasRemaining()) out.put(input)

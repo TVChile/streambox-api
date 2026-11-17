@@ -29,7 +29,6 @@ import dev.tvchile.app.tv.Api
 import dev.tvchile.app.tv.LiveAudio
 import dev.tvchile.app.tv.LiveRenderersFactory
 import dev.tvchile.app.tv.LiveGain
-import dev.tvchile.app.tv.LiveLevel
 import dev.tvchile.app.tv.PlayLauncher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -201,7 +200,7 @@ class PhoneLiveActivity : ComponentActivity() {
         val cur = playing
         if (cur != null && Api.samePlayback(cur, ch)) {
             playing = ch
-            gain.setChannel(LiveLevel.key(this.cur ?: ch), ch.volume) // si cambió el volumen en /tv, se toma sin cortar
+            gain.setChannel(ch.volume, smooth = true) // si cambió el volumen en /tv, se toma sin cortar
             prefs.edit().putString("lastCh", Api.channelJson(ch)).apply()
             findViewById<TextView>(R.id.videoName).text = ch.name
             setHero(ch)
@@ -231,7 +230,7 @@ class PhoneLiveActivity : ComponentActivity() {
         cur = ch
         dev.tvchile.app.tv.LiveFallback.setActive(base, ch, alt) // la guía sigue al enlace que suena
         everReady = false
-        gain.setChannel(LiveLevel.key(ch), ch.volume) // volumen del canal (parejo o el de /tv)
+        gain.setChannel(ch.volume) // volumen del canal (el de /tv)
         prefs.edit().putInt("lastId", ch.id).putString("lastCh", Api.channelJson(base)).apply()
         findViewById<View>(R.id.videoMsg).visibility = View.GONE
         findViewById<TextView>(R.id.videoName).text = ch.name

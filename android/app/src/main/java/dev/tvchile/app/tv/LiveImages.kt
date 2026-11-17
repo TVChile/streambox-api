@@ -75,10 +75,11 @@ object LiveImages {
             // Los de la lista van a la memoria (se ven todos al recorrer la guía); los demás tamaños, listos en el
             // disco ya achicados (sin ocupar memoria: se leen del equipo en milisegundos, sin red)
             if (tv) {
-                // prioridad baja (1.9.152): lo que se está mostrando se carga primero
+                // prioridad baja (1.9.152): lo que se está mostrando se carga primero. 1.9.180 («extremadamente lite»):
+                // solo el de la lista y el de la franja (antes también el del recuadro de arriba y el de los recientes:
+                // 4 tamaños × 86 canales al abrir); esos dos se sacan del disco de Glide al usarlos
                 rowLogo(rm, c, ch).priority(LOW).preload()
-                heroLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).preload(); zapLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).preload()
-                if (recSize > 0) recLogo(rm, c, ch, recSize).skipMemoryCache(true).priority(LOW).preload()
+                zapLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).preload()
             } else phoneLogo(rm, c, ch).priority(LOW).preload()
         }
     }

@@ -41,8 +41,9 @@ object EpgArt {
 
     // 1.9.174 (menos RAM): 12 MB de JPEG (antes 32; alcanza para las de todos los canales al aire y sus fondos) y 8 MB
     // de imágenes listas (antes 14); lo demás se lee del equipo (~30 KB, milisegundos)
-    private val bytes = object : LruCache<String, ByteArray>(12 * 1024 * 1024) { override fun sizeOf(k: String, v: ByteArray) = v.size }
-    private val bmps = object : LruCache<String, Bitmap>(8 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
+    // 1.9.180 («extremadamente lite»): 4 + 4 MB (antes 12 + 8); las demás se leen del equipo al pedirlas (~30 KB, milisegundos)
+    private val bytes = object : LruCache<String, ByteArray>(4 * 1024 * 1024) { override fun sizeOf(k: String, v: ByteArray) = v.size }
+    private val bmps = object : LruCache<String, Bitmap>(4 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
     private val pending = ConcurrentHashMap.newKeySet<String>()
     private val failed = ConcurrentHashMap<String, Long>()
     private val waiters = ConcurrentHashMap<String, MutableList<() -> Unit>>()

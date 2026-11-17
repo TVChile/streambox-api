@@ -16,15 +16,16 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco
-        dev.tvchile.app.tv.LiveLevel.init(this) // volumen parejo de En vivo: lo ya medido en este equipo (11-11)
         Updater.init(this) // la app se actualiza sola (1.9.146)
         val mem = MemorySizeCalculator.Builder(this).setMemoryCacheScreens(4f).build()
         // 1.9.174 (pedido del usuario: «optimizar el uso de RAM»): con topes fijos. «4 pantallas» en una TV que dice ser
         // 4K eran ~130 MB; los logos de toda la guía caben de sobra en 24 MB (12 en equipos de poca RAM). Las imágenes
         // reusables (bitmap pool), como mucho 8 MB (4)
         val weak = dev.tvchile.app.tv.LiveLight.weakDevice(this)
-        val memCap = (if (weak) 12L else 24L) * 1024 * 1024
-        val poolCap = (if (weak) 4L else 8L) * 1024 * 1024
+        // 1.9.180 (pedido del usuario 17-11: «tiene que ser extremadamente lite»): 12 MB y 4 MB en todos los equipos (antes
+        // 24 y 8; en poca RAM ya eran 12 y 4). Lo que no quepa se vuelve a leer del disco de Glide en milisegundos
+        val memCap = 12L * 1024 * 1024
+        val poolCap = 4L * 1024 * 1024
         Glide.init(this, GlideBuilder()
             .setDiskCache(DiskLruCacheFactory({ File(filesDir, "glide") }, 500L * 1024 * 1024))
             .setMemoryCache(LruResourceCache(minOf(mem.memoryCacheSize.toLong(), memCap)))

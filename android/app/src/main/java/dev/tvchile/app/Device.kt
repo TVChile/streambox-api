@@ -25,24 +25,15 @@ object Device {
     fun showSettings(a: Activity) {
         val player = a.getSharedPreferences("player", Context.MODE_PRIVATE)
         val vr = player.getBoolean("vrFirst", false)
-        val lv = player.getBoolean("levelOn", true)
         val opciones = arrayOf("📺  ¿En qué dispositivo estás?", "🎬  Probar VidRift primero: " + if (vr) "SÍ (tocar para apagar)" else "NO (tocar para encender)",
-            "🔊  Volumen parejo en En vivo: " + if (lv) "SÍ (tocar para apagar)" else "NO (tocar para encender)",
             "🐢  Modo liviano para TV lenta: " + lightLabel(a),
             "⬇️  Buscar actualizaciones (versión ${BuildConfig.VERSION_NAME})")
         AlertDialog.Builder(a)
             .setTitle("Configuración")
             .setItems(opciones) { _, which ->
                 if (which == 0) showPicker(a)
-                else if (which == 4) Updater.checkNow(a) // 1.9.172: revisar a mano si hay una versión nueva
-                else if (which == 3) showLight(a)
-                else if (which == 2) {
-                    // Volumen parejo (11-11): la app mide cada canal y los deja a todos al mismo volumen; apagado,
-                    // vuelve el volumen puesto en /tv
-                    player.edit().putBoolean("levelOn", !lv).apply()
-                    dev.tvchile.app.tv.LiveLevel.enabled = !lv
-                    android.widget.Toast.makeText(a, if (!lv) "Listo: todos los canales a un volumen parejo" else "Listo: cada canal con su volumen de siempre", android.widget.Toast.LENGTH_LONG).show()
-                }
+                else if (which == 3) Updater.checkNow(a) // 1.9.172: revisar a mano si hay una versión nueva
+                else if (which == 2) showLight(a)
                 else {
                     // Solo en este equipo: las películas y series se piden primero a VidRift (audio latino + inglés);
                     // si no lo tiene en latino, sigue con Nuve+ como siempre

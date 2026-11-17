@@ -69,7 +69,6 @@ object PlayLauncher {
         if (extra.isNotEmpty()) req.put("headers", JSONObject(extra))
         ch.userAgent()?.let { req.put("directUa", it) }
         if (ch.volume != 100) req.put("volume", ch.volume) // volumen del canal (09-11)
-        req.put("levelKey", LiveLevel.key(ch)) // volumen parejo: la misma medición del canal (11-11)
         launch(ctx, req)
     }
 
