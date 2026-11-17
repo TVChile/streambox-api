@@ -15,7 +15,7 @@ import java.io.File
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        Net.install(this) // 1.9.196: sitios bloqueados por el proveedor de internet → DNS cifrado (antes que cualquier conexión)
+        runCatching { Net.install(this) } // 1.9.196: sitios bloqueados por el proveedor de internet → DNS cifrado (antes que cualquier conexión)
         dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco
         Updater.init(this) // actualizaciones solo a mano (1.9.180): cancela la revisión diaria de las versiones anteriores
         val mem = MemorySizeCalculator.Builder(this).setMemoryCacheScreens(4f).build()

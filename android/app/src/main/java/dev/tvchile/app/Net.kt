@@ -35,6 +35,7 @@ object Net {
     private val blocked = ConcurrentHashMap<String, Long>()
     private val cache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
     private var prefs: android.content.SharedPreferences? = null
+    @Volatile var installed = false
 
     private val bootstrap = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
     private fun doh(url: String, vararg ips: String) = DnsOverHttps.Builder().client(bootstrap).url(HttpUrl.get(url))
@@ -99,9 +100,14 @@ object Net {
             if (h != null && t != null && System.currentTimeMillis() - t < BLOCK_MS) blocked[h] = t
         }
         if (android.os.Build.FINGERPRINT == "robolectric") return // en las pruebas, sin tocar las conexiones de la JVM
+        // Protección: primero se arma todo y se abre una conexión de prueba (sin conectarse). Si algo falla (una pieza
+        // de OkHttp que no está), la app sigue con las conexiones de siempre en vez de cerrarse
         try {
             @Suppress("DEPRECATION")
-            URL.setURLStreamHandlerFactory(OkUrlFactory(client))
-        } catch (e: Throwable) { Log.w(TAG, "no se pudo instalar: ${e.message}") }
+            val factory = OkUrlFactory(client)
+            factory.open(URL("https://127.0.0.1/")).disconnect()
+            URL.setURLStreamHandlerFactory(factory)
+            installed = true
+        } catch (e: Throwable) { Log.w(TAG, "no se pudo instalar (sigue el DNS de siempre): ${e.message}") }
     }
 }
