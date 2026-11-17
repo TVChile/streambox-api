@@ -1,0 +1,107 @@
+package dev.tvchile.app
+
+import android.content.Context
+import android.util.Log
+import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
+import okhttp3.OkUrlFactory
+import okhttp3.dnsoverhttps.DnsOverHttps
+import java.io.IOException
+import java.net.InetAddress
+import java.net.URL
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
+
+// Sitios bloqueados por el proveedor de internet (1.9.196). Descubierto el 17-11 con los avisos de la app: en la casa
+// del usuario «ww3.gnulahd.nu» respondía con el certificado de www.mundopacifico.cl (el proveedor cambia la dirección de
+// los sitios bloqueados en su DNS): GnulaHD nunca funcionaba ahí, ni al buscar ni al reproducir. Arreglo: todas las
+// conexiones de la app pasan por OkHttp (OkUrlFactory: también ExoPlayer y Glide, sin tocar cada pedido) con un DNS
+// que, para los sitios bloqueados, pregunta la dirección CIFRADA a Cloudflare / Google (DNS sobre HTTPS: el proveedor
+// no la puede cambiar). Los demás siguen con el DNS de siempre (así los canales y CDN eligen el servidor más cercano).
+// Un sitio pasa a «bloqueado» solo: si su certificado no corresponde, no se encuentra o la conexión segura falla, se
+// anota (en el equipo, 7 días) y se reintenta al instante por DNS cifrado. Consumo: 0 API; 1 consulta DNS cifrada por
+// sitio bloqueado cada 30 min.
+object Net {
+    private const val TAG = "Net"
+    private const val BLOCK_MS = 7 * 24 * 3600_000L
+    private const val CACHE_MS = 30 * 60_000L
+    // Ya se sabe que están bloqueados en Chile (sitios de películas): se van directo por DNS cifrado
+    private val SEED = listOf("gnulahd.nu")
+    private val blocked = ConcurrentHashMap<String, Long>()
+    private val cache = ConcurrentHashMap<String, Pair<Long, List<InetAddress>>>()
+    private var prefs: android.content.SharedPreferences? = null
+
+    private val bootstrap = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
+    private fun doh(url: String, vararg ips: String) = DnsOverHttps.Builder().client(bootstrap).url(HttpUrl.get(url))
+        .bootstrapDnsHosts(ips.map { InetAddress.getByName(it) }).includeIPv6(false).build()
+    private val cloudflare by lazy { doh("https://cloudflare-dns.com/dns-query", "1.1.1.1", "1.0.0.1") }
+    private val google by lazy { doh("https://dns.google/dns-query", "8.8.8.8", "8.8.4.4") }
+
+    fun isBlocked(host: String): Boolean {
+        val h = host.lowercase()
+        if (SEED.any { h == it || h.endsWith(".$it") }) return true
+        val at = blocked[h] ?: return false
+        return System.currentTimeMillis() - at < BLOCK_MS
+    }
+
+    private fun markBlocked(host: String) {
+        val h = host.lowercase()
+        if (isBlocked(h)) return
+        blocked[h] = System.currentTimeMillis()
+        Log.i(TAG, "bloqueado por el proveedor: $h (se usa DNS cifrado)")
+        prefs?.edit()?.putString("blocked", blocked.entries.joinToString(",") { "${it.key}|${it.value}" })?.apply()
+    }
+
+    /** DNS: el de siempre, salvo los sitios bloqueados (DNS cifrado; si eso falla, el de siempre). */
+    val dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            if (!isBlocked(hostname)) return Dns.SYSTEM.lookup(hostname)
+            cache[hostname]?.let { (at, ips) -> if (System.currentTimeMillis() - at < CACHE_MS) return ips }
+            val ips = runCatching { cloudflare.lookup(hostname) }.recoverCatching { google.lookup(hostname) }.getOrNull()
+                ?.takeIf { it.isNotEmpty() } ?: return Dns.SYSTEM.lookup(hostname)
+            cache[hostname] = System.currentTimeMillis() to ips
+            return ips
+        }
+    }
+
+    // Si el sitio parece bloqueado (certificado de otro sitio, no existe, o la conexión segura se corta), se anota y se
+    // reintenta una vez por DNS cifrado
+    private val unblock = Interceptor { chain ->
+        val host = chain.request().url().host()
+        try {
+            chain.proceed(chain.request())
+        } catch (e: IOException) {
+            val looksBlocked = e is SSLPeerUnverifiedException || e is UnknownHostException || e is SSLHandshakeException
+            if (!looksBlocked || isBlocked(host) || isIp(host)) throw e
+            markBlocked(host)
+            chain.proceed(chain.request())
+        }
+    }
+
+    private fun isIp(h: String) = h.matches(Regex("[0-9.]+")) || h.contains(':')
+
+    val client: OkHttpClient by lazy {
+        OkHttpClient.Builder().dns(dns).addInterceptor(unblock)
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true).build()
+    }
+
+    /** Lo llama App.onCreate: todas las conexiones (URL.openConnection) pasan por OkHttp con este DNS. */
+    fun install(ctx: Context) {
+        prefs = ctx.getSharedPreferences("net", Context.MODE_PRIVATE)
+        prefs?.getString("blocked", null)?.split(',')?.forEach { e ->
+            val (h, t) = e.split('|').let { it.getOrNull(0) to it.getOrNull(1)?.toLongOrNull() }
+            if (h != null && t != null && System.currentTimeMillis() - t < BLOCK_MS) blocked[h] = t
+        }
+        if (android.os.Build.FINGERPRINT == "robolectric") return // en las pruebas, sin tocar las conexiones de la JVM
+        try {
+            @Suppress("DEPRECATION")
+            URL.setURLStreamHandlerFactory(OkUrlFactory(client))
+        } catch (e: Throwable) { Log.w(TAG, "no se pudo instalar: ${e.message}") }
+    }
+}

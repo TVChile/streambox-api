@@ -72,6 +72,11 @@ dependencies {
     testImplementation("androidx.media3:media3-test-utils-robolectric:$media3")
     testRuntimeOnly("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
     implementation("androidx.activity:activity-ktx:1.9.3")
+    // 1.9.196: DNS cifrado (DNS sobre HTTPS) cuando el proveedor de internet bloquea un sitio (Net.kt). OkHttp 3.12 (la última con OkUrlFactory):
+    // trae OkUrlFactory, así TODAS las conexiones de la app (las propias, ExoPlayer y Glide) pasan por él
+    implementation("com.squareup.okhttp3:okhttp:3.12.13")
+    implementation("com.squareup.okhttp3:okhttp-urlconnection:3.12.13")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:3.12.13")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // App nativa de TV (tv/): Leanback (máximo rendimiento en TV, también en equipos baratos) + Glide para las imágenes
