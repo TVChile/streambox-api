@@ -1,0 +1,57 @@
+// Identificar resultados que la app encontró directamente en las fuentes (búsqueda en vivo desde el equipo,
+// 1.9.192, pedido del usuario 17-11: «no se muestra todo el catálogo que sí hay fuentes que tienen, ej.
+// VisionQuest»; «optimiza al máximo esas respuestas al buscar»).
+// La app manda nombre, año, tipo y la imagen que muestra la fuente (GnulaHD usa el mismo archivo que TMDB) y la API
+// devuelve el id de IMDb con el título en latino y el póster. Cada uno se averigua UNA vez y queda guardado para
+// todos los equipos (kv, 90 días; los no encontrados 1 día). Consumo: por título nuevo 2 subpeticiones a TMDB y
+// 1 escritura; los ya conocidos, 0 (memoria) o 1 lectura de D1.
+import { tmdbGet } from './catalog.js';
+
+const MAX_ITEMS = 12;
+const OK_MS = 90 * 24 * 3600 * 1000;
+const MISS_MS = 24 * 3600 * 1000;
+
+const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// El nombre de archivo de la imagen (sin tamaño ni extensión): «WGyAyBPncfuu8MZhLY9RtfZPM0»
+const imgKey = (u) => String(u || '').split('/').pop().replace(/\.(jpe?g|png|webp)$/i, '').replace(/-\d+x\d+$/, '');
+
+async function resolveOne(c, it) {
+  // Sin tipo (la fuente no lo dijo): se busca en películas y series a la vez
+  const given = it.type === 'series' || it.type === 'movie' ? it.type : null;
+  let type = given || 'any';
+  const name = String(it.name || '').slice(0, 120);
+  const year = Number(it.year) || 0;
+  if (!name) return null;
+  const key = `resolve:${type}:${norm(name)}:${year}`;
+  const hit = await c.cache.get(key).catch(() => null);
+  if (hit) return hit.value;
+  const params = { query: name, language: c.cfg.tmdbLang, include_adult: 'false' };
+  if (year && given) params[given === 'series' ? 'first_air_date_year' : 'year'] = year;
+  const path = given ? `/search/${given === 'series' ? 'tv' : 'movie'}` : '/search/multi';
+  const found = ((await tmdbGet(c, path, params))?.results || []).filter((r) => given || r.media_type === 'movie' || r.media_type === 'tv');
+  const img = imgKey(it.img);
+  const yearOf = (r) => Number(String(r.release_date || r.first_air_date || '').slice(0, 4)) || 0;
+  // Primero la misma imagen (certeza); si no, el mismo nombre y año ±1
+  const best = (img && found.find((r) => imgKey(r.poster_path) === img || imgKey(r.backdrop_path) === img)) ||
+    found.find((r) => [r.title, r.name, r.original_title, r.original_name].some((t) => norm(t) === norm(name)) && (!year || Math.abs(yearOf(r) - year) <= 1)) || null;
+  let out = null;
+  if (best) {
+    if (!given) type = best.media_type === 'tv' ? 'series' : 'movie';
+    const kind = type === 'series' ? 'tv' : 'movie';
+    const ids = await tmdbGet(c, `/${kind}/${best.id}/external_ids`, {});
+    if (ids?.imdb_id) {
+      out = {
+        id: ids.imdb_id, type, title: best.title || best.name || name, year: yearOf(best) || year || null,
+        poster: best.poster_path ? `https://image.tmdb.org/t/p/w342${best.poster_path}` : null,
+      };
+    }
+  }
+  c.ctx.waitUntil(c.cache.set(key, out, out ? OK_MS : MISS_MS).catch(() => {}));
+  return out;
+}
+
+export async function resolveItems(c, items) {
+  const list = (Array.isArray(items) ? items : []).slice(0, MAX_ITEMS);
+  const res = await Promise.all(list.map((it) => resolveOne(c, it).catch(() => null)));
+  return { results: res };
+}

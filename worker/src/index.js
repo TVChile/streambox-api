@@ -9,6 +9,7 @@ import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { posterStep } from './posters.js';
 import { autoPlay, prepareLinks, reportSeen } from './streams.js';
+import { resolveItems } from './resolve.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
@@ -202,6 +203,13 @@ async function route(req, c) {
   // Logo normal SUBIDO de un canal en vivo (desde /tv, 09-11; le gana al logo por dirección). Igual que la imagen de fondo
   const liveLogo = /^\/v1\/live\/logo\/(\d+)$/.exec(path);
   if (liveLogo) return liveImage(c, Number(liveLogo[1]), Number(url.searchParams.get('v')) || 0, 'logo');
+
+  // Resultados que la app encontró directamente en las fuentes (búsqueda en vivo, 1.9.192): nombre/año/imagen → IMDb
+  if (path === '/v1/resolve') {
+    if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
+    const body = await req.json().catch(() => null);
+    return json(await resolveItems(c, body?.items));
+  }
 
   if (path === '/v1/mifuente') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
