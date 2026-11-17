@@ -348,6 +348,7 @@ async function pick(c, candidates, titleKey) {
 // las que saca el teléfono sin cuenta (NetMirror, GnulaHD, VidRift) y los enlaces directos de las fuentes. Nunca Nuve+
 // (REGLA 4: solo si todas las demás fallan), ni torrents, ni videoapi.la. Se arma con lo ya calculado: 0 subpeticiones.
 const RACE_MAX = 6;
+const DIRECT_MEDIA = /\.(m3u8|mpd|mp4|mkv|ts|webm|mov|avi)(\?|#|$)/i;
 function raceEntries(usable, attempt) {
   const out = [];
   for (let i = attempt + 1; i < usable.length && out.length < RACE_MAX; i++) {
@@ -358,8 +359,12 @@ function raceEntries(usable, attempt) {
     else if (s.vrExtract) out.push({ ...base, vidrift: s.vrExtract });
     // Enlaces directos: también los que la API aún no revisó (1.9.173): el teléfono los prueba con un pedido chico
     // antes de darlos por buenos (PlayerActivity.probe). Los que ya fallaron no van
+    // 1.9.194 (pedido del usuario: «aparece pero no reproduce, eso jamás debe pasar»): un enlace SIN revisar solo va si
+    // ya es el video (m3u8/mp4/mkv/ts…). Los que pasan por un intermediario (DeepFlix: /resolve/…, que responde 403 a todo
+    // lo que no sea el servidor) los resuelve la API al pedir ese intento (attempt=N) y entrega el video final; si iban
+    // a la carrera, la app los probaba, fallaban y daba la fuente por perdida aunque el video existía
     else if (!s.extract && !s.needsExtension && !s.nvExtract && !s.npExtract && !s.tpExtract && !s.pfExtract && !s.lmExtract &&
-      s.pool?.id !== VIDEOAPI_POOL.id && s.check?.ok !== false) {
+      s.pool?.id !== VIDEOAPI_POOL.id && s.check?.ok !== false && (s.check?.ok || DIRECT_MEDIA.test(s.check?.finalUrl || s.stream.url))) {
       out.push({ ...base, url: s.check?.finalUrl || s.stream.url, contentType: s.check?.contentType || null, verified: Boolean(s.check?.ok),
         headers: s.stream.behaviorHints?.proxyHeaders?.request || s.headers || null });
     }
