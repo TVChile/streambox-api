@@ -79,6 +79,10 @@ class DetailActivity : FragmentActivity() {
         page1.setPadding(page1.paddingLeft, page1.paddingTop, page1.paddingRight, dp(if (roomy) 40 else 26))
         strip.layoutManager = AnchorLayoutManager(this, LinearLayoutManager.HORIZONTAL)
         strip.itemAnimator = null
+        // Carátulas menos pegadas entre sí (pedido del usuario): 8 dp más de aire a cada lado
+        strip.addItemDecoration(object : RecyclerView.ItemDecoration() {
+            override fun getItemOffsets(o: android.graphics.Rect, v: View, p: RecyclerView, st: RecyclerView.State) { o.left = dp(8); o.right = dp(8) }
+        })
         // Atrás desde los episodios vuelve a la portada; desde la portada, sale de la ficha
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (level == 1) go(0) else { isEnabled = false; onBackPressedDispatcher.onBackPressed() } }
@@ -277,7 +281,7 @@ class DetailActivity : FragmentActivity() {
         val wDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
         // El bloque (logo → botones) centrado de arriba a abajo en el espacio sobre las pestañas (pedido del usuario)
         findViewById<View>(R.id.topSpacer).visibility = View.VISIBLE
-        page1.setPadding(dp(u(36f).toInt()), dp(u(24f).toInt()), dp(48), peekPx() + dp(u(14f).toInt()))
+        page1.setPadding(dp(u(36f).toInt()), dp(u(24f).toInt()), dp(48), peekPx() + dp(u(30f).toInt())) // más aire entre la raya y las carátulas
         findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f).toInt()); maxWidth = dp(u(300f).toInt()) }
         findViewById<TextView>(R.id.title).textSize = sp(44f, 22f)
         findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt()) }
@@ -381,7 +385,7 @@ class DetailActivity : FragmentActivity() {
                 strip.adapter = TvCardsAdapter(items.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }, onFocus = {}, onClick = { c ->
                     startActivity(android.content.Intent(this@DetailActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id)
                         .putExtra(TvSidebar.EXTRA_FROM, intent.getStringExtra(TvSidebar.EXTRA_FROM)))
-                }, tall = if (roomy) 240 else 200)
+                }, tall = if (roomy) 276 else 232) // carátulas un poco más grandes (pedido del usuario)
             }
             Tab.DETAILS -> {
                 title.text = "Detalles"; seasons.visibility = View.INVISIBLE; strip.visibility = View.GONE
@@ -554,7 +558,7 @@ class DetailActivity : FragmentActivity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_episode, parent, false)
             // En la TV 16:9 hay más alto: tarjetas más grandes
-            val w = dp(if (roomy) 352 else 288)
+            val w = dp(if (roomy) 400 else 330) // un poco más grandes (pedido del usuario)
             v.layoutParams = v.layoutParams.apply { width = w }
             v.findViewById<View>(R.id.epFrame).apply { layoutParams = layoutParams.apply { height = w * 9 / 16 } }
             return VH(v)
@@ -593,7 +597,7 @@ class DetailActivity : FragmentActivity() {
 
     private companion object {
         const val SLIDE_MS = 280L
-        const val PEEK_ALPHA = 0.55f // lo que se asoma, apagado (más sutil)
+        const val PEEK_ALPHA = 1f // lo que se asoma, sin apagar (pedido del usuario)
         val EASE = DecelerateInterpolator(1.8f)
     }
 }
