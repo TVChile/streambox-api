@@ -132,6 +132,7 @@ object CatalogUi {
 // Etiqueta "IMDb" (1.9.213, pedido del usuario: «el IMDb con fondo amarillo está bien pero se ve muy hechizo»): como
 // el logo real de IMDb: amarillo #F5C518, esquinas apenas redondeadas, letras negras gruesas y angostas, centrada en
 // la altura de las MAYÚSCULAS del texto de al lado (antes quedaba más alta y ancha que el texto, con letra común).
+// Sin sombra ni en el recuadro ni en las letras (pedido del usuario: «te dije sin sombra, que el texto no tenga sombra»).
 class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
     private val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF5C518.toInt() }
     private val face: Typeface by lazy {
@@ -140,6 +141,7 @@ class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
     }
     private fun label(p: android.graphics.Paint) = android.graphics.Paint(p).apply {
         typeface = face; textSize = p.textSize * 0.78f; color = 0xFF000000.toInt(); letterSpacing = -0.01f
+        clearShadowLayer() // sin sombra (pedido del usuario: el TextView la pasa a la etiqueta y ensuciaba las letras)
         isFakeBoldText = android.os.Build.VERSION.SDK_INT < 28
     }
     private fun padX(p: android.graphics.Paint) = p.textSize * 0.22f
@@ -156,15 +158,6 @@ class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
         val h = cap * 1.62f
         val r = paint.textSize * 0.12f
         val rect = android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2)
-        // Sombra suave debajo (pedido del usuario: «sin sombra se ve feo»), como el texto de al lado
-        // (capas con poca opacidad, más anchas cada vez: se ve igual en todos los equipos y sin trabajo extra)
-        val sh = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        val step = paint.textSize * 0.06f
-        for (k in 5 downTo 1) {
-            sh.color = (0x26 shl 24)
-            val e = step * k
-            canvas.drawRoundRect(android.graphics.RectF(rect.left - e, rect.top - e + step * 1.5f, rect.right + e, rect.bottom + e + step * 1.5f), r + e, r + e, sh)
-        }
         canvas.drawRoundRect(rect, r, r, bg)
         canvas.drawText("IMDb", x + padX(paint), cy + capH(tp) / 2, tp)
     }
