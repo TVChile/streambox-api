@@ -215,6 +215,9 @@ class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
 }
 
 // Etiqueta de texto de la ficha (1.9.213): [TE] blanca con letra negra, [LATINO] con borde fino. Sin sombra.
+// Alto del recuadro de las etiquetas (veces la altura de una mayúscula); 1.7 = menos altas (pedido del usuario)
+private const val BADGE_H = 1.7f
+
 class BadgeSpan(private val label: String, private val fill: Int, private val ink: Int, private val stroke: Int = 0) : android.text.style.ReplacementSpan() {
     private fun tp(p: android.graphics.Paint) = android.graphics.Paint(p).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = p.textSize * 0.76f; color = ink; letterSpacing = 0.02f
@@ -226,7 +229,7 @@ class BadgeSpan(private val label: String, private val fill: Int, private val in
         // La línea crece lo necesario para que el recuadro entre entero (antes se cortaba arriba y abajo)
         if (fm != null) {
             paint.getFontMetricsInt(fm)
-            val cap = capH(paint); val h = cap * 2.0f
+            val cap = capH(paint); val h = cap * BADGE_H
             val top = (-cap / 2 - h / 2).toInt() - 2; val bottom = (-cap / 2 + h / 2).toInt() + 2
             fm.ascent = minOf(fm.ascent, top); fm.top = minOf(fm.top, top)
             fm.descent = maxOf(fm.descent, bottom); fm.bottom = maxOf(fm.bottom, bottom)
@@ -237,7 +240,7 @@ class BadgeSpan(private val label: String, private val fill: Int, private val in
         val t = tp(paint)
         val w = t.measureText(label) + 2 * padX(paint)
         val cy = y - capH(paint) / 2
-        val h = capH(paint) * 2.0f
+        val h = capH(paint) * BADGE_H
         val r = h * 0.26f // redondeado, sin llegar a píldora (pedido del usuario)
         val rect = android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2)
         if (fill != 0) canvas.drawRoundRect(rect, r, r, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = fill })
