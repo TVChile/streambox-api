@@ -384,8 +384,7 @@ class DetailActivity : FragmentActivity() {
         lifecycleScope.launch {
             val home = Api.homeCached(this@DetailActivity) ?: runCatching { Api.home(20, this@DetailActivity) }.getOrNull()
             similar = CatalogUi.similar(home.orEmpty(), detail.id, detail.type, 18)
-            // «TOP 10 · N.º 3 en películas populares», como Netflix (del inicio ya bajado: 0 peticiones)
-            CatalogUi.topRank(home.orEmpty(), detail)?.let { showTop(it) }
+            // Sin la línea «TOP 10» (el usuario la quitó)
         }
     }
 
