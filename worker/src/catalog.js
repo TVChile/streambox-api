@@ -391,24 +391,78 @@ export function latinLogo(images) {
 // Capítulos, tráiler y logo de la serie en latino: hasta tmdbMaxSeasons temporadas, los videos y las imágenes
 // en 1 subpetición (append_to_response). Las temporadas que pasen del tope quedan con Cinemeta (inglés).
 async function tmdbSeries(c, tvId, seasons) {
-  const list = seasons.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 18)); // TMDB acepta 20 en append_to_response
+  const list = seasons.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 17)); // TMDB acepta 20 en append_to_response
   const data = await tmdbGet(c, `/tv/${tvId}`, {
     language: c.cfg.tmdbLang,
     include_video_language: 'es',
     include_image_language: 'es,en,null',
-    append_to_response: ['videos', 'images', ...list.map((n) => `season/${n}`)].join(','),
+    append_to_response: ['videos', 'images', 'content_ratings', ...list.map((n) => `season/${n}`)].join(','),
   });
   const eps = new Map();
   for (const n of list) for (const e of data?.[`season/${n}`]?.episodes || []) eps.set(`${n}:${e.episode_number}`, e);
-  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images) };
+  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images), facts: seriesFacts(data) };
 }
 
 // Películas: tráiler y logo van aparte porque /find no los trae (1 subpetición: los mismos de antes, solo videos
 // en español y logos en español o inglés)
 async function tmdbMovieExtras(c, movieId) {
   // include_image_language con "null" al final: TMDB incluye los backdrops textless (sin texto) en la respuesta
-  const data = await tmdbGet(c, `/movie/${movieId}`, { include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images' });
-  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images) };
+  const data = await tmdbGet(c, `/movie/${movieId}`, { include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates' });
+  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images), facts: movieFacts(data) };
+}
+
+// ---------- Datos de la ficha (pedido del usuario 18-11: «más info, como apto para qué público, datos de la
+// película») ----------
+// Salen de la MISMA consulta a TMDB que ya se hacía (append_to_response: release_dates / content_ratings): 0
+// subpeticiones nuevas. Edad al estilo chileno (TE, +7, +13, +14, +16, +18): primero la calificación de Chile, si no
+// la de México, España o EE. UU. convertida.
+const AGE = {
+  CL: { TE: 'TE', 'TE+7': '+7', '7': '+7', '14': '+14', '18': '+18', '+14': '+14', '+18': '+18' },
+  MX: { AA: 'TE', A: 'TE', B: '+12', B15: '+15', C: '+18', D: '+18' },
+  ES: { TP: 'TE', A: 'TE', '7': '+7', '12': '+12', '13': '+13', '16': '+16', '18': '+18' },
+  US: { G: 'TE', PG: '+7', 'PG-13': '+13', R: '+16', 'NC-17': '+18', 'TV-Y': 'TE', 'TV-Y7': '+7', 'TV-G': 'TE', 'TV-PG': '+7', 'TV-14': '+14', 'TV-MA': '+18' },
+};
+function pickAge(byCountry) {
+  for (const cc of ['CL', 'MX', 'ES', 'US']) {
+    const raw = (byCountry[cc] || []).map((x) => String(x || '').trim().toUpperCase()).find((x) => x && AGE[cc][x]);
+    if (raw) return AGE[cc][raw];
+  }
+  return null;
+}
+const LANG = { en: 'Inglés', es: 'Español', fr: 'Francés', ja: 'Japonés', ko: 'Coreano', it: 'Italiano', de: 'Alemán', pt: 'Portugués', zh: 'Chino', hi: 'Hindi', ru: 'Ruso', tr: 'Turco', sv: 'Sueco', da: 'Danés', no: 'Noruego', th: 'Tailandés', pl: 'Polaco', nl: 'Neerlandés' };
+function countryNames(list) {
+  let dn = null;
+  try { dn = new Intl.DisplayNames(['es'], { type: 'region' }); } catch {}
+  return (list || []).slice(0, 2).map((x) => (dn && x.iso_3166_1 ? dn.of(x.iso_3166_1) : x.name)).filter(Boolean);
+}
+function movieFacts(d) {
+  if (!d) return null;
+  const by = {};
+  for (const r of d.release_dates?.results || []) by[r.iso_3166_1] = (r.release_dates || []).map((x) => x.certification);
+  return {
+    age: pickAge(by),
+    studio: (d.production_companies || []).slice(0, 2).map((x) => x.name).filter(Boolean),
+    countries: countryNames(d.production_countries),
+    language: LANG[d.original_language] || null,
+    originalTitle: d.original_title || null,
+    released: d.release_date || null,
+  };
+}
+function seriesFacts(d) {
+  if (!d) return null;
+  const by = {};
+  for (const r of d.content_ratings?.results || []) by[r.iso_3166_1] = [r.rating];
+  const st = { 'Returning Series': 'En emisión', Ended: 'Finalizada', Canceled: 'Cancelada', 'In Production': 'En producción' }[d.status] || null;
+  return {
+    age: pickAge(by),
+    studio: (d.networks || []).slice(0, 2).map((x) => x.name).filter(Boolean),
+    countries: countryNames((d.origin_country || []).map((x) => ({ iso_3166_1: x }))),
+    language: LANG[d.original_language] || null,
+    originalTitle: d.original_name || null,
+    creators: (d.created_by || []).slice(0, 3).map((x) => x.name).filter(Boolean),
+    status: st,
+    episodes: d.number_of_episodes || null,
+  };
 }
 
 async function buildDetails(c, type, id) {
@@ -440,6 +494,7 @@ async function buildDetails(c, type, id) {
     if (more.backdrop) details.backdrop = more.backdrop;
     details.trailer = more.trailer || details.trailer;
     details.logo = more.logo || details.logo;
+    if (more.facts) Object.assign(details, more.facts);
   }
   if (type === 'series') {
     // Episodios disponibles en la fuente, con nombre y sinopsis en latino (TMDB) o, si no hay, de Cinemeta
@@ -451,6 +506,7 @@ async function buildDetails(c, type, id) {
     if (tv?.trailer) details.trailer = tv.trailer;
     if (tv?.logo) details.logo = tv.logo;
     if (tv?.backdrop) details.backdrop = tv.backdrop;
+    if (tv?.facts) Object.assign(details, tv.facts);
     const seasons = new Map();
     for (const v of videos) {
       const key = `${v.season}:${v.episode}`;
@@ -482,5 +538,6 @@ export function getDetails(c, type, id) {
   // es3: desde el 15-11 la ficha incluye backdrop sin texto/logo (pedido del usuario; antes venía de Cinemeta con
   // el logo de la película dibujado y chocaba con el logo que la app pone encima). Cambiar la clave regenera
   // las fichas una vez a medida que se abren; después, SWR cada 6 h.
-  return c.cache.swr(`meta:es3:${type}:${id}`, c.cfg.metaTtl, build).catch(() => null);
+  // es4 (18-11): + edad, estudio/canal, países, idioma, título original, creadores, estado (misma consulta a TMDB)
+  return c.cache.swr(`meta:es4:${type}:${id}`, c.cfg.metaTtl, build).catch(() => null);
 }
