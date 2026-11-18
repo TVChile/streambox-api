@@ -281,7 +281,8 @@ class DetailActivity : FragmentActivity() {
         findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f).toInt()); maxWidth = dp(u(300f).toInt()) }
         findViewById<TextView>(R.id.title).textSize = sp(44f, 22f)
         findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt()) }
-        findViewById<TextView>(R.id.tags).apply { textSize = sp(15f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(10f).toInt()) }
+        // Pegada a las etiquetas y en blanco puro (pedido del usuario)
+        findViewById<TextView>(R.id.tags).apply { textSize = sp(15f, 13f); setTextColor(0xFFFFFFFF.toInt()); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(3f).toInt()) }
         findViewById<TextView>(R.id.overview).apply {
             textSize = sp(19f, 15f); setLineSpacing(0f, 1.25f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) // un poco más gruesa (pedido del usuario)
