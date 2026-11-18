@@ -281,7 +281,7 @@ class DetailActivity : FragmentActivity() {
         val wDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
         // El bloque (logo → botones) centrado de arriba a abajo en el espacio sobre las pestañas (pedido del usuario)
         findViewById<View>(R.id.topSpacer).visibility = View.VISIBLE
-        page1.setPadding(dp(u(36f).toInt()), dp(u(24f).toInt()), dp(48), peekPx() + dp(u(30f).toInt())) // más aire entre la raya y las carátulas
+        page1.setPadding(dp(u(36f).toInt()), dp(u(24f).toInt()), dp(48), peekPx() + dp(u(24f).toInt())) // aire entre la raya y las carátulas; el bloque de abajo más abajo (pedido del usuario)
         findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f).toInt()); maxWidth = dp(u(300f).toInt()) }
         findViewById<TextView>(R.id.title).textSize = sp(44f, 22f)
         findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt()) }
@@ -304,7 +304,7 @@ class DetailActivity : FragmentActivity() {
         findViewById<TextView>(R.id.side).apply { textSize = sp(15f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(14f).toInt()) }
         findViewById<TextView>(R.id.resume).textSize = sp(15f, 13f)
         for ((_, v) in tabViews) (v as TextView).apply {
-            textSize = sp(15f, 13f); setPadding(0, 0, 0, dp(u(9f).toInt())) /* menos altas (pedido del usuario) */
+            textSize = sp(14f, 12.5f); setPadding(0, 0, 0, dp(u(5f).toInt())) /* menos altas (pedido del usuario) */
             (layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp(u(40f).toInt())
         }
     }
@@ -318,7 +318,7 @@ class DetailActivity : FragmentActivity() {
             // Texto con la raya debajo dibujada en su fondo (así la raya mide lo mismo que la palabra)
             val v = TextView(this).apply {
                 text = t.label; textSize = 16f; letterSpacing = 0.14f; setTypeface(typeface, Typeface.BOLD); includeFontPadding = false
-                setPadding(0, dp(2), 0, dp(14)); background = TabLine(dp(3).toFloat())
+                setPadding(0, 0, 0, dp(10)); background = TabLine(dp(3).toFloat())
                 isFocusable = true; isClickable = true; contentDescription = t.label
                 setOnClickListener { openTab(t) }
                 setOnFocusChangeListener { _, _ -> paintTabs() }
@@ -496,7 +496,7 @@ class DetailActivity : FragmentActivity() {
     }
 
     // Cuánto se asoma lo de la pestaña bajo la portada
-    private fun peekPx() = dp(u(26f).toInt()) // más sutil (pedido del usuario)
+    private fun peekPx() = dp(u(18f).toInt()) // sutil, y el bloque de abajo más abajo (pedido del usuario)
     private fun peekY(): Float {
         val root = findViewById<View>(R.id.detailRoot)
         val panel = findViewById<View>(R.id.detailsPanel)
