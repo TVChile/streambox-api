@@ -462,7 +462,7 @@ class DetailActivity : FragmentActivity() {
         root.post {
             // 1.9.213 (pedido del usuario: «sugerencias, extras, detalles… asomarse un poco»): abajo de las pestañas se
             // asoma la parte de arriba de las tarjetas de la pestaña marcada, como en Disney+
-            if (level == 0) { page2.translationY = peekY(); page2.getChildAt(0).alpha = 0f }
+            if (level == 0) { page2.translationY = peekY(); page2.getChildAt(0).alpha = 0f; strip.alpha = PEEK_ALPHA; findViewById<View>(R.id.detailsPanel).alpha = PEEK_ALPHA }
             page2.visibility = View.VISIBLE
         }
     }
@@ -485,12 +485,14 @@ class DetailActivity : FragmentActivity() {
             val t = ((root.height - h) / 2).coerceAtLeast(dp(24)).toFloat()
             page2.animate().translationY(if (level == 1) t else peekY()).setDuration(SLIDE_MS).setInterpolator(EASE).start()
             page2.getChildAt(0).animate().alpha(if (level == 1) 1f else 0f).setDuration(SLIDE_MS).start()
+            strip.animate().alpha(if (level == 1) 1f else PEEK_ALPHA).setDuration(SLIDE_MS).start()
+            findViewById<View>(R.id.detailsPanel).animate().alpha(if (level == 1) 1f else PEEK_ALPHA).setDuration(SLIDE_MS).start()
         }
         findViewById<View>(R.id.dim).animate().alpha(if (to == 1) 0.78f else 0f).setDuration(SLIDE_MS).start()
     }
 
     // Cuánto se asoma lo de la pestaña bajo la portada
-    private fun peekPx() = dp(u(46f).toInt())
+    private fun peekPx() = dp(u(26f).toInt()) // más sutil (pedido del usuario)
     private fun peekY(): Float {
         val root = findViewById<View>(R.id.detailRoot)
         val panel = findViewById<View>(R.id.detailsPanel)
@@ -591,6 +593,7 @@ class DetailActivity : FragmentActivity() {
 
     private companion object {
         const val SLIDE_MS = 280L
+        const val PEEK_ALPHA = 0.55f // lo que se asoma, apagado (más sutil)
         val EASE = DecelerateInterpolator(1.8f)
     }
 }
