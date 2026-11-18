@@ -93,6 +93,22 @@ class CapturasTest {
     private fun ficha(type: String, id: String) = Intent().putExtra("type", type).putExtra("id", id)
 
     // En vivo de la TV: la parte de arriba de la guía con un título y una descripción largos (1.9.151)
+    // 1.9.211: pantalla de error del reproductor (demo «Error A» elegida por el usuario)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvErrorReproducir() {
+        fun bmp(u: String) = java.net.URL(u).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+        val bg = runCatching { bmp("https://images.metahub.space/background/medium/tt15239678/img") }.getOrNull()
+        val lg = runCatching { bmp("https://images.metahub.space/logo/medium/tt15239678/img") }.getOrNull()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val c = org.robolectric.Robolectric.buildActivity(Activity::class.java).setup()
+        val a = c.get(); actual = a
+        val root = android.widget.FrameLayout(a).also { a.setContentView(it) }
+        esperar(1)
+        dev.tvchile.app.ErrorScreen.show(a, root, dev.tvchile.app.ErrorScreen.Kind.GENERIC, bg, lg, null, {}, {})
+        esperar(2)
+        guardar(a, "tv-error-reproducir")
+    }
+
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoArriba() {
         ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()

@@ -1654,12 +1654,40 @@ class PlayerActivity : ComponentActivity() {
         loading.visibility = if (text == null || (withLogo && text.isEmpty())) View.GONE else View.VISIBLE
     }
 
+    // 1.9.211 (pedido del usuario 18-11: «como Netflix», demo «Error A»): pantalla de error con el fondo y el logo del
+    // título, Reintentar y Volver (ErrorScreen). Nunca nombra ni insinúa fuentes: el detalle técnico solo en modo prueba
+    // con «Mostrar fuentes y servidores». En vivo sigue el aviso simple de siempre
     private fun fail(message: String) {
         hideArt()
         failed = true
-        showStatus(nmError?.let { "$message\n\n($it)" } ?: message, logo = false)
-        spinner.visibility = View.GONE
-        setControls(true)
+        if (req.optBoolean("live")) {
+            showStatus(nmError?.takeIf { showSources }?.let { "$message\n\n($it)" } ?: message, logo = false)
+            spinner.visibility = View.GONE
+            setControls(true)
+            return
+        }
+        showStatus(null)
+        controls.visibility = View.GONE
+        nextUp.visibility = View.GONE
+        player?.playWhenReady = false
+        val kind = when {
+            message.startsWith("Sin conexión") -> ErrorScreen.Kind.OFFLINE
+            message.contains("saturados") -> ErrorScreen.Kind.BUSY
+            else -> ErrorScreen.Kind.GENERIC
+        }
+        val detail = if (showSources) listOfNotNull(message, nmError).joinToString(" · ") else null
+        val root = findViewById<android.view.ViewGroup>(R.id.root)
+        root.findViewWithTag<View>("errorScreen")?.let { root.removeView(it) }
+        lifecycleScope.launch {
+            val bg = async(Dispatchers.IO) { req.optString("backdrop").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 1280) } }
+            val lg = async(Dispatchers.IO) { req.optString("logo").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 600) } }
+            val b = bg.await(); val l = lg.await()
+            if (isFinishing || isDestroyed || !failed) return@launch
+            ErrorScreen.show(this@PlayerActivity, root, kind, b, l, detail,
+                // Reintentar: desde cero, como al tocar Reproducir (misma pantalla, sin animación)
+                retry = { startActivity(intent); finish(); overridePendingTransition(0, 0) },
+                back = { finish() })
+        }
     }
 
     // ---------- Controles ----------
@@ -1899,6 +1927,9 @@ class PlayerActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         autoEpisodes = 0 // hay alguien mirando
+        // Pantalla de error (1.9.211): las flechas y OK son para sus botones (Reintentar / Volver), como en cualquier pantalla
+        if (failed && findViewById<View>(R.id.root).findViewWithTag<View>("errorScreen") != null && code != KeyEvent.KEYCODE_BACK)
+            return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (code) {
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> { togglePlay(); return true }
