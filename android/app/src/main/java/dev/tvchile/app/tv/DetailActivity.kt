@@ -87,6 +87,7 @@ class DetailActivity : FragmentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (level == 1) go(0) else { isEnabled = false; onBackPressedDispatcher.onBackPressed() } }
         })
+        showSkeleton()
         val type = intent.getStringExtra("type") ?: "movie"
         val id = intent.getStringExtra("id") ?: return finish()
         // El fondo se empieza a cargar ya (no gasta la API), mientras llega la ficha
@@ -129,6 +130,7 @@ class DetailActivity : FragmentActivity() {
 
     private fun bind() {
         findViewById<View>(R.id.loading).visibility = View.GONE
+        hideSkeleton()
         page1.visibility = View.VISIBLE
         // 1.9.193: el fondo de la ficha solo si el de Cinemeta no existe o falló (antes se cambiaba de uno a otro)
         if (CatalogUi.backdropOf(detail.id) == null || backFailed) (detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }
@@ -320,6 +322,60 @@ class DetailActivity : FragmentActivity() {
             if (lines < 3) { tv.maxLines = 3; SentenceFit.set(tv, detail.overview ?: ""); checkOverview(tv, 3) }
             else tv.visibility = View.GONE
         } } }
+    }
+
+    // ---------- Esqueleto de carga (1.9.214) ----------
+    // Mientras llega la ficha: bloques grises donde irán el logo, las etiquetas, los géneros, la sinopsis, los botones
+    // y las pestañas, en las mismas medidas que la ficha (disneySizes), en vez de la ruedita.
+    private var skeleton: SkeletonView? = null
+    private fun showSkeleton() {
+        findViewById<View>(R.id.loading).visibility = View.GONE
+        val root = findViewById<android.widget.FrameLayout>(R.id.detailRoot)
+        // Debajo del menú lateral y con el foco (así el menú no se abre solo mientras carga)
+        val sk = SkeletonView(this).apply {
+            isFocusable = true; isFocusableInTouchMode = false
+            if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+        }
+        root.addView(sk, root.indexOfChild(page1), android.widget.FrameLayout.LayoutParams(-1, -1).apply { marginStart = dp(72) })
+        // Aparece suave y solo si la ficha tarda (si llega antes de 0,3 s ni se nota)
+        sk.alpha = 0f; sk.animate().alpha(1f).setStartDelay(300).setDuration(500).start()
+        sk.requestFocus()
+        skeleton = sk
+        sk.post {
+            val d = resources.displayMetrics.density
+            fun px(v: Float) = v * d
+            val left = px(u(36f)); val h = sk.height.toFloat()
+            val r = px(6f)
+            val blocks = ArrayList<FloatArray>()
+            // Pestañas abajo
+            val tabsY = h - px(u(36f)) - px(u(18f)) - px(u(24f)) - px(30f)
+            blocks += floatArrayOf(left, tabsY, px(u(110f)), px(u(14f)), r)
+            blocks += floatArrayOf(left + px(u(140f)), tabsY, px(u(100f)), px(u(14f)), r)
+            blocks += floatArrayOf(left + px(u(270f)), tabsY, px(u(90f)), px(u(14f)), r)
+            // Bloque de arriba, centrado en el alto que queda sobre las pestañas
+            val logoH = px(u(110f)); val tagsH = px(u(20f)); val genH = px(u(14f)); val line = px(u(17f)); val btnH = px(u(47f))
+            val total = logoH + px(u(22f)) + tagsH + px(u(10f)) + genH + px(u(20f)) + line * 2 + px(u(10f)) + px(u(22f)) + btnH
+            var y = ((tabsY - total) / 2f).coerceAtLeast(px(u(24f)))
+            blocks += floatArrayOf(left, y, px(u(300f)), logoH, px(10f)); y += logoH + px(u(22f))
+            blocks += floatArrayOf(left, y, px(u(46f)), tagsH, r)
+            blocks += floatArrayOf(left + px(u(58f)), y, px(u(40f)), tagsH, r)
+            blocks += floatArrayOf(left + px(u(110f)), y, px(u(80f)), tagsH, r)
+            blocks += floatArrayOf(left + px(u(202f)), y, px(u(84f)), tagsH, r); y += tagsH + px(u(10f))
+            blocks += floatArrayOf(left, y, px(u(200f)), genH, r); y += genH + px(u(20f))
+            blocks += floatArrayOf(left, y, px(u(540f)), line, r); y += line + px(u(10f))
+            blocks += floatArrayOf(left, y, px(u(380f)), line, r); y += line + px(u(22f))
+            blocks += floatArrayOf(left, y, px(u(200f)), btnH, btnH / 2)
+            blocks += floatArrayOf(left + px(u(216f)), y, px(u(150f)), btnH, btnH / 2)
+            sk.setBlocks(blocks)
+        }
+    }
+
+    private fun hideSkeleton() {
+        val sk = skeleton ?: return
+        skeleton = null
+        sk.isFocusable = false
+        sk.animate().alpha(0f).setDuration(200).withEndAction { (sk.parent as? ViewGroup)?.removeView(sk) }.start()
+        page1.alpha = 0f; page1.animate().alpha(1f).setDuration(250).start()
     }
 
     // ---------- Pestañas (1.9.213) ----------

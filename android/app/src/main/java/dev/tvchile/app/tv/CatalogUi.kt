@@ -100,7 +100,7 @@ object CatalogUi {
             gap(); val a = out.length; out.append(t)
             out.setSpan(BadgeSpan(t, fill = fill, ink = ink, stroke = stroke), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        if (isNew(d)) plain("Nuevo", 0xFFFF4D4D.toInt(), bold = true)
+        // Sin «Nuevo» (pedido del usuario)
         d.year?.let { plain(it.toString()) }
         d.age?.let { box(it) }
         if (d.type == "series") { val n = d.seasons.size; if (n > 0) plain(if (n == 1) "1 temporada" else "$n temporadas") }

@@ -240,6 +240,10 @@ class CapturasTest {
         guardar(a, "tv-inicio-fila3")
     }
 
+    // 1.9.214: el esqueleto de carga de la ficha (la API de mentira no responde a esta ficha: queda cargando)
+    @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xxhdpi")
+    @Test fun tvAngostoFichaCargando() { guardar(abrir(DetailActivity::class.java, ficha("movie", "tt9999999"), seg = 4), "tvmovil-ficha-cargando") }
+
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvFichaPelicula() { guardar(abrir(DetailActivity::class.java, ficha("movie", "tt22084616")), "tv-ficha-pelicula") }
 
