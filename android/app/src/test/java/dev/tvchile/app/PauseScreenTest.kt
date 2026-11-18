@@ -12,8 +12,15 @@ class PauseScreenTest {
         assertEquals("El Sr. Burns compra la planta de 2.5 millones.",
             PauseScreen.firstSentence("El Sr. Burns compra la planta de 2.5 millones. Homero se preocupa."))
         assertEquals("¿Quién mató a Laura Palmer?", PauseScreen.firstSentence("¿Quién mató a Laura Palmer? Nadie lo sabe."))
-        assertNull(PauseScreen.firstSentence("a".repeat(200) + "."))
+        assertNull(PauseScreen.firstSentence("a".repeat(300) + "."))
         assertNull(PauseScreen.firstSentence(""))
         assertNull(PauseScreen.firstSentence(null))
+    }
+
+    @Test fun acortarEnUnPuntoNatural() {
+        val f = "Dos hermanos luchan con sus deudas fiscales con Roma mientras una mujer atormentada por demonios busca liberarse."
+        assertEquals("Dos hermanos luchan con sus deudas fiscales con Roma.", PauseScreen.shorten(f, 80))
+        assertEquals("Walt y Jesse intentan atar cabos sueltos.", PauseScreen.shorten("Walt y Jesse intentan atar cabos sueltos, pero todo sale mal.", 50))
+        assertNull(PauseScreen.shorten("Unapalabramuylargasinespacios", 10))
     }
 }

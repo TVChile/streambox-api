@@ -27,17 +27,25 @@ object PauseScreen {
 
     /**
      * La primera frase del resumen (pedido del usuario: «¿existe una descripción corta?» → «sí, agrégala»): corta en
-     * el primer fin de oración (no en «Sr.», «Dr.», «2.5»). Si la frase pasa de 150 letras, no se muestra nada.
+     * el primer fin de oración (no en «Sr.», «Dr.», «2.5»). Si la frase pasa de 220 letras, no se muestra nada.
      */
+    private val BREAK = Regex(",|\\s(?=(?:mientras|cuando|pero|aunque|porque|donde|hasta|tras|y|e|o|que)\\s)", RegexOption.IGNORE_CASE)
+
+    /** La frase cortada en el último punto natural antes de `visibleEnd` (coma o antes de una conjunción), con punto final. */
+    fun shorten(s: String, visibleEnd: Int): String? {
+        val cut = BREAK.findAll(s).map { it.range.first }.filter { it in 20 until visibleEnd }.lastOrNull() ?: return null
+        return s.substring(0, cut).trimEnd(' ', ',', ';', ':') + "."
+    }
+
     fun firstSentence(full: String?): String? {
         val t = full?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
         for (m in END.findAll(t)) {
             val end = m.range.first
             if (end < 12) continue
             if (m.value == "." && ABBR.containsMatchIn(t.substring(0, end))) continue
-            return t.substring(0, end + 1).takeIf { it.length <= 150 }
+            return t.substring(0, end + 1).takeIf { it.length <= 220 }
         }
-        return t.takeIf { it.length <= 150 }
+        return t.takeIf { it.length <= 220 }
     }
 
     fun show(a: Activity, root: ViewGroup, info: Info): View {
@@ -49,7 +57,7 @@ object PauseScreen {
         // pantallas bajas (celular acostado en modo TV)
         val hDp = dm.heightPixels / dm.density
         val u = hDp / 432f
-        val minSp = if (hDp >= 480) 16f else 12f
+        val minSp = if (hDp >= 480) 16f else 10f
         fun px(v: Float) = (v * u * dm.density).toInt()
         val frame = FrameLayout(a).apply { tag = "pauseScreen" }
         // 1.9.212 (pedido del usuario con foto: «se ve todo muy grande», nombre y resumen cortados con «…», «no le gusta
@@ -62,29 +70,36 @@ object PauseScreen {
         fun text(s: String, demo: Float, color: Int, bold: Boolean = false, lines: Int = 1, min: Float = minSp) = TextView(a).apply {
             text = s; textSize = maxOf(demo * u, min); setTextColor(color); maxLines = lines; ellipsize = android.text.TextUtils.TruncateAt.END
             includeFontPadding = false
-            if (bold) setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
+            if (bold) setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
             setShadowLayer(dp(3).toFloat(), 0f, 0f, Color.argb(140, 0, 0, 0)); setLineSpacing(0f, 1.2f)
         }
         fun lp(bottom: Float) = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(bottom) }
-        col.addView(text("ESTÁS VIENDO", 12f, Color.parseColor("#A8A8AE"), bold = true).apply { letterSpacing = 0.13f }, lp(10f))
+        col.addView(text("ESTÁS VIENDO", 12f, Color.parseColor("#A8A8AE"), bold = true).apply { letterSpacing = 0.14f }, lp(12f))
         if (info.logo != null) col.addView(ImageView(a).apply {
             setImageBitmap(runCatching { dev.tvchile.app.tv.trimTransparent(info.logo) }.getOrDefault(info.logo))
             adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_START
-            maxHeight = px(52f); maxWidth = px(220f)
-        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = px(16f) })
+            maxHeight = px(84f); maxWidth = px(330f) // lo más grande (pedido del usuario)
+        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = px(18f) })
         else col.addView(text(info.name, 26f, Color.WHITE, bold = true, lines = 2), lp(14f))
         // «T1:E2 Nombre» → «TEMPORADA 1 · EPISODIO 2» en blanco suave (el azul no le gustó al usuario) + el nombre en 2 líneas como mucho
         val m = info.episode?.let { Regex("""^T(\d+):E(\d+)\s*(.*)$""").find(it.trim()) }
         if (m != null) {
             col.addView(text("TEMPORADA ${m.groupValues[1]} · EPISODIO ${m.groupValues[2]}", 12f, Color.parseColor("#E6E6EA"), bold = true)
                 .apply { letterSpacing = 0.1f }, lp(6f))
-            m.groupValues[3].takeIf { it.isNotBlank() }?.let { col.addView(text(it, 19f, Color.WHITE, bold = true, lines = 2, min = minSp + 2), lp(9f)) }
-        } else info.episode?.let { col.addView(text(it, 19f, Color.WHITE, bold = true, lines = 2, min = minSp + 2), lp(9f)) }
+            m.groupValues[3].takeIf { it.isNotBlank() }?.let { col.addView(text(it, 27f, Color.WHITE, lines = 2, min = minSp + 6).apply { setTypeface(Typeface.DEFAULT_BOLD) }, lp(10f)) }
+        } else info.episode?.let { col.addView(text(it, 27f, Color.WHITE, lines = 2, min = minSp + 6).apply { setTypeface(Typeface.DEFAULT_BOLD) }, lp(10f)) }
         // La primera frase del resumen, solo si cabe ENTERA en 2 líneas (si no, no se muestra: nunca con «…»)
         firstSentence(info.overview)?.let { s ->
-            val d = text(s, 14f, Color.parseColor("#D8D8DC"), lines = 2, min = minSp + 1)
+            val d = text(s, 14f, Color.parseColor("#D8D8DC"), lines = 2, min = minSp + 2)
             col.addView(d, lp(10f))
-            d.post { val l = d.layout; if (l != null && l.lineCount > 0 && l.getEllipsisCount(l.lineCount - 1) > 0) d.visibility = View.GONE }
+            // Si no cabe entera, se corta en la última coma o antes de «mientras», «cuando», «pero», «y»… que alcance a
+            // verse, terminando en punto (nunca «…»); si no hay dónde, se quita
+            d.post {
+                val l = d.layout ?: return@post
+                if (l.lineCount == 0 || l.getEllipsisCount(l.lineCount - 1) == 0) return@post
+                val end = l.getLineStart(l.lineCount - 1) + l.getEllipsisStart(l.lineCount - 1)
+                shorten(s, end)?.let { d.text = it } ?: run { d.visibility = View.GONE }
+            }
         }
         info.meta?.let { col.addView(text(it, 13f, Color.parseColor("#A8A8AE"))) }
         val colW = minOf(px(400f), dm.widthPixels - px(48f) - dp(24))
