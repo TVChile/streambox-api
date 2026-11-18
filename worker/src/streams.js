@@ -455,7 +455,8 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
 // Nuve+ va directo a Nuve+ desde la 2.ª vez en toda la casa, sin la carrera de ~8 s. A Nuve+ no se le pide nada nuevo.
 // Consumo: 1 lectura de D1 por play (con memoria de la instancia) y 1 escritura solo cuando algo cambia.
 const SEEN_SKIPPABLE = new Set([NETMIRROR_ID, GNULA_ID, VIDRIFT_ID]);
-const SEEN_MISS_MS = 7 * 24 * 3600 * 1000;
+// 2 días (1.9.204; antes 7): un estreno que la fuente sube después no queda escondido una semana
+const SEEN_MISS_MS = 2 * 24 * 3600 * 1000;
 const SEEN_WON_MS = 30 * 24 * 3600 * 1000;
 const seenKey = (type, id) => `seen:${type}:${id}`;
 
@@ -490,10 +491,11 @@ export async function reportSeen(c, type, id, { won, miss = [] }) {
   return changed;
 }
 
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, va, tp, prefer, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, va, tp, prefer, fresh, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Lo que ya saben los otros equipos de la casa (solo la app: la web no saca fuentes desde el equipo)
-  const seen = app ? await sharedSeen(c, type, id) : { won: null, miss: new Set() };
+  // fresh=1 (app 1.9.204): última pasada cuando nada reprodujo: sin la memoria (puede que la fuente lo haya agregado)
+  const seen = app && !fresh ? await sharedSeen(c, type, id) : { won: null, miss: new Set() };
   if (!prefer && seen.won) prefer = seen.won;
   // Una ronda por cuenta: si la cuenta usada entra en límite, la siguiente ronda pide los enlaces con otra.
   // Termina en cuanto no queden cuentas disponibles (no se insiste contra cuentas en pausa).
@@ -647,6 +649,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         // la red no alcanza para su tasa de bits, sin tener que adivinar
         // Carrera (app 1.9.172): las opciones que la app prueba A LA VEZ que esta (raceEntries). 0 subpeticiones
         race: app ? raceEntries(usable, attempt, va) : [],
+        // Fuentes saltadas porque otro equipo vio que no lo tenían (si nada reproduce, la app las prueba igual: fresh=1)
+        skipped: app ? [...seen.miss] : [],
         // Nuve+ de respaldo (1.9.191): sus datos ya van aquí, así si la carrera falla la app va directo a Nuve+ sin
         // volver a preguntarle a la API (~1 s menos). No le pide nada a Nuve+: solo se usa si se llega a ella
         standby: app ? usable.map((s, i) => [s, i]).filter(([s, i]) => i > attempt && s.nvExtract)

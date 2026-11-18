@@ -9,7 +9,8 @@ import android.content.Context
 // Todo queda en el equipo (SharedPreferences «srcmem»): 0 peticiones, y menos pedidos a las fuentes que antes.
 object SourceMemory {
     private const val OK_MS = 30L * 24 * 3600_000 // lo que funcionó se recuerda 30 días
-    private const val NO_MS = 7L * 24 * 3600_000 // lo que no lo tiene, 7 días (puede que lo agreguen)
+    // lo que no lo tiene, 2 días (1.9.204; antes 7: «El deshielo» llegó a GnulaHD y se seguía saltando)
+    private const val NO_MS = 2L * 24 * 3600_000
     private const val MAX_KEYS = 400
     // Solo estas se saltan por «no lo tiene»: las demás o ya las revisa la API o son de respaldo
     val SKIPPABLE = setOf("netmirror", "gnula", "vidrift")

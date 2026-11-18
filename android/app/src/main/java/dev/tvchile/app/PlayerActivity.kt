@@ -171,6 +171,12 @@ class PlayerActivity : ComponentActivity() {
     private var sessionItem: String? = null // título/episodio de la memoria de fuentes (SourceMemory)
     private var sessionPrefer: String? = null
     private var sessionSkip: List<String> = emptyList()
+    // 1.9.204 (pedido del usuario 18-11, «El deshielo» no reproducía y GnulaHD sí la tenía): la memoria de «no lo tiene»
+    // (del equipo o de otros equipos) saltaba fuentes. Si NADA reproduce y algo se saltó, una última pasada solo con lo
+    // saltado (fresh=1), sin repetir lo ya probado (va en disabled: tampoco se le vuelve a pedir a Nuve+)
+    private var freshPass = false
+    private var apiSkipped = 0
+    private val pass1Sources = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var autoEpisodes = 0 // episodios seguidos que empezaron solos, sin tocar nada
     private var link: Link? = null
     // De qué fuente sale el video (lo dice la API: "VidRift", "Nuve+"…); se avisa una vez al empezar a verse
@@ -467,8 +473,11 @@ class PlayerActivity : ComponentActivity() {
             sessionPrefer = if (Prep.onlyNuve(item)) "app.nuvehub.plus" else SourceMemory.preferred(this, showKey())
             sessionSkip = SourceMemory.skipped(this, item)
             tried.clear(); runs.clear(); total = 0; standby.clear()
+            freshPass = false; apiSkipped = 0; pass1Sources.clear()
         }
-        val dis = (req.optString("disabled").split(',') + sessionSkip).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val dis = (req.optString("disabled").split(',') + sessionSkip + (if (freshPass) pass1Sources.toList() else emptyList()))
+            .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (freshPass) q.append("&fresh=1")
         if (dis.isNotEmpty()) q.append("&disabled=").append(URLEncoder.encode(dis.joinToString(","), "UTF-8"))
         sessionPrefer?.let { q.append("&prefer=").append(URLEncoder.encode(it, "UTF-8")) }
         nmError?.let { q.append("&nmerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
@@ -488,6 +497,13 @@ class PlayerActivity : ComponentActivity() {
             val j = JSONObject(body)
             if (code != 200) throw ApiError(code, j.optJSONObject("error")?.optString("code"), j.optJSONObject("error")?.optString("message") ?: "Error $code")
             j.optJSONArray("standby")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (e.optJSONObject("nuve") != null) standby[e.optInt("attempt")] = e } }
+            // Qué fuentes entraron en esta pasada (para no repetirlas en la última) y cuántas saltó la API por memoria
+            if (!freshPass) {
+                j.optString("sourceId").ifEmpty { null }?.let { pass1Sources.add(it) }
+                j.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.optString("sourceId")?.ifEmpty { null }?.let { pass1Sources.add(it) } }
+                j.optJSONArray("standby")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.optString("sourceId")?.ifEmpty { null }?.let { pass1Sources.add(it) } }
+                apiSkipped = maxOf(apiSkipped, j.optJSONArray("skipped")?.length() ?: 0)
+            }
             j
         }
         alternatives = r.optInt("remaining", 0)
@@ -1382,6 +1398,15 @@ class PlayerActivity : ComponentActivity() {
                 }
                 return
             }
+            load()
+            return
+        }
+        // 1.9.204: última pasada con las fuentes que la memoria había saltado
+        if (!freshPass && (sessionSkip.isNotEmpty() || apiSkipped > 0)) {
+            freshPass = true
+            sessionSkip = emptyList(); sessionPrefer = null
+            tried.clear(); runs.clear(); standby.clear(); total = 0; attempt = 0; skip = 0
+            showStatus("Buscando en todas las fuentes…")
             load()
             return
         }
