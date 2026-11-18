@@ -59,9 +59,35 @@ object Net {
     }
 
     /** DNS: el de siempre, salvo los sitios bloqueados (DNS cifrado; si eso falla, el de siempre). */
+    // 1.9.199: el servidor de bloqueo del proveedor. Todos los sitios bloqueados apuntan ahí en su DNS (en la casa del
+    // usuario, el de www.mundopacifico.cl). Se aprende con un sitio que se sabe bloqueado (lo que el DNS de siempre
+    // da y el cifrado no) y desde ahí CUALQUIER sitio que apunte ahí se trata como bloqueado, también los «http»
+    // (sin certificado que delate el cambio: así fallaba el video de DeepFlix en la casa del usuario)
+    private val blockIps = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var learned = false
+
+    private fun learnBlockIps() {
+        if (learned) return
+        learned = true
+        runCatching {
+            val sys = Dns.SYSTEM.lookup("ww3.gnulahd.nu").mapNotNull { it.hostAddress }.toSet()
+            val real = (runCatching { cloudflare.lookup("ww3.gnulahd.nu") }.getOrNull() ?: emptyList()).mapNotNull { it.hostAddress }.toSet()
+            if (real.isNotEmpty() && sys.isNotEmpty() && sys.none { it in real }) {
+                blockIps.addAll(sys)
+                prefs?.edit()?.putString("blockIps", blockIps.joinToString(","))?.apply()
+                Log.i(TAG, "servidor de bloqueo del proveedor: $sys")
+            }
+        }
+    }
+
     val dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
-            if (!isBlocked(hostname)) return Dns.SYSTEM.lookup(hostname)
+            if (!isBlocked(hostname)) {
+                val sys = Dns.SYSTEM.lookup(hostname)
+                // ¿Apunta al servidor de bloqueo del proveedor? Entonces está bloqueado: se usa la dirección de verdad
+                if (blockIps.isEmpty() || sys.none { it.hostAddress in blockIps }) return sys
+                markBlocked(hostname)
+            }
             cache[hostname]?.let { (at, ips) -> if (System.currentTimeMillis() - at < CACHE_MS) return ips }
             val ips = runCatching { cloudflare.lookup(hostname) }.recoverCatching { google.lookup(hostname) }.getOrNull()
                 ?.takeIf { it.isNotEmpty() } ?: return Dns.SYSTEM.lookup(hostname)
@@ -95,6 +121,9 @@ object Net {
     /** Lo llama App.onCreate: todas las conexiones (URL.openConnection) pasan por OkHttp con este DNS. */
     fun install(ctx: Context) {
         prefs = ctx.getSharedPreferences("net", Context.MODE_PRIVATE)
+        prefs?.getString("blockIps", null)?.split(',')?.filter { it.isNotBlank() }?.let { blockIps.addAll(it) }
+        // Se aprende de fondo cuál es el servidor de bloqueo (1 consulta DNS normal y 1 cifrada, una vez por apertura)
+        if (android.os.Build.FINGERPRINT != "robolectric") Thread({ runCatching { learnBlockIps() } }, "net-bloqueo").apply { isDaemon = true }.start()
         prefs?.getString("blocked", null)?.split(',')?.forEach { e ->
             val (h, t) = e.split('|').let { it.getOrNull(0) to it.getOrNull(1)?.toLongOrNull() }
             if (h != null && t != null && System.currentTimeMillis() - t < BLOCK_MS) blocked[h] = t

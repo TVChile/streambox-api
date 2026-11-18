@@ -580,9 +580,11 @@ class PlayerActivity : ComponentActivity() {
                     has(MimeTypes.VIDEO_DOLBY_VISION), uhdCodecs().contains("h265")))
             } catch (e: Nuve.NotFound) {
                 // Nuve+ no lo tiene: la cuenta de respaldo tampoco (es el mismo catálogo). Se salta sin pedírselo
+                playErrors.add("Nuve+: no lo tiene (${e.message?.take(60)})")
                 skip = nv.optInt("next", 0)
                 return null
             } catch (e: Exception) {
+                playErrors.add("Nuve+: ${e.javaClass.simpleName} ${e.message?.take(60)}")
                 // Límite o cuenta rechazada: descansa y se avisa a la API. Sin red: solo la siguiente opción
                 if (e is Nuve.Limited || e is Nuve.Rejected) {
                     Nuve.pause(prefs, base, e is Nuve.Rejected)
@@ -1130,6 +1132,8 @@ class PlayerActivity : ComponentActivity() {
     // Si ya se estaba viendo: el MISMO enlace en el mismo punto (hasta RECONNECTS veces) y, si sigue fallando
     // (el enlace venció), un enlace nuevo del MISMO servidor. Solo después, el siguiente servidor.
     private fun onError(error: PlaybackException) {
+        // 1.9.199: para el registro (si al final nada reproduce): qué fuente y qué error
+        playErrors.add("${pendingSource ?: link?.let { runCatching { URL(it.url).host }.getOrNull() } ?: "?"}: ${error.errorCodeName} ${error.cause?.javaClass?.simpleName ?: ""} ${error.cause?.message?.take(60) ?: ""}".trim())
         val p = player ?: return
         if (p.currentPosition > 0) position = p.currentPosition
         val l = link
@@ -1204,7 +1208,15 @@ class PlayerActivity : ComponentActivity() {
     private fun isNetwork(e: PlaybackException) = e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
         e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
 
+    // Qué falló en este título (fuente: motivo), para el registro de la API (1.9.199)
+    private val playErrors = ArrayList<String>()
+    private fun noteSourceErrors() {
+        listOfNotNull(nmError?.let { "NetMirror: $it" }, gnError, vrError?.let { "VidRift: $it" }, lmError?.let { "LaMovie: $it" })
+            .forEach { if (it !in playErrors) playErrors.add(it.take(120)) }
+    }
+
     private fun next() {
+        noteSourceErrors()
         // Falló el enlace preparado al abrir la ficha: se empieza como siempre, con la API desde la opción 0
         if (fromPrep) {
             fromPrep = false
@@ -1248,6 +1260,8 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         fail("No se pudo reproducir este título")
+        // 1.9.199: al registro de la API, qué fuentes se probaron y por qué fallaron (sin esto no se ve qué pasa en la casa)
+        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "reproducir", "${itemKey()}: ${playErrors.joinToString(" | ").take(260)}")
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
         // videoapi.la (red), no: el título puede estar bien
         if (!extractFailed && !unsure) lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
