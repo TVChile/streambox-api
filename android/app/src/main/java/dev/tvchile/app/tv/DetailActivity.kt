@@ -143,13 +143,10 @@ class DetailActivity : FragmentActivity() {
         findViewById<TextView>(R.id.overview).apply {
             visibility = if (detail.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
             SentenceFit.set(this, detail.overview ?: "") // 2 líneas, cortada en un punto (no a mitad de frase)
-            // Nunca con «…» (pedido del usuario): si no hubo dónde cortar natural, la sinopsis no se muestra aquí
-            // (está entera en la pestaña DETALLES)
-            val tv = this
-            post { post { post {
-                val l = tv.layout ?: return@post
-                if (l.lineCount > 0 && l.getEllipsisCount(minOf(tv.maxLines, l.lineCount) - 1) > 0) tv.visibility = View.GONE
-            } } }
+            // Nunca con «…» (pedido del usuario): si en 2 líneas no hubo dónde cortar natural, se prueba con 3; si
+            // tampoco, la sinopsis no se muestra aquí (está entera en la pestaña DETALLES)
+            maxLines = 2
+            checkOverview(this, 2)
         }
         // Debajo de los botones: quién la dirigió y el estudio (series: quién la creó)
         val side = findViewById<TextView>(R.id.side)
@@ -314,6 +311,15 @@ class DetailActivity : FragmentActivity() {
             textSize = sp(15f, 13f); setPadding(0, 0, 0, dp(u(16f).toInt()))
             (layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp(u(40f).toInt())
         }
+    }
+
+    private fun checkOverview(tv: TextView, lines: Int) {
+        tv.post { tv.post { tv.post {
+            val l = tv.layout ?: return@post
+            if (l.lineCount == 0 || l.getEllipsisCount(minOf(tv.maxLines, l.lineCount) - 1) == 0) return@post
+            if (lines < 3) { tv.maxLines = 3; SentenceFit.set(tv, detail.overview ?: ""); checkOverview(tv, 3) }
+            else tv.visibility = View.GONE
+        } } }
     }
 
     // ---------- Pestañas (1.9.213) ----------
