@@ -26,9 +26,15 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         private const val DIRECT_CHUNK = 4L * 1024 * 1024
     }
 
+    private val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers)
+    // 1.9.201: los trozos HLS por partes con pedido de respaldo (ParallelHttpDataSource): un trozo que se queda
+    // goteando (videoapi.la, 1 de cada 5) ya no frena el adelanto 10–25 s. Sin trozos por adelantado propios
+    // (`noPrefetch` no conoce listas): este hilo ya va trozo por trozo
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(2) { r -> Thread(r, "adelanto-parte").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val noPrefetch = HlsPrefetcher()
     private val ds = CacheDataSource.Factory().setCache(VideoStart.cache(ctx)).setUpstreamDataSourceFactory(
-        DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers))
+        if (hls) androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, pool, noPrefetch, http.createDataSource()) } else http)
 
     // HLS: las listas de trozos que el reproductor está usando (dirección → [(trozo, inicio en ms)]); se queda con las
     // 2 más recientes (video y, si va aparte, el audio): un cambio de calidad reemplaza la del video
@@ -43,7 +49,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private val thread = Thread({ loop() }, "adelanto").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }
 
     fun start() { thread.start() }
-    fun stop() { stopped = true; thread.interrupt() }
+    fun stop() { stopped = true; thread.interrupt(); pool.shutdownNow(); noPrefetch.shutdown() }
 
     /** Lo avisa el reproductor a cada rato: dónde va, hasta dónde tiene en memoria y cuánto dura. */
     fun progress(position: Long, buffered: Long, duration: Long) { positionMs = position; bufferedMs = buffered; durationMs = duration }

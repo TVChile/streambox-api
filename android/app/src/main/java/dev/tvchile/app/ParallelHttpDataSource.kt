@@ -43,18 +43,68 @@ class ParallelHttpDataSource(
         private class Part(val bytes: ByteArray, val whole: Boolean)
 
         private fun fetchRetry(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): ByteArray =
-            try {
-                fetch(s, ua, headers, from, to).first.bytes
-            } catch (e: HttpDataSource.InvalidResponseCodeException) {
-                throw e
-            } catch (e: IOException) {
-                fetch(s, ua, headers, from, to).first.bytes // un corte en una parte: se reintenta una vez
+            hedged(s, ua, headers, from, to).first.bytes // un corte o una parte colgada: se pide otra vez (hedged)
+
+        // ---------- Pedido de respaldo (1.9.201, pedido del usuario 18-11: «videoapi.la se pega demasiado») ----------
+        // Medido desde la sesión (18-11, 30 trozos seguidos de un servidor de videoapi.la): la mayoría baja en ~1,7 s,
+        // pero 1 de cada 5 se queda goteando 9–25 s (la conexión no se corta: el tiempo de espera de lectura nunca
+        // salta) y el video se traba. Pidiendo OTRA VEZ la misma parte cuando se atrasa y quedándose con la que llegue
+        // primero: peor caso 25 s → 9 s, promedio 4,5 s → 2,1 s. Se espera lo normal de ESTE equipo (3 veces lo que
+        // suele tardar una parte, mínimo 3 s): con internet lento de por sí no se duplica nada. Como mucho 3 pedidos
+        // por parte; los que pierden se cortan. Vale para todos los HLS por partes (nunca Nuve+: no usa esta clase)
+        private const val HEDGE_MIN_MS = 3_000L
+        private const val HEDGE_MAX = 3
+        @Volatile private var typicalMs = 1_500.0 // lo que suele tardar una parte en este equipo (promedio móvil)
+        private val hedgePool: ExecutorService = Executors.newCachedThreadPool { r -> Thread(r, "parte").apply { isDaemon = true } }
+
+        internal fun hedgeAfterMs() = maxOf(HEDGE_MIN_MS, (typicalMs * 3).toLong())
+
+        private fun hedged(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Pair<Part, Long> {
+            val results = java.util.concurrent.LinkedBlockingQueue<Result<Pair<Part, Long>>>()
+            val conns = java.util.concurrent.ConcurrentLinkedQueue<HttpURLConnection>()
+            var launched = 0
+            var failed = 0
+            val t0 = android.os.SystemClock.elapsedRealtime()
+            fun launch() {
+                launched++
+                hedgePool.execute { results.offer(runCatching { fetch(s, ua, headers, from, to) { conns.add(it) } }) }
             }
+            launch()
+            try {
+                while (true) {
+                    val wait = if (launched < HEDGE_MAX) hedgeAfterMs() else READ_MS * 2L
+                    val r = try { results.poll(wait, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt(); throw InterruptedIOException()
+                    }
+                    if (r == null) {
+                        if (launched < HEDGE_MAX) { launch(); continue }
+                        throw HttpDataSource.HttpDataSourceException.createForIOException(java.net.SocketTimeoutException("parte sin terminar"), s, HttpDataSource.HttpDataSourceException.TYPE_READ)
+                    }
+                    r.getOrNull()?.let { ok ->
+                        if (launched == 1) { // solo lo que bajó sin ayuda cuenta para «lo normal»
+                            val dt = (android.os.SystemClock.elapsedRealtime() - t0).toDouble()
+                            typicalMs = typicalMs * 0.8 + dt * 0.2
+                        }
+                        return ok
+                    }
+                    val e = r.exceptionOrNull()!!
+                    if (e is HttpDataSource.InvalidResponseCodeException) throw e // 403/404: repetirlo no sirve
+                    failed++
+                    if (failed >= launched) {
+                        if (launched < HEDGE_MAX) launch() // se cortó: se reintenta al tiro
+                        else throw e as? IOException ?: IOException(e)
+                    }
+                }
+            } finally {
+                // Los que siguen bajando se cortan, de fondo: disconnect() puede esperar a que su lectura termine
+                if (conns.isNotEmpty()) hedgePool.execute { conns.forEach { runCatching { it.disconnect() } } }
+            }
+        }
 
         // Una parte [from, to]. Devuelve los bytes y el tamaño total del archivo (o -1 si no se sabe)
-        private fun fetch(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Pair<Part, Long> {
+        private fun fetch(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long, onConn: (HttpURLConnection) -> Unit = {}): Pair<Part, Long> {
             val conn = try {
-                (URL(s.uri.toString()).openConnection() as HttpURLConnection).apply {
+                (URL(s.uri.toString()).openConnection() as HttpURLConnection).also(onConn).apply {
                     connectTimeout = CONNECT_MS
                     readTimeout = READ_MS
                     instanceFollowRedirects = true
@@ -95,7 +145,7 @@ class ParallelHttpDataSource(
             val start = s.position
             val wanted = s.length
             val firstEnd = if (wanted != C.LENGTH_UNSET.toLong()) minOf(start + wanted - 1, start + CHUNK - 1) else start + CHUNK - 1
-            val (first, total) = fetch(s, ua, headers, start, firstEnd)
+            val (first, total) = hedged(s, ua, headers, start, firstEnd)
             val end = when {
                 first.whole -> start + first.bytes.size - 1
                 wanted != C.LENGTH_UNSET.toLong() -> start + wanted - 1
