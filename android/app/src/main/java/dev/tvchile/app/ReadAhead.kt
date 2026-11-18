@@ -46,6 +46,12 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     @Volatile private var durationMs = 0L
     @Volatile private var stopped = false
     private var length = -1L
+    // 1.9.202: lo que se está bajando ahora (para dejarlo si se salta lejos) y hasta cuándo se le cede la conexión
+    // al reproductor tras un salto
+    @Volatile private var writer: CacheWriter? = null
+    @Volatile private var writingMs = -1L
+    @Volatile private var pauseUntil = 0L
+    private val wake = Object()
     private val thread = Thread({ loop() }, "adelanto").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }
 
     fun start() { thread.start() }
@@ -53,6 +59,18 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
 
     /** Lo avisa el reproductor a cada rato: dónde va, hasta dónde tiene en memoria y cuánto dura. */
     fun progress(position: Long, buffered: Long, duration: Long) { positionMs = position; bufferedMs = buffered; durationMs = duration }
+
+    /**
+     * Salto lejos (1.9.202): lo que se bajaba para el punto viejo se deja (si no sirve para el nuevo) y se esperan
+     * 4 s antes de seguir, así el reproductor tiene toda la conexión para partir en el punto nuevo.
+     */
+    fun onSeek(target: Long) {
+        positionMs = target; bufferedMs = target
+        pauseUntil = android.os.SystemClock.elapsedRealtime() + 4_000
+        val w = writingMs
+        if (w >= 0 && (w < target - 10_000 || w >= target + AHEAD_MS)) writer?.cancel()
+        synchronized(wake) { wake.notifyAll() }
+    }
 
     /** Una lista de trozos que el reproductor acaba de leer (o pidió un trozo de ella). */
     @Synchronized fun onPlaylist(uri: String, text: String) {
@@ -77,8 +95,10 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         try {
             Thread.sleep(3000) // primero que el reproductor arranque tranquilo
             while (!stopped) {
+                val rest = pauseUntil - android.os.SystemClock.elapsedRealtime()
+                if (rest > 0) { synchronized(wake) { wake.wait(rest) }; continue }
                 val did = if (hls) stepHls() else stepDirect()
-                if (!did) Thread.sleep(2000)
+                if (!did) synchronized(wake) { wake.wait(2000) }
             }
         } catch (_: InterruptedException) {
         } catch (e: Throwable) { Log.w(TAG, "adelanto detenido: ${e.message}") }
@@ -90,7 +110,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         val until = positionMs + AHEAD_MS
         for (segs in lists.values.toList()) {
             val next = segs.firstOrNull { it.startMs >= from && it.startMs < until && !cached(it.uri) } ?: continue
-            write(next.uri, 0, C.LENGTH_UNSET.toLong())
+            write(next.uri, 0, C.LENGTH_UNSET.toLong(), next.startMs)
             return true
         }
         return false
@@ -107,7 +127,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         val until = minOf(length, ((positionMs + AHEAD_MS) * bps).toLong())
         var pos = from - from % DIRECT_CHUNK
         while (pos < until) {
-            if (!VideoStart.cache(ctx).isCached(url, pos, DIRECT_CHUNK)) { write(url, pos, minOf(DIRECT_CHUNK, length - pos)); return true }
+            if (!VideoStart.cache(ctx).isCached(url, pos, DIRECT_CHUNK)) { write(url, pos, minOf(DIRECT_CHUNK, length - pos), (pos / bps).toLong()); return true }
             pos += DIRECT_CHUNK
         }
         return false
@@ -115,9 +135,16 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
 
     private fun cached(uri: String) = VideoStart.cache(ctx).getCachedBytes(uri, 0, Long.MAX_VALUE).let { it > 0 && VideoStart.cache(ctx).getContentMetadata(uri).get("exo_len", -1L).let { len -> len < 0 || it >= len } }
 
-    private fun write(uri: String, pos: Long, len: Long) {
-        runCatching { CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len).build(), null, null).cache() }
-            .onFailure { if (it is InterruptedException) throw it; Thread.sleep(3000) }
+    private fun write(uri: String, pos: Long, len: Long, atMs: Long) {
+        val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len).build(), null, null)
+        writer = w; writingMs = atMs
+        try {
+            runCatching { w.cache() }.onFailure {
+                if (it is InterruptedException) throw it
+                // Dejado por un salto (onSeek): se sigue enseguida con el punto nuevo, sin la espera de un error
+                if (it !is java.io.InterruptedIOException || stopped) Thread.sleep(3000)
+            }
+        } finally { writer = null; writingMs = -1L }
     }
 
     private fun contentLength(): Long {

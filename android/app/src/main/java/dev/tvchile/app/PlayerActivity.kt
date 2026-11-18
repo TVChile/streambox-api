@@ -57,6 +57,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -96,6 +97,8 @@ class PlayerActivity : ComponentActivity() {
         private const val RECONNECTS = 3 // reintentos del mismo enlace si se corta a mitad de la película
         private const val NET_RETRIES = 6 // sin internet: reintentos con espera creciente (1, 2, 4, 8, 15, 15 s)
         private const val SKIP_MS = 10_000L
+        private const val BACK_MS = 20_000L // lo ya visto que queda en memoria (atrasar al instante)
+        private const val TAP_JOIN_MS = 400L // toques seguidos de ±10 s fuera de lo cargado: un solo salto
         // Carrera de fuentes (1.9.172): ventaja de las de más arriba y espera máxima de cada una
         private const val RACE_GRACE_MS = 2_500L
         private const val RACE_TIMEOUT_MS = 8_000L
@@ -203,6 +206,10 @@ class PlayerActivity : ComponentActivity() {
     private var dragging = false
     private var subsPicked = false // ya se pusieron los subtítulos recordados en este enlace
     private var pendingSeek: Long? = null // flecha mantenida: a dónde se va al soltarla (sin saltar en cada repetición)
+    // 1.9.202: toques seguidos de ±10 s fuera de lo cargado se juntan en UN salto (antes cada toque saltaba y
+    // cortaba lo que se estaba bajando para el anterior)
+    private var tapTarget: Long? = null
+    private val tapSeek = Runnable { tapTarget?.let { tapTarget = null; fastSeek(it) } }
 
     // Series: episodios desde el actual (temporada, episodio, nombre), en orden. Vacío en películas
     private data class Ep(val season: Int, val episode: Int, val title: String)
@@ -935,6 +942,8 @@ class PlayerActivity : ComponentActivity() {
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000,
                 if (l.hls && l.player != null) 3_000 /* 1.9.193: 3 s (antes 5): si se traba, salta al servidor más rápido */ else if (l.hls) 1_500 else if (torrent != null) 2_500 else 1_500, /* 1.9.189: HLS parte con 1,5 s (antes 2,5) */ if (l.hls && l.player != null) 6_000 else if (l.hls) 6_000 /* 1.9.193: tras trabarse espera 6 s (antes 12: «hay que esperar mucho»); si se repite baja la calidad o cambia de fuente */ else if (torrent != null) 10_000 else 5_000)
                 .setTargetBufferBytes(if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 32 * 1024 * 1024 else 48 * 1024 * 1024)
+                // 1.9.202: se guardan los últimos 20 s ya vistos: atrasar 10 s es instantáneo (antes se volvía a bajar)
+                .setBackBuffer(if (req.optBoolean("live")) 0 else BACK_MS.toInt(), true)
                 .setPrioritizeTimeOverSizeThresholds(false).build())
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
             // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
@@ -1514,7 +1523,11 @@ class PlayerActivity : ComponentActivity() {
                 if (!fromUser) return
                 val p = player ?: return
                 timeLeft.text = "-" + clock(p.duration - progress * 1000L)
-                if (!dragging) p.seekTo(progress * 1000L) // control de la TV: cada flecha mueve 10 s
+                if (!dragging) { // control de la TV: cada flecha mueve 10 s (las seguidas se juntan en un salto)
+                    ui.removeCallbacks(tapSeek)
+                    val t = progress * 1000L
+                    if (tapTarget == null && inMemory(p, t)) fastSeek(t) else { tapTarget = t; ui.postDelayed(tapSeek, TAP_JOIN_MS) }
+                }
                 scheduleHide()
             }
 
@@ -1525,7 +1538,7 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onStopTrackingTouch(bar: SeekBar) {
                 dragging = false
-                player?.seekTo(bar.progress * 1000L)
+                fastSeek(bar.progress * 1000L)
                 scheduleHide()
             }
         })
@@ -1562,10 +1575,17 @@ class PlayerActivity : ComponentActivity() {
 
     private fun skip(ms: Long) {
         val p = player ?: return
-        val target = (p.currentPosition + ms).coerceIn(0, if (p.duration > 0) p.duration else Long.MAX_VALUE)
-        p.seekTo(target)
-        showHint(if (ms < 0) "« ${ms / -1000} s" else "${ms / 1000} s »")
+        val base = tapTarget ?: p.currentPosition
+        val target = (base + ms).coerceIn(0, if (p.duration > 0) p.duration else Long.MAX_VALUE)
+        // Dentro de lo cargado (o lo recién visto) salta al tiro; fuera, espera un instante por si vienen más toques
+        ui.removeCallbacks(tapSeek)
+        if (tapTarget == null && inMemory(p, target)) fastSeek(target)
+        else { tapTarget = target; ui.postDelayed(tapSeek, TAP_JOIN_MS) }
+        val total = (target - p.currentPosition) / 1000
+        showHint(if (tapTarget == null) (if (ms < 0) "« ${ms / -1000} s" else "${ms / 1000} s »")
+            else (if (total < 0) "« ${clock(target)}" else "${clock(target)} »"))
         updateProgress()
+        if (tapTarget != null && p.duration > 0) { seek.progress = (target / 1000).toInt(); timeLeft.text = "-" + clock(p.duration - target) }
         if (controls.visibility == View.VISIBLE) scheduleHide()
     }
 
@@ -1591,10 +1611,32 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    // ¿El punto ya está en memoria? (entre lo recién visto que se guarda y lo cargado por delante)
+    private fun inMemory(p: ExoPlayer, target: Long): Boolean =
+        target <= p.bufferedPosition && target >= p.currentPosition - BACK_MS + 2_000
+
+    // 1.9.202 (pedido del usuario 18-11: «al adelantar o atrasar, y adelantar mucho, se demora mucho»): un salto
+    // fuera de lo cargado va al comienzo de imagen completa más cercano (en HLS, el comienzo del trozo de ~10 s; en
+    // MP4/MKV, la imagen clave). Antes iba al segundo exacto: había que bajar el trozo desde su comienzo y
+    // decodificar a escondidas hasta ese segundo (en una TV lenta, varios segundos más). Como mucho se corre 5 s y
+    // nunca más de la mitad del salto (+10 s nunca queda atrás de donde estaba). Dentro de lo cargado, exacto.
+    // También avisa al adelanto al disco que deje lo que bajaba para el punto viejo.
+    private fun fastSeek(target: Long) {
+        val p = player ?: return
+        val cur = p.currentPosition
+        if (req.optBoolean("live") || inMemory(p, target)) p.setSeekParameters(SeekParameters.EXACT)
+        else {
+            val tol = minOf(5_000L, kotlin.math.abs(target - cur) / 2) * 1000 // en microsegundos
+            p.setSeekParameters(SeekParameters(tol, tol))
+            readAhead?.onSeek(target)
+        }
+        p.seekTo(target)
+    }
+
     private fun endHoldSeek() {
         val target = pendingSeek ?: return
         pendingSeek = null
-        player?.seekTo(target)
+        fastSeek(target)
         ui.removeCallbacks(hideHint)
         ui.postDelayed(hideHint, 500)
         updateProgress()
@@ -1647,7 +1689,7 @@ class PlayerActivity : ComponentActivity() {
             nextPrepped = true
             Prep.prepare(this, JSONObject(req.toString()).put("season", ep.season).put("episode", ep.episode).put("start", 0.0))
         }
-        if (!dragging && pendingSeek == null) {
+        if (!dragging && pendingSeek == null && tapTarget == null) {
             seek.progress = (p.currentPosition / 1000).toInt()
             seek.secondaryProgress = (p.bufferedPosition / 1000).toInt()
             timeLeft.text = "-" + clock(duration - p.currentPosition)
@@ -1780,6 +1822,7 @@ class PlayerActivity : ComponentActivity() {
         stalls.clear()
         resumed = false
         pendingSeek = null
+        tapTarget = null; ui.removeCallbacks(tapSeek)
         controls.visibility = View.GONE
         showStatus(episodeLabel(ep).substringAfter(" · "))
         load()
