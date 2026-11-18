@@ -24,7 +24,7 @@
 
     <!-- Nivel 1: la portada (el espacio de abajo lo pone el código, según cuánto se asoma el nivel 2) -->
     <LinearLayout android:id="@+id/page1" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginStart="72dp" android:orientation="vertical" android:gravity="bottom" android:visibility="invisible"
+        android:layout_marginStart="72dp" android:orientation="vertical" android:gravity="top" android:visibility="invisible"
         android:paddingStart="48dp" android:paddingEnd="48dp" android:paddingTop="20dp" android:paddingBottom="40dp"
         android:clipChildren="false" android:clipToPadding="false">
         <ImageView android:id="@+id/logo" android:layout_width="wrap_content" android:layout_height="wrap_content"
@@ -34,29 +34,35 @@
             android:maxWidth="620dp" android:textColor="#FFFFFF" android:textSize="44sp" android:textStyle="bold" android:letterSpacing="-0.02"
             android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false"
             android:shadowColor="#B3000000" android:shadowRadius="10" android:shadowDy="2"/>
+        <!-- 1.9.213 (demos «A · Película» / «B · Serie» elegidas por el usuario, estilo Disney+): etiquetas [TE] [IMDb] 8.5
+             [LATINO], una línea de datos, la sinopsis en 2 líneas, botones en mayúsculas y abajo las pestañas -->
         <TextView android:id="@+id/meta" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginTop="18dp" android:textColor="#FFFFFF" android:textSize="18sp" android:maxLines="1" android:includeFontPadding="false"
-            android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
+            android:layout_marginTop="20dp" android:textColor="#FFFFFF" android:textSize="17sp" android:maxLines="1" android:includeFontPadding="false"/>
         <TextView android:id="@+id/tags" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_marginTop="9dp" android:textColor="#D2D5DC" android:textSize="16sp" android:maxLines="1" android:includeFontPadding="false"
-            android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
+            android:layout_marginTop="12dp" android:textColor="#D6D8DD" android:textSize="16sp" android:maxLines="1" android:includeFontPadding="false"
+            android:shadowColor="#99000000" android:shadowRadius="6" android:shadowDy="1"/>
         <TextView android:id="@+id/overview" android:layout_width="560dp" android:layout_height="wrap_content"
-            android:layout_marginTop="14dp" android:textColor="#F4F4F6" android:textSize="17sp" android:lineSpacingMultiplier="1.3"
-            android:maxLines="3" android:ellipsize="end" android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
-        <TextView android:id="@+id/side" android:layout_width="560dp" android:layout_height="wrap_content"
-            android:layout_marginTop="10dp" android:textColor="@color/nv_muted" android:textSize="16sp" android:maxLines="1" android:ellipsize="end"
-            android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
+            android:layout_marginTop="14dp" android:textColor="#F4F4F6" android:textSize="18sp" android:lineSpacingMultiplier="1.28"
+            android:maxLines="2" android:ellipsize="end" android:shadowColor="#99000000" android:shadowRadius="6" android:shadowDy="1"/>
         <LinearLayout android:id="@+id/actions" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="22dp" android:clipChildren="false"/>
         <!-- Dónde quedó: barra de avance y cuánto falta -->
         <LinearLayout android:id="@+id/resumeBox" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"
             android:gravity="center_vertical" android:layout_marginTop="14dp" android:visibility="gone">
-            <FrameLayout android:layout_width="200dp" android:layout_height="5dp" android:background="#59FFFFFF">
-                <View android:id="@+id/resumeBar" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_accent2"/>
+            <FrameLayout android:layout_width="200dp" android:layout_height="4dp" android:background="#47FFFFFF">
+                <View android:id="@+id/resumeBar" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#FFFFFF"/>
             </FrameLayout>
             <TextView android:id="@+id/resume" android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:layout_marginStart="14dp" android:textColor="#E6E8EC" android:textSize="16sp" android:includeFontPadding="false"/>
         </LinearLayout>
+        <TextView android:id="@+id/side" android:layout_width="620dp" android:layout_height="wrap_content"
+            android:layout_marginTop="14dp" android:textColor="#C8C8CC" android:textSize="16sp" android:maxLines="1" android:ellipsize="end"
+            android:shadowColor="#99000000" android:shadowRadius="6" android:shadowDy="1"/>
+        <View android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"/>
+        <!-- Pestañas: EPISODIOS · SUGERENCIAS · DETALLES (películas: SUGERENCIAS · DETALLES). Abren el nivel 2 -->
+        <LinearLayout android:id="@+id/tabs" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:orientation="horizontal"/>
+        <View android:id="@+id/tabsLine" android:layout_width="match_parent" android:layout_height="1dp" android:background="#40FFFFFF"/>
     </LinearLayout>
 
     <!-- Nivel 2: episodios (series) o "También te puede gustar" (películas). En el nivel 1 se asoman sus tarjetas -->
@@ -75,6 +81,10 @@
         <androidx.recyclerview.widget.RecyclerView android:id="@+id/strip"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:clipToPadding="false"
             android:paddingStart="40dp" android:paddingEnd="40dp" android:paddingTop="14dp" android:paddingBottom="20dp" android:overScrollMode="never"/>
+        <!-- Pestaña DETALLES (la arma el código) -->
+        <LinearLayout android:id="@+id/detailsPanel" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:paddingStart="48dp" android:paddingEnd="48dp" android:paddingTop="14dp"
+            android:visibility="gone" android:focusable="true"/>
     </LinearLayout>
 
     <!-- Con el dedo (celular en modo TV): tocar lo que se asoma abajo pasa al nivel 2 (alto puesto en código) -->

@@ -55,6 +55,11 @@ class DetailActivity : FragmentActivity() {
     private var roomy = false     // pantalla alta (TV 16:9): caben más líneas y tarjetas más grandes
     private var level = 0         // 0 = portada, 1 = episodios / sugerencias
     private var hasPage2 = false
+    // 1.9.213: pestañas de la portada (EPISODIOS · SUGERENCIAS · DETALLES) y lo que muestra el nivel 2
+    private enum class Tab(val label: String) { EPISODES("EPISODIOS"), MORE("SUGERENCIAS"), DETAILS("DETALLES") }
+    private val tabViews = ArrayList<Pair<Tab, View>>()
+    private var tab = Tab.MORE
+    private var similar: List<Api.Item>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,12 +75,10 @@ class DetailActivity : FragmentActivity() {
         // Lo que se asoma abajo no se puede enfocar hasta bajar a él (si no, una tarjeta quedaba marcada sin estar elegida)
         page2.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         strip.isFocusable = false
-        // La portada deja abajo el lugar de lo que se asoma (título + parte de las tarjetas)
-        page1.setPadding(page1.paddingLeft, page1.paddingTop, page1.paddingRight, dp(peek() + 18))
-        findViewById<View>(R.id.peekCatcher).apply { layoutParams = layoutParams.apply { height = dp(peek()) } }
+        // 1.9.213: ya no se asoma nada abajo; en su lugar van las pestañas
+        page1.setPadding(page1.paddingLeft, page1.paddingTop, page1.paddingRight, dp(if (roomy) 40 else 26))
         strip.layoutManager = AnchorLayoutManager(this, LinearLayoutManager.HORIZONTAL)
         strip.itemAnimator = null
-        findViewById<View>(R.id.peekCatcher).setOnClickListener { go(1) }
         // Atrás desde los episodios vuelve a la portada; desde la portada, sale de la ficha
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (level == 1) go(0) else { isEnabled = false; onBackPressedDispatcher.onBackPressed() } }
@@ -131,20 +134,30 @@ class DetailActivity : FragmentActivity() {
         title.text = detail.title
         if (!roomy) { title.textSize = 38f; logo.maxHeight = dp(96); logo.maxWidth = dp(380) }
         CatalogUi.titleArt(logo, title, listOfNotNull(detail.logo, CatalogUi.logoOf(detail.id))) { !isFinishing }
-        findViewById<TextView>(R.id.meta).text = CatalogUi.meta(detail.type, detail.year, detail, sep = "    ·    ")
-        findViewById<TextView>(R.id.tags).text = CatalogUi.tags(detail.type, detail)
+        findViewById<TextView>(R.id.meta).text = CatalogUi.badges(detail)
+        findViewById<TextView>(R.id.tags).text = CatalogUi.factsLine(detail)
         findViewById<TextView>(R.id.overview).apply {
-            text = detail.overview ?: ""
             visibility = if (detail.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
-            maxLines = if (roomy) 3 else 2
+            SentenceFit.set(this, detail.overview ?: "") // 2 líneas, cortada en un punto (no a mitad de frase)
         }
-        // Reparto: una sola línea, y solo si la pantalla es alta (en la baja la portada queda más limpia sin ella)
+        // Debajo de los botones: quién la dirigió y el estudio (series: quién la creó)
         val side = findViewById<TextView>(R.id.side)
-        val cast = CatalogUi.credit("Reparto", detail.cast, 4)
-        if (cast == null || !roomy) side.visibility = View.GONE else side.text = cast
+        val who = if (detail.type == "series") CatalogUi.credit("Creación", detail.creators, 2) else CatalogUi.credit("Dirección", detail.directors, 2)
+        val credit = (who?.let { android.text.SpannableStringBuilder(it) } ?: android.text.SpannableStringBuilder()).apply {
+            if (detail.type != "series") detail.studio.firstOrNull()?.let { st ->
+                if (isNotEmpty()) append(" · ")
+                val a = length; append(st)
+                setSpan(android.text.style.ForegroundColorSpan(0xFFFFFFFF.toInt()), a, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        side.text = credit
+        side.visibility = if (credit.isEmpty() || (detail.type == "series" && cw() != null)) View.GONE else View.VISIBLE
 
         buildButtons(true)
-        if (isSeries) buildSeasons() else buildMore()
+        buildTabs()
+        disneySizes()
+        if (isSeries) buildSeasons()
+        loadSimilar()
     }
 
     // ---------- Botones de la portada ----------
@@ -157,11 +170,11 @@ class DetailActivity : FragmentActivity() {
         if (detail.type == "series") {
             val first = detail.seasons.firstOrNull()?.episodes?.firstOrNull()
             if (cw != null) pill("Continuar T${cw.optInt("season")}:E${cw.optInt("episode")}", R.drawable.ic_play) { PlayLauncher.playEpisode(this, detail, cw.optInt("season"), cw.optInt("episode"), pos) }
-            else if (first != null) pill("Reproducir", R.drawable.ic_play) { PlayLauncher.playEpisode(this, detail, first.season, first.episode) }
-            if (isSeries) pill("Episodios", 0) { go(1) }
+            else if (first != null) pill("Ver ahora", R.drawable.ic_play) { PlayLauncher.playEpisode(this, detail, first.season, first.episode) }
+            if (isSeries) pill("Episodios", 0) { openTab(Tab.EPISODES) }
         } else {
             if (cw != null) pill("Continuar", R.drawable.ic_play) { PlayLauncher.playMovie(this, detail, pos) }
-            pill(if (cw != null) "Desde el inicio" else "Reproducir", if (cw != null) 0 else R.drawable.ic_play) { PlayLauncher.playMovie(this, detail) }
+            pill(if (cw != null) "Desde el inicio" else "Ver ahora", if (cw != null) 0 else R.drawable.ic_play) { PlayLauncher.playMovie(this, detail) }
         }
         detail.trailer?.let { url -> pill("Tráiler", 0) { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_LONG).show() } } }
         // Dónde quedó: barra y cuánto falta, debajo de los botones
@@ -171,6 +184,7 @@ class DetailActivity : FragmentActivity() {
             findViewById<View>(R.id.resumeBar).apply { pivotX = 0f; scaleX = (pos / dur).toFloat().coerceIn(0.03f, 1f) }
             findViewById<TextView>(R.id.resume).text = CatalogUi.remaining(pos, dur) ?: ""
         }
+        if (tabViews.isNotEmpty()) disneySizes()
         if (hadFocus && level == 0) actions.getChildAt(0)?.requestFocus()
     }
 
@@ -178,11 +192,12 @@ class DetailActivity : FragmentActivity() {
     // tiene el foco (con el dedo, o mientras el foco está en otra parte), el principal: Reproducir / Continuar
     // (1.9.143: en la 1.9.142, sin foco, todos quedaban grises y la ficha se veía apagada). Los demás, vidrio gris.
     private fun pill(text: String, icon: Int, onClick: () -> Unit) {
-        val ic = if (icon != 0) ImageView(this).apply { setImageResource(icon); layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(6) } } else null
-        val label = TextView(this).apply { this.text = text; textSize = 19f; setTypeface(typeface, Typeface.BOLD); setTextColor(0xFFFFFFFF.toInt()); includeFontPadding = false }
+        // 1.9.213 (estilo Disney+): en mayúsculas con letras separadas, un poco más bajos
+        val ic = if (icon != 0) ImageView(this).apply { setImageResource(icon); layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) } } else null
+        val label = TextView(this).apply { this.text = text.uppercase(); textSize = 16f; letterSpacing = 0.12f; setTypeface(typeface, Typeface.BOLD); setTextColor(0xFFFFFFFF.toInt()); includeFontPadding = false }
         val b = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
-            setPadding(dp(if (ic != null) 24 else 30), 0, dp(32), 0)
+            setPadding(dp(if (ic != null) 26 else 30), 0, dp(30), 0)
             isClickable = true; isFocusable = true; contentDescription = text
             ic?.let { addView(it) }; addView(label)
             setOnClickListener { onClick() }
@@ -192,7 +207,7 @@ class DetailActivity : FragmentActivity() {
             b.animate().scaleX(if (h) 1.07f else 1f).scaleY(if (h) 1.07f else 1f).setDuration(120).start()
             actions.post { paintButtons() }
         }
-        actions.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(52)).apply { marginEnd = dp(14) })
+        actions.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(14) })
         paintButtons()
     }
 
@@ -247,23 +262,159 @@ class DetailActivity : FragmentActivity() {
         if (focused >= 0) strip.post { strip.findViewHolderForAdapterPosition(focused)?.itemView?.requestFocus() }
     }
 
-    // ---------- Nivel 2: "También te puede gustar" (películas), del inicio ya bajado: no pide nada ----------
-    private fun buildMore() {
-        lifecycleScope.launch {
-            // Del inicio ya bajado; si todavía no se abrió el Catálogo (ficha abierta desde la Búsqueda), se pide una vez
-            // (la misma petición del Catálogo, que después ya queda guardada para él)
-            val home = Api.homeCached(this@DetailActivity) ?: runCatching { Api.home(20, this@DetailActivity) }.getOrNull()
-            val items = CatalogUi.similar(home.orEmpty(), detail.id, detail.type, 18)
-            if (items.isEmpty()) { page1.setPadding(page1.paddingLeft, page1.paddingTop, page1.paddingRight, dp(48)); return@launch }
-            findViewById<TextView>(R.id.sectionTitle).text = "También te puede gustar"
-            findViewById<View>(R.id.seasonScroll).visibility = View.INVISIBLE
-            strip.adapter = TvCardsAdapter(items.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }, onFocus = {}, onClick = { c ->
-                if (level == 0) go(1)
-                else startActivity(android.content.Intent(this@DetailActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id)
-                    .putExtra(TvSidebar.EXTRA_FROM, intent.getStringExtra(TvSidebar.EXTRA_FROM)))
-            }, tall = if (roomy) 240 else 200)
-            showPage2()
+    // ---------- Medidas de Disney+ (1.9.213, pedido del usuario con fotos de la ficha de Disney+: «no se parece en
+    // nada») ----------
+    // Todo medido en sus fotos (alto 751) y llevado al alto real de esta pantalla: el logo arranca al 20 % del alto y
+    // mide un 18 %, las etiquetas, los datos y la sinopsis son chicos, los botones bajos y las pestañas van al final
+    // con una raya fina de lado a lado. Mínimos de letra para que se lea de lejos.
+    private fun u(px: Float) = px * resources.displayMetrics.heightPixels / resources.displayMetrics.density / 751f
+    private fun sp(px: Float, min: Float) = maxOf(u(px), min)
+    private fun disneySizes() {
+        val wDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
+        page1.setPadding(dp(u(36f).toInt()), dp(u(150f).toInt()), dp(48), dp(u(36f).toInt()))
+        findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f).toInt()); maxWidth = dp(u(300f).toInt()) }
+        findViewById<TextView>(R.id.title).textSize = sp(44f, 22f)
+        findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt()) }
+        findViewById<TextView>(R.id.tags).apply { textSize = sp(15f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(10f).toInt()) }
+        findViewById<TextView>(R.id.overview).apply {
+            textSize = sp(19f, 15f); setLineSpacing(0f, 1.25f)
+            layoutParams = layoutParams.apply { width = dp(minOf(u(560f), wDp * 0.5f).toInt()) }
+            (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(20f).toInt())
         }
+        (actions.layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt())
+        for (i in 0 until actions.childCount) actions.getChildAt(i).let { b ->
+            b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { height = dp(u(50f).toInt()); marginEnd = dp(u(16f).toInt()) }
+            b.setPadding(dp(u(30f).toInt()), 0, dp(u(30f).toInt()), 0)
+            ((b.tag as? Pill)?.label)?.textSize = sp(14f, 12f)
+            (b.tag as? Pill)?.icon?.layoutParams = LinearLayout.LayoutParams(dp(u(16f).toInt()), dp(u(16f).toInt())).apply { marginEnd = dp(u(12f).toInt()) }
+        }
+        findViewById<TextView>(R.id.side).apply { textSize = sp(15f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(14f).toInt()) }
+        findViewById<TextView>(R.id.resume).textSize = sp(15f, 13f)
+        for ((_, v) in tabViews) (v as TextView).apply {
+            textSize = sp(15f, 13f); setPadding(0, 0, 0, dp(u(16f).toInt()))
+            (layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp(u(40f).toInt())
+        }
+    }
+
+    // ---------- Pestañas (1.9.213) ----------
+    private fun buildTabs() {
+        val box = findViewById<LinearLayout>(R.id.tabs); box.removeAllViews(); tabViews.clear()
+        val list = (if (isSeries) listOf(Tab.EPISODES) else emptyList()) + listOf(Tab.MORE, Tab.DETAILS)
+        tab = list.first()
+        for (t in list) {
+            // Texto con la raya debajo dibujada en su fondo (así la raya mide lo mismo que la palabra)
+            val v = TextView(this).apply {
+                text = t.label; textSize = 16f; letterSpacing = 0.14f; setTypeface(typeface, Typeface.BOLD); includeFontPadding = false
+                setPadding(0, dp(6), 0, dp(14)); background = TabLine(dp(3).toFloat())
+                isFocusable = true; isClickable = true; contentDescription = t.label
+                setOnClickListener { openTab(t) }
+                setOnFocusChangeListener { _, _ -> paintTabs() }
+            }
+            tabViews += t to v
+            box.addView(v, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(40) })
+        }
+        paintTabs()
+        hasPage2 = true
+        showPage2()
+    }
+
+    // La pestaña enfocada (o, sin foco en las pestañas, la elegida) va en blanco y subrayada; las demás en gris
+    private fun paintTabs() {
+        val focused = tabViews.firstOrNull { it.second.isFocused }?.first
+        for ((t, v) in tabViews) {
+            val on = if (focused != null) t == focused else t == tab
+            (v as TextView).setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFA8A8AE.toInt())
+            (v.background as TabLine).on = on
+            v.invalidate()
+        }
+    }
+
+    // La raya blanca de la pestaña marcada
+    private class TabLine(val h: Float) : android.graphics.drawable.Drawable() {
+        var on = false
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
+        override fun draw(c: android.graphics.Canvas) { if (on) bounds.let { c.drawRoundRect(it.left.toFloat(), it.bottom - h, it.right.toFloat(), it.bottom.toFloat(), h / 2, h / 2, p) } }
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+        @Deprecated("") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
+    private fun tabView(t: Tab) = tabViews.firstOrNull { it.first == t }?.second
+
+    private fun openTab(t: Tab) {
+        tab = t; paintTabs()
+        val title = findViewById<TextView>(R.id.sectionTitle)
+        val seasons = findViewById<View>(R.id.seasonScroll)
+        val panel = findViewById<LinearLayout>(R.id.detailsPanel)
+        when (t) {
+            Tab.EPISODES -> {
+                title.text = "Episodios"; seasons.visibility = if (detail.seasons.size > 1) View.VISIBLE else View.INVISIBLE
+                strip.visibility = View.VISIBLE; panel.visibility = View.GONE
+                season?.let { showSeason(it, true) }
+            }
+            Tab.MORE -> {
+                title.text = "También te puede gustar"; seasons.visibility = View.INVISIBLE; panel.visibility = View.GONE
+                val items = similar.orEmpty()
+                strip.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
+                if (items.isEmpty()) { title.text = "Sin sugerencias por ahora"; panel.visibility = View.GONE }
+                strip.adapter = TvCardsAdapter(items.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }, onFocus = {}, onClick = { c ->
+                    startActivity(android.content.Intent(this@DetailActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id)
+                        .putExtra(TvSidebar.EXTRA_FROM, intent.getStringExtra(TvSidebar.EXTRA_FROM)))
+                }, tall = if (roomy) 240 else 200)
+            }
+            Tab.DETAILS -> {
+                title.text = "Detalles"; seasons.visibility = View.INVISIBLE; strip.visibility = View.GONE
+                buildDetailsPanel(panel); panel.visibility = View.VISIBLE
+            }
+        }
+        page2.post { go(1, force = true) }
+    }
+
+    // «También te puede gustar», del inicio ya bajado (0 peticiones; si aún no se abrió el Catálogo, se pide una vez)
+    private fun loadSimilar() {
+        lifecycleScope.launch {
+            val home = Api.homeCached(this@DetailActivity) ?: runCatching { Api.home(20, this@DetailActivity) }.getOrNull()
+            similar = CatalogUi.similar(home.orEmpty(), detail.id, detail.type, 18)
+        }
+    }
+
+    // Pestaña DETALLES: a la izquierda la sinopsis entera y para qué público es; a la derecha la ficha técnica
+    private fun buildDetailsPanel(panel: LinearLayout) {
+        panel.removeAllViews()
+        fun tv(t: CharSequence, sp: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
+            text = t; textSize = sp; setTextColor(color); if (bold) setTypeface(typeface, Typeface.BOLD); setLineSpacing(0f, 1.25f)
+        }
+        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        left.addView(tv(detail.title, 26f, 0xFFFFFFFF.toInt(), bold = true))
+        detail.overview?.let { left.addView(tv(it, 17f, 0xFFE6E6EA.toInt()).apply { maxLines = if (roomy) 7 else 5; ellipsize = android.text.TextUtils.TruncateAt.END },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }) }
+        detail.age?.let { a ->
+            val sb = android.text.SpannableStringBuilder(a)
+            sb.setSpan(BadgeSpan(a, fill = 0xFFFFFFFF.toInt(), ink = 0xFF0B0B0D.toInt()), 0, a.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.append("\u2002\u2002").append(CatalogUi.ageText(a) ?: "")
+            left.addView(tv(sb, 17f, 0xFFD6D8DD.toInt()), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
+        }
+        panel.addView(left, LinearLayout.LayoutParams(0, -2, 1.25f).apply { marginEnd = dp(40) })
+        val rows = listOfNotNull(
+            (if (detail.type == "series") "Creación" else "Dirección").let { k -> (if (detail.type == "series") detail.creators else detail.directors).takeIf { it.isNotEmpty() }?.let { k to it.take(3).joinToString(", ") } },
+            detail.cast.takeIf { it.isNotEmpty() }?.let { "Reparto" to it.take(4).joinToString(", ") },
+            detail.studio.takeIf { it.isNotEmpty() }?.let { (if (detail.type == "series") "Canal" else "Estudio") to it.joinToString(", ") },
+            CatalogUi.date(detail.released)?.let { "Estreno" to it },
+            if (detail.type == "series") detail.seasons.size.takeIf { it > 0 }?.let { n -> "Temporadas" to (if (n == 1) "1" else "$n") + (detail.episodeCount?.let { " · $it episodios" } ?: "") }
+            else detail.runtime?.let { "Duración" to CatalogUi.runtime(it) },
+            detail.status?.let { "Estado" to it },
+            detail.countries.takeIf { it.isNotEmpty() }?.let { "País" to it.joinToString(", ") },
+            detail.language?.let { l -> "Idioma original" to l + (detail.originalTitle?.takeIf { it != detail.title }?.let { " · $it" } ?: "") },
+            "Audio" to "Español (Latinoamérica)",
+        )
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for ((k, v) in rows) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            r.addView(tv(k, 16f, 0xFFA8A8AE.toInt()), LinearLayout.LayoutParams(dp(150), -2))
+            r.addView(tv(v, 16f, 0xFFF2F2F4.toInt()).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(0, -2, 1f))
+            grid.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+        panel.addView(grid, LinearLayout.LayoutParams(0, -2, 1f))
     }
 
     // ---------- Los dos niveles ----------
@@ -273,29 +424,34 @@ class DetailActivity : FragmentActivity() {
         page2.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         val root = findViewById<View>(R.id.detailRoot)
         root.post {
-            if (level == 0) page2.translationY = (root.height - dp(peek())).toFloat()
+            if (level == 0) page2.translationY = root.height.toFloat() // 1.9.213: abajo, fuera de la pantalla (se abre con las pestañas)
             page2.visibility = View.VISIBLE
-            findViewById<View>(R.id.peekCatcher).visibility = if (level == 0) View.VISIBLE else View.GONE
         }
     }
 
-    private fun go(to: Int) {
-        if (!hasPage2 || to == level) return
+    private fun go(to: Int, force: Boolean = false) {
+        if (!hasPage2 || (to == level && !force)) return
         level = to
         val root = findViewById<View>(R.id.detailRoot)
         val (show, hide) = if (to == 1) page2 to page1 else page1 to page2
         // Primero se deja enfocar el nivel al que se va y se lleva el foco; después se cierra el que se deja
         show.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-        if (to == 1) stripFocusTarget()?.requestFocus() else actions.getChildAt(0)?.requestFocus()
+        if (to == 1) level2Target()?.requestFocus() else (tabView(tab) ?: actions.getChildAt(0))?.requestFocus()
         hide.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         page1.animate().translationY(if (to == 1) -root.height * 0.22f else 0f).alpha(if (to == 1) 0f else 1f).setDuration(SLIDE_MS).setInterpolator(EASE).start()
         // En el nivel 2, el bloque (temporadas + tarjetas) queda centrado en el alto de la pantalla
         val content = (0 until page2.childCount).sumOf { page2.getChildAt(it).height }
         val top = ((root.height - content) / 2).coerceAtLeast(dp(24)).toFloat()
-        page2.animate().translationY(if (to == 1) top else (root.height - dp(peek())).toFloat()).setDuration(SLIDE_MS).setInterpolator(EASE).start()
+        page2.post {
+            val h = (0 until page2.childCount).sumOf { page2.getChildAt(it).let { c -> if (c.visibility == View.GONE) 0 else c.height } }
+            val t = ((root.height - h) / 2).coerceAtLeast(dp(24)).toFloat()
+            page2.animate().translationY(if (level == 1) t else root.height.toFloat()).setDuration(SLIDE_MS).setInterpolator(EASE).start()
+        }
         findViewById<View>(R.id.dim).animate().alpha(if (to == 1) 0.78f else 0f).setDuration(SLIDE_MS).start()
-        findViewById<View>(R.id.peekCatcher).visibility = if (to == 1) View.GONE else View.VISIBLE
     }
+
+    // A dónde va el foco en el nivel 2: el episodio/tarjeta, o el panel de detalles
+    private fun level2Target(): View? = if (tab == Tab.DETAILS) findViewById(R.id.detailsPanel) else stripFocusTarget() ?: findViewById(R.id.detailsPanel)
 
     // A dónde va el foco al bajar: la primera tarjeta que se ve entera (la fila ya está puesta en el episodio en que se quedó)
     private fun stripFocusTarget(): View? {
@@ -314,11 +470,17 @@ class DetailActivity : FragmentActivity() {
             val f = window.decorView.findFocus()
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (level == 0 && inside(f, actions)) { go(1); return true }
+                    // 1.9.213: de los botones a las pestañas; de una pestaña, se abre
+                    if (level == 0 && inside(f, actions)) { (tabView(tab) ?: tabViews.firstOrNull()?.second)?.requestFocus(); return true }
+                    if (level == 0 && tabViews.any { it.second === f }) { openTab(tabViews.first { it.second === f }.first); return true }
+                    if (level == 1 && f?.id == R.id.detailsPanel) return true
                     if (level == 1 && f in chips) { stripFocusTarget()?.requestFocus(); return true }
                     if (level == 1 && inside(f, strip)) return true // no hay nada más abajo
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (level == 0 && tabViews.any { it.second === f }) { actions.getChildAt(0)?.requestFocus(); return true }
+                    if (level == 1 && f?.id == R.id.detailsPanel) { go(0); return true }
+                    if (level == 1 && inside(f, strip) && tab != Tab.EPISODES) { go(0); return true }
                     if (level == 1 && inside(f, strip)) {
                         val chip = chips.firstOrNull { it.isSelected }?.takeIf { chips.size > 1 }
                         if (chip != null) chip.requestFocus() else go(0)
@@ -378,8 +540,6 @@ class DetailActivity : FragmentActivity() {
         override fun getItemCount() = list.size
     }
 
-    // Cuánto se asoma el nivel 2 debajo de la portada (dp): su título y la parte de arriba de las tarjetas
-    private fun peek() = if (roomy) 150 else 112
 
     private companion object {
         const val SLIDE_MS = 280L

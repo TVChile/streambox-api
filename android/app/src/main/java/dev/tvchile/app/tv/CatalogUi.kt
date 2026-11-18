@@ -80,6 +80,55 @@ object CatalogUi {
         return out
     }
 
+    // ---------- Ficha 1.9.213 (demos «A · Película» y «B · Serie» elegidas por el usuario, estilo Disney+) ----------
+
+    /** Etiquetas de la ficha: [TE] [IMDb] 8.5 [LATINO]. Solo lo seguro (la calidad y el sonido dependen de la fuente). */
+    fun badges(d: Api.Details): CharSequence {
+        val out = SpannableStringBuilder()
+        fun gap() { if (out.isNotEmpty()) out.append("\u2002") }
+        fun badge(text: String, span: Any) { gap(); val a = out.length; out.append(text); out.setSpan(span, a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        d.age?.let { badge(it, BadgeSpan(it, fill = 0xFFFFFFFF.toInt(), ink = 0xFF0B0B0D.toInt())) }
+        d.rating?.let {
+            badge("IMDb", ImdbBadgeSpan())
+            val b = out.length
+            out.append("\u2009\u2009${"%.1f".format(it)}")
+            out.setSpan(ForegroundColorSpan(0xFFFFFFFF.toInt()), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.setSpan(StyleSpan(Typeface.BOLD), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        badge("LATINO", BadgeSpan("LATINO", fill = 0, ink = 0xFFF2F2F4.toInt(), stroke = 0x8CFFFFFF.toInt()))
+        return out
+    }
+
+    /** Línea de datos: «1994 · 1 h 29 min · Animación, Familia, Drama» (series: «2008 · 5 temporadas · Drama, Crimen · AMC»). */
+    fun factsLine(d: Api.Details): CharSequence {
+        val parts = ArrayList<String>()
+        d.year?.let { parts += it.toString() }
+        if (d.type == "series") { val n = d.seasons.size; if (n > 0) parts += if (n == 1) "1 temporada" else "$n temporadas" }
+        else d.runtime?.let { parts += runtime(it) }
+        if (d.genres.isNotEmpty()) parts += d.genres.take(3).joinToString(", ")
+        val out = SpannableStringBuilder(parts.joinToString(" · "))
+        if (d.type == "series") d.studio.firstOrNull()?.let { st ->
+            out.append(" · "); val a = out.length; out.append(st)
+            out.setSpan(ForegroundColorSpan(0xFFFFFFFF.toInt()), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.setSpan(StyleSpan(Typeface.BOLD), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        return out
+    }
+
+    /** «TE» → «Apto para todo público»; «+13» → «Para mayores de 13 años». */
+    fun ageText(age: String?): String? = when {
+        age == null -> null
+        age == "TE" -> "Apto para todo público"
+        else -> age.filter { it.isDigit() }.takeIf { it.isNotEmpty() }?.let { "Para mayores de $it años" }
+    }
+
+    /** «15 de junio de 1994» */
+    fun date(iso: String?): String? = iso?.let {
+        val m = Regex("^(\\d{4})-(\\d{2})-(\\d{2})").find(it) ?: return null
+        val meses = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+        "${m.groupValues[3].toInt()} de ${meses[m.groupValues[2].toInt() - 1]} de ${m.groupValues[1]}"
+    }
+
     /** Segunda línea: Película  •  Ciencia ficción  •  Misterio  •  Acción */
     fun tags(type: String, d: Api.Details?, genres: Int = 3): String =
         (listOf(kind(type)) + (d?.genres?.take(genres) ?: emptyList())).joinToString("   •   ")
@@ -160,6 +209,33 @@ class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
         val rect = android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2)
         canvas.drawRoundRect(rect, r, r, bg)
         canvas.drawText("IMDb", x + padX(paint), cy + capH(tp) / 2, tp)
+    }
+}
+
+// Etiqueta de texto de la ficha (1.9.213): [TE] blanca con letra negra, [LATINO] con borde fino. Sin sombra.
+class BadgeSpan(private val label: String, private val fill: Int, private val ink: Int, private val stroke: Int = 0) : android.text.style.ReplacementSpan() {
+    private fun tp(p: android.graphics.Paint) = android.graphics.Paint(p).apply {
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = p.textSize * 0.72f; color = ink; letterSpacing = 0.04f
+        clearShadowLayer()
+    }
+    private fun padX(p: android.graphics.Paint) = p.textSize * 0.28f
+    private fun capH(p: android.graphics.Paint): Float { val r = android.graphics.Rect(); p.getTextBounds("H", 0, 1, r); return r.height().toFloat() }
+    override fun getSize(paint: android.graphics.Paint, text: CharSequence?, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int =
+        (tp(paint).measureText(label) + 2 * padX(paint)).roundToInt()
+    override fun draw(canvas: android.graphics.Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: android.graphics.Paint) {
+        val t = tp(paint)
+        val w = t.measureText(label) + 2 * padX(paint)
+        val cy = y - capH(paint) / 2
+        val h = capH(paint) * 1.75f
+        val r = paint.textSize * 0.14f
+        val rect = android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2)
+        if (fill != 0) canvas.drawRoundRect(rect, r, r, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = fill })
+        if (stroke != 0) {
+            val sw = paint.textSize * 0.07f
+            rect.inset(sw / 2, sw / 2)
+            canvas.drawRoundRect(rect, r, r, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = stroke; style = android.graphics.Paint.Style.STROKE; strokeWidth = sw })
+        }
+        canvas.drawText(label, x + padX(paint), cy + capH(t) / 2, t)
     }
 }
 

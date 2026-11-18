@@ -29,7 +29,7 @@ object PauseScreen {
      * La primera frase del resumen (pedido del usuario: «¿existe una descripción corta?» → «sí, agrégala»): corta en
      * el primer fin de oración (no en «Sr.», «Dr.», «2.5»). Si la frase pasa de 220 letras, no se muestra nada.
      */
-    private val BREAK = Regex(",|\\s(?=(?:mientras|cuando|pero|aunque|porque|donde|hasta|tras|y|e|o|que)\\s)", RegexOption.IGNORE_CASE)
+    private val BREAK = Regex(",|\\s(?=(?:mientras|cuando|pero|aunque|porque|donde|hasta|tras|para|con|y|e|o|que)\\s)", RegexOption.IGNORE_CASE)
 
     /** La frase cortada en el último punto natural antes de `visibleEnd` (coma o antes de una conjunción), con punto final. */
     fun shorten(s: String, visibleEnd: Int): String? {

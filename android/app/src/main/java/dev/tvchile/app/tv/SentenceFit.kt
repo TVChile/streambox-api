@@ -32,6 +32,8 @@ object SentenceFit {
         val ell = l.getEllipsisCount(line)
         val visibleEnd = if (ell > 0) l.getLineStart(line) + l.getEllipsisStart(line) else l.getLineEnd(line)
         if (ell == 0 && l.lineCount <= tv.maxLines) return // cabe entero
-        cut(full, visibleEnd)?.let { tv.text = it }
+        // 1.9.213: si ningún punto cabe, se corta en una coma o antes de «mientras/cuando/pero/y…» con punto final
+        // (como la pantalla de pausa); solo si tampoco hay dónde, queda el «…» de siempre
+        (cut(full, visibleEnd) ?: dev.tvchile.app.PauseScreen.shorten(full, visibleEnd))?.let { tv.text = it }
     }
 }

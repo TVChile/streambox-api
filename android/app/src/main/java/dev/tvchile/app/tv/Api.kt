@@ -72,6 +72,10 @@ object Api {
         val genres: List<String>, val rating: Double?, val runtime: Int?,
         val cast: List<String>, val trailer: String?, val seasons: List<Season>,
         val directors: List<String> = emptyList(),
+        // 1.9.213 (pedido del usuario: «más info, como apto para qué público, datos de la película»): de la API (TMDB)
+        val age: String? = null, val studio: List<String> = emptyList(), val countries: List<String> = emptyList(),
+        val language: String? = null, val originalTitle: String? = null, val released: String? = null,
+        val creators: List<String> = emptyList(), val status: String? = null, val episodeCount: Int? = null,
     )
 
     // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
@@ -341,6 +345,8 @@ object Api {
             Regex("\\d+").find(o.optString("runtime"))?.value?.toIntOrNull()?.takeIf { it > 0 },
             list("cast"),
             text(o, "trailer"), seasons, list("directors"),
+            text(o, "age"), list("studio"), list("countries"), text(o, "language"), text(o, "originalTitle"),
+            text(o, "released"), list("creators"), text(o, "status"), o.optInt("episodes").takeIf { it > 0 },
         ).also { d -> synchronized(detailsMem) { detailsMem["$type:$id"] = System.currentTimeMillis() to d } }
     }
 
