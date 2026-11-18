@@ -111,9 +111,17 @@ class DetailActivity : FragmentActivity() {
     private var backFailed = false
 
     private fun showBackdrop(url: String) {
+        // 1.9.214: si es el mismo fondo que estaba en la portada del Catálogo, se pone ya (0 ms); Glide igual sigue
+        // (lo encuentra en memoria) para que el resto funcione como siempre
+        val iv = findViewById<ImageView>(R.id.backdrop)
+        CatalogUi.handBack(url)?.let { iv.setImageBitmap(it) }
+        val handed = iv.drawable != null
         // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
         Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
-            .transition(DrawableTransitionOptions.withCrossFade(250))
+            .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL) // queda ya achicado en el disco: la próxima vez sale al instante
+            .apply { if (handed) placeholder(iv.drawable) else transition(DrawableTransitionOptions.withCrossFade(180)) }
+            // Mientras llega la grande, una chica (480 px) desde el disco: aparece casi al instante
+            .thumbnail(Glide.with(this).load(CatalogUi.sized(url)).override(480, 270).centerCrop())
             .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
                 override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, isFirstResource: Boolean): Boolean {
                     backFailed = true
@@ -451,7 +459,10 @@ class DetailActivity : FragmentActivity() {
                 val items = similar.orEmpty()
                 strip.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
                 if (items.isEmpty()) { title.text = "Sin sugerencias por ahora"; panel.visibility = View.GONE }
-                strip.adapter = TvCardsAdapter(items.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }, onFocus = {}, onClick = { c ->
+                strip.adapter = TvCardsAdapter(items.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }, onFocus = { c ->
+                    // 1.9.214: el fondo de la sugerencia enfocada se deja bajado (al abrirla sale al instante)
+                    strip.removeCallbacks(null); strip.postDelayed({ if (!isFinishing) CatalogUi.preloadBack(this@DetailActivity, c.id) }, 500)
+                }, onClick = { c ->
                     startActivity(android.content.Intent(this@DetailActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id)
                         .putExtra(TvSidebar.EXTRA_FROM, intent.getStringExtra(TvSidebar.EXTRA_FROM)))
                 }, tall = if (roomy) 276 else 232) // carátulas un poco más grandes (pedido del usuario)

@@ -32,6 +32,19 @@ object CatalogUi {
     const val BACK_W = 1280
     const val BACK_H = 720
 
+    // ---------- Fondo al instante (1.9.214, pedido del usuario: «que la imagen de background cargue al instante») ----
+    // El último fondo que se vio en la portada del Catálogo queda a mano: al abrir esa ficha se pone en el mismo cuadro
+    // (sin esperar a Glide). Uno solo (~3,7 MB): no suma memoria, es la misma imagen que ya estaba en pantalla.
+    @Volatile var lastBack: Pair<String, android.graphics.Bitmap>? = null
+    fun handBack(url: String?): android.graphics.Bitmap? = lastBack?.takeIf { it.first == url && !it.second.isRecycled }?.second
+
+    /** Deja bajado (al disco, ya del tamaño de la ficha) el fondo de un título: al abrirlo sale de ahí al instante. */
+    fun preloadBack(ctx: android.content.Context, id: String) {
+        val u = backdropOf(id) ?: return
+        Glide.with(ctx.applicationContext).load(sized(u)).override(BACK_W, BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
+            .centerCrop().diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).preload(BACK_W, BACK_H)
+    }
+
     fun backdropOf(id: String): String? = if (isImdb(id)) "https://images.metahub.space/background/medium/$id/img" else null
 
     /** El mismo póster en más calidad, para la portada grande del celular (780 px de ancho). */
@@ -320,12 +333,14 @@ class Crossfade(private val a: ImageView, private val b: ImageView, private val 
         failed = false
         if (url == null) { front.animate().alpha(0f).setDuration(ms).start(); return }
         val back = if (front === a) b else a
-        Glide.with(back).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop().listener(object : RequestListener<Drawable> {
+        Glide.with(back).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
+            .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).listener(object : RequestListener<Drawable> {
             override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
                 if (current == url) { failed = true; front.post { front.animate().alpha(0f).setDuration(ms).start() } }
                 return false
             }
             override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
+                (resource as? android.graphics.drawable.BitmapDrawable)?.bitmap?.let { CatalogUi.lastBack = url to it }
                 back.post {
                     if (current != url) return@post
                     back.animate().alpha(1f).setDuration(ms).start()

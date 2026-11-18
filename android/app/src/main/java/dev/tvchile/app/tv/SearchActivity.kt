@@ -67,6 +67,8 @@ class SearchActivity : FragmentActivity() {
             // 1.9.193: foco quieto 1,2 s en un resultado → su video se prepara de fondo (al abrirlo parte antes)
             prepUi.removeCallbacksAndMessages(null)
             prepUi.postDelayed({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, 1200)
+            // 1.9.214: su fondo se deja bajado a los 0,5 s (al abrir la ficha sale al instante)
+            prepUi.postDelayed({ if (!isFinishing && !c.id.startsWith("?")) CatalogUi.preloadBack(this, c.id) }, 500)
         }, onClick = { c ->
             // 1.9.195: un resultado de una fuente aún sin identificar se identifica al abrirlo
             if (c.id.startsWith("?")) lifecycleScope.launch {
