@@ -155,7 +155,17 @@ class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
         val cy = y - cap / 2 // centro de las mayúsculas del texto de al lado
         val h = cap * 1.62f
         val r = paint.textSize * 0.12f
-        canvas.drawRoundRect(android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2), r, r, bg)
+        val rect = android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2)
+        // Sombra suave debajo (pedido del usuario: «sin sombra se ve feo»), como el texto de al lado
+        // (capas con poca opacidad, más anchas cada vez: se ve igual en todos los equipos y sin trabajo extra)
+        val sh = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val step = paint.textSize * 0.06f
+        for (k in 5 downTo 1) {
+            sh.color = (0x26 shl 24)
+            val e = step * k
+            canvas.drawRoundRect(android.graphics.RectF(rect.left - e, rect.top - e + step * 1.5f, rect.right + e, rect.bottom + e + step * 1.5f), r + e, r + e, sh)
+        }
+        canvas.drawRoundRect(rect, r, r, bg)
         canvas.drawText("IMDb", x + padX(paint), cy + capH(tp) / 2, tp)
     }
 }
