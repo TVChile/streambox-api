@@ -74,12 +74,12 @@ object PauseScreen {
             setShadowLayer(dp(3).toFloat(), 0f, 0f, Color.argb(140, 0, 0, 0)); setLineSpacing(0f, 1.2f)
         }
         fun lp(bottom: Float) = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(bottom) }
-        col.addView(text("ESTÁS VIENDO", 12f, Color.parseColor("#A8A8AE"), bold = true).apply { letterSpacing = 0.14f }, lp(12f))
+        // Sin «Estás viendo» (pedido del usuario): el logo es el protagonista
         if (info.logo != null) col.addView(ImageView(a).apply {
             setImageBitmap(runCatching { dev.tvchile.app.tv.trimTransparent(info.logo) }.getOrDefault(info.logo))
             adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_START
-            maxHeight = px(84f); maxWidth = px(330f) // lo más grande (pedido del usuario)
-        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = px(18f) })
+            maxHeight = px(120f); maxWidth = px(400f) // el protagonista (pedido del usuario)
+        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = px(22f) })
         else col.addView(text(info.name, 26f, Color.WHITE, bold = true, lines = 2), lp(14f))
         // «T1:E2 Nombre» → «TEMPORADA 1 · EPISODIO 2» en blanco suave (el azul no le gustó al usuario) + el nombre en 2 líneas como mucho
         val m = info.episode?.let { Regex("""^T(\d+):E(\d+)\s*(.*)$""").find(it.trim()) }
