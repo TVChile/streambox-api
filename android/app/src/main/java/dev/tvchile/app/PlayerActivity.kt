@@ -224,6 +224,11 @@ class PlayerActivity : ComponentActivity() {
     private var nextDismissed = false // se cerró el aviso del siguiente (quiere ver los créditos)
     private var countdown = 0
     private val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
+    // 1.9.209 (pedido del usuario 18-11): los textos que delatan la fuente o el servidor («Fuente: …», «Probando otro
+    // servidor…», «Buscando en GnulaHD…», las personas de un torrent…) solo salen con Configuración → Modo prueba →
+    // «Mostrar fuentes y servidores». Sin eso, la pantalla de carga queda limpia (solo el logo o el círculo)
+    private val showSources get() = prefs.getBoolean("testMode", false) && prefs.getBoolean("showSources", false)
+    private fun dbg(text: String, normal: String = "") = if (showSources) text else normal
     // Permiso para mostrar el aviso de la descarga (Android 13+); si lo niegan, la descarga igual funciona
     private val askNotif = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -256,7 +261,7 @@ class PlayerActivity : ComponentActivity() {
         override fun run() {
             updateProgress()
             // Torrent cargando: cuánta gente y a qué velocidad (para que se vea que avanza)
-            if (link?.torrent != null && player?.playbackState == Player.STATE_BUFFERING) Torrent.statusText()?.let { showStatus(it) }
+            if (link?.torrent != null && player?.playbackState == Player.STATE_BUFFERING) Torrent.statusText()?.takeIf { showSources }?.let { showStatus(it) }
             ui.postDelayed(this, 500)
         }
     }
@@ -368,7 +373,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun load() {
         failed = false
-        showStatus(if (netFails > 0) "Reconectando…" else if (attempt == 0) "" else "Probando otro servidor…")
+        showStatus(if (netFails > 0) "Reconectando…" else if (attempt == 0) "" else dbg("Probando otro servidor…"))
         lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { fetchLink() } }
             result.onSuccess { l -> netFails = 0; apiRetries = 0; if (l != null) play(l) else next() }
@@ -390,7 +395,7 @@ class PlayerActivity : ComponentActivity() {
                         if (!isFinishing) load()
                     } else {
                         netFails = 0
-                        fail(if (e is IOException) "Sin conexión a internet. Pulsa OK para reintentar." else e.message ?: "No se pudo reproducir")
+                        fail(if (e is IOException) "Sin conexión a internet. Pulsa OK para reintentar." else if (showSources) e.message ?: "No se pudo reproducir" else "No se pudo reproducir este título")
                     }
                 }
         }
@@ -565,7 +570,7 @@ class PlayerActivity : ComponentActivity() {
         // VidRift: m3u8 con audio dual (latino + inglés), sacado desde el teléfono. Sin latino: la siguiente opción
         r.optJSONObject("vidrift")?.let { vr ->
             extractFailed = false
-            ui.post { showStatus("Buscando en VidRift (latino + inglés)…") }
+            ui.post { showStatus(dbg("Buscando en VidRift (latino + inglés)…")) }
             val v = try {
                 VidRift.resolve(vr)
             } catch (e: VidRift.NotFound) {
@@ -583,7 +588,7 @@ class PlayerActivity : ComponentActivity() {
         // GnulaHD: se busca y se saca el enlace aquí, desde la casa (a los servidores GnulaHD no les muestra el sitio)
         r.optJSONObject("gnula")?.let { gn ->
             extractFailed = false
-            ui.post { showStatus("Buscando en GnulaHD (latino)…") }
+            ui.post { showStatus(dbg("Buscando en GnulaHD (latino)…")) }
             val v = try {
                 Gnula.resolve(gn)
             } catch (e: Gnula.NotFound) {
@@ -1122,7 +1127,7 @@ class PlayerActivity : ComponentActivity() {
                         link?.nuve?.let { Nuve.recovered(prefs, it) }
                         // Al empezar a verse: de qué fuente sale (una vez por enlace; no en los canales en vivo)
                         if (!sourceShown) {
-                            sourceShown = true; source?.let { toast("Fuente: $it") }
+                            sourceShown = true; source?.takeIf { showSources }?.let { toast("Fuente: $it") }
                             // Se recuerda la fuente que funcionó: la próxima vez de este título va directo a ella
                             if (!req.optBoolean("live")) SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId)
                             if (!req.optBoolean("live")) reportSeen(sourceId)
@@ -1224,7 +1229,7 @@ class PlayerActivity : ComponentActivity() {
             val p = player ?: return
             serverSwitches++
             if (p.currentPosition > 0) position = p.currentPosition
-            showStatus("Cambiando a un servidor más rápido…")
+            showStatus(dbg("Cambiando a un servidor más rápido…"))
             play(Link(fast, true, emptyMap(), DESKTOP_UA, l.player))
             return
         }
@@ -1250,7 +1255,7 @@ class PlayerActivity : ComponentActivity() {
             val p = player
             if (other == null || isFinishing || link !== l || p == null) return@launch
             if (p.currentPosition > 0) position = p.currentPosition
-            showStatus("Cambiando de servidor…")
+            showStatus(dbg("Cambiando de servidor…"))
             play(Link(other, true, emptyMap(), DESKTOP_UA, l.player))
         }
     }
@@ -1289,7 +1294,7 @@ class PlayerActivity : ComponentActivity() {
         pendingSourceId = alt.value.sourceId
         latinoHint = alt.value.link?.latino
         stallStep = 0
-        showStatus("Cambiando de fuente…")
+        showStatus(dbg("Cambiando de fuente…"))
         play(alt.value.link!!)
     }
 
@@ -1434,7 +1439,7 @@ class PlayerActivity : ComponentActivity() {
             freshPass = true
             sessionSkip = emptyList(); sessionPrefer = null
             tried.clear(); runs.clear(); standby.clear(); total = 0; attempt = 0; skip = 0
-            showStatus("Buscando en todas las fuentes…")
+            showStatus(dbg("Buscando en todas las fuentes…"))
             load()
             return
         }
@@ -1490,10 +1495,10 @@ class PlayerActivity : ComponentActivity() {
         setControls(true)
         val l = link
         if (l == null) { toast("Espera a que empiece el video para descargarlo."); return }
-        if (l.torrent != null) { toast("Los torrents (Peerflix) no se pueden descargar."); return }
+        if (l.torrent != null) { toast(dbg("Los torrents (Peerflix) no se pueden descargar.", "Este video no se puede descargar.")); return }
         val isNuve = l.nuve != null
         if (isNuve && !DownloadService.canQueueNuve()) {
-            toast("Para cuidar la cuenta, Nuve+ se descarga de a uno: espera a que termine la descarga actual.")
+            toast(dbg("Para cuidar la cuenta, Nuve+ se descarga de a uno: espera a que termine la descarga actual.", "Este video se descarga de a uno: espera a que termine la descarga actual."))
             return
         }
         // Tipo e id del título (del path "/movies/ttXXX" o "/series/ttXXX")
@@ -1538,7 +1543,7 @@ class PlayerActivity : ComponentActivity() {
     // VidRift no dio el video: se dice en pantalla (y a la API en el pedido siguiente) y se prueba la otra fuente
     private fun vidriftFailed(why: String) {
         vrError = why
-        ui.post { toast("$why. Probando otra fuente…") }
+        if (showSources) ui.post { toast("$why. Probando otra fuente…") }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()

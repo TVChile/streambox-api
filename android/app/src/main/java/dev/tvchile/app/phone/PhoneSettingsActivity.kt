@@ -71,6 +71,12 @@ class PhoneSettingsActivity : ComponentActivity() {
                     player.edit().putBoolean("vrFirst", i == 1).apply()
                 }
             },
+            Row("Mostrar fuentes y servidores", "Muestra de qué fuente sale el video y los avisos de «probando otro servidor».",
+                { if (player.getBoolean("showSources", false)) "Sí" else "No" }) {
+                choose("Mostrar fuentes y servidores", listOf("No", "Sí"), if (player.getBoolean("showSources", false)) 1 else 0) { i ->
+                    player.edit().putBoolean("showSources", i == 1).apply()
+                }
+            },
         )),
     )
 

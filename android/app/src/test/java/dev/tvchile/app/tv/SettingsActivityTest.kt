@@ -64,6 +64,12 @@ class SettingsActivityTest {
         val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
         repeat(7) { opts.getChildAt(0).performClick(); loop.idle() }
         assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Reloj", "Modo prueba", "Actualizaciones"), names())
+        cats.getChildAt(3).requestFocus(); loop.idle()
+        assertTrue("falta «Mostrar fuentes y servidores»", (0 until opts.childCount).any { i ->
+            fun has(v: android.view.View): Boolean = (v is android.widget.TextView && v.text == "Mostrar fuentes y servidores") ||
+                (v is android.view.ViewGroup && (0 until v.childCount).any { has(v.getChildAt(it)) })
+            has(opts.getChildAt(i)) })
+        cats.getChildAt(4).requestFocus(); loop.idle()
         repeat(7) { opts.getChildAt(0).performClick(); loop.idle() }
         assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Reloj", "Actualizaciones"), names())
         c.pause().stop().destroy(); loop.idle()
@@ -85,6 +91,9 @@ class SettingsActivityTest {
         assertTrue(all().contains("Versión instalada")); assertFalse(all().contains("MODO PRUEBA"))
         repeat(7) { (texts(a.window.decorView).first { it.text == "Versión instalada" }.parent.parent as android.view.View).performClick(); loop.idle() }
         assertTrue("no apareció el modo prueba", all().contains("MODO PRUEBA"))
+        // 1.9.209: la opción para ver la fuente y los servidores al reproducir, solo en modo prueba (apagada de fábrica)
+        assertTrue(all().contains("Mostrar fuentes y servidores"))
+        assertFalse(ctx.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("showSources", false))
         c.pause().stop().destroy(); loop.idle()
     }
 

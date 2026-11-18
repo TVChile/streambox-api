@@ -34,8 +34,10 @@ object Updater {
     @Volatile private var working = false
     @Volatile private var asker: java.lang.ref.WeakReference<Activity>? = null // la pantalla que pidió buscar
 
-    private fun versionUrl() = BuildConfig.WEB_URL + "apk/version.json"
-    private fun apkUrl() = BuildConfig.WEB_URL + "apk/app.apk"
+    // 1.9.209 (el usuario vio «No se pudo revisar o bajar» justo después de varias publicaciones seguidas): la dirección
+    // lleva la versión, así el servidor nunca entrega una APK guardada de antes que no calza con version.json
+    private fun versionUrl() = BuildConfig.WEB_URL + "apk/version.json?t=" + System.currentTimeMillis() / 60_000
+    private fun apkUrl(code: Int) = BuildConfig.WEB_URL + "apk/app.apk?v=" + code
     private fun dir() = File(app.filesDir, "update").apply { mkdirs() }
 
     fun init(a: Application) {
@@ -56,7 +58,7 @@ object Updater {
         if (file.exists() && file.length() == size && sha256(file) == sha) return file
         val part = File(dir(), "app-$code.part")
         part.delete()
-        val c = open(apkUrl())
+        val c = open(apkUrl(code))
         try {
             c.inputStream.use { inp -> part.outputStream().use { inp.copyTo(it, 64 * 1024) } }
         } finally { c.disconnect() }
@@ -99,7 +101,9 @@ object Updater {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "buscar a mano: ${e.message}")
-                say("No se pudo revisar o bajar. Revisa la conexión a internet y prueba de nuevo.")
+                say(if (e is IllegalStateException && e.message?.startsWith("APK") == true)
+                    "La versión nueva se está publicando. Prueba de nuevo en un minuto."
+                    else "No se pudo revisar o bajar. Revisa la conexión a internet y prueba de nuevo.")
             } finally { working = false }
         }, "buscar-actualizacion").start()
     }
