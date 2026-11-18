@@ -12,8 +12,8 @@
 //   ve cuánto ocupa (listándolo: 1 subpetición por cada 1000 archivos) y se borran archivos.
 // - REGLA 2: un video se acepta solo si responde con video (1 byte, lightCheck); la verificación del cron lo
 //   vuelve a probar cada 7 días como a las demás fuentes. Sin límite de reproducciones: sirve de respaldo.
-// Consumo: play y verificación, 1 lectura por índice (0 si no hay buckets: la lista vive en memoria 5 min) y
-// 1 subpetición de 1 byte. Escrituras solo al administrar (asignar o quitar un video: 1-4 filas).
+// Consumo: play y verificación de un título que no es de Mi fuente, 0 (la lista de títulos vive en memoria 5 min);
+// de uno que sí, 1 lectura por índice y 1 subpetición de 1 byte. Escrituras solo al administrar (asignar o quitar un video: 1-4 filas).
 import { addTitles, cinemetaPage, getDetails } from './catalog.js';
 import { describe } from './streams.js';
 import { isIptv, lightCheck } from './health.js';
@@ -23,7 +23,9 @@ import { abortMultipart, completeMultipart, createMultipart, deleteObject, listO
 export const MIFUENTE_ID = 'mifuente';
 const VIDEO_EXT = /\.(mkv|mp4|m4v|webm|mov|avi|ts|m2ts)$/i;
 const MEMO_MS = 5 * 60 * 1000;
-let memo = { at: 0, list: [], links: false, rows: null };
+// keys: los títulos que tienen algo en Mi fuente ("movie:tt…", "series:tt…:T:E" y "series:tt…"). Así el play y la
+// verificación de un título que no es de Mi fuente no leen nada (antes, 1 lectura de D1 en cada uno)
+let memo = { at: 0, list: [], links: false, rows: null, keys: new Set() };
 // Enlaces directos (pegados a mano, sin bucket): van en my_videos con bucket 0 y la dirección en path
 const LINKS = 0;
 
@@ -58,7 +60,8 @@ async function buckets(c, fresh = false) {
   if (!fresh && Date.now() - memo.at < ttl) return memo.list;
   const [{ results }, links] = await c.db.batch([
     c.db.prepare('SELECT id, name, host, region, kind, bucket, key_id, secret FROM my_buckets ORDER BY id'),
-    c.db.prepare('SELECT 1 FROM my_videos WHERE bucket = ? LIMIT 1').bind(LINKS),
+    // La tabla es chica (lo asignado a mano): se lee entera cada 5 min por instancia, 2 columnas
+    c.db.prepare('SELECT title_key, bucket FROM my_videos'),
   ]);
   const list = await Promise.all(
     results.map(async (r) => {
@@ -68,7 +71,12 @@ async function buckets(c, fresh = false) {
       return { id: r.id, name: r.name, host: r.host, region: r.region, kind: r.kind, bucket: r.bucket, keyId: r.key_id, secret };
     }),
   );
-  memo = { at: Date.now(), list, links: links.results.length > 0, rows: null };
+  const keys = new Set();
+  for (const r of links.results) {
+    keys.add(r.title_key);
+    keys.add(r.title_key.split(':').slice(0, 2).join(':')); // la serie entera, para la verificación
+  }
+  memo = { at: Date.now(), list, links: links.results.some((r) => r.bucket === LINKS), rows: null, keys };
   return list;
 }
 
@@ -103,7 +111,7 @@ async function videosOf(c, titleKey, anyEpisode = false) {
 // Candidatos para el play (streams.js). Preferencia: PRIMERO (antes de Nuve+, que queda de respaldo; orden en autoPlay).
 export async function mifuenteCandidates(c, type, id) {
   const list = await active(c);
-  if (!list) return [];
+  if (!list || !memo.keys.has(`${type}:${id}`)) return []; // no es de Mi fuente: 0 lecturas
   const rows = await videosOf(c, `${type}:${id}`);
   const out = [];
   for (const r of rows) {
@@ -125,7 +133,7 @@ export async function mifuenteCandidates(c, type, id) {
 // 1 = algún video propio responde, 0 = no hay o ninguno responde, null = no se supo (red)
 export async function mifuenteCheck(c, type, id) {
   const list = await active(c);
-  if (!list) return 0;
+  if (!list || !memo.keys.has(`${type}:${id}`)) return 0; // no es de Mi fuente: 0 lecturas
   const rows = await videosOf(c, `${type}:${id}`, type === 'series');
   let unknown = false;
   for (const r of rows) {
