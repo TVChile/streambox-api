@@ -1,7 +1,7 @@
 import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp, isIptv, isForeignAccount, streamAllowed } from './health.js';
 import { setPlayable } from './verify.js';
-import { isVideoapiId, videoapiStream } from './videoapi.js';
+import { isVideoapiId, videoapiStream, videoapiTarget } from './videoapi.js';
 import { NETMIRROR_ID, netmirrorCandidate } from './netmirror.js';
 import { NASRIPLAY_ID, nasriplayCandidate } from './nasriplay.js';
 import { TONPLAYER_ID, tonplayerCandidate } from './tonplayer.js';
@@ -241,8 +241,8 @@ async function savedLinks(c, titleKey, list, disabled) {
 const VIDEOAPI_SRC = { id: 'videoapi', available: true, limit() {}, recovered() {} };
 const VIDEOAPI_POOL = { id: 'videoapi.la', name: 'videoapi.la', available: true };
 
-async function videoapiCandidate(c, type, id) {
-  const result = await videoapiStream(c, type, id).catch(() => null);
+async function videoapiCandidate(c, type, id, target) {
+  const result = await videoapiStream(c, type, id, target).catch(() => null);
   if (!result) return [];
   const pools = await getPools(c);
   const extract = !result.url; // sin enlace libre: lo saca la extensión de la web desde el navegador
@@ -265,8 +265,11 @@ async function videoapiCandidate(c, type, id) {
 // videoapi.la para la app: se pide igual (queda en caché para cuando haga falta), pero el play no la espera. Devuelve
 // una función: al llamarla (cuando lo demás ya está listo) da lo que haya llegado o, si no llegó, un lugar reservado
 // (la app nunca la mete en la carrera; si llega a pedirla con attempt=N, ese pedido la saca de verdad)
+// 1.9.203: el lugar reservado lleva dónde está su página (`vaTarget`, solo de la caché): así la carrera de la app la
+// saca desde el teléfono A LA VEZ que las demás, en vez de esperar a que todo lo de arriba falle
 function lateVideoapi(c, type, id, timed, onLate) {
-  const p = timed('videoapi', videoapiCandidate(c, type, id)).catch(() => []);
+  const target = videoapiTarget(c, type, id).catch(() => null);
+  const p = timed('videoapi', target.then((t) => (t ? videoapiCandidate(c, type, id, t) : []))).catch(() => []);
   let got = null;
   p.then((v) => (got = v));
   c.ctx.waitUntil(p);
@@ -274,8 +277,11 @@ function lateVideoapi(c, type, id, timed, onLate) {
     await new Promise((r) => setTimeout(r, 0));
     if (got) return got;
     if (alone) return p; // no hay nada más: se la espera (es lo único)
+    const t = await target;
+    if (!t) return []; // ya se sabe que no lo tiene
     onLate();
     return [{
+      vaTarget: { embed: t.embed, referer: t.referer },
       stream: { url: 'https://videoapi.la/', name: 'videoapi.la HLS (pendiente)' },
       info: { quality: 0, codec: null, hdr: 'SDR', languages: ['es'] },
       accountId: VIDEOAPI_SRC.id, src: VIDEOAPI_SRC, pool: VIDEOAPI_POOL, priority: 99, extract: true, last: true, pending: true,
@@ -349,12 +355,27 @@ async function pick(c, candidates, titleKey) {
 // (REGLA 4: solo si todas las demás fallan), ni torrents, ni videoapi.la. Se arma con lo ya calculado: 0 subpeticiones.
 const RACE_MAX = 6;
 const DIRECT_MEDIA = /\.(m3u8|mpd|mp4|mkv|ts|webm|mov|avi)(\?|#|$)/i;
-function raceEntries(usable, attempt) {
+// va: la app sabe sacar videoapi.la en la carrera (1.9.203+, va=1); las versiones viejas la darían por probada
+function raceEntries(usable, attempt, va = false) {
   const out = [];
-  for (let i = attempt + 1; i < usable.length && out.length < RACE_MAX; i++) {
+  for (let i = attempt + 1; i < usable.length; i++) {
     const s = usable[i];
+    // Tope de 6 (las versiones viejas); con va=1 van todas: la app las saca todas a la vez
+    if (!va && out.length >= RACE_MAX) continue;
     const base = { attempt: i, source: s.pool?.name || null, sourceId: s.pool?.id || null };
     if (s.nmExtract) out.push({ ...base, netmirror: s.nmExtract });
+    // videoapi.la (1.9.203): el teléfono abre su reproductor y saca el m3u8 a la vez que las demás (~1 s). Va última en la
+    // carrera (solo gana si las de arriba fallan) y la app no la deja ganarle a Nuve+ (que queda de respaldo, arriba)
+    // NasriPlay (1.9.203): 1 pedido desde el teléfono; también a la vez (antes iba sola, con otra vuelta a la API)
+    else if (s.npExtract) { if (va) out.push({ ...base, nasriplay: s.npExtract }); }
+    // Torrents (1.9.203): también en la carrera (la app los conecta solo si a los 2,5 s nada más está listo)
+    else if (s.lmExtract) { if (va) out.push({ ...base, lamovie: s.lmExtract }); }
+    else if (s.pfExtract) { if (va) out.push({ ...base, peerflix: s.pfExtract }); }
+    else if (s.pool?.id === VIDEOAPI_POOL.id) {
+      if (!va) continue;
+      const v = s.pending ? s.vaTarget : s.extract ? { player: s.stream.url } : { url: s.stream.url, player: s.stream.player || null };
+      if (v) out.push({ ...base, videoapi: v });
+    }
     else if (s.gnExtract) out.push({ ...base, gnula: s.gnExtract });
     else if (s.vrExtract) out.push({ ...base, vidrift: s.vrExtract });
     // Enlaces directos: también los que la API aún no revisó (1.9.173): el teléfono los prueba con un pedido chico
@@ -469,7 +490,7 @@ export async function reportSeen(c, type, id, { won, miss = [] }) {
   return changed;
 }
 
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, tp, prefer, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, va, tp, prefer, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Lo que ya saben los otros equipos de la casa (solo la app: la web no saca fuentes desde el equipo)
   const seen = app ? await sharedSeen(c, type, id) : { won: null, miss: new Set() };
@@ -554,6 +575,13 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // Va antes que todo: antes de NETMIRROR_FIRST/GNULA_FIRST y de la fuente recordada del equipo (prefer, más abajo)
     const mineList = ranked.filter((s) => s.mine);
     const usable = [...mineList, ...nmFirst, ...gnFirst, ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula && !(nmFirst.length && isNm(s)))];
+    // 1.9.203 (pedido del usuario 18-11: «tarda una barbaridad en reproducir un título»): en la app los torrents
+    // (LaMovie, Peerflix) van SIEMPRE al final, después de todo lo demás (también de videoapi.la). Un torrent sin gente
+    // compartiendo hacía esperar hasta 50 s cada uno antes de pasar a lo siguiente. Quedan de último respaldo
+    if (app) {
+      const isTorrent = (s) => Boolean(s.pfExtract || s.lmExtract);
+      if (usable.some(isTorrent)) usable.splice(0, usable.length, ...usable.filter((s) => !isTorrent(s)), ...usable.filter(isTorrent));
+    }
     // Las que otro equipo ya vio que no lo tienen se saltan (siempre las mismas en todos los intentos de este play)
     if (seen.miss.size) usable.splice(0, usable.length, ...usable.filter((x) => !seen.miss.has(x.pool?.id)));
     // La fuente que ya funcionó en este título en el equipo (prefer=<id>, app 1.9.172) va primera: se va directo a ella
@@ -618,7 +646,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         // Las demás opciones, en orden: el cliente cambia al instante (attempt=N) si una falla o si
         // la red no alcanza para su tasa de bits, sin tener que adivinar
         // Carrera (app 1.9.172): las opciones que la app prueba A LA VEZ que esta (raceEntries). 0 subpeticiones
-        race: app ? raceEntries(usable, attempt) : [],
+        race: app ? raceEntries(usable, attempt, va) : [],
         // Nuve+ de respaldo (1.9.191): sus datos ya van aquí, así si la carrera falla la app va directo a Nuve+ sin
         // volver a preguntarle a la API (~1 s menos). No le pide nada a Nuve+: solo se usa si se llega a ella
         standby: app ? usable.map((s, i) => [s, i]).filter(([s, i]) => i > attempt && s.nvExtract)

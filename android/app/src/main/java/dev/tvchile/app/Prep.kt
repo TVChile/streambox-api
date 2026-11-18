@@ -39,6 +39,7 @@ object Prep {
     class Ready(
         val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String,
         val source: String?, val sourceId: String?, val latino: String?, val at: Long = SystemClock.elapsedRealtime(),
+        val player: String? = null, // videoapi.la: su reproductor (para cambiar de servidor si se traba)
     )
 
     private val ready = ConcurrentHashMap<String, Ready>()
@@ -216,7 +217,8 @@ object Prep {
         }
         val ep = if (req.has("season")) "/${req.getInt("season")}/${req.getInt("episode")}" else ""
         // SIN nv=1 (Nuve+), SIN pf/lm (torrents): la API no los incluye
-        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&prep=1")
+        // va=1 (1.9.203): videoapi.la también entra a la carrera (Videoapi.kt): un título que solo está ahí queda listo
+        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&va=1&prep=1")
         SourceMemory.preferred(ctx, req.optString("path"))?.takeIf { it != "app.nuvehub.plus" }?.let { q.append("&prefer=").append(enc(it)) }
         val dis = (req.optString("disabled").split(',') + SourceMemory.skipped(ctx, item) + "app.nuvehub.plus").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         q.append("&disabled=").append(enc(dis.joinToString(",")))
@@ -229,10 +231,13 @@ object Prep {
             if (c.responseCode != 200) return
             JSONObject(c.inputStream.bufferedReader().use { it.readText() })
         } finally { c.disconnect() }
-        // Solo lo que se puede sacar sin cuenta y sin bajar video (nunca Nuve+, torrents ni videoapi.la)
-        val blocked = listOf("nuve", "peerflix", "lamovie", "nasriplay", "tonplayer", "extract")
+        // Solo lo que se puede sacar sin cuenta y sin bajar video (nunca Nuve+ ni torrents). 1.9.203: videoapi.la sí
+        val blocked = listOf("nuve", "peerflix", "lamovie", "tonplayer")
         if (blocked.any { r.optJSONObject(it) != null }) return
         val entries = ArrayList<JSONObject>()
+        // videoapi.la elegida con enlaces atados: el teléfono la saca de su reproductor (como en la carrera)
+        r.optJSONObject("extract")?.let { x -> r.put("videoapi", JSONObject().put("player", x.optString("player"))) }
+            ?: r.optString("videoapiPlayer").takeIf { it.isNotEmpty() }?.let { pl -> r.put("videoapi", JSONObject().put("url", r.optString("url")).put("player", pl)) }
         entries.add(r)
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
         val pref = SourceMemory.preferred(ctx, req.optString("path"))
@@ -252,7 +257,7 @@ object Prep {
             val run = Run(); runs[i] = run
             Thread { run.link = try { resolve(ctx, entries[i], item) } catch (_: Throwable) { null }; run.done = true }.start()
         }
-        val direct = { e: JSONObject -> listOf("netmirror", "gnula", "vidrift").none { e.optJSONObject(it) != null } }
+        val direct = { e: JSONObject -> listOf("netmirror", "gnula", "vidrift", "videoapi", "nasriplay").none { e.optJSONObject(it) != null } }
         entries.forEachIndexed { i, e -> if (i == 0 || direct(e)) start(i) }
         val t0 = SystemClock.elapsedRealtime()
         while (true) {
@@ -288,6 +293,16 @@ object Prep {
                 val v = Gnula.resolve(gn)
                 probe(v.url, v.headers, v.ua)?.let { Ready(it, true, v.headers, v.ua, source, sourceId, null) }
             } catch (_: Gnula.NotFound) { SourceMemory.notHave(ctx, item, "gnula"); null }
+        }
+        e.optJSONObject("nasriplay")?.let { np ->
+            return try { Ready(NasriPlay.resolve(np), true, emptyMap(), UA, source, sourceId, null) } catch (_: NasriPlay.NotFound) { null }
+        }
+        // videoapi.la (1.9.203): su reproductor, con su agente de PC (sus enlaces «atados» solo responden a ese)
+        e.optJSONObject("videoapi")?.let { va ->
+            return try {
+                val v = Videoapi.resolve(va)
+                Ready(v.url, true, emptyMap(), Videoapi.UA, source, sourceId, null, player = v.player)
+            } catch (_: Videoapi.NotFound) { null }
         }
         e.optJSONObject("vidrift")?.let { vr ->
             return try {

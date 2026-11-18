@@ -92,7 +92,6 @@ class PlayerActivity : ComponentActivity() {
         @Volatile var pendingProgress: String? = null
         private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"
         private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"
-        private val VIDEOAPI_PLAYER = Regex("^https://vimeos\\.net/embed-[\\w-]+\\.html")
         private val M3U8 = Regex("https?://[^\\s\"']+\\.m3u8[^\\s\"']*")
         private const val RECONNECTS = 3 // reintentos del mismo enlace si se corta a mitad de la película
         private const val NET_RETRIES = 6 // sin internet: reintentos con espera creciente (1, 2, 4, 8, 15, 15 s)
@@ -102,7 +101,8 @@ class PlayerActivity : ComponentActivity() {
         // Carrera de fuentes (1.9.172): ventaja de las de más arriba y espera máxima de cada una
         private const val RACE_GRACE_MS = 2_500L
         private const val RACE_TIMEOUT_MS = 8_000L
-        private const val RACE_STAGGER_MS = 800L
+        private const val NUVE_RACE_DELAY_MS = 1_500L // Nuve+ (si no es la 1.ª opción) parte a 1,5 s si nada está listo
+        private const val TORRENT_RACE_DELAY_MS = 2_500L // los torrents, a 2,5 s si nada está listo
         private const val HIDE_MS = 4_000L
         private const val NEXT_SHOW_MS = 40_000L // el aviso "Siguiente episodio" aparece en los últimos 40 s (créditos)
         private const val NEXT_COUNTDOWN = 5 // al terminar, segundos antes de empezar el siguiente solo
@@ -366,9 +366,10 @@ class PlayerActivity : ComponentActivity() {
             result.onSuccess { l -> netFails = 0; apiRetries = 0; if (l != null) play(l) else next() }
                 .onFailure { e ->
                     // "No hay ningún enlace" suele ser videoapi.la lento: se reintenta 2 veces (2 s y 4 s)
-                    if (e is ApiError && e.code == "unavailable" && apiRetries < 2) {
+                    // 1.9.203: 1 reintento a los 1,5 s (antes 2, a los 2 y 4 s: hasta 6 s de espera antes de avisar)
+                    if (e is ApiError && e.code == "unavailable" && apiRetries < 1) {
                         apiRetries++
-                        delay(2000L * apiRetries)
+                        delay(1500L)
                         if (!isFinishing) load()
                         return@onFailure
                     }
@@ -431,7 +432,7 @@ class PlayerActivity : ComponentActivity() {
                 pendingSource = p.source
                 pendingSourceId = p.sourceId
                 latinoHint = p.latino
-                return Link(p.url, p.hls, p.headers, p.ua, latino = p.latino)
+                return Link(p.url, p.hls, p.headers, p.ua, p.player, latino = p.latino)
             }
             // 1.9.190: el plan guardado de este título (qué fuentes lo tienen): la carrera parte ya, sin esperar a la API
             if (!Prep.onlyNuve(itemKey())) Prep.fromPlan(this, itemKey(), showKey())?.let { p ->
@@ -449,7 +450,8 @@ class PlayerActivity : ComponentActivity() {
         // nv=1: y pedirle los enlaces a Nuve+ desde la casa (Nuve.kt): la API ya no le pide nada a Nuve+
         // vr=1: y sacar VidRift (audio dual latino + inglés) desde el teléfono (VidRift.kt)
         // gn=1: y sacar el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&lm=1")
+        // va=1 (1.9.203): y sacar videoapi.la en la carrera, a la vez que las demás (Videoapi.kt)
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1")
         if (Torrent.supported) q.append("&pf=1")
         // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
         if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
@@ -495,7 +497,13 @@ class PlayerActivity : ComponentActivity() {
         pendingSourceId = r.optString("sourceId").ifEmpty { null }
         if (attempt == 0 && sb == null) planCandidate = r // 1.9.190: se guarda al verse bien (la próxima vez parte sin la API)
         // Carrera: la elegida y las siguientes, a la vez (no con Nuve+, torrents ni videoapi.la: esas van solas)
-        r.optJSONArray("race")?.takeIf { it.length() > 0 && raceable(r) }?.let { return runRace(r, it) }
+        // 1.9.203: videoapi.la elegida también va en la carrera (su reproductor se abre desde la carrera)
+        if (r.has("race")) {
+            r.optJSONObject("extract")?.let { x -> r.put("videoapi", JSONObject().put("player", x.optString("player"))) }
+                ?: r.optString("videoapiPlayer").takeIf { it.isNotEmpty() }?.let { pl -> r.put("videoapi", JSONObject().put("url", r.optString("url")).put("player", pl)) }
+        }
+        // 1.9.203 («deben en paralelo buscarse fuentes, nada debe frenar a nada»): siempre en carrera, también Nuve+ y torrents
+        r.optJSONArray("race")?.takeIf { raceable(r) }?.let { return runRace(r, it) }
         val headers = mutableMapOf<String, String>()
         r.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.getString(k) } }
         // NetMirror: se saca aquí, desde el teléfono (su pase no se da a servidores). La 1.ª vez el pase tarda ~40 s
@@ -662,7 +670,9 @@ class PlayerActivity : ComponentActivity() {
     private fun itemKey() = showKey() + (if (req.has("season")) ":${req.optInt("season")}:${req.optInt("episode")}" else "")
 
     // ¿La opción elegida puede ir en la carrera? Sí las que saca el teléfono sin cuenta y los enlaces directos
-    private fun raceable(r: JSONObject) = listOf("nuve", "peerflix", "lamovie", "nasriplay", "tonplayer", "extract").none { r.optJSONObject(it) != null }
+    // 1.9.203: NasriPlay y videoapi.la ya pueden ir (se sacan en la carrera); Nuve+, torrents y TONPlayer, no
+    private fun raceable(r: JSONObject) = r.optJSONObject("tonplayer") == null &&
+        (r.optJSONObject("extract") == null || r.optJSONObject("videoapi") != null)
 
     private fun startRun(e: JSONObject): RaceRun {
         val run = RaceRun(e)
@@ -676,6 +686,9 @@ class PlayerActivity : ComponentActivity() {
     // Saca el enlace de UNA opción de la carrera (en su hilo). null = no sirve (no lo tiene, sin latino o falló)
     private fun resolveEntry(e: JSONObject): Link? {
         val item = itemKey()
+        // 1.9.203: Nuve+ y los torrents también van en la carrera (ver runRace: cuándo parten)
+        e.optJSONObject("nuve")?.let { nv -> return resolveNuve(nv) }
+        if (e.optJSONObject("peerflix") != null || e.optJSONObject("lamovie") != null) return resolveTorrent(e)
         e.optJSONObject("netmirror")?.let { nm ->
             return try {
                 val v = NetMirror.video(nm)
@@ -700,6 +713,24 @@ class PlayerActivity : ComponentActivity() {
                 gnError = "GnulaHD falló: " + (x.message ?: x.javaClass.simpleName); unsure = true; extractFailed = true; null
             }
         }
+        // NasriPlay (1.9.203): también en la carrera (1 pedido; enlace directo de vimeos)
+        e.optJSONObject("nasriplay")?.let { np ->
+            return try { Link(NasriPlay.resolve(np), true, emptyMap(), UA) }
+            catch (x: NasriPlay.NotFound) { null }
+            catch (x: Exception) { unsure = true; extractFailed = true; null }
+        }
+        // videoapi.la (1.9.203): su reproductor se abre aquí, a la vez que las demás; con su agente de PC (enlaces atados)
+        e.optJSONObject("videoapi")?.let { va ->
+            return try {
+                val v = Videoapi.resolve(va)
+                Link(v.url, true, emptyMap(), DESKTOP_UA, v.player)
+            } catch (x: Videoapi.NotFound) {
+                playErrors.add(x.message ?: "videoapi.la no lo tiene"); null
+            } catch (x: Exception) {
+                // Sin red o su página falló: al llegar a esta opción se le pide a la API (ella también sabe sacarlo)
+                vaRetry.add(e.optInt("attempt")); playErrors.add("videoapi.la: ${x.javaClass.simpleName} ${x.message?.take(60)}"); null
+            }
+        }
         e.optJSONObject("vidrift")?.let { vr ->
             return try {
                 val v = VidRift.resolve(vr)
@@ -719,6 +750,53 @@ class PlayerActivity : ComponentActivity() {
         return Link(ok, hls, h, UA)
     }
 
+    // Nuve+ en la carrera: lo mismo que al pedirla sola (lista + redirección desde la casa, REGLA 4)
+    @Volatile private var nuveMiss = false // Nuve+ no lo tiene: tampoco su cuenta de respaldo (mismo catálogo)
+    @Volatile private var nuveLimited = false // la principal avisó límite o rechazo: entra la de respaldo
+    private fun resolveNuve(nv: JSONObject): Link? {
+        val base = nv.getString("base")
+        if (Nuve.paused(prefs, base)) { nuveLimited = true; return null }
+        val maxq = maxQuality()
+        return try {
+            nuveCached = Nuve.cached(nv)
+            val v = Nuve.video(nv, Nuve.Device(maxq, has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1),
+                has(MimeTypes.VIDEO_DOLBY_VISION), uhdCodecs().contains("h265")))
+            Link(v.url, v.hls, v.headers, Nuve.UA, nuve = base)
+        } catch (x: Nuve.NotFound) {
+            playErrors.add("Nuve+: no lo tiene (${x.message?.take(60)})"); nuveMiss = true; null
+        } catch (x: Exception) {
+            playErrors.add("Nuve+: ${x.javaClass.simpleName} ${x.message?.take(60)}")
+            if (x is Nuve.Limited || x is Nuve.Rejected) {
+                Nuve.pause(prefs, base, x is Nuve.Rejected)
+                reportNuve(nv.optInt("slot", 0), if (x is Nuve.Rejected) "rejected" else "limit")
+                nuveLimited = true
+            }
+            unsure = true; extractFailed = true; null
+        }
+    }
+
+    // Torrents en la carrera: de a uno (comparten el motor), y se cortan solos si otra fuente gana
+    private val torrentLock = Any()
+    @Volatile private var raceGen = 0
+    @Volatile private var raceStopped = 0 // carreras ya decididas: sus torrents se cortan
+    @Volatile private var torrentAlone = false // solo queda el torrent: se muestra «Conectando… N personas»
+    private fun resolveTorrent(e: JSONObject): Link? {
+        val gen = raceGen
+        val alive = { !isFinishing && !isDestroyed && gen > raceStopped }
+        synchronized(torrentLock) {
+            if (!alive()) return null
+            val stream = try {
+                val cands = e.optJSONObject("lamovie")?.let { lm ->
+                    val m = try { LaMovie.resolve(lm) } catch (x: LaMovie.NotFound) { lmError = x.message; return null }
+                    Torrent.candidatesFromMagnet(m.uri, m.title)
+                } ?: Torrent.candidates(this, e.getJSONObject("peerflix"), Torrent.Device(maxQuality(), has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1)))
+                Torrent.open(this, cands, alive) { t -> if (torrentAlone) ui.post { showStatus(t) } }
+            } catch (x: Torrent.NotFound) { return null
+            } catch (x: Throwable) { if (alive()) { extractFailed = true; unsure = true }; return null }
+            return Link("torrent://${stream.hash}/${stream.fileIdx}", false, emptyMap(), UA, torrent = stream)
+        }
+    }
+
     // ¿El enlace responde con video de verdad? Un pedido de 4 KB (la lista m3u8 o el comienzo del archivo), con poca
     // espera: así un enlace caído o lento pierde la carrera en vez de trabar el reproductor 8–15 s
     // Devuelve la dirección FINAL (tras los saltos) para que el reproductor no repita el salto, o null si no sirve
@@ -728,65 +806,110 @@ class PlayerActivity : ComponentActivity() {
     // RACE_GRACE_MS (así una fuente mejor y rápida no pierde contra un enlace de menos calidad). Cada opción tiene
     // RACE_TIMEOUT_MS: si no responde, se da por fallida (antes una fuente caída trababa 15–20 s por pedido)
     // Enlace directo de la carrera que la API todavía no revisó: si falla en el teléfono, se le pide a la API
-    private fun apiCanRetry(e: JSONObject) = e.optString("url").startsWith("http") && !e.optBoolean("verified", true) &&
-        listOf("netmirror", "gnula", "vidrift", "nuve").none { e.optJSONObject(it) != null }
+    private fun apiCanRetry(e: JSONObject) = (e.optJSONObject("videoapi") != null && e.optInt("attempt") in vaRetry) ||
+        e.optString("url").startsWith("http") && !e.optBoolean("verified", true) &&
+        listOf("netmirror", "gnula", "vidrift", "nuve", "videoapi", "nasriplay").none { e.optJSONObject(it) != null }
+    private val vaRetry = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>() // videoapi.la falló por red en la carrera
 
+    // 1.9.203 (pedido del usuario 18-11: «deben en paralelo buscarse fuentes, nada debe frenar a nada»): TODAS las
+    // opciones del play parten a la vez, desde el primer instante: NetMirror, GnulaHD, VidRift, NasriPlay, videoapi.la y
+    // los enlaces directos. Solo dos esperan un poco, y únicamente si a esa altura NINGUNA está lista:
+    //  · Nuve+ (si no es la primera opción): 1,5 s (REGLA 4: no gastar sus reproducciones si otra ya lo tiene);
+    //  · los torrents: 2,5 s (bajan video; si GnulaHD ya está lista, no se conecta a nadie).
+    // Gana la de más arriba que esté lista, pero pasados RACE_GRACE_MS gana la primera que esté lista. Lo que termina de
+    // fondo queda guardado (`runs`): si la elegida falla, la siguiente sale al instante, sin volver a la API.
     private fun runRace(r: JSONObject, race: org.json.JSONArray): Link? {
         extractFailed = false
+        nuveMiss = false; nuveLimited = false; torrentAlone = false
+        val gen = ++raceGen
         val entries = ArrayList<JSONObject>()
         entries.add(r.put("attempt", attempt))
         for (i in 0 until race.length()) race.optJSONObject(i)?.let { if (it.optInt("attempt", -1) >= 0) entries.add(it) }
-        val list = entries.filter { it.optInt("attempt") !in tried || it.optInt("attempt") == attempt }
-        val direct = { e: JSONObject -> listOf("netmirror", "gnula", "vidrift").none { e.optJSONObject(it) != null } }
-        for (e in list) {
-            val a = e.optInt("attempt")
-            val old = runs[a]
-            // La elegida siempre se saca de nuevo si ya había terminado (puede ser un enlace vencido); las demás se reusan.
-            // Las de abajo que se sacan en el teléfono parten RACE_STAGGER_MS después: si la elegida está al tiro, no se
-            // les pide nada (los enlaces directos no piden nada: van desde ya)
-            if (a == attempt && (old == null || old.done)) runs[a] = startRun(e)
-            else if (old == null && direct(e)) runs[a] = startRun(e)
-        }
+        // Nuve+ (sus datos ya vinieron en `standby`): la principal y la de respaldo
+        standby.values.forEach { sb -> if (entries.none { it.optInt("attempt") == sb.optInt("attempt") }) entries.add(sb) }
+        val list = entries.filter { it.optInt("attempt") !in tried || it.optInt("attempt") == attempt }.sortedBy { it.optInt("attempt") }
+        val isNuve = { e: JSONObject -> e.optJSONObject("nuve") != null }
+        val isBackup = { e: JSONObject -> isNuve(e) && e.getJSONObject("nuve").optInt("slot", 0) > 0 }
+        val isTorrent = { e: JSONObject -> e.optJSONObject("peerflix") != null || e.optJSONObject("lamovie") != null }
+        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else RACE_TIMEOUT_MS }
         val t0 = SystemClock.elapsedRealtime()
-        // 1.9.189: si la elegida es la fuente que ya funcionó en este título, las demás no le ganan antes de 6 s
-        // («cada vez lo reproduce en una fuente distinta»)
+        // ¿Ya está lista alguna? (entonces Nuve+ y los torrents no hacen falta todavía)
+        val anyReady = { list.any { runs[it.optInt("attempt")]?.link != null } }
+        // ¿Puede partir ahora esta opción?
+        fun canStart(e: JSONObject, now: Long): Boolean {
+            val a = e.optInt("attempt")
+            if (a == attempt && !isBackup(e)) return true // la primera opción parte siempre al tiro (también Nuve+ o un torrent)
+            return when {
+                isBackup(e) -> nuveLimited && !nuveMiss // la de respaldo, solo si la principal avisó límite
+                isNuve(e) -> !nuveMiss && now - t0 >= NUVE_RACE_DELAY_MS && !anyReady()
+                isTorrent(e) -> now - t0 >= TORRENT_RACE_DELAY_MS && !anyReady()
+                else -> true
+            }
+        }
+        // ¿Va a partir más adelante? (sigue contando como «por llegar»)
+        fun willStart(e: JSONObject) = when { isBackup(e) -> false; isNuve(e) -> !nuveMiss; isTorrent(e) -> true; else -> true }
         val prefWait = if (sessionPrefer != null && r.optString("sourceId") == sessionPrefer) Prep.PREFERRED_GRACE_MS else RACE_GRACE_MS
+        var winner: RaceRun? = null
+        val startedHere = HashSet<Int>() // cada opción parte UNA vez por carrera
         while (!isFinishing && !isDestroyed) {
             val now = SystemClock.elapsedRealtime()
-            if (now - t0 >= RACE_STAGGER_MS) for (e in list) { val a = e.optInt("attempt"); if (a !in tried && runs[a] == null) runs[a] = startRun(e) }
-            var winner: RaceRun? = null
+            for (e in list) {
+                val a = e.optInt("attempt")
+                if (a in tried && a != attempt || a in startedHere) continue
+                val old = runs[a]
+                // La elegida se saca de nuevo si ya había terminado (puede ser un enlace vencido); las demás se reusan
+                if ((old == null || (a == attempt && old.done && old.link == null && !isNuve(e) && !isTorrent(e))) && canStart(e, now)) { runs[a] = startRun(e); startedHere.add(a) }
+            }
             var waiting = false
+            var othersLeft = false
             for (e in list) {
                 val a = e.optInt("attempt")
                 if (a in tried && a != attempt) continue
+                if (isNuve(e) && nuveMiss) continue
                 val run = runs[a]
                 val grace = if (a == attempt) prefWait else RACE_GRACE_MS
-                if (run == null) { waiting = true; if (now - t0 < grace) break else continue } // aún no parte
+                if (run == null) {
+                    // Nuve+ y los torrents no parten si otra ya está lista: no hacen esperar a nadie
+                    if (!willStart(e) || ((isNuve(e) || isTorrent(e)) && a != attempt && anyReady())) continue
+                    waiting = true; if (!isTorrent(e)) othersLeft = true
+                    if (now - t0 < grace) break else continue
+                }
                 if (!run.done) {
-                    if (now - run.at > RACE_TIMEOUT_MS) continue // no respondió a tiempo: se da por fallida
-                    waiting = true
+                    if (now - run.at > timeout(e)) continue // no respondió a tiempo: se da por fallida
+                    waiting = true; if (!isTorrent(e)) othersLeft = true
                     if (now - t0 < grace) break // las de más arriba aún tienen ventaja
                     continue
                 }
                 if (run.link != null) { winner = run; break }
             }
-            if (winner != null) {
-                val a = winner.entry.optInt("attempt")
-                // Las de más arriba que ya fallaron quedan probadas; la ganadora pasa a ser la actual
-                for (e in list) { val b = e.optInt("attempt"); val run = runs[b]; if (b != a && run != null && run.done && run.link == null) tried.add(b) }
-                attempt = a
-                pendingSource = winner.source
-                pendingSourceId = winner.sourceId
-                latinoHint = winner.link?.latino
-                return winner.link
-            }
-            if (!waiting) break
+            torrentAlone = !othersLeft
+            if (winner != null || !waiting) break
             Thread.sleep(40)
         }
-        // Ninguna sirvió: todas quedan probadas y sigue la siguiente opción de la API (p. ej. Nuve+). 1.9.194: un enlace
-        // directo que la API aún no había revisado NO se da por perdido: al pedir ese intento, la API lo resuelve y
-        // entrega el video final (DeepFlix pasa por un intermediario que solo responde al servidor)
-        for (e in list) if (!apiCanRetry(e) || e.optInt("attempt") == attempt) tried.add(e.optInt("attempt")) else runs.remove(e.optInt("attempt"))
+        val w = winner
+        if (w != null) {
+            val a = w.entry.optInt("attempt")
+            // Decidida: los demás torrents se cortan (no bajan video de más ni le quitan el motor al que ganó) y quedan
+            // sin probar (si hacen falta después, se piden de nuevo)
+            raceStopped = gen
+            for (e in list) { val b = e.optInt("attempt"); if (isTorrent(e) && b != a) runs.remove(b) }
+            // Las de más arriba que ya fallaron quedan probadas; la ganadora pasa a ser la actual
+            for (e in list) { val b = e.optInt("attempt"); val run = runs[b]; if (b != a && run != null && run.done && run.link == null) tried.add(b) }
+            if (nuveMiss) list.filter(isNuve).forEach { tried.add(it.optInt("attempt")) }
+            attempt = a
+            pendingSource = w.source
+            pendingSourceId = w.sourceId
+            latinoHint = w.link?.latino
+            return w.link
+        }
+        // Ninguna sirvió: todas quedan probadas. 1.9.194: un enlace directo que la API aún no había revisado NO se da por
+        // perdido: al pedir ese intento, la API lo resuelve y entrega el video final (DeepFlix)
+        raceStopped = gen
+        for (e in list) {
+            val a = e.optInt("attempt")
+            if (isBackup(e) && runs[a] == null && !nuveMiss) continue // la de respaldo no se probó: queda para next()
+            if (!apiCanRetry(e) || a == attempt) tried.add(a) else runs.remove(a)
+        }
         return null
     }
 
@@ -844,18 +967,7 @@ class PlayerActivity : ComponentActivity() {
         if (n < 64 * 1024) null else n * 1000 / ms
     }.getOrNull()
 
-    private fun extractVideoapi(playerUrl: String): String? {
-        if (!VIDEOAPI_PLAYER.containsMatchIn(playerUrl)) return null
-        var last: String? = null
-        repeat(4) {
-            val (code, html) = httpGet(playerUrl, desktop = true)
-            if (code != 200) return null
-            val url = M3U8.find(html.replace("\\/", "/"))?.value ?: return null
-            if (!URL(url).host.equals("p3.vimeos.zip", true)) return url // p3: certificado vencido
-            last = url
-        }
-        return last
-    }
+    private fun extractVideoapi(playerUrl: String): String? = runCatching { Videoapi.extract(playerUrl) }.getOrNull()
 
     private fun httpGet(url: String, desktop: Boolean = false): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -1255,6 +1367,19 @@ class PlayerActivity : ComponentActivity() {
                 pendingSourceId = run.sourceId
                 latinoHint = l.latino
                 play(l)
+                return
+            }
+            // 1.9.203: se está sacando de fondo (p. ej. videoapi.la, debajo de Nuve+): se espera eso (máx. 8 s) en vez de
+            // volver a la API a pedir lo mismo
+            if (run != null && !run.done) {
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { while (!run.done && SystemClock.elapsedRealtime() - run.at < RACE_TIMEOUT_MS && !isFinishing) Thread.sleep(40) }
+                    if (isFinishing || attempt != n) return@launch
+                    val got = run.link
+                    if (got != null) { pendingSource = run.source; pendingSourceId = run.sourceId; latinoHint = got.latino; play(got) }
+                    else if (run.done && n !in vaRetry) next() // no lo tiene: la siguiente
+                    else { runs.remove(n); load() } // falló por red o no terminó: se le pide a la API
+                }
                 return
             }
             load()

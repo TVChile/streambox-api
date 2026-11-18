@@ -283,13 +283,27 @@ async function playerUrl(path) {
 }
 
 // ¿Lo tiene? (verificación, filas): solo la página del embed, 1 subpetición. El "no" se recuerda 30 min
-export async function videoapiEmbed(c, type, id) {
+// Dónde está su página de embed, SIN pedirle nada a videoapi.la (solo la caché: el "no" guardado y el IMDb → TMDB).
+// La usa la carrera de la app (1.9.203): el teléfono abre esa página y su reproductor por su cuenta, a la vez que las
+// demás fuentes. null = no lo tiene (o no se sabe a qué TMDB corresponde)
+export async function videoapiTarget(c, type, id) {
+  if (!c.cfg.videoapiEnabled) return null;
+  const [imdbId, season = null, episode = null] = id.split(':');
+  if (type === 'series' && (!season || !episode)) return null;
+  if (await c.cache.get(`videoapi:${type}:${id}`)) return null; // ya se sabe que no lo tiene (solo se guarda el "no")
+  const tmdb = await imdbToTmdb(c, type, imdbId);
+  return tmdb ? { tmdb, embed: `${EMBED_BASE}${embedPathOf(type, tmdb, season, episode)}`, referer: EMBED_REFERER } : null;
+}
+
+// target: lo que ya calculó videoapiTarget (así no se lee dos veces la caché)
+export async function videoapiEmbed(c, type, id, target) {
   if (!c.cfg.videoapiEnabled) return null;
   const [imdbId, season = null, episode = null] = id.split(':');
   if (type === 'series' && (!season || !episode)) return null;
   const cacheKey = `videoapi:${type}:${id}`;
-  if (await c.cache.get(cacheKey)) return null; // ya se sabe que no lo tiene (solo se guarda el "no")
-  let tmdb = await imdbToTmdb(c, type, imdbId);
+  if (target === undefined) target = await videoapiTarget(c, type, id);
+  let tmdb = target?.tmdb || null;
+  if (!target && (await c.cache.get(cacheKey))) return null;
   let player = tmdb && (await playerUrl(embedPathOf(type, tmdb, season, episode)).catch(() => undefined));
   // WWE, anime y novelas no están en /e/movie/ ni /e/tv/: si el título no se vio antes en su fila (que deja
   // guardada la ruta), se prueban esas rutas antes de decir que no lo tiene (1-2 subpeticiones más, solo así).
@@ -318,8 +332,8 @@ export async function videoapiEmbed(c, type, id) {
 // en un servidor con certificado válido. Hasta 1 + 4 subpeticiones; nunca se guarda (se pide nuevo en cada play).
 // Si solo entrega enlaces atados (muchos títulos: siempre i=0.3), devuelve { player }: la extensión de la web lo
 // abre desde el navegador del usuario (con su IP) y saca ahí el enlace (extension/).
-export async function videoapiStream(c, type, id) {
-  const found = await videoapiEmbed(c, type, id);
+export async function videoapiStream(c, type, id, target) {
+  const found = await videoapiEmbed(c, type, id, target);
   if (!found) return null;
   for (let i = 0; i < PLAYER_TRIES; i++) {
     const res = await fetch(found.player, { headers: { 'User-Agent': UA, Referer: PLAYER_REFERER }, signal: AbortSignal.timeout(6000) }).catch(() => null);
