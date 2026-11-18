@@ -57,7 +57,7 @@ class LiveActivityTest {
         SinRed.aplicar()
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
         val a = c.get()
-        LiveActivity::class.java.getDeclaredMethod("showDown", Api.Channel::class.java).apply { isAccessible = true }.invoke(a, ch)
+        LiveActivity::class.java.getDeclaredMethod("showDown", Api.Channel::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, ch, false)
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, a.findViewById<android.view.View>(dev.tvchile.app.R.id.loadErr).visibility)
         org.junit.Assert.assertEquals(android.view.View.GONE, a.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility)
@@ -91,6 +91,37 @@ class LiveActivityTest {
             c.pause().stop().destroy(); loop.idle()
             return simulado
         } finally { server.close(); keep.forEach { try { it.close() } catch (_: Exception) {} } }
+    }
+
+    // 1.9.197 (pedido del usuario: «al irse el internet y volver, el canal no retoma la conexión»): sin internet sale
+    // «Sin conexión a internet» (no «canal caído») y, al volver la conexión, el canal se vuelve a abrir solo
+    @Test fun sinInternetRetomaSolo() {
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val pedidos = java.util.concurrent.atomic.AtomicInteger()
+        Thread { try { while (true) { val s = server.accept(); pedidos.incrementAndGet(); Thread { try { s.getOutputStream().write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); s.close() } catch (_: Exception) {} }.start() } } catch (_: Exception) {} }.start()
+        try {
+            NetWatch.testOnline = false
+            val ch = Api.Channel(12, "Doce", "Nacionales", "http://127.0.0.1:${server.localPort}/a.m3u8", null)
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+            ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 12).putString("lastCh", Api.channelJson(ch)).commit()
+            SinRed.aplicar()
+            val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+            val a = c.get(); val loop = shadowOf(Looper.getMainLooper())
+            val err = a.findViewById<android.view.View>(dev.tvchile.app.R.id.loadErr)
+            val until = System.currentTimeMillis() + 30_000
+            while (err.visibility != android.view.View.VISIBLE && System.currentTimeMillis() < until) { loop.idleFor(java.time.Duration.ofMillis(250)); Thread.sleep(30) }
+            org.junit.Assert.assertEquals(android.view.View.VISIBLE, err.visibility)
+            org.junit.Assert.assertEquals("Sin conexión a internet", a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.errTitle).text.toString())
+            val antes = pedidos.get()
+            // Vuelve internet: el canal se abre de nuevo solo
+            NetWatch.testOnline = true
+            NetWatch.testBack()
+            val until2 = System.currentTimeMillis() + 15_000
+            while (pedidos.get() == antes && System.currentTimeMillis() < until2) { loop.idleFor(java.time.Duration.ofMillis(250)); Thread.sleep(30) }
+            org.junit.Assert.assertTrue("no volvió a abrir el canal", pedidos.get() > antes)
+            c.pause().stop().destroy(); loop.idle()
+        } finally { NetWatch.testOnline = null; server.close() }
     }
 
     @Test fun canalMuertoAvisaEnseguida() {

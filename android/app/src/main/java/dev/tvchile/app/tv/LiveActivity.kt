@@ -411,6 +411,7 @@ class LiveActivity : FragmentActivity() {
         // Con la app atrás no se declara caído (nadie lo ve; al volver se recarga o sigue): se espera otro plazo
         if (stoppedAt > 0) { ui.postDelayed(deadWatch, DEAD_MS); return@Runnable }
         if (main?.p?.playbackState == Player.STATE_READY) return@Runnable
+        if (!NetWatch.online(this)) { waitOffline(); return@Runnable } // sin internet no está caído (1.9.197)
         main?.p?.stop()
         if (failover()) return@Runnable
         LiveFallback.forget(this, base)
@@ -650,6 +651,8 @@ class LiveActivity : FragmentActivity() {
             override fun onPlayerError(error: PlaybackException) {
                 // La reserva que falla se suelta en silencio (al elegir el canal se abre como siempre)
                 if (main?.p !== p) { if (standby?.b?.p === p) dropStandby(); return }
+                // Sin internet (1.9.197): el canal no está caído; se espera y se retoma solo cuando vuelve la conexión
+                if (!NetWatch.online(this@LiveActivity)) { waitOffline(); return }
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
                 // Dirección final recordada (salto del redirector) que ya no sirve: se olvida y se abre la original (1.9.163)
                 cur?.let { c -> val base0 = playing; if (!everReady && base0 != null && LiveRedirect.has(c.url)) { LiveRedirect.forget(c.url); play(base0, fresh = true); return } }
@@ -1223,7 +1226,32 @@ class LiveActivity : FragmentActivity() {
     // diseño profesional»; antes salía «No se pudo reproducir… Elige otro.» y se abría la guía sola, que el usuario no
     // quiere). Sobre el fondo de la carga (imagen del programa oscurecida), el logo blanco tenue y el mensaje. Se quita al
     // cambiar de canal (vuelve la pantalla de carga normal) o si el canal llega a verse.
-    private fun showDown(ch: Api.Channel?) {
+    // ---------- Sin internet (1.9.197, pedido del usuario 18-11: «al irse el internet y volver, el canal no retoma la
+    // conexión») ----------
+    // Antes, sin internet el canal fallaba, se reintentaba (también sin internet), se daba por caído y ahí quedaba. Ahora
+    // se avisa «Sin conexión a internet» y, apenas Android dice que volvió la conexión, el canal se vuelve a abrir solo
+    // (también si quedó el aviso de canal caído o el reproductor con error). 0 peticiones.
+    private var waitingNet = false
+    private var stopNetWatch: (() -> Unit)? = null
+    private fun waitOffline() {
+        waitingNet = true
+        ui.removeCallbacks(deadWatch)
+        main?.p?.stop()
+        showDown(playing, offline = true)
+    }
+    private fun netBack() {
+        if (stoppedAt > 0 || isFinishing) return
+        val base = playing ?: return
+        val p = main?.p
+        val stuck = waitingNet || findViewById<View>(R.id.loadErr).visibility == View.VISIBLE ||
+            p == null || p.playerError != null || p.playbackState == Player.STATE_IDLE
+        if (!stuck) return
+        waitingNet = false
+        // Un momento para que la conexión quede firme (DNS, ruta) y se abre el canal de nuevo, al vivo
+        ui.postDelayed({ if (stoppedAt == 0L && !isFinishing && playing === base) { showLoadCard(base); play(base, fresh = true) } }, 1500)
+    }
+
+    private fun showDown(ch: Api.Channel?, offline: Boolean = false) {
         ui.removeCallbacks(deadWatch)
         findViewById<TextView>(R.id.liveStatus).visibility = View.GONE
         val c = ch ?: return
@@ -1235,7 +1263,9 @@ class LiveActivity : FragmentActivity() {
         val logo = findViewById<ImageView>(R.id.errLogo); val name = findViewById<TextView>(R.id.errName)
         if (c.whiteLogo != null) { logo.visibility = View.VISIBLE; name.visibility = View.GONE; WhiteLogos.show(logo, c) }
         else { WhiteLogos.clear(logo); logo.visibility = View.GONE; name.text = c.name; name.visibility = View.VISIBLE }
-        findViewById<TextView>(R.id.errText).text = "${c.name} no está funcionando en este momento.\nPrueba con otro canal o vuelve más tarde."
+        findViewById<TextView>(R.id.errTitle).text = if (offline) "Sin conexión a internet" else "Señal temporalmente caída"
+        findViewById<TextView>(R.id.errText).text = if (offline) "${c.name} vuelve solo apenas regrese la conexión."
+            else "${c.name} no está funcionando en este momento.\nPrueba con otro canal o vuelve más tarde."
         findViewById<View>(R.id.loadErr).visibility = View.VISIBLE
         findViewById<TextView>(R.id.loadNum).apply { val n = all.indexOfFirst { it.id == c.id } + 1; if (n > 0) { text = n.toString(); visibility = View.VISIBLE } else visibility = View.GONE }
         loadCard.animate().cancel(); loadCard.alpha = 1f; loadCard.visibility = View.VISIBLE
@@ -1780,10 +1810,12 @@ class LiveActivity : FragmentActivity() {
         else player?.playWhenReady = true
         ui.removeCallbacks(bgRelease)
         zapPreloadLater(2000); ui.removeCallbacks(clockTick); clockTick.run()
+        stopNetWatch?.invoke(); stopNetWatch = NetWatch.listen(this) { netBack() } // vuelve internet → se retoma el canal
     }
     private var stoppedAt = 0L
     override fun onStop() {
         stoppedAt = SystemClock.elapsedRealtime()
+        stopNetWatch?.invoke(); stopNetWatch = null
         LiveBandwidth.save(this)
         LivePreheat.stop(); ui.removeCallbacks(monitorTick); ui.removeCallbacks(freezeWatch); dropPrev()
         super.onStop(); ui.removeCallbacks(zapPreRun); ui.removeCallbacks(previewRun); ui.removeCallbacks(clockTick); player?.pause(); stopBlur(); dropStandby()

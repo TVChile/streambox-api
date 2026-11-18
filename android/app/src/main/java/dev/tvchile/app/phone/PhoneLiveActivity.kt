@@ -174,6 +174,13 @@ class PhoneLiveActivity : ComponentActivity() {
                         }
                     }
                     override fun onPlayerError(error: PlaybackException) {
+                        // Sin internet (1.9.197): no está caído; se espera y se retoma solo cuando vuelve la conexión
+                        if (!dev.tvchile.app.tv.NetWatch.online(this@PhoneLiveActivity)) {
+                            waitingNet = true; p.stop()
+                            findViewById<View>(R.id.videoLoading).visibility = View.GONE
+                            findViewById<TextView>(R.id.videoMsg).apply { text = "Sin conexión a internet.\n${playing?.name ?: "El canal"} vuelve solo apenas regrese la conexión."; visibility = View.VISIBLE }
+                            return
+                        }
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
                         // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
                         val wc = cur
@@ -454,10 +461,20 @@ class PhoneLiveActivity : ComponentActivity() {
         stoppedAt = 0L // primero «a la vista» (candado 1.9.188)
         val base = playing
         if (away > 60_000L && base != null && player != null) play(base) else player?.playWhenReady = true
+        // Vuelve internet (1.9.197): si el canal quedó sin conexión, con aviso o con error, se vuelve a abrir solo
+        stopNetWatch?.invoke(); stopNetWatch = dev.tvchile.app.tv.NetWatch.listen(this) {
+            val b = playing; val p = player
+            if (stoppedAt == 0L && !isFinishing && b != null && (waitingNet || findViewById<View>(R.id.videoMsg).visibility == View.VISIBLE || p == null || p.playerError != null || p.playbackState == androidx.media3.common.Player.STATE_IDLE)) {
+                waitingNet = false
+                ui.postDelayed({ if (stoppedAt == 0L && !isFinishing && playing === b) play(b, fresh = true) }, 1500)
+            }
+        }
         ui.removeCallbacks(epgTick); ui.post(epgTick)
     }
     private var stoppedAt = 0L
-    override fun onStop() { stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
+    private var waitingNet = false
+    private var stopNetWatch: (() -> Unit)? = null
+    override fun onStop() { stopNetWatch?.invoke(); stopNetWatch = null; stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
     override fun onDestroy() { super.onDestroy(); player?.release(); player = null }
 
     private fun initials(name: String) = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
