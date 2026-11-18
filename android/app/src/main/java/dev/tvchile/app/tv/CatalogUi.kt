@@ -97,7 +97,7 @@ object CatalogUi {
         d.age?.let { a ->
             if (out.isNotEmpty()) out.append("\u2002")
             val st = out.length; out.append(a)
-            out.setSpan(BadgeSpan(a, fill = 0x3DFFFFFF, ink = 0xFFFFFFFF.toInt(), person = true), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.setSpan(BadgeSpan(a, fill = 0x3DFFFFFF, ink = 0xFFFFFFFF.toInt()), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) // sin ícono de persona (al usuario no le gustó)
         }
         // IMDb en su amarillo con letra negra (pedido del usuario), misma forma que las demás
         d.rating?.let { badge("IMDb ${"%.1f".format(it)}", fill = 0xFFF5C518.toInt(), ink = 0xFF000000.toInt()) }
