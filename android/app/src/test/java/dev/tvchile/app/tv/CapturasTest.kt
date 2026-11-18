@@ -93,6 +93,28 @@ class CapturasTest {
     private fun ficha(type: String, id: String) = Intent().putExtra("type", type).putExtra("id", id)
 
     // En vivo de la TV: la parte de arriba de la guía con un título y una descripción largos (1.9.151)
+    // 1.9.211: pantalla de pausa estilo Netflix, en grande (pedido del usuario)
+    private fun capturaPausa(name: String) {
+        fun bmp(u: String) = java.net.URL(u).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+        val frame = runCatching { bmp("https://episodes.metahub.space/tt0903747/1/2/w780.jpg") }.getOrNull()
+        val lg = runCatching { bmp("https://images.metahub.space/logo/medium/tt0903747/img") }.getOrNull()
+        val c = org.robolectric.Robolectric.buildActivity(Activity::class.java).setup()
+        val a = c.get(); actual = a
+        val root = android.widget.FrameLayout(a).also { a.setContentView(it) }
+        root.addView(android.widget.ImageView(a).apply { setImageBitmap(frame); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }, -1, -1)
+        esperar(1)
+        dev.tvchile.app.PauseScreen.show(a, root, dev.tvchile.app.PauseScreen.Info(lg, "Breaking Bad", "T1:E2 El gato está en la bolsa…",
+            "2008 · 48 min · Quedan 31 min"))
+        esperar(2)
+        guardar(a, name)
+    }
+
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorPausa() = capturaPausa("tv-reproductor-pausa")
+
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celReproductorPausa() = capturaPausa("cel-reproductor-pausa")
+
     // 1.9.211: pantalla de error del reproductor (demo «Error A» elegida por el usuario)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvErrorReproducir() {

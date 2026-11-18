@@ -1153,6 +1153,7 @@ class PlayerActivity : ComponentActivity() {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 playPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
                 if (isPlaying) scheduleHide() else ui.removeCallbacks(hideControls)
+                if (isPlaying) hidePauseScreen() else armPauseScreen()
             }
 
             // Texto: sin altura ni posición fijas del archivo (quedan abajo, crecen hacia arriba). Imágenes (PGS): tal cual
@@ -1772,7 +1773,12 @@ class PlayerActivity : ComponentActivity() {
                 return true
             }
         })
-        findViewById<View>(R.id.root).setOnTouchListener { _, e -> autoEpisodes = 0; gestures.onTouchEvent(e) }
+        findViewById<View>(R.id.root).setOnTouchListener { _, e ->
+            autoEpisodes = 0
+            // Pantalla de pausa (1.9.211): un toque la quita y muestra los controles
+            if (e.action == android.view.MotionEvent.ACTION_DOWN && hidePauseScreen()) { setControls(true); armPauseScreen(); return@setOnTouchListener true }
+            gestures.onTouchEvent(e)
+        }
         setControls(true)
     }
 
@@ -1927,6 +1933,16 @@ class PlayerActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
         autoEpisodes = 0 // hay alguien mirando
+        // Pantalla de pausa (1.9.211): cualquier tecla la quita. Play/pausa, Play u OK siguen el video; Atrás y las
+        // demás muestran los controles (y si sigue en pausa, a los 5 s vuelve a aparecer)
+        if (event.action == KeyEvent.ACTION_DOWN && hidePauseScreen()) {
+            when (code) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_HEADSETHOOK,
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE -> { player?.play(); setControls(true); return true }
+                else -> { setControls(true); armPauseScreen(); return true }
+            }
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && player?.playWhenReady == false) armPauseScreen() // tocó algo: vuelve a contar
         // Pantalla de error (1.9.211): las flechas y OK son para sus botones (Reintentar / Volver), como en cualquier pantalla
         if (failed && findViewById<View>(R.id.root).findViewWithTag<View>("errorScreen") != null && code != KeyEvent.KEYCODE_BACK)
             return super.dispatchKeyEvent(event)
@@ -1976,6 +1992,52 @@ class PlayerActivity : ComponentActivity() {
         if (!req.has("season")) return null
         val i = episodes.indexOfFirst { it.season == req.optInt("season") && it.episode == req.optInt("episode") }
         return if (i >= 0) episodes.getOrNull(i + 1) else null
+    }
+
+    // ---------- Pantalla de pausa estilo Netflix (1.9.211) ----------
+    // Pausado 5 s sin tocar nada (películas y series, no En vivo): PauseScreen. Cualquier tecla o toque la quita y
+    // vuelve a contar; play/pausa u OK además siguen el video.
+    private val showPauseScreen = Runnable {
+        val p = player ?: return@Runnable
+        if (req.optBoolean("live") || failed || !loaded || p.playWhenReady || p.playbackState != Player.STATE_READY ||
+            panel.visibility == View.VISIBLE || isFinishing) return@Runnable
+        val root = findViewById<android.view.ViewGroup>(R.id.root)
+        if (root.findViewWithTag<View>("pauseScreen") != null) return@Runnable
+        lifecycleScope.launch {
+            val logo = withContext(Dispatchers.IO) { req.optString("logo").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 800) } }
+            val pp = player ?: return@launch
+            if (pp.playWhenReady || failed || isFinishing || root.findViewWithTag<View>("pauseScreen") != null) return@launch
+            val t = req.optString("title")
+            val name = req.optString("show").ifEmpty { req.optString("name") }.ifEmpty { t.substringBefore(" · ") }
+            val season = req.optInt("season", 0)
+            val epLine = if (season > 0) t.substringAfter(" · ", "").ifEmpty { null } else null
+            val dur = pp.duration
+            val left = if (dur > 0) ((dur - pp.currentPosition).coerceAtLeast(0) / 60_000).toInt() else -1
+            val meta = listOfNotNull(
+                req.optInt("year").takeIf { it > 0 }?.toString(),
+                (if (dur > 0) (dur / 60_000).toInt() else req.optInt("runtime")).takeIf { it > 0 }?.let { m -> if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min" },
+                left.takeIf { it >= 1 }?.let { "Quedan $it min" },
+            ).joinToString(" · ").ifEmpty { null }
+            setControls(false)
+            controls.visibility = View.GONE
+            PauseScreen.show(this@PlayerActivity, root, PauseScreen.Info(logo, name, epLine, meta))
+        }
+    }
+
+    private fun armPauseScreen() {
+        ui.removeCallbacks(showPauseScreen)
+        val p = player ?: return
+        if (!p.playWhenReady && !req.optBoolean("live")) ui.postDelayed(showPauseScreen, 5_000)
+    }
+
+    /** Quita la pantalla de pausa (si estaba); true si la quitó. */
+    private fun hidePauseScreen(): Boolean {
+        ui.removeCallbacks(showPauseScreen)
+        val root = findViewById<android.view.ViewGroup>(R.id.root)
+        val v = root.findViewWithTag<View>("pauseScreen") ?: return false
+        v.tag = null
+        v.animate().alpha(0f).setDuration(200).withEndAction { root.removeView(v) }.start()
+        return true
     }
 
     private fun episodeLabel(ep: Ep): String {

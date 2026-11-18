@@ -103,6 +103,9 @@ object PlayLauncher {
         .put("poster", d.poster ?: "")
         .put("backdrop", d.backdrop ?: "")
         .put("logo", d.logo ?: "")
+        // Pantalla de pausa (1.9.211): año y duración (0 peticiones: ya vienen en la ficha)
+        .put("year", d.year ?: 0)
+        .put("runtime", d.runtime ?: 0)
 
     private fun launch(ctx: Context, req: JSONObject) {
         ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString()))
