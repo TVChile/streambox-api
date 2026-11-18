@@ -17,8 +17,8 @@ android {
         applicationId = "tv.chile" // 1.9.168+: nombre interno nuevo (pedido del usuario 16-11; antes cl.tvchile desde la 1.9.29): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 237
-        versionName = "1.9.197"
+        versionCode = 238
+        versionName = "1.9.198"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         // Solo ARM (1.9.152): TV, cajas y celulares son ARM; las piezas x86 (emuladores de PC) solo agrandaban la APK
@@ -77,6 +77,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:3.12.13")
     implementation("com.squareup.okhttp3:okhttp-urlconnection:3.12.13")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:3.12.13")
+    // 1.9.198: motor de conexiones de Chrome (Cronet) de los servicios de Google del equipo (no suma peso a la app),
+    // solo para GnulaHD: esconde el nombre del sitio (ECH) y usa HTTP/3, que el proveedor del usuario no bloquea (GnulaNet.kt)
+    implementation("com.google.android.gms:play-services-cronet:18.1.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // App nativa de TV (tv/): Leanback (máximo rendimiento en TV, también en equipos baratos) + Glide para las imágenes

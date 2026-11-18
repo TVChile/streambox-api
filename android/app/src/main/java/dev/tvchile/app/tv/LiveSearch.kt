@@ -170,6 +170,8 @@ object LiveSearch {
         runCatching { resolveAligned(listOf(f)).firstOrNull() }.getOrNull()
     }
 
+    fun diagPublic(ctx: Context, src: String, msg: String) = diag(ctx, src, msg)
+
     private fun diag(ctx: Context, src: String, msg: String) {
         if (offline) return
         bg.launch {
@@ -239,7 +241,7 @@ object LiveSearch {
 
     // Sin disconnect(): leído entero, la conexión vuelve a la reserva y la siguiente búsqueda la reusa
     private fun get(u: String, timeout: Int): String {
-        val c = URL(u).openConnection() as HttpURLConnection
+        val c = if (!offline && dev.tvchile.app.GnulaNet.applies(u)) dev.tvchile.app.GnulaNet.open(u) else URL(u).openConnection() as HttpURLConnection
         c.connectTimeout = timeout; c.readTimeout = timeout
         c.setRequestProperty("User-Agent", UA)
         c.setRequestProperty("Accept-Language", "es-419,es;q=0.9")

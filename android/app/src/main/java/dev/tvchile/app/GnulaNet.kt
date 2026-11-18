@@ -1,0 +1,98 @@
+package dev.tvchile.app
+
+import android.content.Context
+import android.util.Log
+import org.chromium.net.CronetEngine
+import org.chromium.net.ExperimentalCronetEngine
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+// GnulaHD con el motor de Chrome (1.9.198, 18-11). El proveedor de internet del usuario bloquea gnulahd.nu: cambia su
+// dirección en el DNS y además corta la conexión al leer el nombre del sitio. Con el DNS privado del celular, Chrome sí
+// abre GnulaHD (prueba del usuario 18-11): Chrome esconde el nombre (ECH) y usa HTTP/3. Aquí se usa ese mismo motor,
+// Cronet, el que traen los servicios de Google del equipo (0 MB más en la app), SOLO para las direcciones de GnulaHD:
+//   «ech»: DNS propio de Cronet con los registros HTTPS (trae la llave de ECH) + HTTP/3, como Chrome;
+//   «map»: la dirección sacada por DNS cifrado (Net.kt) + HTTP/3 (por si el DNS del equipo sigue cambiado).
+// Se prueba una vez cuál anda (pedido corto al buscador de GnulaHD), se recuerda 1 día y el resultado va al registro
+// de la API (/v1/diag). Si ninguna anda o el equipo no tiene Cronet, todo sigue como antes (OkHttp). 0 peticiones a la API
+// (salvo 1 aviso al registro por prueba).
+object GnulaNet {
+    private const val TAG = "GnulaNet"
+    private const val MODE_MS = 24 * 3600_000L
+    private var app: Context? = null
+    @Volatile private var engines: Map<String, CronetEngine>? = null
+    @Volatile private var mode: String? = null
+
+    fun init(ctx: Context) {
+        app = ctx.applicationContext
+        // La prueba de cuál anda se hace de fondo al abrir (no le toca esperarla a la primera búsqueda ni a Reproducir)
+        if (android.os.Build.FINGERPRINT != "robolectric") Thread({ runCatching { Thread.sleep(4000); pick() } }, "gnula-red").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
+    }
+
+    fun applies(url: String): Boolean = runCatching { URL(url).host.lowercase().let { it == "gnulahd.nu" || it.endsWith(".gnulahd.nu") } }.getOrDefault(false)
+
+    /** La conexión para una dirección de GnulaHD: con Cronet si anda en esta red; si no, la de siempre. */
+    fun open(url: String): HttpURLConnection {
+        val m = pick()
+        val e = engines?.get(m)
+        return if (e != null) e.openConnection(URL(url)) as HttpURLConnection else URL(url).openConnection() as HttpURLConnection
+    }
+
+    @Synchronized private fun pick(): String {
+        mode?.let { return it }
+        val ctx = app ?: return "okhttp".also { mode = it }
+        if (android.os.Build.FINGERPRINT == "robolectric") return "okhttp".also { mode = it }
+        val prefs = ctx.getSharedPreferences("net", Context.MODE_PRIVATE)
+        val saved = prefs.getString("gnulaMode", null)
+        if (saved != null && System.currentTimeMillis() - prefs.getLong("gnulaModeAt", 0) < MODE_MS) { build(ctx); return saved.also { mode = it } }
+        build(ctx)
+        val probe = (dev.tvchile.app.tv.LiveSearch.gnulaBase(ctx)) + "/wp-json/gnrd/v1/search?q=a"
+        val log = StringBuilder()
+        var chosen = "okhttp"
+        for (m in listOf("ech", "map", "okhttp")) {
+            val t0 = System.currentTimeMillis()
+            val ok = runCatching {
+                val c = engines?.get(m)?.openConnection(URL(probe)) as HttpURLConnection? ?: (URL(probe).openConnection() as HttpURLConnection)
+                c.connectTimeout = 7000; c.readTimeout = 7000
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+                val code = c.responseCode
+                val body = c.inputStream.bufferedReader().use { it.readText() }
+                code == 200 && body.contains("\"results\"")
+            }.getOrElse { e -> log.append("$m: ${e.javaClass.simpleName} ${e.message?.take(60)}; "); false }
+            if (ok) { chosen = m; log.append("$m: OK en ${System.currentTimeMillis() - t0} ms; "); break }
+            if (engines?.get(m) == null && m != "okhttp") log.append("$m: sin Cronet; ")
+        }
+        prefs.edit().putString("gnulaMode", chosen).putLong("gnulaModeAt", System.currentTimeMillis()).apply()
+        dev.tvchile.app.tv.LiveSearch.diagPublic(ctx, "gnula-red", "elegido $chosen · $log")
+        Log.i(TAG, "GnulaHD por $chosen ($log)")
+        return chosen.also { mode = it }
+    }
+
+    private fun build(ctx: Context) {
+        if (engines != null) return
+        val out = HashMap<String, CronetEngine>()
+        runCatching { com.google.android.gms.net.CronetProviderInstaller.installProvider(ctx).let { com.google.android.gms.tasks.Tasks.await(it, 10, java.util.concurrent.TimeUnit.SECONDS) } }
+        val hosts = listOf("ww3.gnulahd.nu", "gnulahd.nu", "www.gnulahd.nu")
+        fun engine(opts: JSONObject): CronetEngine {
+            val b = ExperimentalCronetEngine.Builder(ctx)
+            b.setExperimentalOptions(opts.toString())
+            b.enableQuic(true); b.enableHttp2(true); b.enableBrotli(true)
+            hosts.forEach { b.addQuicHint(it, 443, 443) }
+            return b.build()
+        }
+        runCatching {
+            val opts = JSONObject().put("AsyncDNS", JSONObject().put("enable", true))
+                .put("UseDnsHttpsSvcb", JSONObject().put("enable", true))
+            out["ech"] = engine(opts)
+        }.onFailure { Log.w(TAG, "sin Cronet (ech): ${it.message}") }
+        runCatching {
+            val rules = hosts.mapNotNull { h -> runCatching { Net.dns.lookup(h).firstOrNull()?.hostAddress }.getOrNull()?.let { "MAP $h $it" } }.joinToString(", ")
+            if (rules.isNotEmpty()) {
+                val opts = JSONObject().put("HostResolverRules", JSONObject().put("host_resolver_rules", rules))
+                out["map"] = engine(opts)
+            }
+        }.onFailure { Log.w(TAG, "sin Cronet (map): ${it.message}") }
+        engines = out
+    }
+}

@@ -161,7 +161,8 @@ object Gnula {
     private fun post(url: String, body: String, type: String, headers: Map<String, String>) = request(url, body, type, headers)
 
     private fun request(url: String, body: String?, type: String?, headers: Map<String, String>): Pair<Int, String> {
-        val c = URL(url).openConnection() as HttpURLConnection
+        // 1.9.198: GnulaHD por el motor de Chrome si el proveedor la bloquea (GnulaNet); Vidara/Savefiles, lo de siempre
+        val c = if (GnulaNet.applies(url)) GnulaNet.open(url) else URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 10000
         c.readTimeout = 15000
         c.instanceFollowRedirects = true
