@@ -304,7 +304,7 @@ class DetailActivity : FragmentActivity() {
         findViewById<TextView>(R.id.side).apply { textSize = sp(15f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(14f).toInt()) }
         findViewById<TextView>(R.id.resume).textSize = sp(15f, 13f)
         for ((_, v) in tabViews) (v as TextView).apply {
-            textSize = sp(14f, 12.5f); setPadding(0, 0, 0, dp(u(5f).toInt())) /* menos altas (pedido del usuario) */
+            textSize = sp(15f, 13f); setPadding(0, 0, 0, dp(u(16f).toInt()))
             (layoutParams as ViewGroup.MarginLayoutParams).marginEnd = dp(u(40f).toInt())
         }
     }
@@ -318,7 +318,7 @@ class DetailActivity : FragmentActivity() {
             // Texto con la raya debajo dibujada en su fondo (así la raya mide lo mismo que la palabra)
             val v = TextView(this).apply {
                 text = t.label; textSize = 16f; letterSpacing = 0.14f; setTypeface(typeface, Typeface.BOLD); includeFontPadding = false
-                setPadding(0, 0, 0, dp(10)); background = TabLine(dp(3).toFloat())
+                setPadding(0, dp(6), 0, dp(14)); background = TabLine(dp(3).toFloat())
                 isFocusable = true; isClickable = true; contentDescription = t.label
                 setOnClickListener { openTab(t) }
                 setOnFocusChangeListener { _, _ -> paintTabs() }
