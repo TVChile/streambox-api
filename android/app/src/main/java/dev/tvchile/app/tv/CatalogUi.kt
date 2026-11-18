@@ -94,7 +94,11 @@ object CatalogUi {
             val a = out.length; out.append(text)
             out.setSpan(BadgeSpan(text, fill = fill, ink = ink), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        d.age?.let { badge(it) }
+        d.age?.let { a ->
+            if (out.isNotEmpty()) out.append("\u2002")
+            val st = out.length; out.append(a)
+            out.setSpan(BadgeSpan(a, fill = 0x3DFFFFFF, ink = 0xFFFFFFFF.toInt(), person = true), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
         // IMDb en su amarillo con letra negra (pedido del usuario), misma forma que las demás
         d.rating?.let { badge("IMDb ${"%.1f".format(it)}", fill = 0xFFF5C518.toInt(), ink = 0xFF000000.toInt()) }
         badge("LATINO")
@@ -218,7 +222,9 @@ class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
 // Alto del recuadro de las etiquetas (veces la altura de una mayúscula); 1.7 = menos altas (pedido del usuario)
 private const val BADGE_H = 1.7f
 
-class BadgeSpan(private val label: String, private val fill: Int, private val ink: Int, private val stroke: Int = 0) : android.text.style.ReplacementSpan() {
+// person = true: un ícono de persona (audiencia) antes del texto, como en la edad (pedido del usuario)
+class BadgeSpan(private val label: String, private val fill: Int, private val ink: Int, private val stroke: Int = 0, private val person: Boolean = false) : android.text.style.ReplacementSpan() {
+    private fun iconW(p: android.graphics.Paint) = if (person) capH(tp(p)) * 1.05f + p.textSize * 0.16f else 0f
     private fun tp(p: android.graphics.Paint) = android.graphics.Paint(p).apply {
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = p.textSize * 0.76f; color = ink; letterSpacing = 0.02f
         clearShadowLayer()
@@ -234,11 +240,11 @@ class BadgeSpan(private val label: String, private val fill: Int, private val in
             fm.ascent = minOf(fm.ascent, top); fm.top = minOf(fm.top, top)
             fm.descent = maxOf(fm.descent, bottom); fm.bottom = maxOf(fm.bottom, bottom)
         }
-        return (tp(paint).measureText(label) + 2 * padX(paint)).roundToInt()
+        return (tp(paint).measureText(label) + 2 * padX(paint) + iconW(paint)).roundToInt()
     }
     override fun draw(canvas: android.graphics.Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: android.graphics.Paint) {
         val t = tp(paint)
-        val w = t.measureText(label) + 2 * padX(paint)
+        val w = t.measureText(label) + 2 * padX(paint) + iconW(paint)
         val cy = y - capH(paint) / 2
         val h = capH(paint) * BADGE_H
         val r = h * 0.26f // redondeado, sin llegar a píldora (pedido del usuario)
@@ -249,7 +255,16 @@ class BadgeSpan(private val label: String, private val fill: Int, private val in
             rect.inset(sw / 2, sw / 2)
             canvas.drawRoundRect(rect, r, r, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = stroke; style = android.graphics.Paint.Style.STROKE; strokeWidth = sw })
         }
-        canvas.drawText(label, x + padX(paint), cy + capH(t) / 2, t)
+        var tx = x + padX(paint)
+        if (person) {
+            // Persona: cabeza redonda y hombros, del alto de las mayúsculas del texto
+            val c = capH(t); val ip = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = ink }
+            val top0 = cy - c / 2; val cx = tx + c * 0.52f
+            canvas.drawCircle(cx, top0 + c * 0.24f, c * 0.24f, ip)
+            canvas.drawRoundRect(android.graphics.RectF(cx - c * 0.48f, top0 + c * 0.56f, cx + c * 0.48f, top0 + c * 1.04f), c * 0.3f, c * 0.3f, ip)
+            tx += iconW(paint)
+        }
+        canvas.drawText(label, tx, cy + capH(t) / 2, t)
     }
 }
 
