@@ -151,7 +151,8 @@ class DetailActivity : FragmentActivity() {
             }
         }
         side.text = credit
-        side.visibility = if (credit.isEmpty() || (detail.type == "series" && cw() != null)) View.GONE else View.VISIBLE
+        // Sin la línea «Dirección: …» bajo los botones (pedido del usuario): esos datos están en la pestaña DETALLES
+        side.visibility = View.GONE
 
         buildButtons(true)
         buildTabs()
