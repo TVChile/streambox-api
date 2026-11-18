@@ -238,7 +238,7 @@ class BadgeSpan(private val label: String, private val fill: Int, private val in
         val w = t.measureText(label) + 2 * padX(paint)
         val cy = y - capH(paint) / 2
         val h = capH(paint) * 2.0f
-        val r = h * 0.42f // bien redondeado (pedido del usuario)
+        val r = h * 0.26f // redondeado, sin llegar a píldora (pedido del usuario)
         val rect = android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2)
         if (fill != 0) canvas.drawRoundRect(rect, r, r, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = fill })
         if (stroke != 0) {

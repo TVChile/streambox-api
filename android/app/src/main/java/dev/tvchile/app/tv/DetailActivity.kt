@@ -171,7 +171,7 @@ class DetailActivity : FragmentActivity() {
             val first = detail.seasons.firstOrNull()?.episodes?.firstOrNull()
             if (cw != null) pill("Continuar T${cw.optInt("season")}:E${cw.optInt("episode")}", R.drawable.ic_play) { PlayLauncher.playEpisode(this, detail, cw.optInt("season"), cw.optInt("episode"), pos) }
             else if (first != null) pill("Ver ahora", R.drawable.ic_play) { PlayLauncher.playEpisode(this, detail, first.season, first.episode) }
-            if (isSeries) pill("Episodios", 0) { openTab(Tab.EPISODES) }
+            // Sin botón «Episodios»: ya está la pestaña EPISODIOS abajo (pedido del usuario)
         } else {
             if (cw != null) pill("Continuar", R.drawable.ic_play) { PlayLauncher.playMovie(this, detail, pos) }
             pill(if (cw != null) "Desde el inicio" else "Ver ahora", if (cw != null) 0 else R.drawable.ic_play) { PlayLauncher.playMovie(this, detail) }
@@ -199,12 +199,14 @@ class DetailActivity : FragmentActivity() {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             setPadding(dp(if (ic != null) 26 else 30), 0, dp(30), 0)
             isClickable = true; isFocusable = true; contentDescription = text
+            // Sin el recuadro gris de foco de Android (se veía como un borde oscuro y descuadraba la distancia)
+            if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
             ic?.let { addView(it) }; addView(label)
             setOnClickListener { onClick() }
             tag = Pill(label, ic)
         }
         b.setOnFocusChangeListener { _, h ->
-            b.animate().scaleX(if (h) 1.07f else 1f).scaleY(if (h) 1.07f else 1f).setDuration(120).start()
+            // Sin agrandar el enfocado (como Disney+): así los botones quedan siempre a la misma distancia
             actions.post { paintButtons() }
         }
         actions.addView(b, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)).apply { marginEnd = dp(14) })
@@ -267,11 +269,14 @@ class DetailActivity : FragmentActivity() {
     // Todo medido en sus fotos (alto 751) y llevado al alto real de esta pantalla: el logo arranca al 20 % del alto y
     // mide un 18 %, las etiquetas, los datos y la sinopsis son chicos, los botones bajos y las pestañas van al final
     // con una raya fina de lado a lado. Mínimos de letra para que se lea de lejos.
-    private fun u(px: Float) = px * resources.displayMetrics.heightPixels / resources.displayMetrics.density / 751f
+    // 1.9.213: un 25 % más grande que la foto (el usuario: «todo es como muy chico»)
+    private fun u(px: Float) = px * resources.displayMetrics.heightPixels / resources.displayMetrics.density / 600f
     private fun sp(px: Float, min: Float) = maxOf(u(px), min)
     private fun disneySizes() {
         val wDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
-        page1.setPadding(dp(u(36f).toInt()), dp(u(150f).toInt()), dp(48), dp(u(36f).toInt()))
+        // El bloque (logo → botones) centrado de arriba a abajo en el espacio sobre las pestañas (pedido del usuario)
+        findViewById<View>(R.id.topSpacer).visibility = View.VISIBLE
+        page1.setPadding(dp(u(36f).toInt()), dp(u(24f).toInt()), dp(48), dp(u(36f).toInt()))
         findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f).toInt()); maxWidth = dp(u(300f).toInt()) }
         findViewById<TextView>(R.id.title).textSize = sp(44f, 22f)
         findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt()) }
