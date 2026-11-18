@@ -33,6 +33,8 @@ object VideoStart {
     // 1.9.195: 600 MB (antes 250): aquí van también los minutos adelantados mientras se ve (ReadAhead); lo más viejo
     // se borra solo
     private const val TOTAL_BYTES = 600L * 1024 * 1024
+    private const val MAX_TOTAL_BYTES = 6L * 1024 * 1024 * 1024
+    const val RESERVE_BYTES = 2L * 1024 * 1024 * 1024 // lo libre que nunca se toca
     private const val MAX_PER_TITLE = 25L * 1024 * 1024
     private const val TARGET_SEC = 10.0
     private const val DIRECT_BYTES = 4L * 1024 * 1024 // archivo directo (MP4/MKV): el comienzo
@@ -43,10 +45,23 @@ object VideoStart {
     // Listas m3u8 ya guardadas, para avisarle al adelantador de trozos del reproductor (HlsPrefetcher)
     private val lists = ConcurrentHashMap<String, MutableMap<String, String>>()
 
+    // 1.9.207 (pedido del usuario 18-11: «como YouTube… incluso puede cargar todo el video»): el tamaño del caché
+    // depende del espacio libre del equipo: 600 MB siempre y, si hay lugar, la mitad de lo libre que pase de 2 GB,
+    // hasta 6 GB. Así cabe una película entera bajada por adelantado (ReadAhead) sin llenar el equipo
+    @Volatile var totalBytes = TOTAL_BYTES
+        private set
+
     fun cache(ctx: Context): SimpleCache = cache ?: synchronized(this) {
-        cache ?: SimpleCache(File(ctx.applicationContext.cacheDir, "vstart"), LeastRecentlyUsedCacheEvictor(TOTAL_BYTES),
-            StandaloneDatabaseProvider(ctx.applicationContext)).also { cache = it }
+        cache ?: run {
+            val dir = File(ctx.applicationContext.cacheDir, "vstart")
+            val free = runCatching { ctx.applicationContext.cacheDir.usableSpace }.getOrDefault(0L)
+            totalBytes = (TOTAL_BYTES + ((free - RESERVE_BYTES).coerceAtLeast(0L) / 2)).coerceAtMost(MAX_TOTAL_BYTES)
+            SimpleCache(dir, LeastRecentlyUsedCacheEvictor(totalBytes), StandaloneDatabaseProvider(ctx.applicationContext)).also { cache = it }
+        }
     }
+
+    /** Espacio libre que queda en el equipo (para no llenarlo al bajar por adelantado). */
+    fun freeBytes(ctx: Context): Long = runCatching { ctx.applicationContext.cacheDir.usableSpace }.getOrDefault(0L)
 
     // Para el reproductor: lee primero lo guardado y lo que falta lo pide como siempre (no escribe mientras se ve)
     fun wrap(ctx: Context, upstream: DataSource.Factory): DataSource.Factory = CacheDataSource.Factory()

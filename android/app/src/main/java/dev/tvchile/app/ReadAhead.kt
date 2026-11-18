@@ -19,12 +19,29 @@ import java.util.concurrent.ConcurrentHashMap
 // Una conexión, empezando donde termina lo que el reproductor ya tiene en memoria (no baja dos veces lo mismo).
 // NUNCA para Nuve+ (REGLA 4: sin bajar por adelantado), torrents ni En vivo. Consumo: 0 API; los mismos datos que se
 // verían (solo se pierde lo adelantado si se sale antes).
+// 1.9.207 (pedido del usuario 18-11: «que no se pegue, como YouTube: mientras ves o pausas va otra barra precargando
+// el video futuro, e incluso puede cargar todo el video»): con wifi o cable baja el video ENTERO por adelantado (si cabe
+// en el caché, que ahora crece con el espacio libre del equipo: VideoStart.totalBytes, hasta 6 GB, nunca bajando de
+// 1 GB libre); con datos móviles sigue con 5 min. Sigue bajando también en pausa. Lo ya visto que quedó más de 2 min
+// atrás se borra del caché (deja lugar para lo que viene). La barra del reproductor muestra hasta dónde está bajado
+// (`readyMs`, la 2.ª barra), como YouTube. Consumo: 0 API; datos: los del video (si se sale antes, lo bajado de más).
 class ReadAhead(private val ctx: Context, private val url: String, private val hls: Boolean, headers: Map<String, String>, ua: String) {
     companion object {
         private const val TAG = "ReadAhead"
         const val AHEAD_MS = 5 * 60_000L // hasta 5 min por delante de lo que se ve
         private const val DIRECT_CHUNK = 4L * 1024 * 1024
+        private const val BEHIND_MS = 2 * 60_000L // lo visto hace más de 2 min se borra
+        private const val MARGIN_BYTES = 300L * 1024 * 1024 // el caché nunca se llena hasta el borde
+        private const val MIN_FREE_BYTES = 1L * 1024 * 1024 * 1024 // con menos de 1 GB libre en el equipo, no baja más
     }
+
+    /** Hasta dónde (ms) está bajado de corrido desde lo que se ve: la 2.ª barra del reproductor. */
+    @Volatile var readyMs = 0L
+        private set
+    // HLS: bytes y duración de lo bajado (para saber cuántos minutos caben en el caché)
+    // (por lista: el video y el audio aparte suman su peso)
+    private val wrote = ConcurrentHashMap<String, LongArray>()
+    private var lastClean = 0L
 
     private val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers)
@@ -38,7 +55,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
 
     // HLS: las listas de trozos que el reproductor está usando (dirección → [(trozo, inicio en ms)]); se queda con las
     // 2 más recientes (video y, si va aparte, el audio): un cambio de calidad reemplaza la del video
-    private class Seg(val uri: String, val startMs: Long)
+    private class Seg(val uri: String, val startMs: Long, val durMs: Long)
     private val lists = ConcurrentHashMap<String, List<Seg>>()
     private val order = ArrayDeque<String>()
     @Volatile private var positionMs = 0L
@@ -82,7 +99,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         for (line in text.lineSequence().map { it.trim() }) {
             when {
                 line.startsWith("#EXTINF:") -> dur = ((line.substringAfter(':').substringBefore(',').toDoubleOrNull() ?: 0.0) * 1000).toLong()
-                line.isNotEmpty() && !line.startsWith("#") -> { runCatching { URL(base, line).toString() }.getOrNull()?.let { segs.add(Seg(it, t)) }; t += dur }
+                line.isNotEmpty() && !line.startsWith("#") -> { runCatching { URL(base, line).toString() }.getOrNull()?.let { segs.add(Seg(it, t, dur)) }; t += dur }
             }
         }
         if (segs.isEmpty()) return
@@ -97,23 +114,36 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
             while (!stopped) {
                 val rest = pauseUntil - android.os.SystemClock.elapsedRealtime()
                 if (rest > 0) { synchronized(wake) { wake.wait(rest) }; continue }
-                val did = if (hls) stepHls() else stepDirect()
+                val did = if (VideoStart.freeBytes(ctx) < MIN_FREE_BYTES) false else if (hls) stepHls() else stepDirect()
+                runCatching { updateReady(); cleanBehind() }
                 if (!did) synchronized(wake) { wake.wait(2000) }
             }
         } catch (_: InterruptedException) {
         } catch (e: Throwable) { Log.w(TAG, "adelanto detenido: ${e.message}") }
     }
 
-    // HLS: el siguiente trozo que falta entre lo que el reproductor ya tiene y 5 min por delante
+    // Cuánto por delante: con datos móviles 5 min; con wifi o cable todo lo que quepa en el caché (el video entero)
+    private fun aheadMs(bytesPerMs: Double): Long {
+        if (!VideoStart.unmetered(ctx)) return AHEAD_MS
+        if (bytesPerMs <= 0) return AHEAD_MS // aún no se sabe cuánto pesa: primero 5 min
+        val budget = VideoStart.totalBytes - MARGIN_BYTES
+        return maxOf(AHEAD_MS, (budget / bytesPerMs).toLong())
+    }
+
+    private fun hlsBytesPerMs(): Double = lists.keys.sumOf { k -> wrote[k]?.let { if (it[1] > 0) it[0].toDouble() / it[1] else 0.0 } ?: 0.0 }
+
+    // HLS: el siguiente trozo que falta entre lo que el reproductor ya tiene y lo que cabe por delante
     private fun stepHls(): Boolean {
         val from = maxOf(bufferedMs, positionMs)
-        val until = positionMs + AHEAD_MS
-        for (segs in lists.values.toList()) {
-            val next = segs.firstOrNull { it.startMs >= from && it.startMs < until && !cached(it.uri) } ?: continue
-            write(next.uri, 0, C.LENGTH_UNSET.toLong(), next.startMs)
-            return true
-        }
-        return false
+        val until = positionMs + aheadMs(hlsBytesPerMs())
+        // El trozo que falta más cercano entre todas las listas (video y audio avanzan juntos)
+        val (key, next) = lists.entries.toList().mapNotNull { (k, segs) ->
+            segs.firstOrNull { it.startMs >= from && it.startMs < until && !cached(it.uri) }?.let { k to it }
+        }.minByOrNull { it.second.startMs } ?: return false
+        write(next.uri, 0, C.LENGTH_UNSET.toLong(), next.startMs)
+        val got = VideoStart.cache(ctx).getCachedBytes(next.uri, 0, Long.MAX_VALUE)
+        if (got > 0 && next.durMs > 0) wrote.getOrPut(key) { LongArray(2) }.let { it[0] += got; it[1] += next.durMs }
+        return true
     }
 
     // Archivo directo: de a 4 MB, desde donde termina lo que tiene el reproductor (proporcional a la duración)
@@ -124,13 +154,56 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         if (length <= 0) return false
         val bps = length.toDouble() / dur
         val from = (maxOf(bufferedMs, positionMs) * bps).toLong()
-        val until = minOf(length, ((positionMs + AHEAD_MS) * bps).toLong())
+        val until = minOf(length, ((positionMs + aheadMs(bps)) * bps).toLong())
         var pos = from - from % DIRECT_CHUNK
         while (pos < until) {
             if (!VideoStart.cache(ctx).isCached(url, pos, DIRECT_CHUNK)) { write(url, pos, minOf(DIRECT_CHUNK, length - pos), (pos / bps).toLong()); return true }
             pos += DIRECT_CHUNK
         }
         return false
+    }
+
+    // La 2.ª barra: hasta dónde está bajado de corrido desde lo que se ve (en HLS, lo que tienen el video y el audio)
+    private fun updateReady() {
+        val pos = positionMs
+        if (hls) {
+            var ready = -1L
+            for (segs in lists.values.toList()) {
+                var i = segs.indexOfLast { it.startMs <= pos }.coerceAtLeast(0)
+                var end = pos
+                while (i < segs.size && cached(segs[i].uri)) { end = segs[i].startMs + segs[i].durMs; i++ }
+                ready = if (ready < 0) end else minOf(ready, end)
+            }
+            readyMs = maxOf(ready, pos)
+        } else {
+            val dur = durationMs
+            if (dur <= 0 || length <= 0) return
+            val bps = length.toDouble() / dur
+            val at = (pos * bps).toLong()
+            val got = VideoStart.cache(ctx).getCachedLength(url, at, length - at)
+            readyMs = if (got > 0) pos + (got / bps).toLong() else pos
+        }
+    }
+
+    // Lo visto hace más de 2 min se borra (cada 15 s): deja lugar para lo que viene y nunca se borra lo de adelante
+    private fun cleanBehind() {
+        val now = System.nanoTime() / 1_000_000
+        if (lastClean != 0L && now - lastClean < 15_000) return
+        lastClean = now
+        val behind = positionMs - BEHIND_MS
+        if (behind <= 0) return
+        val cache = VideoStart.cache(ctx)
+        if (hls) {
+            for (segs in lists.values.toList()) for (sg in segs) {
+                if (sg.startMs + sg.durMs >= behind) break
+                if (cache.getCachedBytes(sg.uri, 0, Long.MAX_VALUE) > 0) cache.removeResource(sg.uri)
+            }
+        } else {
+            val dur = durationMs
+            if (dur <= 0 || length <= 0) return
+            val limit = (behind * (length.toDouble() / dur)).toLong()
+            for (span in cache.getCachedSpans(url).toList()) if (span.isCached && span.position + span.length < limit) cache.removeSpan(span)
+        }
     }
 
     private fun cached(uri: String) = VideoStart.cache(ctx).getCachedBytes(uri, 0, Long.MAX_VALUE).let { it > 0 && VideoStart.cache(ctx).getContentMetadata(uri).get("exo_len", -1L).let { len -> len < 0 || it >= len } }

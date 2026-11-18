@@ -1865,7 +1865,8 @@ class PlayerActivity : ComponentActivity() {
         }
         if (!dragging && pendingSeek == null && tapTarget == null) {
             seek.progress = (p.currentPosition / 1000).toInt()
-            seek.secondaryProgress = (p.bufferedPosition / 1000).toInt()
+            // 1.9.207: la 2.ª barra muestra también lo ya bajado al disco (ReadAhead), como YouTube
+            seek.secondaryProgress = (maxOf(p.bufferedPosition, readAhead?.readyMs ?: 0L).coerceAtMost(duration) / 1000).toInt()
             timeLeft.text = "-" + clock(duration - p.currentPosition)
         }
     }
