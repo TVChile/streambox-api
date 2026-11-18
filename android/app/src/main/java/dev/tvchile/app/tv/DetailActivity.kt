@@ -277,7 +277,7 @@ class DetailActivity : FragmentActivity() {
         val wDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
         // El bloque (logo → botones) centrado de arriba a abajo en el espacio sobre las pestañas (pedido del usuario)
         findViewById<View>(R.id.topSpacer).visibility = View.VISIBLE
-        page1.setPadding(dp(u(36f).toInt()), dp(u(24f).toInt()), dp(48), dp(u(36f).toInt()))
+        page1.setPadding(dp(u(36f).toInt()), dp(u(24f).toInt()), dp(48), peekPx() + dp(u(14f).toInt()))
         findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f).toInt()); maxWidth = dp(u(300f).toInt()) }
         findViewById<TextView>(R.id.title).textSize = sp(44f, 22f)
         findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt()) }
@@ -291,7 +291,7 @@ class DetailActivity : FragmentActivity() {
         }
         (actions.layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt())
         for (i in 0 until actions.childCount) actions.getChildAt(i).let { b ->
-            b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { height = dp(u(43f).toInt()) /* un poco menos altos (pedido del usuario) */; marginEnd = dp(u(16f).toInt()) }
+            b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { height = dp(u(47f).toInt()) /* ni tan altos ni tan bajos (pedido del usuario) */; marginEnd = dp(u(16f).toInt()) }
             b.setPadding(dp(u(30f).toInt()), 0, dp(u(30f).toInt()), 0)
             ((b.tag as? Pill)?.label)?.textSize = sp(16.5f, 14f) // un poco más grande (pedido del usuario)
             // El ▶ grande (pedido del usuario: «el play de Continuar debe ser mucho más grande»)
@@ -351,7 +351,19 @@ class DetailActivity : FragmentActivity() {
     private fun tabView(t: Tab) = tabViews.firstOrNull { it.first == t }?.second
 
     private fun openTab(t: Tab) {
+        fillTab(t)
+        page2.post { go(1, force = true) }
+    }
+
+    // Pone en el nivel 2 lo de la pestaña (también en la portada: ahí se asoma abajo, como en Disney+)
+    private fun fillTab(t: Tab) {
         tab = t; paintTabs()
+        // En la portada lo que se asoma no se puede enfocar (si no, una tarjeta quedaba marcada sin estar elegida)
+        if (level == 0) {
+            page2.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            if (inside(window.decorView.findFocus(), page2)) actions.getChildAt(0)?.requestFocus()
+            strip.post { if (level == 0 && inside(window.decorView.findFocus(), page2)) actions.getChildAt(0)?.requestFocus() }
+        }
         val title = findViewById<TextView>(R.id.sectionTitle)
         val seasons = findViewById<View>(R.id.seasonScroll)
         val panel = findViewById<LinearLayout>(R.id.detailsPanel)
@@ -376,7 +388,6 @@ class DetailActivity : FragmentActivity() {
                 buildDetailsPanel(panel); panel.visibility = View.VISIBLE
             }
         }
-        page2.post { go(1, force = true) }
     }
 
     // «También te puede gustar», del inicio ya bajado (0 peticiones; si aún no se abrió el Catálogo, se pide una vez)
@@ -384,6 +395,8 @@ class DetailActivity : FragmentActivity() {
         lifecycleScope.launch {
             val home = Api.homeCached(this@DetailActivity) ?: runCatching { Api.home(20, this@DetailActivity) }.getOrNull()
             similar = CatalogUi.similar(home.orEmpty(), detail.id, detail.type, 18)
+            // Películas: las sugerencias se asoman abajo de las pestañas desde el principio
+            if (level == 0 && tab == Tab.MORE) { fillTab(Tab.MORE); showPage2() }
             // Sin la línea «TOP 10» (el usuario la quitó)
         }
     }
@@ -447,7 +460,9 @@ class DetailActivity : FragmentActivity() {
         page2.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         val root = findViewById<View>(R.id.detailRoot)
         root.post {
-            if (level == 0) page2.translationY = root.height.toFloat() // 1.9.213: abajo, fuera de la pantalla (se abre con las pestañas)
+            // 1.9.213 (pedido del usuario: «sugerencias, extras, detalles… asomarse un poco»): abajo de las pestañas se
+            // asoma la parte de arriba de las tarjetas de la pestaña marcada, como en Disney+
+            if (level == 0) { page2.translationY = peekY(); page2.getChildAt(0).alpha = 0f }
             page2.visibility = View.VISIBLE
         }
     }
@@ -468,9 +483,19 @@ class DetailActivity : FragmentActivity() {
         page2.post {
             val h = (0 until page2.childCount).sumOf { page2.getChildAt(it).let { c -> if (c.visibility == View.GONE) 0 else c.height } }
             val t = ((root.height - h) / 2).coerceAtLeast(dp(24)).toFloat()
-            page2.animate().translationY(if (level == 1) t else root.height.toFloat()).setDuration(SLIDE_MS).setInterpolator(EASE).start()
+            page2.animate().translationY(if (level == 1) t else peekY()).setDuration(SLIDE_MS).setInterpolator(EASE).start()
+            page2.getChildAt(0).animate().alpha(if (level == 1) 1f else 0f).setDuration(SLIDE_MS).start()
         }
         findViewById<View>(R.id.dim).animate().alpha(if (to == 1) 0.78f else 0f).setDuration(SLIDE_MS).start()
+    }
+
+    // Cuánto se asoma lo de la pestaña bajo la portada
+    private fun peekPx() = dp(u(46f).toInt())
+    private fun peekY(): Float {
+        val root = findViewById<View>(R.id.detailRoot)
+        val panel = findViewById<View>(R.id.detailsPanel)
+        val first = if (strip.visibility == View.VISIBLE) strip.top + strip.paddingTop else if (panel.visibility == View.VISIBLE) panel.top + panel.paddingTop else return root.height.toFloat()
+        return (root.height - peekPx() - first).toFloat()
     }
 
     // A dónde va el foco en el nivel 2: el episodio/tarjeta, o el panel de detalles
