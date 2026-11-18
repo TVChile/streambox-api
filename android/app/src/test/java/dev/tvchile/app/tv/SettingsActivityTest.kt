@@ -93,6 +93,7 @@ class SettingsActivityTest {
         assertTrue("no apareció el modo prueba", all().contains("MODO PRUEBA"))
         // 1.9.209: la opción para ver la fuente y los servidores al reproducir, solo en modo prueba (apagada de fábrica)
         assertTrue(all().contains("Mostrar fuentes y servidores"))
+        assertTrue(all().contains("Mostrar «Descargar»")) // 1.9.210: «Descargar» solo en modo prueba
         assertFalse(ctx.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("showSources", false))
         c.pause().stop().destroy(); loop.idle()
     }

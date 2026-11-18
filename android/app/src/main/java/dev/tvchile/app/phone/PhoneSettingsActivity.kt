@@ -71,6 +71,12 @@ class PhoneSettingsActivity : ComponentActivity() {
                     player.edit().putBoolean("vrFirst", i == 1).apply()
                 }
             },
+            Row("Mostrar «Descargar»", "Muestra el botón «Descargar» en el reproductor de películas y series.",
+                { if (player.getBoolean("showDownload", false)) "Sí" else "No" }) {
+                choose("Mostrar «Descargar»", listOf("No", "Sí"), if (player.getBoolean("showDownload", false)) 1 else 0) { i ->
+                    player.edit().putBoolean("showDownload", i == 1).apply()
+                }
+            },
             Row("Mostrar fuentes y servidores", "Muestra de qué fuente sale el video y los avisos de «probando otro servidor».",
                 { if (player.getBoolean("showSources", false)) "Sí" else "No" }) {
                 choose("Mostrar fuentes y servidores", listOf("No", "Sí"), if (player.getBoolean("showSources", false)) 1 else 0) { i ->

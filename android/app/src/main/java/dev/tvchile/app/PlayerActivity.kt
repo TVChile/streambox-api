@@ -1672,6 +1672,8 @@ class PlayerActivity : ComponentActivity() {
         findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS) }
         tracksButton.setOnClickListener { openPanel() }
         downloadButton.setOnClickListener { offerDownload() }
+        // 1.9.210 (pedido del usuario 18-11): «Descargar» solo con Configuración → Modo prueba → «Mostrar Descargar»
+        downloadButton.visibility = if (prefs.getBoolean("testMode", false) && prefs.getBoolean("showDownload", false)) View.VISIBLE else View.GONE
         nextButton.setOnClickListener { nextEp()?.let { playEpisode(it) } }
         nextUp.setOnClickListener { autoEpisodes = 0; nextEp()?.let { playEpisode(it) } }
         updateNextButton()
