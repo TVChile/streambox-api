@@ -291,7 +291,7 @@ class DetailActivity : FragmentActivity() {
         }
         (actions.layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt())
         for (i in 0 until actions.childCount) actions.getChildAt(i).let { b ->
-            b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { height = dp(u(50f).toInt()); marginEnd = dp(u(16f).toInt()) }
+            b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { height = dp(u(43f).toInt()) /* un poco menos altos (pedido del usuario) */; marginEnd = dp(u(16f).toInt()) }
             b.setPadding(dp(u(30f).toInt()), 0, dp(u(30f).toInt()), 0)
             ((b.tag as? Pill)?.label)?.textSize = sp(16.5f, 14f) // un poco más grande (pedido del usuario)
             // El ▶ grande (pedido del usuario: «el play de Continuar debe ser mucho más grande»)

@@ -106,7 +106,7 @@ object CatalogUi {
         if (d.type == "series") { val n = d.seasons.size; if (n > 0) plain(if (n == 1) "1 temporada" else "$n temporadas") }
         else d.runtime?.let { plain(runtime(it)) }
         d.rating?.let { box("IMDb ${"%.1f".format(it)}", fill = 0xFFF5C518.toInt(), ink = 0xFF000000.toInt(), stroke = 0) }
-        box("LATINO")
+        // Sin [LATINO] (pedido del usuario: todo en la app es en latino)
         return out
     }
 
