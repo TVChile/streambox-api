@@ -222,8 +222,17 @@ class BadgeSpan(private val label: String, private val fill: Int, private val in
     }
     private fun padX(p: android.graphics.Paint) = p.textSize * 0.36f
     private fun capH(p: android.graphics.Paint): Float { val r = android.graphics.Rect(); p.getTextBounds("H", 0, 1, r); return r.height().toFloat() }
-    override fun getSize(paint: android.graphics.Paint, text: CharSequence?, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int =
-        (tp(paint).measureText(label) + 2 * padX(paint)).roundToInt()
+    override fun getSize(paint: android.graphics.Paint, text: CharSequence?, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int {
+        // La línea crece lo necesario para que el recuadro entre entero (antes se cortaba arriba y abajo)
+        if (fm != null) {
+            paint.getFontMetricsInt(fm)
+            val cap = capH(paint); val h = cap * 2.0f
+            val top = (-cap / 2 - h / 2).toInt() - 2; val bottom = (-cap / 2 + h / 2).toInt() + 2
+            fm.ascent = minOf(fm.ascent, top); fm.top = minOf(fm.top, top)
+            fm.descent = maxOf(fm.descent, bottom); fm.bottom = maxOf(fm.bottom, bottom)
+        }
+        return (tp(paint).measureText(label) + 2 * padX(paint)).roundToInt()
+    }
     override fun draw(canvas: android.graphics.Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: android.graphics.Paint) {
         val t = tp(paint)
         val w = t.measureText(label) + 2 * padX(paint)
