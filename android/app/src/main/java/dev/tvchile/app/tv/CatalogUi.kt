@@ -83,39 +83,72 @@ object CatalogUi {
     // ---------- Ficha 1.9.213 (demos «A · Película» y «B · Serie» elegidas por el usuario, estilo Disney+) ----------
 
     /**
-     * Etiquetas de la ficha, como las de Disney+ (1.9.213, pedido del usuario con fotos: «se ve mucho peor nuestra
-     * copia, sobre todo esas etiquetas»): todas iguales, recuadro gris translúcido con letra blanca, sin colores ni
-     * bordes: [+18] [IMDb 9.5] [LATINO]. Solo lo seguro (la calidad y el sonido dependen de la fuente).
+     * Etiquetas de la ficha como Netflix (1.9.213, pedido del usuario: «haz etiquetas como Netflix, y añade más si
+     * puedes»): año y duración en texto, la edad y LATINO en recuadros con borde blanco fino y sin relleno, la nota
+     * de IMDb en su amarillo y, si es reciente, «Nuevo» en rojo. Solo lo seguro (la calidad, el sonido y los
+     * subtítulos dependen de la fuente que gane al reproducir).
      */
     fun badges(d: Api.Details): CharSequence {
         val out = SpannableStringBuilder()
-        fun badge(text: String, fill: Int = 0x3DFFFFFF, ink: Int = 0xFFFFFFFF.toInt()) {
-            if (out.isNotEmpty()) out.append("\u2002")
-            val a = out.length; out.append(text)
-            out.setSpan(BadgeSpan(text, fill = fill, ink = ink), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        fun gap() { if (out.isNotEmpty()) out.append("\u2003") }
+        fun plain(t: String, color: Int = 0xFFFFFFFF.toInt(), bold: Boolean = false) {
+            gap(); val a = out.length; out.append(t)
+            out.setSpan(ForegroundColorSpan(color), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (bold) out.setSpan(StyleSpan(Typeface.BOLD), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        d.age?.let { a ->
-            if (out.isNotEmpty()) out.append("\u2002")
-            val st = out.length; out.append(a)
-            out.setSpan(BadgeSpan(a, fill = 0x3DFFFFFF, ink = 0xFFFFFFFF.toInt()), st, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) // sin ícono de persona (al usuario no le gustó)
+        fun box(t: String, fill: Int = 0, ink: Int = 0xFFFFFFFF.toInt(), stroke: Int = 0xC8FFFFFF.toInt()) {
+            gap(); val a = out.length; out.append(t)
+            out.setSpan(BadgeSpan(t, fill = fill, ink = ink, stroke = stroke), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        // IMDb en su amarillo con letra negra (pedido del usuario), misma forma que las demás
-        d.rating?.let { badge("IMDb ${"%.1f".format(it)}", fill = 0xFFF5C518.toInt(), ink = 0xFF000000.toInt()) }
-        badge("LATINO")
+        if (isNew(d)) plain("Nuevo", 0xFFFF4D4D.toInt(), bold = true)
+        d.year?.let { plain(it.toString()) }
+        d.age?.let { box(it) }
+        if (d.type == "series") { val n = d.seasons.size; if (n > 0) plain(if (n == 1) "1 temporada" else "$n temporadas") }
+        else d.runtime?.let { plain(runtime(it)) }
+        d.rating?.let { box("IMDb ${"%.1f".format(it)}", fill = 0xFFF5C518.toInt(), ink = 0xFF000000.toInt(), stroke = 0) }
+        box("LATINO")
         return out
     }
 
-    /** Línea de datos: «1994 · 1 h 29 min · Animación, Familia, Drama» (series: «2008 · 5 temporadas · Drama, Crimen · AMC»). */
+    /** Película estrenada hace menos de 60 días. */
+    fun isNew(d: Api.Details): Boolean {
+        val now = java.util.Calendar.getInstance()
+        if (d.type == "series") return false // el año de la serie es el del estreno, no el de la última temporada
+        val iso = d.released ?: return false
+        val m = Regex("^(\\d{4})-(\\d{2})-(\\d{2})").find(iso) ?: return false
+        val c = java.util.Calendar.getInstance().apply { set(m.groupValues[1].toInt(), m.groupValues[2].toInt() - 1, m.groupValues[3].toInt()) }
+        val days = (now.timeInMillis - c.timeInMillis) / 86_400_000L
+        return days in 0..60
+    }
+
+    /**
+     * Puesto en las filas de populares del inicio ya bajado (0 peticiones): «N.º 3 en películas populares». Como el
+     * «Top 10» de Netflix; solo del 1 al 10.
+     */
+    fun topRank(home: List<Api.Row>, d: Api.Details): Int? {
+        val row = home.firstOrNull { it.title == (if (d.type == "series") "Series populares" else "Películas populares") } ?: return null
+        val i = row.items.indexOfFirst { it.id == d.id }
+        return if (i in 0..9) i + 1 else null
+    }
+
+    /** Línea del Top 10: [TOP 10] N.º 3 en películas populares */
+    fun topLine(rank: Int, type: String): CharSequence {
+        val out = SpannableStringBuilder("TOP 10")
+        out.setSpan(BadgeSpan("TOP 10", fill = 0xFFE50914.toInt(), ink = 0xFFFFFFFF.toInt()), 0, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        out.append("\u2002")
+        val a = out.length
+        out.append("N.º $rank en ${if (type == "series") "series" else "películas"} populares")
+        out.setSpan(StyleSpan(Typeface.BOLD), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return out
+    }
+
+    /** Línea de géneros: «Animación • Familia • Drama» (series: «Drama • Crimen • AMC»). */
     fun factsLine(d: Api.Details): CharSequence {
-        val parts = ArrayList<String>()
-        d.year?.let { parts += it.toString() }
-        if (d.type == "series") { val n = d.seasons.size; if (n > 0) parts += if (n == 1) "1 temporada" else "$n temporadas" }
-        else d.runtime?.let { parts += runtime(it) }
-        if (d.genres.isNotEmpty()) parts += d.genres.take(3).joinToString(", ")
-        val out = SpannableStringBuilder(parts.joinToString(" • "))
+        // 1.9.213 (Netflix): el año y la duración van en la línea de las etiquetas; aquí los géneros (y el canal)
+        val out = SpannableStringBuilder(d.genres.take(3).joinToString(" • "))
         if (d.type == "series") d.studio.firstOrNull()?.let { st ->
-            out.append(" • "); val a = out.length; out.append(st)
-            out.setSpan(ForegroundColorSpan(0xFFFFFFFF.toInt()), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (out.isNotEmpty()) out.append(" • ")
+            val a = out.length; out.append(st)
             out.setSpan(StyleSpan(Typeface.BOLD), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         return out

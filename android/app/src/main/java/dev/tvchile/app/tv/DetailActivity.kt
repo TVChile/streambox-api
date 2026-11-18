@@ -384,7 +384,22 @@ class DetailActivity : FragmentActivity() {
         lifecycleScope.launch {
             val home = Api.homeCached(this@DetailActivity) ?: runCatching { Api.home(20, this@DetailActivity) }.getOrNull()
             similar = CatalogUi.similar(home.orEmpty(), detail.id, detail.type, 18)
+            // «TOP 10 · N.º 3 en películas populares», como Netflix (del inicio ya bajado: 0 peticiones)
+            CatalogUi.topRank(home.orEmpty(), detail)?.let { showTop(it) }
         }
+    }
+
+    private fun showTop(rank: Int) {
+        val meta = findViewById<TextView>(R.id.meta)
+        val p = meta.parent as ViewGroup
+        p.findViewWithTag<View>("top10")?.let { p.removeView(it) }
+        val t = TextView(this).apply {
+            tag = "top10"; text = CatalogUi.topLine(rank, detail.type); setTextColor(0xFFFFFFFF.toInt())
+            textSize = sp(17f, 14f); includeFontPadding = false
+        }
+        p.addView(t, p.indexOfChild(meta), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(u(22f).toInt()) })
+        (meta.layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(10f).toInt())
+        meta.requestLayout()
     }
 
     // Pestaña DETALLES: a la izquierda la sinopsis entera y para qué público es; a la derecha la ficha técnica
