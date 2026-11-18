@@ -218,7 +218,7 @@ class PlayerActivity : ComponentActivity() {
     private val tapSeek = Runnable { tapTarget?.let { tapTarget = null; fastSeek(it) } }
 
     // Series: episodios desde el actual (temporada, episodio, nombre), en orden. Vacío en películas
-    private data class Ep(val season: Int, val episode: Int, val title: String)
+    private data class Ep(val season: Int, val episode: Int, val title: String, val overview: String = "")
     private var episodes: List<Ep> = emptyList()
     private var nextDismissed = false // se cerró el aviso del siguiente (quiere ver los créditos)
     private var countdown = 0
@@ -289,7 +289,7 @@ class PlayerActivity : ComponentActivity() {
         NetMirror.init(this)
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         episodes = req.optJSONArray("episodes")?.let { a ->
-            (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { e -> Ep(e.optInt(0), e.optInt(1), e.optString(2)) } }
+            (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { e -> Ep(e.optInt(0), e.optInt(1), e.optString(2), e.optString(3)) } }
         }.orEmpty()
         // Android cerró la app mientras estaba en otra: se sigue donde quedó, con el mismo servidor
         savedInstanceState?.let {
@@ -2010,6 +2010,8 @@ class PlayerActivity : ComponentActivity() {
             val t = req.optString("title")
             val name = req.optString("show").ifEmpty { req.optString("name") }.ifEmpty { t.substringBefore(" · ") }
             val season = req.optInt("season", 0)
+            val epNow = if (season > 0) episodes.firstOrNull { it.season == season && it.episode == req.optInt("episode") } else null
+            val overview = epNow?.overview?.takeIf { it.isNotBlank() } ?: req.optString("overview").takeIf { season == 0 || epNow == null }
             val epLine = if (season > 0) t.substringAfter(" · ", "").ifEmpty { null } else null
             val dur = pp.duration
             val left = if (dur > 0) ((dur - pp.currentPosition).coerceAtLeast(0) / 60_000).toInt() else -1
@@ -2020,7 +2022,7 @@ class PlayerActivity : ComponentActivity() {
             ).joinToString(" · ").ifEmpty { null }
             setControls(false)
             controls.visibility = View.GONE
-            PauseScreen.show(this@PlayerActivity, root, PauseScreen.Info(logo, name, epLine, meta))
+            PauseScreen.show(this@PlayerActivity, root, PauseScreen.Info(logo, name, epLine, meta, overview))
         }
     }
 

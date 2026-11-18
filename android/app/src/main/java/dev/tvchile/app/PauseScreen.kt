@@ -15,12 +15,30 @@ import android.widget.TextView
 
 // Pantalla de pausa estilo Netflix, en grande (1.9.211, pedido del usuario 18-11: eligió la demo «Pausa A · Netflix»
 // y la quiso más grande; la 1.ª versión le quedó «muy grande» y se achicó un poco). Si el video queda en pausa 5 s sin tocar nada, los controles se van, la imagen se oscurece
-// hacia la izquierda y aparece «Estás viendo», el logo del título (o su nombre), el episodio (sin resumen: el
-// usuario lo quitó) y el año ·
+// hacia la izquierda y aparece «Estás viendo», el logo del título (o su nombre), el episodio, la primera frase
+// del resumen (el entero le pareció mucho) y el año ·
 // duración · cuánto queda; abajo a la derecha, «En pausa». Cualquier tecla la quita (play/pausa u OK siguen el video).
-// 0 peticiones: el logo sale del caché de la ficha.
+// 0 peticiones: el logo sale del caché de la ficha y el resumen viene en el pedido.
 object PauseScreen {
-    class Info(val logo: Bitmap?, val name: String, val episode: String?, val meta: String?)
+    class Info(val logo: Bitmap?, val name: String, val episode: String?, val meta: String?, val overview: String? = null)
+
+    private val END = Regex("[.!?…](?=\\s|$)")
+    private val ABBR = Regex("(?i)(?:^|\\s)(?:sr|sra|srta|dr|dra|st|mr|mrs|ms|vs|etc|jr)$")
+
+    /**
+     * La primera frase del resumen (pedido del usuario: «¿existe una descripción corta?» → «sí, agrégala»): corta en
+     * el primer fin de oración (no en «Sr.», «Dr.», «2.5»). Si la frase pasa de 150 letras, no se muestra nada.
+     */
+    fun firstSentence(full: String?): String? {
+        val t = full?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
+        for (m in END.findAll(t)) {
+            val end = m.range.first
+            if (end < 12) continue
+            if (m.value == "." && ABBR.containsMatchIn(t.substring(0, end))) continue
+            return t.substring(0, end + 1).takeIf { it.length <= 150 }
+        }
+        return t.takeIf { it.length <= 150 }
+    }
 
     fun show(a: Activity, root: ViewGroup, info: Info): View {
         fun dp(v: Int) = (v * a.resources.displayMetrics.density).toInt()
@@ -45,6 +63,8 @@ object PauseScreen {
         else col.addView(text(info.name, if (wide) 38f else 28f, Color.WHITE, bold = true),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
         info.episode?.let { col.addView(text(it, if (wide) 26f else 20f, Color.WHITE, bold = true, lines = 1),
+            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }) }
+        firstSentence(info.overview)?.let { col.addView(text(it, if (wide) 19f else 16f, Color.parseColor("#E6E6EA"), lines = 2),
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }) }
         info.meta?.let { col.addView(text(it, if (wide) 17f else 15f, Color.parseColor("#C8C8CC"), lines = 1)) }
         frame.addView(col, FrameLayout.LayoutParams(if (wide) (a.resources.displayMetrics.widthPixels * 0.48f).toInt() else -1, -2).apply {

@@ -59,7 +59,8 @@ object PlayLauncher {
         val i = all.indexOfFirst { it.season == season && it.episode == episode }
         if (i >= 0) {
             val eps = JSONArray()
-            all.drop(i).take(300).forEach { eps.put(JSONArray().put(it.season).put(it.episode).put(it.title)) }
+            // 1.9.211: con el resumen de cada episodio (los 60 primeros) para la pantalla de pausa
+            all.drop(i).take(300).forEachIndexed { k, it -> eps.put(JSONArray().put(it.season).put(it.episode).put(it.title).apply { if (k < 60) put(it.overview ?: "") }) }
             req.put("episodes", eps)
         }
         launch(ctx, req)
@@ -103,7 +104,8 @@ object PlayLauncher {
         .put("poster", d.poster ?: "")
         .put("backdrop", d.backdrop ?: "")
         .put("logo", d.logo ?: "")
-        // Pantalla de pausa (1.9.211): año y duración (0 peticiones: ya vienen en la ficha)
+        // Pantalla de pausa (1.9.211): resumen, año y duración (0 peticiones: ya vienen en la ficha)
+        .put("overview", d.overview ?: "")
         .put("year", d.year ?: 0)
         .put("runtime", d.runtime ?: 0)
 

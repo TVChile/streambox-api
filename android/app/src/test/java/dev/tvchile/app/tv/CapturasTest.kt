@@ -104,7 +104,8 @@ class CapturasTest {
         root.addView(android.widget.ImageView(a).apply { setImageBitmap(frame); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }, -1, -1)
         esperar(1)
         dev.tvchile.app.PauseScreen.show(a, root, dev.tvchile.app.PauseScreen.Info(lg, "Breaking Bad", "T1:E2 El gato está en la bolsa…",
-            "2008 · 48 min · Quedan 31 min"))
+            "2008 · 48 min · Quedan 31 min",
+            "Walt y Jesse intentan atar cabos sueltos. La situación se complica con el lanzamiento de una moneda."))
         esperar(2)
         guardar(a, name)
     }
