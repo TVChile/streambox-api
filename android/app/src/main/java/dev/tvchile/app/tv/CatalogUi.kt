@@ -89,13 +89,14 @@ object CatalogUi {
      */
     fun badges(d: Api.Details): CharSequence {
         val out = SpannableStringBuilder()
-        fun badge(text: String) {
+        fun badge(text: String, fill: Int = 0x3DFFFFFF, ink: Int = 0xFFFFFFFF.toInt()) {
             if (out.isNotEmpty()) out.append("\u2002")
             val a = out.length; out.append(text)
-            out.setSpan(BadgeSpan(text, fill = 0x3DFFFFFF, ink = 0xFFFFFFFF.toInt()), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.setSpan(BadgeSpan(text, fill = fill, ink = ink), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         d.age?.let { badge(it) }
-        d.rating?.let { badge("IMDb ${"%.1f".format(it)}") }
+        // IMDb en su amarillo con letra negra (pedido del usuario), misma forma que las demás
+        d.rating?.let { badge("IMDb ${"%.1f".format(it)}", fill = 0xFFF5C518.toInt(), ink = 0xFF000000.toInt()) }
         badge("LATINO")
         return out
     }
@@ -228,7 +229,7 @@ class BadgeSpan(private val label: String, private val fill: Int, private val in
         val w = t.measureText(label) + 2 * padX(paint)
         val cy = y - capH(paint) / 2
         val h = capH(paint) * 2.0f
-        val r = paint.textSize * 0.3f
+        val r = h * 0.42f // bien redondeado (pedido del usuario)
         val rect = android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2)
         if (fill != 0) canvas.drawRoundRect(rect, r, r, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = fill })
         if (stroke != 0) {
