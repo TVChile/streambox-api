@@ -85,4 +85,50 @@ class ReadAheadTest {
             assertFalse(asked.contains("m/s75.ts"))
         } finally { ra.stop() }
     }
+
+    // 1.9.208: Nuve+ en modo tranquilo: nada mientras el reproductor baja; después, como mucho 3 min por delante
+    // (nunca el video entero aunque haya wifi), de a 16 MB y con el mismo agente
+    @Test fun nuveTranquilo() {
+        VideoStart.testUnmetered = true
+        val total = 64L shl 20 // 64 MB = 10 min
+        val ranges = Collections.synchronizedList(mutableListOf<String>())
+        val agents = Collections.synchronizedSet(mutableSetOf<String>())
+        val srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (true) {
+                val sock = runCatching { srv.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    sock.use { so ->
+                        val rd = so.getInputStream().bufferedReader()
+                        val first = rd.readLine() ?: return@use
+                        var range: String? = null
+                        while (true) { val l = rd.readLine() ?: ""; if (l.isEmpty()) break
+                            if (l.startsWith("Range:", true)) range = l.substringAfter(':').trim()
+                            if (l.startsWith("User-Agent:", true)) agents += l.substringAfter(':').trim() }
+                        val out = so.getOutputStream()
+                        if (first.startsWith("HEAD")) { out.write("HTTP/1.1 200 OK\r\nContent-Length: $total\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n".toByteArray()); return@use }
+                        ranges += range ?: "todo"
+                        val (a, b) = range!!.removePrefix("bytes=").split('-').let { it[0].toLong() to (it.getOrNull(1)?.toLongOrNull() ?: (total - 1)) }
+                        out.write("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $a-$b/$total\r\nContent-Length: ${b - a + 1}\r\nConnection: close\r\n\r\n".toByteArray())
+                        val buf = ByteArray(64 * 1024); var n = b - a + 1
+                        while (n > 0) { val k = minOf(n, buf.size.toLong()).toInt(); out.write(buf, 0, k); n -= k }
+                    }
+                }
+            }
+        }
+        val url = "http://127.0.0.1:${srv.localPort}/nuve.mkv"
+        val ra = ReadAhead(ctx, url, false, emptyMap(), "AgenteNuve", gentle = true)
+        ra.progress(0, 0, 600_000L, loading = true)
+        ra.start()
+        try {
+            Thread.sleep(5_000)
+            assertTrue("bajó mientras el reproductor bajaba: $ranges", ranges.isEmpty())
+            ra.progress(0, 0, 600_000L, loading = false)
+            assertTrue(waitFor(30_000) { ranges.size >= 2 })
+            Thread.sleep(4_000)
+            // 3 min de 10 = 19,2 MB: dos partes de 16 MB, nunca la tercera
+            assertEquals(listOf("bytes=0-16777215", "bytes=16777216-33554431"), ranges.toList())
+            assertEquals(setOf("AgenteNuve"), agents.toSet())
+        } finally { ra.stop() }
+    }
 }

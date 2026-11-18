@@ -231,6 +231,7 @@ class PlayerActivity : ComponentActivity() {
     private val downloads = Executors.newFixedThreadPool(6) // conexiones a la vez para los trozos de un HLS
     private var prefetcher = HlsPrefetcher() // trozos siguientes bajados por adelantado (uno nuevo por enlace)
     private var readAhead: ReadAhead? = null // minutos siguientes al disco (1.9.195)
+    private var nuveList: Any? = null // Nuve+ en HLS: la última lista pasada al adelanto (1.9.208)
     private val hideControls = Runnable { setControls(false) }
     private val hideHint = Runnable { seekHint.visibility = View.GONE }
     private val countdownTick = object : Runnable {
@@ -1023,10 +1024,13 @@ class PlayerActivity : ComponentActivity() {
         prefetcher = HlsPrefetcher()
         // Comienzo guardado al preparar (VideoStart): el adelantador de trozos conoce ya las listas m3u8
         val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null
-        // 1.9.195: minutos por adelantado al disco mientras se ve (nunca Nuve+, torrents ni En vivo: `vod`)
+        // 1.9.195: minutos por adelantado al disco mientras se ve (nunca torrents ni En vivo; Nuve+ en modo tranquilo)
         readAhead?.stop()
-        readAhead = if (vod && l.url.startsWith("http") && l.drm == null) ReadAhead(this, l.url, l.hls, l.headers, l.ua).also { ra ->
-            prefetcher.listener = { u, t -> ra.onPlaylist(u, t) }; ra.start()
+        // 1.9.208: Nuve+ también, en modo tranquilo (3 min, una conexión, solo cuando el reproductor no baja: ReadAhead)
+        val disk = !req.optBoolean("live") && l.torrent == null && l.drm == null && l.url.startsWith("http")
+        readAhead = if (disk) ReadAhead(this, l.url, l.hls, l.headers, l.ua, gentle = l.nuve != null).also { ra ->
+            if (l.nuve == null) prefetcher.listener = { u, t -> ra.onPlaylist(u, t) }
+            ra.start()
         } else null
         if (vod) VideoStart.playlists(l.url).forEach { (u, t) -> prefetcher.onPlaylist(u, t) }
         // Se pasó a otra fuente: el torrent anterior se borra (no sigue bajando de fondo)
@@ -1055,7 +1059,7 @@ class PlayerActivity : ComponentActivity() {
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
                     l.hls && l.nuve == null -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
                     else -> http
-                }.let { up -> if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else up }, // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
+                }.let { up -> if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else up }, // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
             ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
@@ -1842,7 +1846,14 @@ class PlayerActivity : ComponentActivity() {
     private fun updateProgress() {
         val p = player ?: return
         val duration = p.duration
-        readAhead?.progress(p.currentPosition, p.bufferedPosition, duration)
+        readAhead?.progress(p.currentPosition, p.bufferedPosition, duration, p.isLoading)
+        // Nuve+ en HLS (1.9.208): los trozos de la lista que ya tiene el reproductor, sin pedirla otra vez
+        if (link?.nuve != null && link?.hls == true) (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist?.takeIf { it !== nuveList }?.let { mp ->
+            nuveList = mp
+            readAhead?.onSegments(mp.baseUri, mp.segments.mapNotNull { sg ->
+                runCatching { java.net.URL(java.net.URL(mp.baseUri), sg.url).toString() }.getOrNull()?.let { Triple(it, sg.relativeStartTimeUs / 1000, sg.durationUs / 1000) }
+            })
+        }
         if (duration == C.TIME_UNSET || duration <= 0) {
             seek.isEnabled = false
             // «EN VIVO» solo en un canal en vivo (1.9.188: en una película cuyo video no dice su duración salía «EN VIVO»)

@@ -25,11 +25,19 @@ import java.util.concurrent.ConcurrentHashMap
 // 1 GB libre); con datos móviles sigue con 5 min. Sigue bajando también en pausa. Lo ya visto que quedó más de 2 min
 // atrás se borra del caché (deja lugar para lo que viene). La barra del reproductor muestra hasta dónde está bajado
 // (`readyMs`, la 2.ª barra), como YouTube. Consumo: 0 API; datos: los del video (si se sale antes, lo bajado de más).
-class ReadAhead(private val ctx: Context, private val url: String, private val hls: Boolean, headers: Map<String, String>, ua: String) {
+// 1.9.208 (pedido del usuario 18-11: «Nuve+ igual debe hacerlo pero menos agresivo, más normal»): modo TRANQUILO
+// (`gentle`), solo para Nuve+, como un reproductor normal: hasta 3 min por delante (nunca el video entero), una sola
+// conexión (sin partes en paralelo ni pedidos de respaldo), con el mismo agente que el reproductor, de a 16 MB y SOLO
+// cuando el reproductor no está bajando (así nunca hay dos conexiones a la vez). 0 pedidos a la cuenta de Nuve+: todo
+// sale del servidor de video (CDN) con el enlace que ya se está viendo (REGLA 4).
+class ReadAhead(private val ctx: Context, private val url: String, private val hls: Boolean, private val headers: Map<String, String>, private val ua: String,
+                private val gentle: Boolean = false) {
     companion object {
         private const val TAG = "ReadAhead"
         const val AHEAD_MS = 5 * 60_000L // hasta 5 min por delante de lo que se ve
-        private const val DIRECT_CHUNK = 4L * 1024 * 1024
+        private const val DIRECT_CHUNK_FAST = 4L * 1024 * 1024
+        private const val GENTLE_AHEAD_MS = 3 * 60_000L // Nuve+: 3 min por delante, como un reproductor normal
+        private const val GENTLE_CHUNK = 16L * 1024 * 1024
         private const val BEHIND_MS = 2 * 60_000L // lo visto hace más de 2 min se borra
         private const val MARGIN_BYTES = 300L * 1024 * 1024 // el caché nunca se llena hasta el borde
         private const val MIN_FREE_BYTES = 1L * 1024 * 1024 * 1024 // con menos de 1 GB libre en el equipo, no baja más
@@ -50,8 +58,10 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     // (`noPrefetch` no conoce listas): este hilo ya va trozo por trozo
     private val pool = java.util.concurrent.Executors.newFixedThreadPool(2) { r -> Thread(r, "adelanto-parte").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     private val noPrefetch = HlsPrefetcher()
+    private val chunk = if (gentle) GENTLE_CHUNK else DIRECT_CHUNK_FAST
+    @Volatile private var playerLoading = false
     private val ds = CacheDataSource.Factory().setCache(VideoStart.cache(ctx)).setUpstreamDataSourceFactory(
-        if (hls) androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, pool, noPrefetch, http.createDataSource()) } else http)
+        if (hls && !gentle) androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, pool, noPrefetch, http.createDataSource()) } else http)
 
     // HLS: las listas de trozos que el reproductor está usando (dirección → [(trozo, inicio en ms)]); se queda con las
     // 2 más recientes (video y, si va aparte, el audio): un cambio de calidad reemplaza la del video
@@ -75,7 +85,17 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     fun stop() { stopped = true; thread.interrupt(); pool.shutdownNow(); noPrefetch.shutdown() }
 
     /** Lo avisa el reproductor a cada rato: dónde va, hasta dónde tiene en memoria y cuánto dura. */
-    fun progress(position: Long, buffered: Long, duration: Long) { positionMs = position; bufferedMs = buffered; durationMs = duration }
+    fun progress(position: Long, buffered: Long, duration: Long, loading: Boolean = false) {
+        positionMs = position; bufferedMs = buffered; durationMs = duration; playerLoading = loading
+    }
+
+    /** Nuve+ en HLS: los trozos salen de la lista que ya tiene el reproductor (sin pedirla otra vez). */
+    @Synchronized fun onSegments(key: String, segs: List<Triple<String, Long, Long>>) {
+        if (segs.isEmpty() || lists[key]?.size == segs.size) return
+        lists[key] = segs.map { Seg(it.first, it.second, it.third) }
+        order.remove(key); order.addLast(key)
+        while (order.size > 2) lists.remove(order.removeFirst())
+    }
 
     /**
      * Salto lejos (1.9.202): lo que se bajaba para el punto viejo se deja (si no sirve para el nuevo) y se esperan
@@ -114,9 +134,11 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
             while (!stopped) {
                 val rest = pauseUntil - android.os.SystemClock.elapsedRealtime()
                 if (rest > 0) { synchronized(wake) { wake.wait(rest) }; continue }
-                val did = if (VideoStart.freeBytes(ctx) < MIN_FREE_BYTES) false else if (hls) stepHls() else stepDirect()
+                // Nuve+: solo cuando el reproductor no está bajando (una conexión a la vez)
+                val did = if (VideoStart.freeBytes(ctx) < MIN_FREE_BYTES || (gentle && playerLoading)) false
+                    else if (hls) stepHls() else stepDirect()
                 runCatching { updateReady(); cleanBehind() }
-                if (!did) synchronized(wake) { wake.wait(2000) }
+                if (!did) synchronized(wake) { wake.wait(if (gentle) 1000 else 2000) }
             }
         } catch (_: InterruptedException) {
         } catch (e: Throwable) { Log.w(TAG, "adelanto detenido: ${e.message}") }
@@ -124,6 +146,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
 
     // Cuánto por delante: con datos móviles 5 min; con wifi o cable todo lo que quepa en el caché (el video entero)
     private fun aheadMs(bytesPerMs: Double): Long {
+        if (gentle) return GENTLE_AHEAD_MS
         if (!VideoStart.unmetered(ctx)) return AHEAD_MS
         if (bytesPerMs <= 0) return AHEAD_MS // aún no se sabe cuánto pesa: primero 5 min
         val budget = VideoStart.totalBytes - MARGIN_BYTES
@@ -155,10 +178,10 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         val bps = length.toDouble() / dur
         val from = (maxOf(bufferedMs, positionMs) * bps).toLong()
         val until = minOf(length, ((positionMs + aheadMs(bps)) * bps).toLong())
-        var pos = from - from % DIRECT_CHUNK
+        var pos = from - from % chunk
         while (pos < until) {
-            if (!VideoStart.cache(ctx).isCached(url, pos, DIRECT_CHUNK)) { write(url, pos, minOf(DIRECT_CHUNK, length - pos), (pos / bps).toLong()); return true }
-            pos += DIRECT_CHUNK
+            if (!VideoStart.cache(ctx).isCached(url, pos, chunk)) { write(url, pos, minOf(chunk, length - pos), (pos / bps).toLong()); return true }
+            pos += chunk
         }
         return false
     }
@@ -223,6 +246,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private fun contentLength(): Long {
         val c = URL(url).openConnection() as java.net.HttpURLConnection
         c.requestMethod = "HEAD"; c.connectTimeout = 8000; c.readTimeout = 8000
+        c.setRequestProperty("User-Agent", ua); headers.forEach { (k, v) -> c.setRequestProperty(k, v) } // el mismo agente que el reproductor
         return try { c.contentLengthLong } finally { c.disconnect() }
     }
 }

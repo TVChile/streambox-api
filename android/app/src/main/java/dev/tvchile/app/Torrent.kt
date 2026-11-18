@@ -89,8 +89,14 @@ object Torrent {
     private const val MARGIN = 800L shl 20 // espacio libre que se deja en el equipo (800 MB)
     private const val HEAD_BYTES = 4L shl 20 // comienzo del archivo (índice): 4 MB
     private const val TAIL_BYTES = 4L shl 20 // final del archivo (índice del MKV/MP4): 4 MB
-    private const val URGENT_BYTES = 24L shl 20 // con plazo, justo después de lo que se ve
-    private const val AHEAD_BYTES = 250L shl 20 // colchón por adelantado
+    // 1.9.208 (pedido del usuario 18-11: «los torrent deben ser agresivos, sobre todo ellos, ya que son muy lentos»):
+    // ventana urgente de 48 MB (antes 24), colchón de 400 MB con prioridad normal (antes 250) y, con wifi o cable, TODO
+    // el resto del archivo con prioridad baja (antes nada): baja la película entera mientras se ve o en pausa, sin
+    // quitarle velocidad a lo urgente. Ya cabía en el equipo (se elige un torrent que entra con 800 MB libres de sobra).
+    // Sigue sin compartir (nadie desbloqueado). Con datos móviles, solo la ventana y el colchón
+    private const val URGENT_BYTES = 48L shl 20 // con plazo, justo después de lo que se ve
+    private const val AHEAD_BYTES = 400L shl 20 // colchón por adelantado
+    @Volatile var wholeFile = false // con wifi o cable: el archivo entero (lo fija open())
     private const val PIECE_TIMEOUT_MS = 45_000L
 
     private var session: SessionManager? = null
@@ -289,6 +295,7 @@ object Torrent {
 
     // alive: el reproductor sigue abierto (si se cerró, se deja de esperar). onStatus: texto para la pantalla de carga ("Conectando… 12 personas"). Lanza NotFound si ninguno arranca
     fun open(ctx: Context, cands: List<Cand>, alive: () -> Boolean, onStatus: (String) -> Unit): Stream {
+        wholeFile = VideoStart.unmetered(ctx)
         if (cands.isEmpty()) throw NotFound("Peerflix no tiene este título en latino")
         val sm = ensureSession(ctx)
         // El mismo torrent (otro episodio de la temporada): se reutiliza, ya está conectado
@@ -415,6 +422,7 @@ object Torrent {
             for (i in headPieces) prio[i] = Priority.TOP_PRIORITY
             for (i in tailPieces) prio[i] = Priority.TOP_PRIORITY
             for (i in p..min(last, p + ahead)) prio[i] = if (i < p + urgent) Priority.TOP_PRIORITY else Priority.DEFAULT
+            if (wholeFile) for (i in p + ahead + 1..last) prio[i] = Priority.LOW // el resto, cuando sobra velocidad
             handle.prioritizePieces(prio)
             val sw = handle.swig()
             sw.clear_piece_deadlines()
