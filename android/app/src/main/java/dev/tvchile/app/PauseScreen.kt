@@ -17,7 +17,7 @@ import android.widget.TextView
 // y la quiso más grande; la 1.ª versión le quedó «muy grande» y se achicó un poco). Si el video queda en pausa 5 s sin tocar nada, los controles se van, la imagen se oscurece
 // hacia la izquierda y aparece «Estás viendo», el logo del título (o su nombre), el episodio, la primera frase
 // del resumen (el entero le pareció mucho) y el año ·
-// duración · cuánto queda; abajo a la derecha, «En pausa». Cualquier tecla la quita (play/pausa u OK siguen el video).
+// duración · cuánto queda. Cualquier tecla la quita (play/pausa u OK siguen el video).
 // 0 peticiones: el logo sale del caché de la ficha y el resumen viene en el pedido.
 object PauseScreen {
     class Info(val logo: Bitmap?, val name: String, val episode: String?, val meta: String?, val overview: String? = null)
@@ -41,38 +41,59 @@ object PauseScreen {
     }
 
     fun show(a: Activity, root: ViewGroup, info: Info): View {
-        fun dp(v: Int) = (v * a.resources.displayMetrics.density).toInt()
-        val wide = a.resources.displayMetrics.widthPixels > dp(700)
+        val dm = a.resources.displayMetrics
+        fun dp(v: Int) = (v * dm.density).toInt()
+        val wide = dm.widthPixels > dp(700)
+        // Pantallas bajas (celular acostado en modo TV, ~340 dp de alto): todo un 20 % más chico, para que no tape
+        val k = (dm.heightPixels / dm.density / 540f).coerceIn(0.8f, 1f)
         val frame = FrameLayout(a).apply { tag = "pauseScreen" }
-        // Oscuro a la izquierda (donde va el texto), casi nada a la derecha
+        // 1.9.212 (pedido del usuario con foto: «se ve todo muy grande», nombre y resumen cortados con «…», «no le gusta
+        // el En pausa»; «mejora a full el diseño»): sombra suave desde la izquierda y desde abajo, columna angosta con
+        // jerarquía clara (etiqueta chica → logo contenido → TEMPORADA · EPISODIO → nombre en 2 líneas → una frase →
+        // datos) y nada cortado: lo que no cabe entero no se muestra. Sin «En pausa»
         frame.addView(View(a).apply {
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.argb(235, 0, 0, 0), Color.argb(170, 0, 0, 0), Color.argb(40, 0, 0, 0)))
-        }, FrameLayout.LayoutParams(-1, -1))
+                intArrayOf(Color.argb(225, 0, 0, 0), Color.argb(150, 0, 0, 0), Color.argb(0, 0, 0, 0)))
+        }, FrameLayout.LayoutParams((dm.widthPixels * 0.72f).toInt(), -1))
+        frame.addView(View(a).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(Color.argb(140, 0, 0, 0), Color.argb(0, 0, 0, 0)))
+        }, FrameLayout.LayoutParams(-1, (dm.heightPixels * 0.35f).toInt()).apply { gravity = Gravity.BOTTOM })
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-        fun text(s: String, sp: Float, color: Int, bold: Boolean = false, lines: Int = 2) = TextView(a).apply {
-            text = s; textSize = sp; setTextColor(color); maxLines = lines; ellipsize = android.text.TextUtils.TruncateAt.END
-            if (bold) setTypeface(typeface, Typeface.BOLD)
-            setShadowLayer(dp(4).toFloat(), 0f, 0f, Color.argb(160, 0, 0, 0)); setLineSpacing(0f, 1.18f)
+        fun text(s: String, sp: Float, color: Int, bold: Boolean = false, lines: Int = 1) = TextView(a).apply {
+            text = s; textSize = sp * k; setTextColor(color); maxLines = lines; ellipsize = android.text.TextUtils.TruncateAt.END
+            if (bold) setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
+            setShadowLayer(dp(3).toFloat(), 0f, 0f, Color.argb(140, 0, 0, 0)); setLineSpacing(0f, 1.15f)
         }
-        col.addView(text("Estás viendo", if (wide) 19f else 16f, Color.parseColor("#C8C8CC")),
-            LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(16) })
+        fun lp(bottom: Int) = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(bottom) }
+        col.addView(text("ESTÁS VIENDO", 16f, Color.parseColor("#A8A8AE"), bold = true).apply { letterSpacing = 0.12f }, lp(14))
         if (info.logo != null) col.addView(ImageView(a).apply {
-            setImageBitmap(runCatching { dev.tvchile.app.tv.trimTransparent(info.logo) }.getOrDefault(info.logo)); adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_START
-        }, LinearLayout.LayoutParams(-2, dp(if (wide) 96 else 70)).apply { bottomMargin = dp(20) })
-        else col.addView(text(info.name, if (wide) 38f else 28f, Color.WHITE, bold = true),
-            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
-        info.episode?.let { col.addView(text(it, if (wide) 26f else 20f, Color.WHITE, bold = true, lines = 1),
-            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }) }
-        firstSentence(info.overview)?.let { col.addView(text(it, if (wide) 19f else 16f, Color.parseColor("#E6E6EA"), lines = 2),
-            LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) }) }
-        info.meta?.let { col.addView(text(it, if (wide) 17f else 15f, Color.parseColor("#C8C8CC"), lines = 1)) }
-        frame.addView(col, FrameLayout.LayoutParams(if (wide) (a.resources.displayMetrics.widthPixels * 0.48f).toInt() else -1, -2).apply {
+            setImageBitmap(runCatching { dev.tvchile.app.tv.trimTransparent(info.logo) }.getOrDefault(info.logo))
+            adjustViewBounds = true; scaleType = ImageView.ScaleType.FIT_START
+            maxHeight = (dp(if (wide) 72 else 60) * k).toInt(); maxWidth = (dp(if (wide) 300 else 240) * k).toInt()
+        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(22) })
+        else col.addView(text(info.name, if (wide) 30f else 26f, Color.WHITE, bold = true, lines = 2), lp(18))
+        // «T1:E2 Nombre» → «TEMPORADA 1 · EPISODIO 2» + el nombre en 2 líneas como mucho
+        val m = info.episode?.let { Regex("""^T(\d+):E(\d+)\s*(.*)$""").find(it.trim()) }
+        if (m != null) {
+            col.addView(text("TEMPORADA ${m.groupValues[1]} · EPISODIO ${m.groupValues[2]}", 16f, Color.parseColor("#4FA8F7"), bold = true)
+                .apply { letterSpacing = 0.06f }, lp(6))
+            m.groupValues[3].takeIf { it.isNotBlank() }?.let { col.addView(text(it, if (wide) 22f else 20f, Color.WHITE, bold = true, lines = 2), lp(10)) }
+        } else info.episode?.let { col.addView(text(it, if (wide) 22f else 20f, Color.WHITE, bold = true, lines = 2), lp(10)) }
+        // La primera frase del resumen, solo si cabe ENTERA en 3 líneas (si no, no se muestra: nunca con «…»)
+        firstSentence(info.overview)?.let { s ->
+            val d = text(s, 17f, Color.parseColor("#D8D8DC"), lines = 3)
+            col.addView(d, lp(14))
+            d.post { val l = d.layout; if (l != null && l.lineCount > 0 && l.getEllipsisCount(l.lineCount - 1) > 0) d.visibility = View.GONE }
+        }
+        info.meta?.let { col.addView(text(it, 16f, Color.parseColor("#A8A8AE"))) }
+        val colW = (dm.widthPixels * 0.42f).toInt().coerceIn(dp(340), dp(540)).coerceAtMost(dm.widthPixels - dp(48))
+        frame.addView(col, FrameLayout.LayoutParams(colW, -2).apply {
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            marginStart = dp(if (wide) 72 else 24); marginEnd = dp(24)
+            marginStart = dp(if (wide) 64 else 24)
         })
-        frame.addView(text("En pausa", if (wide) 22f else 18f, Color.parseColor("#E6E6EA"), lines = 1).apply { letterSpacing = 0.04f },
-            FrameLayout.LayoutParams(-2, -2).apply { gravity = Gravity.BOTTOM or Gravity.END; marginEnd = dp(if (wide) 64 else 24); bottomMargin = dp(if (wide) 48 else 24) })
+        col.translationX = -dp(20).toFloat()
+        col.animate().translationX(0f).setDuration(500).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         root.addView(frame, ViewGroup.LayoutParams(-1, -1))
         frame.alpha = 0f; frame.animate().alpha(1f).setDuration(600).start()
         return frame

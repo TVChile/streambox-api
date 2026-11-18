@@ -113,6 +113,24 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvReproductorPausa() = capturaPausa("tv-reproductor-pausa")
 
+    // El caso de la foto del usuario (celular en modo TV, 2000x900): nombre y resumen largos
+    @Config(sdk = [35], qualifiers = "w762dp-h343dp-land-xxhdpi")
+    @Test fun celTvReproductorPausaLargo() {
+        fun bmp(u: String) = java.net.URL(u).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+        val frame = runCatching { bmp("https://images.metahub.space/background/medium/tt9471404/img") }.getOrNull()
+        val lg = runCatching { bmp("https://images.metahub.space/logo/medium/tt9471404/img") }.getOrNull()
+        val c = org.robolectric.Robolectric.buildActivity(Activity::class.java).setup()
+        val a = c.get(); actual = a
+        val root = android.widget.FrameLayout(a).also { a.setContentView(it) }
+        root.addView(android.widget.ImageView(a).apply { setImageBitmap(frame); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }, -1, -1)
+        esperar(1)
+        dev.tvchile.app.PauseScreen.show(a, root, dev.tvchile.app.PauseScreen.Info(lg, "The Chosen", "T1:E1 Te he llamado por tu nombre",
+            "2017 · 54 min · Quedan 54 min",
+            "Dos hermanos luchan con sus deudas fiscales con Roma mientras una mujer atormentada por demonios busca liberarse. Nicodemo investiga."))
+        esperar(2)
+        guardar(a, "celtv-reproductor-pausa-largo")
+    }
+
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celReproductorPausa() = capturaPausa("cel-reproductor-pausa")
 
