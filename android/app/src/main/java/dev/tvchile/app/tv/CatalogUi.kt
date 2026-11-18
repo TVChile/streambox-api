@@ -72,7 +72,7 @@ object CatalogUi {
                 out.append("IMDb")
                 out.setSpan(ImdbBadgeSpan(), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 val b = out.length
-                out.append(" ${"%.1f".format(it)}")
+                out.append("\u2009\u2009${"%.1f".format(it)}") // dos espacios finos: pegado a la etiqueta
                 out.setSpan(ForegroundColorSpan(0xFFFFFFFF.toInt()), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 out.setSpan(StyleSpan(Typeface.BOLD), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
@@ -129,25 +129,34 @@ object CatalogUi {
     }
 }
 
-// Etiqueta "IMDb": rectángulo amarillo redondeado con letras negras (así se sabe de dónde es la nota).
+// Etiqueta "IMDb" (1.9.213, pedido del usuario: «el IMDb con fondo amarillo está bien pero se ve muy hechizo»): como
+// el logo real de IMDb: amarillo #F5C518, esquinas apenas redondeadas, letras negras gruesas y angostas, centrada en
+// la altura de las MAYÚSCULAS del texto de al lado (antes quedaba más alta y ancha que el texto, con letra común).
 class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
     private val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF5C518.toInt() }
-    private fun label(p: android.graphics.Paint) = android.graphics.Paint(p).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = p.textSize * 0.76f; color = 0xFF000000.toInt()
+    private val face: Typeface by lazy {
+        val base = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        if (android.os.Build.VERSION.SDK_INT >= 28) Typeface.create(base, 900, false) else base
     }
-    private fun pad(p: android.graphics.Paint) = p.textSize * 0.30f
+    private fun label(p: android.graphics.Paint) = android.graphics.Paint(p).apply {
+        typeface = face; textSize = p.textSize * 0.78f; color = 0xFF000000.toInt(); letterSpacing = -0.01f
+        isFakeBoldText = android.os.Build.VERSION.SDK_INT < 28
+    }
+    private fun padX(p: android.graphics.Paint) = p.textSize * 0.22f
+    private fun capH(p: android.graphics.Paint): Float { val r = android.graphics.Rect(); p.getTextBounds("H", 0, 1, r); return r.height().toFloat() }
 
     override fun getSize(paint: android.graphics.Paint, text: CharSequence?, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int =
-        (label(paint).measureText("IMDb") + 2 * pad(paint)).roundToInt()
+        (label(paint).measureText("IMDb") + 2 * padX(paint)).roundToInt()
 
     override fun draw(canvas: android.graphics.Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int, bottom: Int, paint: android.graphics.Paint) {
         val tp = label(paint)
-        val w = tp.measureText("IMDb") + 2 * pad(paint)
-        val cy = y + (paint.fontMetrics.ascent + paint.fontMetrics.descent) / 2
-        val h = paint.textSize * 1.12f
-        val r = paint.textSize * 0.22f
+        val w = tp.measureText("IMDb") + 2 * padX(paint)
+        val cap = capH(paint)
+        val cy = y - cap / 2 // centro de las mayúsculas del texto de al lado
+        val h = cap * 1.62f
+        val r = paint.textSize * 0.12f
         canvas.drawRoundRect(android.graphics.RectF(x, cy - h / 2, x + w, cy + h / 2), r, r, bg)
-        canvas.drawText("IMDb", x + pad(paint), cy - (tp.fontMetrics.ascent + tp.fontMetrics.descent) / 2, tp)
+        canvas.drawText("IMDb", x + padX(paint), cy + capH(tp) / 2, tp)
     }
 }
 
