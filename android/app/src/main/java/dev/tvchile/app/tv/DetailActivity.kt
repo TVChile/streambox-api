@@ -284,6 +284,7 @@ class DetailActivity : FragmentActivity() {
         findViewById<TextView>(R.id.tags).apply { textSize = sp(15f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(10f).toInt()) }
         findViewById<TextView>(R.id.overview).apply {
             textSize = sp(19f, 15f); setLineSpacing(0f, 1.25f)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) // un poco más gruesa (pedido del usuario)
             layoutParams = layoutParams.apply { width = dp(minOf(u(560f), wDp * 0.5f).toInt()) }
             (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(20f).toInt())
         }
