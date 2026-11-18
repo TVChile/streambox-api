@@ -143,6 +143,13 @@ class DetailActivity : FragmentActivity() {
         findViewById<TextView>(R.id.overview).apply {
             visibility = if (detail.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
             SentenceFit.set(this, detail.overview ?: "") // 2 líneas, cortada en un punto (no a mitad de frase)
+            // Nunca con «…» (pedido del usuario): si no hubo dónde cortar natural, la sinopsis no se muestra aquí
+            // (está entera en la pestaña DETALLES)
+            val tv = this
+            post { post { post {
+                val l = tv.layout ?: return@post
+                if (l.lineCount > 0 && l.getEllipsisCount(minOf(tv.maxLines, l.lineCount) - 1) > 0) tv.visibility = View.GONE
+            } } }
         }
         // Debajo de los botones: quién la dirigió y el estudio (series: quién la creó)
         val side = findViewById<TextView>(R.id.side)
