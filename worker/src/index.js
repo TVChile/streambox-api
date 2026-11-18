@@ -219,17 +219,6 @@ async function route(req, c) {
     return json({ ok: true });
   }
 
-  // Puente a GnulaHD (18-11): el proveedor de internet del usuario bloquea gnulahd.nu (DNS y nombre en la conexión).
-  // Solo rutas chicas de GnulaHD (buscador JSON, servidores de un título, búsqueda y fichas), nunca video.
-  // 1 subpetición por pedido
-  if (path === '/v1/gnula') {
-    const p = q.get('p') || '';
-    if (!/^\/(wp-json\/gnrd\/v1\/(search|player|ep-player)\b|\?s=|ver\/|$)/.test(p)) return fail(400, 'path', 'Ruta no permitida');
-    const r = await fetch(c.cfg.gnulaUrl.replace(/\/$/, '') + p, { headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36', 'Accept-Language': 'es-419,es;q=0.9', ...(req.headers.get('x-referer') ? { Referer: req.headers.get('x-referer') } : {}) }, redirect: 'follow', signal: AbortSignal.timeout(12000) }).catch((e) => null);
-    if (!r) return fail(502, 'gnula', 'GnulaHD no respondió');
-    return new Response(r.body, { status: r.status, headers: { ...CORS, 'Content-Type': r.headers.get('content-type') || 'text/plain', 'X-Final-Url': r.url } });
-  }
-
   // Resultados que la app encontró directamente en las fuentes (búsqueda en vivo, 1.9.192): nombre/año/imagen → IMDb
   if (path === '/v1/resolve') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
