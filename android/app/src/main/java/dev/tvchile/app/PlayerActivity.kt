@@ -2,7 +2,6 @@ package dev.tvchile.app
 
 import android.Manifest
 import android.animation.ValueAnimator
-import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.annotation.SuppressLint
@@ -1512,10 +1511,9 @@ class PlayerActivity : ComponentActivity() {
         val fileBase = if (type == "series") "$show T${season}E$episode" else req.optString("name").ifEmpty { req.optString("title") }
         val label = req.optString("title").ifEmpty { fileBase }
 
-        val opts = arrayOf("Guardar en el teléfono", "Subir a tu fuente (bucket)", "Las dos cosas")
-        AlertDialog.Builder(this)
-            .setTitle("Descargar «$label»")
-            .setItems(opts) { _, which ->
+        val opts = listOf("Guardar en el teléfono", "Subir a tu fuente (bucket)", "Las dos cosas")
+        NvDialog.build(this, "Descargar «$label»")
+            .options(opts) { which ->
                 val toPhone = which == 0 || which == 2
                 val toBucket = which == 1 || which == 2
                 startDownload(DownloadJob(
@@ -1527,7 +1525,7 @@ class PlayerActivity : ComponentActivity() {
                     type = type, id = id, title = show, season = season, episode = episode,
                 ))
             }
-            .setNegativeButton("Cancelar", null)
+            .button("Cancelar")
             .show()
     }
 

@@ -74,16 +74,12 @@ object Updater {
     fun checkNow(a: Activity) {
         if (!::app.isInitialized) app = a.application
         asker = java.lang.ref.WeakReference(a)
-        val dlg = android.app.AlertDialog.Builder(a).setTitle("Actualizaciones").setMessage("Buscando actualizaciones…")
-            .setNegativeButton("Cerrar", null).show()
+        // 1.9.209: con el diseño de la app (NvDialog, demo «A» elegida por el usuario)
+        val dlg = NvDialog.build(a, "Actualizaciones").message("Buscando actualizaciones…").button("Cerrar").show()
         fun say(msg: String, installBtn: (() -> Unit)? = null) = main.post {
             if (a.isFinishing || a.isDestroyed) return@post
-            dlg.setMessage(msg)
-            if (installBtn != null) {
-                dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.text = "Instalar"
-                dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.setOnClickListener { dlg.dismiss(); installBtn() }
-                dlg.getButton(android.app.AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
-            }
+            dlg.message(msg)
+            if (installBtn != null) dlg.setButtons("Más tarde" to null, "Instalar" to installBtn)
         }
         if (working) { say("Ya se está buscando. Espera un momento."); return }
         working = true

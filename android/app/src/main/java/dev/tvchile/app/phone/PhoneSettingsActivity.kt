@@ -1,6 +1,6 @@
 package dev.tvchile.app.phone
 
-import android.app.AlertDialog
+import dev.tvchile.app.NvDialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -96,9 +96,7 @@ class PhoneSettingsActivity : ComponentActivity() {
     }
 
     private fun choose(title: String, options: List<String>, current: Int, pick: (Int) -> Unit) {
-        AlertDialog.Builder(this).setTitle(title)
-            .setSingleChoiceItems(options.toTypedArray(), current) { d, which -> pick(which); d.dismiss(); render() }
-            .setNegativeButton("Cerrar", null).show()
+        NvDialog.build(this, title).options(options, current) { which -> pick(which); render() }.button("Cerrar").show()
     }
 
     private fun render() {

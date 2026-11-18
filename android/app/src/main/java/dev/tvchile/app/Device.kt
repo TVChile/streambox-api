@@ -1,7 +1,6 @@
 package dev.tvchile.app
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import dev.tvchile.app.tv.TvActivity
@@ -30,14 +29,13 @@ object Device {
         val test = player.getBoolean("testMode", false)
         val items = listOfNotNull("device", if (test) "vidrift" else null, "light", "update")
         val labels = items.map { when (it) {
-            "device" -> "📺  ¿En qué dispositivo estás?"
-            "vidrift" -> "🎬  Probar VidRift primero: " + if (vr) "SÍ (tocar para apagar)" else "NO (tocar para encender)"
-            "light" -> "🐢  Modo liviano para TV lenta: " + lightLabel(a)
-            else -> "⬇️  Buscar actualizaciones (versión ${BuildConfig.VERSION_NAME})"
-        } }.toTypedArray()
-        AlertDialog.Builder(a)
-            .setTitle("Configuración")
-            .setItems(labels) { _, which ->
+            "device" -> "¿En qué dispositivo estás?"
+            "vidrift" -> "Probar VidRift primero: " + if (vr) "Sí" else "No"
+            "light" -> "Modo liviano para TV lenta: " + lightLabel(a)
+            else -> "Buscar actualizaciones (versión ${BuildConfig.VERSION_NAME})"
+        } }
+        NvDialog.build(a, "Configuración")
+            .options(labels) { which ->
                 val it = items[which]
                 if (it == "device") showPicker(a)
                 else if (it == "update") Updater.checkNow(a) // 1.9.172: revisar a mano si hay una versión nueva
@@ -49,7 +47,7 @@ object Device {
                     android.widget.Toast.makeText(a, if (!vr) "Listo: VidRift va primero en este equipo" else "Listo: VidRift vuelve a su lugar", android.widget.Toast.LENGTH_LONG).show()
                 }
             }
-            .setNegativeButton("Cerrar", null)
+            .button("Cerrar")
             .show()
     }
 
@@ -57,39 +55,37 @@ object Device {
     private fun lightLabel(a: Activity): String {
         val on = dev.tvchile.app.tv.LiveLight.isOn(a)
         return when (dev.tvchile.app.tv.LiveLight.mode(a)) {
-            "on" -> "SIEMPRE"
-            "off" -> "NUNCA"
-            else -> if (on) "AUTOMÁTICO (encendido en esta TV)" else "AUTOMÁTICO (apagado en esta TV)"
+            "on" -> "Siempre"
+            "off" -> "Nunca"
+            else -> if (on) "Automático (encendido en esta TV)" else "Automático (apagado en esta TV)"
         }
     }
     private fun showLight(a: Activity) {
-        val opciones = arrayOf("Automático (recomendado): se enciende solo si esta TV no da abasto",
+        val opciones = listOf("Automático (recomendado): se enciende solo si esta TV no da abasto",
             "Siempre: los canales en vivo hasta 720p, más livianos", "Nunca: siempre la mejor calidad")
         val modes = arrayOf("auto", "on", "off")
-        AlertDialog.Builder(a)
-            .setTitle("Modo liviano para TV lenta")
-            .setSingleChoiceItems(opciones, modes.indexOf(dev.tvchile.app.tv.LiveLight.mode(a)).coerceAtLeast(0)) { d, which ->
+        NvDialog.build(a, "Modo liviano para TV lenta")
+            .options(opciones, modes.indexOf(dev.tvchile.app.tv.LiveLight.mode(a)).coerceAtLeast(0)) { which ->
                 dev.tvchile.app.tv.LiveLight.setMode(a, modes[which])
                 // Elegir «Automático» de nuevo vuelve a medir desde cero en esta TV
                 if (which == 0) a.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("lightAuto").apply()
                 android.widget.Toast.makeText(a, "Listo: se aplica al volver a abrir En vivo", android.widget.Toast.LENGTH_LONG).show()
-                d.dismiss()
             }
-            .setNegativeButton("Cerrar", null)
+            .button("Cerrar")
             .show()
     }
 
     fun showPicker(a: Activity) {
-        val opciones = arrayOf("📺  TV", "📱  Celular o tablet", "💻  Computador")
-        AlertDialog.Builder(a)
-            .setTitle("¿En qué dispositivo estás?")
-            .setItems(opciones) { _, which ->
+        val opciones = listOf("TV", "Celular o tablet", "Computador")
+        val cur = when (prefs(a).getString("uiMode", null)) { "tv" -> 0; "phone" -> 1; else -> -1 }
+        NvDialog.build(a, "¿En qué dispositivo estás?")
+            .options(opciones, cur) { which ->
                 val m = if (which == 0) "tv" else "phone"
                 prefs(a).edit().putString("uiMode", m).apply()
                 val target = if (m == "tv") TvActivity::class.java else MainActivity::class.java
                 if (a.javaClass == target) a.recreate() else go(a, target)
             }
-            .setNegativeButton("Cancelar", null)
+            .button("Cancelar")
             .show()
     }
 
