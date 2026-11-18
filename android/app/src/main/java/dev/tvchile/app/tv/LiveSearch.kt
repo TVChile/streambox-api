@@ -32,7 +32,7 @@ object LiveSearch {
     private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     const val GNULA_DEFAULT = "https://ww3.gnulahd.nu"
     private const val CACHE_MS = 10 * 60_000L
-    private val CARD = Regex("""<a class="gnrd-card" href="([^"]+)" title="([^"]+)">([\s\S]*?)</a>""")
+    private val CARD = Regex("""<a class="gnrd-card(?:\s[^"]*)?" href="([^"]+)" title="([^"]+)">([\s\S]*?)</a>""")
     private val CARD_YEAR = Regex("""<div class="gnrd-card-metaline">[\s\S]*?<span>((?:19|20)\d\d)</span>""")
     private val CARD_IMG = Regex("""<img[^>]+src="([^"]+)"""")
 

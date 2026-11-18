@@ -24,7 +24,7 @@ object Gnula {
     internal var vidaraBase = "https://vidara.to"
     internal var savefilesBase = "https://savefiles.com"
     private val M3U8 = Regex("""https?://[^\s"'<>]+\.m3u8[^\s"'<>]*""")
-    private val CARD = Regex("""<a class="gnrd-card" href="([^"]+)" title="([^"]+)">([\s\S]*?)</a>""")
+    private val CARD = Regex("""<a class="gnrd-card(?:\s[^"]*)?" href="([^"]+)" title="([^"]+)">([\s\S]*?)</a>""")
     private val CARD_YEAR = Regex("""<div class="gnrd-card-metaline">[\s\S]*?<span>((?:19|20)\d\d)</span>""")
     private val EPC = Regex("""class="gnrd-epc"[^>]*>""")
     private val VIDARA = Regex("""//(?:www\.)?vidara+\.[a-z]+/(?:e/)?([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
@@ -59,7 +59,10 @@ object Gnula {
             if (tried.size >= 2) break
             val (code, html) = http("$base/?s=" + URLEncoder.encode(q, "UTF-8"), mapOf("Referer" to "$base/"))
             if (code != 200) throw IOException("GnulaHD buscador HTTP $code")
-            val cards = parseCards(html).filter { (year == null || it.year == null || Math.abs(it.year - year) <= 1) && it.url !in tried }
+            // 1.9.205: si la página no trae tarjetas (GnulaHD cambió su diseño el 18-11: «gnrd-card gnrd-ta»), su buscador
+            // JSON, que no depende del diseño (1 pedido chico)
+            val found = parseCards(html).ifEmpty { jsonCards(base, q) }
+            val cards = found.filter { (year == null || it.year == null || Math.abs(it.year - year) <= 1) && it.url !in tried }
                 .sortedByDescending { same(it.title, name) || same(it.title, original) }
             for (k in cards.take(2 - tried.size)) {
                 tried.add(k.url)
@@ -78,6 +81,19 @@ object Gnula {
         }
         throw NotFound("no lo tiene")
     }
+
+    internal fun parseJsonCards(body: String): List<Card> = runCatching {
+        val a = JSONObject(body).optJSONArray("results") ?: JSONArray()
+        (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { o ->
+            val url = o.optString("url").ifEmpty { return@let null }
+            Card(url, decode(o.optString("title")), o.optString("year").take(4).toIntOrNull())
+        } }
+    }.getOrDefault(emptyList())
+
+    private fun jsonCards(base: String, q: String): List<Card> = runCatching {
+        val (code, body) = http("$base/wp-json/gnrd/v1/search?q=" + URLEncoder.encode(q, "UTF-8"), mapOf("Referer" to "$base/", "Accept" to "application/json"))
+        if (code == 200) parseJsonCards(body) else emptyList()
+    }.getOrDefault(emptyList())
 
     internal fun parseCards(html: String): List<Card> = CARD.findAll(html).map { m ->
         Card(m.groupValues[1], decode(m.groupValues[2]), CARD_YEAR.find(m.groupValues[3])?.groupValues?.get(1)?.toIntOrNull())

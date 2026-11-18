@@ -82,6 +82,24 @@ class GnulaTest {
         routes["/g/wp-json/gnrd/v1/player?id=206802&t=tok1"] = pack(langs(*l))
     }
 
+    // 1.9.205: GnulaHD cambió la clase de las tarjetas («gnrd-card gnrd-ta», 18-11): se siguen leyendo
+    @Test fun tarjetasConElDisenoNuevo() {
+        val html = """<a class="gnrd-card gnrd-ta" href="https://x/ver/el-deshielo/" title="El deshielo">
+            <span class="gnrd-card-title">El deshielo</span><div class="gnrd-langs"><span class="gnrd-lang">LAT</span></div>
+            <div class="gnrd-card-metaline"><span class="gnrd-cm-rating">★ 6.4</span><span>2026</span></div></a>"""
+        val c = Gnula.parseCards(html)
+        assertEquals(1, c.size)
+        assertEquals("https://x/ver/el-deshielo/", c[0].url)
+        assertEquals(2026, c[0].year)
+        assertEquals(1, dev.tvchile.app.tv.LiveSearch.cards(html).size)
+    }
+
+    @Test fun buscadorJsonDeRespaldo() {
+        val c = Gnula.parseJsonCards("""{"q":"deshielo","results":[{"title":"El deshielo","url":"https:\/\/x\/ver\/el-deshielo\/","type":"Pelicula","year":"2026"}]}""")
+        assertEquals("https://x/ver/el-deshielo/", c.single().url)
+        assertEquals(2026, c.single().year)
+    }
+
     @Test fun peliculaLatinoPorVidara() {
         peliculaConServidores("Subtitulado" to listOf("https://vidara.to/e/SUBXX"), "Latino" to listOf("https://vidaraa.cc/e/LAT11", "https://savefiles.com/e/SF22"))
         routes["/vd/api/stream"] = """{"streaming_url":"https://cdn.example/hls/abc/master.m3u8?token=1"}"""

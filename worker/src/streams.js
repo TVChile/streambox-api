@@ -457,6 +457,7 @@ function rank(list, codecs, maxq, kbps, uhd, web = false, type = 'movie') {
 const SEEN_SKIPPABLE = new Set([NETMIRROR_ID, GNULA_ID, VIDRIFT_ID]);
 // 2 días (1.9.204; antes 7): un estreno que la fuente sube después no queda escondido una semana
 const SEEN_MISS_MS = 2 * 24 * 3600 * 1000;
+const GNULA_FIXED_AT = 1794980676999;
 const SEEN_WON_MS = 30 * 24 * 3600 * 1000;
 const seenKey = (type, id) => `seen:${type}:${id}`;
 
@@ -466,7 +467,8 @@ async function sharedSeen(c, type, id) {
   if (!v) return { won: null, miss: new Set() };
   const now = Date.now();
   const won = v.w && now - (v.wt || 0) < SEEN_WON_MS ? v.w : null;
-  const miss = new Set(Object.entries(v.m || {}).filter(([k, t]) => SEEN_SKIPPABLE.has(k) && k !== won && now - t < SEEN_MISS_MS).map(([k]) => k));
+  // Los «GnulaHD no lo tiene» de antes del 18-11 05:45 UTC eran falsos (la app no leía sus tarjetas nuevas, 1.9.205)
+  const miss = new Set(Object.entries(v.m || {}).filter(([k, t]) => SEEN_SKIPPABLE.has(k) && k !== won && now - t < SEEN_MISS_MS && !(k === GNULA_ID && t < GNULA_FIXED_AT)).map(([k]) => k));
   return { won, miss };
 }
 

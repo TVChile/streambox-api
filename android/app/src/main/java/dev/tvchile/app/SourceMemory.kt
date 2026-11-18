@@ -11,6 +11,7 @@ object SourceMemory {
     private const val OK_MS = 30L * 24 * 3600_000 // lo que funcionó se recuerda 30 días
     // lo que no lo tiene, 2 días (1.9.204; antes 7: «El deshielo» llegó a GnulaHD y se seguía saltando)
     private const val NO_MS = 2L * 24 * 3600_000
+    private const val GNULA_FIXED_AT = 1_794_980_676_999L // 18-11: arreglo de las tarjetas de GnulaHD (1.9.205)
     private const val MAX_KEYS = 400
     // Solo estas se saltan por «no lo tiene»: las demás o ya las revisa la API o son de respaldo
     val SKIPPABLE = setOf("netmirror", "gnula", "vidrift")
@@ -31,7 +32,11 @@ object SourceMemory {
     // Las fuentes que hace poco dijeron que no tienen este título/episodio
     fun skipped(ctx: Context, item: String, now: Long = System.currentTimeMillis()): List<String> {
         val p = prefs(ctx)
-        return SKIPPABLE.filter { fresh(p.getString("no:$item|$it", null), NO_MS, now) != null }
+        return SKIPPABLE.filter { src ->
+            val v = p.getString("no:$item|$src", null)
+            // 1.9.205: los «GnulaHD no lo tiene» anotados antes del arreglo de sus tarjetas (18-11) eran falsos: no cuentan
+            fresh(v, NO_MS, now) != null && !(src == "gnula" && (v?.substringAfter('|')?.toLongOrNull() ?: 0L) < GNULA_FIXED_AT)
+        }
     }
 
     fun notHave(ctx: Context, item: String, sourceId: String?, now: Long = System.currentTimeMillis()) {
