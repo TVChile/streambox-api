@@ -249,6 +249,7 @@ object NetMirror {
         }.firstOrNull { (lang, name) ->
             lang.matches(Regex("spa|es-419|es-mx|es-la", RegexOption.IGNORE_CASE)) && !SPAIN.containsMatchIn(name)
         } ?: throw NotFound("NetMirror: sin audio latino")
+        MasterMemo.put(url, m3u8) // 1.9.206: el reproductor no la vuelve a pedir
         return Video(url, headers, latino.second.ifEmpty { null })
     }
 

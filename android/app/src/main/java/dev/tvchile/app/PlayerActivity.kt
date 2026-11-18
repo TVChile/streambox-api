@@ -108,6 +108,7 @@ class PlayerActivity : ComponentActivity() {
         private const val NEXT_COUNTDOWN = 5 // al terminar, segundos antes de empezar el siguiente solo
         private const val MAX_AUTO_EPISODES = 3 // seguidos sin tocar nada: después pregunta "¿Sigues viendo?"
         private const val MIN_EPISODE_MS = 5 * 60_000L // videos más cortos: sin aviso antes de terminar
+        const val START_BPS = 4_000_000L // 1.9.206: películas y series parten suponiendo 4 Mb/s (VideoStart guarda esa calidad)
         private const val NEXT_PREP_MS = 4 * 60_000L // a 4 min del final se deja listo el siguiente episodio (Prep, sin Nuve+)
         private val ES = Locale("es")
         private val SPANISH = Regex("espa|spanish|latin|castell")
@@ -1054,7 +1055,7 @@ class PlayerActivity : ComponentActivity() {
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
                     l.hls && l.nuve == null -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
                     else -> http
-                }.let { up -> if (vod) VideoStart.wrap(this, up) else up }, // películas y series: primero el comienzo guardado
+                }.let { up -> if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else up }, // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
             ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
@@ -1075,14 +1076,19 @@ class PlayerActivity : ComponentActivity() {
                 .setPrioritizeTimeOverSizeThresholds(false).build())
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
             // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(10_000_000).build())
-            .setTrackSelector(DefaultTrackSelector(this, AdaptiveTrackSelection.Factory(5_000, 25_000, 25_000, 0.7f)))
+            // 1.9.206 (pedido del usuario 18-11: «que reproduzca extremadamente rápido»; eligió «partir en calidad
+            // media»): películas y series parten suponiendo 4 Mb/s (≈720p: el primer trozo pesa ~3 veces menos y la
+            // imagen sale antes) y suben solas a la mejor apenas hay 5 s cargados. Solo bajan si quedan menos de 8 s
+            // de video (internet de verdad lento), así en una conexión buena se quedan en la mejor. En vivo, como siempre
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (vod) START_BPS else 10_000_000).build())
+            .setTrackSelector(DefaultTrackSelector(this, if (vod) AdaptiveTrackSelection.Factory(5_000, 8_000, 25_000, 0.7f)
+                else AdaptiveTrackSelection.Factory(5_000, 25_000, 25_000, 0.7f)))
             .build()
         // Español primero (audio y subtítulos forzados); los demás subtítulos, solo si se eligen
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setPreferredAudioLanguages("es-419", "es", "spa")
             // Siempre la mejor calidad del enlace (HLS con varias): no baja a una peor para ahorrar datos
-            .setForceHighestSupportedBitrate(true)
+            .setForceHighestSupportedBitrate(!vod) // películas y series: parten en calidad media y suben (1.9.206)
             // Subtítulos: empiezan desactivados (pedido del usuario, 28-10); si se activaron a mano, pickSubs pone
             // los del mismo idioma en este y en los próximos videos
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, prefs.getString("subs", null) != "on")
@@ -1172,6 +1178,24 @@ class PlayerActivity : ComponentActivity() {
             else MediaItem.Builder().setUri(l.url).apply { if (l.hls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build()
         // En vivo: empezar en la primera imagen completa del trozo (1.9.94, ver LiveKeyStart)
         if (req.optBoolean("live")) dev.tvchile.app.tv.LiveKeyStart(p).arm()
+        // 1.9.206 (pedido del usuario 18-11: «que reproduzca extremadamente rápido»; eligió «Continuar viendo al
+        // instante»): al reanudar se parte en la imagen completa anterior más cercana (como mucho 10 s antes de donde
+        // quedó) en vez del segundo exacto, que obligaba a bajar el trozo y decodificar a escondidas hasta ese punto
+        // (en una TV lenta, 1–4 s más). El ajuste solo se puede hacer cuando el video ya se abrió (se conocen sus
+        // trozos o imágenes clave): ahí se repite el salto una vez, con la tolerancia. 0 peticiones
+        if (!req.optBoolean("live") && position > 3_000) {
+            p.setSeekParameters(SeekParameters(10_000_000L, 0L))
+            val target = position
+            p.addListener(object : Player.Listener {
+                var done = false
+                override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                    if (done || tracks.isEmpty) return
+                    done = true
+                    p.removeListener(this)
+                    if (kotlin.math.abs(p.currentPosition - target) < 1_000) p.seekTo(target)
+                }
+            })
+        }
         p.setMediaItem(item, position)
         p.prepare()
         p.playWhenReady = true

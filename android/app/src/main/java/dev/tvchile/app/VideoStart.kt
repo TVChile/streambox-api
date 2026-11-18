@@ -24,7 +24,7 @@ import java.util.concurrent.ConcurrentHashMap
 // los primeros ~10 s (o los de donde quedó, en «Continuar viendo") y se guardan en un caché de disco. Al tocar
 // Reproducir, el reproductor los lee del equipo (CacheDataSource): la imagen sale casi en el acto.
 // - Nunca Nuve+ ni torrents (Prep no los prepara; el reproductor no lee el caché para ellos).
-// - Solo con wifi o cable (red no medida): con datos móviles no se baja nada por adelantado.
+// - Con wifi, cable o datos móviles (1.9.206; antes solo sin datos móviles).
 // - Como mucho ~25 MB por título y 250 MB en total (se borra lo más viejo).
 // Consumo: 0 API; lo que se baja es lo mismo que bajaría el reproductor al empezar (si se ve).
 @OptIn(UnstableApi::class)
@@ -36,7 +36,8 @@ object VideoStart {
     private const val MAX_PER_TITLE = 25L * 1024 * 1024
     private const val TARGET_SEC = 10.0
     private const val DIRECT_BYTES = 4L * 1024 * 1024 // archivo directo (MP4/MKV): el comienzo
-    private const val PICK_BPS = 7_000_000 // el reproductor parte suponiendo 10 Mb/s × 0,7: elige la calidad ≤ 7 Mb/s
+    // El reproductor parte suponiendo 4 Mb/s × 0,7 (1.9.206, «calidad media»; antes 10 Mb/s): guarda la calidad ≤ 2,8 Mb/s
+    private val PICK_BPS = (PlayerActivity.START_BPS * 0.7).toLong()
 
     @Volatile private var cache: SimpleCache? = null
     // Listas m3u8 ya guardadas, para avisarle al adelantador de trozos del reproductor (HlsPrefetcher)
@@ -61,7 +62,9 @@ object VideoStart {
     } catch (_: Exception) { false }
 
     fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int) {
-        if (!url.startsWith("http") || !unmetered(ctx)) return
+        // 1.9.206 (pedido del usuario 18-11: eligió «comienzo guardado con datos»): también con datos móviles (antes solo
+        // con wifi o cable). Como mucho ~25 MB por título (con la calidad media de partida, ~3–6 MB)
+        if (!url.startsWith("http")) return
         val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(6000).setReadTimeoutMs(10000).setDefaultRequestProperties(headers)
         val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(http)
@@ -87,7 +90,7 @@ object VideoStart {
             saved[url] = master
             if (!master.contains("#EXT-X-STREAM-INF")) { segments(url, master, startSec, ::write); return }
             val lines = master.lines()
-            // Calidad que elegirá el reproductor: la más alta ≤ 7 Mb/s y ≤ la pantalla
+            // Calidad que elegirá el reproductor: la más alta ≤ 2,8 Mb/s y ≤ la pantalla
             data class V(val bw: Long, val h: Int, val uri: String, val audio: String?)
             val vs = ArrayList<V>()
             for ((i, l) in lines.withIndex()) {

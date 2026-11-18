@@ -67,7 +67,7 @@ mid.m3u8
         val port = server()
         val base = "http://127.0.0.1:$port/"
         VideoStart.precache(ctx, base + "master.m3u8", true, emptyMap(), "ua", 0.0, "Spanish", 1080)
-        // La calidad ≤ 7 Mb/s (mid), el audio latino (es) y 3 trozos de 4 s (≥ 10 s); nada de hi ni del inglés
+        // La calidad de partida (≤ 2,8 Mb/s o, si no hay, la más baja: mid), el audio latino (es) y 3 trozos de 4 s (≥ 10 s); nada de hi ni del inglés
         assertTrue(asked.toString(), asked.containsAll(listOf("master.m3u8", "mid.m3u8", "es.m3u8", "mid0.ts", "mid1.ts", "mid2.ts", "es0.ts", "es2.ts")))
         assertFalse(asked.any { it.startsWith("hi") || it.startsWith("en") || it == "mid3.ts" })
         assertEquals(3, VideoStart.playlists(base + "master.m3u8").size)
@@ -84,11 +84,13 @@ mid.m3u8
         assertArrayEquals(seg("mid1.ts"), got)
     }
 
-    @Test fun conDatosMovilesNoBajaNada() {
+    // 1.9.206: también con datos móviles (pedido del usuario: «comienzo guardado con datos»)
+    @Test fun conDatosMovilesTambienGuarda() {
         VideoStart.testUnmetered = false
         val port = server()
         VideoStart.precache(ctx, "http://127.0.0.1:$port/master.m3u8", true, emptyMap(), "ua", 0.0, null, 1080)
-        assertTrue(asked.isEmpty())
+        assertTrue(asked.toString(), asked.containsAll(listOf("master.m3u8", "mid.m3u8", "mid0.ts")))
+        assertFalse(asked.any { it.startsWith("hi") })
         VideoStart.testUnmetered = null
     }
 }

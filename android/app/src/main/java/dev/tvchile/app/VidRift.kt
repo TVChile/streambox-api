@@ -95,7 +95,7 @@ object VidRift {
         if (masters.isNotEmpty()) {
             val pool = Executors.newFixedThreadPool(masters.size)
             try {
-                val read = masters.map { u -> pool.submit(Callable { runCatching { val (c, t) = http(u, emptyMap()); if (c == 200) parseMaster(t) else null }.getOrNull() }) }
+                val read = masters.map { u -> pool.submit(Callable { runCatching { val (c, t) = http(u, emptyMap()); if (c == 200) parseMaster(t).also { m -> if (m.latino) MasterMemo.put(u, t) } else null }.getOrNull() }) }
                     .mapIndexedNotNull { i, f -> runCatching { f.get(12, TimeUnit.SECONDS) }.getOrNull()?.let { masters[i] to it } }
                 read.filter { it.second.latino }
                     .maxWithOrNull(compareBy<Pair<String, Master>>({ it.second.english }, { it.second.height }))
