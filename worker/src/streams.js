@@ -550,14 +550,18 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // NetMirror primero (NETMIRROR_FIRST): el que saca la app y, si algún día el Worker vuelve a alcanzarlo, el suyo
     const isNm = (s) => Boolean(s.nmExtract) || s.pool?.id === NETMIRROR_ID;
     const nmFirst = c.cfg.netmirrorFirst ? ranked.filter(isNm) : [];
-    const usable = [...nmFirst, ...gnFirst, ...ranked.filter((s) => s.mine), ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula && !(nmFirst.length && isNm(s)))];
+    // REGLA (pedido del usuario 18-11): «Mi fuente debe ser la primera opción SIEMPRE, solo si Mi fuente la tiene».
+    // Va antes que todo: antes de NETMIRROR_FIRST/GNULA_FIRST y de la fuente recordada del equipo (prefer, más abajo)
+    const mineList = ranked.filter((s) => s.mine);
+    const usable = [...mineList, ...nmFirst, ...gnFirst, ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula && !(nmFirst.length && isNm(s)))];
     // Las que otro equipo ya vio que no lo tienen se saltan (siempre las mismas en todos los intentos de este play)
     if (seen.miss.size) usable.splice(0, usable.length, ...usable.filter((x) => !seen.miss.has(x.pool?.id)));
     // La fuente que ya funcionó en este título en el equipo (prefer=<id>, app 1.9.172) va primera: se va directo a ella
     if (prefer) {
       const isPref = (x) => x.pool?.id === prefer || x.accountId === prefer;
       const pref = usable.filter(isPref);
-      if (pref.length) usable.splice(0, usable.length, ...pref, ...usable.filter((x) => !isPref(x)));
+      // …pero nunca delante de Mi fuente (regla de arriba)
+      if (pref.length) usable.splice(0, usable.length, ...mineList, ...pref, ...usable.filter((x) => !isPref(x) && !x.mine));
     }
     let chosen = await timed('elegir', pick(c, usable.slice(attempt), titleKey));
     // Se llegó al lugar reservado de videoapi.la (todo lo demás falló): ahora sí se espera la de verdad

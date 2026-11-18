@@ -9,6 +9,7 @@ import android.view.WindowManager
 import androidx.media3.common.MimeTypes
 import org.json.JSONArray
 import org.json.JSONObject
+import dev.tvchile.app.tv.Api
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -30,6 +31,7 @@ object Prep {
     // La fuente que ya funcionó en este título espera hasta 6 s antes de que otra pueda ganarle (1.9.189: «cada vez lo
     // reproduce en una fuente distinta»: con 2,5 s ganaba la que respondiera primero y cambiaba de una vez a otra)
     const val PREFERRED_GRACE_MS = 6_000L
+    private const val MIFUENTE = "mifuente" // id de Mi fuente en la API (sourceId)
     private const val TIMEOUT_MS = 8_000L
     private const val STAGGER_MS = 800L
     const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
@@ -142,7 +144,10 @@ object Prep {
         val pref = SourceMemory.preferred(ctx, path)
         if (pref == "app.nuvehub.plus") return null // lo tiene Nuve+ (no va en el plan): directo a la API, sin perder tiempo
         val entries = planEntries(ctx, item) ?: return null
-        val ordered = entries.sortedBy { if (pref != null && it.optString("sourceId") == pref) 0 else 1 }
+        // Mi fuente tiene el título (regla 18-11): el plan solo sirve si la incluye, y va primera
+        val mine = Api.isMine(ctx, path)
+        if (mine && entries.none { it.optString("sourceId") == MIFUENTE }) { planPrefs(ctx).edit().remove(item).apply(); return null }
+        val ordered = entries.sortedBy { if (mine && it.optString("sourceId") == MIFUENTE) -1 else if (pref != null && it.optString("sourceId") == pref) 0 else 1 }
         val grace = if (pref != null && ordered.first().optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS
         val win = race(ctx, ordered, item, grace)
         if (win == null) planPrefs(ctx).edit().remove(item).apply()
@@ -155,6 +160,8 @@ object Prep {
         val j = goodPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
         val age = System.currentTimeMillis() - j.optLong("t")
         if (age !in 0..GOOD_MS) { forget(ctx, item); return null }
+        // Mi fuente tiene el título y lo guardado es de otra fuente: se pregunta a la API (Mi fuente va primera)
+        if (j.optString("sid") != MIFUENTE && Api.isMine(ctx, item)) { forget(ctx, item); return null }
         val h = mutableMapOf<String, String>()
         j.optJSONObject("h")?.let { o -> o.keys().forEach { k -> h[k] = o.optString(k) } }
         val ua = j.optString("ua").ifEmpty { UA }
@@ -171,8 +178,10 @@ object Prep {
         ready[item]?.let { if (now - it.at < FRESH_MS) return }
         started[item]?.let { if (now - it < FRESH_MS) return }
         // 1.9.189: ya hay un enlace que se vio bien hace menos de 3 h: no hace falta preparar nada (0 peticiones)
-        goodPrefs(ctx).getString(item, null)?.let { v -> val t = runCatching { JSONObject(v).optLong("t") }.getOrDefault(0L)
-            if (System.currentTimeMillis() - t in 0..(GOOD_MS - 600_000L)) return } // vence en más de 10 min: sirve
+        goodPrefs(ctx).getString(item, null)?.let { v -> val j = runCatching { JSONObject(v) }.getOrNull()
+            val t = j?.optLong("t") ?: 0L
+            val mineBlocks = j?.optString("sid") != MIFUENTE && Api.mineIds?.contains(item.trim('/').substringBefore(':').replace('/', ':')) == true
+            if (!mineBlocks && System.currentTimeMillis() - t in 0..(GOOD_MS - 600_000L)) return } // vence en más de 10 min: sirve
         started[item] = now
         missed.remove(item)
         val app = ctx.applicationContext

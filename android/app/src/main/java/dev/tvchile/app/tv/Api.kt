@@ -153,7 +153,19 @@ object Api {
     )
     private val PLATFORM = Regex("netflix|disney|prime|amazon|apple|hbo|max|paramount|hulu|peacock|star|crunchyroll", RegexOption.IGNORE_CASE)
 
+    // Títulos que tienen algo en Mi fuente ("movie:tt…", "series:tt…"), sacados de sus filas del inicio (0 peticiones).
+    // REGLA (pedido del usuario 18-11): Mi fuente va primera siempre que tenga el título; para eso la app no usa sus
+    // atajos (último enlace bueno, plan guardado) en estos títulos salvo que ya sean de Mi fuente
+    @Volatile var mineIds: Set<String>? = null
+
+    /** ¿Este título (path "/movie/tt…" o "/series/tt…") tiene algo en Mi fuente? Lee el inicio guardado si hace falta. */
+    fun isMine(ctx: Context?, path: String): Boolean {
+        if (mineIds == null && ctx != null) runCatching { homeFile(ctx).takeIf { it.exists() }?.let { parseHome(it.readText()) } }
+        return mineIds?.contains(path.trim('/').substringBefore(':').replace('/', ':')) == true
+    }
+
     internal fun arrange(rows: List<Row>): List<Row> {
+        mineIds = rows.filter { it.id.startsWith("mifuente~") }.flatMap { r -> r.items.map { "${it.type.ifEmpty { r.type }}:${it.id}" } }.toSet()
         val out = ArrayList<Row>()
         var mineAt = -1; var seriesAt = -1; var moviesAt = -1
         val mine = ArrayList<Item>(); val series = ArrayList<Item>(); val movies = ArrayList<Item>()
