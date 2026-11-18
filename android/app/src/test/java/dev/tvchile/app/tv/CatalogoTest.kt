@@ -80,6 +80,10 @@ class CatalogoTest {
         fun tecla(code: Int) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code)); loop.idleFor(java.time.Duration.ofMillis(600)) }
         fun nivel() = DetailActivity::class.java.getDeclaredField("level").apply { isAccessible = true }.getInt(a)
         a.findViewById<android.view.ViewGroup>(R.id.actions).getChildAt(0).requestFocus()
+        // 1.9.213: abajo desde los botones va a las pestañas (EPISODIOS · SUGERENCIAS · DETALLES); abajo otra vez la abre
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        assertEquals(0, nivel())
+        assertTrue("el foco no bajó a las pestañas", a.window.decorView.findFocus()?.parent === a.findViewById<View>(R.id.tabs))
         tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
         assertEquals(1, nivel())
         assertEquals(0f, a.findViewById<View>(R.id.page1).alpha, 0.01f)
