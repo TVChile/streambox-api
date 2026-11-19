@@ -37,7 +37,17 @@ object CatalogUi {
     // El último fondo que se vio en la portada del Catálogo queda a mano: al abrir esa ficha se pone en el mismo cuadro
     // (sin esperar a Glide). Uno solo (~3,7 MB): no suma memoria, es la misma imagen que ya estaba en pantalla.
     @Volatile var lastBack: Pair<String, android.graphics.Bitmap>? = null
+    // 1.9.229: se entrega una COPIA. La imagen es de Glide y de la pantalla del Catálogo: cuando esa pantalla la suelta,
+    // Glide la reusa o la borra, y la ficha quedaba dibujando una imagen borrada (la app se cerraba a veces)
     fun handBack(url: String?): android.graphics.Bitmap? = lastBack?.takeIf { it.first == url && !it.second.isRecycled }?.second
+        ?.let { b -> runCatching { b.copy(b.config ?: android.graphics.Bitmap.Config.ARGB_8888, false) }.getOrNull() }
+
+    /** La pantalla de esta vista ya se cerró (no se le puede pedir nada más a Glide: la app se cerraba). */
+    fun gone(v: View): Boolean {
+        var c = v.context
+        while (c is android.content.ContextWrapper && c !is android.app.Activity) c = c.baseContext
+        return (c as? android.app.Activity)?.let { it.isDestroyed || it.isFinishing } ?: false
+    }
 
     /** Deja bajado (al disco, ya del tamaño de la ficha) el fondo de un título: al abrirlo sale de ahí al instante. */
     fun preloadBack(ctx: android.content.Context, id: String) {
@@ -192,6 +202,7 @@ object CatalogUi {
      * la pantalla sigue mostrando ese título (si el foco ya se fue a otro, no se toca nada).
      */
     fun titleArt(logo: ImageView, title: TextView, urls: List<String>, reserve: Boolean = false, current: () -> Boolean) {
+        if (gone(logo)) return
         val list = urls.distinct()
         if (list.isEmpty()) { Glide.with(logo).clear(logo); logo.visibility = View.GONE; title.visibility = View.VISIBLE; logo.layoutParams = logo.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }; return }
         // Ficha (1.9.221, pedido del usuario): si hay logo, mientras llega NO se muestra el nombre escrito; se espera al
@@ -346,6 +357,7 @@ class Crossfade(private val a: ImageView, private val b: ImageView, private val 
         failed = false
         if (url == null) { front.animate().alpha(0f).setDuration(ms).start(); return }
         val back = if (front === a) b else a
+        if (CatalogUi.gone(back)) return
         Glide.with(back).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
             .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).listener(object : RequestListener<Drawable> {
             override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {

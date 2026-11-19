@@ -74,6 +74,7 @@ class PhoneDetailActivity : ComponentActivity() {
     private var backFailed = false
 
     private fun showBackdrop(url: String) {
+        if (isDestroyed || isFinishing) return // 1.9.229: la ficha ya se cerró (la app se cerraba al pedirle una imagen)
         // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
         Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
             .transition(DrawableTransitionOptions.withCrossFade(250))

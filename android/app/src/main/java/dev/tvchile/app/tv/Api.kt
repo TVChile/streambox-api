@@ -17,7 +17,8 @@ object Api {
     @Volatile private var base = ""
     @Volatile private var key = ""
 
-    data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?)
+    // posterEdited (1.9.229): el póster lo cambiaron a mano en /mifuente (la búsqueda usa ese y no el de Cinemeta)
+    data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?, val posterEdited: Boolean = false)
     data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0, val drm: JSONObject? = null, val tvgId: String? = null, val logoFlat: Boolean = false, val whiteLogo: String? = null, val whiteLogoScale: Int = 100,
         // Cabeceras del video (Referer, Origin, User-Agent…) puestas en /tv: se mandan en cada pedido de este canal (09-11)
         val headers: JSONObject? = null,
@@ -368,7 +369,7 @@ object Api {
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("id").isEmpty()) return@mapNotNull null
             Item(o.optString("id"), o.optString("type").ifEmpty { "movie" }, o.optString("title"),
-                o.optInt("year").takeIf { it > 0 }, posterOf(text(o, "poster")))
+                o.optInt("year").takeIf { it > 0 }, posterOf(text(o, "poster")), o.optBoolean("posterEdited"))
         }
     }
 

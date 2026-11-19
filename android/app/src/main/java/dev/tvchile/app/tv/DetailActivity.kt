@@ -127,6 +127,7 @@ class DetailActivity : FragmentActivity() {
     private var shownBack: String? = null
 
     private fun showBackdrop(url: String) {
+        if (isDestroyed || isFinishing) return // 1.9.229: la ficha ya se cerró (la app se cerraba al pedirle una imagen)
         shownBack = url
         // 1.9.214: si es el mismo fondo que estaba en la portada del Catálogo, se pone ya (0 ms); Glide igual sigue
         // (lo encuentra en memoria) para que el resto funcione como siempre

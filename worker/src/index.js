@@ -218,10 +218,15 @@ async function route(req, c) {
   // (GnulaHD/NetMirror no se pueden probar desde aquí igual que desde la casa). La app solo avisa cuando algo falla.
   // Se guardan los últimos 30 (1 escritura por aviso); ?list=1 los muestra
   if (path === '/v1/diag') {
-    const key = 'diag:app';
+    // Los cierres de la app (1.9.229) van en su propia lista: así los avisos de búsqueda no los empujan fuera
+    const crash = q.get('src') === 'cierre';
+    const key = crash ? 'diag:cierre' : 'diag:app';
+    if (q.get('list') === '1') {
+      const [items, crashes] = await Promise.all(['diag:app', 'diag:cierre'].map((k) => c.cache.get(k).then((r) => r?.value || []).catch(() => [])));
+      return json({ items, crashes });
+    }
     const cur = (await c.cache.get(key).catch(() => null))?.value || [];
-    if (q.get('list') === '1') return json({ items: cur });
-    const item = { at: new Date().toISOString(), src: String(q.get('src') || '').slice(0, 30), msg: String(q.get('msg') || '').slice(0, 300), v: String(q.get('v') || '').slice(0, 20) };
+    const item = { at: new Date().toISOString(), src: String(q.get('src') || '').slice(0, 30), msg: String(q.get('msg') || '').slice(0, q.get('src') === 'cierre' ? 1500 : 300), v: String(q.get('v') || '').slice(0, 20) };
     if (item.src) await c.cache.set(key, [item, ...cur].slice(0, 30), 7 * 24 * 3600 * 1000);
     return json({ ok: true });
   }

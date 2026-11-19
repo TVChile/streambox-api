@@ -6,7 +6,7 @@
 // la tabla chica, sin imágenes). Un título sin cambios: 0 lecturas. Guardar: 1–2 escrituras. Las imágenes subidas se
 // entregan con versión (?v=) y caché de un año: cada equipo las baja una vez.
 
-import { getDetails } from './catalog.js';
+import { getDetails, tmdbGet } from './catalog.js';
 
 const TTL_MS = 5 * 60 * 1000;
 const KINDS = ['poster', 'background', 'logo'];
@@ -32,6 +32,36 @@ async function realType(c, type, id) {
   const other = type === 'series' ? 'movie' : 'series';
   const d2 = await getDetails(c, other, id);
   return d2 ? { type: other, d: d2 } : null;
+}
+
+// Opciones para elegir con un toque (pedido del usuario: «en las portadas igual debería poder elegirse de varias como
+// en el background»): pósters, fondos y logos que TMDB tiene del título, en español primero. Solo al abrir el
+// formulario de /mifuente: 2 subpeticiones (buscar el id de TMDB + sus imágenes); en memoria 1 h por instancia
+const choiceMemo = new Map();
+async function tmdbChoices(c, type, id) {
+  const k = `${type}:${id}`;
+  const hit = choiceMemo.get(k);
+  if (hit && Date.now() - hit.at < 3600_000) return hit.v;
+  const empty = { posters: [], backdrops: [], logos: [] };
+  if (!c.cfg.tmdbKey) return empty;
+  const found = await tmdbGet(c, `/find/${id}`, { external_source: 'imdb_id' });
+  const t = (type === 'series' ? found?.tv_results : found?.movie_results)?.[0];
+  if (!t?.id) return empty;
+  const img = await tmdbGet(c, `/${type === 'series' ? 'tv' : 'movie'}/${t.id}/images`, { include_image_language: 'es,en,null' });
+  const rank = (l) => (l === 'es' ? 0 : l === 'en' ? 1 : 2);
+  const pick = (list, n) => (list || []).filter((x) => x.file_path)
+    .sort((a, b) => rank(a.iso_639_1) - rank(b.iso_639_1) || (b.vote_average || 0) - (a.vote_average || 0)).slice(0, n);
+  const v = {
+    posters: pick(img?.posters, 16).map((x) => `https://image.tmdb.org/t/p/w500${x.file_path}`),
+    // Fondos: primero los sin texto (iso_639_1 nulo), que no chocan con el logo
+    backdrops: (img?.backdrops || []).filter((x) => x.file_path && (x.aspect_ratio || 1.78) > 1.6)
+      .sort((a, b) => (a.iso_639_1 ? 1 : 0) - (b.iso_639_1 ? 1 : 0) || (b.vote_average || 0) - (a.vote_average || 0))
+      .slice(0, 16).map((x) => `https://image.tmdb.org/t/p/w1280${x.file_path}`),
+    logos: pick(img?.logos, 12).map((x) => `https://image.tmdb.org/t/p/w500${x.file_path}`),
+  };
+  if (choiceMemo.size > 50) choiceMemo.delete(choiceMemo.keys().next().value);
+  choiceMemo.set(k, { at: Date.now(), v });
+  return v;
 }
 
 // Dirección completa de una imagen subida, con la clave pública (la de config.js): la app la carga como cualquier imagen
@@ -74,7 +104,7 @@ export async function withEdits(c, items) {
     const out = { ...i };
     if (r.name) { out.title = r.name; if ('name' in i) out.name = r.name; }
     const p = pic(c, r, 'poster');
-    if (p) out.poster = p;
+    if (p) { out.poster = p; out.posterEdited = true; } // la app usa este en vez del oficial de Cinemeta
     return out;
   });
 }
@@ -122,14 +152,16 @@ export const editActions = {
     if (!found) throw new Error('No encontré la ficha de ese título');
     const { type, d } = found;
     const id = k.id;
-    const r = (await rowOf(c, type, id)) || null;
+    const [r, ch] = await Promise.all([rowOf(c, type, id).then((x) => x || null), tmdbChoices(c, type, id).catch(() => ({ posters: [], backdrops: [], logos: [] }))]);
     const tmdb = (p) => `https://image.tmdb.org/t/p/w1280${p}`;
     return {
       type, // el tipo real (la página guarda con este)
       original: { name: d.title, overview: d.overview, poster: d.poster, background: d.backPick || d.backdrop, logo: d.logo },
       edit: r ? { name: r.name, overview: r.overview, poster: pic(c, r, 'poster'), background: pic(c, r, 'background'), logo: pic(c, r, 'logo'), up: Object.fromEntries(KINDS.map((k) => [k, r[k] === 'up'])) } : null,
-      // Para elegir con un toque: los fondos que ya trae la ficha (TMDB + Cinemeta)
-      backgrounds: [...new Set([`https://images.metahub.space/background/medium/${id}/img`, d.backdrop, ...(d.backdrops || []).map(tmdb)].filter(Boolean))],
+      // Para elegir con un toque: lo que ya trae la ficha (TMDB + Cinemeta) y lo demás que TMDB tiene del título
+      backgrounds: [...new Set([`https://images.metahub.space/background/medium/${id}/img`, d.backdrop, ...(d.backdrops || []).map(tmdb), ...ch.backdrops].filter(Boolean))].slice(0, 20),
+      posters: [...new Set([d.poster?.replace('/poster/small/', '/poster/medium/'), `https://images.metahub.space/poster/medium/${id}/img`, ...ch.posters].filter(Boolean))].slice(0, 20),
+      logos: [...new Set([d.logo, `https://images.metahub.space/logo/medium/${id}/img`, ...ch.logos].filter(Boolean))].slice(0, 16),
     };
   },
 

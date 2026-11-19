@@ -30,7 +30,8 @@ data class Card(
  *  la búsqueda (1.9.194, pedido del usuario: «hay títulos que tienen portadas raras»: el índice a veces guardaba otra
  *  imagen de TMDB, no el póster). */
 fun searchCard(it: dev.tvchile.app.tv.Api.Item): Card {
-    val official = if (it.id.matches(Regex("tt\\d+"))) "https://images.metahub.space/poster/medium/${it.id}/img" else null
+    // 1.9.229: un póster cambiado a mano en /mifuente manda sobre el oficial
+    val official = if (!it.posterEdited && it.id.matches(Regex("tt\\d+"))) "https://images.metahub.space/poster/medium/${it.id}/img" else null
     return Card(it.id, it.type, it.title, null, official ?: it.poster, false, year = it.year, alt = if (official != null) it.poster else null)
 }
 

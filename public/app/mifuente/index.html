@@ -64,6 +64,8 @@
     .choices { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; }
     .choices img { flex: 0 0 120px; width: 120px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; border: 2px solid transparent; cursor: pointer; background: #23232d; }
     .choices img.sel { border-color: var(--accent); }
+    .choices.poster img { flex: 0 0 84px; width: 84px; aspect-ratio: 2/3; }
+    .choices.logo img { flex: 0 0 140px; width: 140px; aspect-ratio: 2/1; object-fit: contain; background: #2f2f3a; padding: 6px; }
     textarea { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 90px; resize: vertical; }
     .tag { display: inline-block; font-size: .78rem; background: #23232d; color: var(--muted); border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
     [hidden] { display: none !important; }
@@ -384,6 +386,11 @@ function shrink(file, spec) {
   });
 }
 
+// Imágenes para elegir con un toque (póster, fondo y logo) y su miniatura
+const choicesOf = (kind) => (kind === 'poster' ? eData.posters : kind === 'logo' ? eData.logos : eData.backgrounds) || [];
+const thumbOf = (u) => u.replace('/t/p/w1280/', '/t/p/w300/').replace('/t/p/w500/', '/t/p/w185/').replace('/t/p/original/', '/t/p/w300/')
+  .replace('/background/medium/', '/background/small/').replace('/poster/medium/', '/poster/small/');
+
 function renderEditImgs() {
   const box = $('#eImgs');
   box.innerHTML = '';
@@ -405,7 +412,7 @@ function renderEditImgs() {
           <input type="file" accept="image/*" hidden>
         </div>
       </div>
-      ${kind === 'background' && eData.backgrounds?.length ? `<div class="muted" style="margin-top:8px">O elige uno de los que ya tiene:</div><div class="choices">${eData.backgrounds.map((u) => `<img src="${esc(u.replace('/t/p/w1280/', '/t/p/w300/').replace('/background/medium/', '/background/small/'))}" data-u="${esc(u)}" class="${(v || orig) === u ? 'sel' : ''}" loading="lazy" alt="">`).join('')}</div>` : ''}`;
+      ${choicesOf(kind).length ? `<div class="muted" style="margin-top:8px">O elige ${kind === 'logo' ? 'uno' : 'una'} de ${kind === 'logo' ? 'los' : 'las'} que ya tiene:</div><div class="choices ${kind}">${choicesOf(kind).map((u) => `<img src="${esc(thumbOf(u))}" data-u="${esc(u)}" class="${(v || orig) === u ? 'sel' : ''}" loading="lazy" alt="">`).join('')}</div>` : ''}`;
     const url = el.querySelector('[data-f="url"]');
     const prev = el.querySelector('.prev');
     url.oninput = () => {
