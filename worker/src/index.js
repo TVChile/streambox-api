@@ -343,7 +343,7 @@ async function route(req, c) {
   // título, una sola vez en la vida (si ya hay uno, 0 escrituras)
   if ((m = /^\/v1\/(movies|series)\/([^/]+)\/backpick$/.exec(path))) {
     const type = m[1] === 'movies' ? 'movie' : 'series';
-    return json({ ok: await saveBackPick(c, type, m[2], q.get('u') || '') });
+    return json({ ok: await saveBackPick(c, type, m[2], q.get('u') || '', q.get('force') === '1') });
   }
 
   // La web probó TODOS los enlaces y ninguno reprodujo (ej. videoapi.la, que el Worker no puede verificar): el

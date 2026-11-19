@@ -549,10 +549,10 @@ async function buildDetails(c, type, id) {
 }
 
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
-export async function saveBackPick(c, type, id, u) {
+export async function saveBackPick(c, type, id, u, force = false) {
   if (!/^tt\d+$/.test(id) || !u) return false;
   const key = `backpick:${type}:${id}`;
-  if ((await c.cache.get(key))?.value) return true; // ya elegido: no se reescribe
+  if (!force && (await c.cache.get(key))?.value) return true; // ya elegido: no se reescribe (force: elección a mano)
   const meta = await c.cache.get(`meta:es5:${type}:${id}`);
   const d = meta?.value;
   const ok = u === `https://images.metahub.space/background/medium/${id}/img` ||
