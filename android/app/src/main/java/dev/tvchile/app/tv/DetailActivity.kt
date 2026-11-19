@@ -305,12 +305,16 @@ class DetailActivity : FragmentActivity() {
         val left = (resources.displayMetrics.widthPixels * 0.094).toInt()
         (page2.getChildAt(0)).let { it.setPadding(left, it.paddingTop, it.paddingRight, it.paddingBottom) }
         findViewById<View>(R.id.detailsPanel).let { it.setPadding(left, it.paddingTop, it.paddingRight, it.paddingBottom) }
+        // Las tarjetas empiezan donde empieza la línea (pedido del usuario): relleno = borde − (aire de 8 dp + margen de la tarjeta)
         strip.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             val rv = v as androidx.recyclerview.widget.RecyclerView
             val first = rv.getChildAt(0) ?: return@addOnLayoutChangeListener
-            if (rv.computeHorizontalScrollOffset() != 0) return@addOnLayoutChangeListener
-            val d = left - first.left
-            if (d != 0) rv.setPadding(rv.paddingLeft + d, rv.paddingTop, rv.paddingRight, rv.paddingBottom)
+            val want = left - dp(8) - (first.layoutParams as ViewGroup.MarginLayoutParams).leftMargin
+            if (rv.paddingLeft != want) rv.post {
+                val keep = (rv.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
+                rv.setPadding(want, rv.paddingTop, rv.paddingRight, rv.paddingBottom)
+                if (keep >= 0) (rv.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(keep, 0)
+            }
         }
         findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f).toInt()); maxWidth = dp(u(300f).toInt()) }
         findViewById<TextView>(R.id.title).textSize = sp(44f, 22f)
@@ -448,7 +452,8 @@ class DetailActivity : FragmentActivity() {
         for ((t, v) in tabViews) {
             val on = if (focused != null) t == focused else t == tab
             (v as TextView).setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFA8A8AE.toInt())
-            (v.background as TabLine).on = on
+            // La raya solo si la pestaña está enfocada o abierta (pedido del usuario: con el foco en los botones, ninguna)
+            (v.background as TabLine).on = on && (focused != null || level != 0)
             v.invalidate()
         }
     }
@@ -587,7 +592,7 @@ class DetailActivity : FragmentActivity() {
 
     private fun go(to: Int, force: Boolean = false) {
         if (!hasPage2 || (to == level && !force)) return
-        level = to
+        level = to; paintTabs()
         val root = findViewById<View>(R.id.detailRoot)
         val (show, hide) = if (to == 1) page2 to page1 else page1 to page2
         // Primero se deja enfocar el nivel al que se va y se lleva el foco; después se cierra el que se deja
