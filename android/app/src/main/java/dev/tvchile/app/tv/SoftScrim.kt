@@ -1,0 +1,37 @@
+package dev.tvchile.app.tv
+
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.drawable.ShapeDrawable
+import android.graphics.drawable.shapes.RectShape
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/**
+ * Degradado negro → transparente de izquierda a derecha SIN corte visible (1.9.226, pedido del usuario con foto:
+ * «se nota mucho el degradado cuando va acabando, muy brusco, debe ser más sutil»). El de XML tenía solo 3 puntos
+ * en línea recta: el ojo veía una raya donde cambiaba la pendiente y donde terminaba. Aquí la curva es un coseno
+ * (pendiente cero al principio y al final: se apaga muy despacio) con 32 puntos y tramado contra los escalones.
+ */
+object SoftScrim {
+    /** k > 1 mantiene más tiempo el negro sobre el texto antes de empezar a aclarar. */
+    fun create(k: Double = 1.3, steps: Int = 32): ShapeDrawable {
+        val colors = IntArray(steps + 1)
+        val pos = FloatArray(steps + 1)
+        for (i in 0..steps) {
+            val t = i.toDouble() / steps
+            val a = 0.5 * (1 + cos(PI * t.pow(k)))
+            colors[i] = ((a * 255).roundToInt().coerceIn(0, 255) shl 24)
+            pos[i] = t.toFloat()
+        }
+        return ShapeDrawable(RectShape()).apply {
+            paint.isDither = true
+            shaderFactory = object : ShapeDrawable.ShaderFactory() {
+                override fun resize(width: Int, height: Int): Shader =
+                    LinearGradient(0f, 0f, width.toFloat(), 0f, colors, pos, Shader.TileMode.CLAMP)
+            }
+        }
+    }
+}
