@@ -1727,6 +1727,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (FocusWall.blocks(this, e)) return true // tope al final de las filas y del menú
         val k = e.keyCode
         val down = e.action == KeyEvent.ACTION_DOWN
         // CH+/CH− cambian de canal siempre; CC, subtítulos

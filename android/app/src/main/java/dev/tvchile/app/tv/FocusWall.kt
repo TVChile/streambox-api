@@ -17,18 +17,9 @@ import androidx.recyclerview.widget.RecyclerView
 object FocusWall {
     const val TAG = "focusWall" // tag de un LinearLayout vertical cuyo último hijo es tope hacia abajo (menú lateral)
 
-    fun install(a: Activity) {
-        val w = a.window
-        val orig = w.callback ?: return
-        if (orig is Wrapped) return
-        w.callback = java.lang.reflect.Proxy.newProxyInstance(Window.Callback::class.java.classLoader,
-            arrayOf(Window.Callback::class.java, Wrapped::class.java)) { _, m, args ->
-            if (m.name == "dispatchKeyEvent" && args?.size == 1 && blocks(w, args[0] as KeyEvent)) true
-            else if (args == null) m.invoke(orig) else m.invoke(orig, *args)
-        } as Window.Callback
-    }
-
-    private interface Wrapped
+    // 1.9.225: ANTES se envolvía el «callback» de la ventana (1.9.224) y la app se cerraba al abrir en los equipos
+    // reales (AppCompat no acepta otro envoltorio). Ahora cada pantalla de la TV lo llama desde su dispatchKeyEvent.
+    fun blocks(a: Activity, e: KeyEvent): Boolean = runCatching { blocks(a.window, e) }.getOrDefault(false)
 
     private fun blocks(w: Window, e: KeyEvent): Boolean {
         if (e.action != KeyEvent.ACTION_DOWN) return false

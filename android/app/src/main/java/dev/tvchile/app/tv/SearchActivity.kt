@@ -124,4 +124,8 @@ class SearchActivity : FragmentActivity() {
             return out
         }
     }
+
+    // Tope al final de las filas y del menú (1.9.225)
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean = FocusWall.blocks(this, event) || super.dispatchKeyEvent(event)
+
 }

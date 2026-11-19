@@ -668,6 +668,7 @@ class DetailActivity : FragmentActivity() {
     // hay temporadas que elegir) vuelve a la portada; arriba desde un episodio va a la temporada elegida y abajo desde
     // una temporada al primer episodio (nunca "al que quede más cerca", que cambiaría la temporada sin querer)
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
         if (event.action == KeyEvent.ACTION_DOWN && hasPage2) {
             val f = window.decorView.findFocus()
             when (event.keyCode) {

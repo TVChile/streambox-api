@@ -90,6 +90,7 @@ class TvActivity : FragmentActivity() {
 
     // Con el control: si por algo no hay nada enfocado (p. ej. la fila se redibujó), la primera tecla devuelve el foco
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
         if (event.action == android.view.KeyEvent.ACTION_DOWN && ::rows.isInitialized && window.decorView.findFocus() == null &&
             event.keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER) { focusFirst(); return true }
         return super.dispatchKeyEvent(event)

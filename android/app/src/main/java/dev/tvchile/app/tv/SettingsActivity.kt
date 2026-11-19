@@ -308,4 +308,8 @@ class SettingsActivity : FragmentActivity() {
         private const val SECONDARY = 0xFFC8C8CC.toInt()
         private const val TERTIARY = 0xFFA8A8AE.toInt()
     }
+
+    // Tope al final de las filas y del menú (1.9.225)
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean = FocusWall.blocks(this, event) || super.dispatchKeyEvent(event)
+
 }
