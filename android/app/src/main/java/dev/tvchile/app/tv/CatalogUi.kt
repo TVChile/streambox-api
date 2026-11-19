@@ -280,7 +280,7 @@ class BadgeSpan(private val label: String, private val fill: Int, private val in
         val base = p.textSize * 0.36f
         if (grow == 1f) return base
         val t = tp(p); val w1 = t.measureText(label) / grow
-        return maxOf(p.textSize * 0.12f, base - (t.measureText(label) - w1) / 2)
+        return maxOf(p.textSize * 0.12f, base - (t.measureText(label) - w1) / 2) + p.textSize * 0.1f // un poco de aire a los lados (pedido del usuario)
     }
     private fun capH(p: android.graphics.Paint): Float { val r = android.graphics.Rect(); p.getTextBounds("H", 0, 1, r); return r.height().toFloat() }
     override fun getSize(paint: android.graphics.Paint, text: CharSequence?, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int {
