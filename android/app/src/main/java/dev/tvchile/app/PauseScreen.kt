@@ -29,11 +29,19 @@ object PauseScreen {
      * La primera frase del resumen (pedido del usuario: «¿existe una descripción corta?» → «sí, agrégala»): corta en
      * el primer fin de oración (no en «Sr.», «Dr.», «2.5»). Si la frase pasa de 220 letras, no se muestra nada.
      */
-    private val BREAK = Regex(",|\\s(?=(?:mientras|cuando|pero|aunque|porque|donde|hasta|tras|para|con|y|e|o|que)\\s)", RegexOption.IGNORE_CASE)
+    private val BREAK = Regex(",|\\s(?=(?:mientras|cuando|pero|aunque|porque|donde|hasta|tras|para|con|y|e|o)\\s)", RegexOption.IGNORE_CASE)
 
     /** La frase cortada en el último punto natural antes de `visibleEnd` (coma o antes de una conjunción), con punto final. */
+    // Palabras que no pueden quedar al final de una frase cortada (1.9.218: salía «…sin darse cuenta de.»)
+    private val WEAK_END = setOf("de", "del", "a", "al", "la", "el", "los", "las", "lo", "un", "una", "unos", "unas", "en", "por",
+        "con", "sin", "para", "que", "y", "e", "o", "u", "ni", "se", "su", "sus", "mi", "tu", "le", "les", "como", "muy", "más", "entre", "sobre", "hacia", "desde")
+
     fun shorten(s: String, visibleEnd: Int): String? {
-        val cut = BREAK.findAll(s).map { it.range.first }.filter { it in 20 until visibleEnd }.lastOrNull() ?: return null
+        // El último corte que deja la frase terminando en una palabra con sentido (no «de», «la», «que»…)
+        val cut = BREAK.findAll(s).map { it.range.first }.filter { it in 20 until visibleEnd }.toList().asReversed().firstOrNull { c ->
+            val last = s.substring(0, c).trimEnd(' ', ',', ';', ':').substringAfterLast(' ').lowercase()
+            last !in WEAK_END
+        } ?: return null
         return s.substring(0, cut).trimEnd(' ', ',', ';', ':') + "."
     }
 

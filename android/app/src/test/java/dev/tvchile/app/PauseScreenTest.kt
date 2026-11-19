@@ -23,4 +23,10 @@ class PauseScreenTest {
         assertEquals("Walt y Jesse intentan atar cabos sueltos.", PauseScreen.shorten("Walt y Jesse intentan atar cabos sueltos, pero todo sale mal.", 50))
         assertNull(PauseScreen.shorten("Unapalabramuylargasinespacios", 10))
     }
+
+    // 1.9.218: no deja «de», «la», «que»… al final
+    @Test fun noTerminaEnPalabraSuelta() {
+        val f = "Una banda de ladrones expertos en redes sociales transmite en vivo sus audaces robos bancarios, sin darse cuenta de que los vigilan."
+        assertEquals("Una banda de ladrones expertos en redes sociales transmite en vivo sus audaces robos bancarios.", PauseScreen.shorten(f, 120))
+    }
 }
