@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Botón secundario de la ficha de la TV: vidrio gris translúcido (deja ver el fondo), redondeado -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <solid android:color="#80545862"/>
+    <solid android:color="#804E5A70"/>
     <corners android:radius="999dp"/>
 </shape>

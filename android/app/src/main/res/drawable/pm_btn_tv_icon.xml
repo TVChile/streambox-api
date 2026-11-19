@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Botón redondo solo con icono (tráiler) de la ficha de la TV: gris más claro que los demás (pedido del usuario, como Disney+) -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-    <solid android:color="#90606570"/>
+    <solid android:color="#905A6780"/>
 </shape>
