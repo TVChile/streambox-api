@@ -68,7 +68,12 @@ class DetailActivity : FragmentActivity() {
         TvSidebar.fullscreen(this)
         roomy = resources.displayMetrics.heightPixels >= dp(620)
         // Solo se oscurece la parte izquierda del fondo (donde va el texto); el resto se ve vivo
-        findViewById<View>(R.id.scrimLeft).apply { layoutParams = layoutParams.apply { width = (resources.displayMetrics.widthPixels * 0.85).toInt() } }
+        // 1.9.224 (pedido del usuario: «que la imagen no empiece en la parte del degradado que es negro»): el fondo
+        // empieza más a la derecha (28 % del ancho; a la izquierda, negro) y el degradado arranca en su borde
+        val w = resources.displayMetrics.widthPixels
+        val start = (w * 0.28f).toInt()
+        findViewById<View>(R.id.backdrop).apply { layoutParams = (layoutParams as ViewGroup.MarginLayoutParams).apply { marginStart = start } }
+        findViewById<View>(R.id.scrimLeft).apply { layoutParams = (layoutParams as ViewGroup.MarginLayoutParams).apply { marginStart = start; width = (0.80f * w).toInt() - start } }
         page1 = findViewById(R.id.page1); page2 = findViewById(R.id.page2)
         actions = findViewById(R.id.actions); strip = findViewById(R.id.strip)
         // Lo que se asoma abajo no se puede enfocar hasta bajar a él (si no, una tarjeta quedaba marcada sin estar elegida)
@@ -322,7 +327,8 @@ class DetailActivity : FragmentActivity() {
             val want = left - dp(8) - lp.leftMargin
             val wantR = dp(48) - dp(8) - lp.rightMargin // y la última termina donde termina la línea
             // Nada asoma fuera de la línea: ni el episodio anterior a la izquierda ni más allá de donde termina a la derecha
-            android.graphics.Rect(left, 0, rv.width - dp(48), rv.height).let { if (rv.clipBounds != it) rv.clipBounds = it }
+            // (solo lo que se asoma en la portada; abiertos los episodios no se corta nada: el usuario los vio cortados)
+            (if (level == 0) android.graphics.Rect(left, 0, rv.width - dp(48), rv.height) else null).let { if (rv.clipBounds != it) rv.clipBounds = it }
             if (rv.paddingLeft != want || rv.paddingRight != wantR) rv.post {
                 val keep = (rv.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
                 rv.setPadding(want, rv.paddingTop, wantR, rv.paddingBottom)
@@ -615,6 +621,7 @@ class DetailActivity : FragmentActivity() {
     private fun go(to: Int, force: Boolean = false) {
         if (!hasPage2 || (to == level && !force)) return
         level = to; paintTabs()
+        strip.clipBounds = if (to == 0) strip.clipBounds else null; strip.requestLayout()
         val root = findViewById<View>(R.id.detailRoot)
         val (show, hide) = if (to == 1) page2 to page1 else page1 to page2
         // Primero se deja enfocar el nivel al que se va y se lleva el foco; después se cierra el que se deja

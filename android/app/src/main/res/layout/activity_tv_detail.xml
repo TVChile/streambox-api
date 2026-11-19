@@ -81,7 +81,7 @@
         </LinearLayout>
         <androidx.recyclerview.widget.RecyclerView android:id="@+id/strip"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:clipToPadding="false"
-            android:paddingStart="40dp" android:paddingEnd="40dp" android:paddingTop="14dp" android:paddingBottom="20dp" android:overScrollMode="never"/>
+            android:paddingStart="40dp" android:paddingEnd="40dp" android:paddingTop="30dp" android:paddingBottom="20dp" android:overScrollMode="never"/>
         <!-- Pestaña DETALLES (la arma el código) -->
         <LinearLayout android:id="@+id/detailsPanel" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="horizontal" android:paddingStart="48dp" android:paddingEnd="48dp" android:paddingTop="14dp"
