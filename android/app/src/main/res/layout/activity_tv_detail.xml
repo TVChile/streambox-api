@@ -12,7 +12,7 @@
         android:layout_marginStart="72dp" android:scaleType="centerCrop" android:contentDescription="@null"/>
     <!-- Oscurecido solo a la izquierda (ancho puesto en código) y abajo -->
     <View android:id="@+id/scrimLeft" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginStart="72dp" android:background="@drawable/pm_scrim_left"/>
+        android:layout_marginStart="72dp" android:background="@drawable/pm_scrim_left_detail"/>
     <View android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginStart="72dp"
         android:background="@drawable/pm_scrim_bottom_detail"/>
     <!-- Se oscurece el fondo al pasar a los episodios -->

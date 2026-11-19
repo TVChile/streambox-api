@@ -69,7 +69,7 @@ class DetailActivity : FragmentActivity() {
         TvSidebar.attach(this, section, sub = true) { TvSidebar.backToSection(this, section) }
         roomy = resources.displayMetrics.heightPixels >= dp(620)
         // Solo se oscurece la parte izquierda del fondo (donde va el texto); el resto se ve vivo
-        findViewById<View>(R.id.scrimLeft).apply { layoutParams = layoutParams.apply { width = (resources.displayMetrics.widthPixels * 0.66).toInt() } }
+        findViewById<View>(R.id.scrimLeft).apply { layoutParams = layoutParams.apply { width = (resources.displayMetrics.widthPixels * 0.85).toInt() } }
         page1 = findViewById(R.id.page1); page2 = findViewById(R.id.page2)
         actions = findViewById(R.id.actions); strip = findViewById(R.id.strip)
         // Lo que se asoma abajo no se puede enfocar hasta bajar a él (si no, una tarjeta quedaba marcada sin estar elegida)
