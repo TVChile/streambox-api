@@ -159,11 +159,10 @@ class DetailActivity : FragmentActivity() {
         findViewById<TextView>(R.id.tags).text = CatalogUi.factsLine(detail)
         findViewById<TextView>(R.id.overview).apply {
             visibility = if (detail.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
-            SentenceFit.set(this, detail.overview ?: "") // 2 líneas, cortada en un punto (no a mitad de frase)
-            // Nunca con «…» (pedido del usuario): si en 2 líneas no hubo dónde cortar natural, se prueba con 3; si
-            // tampoco, la sinopsis no se muestra aquí (está entera en la pestaña DETALLES)
-            maxLines = 2
-            checkOverview(this, 2)
+            // 1.9.219 (pedido del usuario: «cortar en una coma es más peligroso»): primero una frase ENTERA (hasta su
+            // punto) en 2 líneas; si no, una frase entera en 3 líneas; solo si tampoco, un corte natural (coma o antes
+            // de «mientras/para/y…») en 3 líneas; si tampoco, no se muestra aquí (está entera en DETALLES). Nunca «…»
+            fitOverview(this, detail.overview ?: "")
         }
         // Debajo de los botones: quién la dirigió y el estudio (series: quién la creó)
         val side = findViewById<TextView>(R.id.side)
@@ -330,13 +329,31 @@ class DetailActivity : FragmentActivity() {
         }
     }
 
-    private fun checkOverview(tv: TextView, lines: Int) {
-        tv.post { tv.post { tv.post {
+    private fun fitOverview(tv: TextView, full: String) {
+        tv.maxLines = 3; tv.ellipsize = android.text.TextUtils.TruncateAt.END; tv.text = full
+        if (full.isEmpty()) return
+        tv.post { tv.post {
+            if (tv.text.toString() != full) return@post
             val l = tv.layout ?: return@post
-            if (l.lineCount == 0 || l.getEllipsisCount(minOf(tv.maxLines, l.lineCount) - 1) == 0) return@post
-            if (lines < 3) { tv.maxLines = 3; SentenceFit.set(tv, detail.overview ?: ""); checkOverview(tv, 3) }
-            else tv.visibility = View.GONE
-        } } }
+            if (l.lineCount == 0) return@post
+            fun visibleEnd(lines: Int): Int {
+                if (l.lineCount <= lines - 1) return full.length
+                val ln = minOf(lines, l.lineCount) - 1
+                val ell = l.getEllipsisCount(ln)
+                return if (ell > 0) l.getLineStart(ln) + l.getEllipsisStart(ln) else l.getLineEnd(ln)
+            }
+            val fitsWhole = l.lineCount <= 3 && l.getEllipsisCount(minOf(3, l.lineCount) - 1) == 0
+            val e2 = visibleEnd(2); val e3 = visibleEnd(3)
+            val pick: Pair<String, Int>? = when {
+                fitsWhole && l.lineCount <= 2 -> full to 2
+                SentenceFit.cut(full, e2) != null && e2 < full.length -> SentenceFit.cut(full, e2)!! to 2
+                fitsWhole -> full to 3
+                SentenceFit.cut(full, e3) != null -> SentenceFit.cut(full, e3)!! to 3
+                else -> dev.tvchile.app.PauseScreen.shorten(full, e3)?.let { it to 3 }
+            }
+            if (pick == null) { tv.visibility = View.GONE; return@post }
+            tv.maxLines = pick.second; tv.text = pick.first
+        } }
     }
 
     // ---------- Esqueleto de carga (1.9.214) ----------
