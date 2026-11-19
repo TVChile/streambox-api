@@ -203,7 +203,7 @@ class DetailActivity : FragmentActivity() {
             if (cw != null) pill("Continuar", R.drawable.ic_play) { PlayLauncher.playMovie(this, detail, pos) }
             pill(if (cw != null) "Reiniciar" else "Ver ahora", if (cw != null) 0 else R.drawable.ic_play) { PlayLauncher.playMovie(this, detail) }
         }
-        detail.trailer?.let { url -> pill(if (actions.childCount >= 2) "" else "Tráiler", if (actions.childCount >= 2) when (System.getProperty("demoT")) { "A" -> R.drawable.ic_trailer_a; "B" -> R.drawable.ic_trailer_b; "C" -> R.drawable.ic_trailer_c; "D" -> R.drawable.ic_trailer_d; else -> R.drawable.ic_trailer } else 0, desc = "Tráiler") { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_LONG).show() } } }
+        detail.trailer?.let { url -> pill(if (actions.childCount >= 2) "" else "Tráiler", if (actions.childCount >= 2) R.drawable.ic_trailer else 0, desc = "Tráiler") { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_LONG).show() } } }
         // Dónde quedó: barra y cuánto falta, debajo de los botones
         val on = cw != null && dur > 0 // 1.9.221: la línea de lo que falta va ARRIBA de los botones, como Disney+
         findViewById<View>(R.id.resumeBox).visibility = if (on) View.VISIBLE else View.GONE
