@@ -202,7 +202,7 @@ class DetailActivity : FragmentActivity() {
         }
         detail.trailer?.let { url -> pill("Tráiler", 0) { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_LONG).show() } } }
         // Dónde quedó: barra y cuánto falta, debajo de los botones
-        val on = cw != null && dur > 0
+        val on = false // 1.9.221 (pedido del usuario): sin barra ni «Quedan…» en la ficha, como Disney+
         findViewById<View>(R.id.resumeBox).visibility = if (on) View.VISIBLE else View.GONE
         if (on) {
             findViewById<View>(R.id.resumeBar).apply { pivotX = 0f; scaleX = (pos / dur).toFloat().coerceIn(0.03f, 1f) }
@@ -326,7 +326,7 @@ class DetailActivity : FragmentActivity() {
         (actions.layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt())
         for (i in 0 until actions.childCount) actions.getChildAt(i).let { b ->
             b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { height = dp(u(47f).toInt()) /* ni tan altos ni tan bajos (pedido del usuario) */; marginEnd = dp(u(16f).toInt()) }
-            b.setPadding(dp(u(30f).toInt()), 0, dp(u(30f).toInt()), 0)
+            b.setPadding(dp(u(22f).toInt()), 0, dp(u(24f).toInt()), 0) // menos anchos (pedido del usuario, 1.9.221)
             ((b.tag as? Pill)?.label)?.textSize = sp(16.5f, 14f) // un poco más grande (pedido del usuario)
             // El ▶ grande (pedido del usuario: «el play de Continuar debe ser mucho más grande»)
             (b.tag as? Pill)?.icon?.layoutParams = LinearLayout.LayoutParams(dp(u(31f).toInt()), dp(u(31f).toInt())).apply { marginEnd = dp(u(9f).toInt()) }
