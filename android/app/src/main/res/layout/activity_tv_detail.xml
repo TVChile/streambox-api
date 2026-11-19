@@ -45,8 +45,6 @@
         <TextView android:id="@+id/overview" android:layout_width="560dp" android:layout_height="wrap_content"
             android:layout_marginTop="14dp" android:textColor="#F4F4F6" android:textSize="18sp" android:lineSpacingMultiplier="1.28"
             android:maxLines="2" android:ellipsize="end" android:shadowColor="#99000000" android:shadowRadius="6" android:shadowDy="1"/>
-        <LinearLayout android:id="@+id/actions" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="22dp" android:clipChildren="false"/>
         <!-- Dónde quedó: barra de avance y cuánto falta -->
         <LinearLayout android:id="@+id/resumeBox" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal"
             android:gravity="center_vertical" android:layout_marginTop="14dp" android:visibility="gone">
@@ -56,6 +54,8 @@
             <TextView android:id="@+id/resume" android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:layout_marginStart="14dp" android:textColor="#E6E8EC" android:textSize="16sp" android:includeFontPadding="false"/>
         </LinearLayout>
+        <LinearLayout android:id="@+id/actions" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="22dp" android:clipChildren="false"/>
         <TextView android:id="@+id/side" android:layout_width="620dp" android:layout_height="wrap_content"
             android:layout_marginTop="14dp" android:textColor="#C8C8CC" android:textSize="16sp" android:maxLines="1" android:ellipsize="end"
             android:shadowColor="#99000000" android:shadowRadius="6" android:shadowDy="1"/>

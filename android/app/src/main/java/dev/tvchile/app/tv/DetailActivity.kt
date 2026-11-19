@@ -193,20 +193,23 @@ class DetailActivity : FragmentActivity() {
         val dur = cw?.optDouble("dur", 0.0) ?: 0.0
         if (detail.type == "series") {
             val first = detail.seasons.firstOrNull()?.episodes?.firstOrNull()
-            if (cw != null) pill("Continuar T${cw.optInt("season")}:E${cw.optInt("episode")}", R.drawable.ic_play) { PlayLauncher.playEpisode(this, detail, cw.optInt("season"), cw.optInt("episode"), pos) }
+            if (cw != null) {
+                pill("Continuar T${cw.optInt("season")}:E${cw.optInt("episode")}", R.drawable.ic_play) { PlayLauncher.playEpisode(this, detail, cw.optInt("season"), cw.optInt("episode"), pos) }
+                pill("Reiniciar", 0) { PlayLauncher.playEpisode(this, detail, cw.optInt("season"), cw.optInt("episode")) } // el mismo episodio desde el comienzo (como Disney+)
+            }
             else if (first != null) pill("Ver ahora", R.drawable.ic_play) { PlayLauncher.playEpisode(this, detail, first.season, first.episode) }
             // Sin botón «Episodios»: ya está la pestaña EPISODIOS abajo (pedido del usuario)
         } else {
             if (cw != null) pill("Continuar", R.drawable.ic_play) { PlayLauncher.playMovie(this, detail, pos) }
-            pill(if (cw != null) "Desde el inicio" else "Ver ahora", if (cw != null) 0 else R.drawable.ic_play) { PlayLauncher.playMovie(this, detail) }
+            pill(if (cw != null) "Reiniciar" else "Ver ahora", if (cw != null) 0 else R.drawable.ic_play) { PlayLauncher.playMovie(this, detail) }
         }
-        detail.trailer?.let { url -> pill("Tráiler", 0) { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_LONG).show() } } }
+        detail.trailer?.let { url -> pill(if (actions.childCount >= 2) "" else "Tráiler", if (actions.childCount >= 2) when (System.getProperty("demoT")) { "A" -> R.drawable.ic_trailer_a; "B" -> R.drawable.ic_trailer_b; "C" -> R.drawable.ic_trailer_c; "D" -> R.drawable.ic_trailer_d; else -> R.drawable.ic_trailer } else 0, desc = "Tráiler") { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_LONG).show() } } }
         // Dónde quedó: barra y cuánto falta, debajo de los botones
-        val on = false // 1.9.221 (pedido del usuario): sin barra ni «Quedan…» en la ficha, como Disney+
+        val on = cw != null && dur > 0 // 1.9.221: la línea de lo que falta va ARRIBA de los botones, como Disney+
         findViewById<View>(R.id.resumeBox).visibility = if (on) View.VISIBLE else View.GONE
         if (on) {
             findViewById<View>(R.id.resumeBar).apply { pivotX = 0f; scaleX = (pos / dur).toFloat().coerceIn(0.03f, 1f) }
-            findViewById<TextView>(R.id.resume).text = CatalogUi.remaining(pos, dur) ?: ""
+            findViewById<TextView>(R.id.resume).text = CatalogUi.remaining(pos, dur)?.removePrefix("Quedan ")?.let { "$it restantes" } ?: ""
         }
         if (tabViews.isNotEmpty()) disneySizes()
         if (hadFocus && level == 0) actions.getChildAt(0)?.requestFocus()
@@ -215,19 +218,19 @@ class DetailActivity : FragmentActivity() {
     // Botones grandes. El blanco es SIEMPRE uno solo y se ve de lejos: el enfocado (con el control) o, si ninguno
     // tiene el foco (con el dedo, o mientras el foco está en otra parte), el principal: Reproducir / Continuar
     // (1.9.143: en la 1.9.142, sin foco, todos quedaban grises y la ficha se veía apagada). Los demás, vidrio gris.
-    private fun pill(text: String, icon: Int, onClick: () -> Unit) {
+    private fun pill(text: String, icon: Int, desc: String = text, onClick: () -> Unit) {
         // 1.9.213 (estilo Disney+): en mayúsculas con letras separadas, un poco más bajos
         val ic = if (icon != 0) ImageView(this).apply { setImageResource(icon); layoutParams = LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(10) } } else null
         val label = TextView(this).apply { this.text = text.uppercase(); textSize = 16f; letterSpacing = 0.12f; setTypeface(typeface, Typeface.BOLD); setTextColor(0xFFFFFFFF.toInt()); includeFontPadding = false }
         val b = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             setPadding(dp(if (ic != null) 26 else 30), 0, dp(30), 0)
-            isClickable = true; isFocusable = true; contentDescription = text
+            isClickable = true; isFocusable = true; contentDescription = desc
             // Sin el recuadro gris de foco de Android (se veía como un borde oscuro y descuadraba la distancia)
             if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
-            ic?.let { addView(it) }; addView(label)
+            ic?.let { addView(it) }; if (text.isNotEmpty()) addView(label)
             setOnClickListener { onClick() }
-            tag = Pill(label, ic)
+            tag = Pill(label, ic, text.isEmpty())
         }
         b.setOnFocusChangeListener { _, h ->
             // Sin agrandar el enfocado (como Disney+): así los botones quedan siempre a la misma distancia
@@ -237,14 +240,14 @@ class DetailActivity : FragmentActivity() {
         paintButtons()
     }
 
-    private class Pill(val label: TextView, val icon: ImageView?)
+    private class Pill(val label: TextView, val icon: ImageView?, val iconOnly: Boolean = false)
 
     private fun paintButtons() {
         val focused = (0 until actions.childCount).map { actions.getChildAt(it) }.firstOrNull { it.isFocused }
         for (i in 0 until actions.childCount) {
             val b = actions.getChildAt(i); val p = b.tag as? Pill ?: continue
             val white = if (focused != null) b === focused else i == 0
-            b.setBackgroundResource(if (white) R.drawable.nv_btn_primary else R.drawable.pm_btn_tv_ghost)
+            b.setBackgroundResource(if (white) R.drawable.nv_btn_primary else if (p.iconOnly) R.drawable.pm_btn_tv_icon else R.drawable.pm_btn_tv_ghost)
             p.label.setTextColor(if (white) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
             p.icon?.setColorFilter(if (white) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
         }
@@ -309,10 +312,14 @@ class DetailActivity : FragmentActivity() {
         strip.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             val rv = v as androidx.recyclerview.widget.RecyclerView
             val first = rv.getChildAt(0) ?: return@addOnLayoutChangeListener
-            val want = left - dp(8) - (first.layoutParams as ViewGroup.MarginLayoutParams).leftMargin
-            if (rv.paddingLeft != want) rv.post {
+            val lp = first.layoutParams as ViewGroup.MarginLayoutParams
+            val want = left - dp(8) - lp.leftMargin
+            val wantR = dp(48) - dp(8) - lp.rightMargin // y la última termina donde termina la línea
+            // Nada asoma fuera de la línea: ni el episodio anterior a la izquierda ni más allá de donde termina a la derecha
+            android.graphics.Rect(left, 0, rv.width - dp(48), rv.height).let { if (rv.clipBounds != it) rv.clipBounds = it }
+            if (rv.paddingLeft != want || rv.paddingRight != wantR) rv.post {
                 val keep = (rv.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
-                rv.setPadding(want, rv.paddingTop, rv.paddingRight, rv.paddingBottom)
+                rv.setPadding(want, rv.paddingTop, wantR, rv.paddingBottom)
                 if (keep >= 0) (rv.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(keep, 0)
             }
         }
@@ -327,9 +334,18 @@ class DetailActivity : FragmentActivity() {
             layoutParams = layoutParams.apply { width = dp(minOf(u(560f), wDp * 0.5f).toInt()) }
             (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(20f).toInt())
         }
-        (actions.layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt())
+        val resumeOn = findViewById<View>(R.id.resumeBox).visibility == View.VISIBLE
+        (findViewById<View>(R.id.resumeBox).layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(30f).toInt()) // harto aire arriba y abajo (pedido del usuario)
+        (actions.layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(if (resumeOn) 26f else 22f).toInt())
         for (i in 0 until actions.childCount) actions.getChildAt(i).let { b ->
             b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { height = dp(u(47f).toInt()) /* ni tan altos ni tan bajos (pedido del usuario) */; marginEnd = dp(u(16f).toInt()) }
+            if ((b.tag as? Pill)?.iconOnly == true) {
+                // Botón redondo solo con icono (tráiler, como Disney+): tan ancho como alto
+                b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { width = dp(u(47f).toInt()) }
+                b.setPadding(0, 0, 0, 0)
+                (b.tag as Pill).icon?.layoutParams = LinearLayout.LayoutParams(dp(u(24f).toInt()), dp(u(24f).toInt()))
+                return@let
+            }
             b.setPadding(dp(u(22f).toInt()), 0, dp(u(24f).toInt()), 0) // menos anchos (pedido del usuario, 1.9.221)
             ((b.tag as? Pill)?.label)?.textSize = sp(16.5f, 14f) // un poco más grande (pedido del usuario)
             // El ▶ grande (pedido del usuario: «el play de Continuar debe ser mucho más grande»)
