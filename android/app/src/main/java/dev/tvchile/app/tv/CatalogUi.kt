@@ -7,6 +7,7 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import com.bumptech.glide.Glide
@@ -190,9 +191,15 @@ object CatalogUi {
      * direcciones en orden (el logo en latino de la ficha y, si no hay o falla, el de Cinemeta). [current] dice si
      * la pantalla sigue mostrando ese título (si el foco ya se fue a otro, no se toca nada).
      */
-    fun titleArt(logo: ImageView, title: TextView, urls: List<String>, current: () -> Boolean) {
+    fun titleArt(logo: ImageView, title: TextView, urls: List<String>, reserve: Boolean = false, current: () -> Boolean) {
         val list = urls.distinct()
-        if (list.isEmpty()) { Glide.with(logo).clear(logo); logo.visibility = View.GONE; title.visibility = View.VISIBLE; return }
+        if (list.isEmpty()) { Glide.with(logo).clear(logo); logo.visibility = View.GONE; title.visibility = View.VISIBLE; logo.layoutParams = logo.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }; return }
+        // Ficha (1.9.221, pedido del usuario): si hay logo, mientras llega NO se muestra el nombre escrito; se espera al
+        // logo con su espacio guardado (el alto máximo del logo) y solo si ninguno carga queda el nombre
+        if (reserve) {
+            title.visibility = View.GONE; logo.visibility = View.INVISIBLE
+            logo.layoutParams = logo.layoutParams.apply { height = logo.maxHeight.takeIf { it in 1..4000 } ?: ViewGroup.LayoutParams.WRAP_CONTENT }
+        }
         // Tamaño fijo (el máximo del logo): la vista está oculta mientras carga y Glide no puede medirla
         // (en la 1.9.142 por eso el logo nunca aparecía en la ficha). Se le recorta el borde transparente, así empieza
         // justo donde empiezan los textos de abajo.
@@ -200,11 +207,11 @@ object CatalogUi {
         val h = logo.maxHeight.takeIf { it in 1..4000 } ?: 300
         Glide.with(logo).load(list[0]).override(w, h).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent()).listener(object : RequestListener<Drawable> {
             override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
-                logo.post { if (current()) titleArt(logo, title, list.drop(1), current) }
+                logo.post { if (current()) titleArt(logo, title, list.drop(1), reserve, current) }
                 return true
             }
             override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
-                logo.post { if (current()) { logo.visibility = View.VISIBLE; title.visibility = View.GONE } }
+                logo.post { if (current()) { logo.visibility = View.VISIBLE; title.visibility = View.GONE; if (reserve) logo.layoutParams = logo.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT } } }
                 return false
             }
         }).into(logo)
