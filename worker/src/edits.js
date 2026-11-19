@@ -16,7 +16,7 @@ const imgMemo = new Map(); // "type:id:kind" → { mime, bin, updated }
 async function all(c) {
   if (memo && Date.now() - memo.at < TTL_MS) return memo.map;
   const { results } = await c.db.prepare('SELECT type, id, name, overview, poster, background, logo, updated FROM title_edits').all().catch(() => ({ results: [] }));
-  memo = { at: Date.now(), map: new Map(results.map((r) => [`${r.type}:${r.id}`, r])) };
+  memo = { at: Date.now(), map: new Map(results.map((r) => [r.id, r])) };
   return memo.map;
 }
 
@@ -24,6 +24,15 @@ async function all(c) {
 // instancia guardó hace poco) y con eso se intentaba crear de nuevo una fila que ya existía (error UNIQUE, 19-11)
 const rowOf = (c, type, id) =>
   c.db.prepare('SELECT type, id, name, overview, poster, background, logo, updated FROM title_edits WHERE type = ? AND id = ?').bind(type, id).first();
+// El tipo real del título: el pedido o, si su ficha no existe así, el otro (ej. «Chespirito, El niño que somos»: el
+// buscador de Cinemeta la lista como serie pero su ficha es de película). 0–1 fichas más (en caché)
+async function realType(c, type, id) {
+  const d = await getDetails(c, type, id);
+  if (d) return { type, d };
+  const other = type === 'series' ? 'movie' : 'series';
+  const d2 = await getDetails(c, other, id);
+  return d2 ? { type: other, d: d2 } : null;
+}
 
 // Dirección completa de una imagen subida, con la clave pública (la de config.js): la app la carga como cualquier imagen
 function imgUrl(c, r, kind) {
@@ -34,7 +43,7 @@ const pic = (c, r, kind) => (r[kind] === 'up' ? imgUrl(c, r, kind) : r[kind] || 
 
 /** Lo cambiado de un título (o null): { name, overview, poster, background, logo } con direcciones listas. */
 export async function editOf(c, type, id) {
-  const r = (await all(c)).get(`${type}:${id}`);
+  const r = (await all(c)).get(id); // por id: el tipo puede no coincidir (Cinemeta lista algunas películas como series)
   if (!r) return null;
   return { name: r.name || null, overview: r.overview || null, poster: pic(c, r, 'poster'), background: pic(c, r, 'background'), logo: pic(c, r, 'logo') };
 }
@@ -60,7 +69,7 @@ export async function withEdits(c, items) {
   const map = await all(c);
   if (!map.size) return items;
   return items.map((i) => {
-    const r = map.get(`${i.type}:${i.id}`);
+    const r = map.get(i.id);
     if (!r) return i;
     const out = { ...i };
     if (r.name) { out.title = r.name; if ('name' in i) out.name = r.name; }
@@ -108,12 +117,15 @@ const MAX_IMG = { poster: 400_000, background: 600_000, logo: 300_000 };
 export const editActions = {
   // Lo original (de la ficha en caché) y lo cambiado, para llenar el formulario. Casi siempre 0 subpeticiones
   async editGet(c, body) {
-    const { type, id } = titleKey(body);
-    const d = await getDetails(c, type, id);
-    if (!d) throw new Error('No encontré ese título');
+    const k = titleKey(body);
+    const found = await realType(c, k.type, k.id);
+    if (!found) throw new Error('No encontré la ficha de ese título');
+    const { type, d } = found;
+    const id = k.id;
     const r = (await rowOf(c, type, id)) || null;
     const tmdb = (p) => `https://image.tmdb.org/t/p/w1280${p}`;
     return {
+      type, // el tipo real (la página guarda con este)
       original: { name: d.title, overview: d.overview, poster: d.poster, background: d.backPick || d.backdrop, logo: d.logo },
       edit: r ? { name: r.name, overview: r.overview, poster: pic(c, r, 'poster'), background: pic(c, r, 'background'), logo: pic(c, r, 'logo'), up: Object.fromEntries(KINDS.map((k) => [k, r[k] === 'up'])) } : null,
       // Para elegir con un toque: los fondos que ya trae la ficha (TMDB + Cinemeta)

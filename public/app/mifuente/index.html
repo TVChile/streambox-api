@@ -441,6 +441,7 @@ async function openEdit(r) {
   say($('#eMsg'), 'Cargando…');
   try {
     eData = await call('editGet', eSel);
+    if (eData.type) eSel.type = eData.type; // el tipo real (algunas películas salen como serie en el buscador)
     const e = eData.edit || {};
     $('#eName').value = e.name || '';
     $('#eName').placeholder = eData.original.name || '';
