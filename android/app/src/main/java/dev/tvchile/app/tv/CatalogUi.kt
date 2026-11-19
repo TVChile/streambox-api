@@ -109,16 +109,16 @@ object CatalogUi {
             out.setSpan(ForegroundColorSpan(color), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             if (bold) out.setSpan(StyleSpan(Typeface.BOLD), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        fun box(t: String, fill: Int = 0, ink: Int = 0xFFFFFFFF.toInt(), stroke: Int = 0xC8FFFFFF.toInt()) {
+        fun box(t: String, fill: Int = 0, ink: Int = 0xFFFFFFFF.toInt(), stroke: Int = 0xC8FFFFFF.toInt(), grow: Float = 1f) {
             gap(); val a = out.length; out.append(t)
-            out.setSpan(BadgeSpan(t, fill = fill, ink = ink, stroke = stroke), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.setSpan(BadgeSpan(t, fill = fill, ink = ink, stroke = stroke, grow = grow), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         // Sin «Nuevo» (pedido del usuario)
         d.year?.let { plain(it.toString()) }
         d.age?.let { box(it) }
         if (d.type == "series") { val n = d.seasons.size; if (n > 0) plain(if (n == 1) "1 temporada" else "$n temporadas") }
         else d.runtime?.let { plain(runtime(it)) }
-        d.rating?.let { box("IMDb ${"%.1f".format(it)}", fill = 0xFFF5C518.toInt(), ink = 0xFF000000.toInt(), stroke = 0) }
+        d.rating?.let { box("IMDb ${"%.1f".format(it)}", fill = 0xFFF5C518.toInt(), ink = 0xFF000000.toInt(), stroke = 0, grow = 1.12f) }
         // Sin [LATINO] (pedido del usuario: todo en la app es en latino)
         return out
     }
@@ -269,13 +269,19 @@ class ImdbBadgeSpan : android.text.style.ReplacementSpan() {
 private const val BADGE_H = 1.7f
 
 // person = true: un ícono de persona (audiencia) antes del texto, como en la edad (pedido del usuario)
-class BadgeSpan(private val label: String, private val fill: Int, private val ink: Int, private val stroke: Int = 0, private val person: Boolean = false) : android.text.style.ReplacementSpan() {
+class BadgeSpan(private val label: String, private val fill: Int, private val ink: Int, private val stroke: Int = 0, private val person: Boolean = false, private val grow: Float = 1f) : android.text.style.ReplacementSpan() {
     private fun iconW(p: android.graphics.Paint) = if (person) capH(tp(p)) * 1.05f + p.textSize * 0.16f else 0f
     private fun tp(p: android.graphics.Paint) = android.graphics.Paint(p).apply {
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = p.textSize * 0.76f; color = ink; letterSpacing = 0.02f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); textSize = p.textSize * 0.76f * grow; color = ink; letterSpacing = 0.02f
         clearShadowLayer()
     }
-    private fun padX(p: android.graphics.Paint) = p.textSize * 0.36f
+    // grow > 1 (1.9.221, IMDb): letra más grande con el MISMO tamaño de etiqueta (se le quita margen a los lados)
+    private fun padX(p: android.graphics.Paint): Float {
+        val base = p.textSize * 0.36f
+        if (grow == 1f) return base
+        val t = tp(p); val w1 = t.measureText(label) / grow
+        return maxOf(p.textSize * 0.12f, base - (t.measureText(label) - w1) / 2)
+    }
     private fun capH(p: android.graphics.Paint): Float { val r = android.graphics.Rect(); p.getTextBounds("H", 0, 1, r); return r.height().toFloat() }
     override fun getSize(paint: android.graphics.Paint, text: CharSequence?, start: Int, end: Int, fm: android.graphics.Paint.FontMetricsInt?): Int {
         // La línea crece lo necesario para que el recuadro entre entero (antes se cortaba arriba y abajo)
