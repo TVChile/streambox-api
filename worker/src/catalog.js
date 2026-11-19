@@ -542,7 +542,26 @@ async function buildDetails(c, type, id) {
   // Fallback: si TMDB no tenía backdrop textless, se usa el que venía de Cinemeta (que puede traer logo incrustado)
   if (!details.backdrop) details.backdrop = details.backdropRaw;
   delete details.backdropRaw;
+  // Fondo ya elegido por algún equipo (para siempre): todos lo usan sin volver a elegir
+  const pick = await c.cache.get(`backpick:${type}:${id}`).catch(() => null);
+  if (pick?.value) details.backPick = pick.value;
   return details;
+}
+
+const FOREVER = 100 * 365 * 24 * 3600 * 1000;
+export async function saveBackPick(c, type, id, u) {
+  if (!/^tt\d+$/.test(id) || !u) return false;
+  const key = `backpick:${type}:${id}`;
+  if ((await c.cache.get(key))?.value) return true; // ya elegido: no se reescribe
+  const meta = await c.cache.get(`meta:es5:${type}:${id}`);
+  const d = meta?.value;
+  const ok = u === `https://images.metahub.space/background/medium/${id}/img` ||
+    (d?.backdrops || []).some((p) => u === `https://image.tmdb.org/t/p/w1280${p}`);
+  if (!ok) return false;
+  await c.cache.set(key, u, FOREVER);
+  // La ficha guardada también lo lleva desde ya (sin esperar a que se rearme)
+  if (d) { d.backPick = u; await c.cache.set(`meta:es5:${type}:${id}`, d, Math.max(60000, meta.fresh - Date.now()), Math.max(60000, meta.expires - Date.now())); }
+  return true;
 }
 
 export function getDetails(c, type, id) {

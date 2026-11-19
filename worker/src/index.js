@@ -1,7 +1,7 @@
 import { getConfig } from './config.js';
 import { createCache } from './cache.js';
 import { getPools } from './accounts.js';
-import { catalogList, getCatalogPage, getHome, getDetails, crawlStep, readState, indexStatus } from './catalog.js';
+import { catalogList, getCatalogPage, getHome, getDetails, saveBackPick, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
 import { hasStrongMatch, liveSearch, LIVE_MIN_RESULTS, rankByTitle } from './live.js';
 import { enrichStep } from './enrich.js';
@@ -335,6 +335,15 @@ async function route(req, c) {
   if ((m = /^\/v1\/(movies|series)\/([^/]+)$/.exec(path))) {
     const details = await getDetails(c, m[1] === 'movies' ? 'movie' : 'series', m[2]);
     return details ? json(details, 200, 3600) : fail(404, 'not_found', 'Título no encontrado');
+  }
+
+  // Fondo elegido (1.9.222, pedido del usuario: «la elección debe compartirse entre equipos, para siempre»): el
+  // primer equipo que elige el fondo con lo importante a la derecha lo avisa; queda guardado para siempre y la ficha lo
+  // entrega a todos (backPick). Solo se acepta un fondo de la propia ficha. Consumo: 1 lectura + 1–2 escrituras por
+  // título, una sola vez en la vida (si ya hay uno, 0 escrituras)
+  if ((m = /^\/v1\/(movies|series)\/([^/]+)\/backpick$/.exec(path))) {
+    const type = m[1] === 'movies' ? 'movie' : 'series';
+    return json({ ok: await saveBackPick(c, type, m[2], q.get('u') || '') });
   }
 
   // La web probó TODOS los enlaces y ninguno reprodujo (ej. videoapi.la, que el Worker no puede verificar): el

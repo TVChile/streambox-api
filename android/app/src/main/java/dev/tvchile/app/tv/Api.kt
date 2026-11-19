@@ -77,6 +77,7 @@ object Api {
         val language: String? = null, val originalTitle: String? = null, val released: String? = null,
         val creators: List<String> = emptyList(), val status: String? = null, val episodeCount: Int? = null,
         val backdrops: List<String> = emptyList(), // 1.9.222: rutas de TMDB para elegir el mejor fondo (BackPick)
+        val backPick: String? = null, // fondo ya elegido por algún equipo (para siempre)
     )
 
     // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
@@ -348,7 +349,7 @@ object Api {
             text(o, "trailer"), seasons, list("directors"),
             text(o, "age"), list("studio"), list("countries"), text(o, "language"), text(o, "originalTitle"),
             text(o, "released"), list("creators"), text(o, "status"), o.optInt("episodes").takeIf { it > 0 },
-            list("backdrops"),
+            list("backdrops"), text(o, "backPick"),
         ).also { d -> synchronized(detailsMem) { detailsMem["$type:$id"] = System.currentTimeMillis() to d } }
     }
 

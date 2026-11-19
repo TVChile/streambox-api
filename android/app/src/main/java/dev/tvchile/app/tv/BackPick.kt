@@ -11,24 +11,26 @@ import java.util.concurrent.TimeUnit
 // fondo con la cara o lo importante a la izquierda se pierde. La API manda hasta 6 fondos de TMDB (misma consulta, 0
 // peticiones nuevas); aquí se bajan EN MINIATURA y a la vez (w300, ~10–15 KB c/u, quedan en el disco de Glide), se
 // mide el detalle de la mitad derecha y se elige. Cinemeta (el de siempre) gana los empates (20 %), así no se cambia
-// por nada. La elección se guarda en el equipo 30 días: la próxima vez el Catálogo y la ficha la usan al instante.
+// por nada. La elección es PARA SIEMPRE y se COMPARTE entre equipos (pedido del usuario): el primero que elige la avisa
+// a la API (`/backpick`, una vez) y la ficha la trae a todos (`backPick`); además queda en el equipo, así el Catálogo
+// la usa al instante sin esperar la ficha.
 object BackPick {
     private const val PREFS = "backpick"
-    private const val TTL = 30L * 24 * 3600 * 1000
     private val pool = Executors.newFixedThreadPool(3) { r -> Thread(r, "fondo-elegir").apply { priority = Thread.MIN_PRIORITY; isDaemon = true } }
     private val busy = HashSet<String>()
 
     /** El fondo ya elegido para este título (o null si aún no se eligió). */
     fun chosen(ctx: Context, id: String): String? {
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(id, null) ?: return null
-        val at = raw.substringBefore('|').toLongOrNull() ?: return null
-        return if (System.currentTimeMillis() - at < TTL) raw.substringAfter('|') else null
+        return raw.substringAfter('|').takeIf { it.startsWith("http") }
     }
 
     /** Elige de fondo (si hace falta) y avisa en el hilo principal con el fondo elegido. */
     fun pick(ctx: Context, d: Api.Details, done: (String) -> Unit = {}) {
         val app = ctx.applicationContext
         chosen(app, d.id)?.let { done(it); return }
+        // Otro equipo ya lo eligió: se usa ese (0 miniaturas)
+        d.backPick?.let { save(app, d.id, it); done(it); return }
         val base = CatalogUi.backdropOf(d.id) ?: d.backdrop
         val cands = (listOfNotNull(base) + d.backdrops.map { "https://image.tmdb.org/t/p/w1280$it" }).distinct()
         if (cands.size < 2) return
@@ -46,7 +48,15 @@ object BackPick {
                 }
                 futures.forEach { (_, f) -> runCatching { Glide.with(app).clear(f) } }
                 val win = best ?: return@execute
-                app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(d.id, "${System.currentTimeMillis()}|$win").apply()
+                save(app, d.id, win)
+                // Se comparte con todos los equipos (1 pedido, una vez por título)
+                runCatching {
+                    val path = if (d.type == "series") "series" else "movies"
+                    val c = java.net.URL("${Api.base().trimEnd('/')}/v1/$path/${d.id}/backpick?u=" + java.net.URLEncoder.encode(win, "UTF-8") +
+                        "&key=" + java.net.URLEncoder.encode(Api.key(), "UTF-8")).openConnection() as java.net.HttpURLConnection
+                    c.connectTimeout = 8000; c.readTimeout = 8000
+                    try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
+                }
                 // El grande queda bajado al disco ya achicado: al abrir la ficha sale al instante
                 if (win != base) runCatching { Glide.with(app).load(CatalogUi.sized(win)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).centerCrop()
                     .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).preload() }
@@ -54,6 +64,9 @@ object BackPick {
             } finally { synchronized(busy) { busy.remove(d.id) } }
         }
     }
+
+    private fun save(ctx: Context, id: String, u: String) =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(id, "${System.currentTimeMillis()}|$u").apply()
 
     private fun thumb(u: String) = u.replace("/t/p/w1280/", "/t/p/w300/").replace("/t/p/original/", "/t/p/w300/")
         .replace("metahub.space/background/medium/", "metahub.space/background/small/")
