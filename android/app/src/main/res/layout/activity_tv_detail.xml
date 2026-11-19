@@ -63,7 +63,7 @@
         <!-- Pestañas: EPISODIOS · SUGERENCIAS · DETALLES (películas: SUGERENCIAS · DETALLES). Abren el nivel 2 -->
         <LinearLayout android:id="@+id/tabs" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:orientation="horizontal"/>
-        <View android:id="@+id/tabsLine" android:layout_width="match_parent" android:layout_height="1dp" android:background="#24FFFFFF"/>
+        <View android:id="@+id/tabsLine" android:layout_width="match_parent" android:layout_height="1dp" android:background="#33FFFFFF"/>
     </LinearLayout>
 
     <!-- Nivel 2: episodios (series) o "También te puede gustar" (películas). En el nivel 1 se asoman sus tarjetas -->
