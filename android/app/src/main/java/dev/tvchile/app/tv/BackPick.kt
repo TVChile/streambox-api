@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 object BackPick {
     private const val PREFS = "backpick"
     private val pool = Executors.newFixedThreadPool(3) { r -> Thread(r, "fondo-elegir").apply { priority = Thread.MIN_PRIORITY; isDaemon = true } }
-    private val busy = HashSet<String>()
+    private val waiting = HashMap<String, MutableList<(String) -> Unit>>() // títulos eligiéndose y quién espera
 
     /** El fondo ya elegido para este título (o null si aún no se eligió). */
     fun chosen(ctx: Context, id: String): String? {
@@ -33,8 +33,11 @@ object BackPick {
         d.backPick?.let { save(app, d.id, it); done(it); return }
         val base = CatalogUi.backdropOf(d.id) ?: d.backdrop
         val cands = (listOfNotNull(base) + d.backdrops.map { "https://image.tmdb.org/t/p/w1280$it" }).distinct()
-        if (cands.size < 2) return
-        synchronized(busy) { if (!busy.add(d.id)) return }
+        if (cands.size < 2) { cands.firstOrNull()?.let(done); return }
+        // 1.9.224: si ya se está eligiendo (p. ej. desde el Catálogo), se espera ese resultado
+        synchronized(waiting) { waiting[d.id]?.let { it.add(done); return }; waiting[d.id] = mutableListOf(done) }
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        fun finish(u: String?) { val l = synchronized(waiting) { waiting.remove(d.id) } ?: return; if (u != null) main.post { l.forEach { it(u) } } }
         pool.execute {
             try {
                 // Todas las miniaturas a la vez (Glide las baja en paralelo); tope 2,5 s en total
@@ -47,7 +50,7 @@ object BackPick {
                     if (s > bestScore) { bestScore = s; best = u }
                 }
                 futures.forEach { (_, f) -> runCatching { Glide.with(app).clear(f) } }
-                val win = best ?: return@execute
+                val win = best ?: base ?: cands.first()
                 save(app, d.id, win)
                 // Se comparte con todos los equipos (1 pedido, una vez por título)
                 runCatching {
@@ -60,8 +63,8 @@ object BackPick {
                 // El grande queda bajado al disco ya achicado: al abrir la ficha sale al instante
                 if (win != base) runCatching { Glide.with(app).load(CatalogUi.sized(win)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).centerCrop()
                     .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).preload() }
-                android.os.Handler(android.os.Looper.getMainLooper()).post { done(win) }
-            } finally { synchronized(busy) { busy.remove(d.id) } }
+                finish(win)
+            } finally { finish(base ?: cands.firstOrNull()) }
         }
     }
 

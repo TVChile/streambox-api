@@ -114,7 +114,7 @@ class TvActivity : FragmentActivity() {
         overview.text = ""
         // El fondo se carga cuando el foco se detiene un momento (1.9.53, rendimiento): al recorrer rápido la fila no
         // se baja ni decodifica una imagen grande en cada paso
-        ui.postAtTime({ if (focusedId == c.id) fade.show(BackPick.chosen(this, c.id) ?: CatalogUi.backdropOf(c.id)) }, TOKEN, SystemClock.uptimeMillis() + 180) // 1.9.222: el mejor fondo, si ya se eligió
+        BackPick.chosen(this, c.id)?.let { u -> ui.postAtTime({ if (focusedId == c.id) fade.show(u) }, TOKEN, SystemClock.uptimeMillis() + 180) } // 1.9.224: SOLO el fondo elegido (si aún no se elige, llega con la ficha)
         // La ficha se pide con un respiro (no en cada movimiento)
         ui.postAtTime({
             lifecycleScope.launch {
@@ -129,8 +129,7 @@ class TvActivity : FragmentActivity() {
         meta.text = CatalogUi.meta(c.type, c.year, d)
         tags.text = CatalogUi.tags(c.type, d)
         overview.text = d.overview ?: ""
-        fade.fallback(d.backdrop ?: CatalogUi.backdropOf(c.id)) // 1.9.193: sin cambiar de un fondo a otro
-        BackPick.pick(this, d) // 1.9.222: con el foco quieto se elige ya el mejor fondo, así la ficha abre con él
+        BackPick.pick(this, d) { u -> if (focusedId == c.id) fade.show(u) } // 1.9.224: el elegido (o el que eligió otro equipo) se ve ya en la portada
         title.text = d.title.ifEmpty { c.title }
         // El nombre como imagen (logo del título): el de la ficha (en latino) o, si no hay, el de Cinemeta
         val urls = listOfNotNull(d.logo, CatalogUi.logoOf(c.id))
