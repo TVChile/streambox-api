@@ -105,7 +105,7 @@ class TvActivity : FragmentActivity() {
         // 1.9.189: si el foco se queda 1,2 s en este título, su video se prepara de fondo (reproducir al instante)
         ui.postAtTime({ if (focusedId == c.id && !isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 1200)
         val known = Api.detailsCached(c.type, c.id)
-        if (known != null) { fill(c, known, true); return }
+        if (known != null) { BackPick.chosen(this, c.id)?.let { u -> ui.postAtTime({ if (focusedId == c.id) fade.show(u) }, TOKEN, SystemClock.uptimeMillis() + 180) }; fill(c, known, true); return }
         // Al instante lo que ya se sabe (nombre, tipo y año); el logo, la nota y la sinopsis llegan con la ficha
         Glide.with(this).clear(logo); logo.visibility = View.GONE
         title.text = c.title; title.visibility = View.VISIBLE
@@ -114,7 +114,7 @@ class TvActivity : FragmentActivity() {
         overview.text = ""
         // El fondo se carga cuando el foco se detiene un momento (1.9.53, rendimiento): al recorrer rápido la fila no
         // se baja ni decodifica una imagen grande en cada paso
-        ui.postAtTime({ if (focusedId == c.id) fade.show(CatalogUi.backdropOf(c.id)) }, TOKEN, SystemClock.uptimeMillis() + 180)
+        ui.postAtTime({ if (focusedId == c.id) fade.show(BackPick.chosen(this, c.id) ?: CatalogUi.backdropOf(c.id)) }, TOKEN, SystemClock.uptimeMillis() + 180) // 1.9.222: el mejor fondo, si ya se eligió
         // La ficha se pide con un respiro (no en cada movimiento)
         ui.postAtTime({
             lifecycleScope.launch {
@@ -130,6 +130,7 @@ class TvActivity : FragmentActivity() {
         tags.text = CatalogUi.tags(c.type, d)
         overview.text = d.overview ?: ""
         fade.fallback(d.backdrop ?: CatalogUi.backdropOf(c.id)) // 1.9.193: sin cambiar de un fondo a otro
+        BackPick.pick(this, d) // 1.9.222: con el foco quieto se elige ya el mejor fondo, así la ficha abre con él
         title.text = d.title.ifEmpty { c.title }
         // El nombre como imagen (logo del título): el de la ficha (en latino) o, si no hay, el de Cinemeta
         val urls = listOfNotNull(d.logo, CatalogUi.logoOf(c.id))

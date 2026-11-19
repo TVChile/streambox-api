@@ -96,7 +96,7 @@ class DetailActivity : FragmentActivity() {
         val type = intent.getStringExtra("type") ?: "movie"
         val id = intent.getStringExtra("id") ?: return finish()
         // El fondo se empieza a cargar ya (no gasta la API), mientras llega la ficha
-        CatalogUi.backdropOf(id)?.let { showBackdrop(it) }
+        (BackPick.chosen(this, id) ?: CatalogUi.backdropOf(id))?.let { showBackdrop(it) } // 1.9.222: el mejor fondo ya elegido
         lifecycleScope.launch {
             Api.ensureConfig(this@DetailActivity)
             PlayLauncher.prepareQuick(this@DetailActivity, type, id) // 1.9.189: se prepara ya, sin esperar la ficha
@@ -148,6 +148,12 @@ class DetailActivity : FragmentActivity() {
         page1.visibility = View.VISIBLE
         // 1.9.193: el fondo de la ficha solo si el de Cinemeta no existe o falló (antes se cambiaba de uno a otro)
         if (CatalogUi.backdropOf(detail.id) == null || backFailed) (detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }
+        // 1.9.222: si aún no se había elegido el mejor fondo, se elige ahora y, si es otro, se cambia con fundido
+        // (solo si llega en el primer segundo y medio: después ya no se mueve nada)
+        if (BackPick.chosen(this, detail.id) == null) {
+            val t0 = android.os.SystemClock.uptimeMillis()
+            BackPick.pick(this, detail) { u -> if (!isFinishing && !backFailed && android.os.SystemClock.uptimeMillis() - t0 < 1500 && u != CatalogUi.backdropOf(detail.id)) showBackdrop(u) }
+        }
 
         // Nombre: el logo del título (el de la ficha, en latino, o el de Cinemeta); si no hay, queda el nombre escrito
         val title = findViewById<TextView>(R.id.title); val logo = findViewById<ImageView>(R.id.logo)

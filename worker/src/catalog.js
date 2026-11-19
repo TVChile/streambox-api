@@ -375,6 +375,16 @@ export function textlessBackdrop(images) {
   return best ? `https://image.tmdb.org/t/p/original${best.file_path}` : null;
 }
 
+// Candidatos de fondo (1.9.222, pedido del usuario: «que priorice fondos donde lo mejor aparezca a la derecha»):
+// hasta 6 rutas de TMDB (primero los sin texto, por votos). La app baja cada uno en miniatura y elige el que tiene
+// más detalle a la derecha (la izquierda la tapa el degradado). Salen de la MISMA consulta: 0 subpeticiones nuevas.
+export function backdropChoices(images) {
+  const list = (images?.backdrops || []).filter((b) => b.file_path && (b.aspect_ratio || 1.78) > 1.6);
+  const tl = (b) => b.iso_639_1 === null || b.iso_639_1 === '';
+  list.sort((a, b) => tl(b) - tl(a) || (b.vote_average || 0) - (a.vote_average || 0));
+  return list.slice(0, 6).map((b) => b.file_path);
+}
+
 // Logo (el título dibujado) en latino; si no hay, en inglés (pedido del usuario, 30-10). TMDB marca cada logo con
 // su idioma y, en los nuevos, su país: el español de España (ES) suele traer otro título ("Gru" / "Mi villano
 // favorito"), así que no cuenta como latino. Español sin país: se acepta (casi siempre es el mismo en todos lados).
@@ -400,7 +410,7 @@ async function tmdbSeries(c, tvId, seasons) {
   });
   const eps = new Map();
   for (const n of list) for (const e of data?.[`season/${n}`]?.episodes || []) eps.set(`${n}:${e.episode_number}`, e);
-  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images), facts: seriesFacts(data) };
+  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: seriesFacts(data) };
 }
 
 // Películas: tráiler y logo van aparte porque /find no los trae (1 subpetición: los mismos de antes, solo videos
@@ -408,7 +418,7 @@ async function tmdbSeries(c, tvId, seasons) {
 async function tmdbMovieExtras(c, movieId) {
   // include_image_language con "null" al final: TMDB incluye los backdrops textless (sin texto) en la respuesta
   const data = await tmdbGet(c, `/movie/${movieId}`, { include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates' });
-  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images), facts: movieFacts(data) };
+  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: movieFacts(data) };
 }
 
 // ---------- Datos de la ficha (pedido del usuario 18-11: «más info, como apto para qué público, datos de la
@@ -492,6 +502,7 @@ async function buildDetails(c, type, id) {
   if (type === 'movie' && es?.id) {
     const more = await tmdbMovieExtras(c, es.id);
     if (more.backdrop) details.backdrop = more.backdrop;
+    if (more.backdrops?.length) details.backdrops = more.backdrops;
     details.trailer = more.trailer || details.trailer;
     details.logo = more.logo || details.logo;
     if (more.facts) Object.assign(details, more.facts);
@@ -506,6 +517,7 @@ async function buildDetails(c, type, id) {
     if (tv?.trailer) details.trailer = tv.trailer;
     if (tv?.logo) details.logo = tv.logo;
     if (tv?.backdrop) details.backdrop = tv.backdrop;
+    if (tv?.backdrops?.length) details.backdrops = tv.backdrops;
     if (tv?.facts) Object.assign(details, tv.facts);
     const seasons = new Map();
     for (const v of videos) {
@@ -539,5 +551,5 @@ export function getDetails(c, type, id) {
   // el logo de la película dibujado y chocaba con el logo que la app pone encima). Cambiar la clave regenera
   // las fichas una vez a medida que se abren; después, SWR cada 6 h.
   // es4 (18-11): + edad, estudio/canal, países, idioma, título original, creadores, estado (misma consulta a TMDB)
-  return c.cache.swr(`meta:es4:${type}:${id}`, c.cfg.metaTtl, build).catch(() => null);
+  return c.cache.swr(`meta:es5:${type}:${id}`, c.cfg.metaTtl, build).catch(() => null);
 }

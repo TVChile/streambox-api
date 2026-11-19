@@ -1,0 +1,82 @@
+package dev.tvchile.app.tv
+
+import android.content.Context
+import android.graphics.Bitmap
+import com.bumptech.glide.Glide
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+// Elegir el mejor fondo (1.9.222, pedido del usuario: «que priorice fondos donde lo mejor aparezca a la derecha»,
+// «que lo haga extremadamente rápido»). La izquierda de la pantalla la tapa el degradado negro del texto, así que un
+// fondo con la cara o lo importante a la izquierda se pierde. La API manda hasta 6 fondos de TMDB (misma consulta, 0
+// peticiones nuevas); aquí se bajan EN MINIATURA y a la vez (w300, ~10–15 KB c/u, quedan en el disco de Glide), se
+// mide el detalle de la mitad derecha y se elige. Cinemeta (el de siempre) gana los empates (20 %), así no se cambia
+// por nada. La elección se guarda en el equipo 30 días: la próxima vez el Catálogo y la ficha la usan al instante.
+object BackPick {
+    private const val PREFS = "backpick"
+    private const val TTL = 30L * 24 * 3600 * 1000
+    private val pool = Executors.newFixedThreadPool(3) { r -> Thread(r, "fondo-elegir").apply { priority = Thread.MIN_PRIORITY; isDaemon = true } }
+    private val busy = HashSet<String>()
+
+    /** El fondo ya elegido para este título (o null si aún no se eligió). */
+    fun chosen(ctx: Context, id: String): String? {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(id, null) ?: return null
+        val at = raw.substringBefore('|').toLongOrNull() ?: return null
+        return if (System.currentTimeMillis() - at < TTL) raw.substringAfter('|') else null
+    }
+
+    /** Elige de fondo (si hace falta) y avisa en el hilo principal con el fondo elegido. */
+    fun pick(ctx: Context, d: Api.Details, done: (String) -> Unit = {}) {
+        val app = ctx.applicationContext
+        chosen(app, d.id)?.let { done(it); return }
+        val base = CatalogUi.backdropOf(d.id) ?: d.backdrop
+        val cands = (listOfNotNull(base) + d.backdrops.map { "https://image.tmdb.org/t/p/w1280$it" }).distinct()
+        if (cands.size < 2) return
+        synchronized(busy) { if (!busy.add(d.id)) return }
+        pool.execute {
+            try {
+                // Todas las miniaturas a la vez (Glide las baja en paralelo); tope 2,5 s en total
+                val futures = cands.map { u -> u to Glide.with(app).asBitmap().load(thumb(u)).override(64, 36).submit() }
+                val deadline = System.currentTimeMillis() + 2500
+                var best: String? = null; var bestScore = -1.0
+                for ((u, f) in futures) {
+                    val b = runCatching { f.get(maxOf(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS) }.getOrNull() ?: continue
+                    val s = score(b) * (if (u == base) 1.2 else 1.0)
+                    if (s > bestScore) { bestScore = s; best = u }
+                }
+                futures.forEach { (_, f) -> runCatching { Glide.with(app).clear(f) } }
+                val win = best ?: return@execute
+                app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(d.id, "${System.currentTimeMillis()}|$win").apply()
+                // El grande queda bajado al disco ya achicado: al abrir la ficha sale al instante
+                if (win != base) runCatching { Glide.with(app).load(CatalogUi.sized(win)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).centerCrop()
+                    .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).preload() }
+                android.os.Handler(android.os.Looper.getMainLooper()).post { done(win) }
+            } finally { synchronized(busy) { busy.remove(d.id) } }
+        }
+    }
+
+    private fun thumb(u: String) = u.replace("/t/p/w1280/", "/t/p/w300/").replace("/t/p/original/", "/t/p/w300/")
+        .replace("metahub.space/background/medium/", "metahub.space/background/small/")
+
+    /**
+     * Cuánto «se ve algo» en la mitad derecha (de 55 % a 100 % del ancho): contraste local (bordes) y variedad de tonos,
+     * con castigo si está casi negra o quemada (blanca). La mitad izquierda no importa (la tapa el degradado).
+     */
+    internal fun score(b: Bitmap): Double {
+        val w = b.width; val h = b.height
+        val x0 = (w * 0.55).toInt()
+        var sum = 0.0; var sum2 = 0.0; var edges = 0.0; var n = 0
+        fun lum(p: Int) = 0.299 * ((p shr 16) and 255) + 0.587 * ((p shr 8) and 255) + 0.114 * (p and 255)
+        for (y in 0 until h) for (x in x0 until w) {
+            val l = lum(b.getPixel(x, y)); sum += l; sum2 += l * l; n++
+            if (x + 1 < w) edges += Math.abs(l - lum(b.getPixel(x + 1, y)))
+            if (y + 1 < h) edges += Math.abs(l - lum(b.getPixel(x, y + 1)))
+        }
+        if (n == 0) return 0.0
+        val mean = sum / n; val sd = Math.sqrt(maxOf(0.0, sum2 / n - mean * mean))
+        var s = edges / n + sd * 0.5
+        if (mean < 25) s *= 0.4 // casi negro
+        if (mean > 215) s *= 0.4 // quemado
+        return s
+    }
+}
