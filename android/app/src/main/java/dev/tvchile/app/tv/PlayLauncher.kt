@@ -102,7 +102,9 @@ object PlayLauncher {
         .put("title", title)
         .put("name", d.title)
         .put("poster", d.poster ?: "")
-        .put("backdrop", d.backdrop ?: "")
+        // 1.9.224 (pedido del usuario: «la imagen de carga no debería ser otra»): el MISMO fondo de la ficha (el elegido),
+        // ya bajado: no se baja una 2.ª imagen
+        .put("backdrop", CatalogUi.sized(BackPick.chosen(ctx, d.id) ?: d.backPick ?: CatalogUi.backdropOf(d.id) ?: d.backdrop) ?: "")
         .put("logo", d.logo ?: "")
         // Pantalla de pausa (1.9.211): resumen, año y duración (0 peticiones: ya vienen en la ficha)
         .put("overview", d.overview ?: "")
