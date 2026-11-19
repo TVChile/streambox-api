@@ -28,9 +28,9 @@ object BackPick {
     /** Elige de fondo (si hace falta) y avisa en el hilo principal con el fondo elegido. */
     fun pick(ctx: Context, d: Api.Details, done: (String) -> Unit = {}) {
         val app = ctx.applicationContext
+        // El de la ficha (compartido, o elegido a mano) manda sobre lo guardado en el equipo: 0 miniaturas
+        d.backPick?.let { if (chosen(app, d.id) != it) save(app, d.id, it); done(it); return }
         chosen(app, d.id)?.let { done(it); return }
-        // Otro equipo ya lo eligió: se usa ese (0 miniaturas)
-        d.backPick?.let { save(app, d.id, it); done(it); return }
         val base = CatalogUi.backdropOf(d.id) ?: d.backdrop
         val cands = (listOfNotNull(base) + d.backdrops.map { "https://image.tmdb.org/t/p/w1280$it" }).distinct()
         if (cands.size < 2) { cands.firstOrNull()?.let(done); return }
