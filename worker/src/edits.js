@@ -20,6 +20,11 @@ async function all(c) {
   return memo.map;
 }
 
+// Al guardar se lee la fila directo de D1 (1 lectura): la memoria de esta instancia puede estar atrasada (otra
+// instancia guardó hace poco) y con eso se intentaba crear de nuevo una fila que ya existía (error UNIQUE, 19-11)
+const rowOf = (c, type, id) =>
+  c.db.prepare('SELECT type, id, name, overview, poster, background, logo, updated FROM title_edits WHERE type = ? AND id = ?').bind(type, id).first();
+
 // Dirección completa de una imagen subida, con la clave pública (la de config.js): la app la carga como cualquier imagen
 function imgUrl(c, r, kind) {
   const key = c.cfg?.apiKey ? `&key=${encodeURIComponent(c.cfg.apiKey)}` : '';
@@ -106,7 +111,7 @@ export const editActions = {
     const { type, id } = titleKey(body);
     const d = await getDetails(c, type, id);
     if (!d) throw new Error('No encontré ese título');
-    const r = (await all(c)).get(`${type}:${id}`) || null;
+    const r = (await rowOf(c, type, id)) || null;
     const tmdb = (p) => `https://image.tmdb.org/t/p/w1280${p}`;
     return {
       original: { name: d.title, overview: d.overview, poster: d.poster, background: d.backPick || d.backdrop, logo: d.logo },
@@ -119,7 +124,7 @@ export const editActions = {
   // Guarda nombre, sinopsis y las direcciones de las imágenes (vacío = lo original). 1 escritura
   async editSave(c, body) {
     const { type, id } = titleKey(body);
-    const cur = (await all(c)).get(`${type}:${id}`);
+    const cur = await rowOf(c, type, id);
     const row = {
       name: text(body.name, 200), overview: text(body.overview, 2000),
       poster: httpUrl(body.poster), background: httpUrl(body.background), logo: httpUrl(body.logo),
@@ -152,16 +157,13 @@ export const editActions = {
     if (!m) throw new Error('Imagen no válida');
     if (m[2].length * 0.75 > MAX_IMG[kind]) throw new Error('La imagen es muy pesada');
     const now = Date.now();
-    const cur = (await all(c)).get(`${type}:${id}`);
+    // Crea la fila o, si ya existe, solo marca esa imagen como subida (sin depender de la memoria)
     await c.db.batch([
       c.db.prepare('INSERT OR REPLACE INTO title_edit_imgs (type, id, kind, mime, data, updated) VALUES (?, ?, ?, ?, ?, ?)').bind(type, id, kind, m[1], m[2], now),
-      cur
-        ? c.db.prepare(`UPDATE title_edits SET ${kind} = 'up', updated = ? WHERE type = ? AND id = ?`).bind(now, type, id)
-        : c.db.prepare(`INSERT INTO title_edits (type, id, ${kind}, updated) VALUES (?, ?, 'up', ?)`).bind(type, id, now),
+      c.db.prepare(`INSERT INTO title_edits (type, id, ${kind}, updated) VALUES (?, ?, 'up', ?) ON CONFLICT (type, id) DO UPDATE SET ${kind} = 'up', updated = excluded.updated`).bind(type, id, now),
     ]);
     memo = null;
     imgMemo.delete(`${type}:${id}:${kind}`);
-    const r = (await all(c)).get(`${type}:${id}`);
-    return { ok: true, url: imgUrl(c, r, kind) };
+    return { ok: true, url: imgUrl(c, { type, id, updated: now }, kind) };
   },
 };
