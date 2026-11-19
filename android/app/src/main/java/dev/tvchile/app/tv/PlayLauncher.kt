@@ -55,12 +55,15 @@ object PlayLauncher {
         val label = "${d.title} · T$season:E$episode" + (ep?.title?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
         val req = base(ctx, d, "/series/${d.id}", label)
             .put("season", season).put("episode", episode).put("show", d.title).put("start", startSec)
+        // 1.9.226 (pedido del usuario): en una serie, la pantalla de carga usa la imagen DEL CAPÍTULO (la misma de su
+        // tarjeta en la ficha, ya bajada); si el capítulo no tiene, queda el fondo de la serie
+        epArt(ep?.thumbnail)?.takeIf { it.isNotBlank() }?.let { req.put("backdrop", it) }
         // Los episodios desde el actual (como la web): el reproductor pasa solo al siguiente
         val i = all.indexOfFirst { it.season == season && it.episode == episode }
         if (i >= 0) {
             val eps = JSONArray()
             // 1.9.211: con el resumen de cada episodio (los 60 primeros) para la pantalla de pausa
-            all.drop(i).take(300).forEachIndexed { k, it -> eps.put(JSONArray().put(it.season).put(it.episode).put(it.title).apply { if (k < 60) put(it.overview ?: "") }) }
+            all.drop(i).take(300).forEachIndexed { k, it -> eps.put(JSONArray().put(it.season).put(it.episode).put(it.title).apply { if (k < 60) put(it.overview ?: "").put(epArt(it.thumbnail) ?: "") }) }
             req.put("episodes", eps)
         }
         launch(ctx, req)
@@ -110,6 +113,9 @@ object PlayLauncher {
         .put("overview", d.overview ?: "")
         .put("year", d.year ?: 0)
         .put("runtime", d.runtime ?: 0)
+
+    // Imagen del capítulo para la pantalla completa de carga: la de TMDB viene en w300 (borrosa estirada) → w780
+    private fun epArt(url: String?): String? = url?.takeIf { it.isNotBlank() }?.replace("/t/p/w300/", "/t/p/w780/")
 
     private fun launch(ctx: Context, req: JSONObject) {
         ctx.startActivity(Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString()))

@@ -218,7 +218,7 @@ class PlayerActivity : ComponentActivity() {
     private val tapSeek = Runnable { tapTarget?.let { tapTarget = null; fastSeek(it) } }
 
     // Series: episodios desde el actual (temporada, episodio, nombre), en orden. Vacío en películas
-    private data class Ep(val season: Int, val episode: Int, val title: String, val overview: String = "")
+    private data class Ep(val season: Int, val episode: Int, val title: String, val overview: String = "", val thumb: String = "")
     private var episodes: List<Ep> = emptyList()
     private var nextDismissed = false // se cerró el aviso del siguiente (quiere ver los créditos)
     private var countdown = 0
@@ -289,7 +289,7 @@ class PlayerActivity : ComponentActivity() {
         NetMirror.init(this)
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         episodes = req.optJSONArray("episodes")?.let { a ->
-            (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { e -> Ep(e.optInt(0), e.optInt(1), e.optString(2), e.optString(3)) } }
+            (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { e -> Ep(e.optInt(0), e.optInt(1), e.optString(2), e.optString(3), e.optString(4)) } }
         }.orEmpty()
         // Android cerró la app mientras estaba en otra: se sigue donde quedó, con el mismo servidor
         savedInstanceState?.let {
@@ -2110,6 +2110,13 @@ class PlayerActivity : ComponentActivity() {
         pendingSeek = null
         tapTarget = null; ui.removeCallbacks(tapSeek)
         controls.visibility = View.GONE
+        // 1.9.226: al pasar al siguiente, la carga muestra la imagen de ese capítulo (si la tiene)
+        if (ep.thumb.isNotEmpty()) {
+            req.put("backdrop", ep.thumb)
+            loaded = false
+            artBg.animate().cancel(); artBg.alpha = 1f
+            showArt()
+        }
         showStatus(episodeLabel(ep).substringAfter(" · "))
         load()
     }
