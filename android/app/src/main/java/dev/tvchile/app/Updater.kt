@@ -58,10 +58,24 @@ object Updater {
         if (file.exists() && file.length() == size && sha256(file) == sha) return file
         val part = File(dir(), "app-$code.part")
         part.delete()
-        val c = open(apkUrl(code))
-        try {
-            c.inputStream.use { inp -> part.outputStream().use { inp.copyTo(it, 64 * 1024) } }
-        } finally { c.disconnect() }
+        // 1.9.217 (el usuario vio «No se pudo revisar o bajar»): hasta 3 intentos, sin empezar de cero si se cortó
+        var last: Exception? = null
+        for (i in 0 until 3) {
+            try {
+                val have = part.length()
+                val c = URL(apkUrl(code)).openConnection() as HttpURLConnection
+                c.connectTimeout = 15_000; c.readTimeout = 30_000; c.setRequestProperty("Cache-Control", "no-cache")
+                if (have > 0) c.setRequestProperty("Range", "bytes=$have-")
+                try {
+                    val rc = c.responseCode
+                    if (rc != 200 && rc != 206) throw IllegalStateException("HTTP $rc al bajar la APK")
+                    val append = rc == 206 && have > 0
+                    c.inputStream.use { inp -> java.io.FileOutputStream(part, append).use { inp.copyTo(it, 64 * 1024) } }
+                } finally { c.disconnect() }
+                if (part.length() >= size) { last = null; break }
+            } catch (e: Exception) { last = e; Thread.sleep(2000L * (i + 1)) }
+        }
+        last?.let { throw it }
         if (part.length() != size || sha256(part) != sha) {
             part.delete(); throw IllegalStateException("APK incompleta o distinta a la publicada")
         }
@@ -97,9 +111,19 @@ object Updater {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "buscar a mano: ${e.message}")
-                say(if (e is IllegalStateException && e.message?.startsWith("APK") == true)
-                    "La versión nueva se está publicando. Prueba de nuevo en un minuto."
-                    else "No se pudo revisar o bajar. Revisa la conexión a internet y prueba de nuevo.")
+                // Se avisa al registro qué pasó (1 pedido, solo si falló): así se sabe la causa en cada equipo
+                runCatching { dev.tvchile.app.tv.LiveSearch.diagPublic(a, "actualizar", "${e.javaClass.simpleName}: ${e.message} · libre ${dir().usableSpace / 1_048_576} MB") }
+                val test = a.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("testMode", false)
+                val why = if (test) "\n\n(${e.javaClass.simpleName}: ${e.message})" else ""
+                if (e is IllegalStateException && e.message?.startsWith("APK") == true) say("La versión nueva se está publicando. Prueba de nuevo en un minuto.$why")
+                // Si no se pudo, se ofrece bajarla desde la página (el navegador del equipo)
+                else main.post {
+                    if (a.isFinishing || a.isDestroyed) return@post
+                    dlg.message("No se pudo bajar la versión nueva desde aquí. Puedes bajarla desde la página de descarga.$why")
+                    dlg.setButtons("Cerrar" to null, "Abrir la página" to {
+                        runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(BuildConfig.WEB_URL + "apk"))) }
+                    })
+                }
             } finally { working = false }
         }, "buscar-actualizacion").start()
     }
