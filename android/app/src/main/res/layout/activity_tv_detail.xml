@@ -9,14 +9,14 @@
     android:id="@+id/detailRoot" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_bg">
 
     <ImageView android:id="@+id/backdrop" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginStart="72dp" android:scaleType="centerCrop" android:contentDescription="@null"/>
+        android:layout_marginStart="0dp" android:scaleType="centerCrop" android:contentDescription="@null"/>
     <!-- Oscurecido solo a la izquierda (ancho puesto en código) y abajo -->
     <View android:id="@+id/scrimLeft" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginStart="72dp" android:background="@drawable/pm_scrim_left_detail"/>
-    <View android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginStart="72dp"
+        android:layout_marginStart="0dp" android:background="@drawable/pm_scrim_left_detail"/>
+    <View android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginStart="0dp"
         android:background="@drawable/pm_scrim_bottom_detail"/>
     <!-- Se oscurece el fondo al pasar a los episodios -->
-    <View android:id="@+id/dim" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginStart="72dp"
+    <View android:id="@+id/dim" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginStart="0dp"
         android:background="#000000" android:alpha="0"/>
 
     <ProgressBar android:id="@+id/loading" android:layout_width="54dp" android:layout_height="54dp"
@@ -24,7 +24,7 @@
 
     <!-- Nivel 1: la portada (el espacio de abajo lo pone el código, según cuánto se asoma el nivel 2) -->
     <LinearLayout android:id="@+id/page1" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginStart="72dp" android:orientation="vertical" android:gravity="top" android:visibility="invisible"
+        android:layout_marginStart="0dp" android:orientation="vertical" android:gravity="top" android:visibility="invisible"
         android:paddingStart="48dp" android:paddingEnd="48dp" android:paddingTop="20dp" android:paddingBottom="40dp"
         android:clipChildren="false" android:clipToPadding="false">
         <View android:id="@+id/topSpacer" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:visibility="gone"/>
@@ -68,7 +68,7 @@
 
     <!-- Nivel 2: episodios (series) o "También te puede gustar" (películas). En el nivel 1 se asoman sus tarjetas -->
     <LinearLayout android:id="@+id/page2" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginStart="72dp" android:orientation="vertical" android:visibility="invisible" android:clipChildren="false">
+        android:layout_marginStart="0dp" android:orientation="vertical" android:visibility="invisible" android:clipChildren="false">
         <LinearLayout android:layout_width="match_parent" android:layout_height="44dp" android:orientation="horizontal"
             android:gravity="center_vertical" android:paddingStart="48dp">
             <TextView android:id="@+id/sectionTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="24dp"
@@ -90,5 +90,5 @@
 
     <!-- Con el dedo (celular en modo TV): tocar lo que se asoma abajo pasa al nivel 2 (alto puesto en código) -->
     <View android:id="@+id/peekCatcher" android:layout_width="match_parent" android:layout_height="64dp"
-        android:layout_gravity="bottom" android:layout_marginStart="72dp" android:visibility="gone"/>
+        android:layout_gravity="bottom" android:layout_marginStart="0dp" android:visibility="gone"/>
 </FrameLayout>

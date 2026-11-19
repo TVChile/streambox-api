@@ -64,9 +64,8 @@ class DetailActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_detail)
-        // El menú marca la sección de donde se abrió la ficha (Catálogo o Búsqueda); tocarla vuelve a esa pantalla
-        val section = TvSidebar.sectionOf(intent.getStringExtra(TvSidebar.EXTRA_FROM))
-        TvSidebar.attach(this, section, sub = true) { TvSidebar.backToSection(this, section) }
+        // 1.9.221 (pedido del usuario con foto de Disney+): la ficha va SIN menú lateral, a pantalla completa; Atrás vuelve
+        TvSidebar.fullscreen(this)
         roomy = resources.displayMetrics.heightPixels >= dp(620)
         // Solo se oscurece la parte izquierda del fondo (donde va el texto); el resto se ve vivo
         findViewById<View>(R.id.scrimLeft).apply { layoutParams = layoutParams.apply { width = (resources.displayMetrics.widthPixels * 0.85).toInt() } }
@@ -301,7 +300,18 @@ class DetailActivity : FragmentActivity() {
         val wDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
         // El bloque (logo → botones) centrado de arriba a abajo en el espacio sobre las pestañas (pedido del usuario)
         findViewById<View>(R.id.topSpacer).visibility = View.VISIBLE
-        page1.setPadding(dp(u(36f).toInt()), dp(u(24f).toInt()), dp(48), peekPx() + dp(u(24f).toInt())) // aire entre la raya y las carátulas; el bloque de abajo más abajo (pedido del usuario)
+        page1.setPadding((resources.displayMetrics.widthPixels * 0.094).toInt(), /* sin menú: el bloque a ~9 % del borde, como Disney+ */ dp(u(24f).toInt()), dp(48), peekPx() + dp(u(24f).toInt())) // aire entre la raya y las carátulas; el bloque de abajo más abajo (pedido del usuario)
+        // Sin menú (1.9.221): lo de abajo (títulos, tarjetas y DETALLES) empieza en la misma línea que el texto
+        val left = (resources.displayMetrics.widthPixels * 0.094).toInt()
+        (page2.getChildAt(0)).let { it.setPadding(left, it.paddingTop, it.paddingRight, it.paddingBottom) }
+        findViewById<View>(R.id.detailsPanel).let { it.setPadding(left, it.paddingTop, it.paddingRight, it.paddingBottom) }
+        strip.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val rv = v as androidx.recyclerview.widget.RecyclerView
+            val first = rv.getChildAt(0) ?: return@addOnLayoutChangeListener
+            if (rv.computeHorizontalScrollOffset() != 0) return@addOnLayoutChangeListener
+            val d = left - first.left
+            if (d != 0) rv.setPadding(rv.paddingLeft + d, rv.paddingTop, rv.paddingRight, rv.paddingBottom)
+        }
         findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f).toInt()); maxWidth = dp(u(300f).toInt()) }
         findViewById<TextView>(R.id.title).textSize = sp(44f, 22f)
         findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt()) }
