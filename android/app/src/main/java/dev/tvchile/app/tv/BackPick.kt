@@ -29,7 +29,10 @@ object BackPick {
     fun pick(ctx: Context, d: Api.Details, done: (String) -> Unit = {}) {
         val app = ctx.applicationContext
         // El de la ficha (compartido, o elegido a mano) manda sobre lo guardado en el equipo: 0 miniaturas
-        d.backPick?.let { if (chosen(app, d.id) != it) save(app, d.id, it); done(it); return }
+        d.backPick?.let { if (chosen(app, d.id) != it) save(app, d.id, it, d.edited); done(it); return }
+        // 1.9.228: un fondo puesto a mano en /mifuente que ya se quitó no se sigue usando
+        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!d.edited && prefs.getString(d.id, null)?.startsWith("e") == true) prefs.edit().remove(d.id).apply()
         chosen(app, d.id)?.let { done(it); return }
         val base = CatalogUi.backdropOf(d.id) ?: d.backdrop
         val cands = (listOfNotNull(base) + d.backdrops.map { "https://image.tmdb.org/t/p/w1280$it" }).distinct()
@@ -68,8 +71,9 @@ object BackPick {
         }
     }
 
-    private fun save(ctx: Context, id: String, u: String) =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(id, "${System.currentTimeMillis()}|$u").apply()
+    // «e» delante: fondo puesto a mano en /mifuente (si después se quita, se olvida)
+    private fun save(ctx: Context, id: String, u: String, edited: Boolean = false) =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(id, "${if (edited) "e" else ""}${System.currentTimeMillis()}|$u").apply()
 
     private fun thumb(u: String) = u.replace("/t/p/w1280/", "/t/p/w300/").replace("/t/p/original/", "/t/p/w300/")
         .replace("metahub.space/background/medium/", "metahub.space/background/small/")

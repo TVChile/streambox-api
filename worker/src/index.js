@@ -24,6 +24,7 @@ import { drmCheck, adminToken } from './drmcheck.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
 import { gnulaReport, gnulaStatus } from './gnula.js';
+import { editImage, withEdit, withEdits } from './edits.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -97,6 +98,8 @@ function dedupe(list) {
   });
 }
 const showResults = (list) => dedupe(list).map(({ _names, ...r }) => r);
+// Búsqueda con los nombres y pósters cambiados en /mifuente (edits.js)
+const editedResults = (c, list) => withEdits(c, showResults(list));
 
 const SEARCH_WAIT_MS = 3000; // lo más que espera la 2.ª parte de una búsqueda (búsqueda en vivo, videoapi.la)
 
@@ -107,6 +110,7 @@ async function route(req, c) {
   let m;
 
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  c.origin = url.origin; // para armar direcciones completas (imágenes subidas en /mifuente)
   if (path === '/' || path === '/app') return Response.redirect(new URL('/app/', url), 302);
   if (!path.startsWith('/v1/')) return fail(404, 'not_found', 'Ruta no encontrada');
 
@@ -207,6 +211,9 @@ async function route(req, c) {
   const liveLogo = /^\/v1\/live\/logo\/(\d+)$/.exec(path);
   if (liveLogo) return liveImage(c, Number(liveLogo[1]), Number(url.searchParams.get('v')) || 0, 'logo');
 
+  // Imagen subida en /mifuente para cambiar el póster, el fondo o el logo de un título (edits.js, 19-11)
+  if ((m = /^\/v1\/edit\/img\/(movie|series)\/(tt\d+)\/(poster|background|logo)$/.exec(path))) return editImage(c, m[1], m[2], m[3], Number(q.get('v')) || 0);
+
   // Diagnóstico de la app (1.9.195): por qué una fuente de la búsqueda en vivo falló o tardó en un equipo real
   // (GnulaHD/NetMirror no se pueden probar desde aquí igual que desde la casa). La app solo avisa cuando algo falla.
   // Se guardan los últimos 30 (1 escritura por aviso); ?list=1 los muestra
@@ -245,18 +252,20 @@ async function route(req, c) {
     // Mi fuente (lo agregado a mano en /mifuente) primero. Ya salen solo los verificados (ok = 1, leído de D1:
     // no pasan por la memoria de playable, que en otra instancia podía tenerlos aún como ocultos). Sin nada, 0 lecturas
     const mine = disabled?.has('mifuente') ? [] : await mifuenteRows(c).catch(() => []);
-    return json({ rows: [...mine, ...live].filter((r) => r.items.length) }, 200, 300);
+    // Nombre y póster cambiados a mano en /mifuente (edits.js; en memoria: 0 lecturas si no hay cambios)
+    const out = await Promise.all([...mine, ...live].filter((r) => r.items.length).map(async (r) => ({ ...r, items: await withEdits(c, r.items) })));
+    return json({ rows: out }, 200, 300);
   }
 
   if (path === '/v1/catalogs') return json({ catalogs: await catalogList(c) }, 200, 3600);
 
   if ((m = /^\/v1\/catalogs\/([^/]+)$/.exec(path))) {
     const catId = decodeURIComponent(m[1]);
-    if (isMifuenteCatalog(catId)) return json(await mifuenteCatalogPage(c, catId), 200, 60);
+    if (isMifuenteCatalog(catId)) { const pg = await mifuenteCatalogPage(c, catId); return json({ ...pg, items: await withEdits(c, pg.items) }, 200, 60); }
     const page = await getCatalogPage(c, catId, Number(q.get('page')) || 1);
     if (!page) return fail(404, 'not_found', 'Catálogo no encontrado');
     const items = isVideoapiCatalog(page.id) ? await videoapiVisible(c, page.items, disabled) : await playable(c, page.items, disabled);
-    return json({ ...page, items }, 200, 600);
+    return json({ ...page, items: await withEdits(c, items) }, 200, 600);
   }
 
   if (path === '/v1/search') {
@@ -316,10 +325,10 @@ async function route(req, c) {
       const line = (obj) => out.write(new TextEncoder().encode(`${JSON.stringify(obj)}\n`));
       c.ctx.waitUntil(
         (async () => {
-          await line({ query, corrected: local.corrected, results: showResults(local.results), more });
+          await line({ query, corrected: local.corrected, results: await editedResults(c, local.results), more });
           // Segunda parte: TODOS los resultados (lo recién verificado y lo de la búsqueda en vivo, que puede
           // parecerse más que lo del índice); la web reemplaza la lista
-          if (more) await line({ more: false, replace: true, results: showResults(await complete().catch(() => local.results)) });
+          if (more) await line({ more: false, replace: true, results: await editedResults(c, await complete().catch(() => local.results)) });
           await out.close();
         })().catch(() => out.abort()),
       );
@@ -328,13 +337,14 @@ async function route(req, c) {
       });
     }
     const results = more ? await complete().catch(() => local.results) : local.results;
-    return json({ query, corrected: local.corrected, results: showResults(results) }, 200, 300);
+    return json({ query, corrected: local.corrected, results: await editedResults(c, results) }, 200, 300);
   }
 
   // Ficha
   if ((m = /^\/v1\/(movies|series)\/([^/]+)$/.exec(path))) {
-    const details = await getDetails(c, m[1] === 'movies' ? 'movie' : 'series', m[2]);
-    return details ? json(details, 200, 3600) : fail(404, 'not_found', 'Título no encontrado');
+    // Con lo cambiado a mano en /mifuente encima (edits.js); una ficha cambiada se guarda poco en el equipo
+    const details = await withEdit(c, await getDetails(c, m[1] === 'movies' ? 'movie' : 'series', m[2]));
+    return details ? json(details, 200, details.edited ? 60 : 3600) : fail(404, 'not_found', 'Título no encontrado');
   }
 
   // Fondo elegido (1.9.222, pedido del usuario: «la elección debe compartirse entre equipos, para siempre»): el

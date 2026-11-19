@@ -94,6 +94,8 @@ class PhoneDetailActivity : ComponentActivity() {
         findViewById<View>(R.id.loading).visibility = View.GONE
         // 1.9.193: el fondo de la ficha solo si el de Cinemeta no existe o falló (antes se cambiaba de uno a otro)
         if (CatalogUi.backdropOf(detail.id) == null || backFailed) (detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }
+        // 1.9.228: un fondo cambiado a mano en /mifuente manda sobre el de Cinemeta
+        else if (detail.edited) detail.backPick?.takeIf { it != CatalogUi.backdropOf(detail.id) }?.let { showBackdrop(it) }
         val title = header.findViewById<TextView>(R.id.title); val logo = header.findViewById<ImageView>(R.id.logo)
         title.text = detail.title
         // El logo del título reemplaza al nombre escrito cuando está listo (si no carga, queda el nombre)

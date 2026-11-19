@@ -19,6 +19,7 @@ import { describe } from './streams.js';
 import { isIptv, lightCheck } from './health.js';
 import { setPlayable } from './verify.js';
 import { abortMultipart, completeMultipart, createMultipart, deleteObject, listObjects, parseEndpoint, presignGet, presignParts, setCors } from './s3.js';
+import { editActions } from './edits.js';
 
 export const MIFUENTE_ID = 'mifuente';
 const VIDEO_EXT = /\.(mkv|mp4|m4v|webm|mov|avi|ts|m2ts)$/i;
@@ -476,7 +477,8 @@ const actions = {
 
 // POST /v1/mifuente { action, ... }
 export async function mifuenteAdmin(c, body) {
-  const fn = actions[body?.action];
+  // Cambiar los datos de un título (edits.js, 19-11) también se hace desde /mifuente
+  const fn = actions[body?.action] || editActions[body?.action];
   if (!fn) return { status: 400, body: { error: { code: 'bad_action', message: 'Acción desconocida' } } };
   try {
     return { status: 200, body: await fn(c, body) };

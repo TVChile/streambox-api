@@ -57,6 +57,15 @@
     .up { border-top: 1px solid var(--line); padding: 10px 0; }
     .up .meter { height: 8px; }
     .sub { background: #0d0d12; border-radius: 12px; padding: 14px; margin: 12px 0; }
+    .edit-img { display: grid; grid-template-columns: 120px 1fr; gap: 12px; align-items: start; margin-top: 6px; }
+    .edit-img .prev { width: 120px; border-radius: 8px; background: #0d0d12 center/contain no-repeat; border: 1px solid var(--line); }
+    .edit-img .prev.poster { aspect-ratio: 2/3; } .edit-img .prev.background { aspect-ratio: 16/9; background-size: cover; } .edit-img .prev.logo { aspect-ratio: 2/1; }
+    @media (max-width: 600px) { .edit-img { grid-template-columns: 90px 1fr; } .edit-img .prev { width: 90px; } }
+    .choices { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; }
+    .choices img { flex: 0 0 120px; width: 120px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; border: 2px solid transparent; cursor: pointer; background: #23232d; }
+    .choices img.sel { border-color: var(--accent); }
+    textarea { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 90px; resize: vertical; }
+    .tag { display: inline-block; font-size: .78rem; background: #23232d; color: var(--muted); border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
     [hidden] { display: none !important; }
   </style>
 </head>
@@ -70,6 +79,30 @@
     <section class="card">
       <h2>Buckets</h2>
       <div id="buckets" style="margin-top:8px"></div>
+    </section>
+
+    <section class="card">
+      <h2>Cambiar datos de un título</h2>
+      <p class="muted">Busca una película o serie y cámbiale el nombre, la sinopsis, el póster, el fondo o el logo. Las imágenes se pueden subir desde el equipo o pegar su dirección. Lo que dejes vacío queda como el original. Se ve en la app al volver a abrir el título.</p>
+      <div class="assign" id="ePicker" style="grid-template-columns:130px 1fr auto">
+        <select data-f="type"><option value="movie">Película</option><option value="series">Serie</option></select>
+        <input data-f="q" placeholder="Nombre o id de IMDb (tt…)">
+        <button data-a="find">Buscar</button>
+      </div>
+      <div class="results" id="eResults"></div>
+      <div class="msg" id="eMsg"></div>
+      <div id="eForm" hidden>
+        <label for="eName">Nombre <span class="muted" id="eNameOrig"></span></label>
+        <input id="eName" autocomplete="off">
+        <label for="eOverview">Sinopsis</label>
+        <textarea id="eOverview"></textarea>
+        <div id="eImgs"></div>
+        <div class="row" style="margin-top:14px">
+          <button id="eSave">Guardar cambios</button>
+          <button class="ghost" id="eReset">Volver a lo original</button>
+        </div>
+        <div class="msg" id="eSaveMsg"></div>
+      </div>
     </section>
 
     <section class="card">
@@ -319,6 +352,125 @@ function picker(root, results, msg, onChange) {
     data: () => ({ type: type.value, season: q('[data-f="season"]')?.value, episode: q('[data-f="episode"]')?.value }),
   };
 }
+
+// ---------- Cambiar datos de un título (19-11) ----------
+// Imágenes: el navegador las achica antes de subirlas (póster 500x750, fondo 1280x720 en JPEG; logo 600x300 con
+// transparencia, en WebP o PNG). La API las guarda en D1 y la app las baja una vez (llevan versión)
+const IMG = {
+  poster: { label: 'Póster (vertical)', w: 500, h: 750, mime: 'image/jpeg' },
+  background: { label: 'Fondo (horizontal)', w: 1280, h: 720, mime: 'image/jpeg' },
+  logo: { label: 'Logo (con fondo transparente)', w: 600, h: 300, mime: 'image/webp' },
+};
+let eSel = null; // { type, id }
+let eData = null; // respuesta de editGet
+const eVal = { poster: '', background: '', logo: '' }; // dirección, 'up' (subida) o '' (original)
+const eUp = { poster: '', background: '', logo: '' }; // dirección de la imagen subida, para la vista previa
+
+function shrink(file, spec) {
+  return new Promise((ok, bad) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, spec.w / img.width, spec.h / img.height);
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(img.width * k)); cv.height = Math.max(1, Math.round(img.height * k));
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      let out = cv.toDataURL(spec.mime, 0.85);
+      if (spec.mime === 'image/webp' && !out.startsWith('data:image/webp')) out = cv.toDataURL('image/png');
+      URL.revokeObjectURL(img.src);
+      ok(out);
+    };
+    img.onerror = () => bad(new Error('No se pudo leer la imagen'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+function renderEditImgs() {
+  const box = $('#eImgs');
+  box.innerHTML = '';
+  for (const [kind, spec] of Object.entries(IMG)) {
+    const orig = eData.original[kind];
+    const v = eVal[kind];
+    const shown = v === 'up' ? eUp[kind] : v || orig;
+    const el = document.createElement('div');
+    el.innerHTML = `<label>${spec.label}${v ? '<span class="tag">cambiado</span>' : ''}</label>
+      <div class="edit-img">
+        <div class="prev ${kind}" style="${shown ? `background-image:url('${esc(shown.replace(/'/g, '%27'))}')` : ''}"></div>
+        <div>
+          <input data-f="url" placeholder="Pega la dirección (https://…) o deja vacío para el original" value="${v && v !== 'up' ? esc(v) : ''}" autocomplete="off">
+          <div class="row" style="margin-top:8px">
+            <button class="ghost" data-a="up">${v === 'up' ? 'Subir otra imagen' : 'Subir imagen'}</button>
+            ${v ? '<button class="ghost" data-a="orig">Usar el original</button>' : ''}
+          </div>
+          ${v === 'up' ? '<div class="muted" style="margin-top:4px">Imagen subida.</div>' : ''}
+          <input type="file" accept="image/*" hidden>
+        </div>
+      </div>
+      ${kind === 'background' && eData.backgrounds?.length ? `<div class="muted" style="margin-top:8px">O elige uno de los que ya tiene:</div><div class="choices">${eData.backgrounds.map((u) => `<img src="${esc(u.replace('/t/p/w1280/', '/t/p/w300/').replace('/background/medium/', '/background/small/'))}" data-u="${esc(u)}" class="${(v || orig) === u ? 'sel' : ''}" loading="lazy" alt="">`).join('')}</div>` : ''}`;
+    const url = el.querySelector('[data-f="url"]');
+    const prev = el.querySelector('.prev');
+    url.oninput = () => {
+      eVal[kind] = url.value.trim();
+      const u = eVal[kind] || orig;
+      prev.style.backgroundImage = u ? `url('${u.replace(/'/g, '%27')}')` : '';
+    };
+    const file = el.querySelector('input[type=file]');
+    el.querySelector('[data-a="up"]').onclick = () => file.click();
+    file.onchange = async () => {
+      const f = file.files[0];
+      if (!f) return;
+      say($('#eSaveMsg'), 'Subiendo imagen…');
+      try {
+        const data = await shrink(f, spec);
+        const r = await call('editImage', { ...eSel, kind, data });
+        eVal[kind] = 'up'; eUp[kind] = r.url;
+        renderEditImgs();
+        say($('#eSaveMsg'), 'Imagen subida y guardada.', true);
+      } catch (e) { say($('#eSaveMsg'), e.message, false); }
+    };
+    el.querySelector('[data-a="orig"]')?.addEventListener('click', () => { eVal[kind] = ''; renderEditImgs(); });
+    el.querySelectorAll('.choices img').forEach((im) => { im.onclick = () => { eVal[kind] = im.dataset.u === orig ? '' : im.dataset.u; renderEditImgs(); }; });
+    box.append(el);
+  }
+}
+
+async function openEdit(r) {
+  eSel = r ? { type: ePick.data().type, id: r.id } : null;
+  $('#eForm').hidden = true;
+  say($('#eSaveMsg'), '');
+  if (!eSel) return;
+  say($('#eMsg'), 'Cargando…');
+  try {
+    eData = await call('editGet', eSel);
+    const e = eData.edit || {};
+    $('#eName').value = e.name || '';
+    $('#eName').placeholder = eData.original.name || '';
+    $('#eNameOrig').textContent = eData.original.name ? `(original: ${eData.original.name})` : '';
+    $('#eOverview').value = e.overview || '';
+    $('#eOverview').placeholder = eData.original.overview || '';
+    for (const k of Object.keys(IMG)) { eVal[k] = e.up?.[k] ? 'up' : e[k] || ''; eUp[k] = e.up?.[k] ? e[k] : ''; }
+    renderEditImgs();
+    $('#eForm').hidden = false;
+    say($('#eMsg'), eData.edit ? 'Este título ya tiene cambios.' : '');
+  } catch (err) { say($('#eMsg'), err.message, false); }
+}
+
+const ePick = picker($('#ePicker'), $('#eResults'), $('#eMsg'), openEdit);
+
+async function saveEdit(reset) {
+  if (!eSel) return;
+  const btn = reset ? $('#eReset') : $('#eSave');
+  btn.disabled = true;
+  say($('#eSaveMsg'), 'Guardando…');
+  try {
+    const body = reset ? { ...eSel } : { ...eSel, name: $('#eName').value, overview: $('#eOverview').value, ...eVal };
+    await call('editSave', body);
+    say($('#eSaveMsg'), reset ? 'Listo: volvió a lo original.' : 'Guardado. En la app se ve al volver a abrir el título.', true);
+    if (reset) await openEdit({ id: eSel.id });
+  } catch (e) { say($('#eSaveMsg'), e.message, false); }
+  btn.disabled = false;
+}
+$('#eSave').onclick = () => saveEdit(false);
+$('#eReset').onclick = () => { if (confirm('¿Quitar todos los cambios de este título?')) saveEdit(true); };
 
 const lPick = picker($('#lPicker'), $('#lResults'), $('#lMsg'), (r) => {
   const series = lPick?.data().type === 'series';
