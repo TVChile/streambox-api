@@ -20,7 +20,7 @@
         android:background="#000000" android:alpha="0"/>
 
     <ProgressBar android:id="@+id/loading" android:layout_width="54dp" android:layout_height="54dp"
-        android:layout_gravity="center" android:indeterminateTint="#FFFFFF"/>
+        android:layout_gravity="center" android:indeterminateTint="#FFFFFF" android:visibility="gone"/>
 
     <!-- Nivel 1: la portada (el espacio de abajo lo pone el código, según cuánto se asoma el nivel 2) -->
     <LinearLayout android:id="@+id/page1" android:layout_width="match_parent" android:layout_height="match_parent"

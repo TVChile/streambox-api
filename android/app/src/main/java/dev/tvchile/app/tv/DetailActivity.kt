@@ -87,7 +87,13 @@ class DetailActivity : FragmentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (level == 1) go(0) else { isEnabled = false; onBackPressedDispatcher.onBackPressed() } }
         })
-        showSkeleton()
+        // 1.9.215 (pedido del usuario): mientras llega la ficha no se muestra nada encima del fondo (sin esqueleto ni
+        // ruedita); el fondo ya sale al instante
+        findViewById<View>(R.id.loading).visibility = View.GONE
+        // El fondo guarda el foco mientras tanto (si no, el menú lateral se abría solo)
+        findViewById<View>(R.id.backdrop).apply {
+            isFocusable = true; if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false; requestFocus()
+        }
         val type = intent.getStringExtra("type") ?: "movie"
         val id = intent.getStringExtra("id") ?: return finish()
         // El fondo se empieza a cargar ya (no gasta la API), mientras llega la ficha
@@ -139,6 +145,7 @@ class DetailActivity : FragmentActivity() {
     private fun bind() {
         findViewById<View>(R.id.loading).visibility = View.GONE
         hideSkeleton()
+        findViewById<View>(R.id.backdrop).isFocusable = false
         page1.visibility = View.VISIBLE
         // 1.9.193: el fondo de la ficha solo si el de Cinemeta no existe o falló (antes se cambiaba de uno a otro)
         if (CatalogUi.backdropOf(detail.id) == null || backFailed) (detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }
