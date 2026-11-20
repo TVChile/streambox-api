@@ -220,6 +220,13 @@ class DetailActivity : FragmentActivity() {
             pill(if (cw != null) "Reiniciar" else "Ver ahora", if (cw != null) 0 else R.drawable.ic_play) { PlayLauncher.playMovie(this, detail) }
         }
         detail.trailer?.let { url -> pill(if (actions.childCount >= 2) "" else "Tráiler", if (actions.childCount >= 2) R.drawable.ic_trailer else 0, desc = "Tráiler") { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_LONG).show() } } }
+        // «Mi lista» (1.9.231): botón redondo con + (agregar) o ✓ (ya está); cambia ahí mismo sin perder el foco
+        pill("", if (MyList.has(this, detail.id)) R.drawable.ic_check else R.drawable.ic_add, desc = "Mi lista") {
+            val on = MyList.toggle(this, Api.Item(detail.id, detail.type, detail.title, detail.year, detail.poster))
+            (0 until actions.childCount).map { actions.getChildAt(it) }.firstOrNull { it.contentDescription == "Mi lista" }
+                ?.let { (it.tag as? Pill)?.icon?.setImageResource(if (on) R.drawable.ic_check else R.drawable.ic_add) }
+            Toast.makeText(this, if (on) "Agregado a Mi lista" else "Quitado de Mi lista", Toast.LENGTH_SHORT).show()
+        }
         // Dónde quedó: barra y cuánto falta, debajo de los botones
         val on = cw != null && dur > 0 // 1.9.221: la línea de lo que falta va ARRIBA de los botones, como Disney+
         findViewById<View>(R.id.resumeBox).visibility = if (on) View.VISIBLE else View.GONE

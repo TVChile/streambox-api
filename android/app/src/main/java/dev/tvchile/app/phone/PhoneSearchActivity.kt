@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 // Búsqueda del celular (1.9.142): campo con lupa y cuadrícula de pósters. Antes de escribir muestra sugerencias
 // sacadas del inicio ya bajado (no pide nada); al escribir, los resultados (1 petición por búsqueda, como antes).
 class PhoneSearchActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     private var job: Job? = null
     private lateinit var results: RecyclerView
     private lateinit var hint: TextView

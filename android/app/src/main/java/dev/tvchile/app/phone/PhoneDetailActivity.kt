@@ -35,6 +35,7 @@ import org.json.JSONObject
 // Es una sola lista: los episodios se van armando al deslizar (una temporada de 200 capítulos ya no se arma entera
 // ni baja 200 imágenes de golpe). Consumo: la misma ficha de siempre (0 si ya estaba en memoria).
 class PhoneDetailActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     private lateinit var detail: Api.Details
     private lateinit var header: View
     private lateinit var list: RecyclerView
@@ -163,11 +164,18 @@ class PhoneDetailActivity : ComponentActivity() {
         }
         // Secundarios, en una fila que se reparte el ancho
         val box = header.findViewById<LinearLayout>(R.id.actions); box.removeAllViews()
+        box.isBaselineAligned = false // 1.9.231: con letra que se achica, los botones quedaban a distinta altura
         if (cw != null) {
             if (series) first?.let { f -> pill("Desde el principio") { PlayLauncher.playEpisode(this, detail, f.season, f.episode) } }
             else pill("Desde el inicio") { PlayLauncher.playMovie(this, detail) }
         }
         detail.trailer?.let { url -> pill("Tráiler") { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_SHORT).show() } } }
+        // «Mi lista» (1.9.231)
+        pill(if (dev.tvchile.app.tv.MyList.has(this, detail.id)) "✓ Mi lista" else "+ Mi lista") {
+            val on = dev.tvchile.app.tv.MyList.toggle(this, dev.tvchile.app.tv.Api.Item(detail.id, detail.type, detail.title, detail.year, detail.poster))
+            Toast.makeText(this, if (on) "Agregado a Mi lista" else "Quitado de Mi lista", Toast.LENGTH_SHORT).show()
+            buildButtons()
+        }
         box.visibility = if (box.childCount == 0) View.GONE else View.VISIBLE
     }
 
@@ -175,6 +183,9 @@ class PhoneDetailActivity : ComponentActivity() {
         val tv = TextView(this).apply {
             this.text = text; textSize = 16f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
             setBackgroundResource(R.drawable.pm_btn_gray); setTextColor(0xFFFFFFFF.toInt()); maxLines = 1
+            // 1.9.231: con letra grande el texto se achica un poco para caber en el botón (antes se cortaba)
+            setPadding(dp(6), 0, dp(6), 0)
+            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 11, (16 * dev.tvchile.app.TextSize.factor(this@PhoneDetailActivity)).toInt(), 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             isClickable = true; isFocusable = true; setOnClickListener { onClick() }
         }
         header.findViewById<LinearLayout>(R.id.actions).addView(tv, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(10) })

@@ -15,6 +15,7 @@ import java.io.File
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        TextSize.install(this) // 1.9.231: tamaño de letra de toda la app
         CrashLog.install(this) // 1.9.229: si la app se cierra por un error, la causa llega al registro al volver a abrirla
         GnulaNet.init(this) // 1.9.198: GnulaHD por el motor de Chrome si el proveedor la bloquea
         runCatching { Net.install(this) } // 1.9.196: sitios bloqueados por el proveedor de internet → DNS cifrado (antes que cualquier conexión)

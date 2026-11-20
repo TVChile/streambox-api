@@ -27,5 +27,6 @@ fun tvScaledContext(base: Context): Context {
     val targetDensity = minOf(landscapeHeightPx / DESIGN_HEIGHT_DP, landscapeWidthPx / DESIGN_WIDTH_DP)
     val config = Configuration(base.resources.configuration)
     config.densityDpi = (targetDensity * 160f).toInt().coerceAtLeast(60)
+    dev.tvchile.app.TextSize.apply(base, config) // 1.9.231: tamaño de letra elegido en Configuración
     return base.createConfigurationContext(config)
 }

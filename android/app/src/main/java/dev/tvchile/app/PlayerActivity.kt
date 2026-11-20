@@ -83,6 +83,7 @@ import java.util.Locale
 // Recuerda en el equipo el audio y los subtítulos elegidos a mano (SharedPreferences "player"), para todo lo que se vea.
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     companion object {
         const val EXTRA_REQUEST = "request"
 
@@ -105,6 +106,7 @@ class PlayerActivity : ComponentActivity() {
         private const val HIDE_MS = 4_000L
         private const val NEXT_SHOW_MS = 40_000L // el aviso "Siguiente episodio" aparece en los últimos 40 s (créditos)
         private const val NEXT_COUNTDOWN = 5 // al terminar, segundos antes de empezar el siguiente solo
+        private const val NEXT_FILL_MS = 15_000L // 1.9.231: el botón «Siguiente episodio» se llena en los últimos 15 s
         private const val MAX_AUTO_EPISODES = 3 // seguidos sin tocar nada: después pregunta "¿Sigues viendo?"
         private const val MIN_EPISODE_MS = 5 * 60_000L // videos más cortos: sin aviso antes de terminar
         const val START_BPS = 4_000_000L // 1.9.206: películas y series parten suponiendo 4 Mb/s (VideoStart guarda esa calidad)
@@ -146,6 +148,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var nextButton: TextView
     private lateinit var downloadButton: TextView
     private lateinit var nextUp: TextView
+    private lateinit var nextCard: NextCard // 1.9.231: fin de capítulo como Netflix
 
     private var player: ExoPlayer? = null
     private var attempt = 0
@@ -223,6 +226,21 @@ class PlayerActivity : ComponentActivity() {
     private var nextDismissed = false // se cerró el aviso del siguiente (quiere ver los créditos)
     private var countdown = 0
     private val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
+    // 1.9.231 (pedido del usuario: «recordar el idioma por serie»): en una serie, el audio y los subtítulos elegidos a
+    // mano se guardan SOLO para esa serie (prefs `trackshow`, «<id>.audioLang»…); una serie sin elección propia usa la
+    // general (la de las películas y lo elegido antes de esta versión)
+    private val showPrefs by lazy { getSharedPreferences("trackshow", MODE_PRIVATE) }
+    private val showKey: String? get() = req.optString("path").takeIf { it.startsWith("/series/") }?.substringAfter("/series/")?.substringBefore('/')?.takeIf { it.isNotEmpty() }
+    private fun trackPref(key: String, def: String? = null): String? {
+        val k = showKey
+        if (k != null && showPrefs.contains("$k.$key")) return showPrefs.getString("$k.$key", def)
+        return prefs.getString(key, def)
+    }
+    private fun saveTrackPrefs(vararg kv: Pair<String, String>) {
+        val k = showKey
+        if (k != null) showPrefs.edit().apply { kv.forEach { (a, b) -> putString("$k.$a", b) } }.apply()
+        else prefs.edit().apply { kv.forEach { (a, b) -> putString(a, b) } }.apply()
+    }
     // 1.9.209 (pedido del usuario 18-11): los textos que delatan la fuente o el servidor («Fuente: …», «Probando otro
     // servidor…», «Buscando en GnulaHD…», las personas de un torrent…) solo salen con Configuración → Modo prueba →
     // «Mostrar fuentes y servidores». Sin eso, la pantalla de carga queda limpia (solo el logo o el círculo)
@@ -245,13 +263,14 @@ class PlayerActivity : ComponentActivity() {
                 // ¿Sigues viendo? Tras 3 episodios seguidos sin tocar nada, no sigue solo (nadie mira: no se gastan
                 // reproducciones de las cuentas ni peticiones). OK (o tocar el aviso) sigue
                 if (autoEpisodes >= MAX_AUTO_EPISODES) {
-                    nextUp.text = "¿Sigues viendo? Pulsa OK para el siguiente episodio"
+                    nextCard.setPrompt("¿Sigues viendo?"); nextCard.setPlayText("Siguiente episodio"); nextCard.setFill(0f)
                     return
                 }
                 autoEpisodes++
                 return playEpisode(ep)
             }
-            nextUp.text = "Siguiente episodio en $countdown"
+            nextCard.setPlayText("Siguiente en $countdown")
+            nextCard.setFill(1f - countdown.toFloat() / NEXT_COUNTDOWN)
             countdown--
             ui.postDelayed(this, 1000)
         }
@@ -336,7 +355,10 @@ class PlayerActivity : ComponentActivity() {
         titleView = findViewById(R.id.title)
         nextButton = findViewById(R.id.nextButton)
         downloadButton = findViewById(R.id.downloadButton)
-        nextUp = findViewById(R.id.nextUp)
+        findViewById<View>(R.id.nextUp).visibility = View.GONE // el aviso viejo (antes de la 1.9.231)
+        nextCard = NextCard(this, findViewById(R.id.root))
+        nextUp = nextCard.play
+        nextCard.credits.setOnClickListener { dismissNext() }
 
         titleView.text = req.optString("title")
         setupControls()
@@ -347,7 +369,7 @@ class PlayerActivity : ComponentActivity() {
                 when {
                     panel.visibility == View.VISIBLE -> closePanel()
                     // Atrás con el aviso del siguiente: se queda viendo los créditos (si ya terminó, sale)
-                    nextUp.visibility == View.VISIBLE -> {
+                    nextCard.shown -> {
                         dismissNext()
                         if (player?.playbackState == Player.STATE_ENDED) finish()
                     }
@@ -1099,7 +1121,7 @@ class PlayerActivity : ComponentActivity() {
             .setForceHighestSupportedBitrate(!vod) // películas y series: parten en calidad media y suben (1.9.206)
             // Subtítulos: empiezan desactivados (pedido del usuario, 28-10); si se activaron a mano, pickSubs pone
             // los del mismo idioma en este y en los próximos videos
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, prefs.getString("subs", null) != "on")
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, trackPref("subs") != "on")
             .build()
         dev.tvchile.app.tv.Tunnel.apply(this, p) // modo túnel (de fábrica en la TV desde la 1.9.185)
         // Protección (1.9.185): si con túnel el video suena pero no muestra imagen en 5 s, se sigue sin túnel
@@ -1144,7 +1166,7 @@ class PlayerActivity : ComponentActivity() {
                         onStall()
                     }
                     // Series: cuenta atrás y el siguiente episodio; si no hay más, sale
-                    Player.STATE_ENDED -> if (nextEp() != null) startCountdown() else finish()
+                    Player.STATE_ENDED -> if (nextEp() == null) finish() else if (nextCard.shown && !nextDismissed && countdown <= 0) { nextCard.setFill(1f); ui.post(countdownTick) } else startCountdown()
                     else -> Unit
                 }
                 updateProgress()
@@ -1669,7 +1691,7 @@ class PlayerActivity : ComponentActivity() {
         }
         showStatus(null)
         controls.visibility = View.GONE
-        nextUp.visibility = View.GONE
+        nextCard.hide()
         player?.playWhenReady = false
         val kind = when {
             message.startsWith("Sin conexión") -> ErrorScreen.Kind.OFFLINE
@@ -1904,8 +1926,9 @@ class PlayerActivity : ComponentActivity() {
         // Series: en los últimos 40 s aparece "Siguiente episodio" (si se retrocede, se va)
         if (countdown <= 0 && p.playbackState != Player.STATE_ENDED && nextEp() != null && duration >= MIN_EPISODE_MS) {
             val near = duration - p.currentPosition <= NEXT_SHOW_MS
-            if (near && !nextDismissed && nextUp.visibility != View.VISIBLE) showNext("Siguiente episodio")
-            else if (!near && nextUp.visibility == View.VISIBLE) { nextUp.visibility = View.GONE; nextDismissed = false }
+            if (near && !nextDismissed && !nextCard.shown) showNext("Siguiente episodio")
+            if (nextCard.shown && countdown <= 0) nextCard.setFill(1f - (duration - p.currentPosition).toFloat() / NEXT_FILL_MS)
+            else if (!near && nextCard.shown) { nextCard.hide(); nextDismissed = false }
         }
         // Siguiente episodio listo de fondo (1.9.175, pedido del usuario): a 4 min del final se prepara como al abrir
         // una ficha (Prep: NUNCA Nuve+), así al pasar al siguiente parte al instante
@@ -1961,6 +1984,7 @@ class PlayerActivity : ComponentActivity() {
                 if (controls.visibility != View.VISIBLE) {
                     when (code) {
                         KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                            if (nextCard.shown) { nextCard.move(code == KeyEvent.KEYCODE_DPAD_RIGHT); return true }
                             val forward = code == KeyEvent.KEYCODE_DPAD_RIGHT
                             if (event.repeatCount == 0 && pendingSeek == null) skip(if (forward) SKIP_MS else -SKIP_MS) else holdSeek(event, forward)
                             return true
@@ -1968,7 +1992,8 @@ class PlayerActivity : ComponentActivity() {
                         // Con el aviso "Siguiente episodio" en pantalla, OK lo empieza ya
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                             val ep = nextEp()
-                            if (nextUp.visibility == View.VISIBLE && ep != null) playEpisode(ep) else togglePlay()
+                            if (nextCard.shown && nextCard.creditsFocused) dismissNext()
+                            else if (nextCard.shown && ep != null) { autoEpisodes = 0; playEpisode(ep) } else togglePlay()
                             return true
                         }
                         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> { setControls(true); return true }
@@ -2052,20 +2077,22 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun showNext(text: String) {
-        nextUp.text = text
-        if (nextUp.visibility != View.VISIBLE) {
-            nextUp.alpha = 0f
-            nextUp.visibility = View.VISIBLE
-            nextUp.animate().alpha(1f).setDuration(200).start()
+        val ep = nextEp()
+        if (!nextCard.shown && ep != null) {
+            val sameSeason = ep.season == req.optInt("season")
+            val num = if (sameSeason) "E${ep.episode}" else "T${ep.season}:E${ep.episode}"
+            nextCard.resetLabel()
+            nextCard.show(ep.thumb.ifEmpty { null }, if (ep.title.isNotBlank()) "$num · ${ep.title}" else "Episodio ${ep.episode}" + if (sameSeason) "" else " · Temporada ${ep.season}")
         }
-        if (controls.visibility != View.VISIBLE || !controls.hasFocus()) nextUp.requestFocus()
+        nextCard.setPlayText(text)
+        if (controls.visibility != View.VISIBLE || !controls.hasFocus()) nextCard.focusPlay()
     }
 
     private fun dismissNext() {
         ui.removeCallbacks(countdownTick)
         countdown = 0
         nextDismissed = true
-        nextUp.visibility = View.GONE
+        nextCard.hide()
     }
 
     // Terminó el episodio: "Siguiente episodio en 5…" y empieza solo (OK, ya; atrás, sale)
@@ -2081,7 +2108,7 @@ class PlayerActivity : ComponentActivity() {
         ui.removeCallbacks(countdownTick)
         countdown = 0
         nextDismissed = false
-        nextUp.visibility = View.GONE
+        nextCard.hide()
         req.put("season", ep.season).put("episode", ep.episode).put("title", episodeLabel(ep))
         titleView.text = req.optString("title")
         updateNextButton()
@@ -2270,14 +2297,14 @@ class PlayerActivity : ComponentActivity() {
     // ---------- Audio y subtítulos recordados (los últimos elegidos a mano, para todo lo que se vea) ----------
 
     private fun saveAudio(f: Format) {
-        prefs.edit().putString("audioLang", f.language.orEmpty()).putString("audioName", trackName(f) ?: f.label.orEmpty()).apply()
+        saveTrackPrefs("audioLang" to f.language.orEmpty(), "audioName" to (trackName(f) ?: f.label.orEmpty()))
     }
 
     // Qué tanto se parece una pista a la recordada: 3 mismo nombre ("Español (Latinoamérica)"), 2 mismo código
     // de idioma, 1 mismo idioma (otra región), 0 nada o nunca se eligió
     private fun savedScore(f: Format, kind: String): Int {
-        val lang = prefs.getString("${kind}Lang", null) ?: return 0
-        val name = prefs.getString("${kind}Name", "").orEmpty()
+        val lang = trackPref("${kind}Lang") ?: return 0
+        val name = trackPref("${kind}Name", "").orEmpty()
         val fl = f.language.orEmpty()
         return when {
             name.isNotEmpty() && (trackName(f) ?: f.label.orEmpty()) == name -> 3
@@ -2288,19 +2315,19 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun subsOff() {
-        prefs.edit().putString("subs", "off").apply()
+        saveTrackPrefs("subs" to "off")
         player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
     }
 
     private fun subsOn(g: Tracks.Group, i: Int) {
         val f = g.getTrackFormat(i)
-        prefs.edit().putString("subs", "on").putString("subsLang", f.language.orEmpty()).putString("subsName", trackName(f) ?: f.label.orEmpty()).apply()
+        saveTrackPrefs("subs" to "on", "subsLang" to f.language.orEmpty(), "subsName" to (trackName(f) ?: f.label.orEmpty()))
         select(g, i)
     }
 
     // Subtítulos activados antes: los del mismo idioma en este video (si no los trae, como venga)
     private fun pickSubs(tracks: Tracks) {
-        if (subsPicked || prefs.getString("subs", null) != "on") return
+        if (subsPicked || trackPref("subs") != "on") return
         val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
         if (text.isEmpty()) return
         subsPicked = true
@@ -2475,7 +2502,7 @@ class PlayerActivity : ComponentActivity() {
         if (countdown > 0) {
             ui.removeCallbacks(countdownTick)
             countdown = 0
-            nextUp.text = "Siguiente episodio"
+            nextCard.setPlayText("Siguiente episodio"); nextCard.setFill(0f)
         }
         player?.let {
             if (it.currentPosition > 0) position = it.currentPosition

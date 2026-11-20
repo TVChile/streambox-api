@@ -29,6 +29,7 @@ import org.json.JSONObject
 // Consumo (REGLA 1): la portada sale de las filas ya bajadas (antes pedía una ficha al abrir: ahora 0); el inicio se
 // muestra al instante desde el equipo y solo se vuelve a pedir si el guardado tiene más de 5 min.
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     private val adapter = HomeAdapter(
         onCard = { type, id -> openDetail(type, id) },
         onHeroPlay = { c -> playHero(c) },
@@ -110,9 +111,12 @@ class MainActivity : ComponentActivity() {
         if (heroes.isNotEmpty()) list.add(RowModel("", emptyList(), heroes))
         val cw = ContinueWatching.load(this).map { cwCard(it) }
         if (cw.isNotEmpty()) list.add(RowModel("Continuar viendo", cw))
+        // «Mi lista» (1.9.231): lo guardado en el equipo para ver después
+        val mine = dev.tvchile.app.tv.MyList.load(this).map { i -> Card(i.id, i.type, i.title, null, i.poster, false, year = i.year) }
+        if (mine.isNotEmpty()) list.add(RowModel("Mi lista", mine))
         list.addAll(shown)
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: las filas quedan donde estaban
-        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + System.identityHashCode(home)
+        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + mine.joinToString(",") { it.id } + "|" + System.identityHashCode(home)
         if (key == shownKey) return
         shownKey = key
         adapter.submit(list)

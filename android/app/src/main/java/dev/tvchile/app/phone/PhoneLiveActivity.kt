@@ -46,6 +46,7 @@ import android.os.SystemClock
 // Consumo: un solo canal a la vez, directo del servidor del canal al equipo; 0 peticiones a la API por canal.
 @OptIn(UnstableApi::class)
 class PhoneLiveActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     private var all: List<Api.Channel> = emptyList()
     private var filter = "Todos"
     private var playing: Api.Channel? = null

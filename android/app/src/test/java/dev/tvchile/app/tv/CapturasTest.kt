@@ -110,6 +110,56 @@ class CapturasTest {
         guardar(a, name)
     }
 
+    // 1.9.231: fin de capítulo como Netflix (tarjeta del siguiente con el botón llenándose)
+    private fun capturaFin(name: String) {
+        fun bmp(u: String) = java.net.URL(u).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+        val frame = runCatching { bmp("https://episodes.metahub.space/tt0903747/1/2/w780.jpg") }.getOrNull()
+        val c = org.robolectric.Robolectric.buildActivity(Activity::class.java).setup()
+        val a = c.get(); actual = a
+        val root = android.widget.FrameLayout(a).also { a.setContentView(it) }
+        root.addView(android.widget.ImageView(a).apply { setImageBitmap(frame); scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }, -1, -1)
+        esperar(1)
+        val card = dev.tvchile.app.NextCard(a, root)
+        card.show("https://episodes.metahub.space/tt0903747/1/3/w780.jpg", "E3 · …Y la bolsa está en el río")
+        card.setFill(0.55f); card.focusPlay()
+        esperar(3)
+        guardar(a, name)
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvFinDeCapitulo() = capturaFin("tv-fin-capitulo")
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
+    @Test fun celFinDeCapitulo() = capturaFin("cel-fin-capitulo")
+
+    // 1.9.231: letra «Muy grande» en la ficha, la guía de En vivo y el celular; «Mi lista» en el inicio
+    private fun letra(i: Int) = ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putInt("textSize", i).commit()
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvFichaLetraMuyGrande() { letra(2); try { guardar(abrir(DetailActivity::class.java, ficha("series", "tt0903747")), "tv-ficha-letra-muy-grande") } finally { letra(0) } }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoLetraMuyGrande() {
+        letra(2)
+        try {
+            ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+            val a = abrir(LiveActivity::class.java, seg = 3)
+            a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MENU)); a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MENU))
+            esperar(3)
+            guardar(a, "tv-envivo-letra-muy-grande")
+        } finally { letra(0) }
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celFichaLetraMuyGrande() { letra(2); try { guardar(abrir(PhoneDetailActivity::class.java, ficha("movie", "tt22084616")), "cel-ficha-letra-muy-grande") } finally { letra(0) } }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvInicioMiLista() {
+        kotlinx.coroutines.runBlocking {
+            Api.home(20, ctx).flatMap { it.items }.take(3).forEach { MyList.toggle(ctx, it) }
+        }
+        val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true))
+        fun tecla(k: Int) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k)); a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k)); esperar(1) }
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        esperar(2)
+        guardar(a, "tv-inicio-mi-lista")
+        ctx.getSharedPreferences("mylist", Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvReproductorPausa() = capturaPausa("tv-reproductor-pausa")
 

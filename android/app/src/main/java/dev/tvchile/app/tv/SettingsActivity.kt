@@ -53,8 +53,29 @@ class SettingsActivity : FragmentActivity() {
         cats = buildCategories()
         setContentView(buildLayout())
         TvSidebar.attach(this, TvSidebar.Section.SETTINGS)
-        showCategory(0)
-        catList.getChildAt(0).requestFocus()
+        // 1.9.231: al rearmarse (cambió el tamaño de letra) vuelve a la misma opción
+        val cat = savedInstanceState?.getInt("cat", -1) ?: -1
+        val opt = savedInstanceState?.getInt("opt", -1) ?: -1
+        if (cat in cats.indices) {
+            showCategory(cat, force = true)
+            (optList.getChildAt(opt) ?: catList.getChildAt(cat)).requestFocus()
+        } else {
+            showCategory(0)
+            catList.getChildAt(0).requestFocus()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("cat", catIndex)
+        val f = window.decorView.findFocus()
+        outState.putInt("opt", (0 until optList.childCount).firstOrNull { optList.getChildAt(it) === f || (f != null && isAncestor(optList.getChildAt(it), f)) } ?: -1)
+    }
+
+    private fun isAncestor(p: View, v: View): Boolean {
+        var x: android.view.ViewParent? = v.parent
+        while (x != null) { if (x === p) return true; x = x.parent }
+        return false
     }
 
     override fun onResume() {
@@ -98,6 +119,10 @@ class SettingsActivity : FragmentActivity() {
             Option("¿En qué dispositivo estás?", "Elige TV o celular: la app cambia a la pantalla que corresponde.",
                 value = { if (Device.mode(this) == "phone") "Celular o tablet ›" else "TV ›" },
                 action = { Device.showPicker(this) }),
+            // 1.9.231 (pedido del usuario: la usa gente mayor)
+            Option("Tamaño de letra", "Agranda las letras de toda la app. Se ve al instante.",
+                values = { dev.tvchile.app.TextSize.NAMES }, current = { dev.tvchile.app.TextSize.get(this) },
+                choose = { i -> if (i != dev.tvchile.app.TextSize.get(this)) { dev.tvchile.app.TextSize.set(this, i); window.decorView.post { recreate() } } }),
         )),
         Category("Imagen y reproductor", listOf(
             Option("Modo liviano para TV lenta",

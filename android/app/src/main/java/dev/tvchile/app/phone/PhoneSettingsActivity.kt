@@ -1,6 +1,7 @@
 package dev.tvchile.app.phone
 
 import dev.tvchile.app.NvDialog
+import dev.tvchile.app.TextSize
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -24,6 +25,7 @@ import dev.tvchile.app.Updater
 // Las opciones con varios valores se eligen en una lista; las acciones se hacen al tocar. Modo prueba: tocar 7 veces
 // «Versión instalada» (igual que en la TV). 0 peticiones (salvo «Buscar actualizaciones», 1 a Pages).
 class PhoneSettingsActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     private class Row(val label: String, val help: String, val value: () -> String, val onTap: () -> Unit)
     private class Section(val title: String, val rows: List<Row>)
 
@@ -58,6 +60,12 @@ class PhoneSettingsActivity : ComponentActivity() {
         Section("Dispositivo", listOf(
             Row("¿En qué dispositivo estás?", "La app cambia a la pantalla de TV o de celular.",
                 { if (Device.mode(this) == "tv") "TV" else "Celular o tablet" }) { Device.showPicker(this) },
+            // 1.9.231 (pedido del usuario: la usa gente mayor)
+            Row("Tamaño de letra", "Agranda las letras de toda la app.", { TextSize.NAMES[TextSize.get(this)] }) {
+                choose("Tamaño de letra", TextSize.NAMES, TextSize.get(this)) { i ->
+                    if (i != TextSize.get(this)) { TextSize.set(this, i); window.decorView.post { recreate() } }
+                }
+            },
         )),
         Section("Actualizaciones", listOf(
             Row("Versión instalada", "La versión de la app en este equipo.",
