@@ -435,7 +435,7 @@ function renderEditImgs() {
       } catch (e) { say($('#eSaveMsg'), e.message, false); }
     };
     el.querySelector('[data-a="orig"]')?.addEventListener('click', () => { eVal[kind] = ''; renderEditImgs(); });
-    el.querySelectorAll('.choices img').forEach((im) => { im.onclick = () => { eVal[kind] = im.dataset.u; renderEditImgs(); }; // siempre se guarda (aunque sea la de la ficha: la búsqueda de la app usa otra) });
+    el.querySelectorAll('.choices img').forEach((im) => { im.onclick = () => { eVal[kind] = im.dataset.u; renderEditImgs(); }; /* siempre se guarda (aunque sea la de la ficha: la búsqueda de la app usa otra) */ });
     box.append(el);
   }
 }
