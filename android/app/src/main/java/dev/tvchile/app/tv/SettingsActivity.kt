@@ -176,6 +176,11 @@ class SettingsActivity : FragmentActivity() {
                 values = { listOf("No", "Sí") },
                 current = { if (player.getBoolean("showDownload", false)) 1 else 0 },
                 choose = { i -> player.edit().putBoolean("showDownload", i == 1).apply() }),
+            // 1.9.233 (pedido del usuario: «cambiar de Mi fuente a Nuve+ y viceversa» dentro del reproductor)
+            Option("Elegir fuente en el reproductor",
+                "Muestra el botón «Fuente» en el reproductor de películas y series: lista las fuentes que tiene ese título (Mi fuente, Nuve+…) y cambia a la elegida en el mismo minuto.",
+                values = { listOf("No", "Sí") }, current = { if (player.getBoolean("pickSource", false)) 1 else 0 },
+                choose = { i -> player.edit().putBoolean("pickSource", i == 1).apply() }),
             Option("Monitor de recursos",
                 "Un recuadro en En vivo con la memoria, el procesador, los hilos, las imágenes botadas y cuánto tardó en partir cada canal.",
                 values = { listOf("No", "Sí") }, current = { if (LiveMonitor.on(this)) 1 else 0 },

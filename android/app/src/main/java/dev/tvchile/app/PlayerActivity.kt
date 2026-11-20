@@ -147,6 +147,10 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var titleView: TextView
     private lateinit var nextButton: TextView
     private lateinit var downloadButton: TextView
+    // 1.9.233 (modo prueba, pedido del usuario: «poder cambiar de Mi fuente a Nuve+ y viceversa»): elegir la fuente
+    private lateinit var sourceButton: TextView
+    private val knownSources = LinkedHashMap<String, String>() // fuentes de este título/episodio: id → nombre
+    private var forcedSource: String? = null // la elegida a mano: el play se pide solo con ella
     private lateinit var nextUp: TextView
     private lateinit var nextCard: NextCard // 1.9.231: fin de capítulo como Netflix
 
@@ -355,6 +359,7 @@ class PlayerActivity : ComponentActivity() {
         titleView = findViewById(R.id.title)
         nextButton = findViewById(R.id.nextButton)
         downloadButton = findViewById(R.id.downloadButton)
+        sourceButton = findViewById(R.id.sourceButton)
         findViewById<View>(R.id.nextUp).visibility = View.GONE // el aviso viejo (antes de la 1.9.231)
         nextCard = NextCard(this, findViewById(R.id.root))
         nextUp = nextCard.play
@@ -456,7 +461,7 @@ class PlayerActivity : ComponentActivity() {
         }
         // Video ya preparado al abrir la ficha (Prep, 1.9.175): se usa directo, sin esperar a la API ni a las fuentes.
         // Nunca es de Nuve+. Si falla, next() vuelve a empezar con la API desde la opción 0
-        if (attempt == 0 && !prepTried) {
+        if (attempt == 0 && !prepTried && forcedSource == null) {
             prepTried = true
             // Se tocó Reproducir mientras se preparaba: se espera esa preparación (no se hace otra igual desde cero)
             Prep.await(itemKey(), 10_000L)
@@ -503,7 +508,10 @@ class PlayerActivity : ComponentActivity() {
             tried.clear(); runs.clear(); total = 0; standby.clear()
             freshPass = false; apiSkipped = 0; pass1Sources.clear()
         }
-        val dis = (req.optString("disabled").split(',') + sessionSkip + (if (freshPass) pass1Sources.toList() else emptyList()))
+        // Fuente elegida a mano (modo prueba): todas las demás conocidas quedan fuera de este play
+        val forcedOff = forcedSource?.let { f -> knownSources.keys.filter { it != f } }.orEmpty()
+        if (forcedSource != null) sessionPrefer = forcedSource
+        val dis = (req.optString("disabled").split(',') + (if (forcedSource != null) forcedOff else sessionSkip) + (if (freshPass) pass1Sources.toList() else emptyList()))
             .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (freshPass) q.append("&fresh=1")
         if (dis.isNotEmpty()) q.append("&disabled=").append(URLEncoder.encode(dis.joinToString(","), "UTF-8"))
@@ -525,6 +533,7 @@ class PlayerActivity : ComponentActivity() {
             val j = JSONObject(body)
             if (code != 200) throw ApiError(code, j.optJSONObject("error")?.optString("code"), j.optJSONObject("error")?.optString("message") ?: "Error $code")
             j.optJSONArray("standby")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (e.optJSONObject("nuve") != null) standby[e.optInt("attempt")] = e } }
+            noteSources(j)
             // Qué fuentes entraron en esta pasada (para no repetirlas en la última) y cuántas saltó la API por memoria
             if (!freshPass) {
                 j.optString("sourceId").ifEmpty { null }?.let { pass1Sources.add(it) }
@@ -1481,6 +1490,53 @@ class PlayerActivity : ComponentActivity() {
         if (!extractFailed && !unsure) lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
     }
 
+    // ---------- Elegir la fuente a mano (modo prueba, 1.9.233) ----------
+
+    // Las fuentes que trae un play (la elegida, la carrera y las de respaldo de Nuve+)
+    private fun noteSources(j: JSONObject) {
+        fun add(o: JSONObject?) { val id = o?.optString("sourceId").orEmpty(); if (id.isNotEmpty() && !knownSources.containsKey(id)) knownSources[id] = o!!.optString("source").ifEmpty { id } }
+        add(j)
+        for (k in listOf("race", "standby")) j.optJSONArray(k)?.let { a -> for (i in 0 until a.length()) add(a.optJSONObject(i)) }
+    }
+
+    private fun pickSource() {
+        ui.removeCallbacks(hideControls)
+        lifecycleScope.launch {
+            // Si el video salió de un atajo (preparado o guardado) aún no se sabe qué fuentes hay: se pregunta una vez a la
+            // API (1 pedido; a Nuve+ no se le pide nada: solo vienen sus datos)
+            if (knownSources.size < 2) withContext(Dispatchers.IO) {
+                runCatching {
+                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1" + (if (Torrent.supported) "&pf=1" else "") +
+                        (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
+                    val (code, body) = httpGet(apiUrl("play") + q)
+                    if (code == 200) noteSources(JSONObject(body))
+                }
+            }
+            sourceId?.let { id -> if (!knownSources.containsKey(id)) knownSources[id] = source ?: id }
+            val ids = knownSources.keys.toList()
+            if (ids.isEmpty()) { Toast.makeText(this@PlayerActivity, "No se encontraron otras fuentes", Toast.LENGTH_SHORT).show(); return@launch }
+            val names = ids.map { id -> knownSources[id].orEmpty() + if (id == sourceId) "  · sonando" else "" }
+            NvDialog.build(this@PlayerActivity, "Fuente").options(names, ids.indexOf(sourceId).coerceAtLeast(0)) { i ->
+                if (ids[i] != sourceId) switchSource(ids[i])
+            }.button("Cerrar").show()
+        }
+    }
+
+    // Vuelve a abrir el video desde la fuente elegida, en el mismo minuto
+    private fun switchSource(id: String) {
+        forcedSource = id
+        player?.let { if (it.currentPosition > 0) position = it.currentPosition }
+        player?.release(); player = null; video.player = null
+        link = null; attempt = 0; alternatives = 0
+        sessionItem = null
+        prepTried = true; fromPrep = false
+        tried.clear(); runs.clear(); total = 0; standby.clear()
+        failed = false; extractFailed = false; unsure = false; apiRetries = 0; serverSwitches = 0
+        controls.visibility = View.GONE
+        showStatus(if (showSources) "Cambiando a ${knownSources[id] ?: id}…" else "")
+        load()
+    }
+
     // 1.9.191: qué fuente reprodujo este título y cuáles no lo tenían, para los DEMÁS equipos de la casa (la API lo
     // recuerda: el próximo play de cualquier equipo salta las que no lo tienen). 1 pedido por título/episodio visto
     private fun reportSeen(won: String?) {
@@ -1723,6 +1779,8 @@ class PlayerActivity : ComponentActivity() {
         findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS) }
         tracksButton.setOnClickListener { openPanel() }
         downloadButton.setOnClickListener { offerDownload() }
+        sourceButton.setOnClickListener { pickSource() }
+        sourceButton.visibility = if (!req.optBoolean("live") && req.has("path") && prefs.getBoolean("testMode", false) && prefs.getBoolean("pickSource", false)) View.VISIBLE else View.GONE
         // 1.9.210 (pedido del usuario 18-11): «Descargar» solo con Configuración → Modo prueba → «Mostrar Descargar»
         downloadButton.visibility = if (prefs.getBoolean("testMode", false) && prefs.getBoolean("showDownload", false)) View.VISIBLE else View.GONE
         nextButton.setOnClickListener { nextEp()?.let { playEpisode(it) } }
@@ -2119,6 +2177,7 @@ class PlayerActivity : ComponentActivity() {
         attempt = 0
         alternatives = 0
         sessionItem = null // otro episodio: memoria de fuentes y carrera de nuevo
+        knownSources.clear(); forcedSource = null
         prepTried = false; fromPrep = false; nextPrepped = false
         tried.clear(); runs.clear(); total = 0
         position = 0

@@ -85,6 +85,12 @@ class PhoneSettingsActivity : ComponentActivity() {
                     player.edit().putBoolean("showDownload", i == 1).apply()
                 }
             },
+            Row("Elegir fuente en el reproductor", "Botón «Fuente» en el reproductor: cambia entre las fuentes del título (Mi fuente, Nuve+…).",
+                { if (player.getBoolean("pickSource", false)) "Sí" else "No" }) {
+                choose("Elegir fuente en el reproductor", listOf("No", "Sí"), if (player.getBoolean("pickSource", false)) 1 else 0) { i ->
+                    player.edit().putBoolean("pickSource", i == 1).apply()
+                }
+            },
             Row("Mostrar fuentes y servidores", "Muestra de qué fuente sale el video y los avisos de «probando otro servidor».",
                 { if (player.getBoolean("showSources", false)) "Sí" else "No" }) {
                 choose("Mostrar fuentes y servidores", listOf("No", "Sí"), if (player.getBoolean("showSources", false)) 1 else 0) { i ->

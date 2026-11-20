@@ -267,6 +267,22 @@
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
+                <!-- Modo prueba (1.9.233): elegir la fuente del video (Mi fuente, Nuve+…) -->
+                <TextView
+                    android:id="@+id/sourceButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="12dp"
+                    android:background="@drawable/pill_bg"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="14dp"
+                    android:text="Fuente"
+                    android:textColor="#FFFFFF"
+                    android:textSize="15sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
                 <!-- Series: pasa al episodio siguiente (solo si hay uno) -->
                 <TextView
                     android:id="@+id/nextButton"
