@@ -628,15 +628,20 @@ async function loadUsage() {
     const u = await call('usage', { bucket: b.id });
     if (current !== b) return;
     const parts = [`${size(u.bytes)} usados en ${u.files} archivo${u.files === 1 ? '' : 's'} (${u.videos} video${u.videos === 1 ? '' : 's'})`];
-    if (u.partial) parts.push('el bucket es muy grande: la cuenta es de los primeros 40.000 archivos');
+    if (u.partial) parts.push('es muy grande: solo se contaron los primeros archivos');
     if (u.free) {
-      const pct = Math.min(100, (u.bytes / u.free) * 100);
       $('#usageBar').hidden = false;
-      $('#usageBar').classList.toggle('full', pct >= 90);
-      $('#usageBar > div').style.width = `${pct.toFixed(1)}%`;
       const name = u.kind === 'r2' ? 'Cloudflare R2' : 'Backblaze B2';
-      parts.push(u.bytes <= u.free
-        ? `quedan ${size(u.free - u.bytes)} de los ${size(u.free)} gratis de ${name}`
+      // Lo gratis es de la cuenta: si otros buckets son de la misma cuenta, la barra cuenta todo
+      const used = u.account ? u.account.bytes : u.bytes;
+      const pctAll = Math.min(100, (used / u.free) * 100);
+      $('#usageBar').classList.toggle('full', pctAll >= 90);
+      $('#usageBar > div').style.width = `${pctAll.toFixed(1)}%`;
+      if (u.account && u.account.buckets.length > 1) {
+        parts.push(`la cuenta (${u.account.buckets.join(', ')}) usa ${size(used)}`);
+      }
+      parts.push(used <= u.free
+        ? `quedan ${size(u.free - used)} de los ${size(u.free)} gratis de ${name}`
         : `pasaste los ${size(u.free)} gratis de ${name}: lo que sobra se cobra`);
     }
     $('#usageText').textContent = parts.join(' · ');
@@ -718,8 +723,10 @@ function prepare(file) {
   };
 }
 
+// Lo que se está subiendo ahora, por bucket: la API lo suma al revisar si cabe (aún no aparece al listar)
+const pendingUp = {};
 async function upload(file, el, meta, label) {
-  const b = current;
+  let b = current;
   const bar = el.querySelector('.meter > div');
   const msg = el.querySelector('.msg');
   const cancelBtn = el.querySelector('[data-a="run"] button');
@@ -734,7 +741,12 @@ async function upload(file, el, meta, label) {
   uploading++;
   try {
     say(msg, 'Preparando…');
-    job = await call('uploadStart', { bucket: b.id, name: file.name, size: file.size, type: file.type, folder: $('#upFolder').value });
+    say(msg, 'Revisando el espacio…');
+    job = await call('uploadStart', { bucket: b.id, name: file.name, size: file.size, type: file.type, folder: $('#upFolder').value, pending: pendingUp });
+    // Si no cabía, la API eligió otro bucket con espacio: todo sigue en ese
+    if (job.bucket !== b.id) b = state.buckets.find((x) => x.id === job.bucket) || { id: job.bucket, name: job.bucketName };
+    pendingUp[b.id] = (pendingUp[b.id] || 0) + file.size;
+    const where = job.moved ? ` (no cabía en ${job.moved}: va a ${b.name})` : '';
     const urls = new Map();
     const etags = [];
     const done = new Map(); // parte → bytes subidos
@@ -743,7 +755,7 @@ async function upload(file, el, meta, label) {
       const sent = [...done.values()].reduce((a, x) => a + x, 0);
       bar.style.width = `${((sent / file.size) * 100).toFixed(1)}%`;
       const secs = (Date.now() - started) / 1000;
-      say(msg, `${size(sent)} de ${size(file.size)} · ${secs > 2 ? speed(sent / secs) : ''}`);
+      say(msg, `${size(sent)} de ${size(file.size)} · ${secs > 2 ? speed(sent / secs) : ''}${where}`);
     };
     // Enlaces firmados de a 50 partes, a medida que hacen falta (valen 6 h)
     const urlOf = async (n) => {
@@ -808,7 +820,7 @@ async function upload(file, el, meta, label) {
       state.videos = state.videos.filter((v) => !(v.title_key === a.titleKey && v.bucket === b.id && v.path === r.path));
       state.videos.push({ title_key: a.titleKey, bucket: b.id, path: r.path, name: meta.title });
       renderBuckets();
-      say(msg, `Listo: subido y asignado a ${label}. Ya aparece en la app.`, true);
+      say(msg, `Listo: subido${job.moved ? ` a ${b.name}` : ''} y asignado a ${label}. Ya aparece en la app.`, true);
     } catch (e) {
       say(msg, `Subido, pero no se pudo asignar: ${e.message}\nAsígnalo a mano abajo, en la lista.`, false);
     }
@@ -830,6 +842,7 @@ async function upload(file, el, meta, label) {
     } else say(msg, `No se pudo subir: ${e.message}`, false);
   } finally {
     uploading--;
+    if (job && pendingUp[b.id]) pendingUp[b.id] = Math.max(0, pendingUp[b.id] - file.size);
   }
 }
 

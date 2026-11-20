@@ -258,6 +258,61 @@ async function bucketById(c, id) {
 
 const corsOrigins = (c) => (c.cfg.allowedOrigins.length ? c.cfg.allowedOrigins : ['*']);
 
+// ---------- Espacio por cuenta ----------
+// Lo gratis es por CUENTA, no por bucket (R2 y B2: 10 GB). Dos buckets de la misma cuenta comparten esos 10 GB:
+// R2 lleva la cuenta en el endpoint (<cuenta>.r2.cloudflarestorage.com); en B2 el Key ID de una clave de aplicación
+// es "00x" + la cuenta (12 letras) + 10 más, y la clave maestra es la cuenta misma
+const FREE = { r2: 10e9, b2: 10e9 };
+const MARGIN = 50e6; // se deja un poco libre
+function accountOf(b) {
+  if (b.kind === 'r2') return `r2:${String(b.host).split('.')[0]}`;
+  if (b.kind === 'b2') {
+    const k = String(b.keyId || '');
+    return `b2:${k.length === 25 ? k.slice(3, 15) : k}`;
+  }
+  return `s3:${b.host}:${b.keyId}`;
+}
+
+// Cuánto ocupa cada bucket. Lista los buckets pedidos a la vez (1 subpetición por cada 1000 archivos; el tope se
+// reparte para no pasar de ~40 en total). Solo al abrir un bucket o al empezar una subida
+async function sizes(list) {
+  const cap = Math.max(1, Math.floor(40 / Math.max(1, list.length)));
+  return Promise.all(
+    list.map(async (b) => {
+      let bytes = 0, files = 0, videos = 0, videoBytes = 0, token, pages = 0;
+      try {
+        do {
+          const r = await listObjects(b, { token });
+          for (const f of r.files) {
+            bytes += f.size;
+            files++;
+            if (VIDEO_EXT.test(f.path)) (videos++, (videoBytes += f.size));
+          }
+          token = r.next;
+        } while (token && ++pages < cap);
+      } catch (err) {
+        return { b, error: err.message, bytes: 0, files: 0, videos: 0, videoBytes: 0, partial: true };
+      }
+      return { b, bytes, files, videos, videoBytes, partial: Boolean(token) };
+    }),
+  );
+}
+
+// Cuentas con lo usado (más lo que se está subiendo ahora: `pending` = { idBucket: bytes }) y lo que queda libre
+function accountsOf(rows, pending = {}) {
+  const acc = new Map();
+  for (const r of rows) {
+    const key = accountOf(r.b);
+    const a = acc.get(key) || { key, kind: r.b.kind, bytes: 0, pending: 0, free: FREE[r.b.kind] ?? null, buckets: [] };
+    a.bytes += r.bytes;
+    a.pending += Math.max(0, Number(pending[r.b.id]) || 0);
+    a.buckets.push(r.b.name);
+    acc.set(key, a);
+  }
+  for (const a of acc.values()) a.left = a.free == null ? Infinity : a.free - a.bytes - a.pending;
+  return acc;
+}
+
 const actions = {
   // Buckets y videos asignados (la tabla es pequeña: solo lo que el usuario asigna a mano)
   async state(c) {
@@ -385,19 +440,17 @@ const actions = {
   // Cuánto ocupa el bucket: lo lista entero (1 subpetición por cada 1000 archivos, tope 40) y suma. Solo al abrirlo
   async usage(c, body) {
     const b = await bucketById(c, body.bucket);
-    let bytes = 0, files = 0, videos = 0, videoBytes = 0, token, pages = 0;
-    do {
-      const r = await listObjects(b, { token });
-      for (const f of r.files) {
-        bytes += f.size;
-        files++;
-        if (VIDEO_EXT.test(f.path)) (videos++, (videoBytes += f.size));
-      }
-      token = r.next;
-    } while (token && ++pages < 40);
-    // Lo gratis de cada servicio (para la barra): R2 y B2, 10 GB
-    const free = b.kind === 'r2' || b.kind === 'b2' ? 10e9 : null;
-    return { bytes, files, videos, videoBytes, partial: Boolean(token), free, kind: b.kind };
+    // Los demás buckets de la misma cuenta también cuentan (comparten lo gratis)
+    const same = (await buckets(c)).filter((x) => x.secret && accountOf(x) === accountOf(b));
+    const rows = await sizes(same);
+    const mine = rows.find((r) => r.b.id === b.id);
+    if (mine.error) throw new Error(mine.error);
+    const a = accountsOf(rows).get(accountOf(b));
+    return {
+      bytes: mine.bytes, files: mine.files, videos: mine.videos, videoBytes: mine.videoBytes,
+      partial: rows.some((r) => r.partial), free: a.free, kind: b.kind,
+      account: { bytes: a.bytes, buckets: a.buckets },
+    };
   },
 
   // Borra un archivo del bucket (1 subpetición). Si estaba asignado, se quita y sus títulos se vuelven a verificar
@@ -419,7 +472,7 @@ const actions = {
   // Abre la subida por partes. Vuelve a poner CORS (con PUT: los buckets agregados antes solo tenían GET/HEAD).
   // 2 subpeticiones; 0 lecturas y escrituras de D1 aparte de leer el bucket
   async uploadStart(c, body) {
-    const b = await bucketById(c, body.bucket);
+    let b = await bucketById(c, body.bucket);
     const name = String(body.name || '').split(/[\\/]/).pop().replace(/[\u0000-\u001f]/g, '').trim();
     if (!VIDEO_EXT.test(name)) throw new Error('Solo videos: .mkv, .mp4, .m4v, .webm, .mov, .avi, .ts o .m2ts');
     const folder = String(body.folder || '').replace(/\\/g, '/').split('/').map((x) => x.trim()).filter((x) => x && x !== '.' && x !== '..').join('/');
@@ -430,6 +483,24 @@ const actions = {
     // Partes de 32 MB o más (máximo 10.000 partes por archivo en S3)
     const partSize = Math.max(32 * 1024 * 1024, Math.ceil(size / 9000 / 1048576) * 1048576);
     const parts = Math.ceil(size / partSize);
+    // Si no cabe en la cuenta del bucket elegido, va solo a otro bucket que sí tenga espacio (pedido del usuario:
+    // sin preguntar). Se elige la cuenta con más espacio libre; buckets sin límite conocido (otro S3) al final
+    const all = (await buckets(c)).filter((x) => x.secret);
+    const acc = accountsOf(await sizes(all), body.pending || {});
+    const fits = (x) => acc.get(accountOf(x)).left - MARGIN >= size;
+    let moved = null;
+    if (!fits(b)) {
+      const other = all
+        .filter((x) => x.id !== b.id && fits(x))
+        .sort((x, y) => (acc.get(accountOf(x)).left === Infinity) - (acc.get(accountOf(y)).left === Infinity)
+          || acc.get(accountOf(y)).left - acc.get(accountOf(x)).left)[0];
+      if (!other) {
+        const left = Math.max(0, ...[...acc.values()].map((a) => (a.left === Infinity ? 0 : a.left - MARGIN)));
+        throw new Error(`No cabe en ningún bucket: el video pesa ${(size / 1e9).toFixed(2)} GB y lo más libre que queda es ${(left / 1e9).toFixed(2)} GB. Agrega otro bucket o borra algo.`);
+      }
+      moved = b.name;
+      b = other;
+    }
     let cors = true;
     try {
       await setCors(b, corsOrigins(c));
@@ -437,7 +508,7 @@ const actions = {
       cors = err.message;
     }
     const uploadId = await createMultipart(b, key, String(body.type || '') || null);
-    return { key, uploadId, partSize, parts, cors };
+    return { key, uploadId, partSize, parts, cors, bucket: b.id, bucketName: b.name, moved };
   },
 
   // Enlaces firmados de las partes (hasta 50 por vez). 0 subpeticiones
