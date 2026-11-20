@@ -166,16 +166,24 @@ class PhoneDetailActivity : ComponentActivity() {
         val box = header.findViewById<LinearLayout>(R.id.actions); box.removeAllViews()
         box.isBaselineAligned = false // 1.9.231: con letra que se achica, los botones quedaban a distinta altura
         if (cw != null) {
-            if (series) first?.let { f -> pill("Desde el principio") { PlayLauncher.playEpisode(this, detail, f.season, f.episode) } }
-            else pill("Desde el inicio") { PlayLauncher.playMovie(this, detail) }
+            // 1.9.232 (pedido del usuario): «Reiniciar», como en la TV
+            if (series) first?.let { f -> pill("Reiniciar") { PlayLauncher.playEpisode(this, detail, f.season, f.episode) } }
+            else pill("Reiniciar") { PlayLauncher.playMovie(this, detail) }
         }
         detail.trailer?.let { url -> pill("Tráiler") { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_SHORT).show() } } }
-        // «Mi lista» (1.9.231)
-        pill(if (dev.tvchile.app.tv.MyList.has(this, detail.id)) "✓ Mi lista" else "+ Mi lista") {
-            val on = dev.tvchile.app.tv.MyList.toggle(this, dev.tvchile.app.tv.Api.Item(detail.id, detail.type, detail.title, detail.year, detail.poster))
-            Toast.makeText(this, if (on) "Agregado a Mi lista" else "Quitado de Mi lista", Toast.LENGTH_SHORT).show()
-            buildButtons()
-        }
+        // «Mi lista» (1.9.231; 1.9.232, pedido del usuario: siempre solo el ícono, + o ✓, como en la TV)
+        val inList = dev.tvchile.app.tv.MyList.has(this, detail.id)
+        box.addView(android.widget.ImageView(this).apply {
+            setImageResource(if (inList) R.drawable.ic_check else R.drawable.ic_add)
+            setBackgroundResource(R.drawable.pm_btn_gray); scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(12), dp(12), dp(12), dp(12)); contentDescription = "Mi lista"
+            isClickable = true; isFocusable = true
+            setOnClickListener {
+                val on = dev.tvchile.app.tv.MyList.toggle(this@PhoneDetailActivity, dev.tvchile.app.tv.Api.Item(detail.id, detail.type, detail.title, detail.year, detail.poster))
+                setImageResource(if (on) R.drawable.ic_check else R.drawable.ic_add)
+                Toast.makeText(this@PhoneDetailActivity, if (on) "Agregado a Mi lista" else "Quitado de Mi lista", Toast.LENGTH_SHORT).show()
+            }
+        }, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(10) }) // termina donde el botón de arriba
         box.visibility = if (box.childCount == 0) View.GONE else View.VISIBLE
     }
 

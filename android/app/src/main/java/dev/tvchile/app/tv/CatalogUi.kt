@@ -129,7 +129,15 @@ object CatalogUi {
         d.age?.let { box(it) }
         if (d.type == "series") { val n = d.seasons.size; if (n > 0) plain(if (n == 1) "1 temporada" else "$n temporadas") }
         else d.runtime?.let { plain(runtime(it)) }
-        d.rating?.let { box("IMDb ${"%.1f".format(it)}", fill = 0xFFF5C518.toInt(), ink = 0xFF000000.toInt(), stroke = 0, grow = 1.12f) }
+        // 1.9.232 (pedido del usuario: «la tipografía de IMDb del celular está genial, ponla igual en la TV»): la etiqueta
+        // amarilla «IMDb» del celular (letra angosta y gruesa) y la nota al lado en blanco y negrita
+        d.rating?.let {
+            gap(); val a = out.length; out.append("IMDb")
+            out.setSpan(ImdbBadgeSpan(), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val b = out.length; out.append("\u2009\u2009${"%.1f".format(it)}")
+            out.setSpan(ForegroundColorSpan(0xFFFFFFFF.toInt()), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            out.setSpan(StyleSpan(Typeface.BOLD), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
         // Sin [LATINO] (pedido del usuario: todo en la app es en latino)
         return out
     }
