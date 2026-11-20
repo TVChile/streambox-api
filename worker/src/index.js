@@ -97,7 +97,7 @@ function dedupe(list) {
     return true;
   });
 }
-const showResults = (list) => dedupe(list).map(({ _names, ...r }) => r);
+const showResults = (list) => dedupe(list).map(({ _names, _es, ...r }) => r);
 // Búsqueda con los nombres y pósters cambiados en /mifuente (edits.js)
 const editedResults = (c, list) => withEdits(c, showResults(list));
 
@@ -325,8 +325,12 @@ async function route(req, c) {
       if (!needsLive && !va.length) return index;
       const seen = new Set(index.map(k));
       const extra = [...live, ...va].filter((r) => !seen.has(k(r)) && seen.add(k(r)));
+      // 20-11: el nombre en latino de TMDB (si llegó) también para lo que el índice tenía en inglés («Home Alone» →
+      // «Mi pobre angelito»); así se ordena y se muestra con el nombre que se buscó
+      const es = new Map(live.filter((r) => r._es).map((r) => [k(r), r.title]));
+      const named = (r) => (es.has(k(r)) && es.get(k(r)) !== r.title ? { ...r, title: es.get(k(r)), _names: `${r._names || ''} | ${r.title}` } : r);
       // Todo lo que encontró videoapi.la va en la respuesta (no se corta en limit)
-      return rankByTitle([query, local.corrected], [...index, ...extra]).slice(0, limit + va.length);
+      return rankByTitle([query, local.corrected], [...index, ...extra].map(named)).slice(0, limit + va.length);
     };
     // stream=1 (la web): en la misma petición, primero lo del índice (al instante) y luego, en otra línea, lo
     // de la búsqueda en vivo. Sin stream=1 (apps): todo junto en un JSON, como siempre.

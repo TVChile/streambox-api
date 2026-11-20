@@ -24,19 +24,24 @@ const CHECK_TOP = 6; // resultados de Cinemeta que se consideran por búsqueda
 const MAX_VERIFY = 8; // títulos sin verificar que se verifican por grupo (fuentes, TMDB, Cinemeta), 4 llamadas cada uno
 export const VERIFY_WAIT_MS = 5000; // lo que no se confirma en este tiempo no se muestra en esta búsqueda
 const TMDB_TOP = 4;
+const TMDB_MAX = 10; // con los que se parecen de verdad (sagas)
 
 // TMDB en latino → títulos con id de IMDb (1 búsqueda + 1 consulta de ids por resultado, en paralelo)
 async function tmdbSearch(c, text, types) {
   if (!c.cfg.tmdbKey) return [];
   const data = await tmdbGet(c, '/search/multi', { query: text, language: c.cfg.tmdbLang, include_adult: 'false' });
   const kinds = { movie: 'movie', tv: 'series' };
-  const top = (data?.results || []).filter((r) => types.includes(kinds[r.media_type])).slice(0, TMDB_TOP);
+  // 20-11 (el usuario: buscando «mi pobre angelito» no salían todas): los 4 primeros y, además, los que se parecen de
+  // verdad a lo buscado (una saga entera), hasta 10. 1 subpetición de ids por resultado
+  const score = bestScorer(text);
+  const all = (data?.results || []).filter((r) => types.includes(kinds[r.media_type]));
+  const top = all.filter((r, i) => i < TMDB_TOP || score(r.title || r.name || '') >= 60 || score(r.original_title || r.original_name || '') >= 60).slice(0, TMDB_MAX);
   const items = await Promise.all(
     top.map(async (r) => {
       const ids = await tmdbGet(c, `/${r.media_type}/${r.id}/external_ids`, {});
       if (!/^tt\d+$/.test(ids?.imdb_id || '')) return null;
       const year = Number(String(r.release_date || r.first_air_date || '').slice(0, 4)) || null;
-      return { id: ids.imdb_id, type: kinds[r.media_type], title: r.title || r.name, year, poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : null };
+      return { id: ids.imdb_id, type: kinds[r.media_type], title: r.title || r.name, _es: true, year, poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : null };
     }),
   );
   return items.filter(Boolean);
@@ -100,7 +105,7 @@ export async function liveSearch(c, q, type) {
   };
   const groups = await Promise.all([
     capped(settled(fromSources)).then(accept),
-    capped(within(tmdbSearch(c, text, types))).then((l) => accept(l.slice(0, TMDB_TOP))),
+    capped(within(tmdbSearch(c, text, types))).then((l) => accept(l)),
     capped(settled(types.map((t) => within(cinemetaPage(c, t, 'top', 0, `search=${term}`))))).then((l) => accept(l.slice(0, CHECK_TOP))),
   ]);
   const items = groups.flat().map(({ trusted, ...i }) => i);
@@ -166,7 +171,11 @@ export function rankByTitle(q, items) {
     }
     top.saga = true;
   }
+  // 20-11: si hay títulos que de verdad se parecen, se quitan los que casi no tienen nada que ver («solo en casa»
+  // traía El laberinto del fauno y Biutiful por la palabra «casa» en otros datos)
+  const strong = top && top.s >= 60;
   return scored
+    .filter((x) => !strong || x.saga || x.s >= 30)
     .sort((a, b) => b.s - a.s || (a.saga && b.saga ? (a.it.year || 9999) - (b.it.year || 9999) : 0) || a.i - b.i)
     .map((x) => x.it);
 }
