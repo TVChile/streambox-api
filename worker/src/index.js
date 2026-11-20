@@ -226,8 +226,14 @@ async function route(req, c) {
       return json({ items, crashes });
     }
     const cur = (await c.cache.get(key).catch(() => null))?.value || [];
-    const item = { at: new Date().toISOString(), src: String(q.get('src') || '').slice(0, 30), msg: String(q.get('msg') || '').slice(0, q.get('src') === 'cierre' ? 1500 : 300), v: String(q.get('v') || '').slice(0, 20) };
-    if (item.src) await c.cache.set(key, [item, ...cur].slice(0, 30), 7 * 24 * 3600 * 1000);
+    // Cierre con reporte completo (1.9.230, pedido del usuario: «que se envíe a la nube el problema con log y todo»):
+    // llega por POST (error entero, pantallas, equipo, memoria y el registro de la app); se guardan los últimos 20
+    const body = crash && req.method === 'POST' ? await req.text().catch(() => '') : '';
+    let report = null;
+    if (body) { try { report = JSON.parse(body.slice(0, 60000)); } catch { report = { raw: body.slice(0, 60000) }; } }
+    const msg = String(report?.error || q.get('msg') || '').slice(0, crash ? 1500 : 300);
+    const item = { at: new Date().toISOString(), src: String(q.get('src') || '').slice(0, 30), msg, v: String(q.get('v') || report?.version || '').slice(0, 20), ...(report ? { report } : {}) };
+    if (item.src) await c.cache.set(key, [item, ...cur].slice(0, crash ? 20 : 30), (crash ? 30 : 7) * 24 * 3600 * 1000);
     return json({ ok: true });
   }
 

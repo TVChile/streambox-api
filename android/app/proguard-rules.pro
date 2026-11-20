@@ -16,3 +16,8 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.conscrypt.**
+
+# 1.9.230 (registro de cierres): en los errores, las clases y funciones de la app con su nombre real y la línea del
+# archivo (antes salía «e1.d» u «o.a» y costaba encontrar la causa). La app se sigue achicando igual
+-keepattributes SourceFile,LineNumberTable
+-keepnames class dev.tvchile.app.** { *; }
