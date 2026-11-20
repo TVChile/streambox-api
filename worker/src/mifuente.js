@@ -17,7 +17,7 @@
 import { addTitles, cinemetaPage, getDetails } from './catalog.js';
 import { describe } from './streams.js';
 import { isIptv, lightCheck } from './health.js';
-import { setPlayable } from './verify.js';
+import { setPlayable, TRUSTED } from './verify.js';
 import { abortMultipart, completeMultipart, createMultipart, deleteObject, listObjects, parseEndpoint, presignGet, presignParts, setCors } from './s3.js';
 import { editActions } from './edits.js';
 
@@ -241,7 +241,7 @@ async function recheck(c, keys) {
   if (!titles.length) return;
   await c.db.batch(titles.map((t) => {
     const [type, id] = t.split(':');
-    return c.db.prepare('UPDATE titles SET checked = 0 WHERE type = ? AND id = ? AND checked < ?').bind(type, id, TRUSTED_FROM);
+    return c.db.prepare('UPDATE titles SET checked = 0 WHERE type = ? AND id = ? AND checked < ?').bind(type, id, TRUSTED); // los de confianza (Nuve+) no se vuelven a revisar
   }));
 }
 
