@@ -80,9 +80,38 @@ object LiveImages {
     // Imagen de arriba (y de la franja) del canal: la del programa en curso o, si no, la de fondo del canal
     fun artOf(ch: Api.Channel): String? = Epg.slotFor(ch)?.now?.image ?: ch.image
 
+    // 1.9.235 (TV box lentos): lo que se precarga SOLO al disco (logo de la franja, imagen de la franja) se anota en el
+    // equipo una vez que quedó guardado. Antes, en cada apertura, Glide volvía a leer y decodificar esas ~170 imágenes
+    // del disco (para tirarlas: no van a la memoria) justo cuando el canal recién arranca. Ahora solo las que faltan.
+    // Si Glide llegara a borrar alguna de su disco, al mostrarla se baja de nuevo como siempre
+    private var marks: android.content.SharedPreferences? = null
+    private val marked = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val pendingMarks = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    private fun marksOf(c: Context): android.content.SharedPreferences =
+        marks ?: c.applicationContext.getSharedPreferences("imgdisk", Context.MODE_PRIVATE).also { p ->
+            marks = p
+            // Las de más de 3 días se olvidan (las imágenes de la guía cambian; los logos se vuelven a anotar)
+            val now = System.currentTimeMillis(); val e = p.edit(); var drop = false
+            for ((k, v) in p.all) { if ((v as? Long)?.let { now - it < 3L * 24 * 3600_000 } == true) marked.add(k) else { e.remove(k); drop = true } }
+            if (drop) e.apply()
+        }
+    private val saveMarks = Runnable {
+        val list = synchronized(pendingMarks) { pendingMarks.toList().also { pendingMarks.clear() } }
+        if (list.isNotEmpty()) marks?.edit()?.apply { val now = System.currentTimeMillis(); list.forEach { putLong(it, now) } }?.apply()
+    }
+    private val mainH = android.os.Handler(android.os.Looper.getMainLooper())
+    private fun markWhenSaved(key: String) = object : com.bumptech.glide.request.RequestListener<Drawable> {
+        override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<Drawable>, isFirstResource: Boolean) = false
+        override fun onResourceReady(resource: Drawable, model: Any, target: com.bumptech.glide.request.target.Target<Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
+            if (marked.add(key)) { pendingMarks.add(key); mainH.removeCallbacks(saveMarks); mainH.postDelayed(saveMarks, 3000) }
+            return false
+        }
+    }
+
     // Logos de todos los canales, con las recetas de la TV o del celular
     fun preloadLogos(c: Context, channels: List<Api.Channel>, tv: Boolean, recSize: Int = 0) {
         val rm = Glide.with(c.applicationContext)
+        marksOf(c)
         for (ch in channels) {
             if (ch.logo == null) continue
             // Los de la lista van a la memoria (se ven todos al recorrer la guía); los demás tamaños, listos en el
@@ -92,7 +121,8 @@ object LiveImages {
                 // solo el de la lista y el de la franja (antes también el del recuadro de arriba y el de los recientes:
                 // 4 tamaños × 86 canales al abrir); esos dos se sacan del disco de Glide al usarlos
                 rowLogo(rm, c, ch).priority(LOW).preload()
-                zapLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).preload()
+                val k = "z" + c.dp(92) + ":" + (LogoMirror.of(ch.logo!!) ?: ch.logo) + (if (ch.logoFlat) "|f" else "")
+                if (k !in marked) zapLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).preload()
             } else phoneLogo(rm, c, ch).priority(LOW).preload()
         }
     }
@@ -102,11 +132,14 @@ object LiveImages {
     private val done = java.util.Collections.synchronizedSet(HashSet<String>())
     fun preloadArt(c: Context, channels: List<Api.Channel>) {
         val rm = Glide.with(c.applicationContext)
+        marksOf(c)
         for (ch in channels) {
             val u = artOf(ch) ?: continue
             if (!done.add(u)) continue
+            val k = "a" + c.dp(196) + ":" + u
+            if (k in marked) continue // ya está en el disco (1.9.235)
             // Solo al disco (son grandes: en memoria desplazarían a los logos); al mostrarlas salen del equipo, sin red
-            zapArt(rm, c, u).skipMemoryCache(true).priority(LOW).preload() // la del recuadro de arriba la tiene EpgArt (1.9.131)
+            zapArt(rm, c, u).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).preload() // la del recuadro de arriba la tiene EpgArt (1.9.131)
         }
     }
 }

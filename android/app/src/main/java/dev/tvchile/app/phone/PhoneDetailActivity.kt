@@ -78,6 +78,7 @@ class PhoneDetailActivity : ComponentActivity() {
         if (isDestroyed || isFinishing) return // 1.9.229: la ficha ya se cerró (la app se cerraba al pedirle una imagen)
         // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
         Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
+            .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL) // 1.9.235: queda ya achicado en el disco
             .transition(DrawableTransitionOptions.withCrossFade(250))
             .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
                 override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, isFirstResource: Boolean): Boolean {

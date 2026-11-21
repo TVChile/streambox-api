@@ -59,6 +59,7 @@ class TvActivity : FragmentActivity() {
             startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return
         }
         setContentView(R.layout.activity_tv)
+        window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         // Pase de NetMirror listo de fondo para las películas (1.9.180: antes se sacaba al abrir En vivo)
         dev.tvchile.app.NetMirror.init(this); dev.tvchile.app.NetMirror.warmUp()
         dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)

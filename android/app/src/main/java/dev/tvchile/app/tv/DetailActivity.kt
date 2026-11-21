@@ -64,6 +64,7 @@ class DetailActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_detail)
+        window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         // 1.9.221 (pedido del usuario con foto de Disney+): la ficha va SIN menú lateral, a pantalla completa; Atrás vuelve
         TvSidebar.fullscreen(this)
         roomy = resources.displayMetrics.heightPixels >= dp(620)

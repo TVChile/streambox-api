@@ -135,6 +135,7 @@ class LiveActivity : FragmentActivity() {
         // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_tv_live)
+        window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         heroArt = findViewById(R.id.heroArt); heroLogo = findViewById(R.id.heroLogo); heroIni = findViewById(R.id.heroIni)
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         fixHeroHeight()
@@ -197,7 +198,9 @@ class LiveActivity : FragmentActivity() {
             // sin logo (no estaba guardado o falló al abrir), se pone (1.9.177)
             WhiteLogos.preload(this@LiveActivity, all) { refreshLoadCard() }
             // logos de todos los canales e imágenes del recuadro de arriba: cuando el canal ya se ve (afterStart)
-            afterStart("logos") { LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO); prefetchHeroArt() }
+            // 1.9.235 (TV box lentos): los logos de la guía, 4 s más tarde (no en el mismo momento que las imágenes y las
+            // pantallas de carga, cuando el canal recién arranca); si se abre la guía antes, cada fila pide el suyo primero
+            afterStart("logos") { ui.postDelayed({ if (!isDestroyed) LiveImages.preloadLogos(this@LiveActivity, all, tv = true, recSize = REC_LOGO) }, 4000); prefetchHeroArt() }
             // Nombres de los servidores de los canales (~15) resueltos por adelantado (1.9.163): el primer canal de cada
             // servidor no espera la consulta de DNS. Solo DNS: 0 peticiones a los servidores de video
             // Pase de NetMirror (1.9.172): desde la 1.9.180 se saca al entrar al catálogo (TvActivity), no al abrir En vivo
@@ -882,7 +885,14 @@ class LiveActivity : FragmentActivity() {
 
     // ---------- Reserva: el canal marcado se carga en silencio para que OK lo muestre al instante ----------
     private var preloadPending: Api.Channel? = null
-    private val preloadRun = Runnable { preloadPending?.let { startStandby(it) } }
+    private val preloadRun = Runnable {
+        preloadPending?.let { ch ->
+            // Su pantalla de carga queda lista de fondo (1.9.235: ya no se preparan las de todos los canales)
+            loadExtra.remove(ch.id); loadExtra.add(ch.id); while (loadExtra.size > 8) loadExtra.remove(loadExtra.first())
+            prepareLoadCards()
+            startStandby(ch)
+        }
+    }
     private val standbyExpire = Runnable { dropStandby(); zapPreloadLater() }
 
     // ---------- Zapping (guía cerrada: arriba/abajo, CH+/CH−; 1.9.115, pedido del usuario) ----------
@@ -1176,10 +1186,14 @@ class LiveActivity : FragmentActivity() {
         val chans = all.toList(); if (chans.isEmpty()) return
         if (loadPrepJob?.isActive == true) { loadPrepAgain = true; return }
         val app = applicationContext
-        val sizes = chans.map { loadLogoSize(it) }
-        val near = nearIds(chans)
+        // 1.9.235 (TV box lentos): solo los vecinos del que suena (zapping), los recientes y los que se enfocaron en la
+        // guía. Antes se leían y oscurecían los fondos de los 86 canales en cada apertura (86 imágenes justo cuando el
+        // canal recién arranca); un canal lejano (número o guía) lo arma al momento, en el mismo cuadro (paintLoadArt)
+        val near = nearIds(chans) + loadExtra
+        val pick = chans.filter { it.id in near }
+        val sizes = pick.map { loadLogoSize(it) }
         loadPrepJob = lifecycleScope.launch(lowDispatcher) { // prioridad baja: el video primero (1.9.173)
-            val jobs = chans.mapIndexed { i, ch -> Triple(ch, loadArtUrls(ch).firstOrNull(), sizes[i]) }
+            val jobs = pick.mapIndexed { i, ch -> Triple(ch, loadArtUrls(ch).firstOrNull(), sizes[i]) }
             val sig = jobs.joinToString("|") { (ch, url, s) -> "${ch.id}:$url:${ch.whiteLogo}:${s.second}" }
             if (sig == loadSig) return@launch
             var complete = true // si alguna imagen aún no está en el equipo, la próxima vuelta lo vuelve a intentar
@@ -1187,12 +1201,13 @@ class LiveActivity : FragmentActivity() {
                 if (url != null && loadBlur.get(url) == null) EpgArt.tiny(url)?.let { loadBlur.put(url, blurDark(it)) } ?: run { complete = false }
                 // 1.9.234: el logo blanco solo de los vecinos del que suena (a donde se hace zapping): antes de los 86
                 // canales, ~16 MB en memoria; los demás se leen del equipo al mostrarlos (milisegundos)
-                if (ch.whiteLogo != null && ch.id in near) WhiteLogos.prepare(app, ch, size.first, size.second)
+                if (ch.whiteLogo != null) WhiteLogos.prepare(app, ch, size.first, size.second)
             }
             if (complete) loadSig = sig
         }.also { j -> j.invokeOnCompletion { ui.post { if (loadPrepAgain) { loadPrepAgain = false; prepareLoadCards() } } } }
     }
     private var loadPrepAgain = false
+    private val loadExtra = LinkedHashSet<Int>() // enfocados en la guía o los recientes (los últimos 8)
     private val lowDispatcher by lazy { LowPriority.single.asCoroutineDispatcher() }
 
     private fun stopLoadPulse() {
@@ -1423,6 +1438,7 @@ class LiveActivity : FragmentActivity() {
         if (all.isNotEmpty()) {
             val ids = nearIds(all, ch)
             WhiteLogos.prepareAsync(this, all.filter { it.id in ids && it.whiteLogo != null }.map { c -> loadLogoSize(c).let { (w, h) -> Triple(c, w, h) } })
+            if (heavyOk) prepareLoadCards() // fondos de carga de los nuevos vecinos (1.9.235)
         }
     }
 

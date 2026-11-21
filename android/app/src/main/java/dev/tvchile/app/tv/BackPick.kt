@@ -64,8 +64,7 @@ object BackPick {
                     try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
                 }
                 // El grande queda bajado al disco ya achicado: al abrir la ficha sale al instante
-                if (win != base) runCatching { Glide.with(app).load(CatalogUi.sized(win)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).centerCrop()
-                    .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).preload() }
+                if (win != base) runCatching { CatalogUi.preloadBackUrl(app, win) } // 1.9.235: la misma receta que al mostrarlo
                 finish(win)
             } finally { finish(base ?: cands.firstOrNull()) }
         }

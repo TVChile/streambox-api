@@ -30,8 +30,10 @@ object CatalogUi {
     // procesador al abrirlo, para verse igual en la TV)
     fun sized(url: String?): String? = url?.replace("/t/p/original/", "/t/p/w1280/")
     // Los fondos se leen a 1280x720 (el equipo los estira): ~3,7 MB cada uno en vez de ~8 MB a 1920x1080
-    const val BACK_W = 1280
-    const val BACK_H = 720
+    // 1.9.235 (TV box lentos): en equipos de poca memoria (LiveLight.weakDevice) a 960x540: ~2 MB y la mitad de trabajo
+    // al leerlos y al hacer el fundido; detrás del degradado de la izquierda casi no se nota. Lo fija App.onCreate
+    @JvmStatic var BACK_W = 1280
+    @JvmStatic var BACK_H = 720
 
     // ---------- Fondo al instante (1.9.214, pedido del usuario: «que la imagen de background cargue al instante») ----
     // El último fondo que se vio en la portada del Catálogo queda a mano: al abrir esa ficha se pone en el mismo cuadro
@@ -50,8 +52,11 @@ object CatalogUi {
     }
 
     /** Deja bajado (al disco, ya del tamaño de la ficha) el fondo de un título: al abrirlo sale de ahí al instante. */
-    fun preloadBack(ctx: android.content.Context, id: String) {
-        val u = backdropOf(id) ?: return
+    fun preloadBack(ctx: android.content.Context, id: String) { preloadBackUrl(ctx, backdropOf(id) ?: return) }
+
+    /** Lo mismo con la dirección del fondo. SIEMPRE la misma receta que al mostrarlo (Crossfade, fichas): si no, la
+     *  versión ya achicada del disco no se usa y se decodifica una imagen grande de más (pasaba con BackPick hasta la 1.9.234). */
+    fun preloadBackUrl(ctx: android.content.Context, u: String) {
         Glide.with(ctx.applicationContext).load(sized(u)).override(BACK_W, BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
             .centerCrop().diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).preload(BACK_W, BACK_H)
     }
