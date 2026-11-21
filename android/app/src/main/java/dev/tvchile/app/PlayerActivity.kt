@@ -1172,6 +1172,27 @@ class PlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_READY && !framed) { window.decorView.removeCallbacks(check); window.decorView.postDelayed(check, 5000) }
             }
         })
+        // 21-11 (el usuario: «Hermanos de Sangre en la TV solo reproduce audio y se ve todo en negro»): si suena pero en
+        // 6 s no aparece NINGUNA imagen, es que el video no se puede mostrar en este equipo: primero sin túnel y, si sigue
+        // igual, otra fuente (o la pantalla de error); nunca quedarse en negro con sonido. No en En vivo ni en torrents
+        if (!req.optBoolean("live") && l.torrent == null) p.addListener(object : Player.Listener {
+            var framed = false
+            var retriedTunnel = false
+            val check = object : Runnable {
+                override fun run() {
+                    if (framed || player !== p || isFinishing) return
+                    if (!p.isPlaying || !p.currentTracks.containsType(C.TRACK_TYPE_VIDEO)) { window.decorView.postDelayed(this, 2000); return }
+                    if (dev.tvchile.app.tv.Tunnel.active(p) && !retriedTunnel) {
+                        retriedTunnel = true; dev.tvchile.app.tv.Tunnel.setFor(p, false); window.decorView.postDelayed(this, 6000); return
+                    }
+                    videoNotShown(p, "sin imagen en 6 s")
+                }
+            }
+            override fun onRenderedFirstFrame() { framed = true }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && !framed) { window.decorView.removeCallbacks(check); window.decorView.postDelayed(check, 6000) }
+            }
+        })
         p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onLoadCompleted(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData) {
                 if (data.dataType != C.DATA_TYPE_MEDIA) return
@@ -1240,6 +1261,7 @@ class PlayerActivity : ComponentActivity() {
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                checkVideo(p, tracks)
                 pickAudio(tracks)
                 pickSubs(tracks)
                 if (panel.visibility == View.VISIBLE) buildPanel()
@@ -1504,6 +1526,32 @@ class PlayerActivity : ComponentActivity() {
     // Se cortó. Sin red: se reintenta con espera creciente (nunca cambia de servidor ni da el título por caído).
     // Si ya se estaba viendo: el MISMO enlace en el mismo punto (hasta RECONNECTS veces) y, si sigue fallando
     // (el enlace venció), un enlace nuevo del MISMO servidor. Solo después, el siguiente servidor.
+    // ---------- Video que no se puede mostrar (21-11, «solo reproduce audio y se ve todo en negro») ----------
+    private var videoFailHandled: Link? = null
+
+    /** El video trae imagen, pero este equipo no sabe mostrarla (Dolby Vision perfil 5, AV1 sin decodificador…). */
+    private fun checkVideo(p: ExoPlayer, tracks: Tracks) {
+        if (req.optBoolean("live")) return
+        val groups = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        if (groups.isEmpty() || groups.any { g -> (0 until g.length).any { g.isTrackSupported(it) } }) return
+        videoNotShown(p, "video no compatible")
+    }
+
+    private fun videoNotShown(p: ExoPlayer, why: String) {
+        val l = link ?: return
+        if (videoFailHandled === l || player !== p) return
+        videoFailHandled = l
+        val fmt = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it) } }
+            .joinToString("; ") { f -> "${f.sampleMimeType ?: "?"} ${f.codecs ?: ""} ${f.width}x${f.height}".trim() }
+        val host = runCatching { URL(l.url).host }.getOrNull() ?: "?"
+        playErrors.add("$host: $why ($fmt)")
+        // Al registro siempre (aunque otra fuente lo arregle): así se sabe qué formatos no se ven en qué equipos
+        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "sin-imagen", "${itemKey()} ${source ?: ""} $host: $why · $fmt · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        if (p.currentPosition > 0) position = p.currentPosition
+        p.stop()
+        next() // otra fuente (o la pantalla de error si no queda ninguna)
+    }
+
     private fun onError(error: PlaybackException) {
         // 1.9.199: para el registro (si al final nada reproduce): qué fuente y qué error
         playErrors.add("${pendingSource ?: link?.let { runCatching { URL(it.url).host }.getOrNull() } ?: "?"}: ${error.errorCodeName} ${error.cause?.javaClass?.simpleName ?: ""} ${error.cause?.message?.take(60) ?: ""}".trim())
