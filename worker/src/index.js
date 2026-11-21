@@ -101,6 +101,10 @@ const showResults = (list) => dedupe(list).map(({ _names, _es, ...r }) => r);
 // Búsqueda con los nombres y pósters cambiados en /mifuente (edits.js)
 const editedResults = (c, list) => withEdits(c, showResults(list));
 
+const SEARCH_DONE_MS = 10 * 60 * 1000; // búsquedas completas recordadas en la instancia
+const VA_QUICK_MS = 500; // espera a videoapi.la cuando el índice ya encontró bien lo buscado
+const searchDone = new Map();
+const normalizeQ = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
 const SEARCH_WAIT_MS = 3000; // lo más que espera la 2.ª parte de una búsqueda (búsqueda en vivo, videoapi.la)
 
 async function route(req, c) {
@@ -294,6 +298,23 @@ async function route(req, c) {
     const type = { movies: 'movie', movie: 'movie', series: 'series' }[q.get('type')] || undefined;
     const limit = Math.min(100, Number(q.get('limit')) || 30);
     const query = q.get('q') || '';
+    // 21-11 (pedido del usuario: «arregla full la rapidez»): la búsqueda completa de lo mismo se recuerda 10 min en la
+    // instancia: repetirla (otro equipo, volver a escribir lo mismo) responde al instante, sin consultas
+    const memoKey = `${type || ''}|${limit}|${normalizeQ(query)}|${disabled ? [...disabled].sort().join(',') : ''}`;
+    const memoHit = searchDone.get(memoKey);
+    if (memoHit && Date.now() - memoHit.at < SEARCH_DONE_MS) {
+      // REGLA 2: lo que un play dio por caído desde entonces no sale (misma lectura de estados que una búsqueda normal;
+      // lo de videoapi.la no está en titles y va como vino)
+      const st = c.cfg.onlyPlayable ? await statuses(c, memoHit.results.filter((r) => !String(r.id).startsWith('va'))) : null;
+      const alive = st ? memoHit.results.filter((r) => String(r.id).startsWith('va') || st.get(`${r.type}:${r.id}`)?.ok === 1) : memoHit.results;
+      const results = await editedResults(c, alive);
+      if (q.get('stream') === '1') {
+        return new Response(`${JSON.stringify({ query, corrected: memoHit.corrected, results, more: false })}\n`, {
+          headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
+        });
+      }
+      return json({ query, corrected: memoHit.corrected, results }, 200, 300);
+    }
     const found = { ...(await search(c, query, { type, limit })) }; // copia: el resultado vive en la memoria del buscador
     // Solo lo que se puede reproducir (verify.js): lo ya verificado sale al instante; lo que nunca se verificó
     // se verifica ahora (en paralelo) y se agrega solo si funciona
@@ -322,18 +343,21 @@ async function route(req, c) {
     const complete = async () => {
       // Tope de espera para la 2.ª parte: lo que tarde más sigue en segundo plano y queda guardado (índice,
       // memoria), así la misma búsqueda lo trae al instante la próxima vez
-      const upTo = (p, empty) => {
+      let late = false; // algo no alcanzó a llegar: no se recuerda la respuesta (está incompleta)
+      const upTo = (p, empty, ms = waitMs) => {
         c.ctx.waitUntil(Promise.resolve(p).catch(() => {}));
-        return Promise.race([p, new Promise((r) => setTimeout(() => r(empty), waitMs))]);
+        return Promise.race([p, new Promise((r) => setTimeout(() => ((late = true), r(empty)), ms))]);
       };
+      // Si el índice ya encontró bien lo buscado, videoapi.la (su catálogo no está en el índice) no hace esperar más de
+      // VA_QUICK_MS: lo que traiga después queda en su memoria para la próxima vez (21-11, «arregla full la rapidez»)
       const [verified, live, va] = await Promise.all([
         verifyMany(c, pending, { batch: 2, waitMs: waitMs, checkMs: QUICK_CHECK_MS }),
         needsLive ? upTo(liveSearch(c, query, type).catch(() => []), []) : [],
-        upTo(vaP, []),
+        upTo(vaP, [], needsLive || pending.length ? waitMs : Math.min(waitMs, VA_QUICK_MS)),
       ]);
       // Lo del índice en su orden (ya pondera la popularidad), con lo recién verificado en su lugar
       const index = only ? found.results.filter((r) => okAndVisible(r) || verified.get(k(r)) === 1) : found.results;
-      if (!needsLive && !va.length) return index;
+      if (!needsLive && !va.length) return remember(index);
       const seen = new Set(index.map(k));
       const extra = [...live, ...va].filter((r) => !seen.has(k(r)) && seen.add(k(r)));
       // 20-11: el nombre en latino de TMDB (si llegó) también para lo que el índice tenía en inglés («Home Alone» →
@@ -341,7 +365,14 @@ async function route(req, c) {
       const es = new Map(live.filter((r) => r._es).map((r) => [k(r), r.title]));
       const named = (r) => (es.has(k(r)) && es.get(k(r)) !== r.title ? { ...r, title: es.get(k(r)), _names: `${r._names || ''} | ${r.title}` } : r);
       // Todo lo que encontró videoapi.la va en la respuesta (no se corta en limit)
-      return rankByTitle([query, local.corrected], [...index, ...extra].map(named), { keepAll: !!found.topical }).slice(0, limit + va.length);
+      return remember(rankByTitle([query, local.corrected], [...index, ...extra].map(named), { keepAll: !!found.topical }).slice(0, limit + va.length));
+      function remember(results) {
+        if (!late) {
+          if (searchDone.size >= 300) searchDone.delete(searchDone.keys().next().value);
+          searchDone.set(memoKey, { at: Date.now(), results, corrected: local.corrected });
+        }
+        return results;
+      }
     };
     // stream=1 (la web): en la misma petición, primero lo del índice (al instante) y luego, en otra línea, lo
     // de la búsqueda en vivo. Sin stream=1 (apps): todo junto en un JSON, como siempre.
