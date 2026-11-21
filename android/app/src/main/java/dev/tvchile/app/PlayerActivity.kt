@@ -208,6 +208,36 @@ class PlayerActivity : ComponentActivity() {
     private var netFails = 0 // fallos seguidos por red (no son culpa del enlace: nunca cambian de servidor ni lo dan por caído)
     private var failed = false // quedó el aviso de error: OK/play vuelve a intentar
     private var extractFailed = false // no se pudo sacar el enlace de videoapi.la (red): no es motivo para darlo por caído
+    // 1.9.264 (el usuario: «sigue pegándose, no bajes la calidad»): cada 30 s, mientras se ve con AV1 por software, va
+    // al reporte de tiempos cuántas imágenes se mostraron, se botaron y cuántas veces saltó hasta la próxima imagen
+    // completa (el equipo no alcanzó), con el procesador del equipo: así se sabe cuánto le falta. ≤ 1 envío cada 3 min
+    @Volatile private var videoDecoder: String? = null
+    private var decStats: IntArray? = null
+    private val decReport: Runnable = Runnable {
+        val p = player ?: return@Runnable
+        val name = videoDecoder ?: return@Runnable
+        if (!name.contains("dav1d", true)) return@Runnable
+        val c = p.videoDecoderCounters
+        if (c != null) {
+            c.ensureUpdated()
+            val now = intArrayOf(c.renderedOutputBufferCount, c.droppedBufferCount, c.droppedToKeyframeCount, c.skippedOutputBufferCount, c.queuedInputBufferCount)
+            val prev = decStats ?: IntArray(5)
+            decStats = now
+            if (p.isPlaying) {
+                val f = p.videoFormat
+                dev.tvchile.app.TimingReport.add(this, "decodificador", org.json.JSONObject()
+                    .put("titulo", req.optString("title")).put("decodificador", name)
+                    .put("mostradas", now[0] - prev[0]).put("botadas", now[1] - prev[1]).put("saltosAClave", now[2] - prev[2])
+                    .put("saltadas", now[3] - prev[3]).put("entradas", now[4] - prev[4])
+                    .put("fps", f?.frameRate ?: -1f).put("video", "${f?.width}x${f?.height}")
+                    .put("abi", android.os.Process.is64Bit().let { if (it) "64" else "32" } + " " + (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: ""))
+                    .put("nucleos", Runtime.getRuntime().availableProcessors())
+                    .put("chip", (if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else android.os.Build.HARDWARE) ?: "")
+                    .put("liviano", androidx.media3.decoder.av1.Libgav1VideoRenderer.light))
+            }
+        }
+        window.decorView.postDelayed(decReport, 30_000)
+    }
     private var nuveDeviceFail = false // 1.9.262: Nuve+ tenía el video pero este equipo no lo pudo mostrar
     private var unsure = false // NetMirror no se pudo consultar (pase, red) en algún intento: no se da el título por caído
     private var nmBusy = false // NetMirror respondió "ocupado" (bloqueo temporal por muchas peticiones): no es caído
@@ -1213,6 +1243,12 @@ class PlayerActivity : ComponentActivity() {
             }
             override fun onLoadError(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) {
                 if (!wasCanceled) { loadErrors++; lastLoadError = error.javaClass.simpleName + ": " + (error.message ?: "").take(80) }
+            }
+            // 1.9.264: qué decodificador de video se usa (para el reporte de rendimiento del AV1 por software)
+            override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                videoDecoder = decoderName
+                decStats = null
+                window.decorView.removeCallbacks(decReport); window.decorView.postDelayed(decReport, 30_000)
             }
         })
         p.addListener(object : Player.Listener {
@@ -2884,6 +2920,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
+        window.decorView.removeCallbacks(decReport)
         player?.release()
         player = null
         prefetcher.shutdown()

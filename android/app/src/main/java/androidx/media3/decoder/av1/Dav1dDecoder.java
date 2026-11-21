@@ -136,6 +136,13 @@ public final class Dav1dDecoder
           @Override
           public void run() {
             dav1dSetLight(Libgav1VideoRenderer.light); // tvchile 1.9.263: equipos lentos
+            // tvchile 1.9.264: prioridad alta de video para este hilo; los hilos de dav1d se crean desde aquí (en
+            // dav1dInit) y la heredan: en un TV box lento ya no compiten de igual a igual con el resto del sistema
+            try {
+              android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY);
+            } catch (Throwable ignored) {
+              // sin permiso para subirla: sigue con la normal
+            }
             Dav1dDecoder.this.dav1dDecoderContext =
                 dav1dInit(threads, maxFrameDelay, useCustomAllocator);
             if (dav1dCheckError(Dav1dDecoder.this.dav1dDecoderContext) == DAV1D_ERROR) {

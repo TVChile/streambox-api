@@ -1,20 +1,29 @@
 --- a/dav1d_jni.cc
 +++ b/dav1d_jni.cc
-@@ -306,6 +306,29 @@
+@@ -306,6 +306,38 @@
    }
  }
  
-+// tvchile 1.9.262: copia de un plano de 10/12 bits (uint16) a 8 bits, para mostrarlo en la superficie (YV12)
-+void CopyPlaneHbd(const uint8_t* source, int source_stride, uint8_t* destination,
-+                  int destination_stride, int width, int height, int shift) {
++// tvchile 1.9.262: copia de un plano de 10/12 bits (uint16) a 8 bits, para mostrarlo en la superficie (YV12).
++// 1.9.264: el corrimiento es fijo por plantilla y sin comparaciones, así el compilador lo hace con NEON (16 a la vez)
++template <int kShift>
++void CopyPlaneHbdT(const uint8_t* source, int source_stride, uint8_t* destination,
++                   int destination_stride, int width, int height) {
 +  while (height--) {
-+    const uint16_t* src = reinterpret_cast<const uint16_t*>(source);
-+    for (int x = 0; x < width; x++) {
-+      const int v = src[x] >> shift;
-+      destination[x] = static_cast<uint8_t>(v > 255 ? 255 : v);
-+    }
++    const uint16_t* __restrict src = reinterpret_cast<const uint16_t*>(source);
++    uint8_t* __restrict dst = destination;
++    for (int x = 0; x < width; x++) dst[x] = static_cast<uint8_t>(src[x] >> kShift);
 +    source += source_stride;
 +    destination += destination_stride;
++  }
++}
++
++void CopyPlaneHbd(const uint8_t* source, int source_stride, uint8_t* destination,
++                  int destination_stride, int width, int height, int shift) {
++  if (shift == 4) {
++    CopyPlaneHbdT<4>(source, source_stride, destination, destination_stride, width, height);
++  } else {
++    CopyPlaneHbdT<2>(source, source_stride, destination, destination_stride, width, height);
 +  }
 +}
 +
@@ -30,7 +39,7 @@
  constexpr int GetColorSpace(Dav1dColorPrimaries primary) {
    switch (primary) {
      case DAV1D_COLOR_PRI_BT601:
-@@ -450,6 +473,12 @@
+@@ -450,6 +482,12 @@
  }
  }  // namespace
  
@@ -43,7 +52,7 @@
  DECODER_FUNC(jlong, dav1dInit, jint threads, jint max_frame_delay,
               jboolean use_custom_allocator) {
    JniContext* context = new (std::nothrow) JniContext();
-@@ -482,6 +511,10 @@
+@@ -482,6 +520,10 @@
    dav1d_default_settings(&settings);
    settings.n_threads = GetThreadCount(threads);
    settings.max_frame_delay = max_frame_delay;
@@ -54,7 +63,7 @@
    context->use_custom_allocator = use_custom_allocator;
    if (use_custom_allocator) {
      PictureAllocatorCookie* cookie = new PictureAllocatorCookie();
-@@ -718,7 +751,8 @@
+@@ -718,7 +760,8 @@
      context->jni_status_code = kJniStatusBufferInitError;
      return kStatusError;
    }
@@ -64,7 +73,7 @@
      context->jni_status_code = kJniStatusHighBitDepthNotSupportedWithYuv;
      return kStatusError;
    }
-@@ -814,7 +848,7 @@
+@@ -814,7 +857,7 @@
      return kStatusError;
    }
    // Y plane
@@ -73,7 +82,7 @@
              dav1d_picture->stride[kPlaneY],
              reinterpret_cast<uint8_t*>(native_window_buffer.bits),
              native_window_buffer.stride, width, height);
-@@ -832,7 +866,7 @@
+@@ -832,7 +875,7 @@
    // V plane
    // Since the format for ANativeWindow is YV12, V plane is being processed
    // before U plane.
@@ -82,7 +91,7 @@
        reinterpret_cast<const uint8_t*>(dav1d_picture->data[kPlaneV]),
        dav1d_picture->stride[kPlaneU],
        reinterpret_cast<uint8_t*>(native_window_buffer.bits) + y_plane_size,
-@@ -841,7 +875,7 @@
+@@ -841,7 +884,7 @@
    const int v_plane_size = uv_plane_height * native_window_buffer_uv_stride;
  
    // U plane
