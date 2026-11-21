@@ -4,6 +4,7 @@ import kotlinx.coroutines.launch
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -380,6 +381,43 @@ object Api {
             // Sin internet: la guardada, aunque sea vieja
             runCatching { detailsFile(type, id)?.takeIf { it.exists() }?.let { parseDetails(JSONObject(it.readText()), type) } }.getOrNull() ?: throw e
         }
+    }
+
+    // ---------- Cambios de /mifuente al instante (21-11, pedido del usuario: «he cambiado los metadatos de algunas y no se
+    // ve reflejado en la app; quiero que se vea de inmediato, incluso sin cerrar la app») ----------
+    // Las fichas quedan 30 min en memoria y hasta 7 días en el equipo, y el inicio 5 min: un cambio no se veía. Al abrir
+    // una ficha, el catálogo o la búsqueda se pregunta a la API qué títulos tienen cambios y cuándo (GET /v1/edits, una
+    // lista chica; como mucho 1 vez cada 20 s); los que cambiaron desde la última vez se borran de lo guardado (memoria y
+    // equipo), el inicio se vuelve a pedir y la búsqueda olvida lo recordado. Consumo: ≤ 1 petición cada 20 s mientras
+    // se navega (la API la responde de memoria: casi siempre 0 lecturas)
+    private const val EDITS_EVERY_MS = 20_000L
+    @Volatile private var editsAt = 0L
+    private val editsMutex = kotlinx.coroutines.sync.Mutex()
+
+    /** Ids que cambiaron en /mifuente desde la última revisión (vacío si nada o si no se pudo preguntar). */
+    suspend fun editsCheck(ctx: Context, force: Boolean = false): Set<String> = editsMutex.withLock {
+        if (!force && System.currentTimeMillis() - editsAt < EDITS_EVERY_MS) return@withLock emptySet()
+        if (base.isEmpty()) return@withLock emptySet()
+        val now = runCatching { withContext(Dispatchers.IO) { JSONObject(get(url("/v1/edits"))).optJSONObject("items") } }.getOrNull()
+            ?: return@withLock emptySet()
+        editsAt = System.currentTimeMillis()
+        val prefs = ctx.getSharedPreferences("edits", Context.MODE_PRIVATE)
+        val before = runCatching { JSONObject(prefs.getString("items", "{}") ?: "{}") }.getOrDefault(JSONObject())
+        val changed = HashSet<String>()
+        now.keys().forEach { id -> if (before.optLong(id, -1) != now.optLong(id)) changed.add(id) }
+        before.keys().forEach { id -> if (!now.has(id)) changed.add(id) } // «volver a lo original»
+        prefs.edit().putString("items", now.toString()).apply()
+        // La primera vez no se sabe qué tenía guardado: se borra lo de todos los títulos con cambios
+        if (changed.isNotEmpty()) withContext(Dispatchers.IO) {
+            for (id in changed) for (t in listOf("movie", "series")) {
+                synchronized(detailsMem) { detailsMem.remove("$t:$id") }
+                runCatching { detailsFile(t, id)?.delete() }
+            }
+            homeAt = 0L // el inicio se vuelve a pedir (nombres y pósters)
+            dev.tvchile.app.tv.LiveSearch.forget()
+            dev.tvchile.app.tv.BackPick.forget(ctx, changed)
+        }
+        changed // la primera vez: todos los que tienen cambios (lo guardado antes pudo quedar viejo)
     }
 
     private fun fetchDetails(type: String, id: String): Details {

@@ -117,7 +117,11 @@ class TvActivity : FragmentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onResume() { super.onResume(); if (home.isNotEmpty()) render() }
+    override fun onResume() {
+        super.onResume(); if (home.isNotEmpty()) render()
+        // 21-11: cambios de /mifuente al instante (nombres, pósters, fondos): si hubo, se vuelve a pedir el inicio
+        lifecycleScope.launch { Api.ensureConfig(this@TvActivity); if (Api.editsCheck(this@TvActivity).isNotEmpty() && !gone()) load() }
+    }
 
     // ---------- La portada se va al bajar (1.9.237, pedido del usuario: «no me gusta que el hero sea pegajoso») ----------
     // En la 1.ª fila se ve la portada; al bajar, sube y se apaga y las filas usan toda la pantalla sobre fondo negro (como

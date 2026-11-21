@@ -13,11 +13,33 @@ const KINDS = ['poster', 'background', 'logo'];
 let memo = null; // { at, map: Map<"type:id", fila> }
 const imgMemo = new Map(); // "type:id:kind" → { mime, bin, updated }
 
+// 21-11 (pedido del usuario: «he cambiado los metadatos y no se ve reflejado en la app, quiero que se vea de inmediato»):
+// la memoria de 5 min de OTRAS instancias quedaba atrasada. Al guardar se anota una versión (state 'editsv') y cada
+// instancia la revisa como mucho cada 15 s (1 lectura de 1 fila): si cambió, vuelve a leer los cambios
+const CHECK_MS = 15 * 1000;
 async function all(c) {
-  if (memo && Date.now() - memo.at < TTL_MS) return memo.map;
-  const { results } = await c.db.prepare('SELECT type, id, name, overview, poster, background, logo, updated FROM title_edits').all().catch(() => ({ results: [] }));
-  memo = { at: Date.now(), map: new Map(results.map((r) => [r.id, r])) };
+  const now = Date.now();
+  if (memo && now - memo.at < TTL_MS) {
+    if (now - memo.checked < CHECK_MS) return memo.map;
+    const v = await c.db.prepare("SELECT value FROM state WHERE key = 'editsv'").first('value').catch(() => memo.v);
+    memo.checked = now;
+    if (String(v ?? '') === String(memo.v ?? '')) return memo.map;
+  }
+  const [{ results }, v] = await Promise.all([
+    c.db.prepare('SELECT type, id, name, overview, poster, background, logo, updated FROM title_edits').all().catch(() => ({ results: [] })),
+    c.db.prepare("SELECT value FROM state WHERE key = 'editsv'").first('value').catch(() => null),
+  ]);
+  memo = { at: now, checked: now, v, map: new Map(results.map((r) => [r.id, r])) };
   return memo.map;
+}
+const bumpVersion = (c, now) => c.db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('editsv', ?)").bind(String(now));
+
+/** GET /v1/edits: qué títulos tienen cambios y cuándo (la app borra lo que tenga guardado de los que cambiaron). */
+export async function editsIndex(c) {
+  const map = await all(c);
+  const items = {};
+  for (const r of map.values()) items[r.id] = r.updated;
+  return { v: memo?.v ?? null, items };
 }
 
 // Al guardar se lee la fila directo de D1 (1 lectura): la memoria de esta instancia puede estar atrasada (otra
@@ -186,6 +208,7 @@ export const editActions = {
       // Imágenes subidas que ya no se usan: se borran
       for (const k of KINDS) if (cur?.[k] === 'up' && row[k] !== 'up') stmts.push(c.db.prepare('DELETE FROM title_edit_imgs WHERE type = ? AND id = ? AND kind = ?').bind(type, id, k));
     }
+    stmts.push(bumpVersion(c, now));
     await c.db.batch(stmts);
     memo = null;
     for (const k of KINDS) imgMemo.delete(`${type}:${id}:${k}`);
@@ -205,6 +228,7 @@ export const editActions = {
     await c.db.batch([
       c.db.prepare('INSERT OR REPLACE INTO title_edit_imgs (type, id, kind, mime, data, updated) VALUES (?, ?, ?, ?, ?, ?)').bind(type, id, kind, m[1], m[2], now),
       c.db.prepare(`INSERT INTO title_edits (type, id, ${kind}, updated) VALUES (?, ?, 'up', ?) ON CONFLICT (type, id) DO UPDATE SET ${kind} = 'up', updated = excluded.updated`).bind(type, id, now),
+      bumpVersion(c, now),
     ]);
     memo = null;
     imgMemo.delete(`${type}:${id}:${kind}`);

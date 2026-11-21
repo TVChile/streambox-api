@@ -66,6 +66,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (home.isNotEmpty()) render() // "Continuar viendo" pudo cambiar al volver del reproductor
+        // 21-11: cambios de /mifuente al instante: si hubo, se vuelve a pedir el inicio
+        lifecycleScope.launch { Api.ensureConfig(this@MainActivity); if (Api.editsCheck(this@MainActivity).isNotEmpty() && !isFinishing && !isDestroyed) load() }
     }
 
     private fun openDetail(type: String, id: String) {

@@ -19,6 +19,13 @@ object BackPick {
     private val pool = Executors.newFixedThreadPool(3) { r -> Thread(r, "fondo-elegir").apply { priority = Thread.MIN_PRIORITY; isDaemon = true } }
     private val waiting = HashMap<String, MutableList<(String) -> Unit>>() // títulos eligiéndose y quién espera
 
+    /** 21-11: títulos cambiados en /mifuente: se olvida el fondo elegido en el equipo (vale el de la ficha nueva). */
+    fun forget(ctx: Context, ids: Collection<String>) {
+        val e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        ids.forEach { e.remove(it) }
+        e.apply()
+    }
+
     /** El fondo ya elegido para este título (o null si aún no se eligió). */
     fun chosen(ctx: Context, id: String): String? {
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(id, null) ?: return null

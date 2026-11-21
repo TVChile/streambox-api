@@ -139,6 +139,12 @@ class PhoneSearchActivity : ComponentActivity() {
         }
     }
 
+    // 21-11: cambios de /mifuente al instante: la búsqueda olvida lo recordado de los títulos cambiados
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch { Api.ensureConfig(this@PhoneSearchActivity); Api.editsCheck(this@PhoneSearchActivity) }
+    }
+
     private fun search(text: String) {
         job?.cancel()
         if (text.trim().length < 2) { suggest(); return }

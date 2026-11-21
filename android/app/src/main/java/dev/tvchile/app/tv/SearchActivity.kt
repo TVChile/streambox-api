@@ -280,6 +280,12 @@ class SearchActivity : FragmentActivity() {
         }
     }
 
+    // 21-11: cambios de /mifuente al instante: la búsqueda olvida lo recordado de los títulos cambiados
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch { Api.ensureConfig(this@SearchActivity); Api.editsCheck(this@SearchActivity) }
+    }
+
     private fun search(text: String) {
         job?.cancel()
         if (text.trim().length < 2) { suggest(); return }

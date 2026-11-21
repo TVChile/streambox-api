@@ -109,6 +109,12 @@ class DetailActivity : FragmentActivity() {
         // con lo guardado en el equipo (si la API traía otro, se cambiaba); sale con la ficha, que casi siempre ya está
         // en memoria o en el equipo (Api.details): en el mismo cuadro, sin esperar a internet
         Api.detailsCached(type, id)?.let { d -> tOrigen = "guardada"; detail = d; bind() }
+        // 21-11 (pedido del usuario: «cambios de metadatos de inmediato, sin cerrar la app»): ¿cambió en /mifuente? Si la
+        // ficha ya se mostró con lo guardado, se vuelve a armar con lo nuevo (solo pasa justo después de un cambio)
+        lifecycleScope.launch {
+            Api.ensureConfig(this@DetailActivity)
+            if (id in Api.editsCheck(this@DetailActivity) && ::detail.isInitialized && !isFinishing && !isDestroyed) recreate()
+        }
         lifecycleScope.launch {
             Api.ensureConfig(this@DetailActivity)
             // 21-11 («tarda mucho en abrir las fichas»): primero los datos de la ficha y después la preparación del video
@@ -145,7 +151,7 @@ class DetailActivity : FragmentActivity() {
         if (tDone || (!force && (tData < 0 || tBack < 0))) return
         if (tData < 0 && tBack < 0) return
         tDone = true
-        val ev = org.json.JSONObject().put("datos", tData).put("fondo", tBack).put("origen", tOrigen).put("red", tNet).put("antesDeRed", if (tNetAt > 0) tNetAt - tOpen else -1)
+        val ev = org.json.JSONObject().put("datos", tData).put("fondo", tBack).put("origen", tOrigen).put("redMs", tNet).put("antesDeRed", if (tNetAt > 0) tNetAt - tOpen else -1)
             .put("id", intent.getStringExtra("id")).put("titulo", if (::detail.isInitialized) detail.title.take(80) else "")
             .put("pantalla", "tv")
         dev.tvchile.app.TimingReport.add(this, "ficha", ev)

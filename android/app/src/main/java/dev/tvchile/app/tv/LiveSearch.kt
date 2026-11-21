@@ -41,6 +41,8 @@ object LiveSearch {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Cached>?) = size > 30
     }
     private val lock = Mutex()
+    /** 21-11: un título cambió en /mifuente: se olvidan las búsquedas recordadas (traían su nombre o póster viejo). */
+    suspend fun forget() = lock.withLock { cache.clear() }
 
     // Lo que la API corrigió de cada búsqueda («harry poter» → «harry potter»), para avisarlo arriba de los resultados
     private val corrections = ConcurrentHashMap<String, String>()

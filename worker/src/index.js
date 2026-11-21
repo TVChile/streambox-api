@@ -24,7 +24,7 @@ import { drmCheck, adminToken } from './drmcheck.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
 import { gnulaReport, gnulaStatus } from './gnula.js';
-import { editImage, withEdit, withEdits } from './edits.js';
+import { editImage, editsIndex, withEdit, withEdits } from './edits.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -413,6 +413,12 @@ async function route(req, c) {
     }
     const results = more ? await complete().catch(() => local.results) : local.results;
     return json({ query, corrected: local.corrected, results: await editedResults(c, results) }, 200, 300);
+  }
+
+  // Cambios hechos en /mifuente (21-11): qué títulos y cuándo. La app lo consulta al abrir una ficha, el catálogo o la
+  // búsqueda (máx. 1 vez cada 20 s) y borra lo que tenga guardado de los que cambiaron. 0 lecturas casi siempre (memoria)
+  if (path === '/v1/edits') {
+    return new Response(JSON.stringify(await editsIndex(c)), { headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
 
   // Ficha
