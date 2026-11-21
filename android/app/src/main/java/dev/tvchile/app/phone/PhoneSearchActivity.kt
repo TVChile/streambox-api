@@ -82,11 +82,16 @@ class PhoneSearchActivity : ComponentActivity() {
             text = t; textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD); setTextColor(0xFFFFFFFF.toInt())
             setPadding(dp(16), dp(14), dp(16), dp(6))
         }
-        fun chips(items: List<Pair<String, () -> Unit>>): View {
+        fun chips(items: List<Pair<String, () -> Unit>>, icon: Int = 0, iconCount: Int = 0): View {
             val row = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(12), 0) }
-            items.forEach { (label, click) ->
+            items.forEachIndexed { i, (label, click) ->
                 row.addView(TextView(this).apply {
                     text = label; textSize = 15f; gravity = android.view.Gravity.CENTER
+                    // 1.9.244 (pedido del usuario): las búsquedas recientes llevan el ícono de historial
+                    if (icon != 0 && i < iconCount) {
+                        setCompoundDrawablesRelative(getDrawable(icon)!!.mutate().apply { setBounds(0, 0, dp(18), dp(18)) }, null, null, null)
+                        compoundDrawablePadding = dp(8); compoundDrawableTintList = getColorStateList(R.color.pm_key_text)
+                    }
                     setTextColor(getColorStateList(R.color.pm_key_text)); background = getDrawable(R.drawable.pm_chip)
                     setPadding(dp(16), 0, dp(16), 0); isClickable = true; setOnClickListener { click() }
                 }, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(8) })
@@ -96,7 +101,7 @@ class PhoneSearchActivity : ComponentActivity() {
         val rec = SearchKit.recent(this)
         if (rec.isNotEmpty()) {
             explore.addView(title("Búsquedas recientes"))
-            explore.addView(chips(rec.map { r -> r to { pick(r) } } + ("Borrar" to { SearchKit.clearRecent(this); buildExplore() })))
+            explore.addView(chips(rec.map { r -> r to { pick(r) } } + ("Borrar" to { SearchKit.clearRecent(this); buildExplore() }), R.drawable.ic_history, rec.size))
         }
         explore.addView(title("Explorar por categoría"))
         explore.addView(chips(SearchKit.CATEGORIES.map { c -> c.label to { pick(c.query) } }))

@@ -178,8 +178,8 @@ class SearchActivity : FragmentActivity() {
     // ---------- Lista de abajo (recientes o para completar) ----------
 
     private var listKey: String? = null
-    private fun fillList(title: String?, rows: List<String>, onPick: (String) -> Unit, extra: Pair<String, () -> Unit>? = null) {
-        val k = "$title|${rows.take(LIST_MAX)}|${extra?.first}"
+    private fun fillList(title: String?, rows: List<String>, onPick: (String) -> Unit, extra: Pair<String, () -> Unit>? = null, icon: Int = 0) {
+        val k = "$title|${rows.take(LIST_MAX)}|${extra?.first}|$icon"
         if (k == listKey) return
         listKey = k
         // Si el foco estaba en una fila, queda en la misma posición (o vuelve al teclado): nunca se pierde
@@ -197,7 +197,13 @@ class SearchActivity : FragmentActivity() {
             setOnClickListener { click() }
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(2) }
         }
-        rows.take(LIST_MAX).forEach { r -> list.addView(line(r, false) { onPick(r) }) }
+        rows.take(LIST_MAX).forEach { r -> list.addView(line(r, false) { onPick(r) }.apply {
+            // 1.9.244 (pedido del usuario): las búsquedas recientes llevan el ícono de historial, que se pone negro con el foco
+            if (icon != 0) {
+                setCompoundDrawablesRelative(getDrawable(icon)!!.mutate().apply { setBounds(0, 0, dp(22), dp(22)) }, null, null, null)
+                compoundDrawablePadding = dp(12); compoundDrawableTintList = getColorStateList(R.color.pm_key_text)
+            }
+        }) }
         extra?.let { (t, fn) -> list.addView(line(t, true, fn)) }
         if (at >= 0) (list.getChildAt(at.coerceAtMost(list.childCount - 1)) ?: firstKey)?.requestFocus()
     }
@@ -214,7 +220,7 @@ class SearchActivity : FragmentActivity() {
         val rec = SearchKit.recent(this)
         fillList("Búsquedas recientes", rec, { pick(it) }, "Borrar búsquedas recientes" to {
             firstKey?.requestFocus(); SearchKit.clearRecent(this); showRecent()
-        })
+        }, icon = R.drawable.ic_history)
     }
 
     // ---------- Resultados ----------
