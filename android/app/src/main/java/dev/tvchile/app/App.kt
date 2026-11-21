@@ -28,6 +28,8 @@ class App : Application() {
         // reusables (bitmap pool), como mucho 8 MB (4)
         val weak = dev.tvchile.app.tv.LiveLight.weakDevice(this)
         if (weak) { dev.tvchile.app.tv.CatalogUi.BACK_W = 960; dev.tvchile.app.tv.CatalogUi.BACK_H = 540 } // 1.9.235
+        // 1.9.263: AV1 por software más liviano en equipos de poca RAM o de 4 núcleos o menos (los TV box)
+        androidx.media3.decoder.av1.Libgav1VideoRenderer.light = weak || Runtime.getRuntime().availableProcessors() <= 4
         // 1.9.180 (pedido del usuario 17-11: «tiene que ser extremadamente lite»): 12 MB y 4 MB en todos los equipos (antes
         // 24 y 8; en poca RAM ya eran 12 y 4). Lo que no quepa se vuelve a leer del disco de Glide en milisegundos
         // 1.9.193: 16 MB (antes 12): los fondos ahora se leen a 1280x720 (~3,7 MB en vez de ~8), así caben varios y volver a

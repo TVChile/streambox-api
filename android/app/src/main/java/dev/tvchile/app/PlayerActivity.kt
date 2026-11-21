@@ -1112,7 +1112,15 @@ class PlayerActivity : ComponentActivity() {
         // Canal en vivo con volumen propio (puesto en /tv, 09-11): el sonido pasa por LiveGain para bajarlo o amplificarlo
         val liveVol = if (req.optBoolean("live")) req.optInt("volume", 100) else 100
         val renderers = (if (liveVol != 100) dev.tvchile.app.tv.LiveRenderersFactory(this, dev.tvchile.app.tv.LiveGain(meter = false).apply { setChannel(liveVol) })
-            else DefaultRenderersFactory(this))
+            // 1.9.263 (el usuario: «no deja subir volumen» con Nuve+): el sonido Dolby ya no pasa directo a la tele (en ese
+            // modo Android deja el volumen del equipo fijo): se decodifica en el equipo y el volumen funciona siempre
+            else object : DefaultRenderersFactory(this) {
+                override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
+                    @Suppress("DEPRECATION") androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        .build()
+            })
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
         val p = ExoPlayer.Builder(this, renderers)
@@ -2289,6 +2297,10 @@ class PlayerActivity : ComponentActivity() {
     // cualquier otra tecla los muestra. Con los controles visibles, la navegación normal entre botones
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        // 1.9.263 (el usuario: «no deja subir volumen»): las teclas de volumen van SIEMPRE al sistema (antes la pantalla
+        // de pausa se las quedaba)
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_MUTE)
+            return super.dispatchKeyEvent(event)
         autoEpisodes = 0 // hay alguien mirando
         // Pantalla de pausa (1.9.211): cualquier tecla la quita. Play/pausa, Play u OK siguen el video; Atrás y las
         // demás muestran los controles (y si sigue en pausa, a los 5 s vuelve a aparecer)

@@ -135,6 +135,7 @@ public final class Dav1dDecoder
         new Thread("ExoPlayer:Dav1dDecoder") {
           @Override
           public void run() {
+            dav1dSetLight(Libgav1VideoRenderer.light); // tvchile 1.9.263: equipos lentos
             Dav1dDecoder.this.dav1dDecoderContext =
                 dav1dInit(threads, maxFrameDelay, useCustomAllocator);
             if (dav1dCheckError(Dav1dDecoder.this.dav1dDecoderContext) == DAV1D_ERROR) {
@@ -482,6 +483,8 @@ public final class Dav1dDecoder
    * @param useCustomAllocator Whether to use a custom picture allocator.
    * @return The address of the decoder context or {@link #DAV1D_ERROR} if there was an error.
    */
+  private native void dav1dSetLight(boolean light);
+
   private native long dav1dInit(int threads, int maxFrameDelay, boolean useCustomAllocator);
 
   /**

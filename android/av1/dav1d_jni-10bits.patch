@@ -30,7 +30,31 @@
  constexpr int GetColorSpace(Dav1dColorPrimaries primary) {
    switch (primary) {
      case DAV1D_COLOR_PRI_BT601:
-@@ -718,7 +741,8 @@
+@@ -450,6 +473,12 @@
+ }
+ }  // namespace
+ 
++static bool g_light = false;
++
++DECODER_FUNC(void, dav1dSetLight, jboolean light) {
++  g_light = light;
++}
++
+ DECODER_FUNC(jlong, dav1dInit, jint threads, jint max_frame_delay,
+              jboolean use_custom_allocator) {
+   JniContext* context = new (std::nothrow) JniContext();
+@@ -482,6 +511,10 @@
+   dav1d_default_settings(&settings);
+   settings.n_threads = GetThreadCount(threads);
+   settings.max_frame_delay = max_frame_delay;
++  // tvchile 1.9.263: sin grano de película (lo más caro en videos con grano, como Hermanos de Sangre) y, en equipos
++  // lentos, sin CDEF ni restauración (se deja el desbloqueo)
++  settings.apply_grain = 0;
++  settings.inloop_filters = g_light ? DAV1D_INLOOPFILTER_DEBLOCK : DAV1D_INLOOPFILTER_ALL;
+   context->use_custom_allocator = use_custom_allocator;
+   if (use_custom_allocator) {
+     PictureAllocatorCookie* cookie = new PictureAllocatorCookie();
+@@ -718,7 +751,8 @@
      context->jni_status_code = kJniStatusBufferInitError;
      return kStatusError;
    }
@@ -40,7 +64,7 @@
      context->jni_status_code = kJniStatusHighBitDepthNotSupportedWithYuv;
      return kStatusError;
    }
-@@ -814,7 +838,7 @@
+@@ -814,7 +848,7 @@
      return kStatusError;
    }
    // Y plane
@@ -49,7 +73,7 @@
              dav1d_picture->stride[kPlaneY],
              reinterpret_cast<uint8_t*>(native_window_buffer.bits),
              native_window_buffer.stride, width, height);
-@@ -832,7 +856,7 @@
+@@ -832,7 +866,7 @@
    // V plane
    // Since the format for ANativeWindow is YV12, V plane is being processed
    // before U plane.
@@ -58,7 +82,7 @@
        reinterpret_cast<const uint8_t*>(dav1d_picture->data[kPlaneV]),
        dav1d_picture->stride[kPlaneU],
        reinterpret_cast<uint8_t*>(native_window_buffer.bits) + y_plane_size,
-@@ -841,7 +865,7 @@
+@@ -841,7 +875,7 @@
    const int v_plane_size = uv_plane_height * native_window_buffer_uv_stride;
  
    // U plane
