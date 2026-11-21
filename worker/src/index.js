@@ -351,9 +351,11 @@ async function route(req, c) {
       // Si el índice ya encontró bien lo buscado, videoapi.la (su catálogo no está en el índice) no hace esperar más de
       // VA_QUICK_MS: lo que traiga después queda en su memoria para la próxima vez (21-11, «arregla full la rapidez»)
       const [verified, live, va] = await Promise.all([
-        verifyMany(c, pending, { batch: 2, waitMs: waitMs, checkMs: QUICK_CHECK_MS }),
+        // Lo sin verificar tampoco hace esperar si el índice ya encontró bien lo buscado (la verificación sigue de fondo
+        // y lo que funcione sale la próxima vez)
+        upTo(verifyMany(c, pending, { batch: 2, waitMs: waitMs, checkMs: QUICK_CHECK_MS }), new Map(), needsLive ? waitMs : Math.min(waitMs, VA_QUICK_MS)),
         needsLive ? upTo(liveSearch(c, query, type).catch(() => []), []) : [],
-        upTo(vaP, [], needsLive || pending.length ? waitMs : Math.min(waitMs, VA_QUICK_MS)),
+        upTo(vaP, [], needsLive ? waitMs : Math.min(waitMs, VA_QUICK_MS)),
       ]);
       // Lo del índice en su orden (ya pondera la popularidad), con lo recién verificado en su lugar
       const index = only ? found.results.filter((r) => okAndVisible(r) || verified.get(k(r)) === 1) : found.results;
@@ -367,10 +369,9 @@ async function route(req, c) {
       // Todo lo que encontró videoapi.la va en la respuesta (no se corta en limit)
       return remember(rankByTitle([query, local.corrected], [...index, ...extra].map(named), { keepAll: !!found.topical }).slice(0, limit + va.length));
       function remember(results) {
-        if (!late) {
-          if (searchDone.size >= 300) searchDone.delete(searchDone.keys().next().value);
-          searchDone.set(memoKey, { at: Date.now(), results, corrected: local.corrected });
-        }
+        // Incompleta (algo no alcanzó a llegar): se recuerda solo 1 min (lo que faltaba sigue de fondo y queda en sus memorias)
+        if (searchDone.size >= 300) searchDone.delete(searchDone.keys().next().value);
+        searchDone.set(memoKey, { at: Date.now() - (late ? SEARCH_DONE_MS - 60000 : 0), results, corrected: local.corrected });
         return results;
       }
     };
