@@ -1,0 +1,69 @@
+--- a/dav1d_jni.cc
++++ b/dav1d_jni.cc
+@@ -306,6 +306,29 @@
+   }
+ }
+ 
++// tvchile 1.9.262: copia de un plano de 10/12 bits (uint16) a 8 bits, para mostrarlo en la superficie (YV12)
++void CopyPlaneHbd(const uint8_t* source, int source_stride, uint8_t* destination,
++                  int destination_stride, int width, int height, int shift) {
++  while (height--) {
++    const uint16_t* src = reinterpret_cast<const uint16_t*>(source);
++    for (int x = 0; x < width; x++) {
++      const int v = src[x] >> shift;
++      destination[x] = static_cast<uint8_t>(v > 255 ? 255 : v);
++    }
++    source += source_stride;
++    destination += destination_stride;
++  }
++}
++
++void CopyAnyPlane(const Dav1dPicture* pic, const uint8_t* source, int source_stride,
++                  uint8_t* destination, int destination_stride, int width, int height) {
++  if (pic->p.bpc > 8) {
++    CopyPlaneHbd(source, source_stride, destination, destination_stride, width, height, pic->p.bpc - 8);
++  } else {
++    CopyPlane(source, source_stride, destination, destination_stride, width, height);
++  }
++}
++
+ constexpr int GetColorSpace(Dav1dColorPrimaries primary) {
+   switch (primary) {
+     case DAV1D_COLOR_PRI_BT601:
+@@ -718,7 +741,8 @@
+     context->jni_status_code = kJniStatusBufferInitError;
+     return kStatusError;
+   }
+-  if (dav1d_picture->p.bpc != 8) {
++  if (dav1d_picture->p.bpc != 8 &&
++      returned_user_data->output_mode == kOutputModeYuv) {
+     context->jni_status_code = kJniStatusHighBitDepthNotSupportedWithYuv;
+     return kStatusError;
+   }
+@@ -814,7 +838,7 @@
+     return kStatusError;
+   }
+   // Y plane
+-  CopyPlane(reinterpret_cast<const uint8_t*>(dav1d_picture->data[kPlaneY]),
++  CopyAnyPlane(dav1d_picture, reinterpret_cast<const uint8_t*>(dav1d_picture->data[kPlaneY]),
+             dav1d_picture->stride[kPlaneY],
+             reinterpret_cast<uint8_t*>(native_window_buffer.bits),
+             native_window_buffer.stride, width, height);
+@@ -832,7 +856,7 @@
+   // V plane
+   // Since the format for ANativeWindow is YV12, V plane is being processed
+   // before U plane.
+-  CopyPlane(
++  CopyAnyPlane(dav1d_picture, 
+       reinterpret_cast<const uint8_t*>(dav1d_picture->data[kPlaneV]),
+       dav1d_picture->stride[kPlaneU],
+       reinterpret_cast<uint8_t*>(native_window_buffer.bits) + y_plane_size,
+@@ -841,7 +865,7 @@
+   const int v_plane_size = uv_plane_height * native_window_buffer_uv_stride;
+ 
+   // U plane
+-  CopyPlane(reinterpret_cast<const uint8_t*>(dav1d_picture->data[kPlaneU]),
++  CopyAnyPlane(dav1d_picture, reinterpret_cast<const uint8_t*>(dav1d_picture->data[kPlaneU]),
+             dav1d_picture->stride[kPlaneU],
+             reinterpret_cast<uint8_t*>(native_window_buffer.bits) +
+                 y_plane_size + v_plane_size,

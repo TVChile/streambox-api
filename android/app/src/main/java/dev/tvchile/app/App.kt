@@ -17,6 +17,7 @@ class App : Application() {
         super.onCreate()
         TextSize.install(this) // 1.9.231: tamaño de letra de toda la app
         CrashLog.install(this) // 1.9.229: si la app se cierra por un error, la causa llega al registro al volver a abrirla
+        forgetAv1Failures()
         GnulaNet.init(this) // 1.9.198: GnulaHD por el motor de Chrome si el proveedor la bloquea
         runCatching { Net.install(this) } // 1.9.196: sitios bloqueados por el proveedor de internet → DNS cifrado (antes que cualquier conexión)
         dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco
@@ -56,5 +57,20 @@ class App : Application() {
             dev.tvchile.app.tv.EpgArt.trim(level)
             dev.tvchile.app.tv.WhiteLogos.trim()
         }
+    }
+
+    // 1.9.262: hasta la 1.9.261 el AV1 de 10 bits de Nuve+ no se veía en equipos sin AV1 propio; lo que se recordó por esos
+    // fallos (otra fuente «que funcionó», enlaces de Nuve+ marcados como malos) se olvida una vez, para volver a Nuve+
+    private fun forgetAv1Failures() = runCatching {
+        val flag = getSharedPreferences("player", MODE_PRIVATE)
+        if (flag.getBoolean("av1Forgot", false)) return@runCatching
+        getSharedPreferences("nuvebad", MODE_PRIVATE).edit().clear().apply()
+        for (name in listOf("lastgood", "plan", "srcmem")) {
+            val p = getSharedPreferences(name, MODE_PRIVATE)
+            val e = p.edit()
+            p.all.keys.filter { it.contains("tt0185906") }.forEach { e.remove(it) }
+            e.apply()
+        }
+        flag.edit().putBoolean("av1Forgot", true).apply()
     }
 }

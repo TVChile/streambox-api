@@ -13,6 +13,8 @@ J=$W/media/libraries/decoder_av1/src/main/jni
 for pair in "arm64-v8a aarch64-android aarch64-linux-android21" "armeabi-v7a arm-android armv7a-linux-androideabi21"; do
   set -- $pair; B=$W/build/$1; mkdir -p $B
   sed -e "s|c = .*|c = '$T/$3-clang'|" -e "s|cpp = .*|cpp = '$T/$3-clang++'|" -e "s|ar = .*|ar = '$T/llvm-ar'|" -e "s|strip = .*|strip = '$T/llvm-strip'|" $J/dav1d/package/crossfiles/$2.meson > $B/cross.meson
+  # 10 bits: la superficie recibe la imagen convertida a 8 bits (los AV1 de Nuve+ vienen en 10 bits)
+  grep -q CopyPlaneHbd $J/dav1d_jni.cc || patch -d $J -p1 < "$(dirname "$0")/dav1d_jni-10bits.patch"
   (cd $J/dav1d && meson setup $B/out --cross-file=$B/cross.meson --default-library=static --buildtype=release -Denable_tools=false -Denable_tests=false -Dbitdepths=8,16 && ninja -C $B/out)
   mkdir -p $J/nativelib/$1 && cp $B/out/src/libdav1d.a $J/nativelib/$1/
   $SDK/cmake/3.22.1/bin/cmake -S $J -B $B/jni -G Ninja -DCMAKE_MAKE_PROGRAM=$(command -v ninja) -DCMAKE_TOOLCHAIN_FILE=$N/build/cmake/android.toolchain.cmake \

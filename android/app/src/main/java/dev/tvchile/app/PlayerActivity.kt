@@ -208,6 +208,7 @@ class PlayerActivity : ComponentActivity() {
     private var netFails = 0 // fallos seguidos por red (no son culpa del enlace: nunca cambian de servidor ni lo dan por caído)
     private var failed = false // quedó el aviso de error: OK/play vuelve a intentar
     private var extractFailed = false // no se pudo sacar el enlace de videoapi.la (red): no es motivo para darlo por caído
+    private var nuveDeviceFail = false // 1.9.262: Nuve+ tenía el video pero este equipo no lo pudo mostrar
     private var unsure = false // NetMirror no se pudo consultar (pase, red) en algún intento: no se da el título por caído
     private var nmBusy = false // NetMirror respondió "ocupado" (bloqueo temporal por muchas peticiones): no es caído
     private var gnError: String? = null // por qué GnulaHD no dio el video (va a la API: gnerr, se ve en /v1/status)
@@ -1222,14 +1223,17 @@ class PlayerActivity : ComponentActivity() {
                             timing(true, null)
                             sourceShown = true; source?.takeIf { showSources }?.let { toast("Fuente: $it") }
                             // Se recuerda la fuente que funcionó: la próxima vez de este título va directo a ella
-                            if (!req.optBoolean("live")) SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId)
-                            if (!req.optBoolean("live")) reportSeen(sourceId)
+                            // 1.9.262: si Nuve+ falló solo porque ESTE equipo no sabía mostrar su video, la otra fuente no
+                            // queda recordada (si no, el título se quedaba pegado en ella aunque Nuve+ sí lo tenga)
+                            val keep = !req.optBoolean("live") && !(nuveDeviceFail && link?.nuve == null)
+                            if (keep) SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId)
+                            if (keep) reportSeen(sourceId)
                             // 1.9.189: el enlace que se está viendo queda guardado 3 h para volver a abrirlo al instante
                             // (nunca Nuve+, torrents, videoapi.la, DRM ni En vivo)
-                            link?.let { lk -> if (!req.optBoolean("live") && lk.nuve == null && lk.torrent == null && lk.player == null && lk.drm == null)
+                            link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null && lk.player == null && lk.drm == null)
                                 Prep.remember(this@PlayerActivity, itemKey(), lk.url, lk.hls, lk.headers, lk.ua, source, sourceId, lk.latino) }
                             // El plan solo se guarda si lo que se ve salió de él (no de Nuve+ ni de un torrent)
-                            link?.let { lk -> if (lk.nuve == null && lk.torrent == null) planCandidate?.let { Prep.savePlan(this@PlayerActivity, itemKey(), it) } }
+                            link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null) planCandidate?.let { Prep.savePlan(this@PlayerActivity, itemKey(), it) } }
                             planCandidate = null
                         }
                     }
@@ -1552,6 +1556,7 @@ class PlayerActivity : ComponentActivity() {
         // 1.9.261: el video existe pero ESTE equipo no lo sabe mostrar: si nada más reproduce, el título NO se da por caído
         // (antes se avisaba /dead y la API escondía «Hermanos de Sangre» para todos)
         unsure = true
+        if (l.nuve != null) nuveDeviceFail = true
         // Al registro siempre (aunque otra fuente lo arregle): así se sabe qué formatos no se ven en qué equipos
         dev.tvchile.app.tv.LiveSearch.diagPublic(this, "sin-imagen", "${itemKey()} ${source ?: ""} $host: $why · $fmt · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
         if (p.currentPosition > 0) position = p.currentPosition
