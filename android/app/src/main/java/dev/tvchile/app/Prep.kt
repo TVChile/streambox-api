@@ -45,6 +45,14 @@ object Prep {
     private val ready = ConcurrentHashMap<String, Ready>()
     private val started = ConcurrentHashMap<String, Long>()
     private val running = ConcurrentHashMap.newKeySet<String>()
+    // 21-11 (el usuario: «tarda mucho en abrir las fichas»; los reportes de tiempos: fichas de 2–10 s y videos ya
+    // preparados que partían a los 8–20 s): cada ficha abierta o título enfocado lanzaba una preparación (play de la API,
+    // varias fuentes a la vez y hasta 25 MB de video) que NUNCA se cancelaba; al pasear por el catálogo quedaban 10 o más
+    // peleándose el internet y el procesador. Ahora solo sigue la MÁS NUEVA (`gen`): las anteriores se cortan en el
+    // próximo paso (no corren la carrera ni bajan video) y como mucho 2 trabajan a la vez
+    private val gen = java.util.concurrent.atomic.AtomicInteger()
+    private val slots = java.util.concurrent.Semaphore(2)
+    private fun stale(g: Int) = g != gen.get()
     // Títulos en que la carrera terminó y NINGUNA fuente lo tenía (sin contar Nuve+, que no se probó): al tocar
     // Reproducir se va directo a Nuve+ en vez de repetir la carrera (pedido del usuario 16-11: «sería lento si la
     // película solamente está en Nuve+»). A Nuve+ se le pide recién al tocar Reproducir, como siempre
@@ -188,10 +196,17 @@ object Prep {
         val app = ctx.applicationContext
         NetMirror.init(app)
         running.add(item)
+        val g = gen.incrementAndGet()
         Thread({
-            try { run(app, req, item) } catch (e: Throwable) { Log.w(TAG, "no se pudo preparar: ${e.message}") }
-            finally { running.remove(item) }
-        }, "preparar-video").start()
+            var got = false
+            try {
+                // Espera turno (máx. 2 a la vez); si mientras tanto se abrió otra ficha, ni empieza
+                while (!stale(g) && !got) got = slots.tryAcquire(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                if (stale(g)) { started.remove(item); return@Thread }
+                run(app, req, item, g)
+            } catch (e: Throwable) { Log.w(TAG, "no se pudo preparar: ${e.message}") }
+            finally { if (got) slots.release(); running.remove(item) }
+        }, "preparar-video").apply { priority = Thread.NORM_PRIORITY - 1 }.start()
     }
 
     // 1.9.192: ninguna fuente gratis lo tuvo al prepararlo: se avisa a la API (las que dijeron «no lo tengo»), así los
@@ -208,11 +223,11 @@ object Prep {
         }
     }
 
-    private fun run(ctx: Context, req: JSONObject, item: String) {
+    private fun run(ctx: Context, req: JSONObject, item: String, g: Int = gen.get()) {
         // 1.9.190: con plan guardado, la carrera parte ya, sin preguntar a la API
         fromPlan(ctx, item, req.optString("path"))?.let { win ->
             ready[item] = win
-            if (req.optBoolean("precache", true)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx))
+            if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx))
             return
         }
         val ep = if (req.has("season")) "/${req.getInt("season")}/${req.getInt("episode")}" else ""
@@ -231,6 +246,7 @@ object Prep {
             if (c.responseCode != 200) return
             JSONObject(c.inputStream.bufferedReader().use { it.readText() })
         } finally { c.disconnect() }
+        if (stale(g)) { started.remove(item); return } // se abrió otra ficha: no se corre la carrera
         // Solo lo que se puede sacar sin cuenta y sin bajar video (nunca Nuve+ ni torrents). 1.9.203: videoapi.la sí
         val blocked = listOf("nuve", "peerflix", "lamovie", "tonplayer")
         if (blocked.any { r.optJSONObject(it) != null }) return
@@ -241,17 +257,18 @@ object Prep {
         entries.add(r)
         r.optJSONArray("race")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (blocked.none { e.optJSONObject(it) != null }) entries.add(e) } }
         val pref = SourceMemory.preferred(ctx, req.optString("path"))
-        val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS) ?: run { missed[item] = SystemClock.elapsedRealtime(); reportMiss(ctx, req, item); return }
+        val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS) { stale(g) }
+            ?: run { if (stale(g)) started.remove(item) else { missed[item] = SystemClock.elapsedRealtime(); reportMiss(ctx, req, item) }; return }
         savePlan(ctx, item, r) // solo si alguna opción sirvió (1.9.191: un título solo de Nuve+ no deja un plan inútil)
         ready[item] = win
         Log.i(TAG, "listo $item: ${win.source}")
-        // El comienzo del video (o donde quedó) guardado en el equipo, solo con wifi/cable (VideoStart)
-        if (req.optBoolean("precache", true)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx))
+        // El comienzo del video (o donde quedó) guardado en el equipo (VideoStart); solo para la ficha que sigue siendo la actual
+        if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx))
     }
 
     private class Run { @Volatile var done = false; @Volatile var link: Ready? = null; val at = SystemClock.elapsedRealtime() }
 
-    private fun race(ctx: Context, entries: List<JSONObject>, item: String, grace: Long = GRACE_MS): Ready? {
+    private fun race(ctx: Context, entries: List<JSONObject>, item: String, grace: Long = GRACE_MS, stop: () -> Boolean = { false }): Ready? {
         val runs = arrayOfNulls<Run>(entries.size)
         fun start(i: Int) {
             val run = Run(); runs[i] = run
@@ -261,6 +278,7 @@ object Prep {
         entries.forEachIndexed { i, e -> if (i == 0 || direct(e)) start(i) }
         val t0 = SystemClock.elapsedRealtime()
         while (true) {
+            if (stop()) return null // se abrió otra ficha: lo que falta ni parte
             val now = SystemClock.elapsedRealtime()
             if (now - t0 >= STAGGER_MS) entries.indices.forEach { if (runs[it] == null) start(it) }
             var waiting = false

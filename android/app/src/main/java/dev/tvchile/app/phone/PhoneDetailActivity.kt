@@ -61,9 +61,11 @@ class PhoneDetailActivity : ComponentActivity() {
         Api.detailsCached(type, id)?.let { d -> tOrigen = "guardada"; detail = d; bind() } ?: CatalogUi.backdropOf(id)?.let { showBackdrop(it) }
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneDetailActivity)
-            PlayLauncher.prepareQuick(this@PhoneDetailActivity, type, id) // 1.9.189: se prepara ya, sin esperar la ficha
+            // 21-11 («tarda mucho en abrir las fichas»): primero los datos de la ficha y después la preparación del video
+            // (antes partía la preparación y la ficha salía detrás de ella)
             if (!::detail.isInitialized) {
-                try { val d = Api.details(type, id); if (isFinishing || isDestroyed) return@launch; detail = d; bind() } // 1.9.251: no armar una ficha ya cerrada
+                tNetAt = android.os.SystemClock.elapsedRealtime()
+                try { val d = Api.details(type, id); tNet = android.os.SystemClock.elapsedRealtime() - tNetAt; if (isFinishing || isDestroyed) return@launch; detail = d; bind() } // 1.9.251: no armar una ficha ya cerrada
                 catch (e: Exception) { Toast.makeText(this@PhoneDetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish(); return@launch }
             }
             PlayLauncher.prepareBest(this@PhoneDetailActivity, detail) /* video listo de fondo (Prep) */
@@ -87,11 +89,13 @@ class PhoneDetailActivity : ComponentActivity() {
     private var tBack = -1L
     private var tOrigen = "internet"
     private var tDone = false
+    private var tNetAt = 0L
+    private var tNet = -1L // 21-11: cuánto tardó la red en traer la ficha (para separarlo de lo que tarda la app)
     private fun fichaTiming(force: Boolean = false) {
         if (tDone || (!force && (tData < 0 || tBack < 0))) return
         if (tData < 0 && tBack < 0) return
         tDone = true
-        val ev = org.json.JSONObject().put("datos", tData).put("fondo", tBack).put("origen", tOrigen)
+        val ev = org.json.JSONObject().put("datos", tData).put("fondo", tBack).put("origen", tOrigen).put("red", tNet).put("antesDeRed", if (tNetAt > 0) tNetAt - tOpen else -1)
             .put("id", intent.getStringExtra("id")).put("titulo", if (::detail.isInitialized) detail.title.take(80) else "")
             .put("pantalla", "celular")
         dev.tvchile.app.TimingReport.add(this, "ficha", ev)
