@@ -1720,6 +1720,9 @@ class PlayerActivity : ComponentActivity() {
             .submit(maxW, com.bumptech.glide.request.target.Target.SIZE_ORIGINAL).get(10, java.util.concurrent.TimeUnit.SECONDS)
     }.getOrNull() ?: loadBitmap(url, maxW)
 
+    // 1.9.247: un logo que la API marcó oscuro se aclara (como en la ficha)
+    private fun toneLogo(b: Bitmap): Bitmap = if (req.optBoolean("logoDark")) runCatching { dev.tvchile.app.tv.LogoTone.whiten(b) }.getOrDefault(b) else b
+
     private fun showArt() {
         val backdrop = req.optString("backdrop")
         val logo = req.optString("logo")
@@ -1728,7 +1731,7 @@ class PlayerActivity : ComponentActivity() {
         if (backdrop.isNotEmpty()) artBg.visibility = View.VISIBLE
         lifecycleScope.launch {
             val bg = async(Dispatchers.IO) { backdrop.takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 1280) } }
-            val lg = async(Dispatchers.IO) { logo.takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 600) } }
+            val lg = async(Dispatchers.IO) { logo.takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 600) }?.let(::toneLogo) }
             bg.await()?.let { if (!loaded) artBg.setImageBitmap(it) }
             val lgb = lg.await()
             if (lgb != null) {
@@ -1835,7 +1838,7 @@ class PlayerActivity : ComponentActivity() {
         root.findViewWithTag<View>("errorScreen")?.let { root.removeView(it) }
         lifecycleScope.launch {
             val bg = async(Dispatchers.IO) { req.optString("backdrop").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 1280) } }
-            val lg = async(Dispatchers.IO) { req.optString("logo").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 600) } }
+            val lg = async(Dispatchers.IO) { req.optString("logo").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 600) }?.let(::toneLogo) }
             val b = bg.await(); val l = lg.await()
             if (isFinishing || isDestroyed || !failed) return@launch
             ErrorScreen.show(this@PlayerActivity, root, kind, b, l, detail,
@@ -2163,7 +2166,7 @@ class PlayerActivity : ComponentActivity() {
         val root = findViewById<android.view.ViewGroup>(R.id.root)
         if (root.findViewWithTag<View>("pauseScreen") != null) return@Runnable
         lifecycleScope.launch {
-            val logo = withContext(Dispatchers.IO) { req.optString("logo").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 800) } }
+            val logo = withContext(Dispatchers.IO) { req.optString("logo").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 800) }?.let(::toneLogo) }
             val pp = player ?: return@launch
             if (pp.playWhenReady || failed || isFinishing || root.findViewWithTag<View>("pauseScreen") != null) return@launch
             val t = req.optString("title")

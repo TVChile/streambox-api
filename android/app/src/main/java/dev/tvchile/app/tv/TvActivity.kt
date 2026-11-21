@@ -224,7 +224,7 @@ class TvActivity : FragmentActivity() {
             showInfo(c.id)
         }
         ui.postDelayed(revealLate, 1500)
-        CatalogUi.titleArt(logo, title, urls, onShown = { showInfo(c.id) }) { focusedId == c.id }
+        CatalogUi.titleArt(logo, title, urls, onShown = { showInfo(c.id) }, dark = d.logoDark && d.logo != null) { focusedId == c.id }
     }
 
     private fun openDetail(type: String, id: String) =

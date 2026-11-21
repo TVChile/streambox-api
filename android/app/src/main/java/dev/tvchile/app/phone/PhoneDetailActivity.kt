@@ -113,7 +113,8 @@ class PhoneDetailActivity : ComponentActivity() {
         title.text = detail.title
         // El logo del título reemplaza al nombre escrito cuando está listo (si no carga, queda el nombre)
         detail.logo?.let { url ->
-            Glide.with(this).load(url).listener(object : RequestListener<Drawable> {
+            Glide.with(this).load(url).apply { if (detail.logoDark) transform(dev.tvchile.app.tv.WhitenLogo()) } // 1.9.247: logo oscuro, aclarado
+                .listener(object : RequestListener<Drawable> {
                 override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean) = false
                 override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
                     logo.post { logo.visibility = View.VISIBLE; title.visibility = View.GONE }

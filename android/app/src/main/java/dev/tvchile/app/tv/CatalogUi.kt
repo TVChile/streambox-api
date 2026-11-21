@@ -236,7 +236,8 @@ object CatalogUi {
      * la pantalla sigue mostrando ese título (si el foco ya se fue a otro, no se toca nada).
      */
     // onShown (1.9.235): avisa cuando ya quedó a la vista el logo o, si ninguno cargó, el nombre escrito
-    fun titleArt(logo: ImageView, title: TextView, urls: List<String>, reserve: Boolean = false, onShown: (() -> Unit)? = null, current: () -> Boolean) {
+    // dark (1.9.247): el primero de [urls] es un logo oscuro (la API lo marcó): se aclara (LogoTone)
+    fun titleArt(logo: ImageView, title: TextView, urls: List<String>, reserve: Boolean = false, onShown: (() -> Unit)? = null, dark: Boolean = false, current: () -> Boolean) {
         if (gone(logo)) return
         val list = urls.distinct()
         if (list.isEmpty()) { Glide.with(logo).clear(logo); logo.visibility = View.GONE; title.visibility = View.VISIBLE; logo.layoutParams = logo.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }; onShown?.invoke(); return }
@@ -251,9 +252,11 @@ object CatalogUi {
         // justo donde empiezan los textos de abajo.
         val w = logo.maxWidth.takeIf { it in 1..4000 } ?: 800
         val h = logo.maxHeight.takeIf { it in 1..4000 } ?: 300
-        Glide.with(logo).load(list[0]).override(w, h).transform(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent()).listener(object : RequestListener<Drawable> {
+        val steps = if (dark) arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent(), WhitenLogo())
+            else arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent())
+        Glide.with(logo).load(list[0]).override(w, h).transform(*steps).listener(object : RequestListener<Drawable> {
             override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
-                logo.post { if (current()) titleArt(logo, title, list.drop(1), reserve, onShown, current) }
+                logo.post { if (current()) titleArt(logo, title, list.drop(1), reserve, onShown, false, current) } // el de respaldo (Cinemeta) no está marcado
                 return true
             }
             override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {

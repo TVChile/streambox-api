@@ -109,6 +109,7 @@ object PlayLauncher {
         // ya bajado: no se baja una 2.ª imagen
         .put("backdrop", CatalogUi.sized(BackPick.chosen(ctx, d.id) ?: d.backPick ?: CatalogUi.backdropOf(d.id) ?: d.backdrop) ?: "")
         .put("logo", d.logo ?: "")
+        .put("logoDark", d.logoDark) // 1.9.247: el reproductor lo aclara igual que la ficha
         // Pantalla de pausa (1.9.211): resumen, año y duración (0 peticiones: ya vienen en la ficha)
         .put("overview", d.overview ?: "")
         .put("year", d.year ?: 0)

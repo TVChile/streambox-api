@@ -87,7 +87,7 @@ export async function withEdit(c, d) {
   if (e.name) out.title = e.name;
   if (e.overview) out.overview = e.overview;
   if (e.poster) out.poster = e.poster;
-  if (e.logo) { out.logo = e.logo; out.logos = []; } // el puesto a mano manda (la app no elige otro)
+  if (e.logo) { out.logo = e.logo; out.logos = []; delete out.logoDark; } // el puesto a mano manda (tal cual)
   // El fondo elegido a mano manda sobre todo: backPick (la app lo usa y no elige otro) y sin otros candidatos
   if (e.background) { out.backdrop = e.background; out.backPick = e.background; out.backdrops = []; }
   return out;

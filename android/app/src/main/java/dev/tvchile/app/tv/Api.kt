@@ -81,6 +81,7 @@ object Api {
         val backdrops: List<String> = emptyList(), // 1.9.222: rutas de TMDB para elegir el mejor fondo (BackPick)
         val backPick: String? = null, // fondo ya elegido por algún equipo (para siempre)
         val edited: Boolean = false, // 1.9.228: datos cambiados a mano en /mifuente (nombre, fondo, logo…)
+        val logoDark: Boolean = false, // 1.9.247: todos los logos del título son oscuros: la app lo aclara (LogoTone)
     )
 
     // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
@@ -416,7 +417,7 @@ object Api {
             text(o, "trailer"), seasons, list("directors"),
             text(o, "age"), list("studio"), list("countries"), text(o, "language"), text(o, "originalTitle"),
             text(o, "released"), list("creators"), text(o, "status"), o.optInt("episodes").takeIf { it > 0 },
-            list("backdrops"), text(o, "backPick"), o.optBoolean("edited"),
+            list("backdrops"), text(o, "backPick"), o.optBoolean("edited"), o.optBoolean("logoDark"),
         )
     }
 

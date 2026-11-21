@@ -341,6 +341,18 @@ class CapturasTest {
         guardar(a, "tv-configuracion")
     }
 
+    // 1.9.247: el logo negro de «El club del pie izquierdo» sobre fondo oscuro, antes (arriba) y aclarado (abajo)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun logoOscuroAclarado() {
+        val src = java.net.URL("https://image.tmdb.org/t/p/w500/khKm6Yh0rWKyVLZBqEU1uIPSNzJ.png").openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
+        val img = Bitmap.createBitmap(src.width + 80, src.height * 2 + 120, Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(img)
+        cv.drawColor(0xFF0B0C0E.toInt())
+        cv.drawBitmap(src, 40f, 40f, null)
+        cv.drawBitmap(LogoTone.whiten(src), 40f, src.height + 80f, null)
+        File(out, "logo-oscuro-aclarado.png").outputStream().use { img.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvBusqueda() { SearchKit.clearRecent(ctx); SearchKit.remember(ctx, "breaking bad"); SearchKit.remember(ctx, "la casa de papel"); guardar(abrir(SearchActivity::class.java), "tv-busqueda") }
     // 1.9.242: escribiendo con el teclado propio (resultados y nombres para completar)

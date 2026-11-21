@@ -1,5 +1,6 @@
 import { getPools } from './accounts.js';
 import { searchRow } from './enrich.js';
+import { pickLogo, savedLogo } from './logotone.js';
 import { cleanTitle } from './text.js';
 import { isTrusted, TRUSTED, trust } from './verify.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
@@ -558,6 +559,13 @@ async function buildDetails(c, type, id) {
   // Fallback: si TMDB no tenía backdrop textless, se usa el que venía de Cinemeta (que puede traer logo incrustado)
   if (!details.backdrop) details.backdrop = details.backdropRaw;
   delete details.backdropRaw;
+  // 21-11 (pedido del usuario: «el logo es negro, debe priorizar los blancos u otros colores menos el negro»): el
+  // primer logo que se vea sobre fondo oscuro; si todos son oscuros, `logoDark` (la app lo aclara). Una vez por título
+  // Para no demorar la ficha, la primera vez se elige de fondo y se pone en la ficha guardada al terminar
+  const logoCands = details.logos?.length ? details.logos : [details.logo];
+  const lp = await savedLogo(c, id, logoCands);
+  if (lp) { details.logo = lp.url; if (lp.dark) details.logoDark = true; }
+  else if (details.logo && c.ctx?.waitUntil) c.ctx.waitUntil(pickLogo(c, id, logoCands).then((p) => p && applyLogo(c, type, id, p)).catch(() => {}));
   // Fondo ya elegido por algún equipo (para siempre): todos lo usan sin volver a elegir
   const pick = await c.cache.get(`backpick:${type}:${id}`).catch(() => null);
   if (pick?.value) details.backPick = pick.value;
@@ -565,6 +573,20 @@ async function buildDetails(c, type, id) {
 }
 
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
+
+// El logo elegido de fondo (logotone.js) pasa a la ficha guardada sin esperar a que se rearme. 1 lectura + 1 escritura
+// solo si cambia algo
+async function applyLogo(c, type, id, p) {
+  const key = `meta:es5:${type}:${id}`;
+  await new Promise((r) => setTimeout(r, 300)); // la ficha recién armada termina de guardarse
+  const meta = await c.cache.get(key);
+  const d = meta?.value;
+  if (!d || (d.logo === p.url && !!d.logoDark === !!p.dark)) return;
+  d.logo = p.url;
+  if (p.dark) d.logoDark = true; else delete d.logoDark;
+  await c.cache.set(key, d, Math.max(60000, meta.fresh - Date.now()), Math.max(60000, meta.expires - Date.now()));
+}
+
 export async function saveBackPick(c, type, id, u, force = false) {
   if (!/^tt\d+$/.test(id) || !u) return false;
   const key = `backpick:${type}:${id}`;

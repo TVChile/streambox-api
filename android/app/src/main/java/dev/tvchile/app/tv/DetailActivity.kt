@@ -176,7 +176,7 @@ class DetailActivity : FragmentActivity() {
         val title = findViewById<TextView>(R.id.title); val logo = findViewById<ImageView>(R.id.logo)
         title.text = detail.title
         if (!roomy) { title.textSize = 38f; logo.maxHeight = dp(96); logo.maxWidth = dp(380) }
-        CatalogUi.titleArt(logo, title, listOfNotNull(detail.logo, CatalogUi.logoOf(detail.id)), reserve = true) { !isFinishing }
+        CatalogUi.titleArt(logo, title, listOfNotNull(detail.logo, CatalogUi.logoOf(detail.id)), reserve = true, dark = detail.logoDark && detail.logo != null) { !isFinishing }
         findViewById<TextView>(R.id.meta).text = CatalogUi.badges(detail)
         findViewById<TextView>(R.id.tags).text = CatalogUi.factsLine(detail)
         findViewById<TextView>(R.id.overview).apply {
