@@ -39,6 +39,7 @@ class ParallelHttpDataSource(
         private const val CONNECT_MS = 15_000
         private const val READ_MS = 20_000
         private val RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
+        private val RANGE416 = Regex("""bytes \*/(\d+)""")
 
         private class Part(val bytes: ByteArray, val whole: Boolean)
 
@@ -118,6 +119,13 @@ class ParallelHttpDataSource(
             }
             try {
                 val code = conn.responseCode
+                // 1.9.248 (reportes de trabadas: «Response code: 416» en videoapi.la): se pidió desde el final del trozo (lo
+                // anterior ya estaba en el disco). No es un error: no queda nada que bajar. Antes fallaba y el adelanto al
+                // disco volvía a bajar el trozo entero cada 3 s, comiéndole el internet al reproductor
+                if (code == 416) {
+                    val total = RANGE416.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues?.get(1)?.toLongOrNull() ?: from
+                    return Part(ByteArray(0), false) to total
+                }
                 if (code != 200 && code != 206) {
                     val body = runCatching { conn.errorStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
                     throw HttpDataSource.InvalidResponseCodeException(code, conn.responseMessage, null, conn.headerFields, s, body)
@@ -147,6 +155,7 @@ class ParallelHttpDataSource(
             val firstEnd = if (wanted != C.LENGTH_UNSET.toLong()) minOf(start + wanted - 1, start + CHUNK - 1) else start + CHUNK - 1
             val (first, total) = hedged(s, ua, headers, start, firstEnd)
             val end = when {
+                first.bytes.isEmpty() -> start - 1 // 416: ya no queda nada desde ahí
                 first.whole -> start + first.bytes.size - 1
                 wanted != C.LENGTH_UNSET.toLong() -> start + wanted - 1
                 total > 0 -> total - 1
@@ -199,26 +208,36 @@ class ParallelHttpDataSource(
             return upstream.open(dataSpec)
         }
         spec = dataSpec
-        transferInitializing(dataSpec)
         val url = dataSpec.uri.toString()
         val whole = dataSpec.position == 0L && dataSpec.length == C.LENGTH_UNSET.toLong()
         // ¿Ya se bajó por adelantado?
         val ready = if (whole) prefetcher.take(url) else null
         // Salto a otro punto: lo que se bajaba por adelantado ya no sirve; se cancela para dejarle la conexión
         if (whole && ready == null) prefetcher.cancelSameList(url)
+        // 1.9.248: la velocidad que mide el reproductor (para elegir la calidad) solo cuenta lo que baja AHORA por internet.
+        // Un trozo que ya estaba bajado por adelantado se leía en milisegundos y el reproductor creía tener cientos de
+        // Mb/s: elegía 720p con ~5 Mb/s reales y se trababa. Y el reloj parte ANTES de bajar la 1.ª parte (antes la
+        // dejaba fuera y la velocidad salía inflada)
+        metered = ready == null
         if (ready != null) {
             parts = listOf(ready)
             remaining = Long.MAX_VALUE // se sabe al leerlo
         } else {
-            val (list, size) = plan(dataSpec, ua, headers, pool)
-            parts = list
-            remaining = size
+            transferInitializing(dataSpec)
+            transferStarted(dataSpec)
+            started = true
+            try {
+                val (list, size) = plan(dataSpec, ua, headers, pool)
+                parts = list
+                remaining = size
+            } catch (e: Exception) {
+                started = false; transferEnded(); throw e
+            }
         }
         if (whole) prefetcher.after(url) { u -> downloadWhole(u, ua, headers, prefetcher.pool) }
-        started = true
-        transferStarted(dataSpec)
         return if (ready != null) C.LENGTH_UNSET.toLong() else remaining
     }
+    private var metered = true
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         delegate?.let {
@@ -249,7 +268,7 @@ class ParallelHttpDataSource(
         System.arraycopy(c, curPos, buffer, offset, n)
         curPos += n
         remaining -= n
-        bytesTransferred(n)
+        if (metered) bytesTransferred(n)
         return n
     }
 
@@ -295,6 +314,11 @@ class HlsPrefetcher {
 
     // 1.9.195: el adelanto al disco (ReadAhead) se entera de las listas de trozos que usa el reproductor
     @Volatile var listener: ((String, String) -> Unit)? = null
+    // 1.9.248: un trozo que ya está entero en el disco (lo bajó ReadAhead) no se vuelve a bajar (antes se bajaba 2 veces)
+    @Volatile var skip: ((String) -> Boolean)? = null
+
+    /** ¿Este trozo ya se está bajando (o está bajado) aquí? (ReadAhead no lo baja otra vez) */
+    fun has(url: String): Boolean = synchronized(ready) { ready.containsKey(url) }
 
     fun onPlaylist(uri: String, text: String) {
         listener?.invoke(uri, text)
@@ -311,7 +335,7 @@ class HlsPrefetcher {
         val i = list.indexOf(url)
         synchronized(ready) {
             for (next in list.drop(i + 1).take(PREFETCH)) {
-                if (ready.containsKey(next)) continue
+                if (ready.containsKey(next) || skip?.invoke(next) == true) continue
                 ready[next] = coordinator.submit(Callable { download(next) })
             }
             // Lo más viejo (por ej. tras saltar a otro punto) se descarta

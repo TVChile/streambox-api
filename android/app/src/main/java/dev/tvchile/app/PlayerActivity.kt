@@ -109,6 +109,7 @@ class PlayerActivity : ComponentActivity() {
         private const val NEXT_FILL_MS = 15_000L // 1.9.231: el botón «Siguiente episodio» se llena en los últimos 15 s
         private const val MAX_AUTO_EPISODES = 3 // seguidos sin tocar nada: después pregunta "¿Sigues viendo?"
         private const val MIN_EPISODE_MS = 5 * 60_000L // videos más cortos: sin aviso antes de terminar
+        const val LONG_STALL_MS = 15_000L // 1.9.248: trabada que no vuelve en 15 s → otra fuente u otro servidor
         const val START_BPS = 4_000_000L // 1.9.206: películas y series parten suponiendo 4 Mb/s (VideoStart guarda esa calidad)
         private const val NEXT_PREP_MS = 4 * 60_000L // a 4 min del final se deja listo el siguiente episodio (Prep, sin Nuve+)
         private val ES = Locale("es")
@@ -1063,8 +1064,13 @@ class PlayerActivity : ComponentActivity() {
         readAhead?.stop()
         // 1.9.208: Nuve+ también, en modo tranquilo (3 min, una conexión, solo cuando el reproductor no baja: ReadAhead)
         val disk = !req.optBoolean("live") && l.torrent == null && l.drm == null && l.url.startsWith("http")
-        readAhead = if (disk) ReadAhead(this, l.url, l.hls, l.headers, l.ua, gentle = l.nuve != null).also { ra ->
-            if (l.nuve == null) prefetcher.listener = { u, t -> ra.onPlaylist(u, t) }
+        val pf = prefetcher
+        readAhead = if (disk) ReadAhead(this, l.url, l.hls, l.headers, l.ua, gentle = l.nuve != null, busy = { pf.has(it) }).also { ra ->
+            if (l.nuve == null) {
+                prefetcher.listener = { u, t -> ra.onPlaylist(u, t) }
+                // 1.9.248: lo que ya está entero en el disco no se vuelve a bajar en memoria
+                prefetcher.skip = { VideoStart.fullyCached(this, it) }
+            }
             ra.start()
         } else null
         if (vod) VideoStart.playlists(l.url).forEach { (u, t) -> prefetcher.onPlaylist(u, t) }
@@ -1263,15 +1269,30 @@ class PlayerActivity : ComponentActivity() {
     private var stallSnap: JSONObject? = null
 
     // Se quedó sin video viendo (no al abrir, ni justo después de adelantar/atrasar, ni en En vivo): foto del momento
-    private fun stallBegin(p: ExoPlayer) {
+    private fun         stallBegin(p: ExoPlayer) {
         if (!loaded || req.optBoolean("live") || stallAt > 0 || !p.playWhenReady) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastSeekAt < 3000) return
         stallAt = now
         stallSnap = runCatching { stallSnapshot(p) }.getOrNull()
+        ui.removeCallbacks(longStallCheck)
+        ui.postDelayed(longStallCheck, LONG_STALL_MS)
+    }
+
+    // 1.9.248 (reportes de trabadas: Nuve+ quedó 76 s sin video hasta que se salió): si una trabada dura más de 15 s, no
+    // se espera la 2.ª trabada para hacer algo. videoapi.la: otro de sus servidores (onStall); las demás: otra fuente que
+    // la carrera ya dejó lista (nunca Nuve+: REGLA 4), en el mismo punto. 0 peticiones a la API
+    private val longStallCheck = Runnable {
+        val p = player ?: return@Runnable
+        if (stallAt <= 0 || p.playbackState != Player.STATE_BUFFERING || isFinishing) return@Runnable
+        val l = link ?: return@Runnable
+        if (l.torrent != null) return@Runnable
+        if (l.player != null) onStall() // la trabada ya contó una vez: esta es la 2.ª y cambia de servidor
+        else switchToReadyAlt(p)
     }
 
     private fun stallEnd(exited: Boolean) {
+        ui.removeCallbacks(longStallCheck)
         val at = stallAt; if (at <= 0) return
         stallAt = 0
         val ev = stallSnap ?: return
@@ -1390,9 +1411,13 @@ class PlayerActivity : ComponentActivity() {
             return
         }
         stallStep = 2
-        // Otra fuente ya sacada en la carrera (lista para usar), que no sea la actual ni Nuve+
+        switchToReadyAlt(p)
+    }
+
+    /** Pasa a otra fuente ya sacada en la carrera (lista para usar), que no sea la actual ni Nuve+. */
+    private fun switchToReadyAlt(p: ExoPlayer): Boolean {
         val alt = runs.entries.firstOrNull { (a, r) -> a != attempt && a !in tried && r.done && r.link != null && r.link?.nuve == null }
-        if (alt == null) return
+        if (alt == null) return false
         Prep.forget(this, itemKey()) // este enlace se traba: no se vuelve a usar al reabrir
         if (p.currentPosition > 0) position = p.currentPosition
         tried.add(attempt)
@@ -1403,6 +1428,7 @@ class PlayerActivity : ComponentActivity() {
         stallStep = 0
         showStatus(dbg("Cambiando de fuente…"))
         play(alt.value.link!!)
+        return true
     }
 
     // Se cortó. Sin red: se reintenta con espera creciente (nunca cambia de servidor ni da el título por caído).

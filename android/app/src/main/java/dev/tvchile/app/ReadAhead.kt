@@ -31,7 +31,9 @@ import java.util.concurrent.ConcurrentHashMap
 // cuando el reproductor no está bajando (así nunca hay dos conexiones a la vez). 0 pedidos a la cuenta de Nuve+: todo
 // sale del servidor de video (CDN) con el enlace que ya se está viendo (REGLA 4).
 class ReadAhead(private val ctx: Context, private val url: String, private val hls: Boolean, private val headers: Map<String, String>, private val ua: String,
-                private val gentle: Boolean = false) {
+                private val gentle: Boolean = false,
+                // 1.9.248: trozos que el reproductor ya está bajando por su cuenta (HlsPrefetcher): no se bajan dos veces
+                private val busy: (String) -> Boolean = { false }) {
     companion object {
         private const val TAG = "ReadAhead"
         const val AHEAD_MS = 5 * 60_000L // hasta 5 min por delante de lo que se ve
@@ -161,7 +163,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         val until = positionMs + aheadMs(hlsBytesPerMs())
         // El trozo que falta más cercano entre todas las listas (video y audio avanzan juntos)
         val (key, next) = lists.entries.toList().mapNotNull { (k, segs) ->
-            segs.firstOrNull { it.startMs >= from && it.startMs < until && !cached(it.uri) }?.let { k to it }
+            segs.firstOrNull { it.startMs >= from && it.startMs < until && !cached(it.uri) && !busy(it.uri) && (failed[it.uri] ?: 0) < 2 }?.let { k to it }
         }.minByOrNull { it.second.startMs } ?: return false
         write(next.uri, 0, C.LENGTH_UNSET.toLong(), next.startMs)
         val got = VideoStart.cache(ctx).getCachedBytes(next.uri, 0, Long.MAX_VALUE)
@@ -231,12 +233,16 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
 
     private fun cached(uri: String) = VideoStart.cache(ctx).getCachedBytes(uri, 0, Long.MAX_VALUE).let { it > 0 && VideoStart.cache(ctx).getContentMetadata(uri).get("exo_len", -1L).let { len -> len < 0 || it >= len } }
 
+    // 1.9.248: un trozo que falla 2 veces se salta (antes se reintentaba cada 3 s para siempre y el adelanto no avanzaba)
+    private val failed = ConcurrentHashMap<String, Int>()
+
     private fun write(uri: String, pos: Long, len: Long, atMs: Long) {
         val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len).build(), null, null)
         writer = w; writingMs = atMs
         try {
             runCatching { w.cache() }.onFailure {
                 if (it is InterruptedException) throw it
+                if (it !is java.io.InterruptedIOException) failed.merge(uri, 1, Int::plus)
                 // Dejado por un salto (onSeek): se sigue enseguida con el punto nuevo, sin la espera de un error
                 if (it !is java.io.InterruptedIOException || stopped) Thread.sleep(3000)
             }

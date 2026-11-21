@@ -64,9 +64,30 @@ object VideoStart {
     fun freeBytes(ctx: Context): Long = runCatching { ctx.applicationContext.cacheDir.usableSpace }.getOrDefault(0L)
 
     // Para el reproductor: lee primero lo guardado y lo que falta lo pide como siempre (no escribe mientras se ve)
-    fun wrap(ctx: Context, upstream: DataSource.Factory): DataSource.Factory = CacheDataSource.Factory()
-        .setCache(cache(ctx)).setUpstreamDataSourceFactory(upstream).setCacheWriteDataSinkFactory(null)
-        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    // 1.9.248 (reportes de trabadas): lo que se lee del disco NO cuenta para la velocidad que mide el reproductor (solo lo
+    // que baja por internet). Antes, leer un trozo guardado (4 MB en 3 ms) hacía creer que había cientos de Mb/s y el
+    // reproductor subía a una calidad que el internet real no alcanzaba (se trababa)
+    fun wrap(ctx: Context, upstream: DataSource.Factory): DataSource.Factory = DataSource.Factory {
+        val up = upstream.createDataSource()
+        val c = CacheDataSource(cache(ctx), up, androidx.media3.datasource.FileDataSource(), null, CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR, null)
+        NetOnlyMeter(c, up)
+    }
+
+    private class NetOnlyMeter(private val inner: DataSource, private val net: DataSource) : DataSource {
+        override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) = net.addTransferListener(transferListener)
+        override fun open(dataSpec: DataSpec): Long = inner.open(dataSpec)
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = inner.read(buffer, offset, length)
+        override fun getUri(): android.net.Uri? = inner.uri
+        override fun getResponseHeaders(): Map<String, List<String>> = inner.responseHeaders
+        override fun close() = inner.close()
+    }
+
+    /** ¿Este trozo está ENTERO en el disco? (se sabe su largo y está todo) */
+    fun fullyCached(ctx: Context, uri: String): Boolean {
+        val c = cache(ctx)
+        val len = c.getContentMetadata(uri).get("exo_len", -1L)
+        return len > 0 && c.getCachedBytes(uri, 0, len) >= len
+    }
 
     // Listas m3u8 guardadas de este enlace (dirección → texto)
     fun playlists(url: String): Map<String, String> = lists[url].orEmpty()
