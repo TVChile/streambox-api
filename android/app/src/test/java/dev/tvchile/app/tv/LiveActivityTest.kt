@@ -218,6 +218,35 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 1.9.235 (pedido del usuario con foto: «a veces se abre el panel inferior y el superior no»): con los recientes
+    // abiertos, si algo pide mostrar la franja (llega la lista, se cierra la guía…), la franja de arriba NO se esconde sola
+    @Test fun recientesConLaFranjaArriba() {
+        val ch = Api.Channel(3, "Tres", "Nacionales", "https://example.com/3.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 3).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        LiveActivity::class.java.getDeclaredField("loadFor").apply { isAccessible = true }.set(act, -1) // el canal ya se ve
+        LiveActivity::class.java.getDeclaredMethod("showOverlay").apply { isAccessible = true }.invoke(act)
+        loop.idleFor(java.time.Duration.ofMillis(500))
+        // Llega la lista de canales con los recientes abiertos (antes programaba esconder la franja a los 8 s)
+        LiveActivity::class.java.getDeclaredMethod("zapWhenLoaded").apply { isAccessible = true }.invoke(act)
+        val touch = LiveActivity::class.java.getDeclaredMethod("touchOverlay").apply { isAccessible = true }
+        repeat(3) { loop.idleFor(java.time.Duration.ofSeconds(4)); touch.invoke(act) } // se sigue usando la fila
+        val zap = act.findViewById<android.view.View>(dev.tvchile.app.R.id.zap)
+        val rs = act.findViewById<android.view.View>(dev.tvchile.app.R.id.recentsScroll)
+        org.junit.Assert.assertEquals("la fila de abajo se cerró", android.view.View.VISIBLE, rs.visibility)
+        org.junit.Assert.assertEquals("la franja de arriba se escondió sola", android.view.View.VISIBLE, zap.visibility)
+        org.junit.Assert.assertTrue(zap.alpha > 0.9f)
+        // Se cierran juntas
+        loop.idleFor(java.time.Duration.ofSeconds(9))
+        org.junit.Assert.assertEquals(android.view.View.GONE, rs.visibility)
+        org.junit.Assert.assertEquals(android.view.View.GONE, zap.visibility)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     // 1.9.188: con En vivo atrás (una película encima), aunque algo intente abrir un canal, no suena; al volver, sí
     @Test fun noSuenaConLaPantallaAtras() {
         val a1 = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)

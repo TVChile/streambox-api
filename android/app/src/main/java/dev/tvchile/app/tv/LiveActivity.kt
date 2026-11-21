@@ -84,6 +84,9 @@ class LiveActivity : FragmentActivity() {
     // La franja sale bajando y desvaneciéndose (acelera al irse)
     private val hideZap = Runnable {
         val z = findViewById<View>(R.id.zap)
+        // 1.9.235 (pedido del usuario con foto: «a veces se abre el panel inferior y el superior no»): con los recientes
+        // abiertos, la franja de arriba es parte de ellos y se va junto con la fila (hideOverlay), nunca sola
+        if (overlay) return@Runnable
         if (z.visibility != View.VISIBLE) return@Runnable
         z.animate().alpha(0f).translationY(dp(28).toFloat()).scaleX(0.985f).scaleY(0.985f).setDuration(260)
             .setInterpolator(android.view.animation.AccelerateInterpolator(1.6f))
@@ -1476,6 +1479,9 @@ class LiveActivity : FragmentActivity() {
     // flechas, CH+/CH−, números, la guía, los recientes y al abrir la app
     private fun zapWhenLoaded() {
         val ch = playing ?: return
+        // Con los recientes abiertos la franja ya está arriba y se queda así (1.9.235: antes, si la lista de canales llegaba
+        // con los recientes abiertos, esto programaba esconderla a los 8 s y quedaba solo la fila de abajo)
+        if (overlay) { zapAfterLoad = false; return }
         if (loadFor == ch.id) {
             zapAfterLoad = true
             ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).apply { animate().cancel(); visibility = View.GONE }
@@ -1581,7 +1587,7 @@ class LiveActivity : FragmentActivity() {
             box.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(380)
                 .setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).withEndAction(null).start()
         }
-        ui.removeCallbacks(hideZap); if (autoHide) ui.postDelayed(hideZap, 8000) // dura más (pedido del usuario)
+        ui.removeCallbacks(hideZap); if (autoHide && !overlay) ui.postDelayed(hideZap, 8000) // dura más (pedido del usuario)
     }
 
     // ---------- Canales recientes (OK o tocar con el canal a pantalla completa; 1.9.39, pedido del usuario) ----------

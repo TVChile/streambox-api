@@ -101,7 +101,11 @@ class TvActivity : FragmentActivity() {
     override fun onResume() { super.onResume(); if (home.isNotEmpty()) render() }
 
     // ---------- Portada del título enfocado ----------
-    private fun showHero(c: Card) {
+    // 1.9.235 (pedido del usuario con fotos: «al cargar el hero del catálogo carga feo»): si la ficha del título aún no
+    // está, antes salía al tiro el nombre escrito con solo «Serie» y después saltaba al logo con año, nota, géneros y
+    // sinopsis. Ahora el bloque de datos se apaga suave y vuelve de UNA vez, ya completo (logo incluido), con un fundido.
+    // El primer título (al abrir el Catálogo) pide su ficha al instante, sin la espera de 0,45 s de cuando se navega.
+    private fun showHero(c: Card, first: Boolean = false) {
         if (c.id.isEmpty() || c.id == focusedId) return
         focusedId = c.id
         ui.removeCallbacksAndMessages(TOKEN)
@@ -109,22 +113,40 @@ class TvActivity : FragmentActivity() {
         ui.postAtTime({ if (focusedId == c.id && !isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 1200)
         val known = Api.detailsCached(c.type, c.id)
         if (known != null) { BackPick.chosen(this, c.id)?.let { u -> ui.postAtTime({ if (focusedId == c.id) fade.show(u) }, TOKEN, SystemClock.uptimeMillis() + 180) }; fill(c, known, true); return }
-        // Al instante lo que ya se sabe (nombre, tipo y año); el logo, la nota y la sinopsis llegan con la ficha
+        // Mientras llega: el bloque de datos se apaga (nada de nombre suelto que después cambia)
+        hideInfo()
+        // El fondo se carga cuando el foco se detiene un momento (1.9.53, rendimiento): al recorrer rápido la fila no
+        // se baja ni decodifica una imagen grande en cada paso
+        BackPick.chosen(this, c.id)?.let { u -> ui.postAtTime({ if (focusedId == c.id) fade.show(u) }, TOKEN, SystemClock.uptimeMillis() + 180) } // 1.9.224: SOLO el fondo elegido (si aún no se elige, llega con la ficha)
+        // La ficha se pide con un respiro (no en cada movimiento); la primera, al instante
+        ui.postAtTime({
+            lifecycleScope.launch {
+                val d = runCatching { Api.details(c.type, c.id) }.getOrNull()
+                if (focusedId != c.id) return@launch
+                if (d != null) fill(c, d) else fillBasic(c) // sin ficha (sin red): lo que se sabe
+            }
+        }, TOKEN, SystemClock.uptimeMillis() + if (first) 0 else 450)
+    }
+
+    private fun hideInfo() {
+        info.animate().cancel()
+        if (info.alpha > 0f) info.animate().alpha(0f).setDuration(120).start()
+    }
+    private fun showInfo(id: String) {
+        if (focusedId != id) return
+        ui.removeCallbacks(revealLate)
+        info.animate().cancel()
+        if (info.alpha < 1f) info.animate().alpha(1f).setDuration(220).start()
+    }
+    private var revealLate = Runnable {}
+
+    private fun fillBasic(c: Card) {
         Glide.with(this).clear(logo); logo.visibility = View.GONE
         title.text = c.title; title.visibility = View.VISIBLE
         meta.text = CatalogUi.meta(c.type, c.year, null)
         tags.text = CatalogUi.tags(c.type, null)
         overview.text = ""
-        // El fondo se carga cuando el foco se detiene un momento (1.9.53, rendimiento): al recorrer rápido la fila no
-        // se baja ni decodifica una imagen grande en cada paso
-        BackPick.chosen(this, c.id)?.let { u -> ui.postAtTime({ if (focusedId == c.id) fade.show(u) }, TOKEN, SystemClock.uptimeMillis() + 180) } // 1.9.224: SOLO el fondo elegido (si aún no se elige, llega con la ficha)
-        // La ficha se pide con un respiro (no en cada movimiento)
-        ui.postAtTime({
-            lifecycleScope.launch {
-                val d = runCatching { Api.details(c.type, c.id) }.getOrNull() ?: return@launch
-                if (focusedId == c.id) fill(c, d)
-            }
-        }, TOKEN, SystemClock.uptimeMillis() + 450)
+        showInfo(c.id)
     }
 
     // known = la ficha ya estaba en memoria: el logo sale casi seguro al instante, así que no se muestra antes el nombre
@@ -137,7 +159,15 @@ class TvActivity : FragmentActivity() {
         // El nombre como imagen (logo del título): el de la ficha (en latino) o, si no hay, el de Cinemeta
         val urls = listOfNotNull(d.logo, CatalogUi.logoOf(c.id))
         if (known && urls.isNotEmpty()) { title.visibility = View.GONE; logo.visibility = View.VISIBLE } else title.visibility = View.VISIBLE
-        CatalogUi.titleArt(logo, title, urls) { focusedId == c.id }
+        if (!known && urls.isNotEmpty()) { title.visibility = View.GONE; logo.visibility = View.INVISIBLE } // apagado hasta que llegue el logo
+        // Todo junto apenas está el logo; si tarda más de 1,5 s, igual se muestra (con el nombre escrito si el logo no llegó)
+        ui.removeCallbacks(revealLate)
+        revealLate = Runnable {
+            if (focusedId == c.id && logo.visibility != View.VISIBLE) title.visibility = View.VISIBLE
+            showInfo(c.id)
+        }
+        ui.postDelayed(revealLate, 1500)
+        CatalogUi.titleArt(logo, title, urls, onShown = { showInfo(c.id) }) { focusedId == c.id }
     }
 
     private fun openDetail(type: String, id: String) =
@@ -183,7 +213,7 @@ class TvActivity : FragmentActivity() {
         focusedId = ""
         adapter.submit(list)
         rows.scrollToPosition(0)
-        list.firstOrNull()?.cards?.firstOrNull()?.let { showHero(it) }
+        list.firstOrNull()?.cards?.firstOrNull()?.let { showHero(it, first = true) }
         focusFirst()
     }
 
