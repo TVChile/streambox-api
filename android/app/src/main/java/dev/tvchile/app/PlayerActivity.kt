@@ -1549,6 +1549,9 @@ class PlayerActivity : ComponentActivity() {
             .joinToString("; ") { f -> "${f.sampleMimeType ?: "?"} ${f.codecs ?: ""} ${f.width}x${f.height}".trim() }
         val host = runCatching { URL(l.url).host }.getOrNull() ?: "?"
         playErrors.add("$host: $why ($fmt)")
+        // 1.9.261: el video existe pero ESTE equipo no lo sabe mostrar: si nada más reproduce, el título NO se da por caído
+        // (antes se avisaba /dead y la API escondía «Hermanos de Sangre» para todos)
+        unsure = true
         // Al registro siempre (aunque otra fuente lo arregle): así se sabe qué formatos no se ven en qué equipos
         dev.tvchile.app.tv.LiveSearch.diagPublic(this, "sin-imagen", "${itemKey()} ${source ?: ""} $host: $why · $fmt · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
         if (p.currentPosition > 0) position = p.currentPosition

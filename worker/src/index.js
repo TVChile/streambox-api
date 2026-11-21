@@ -28,7 +28,7 @@ import { editImage, editsIndex, withEdit, withEdits } from './edits.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
-import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
+import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
@@ -442,7 +442,12 @@ async function route(req, c) {
   if ((m = /^\/v1\/(movies|series)\/([^/]+)\/dead(?:\/(\d+)\/(\d+))?$/.exec(path))) {
     const [, kind, titleId, season, episode] = m;
     const type = kind === 'series' ? 'series' : 'movie';
-    if (type === 'movie' || (season === '1' && episode === '1')) await setPlayable(c, type, titleId, 0);
+    if (type === 'movie' || (season === '1' && episode === '1')) {
+      // 21-11: un título del catálogo de Nuve+ (de confianza) no se esconde por un aviso: el fallo puede ser del equipo
+      // (ej. AV1 sin decodificador) y no del título. 1 lectura por aviso (pasa poco)
+      const row = await c.db.prepare('SELECT checked FROM titles WHERE type = ? AND id = ?').bind(type, titleId).first();
+      if (!(row && row.checked >= TRUSTED)) await setPlayable(c, type, titleId, 0);
+    }
     return json({ ok: true });
   }
 
