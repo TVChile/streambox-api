@@ -1,6 +1,6 @@
 import { getPools } from './accounts.js';
 import { searchRow } from './enrich.js';
-import { pickLogo, savedLogo } from './logotone.js';
+import { LOGO_V, pickLogo, savedLogo } from './logotone.js';
 import { cleanTitle } from './text.js';
 import { isTrusted, TRUSTED, trust } from './verify.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
@@ -564,7 +564,7 @@ async function buildDetails(c, type, id) {
   // Para no demorar la ficha, la primera vez se elige de fondo y se pone en la ficha guardada al terminar
   const logoCands = details.logos?.length ? details.logos : [details.logo];
   const lp = await savedLogo(c, id, logoCands);
-  if (lp) { details.logo = lp.url; details.logoPicked = true; if (lp.dark) details.logoDark = true; }
+  if (lp) { details.logo = lp.url; details.logoPicked = LOGO_V; if (lp.dark) details.logoDark = true; }
   else if (details.logo && c.ctx?.waitUntil) c.ctx.waitUntil(pickLogo(c, id, logoCands).then((p) => p && applyLogo(c, type, id, p)).catch(() => {}));
   // Fondo ya elegido por algún equipo (para siempre): todos lo usan sin volver a elegir
   const pick = await c.cache.get(`backpick:${type}:${id}`).catch(() => null);
@@ -581,8 +581,8 @@ async function applyLogo(c, type, id, p, waitMs = 300) {
   if (waitMs) await new Promise((r) => setTimeout(r, waitMs)); // la ficha recién armada termina de guardarse
   const meta = await c.cache.get(key);
   const d = meta?.value;
-  if (!d || (d.logoPicked && d.logo === p.url && !!d.logoDark === !!p.dark)) return;
-  d.logoPicked = true;
+  if (!d || (d.logoPicked === LOGO_V && d.logo === p.url && !!d.logoDark === !!p.dark)) return;
+  d.logoPicked = LOGO_V;
   d.logo = p.url;
   if (p.dark) d.logoDark = true; else delete d.logoDark;
   await c.cache.set(key, d, Math.max(60000, meta.fresh - Date.now()), Math.max(60000, meta.expires - Date.now()));
@@ -611,7 +611,7 @@ export function getDetails(c, type, id) {
   // es4 (18-11): + edad, estudio/canal, países, idioma, título original, creadores, estado (misma consulta a TMDB)
   return c.cache.swr(`meta:es5:${type}:${id}`, c.cfg.metaTtl, build).then((d) => {
     // Las fichas guardadas antes del 21-11: el logo se revisa una vez, de fondo (no esperan a rearmarse en 6 h)
-    if (d && d.logo && !d.logoPicked && c.ctx?.waitUntil && !logoBusy.has(id)) {
+    if (d && d.logo && d.logoPicked !== LOGO_V && c.ctx?.waitUntil && !logoBusy.has(id)) {
       logoBusy.add(id);
       const cands = d.logos?.length ? d.logos : [d.logo];
       c.ctx.waitUntil((async () => {

@@ -5,18 +5,22 @@
 // La primera vez que se arma la ficha de un título se miran sus logos de TMDB (logoChoices: latino → español → inglés →
 // sin idioma) en el tamaño más chico (w92, unos pocos KB), de a uno y en orden, y se queda con el primero que no sea
 // mayormente negro. Si todos lo son, el primero con la marca `logoDark` (la app lo aclara). La elección se guarda para
-// siempre (kv `logopick:<id>`): nunca se repite. Consumo: 1–4 subpeticiones a la CDN de imágenes de TMDB (no a su API)
+// siempre (kv `logopick<V>:<id>`): nunca se repite. Consumo: 1–4 subpeticiones a la CDN de imágenes de TMDB (no a su API)
 // y 1 escritura, una sola vez en la vida de cada título; después 1 lectura al rearmar la ficha.
 
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
 const MAX_TRIES = 4;
-const DARK_SHARE = 0.4; // más del 40 % de lo visible es negro o gris oscuro: no se ve sobre negro
+// Más de la mitad de lo visible es negro o gris oscuro: no se ve sobre negro. (Con 40 % caía Spider-Man: Un nuevo
+// día, rojo con un borde negro grueso, 42 %, que se ve bien; «El club del pie izquierdo» tiene 64 %)
+const DARK_SHARE = 0.5;
+// Versión de la elección: al cambiar el criterio se vuelve a elegir (kv logopick<V>, ficha logoPicked = V)
+export const LOGO_V = 2;
 
 /** La elección ya guardada (si sigue siendo uno de los candidatos); null si todavía no se eligió. 1 lectura. */
 export async function savedLogo(c, id, candidates) {
   const list = (candidates || []).filter(Boolean);
   if (!list.length) return null;
-  const saved = await c.cache.get(`logopick:${id}`).catch(() => null);
+  const saved = await c.cache.get(`logopick${LOGO_V}:${id}`).catch(() => null);
   return saved?.value?.url && list.includes(saved.value.url) ? saved.value : null;
 }
 
@@ -24,7 +28,7 @@ export async function savedLogo(c, id, candidates) {
 export async function pickLogo(c, id, candidates) {
   const list = (candidates || []).filter(Boolean);
   if (!list.length) return null;
-  const key = `logopick:${id}`;
+  const key = `logopick${LOGO_V}:${id}`;
   let chosen = null;
   let checked = 0;
   for (const url of list.slice(0, MAX_TRIES)) {
