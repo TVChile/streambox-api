@@ -1,3 +1,4 @@
+import { probeSources } from './probe.js';
 import { getConfig } from './config.js';
 import { createCache } from './cache.js';
 import { getPools } from './accounts.js';
@@ -417,6 +418,9 @@ async function route(req, c) {
 
   // Cambios hechos en /mifuente (21-11): qué títulos y cuándo. La app lo consulta al abrir una ficha, el catálogo o la
   // búsqueda (máx. 1 vez cada 20 s) y borra lo que tenga guardado de los que cambiaron. 0 lecturas casi siempre (memoria)
+  // TEMPORAL (21-11): prueba de fuentes desde Cloudflare (probe.js). Se quita después de leerla
+  if (path === '/v1/probe') return json(await probeSources(c));
+
   if (path === '/v1/edits') {
     return new Response(JSON.stringify(await editsIndex(c)), { headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
