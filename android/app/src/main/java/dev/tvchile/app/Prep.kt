@@ -326,7 +326,9 @@ object Prep {
         c.connectTimeout = 4000; c.readTimeout = 5000
         c.setRequestProperty("User-Agent", ua)
         h.forEach { (k, v) -> c.setRequestProperty(k, v) }
-        c.setRequestProperty("Range", "bytes=0-4095")
+        // 1.9.252: a una lista m3u8 no se le pide por partes (se leen 4 KB y se corta): hay servidores cuya caché guarda la
+        // primera respuesta sin mirar el rango y la entregarían cortada a todos
+        if (!url.substringBefore('?').endsWith(".m3u8") && !url.contains(".m3u8?")) c.setRequestProperty("Range", "bytes=0-4095")
         return try {
             if (c.responseCode !in 200..299) return null
             val b = c.inputStream.use { inp -> val buf = ByteArray(4096); var n = 0; while (n < buf.size) { val r = inp.read(buf, n, buf.size - n); if (r < 0) break; n += r }; buf.copyOf(n) }

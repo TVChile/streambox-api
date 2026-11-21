@@ -1013,11 +1013,13 @@ class PlayerActivity : ComponentActivity() {
         val seg = list.lines().firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim() ?: return null
         val c = URL(URL(u), seg).openConnection() as HttpURLConnection
         c.connectTimeout = 5000; c.readTimeout = 6000
-        c.setRequestProperty("User-Agent", DESKTOP_UA); c.setRequestProperty("Range", "bytes=0-524287")
+        // 1.9.252: sin «Range» (se leen 512 KB y se corta): hay servidores cuya caché guarda la primera respuesta sin mirar el
+        // rango y después entregan esa parte para todo (ParallelHttpDataSource.RangeIgnored)
+        c.setRequestProperty("User-Agent", DESKTOP_UA)
         val t0 = SystemClock.elapsedRealtime()
         if (c.responseCode !in 200..299) return null
         var n = 0L
-        c.inputStream.use { inp -> val buf = ByteArray(32 * 1024); while (n < 524288) { val r = inp.read(buf); if (r < 0) break; n += r } }
+        try { c.inputStream.use { inp -> val buf = ByteArray(32 * 1024); while (n < 524288) { val r = inp.read(buf); if (r < 0) break; n += r } } } finally { c.disconnect() }
         val ms = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1)
         if (n < 64 * 1024) null else n * 1000 / ms
     }.getOrNull()

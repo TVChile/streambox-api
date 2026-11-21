@@ -53,7 +53,13 @@ object VideoStart {
 
     fun cache(ctx: Context): SimpleCache = cache ?: synchronized(this) {
         cache ?: run {
-            val dir = File(ctx.applicationContext.cacheDir, "vstart")
+            // 1.9.252: carpeta nueva. En «vstart» pudieron quedar trozos de Vidara con medio trozo repetido (el servidor
+            // entregaba la 1.ª parte para todas: ParallelHttpDataSource.RangeIgnored); se borra de fondo
+            val app = ctx.applicationContext
+            File(app.cacheDir, "vstart").takeIf { it.exists() }?.let { old ->
+                Thread { runCatching { SimpleCache.delete(old, StandaloneDatabaseProvider(app)) } }.apply { priority = Thread.MIN_PRIORITY }.start()
+            }
+            val dir = File(app.cacheDir, "vstart2")
             val free = runCatching { ctx.applicationContext.cacheDir.usableSpace }.getOrDefault(0L)
             totalBytes = (TOTAL_BYTES + ((free - RESERVE_BYTES).coerceAtLeast(0L) / 2)).coerceAtMost(MAX_TOTAL_BYTES)
             SimpleCache(dir, LeastRecentlyUsedCacheEvictor(totalBytes), StandaloneDatabaseProvider(ctx.applicationContext)).also { cache = it }

@@ -43,8 +43,98 @@ class ParallelHttpDataSource(
 
         private class Part(val bytes: ByteArray, val whole: Boolean)
 
-        private fun fetchRetry(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): ByteArray =
+        private fun fetchRetry(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): ByteArray = try {
             hedged(s, ua, headers, from, to).first.bytes // un corte o una parte colgada: se pide otra vez (hedged)
+        } catch (e: RangeIgnored) {
+            markWholeOnly(s, e)
+            sliceOf(wholeShared(s, ua, headers), from, to)
+        }
+
+        // ---------- Servidores que no respetan las partes (1.9.252, «se pegan y se repiten los frames») ----------
+        // Comprobado el 21-11 con el servidor de Vidara (s1-s501740.97bf1.com): su caché (nginx) guarda la PRIMERA
+        // respuesta de cada trozo sin mirar el rango pedido. Si la primera fue una parte (la app bajaba de a 1 MB), desde
+        // ahí entrega esa misma parte para todo; si fue el trozo entero, las partes salen bien. La caché sí separa por
+        // «Accept-Encoding». Así que con estos servidores: siempre el trozo ENTERO (sin rango, una conexión, así su caché
+        // queda con el trozo completo) y, si su caché ya quedó con una parte, se pide con otro «Accept-Encoding» (otra
+        // entrada de su caché). Se aprende por servidor la primera vez que llega otra parte que la pedida; los de Vidara
+        // (Referer de vidara) ya parten así
+        class RangeIgnored(msg: String) : IOException(msg)
+        private val wholeOnly: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        private fun domainOf(s: DataSpec) = s.uri.host.orEmpty().split('.').takeLast(2).joinToString(".")
+        internal fun isWholeOnly(s: DataSpec, headers: Map<String, String>) =
+            domainOf(s) in wholeOnly || headers.entries.any { (k, v) -> k.equals("Referer", true) && v.contains("vidara", true) }
+        private fun markWholeOnly(s: DataSpec, e: Exception) {
+            if (wholeOnly.add(domainOf(s))) android.util.Log.w("ParallelHttp", "${s.uri.host}: no respeta las partes (${e.message}); trozos enteros")
+        }
+        internal fun forgetWholeOnly() = wholeOnly.clear() // pruebas
+
+        private fun sliceOf(b: ByteArray, from: Long, to: Long): ByteArray {
+            val a = from.coerceIn(0, b.size.toLong()).toInt()
+            val z = (to + 1).coerceIn(a.toLong(), b.size.toLong()).toInt()
+            return if (a == 0 && z == b.size) b else b.copyOfRange(a, z)
+        }
+
+        // El trozo entero de un pedido; el mismo trozo pedido a la vez por varias partes se baja una sola vez
+        private val wholeMemo = LinkedHashMap<String, FutureTask<ByteArray>>()
+        private fun wholeShared(s: DataSpec, ua: String, headers: Map<String, String>): ByteArray {
+            val key = s.uri.toString()
+            val task = synchronized(wholeMemo) {
+                wholeMemo.getOrPut(key) { FutureTask(Callable { hedgedJob(s) { onConn -> fetchWhole(s, ua, headers, onConn) }.first.bytes }) }
+                    .also { while (wholeMemo.size > 2) wholeMemo.remove(wholeMemo.keys.first()) }
+            }
+            task.run() // si otro ya lo está bajando, no hace nada y se espera abajo
+            return try {
+                task.get()
+            } catch (e: ExecutionException) {
+                synchronized(wholeMemo) { if (wholeMemo[key] === task) wholeMemo.remove(key) }
+                throw e.cause as? IOException ?: IOException(e.cause)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt(); throw InterruptedIOException()
+            } finally {
+                if (task.isDone) synchronized(wholeMemo) { if (wholeMemo[key] === task) wholeMemo.remove(key) }
+            }
+        }
+
+        // Un trozo entero sin rango. «identity» es lo que manda el reproductor (misma entrada de su caché); si ahí quedó
+        // una parte, otra entrada de su caché con un «Accept-Encoding» propio (llega del servidor de origen, entero)
+        private fun fetchWhole(s: DataSpec, ua: String, headers: Map<String, String>, onConn: (HttpURLConnection) -> Unit): Pair<Part, Long> {
+            for (enc in listOf("identity", "identity, x-tv${(1000..999_999).random()}")) {
+                val conn = try {
+                    (URL(s.uri.toString()).openConnection() as HttpURLConnection).also(onConn).apply {
+                        connectTimeout = CONNECT_MS
+                        readTimeout = READ_MS
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", ua)
+                        headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                        s.httpRequestHeaders.forEach { (k, v) -> if (!k.equals("Range", true)) setRequestProperty(k, v) }
+                        setRequestProperty("Accept-Encoding", enc)
+                    }
+                } catch (e: IOException) {
+                    throw HttpDataSource.HttpDataSourceException.createForIOException(e, s, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code != 200 && code != 206) {
+                        val body = runCatching { conn.errorStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
+                        throw HttpDataSource.InvalidResponseCodeException(code, conn.responseMessage, null, conn.headerFields, s, body)
+                    }
+                    val gz = conn.getHeaderField("Content-Encoding")?.contains("gzip", true) == true
+                    val bytes = (if (gz) java.util.zip.GZIPInputStream(conn.inputStream) else conn.inputStream).use { it.readBytes() }
+                    if (code == 200) return Part(bytes, true) to bytes.size.toLong()
+                    val cr = RANGE.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues
+                    val total = cr?.get(3)?.toLongOrNull()
+                    if (cr == null || (cr[1] == "0" && total != null && bytes.size.toLong() == total)) return Part(bytes, true) to bytes.size.toLong()
+                    // Su caché tiene solo una parte en esta entrada: se prueba la otra
+                } catch (e: HttpDataSource.HttpDataSourceException) {
+                    throw e
+                } catch (e: IOException) {
+                    throw HttpDataSource.HttpDataSourceException.createForIOException(e, s, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            throw RangeIgnored("el servidor solo entrega una parte del trozo")
+        }
 
         // ---------- Pedido de respaldo (1.9.201, pedido del usuario 18-11: «videoapi.la se pega demasiado») ----------
         // Medido desde la sesión (18-11, 30 trozos seguidos de un servidor de videoapi.la): la mayoría baja en ~1,7 s,
@@ -60,7 +150,10 @@ class ParallelHttpDataSource(
 
         internal fun hedgeAfterMs() = maxOf(HEDGE_MIN_MS, (typicalMs * 3).toLong())
 
-        private fun hedged(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Pair<Part, Long> {
+        private fun hedged(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Pair<Part, Long> =
+            hedgedJob(s) { onConn -> fetch(s, ua, headers, from, to, onConn) }
+
+        private fun hedgedJob(s: DataSpec, job: ((HttpURLConnection) -> Unit) -> Pair<Part, Long>): Pair<Part, Long> {
             val results = java.util.concurrent.LinkedBlockingQueue<Result<Pair<Part, Long>>>()
             val conns = java.util.concurrent.ConcurrentLinkedQueue<HttpURLConnection>()
             var launched = 0
@@ -68,7 +161,7 @@ class ParallelHttpDataSource(
             val t0 = android.os.SystemClock.elapsedRealtime()
             fun launch() {
                 launched++
-                hedgePool.execute { results.offer(runCatching { fetch(s, ua, headers, from, to) { conns.add(it) } }) }
+                hedgePool.execute { results.offer(runCatching { job { conns.add(it) } }) }
             }
             launch()
             try {
@@ -90,6 +183,7 @@ class ParallelHttpDataSource(
                     }
                     val e = r.exceptionOrNull()!!
                     if (e is HttpDataSource.InvalidResponseCodeException) throw e // 403/404: repetirlo no sirve
+                    if (e is RangeIgnored) throw e // el servidor no respeta las partes: repetirlo no sirve
                     failed++
                     if (failed >= launched) {
                         if (launched < HEDGE_MAX) launch() // se cortó: se reintenta al tiro
@@ -136,9 +230,19 @@ class ParallelHttpDataSource(
                     val skip = from.coerceAtMost(bytes.size.toLong()).toInt()
                     return Part(bytes.copyOfRange(skip, bytes.size), true) to bytes.size.toLong()
                 }
-                val total = RANGE.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues?.get(3)?.toLongOrNull() ?: -1L
-                return Part(bytes, false) to total
+                val cr = RANGE.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues
+                val total = cr?.get(3)?.toLongOrNull() ?: -1L
+                // 1.9.252: comprobar que llegó la parte PEDIDA. El servidor de Vidara (GnulaHD) guarda en su caché la
+                // primera respuesta de cada trozo sin mirar el rango y después la entrega para cualquier parte: pedida la
+                // 2.ª parte llegaba otra vez la 1.ª («bytes 0-1048575/1782240») y se pegaba dos veces → trozos de 2048 KB
+                // con medio trozo repetido: imágenes repetidas y trabadas
+                val got = cr?.get(1)?.toLongOrNull()
+                if (got != null && got != from) throw RangeIgnored("pedí desde $from y llegó desde $got")
+                val want = to - from + 1
+                return Part(if (bytes.size > want) bytes.copyOf(want.toInt()) else bytes, false) to total
             } catch (e: HttpDataSource.HttpDataSourceException) {
+                throw e
+            } catch (e: RangeIgnored) {
                 throw e
             } catch (e: IOException) {
                 throw HttpDataSource.HttpDataSourceException.createForIOException(e, s, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
@@ -152,8 +256,23 @@ class ParallelHttpDataSource(
         private fun plan(s: DataSpec, ua: String, headers: Map<String, String>, pool: ExecutorService): Pair<List<Future<ByteArray>>, Long> {
             val start = s.position
             val wanted = s.length
-            val firstEnd = if (wanted != C.LENGTH_UNSET.toLong()) minOf(start + wanted - 1, start + CHUNK - 1) else start + CHUNK - 1
-            val (first, total) = hedged(s, ua, headers, start, firstEnd)
+            val unset = wanted == C.LENGTH_UNSET.toLong()
+            if (!isWholeOnly(s, headers)) {
+                val firstEnd = if (!unset) minOf(start + wanted - 1, start + CHUNK - 1) else start + CHUNK - 1
+                try {
+                    return planParts(s, ua, headers, pool, start, wanted, hedged(s, ua, headers, start, firstEnd))
+                } catch (e: RangeIgnored) {
+                    markWholeOnly(s, e)
+                }
+            }
+            val whole = wholeShared(s, ua, headers)
+            val bytes = sliceOf(whole, start, if (unset) whole.size - 1L else start + wanted - 1)
+            return listOf<Future<ByteArray>>(FutureTask(Callable { bytes }).also { it.run() }) to bytes.size.toLong()
+        }
+
+        private fun planParts(s: DataSpec, ua: String, headers: Map<String, String>, pool: ExecutorService, start: Long, wanted: Long,
+                              firstPart: Pair<Part, Long>): Pair<List<Future<ByteArray>>, Long> {
+            val (first, total) = firstPart
             val end = when {
                 first.bytes.isEmpty() -> start - 1 // 416: ya no queda nada desde ahí
                 first.whole -> start + first.bytes.size - 1
