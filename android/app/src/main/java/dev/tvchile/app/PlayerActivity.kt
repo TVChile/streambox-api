@@ -1383,7 +1383,8 @@ class PlayerActivity : ComponentActivity() {
             .put("tipo", when { l == null -> "?"; l.torrent != null -> "torrent"; l.nuve != null -> "nuve"; l.player != null -> "videoapi"; l.hls -> "hls"; else -> "archivo" })
             .put("pos", pos / 1000).put("dur", p.duration.takeIf { it > 0 }?.div(1000) ?: 0)
             .put("cargado", (p.bufferedPosition - pos).coerceAtLeast(0)) // ms de video listos en memoria
-            .put("disco", ((readAhead?.readyMs ?: 0L) - pos).coerceAtLeast(0)) // ms listos por adelantado en el disco
+            .put("disco", ((readAhead?.readyMs ?: 0L) - maxOf(pos, p.bufferedPosition)).coerceAtLeast(0)) // ms listos en el disco después de lo que hay en memoria (1.9.254)
+            .put("bajando", readAhead?.inflightCount ?: 0) // 1.9.254: trozos que el adelanto al disco baja en ese momento
             .put("calidad", fmt?.let { "${it.width}x${it.height} ${it.bitrate / 1000} kb/s" } ?: "")
             .put("calidades", p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.sumOf { it.length })
             .put("vel", (bwMeter?.bitrateEstimate ?: 0L) / 1000) // velocidad medida por el reproductor (kb/s)

@@ -131,4 +131,38 @@ class ReadAheadTest {
             assertEquals(setOf("AgenteNuve"), agents.toSet())
         } finally { ra.stop() }
     }
+
+    // 1.9.254 (el usuario: «se sigue pegando caleta»): con un servidor lento por conexión (Vidara), el adelanto baja
+    // varios trozos a la vez
+    @Test fun variosTrozosALaVez() {
+        VideoStart.testUnmetered = true
+        val now = java.util.concurrent.atomic.AtomicInteger()
+        val peak = java.util.concurrent.atomic.AtomicInteger()
+        val srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (true) {
+                val sock = runCatching { srv.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    sock.use { so ->
+                        val rd = so.getInputStream().bufferedReader()
+                        rd.readLine() ?: return@use
+                        while ((rd.readLine() ?: "").isNotEmpty()) { }
+                        val n = now.incrementAndGet(); peak.accumulateAndGet(n) { a, b -> maxOf(a, b) }
+                        Thread.sleep(400) // lento por conexión
+                        val b = ByteArray(2000) { it.toByte() }
+                        so.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray() + b)
+                        now.decrementAndGet()
+                    }
+                }
+            }
+        }
+        val base = "http://127.0.0.1:${srv.localPort}/p/"
+        val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua")
+        ra.onPlaylist(base + "v.m3u8", list(base))
+        ra.progress(0, 0, segs * 4_000L)
+        ra.start()
+        try {
+            assertTrue("a la vez: ${peak.get()}", waitFor(15_000) { peak.get() >= 3 })
+        } finally { ra.stop(); srv.close() }
+    }
 }

@@ -98,6 +98,7 @@ class ParallelHttpDataSource(
         // Un trozo entero sin rango. «identity» es lo que manda el reproductor (misma entrada de su caché); si ahí quedó
         // una parte, otra entrada de su caché con un «Accept-Encoding» propio (llega del servidor de origen, entero)
         private fun fetchWhole(s: DataSpec, ua: String, headers: Map<String, String>, onConn: (HttpURLConnection) -> Unit): Pair<Part, Long> {
+            var partial: Pair<ByteArray, Long>? = null
             for (enc in listOf("identity", "identity, x-tv${(1000..999_999).random()}")) {
                 val conn = try {
                     (URL(s.uri.toString()).openConnection() as HttpURLConnection).also(onConn).apply {
@@ -124,7 +125,8 @@ class ParallelHttpDataSource(
                     val cr = RANGE.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues
                     val total = cr?.get(3)?.toLongOrNull()
                     if (cr == null || (cr[1] == "0" && total != null && bytes.size.toLong() == total)) return Part(bytes, true) to bytes.size.toLong()
-                    // Su caché tiene solo una parte en esta entrada: se prueba la otra
+                    // Su caché tiene solo una parte en esta entrada: se prueba la otra (y se guarda el comienzo por si no hay más)
+                    if (cr[1] == "0" && bytes.isNotEmpty() && (partial == null || bytes.size > partial!!.first.size)) partial = bytes to (total ?: -1L)
                 } catch (e: HttpDataSource.HttpDataSourceException) {
                     throw e
                 } catch (e: IOException) {
@@ -133,6 +135,10 @@ class ParallelHttpDataSource(
                     conn.disconnect()
                 }
             }
+            // 1.9.254 (reporte: «Hamlet» quedó 116 s parado en Vidara con esto): su caché guardó solo el comienzo del trozo
+            // y ese servidor no separa por Accept-Encoding, así que el resto no se puede conseguir. Se sigue con lo que hay
+            // (un salto corto en la imagen) en vez de quedarse pegado reintentando para siempre
+            partial?.let { (b, total) -> android.util.Log.w("ParallelHttp", "${s.uri.host}: trozo incompleto (${b.size} de $total bytes), se sigue igual"); return Part(b, true) to b.size.toLong() }
             throw RangeIgnored("el servidor solo entrega una parte del trozo")
         }
 

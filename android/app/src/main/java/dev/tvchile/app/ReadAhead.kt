@@ -43,6 +43,10 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         private const val BEHIND_MS = 2 * 60_000L // lo visto hace más de 2 min se borra
         private const val MARGIN_BYTES = 300L * 1024 * 1024 // el caché nunca se llena hasta el borde
         private const val MIN_FREE_BYTES = 1L * 1024 * 1024 * 1024 // con menos de 1 GB libre en el equipo, no baja más
+        // 1.9.254 (el usuario: «se sigue pegando caleta»; reportes de Vidara: cada conexión entrega 1,3–3,5 Mb/s aunque
+        // la casa tenga 40–68 Mb/s, y un 1080p pide ~3–4,5): los trozos HLS se bajan VARIOS A LA VEZ (cada uno por su
+        // conexión), no de a uno. Nuve+ (modo tranquilo) sigue de a uno
+        const val HLS_PARALLEL = 4
     }
 
     /** Hasta dónde (ms) está bajado de corrido desde lo que se ve: la 2.ª barra del reproductor. */
@@ -58,7 +62,11 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     // 1.9.201: los trozos HLS por partes con pedido de respaldo (ParallelHttpDataSource): un trozo que se queda
     // goteando (videoapi.la, 1 de cada 5) ya no frena el adelanto 10–25 s. Sin trozos por adelantado propios
     // (`noPrefetch` no conoce listas): este hilo ya va trozo por trozo
-    private val pool = java.util.concurrent.Executors.newFixedThreadPool(2) { r -> Thread(r, "adelanto-parte").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(4) { r -> Thread(r, "adelanto-parte").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    // 1.9.254: los trozos que se están bajando a la vez (dirección → (escritor, inicio en ms))
+    private val inflight = ConcurrentHashMap<String, Pair<CacheWriter, Long>>()
+    val inflightCount get() = inflight.size
+    private val segPool = java.util.concurrent.Executors.newFixedThreadPool(if (gentle) 1 else HLS_PARALLEL) { r -> Thread(r, "adelanto-trozo").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     private val noPrefetch = HlsPrefetcher()
     private val chunk = if (gentle) GENTLE_CHUNK else DIRECT_CHUNK_FAST
     @Volatile private var playerLoading = false
@@ -84,7 +92,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private val thread = Thread({ loop() }, "adelanto").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }
 
     fun start() { thread.start() }
-    fun stop() { stopped = true; thread.interrupt(); pool.shutdownNow(); noPrefetch.shutdown() }
+    fun stop() { stopped = true; thread.interrupt(); inflight.values.forEach { it.first.cancel() }; segPool.shutdownNow(); pool.shutdownNow(); noPrefetch.shutdown() }
 
     /** Lo avisa el reproductor a cada rato: dónde va, hasta dónde tiene en memoria y cuánto dura. */
     fun progress(position: Long, buffered: Long, duration: Long, loading: Boolean = false) {
@@ -108,6 +116,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         pauseUntil = android.os.SystemClock.elapsedRealtime() + 4_000
         val w = writingMs
         if (w >= 0 && (w < target - 10_000 || w >= target + AHEAD_MS)) writer?.cancel()
+        for ((_, job) in inflight) if (job.second < target - 10_000 || job.second >= target + AHEAD_MS) job.first.cancel()
         synchronized(wake) { wake.notifyAll() }
     }
 
@@ -161,14 +170,29 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private fun stepHls(): Boolean {
         val from = maxOf(bufferedMs, positionMs)
         val until = positionMs + aheadMs(hlsBytesPerMs())
-        // El trozo que falta más cercano entre todas las listas (video y audio avanzan juntos)
-        val (key, next) = lists.entries.toList().mapNotNull { (k, segs) ->
-            segs.firstOrNull { it.startMs >= from && it.startMs < until && !cached(it.uri) && !busy(it.uri) && (failed[it.uri] ?: 0) < 2 }?.let { k to it }
-        }.minByOrNull { it.second.startMs } ?: return false
-        write(next.uri, 0, C.LENGTH_UNSET.toLong(), next.startMs)
-        val got = VideoStart.cache(ctx).getCachedBytes(next.uri, 0, Long.MAX_VALUE)
-        if (got > 0 && next.durMs > 0) wrote.getOrPut(key) { LongArray(2) }.let { it[0] += got; it[1] += next.durMs }
-        return true
+        val max = if (gentle) 1 else HLS_PARALLEL
+        var launched = false
+        // Los trozos que faltan más cercanos entre todas las listas (video y audio avanzan juntos), varios a la vez
+        while (inflight.size < max && !stopped) {
+            val (key, next) = lists.entries.toList().mapNotNull { (k, segs) ->
+                segs.firstOrNull { it.startMs >= from && it.startMs < until && !inflight.containsKey(it.uri) && !cached(it.uri) && !busy(it.uri) && (failed[it.uri] ?: 0) < 2 }?.let { k to it }
+            }.minByOrNull { it.second.startMs } ?: break
+            val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(next.uri).build(), null, null)
+            inflight[next.uri] = w to next.startMs
+            launched = true
+            runCatching { segPool.execute {
+                try {
+                    runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) failed.merge(next.uri, 1, Int::plus) }
+                    val got = VideoStart.cache(ctx).getCachedBytes(next.uri, 0, Long.MAX_VALUE)
+                    if (got > 0 && next.durMs > 0) wrote.getOrPut(key) { LongArray(2) }.let { synchronized(it) { it[0] += got; it[1] += next.durMs } }
+                } finally {
+                    inflight.remove(next.uri)
+                    synchronized(wake) { wake.notifyAll() } // se libera un lugar: el siguiente trozo parte ya
+                }
+            } }.onFailure { inflight.remove(next.uri) }
+        }
+        // Con trozos en camino no se espera los 2 s de siempre: se despierta apenas termine uno
+        return launched
     }
 
     // Archivo directo: de a 4 MB, desde donde termina lo que tiene el reproductor (proporcional a la duración)
@@ -194,8 +218,11 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         if (hls) {
             var ready = -1L
             for (segs in lists.values.toList()) {
-                var i = segs.indexOfLast { it.startMs <= pos }.coerceAtLeast(0)
-                var end = pos
+                // 1.9.254: desde donde termina lo que el reproductor ya tiene en memoria (antes desde lo que se ve: como
+                // eso no está en el disco, la cuenta daba siempre 0 y el reporte de trabadas decía «disco 0»)
+                val start = maxOf(pos, bufferedMs)
+                var i = segs.indexOfLast { it.startMs <= start }.coerceAtLeast(0)
+                var end = start
                 while (i < segs.size && cached(segs[i].uri)) { end = segs[i].startMs + segs[i].durMs; i++ }
                 ready = if (ready < 0) end else minOf(ready, end)
             }

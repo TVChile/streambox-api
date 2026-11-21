@@ -57,7 +57,7 @@ class RangeCacheTest {
                             val asked = if (range.isEmpty()) null else range.removePrefix("bytes=").split('-').let { (a, b) ->
                                 a.toLong() to (b.toLongOrNull() ?: (n - 1)).coerceAtMost(n - 1)
                             }
-                            val key = "$path|$ae"
+                            val key = if (path.startsWith("/noae/")) path else "$path|$ae" // /noae/: su caché no separa por Accept-Encoding (como el servidor de «Hamlet»)
                             val hit = if (path.startsWith("/ok/")) null else cache[key] // /ok/: servidor sin esa caché
                             // Como nginx: si lo guardado es el trozo entero, respeta el rango; si es una parte, entrega esa parte
                             val (a, z, full) = when {
@@ -127,5 +127,14 @@ class RangeCacheTest {
     @Test fun servidorNormalSigueConPartes() {
         assertArrayEquals(body, readAll("http://127.0.0.1:${srv.localPort}/ok/seg_006.js"))
         assertTrue("por partes: $ranges", ranges.all { it.isNotEmpty() } && ranges.size >= 3)
+    }
+
+    // 1.9.254 («Hamlet» quedó 116 s parado): si el servidor solo tiene el comienzo del trozo y no hay otra entrada de
+    // su caché, se sigue con lo que hay (no se queda reintentando para siempre)
+    @Test fun sinFormaDeConseguirElRestoSigueConLoQueHay() {
+        cache["/noae/seg_007.js"] = Cached(0, ParallelHttpDataSource.CHUNK - 1)
+        val got = readAll("http://127.0.0.1:${srv.localPort}/noae/seg_007.js", mapOf("Referer" to "https://vidara.to/e/x"))
+        assertEquals(ParallelHttpDataSource.CHUNK.toInt(), got.size)
+        assertArrayEquals(body.copyOf(got.size), got)
     }
 }
