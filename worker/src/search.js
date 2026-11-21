@@ -448,6 +448,23 @@ function correction(top, groups, parsed, q) {
   return out.join(' ');
 }
 
+// ¿Se buscó un género, un país, una persona o un estudio («acción», «comedia», «tom cruise», «pixar») y no un título?
+// (21-11) Así index.js no deja solo los títulos que tienen esa palabra en el nombre («acción» traía solo «Acción
+// Policial», «Tropa Acción»… y quitaba todas las películas de acción). Se mira en lo ya leído: 0 lecturas.
+function topical(rows, groups) {
+  if (!groups.length) return false;
+  if (groups.every((g) => SYNONYMS.has(g.text))) return true;
+  const top = rows.slice(0, 12);
+  let other = 0;
+  for (const r of top) {
+    const names = lists(r.names, true);
+    if (names.some((toks) => scoreName(toks, groups) >= 60)) continue;
+    const fields = [...lists(r.people, true), ...lists(r.tags, true)];
+    if (groups.every((g) => findIn(fields, g, 'tags'))) other++;
+  }
+  return top.length >= 3 && other * 2 >= top.length;
+}
+
 // ---------- Búsqueda ----------
 
 const memo = new Map();
@@ -484,7 +501,7 @@ export async function search(c, q, { type, limit = 30 } = {}) {
   }
   const ranked = rank(rows, groups, parsed, { partial, type });
   // partial: solo coincidencias con parte de las palabras (resultados flojos)
-  const value = { results: ranked.slice(0, limit).map(toItem), corrected: correction(ranked[0], groups, parsed, q), partial };
+  const value = { results: ranked.slice(0, limit).map(toItem), corrected: correction(ranked[0], groups, parsed, q), partial, topical: topical(ranked, groups) };
 
   if (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value);
   memo.set(key, { at: Date.now(), value });

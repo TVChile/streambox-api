@@ -152,7 +152,9 @@ function titleScorer(q) {
   };
 }
 
-export function rankByTitle(q, items) {
+// keepAll (21-11): búsqueda de un género, persona o estudio (search.js: topical): no se quita nada y lo que no se
+// parece por el nombre queda en el orden del índice (género + popularidad)
+export function rankByTitle(q, items, { keepAll = false } = {}) {
   const score = bestScorer(q);
   // Con todos sus nombres (index.js: _names), no solo el que se muestra: "mi pobre angelito" encuentra
   // "Home Alone" igual de bien que "Mi Angelito Favorito"
@@ -173,7 +175,13 @@ export function rankByTitle(q, items) {
   }
   // 20-11: si hay títulos que de verdad se parecen, se quitan los que casi no tienen nada que ver («solo en casa»
   // traía El laberinto del fauno y Biutiful por la palabra «casa» en otros datos)
-  const strong = top && top.s >= 60;
+  const strong = !keepAll && top && top.s >= 60;
+  // Con un género, solo los que lo tienen en el nombre tal cual van primero («Tropa Acción»); «Las acciones pequeñas»
+  // no le gana a Avatar
+  if (keepAll) {
+    const qs = (Array.isArray(q) ? q : [q]).filter(Boolean).map((t) => ` ${normalize(t)} `);
+    for (const x of scored) if (!x.names.some((n) => qs.some((w) => ` ${n} `.includes(w)))) x.s = 0;
+  }
   return scored
     .filter((x) => !strong || x.saga || x.s >= 30)
     .sort((a, b) => b.s - a.s || (a.saga && b.saga ? (a.it.year || 9999) - (b.it.year || 9999) : 0) || a.i - b.i)

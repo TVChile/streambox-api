@@ -341,7 +341,7 @@ async function route(req, c) {
       const es = new Map(live.filter((r) => r._es).map((r) => [k(r), r.title]));
       const named = (r) => (es.has(k(r)) && es.get(k(r)) !== r.title ? { ...r, title: es.get(k(r)), _names: `${r._names || ''} | ${r.title}` } : r);
       // Todo lo que encontró videoapi.la va en la respuesta (no se corta en limit)
-      return rankByTitle([query, local.corrected], [...index, ...extra].map(named)).slice(0, limit + va.length);
+      return rankByTitle([query, local.corrected], [...index, ...extra].map(named), { keepAll: !!found.topical }).slice(0, limit + va.length);
     };
     // stream=1 (la web): en la misma petición, primero lo del índice (al instante) y luego, en otra línea, lo
     // de la búsqueda en vivo. Sin stream=1 (apps): todo junto en un JSON, como siempre.
