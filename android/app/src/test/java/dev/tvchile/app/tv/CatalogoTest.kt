@@ -91,6 +91,29 @@ class CatalogoTest {
         assertTrue(a.findViewById<TextView>(R.id.tvMeta).text.contains("IMDb"))
     }
 
+    // 21-11 (el usuario: «en el menú no puedo acceder a la búsqueda; solo desde el catálogo estando arriba, si bajo no»)
+    @Test fun tvMenuLlegaABusquedaAunqueSeHayaBajado() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+        val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+        // Se baja a la 3.ª fila (la portada se va y las filas pasan por detrás del menú)
+        (rows.findViewHolderForAdapterPosition(1) as TvRowsAdapter.VH).list.getChildAt(0).requestFocus()
+        loop.idleFor(java.time.Duration.ofMillis(600))
+        (rows.findViewHolderForAdapterPosition(2) as? TvRowsAdapter.VH)?.list?.getChildAt(0)?.requestFocus()
+        loop.idleFor(java.time.Duration.ofMillis(600))
+        // Al menú y arriba dos veces: Catálogo → En vivo → Búsqueda
+        // Como lo hace Android con el control: la búsqueda de foco en esa dirección (el FocusWall se respeta)
+        fun mover(dir: Int, code: Int) {
+            val ev = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code)
+            if (a.dispatchKeyEvent(ev)) return
+            a.window.decorView.findFocus()?.focusSearch(dir)?.requestFocus(dir)
+            loop.idleFor(java.time.Duration.ofMillis(300))
+        }
+        mover(View.FOCUS_LEFT, android.view.KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals("no entró al menú", "Catálogo", a.window.decorView.findFocus()?.contentDescription?.toString())
+        repeat(3) { mover(View.FOCUS_UP, android.view.KeyEvent.KEYCODE_DPAD_UP) }
+        val f = a.window.decorView.findFocus()
+        assertEquals("el foco no llegó a Búsqueda", "Búsqueda", f?.contentDescription?.toString())
+    }
+
     @Test fun tvFichaSerie() = abrir(DetailActivity::class.java, ficha("series", "pp0903747"), control = true) { a ->
         assertEquals(View.VISIBLE, a.findViewById<View>(R.id.page2).visibility)
         // Abre en la temporada del episodio en que se quedó (T2, 13 episodios)

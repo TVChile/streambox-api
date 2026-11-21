@@ -320,6 +320,7 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
         NetMirror.init(this)
+        Nuve.init(getSharedPreferences("nuvebad", MODE_PRIVATE)) // enlaces de Nuve+ que este equipo no puede mostrar
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         episodes = req.optJSONArray("episodes")?.let { a ->
             (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { e -> Ep(e.optInt(0), e.optInt(1), e.optString(2), e.optString(3), e.optString(4)) } }
@@ -657,6 +658,7 @@ class PlayerActivity : ComponentActivity() {
             }
             val v = try {
                 nuveCached = Nuve.cached(nv)
+                nuveInfo = nv
                 Nuve.video(nv, Nuve.Device(maxq, has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1),
                     has(MimeTypes.VIDEO_DOLBY_VISION), uhdCodecs().contains("h265")))
             } catch (e: Nuve.NotFound) {
@@ -825,6 +827,7 @@ class PlayerActivity : ComponentActivity() {
         val maxq = maxQuality()
         return try {
             nuveCached = Nuve.cached(nv)
+            nuveInfo = nv
             val v = Nuve.video(nv, Nuve.Device(maxq, has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1),
                 has(MimeTypes.VIDEO_DOLBY_VISION), uhdCodecs().contains("h265")))
             Link(v.url, v.hls, v.headers, Nuve.UA, nuve = base)
@@ -1528,6 +1531,7 @@ class PlayerActivity : ComponentActivity() {
     // (el enlace venció), un enlace nuevo del MISMO servidor. Solo después, el siguiente servidor.
     // ---------- Video que no se puede mostrar (21-11, «solo reproduce audio y se ve todo en negro») ----------
     private var videoFailHandled: Link? = null
+    @Volatile private var nuveInfo: JSONObject? = null // los datos de Nuve+ del enlace que suena (para pedir otro de su lista)
 
     /** El video trae imagen, pero este equipo no sabe mostrarla (Dolby Vision perfil 5, AV1 sin decodificador…). */
     private fun checkVideo(p: ExoPlayer, tracks: Tracks) {
@@ -1549,6 +1553,22 @@ class PlayerActivity : ComponentActivity() {
         dev.tvchile.app.tv.LiveSearch.diagPublic(this, "sin-imagen", "${itemKey()} ${source ?: ""} $host: $why · $fmt · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
         if (p.currentPosition > 0) position = p.currentPosition
         p.stop()
+        // 21-11 (el usuario: «lo quiero ver en Nuve+, pero salta a otro servidor»): en Nuve+, primero OTRO enlace de la
+        // misma lista (que sí se vea en este equipo); recién si no hay, otra fuente
+        val nv = nuveInfo
+        if (l.nuve != null && nv != null) {
+            val src = source; val sid = sourceId
+            lifecycleScope.launch {
+                val alt = withContext(Dispatchers.IO) { Nuve.markUnplayable(nv); runCatching { Nuve.alternative(nv) }.getOrNull() }
+                if (isFinishing || isDestroyed) return@launch
+                if (alt != null) {
+                    playErrors.add("Nuve+: otro enlace de su lista")
+                    pendingSource = src; pendingSourceId = sid
+                    play(Link(alt.url, alt.hls, alt.headers, Nuve.UA, nuve = l.nuve))
+                } else next()
+            }
+            return
+        }
         next() // otra fuente (o la pantalla de error si no queda ninguna)
     }
 

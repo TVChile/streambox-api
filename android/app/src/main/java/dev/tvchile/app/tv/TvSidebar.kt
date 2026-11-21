@@ -79,6 +79,17 @@ object TvSidebar {
             if (active) activeRow = row
             bar.addView(row)
         }
+        // 21-11 (el usuario: «en el menú no puedo llegar a la búsqueda desde el catálogo si bajo»): con la portada
+        // fuera, las filas ocupan toda la pantalla y pasan por detrás del menú; arriba desde «Catálogo» Android elegía
+        // una tarjeta escondida detrás (más cerca que «En vivo») y el foco se escapaba. Dentro del menú, arriba y abajo
+        // van SIEMPRE al ícono vecino (en el primero y el último, el foco se queda)
+        val rowsInBar = (0 until bar.childCount).map { bar.getChildAt(it) }
+        rowsInBar.forEach { it.id = View.generateViewId() }
+        rowsInBar.forEachIndexed { i, r ->
+            r.nextFocusUpId = rowsInBar[maxOf(0, i - 1)].id
+            r.nextFocusDownId = rowsInBar[minOf(rowsInBar.size - 1, i + 1)].id
+            r.nextFocusLeftId = r.id
+        }
         root.addView(bar)
         // Se abre al entrar al menú (llegando a la sección activa, como en Nuvio) y se cierra al salir
         root.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->

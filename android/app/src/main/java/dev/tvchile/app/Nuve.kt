@@ -50,6 +50,38 @@ object Nuve {
     private class Cached(val video: Video, val at: Long)
     private val cache = HashMap<String, Cached>()
 
+    // ---------- Enlaces que este equipo no puede mostrar (21-11) ----------
+    // El usuario: «Hermanos de Sangre no la reproduce en Nuve+, yo la quiero ver ahí pero salta a otro servidor». Su
+    // enlace venía en AV1 (sin decirlo en el nombre) y el decodificador de la casa (SDMC DECO ENTEL) no lee AV1: sonaba
+    // sin imagen. Ahora la lista de Nuve+ del título queda en memoria y, si el enlace elegido no se puede mostrar, se usa
+    // OTRO de la misma lista (1 redirección más a Nuve+, como una persona que elige otra calidad; la lista no se vuelve a
+    // pedir). El enlace malo queda anotado en el equipo 30 días (prefs `nuvebad`) y no se vuelve a elegir
+    private class Pick(val cands: List<Cand>, var chosen: String)
+    private val picks = HashMap<String, Pick>()
+    private const val BAD_MS = 30L * 24 * 3600_000L
+    @Volatile private var badPrefs: SharedPreferences? = null
+    fun init(prefs: SharedPreferences) { badPrefs = prefs }
+    private fun bad(url: String) = badPrefs?.getLong("bad:" + url.hashCode(), 0L)?.let { System.currentTimeMillis() - it < BAD_MS } == true
+
+    /** El enlace de Nuve+ que se eligió para este título no se puede ver en este equipo: no se vuelve a elegir. */
+    @Synchronized fun markUnplayable(info: JSONObject) {
+        val ck = ck(info)
+        picks[ck]?.chosen?.let { u -> badPrefs?.edit()?.putLong("bad:" + u.hashCode(), System.currentTimeMillis())?.apply() }
+        cache.remove(ck)
+    }
+
+    /** Otro enlace de la MISMA lista de Nuve+ (sin pedirla otra vez), o null si no queda ninguno que probar. */
+    fun alternative(info: JSONObject): Video? {
+        val ck = ck(info)
+        val (next, p) = synchronized(this) {
+            val p = picks[ck] ?: return null
+            (p.cands.firstOrNull { it.url != p.chosen && !bad(it.url) } ?: return null) to p
+        }
+        val v = Video(resolve(next.url, next.headers), next.headers, next.url.contains(".m3u8"))
+        synchronized(this) { p.chosen = next.url; cache[ck] = Cached(v, System.currentTimeMillis()) }
+        return v
+    }
+
     private fun key(base: String) = "nuve:" + base.hashCode().toString(16)
 
     // ¿La cuenta está descansando? (no se le pide nada)
@@ -79,6 +111,7 @@ object Nuve {
     }
 
     private fun ck(info: JSONObject) = info.getString("base").trimEnd('/') + "|" + info.getString("type") + "|" + info.getString("id")
+    private fun ck(base: String, type: String, encId: String) = base + "|" + type + "|" + java.net.URLDecoder.decode(encId, "UTF-8")
 
     // info = el `nuve` del play: { base, type, slot, next, id }
     fun video(info: JSONObject, d: Device): Video {
@@ -114,7 +147,7 @@ object Nuve {
             val plays = !(hevc && !d.hevc) && !(av1 && !d.av1) && !(dv && !d.dv)
             val limit = if (q > 1080 && (!hevc || d.uhdHevc)) d.maxq.coerceAtLeast(1080) else 1080
             val fits = q <= limit
-            val score = (if (plays) 100_000 else 0) + (if (fits) 10_000 else 0) + q
+            val score = (if (bad(url)) -1_000_000 else 0) + (if (plays) 100_000 else 0) + (if (fits) 10_000 else 0) + q
             val headers = mutableMapOf<String, String>()
             s.optJSONObject("behaviorHints")?.optJSONObject("proxyHeaders")?.optJSONObject("request")?.let { h ->
                 h.keys().forEach { k -> headers[k] = h.getString(k) }
@@ -122,7 +155,9 @@ object Nuve {
             cands += Cand(url, headers, q, score)
         }
         if (cands.isEmpty()) throw NotFound("Nuve+ no lo tiene")
-        val best = cands.maxByOrNull { it.score }!!
+        val sorted = cands.sortedByDescending { it.score }
+        val best = sorted.first()
+        synchronized(this) { picks[ck(base, type, id)] = Pick(sorted, best.url) }
         return Video(resolve(best.url, best.headers), best.headers, best.url.contains(".m3u8"))
     }
 
