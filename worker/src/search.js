@@ -257,9 +257,12 @@ class Vocab {
     if (this.size && m3(w) && !SYNONYMS.has(w)) {
       // Existe (o, si se está escribiendo, alguna palabra empieza así): no se corrige salvo que no haya resultados
       const known = prefix ? this.prefixCount(w, 1) > 0 : this.has(w);
+      // Partida en dos palabras del índice ("xmen" → "x men"). 21-11 (el usuario con fotos: «por una letra no aparece»):
+      // también si la palabra existe, cuando es larga: «(Des)encanto» se indexa «des encanto» y «desencant» calzaba con
+      // «Desencantos amorosos», así que nunca se probaba partirla y la serie no salía
+      const parts = w.length >= (known ? 7 : 4) && this.split(w, prefix);
+      if (parts) add(parts, prefix);
       if (force || !known) {
-        const parts = !known && w.length >= 4 && this.split(w, prefix);
-        if (parts) add(parts, prefix);
         for (const t of this.fuzzy(w, prefix)) add([t], prefix, true);
       }
     }
