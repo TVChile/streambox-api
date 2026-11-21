@@ -398,6 +398,20 @@ export function latinLogo(images) {
   return best ? `https://image.tmdb.org/t/p/w500${best.file_path}` : null;
 }
 
+// Varios logos para elegir (21-11, pedido del usuario con foto de «El club del pie izquierdo»: el logo era negro y no
+// se veía sobre el fondo oscuro; «debe priorizar los blancos u otros colores menos el negro»). El mismo orden que
+// latinLogo (latino → español → inglés) y después los sin idioma; la app mira cada uno y se queda con el primero que
+// no sea oscuro. Misma consulta a TMDB (0 subpeticiones nuevas).
+export function logoChoices(images) {
+  const score = (l) =>
+    l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? 0 : l.iso_3166_1 ? 4 : 3) : l.iso_639_1 === 'en' ? 2 : !l.iso_639_1 ? 1 : 0;
+  return (images?.logos || [])
+    .filter((l) => l.file_path && score(l) > 0 && !/\.svg$/i.test(l.file_path))
+    .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))
+    .slice(0, 6)
+    .map((l) => `https://image.tmdb.org/t/p/w500${l.file_path}`);
+}
+
 // Capítulos, tráiler y logo de la serie en latino: hasta tmdbMaxSeasons temporadas, los videos y las imágenes
 // en 1 subpetición (append_to_response). Las temporadas que pasen del tope quedan con Cinemeta (inglés).
 async function tmdbSeries(c, tvId, seasons) {
@@ -410,7 +424,7 @@ async function tmdbSeries(c, tvId, seasons) {
   });
   const eps = new Map();
   for (const n of list) for (const e of data?.[`season/${n}`]?.episodes || []) eps.set(`${n}:${e.episode_number}`, e);
-  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: seriesFacts(data) };
+  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: seriesFacts(data) };
 }
 
 // Películas: tráiler y logo van aparte porque /find no los trae (1 subpetición: los mismos de antes, solo videos
@@ -418,7 +432,7 @@ async function tmdbSeries(c, tvId, seasons) {
 async function tmdbMovieExtras(c, movieId) {
   // include_image_language con "null" al final: TMDB incluye los backdrops textless (sin texto) en la respuesta
   const data = await tmdbGet(c, `/movie/${movieId}`, { include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates' });
-  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: movieFacts(data) };
+  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: movieFacts(data) };
 }
 
 // ---------- Datos de la ficha (pedido del usuario 18-11: «más info, como apto para qué público, datos de la
@@ -505,6 +519,7 @@ async function buildDetails(c, type, id) {
     if (more.backdrops?.length) details.backdrops = more.backdrops;
     details.trailer = more.trailer || details.trailer;
     details.logo = more.logo || details.logo;
+    if (more.logos?.length) details.logos = more.logos;
     if (more.facts) Object.assign(details, more.facts);
   }
   if (type === 'series') {
@@ -516,6 +531,7 @@ async function buildDetails(c, type, id) {
     const latin = tv?.eps || new Map();
     if (tv?.trailer) details.trailer = tv.trailer;
     if (tv?.logo) details.logo = tv.logo;
+    if (tv?.logos?.length) details.logos = tv.logos;
     if (tv?.backdrop) details.backdrop = tv.backdrop;
     if (tv?.backdrops?.length) details.backdrops = tv.backdrops;
     if (tv?.facts) Object.assign(details, tv.facts);
