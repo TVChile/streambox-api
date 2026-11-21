@@ -539,7 +539,7 @@ class DetailActivity : FragmentActivity() {
                 val items = similar.orEmpty()
                 strip.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
                 if (items.isEmpty()) { title.text = "Sin sugerencias por ahora"; panel.visibility = View.GONE }
-                strip.adapter = TvCardsAdapter(items.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }, onFocus = { c ->
+                strip.adapter = TvCardsAdapter(items.map { dev.tvchile.app.phone.searchCard(it) }, onFocus = { c ->
                     // 1.9.214: el fondo de la sugerencia enfocada se deja bajado (al abrirla sale al instante)
                     strip.removeCallbacks(null); strip.postDelayed({ if (!isFinishing) CatalogUi.preloadBack(this@DetailActivity, c.id) }, 500)
                 }, onClick = { c ->

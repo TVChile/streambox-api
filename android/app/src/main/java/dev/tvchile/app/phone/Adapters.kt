@@ -27,9 +27,10 @@ data class Card(
     val alt: String? = null,
 )
 
-/** Tarjeta de un resultado de búsqueda: el póster OFICIAL (Cinemeta, el mismo del inicio) y de respaldo el que trajo
- *  la búsqueda (1.9.194, pedido del usuario: «hay títulos que tienen portadas raras»: el índice a veces guardaba otra
- *  imagen de TMDB, no el póster). */
+/** Tarjeta de un título: el póster OFICIAL (Cinemeta) y de respaldo el que trajo la API (1.9.194, pedido del usuario:
+ *  «hay títulos que tienen portadas raras»: el índice a veces guardaba otra imagen de TMDB, no el póster).
+ *  1.9.238: en TODAS las filas (inicio, Mi lista, sugerencias, búsqueda), no solo en la búsqueda (pedido del usuario con
+ *  foto: «La edad dorada» mostraba una imagen apaisada de la serie, 342x192, en vez de su carátula). */
 fun searchCard(it: dev.tvchile.app.tv.Api.Item): Card {
     // 1.9.229: un póster cambiado a mano en /mifuente manda sobre el oficial
     val official = if (!it.posterEdited && it.id.matches(Regex("tt\\d+"))) "https://images.metahub.space/poster/medium/${it.id}/img" else null

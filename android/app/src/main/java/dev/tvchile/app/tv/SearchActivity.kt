@@ -118,7 +118,7 @@ class SearchActivity : FragmentActivity() {
             while (out.size < max && home.any { it.items.size > i }) {
                 for (r in home) {
                     val it = r.items.getOrNull(i) ?: continue
-                    if (it.poster != null && seen.add(it.id)) out.add(Card(it.id, it.type, it.title, null, it.poster, false, year = it.year))
+                    if (it.poster != null && seen.add(it.id)) out.add(dev.tvchile.app.phone.searchCard(it))
                     if (out.size == max) break
                 }
                 i++

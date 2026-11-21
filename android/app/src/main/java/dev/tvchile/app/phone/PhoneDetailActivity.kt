@@ -132,7 +132,7 @@ class PhoneDetailActivity : ComponentActivity() {
             if (items.isEmpty()) return@launch
             val more = header.findViewById<RecyclerView>(R.id.more)
             more.layoutManager = LinearLayoutManager(this@PhoneDetailActivity, LinearLayoutManager.HORIZONTAL, false)
-            more.adapter = CardsAdapter(items.map { Card(it.id, it.type, it.title, null, it.poster, false, year = it.year) }) { c ->
+            more.adapter = CardsAdapter(items.map { searchCard(it) }) { c ->
                 startActivity(android.content.Intent(this@PhoneDetailActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
             }
             more.visibility = View.VISIBLE

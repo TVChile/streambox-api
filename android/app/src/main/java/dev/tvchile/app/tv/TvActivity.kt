@@ -259,9 +259,9 @@ class TvActivity : FragmentActivity() {
         val cw = ContinueWatching.load(this).map { MainActivity.cwCard(it) }
         if (cw.isNotEmpty()) list.add(RowModel("Continuar viendo", cw))
         // «Mi lista» (1.9.231): lo guardado en el equipo para ver después
-        val mine = dev.tvchile.app.tv.MyList.load(this).map { i -> Card(i.id, i.type, i.title, null, i.poster, false, year = i.year) }
+        val mine = dev.tvchile.app.tv.MyList.load(this).map { i -> dev.tvchile.app.phone.searchCard(i) }
         if (mine.isNotEmpty()) list.add(RowModel("Mi lista", mine))
-        home.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> Card(i.id, i.type, i.title, null, i.poster, false, year = i.year) }, type = r.type) }
+        home.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
         val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + mine.joinToString(",") { it.id } + "|" + System.identityHashCode(home)
         if (key == shownKey) return
