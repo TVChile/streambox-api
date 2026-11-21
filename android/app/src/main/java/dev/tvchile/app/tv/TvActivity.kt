@@ -168,18 +168,19 @@ class TvActivity : FragmentActivity() {
         // 1.9.189: si el foco se queda 1,2 s en este título, su video se prepara de fondo (reproducir al instante)
         ui.postAtTime({ if (focusedId == c.id && !isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 1200)
         val known = Api.detailsCached(c.type, c.id)
-        if (known != null) { BackPick.chosen(this, c.id)?.let { u -> ui.postAtTime({ if (focusedId == c.id) fade.show(u) }, TOKEN, SystemClock.uptimeMillis() + 180) }; fill(c, known, true); return }
+        if (known != null) { fill(c, known, true); return } // 1.9.246: el fondo lo pone fill (el definitivo; antes salía antes el guardado y a veces se cambiaba)
         // Mientras llega: el bloque de datos se apaga (nada de nombre suelto que después cambia)
         hideInfo()
         // El fondo se carga cuando el foco se detiene un momento (1.9.53, rendimiento): al recorrer rápido la fila no
         // se baja ni decodifica una imagen grande en cada paso
-        BackPick.chosen(this, c.id)?.let { u -> ui.postAtTime({ if (focusedId == c.id) fade.show(u) }, TOKEN, SystemClock.uptimeMillis() + 180) } // 1.9.224: SOLO el fondo elegido (si aún no se elige, llega con la ficha)
+        // 1.9.246 (pedido del usuario: «no quiero que cambien de fondo»): el fondo llega con la ficha (fill), que casi
+        // siempre ya está en el equipo; antes salía el guardado y, si la API traía otro, se cambiaba
         // La ficha se pide con un respiro (no en cada movimiento); la primera, al instante
         ui.postAtTime({
             lifecycleScope.launch {
                 val d = runCatching { Api.details(c.type, c.id) }.getOrNull()
                 if (focusedId != c.id) return@launch
-                if (d != null) fill(c, d) else fillBasic(c) // sin ficha (sin red): lo que se sabe
+                if (d != null) fill(c, d) else { fillBasic(c); BackPick.chosen(this@TvActivity, c.id)?.let { fade.show(it) } } // sin ficha (sin red): lo que se sabe
             }
         }, TOKEN, SystemClock.uptimeMillis() + if (first) 0 else 450)
     }

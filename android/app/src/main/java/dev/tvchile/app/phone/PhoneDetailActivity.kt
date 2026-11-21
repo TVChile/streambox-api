@@ -55,12 +55,18 @@ class PhoneDetailActivity : ComponentActivity() {
         header.findViewById<View>(R.id.backdropBox).apply { layoutParams = layoutParams.apply { height = minOf(w * 2 / 3, dp(320)) } }
         val type = intent.getStringExtra("type") ?: "movie"
         val id = intent.getStringExtra("id") ?: return finish()
-        CatalogUi.backdropOf(id)?.let { showBackdrop(it) } // el fondo empieza a cargar ya (no gasta la API)
+        // 1.9.246 (pedido del usuario: «que abra rápido» y «que no cambie de fondo»): con la ficha ya en memoria se arma
+        // todo en el mismo cuadro; si no, el fondo de Cinemeta empieza ya, salvo que la ficha guardada diga que fue
+        // cambiado a mano (antes salía el de Cinemeta y después se cambiaba)
+        Api.detailsCached(type, id)?.let { d -> detail = d; bind() } ?: CatalogUi.backdropOf(id)?.let { showBackdrop(it) }
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneDetailActivity)
             PlayLauncher.prepareQuick(this@PhoneDetailActivity, type, id) // 1.9.189: se prepara ya, sin esperar la ficha
-            try { detail = Api.details(type, id); bind(); PlayLauncher.prepareBest(this@PhoneDetailActivity, detail) /* video listo de fondo (Prep) */ }
-            catch (e: Exception) { Toast.makeText(this@PhoneDetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish() }
+            if (!::detail.isInitialized) {
+                try { detail = Api.details(type, id); bind() }
+                catch (e: Exception) { Toast.makeText(this@PhoneDetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish(); return@launch }
+            }
+            PlayLauncher.prepareBest(this@PhoneDetailActivity, detail) /* video listo de fondo (Prep) */
         }
     }
 
@@ -74,8 +80,11 @@ class PhoneDetailActivity : ComponentActivity() {
 
     private var backFailed = false
 
+    private var shownBack: String? = null
     private fun showBackdrop(url: String) {
         if (isDestroyed || isFinishing) return // 1.9.229: la ficha ya se cerró (la app se cerraba al pedirle una imagen)
+        if (url == shownBack) return
+        shownBack = url
         // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
         Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
             .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL) // 1.9.235: queda ya achicado en el disco
@@ -98,7 +107,8 @@ class PhoneDetailActivity : ComponentActivity() {
         // 1.9.193: el fondo de la ficha solo si el de Cinemeta no existe o falló (antes se cambiaba de uno a otro)
         if (CatalogUi.backdropOf(detail.id) == null || backFailed) (detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }
         // 1.9.228: un fondo cambiado a mano en /mifuente manda sobre el de Cinemeta
-        else if (detail.edited) detail.backPick?.takeIf { it != CatalogUi.backdropOf(detail.id) }?.let { showBackdrop(it) }
+        else if (detail.edited && detail.backPick != null && detail.backPick != CatalogUi.backdropOf(detail.id)) showBackdrop(detail.backPick!!)
+        else if (shownBack == null) CatalogUi.backdropOf(detail.id)?.let { showBackdrop(it) } // 1.9.246: con la ficha ya en memoria
         val title = header.findViewById<TextView>(R.id.title); val logo = header.findViewById<ImageView>(R.id.logo)
         title.text = detail.title
         // El logo del título reemplaza al nombre escrito cuando está listo (si no carga, queda el nombre)

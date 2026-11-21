@@ -105,13 +105,18 @@ class DetailActivity : FragmentActivity() {
         }
         val type = intent.getStringExtra("type") ?: "movie"
         val id = intent.getStringExtra("id") ?: return finish()
-        // El fondo se empieza a cargar ya (no gasta la API), mientras llega la ficha
-        BackPick.chosen(this, id)?.let { showBackdrop(it) } // 1.9.224: SOLO el fondo elegido; si aún no se elige, llega con la ficha (nunca uno y después otro)
+        // 1.9.246 (pedido del usuario: «no quiero que cambien de fondo» y «que abra rápido»): el fondo ya NO se adelanta
+        // con lo guardado en el equipo (si la API traía otro, se cambiaba); sale con la ficha, que casi siempre ya está
+        // en memoria o en el equipo (Api.details): en el mismo cuadro, sin esperar a internet
+        Api.detailsCached(type, id)?.let { d -> detail = d; bind() }
         lifecycleScope.launch {
             Api.ensureConfig(this@DetailActivity)
             PlayLauncher.prepareQuick(this@DetailActivity, type, id) // 1.9.189: se prepara ya, sin esperar la ficha
-            try { detail = Api.details(type, id); bind(); PlayLauncher.prepareBest(this@DetailActivity, detail) /* video listo de fondo (Prep) */ }
-            catch (e: Exception) { Toast.makeText(this@DetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish() }
+            if (!::detail.isInitialized) {
+                try { detail = Api.details(type, id); bind() }
+                catch (e: Exception) { Toast.makeText(this@DetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish(); return@launch }
+            }
+            PlayLauncher.prepareBest(this@DetailActivity, detail) /* video listo de fondo (Prep) */
         }
     }
 
@@ -164,6 +169,7 @@ class DetailActivity : FragmentActivity() {
         if (backFailed) (detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }
         // 1.9.224 (pedido del usuario: «que sea siempre el elegido»): el fondo se pone recién cuando se sabe cuál es
         // (guardado, compartido por otro equipo o elegido ahora en ~0,3 s); nunca se muestra otro antes
+        BackPick.known(this, detail)?.let { showBackdrop(it) } // 1.9.246: el definitivo, en el mismo cuadro
         BackPick.pick(this, detail) { u -> if (!isFinishing && !backFailed && u != shownBack) showBackdrop(u) }
 
         // Nombre: el logo del título (el de la ficha, en latino, o el de Cinemeta); si no hay, queda el nombre escrito
@@ -541,7 +547,8 @@ class DetailActivity : FragmentActivity() {
                 if (items.isEmpty()) { title.text = "Sin sugerencias por ahora"; panel.visibility = View.GONE }
                 strip.adapter = TvCardsAdapter(items.map { dev.tvchile.app.phone.searchCard(it) }, onFocus = { c ->
                     // 1.9.214: el fondo de la sugerencia enfocada se deja bajado (al abrirla sale al instante)
-                    strip.removeCallbacks(null); strip.postDelayed({ if (!isFinishing) CatalogUi.preloadBack(this@DetailActivity, c.id) }, 500)
+                    // 1.9.246: y su ficha entera (datos, fondo elegido, logo)
+                    strip.removeCallbacks(null); strip.postDelayed({ if (!isFinishing) CatalogUi.warm(this@DetailActivity, c.type, c.id) }, 500)
                 }, onClick = { c ->
                     startActivity(android.content.Intent(this@DetailActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id)
                         .putExtra(TvSidebar.EXTRA_FROM, intent.getStringExtra(TvSidebar.EXTRA_FROM)))

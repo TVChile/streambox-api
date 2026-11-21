@@ -1,5 +1,6 @@
 package dev.tvchile.app.tv
 
+import kotlinx.coroutines.launch
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -84,6 +85,7 @@ object Api {
 
     // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
     suspend fun ensureConfig(ctx: Context) = withContext(Dispatchers.IO) {
+        useDir(ctx)
         if (base.isNotEmpty() && key.isNotEmpty()) return@withContext
         val prefs = ctx.getSharedPreferences("tv", Context.MODE_PRIVATE)
         base = prefs.getString("apiBase", "") ?: ""
@@ -326,10 +328,69 @@ object Api {
         detailsMem["$type:$id"]?.takeIf { System.currentTimeMillis() - it.first < DETAILS_KEEP_MS }?.second
     }
 
+    // 1.9.246 (pedido del usuario: «que abra rápido las fichas, optimiza al máximo»): cada ficha bajada queda también en
+    // el equipo (filesDir/fichas, hasta 400). Abrir una ya vista sale al instante, aunque se haya cerrado la app: con
+    // menos de 30 min se usa tal cual; más vieja (hasta 7 días) se muestra igual al instante y se renueva de fondo para la
+    // próxima vez. Sin internet sirve la guardada aunque sea más vieja. Consumo: igual o menos (menos fichas pedidas).
+    private const val DISK_FRESH_MS = 30 * 60_000L
+    private const val DISK_KEEP_MS = 7 * 24 * 3600_000L
+    private const val DISK_MAX = 400
+    @Volatile private var dir: java.io.File? = null
+    private val bg = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+    private val refreshing = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** Dónde guardar las fichas (lo llama ensureConfig; también las pruebas). */
+    fun useDir(ctx: Context) {
+        val want = java.io.File(ctx.filesDir, "fichas")
+        if (dir?.path != want.path) dir = want.apply { mkdirs() }
+    }
+    private fun detailsFile(type: String, id: String) = dir?.let { java.io.File(it, "${if (type == "series") "s" else "m"}_${id.replace(Regex("[^A-Za-z0-9_.-]"), "_")}.json") }
+
+    /** La ficha guardada en el equipo (memoria o disco, sin pedir nada); null si no hay. */
+    suspend fun detailsLocal(type: String, id: String): Details? = withContext(Dispatchers.IO) {
+        detailsCached(type, id) ?: readDisk(type, id)?.second
+    }
+
+    private fun readDisk(type: String, id: String): Pair<Long, Details>? = runCatching {
+        val f = detailsFile(type, id)?.takeIf { it.exists() } ?: return null
+        val age = System.currentTimeMillis() - f.lastModified()
+        if (age > DISK_KEEP_MS) return null
+        val d = parseDetails(JSONObject(f.readText()), type)
+        synchronized(detailsMem) { detailsMem["$type:$id"] = f.lastModified() to d }
+        age to d
+    }.getOrNull()
+
+    private fun writeDisk(type: String, id: String, raw: String) = runCatching {
+        val f = detailsFile(type, id) ?: return@runCatching
+        val tmp = java.io.File(f.path + ".tmp"); tmp.writeText(raw); tmp.renameTo(f)
+        // Tope: se borran las más viejas
+        val all = f.parentFile?.listFiles()?.filter { it.name.endsWith(".json") } ?: return@runCatching
+        if (all.size > DISK_MAX) all.sortedBy { it.lastModified() }.take(all.size - DISK_MAX).forEach { it.delete() }
+    }
+
     suspend fun details(type: String, id: String): Details = withContext(Dispatchers.IO) {
         detailsCached(type, id)?.let { return@withContext it }
+        readDisk(type, id)?.let { (age, d) ->
+            if (age > DISK_FRESH_MS && refreshing.add("$type:$id")) bg.launch { try { runCatching { fetchDetails(type, id) } } finally { refreshing.remove("$type:$id") } }
+            return@withContext d
+        }
+        try { fetchDetails(type, id) }
+        catch (e: Exception) {
+            // Sin internet: la guardada, aunque sea vieja
+            runCatching { detailsFile(type, id)?.takeIf { it.exists() }?.let { parseDetails(JSONObject(it.readText()), type) } }.getOrNull() ?: throw e
+        }
+    }
+
+    private fun fetchDetails(type: String, id: String): Details {
         val kind = if (type == "series") "series" else "movies"
-        val o = JSONObject(get(url("/v1/$kind/${enc(id)}")))
+        val raw = get(url("/v1/$kind/${enc(id)}"))
+        val d = parseDetails(JSONObject(raw), type)
+        synchronized(detailsMem) { detailsMem["$type:$id"] = System.currentTimeMillis() to d }
+        writeDisk(type, id, raw)
+        return d
+    }
+
+    private fun parseDetails(o: JSONObject, type: String): Details {
         val seasons = o.optJSONArray("seasons")?.let { arr ->
             (0 until arr.length()).mapNotNull { i ->
                 val s = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -342,7 +403,7 @@ object Api {
             }
         } ?: emptyList()
         fun list(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() && it != "null" } } ?: emptyList()
-        Details(
+        return Details(
             o.optString("id"), o.optString("type").ifEmpty { type }, o.optString("title"),
             o.optInt("year").takeIf { it > 0 }, text(o, "poster"),
             text(o, "backdrop"), text(o, "logo"),
@@ -356,7 +417,7 @@ object Api {
             text(o, "age"), list("studio"), list("countries"), text(o, "language"), text(o, "originalTitle"),
             text(o, "released"), list("creators"), text(o, "status"), o.optInt("episodes").takeIf { it > 0 },
             list("backdrops"), text(o, "backPick"), o.optBoolean("edited"),
-        ).also { d -> synchronized(detailsMem) { detailsMem["$type:$id"] = System.currentTimeMillis() to d } }
+        )
     }
 
     // Texto de un campo; vacío o "null" (JSON null leído como texto) = no hay

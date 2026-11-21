@@ -1,5 +1,6 @@
 package dev.tvchile.app.tv
 
+import kotlinx.coroutines.launch
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.text.SpannableStringBuilder
@@ -60,6 +61,26 @@ object CatalogUi {
         Glide.with(ctx.applicationContext).load(sized(u)).override(BACK_W, BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
             .centerCrop().diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).preload(BACK_W, BACK_H)
     }
+
+    /**
+     * 1.9.246 (pedido del usuario: «que abra rápido las fichas»): deja lista la ficha de un título antes de abrirla
+     * (foco quieto 0,5 s en la búsqueda o en «También te puede gustar»): sus datos (quedan en el equipo), el fondo ya
+     * elegido bajado y achicado, y el logo bajado. Al abrirla sale todo junto al instante. 1 petición a la API por título
+     * (0 si ya estaba guardada).
+     */
+    fun warm(ctx: android.content.Context, type: String, id: String) {
+        if (id.isEmpty() || id.startsWith("?")) return
+        val app = ctx.applicationContext
+        warmScope.launch {
+            val d = runCatching { Api.ensureConfig(app); Api.details(type, id) }.getOrNull() ?: return@launch
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                val known = BackPick.known(app, d)
+                if (known != null) preloadBackUrl(app, known) else BackPick.pick(app, d)
+            }
+            listOfNotNull(d.logo, logoOf(d.id)).firstOrNull()?.let { u -> runCatching { Glide.with(app).downloadOnly().load(u).submit() } }
+        }
+    }
+    private val warmScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
 
     fun backdropOf(id: String): String? = if (isImdb(id)) "https://images.metahub.space/background/medium/$id/img" else null
 

@@ -25,6 +25,21 @@ object BackPick {
         return raw.substringAfter('|').takeIf { it.startsWith("http") }
     }
 
+    /**
+     * 1.9.246 (pedido del usuario: «no quiero que cambien de fondo, muestra 1 y luego otro»): el fondo que SEGURO se va a
+     * usar para esta ficha, sin elegir nada (el compartido por la API manda sobre el guardado en el equipo); null si
+     * todavía hay que elegirlo. Sin ficha no se sabe (otro equipo pudo elegir otro), así que nunca se adelanta uno.
+     */
+    fun known(ctx: Context, d: Api.Details): String? {
+        d.backPick?.let { return it }
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(d.id, null)
+        if (!d.edited && raw?.startsWith("e") == true) return null
+        chosen(ctx, d.id)?.let { return it }
+        val base = CatalogUi.backdropOf(d.id) ?: d.backdrop
+        val cands = (listOfNotNull(base) + d.backdrops.map { "https://image.tmdb.org/t/p/w1280$it" }).distinct()
+        return if (cands.size < 2) cands.firstOrNull() else null
+    }
+
     /** Elige de fondo (si hace falta) y avisa en el hilo principal con el fondo elegido. */
     fun pick(ctx: Context, d: Api.Details, done: (String) -> Unit = {}) {
         val app = ctx.applicationContext
@@ -43,9 +58,10 @@ object BackPick {
         fun finish(u: String?) { val l = synchronized(waiting) { waiting.remove(d.id) } ?: return; if (u != null) main.post { l.forEach { it(u) } } }
         pool.execute {
             try {
-                // Todas las miniaturas a la vez (Glide las baja en paralelo); tope 2,5 s en total
+                // Todas las miniaturas a la vez (Glide las baja en paralelo); tope 1,5 s en total (1.9.246: antes 2,5 s,
+                // con la ficha en negro mientras tanto)
                 val futures = cands.map { u -> u to Glide.with(app).asBitmap().load(thumb(u)).override(64, 36).submit() }
-                val deadline = System.currentTimeMillis() + 2500
+                val deadline = System.currentTimeMillis() + 1500
                 var best: String? = null; var bestScore = -1.0
                 for ((u, f) in futures) {
                     val b = runCatching { f.get(maxOf(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS) }.getOrNull() ?: continue
@@ -55,6 +71,7 @@ object BackPick {
                 futures.forEach { (_, f) -> runCatching { Glide.with(app).clear(f) } }
                 val win = best ?: base ?: cands.first()
                 save(app, d.id, win)
+                finish(win) // 1.9.246: se avisa YA (antes después de avisar a la API, que podía tardar)
                 // Se comparte con todos los equipos (1 pedido, una vez por título)
                 runCatching {
                     val path = if (d.type == "series") "series" else "movies"
@@ -64,8 +81,7 @@ object BackPick {
                     try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
                 }
                 // El grande queda bajado al disco ya achicado: al abrir la ficha sale al instante
-                if (win != base) runCatching { CatalogUi.preloadBackUrl(app, win) } // 1.9.235: la misma receta que al mostrarlo
-                finish(win)
+                runCatching { CatalogUi.preloadBackUrl(app, win) } // 1.9.235: la misma receta que al mostrarlo
             } finally { finish(base ?: cands.firstOrNull()) }
         }
     }

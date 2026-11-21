@@ -52,6 +52,8 @@ class ApiDeMentira(private val sinRed: Boolean) {
             }
         }.start()
         // La app apunta a esta API, y se olvida de lo que tuviera en memoria de otra prueba
+        // 1.9.246: tampoco las fichas guardadas en el equipo de otra prueba
+        runCatching { java.io.File(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().filesDir, "fichas").deleteRecursively() }
         for ((name, v) in listOf("base" to "http://127.0.0.1:${server.localPort}", "key" to "prueba", "homeMem" to null, "homeAt" to 0L)) {
             Api::class.java.getDeclaredField(name).apply { isAccessible = true }.set(Api, v)
         }
