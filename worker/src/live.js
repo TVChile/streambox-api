@@ -158,7 +158,14 @@ export function rankByTitle(q, items, { keepAll = false } = {}) {
   const score = bestScorer(q);
   // Con todos sus nombres (index.js: _names), no solo el que se muestra: "mi pobre angelito" encuentra
   // "Home Alone" igual de bien que "Mi Angelito Favorito"
-  const namesOf = (it) => [normalize(it.title), ...(it._names ? it._names.split(' | ') : [])].filter(Boolean);
+  // 21-11 («por una letra no aparece»): si lo buscado es UNA palabra, cada nombre cuenta también sin espacios: «(Des)encanto»
+  // se guarda «des encanto» y «desencant» no se le parecía (este filtro la quitaba al lado de «Desencantos amorosos»)
+  const oneWord = (Array.isArray(q) ? q : [q]).filter(Boolean).some((t) => !normalize(t).includes(' '));
+  const namesOf = (it) => {
+    const list = [normalize(it.title), ...(it._names ? it._names.split(' | ') : [])].filter(Boolean);
+    if (oneWord) for (const n of [...list]) if (n.includes(' ') && n.split(' ').length <= 3) list.push(n.replace(/ /g, ''));
+    return list;
+  };
   const scored = items.map((it, i) => ({ it, i, names: namesOf(it), s: 0 }));
   for (const x of scored) x.s = Math.max(...x.names.map(score));
   // Saga: lo que empieza con un nombre del mejor resultado va junto a él, por año ("solo en casa" → Home Alone,
