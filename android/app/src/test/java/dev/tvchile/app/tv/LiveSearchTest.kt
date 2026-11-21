@@ -22,6 +22,16 @@ class LiveSearchTest {
             <span class="gnrd-card-title">$title</span>
         </a>"""
 
+    // 1.9.239 (pedido del usuario con foto: el Grinch salía 2 veces): mismo título con otro nombre
+    @Test fun mismoTituloConOtroNombre() {
+        fun it(t: String, y: Int?) = Api.Item("x", "movie", t, y, null)
+        org.junit.Assert.assertTrue(LiveSearch.sameTitle(it("The Grinch", 2018), it("Dr. Seuss' The Grinch", 2018)))
+        org.junit.Assert.assertFalse(LiveSearch.sameTitle(it("El Grinch", 2000), it("Dr. Seuss' The Grinch", 2018)))
+        org.junit.Assert.assertFalse(LiveSearch.sameTitle(it("Dune", 2021), it("Dune: Part Two", 2024)))
+        org.junit.Assert.assertFalse(LiveSearch.sameTitle(it("Up", 2009), it("Up in the Air", 2009))) // muy corto: no
+        org.junit.Assert.assertFalse(LiveSearch.sameTitle(it("The Grinch", null), it("Dr. Seuss' The Grinch", 2018)))
+    }
+
     @Test fun soloLasQueTienenLatino() {
         val html = card("VisionQuest", 2026, """<span class="gnrd-lang">LAT</span><span class="gnrd-lang">SUB</span>""") +
             card("Otra", 2020, """<span class="gnrd-lang">CAST</span>""") + card("Tom &amp; Jerry", 1999, """<span class="gnrd-lang">LAT</span>""")

@@ -49,6 +49,58 @@ class LiveActivityTest {
         c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
     }
 
+    // 1.9.239 (pedido del usuario con fotos: «cada vez que abro la app primero muestra el background fallback y no el de
+    // la EPG»): mientras la guía no está leída, la carga del primer canal usa el fondo que tuvo la última vez (el del
+    // programa), NO la imagen de fondo del canal; si la guía no llega en 0,8 s, recién ahí la del canal
+    @Test fun alAbrirNoSaleElFondoDelCanal() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        // Otra prueba pudo dejar la guía bajándose de fondo: se espera a que termine (si no, llega en medio de esta)
+        Api.webOverride = "http://127.0.0.1:9/" // la guía tampoco sale a internet
+        val refreshing = Epg::class.java.getDeclaredField("refreshing").apply { isAccessible = true }
+        val until = System.currentTimeMillis() + 20_000
+        while (refreshing.getBoolean(Epg) && System.currentTimeMillis() < until) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(50) }
+        for ((n, v) in listOf("chans" to emptyList<Any>(), "loadedAt" to 0L, "refreshing" to false, "forced" to false, "matchOf" to null))
+            runCatching { Epg::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Epg, v) }
+        java.io.File(ctx.filesDir, "epg_cache.bin").delete(); java.io.File(ctx.filesDir, "epg_cache.json").delete()
+        val fondoCanal = "https://x.test/fondo-canal.jpg"
+        val ch = Api.Channel(7, "Siete", "Nacionales", "https://example.com/7.m3u8", null, image = fondoCanal, tvgId = "siete")
+        // La imagen de fondo del canal ya está guardada (roja) y el fondo de la última vez (azul)
+        EpgArt.init(ctx) // la carpeta de EpgArt queda fija desde la primera prueba que la usó
+        val dir = (EpgArt::class.java.getDeclaredField("dir").apply { isAccessible = true }.get(EpgArt) as java.io.File).apply { mkdirs() }
+        java.io.File(dir, sha1Hex(fondoCanal) + ".jpg").outputStream().use {
+            android.graphics.Bitmap.createBitmap(600, 338, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFF0000.toInt()) }.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it)
+        }
+        java.io.File(ctx.filesDir, "loadcard.png").outputStream().use {
+            android.graphics.Bitmap.createBitmap(150, 84, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF0000FF.toInt()) }.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 7).putString("lastCh", Api.channelJson(ch)).putInt("loadSnapId", 7).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val a = c.get()
+        val art = a.findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.loadArt)
+        fun color(): Int { val b = (art.drawable as android.graphics.drawable.BitmapDrawable).bitmap; return b.getPixel(b.width / 2, b.height / 2) }
+        val paint = LiveActivity::class.java.getDeclaredMethod("paintLoadArt", Api.Channel::class.java).apply { isAccessible = true }
+        val waitOver = LiveActivity::class.java.getDeclaredField("epgWaitOver").apply { isAccessible = true }
+        // Como al abrir: la guía todavía sin leer → el fondo de la última vez (azul), no el del canal (rojo)
+        Epg::class.java.getDeclaredField("chans").apply { isAccessible = true }.set(Epg, emptyList<Any>())
+        waitOver.setBoolean(a, false)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)); Thread.sleep(300) // lo que el canal de prueba alcanzó a guardar
+        java.io.File(ctx.filesDir, "loadcard.png").outputStream().use {
+            android.graphics.Bitmap.createBitmap(150, 84, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF0000FF.toInt()) }.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().putInt("loadSnapId", 7).commit()
+        paint.invoke(a, ch)
+        val c0 = color()
+        org.junit.Assert.assertTrue("salió el fondo del canal antes que la guía", android.graphics.Color.blue(c0) > android.graphics.Color.red(c0))
+        // La guía no llegó en 0,8 s (aquí no existe): recién ahí el del canal, como siempre
+        waitOver.setBoolean(a, true)
+        paint.invoke(a, ch)
+        val c1 = color()
+        org.junit.Assert.assertTrue("sin guía no se puso el fondo del canal", android.graphics.Color.red(c1) > android.graphics.Color.blue(c1))
+        c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
+        Api.webOverride = null
+    }
+
     // 1.9.180 (demo «A»): un canal caído muestra el aviso claro sobre el fondo de la carga y NO abre la guía
     @Test fun canalCaidoSinAbrirGuia() {
         val ch = Api.Channel(9, "Nueve", "Nacionales", "https://example.com/9.m3u8", null)

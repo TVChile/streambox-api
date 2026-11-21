@@ -176,6 +176,9 @@ class LiveActivity : FragmentActivity() {
             val target = list.findViewHolderForAdapterPosition(selected)?.itemView
             if (target != null && target !== new) target.post { target.requestFocus() }
         }
+        // 1.9.239: la guía guardada se empieza a leer YA (antes, recién al llegar la lista de canales de la API): así la
+        // pantalla de carga del primer canal sale con la imagen del programa y no con la de fondo del canal
+        lifecycleScope.launch { Epg.ensure(this@LiveActivity) { onEpgReady() } }
         // Último canal: empieza a sonar YA con lo guardado en el equipo, sin esperar la lista de la API (1.9.113)
         Api.channelFrom(prefs.getString("lastCh", null))?.let { play(it) }
         load()
@@ -183,6 +186,16 @@ class LiveActivity : FragmentActivity() {
 
     // Llegó la lista: si el canal que ya suena es el mismo (arrancado con lo guardado), solo se toma su versión al
     // día (nombre, logo, imagen…) sin cortarlo; si no, se reproduce el de la lista
+    // Llegó (o cambió) la guía: pantalla de carga, filas, recuadro de arriba e imágenes de cada canal
+    private fun onEpgReady() {
+        if (!Epg.ready || isFinishing) return
+        playing?.let { if (loadFor == it.id) { ui.removeCallbacks(epgWait); paintLoadArt(it) } }
+        if (all.isEmpty()) return // sin lista todavía: lo demás se hace cuando llegue
+        afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // imagen del programa actual de cada canal
+        list.adapter?.notifyDataSetChanged()
+        shown.getOrNull(selected)?.let { paintHero(it, selected) }
+    }
+
     private fun playOrAdopt(ch: Api.Channel) {
         val cur = playing
         if (cur != null && Api.samePlayback(cur, ch)) {
@@ -242,14 +255,10 @@ class LiveActivity : FragmentActivity() {
             // Al llegar, se refrescan las filas, el recuadro de arriba y la franja con AHORA / A CONTINUACIÓN.
             // Primero la guía guardada en el equipo (al instante) y después la recién bajada, en silencio (1.9.98)
             lifecycleScope.launch {
-                Epg.ensure(this@LiveActivity, all) {
-                    if (Epg.ready && !isFinishing) {
-                        playing?.let { if (loadFor == it.id) paintLoadArt(it) }
-                        afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // imagen del programa actual de cada canal
-                        list.adapter?.notifyDataSetChanged()
-                        shown.getOrNull(selected)?.let { paintHero(it, selected) }
-                    }
-                }
+                var called = false
+                Epg.ensure(this@LiveActivity, all) { called = true; onEpgReady() }
+                // 1.9.239: la guía guardada ya se leyó al abrir (onCreate): si no hubo que bajar nada nuevo, ensure no avisa
+                if (!called && Epg.ready) onEpgReady()
             }
         }
     }
@@ -1061,10 +1070,22 @@ class LiveActivity : FragmentActivity() {
 
     private fun paintLoadArt(ch: Api.Channel) {
         val art = findViewById<ImageView>(R.id.loadArt)
+        // 1.9.239 (pedido del usuario con fotos: «cada vez que abro la app primero muestra el background fallback y no el
+        // de la EPG»): al abrir, la guía guardada todavía no está leída, así que la imagen del programa no se conoce y salía
+        // la de fondo del canal; después cambiaba a la del programa. Mientras la guía se lee (empieza en onCreate, ~0,1–0,3 s)
+        // se usa el fondo que tuvo este canal la última vez (casi siempre la del programa) y, si no hay, se espera a la guía
+        // (como mucho 0,8 s) antes de poner la de fondo del canal
+        val epgPending = !Epg.ready && !epgWaitOver
         // Ya preparado en segundo plano (prepareLoadCards): aquí solo se pone; si justo no está, se hace al momento (~1 ms)
-        val urls = loadArtUrls(ch)
+        val urls = if (epgPending) emptyList() else loadArtUrls(ch)
         val bmp = urls.firstNotNullOfOrNull { u -> loadBlur.get(u) ?: EpgArt.tiny(u)?.let { blurDark(it) }?.also { loadBlur.put(u, it) } }
             ?: loadSnapshot(ch) // 1.9.177: el fondo que tuvo este canal la última vez (al abrir la app, sin guía ni imágenes aún)
+        if (epgPending) {
+            ui.removeCallbacks(epgWait); ui.postDelayed(epgWait, 800)
+            if (bmp != null) { art.background = null; art.setImageBitmap(bmp) } // sin guardarlo de nuevo: es el mismo
+            else if (art.drawable == null && art.background == null) art.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(darken(colorFor(ch)), 0xFF000000.toInt()))
+            return
+        }
         if (bmp != null) { art.background = null; art.setImageBitmap(bmp); saveSnapshot(ch, bmp) }
         else {
             art.setImageDrawable(null)
@@ -1078,6 +1099,9 @@ class LiveActivity : FragmentActivity() {
         if (loadAsked.add(want)) EpgArt.fetchNow(want) { if (loadFor == ch.id && !isFinishing) paintLoadArt(playing ?: ch) }
     }
     private val loadAsked = HashSet<String>() // cada imagen se pide de urgencia una sola vez (sin vueltas si falla)
+    // La guía no llegó a tiempo (0,8 s): la pantalla de carga usa lo que haya (fondo del canal), como antes
+    private var epgWaitOver = false
+    private val epgWait = Runnable { epgWaitOver = true; playing?.let { if (loadFor == it.id && !isFinishing) paintLoadArt(it) } }
 
     // Fondo de la pantalla de carga del último canal, guardado en el equipo (150x84, ~10 KB): al abrir la app sale al
     // instante aunque la guía todavía no se lea o la imagen del programa haya cambiado de dirección

@@ -22,7 +22,7 @@ async function resolveOne(c, it) {
   const name = String(it.name || '').slice(0, 120);
   const year = Number(it.year) || 0;
   if (!name) return null;
-  const key = `resolve:${type}:${norm(name)}:${year}`;
+  const key = `resolve2:${type}:${norm(name)}:${year}`; // 2 (21-11): con nombres que contienen al otro (los «no encontrados» de antes se vuelven a mirar)
   const hit = await c.cache.get(key).catch(() => null);
   if (hit) return hit.value;
   const params = { query: name, language: c.cfg.tmdbLang, include_adult: 'false' };
@@ -32,8 +32,15 @@ async function resolveOne(c, it) {
   const img = imgKey(it.img);
   const yearOf = (r) => Number(String(r.release_date || r.first_air_date || '').slice(0, 4)) || 0;
   // Primero la misma imagen (certeza); si no, el mismo nombre y año ±1
+  const titlesOf = (r) => [r.title, r.name, r.original_title, r.original_name];
+  // 21-11 (pedido del usuario con foto: el Grinch salía 2 veces y uno no abría): NetMirror lo llama «Dr. Seuss' The
+  // Grinch» y TMDB «The Grinch». Si no hay nombre idéntico, vale uno que contenga al otro (palabras enteras, 4+ letras)
+  // con el MISMO año (±1); sin año, solo idéntico
+  const n0 = norm(name);
+  const close = (t) => { const a = norm(t); if (a.length < 4 || n0.length < 4) return false; return (` ${n0} `).includes(` ${a} `) || (` ${a} `).includes(` ${n0} `); };
   const best = (img && found.find((r) => imgKey(r.poster_path) === img || imgKey(r.backdrop_path) === img)) ||
-    found.find((r) => [r.title, r.name, r.original_title, r.original_name].some((t) => norm(t) === norm(name)) && (!year || Math.abs(yearOf(r) - year) <= 1)) || null;
+    found.find((r) => titlesOf(r).some((t) => norm(t) === n0) && (!year || Math.abs(yearOf(r) - year) <= 1)) ||
+    (year ? found.find((r) => titlesOf(r).some(close) && Math.abs(yearOf(r) - year) <= 1) : null) || null;
   let out = null;
   if (best) {
     if (!given) type = best.media_type === 'tv' ? 'series' : 'movie';

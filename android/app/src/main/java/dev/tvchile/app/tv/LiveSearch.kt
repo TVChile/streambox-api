@@ -81,7 +81,11 @@ object LiveSearch {
             val seen = HashSet<String>()
             val names = HashSet<String>() // el mismo título por la API y por una fuente: una sola vez
             // Lo más parecido primero (a igual parecido, el orden de la API y luego el de las fuentes)
-            return (apiItems + sourceItems).filter { seen.add(it.id) && names.add(norm(it.title) + "|" + (it.year ?: 0)) }.withIndex()
+            // 1.9.239 (pedido del usuario con foto: «hay 2 películas iguales»): uno de una fuente aún sin identificar no sale
+            // si la API ya trajo uno del mismo año (±1) cuyo nombre contiene al otro («Dr. Seuss' The Grinch» = «The Grinch»)
+            val api = apiItems
+            fun dupOfApi(i: Api.Item) = i.id.startsWith("?") && api.any { a -> sameTitle(a, i) }
+            return (apiItems + sourceItems).filter { seen.add(it.id) && names.add(norm(it.title) + "|" + (it.year ?: 0)) && !dupOfApi(it) }.withIndex()
                 .sortedWith(compareBy({ score(it.value.title, q) }, { it.index })).map { it.value }
         }
         // La API por partes (la 1.ª línea en 0,2–0,5 s; la completa reemplaza a la anterior)
@@ -129,6 +133,15 @@ object LiveSearch {
             lock.withLock { cache[key] = Cached(System.currentTimeMillis(), late) }
             if (late.map { it.id } != list.map { it.id }) withContext(Dispatchers.Main) { update(late, true) }
         }
+    }
+
+    /** ¿El mismo título? Mismo año (±1) y un nombre contiene al otro en palabras enteras (4+ letras) */
+    internal fun sameTitle(a: Api.Item, b: Api.Item): Boolean {
+        val ya = a.year ?: return false; val yb = b.year ?: return false
+        if (kotlin.math.abs(ya - yb) > 1) return false
+        val x = norm(a.title); val y = norm(b.title)
+        if (x.length < 4 || y.length < 4) return false
+        return " $x ".contains(" $y ") || " $y ".contains(" $x ")
     }
 
     internal fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
