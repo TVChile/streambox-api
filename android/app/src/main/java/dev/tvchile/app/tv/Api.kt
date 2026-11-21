@@ -112,7 +112,8 @@ object Api {
 
     fun base() = base
     fun key() = key
-    fun webUrl() = WEB_URL
+    @Volatile internal var webOverride: String? = null // solo pruebas (servidor local)
+    fun webUrl() = webOverride ?: WEB_URL
 
     // Descarga de texto suelta (para la guía EPG, que vive en archivos estáticos de la web, no en la API)
     suspend fun getRaw(u: String): String = withContext(Dispatchers.IO) { get(u) }
@@ -258,7 +259,10 @@ object Api {
         list
     }
 
-    private class CondResult(val code: Int, val text: String, val etag: String?)
+    internal class CondResult(val code: Int, val text: String, val etag: String?)
+
+    /** GET con huella (If-None-Match) para archivos de la web: 304 = no cambió (sin cuerpo). Lo usa la guía (1.9.234). */
+    internal fun getRawCond(u: String, etag: String?): CondResult = getCond(u, etag, quick = false)
 
     // GET con huella: 304 = sin cambios (sin cuerpo). Android pide y descomprime gzip solo.
     private fun getCond(u: String, etag: String?, quick: Boolean): CondResult {

@@ -28,10 +28,23 @@ object LiveImages {
         val copy = LogoMirror.of(orig) ?: return recipe(base(rm, orig))
         return recipe(base(rm, copy)).listener(object : com.bumptech.glide.request.RequestListener<Drawable> {
             override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?,
-                target: com.bumptech.glide.request.target.Target<Drawable>, isFirstResource: Boolean): Boolean { LogoMirror.failed(orig); return false }
+                target: com.bumptech.glide.request.target.Target<Drawable>, isFirstResource: Boolean): Boolean { if (!netGlitch(e)) LogoMirror.failed(orig); return false }
             override fun onResourceReady(resource: Drawable, model: Any, target: com.bumptech.glide.request.target.Target<Drawable>?,
                 dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean = false
         }).error(recipe(base(rm, orig)))
+    }
+
+    // ¿Falló por la red (sin internet aún, DNS, tiempo agotado, servidor caído) y no porque la copia no exista? (1.9.234)
+    // Antes cualquier falla anotaba la copia como «no existe» por 12 h y se pasaba a la dirección original, que no estaba
+    // guardada en el equipo: al abrir la app justo tras instalar o encender (red todavía no lista) se volvían a bajar
+    // todos los logos de sus sitios. Ahora, si fue la red, se reintenta la copia la próxima vez (sale del disco)
+    private fun netGlitch(e: com.bumptech.glide.load.engine.GlideException?): Boolean {
+        val causes = e?.rootCauses ?: return false
+        return causes.any { c ->
+            c is java.net.UnknownHostException || c is java.net.SocketTimeoutException || c is java.net.ConnectException ||
+                c is javax.net.ssl.SSLException || c is java.net.SocketException || c is java.io.InterruptedIOException ||
+                (c is com.bumptech.glide.load.HttpException && (c.statusCode <= 0 || c.statusCode >= 500 || c.statusCode == 429))
+        }
     }
 
     // TV

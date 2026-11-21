@@ -34,6 +34,7 @@ class SearchActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_search)
+        dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
         TvSidebar.attach(this, TvSidebar.Section.SEARCH)
         hint = findViewById(R.id.hint); results = findViewById(R.id.results)
         results.layoutManager = GridLayoutManager(this, COLUMNS)

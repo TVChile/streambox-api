@@ -18,8 +18,11 @@ object LogoMirror {
     fun init(c: Context) {
         if (prefs != null) return
         val p = c.applicationContext.getSharedPreferences("logomirror", Context.MODE_PRIVATE)
+        // 1.9.234: hasta la 1.9.233 un corte de red al abrir anotaba copias que SÍ existen (revisadas: están las 83);
+        // se olvida lo anotado una vez, así todos los logos vuelven a salir de la copia ya guardada en el equipo
+        if (p.getInt("_v", 0) < 1) p.edit().clear().putInt("_v", 1).apply()
         val now = System.currentTimeMillis()
-        for ((k, v) in p.all) (v as? Long)?.takeIf { now - it < RETRY_MS }?.let { missing[k] = it }
+        for ((k, v) in p.all) if (!k.startsWith("_")) (v as? Long)?.takeIf { now - it < RETRY_MS }?.let { missing[k] = it }
         prefs = p
     }
 

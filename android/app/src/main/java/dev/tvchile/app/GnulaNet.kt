@@ -21,39 +21,47 @@ object GnulaNet {
     private const val TAG = "GnulaNet"
     private const val MODE_MS = 24 * 3600_000L
     private var app: Context? = null
-    @Volatile private var engines: Map<String, CronetEngine>? = null
+    private val engines = java.util.concurrent.ConcurrentHashMap<String, CronetEngine>()
     @Volatile private var mode: String? = null
+    @Volatile private var warmed = false
 
-    fun init(ctx: Context) {
-        app = ctx.applicationContext
-        // La prueba de cuál anda se hace de fondo al abrir (no le toca esperarla a la primera búsqueda ni a Reproducir)
-        if (android.os.Build.FINGERPRINT != "robolectric") Thread({ runCatching { Thread.sleep(4000); pick() } }, "gnula-red").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
+    // 1.9.234 (pedido del usuario: «se pega al iniciar»): al abrir la app ya NO se arman los motores de Cronet (eran dos,
+    // con sus hilos y su memoria, 4 s después de abrir: justo cuando arranca el canal en vivo, aunque no se usara GnulaHD).
+    // Ahora solo se guarda el contexto; la prueba de cuál anda se hace al entrar al Catálogo o a la Búsqueda (warm) y el
+    // motor se arma recién al primer pedido a GnulaHD, y solo el que se va a usar (con «okhttp» recordado, ninguno)
+    fun init(ctx: Context) { app = ctx.applicationContext }
+
+    /** Catálogo o Búsqueda abiertos: de fondo se deja listo cómo llegar a GnulaHD (una vez por apertura de la app). */
+    fun warm() {
+        if (warmed || android.os.Build.FINGERPRINT == "robolectric") return
+        warmed = true
+        Thread({ runCatching { Thread.sleep(2500); pick()?.let { m -> if (m != "okhttp") app?.let { build(it, m) } } } }, "gnula-red").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
     }
 
     fun applies(url: String): Boolean = runCatching { URL(url).host.lowercase().let { it == "gnulahd.nu" || it.endsWith(".gnulahd.nu") } }.getOrDefault(false)
 
     /** La conexión para una dirección de GnulaHD: con Cronet si anda en esta red; si no, la de siempre. */
     fun open(url: String): HttpURLConnection {
-        val m = pick()
-        val e = engines?.get(m)
+        val m = pick() ?: "okhttp"
+        val e = if (m == "okhttp") null else app?.let { build(it, m) }
         return if (e != null) e.openConnection(URL(url)) as HttpURLConnection else URL(url).openConnection() as HttpURLConnection
     }
 
-    @Synchronized private fun pick(): String {
+    @Synchronized private fun pick(): String? {
         mode?.let { return it }
         val ctx = app ?: return "okhttp".also { mode = it }
         if (android.os.Build.FINGERPRINT == "robolectric") return "okhttp".also { mode = it }
         val prefs = ctx.getSharedPreferences("net", Context.MODE_PRIVATE)
         val saved = prefs.getString("gnulaMode", null)
-        if (saved != null && System.currentTimeMillis() - prefs.getLong("gnulaModeAt", 0) < MODE_MS) { build(ctx); return saved.also { mode = it } }
-        build(ctx)
+        if (saved != null && System.currentTimeMillis() - prefs.getLong("gnulaModeAt", 0) < MODE_MS) return saved.also { mode = it }
+        build(ctx, "ech"); build(ctx, "map") // la prueba necesita los dos
         val probe = (dev.tvchile.app.tv.LiveSearch.gnulaBase(ctx)) + "/wp-json/gnrd/v1/search?q=a"
         val log = StringBuilder()
         var chosen = "okhttp"
         for (m in listOf("ech", "map", "okhttp")) {
             val t0 = System.currentTimeMillis()
             val ok = runCatching {
-                val c = engines?.get(m)?.openConnection(URL(probe)) as HttpURLConnection? ?: (URL(probe).openConnection() as HttpURLConnection)
+                val c = engines[m]?.openConnection(URL(probe)) as HttpURLConnection? ?: (URL(probe).openConnection() as HttpURLConnection)
                 c.connectTimeout = 7000; c.readTimeout = 7000
                 c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
                 val code = c.responseCode
@@ -61,7 +69,7 @@ object GnulaNet {
                 code == 200 && body.contains("\"results\"")
             }.getOrElse { e -> log.append("$m: ${e.javaClass.simpleName} ${e.message?.take(60)}; "); false }
             if (ok) { chosen = m; log.append("$m: OK en ${System.currentTimeMillis() - t0} ms; "); break }
-            if (engines?.get(m) == null && m != "okhttp") log.append("$m: sin Cronet; ")
+            if (engines[m] == null && m != "okhttp") log.append("$m: sin Cronet; ")
         }
         prefs.edit().putString("gnulaMode", chosen).putLong("gnulaModeAt", System.currentTimeMillis()).apply()
         dev.tvchile.app.tv.LiveSearch.diagPublic(ctx, "gnula-red", "elegido $chosen · $log")
@@ -69,10 +77,14 @@ object GnulaNet {
         return chosen.also { mode = it }
     }
 
-    private fun build(ctx: Context) {
-        if (engines != null) return
-        val out = HashMap<String, CronetEngine>()
-        runCatching { com.google.android.gms.net.CronetProviderInstaller.installProvider(ctx).let { com.google.android.gms.tasks.Tasks.await(it, 10, java.util.concurrent.TimeUnit.SECONDS) } }
+    // Arma (una vez) solo el motor pedido: «ech» o «map». null si el equipo no tiene Cronet
+    private val tried = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    @Volatile private var provider = false
+    @Synchronized private fun build(ctx: Context, which: String): CronetEngine? {
+        engines[which]?.let { return it }
+        if (!tried.add(which)) return null
+        if (!provider) { provider = true; runCatching { com.google.android.gms.net.CronetProviderInstaller.installProvider(ctx).let { com.google.android.gms.tasks.Tasks.await(it, 10, java.util.concurrent.TimeUnit.SECONDS) } } }
+        val out = engines
         val hosts = listOf("ww3.gnulahd.nu", "gnulahd.nu", "www.gnulahd.nu")
         fun engine(opts: JSONObject): CronetEngine {
             val b = ExperimentalCronetEngine.Builder(ctx)
@@ -81,18 +93,18 @@ object GnulaNet {
             hosts.forEach { b.addQuicHint(it, 443, 443) }
             return b.build()
         }
-        runCatching {
+        if (which == "ech") runCatching {
             val opts = JSONObject().put("AsyncDNS", JSONObject().put("enable", true))
                 .put("UseDnsHttpsSvcb", JSONObject().put("enable", true))
             out["ech"] = engine(opts)
         }.onFailure { Log.w(TAG, "sin Cronet (ech): ${it.message}") }
-        runCatching {
+        if (which == "map") runCatching {
             val rules = hosts.mapNotNull { h -> runCatching { Net.dns.lookup(h).firstOrNull()?.hostAddress }.getOrNull()?.let { "MAP $h $it" } }.joinToString(", ")
             if (rules.isNotEmpty()) {
                 val opts = JSONObject().put("HostResolverRules", JSONObject().put("host_resolver_rules", rules))
                 out["map"] = engine(opts)
             }
         }.onFailure { Log.w(TAG, "sin Cronet (map): ${it.message}") }
-        engines = out
+        return out[which]
     }
 }

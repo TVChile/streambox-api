@@ -1177,6 +1177,7 @@ class LiveActivity : FragmentActivity() {
         if (loadPrepJob?.isActive == true) { loadPrepAgain = true; return }
         val app = applicationContext
         val sizes = chans.map { loadLogoSize(it) }
+        val near = nearIds(chans)
         loadPrepJob = lifecycleScope.launch(lowDispatcher) { // prioridad baja: el video primero (1.9.173)
             val jobs = chans.mapIndexed { i, ch -> Triple(ch, loadArtUrls(ch).firstOrNull(), sizes[i]) }
             val sig = jobs.joinToString("|") { (ch, url, s) -> "${ch.id}:$url:${ch.whiteLogo}:${s.second}" }
@@ -1184,7 +1185,9 @@ class LiveActivity : FragmentActivity() {
             var complete = true // si alguna imagen aún no está en el equipo, la próxima vuelta lo vuelve a intentar
             for ((ch, url, size) in jobs) {
                 if (url != null && loadBlur.get(url) == null) EpgArt.tiny(url)?.let { loadBlur.put(url, blurDark(it)) } ?: run { complete = false }
-                if (ch.whiteLogo != null) WhiteLogos.prepare(app, ch, size.first, size.second)
+                // 1.9.234: el logo blanco solo de los vecinos del que suena (a donde se hace zapping): antes de los 86
+                // canales, ~16 MB en memoria; los demás se leen del equipo al mostrarlos (milisegundos)
+                if (ch.whiteLogo != null && ch.id in near) WhiteLogos.prepare(app, ch, size.first, size.second)
             }
             if (complete) loadSig = sig
         }.also { j -> j.invokeOnCompletion { ui.post { if (loadPrepAgain) { loadPrepAgain = false; prepareLoadCards() } } } }
@@ -1416,6 +1419,22 @@ class LiveActivity : FragmentActivity() {
         val near = if (i < 0) listOf(ch) else listOf(ch, all[(i + 1) % all.size], all[(i - 1 + all.size) % all.size])
         val rm = Glide.with(this)
         for (c in near) if (c.logo != null) LiveImages.zapLogo(rm, this, c).priority(com.bumptech.glide.Priority.HIGH).preload()
+        // Logo blanco de la pantalla de carga de los vecinos (±2), listo de fondo (1.9.234: ya no están todos en memoria)
+        if (all.isNotEmpty()) {
+            val ids = nearIds(all, ch)
+            WhiteLogos.prepareAsync(this, all.filter { it.id in ids && it.whiteLogo != null }.map { c -> loadLogoSize(c).let { (w, h) -> Triple(c, w, h) } })
+        }
+    }
+
+    private fun recentIds(): List<Int> = prefs.getString("recent", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
+
+    // El canal que suena, 2 hacia cada lado (zapping) y los vistos hace poco
+    private fun nearIds(chans: List<Api.Channel>, cur: Api.Channel? = playing): Set<Int> {
+        val out = HashSet<Int>()
+        val i = chans.indexOfFirst { it.id == cur?.id }
+        if (i >= 0) for (d in -2..2) out.add(chans[((i + d) % chans.size + chans.size) % chans.size].id)
+        recentIds().take(6).forEach { out.add(it) }
+        return out
     }
 
     // Al abrir, lo que es para más tarde (logos en todos los tamaños, imágenes de todos los canales, pantallas de carga)

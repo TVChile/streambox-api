@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import dev.tvchile.app.R
 import dev.tvchile.app.tv.CatalogUi
@@ -43,8 +44,10 @@ fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
 /** Carga una imagen con un fundido corto (aparece suave en vez de "saltar"); sin dirección, deja la tarjeta vacía. */
 fun ImageView.loadFade(url: String?, alt: String? = null) {
-    if (url != null) Glide.with(context).load(url).centerCrop().transition(DrawableTransitionOptions.withCrossFade(180))
-        .let { r -> if (alt != null) r.error(Glide.with(context).load(alt).centerCrop()) else r }.into(this)
+    // 1.9.234: también el póster ya achicado queda en el disco (DiskCacheStrategy.ALL): al abrir la app (memoria vacía) se lee
+    // el chico ya recortado en vez de volver a decodificar y recortar el original en cada tarjeta
+    if (url != null) Glide.with(context).load(url).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().transition(DrawableTransitionOptions.withCrossFade(180))
+        .let { r -> if (alt != null) r.error(Glide.with(context).load(alt).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop()) else r }.into(this)
     else { Glide.with(context).clear(this); setImageDrawable(null) }
 }
 

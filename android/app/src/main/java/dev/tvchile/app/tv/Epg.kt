@@ -71,29 +71,68 @@ object Epg {
         if (refreshing) return
         refreshing = true
         try {
+            val before = chans
             val fresh = withContext(Dispatchers.IO) { runCatching { download(app) }.getOrNull() }
             if (!fresh.isNullOrEmpty()) {
-                chans = fresh; loadedAt = System.currentTimeMillis()
-                withContext(Dispatchers.Main) { onReady() }
+                loadedAt = System.currentTimeMillis()
+                if (fresh !== before) { chans = fresh; withContext(Dispatchers.Main) { onReady() } } // 1.9.234: sin cambios, no se repinta nada
             }
         } finally { refreshing = false }
     }
 
-    // Baja el índice y cada canal (en paralelo) y los guarda en el equipo tal como llegaron
+    // Baja el índice y cada canal (en paralelo) y los guarda en el equipo ya armados.
+    // 1.9.234 (pedido del usuario: «se pega»): cada hora se volvían a bajar y armar los ~86 archivos enteros (~2 MB de JSON
+    // y ~7.300 programas) aunque no hubiera cambiado nada, mientras se ve un canal. Ahora cada archivo se pide con su
+    // huella (ETag, If-None-Match): si no cambió, Cloudflare Pages responde 304 sin cuerpo y se reusa lo que ya está en
+    // memoria. Si no cambió ninguno, ni se arma ni se reescribe la guía guardada. Consumo: los mismos pedidos a Pages
+    // (archivos estáticos, gratis), casi sin datos ni procesador
+    private const val ETAGS = "epg_etags"
+    private class Got(val json: JSONObject?, val etag: String?, val same: Boolean)
     private suspend fun download(ctx: Context): List<Chan>? = kotlinx.coroutines.coroutineScope {
         val base = Api.webUrl().trimEnd('/') + "/epg"
         val index = JSONObject(Api.getRaw("$base/index.json"))
         val arr = index.optJSONArray("channels") ?: return@coroutineScope null
+        val old = chans.associateBy { it.id }
+        val prefs = ctx.getSharedPreferences(ETAGS, Context.MODE_PRIVATE)
         val files = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val cid = o.optString("id").ifEmpty { return@mapNotNull null }
             val file = o.optString("url").ifEmpty { "$cid.json" }
-            cid to async(Dispatchers.IO) { runCatching { JSONObject(Api.getRaw("$base/$file")) }.getOrNull() }
+            // La huella solo sirve si se tiene en memoria la guía de ese canal (para reusarla)
+            val tag = if (old.containsKey(cid)) prefs.getString(cid, null) else null
+            cid to async(Dispatchers.IO) {
+                runCatching {
+                    val r = Api.getRawCond("$base/$file", tag)
+                    if (r.code == 304) Got(null, tag, true) else Got(JSONObject(r.text), r.etag, false)
+                }.getOrNull()
+            }
         }.associate { (cid, job) -> cid to job.await() }
-        val saved = JSONObject().put("index", index).put("files", JSONObject().also { f -> files.forEach { (k, v) -> if (v != null) f.put(k, v) } })
-        val list = parse(saved)
-        if (list.isNotEmpty()) runCatching { writeBin(ctx, list) }
-        list
+        val list = ArrayList<Chan>()
+        var changed = old.size != files.size
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val cid = o.optString("id"); if (cid.isEmpty()) continue
+            val tvgIds = strList(o.optJSONArray("tvgId")).map { it.lowercase() }
+            val urlHas = strList(o.optJSONArray("urlHas"))
+            val tz = o.optString("tz").ifEmpty { "America/Santiago" }
+            val got = files[cid]
+            val prev = old[cid]
+            if (prev == null || prev.tz != tz || prev.tvgIds != tvgIds || prev.urlHas != urlHas) changed = true
+            if (got == null) { prev?.let { list.add(Chan(cid, tz, tvgIds, urlHas, it.grid)) }; continue } // falló: queda la de antes
+            if (got.same && prev != null) {
+                list.add(if (prev.tz == tz && prev.tvgIds == tvgIds && prev.urlHas == urlHas) prev else Chan(cid, tz, tvgIds, urlHas, prev.grid))
+                continue
+            }
+            changed = true
+            val grid = got.json?.let { runCatching { parseGrid(it) }.getOrNull() } ?: continue
+            if (grid.isNotEmpty()) list.add(Chan(cid, tz, tvgIds, urlHas, grid))
+        }
+        prefs.edit().apply { clear(); files.forEach { (k, v) -> v?.etag?.let { putString(k, it) } } }.apply()
+        if (list.isEmpty()) return@coroutineScope list
+        if (changed || !java.io.File(ctx.filesDir, BIN_FILE).exists()) runCatching { writeBin(ctx, list) }
+        else java.io.File(ctx.filesDir, BIN_FILE).setLastModified(System.currentTimeMillis()) // sin cambios: solo «revisada ahora»
+        if (!changed) chans // sin cambios: la misma lista (las pantallas no se repintan)
+        else list
     }
 
     // Guía guardada en formato binario (1.9.177, «la app en TV anda muy lenta al abrirla»): antes se guardaba el JSON tal

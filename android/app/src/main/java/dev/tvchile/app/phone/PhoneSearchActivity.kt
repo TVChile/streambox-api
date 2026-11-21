@@ -32,6 +32,7 @@ class PhoneSearchActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_phone_search)
+        dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         hint = findViewById(R.id.hint)
         results = findViewById(R.id.results)

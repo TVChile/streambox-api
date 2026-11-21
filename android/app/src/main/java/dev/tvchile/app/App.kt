@@ -34,6 +34,12 @@ class App : Application() {
         val poolCap = 4L * 1024 * 1024
         Glide.init(this, GlideBuilder()
             .setDiskCache(DiskLruCacheFactory({ File(filesDir, "glide") }, 500L * 1024 * 1024))
+            // 1.9.234 (pedido del usuario: «se pega al iniciar… carga de nuevo los logos»): al abrir la app la memoria de
+            // imágenes está vacía y TODO lo que se ve (logos, pósters, fondos) se lee del disco. Glide lo hacía con UN
+            // solo hilo, uno detrás de otro (en una TV lenta, segundos con logos y pósters en blanco). Ahora 2 hilos
+            // (3 en equipos con 4 núcleos o más), de prioridad baja: la mitad de espera, sin quitarle nada al video
+            .setDiskCacheExecutor(com.bumptech.glide.load.engine.executor.GlideExecutor.newDiskCacheBuilder()
+                .setThreadCount(if (Runtime.getRuntime().availableProcessors() >= 4) 3 else 2).build())
             .setMemoryCache(LruResourceCache(minOf(mem.memoryCacheSize.toLong(), memCap)))
             .setBitmapPool(com.bumptech.glide.load.engine.bitmap_recycle.LruBitmapPool(minOf(mem.bitmapPoolSize.toLong(), poolCap)))
             // Imágenes con la mitad de memoria (1.9.152): RGB_565 en las que no tienen transparencia; Glide pasa solo a

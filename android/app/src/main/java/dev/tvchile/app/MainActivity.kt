@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (Device.redirectIfNeeded(this)) return
         setContentView(R.layout.activity_main)
+        GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
         loading = findViewById(R.id.loading)
         empty = findViewById(R.id.empty)
         rows = findViewById(R.id.rows)

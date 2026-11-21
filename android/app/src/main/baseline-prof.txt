@@ -1,3 +1,26 @@
 # Perfil de arranque (1.9.152): el código de la app que se usa al abrir y en En vivo, compilado de antemano al instalar
 HSPLdev/tvchile/app/**;->**(**)**
 Ldev/tvchile/app/**;
+# 1.9.234 (pedido del usuario: «se pega al iniciar o al abrir una versión nueva»): también las librerías que corren al
+# abrir y al ver un canal (video, imágenes, red, listas y corrutinas). Antes solo el código propio quedaba compilado y
+# todo esto corría interpretado hasta que Android lo compilaba por su cuenta
+HSPLandroidx/media3/exoplayer/**;->**(**)**
+Landroidx/media3/exoplayer/**;
+HSPLandroidx/media3/common/**;->**(**)**
+Landroidx/media3/common/**;
+HSPLandroidx/media3/datasource/**;->**(**)**
+Landroidx/media3/datasource/**;
+HSPLandroidx/media3/extractor/**;->**(**)**
+Landroidx/media3/extractor/**;
+HSPLandroidx/media3/ui/**;->**(**)**
+Landroidx/media3/ui/**;
+HSPLcom/bumptech/glide/**;->**(**)**
+Lcom/bumptech/glide/**;
+HSPLokhttp3/**;->**(**)**
+Lokhttp3/**;
+HSPLokio/**;->**(**)**
+Lokio/**;
+HSPLkotlinx/coroutines/**;->**(**)**
+Lkotlinx/coroutines/**;
+HSPLandroidx/recyclerview/**;->**(**)**
+Landroidx/recyclerview/**;

@@ -9,7 +9,6 @@ import android.widget.ImageView
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 // Logos blancos de los canales (1.9.110, pedido del usuario): se bajan UNA vez y quedan guardados en el equipo para
@@ -18,7 +17,13 @@ import java.util.concurrent.Executors
 // (y se bajan los que falten, de a uno), así el logo del hero sale al instante, sin esperar a Glide ni a la red.
 // Consumo: 1 petición por logo y por versión, una sola vez en la vida de la app (antes, cada vez que Glide lo perdía).
 object WhiteLogos {
-    private val mem = ConcurrentHashMap<String, Bitmap>()
+    // 1.9.234 (pedido del usuario: «se pega al iniciar»): antes al abrir En vivo se leían y quedaban en memoria los logos
+    // de TODOS los canales (86 PNG ≈ 16 MB, leídos justo mientras arranca el canal). Ahora en memoria solo los últimos
+    // usados (tope 6 MB: el que suena, sus vecinos de zapping y los recientes); los demás se leen del equipo al
+    // mostrarlos (un PNG chico: milisegundos). Al abrir solo se bajan los que faltan, sin leer los ya guardados
+    private val mem = object : android.util.LruCache<String, Bitmap>(6 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
     private val io = LowPriority.idle1(LowPriority.factory("wlogo")) // prioridad baja (1.9.173); se apaga solo sin trabajo (1.9.183)
     private val main = Handler(Looper.getMainLooper())
 
@@ -30,10 +35,10 @@ object WhiteLogos {
     fun cached(ctx: Context, ch: Api.Channel): Bitmap? {
         if (ch.whiteLogo == null) return null
         val n = name(ch)
-        mem[n]?.let { return it }
+        mem.get(n)?.let { return it }
         val f = File(dir(ctx), n)
         if (!f.exists()) return null
-        return BitmapFactory.decodeFile(f.path)?.also { mem[n] = it }
+        return BitmapFactory.decodeFile(f.path)?.also { mem.put(n, it) }
     }
 
     // Lo baja (una vez), lo recorta y lo guarda; borra versiones viejas del mismo canal. Corre en el hilo de fondo.
@@ -51,7 +56,7 @@ object WhiteLogos {
             tmp.outputStream().use { t.compress(Bitmap.CompressFormat.PNG, 100, it) }
             tmp.renameTo(File(d, n))
             d.listFiles()?.forEach { if (it.name.startsWith("${ch.id}_") && it.name != n) { forget(it.name); it.delete() } }
-            mem[n] = t; t
+            mem.put(n, t); t
         } catch (e: Exception) { null }
     }
 
@@ -64,7 +69,8 @@ object WhiteLogos {
             val d = dir(app)
             val without = channels.filter { it.whiteLogo == null }.map { "${it.id}_" }
             d.listFiles()?.forEach { f -> if (without.any { f.name.startsWith(it) }) { forget(f.name); f.delete() } }
-            channels.filter { it.whiteLogo != null }.forEach { fetch(app, it) }
+            // Solo se bajan los que faltan; los ya guardados no se leen (se leen al mostrarlos)
+            channels.filter { it.whiteLogo != null && !File(d, name(it)).exists() }.forEach { fetch(app, it) }
             done?.let { main.post(it) }
         }
     }
@@ -89,20 +95,27 @@ object WhiteLogos {
 
     // Deja listo (en segundo plano) el logo ya guardado al tamaño de una vista que aún no existe: al mostrarlo sale sin
     // calcular nada (pantalla de carga al hacer zapping)
-    fun prepare(ctx: Context, ch: Api.Channel, maxW: Int, maxH: Int) { cached(ctx, ch)?.let { sized(ch, it, maxW, maxH) } }
+    fun prepare(ctx: Context, ch: Api.Channel, maxW: Int, maxH: Int) { if (mem.get("${name(ch)}@${maxW}x$maxH") == null) cached(ctx, ch)?.let { sized(ch, it, maxW, maxH) } }
+
+    // Lo mismo de fondo (vecinos del canal que suena: a donde se hace zapping)
+    fun prepareAsync(ctx: Context, jobs: List<Triple<Api.Channel, Int, Int>>) {
+        if (jobs.isEmpty()) return
+        val app = ctx.applicationContext
+        io.execute { jobs.forEach { (ch, w, h) -> if (ch.whiteLogo != null) runCatching { prepare(app, ch, w, h) } } }
+    }
 
     // Achicado una sola vez por tamaño (queda en memoria junto al original)
     private fun sized(ch: Api.Channel, b: Bitmap, maxW: Int, maxH: Int): Bitmap {
         if (maxH <= 0) return b
         val key = "${name(ch)}@${maxW}x$maxH"
-        return mem[key] ?: AreaScale.fit(b, if (maxW in 1 until Int.MAX_VALUE) maxW else Int.MAX_VALUE, maxH).also { mem[key] = it }
+        return mem.get(key) ?: AreaScale.fit(b, if (maxW in 1 until Int.MAX_VALUE) maxW else Int.MAX_VALUE, maxH).also { mem.put(key, it) }
     }
 
     // Quita de la memoria el logo y sus versiones achicadas
-    private fun forget(n: String) { mem.keys.removeAll { it == n || it.startsWith("$n@") } }
+    private fun forget(n: String) { mem.snapshot().keys.filter { it == n || it.startsWith("$n@") }.forEach { mem.remove(it) } }
 
     fun clear(iv: ImageView) { iv.tag = null; iv.setImageDrawable(null) }
 
     // Android pide memoria o la app quedó atrás (1.9.174): se sueltan todos (se vuelven a leer del equipo al mostrarlos)
-    fun trim() { mem.clear() }
+    fun trim() { mem.evictAll() }
 }
