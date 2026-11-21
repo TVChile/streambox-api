@@ -71,7 +71,7 @@ object LiveSearch {
 
     /** Busca y llama a [update] (en el hilo principal) UNA vez, con todos los resultados juntos. */
     suspend fun search(ctx: Context, q: String, update: (List<Api.Item>, Boolean) -> Unit) {
-        val key = q.trim().lowercase()
+        val key = norm(q) // 1.9.241: «Élite» y «Elite» son la misma búsqueda (y lo guardado vale para las dos)
         lock.withLock { cache[key] }?.takeIf { System.currentTimeMillis() - it.at < CACHE_MS }?.let { update(it.items, true); return }
         val app = ctx.applicationContext
         val m = Mutex()
@@ -91,8 +91,11 @@ object LiveSearch {
         // La API por partes (la 1.ª línea en 0,2–0,5 s; la completa reemplaza a la anterior)
         val api = bg.launch { runCatching { streamApi(q) { list -> kotlinx.coroutines.runBlocking { m.withLock { apiItems = list } } } } }
         // Las fuentes, directo desde el equipo; solo lo que se parece a lo buscado (GnulaHD busca también en las sinopsis)
-        val gnula = bg.async { runCatching { gnula(app, gnulaBase(app), q) }.getOrElse { e -> diag(app, "gnula", "«$q»: ${e.javaClass.simpleName} ${e.message}"); emptyList() } }
-        val nm = bg.async { runCatching { if (offline) emptyList() else { NetMirror.init(app); NetMirror.searchLatino(q).map { Found(it.name, it.year, it.type, null) } } }.getOrDefault(emptyList()) }
+        // 1.9.241 (pedido del usuario: «también con Élite o Elite»): a las fuentes se les pregunta SIN tildes (NetMirror
+        // distingue «Élite» de «Elite»; sus nombres son los de Netflix y Prime, casi siempre sin tilde)
+        val plain = stripAccents(q.trim())
+        val gnula = bg.async { runCatching { gnula(app, gnulaBase(app), plain) }.getOrElse { e -> diag(app, "gnula", "«$q»: ${e.javaClass.simpleName} ${e.message}"); emptyList() } }
+        val nm = bg.async { runCatching { if (offline) emptyList() else { NetMirror.init(app); NetMirror.searchLatino(plain).map { Found(it.name, it.year, it.type, null) } } }.getOrDefault(emptyList()) }
         // Cada fuente por su cuenta (1.9.194: antes GnulaHD esperaba a NetMirror, que en la TV tarda más, y quedaba fuera)
         val apiSoFar = suspend { m.withLock { apiItems.map { norm(it.title) + it.year }.toSet() } }
         // 1.9.195: lo de las fuentes se muestra APENAS llega, con su nombre y su portada, sin esperar a identificarlo
@@ -143,6 +146,8 @@ object LiveSearch {
         if (x.length < 4 || y.length < 4) return false
         return " $x ".contains(" $y ") || " $y ".contains(" $x ")
     }
+
+    internal fun stripAccents(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
     internal fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
         .replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
@@ -197,13 +202,25 @@ object LiveSearch {
     internal data class Found(val name: String, val year: Int?, val type: String?, val img: String?)
 
     // GnulaHD: el buscador JSON (tipo) y la página de resultados (marca LAT), a la vez
+    // 1.9.241 (pedido del usuario: «busco Robot y no sale la película, busco Robots y ahí aparece»): el buscador de GnulaHD
+    // busca por palabra entera y trae una sola página, así que «robot» no trae «Robots» ni «Más que robots». Se pregunta
+    // también por la otra forma de la última palabra (singular ↔ plural) y se juntan
+    internal fun variant(q: String): String? {
+        val t = q.trim(); val last = t.substringAfterLast(' ')
+        if (last.length < 4 || !last.all { it.isLetter() }) return null
+        val v = if (last.endsWith("s", true)) last.dropLast(1) else last + "s"
+        return t.dropLast(last.length) + v
+    }
+
     private suspend fun gnula(app: Context, base: String, q: String): List<Found> = coroutineScope {
-        val json = async(Dispatchers.IO) { runCatching { JSONObject(get("$base/wp-json/gnrd/v1/search?q=${enc(q)}", 5000)).optJSONArray("results") }.getOrNull() }
-        val html = async(Dispatchers.IO) { runCatching { get("$base/?s=${enc(q)}", 6000) }.getOrDefault("") }
+        val qs = listOfNotNull(q, variant(q))
+        val jsons = qs.map { qq -> async(Dispatchers.IO) { runCatching { JSONObject(get("$base/wp-json/gnrd/v1/search?q=${enc(qq)}", 5000)).optJSONArray("results") }.getOrNull() } }
+        val htmls = qs.map { qq -> async(Dispatchers.IO) { runCatching { get("$base/?s=${enc(qq)}", 6000) }.getOrDefault("") } }
         val types = HashMap<String, String>()
-        json.await()?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { o -> types[o.optString("url")] = if (o.optString("type").startsWith("Serie", true)) "series" else "movie" } }
-        val page = html.await()
-        val all = cards(page, types)
+        jsons.forEach { j -> j.await()?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { o -> types[o.optString("url")] = if (o.optString("type").startsWith("Serie", true)) "series" else "movie" } } }
+        val pages = htmls.map { it.await() }
+        val page = pages.first()
+        val all = pages.flatMap { cards(it, types) }.distinctBy { norm(it.name) + "|" + (it.year ?: 0) }
         // Diagnóstico: el buscador JSON trajo resultados pero de la página no salió ninguna tarjeta (¿otra página en la TV?)
         if (all.isEmpty() && types.isNotEmpty()) diag(app, "gnula", "«$q»: ${types.size} en JSON, 0 tarjetas en la página (${page.length} letras: ${page.take(120).replace(Regex("\\s+"), " ")})")
         all.filter { relevant(it.name, q) }.take(12)

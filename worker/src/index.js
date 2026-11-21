@@ -220,11 +220,22 @@ async function route(req, c) {
   if (path === '/v1/diag') {
     // Los cierres de la app (1.9.229) van en su propia lista: así los avisos de búsqueda no los empujan fuera
     const crash = q.get('src') === 'cierre';
-    const key = crash ? 'diag:cierre' : 'diag:app';
     if (q.get('list') === '1') {
-      const [items, crashes] = await Promise.all(['diag:app', 'diag:cierre'].map((k) => c.cache.get(k).then((r) => r?.value || []).catch(() => [])));
-      return json({ items, crashes });
+      const [items, crashes, stalls] = await Promise.all(['diag:app', 'diag:cierre', 'diag:pegada'].map((k) => c.cache.get(k).then((r) => r?.value || []).catch(() => [])));
+      return json({ items, crashes, stalls });
     }
+    // Trabadas viendo una película o serie (app 1.9.241, pedido del usuario: «saber por qué se pegan tanto»): cada
+    // envío trae varias juntas (la app manda como mucho 1 por minuto); se guardan los últimos 100 envíos, 14 días
+    if (q.get('src') === 'pegada') {
+      const body = req.method === 'POST' ? await req.text().catch(() => '') : '';
+      let report = null;
+      try { report = body ? JSON.parse(body.slice(0, 20000)) : null; } catch { report = null; }
+      const cur = (await c.cache.get('diag:pegada').catch(() => null))?.value || [];
+      const item = { at: new Date().toISOString(), msg: String(q.get('msg') || '').slice(0, 300), v: String(q.get('v') || '').slice(0, 20), ...(report ? { report } : {}) };
+      await c.cache.set('diag:pegada', [item, ...cur].slice(0, 100), 14 * 24 * 3600 * 1000);
+      return json({ ok: true });
+    }
+    const key = crash ? 'diag:cierre' : 'diag:app';
     const cur = (await c.cache.get(key).catch(() => null))?.value || [];
     // Cierre con reporte completo (1.9.230, pedido del usuario: «que se envíe a la nube el problema con log y todo»):
     // llega por POST (error entero, pantallas, equipo, memoria y el registro de la app); se guardan los últimos 20

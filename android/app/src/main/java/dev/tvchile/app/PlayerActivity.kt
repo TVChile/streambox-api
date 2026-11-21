@@ -1119,7 +1119,7 @@ class PlayerActivity : ComponentActivity() {
             // media»): películas y series parten suponiendo 4 Mb/s (≈720p: el primer trozo pesa ~3 veces menos y la
             // imagen sale antes) y suben solas a la mejor apenas hay 5 s cargados. Solo bajan si quedan menos de 8 s
             // de video (internet de verdad lento), así en una conexión buena se quedan en la mejor. En vivo, como siempre
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (vod) START_BPS else 10_000_000).build())
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (vod) START_BPS else 10_000_000).build().also { bwMeter = it })
             .setTrackSelector(DefaultTrackSelector(this, if (vod) AdaptiveTrackSelection.Factory(5_000, 8_000, 25_000, 0.7f)
                 else AdaptiveTrackSelection.Factory(5_000, 25_000, 25_000, 0.7f)))
             .build()
@@ -1145,10 +1145,20 @@ class PlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_READY && !framed) { window.decorView.removeCallbacks(check); window.decorView.postDelayed(check, 5000) }
             }
         })
+        p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            override fun onLoadCompleted(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData) {
+                if (data.dataType != C.DATA_TYPE_MEDIA) return
+                synchronized(recentLoads) { recentLoads.addLast(longArrayOf(info.bytesLoaded, info.loadDurationMs, (data.mediaEndTimeMs - data.mediaStartTimeMs).coerceAtLeast(0))); while (recentLoads.size > 6) recentLoads.removeFirst() }
+            }
+            override fun onLoadError(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) {
+                if (!wasCanceled) { loadErrors++; lastLoadError = error.javaClass.simpleName + ": " + (error.message ?: "").take(80) }
+            }
+        })
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_READY -> {
+                        stallEnd(false)
                         hideArt()
                         showStatus(null)
                         netFails = 0
@@ -1172,6 +1182,7 @@ class PlayerActivity : ComponentActivity() {
                     }
                     Player.STATE_BUFFERING -> {
                         showStatus("")
+                        stallBegin(p)
                         onStall()
                     }
                     // Series: cuenta atrás y el siguiente episodio; si no hay más, sale
@@ -1242,6 +1253,71 @@ class PlayerActivity : ComponentActivity() {
         video.player = p
         player = p
     }
+
+    // ---------- Reporte de trabadas (1.9.241, StallReport) ----------
+    private var bwMeter: DefaultBandwidthMeter? = null
+    private val recentLoads = ArrayDeque<LongArray>() // [bytes, ms que tardó, ms de video] de los últimos trozos
+    private var loadErrors = 0
+    private var lastLoadError: String? = null
+    private var stallAt = 0L
+    private var stallSnap: JSONObject? = null
+
+    // Se quedó sin video viendo (no al abrir, ni justo después de adelantar/atrasar, ni en En vivo): foto del momento
+    private fun stallBegin(p: ExoPlayer) {
+        if (!loaded || req.optBoolean("live") || stallAt > 0 || !p.playWhenReady) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastSeekAt < 3000) return
+        stallAt = now
+        stallSnap = runCatching { stallSnapshot(p) }.getOrNull()
+    }
+
+    private fun stallEnd(exited: Boolean) {
+        val at = stallAt; if (at <= 0) return
+        stallAt = 0
+        val ev = stallSnap ?: return
+        stallSnap = null
+        ev.put("ms", SystemClock.elapsedRealtime() - at)
+        if (exited) ev.put("salio", true) // se salió del reproductor sin que volviera el video
+        StallReport.add(this, ev)
+    }
+
+    private fun stallSnapshot(p: ExoPlayer): JSONObject {
+        val l = link
+        val pos = p.currentPosition
+        val fmt = p.videoFormat
+        val ev = JSONObject()
+            .put("t", req.optString("title").take(60))
+            .put("src", source ?: sourceId ?: "?").put("srcId", sourceId ?: "")
+            .put("host", runCatching { URL(l?.url).host }.getOrNull() ?: "")
+            .put("tipo", when { l == null -> "?"; l.torrent != null -> "torrent"; l.nuve != null -> "nuve"; l.player != null -> "videoapi"; l.hls -> "hls"; else -> "archivo" })
+            .put("pos", pos / 1000).put("dur", p.duration.takeIf { it > 0 }?.div(1000) ?: 0)
+            .put("cargado", (p.bufferedPosition - pos).coerceAtLeast(0)) // ms de video listos en memoria
+            .put("disco", ((readAhead?.readyMs ?: 0L) - pos).coerceAtLeast(0)) // ms listos por adelantado en el disco
+            .put("calidad", fmt?.let { "${it.width}x${it.height} ${it.bitrate / 1000} kb/s" } ?: "")
+            .put("calidades", p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.sumOf { it.length })
+            .put("vel", (bwMeter?.bitrateEstimate ?: 0L) / 1000) // velocidad medida por el reproductor (kb/s)
+            .put("red", netKind())
+            .put("trabadas90s", stalls.size)
+            .put("erroresBajada", loadErrors)
+            .put("minuto", (pos / 60000).toInt())
+        lastLoadError?.let { ev.put("ultimoError", it) }
+        // Los últimos trozos: cuánto pesaban, cuánto tardaron y cuánto video traían (si tardan más que el video que traen, se traba)
+        synchronized(recentLoads) {
+            ev.put("trozos", org.json.JSONArray().apply { recentLoads.forEach { (b, ms, v) -> put("${b / 1024} KB en ${ms} ms (${v / 1000} s de video)") } })
+        }
+        return ev
+    }
+
+    private fun netKind(): String = runCatching {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching "sin red"
+        when {
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "cable"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "móvil"
+            else -> "otra"
+        } + (caps.linkDownstreamBandwidthKbps.takeIf { it > 0 }?.let { " ~${it / 1000} Mb/s" } ?: "")
+    }.getOrDefault("?")
 
     // Se cortó: si ya se estaba viendo, el MISMO enlace en el mismo punto (hasta RECONNECTS veces); si no, el siguiente
     // videoapi.la: si se traba 2 veces en 90 s (sin contar las de un salto), se le pide otro enlace en OTRO de sus
@@ -2517,6 +2593,7 @@ class PlayerActivity : ComponentActivity() {
     // Al salir del reproductor (atrás, terminar o pasar a otra app): el punto exacto donde quedó
     override fun onPause() {
         super.onPause()
+        stallEnd(true); StallReport.flush(this) // lo pendiente del reporte de trabadas (1.9.241)
         val p = player ?: return
         val dur = p.duration.takeIf { it > 0 } ?: 0L
         val pos = if (p.playbackState == Player.STATE_ENDED && dur > 0) dur else p.currentPosition.takeIf { it > 0 } ?: position

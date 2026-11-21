@@ -32,6 +32,16 @@ class LiveSearchTest {
         org.junit.Assert.assertFalse(LiveSearch.sameTitle(it("The Grinch", null), it("Dr. Seuss' The Grinch", 2018)))
     }
 
+    // 1.9.241: «robot» también pregunta por «robots» (y al revés)
+    @Test fun singularYPlural() {
+        assertEquals("robots", LiveSearch.variant("robot"))
+        assertEquals("robot", LiveSearch.variant("Robots")?.lowercase())
+        assertEquals("el robot salvaje", LiveSearch.variant("el robot salvajes"))
+        assertEquals(null, LiveSearch.variant("up"))
+        assertEquals("Elite", LiveSearch.stripAccents("Élite")) // 1.9.241: a las fuentes, sin tildes
+        assertEquals(LiveSearch.norm("élite"), LiveSearch.norm("Elite"))
+    }
+
     @Test fun soloLasQueTienenLatino() {
         val html = card("VisionQuest", 2026, """<span class="gnrd-lang">LAT</span><span class="gnrd-lang">SUB</span>""") +
             card("Otra", 2020, """<span class="gnrd-lang">CAST</span>""") + card("Tom &amp; Jerry", 1999, """<span class="gnrd-lang">LAT</span>""")
