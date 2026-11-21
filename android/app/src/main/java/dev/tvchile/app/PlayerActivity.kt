@@ -109,7 +109,8 @@ class PlayerActivity : ComponentActivity() {
         private const val NEXT_FILL_MS = 15_000L // 1.9.231: el botón «Siguiente episodio» se llena en los últimos 15 s
         private const val MAX_AUTO_EPISODES = 3 // seguidos sin tocar nada: después pregunta "¿Sigues viendo?"
         private const val MIN_EPISODE_MS = 5 * 60_000L // videos más cortos: sin aviso antes de terminar
-        const val LONG_STALL_MS = 15_000L // 1.9.248: trabada que no vuelve en 15 s → otra fuente u otro servidor
+        const val LONG_STALL_MS = 15_000L // 1.9.248: trabada que no vuelve en 15 s → se revisa si la fuente está muerta
+        const val DEAD_SOURCE_MS = 30_000L // 1.9.250: muerta = 30 s sin llegar ni un trozo (solo ahí se cambia de fuente)
         const val START_BPS = 4_000_000L // 1.9.206: películas y series parten suponiendo 4 Mb/s (VideoStart guarda esa calidad)
         private const val NEXT_PREP_MS = 4 * 60_000L // a 4 min del final se deja listo el siguiente episodio (Prep, sin Nuve+)
         private val ES = Locale("es")
@@ -1154,6 +1155,7 @@ class PlayerActivity : ComponentActivity() {
         p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onLoadCompleted(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData) {
                 if (data.dataType != C.DATA_TYPE_MEDIA) return
+                lastLoadAt = SystemClock.elapsedRealtime()
                 synchronized(recentLoads) { recentLoads.addLast(longArrayOf(info.bytesLoaded, info.loadDurationMs, (data.mediaEndTimeMs - data.mediaStartTimeMs).coerceAtLeast(0))); while (recentLoads.size > 6) recentLoads.removeFirst() }
             }
             override fun onLoadError(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) {
@@ -1262,6 +1264,7 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------- Reporte de trabadas (1.9.241, StallReport) ----------
     private var bwMeter: DefaultBandwidthMeter? = null
+    @Volatile private var lastLoadAt = 0L // 1.9.250: cuándo llegó el último trozo (fuente lenta ≠ muerta)
     private val recentLoads = ArrayDeque<LongArray>() // [bytes, ms que tardó, ms de video] de los últimos trozos
     private var loadErrors = 0
     private var lastLoadError: String? = null
@@ -1279,6 +1282,32 @@ class PlayerActivity : ComponentActivity() {
         ui.postDelayed(longStallCheck, LONG_STALL_MS)
         recentStalls.addLast(now)
         applyRebufferGoal()
+        probeHome()
+    }
+
+    // 1.9.250 (el usuario preguntó si un caché en Cloudflare o en R2 ayudaría): ¿lo lento es el internet de la casa o el
+    // servidor del video? Con la primera trabada de cada video se mide la bajada desde Cloudflare Pages (2 MB de la APK,
+    // que está en la red de Cloudflare cerca de la casa) y va en el reporte (`casa`, kb/s). Si la casa baja mucho más
+    // rápido que el video, un caché en Cloudflare ayudaría; si no, el freno es la conexión. 0 Worker/D1
+    @Volatile private var homeKbps = -1L
+    private var homeProbed = false
+    private fun probeHome() {
+        if (homeProbed || android.os.Build.FINGERPRINT == "robolectric") return
+        homeProbed = true
+        Thread({
+            runCatching {
+                val c = URL("https://tvchile.pages.dev/apk/app.apk?v=${BuildConfig.VERSION_NAME}").openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 8000; c.readTimeout = 15000
+                c.setRequestProperty("Range", "bytes=0-2097151")
+                val t0 = SystemClock.elapsedRealtime()
+                var n = 0L
+                // Pages no respeta el Range (manda los 15 MB): se corta a los 2 MB
+                c.inputStream.use { ins -> val buf = ByteArray(65536); while (n < 2_097_152) { val r = ins.read(buf); if (r < 0) break; n += r } }
+                val ms = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1)
+                if (n > 500_000) homeKbps = n * 8 / ms // bits/ms = kb/s
+                c.disconnect()
+            }
+        }, "medir-casa").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
     }
 
     // 1.9.249 (el usuario: «sigue pegándose un montón»): cuánto juntar tras una trabada según las de los últimos 3 min:
@@ -1297,13 +1326,17 @@ class PlayerActivity : ComponentActivity() {
     // 1.9.248 (reportes de trabadas: Nuve+ quedó 76 s sin video hasta que se salió): si una trabada dura más de 15 s, no
     // se espera la 2.ª trabada para hacer algo. videoapi.la: otro de sus servidores (onStall); las demás: otra fuente que
     // la carrera ya dejó lista (nunca Nuve+: REGLA 4), en el mismo punto. 0 peticiones a la API
-    private val longStallCheck = Runnable {
-        val p = player ?: return@Runnable
-        if (stallAt <= 0 || p.playbackState != Player.STATE_BUFFERING || isFinishing) return@Runnable
-        val l = link ?: return@Runnable
-        if (l.torrent != null) return@Runnable
-        if (l.player != null) onStall() // la trabada ya contó una vez: esta es la 2.ª y cambia de servidor
-        else switchToReadyAlt(p)
+    private val longStallCheck: Runnable = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            if (stallAt <= 0 || p.playbackState != Player.STATE_BUFFERING || isFinishing) return
+            val l = link ?: return
+            if (l.torrent != null) return
+            // 1.9.250: lenta no es muerta. Si siguen llegando trozos, se espera (el búfer se va juntando); solo si en 30 s
+            // no llegó NADA la fuente está muerta y, como última opción, se cambia
+            if (SystemClock.elapsedRealtime() - lastLoadAt < DEAD_SOURCE_MS) { ui.postDelayed(this, 10_000); return }
+            if (l.player != null) videoapiOtherServer(l) else switchToReadyAlt(p)
+        }
     }
 
     private fun stallEnd(exited: Boolean) {
@@ -1313,6 +1346,7 @@ class PlayerActivity : ComponentActivity() {
         val ev = stallSnap ?: return
         stallSnap = null
         ev.put("ms", SystemClock.elapsedRealtime() - at)
+        if (homeKbps > 0) ev.put("casa", homeKbps) // internet de la casa medido contra Cloudflare (kb/s)
         if (exited) ev.put("salio", true) // se salió del reproductor sin que volviera el video
         StallReport.add(this, ev)
     }
@@ -1362,12 +1396,15 @@ class PlayerActivity : ComponentActivity() {
     // reproductor, sin pasar por la API. Hasta 3 cambios por video
     private fun onStall() {
         val l = link ?: return
-        // 1.9.193 (pedido del usuario: «se queda pegado, hay que esperar mucho y luego se queda pegado de nuevo»)
-        if (l.player == null) { stallFix(l); return }
-        if (!loaded || serverSwitches >= 3) return
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastSeekAt < 3000) return
-        // 1.9.193: a la PRIMERA trabada, el servidor más rápido ya medido (sin esperar otra trabada ni pedir nada)
+        // 1.9.250 (el usuario: «cambiar de fuentes es tonto, debe ser la última opción»): una trabada ya no cambia de
+        // fuente ni de servidor (eso recargaba el video y casi nunca era mejor). Con 2 trabadas seguidas se baja la calidad
+        // si el video trae varias (stallFix); cambiar queda solo para una fuente MUERTA (deadCheck: 30 s sin llegar nada)
+        stallFix(l)
+    }
+
+    // videoapi.la muerta (30 s sin llegar nada): el servidor más rápido ya medido o, si no hay, otro de sus servidores
+    private fun videoapiOtherServer(l: Link) {
+        if (!loaded || serverSwitches >= 3 || l.player == null) return
         vaAlts.firstOrNull()?.let { (fast, _) ->
             vaAlts.removeAt(0)
             val p = player ?: return
@@ -1377,10 +1414,6 @@ class PlayerActivity : ComponentActivity() {
             play(Link(fast, true, emptyMap(), DESKTOP_UA, l.player))
             return
         }
-        stalls.addLast(now)
-        while (stalls.isNotEmpty() && now - stalls.first() > 90_000) stalls.removeFirst()
-        if (stalls.size < 2) return
-        stalls.clear()
         serverSwitches++
         val host = runCatching { URL(l.url).host }.getOrNull()
         lifecycleScope.launch {
@@ -1404,10 +1437,9 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    // Trabadas seguidas en cualquier fuente (antes solo videoapi.la cambiaba de servidor; las demás seguían igual y se
-    // volvían a trabar). Con 2 trabadas en 90 s: 1.º se baja la calidad (si el video trae varias), así internet alcanza;
-    // si sigue trabándose (o no hay otra calidad), se pasa a otra fuente que la carrera ya dejó lista, en el mismo punto
-    // y sin preguntar a la API. Nunca a Nuve+ por esto (REGLA 4: solo si las demás fallan). 0 peticiones a la API
+    // Trabadas seguidas en cualquier fuente: con 2 trabadas en 90 s se baja la calidad (si el video trae varias), así el
+    // internet alcanza. 1.9.250: ya NO se pasa a otra fuente por esto (pedido del usuario); solo si la fuente está muerta
+    // (longStallCheck). 0 peticiones a la API
     private var stallStep = 0
     private fun stallFix(l: Link) {
         val p = player ?: return
@@ -1420,14 +1452,14 @@ class PlayerActivity : ComponentActivity() {
         stalls.clear()
         val fmt = p.videoFormat
         val qualities = p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.sumOf { it.length }
-        if (stallStep == 0 && fmt != null && fmt.bitrate > 0 && qualities > 1) {
+        // Cada 2 trabadas seguidas, una calidad más baja (si el video trae varias)
+        if (fmt != null && fmt.bitrate > 0 && qualities > 1) {
             stallStep = 1
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setMaxVideoBitrate((fmt.bitrate * 0.6).toInt()).build()
             toast("Internet lento: calidad más baja")
             return
         }
-        stallStep = 2
-        switchToReadyAlt(p)
+        // 1.9.250: ya no se cambia de fuente por trabarse (solo si está muerta: deadCheck)
     }
 
     /** Pasa a otra fuente ya sacada en la carrera (lista para usar), que no sea la actual ni Nuve+. */
