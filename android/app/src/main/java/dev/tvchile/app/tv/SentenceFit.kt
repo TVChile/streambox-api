@@ -17,10 +17,38 @@ object SentenceFit {
         tv.post { fit(tv, full, retry = true) }
     }
 
+    // Abreviaturas que terminan en punto sin terminar la frase (1.9.240, pedido del usuario con foto: la sinopsis de
+    // «Santa Cláusula 2» terminaba en «…la búsqueda de la perfecta Sra.»)
+    private val ABBR = setOf("sr", "sra", "srta", "sres", "sras", "dr", "dra", "dres", "lic", "ing", "prof", "profa", "gral",
+        "cap", "cnel", "tte", "sgto", "sto", "sta", "st", "mr", "mrs", "ms", "jr", "vs", "nro", "num", "pag", "aprox", "av",
+        "avda", "dpto", "depto", "uu", "ee", "fig", "vol", "cia", "hnos", "ud", "uds", "vd", "vds", "dna", "mons", "pbro")
+
+    /**
+     * Posiciones de los fines de frase de verdad: «.», «!» o «?» seguidos del final o de un espacio y una mayúscula
+     * (o «¿», «¡», comillas, número). No cuenta: un punto después de una abreviatura («Sra.», «EE.UU.») o de una
+     * inicial («J. R. R.»), ni los puntos suspensivos («noviembre... y»): cortar ahí deja la frase colgando.
+     */
+    internal fun ends(full: String): List<Int> = END.findAll(full).mapNotNull { m ->
+        val i = m.range.first
+        if (m.value == "…" || (i > 0 && full[i - 1] == '.') || (i + 1 < full.length && full[i + 1] == '.')) return@mapNotNull null
+        val after = full.substring(i + 1).trimStart()
+        if (after.isNotEmpty()) {
+            val c = after[0]
+            if (!(c.isUpperCase() || c.isDigit() || c in "¿¡«\"“'(—-")) return@mapNotNull null
+        }
+        if (m.value == ".") {
+            val word = full.substring(0, i).takeLastWhile { it.isLetter() }
+            val norm = java.text.Normalizer.normalize(word.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+            if (norm in ABBR) return@mapNotNull null
+            if (word.length == 1 && word[0].isUpperCase()) return@mapNotNull null // inicial: «J. R. R. Tolkien»
+        }
+        i
+    }.toList()
+
     // Lo que se ve: el texto hasta donde empieza el «…» de la última línea visible
     internal fun cut(full: String, visibleEnd: Int): String? {
         if (visibleEnd >= full.length) return null
-        val last = END.findAll(full).map { it.range.first }.filter { it < visibleEnd }.lastOrNull() ?: return null
+        val last = ends(full).filter { it < visibleEnd }.lastOrNull() ?: return null
         return if (last + 1 >= MIN_CHARS) full.substring(0, last + 1) else null
     }
 

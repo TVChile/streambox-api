@@ -17,4 +17,16 @@ class SentenceFitTest {
     @Test fun siCabeEnteroNoCambia() = assertNull(SentenceFit.cut(txt, txt.length))
     @Test fun sinPuntoQueQuepaQuedaComoAntes() = assertNull(SentenceFit.cut(txt, 40))
     @Test fun noCortaEnNumerosNiDirecciones() = assertNull(SentenceFit.cut("Versión 2.5 del programa en www.ejemplo.cl con muchas cosas más que contar", 60))
+
+    // 1.9.240 (pedido del usuario con foto: «la descripción termina en Sra.»)
+    @Test fun noCortaEnAbreviaturasNiPuntosSuspensivos() {
+        val t = "Las vacaciones comienzan el 1° de noviembre... y Santa comienza la búsqueda de la perfecta Sra. Claus. Pero el tiempo se acaba y nada sale como esperaba."
+        // Antes cortaba en «…perfecta Sra.»; ahora en el punto de verdad (después de «Claus»)
+        assertEquals("Las vacaciones comienzan el 1° de noviembre... y Santa comienza la búsqueda de la perfecta Sra. Claus.", SentenceFit.cut(t, 120))
+        // Si solo caben «noviembre...» o «Sra.», no hay corte (nada de frases colgando)
+        assertNull(SentenceFit.cut(t, 100))
+        assertNull(SentenceFit.cut("Viaja a EE.UU. para buscar a su hermano y vuelve con una sorpresa que nadie esperaba.", 40))
+        assertEquals(listOf(4), SentenceFit.ends("Hola. Chao"))
+        assertEquals(emptyList<Int>(), SentenceFit.ends("J. R. R. Tolkien escribió esto"))
+    }
 }

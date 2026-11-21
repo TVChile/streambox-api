@@ -22,8 +22,6 @@ import android.widget.TextView
 object PauseScreen {
     class Info(val logo: Bitmap?, val name: String, val episode: String?, val meta: String?, val overview: String? = null)
 
-    private val END = Regex("[.!?…](?=\\s|$)")
-    private val ABBR = Regex("(?i)(?:^|\\s)(?:sr|sra|srta|dr|dra|st|mr|mrs|ms|vs|etc|jr)$")
 
     /**
      * La primera frase del resumen (pedido del usuario: «¿existe una descripción corta?» → «sí, agrégala»): corta en
@@ -47,10 +45,9 @@ object PauseScreen {
 
     fun firstSentence(full: String?): String? {
         val t = full?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() && it != "null" } ?: return null
-        for (m in END.findAll(t)) {
-            val end = m.range.first
+        // 1.9.240: los mismos fines de frase que la ficha (sin «Sra.», «EE.UU.», iniciales ni puntos suspensivos)
+        for (end in dev.tvchile.app.tv.SentenceFit.ends(t)) {
             if (end < 12) continue
-            if (m.value == "." && ABBR.containsMatchIn(t.substring(0, end))) continue
             return t.substring(0, end + 1).takeIf { it.length <= 220 }
         }
         return t.takeIf { it.length <= 220 }
