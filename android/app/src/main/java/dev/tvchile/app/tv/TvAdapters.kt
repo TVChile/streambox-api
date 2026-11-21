@@ -40,6 +40,8 @@ class AnchorLayoutManager(ctx: android.content.Context, orientation: Int) : Line
 class TvCardsAdapter(
     private val cards: List<Card>, private val onFocus: (Card) -> Unit, private val onClick: (Card) -> Unit,
     private val tall: Int = 189, private val gapV: Int = 0,
+    // 1.9.237 (inicio estilo Disney+): aire entre tarjetas (dp a cada lado), cuánto crece la enfocada y su sombra
+    private val gapH: Int = 4, private val focusScale: Float = FOCUS_SCALE, private val lift: Int = 10,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     inner class Poster(v: View) : RecyclerView.ViewHolder(v) { val img: ImageView = v.findViewById(R.id.poster); val name: TextView = v.findViewById(R.id.posterName) }
     inner class Cw(v: View) : RecyclerView.ViewHolder(v) {
@@ -56,6 +58,7 @@ class TvCardsAdapter(
         v.layoutParams = (v.layoutParams as ViewGroup.MarginLayoutParams).apply {
             height = ctx.dp(tall); width = ctx.dp(if (viewType == 1) tall * 16 / 9 else tall * 2 / 3)
             topMargin = ctx.dp(gapV); bottomMargin = ctx.dp(gapV) // cuadrícula del buscador: aire entre filas
+            leftMargin = ctx.dp(gapH); rightMargin = ctx.dp(gapH)
         }
         return if (viewType == 1) Cw(v) else Poster(v)
     }
@@ -68,9 +71,11 @@ class TvCardsAdapter(
         val v = holder.itemView
         v.isFocusable = c.id.isNotEmpty() // las tarjetas vacías de "cargando" no se enfocan
         v.setOnFocusChangeListener { _, has ->
-            v.animate().scaleX(if (has) FOCUS_SCALE else 1f).scaleY(if (has) FOCUS_SCALE else 1f).setDuration(130).start()
+            // Las anchas («Continuar viendo») crecen menos: con 12 % se montaban sobre la de al lado
+            val sc = if (c.wide && focusScale > FOCUS_SCALE) 1.06f else focusScale
+            v.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
             v.foreground = if (has) ctx.getDrawable(R.drawable.nv_focus_ring) else null
-            v.elevation = if (has) ctx.dp(10).toFloat() else 0f
+            v.elevation = if (has) ctx.dp(lift).toFloat() else 0f
             if (has) onFocus(c)
         }
         v.setOnClickListener { if (c.id.isNotEmpty()) onClick(c) }
@@ -104,13 +109,13 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         val v = LayoutInflater.from(ctx).inflate(R.layout.item_row, parent, false)
         v.setPadding(0, ctx.dp(ROW_TOP), 0, 0)
         val vh = VH(v)
-        vh.title.textSize = 20f
-        vh.title.setPadding(ctx.dp(28), 0, ctx.dp(28), ctx.dp(6))
+        vh.title.textSize = 22f
+        vh.title.setPadding(ctx.dp(28), 0, ctx.dp(28), ctx.dp(TITLE_GAP))
         // Al asomarse una fila nueva, sus tarjetas se preparan por adelantado (bajar de fila no da tirones)
         vh.list.layoutManager = AnchorLayoutManager(ctx, LinearLayoutManager.HORIZONTAL).apply { initialPrefetchItemCount = 9 }
         vh.list.setRecycledViewPool(pool)
         // Arriba y abajo queda aire para que la tarjeta enfocada crezca sin cortarse
-        vh.list.setPaddingRelative(ctx.dp(28), ctx.dp(10), ctx.dp(28), ctx.dp(14))
+        vh.list.setPaddingRelative(ctx.dp(24), ctx.dp(LIST_TOP), ctx.dp(28), ctx.dp(LIST_BOTTOM))
         vh.list.clipToPadding = false
         vh.list.isNestedScrollingEnabled = false
         vh.list.itemAnimator = null
@@ -122,7 +127,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         holder.title.text = r.title
         holder.title.visibility = if (r.title.isEmpty()) View.INVISIBLE else View.VISIBLE
         holder.key = r.title
-        holder.list.adapter = TvCardsAdapter(r.cards, onFocus, onClick)
+        holder.list.adapter = TvCardsAdapter(r.cards, onFocus, onClick, tall = CARD_TALL, gapH = 7, focusScale = 1.12f, lift = 18)
         scrolls[r.title]?.let { holder.list.layoutManager?.onRestoreInstanceState(it) }
     }
 
@@ -133,8 +138,15 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     override fun getItemCount() = rows.size
 
     companion object {
-        const val ROW_TOP = 12
-        /** Alto de una fila de pósters en dp: aire de arriba + título + lista (10 + 189 + 14). */
-        const val ROW_HEIGHT = ROW_TOP + 33 + 213
+        // 1.9.237 (pedido del usuario: «se nota muy poco cuando está enfocado», «está todo muy chico y apilado», «hazlo
+        // como Disney+»): tarjetas 13 % más grandes (214 dp de alto), más aire entre tarjetas (14 dp) y entre filas,
+        // títulos de fila de 22 sp y la enfocada crece 12 % (antes 8 %) y se despega con más sombra
+        const val CARD_TALL = 214
+        const val ROW_TOP = 22
+        const val TITLE_GAP = 8
+        const val LIST_TOP = 16
+        const val LIST_BOTTOM = 20
+        /** Alto de una fila de pósters en dp: aire de arriba + título (22 sp ≈ 26 dp) + lista. */
+        const val ROW_HEIGHT = ROW_TOP + 26 + TITLE_GAP + LIST_TOP + CARD_TALL + LIST_BOTTOM
     }
 }

@@ -71,6 +71,26 @@ class CatalogoTest {
         assertTrue(a.findViewById<TextView>(R.id.tvMeta).text.contains("IMDb"))
     }
 
+    // 1.9.237 (pedido del usuario: «no me gusta que el hero sea pegajoso»): al bajar a la 2.ª fila la portada se va y las
+    // filas usan toda la pantalla; al volver a la 1.ª fila (o con Atrás) vuelve
+    @Test fun tvPortadaSeVaAlBajar() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+        val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+        val hero = a.findViewById<View>(R.id.tvHero)
+        assertEquals(View.VISIBLE, hero.visibility)
+        assertTrue("las filas no quedaron abajo", rows.translationY > 0f)
+        (rows.findViewHolderForAdapterPosition(1) as TvRowsAdapter.VH).list.getChildAt(0).requestFocus()
+        loop.idleFor(java.time.Duration.ofMillis(800))
+        assertEquals("la portada sigue a la vista", View.INVISIBLE, hero.visibility)
+        assertEquals(0f, rows.translationY, 0.5f)
+        // Atrás: vuelve a la 1.ª fila y la portada vuelve
+        a.onBackPressedDispatcher.onBackPressed()
+        loop.idleFor(java.time.Duration.ofMillis(800))
+        assertEquals(View.VISIBLE, hero.visibility)
+        assertEquals(1f, hero.alpha, 0.01f)
+        assertTrue(rows.translationY > 0f)
+        assertTrue(a.findViewById<TextView>(R.id.tvMeta).text.contains("IMDb"))
+    }
+
     @Test fun tvFichaSerie() = abrir(DetailActivity::class.java, ficha("series", "pp0903747"), control = true) { a ->
         assertEquals(View.VISIBLE, a.findViewById<View>(R.id.page2).visibility)
         // Abre en la temporada del episodio en que se quedó (T2, 13 episodios)

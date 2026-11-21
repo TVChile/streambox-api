@@ -5,42 +5,47 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/tvRoot" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_bg">
 
-    <!-- Fondo a pantalla completa: dos imágenes que se turnan con fundido -->
-    <ImageView android:id="@+id/tvBackdrop" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginStart="72dp" android:scaleType="centerCrop" android:contentDescription="@null"/>
-    <ImageView android:id="@+id/tvBackdrop2" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginStart="72dp" android:scaleType="centerCrop" android:contentDescription="@null"/>
-    <!-- Oscurecido solo a la izquierda (ancho puesto en código) y abajo -->
-    <View android:id="@+id/tvBdFade" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginStart="72dp" android:background="@drawable/pm_scrim_left"/>
-    <View android:layout_width="match_parent" android:layout_height="match_parent"
-        android:layout_marginStart="72dp" android:background="@drawable/pm_scrim_bottom_home"/>
+    <!-- Portada (1.9.237, pedido del usuario: «no me gusta que el hero sea pegajoso»): fondo, degradados y datos van
+         juntos; al bajar a la 2.ª fila se van hacia arriba y las filas usan toda la pantalla (TvActivity.heroAway) -->
+    <FrameLayout android:id="@+id/tvHero" android:layout_width="match_parent" android:layout_height="match_parent">
+        <!-- Fondo a pantalla completa: dos imágenes que se turnan con fundido -->
+        <ImageView android:id="@+id/tvBackdrop" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:layout_marginStart="72dp" android:scaleType="centerCrop" android:contentDescription="@null"/>
+        <ImageView android:id="@+id/tvBackdrop2" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:layout_marginStart="72dp" android:scaleType="centerCrop" android:contentDescription="@null"/>
+        <!-- Oscurecido solo a la izquierda (ancho puesto en código) y abajo -->
+        <View android:id="@+id/tvBdFade" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:layout_marginStart="72dp" android:background="@drawable/pm_scrim_left"/>
+        <View android:layout_width="match_parent" android:layout_height="match_parent"
+            android:layout_marginStart="72dp" android:background="@drawable/pm_scrim_bottom_home"/>
 
-    <!-- Datos del título enfocado, a la izquierda, justo encima de las filas -->
-    <LinearLayout android:id="@+id/tvInfo" android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:layout_gravity="bottom|start" android:orientation="vertical" android:layout_marginStart="112dp" android:layout_marginBottom="312dp">
-        <ImageView android:id="@+id/tvLogo" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:maxWidth="380dp" android:maxHeight="96dp" android:adjustViewBounds="true" android:scaleType="fitStart"
-            android:visibility="gone" android:contentDescription="@null"/>
-        <TextView android:id="@+id/tvTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:maxWidth="560dp" android:textColor="#FFFFFF" android:textSize="40sp" android:textStyle="bold" android:letterSpacing="-0.02"
-            android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false"
-            android:shadowColor="#B3000000" android:shadowRadius="10" android:shadowDy="2"/>
-        <TextView android:id="@+id/tvMeta" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:textColor="#FFFFFF" android:textSize="18sp" android:layout_marginTop="14dp" android:maxLines="1" android:includeFontPadding="false"
-            android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
-        <TextView android:id="@+id/tvTags" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:textColor="#D2D5DC" android:textSize="16sp" android:layout_marginTop="8dp" android:maxLines="1" android:includeFontPadding="false"
-            android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
-        <TextView android:id="@+id/tvOverview" android:layout_width="520dp" android:layout_height="wrap_content"
-            android:textColor="#F0F0F2" android:textSize="17sp" android:lineSpacingMultiplier="1.25" android:maxLines="2" android:ellipsize="end" android:layout_marginTop="10dp"
-            android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
-    </LinearLayout>
+        <!-- Datos del título enfocado, a la izquierda, justo encima de las filas -->
+        <LinearLayout android:id="@+id/tvInfo" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start" android:orientation="vertical" android:layout_marginStart="112dp" android:layout_marginBottom="312dp">
+            <ImageView android:id="@+id/tvLogo" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxWidth="380dp" android:maxHeight="96dp" android:adjustViewBounds="true" android:scaleType="fitStart"
+                android:visibility="gone" android:contentDescription="@null"/>
+            <TextView android:id="@+id/tvTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:maxWidth="560dp" android:textColor="#FFFFFF" android:textSize="40sp" android:textStyle="bold" android:letterSpacing="-0.02"
+                android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false"
+                android:shadowColor="#B3000000" android:shadowRadius="10" android:shadowDy="2"/>
+            <TextView android:id="@+id/tvMeta" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="#FFFFFF" android:textSize="18sp" android:layout_marginTop="14dp" android:maxLines="1" android:includeFontPadding="false"
+                android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
+            <TextView android:id="@+id/tvTags" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:textColor="#D2D5DC" android:textSize="16sp" android:layout_marginTop="8dp" android:maxLines="1" android:includeFontPadding="false"
+                android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
+            <TextView android:id="@+id/tvOverview" android:layout_width="520dp" android:layout_height="wrap_content"
+                android:textColor="#F0F0F2" android:textSize="17sp" android:lineSpacingMultiplier="1.25" android:maxLines="2" android:ellipsize="end" android:layout_marginTop="10dp"
+                android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
+        </LinearLayout>
+    </FrameLayout>
 
-    <!-- Filas ancladas abajo -->
+    <!-- Filas: ocupan toda la pantalla; con la portada a la vista se corren hacia abajo (translationY) para quedar en los
+         300 dp de abajo como siempre (TvActivity.heroAway) -->
     <androidx.recyclerview.widget.RecyclerView android:id="@+id/tvRows"
-        android:layout_width="match_parent" android:layout_height="300dp" android:layout_gravity="bottom"
-        android:layout_marginStart="84dp" android:clipToPadding="false" android:paddingBottom="42dp"
+        android:layout_width="match_parent" android:layout_height="match_parent"
+        android:layout_marginStart="84dp" android:clipToPadding="true" android:paddingTop="28dp"
         android:descendantFocusability="afterDescendants" android:overScrollMode="never"/>
 
 </FrameLayout>

@@ -35,7 +35,7 @@ class TvActivity : FragmentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
 
     private val adapter = TvRowsAdapter(
-        onFocus = { c -> showHero(c) },
+        onFocus = { c -> onCardFocus(c) },
         onClick = { c -> openDetail(c.type, c.id) },
     )
     private lateinit var fade: Crossfade
@@ -78,6 +78,25 @@ class TvActivity : FragmentActivity() {
         rows.layoutManager = AnchorLayoutManager(this, LinearLayoutManager.VERTICAL)
         rows.itemAnimator = null
         rows.adapter = adapter
+        // Portada que se va al bajar (1.9.237): con la portada a la vista, las filas se corren hacia abajo para quedar en
+        // los 300 dp de abajo, como siempre
+        hero = findViewById(R.id.tvHero)
+        // Los datos del título, justo encima de la 1.ª fila (que mide TvRowsAdapter.ROW_HEIGHT)
+        info.layoutParams = (info.layoutParams as android.widget.FrameLayout.LayoutParams).apply { bottomMargin = dp(TvRowsAdapter.ROW_HEIGHT + HERO_PEEK + 4) }
+        val root = findViewById<View>(R.id.tvRoot)
+        root.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top == oldBottom - oldTop && heroOffset != 0f) return@addOnLayoutChangeListener
+            heroOffset = (bottom - top - dp(TvRowsAdapter.ROW_HEIGHT + HERO_PEEK) - rows.paddingTop).toFloat().coerceAtLeast(0f)
+            if (!heroAway) { rows.animate().cancel(); rows.translationY = heroOffset }
+        }
+        // Con el dedo (celular en modo TV, sin foco): la portada se va al deslizar las filas hacia arriba y vuelve arriba del todo
+        rows.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                if (!rv.isInTouchMode) return
+                val first = (rv.layoutManager as LinearLayoutManager).findFirstCompletelyVisibleItemPosition()
+                if (first != RecyclerView.NO_POSITION) setHeroAway(first > 0)
+            }
+        })
         TvSidebar.attach(this, TvSidebar.Section.HOME) { rows.scrollToPosition(0); focusFirst() }
         // Atrás: si se bajó por las filas, primero vuelve arriba (a la primera fila); desde arriba, sale a En vivo
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
@@ -99,6 +118,43 @@ class TvActivity : FragmentActivity() {
     }
 
     override fun onResume() { super.onResume(); if (home.isNotEmpty()) render() }
+
+    // ---------- La portada se va al bajar (1.9.237, pedido del usuario: «no me gusta que el hero sea pegajoso») ----------
+    // En la 1.ª fila se ve la portada; al bajar, sube y se apaga y las filas usan toda la pantalla sobre fondo negro (como
+    // Disney+); al volver a la 1.ª fila, vuelve. Mientras no está, no se le pide nada (ni ficha ni fondo): 0 peticiones;
+    // el video del título enfocado se sigue preparando si el foco se queda 1,2 s (como siempre).
+    private lateinit var hero: View
+    private var heroAway = false
+    private var heroOffset = 0f
+
+    private fun onCardFocus(c: Card) {
+        val v = window.decorView.findFocus()
+        val row = v?.let { rows.findContainingViewHolder(it)?.bindingAdapterPosition } ?: 0
+        if (row > 0) {
+            setHeroAway(true)
+            ui.removeCallbacksAndMessages(TOKEN)
+            if (c.id.isNotEmpty()) ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 1200)
+            return
+        }
+        if (heroAway) { setHeroAway(false); focusedId = "" } // vuelve: se repinta (lo pendiente pudo quedar a medias)
+        showHero(c)
+    }
+
+    private fun setHeroAway(away: Boolean) {
+        if (away == heroAway || !::hero.isInitialized) return
+        heroAway = away
+        hero.animate().cancel(); rows.animate().cancel()
+        val ease = android.view.animation.DecelerateInterpolator(1.6f)
+        if (away) {
+            hero.animate().alpha(0f).translationY(-dp(48).toFloat()).setDuration(220).setInterpolator(ease).withLayer()
+                .withEndAction { if (heroAway) hero.visibility = View.INVISIBLE }.start()
+            rows.animate().translationY(0f).setDuration(220).setInterpolator(ease).start()
+        } else {
+            hero.visibility = View.VISIBLE
+            hero.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(ease).withLayer().withEndAction(null).start()
+            rows.animate().translationY(heroOffset).setDuration(240).setInterpolator(ease).start()
+        }
+    }
 
     // ---------- Portada del título enfocado ----------
     // 1.9.235 (pedido del usuario con fotos: «al cargar el hero del catálogo carga feo»): si la ficha del título aún no
@@ -212,7 +268,7 @@ class TvActivity : FragmentActivity() {
         shownKey = key
         focusedId = ""
         adapter.submit(list)
-        rows.scrollToPosition(0)
+        rows.scrollToPosition(0); setHeroAway(false)
         list.firstOrNull()?.cards?.firstOrNull()?.let { showHero(it, first = true) }
         focusFirst()
     }
@@ -226,5 +282,8 @@ class TvActivity : FragmentActivity() {
 
     override fun onDestroy() { ui.removeCallbacksAndMessages(null); super.onDestroy() }
 
-    private companion object { val TOKEN = Any() }
+    private companion object {
+        val TOKEN = Any()
+        const val HERO_PEEK = 54 // con la portada a la vista, se asoma entero el título de la 2.ª fila
+    }
 }
