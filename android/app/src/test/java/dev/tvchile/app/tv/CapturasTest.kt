@@ -342,7 +342,10 @@ class CapturasTest {
     }
 
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
-    @Test fun tvBusqueda() { guardar(abrir(SearchActivity::class.java), "tv-busqueda") }
+    @Test fun tvBusqueda() { SearchKit.clearRecent(ctx); SearchKit.remember(ctx, "breaking bad"); SearchKit.remember(ctx, "la casa de papel"); guardar(abrir(SearchActivity::class.java), "tv-busqueda") }
+    // 1.9.242: escribiendo con el teclado propio (resultados y nombres para completar)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvBusquedaEscribiendo() { guardar(abrir(SearchActivity::class.java) { a -> a.findViewById<android.widget.EditText>(dev.tvchile.app.R.id.query).setText("the") }, "tv-busqueda-escribiendo") }
 
     // ---------- Celular en modo TV (2400x1080: 540 dp de alto, lo más apretado) ----------
     @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xxhdpi")
@@ -381,5 +384,5 @@ class CapturasTest {
         ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("testMode").commit()
     }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
-    @Test fun celBusqueda() { guardar(abrir(PhoneSearchActivity::class.java), "cel-busqueda") }
+    @Test fun celBusqueda() { SearchKit.clearRecent(ctx); SearchKit.remember(ctx, "breaking bad"); SearchKit.remember(ctx, "la casa de papel"); guardar(abrir(PhoneSearchActivity::class.java), "cel-busqueda") }
 }

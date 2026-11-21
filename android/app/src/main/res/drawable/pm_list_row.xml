@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fila de texto (búsqueda reciente o sugerencia) bajo el teclado de la TV (1.9.242): sin fondo; enfocada, blanca -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true"><shape android:shape="rectangle"><solid android:color="#FFFFFF"/><corners android:radius="8dp"/></shape></item>
+    <item android:state_pressed="true"><shape android:shape="rectangle"><solid android:color="#2A2D34"/><corners android:radius="8dp"/></shape></item>
+    <item><shape android:shape="rectangle"><solid android:color="#00000000"/><corners android:radius="8dp"/></shape></item>
+</selector>

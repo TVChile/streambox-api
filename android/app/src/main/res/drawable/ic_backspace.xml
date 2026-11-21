@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tecla «Borrar» del teclado del buscador (1.9.242): flecha con una cruz, dibujada a mano (sin emojis) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineJoin="round"
+        android:pathData="M8.5,5H20a1.5,1.5 0,0 1,1.5 1.5v11A1.5,1.5 0,0 1,20 19H8.5L2.5,12Z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round"
+        android:pathData="M11.5,9l5,6M16.5,9l-5,6"/>
+</vector>

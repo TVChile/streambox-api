@@ -1,14 +1,24 @@
 package dev.tvchile.app.tv
 
 import android.content.Intent
+import android.graphics.Typeface
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import dev.tvchile.app.R
 import dev.tvchile.app.phone.Card
@@ -17,16 +27,34 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// Búsqueda de la TV (1.9.142): campo grande con lupa y cuadrícula de pósters con foco. Antes de escribir muestra
-// sugerencias sacadas del inicio ya bajado (no pide nada); al escribir, los resultados (1 petición por búsqueda,
-// como antes, tras 0,35 s sin teclear).
+// Búsqueda de la TV. 1.9.242 (pedido del usuario 21-11: «mejora a full el buscador, mejor que Netflix, Disney…»):
+//  • Teclado propio en pantalla, como Netflix: letras grandes (con Ñ), números, Espacio, Borrar (mantenido borra todo)
+//    y Voz; nunca aparece el teclado del sistema (tapaba media pantalla y con el control era lento). Un teclado físico
+//    o las letras del control también escriben.
+//  • Debajo del teclado: sin escribir, las búsquedas recientes; escribiendo, nombres para completar con un toque.
+//  • Sin escribir, a la derecha: categorías para explorar (Acción, Comedia, Anime…) y sugerencias del inicio.
+//  • Resultados al instante: en la primera letra sale lo que ya está en el equipo (inicio, «Continuar viendo», «Mi
+//    lista»); la búsqueda completa (API + fuentes, LiveSearch) los reemplaza apenas llega, sin perder el foco.
+//  • Si la API corrigió lo escrito, lo avisa: «Mostrando resultados para «harry potter»».
+// Consumo: igual que antes (1 búsqueda por lo escrito, tras 0,25 s sin teclear); lo demás sale del equipo.
 class SearchActivity : FragmentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
 
     private var job: Job? = null
     private lateinit var results: RecyclerView
     private lateinit var hint: TextView
+    private lateinit var fix: TextView
+    private lateinit var query: EditText
+    private lateinit var caret: View
+    private lateinit var keys: LinearLayout
+    private lateinit var listTitle: TextView
+    private lateinit var list: LinearLayout
     private var tall = 189
+    private var numbers = false
+    private var lastItems: List<Api.Item> = emptyList()
+    private var shownIds: List<String>? = null
+    private var shownHeader = false
+    private var firstKey: View? = null
 
     // Atrás vuelve a En vivo sin animación (igual que el menú)
     override fun finish() { super.finish(); TvSidebar.noAnim(this) }
@@ -37,79 +65,303 @@ class SearchActivity : FragmentActivity() {
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
         TvSidebar.attach(this, TvSidebar.Section.SEARCH)
-        hint = findViewById(R.id.hint); results = findViewById(R.id.results)
-        results.layoutManager = GridLayoutManager(this, COLUMNS)
+        hint = findViewById(R.id.hint); fix = findViewById(R.id.fix); results = findViewById(R.id.results)
+        query = findViewById(R.id.query); caret = findViewById(R.id.caret); keys = findViewById(R.id.keys)
+        listTitle = findViewById(R.id.listTitle); list = findViewById(R.id.list)
+        query.showSoftInputOnFocus = false
         results.itemAnimator = null
-        // Los pósters llenan justo las 7 columnas (8 dp de aire entre ellos)
+        // Los pósters llenan justo las columnas (8 dp de aire entre ellos), a la derecha del teclado
         val dm = resources.displayMetrics
-        val cellDp = ((dm.widthPixels - dp(72 + 80)) / COLUMNS / dm.density).toInt()
-        tall = (cellDp - 8) * 3 / 2
-        val q = findViewById<EditText>(R.id.query)
-        q.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) = search(s?.toString().orEmpty())
+        val rightDp = dm.widthPixels / dm.density - 72 - 36 - KEYBOARD_DP - 28 - 4 - 28
+        tall = ((rightDp / COLUMNS - 8) * 3 / 2).toInt()
+        val glm = GridLayoutManager(this, COLUMNS)
+        glm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(position: Int) = if (shownHeader && position == 0) COLUMNS else 1
+        }
+        results.layoutManager = glm
+        buildKeyboard()
+        query.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { search(s?.toString().orEmpty()); caret.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
-        q.requestFocus()
-        // Buscar con la voz (1.9.180): el botón del micrófono, y también la tecla de búsqueda/voz del control si llega a la app
-        voice = dev.tvchile.app.VoiceSearch(this, q)
-        findViewById<android.view.View>(R.id.mic).setOnClickListener { voice.start() }
-        lifecycleScope.launch { Api.ensureConfig(this@SearchActivity); LiveSearch.preconnect(this@SearchActivity); if (q.text.isNullOrBlank()) suggest() }
+        voice = dev.tvchile.app.VoiceSearch(this, query)
+        firstKey?.requestFocus()
+        keys.post { firstKey?.requestFocus() } // al abrir, el foco en la «A» (antes de dibujarse Android lo ponía en la 1.ª tecla)
+        blink()
+        lifecycleScope.launch { Api.ensureConfig(this@SearchActivity); LiveSearch.preconnect(this@SearchActivity); if (query.text.isNullOrBlank()) suggest() }
     }
     private lateinit var voice: dev.tvchile.app.VoiceSearch
     private val prepUi = android.os.Handler(android.os.Looper.getMainLooper())
+    private val blinker = android.os.Handler(android.os.Looper.getMainLooper())
 
-    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
-        if (keyCode == android.view.KeyEvent.KEYCODE_SEARCH || keyCode == android.view.KeyEvent.KEYCODE_VOICE_ASSIST) { voice.start(); return true }
-        return super.onKeyDown(keyCode, event)
+    // La rayita azul al final de lo escrito parpadea (como un cursor), solo con algo escrito
+    private fun blink() {
+        blinker.removeCallbacksAndMessages(null)
+        blinker.postDelayed(object : Runnable {
+            override fun run() {
+                if (isFinishing) return
+                if (!query.text.isNullOrEmpty()) caret.alpha = if (caret.alpha > 0.5f) 0f else 1f
+                blinker.postDelayed(this, 530)
+            }
+        }, 530)
     }
 
-    private fun show(cards: List<Card>) {
-        results.adapter = TvCardsAdapter(cards, onFocus = { c ->
-            // 1.9.193: foco quieto 1,2 s en un resultado → su video se prepara de fondo (al abrirlo parte antes)
-            prepUi.removeCallbacksAndMessages(null)
-            prepUi.postDelayed({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, 1200)
-            // 1.9.214: su fondo se deja bajado a los 0,5 s (al abrir la ficha sale al instante)
-            prepUi.postDelayed({ if (!isFinishing && !c.id.startsWith("?")) CatalogUi.preloadBack(this, c.id) }, 500)
-        }, onClick = { c ->
-            // 1.9.195: un resultado de una fuente aún sin identificar se identifica al abrirlo
-            if (c.id.startsWith("?")) lifecycleScope.launch {
-                val real = LiveSearch.open(Api.Item(c.id, c.type, c.title, c.year, c.image))
-                if (real == null) android.widget.Toast.makeText(this@SearchActivity, "No se pudo abrir este título", android.widget.Toast.LENGTH_LONG).show()
-                else startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", real.type).putExtra("id", real.id).putExtra(TvSidebar.EXTRA_FROM, "search"))
-            } else
-            startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id).putExtra(TvSidebar.EXTRA_FROM, "search"))
-        }, tall = tall, gapV = 6)
+    override fun onDestroy() { blinker.removeCallbacksAndMessages(null); prepUi.removeCallbacksAndMessages(null); super.onDestroy() }
+
+    // ---------- Teclado ----------
+
+    private fun type(s: String) {
+        val t = query.text.toString()
+        if (s == " " && (t.isEmpty() || t.endsWith(" "))) return
+        if (t.length >= 60) return
+        query.setText(t + s); caret.alpha = 1f
     }
 
-    // Antes de escribir: algunos títulos del inicio ya bajado (memoria o equipo), sin pedir nada
-    private fun suggest() {
-        lifecycleScope.launch {
-            val cards = suggestions(Api.homeCached(this@SearchActivity).orEmpty(), COLUMNS * 2)
-            hint.text = if (cards.isEmpty()) "Escribe el nombre de una película o serie" else "Sugerencias"
-            show(cards)
+    private fun backspace() { val t = query.text.toString(); if (t.isNotEmpty()) { query.setText(t.dropLast(1)); caret.alpha = 1f } }
+    private fun clearAll() { query.setText("") }
+
+    private fun key(label: String?, span: Int, icon: Int = 0, textSp: Float = 22f, onClick: () -> Unit): View {
+        val size = dp(KEY_DP)
+        val v: View = if (icon != 0 && label != null) LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            addView(ImageView(context).apply {
+                setImageResource(icon); imageTintList = getColorStateList(R.color.pm_key_text); isDuplicateParentStateEnabled = true
+            }, LinearLayout.LayoutParams(dp(24), dp(24)))
+            addView(TextView(context).apply {
+                text = label; textSize = 17f; setTextColor(getColorStateList(R.color.pm_key_text)); isDuplicateParentStateEnabled = true
+                typeface = Typeface.DEFAULT_BOLD; setPadding(dp(8), 0, 0, 0)
+            })
+        } else TextView(this).apply {
+            text = label; gravity = Gravity.CENTER; textSize = textSp; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(getColorStateList(R.color.pm_key_text)); includeFontPadding = false
+        }
+        v.background = getDrawable(R.drawable.pm_key)
+        v.isFocusable = true; v.isClickable = true
+        v.contentDescription = label
+        v.setOnClickListener { onClick() }
+        v.layoutParams = LinearLayout.LayoutParams(size * span + dp(GAP_DP) * (span - 1), size).apply { marginEnd = dp(GAP_DP) }
+        return v
+    }
+
+    private fun buildKeyboard() {
+        keys.removeAllViews()
+        fun row(vararg v: View) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            v.forEach { addView(it) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(GAP_DP) }
+        }
+        val del = key("Borrar", 2, R.drawable.ic_backspace) { backspace() }
+        del.setOnLongClickListener { clearAll(); true } // mantenido: borra todo
+        keys.addView(row(key("Espacio", 3, textSp = 17f) { type(" ") }, del, key("Voz", 2, R.drawable.ic_mic) { voice.start() }))
+        val layout = if (numbers) NUMBERS else LETTERS
+        layout.forEachIndexed { r, line ->
+            val views = line.map { ch -> key(ch.uppercase(), 1) { type(ch) } }.toMutableList()
+            if (r == layout.lastIndex) views.add(key(if (numbers) "ABC" else "123", 1, textSp = 16f) { toggleNumbers() })
+            keys.addView(row(*views.toTypedArray()))
+            if (r == 0) firstKey = views[0]
         }
     }
 
-    private fun search(query: String) {
+    private fun toggleNumbers() {
+        numbers = !numbers
+        buildKeyboard()
+        // El foco vuelve a la misma tecla de cambio (abajo a la derecha)
+        ((keys.getChildAt(keys.childCount - 1) as ViewGroup).let { it.getChildAt(it.childCount - 1) }).requestFocus()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_SEARCH || keyCode == KeyEvent.KEYCODE_VOICE_ASSIST) { voice.start(); return true }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    // ---------- Lista de abajo (recientes o para completar) ----------
+
+    private var listKey: String? = null
+    private fun fillList(title: String?, rows: List<String>, onPick: (String) -> Unit, extra: Pair<String, () -> Unit>? = null) {
+        val k = "$title|${rows.take(LIST_MAX)}|${extra?.first}"
+        if (k == listKey) return
+        listKey = k
+        // Si el foco estaba en una fila, queda en la misma posición (o vuelve al teclado): nunca se pierde
+        val f = window.decorView.findFocus()
+        val at = if (f != null && f.parent === list) list.indexOfChild(f) else -1
+        list.removeAllViews()
+        listTitle.visibility = if (title != null && rows.isNotEmpty()) View.VISIBLE else View.GONE
+        listTitle.text = title
+        if (rows.isEmpty()) { if (at >= 0) firstKey?.requestFocus(); return }
+        fun line(text: String, muted: Boolean, click: () -> Unit) = TextView(this).apply {
+            this.text = text; textSize = if (muted) 16f else 18f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(if (muted) getColorStateList(R.color.pm_key_text).withAlpha(200) else getColorStateList(R.color.pm_key_text))
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), 0)
+            background = getDrawable(R.drawable.pm_list_row); isFocusable = true; isClickable = true
+            setOnClickListener { click() }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(2) }
+        }
+        rows.take(LIST_MAX).forEach { r -> list.addView(line(r, false) { onPick(r) }) }
+        extra?.let { (t, fn) -> list.addView(line(t, true, fn)) }
+        if (at >= 0) (list.getChildAt(at.coerceAtMost(list.childCount - 1)) ?: firstKey)?.requestFocus()
+    }
+
+    /** Escribe [text] entero (búsqueda reciente, sugerencia, categoría) y, cuando lleguen, el foco pasa a los resultados. */
+    private fun pick(text: String) {
+        firstKey?.requestFocus() // lo de donde se tocó desaparece: el foco espera en el teclado
+        focusResults = true
+        query.setText(text)
+    }
+    private var focusResults = false
+
+    private fun showRecent() {
+        val rec = SearchKit.recent(this)
+        fillList("Búsquedas recientes", rec, { pick(it) }, "Borrar búsquedas recientes" to {
+            firstKey?.requestFocus(); SearchKit.clearRecent(this); showRecent()
+        })
+    }
+
+    // ---------- Resultados ----------
+
+    private fun open(c: Card) {
+        SearchKit.remember(this, query.text.toString()) // lo que de verdad se buscó queda en «Búsquedas recientes»
+        // 1.9.195: un resultado de una fuente aún sin identificar se identifica al abrirlo
+        if (c.id.startsWith("?")) lifecycleScope.launch {
+            val real = LiveSearch.open(Api.Item(c.id, c.type, c.title, c.year, c.image))
+            if (real == null) android.widget.Toast.makeText(this@SearchActivity, "No se pudo abrir este título", android.widget.Toast.LENGTH_LONG).show()
+            else startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", real.type).putExtra("id", real.id).putExtra(TvSidebar.EXTRA_FROM, "search"))
+        } else
+            startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id).putExtra(TvSidebar.EXTRA_FROM, "search"))
+    }
+
+    private fun cardsAdapter(cards: List<Card>) = TvCardsAdapter(cards, onFocus = { c ->
+        // 1.9.193: foco quieto 1,2 s en un resultado → su video se prepara de fondo (al abrirlo parte antes)
+        prepUi.removeCallbacksAndMessages(null)
+        prepUi.postDelayed({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, 1200)
+        // 1.9.214: su fondo se deja bajado a los 0,5 s (al abrir la ficha sale al instante)
+        prepUi.postDelayed({ if (!isFinishing && !c.id.startsWith("?")) CatalogUi.preloadBack(this, c.id) }, 500)
+    }, onClick = { open(it) }, tall = tall, gapV = 6)
+
+    /** Muestra [cards] (con las categorías arriba si [header]); si el foco estaba en la cuadrícula, queda en el mismo lugar. */
+    private fun show(cards: List<Card>, header: Boolean = false) {
+        val ids = cards.map { it.id }
+        if (ids == shownIds && header == shownHeader) return
+        val f = window.decorView.findFocus()
+        val inGrid = f != null && generateSequence(f) { it.parent as? View }.any { it === results }
+        val pos = if (inGrid) results.findContainingViewHolder(f!!)?.absoluteAdapterPosition ?: 0 else -1
+        shownIds = ids; shownHeader = header
+        val grid = cardsAdapter(cards)
+        results.adapter = if (header) ConcatAdapter(CategoriesAdapter(), grid) else grid
+        if (focusResults && !header && cards.isNotEmpty()) {
+            focusResults = false
+            results.scrollToPosition(0)
+            results.post { results.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+        } else if (inGrid) {
+            val total = results.adapter!!.itemCount
+            if (total == 0) { firstKey?.requestFocus(); return }
+            val p = pos.coerceIn(0, total - 1)
+            results.scrollToPosition(p)
+            results.post { (results.findViewHolderForAdapterPosition(p)?.itemView ?: results).requestFocus() }
+        } else results.scrollToPosition(0)
+    }
+
+    // Antes de escribir: categorías + algunos títulos del inicio ya bajado (memoria o equipo), sin pedir nada
+    private fun suggest() {
         job?.cancel()
-        if (query.trim().length < 2) { suggest(); return }
+        fix.visibility = View.GONE
+        showRecent()
+        lifecycleScope.launch {
+            val cards = suggestions(Api.homeCached(this@SearchActivity).orEmpty(), COLUMNS * 3)
+            if (!query.text.isNullOrBlank()) return@launch
+            hint.visibility = View.GONE
+            show(cards, header = true)
+        }
+    }
+
+    private fun search(text: String) {
+        job?.cancel()
+        if (text.trim().length < 2) { suggest(); return }
+        val q = text.trim()
+        hint.visibility = View.VISIBLE
         job = lifecycleScope.launch {
+            // Al instante (0 peticiones): lo que ya está en el equipo y se parece
+            val local = SearchKit.local(this@SearchActivity, q)
+            // Lo ya mostrado que sigue calzando con lo escrito se queda (no parpadea al agregar una letra)
+            val keep = if (shownHeader) emptyList() else lastItems.filter { SearchKit.matches(it.title, q) }
+            val now = (keep + local).distinctBy { it.id }
+            lastItems = now
+            show(now.map { dev.tvchile.app.phone.searchCard(it) })
+            hint.text = "Buscando «$q»…"
+            fix.visibility = View.GONE
+            updateCompletions(q)
             delay(250)
             Api.ensureConfig(this@SearchActivity)
-            // 1.9.192: API + fuentes a la vez, mostrando cada parte apenas llega (LiveSearch)
-            hint.text = "Buscando «${query.trim()}»…"
-            var shown = -1
-            LiveSearch.search(this@SearchActivity, query) { found, done ->
-                val cards = found.map { dev.tvchile.app.phone.searchCard(it) }
-                if (cards.size != shown || done) { if (cards.size != shown) show(cards); shown = cards.size }
-                hint.text = if (cards.isEmpty()) (if (done) "Sin resultados para «${query.trim()}»" else "Buscando «${query.trim()}»…") else "Resultados para «${query.trim()}»"
+            // 1.9.192: API + fuentes a la vez (LiveSearch); 1.9.242: lo del equipo que la búsqueda no trajo, al final
+            LiveSearch.search(this@SearchActivity, q) { found, done ->
+                val all = (found + local).distinctBy { it.id }
+                lastItems = all
+                if (all.isNotEmpty() || done) show(all.map { dev.tvchile.app.phone.searchCard(it) })
+                hint.text = if (all.isEmpty()) (if (done) "Sin resultados para «$q»" else "Buscando «$q»…") else "Resultados para «$q»"
+                val corr = LiveSearch.corrected(q)
+                fix.text = if (corr != null) "Mostrando resultados para «$corr»" else ""
+                fix.visibility = if (corr != null && all.isNotEmpty()) View.VISIBLE else View.GONE
+                updateCompletions(q)
             }
         }
     }
 
+    private fun updateCompletions(q: String) {
+        fillList("Sugerencias", SearchKit.completions(lastItems, q, LIST_MAX), { pick(it) })
+    }
+
+    // Fila de categorías arriba de las sugerencias (sin escribir): un toque las busca
+    private inner class CategoriesAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount() = 1
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val box = LinearLayout(parent.context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            fun title(t: String, top: Int) = TextView(parent.context).apply {
+                text = t; textSize = 21f; typeface = Typeface.DEFAULT_BOLD; setTextColor(0xFFFFFFFF.toInt())
+                setPadding(dp(4), dp(top), 0, dp(8))
+            }
+            box.addView(title("Explorar por categoría", 0))
+            val chips = RecyclerView(parent.context).apply {
+                layoutManager = LinearLayoutManager(context, LinearLayoutManager.HORIZONTAL, false)
+                itemAnimator = null; overScrollMode = View.OVER_SCROLL_NEVER; clipToPadding = false
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+                adapter = ChipsAdapter()
+            }
+            box.addView(chips, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)))
+            box.addView(title("Sugerencias para ti", 18))
+            return object : RecyclerView.ViewHolder(box) {}
+        }
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {}
+    }
+
+    private inner class ChipsAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+        override fun getItemCount() = SearchKit.CATEGORIES.size
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val t = TextView(parent.context).apply {
+                textSize = 18f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+                setTextColor(getColorStateList(R.color.pm_key_text)); background = getDrawable(R.drawable.pm_chip)
+                setPadding(dp(20), 0, dp(20), 0); isFocusable = true; isClickable = true
+                layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(46)).apply { marginEnd = dp(10) }
+            }
+            return object : RecyclerView.ViewHolder(t) {}
+        }
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            val c = SearchKit.CATEGORIES[position]
+            (holder.itemView as TextView).text = c.label
+            holder.itemView.setOnClickListener { pick(c.query) }
+        }
+    }
+
     companion object {
-        const val COLUMNS = 7
+        const val COLUMNS = 5
+        private const val KEY_DP = 46
+        private const val GAP_DP = 6
+        private const val KEYBOARD_DP = KEY_DP * 7 + GAP_DP * 7
+        private const val LIST_MAX = 5
+        private val LETTERS = listOf("abcdefg", "hijklmn", "ñopqrst", "uvwxyz").map { it.map(Char::toString) }
+        private val NUMBERS = listOf("1234567", "890&':-", ".,!?()/", "+#@\";_").map { it.map(Char::toString) }
 
         /** Sugerencias: de a uno por fila del inicio (se mezclan películas y series), sin repetir. */
         fun suggestions(home: List<Api.Row>, max: Int): List<Card> {
@@ -127,7 +379,19 @@ class SearchActivity : FragmentActivity() {
         }
     }
 
-    // Tope al final de las filas y del menú (1.9.225)
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean = FocusWall.blocks(this, event) || super.dispatchKeyEvent(event)
-
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Tope al final de las filas y del menú (1.9.225)
+        if (FocusWall.blocks(this, event)) return true
+        // Un teclado físico (o las letras/números del control) escribe directo; Borrar borra
+        if (event.action == KeyEvent.ACTION_DOWN && !event.isCtrlPressed && !event.isAltPressed) {
+            if (event.keyCode == KeyEvent.KEYCODE_DEL) { backspace(); return true }
+            val ch = event.unicodeChar
+            if (ch > 0 && event.keyCode !in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER) {
+                val s = String(Character.toChars(ch)).lowercase()
+                if (s == " " || s.first().isLetterOrDigit() || s in PUNCT) { type(s); return true }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+    private val PUNCT = setOf("&", "'", ":", "-", ".", ",", "!", "?", "(", ")", "/", "+", "#", "@", "\"", ";", "_")
 }

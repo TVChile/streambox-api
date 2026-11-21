@@ -15,12 +15,16 @@ import dev.tvchile.app.R
 import dev.tvchile.app.tv.Api
 import dev.tvchile.app.tv.LiveSearch
 import dev.tvchile.app.tv.SearchActivity
+import dev.tvchile.app.tv.SearchKit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // Búsqueda del celular (1.9.142): campo con lupa y cuadrícula de pósters. Antes de escribir muestra sugerencias
 // sacadas del inicio ya bajado (no pide nada); al escribir, los resultados (1 petición por búsqueda, como antes).
+// 1.9.242 (pedido del usuario: «mejora a full el buscador»): sin escribir, búsquedas recientes y categorías para
+// explorar (píldoras); al escribir, lo que ya está en el equipo sale al instante y la búsqueda completa lo reemplaza;
+// aviso «Mostrando resultados para…» si la API corrigió lo escrito. 0 peticiones nuevas (SearchKit).
 class PhoneSearchActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     private var job: Job? = null
@@ -28,6 +32,11 @@ class PhoneSearchActivity : ComponentActivity() {
     private lateinit var hint: TextView
     private var span = 3
     private var gridWidth = 0
+    private lateinit var fix: TextView
+    private lateinit var explore: android.widget.LinearLayout
+    private lateinit var queryField: EditText
+    private var lastItems: List<Api.Item> = emptyList()
+    private var shownIds: List<String>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +44,7 @@ class PhoneSearchActivity : ComponentActivity() {
         dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         hint = findViewById(R.id.hint)
+        fix = findViewById(R.id.fix); explore = findViewById(R.id.explore)
         results = findViewById(R.id.results)
         val w = resources.displayMetrics.widthPixels
         span = (w / dp(120)).coerceIn(3, 6)
@@ -47,6 +57,8 @@ class PhoneSearchActivity : ComponentActivity() {
         })
 
         val query = findViewById<EditText>(R.id.query)
+        queryField = query
+        query.setOnEditorActionListener { _, _, _ -> hideKeyboard(); true } // «Buscar» del teclado: lo esconde (ya se buscó)
         query.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) = search(s?.toString().orEmpty())
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -59,8 +71,45 @@ class PhoneSearchActivity : ComponentActivity() {
         lifecycleScope.launch { Api.ensureConfig(this@PhoneSearchActivity); LiveSearch.preconnect(this@PhoneSearchActivity); if (query.text.isNullOrBlank()) suggest() }
     }
 
+    private fun hideKeyboard() {
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(queryField.windowToken, 0)
+    }
+
+    // Píldoras: búsquedas recientes y categorías (sin escribir)
+    private fun buildExplore() {
+        explore.removeAllViews()
+        fun title(t: String) = TextView(this).apply {
+            text = t; textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD); setTextColor(0xFFFFFFFF.toInt())
+            setPadding(dp(16), dp(14), dp(16), dp(6))
+        }
+        fun chips(items: List<Pair<String, () -> Unit>>): View {
+            val row = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(12), 0) }
+            items.forEach { (label, click) ->
+                row.addView(TextView(this).apply {
+                    text = label; textSize = 15f; gravity = android.view.Gravity.CENTER
+                    setTextColor(getColorStateList(R.color.pm_key_text)); background = getDrawable(R.drawable.pm_chip)
+                    setPadding(dp(16), 0, dp(16), 0); isClickable = true; setOnClickListener { click() }
+                }, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(8) })
+            }
+            return android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(row) }
+        }
+        val rec = SearchKit.recent(this)
+        if (rec.isNotEmpty()) {
+            explore.addView(title("Búsquedas recientes"))
+            explore.addView(chips(rec.map { r -> r to { pick(r) } } + ("Borrar" to { SearchKit.clearRecent(this); buildExplore() })))
+        }
+        explore.addView(title("Explorar por categoría"))
+        explore.addView(chips(SearchKit.CATEGORIES.map { c -> c.label to { pick(c.query) } }))
+    }
+
+    private fun pick(text: String) { queryField.setText(text); queryField.setSelection(text.length); hideKeyboard() }
+
     private fun show(cards: List<Card>) {
+        val ids = cards.map { it.id }
+        if (ids == shownIds) return
+        shownIds = ids
         results.adapter = CardsAdapter(cards, gridWidth) { c ->
+            SearchKit.remember(this, queryField.text.toString()) // lo que de verdad se buscó queda en «Búsquedas recientes»
             // 1.9.195: un resultado de una fuente aún sin identificar se identifica al abrirlo
             if (c.id.startsWith("?")) lifecycleScope.launch {
                 val real = LiveSearch.open(dev.tvchile.app.tv.Api.Item(c.id, c.type, c.title, c.year, c.image))
@@ -73,25 +122,42 @@ class PhoneSearchActivity : ComponentActivity() {
 
     // Antes de escribir: algunos títulos del inicio ya bajado (memoria o equipo), sin pedir nada
     private fun suggest() {
+        job?.cancel()
+        fix.visibility = View.GONE
+        buildExplore(); explore.visibility = View.VISIBLE
         lifecycleScope.launch {
             val cards = SearchActivity.suggestions(Api.homeCached(this@PhoneSearchActivity).orEmpty(), span * 4)
-            hint.text = if (cards.isEmpty()) "Escribe el nombre de una película o serie" else "Sugerencias"
+            if (!queryField.text.isNullOrBlank() && queryField.text.trim().length >= 2) return@launch
+            hint.text = if (cards.isEmpty()) "Escribe el nombre de una película o serie" else "Sugerencias para ti"
+            lastItems = emptyList()
             show(cards)
         }
     }
 
-    private fun search(q: String) {
+    private fun search(text: String) {
         job?.cancel()
-        if (q.trim().length < 2) { suggest(); return }
+        if (text.trim().length < 2) { suggest(); return }
+        val q = text.trim()
+        explore.visibility = View.GONE
         job = lifecycleScope.launch {
+            // Al instante (0 peticiones): lo que ya está en el equipo y se parece; lo ya mostrado que sigue calzando se queda
+            val local = SearchKit.local(this@PhoneSearchActivity, q)
+            val now = (lastItems.filter { SearchKit.matches(it.title, q) } + local).distinctBy { it.id }
+            lastItems = now
+            show(now.map { searchCard(it) })
+            hint.text = "Buscando «$q»…"
+            fix.visibility = View.GONE
             delay(250)
             Api.ensureConfig(this@PhoneSearchActivity)
-            // 1.9.192: API + fuentes a la vez, mostrando cada parte apenas llega (LiveSearch)
-            hint.text = "Buscando «${q.trim()}»…"
-            var shown = -1
+            // 1.9.192: API + fuentes a la vez (LiveSearch); 1.9.242: lo del equipo que la búsqueda no trajo, al final
             LiveSearch.search(this@PhoneSearchActivity, q) { found, done ->
-                if (found.size != shown) { show(found.map { searchCard(it) }); shown = found.size }
-                hint.text = if (found.isEmpty()) (if (done) "Sin resultados para «${q.trim()}»" else "Buscando «${q.trim()}»…") else "Resultados para «${q.trim()}»"
+                val all = (found + local).distinctBy { it.id }
+                lastItems = all
+                if (all.isNotEmpty() || done) show(all.map { searchCard(it) })
+                hint.text = if (all.isEmpty()) (if (done) "Sin resultados para «$q»" else "Buscando «$q»…") else "Resultados para «$q»"
+                val corr = LiveSearch.corrected(q)
+                fix.text = if (corr != null) "Mostrando resultados para «$corr»" else ""
+                fix.visibility = if (corr != null && all.isNotEmpty()) View.VISIBLE else View.GONE
             }
         }
     }

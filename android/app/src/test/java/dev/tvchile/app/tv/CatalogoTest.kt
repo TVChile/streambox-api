@@ -120,6 +120,52 @@ class CatalogoTest {
 
     @Test fun tvBusqueda() = abrir(SearchActivity::class.java)
 
+    // 1.9.242 (pedido del usuario: «mejora a full el buscador, mejor que Netflix»): teclado propio en pantalla (nunca el
+    // del sistema), categorías sin escribir, resultados al instante, búsquedas recientes y un teclado físico que escribe
+    @Test fun tvBusquedaConTecladoPropio() = abrir(SearchActivity::class.java, control = true) { a ->
+        val q = a.findViewById<android.widget.EditText>(R.id.query)
+        val keys = a.findViewById<android.view.ViewGroup>(R.id.keys)
+        val results = a.findViewById<RecyclerView>(R.id.results)
+        fun espera(ms: Long) { val u = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < u) { loop.idleFor(java.time.Duration.ofMillis(150)); Thread.sleep(30) } }
+        assertFalse("lo escrito no debe tomar el foco (abriría el teclado del sistema)", q.isFocusable)
+        // Al abrir, el foco está en la «A» y hay categorías arriba de las sugerencias
+        assertEquals("A", (a.window.decorView.findFocus() as? TextView)?.text?.toString())
+        assertTrue("sin categorías", results.adapter is androidx.recyclerview.widget.ConcatAdapter)
+        // Escribir «THE» con el teclado propio: fila 1 = Espacio/Borrar/Voz; letras desde la fila 2
+        fun tecla(letra: String) {
+            for (r in 1 until keys.childCount) { val row = keys.getChildAt(r) as android.view.ViewGroup
+                for (k in 0 until row.childCount) { val v = row.getChildAt(k); if ((v as? TextView)?.text == letra) { v.performClick(); return } } }
+            error("no está la tecla $letra")
+        }
+        tecla("T"); tecla("H"); tecla("E")
+        assertEquals("the", q.text.toString())
+        espera(2500)
+        assertTrue("sin resultados", results.adapter!!.itemCount > 0)
+        assertFalse(results.adapter is androidx.recyclerview.widget.ConcatAdapter)
+        assertEquals("Resultados para «the»", a.findViewById<TextView>(R.id.hint).text.toString())
+        // Borrar quita la última letra; mantenido borra todo
+        val actions = keys.getChildAt(0) as android.view.ViewGroup
+        actions.getChildAt(1).performClick()
+        assertEquals("th", q.text.toString())
+        actions.getChildAt(1).performLongClick()
+        assertEquals("", q.text.toString())
+        // Un teclado físico también escribe
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_B))
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_R))
+        assertEquals("br", q.text.toString())
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
+        assertEquals("b", q.text.toString())
+        // 123 cambia a números y ABC vuelve
+        val last = keys.getChildAt(keys.childCount - 1) as android.view.ViewGroup
+        last.getChildAt(last.childCount - 1).performClick()
+        assertEquals("1", ((keys.getChildAt(1) as android.view.ViewGroup).getChildAt(0) as TextView).text.toString())
+        // Abrir un resultado deja la búsqueda en «Búsquedas recientes»
+        SearchKit.clearRecent(ctx)
+        q.setText("the"); espera(2500)
+        results.findViewHolderForAdapterPosition(0)!!.itemView.performClick()
+        assertEquals(listOf("the"), SearchKit.recent(ctx))
+    }
+
     @Test fun celInicio() = abrir(MainActivity::class.java) { a ->
         val rows = a.findViewById<RecyclerView>(R.id.rows)
         assertTrue("no hay filas", rows.adapter!!.itemCount >= 9) // portada + continuar viendo + filas

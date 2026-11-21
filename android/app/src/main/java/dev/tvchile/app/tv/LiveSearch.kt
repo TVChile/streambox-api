@@ -42,6 +42,11 @@ object LiveSearch {
     }
     private val lock = Mutex()
 
+    // Lo que la API corrigió de cada búsqueda («harry poter» → «harry potter»), para avisarlo arriba de los resultados
+    private val corrections = ConcurrentHashMap<String, String>()
+    /** La corrección de la API para [q] si la hubo y es distinta de lo escrito. */
+    fun corrected(q: String): String? = corrections[norm(q)]?.takeIf { norm(it) != norm(q) }
+
     // Pruebas sin internet (SinRed): las fuentes apuntan a una dirección que no responde
     @Volatile internal var offline = android.os.Build.FINGERPRINT == "robolectric"
 
@@ -264,6 +269,8 @@ object LiveSearch {
             for (line in lines) {
                 if (line.isBlank()) continue
                 val o = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                // 1.9.242: «Mostrando resultados para «harry potter»» (la API corrigió lo escrito)
+                o.optString("corrected").takeIf { it.isNotBlank() && it != "null" }?.let { corrections[norm(q)] = it }
                 o.optJSONArray("results")?.let { onPart(Api.items(it)) }
             }
         }
