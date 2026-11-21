@@ -121,17 +121,21 @@ object Torrent {
         val base = info.getString("base").trimEnd('/')
         val type = info.getString("type")
         val id = info.getString("id")
-        val c = URL("$base/stream/$type/${URLEncoder.encode(id, "UTF-8").replace("%3A", ":")}.json").openConnection() as HttpURLConnection
-        c.connectTimeout = 10_000
-        c.readTimeout = 15_000
-        c.setRequestProperty("User-Agent", UA)
-        val body = try {
-            if (c.responseCode != 200) throw IOException("Peerflix HTTP ${c.responseCode}")
-            c.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            c.disconnect()
-        }
-        val streams = JSONObject(body).optJSONArray("streams") ?: return emptyList()
+        // 1.9.267: la API ya pidió la lista (Peerflix le responde a Cloudflare) y manda solo los latinos: 0 pedidos
+        // desde la casa. Sin eso (API antigua o Peerflix lento), se pide como antes
+        val streams = info.optJSONArray("streams") ?: run {
+            val c = URL("$base/stream/$type/${URLEncoder.encode(id, "UTF-8").replace("%3A", ":")}.json").openConnection() as HttpURLConnection
+            c.connectTimeout = 10_000
+            c.readTimeout = 15_000
+            c.setRequestProperty("User-Agent", UA)
+            val body = try {
+                if (c.responseCode != 200) throw IOException("Peerflix HTTP ${c.responseCode}")
+                c.inputStream.bufferedReader().use { it.readText() }
+            } finally {
+                c.disconnect()
+            }
+            JSONObject(body).optJSONArray("streams")
+        } ?: return emptyList()
         val free = freeSpace(storageDir(ctx))
         val minutes = if (type == "series") 45.0 else 110.0
         val out = mutableListOf<Cand>()

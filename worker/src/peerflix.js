@@ -20,14 +20,38 @@ export const PEERFLIX_ID = 'peerflix';
 // Candidato del play (streams.js). Va con las de "en el dispositivo" (last): después de las fuentes configuradas.
 // La app pide la lista a Peerflix, se queda con lo latino, elige el mejor torrent y lo reproduce; si no hay latino o
 // no arranca, pide la siguiente opción (attempt).
-export function peerflixCandidate(c, type, id, { priority }) {
+// 21-11 (pedido del usuario: «hay fuentes que pueden funcionar desde la API»; probado: Peerflix sí le responde a
+// Cloudflare): la API pide la lista y manda SOLO los torrents latinos (`streams`); el teléfono elige igual que antes
+// (espacio, códec, pantalla) sin pedirle nada a Peerflix. Si no hay ninguno latino, ni se ofrece. Se guarda 6 h por
+// título/episodio; si Peerflix no contesta en 0,8 s, el teléfono la pide como antes. Consumo: 1 subpetición por
+// título/episodio cada 6 h y 1 lectura de D1 por play.
+const LATINO = /\blat(ino|am)?\b|🇲🇽|es-419|\bmx\b/i;
+async function peerflixLatino(c, type, pid) {
+  const r = await fetch(`${c.cfg.peerflixUrl.replace(/\/$/, '')}/stream/${type}/${encodeURIComponent(pid).replace(/%3A/g, ':')}.json`, { headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36', Accept: 'application/json' }, signal: AbortSignal.timeout(4000) });
+  if (r.status !== 200) throw new Error(`Peerflix HTTP ${r.status}`);
+  const all = (await r.json())?.streams || [];
+  return {
+    streams: all.filter((s) => /^[0-9a-f]{40}$/i.test(s.infoHash || '') &&
+      ((s.languages || []).some((l) => /^es-(419|mx)$/i.test(l)) || LATINO.test(s.description || ''))).slice(0, 15),
+  };
+}
+
+export async function peerflixCandidate(c, type, id, { priority }) {
   if (!c.cfg.peerflixEnabled) return [];
   const [titleId, season, episode] = id.split(':');
   if (!/^tt\d+$/.test(titleId)) return []; // Peerflix solo conoce ids de IMDb
+  const pid = type === 'series' ? `${titleId}:${Number(season)}:${Number(episode)}` : titleId;
+  // No hace esperar al play: como mucho 0,8 s; si no alcanzó, termina de fondo (queda para el próximo) y esta vez
+  // lo busca el teléfono como antes
+  const job = c.cache.swr(`peerflix:lat:${type}:${pid}`, 6 * 3600000, () => peerflixLatino(c, type, pid), 2 * 86400000).catch(() => null);
+  c.ctx.waitUntil(job);
+  const found = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), 800))]);
+  if (found && !found.streams.length) return []; // sin torrents latinos: el teléfono no pregunta
   const extract = {
     base: c.cfg.peerflixUrl,
     type,
-    id: type === 'series' ? `${titleId}:${Number(season)}:${Number(episode)}` : titleId,
+    id: pid,
+    ...(found ? { streams: found.streams } : {}),
   };
   return [{
     stream: { url: `${c.cfg.peerflixUrl}/`, name: 'Peerflix (torrent en el dispositivo)' },

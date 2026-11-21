@@ -26,6 +26,8 @@ object LaMovie {
     data class Magnet(val uri: String, val title: String)
 
     fun resolve(info: JSONObject): Magnet {
+        // 1.9.267: la API ya lo buscó (LaMovie le responde a Cloudflare) y lo manda listo: 0 pedidos desde la casa
+        info.optString("magnet").takeIf { MAGNET.containsMatchIn(it) }?.let { return Magnet(it, info.optString("title").ifEmpty { "Dual 1080p" }) }
         val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
         val type = info.optString("type")
         val name = info.optString("name")

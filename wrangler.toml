@@ -96,7 +96,7 @@ NETMIRROR_FIRST = "1"
 # de vimeos (libre, i=0.0: reproduce en web y app sin extensión). Su API Key va en el secreto único SOURCE_KEYS
 # ("nasriplay=np_live_..."), junto con las de las demás fuentes con token (no aquí). Límite: 20 peticiones/min.
 # "0" la apaga.
-NASRIPLAY_ENABLED = "1"
+NASRIPLAY_ENABLED = "0" # 21-11: nsrplay.space caída para todos (error 1016 de Cloudflare, tampoco responde desde fuera); el usuario pidió apagarla
 
 # TONPlayer (tonplayer.js): servidores multi-idioma por TMDB ID (tonplayer.space). Solo latino, lo resuelve
 # el dispositivo (embed → m3u8). Sin clave ni cuenta. "0" la apaga.

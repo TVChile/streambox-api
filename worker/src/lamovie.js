@@ -28,13 +28,66 @@ async function tmdbInfo(c, type, imdbId) {
   }, 60 * DAY);
 }
 
+// ---------- Buscado desde la API (21-11, pedido del usuario: «hay fuentes que pueden funcionar desde la API»;
+// probado: LaMovie sí le responde a Cloudflare) ----------
+// La API busca el magnet dual y lo manda listo: el teléfono se ahorra 2-4 pedidos. Mismo flujo que LaMovie.kt.
+// Se guarda 12 h por título/episodio (el magnet o «no lo tiene»); si LaMovie no contesta en 0,8 s, el teléfono lo busca
+// como antes. Consumo: 2-4 subpeticiones la 1.ª vez por título/episodio cada 12 h; 1 lectura de D1 por play.
+const DUAL = /dual|latino\s*\/\s*ingl[eé]s/i;
+const MAGNET = /^magnet:\?xt=urn:btih:[0-9a-f]{40}/i;
+const slugify = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9\s-]/g, ' ').trim().replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
+
+async function lmGet(c, url) {
+  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36', Referer: `${c.cfg.lamovieUrl.replace(/\/$/, '')}/`, Accept: 'application/json' }, signal: AbortSignal.timeout(4000) });
+  if (r.status !== 200) throw new Error(`LaMovie HTTP ${r.status}`);
+  return r.json();
+}
+
+async function lamovieMagnet(c, type, t, season, episode) {
+  const base = c.cfg.lamovieUrl.replace(/\/$/, '');
+  const postType = type === 'series' ? 'series' : 'movies';
+  const slugs = [];
+  for (const q of [t.name, t.original].filter(Boolean)) {
+    const s = slugify(q);
+    if (t.year) slugs.push(`${s}-${t.year}`);
+    slugs.push(s);
+  }
+  let postId = null;
+  for (const slug of [...new Set(slugs)].slice(0, 3)) {
+    const d = await lmGet(c, `${base}/wp-api/v1/single/${postType}?slug=${encodeURIComponent(slug)}&postType=${postType}`).catch(() => null);
+    if (d?.data?._id > 0) { postId = d.data._id; break; }
+  }
+  if (!postId) return { none: 'no lo tiene' };
+  let playerId = postId;
+  if (type === 'series') {
+    const d = await lmGet(c, `${base}/wp-api/v1/single/episodes/list?_id=${postId}&season=${season}&page=1&postsPerPage=50`);
+    const e = (d?.data?.episodes || []).find((x) => Number(x.episodeNumber ?? x.episode_number) === Number(episode));
+    if (!(e?._id > 0)) return { none: 'no tiene ese episodio' };
+    playerId = e._id;
+  }
+  const p = await lmGet(c, `${base}/wp-api/v1/player?postId=${playerId}&demo=0`);
+  for (const d of p?.data?.downloads || []) {
+    const lang = `${d.language || ''} ${d.legacyLanguageLabel || ''}`;
+    const url = String(d.url || '').trim();
+    if (DUAL.test(lang) && /utorrent/i.test(d.provider || '') && MAGNET.test(url)) return { magnet: url, title: `${d.quality || '1080p'} · ${lang.trim()}` };
+  }
+  return { none: 'sin torrent dual latino' };
+}
+
 // ---------- Play (streams.js) ----------
-// Solo para la app que sabe sacarlo (lm=1). 0 subpeticiones a LaMovie; TMDB casi siempre de la caché
+// Solo para la app que sabe sacarlo (lm=1). TMDB casi siempre de la caché; el magnet lo busca la API (arriba)
 export async function lamovieCandidate(c, type, id, { lm, priority }) {
   if (!c.cfg.lamovieEnabled || !lm) return [];
   const [titleId, season, episode] = id.split(':');
   const t = await tmdbInfo(c, type, titleId).catch(() => null);
   if (!t?.name) return [];
+  // No hace esperar al play: como mucho 0,8 s; si no alcanzó, termina de fondo (queda para el próximo) y esta vez
+  // lo busca el teléfono como antes
+  const job = c.cache.swr(`lamovie:mag:${type}:${id}`, 12 * 3600000, () => lamovieMagnet(c, type, t, season, episode), 2 * DAY).catch(() => null);
+  c.ctx.waitUntil(job);
+  const found = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), 800))]);
+  if (found?.none) return []; // la API ya vio que LaMovie no lo tiene: el teléfono no pregunta
   const extract = {
     base: c.cfg.lamovieUrl,
     type,
@@ -42,6 +95,7 @@ export async function lamovieCandidate(c, type, id, { lm, priority }) {
     original: t.original,
     year: t.year,
     ...(type === 'series' ? { season: Number(season), episode: Number(episode) } : {}),
+    ...(found?.magnet ? { magnet: found.magnet, title: found.title } : {}),
   };
   return [{
     stream: { url: `${c.cfg.lamovieUrl}/`, name: 'LaMovie (torrent dual, en el dispositivo)' },

@@ -522,6 +522,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
+    // Peerflix se pide a la vez que lo demás (no suma espera al play)
+    const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
     const [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
       timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled })),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? (app && attempt === 0 ? lateVideoapi(c, type, id, timed, () => (vapiLate = true)) : timed('videoapi', videoapiCandidate(c, type, id))) : [],
@@ -546,8 +548,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // Mi fuente (mifuente.js): videos propios en buckets R2/B2. Sin buckets, ni una lectura
     const mine = round === 0 && !disabled?.has(MIFUENTE_ID) ? await mifuenteCandidates(c, type, id).catch(() => []) : [];
     await attachChecks(c, mine);
-    // Peerflix (peerflix.js): torrents latinos que reproduce la app de Android (pf=1). Sin subpeticiones aquí
-    const pfItems = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }) : [];
+    // Peerflix (peerflix.js): torrents latinos que reproduce la app de Android (pf=1). La lista la pide la API (21-11)
+    const pfItems = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? await pfPromise : [];
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
     const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
     const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
