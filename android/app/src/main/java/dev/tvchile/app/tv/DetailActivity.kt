@@ -113,7 +113,7 @@ class DetailActivity : FragmentActivity() {
             Api.ensureConfig(this@DetailActivity)
             PlayLauncher.prepareQuick(this@DetailActivity, type, id) // 1.9.189: se prepara ya, sin esperar la ficha
             if (!::detail.isInitialized) {
-                try { detail = Api.details(type, id); bind() }
+                try { val d = Api.details(type, id); if (isFinishing || isDestroyed) return@launch; detail = d; bind() } // 1.9.251: no armar una ficha ya cerrada
                 catch (e: Exception) { Toast.makeText(this@DetailActivity, "No se pudo abrir. Revisa tu internet.", Toast.LENGTH_LONG).show(); finish(); return@launch }
             }
             PlayLauncher.prepareBest(this@DetailActivity, detail) /* video listo de fondo (Prep) */

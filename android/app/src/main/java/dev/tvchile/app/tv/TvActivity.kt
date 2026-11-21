@@ -162,6 +162,7 @@ class TvActivity : FragmentActivity() {
     // sinopsis. Ahora el bloque de datos se apaga suave y vuelve de UNA vez, ya completo (logo incluido), con un fundido.
     // El primer título (al abrir el Catálogo) pide su ficha al instante, sin la espera de 0,45 s de cuando se navega.
     private fun showHero(c: Card, first: Boolean = false) {
+        if (gone()) return // 1.9.251: la pantalla ya se cerró (registro de cierres: «cannot start a load for a destroyed activity»)
         if (c.id.isEmpty() || c.id == focusedId) return
         focusedId = c.id
         ui.removeCallbacksAndMessages(TOKEN)
@@ -179,7 +180,7 @@ class TvActivity : FragmentActivity() {
         ui.postAtTime({
             lifecycleScope.launch {
                 val d = runCatching { Api.details(c.type, c.id) }.getOrNull()
-                if (focusedId != c.id) return@launch
+                if (focusedId != c.id || gone()) return@launch
                 if (d != null) fill(c, d) else { fillBasic(c); BackPick.chosen(this@TvActivity, c.id)?.let { fade.show(it) } } // sin ficha (sin red): lo que se sabe
             }
         }, TOKEN, SystemClock.uptimeMillis() + if (first) 0 else 450)
@@ -197,7 +198,12 @@ class TvActivity : FragmentActivity() {
     }
     private var revealLate = Runnable {}
 
+    // 1.9.251: la pantalla se está cerrando o ya se cerró (p. ej. se abrió Configuración mientras llegaba el inicio):
+    // no se le pide nada a Glide (la app se cerraba)
+    private fun gone() = isFinishing || isDestroyed
+
     private fun fillBasic(c: Card) {
+        if (gone()) return
         Glide.with(this).clear(logo); logo.visibility = View.GONE
         title.text = c.title; title.visibility = View.VISIBLE
         meta.text = CatalogUi.meta(c.type, c.year, null)
@@ -208,6 +214,7 @@ class TvActivity : FragmentActivity() {
 
     // known = la ficha ya estaba en memoria: el logo sale casi seguro al instante, así que no se muestra antes el nombre
     private fun fill(c: Card, d: Api.Details, known: Boolean = false) {
+        if (gone()) return
         meta.text = CatalogUi.meta(c.type, c.year, d)
         tags.text = CatalogUi.tags(c.type, d)
         overview.text = d.overview ?: ""
@@ -256,6 +263,7 @@ class TvActivity : FragmentActivity() {
     }
 
     private fun render() {
+        if (gone()) return
         val list = ArrayList<RowModel>()
         val cw = ContinueWatching.load(this).map { MainActivity.cwCard(it) }
         if (cw.isNotEmpty()) list.add(RowModel("Continuar viendo", cw))
