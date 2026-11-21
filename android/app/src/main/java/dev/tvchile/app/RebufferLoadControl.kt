@@ -1,0 +1,31 @@
+package dev.tvchile.app
+
+import androidx.media3.common.C
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.upstream.DefaultAllocator
+
+// Películas y series (1.9.249, el usuario: «sigue pegándose un montón»; en los reportes, «Hunter × Hunter» en 1080p a
+// 5 Mb/s desde un servidor que entrega ~4 Mb/s y sin calidad más baja: el reproductor seguía apenas juntaba 6 s, se le
+// acababan en 4–5 s y se volvía a trabar, 6 veces en un minuto). Cuánto se junta antes de seguir tras una trabada sube
+// si se traba seguido (lo fija PlayerActivity: 6 s → 15 s → 30 s): menos trabadas, en vez de una cada pocos segundos.
+// Con internet que sí alcanza no cambia nada (no se traba). Hereda de DefaultLoadControl (no se envuelve: ver CLAUDE.md).
+class RebufferLoadControl(
+    minBufferMs: Int, maxBufferMs: Int, bufferForPlaybackMs: Int, private val baseRebufferMs: Int,
+    private val targetBytes: Int, backBufferMs: Int,
+) : DefaultLoadControl(
+    DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE),
+    minBufferMs, maxBufferMs, bufferForPlaybackMs, baseRebufferMs,
+    targetBytes, false, backBufferMs, true,
+) {
+    /** Lo que hay que juntar tras una trabada (µs); nunca menos que lo normal. */
+    @Volatile var rebufferGoalUs = baseRebufferMs * 1000L
+
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
+        if (parameters.rebuffering && rebufferGoalUs > baseRebufferMs * 1000L) {
+            // Lo que hay en memoria también tiene tope (targetBytes): si ya no cabe más, se sigue igual
+            return parameters.bufferedDurationUs >= rebufferGoalUs || allocator.totalBytesAllocated >= targetBytes
+        }
+        return super.shouldStartPlayback(parameters)
+    }
+}

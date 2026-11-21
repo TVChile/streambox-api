@@ -1113,12 +1113,12 @@ class PlayerActivity : ComponentActivity() {
             // 1.9.174 (pedido del usuario: «optimizar el uso de RAM»): el búfer tiene además un TOPE DE MEMORIA (48 MB;
             // 32 MB en equipos de poca RAM). Antes podía llegar a ~140 MB (2 min de un 1080p de 10 Mb/s). Con 48 MB quedan
             // ~1,5 min de un video de 4 Mb/s y ~40 s de uno de 10 Mb/s: igual sobra para los baches de la red
-            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(50_000, 120_000,
-                if (l.hls && l.player != null) 3_000 /* 1.9.193: 3 s (antes 5): si se traba, salta al servidor más rápido */ else if (l.hls) 1_500 else if (torrent != null) 2_500 else 1_500, /* 1.9.189: HLS parte con 1,5 s (antes 2,5) */ if (l.hls && l.player != null) 6_000 else if (l.hls) 6_000 /* 1.9.193: tras trabarse espera 6 s (antes 12: «hay que esperar mucho»); si se repite baja la calidad o cambia de fuente */ else if (torrent != null) 10_000 else 5_000)
-                .setTargetBufferBytes(if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 32 * 1024 * 1024 else 48 * 1024 * 1024)
+            // 1.9.249: RebufferLoadControl: tras trabarse junta lo normal (6 s) y, si se traba seguido, más (15 s → 30 s)
+            .setLoadControl(RebufferLoadControl(50_000, 120_000,
+                if (l.hls && l.player != null) 3_000 /* 1.9.193: 3 s (antes 5): si se traba, salta al servidor más rápido */ else if (l.hls) 1_500 else if (torrent != null) 2_500 else 1_500, /* 1.9.189: HLS parte con 1,5 s (antes 2,5) */ if (l.hls && l.player != null) 6_000 else if (l.hls) 6_000 /* 1.9.193: tras trabarse espera 6 s (antes 12: «hay que esperar mucho»); si se repite baja la calidad o cambia de fuente */ else if (torrent != null) 10_000 else 5_000,
+                if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 32 * 1024 * 1024 else 48 * 1024 * 1024,
                 // 1.9.202: se guardan los últimos 20 s ya vistos: atrasar 10 s es instantáneo (antes se volvía a bajar)
-                .setBackBuffer(if (req.optBoolean("live")) 0 else BACK_MS.toInt(), true)
-                .setPrioritizeTimeOverSizeThresholds(false).build())
+                if (req.optBoolean("live")) 0 else BACK_MS.toInt()).also { loadCtl = it; applyRebufferGoal() })
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
             // bajó por la red, sube de nuevo apenas hay 5 s cargados (no 10 s)
             // 1.9.206 (pedido del usuario 18-11: «que reproduzca extremadamente rápido»; eligió «partir en calidad
@@ -1277,6 +1277,21 @@ class PlayerActivity : ComponentActivity() {
         stallSnap = runCatching { stallSnapshot(p) }.getOrNull()
         ui.removeCallbacks(longStallCheck)
         ui.postDelayed(longStallCheck, LONG_STALL_MS)
+        recentStalls.addLast(now)
+        applyRebufferGoal()
+    }
+
+    // 1.9.249 (el usuario: «sigue pegándose un montón»): cuánto juntar tras una trabada según las de los últimos 3 min:
+    // 1 → lo normal (6 s), 2 → 15 s, 3 o más → 30 s. Con un servidor que da un poco menos de lo que pide el video, antes
+    // se trababa cada 4–5 s; así se traba pocas veces y sigue de corrido entre medio. Vale para el video que sigue
+    // (también al cambiar de fuente o servidor: lo pasado en el mismo título cuenta)
+    private var loadCtl: RebufferLoadControl? = null
+    private val recentStalls = ArrayDeque<Long>()
+    private fun applyRebufferGoal() {
+        val now = SystemClock.elapsedRealtime()
+        while (recentStalls.isNotEmpty() && now - recentStalls.first() > 180_000) recentStalls.removeFirst()
+        val goal = when (recentStalls.size) { 0, 1 -> 0L; 2 -> 15_000L; else -> 30_000L }
+        loadCtl?.let { it.rebufferGoalUs = maxOf(goal * 1000, 0L).coerceAtLeast(1) }
     }
 
     // 1.9.248 (reportes de trabadas: Nuve+ quedó 76 s sin video hasta que se salió): si una trabada dura más de 15 s, no
@@ -1317,6 +1332,7 @@ class PlayerActivity : ComponentActivity() {
             .put("calidad", fmt?.let { "${it.width}x${it.height} ${it.bitrate / 1000} kb/s" } ?: "")
             .put("calidades", p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.sumOf { it.length })
             .put("vel", (bwMeter?.bitrateEstimate ?: 0L) / 1000) // velocidad medida por el reproductor (kb/s)
+            .put("juntar", (loadCtl?.rebufferGoalUs ?: 0L) / 1000) // 1.9.249: cuánto se junta tras esta trabada (ms; 0 = lo normal)
             .put("red", netKind())
             .put("trabadas90s", stalls.size)
             .put("erroresBajada", loadErrors)
