@@ -205,6 +205,9 @@ class PlayerActivity : ComponentActivity() {
     @Volatile private var megaFresh = false
     private val megaRetries = ArrayDeque<Long>()
     private var refetched = false // ya se pidió a la API un enlace nuevo del mismo servidor (el anterior venció)
+    // 1.9.268: cuándo se pidió el último enlace nuevo. Los MP4 de MovieDays vencen a los ~40 min: en una película larga
+    // puede vencer más de una vez, así que pasados 10 min se puede volver a pedir uno (antes solo una vez por título)
+    private var refetchedAt = 0L
     private var netFails = 0 // fallos seguidos por red (no son culpa del enlace: nunca cambian de servidor ni lo dan por caído)
     private var failed = false // quedó el aviso de error: OK/play vuelve a intentar
     private var extractFailed = false // no se pudo sacar el enlace de videoapi.la (red): no es motivo para darlo por caído
@@ -1681,8 +1684,9 @@ class PlayerActivity : ComponentActivity() {
             play(l)
             return
         }
-        if (l != null && (position > 3000 || resumed) && !refetched) {
+        if (l != null && (position > 3000 || resumed) && (!refetched || SystemClock.elapsedRealtime() - refetchedAt > 10 * 60_000L)) {
             refetched = true
+            refetchedAt = SystemClock.elapsedRealtime()
             reconnects = 0
             load()
             return

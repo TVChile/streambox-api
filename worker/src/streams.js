@@ -523,9 +523,9 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
-    // MovieDays (moviedays.js, 21-11): MP4 latino de CineLink, comprobable desde aquí. A la vez que lo demás, tope 3 s
+    // MovieDays (moviedays.js, 21-11): MP4 latino de CineLink, comprobable desde aquí. A la vez que lo demás, tope 1,5 s (no hace esperar al play)
     const mdPromise = round === 0 && !disabled?.has(MOVIEDAYS_ID)
-      ? Promise.race([moviedaysCandidates(c, type, id, { priority: pools.length }).catch(() => []), new Promise((r) => setTimeout(() => r([]), 3000))])
+      ? Promise.race([moviedaysCandidates(c, type, id, { priority: pools.length }).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1500))])
       : null;
     // Peerflix se pide a la vez que lo demás (no suma espera al play)
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
