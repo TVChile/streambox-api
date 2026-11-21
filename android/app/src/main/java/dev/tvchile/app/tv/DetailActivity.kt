@@ -650,7 +650,7 @@ class DetailActivity : FragmentActivity() {
             detail.status?.let { "Estado" to it },
             detail.countries.takeIf { it.isNotEmpty() }?.let { "País" to it.joinToString(", ") },
             detail.language?.let { l -> "Idioma original" to l + (detail.originalTitle?.takeIf { it != detail.title }?.let { " · $it" } ?: "") },
-            "Audio" to "Español (Latinoamérica)",
+            "Audio" to (OriginalAudio.label(detail.id) ?: "Español (Latinoamérica)"),
         )
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         for ((k, v) in rows) {

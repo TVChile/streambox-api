@@ -2565,8 +2565,10 @@ class PlayerActivity : ComponentActivity() {
         // se llama por lo que es. Todas las fuentes de películas y series entregan solo títulos con audio latino, así que
         // la 1.ª sin nombre es el latino y la siguiente, el idioma original; en los canales en vivo, español
         var unnamed = 0
+        val original = dev.tvchile.app.tv.OriginalAudio.label(showKey()) // títulos sin doblaje (Mr. Bean)
         fun guess(): String = when {
             req.optBoolean("live") -> if (unnamed++ == 0) "Español" else "Otro idioma"
+            original != null -> original
             unnamed++ == 0 -> "Español (Latinoamérica)"
             else -> "Idioma original"
         }
@@ -2574,7 +2576,8 @@ class PlayerActivity : ComponentActivity() {
             n++
             val f = g.getTrackFormat(i)
             val ok = g.isTrackSupported(i)
-            val name = audioNames.of(trackName(f) ?: guess())
+            // En un título sin doblaje, aunque la fuente marque la pista como español, es el idioma original
+            val name = audioNames.of(if (original != null && audio.sumOf { it.length } == 1) original else trackName(f) ?: guess())
             addRow(audioList, name, if (ok) channelBadge(f) else "No compatible", g.isTrackSelected(i), ok) { userAudio = f; saveAudio(f); select(g, i) }
         }
         if (n == 0) addRow(audioList, "Sin pistas de audio", null, false, false) {}
