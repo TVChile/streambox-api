@@ -132,6 +132,19 @@ class LiveActivity : FragmentActivity() {
     // Atrás (con la guía abierta) sale de la app: En vivo es la base desde la 1.9.49
     override fun finish() { super.finish(); TvSidebar.noAnim(this) }
 
+    // ---------- Reporte de tiempos (1.9.253, pedido del usuario: «reportes de todo») ----------
+    // Cada canal que se pone: cuánto tardó en verse y cómo (de la reserva, con precarga o sin nada); el primero de cada
+    // apertura de la app, además cuánto desde que se abrió
+    private val tOpen = SystemClock.elapsedRealtime()
+    private var tFirstZap = true
+    private fun reportZap(ms: Long) {
+        if (ms < 0) return
+        val ev = org.json.JSONObject().put("ms", ms).put("canal", LiveMonitor.startName.take(60)).put("como", LiveMonitor.lastStartKind)
+        if (tFirstZap) ev.put("desdeAbrir", SystemClock.elapsedRealtime() - tOpen)
+        tFirstZap = false
+        dev.tvchile.app.TimingReport.add(this, "canal", ev)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         EpgArt.init(this) // imágenes del recuadro de arriba: las guardadas pasan a memoria desde ya
@@ -699,7 +712,7 @@ class LiveActivity : FragmentActivity() {
                 base?.let { LiveFallback.forget(this@LiveActivity, it) }
                 showDown(playing) // aviso claro de canal caído (1.9.180), sin abrir la guía
             }
-            override fun onRenderedFirstFrame() { (main?.takeIf { it.p === p } ?: standby?.b?.takeIf { it.p === p })?.framed = true; if (main?.p === p) { LiveMonitor.firstFrame(); hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
+            override fun onRenderedFirstFrame() { (main?.takeIf { it.p === p } ?: standby?.b?.takeIf { it.p === p })?.framed = true; if (main?.p === p) { reportZap(LiveMonitor.firstFrame()); hideLoadCard(); startedSoon(); checkDecoder(main!!) } }
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) policy.startup = false // ya se ve: los cortes se reintentan como siempre
                 if (main?.p !== p) return
@@ -819,7 +832,7 @@ class LiveActivity : FragmentActivity() {
         val sb = standby
         if (!fresh && sb != null && Api.samePlayback(sb.ch, ch)) {
             standby = null; standbyJob = null
-            LiveMonitor.started("reserva") // monitor: el canal sale de la reserva
+            LiveMonitor.started("reserva", ch.name) // monitor: el canal sale de la reserva
             // Si se estaba viendo en el recuadro de arriba, ya va andando: se le saca de ahí y pasa a pantalla completa
             val wasPreview = previewing === sb
             if (wasPreview) {
@@ -856,7 +869,7 @@ class LiveActivity : FragmentActivity() {
         }
         if (!again || altIdx != null) {
             val warm = LivePreheat.isWarm(LiveRedirect.use(ch.url) ?: ch.url)
-            LiveMonitor.started(if (warm) "precarga liviana" else "sin precarga")
+            LiveMonitor.started(if (warm) "precarga liviana" else "sin precarga", ch.name)
             LivePreheat.stop() // el que suena no se sigue precalentando (el siguiente se pide al verse este)
         }
         dropStandby()

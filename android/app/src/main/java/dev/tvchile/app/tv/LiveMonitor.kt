@@ -22,8 +22,14 @@ object LiveMonitor {
     @Volatile var lastStartKind = ""
     @Volatile private var startAt = 0L
     @Volatile private var startKind = ""
-    fun started(kind: String) { startAt = SystemClock.elapsedRealtime(); startKind = kind }
-    fun firstFrame() { if (startAt > 0) { lastStartMs = SystemClock.elapsedRealtime() - startAt; lastStartKind = startKind; startAt = 0 } }
+    @Volatile var startName = "" // 1.9.253: el canal (para el reporte de tiempos)
+    fun started(kind: String, name: String = "") { startAt = SystemClock.elapsedRealtime(); startKind = kind; startName = name }
+    /** Primera imagen del canal: cuánto tardó (ms), o -1 si no se estaba esperando ninguna. */
+    fun firstFrame(): Long {
+        if (startAt <= 0) return -1
+        lastStartMs = SystemClock.elapsedRealtime() - startAt; lastStartKind = startKind; startAt = 0
+        return lastStartMs
+    }
 
     private var lastCpu = -1L
     private var lastWall = 0L

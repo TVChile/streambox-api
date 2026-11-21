@@ -108,7 +108,7 @@ class DetailActivity : FragmentActivity() {
         // 1.9.246 (pedido del usuario: «no quiero que cambien de fondo» y «que abra rápido»): el fondo ya NO se adelanta
         // con lo guardado en el equipo (si la API traía otro, se cambiaba); sale con la ficha, que casi siempre ya está
         // en memoria o en el equipo (Api.details): en el mismo cuadro, sin esperar a internet
-        Api.detailsCached(type, id)?.let { d -> detail = d; bind() }
+        Api.detailsCached(type, id)?.let { d -> tOrigen = "guardada"; detail = d; bind() }
         lifecycleScope.launch {
             Api.ensureConfig(this@DetailActivity)
             PlayLauncher.prepareQuick(this@DetailActivity, type, id) // 1.9.189: se prepara ya, sin esperar la ficha
@@ -126,6 +126,30 @@ class DetailActivity : FragmentActivity() {
         if (!::detail.isInitialized) return
         buildButtons(false)
         season?.let { showSeason(it, false) }
+    }
+
+
+    // ---------- Reporte de tiempos (1.9.253, pedido del usuario: «cuánto se demora en abrir cada ficha») ----------
+    // Desde que se abre la ficha hasta tener sus datos y hasta ver el fondo; de dónde salieron los datos (memoria/equipo
+    // o internet). Se anota una vez, al tener los dos o al dejar la ficha
+    private val tOpen = android.os.SystemClock.elapsedRealtime()
+    private var tData = -1L
+    private var tBack = -1L
+    private var tOrigen = "internet"
+    private var tDone = false
+    private fun fichaTiming(force: Boolean = false) {
+        if (tDone || (!force && (tData < 0 || tBack < 0))) return
+        if (tData < 0 && tBack < 0) return
+        tDone = true
+        val ev = org.json.JSONObject().put("datos", tData).put("fondo", tBack).put("origen", tOrigen)
+            .put("id", intent.getStringExtra("id")).put("titulo", if (::detail.isInitialized) detail.title.take(80) else "")
+            .put("pantalla", "tv")
+        dev.tvchile.app.TimingReport.add(this, "ficha", ev)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        fichaTiming(force = true)
     }
 
     private var backFailed = false
@@ -152,7 +176,10 @@ class DetailActivity : FragmentActivity() {
                     if (::detail.isInitialized) (detail.backdrop ?: detail.poster)?.takeIf { it != url }?.let { u -> window.decorView.post { showBackdrop(u) } } // 1.9.230: después, no dentro del aviso de Glide (la app se cerraba)
                     return false
                 }
-                override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean) = false
+                override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
+                    if (tBack < 0) { tBack = android.os.SystemClock.elapsedRealtime() - tOpen; window.decorView.post { fichaTiming() } }
+                    return false
+                }
             })
             .into(findViewById<ImageView>(R.id.backdrop))
     }
@@ -161,6 +188,7 @@ class DetailActivity : FragmentActivity() {
     private val isSeries get() = detail.type == "series" && detail.seasons.isNotEmpty()
 
     private fun bind() {
+        if (tData < 0) { tData = android.os.SystemClock.elapsedRealtime() - tOpen; fichaTiming() }
         findViewById<View>(R.id.loading).visibility = View.GONE
         hideSkeleton()
         findViewById<View>(R.id.backdrop).isFocusable = false

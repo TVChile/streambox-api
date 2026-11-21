@@ -177,6 +177,14 @@ class PlayerActivity : ComponentActivity() {
     private var nextPrepped = false // ya se preparó el siguiente episodio (Prep)
     private var prepTried = false // ya se miró si había un video preparado al abrir la ficha (Prep)
     private var fromPrep = false // el que suena salió de lo preparado: si falla, se empieza con la API
+    // 1.9.253: tiempos para el reporte (TimingReport): desde que se tocó Reproducir (o pasó al siguiente episodio)
+    private var tOpen = SystemClock.elapsedRealtime()
+    private var tVia = "api"      // de dónde salió el enlace: preparado, guardado, plan, api, nuve (directo)
+    private var tApiMs = 0L       // esperando a la API (play)
+    private var tRaceMs = 0L      // sacando el enlace en la carrera de fuentes
+    private var tLinkMs = -1L     // hasta tener el 1.er enlace
+    private var tLinks = 0        // enlaces probados (más de 1 = falló alguno)
+    private var tDone = false     // ya se anotó este título/episodio
     private var sessionItem: String? = null // título/episodio de la memoria de fuentes (SourceMemory)
     private var sessionPrefer: String? = null
     private var sessionSkip: List<String> = emptyList()
@@ -468,7 +476,7 @@ class PlayerActivity : ComponentActivity() {
             // Se tocó Reproducir mientras se preparaba: se espera esa preparación (no se hace otra igual desde cero)
             Prep.await(itemKey(), 10_000L)
             // 1.9.189: si no hay uno recién preparado, el último enlace que se vio bien (salir y volver a entrar: al instante)
-            (Prep.take(itemKey()) ?: Prep.lastGood(this, itemKey()))?.let { p ->
+            (Prep.take(itemKey())?.also { tVia = "preparado" } ?: Prep.lastGood(this, itemKey())?.also { tVia = "guardado" })?.let { p ->
                 fromPrep = true
                 pendingSource = p.source
                 pendingSourceId = p.sourceId
@@ -477,7 +485,7 @@ class PlayerActivity : ComponentActivity() {
             }
             // 1.9.190: el plan guardado de este título (qué fuentes lo tienen): la carrera parte ya, sin esperar a la API
             if (!Prep.onlyNuve(itemKey())) Prep.fromPlan(this, itemKey(), showKey())?.let { p ->
-                fromPrep = true
+                fromPrep = true; tVia = "plan"
                 pendingSource = p.source
                 pendingSourceId = p.sourceId
                 latinoHint = p.latino
@@ -528,10 +536,13 @@ class PlayerActivity : ComponentActivity() {
         lmError = null
         // 1.9.191: la carrera falló y lo que sigue es Nuve+, cuyos datos ya vinieron: directo, sin volver a la API
         val sb = standby.remove(attempt)
+        if (sb != null) tVia = "nuve directo"
         val r = if (sb != null) JSONObject().put("nuve", sb.getJSONObject("nuve")).put("source", sb.optString("source"))
             .put("sourceId", sb.optString("sourceId")).put("attempt", attempt).put("remaining", (total - attempt - 1).coerceAtLeast(0))
         else {
-            val (code, body) = httpGet(apiUrl("play") + q)
+            val tA = SystemClock.elapsedRealtime()
+            val (code, body) = try { httpGet(apiUrl("play") + q) } finally { tApiMs += SystemClock.elapsedRealtime() - tA }
+            if (!fromPrep) tVia = "api"
             val j = JSONObject(body)
             if (code != 200) throw ApiError(code, j.optJSONObject("error")?.optString("code"), j.optJSONObject("error")?.optString("message") ?: "Error $code")
             j.optJSONArray("standby")?.let { a -> for (i in 0 until a.length()) a.optJSONObject(i)?.let { e -> if (e.optJSONObject("nuve") != null) standby[e.optInt("attempt")] = e } }
@@ -874,6 +885,11 @@ class PlayerActivity : ComponentActivity() {
     // Gana la de más arriba que esté lista, pero pasados RACE_GRACE_MS gana la primera que esté lista. Lo que termina de
     // fondo queda guardado (`runs`): si la elegida falla, la siguiente sale al instante, sin volver a la API.
     private fun runRace(r: JSONObject, race: org.json.JSONArray): Link? {
+        val tR = SystemClock.elapsedRealtime()
+        try { return runRaceInner(r, race) } finally { tRaceMs += SystemClock.elapsedRealtime() - tR }
+    }
+
+    private fun runRaceInner(r: JSONObject, race: org.json.JSONArray): Link? {
         extractFailed = false
         nuveMiss = false; nuveLimited = false; torrentAlone = false
         val gen = ++raceGen
@@ -1044,6 +1060,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun play(l: Link) {
         link = l
+        tLinks++
+        if (tLinkMs < 0) tLinkMs = TimingReport.since(tOpen)
         if (l.player != null) scoutVideoapi(l) // 1.9.193: mide sus otros servidores mientras se ve (sin hacer esperar)
         source = pendingSource
         pendingSource = null
@@ -1177,6 +1195,7 @@ class PlayerActivity : ComponentActivity() {
                         link?.nuve?.let { Nuve.recovered(prefs, it) }
                         // Al empezar a verse: de qué fuente sale (una vez por enlace; no en los canales en vivo)
                         if (!sourceShown) {
+                            timing(true, null)
                             sourceShown = true; source?.takeIf { showSources }?.let { toast("Fuente: $it") }
                             // Se recuerda la fuente que funcionó: la próxima vez de este título va directo a ella
                             if (!req.optBoolean("live")) SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId)
@@ -1891,9 +1910,34 @@ class PlayerActivity : ComponentActivity() {
     // 1.9.211 (pedido del usuario 18-11: «como Netflix», demo «Error A»): pantalla de error con el fondo y el logo del
     // título, Reintentar y Volver (ErrorScreen). Nunca nombra ni insinúa fuentes: el detalle técnico solo en modo prueba
     // con «Mostrar fuentes y servidores». En vivo sigue el aviso simple de siempre
+    // ---------- Reporte de tiempos (1.9.253, pedido del usuario: «cuánto se demora en reproducir cada título») ----------
+    // Una vez por título/episodio: cuánto tardó desde Reproducir hasta verse (o hasta fallar / salir), de dónde salió el
+    // enlace y cuánto se fue en cada paso. En vivo no (eso lo anota la pantalla de En vivo)
+    private fun timing(ok: Boolean, why: String?) {
+        if (tDone || req.optBoolean("live")) return
+        tDone = true
+        val lk = link
+        val tipo = when { lk == null -> null; lk.torrent != null -> "torrent"; lk.nuve != null -> "nuve"; lk.player != null -> "videoapi"; lk.hls -> "hls"; else -> "archivo" }
+        val ev = JSONObject().put("ok", ok).put("ms", TimingReport.since(tOpen))
+            .put("titulo", req.optString("title").take(80)).put("id", itemKey())
+            .put("via", tVia).put("api", tApiMs).put("carrera", tRaceMs).put("enlace", tLinkMs)
+            .put("imagen", if (ok && tLinkMs >= 0) TimingReport.since(tOpen) - tLinkMs else JSONObject.NULL)
+            .put("fuente", (if (ok) source else source ?: pendingSource) ?: JSONObject.NULL).put("enlaces", tLinks)
+            .put("continuar", position > 3000)
+        tipo?.let { ev.put("tipo", it) }
+        lk?.url?.let { u -> runCatching { android.net.Uri.parse(u).host }.getOrNull()?.let { ev.put("host", it) } }
+        why?.let { ev.put("motivo", it) }
+        TimingReport.add(this, "reproducir", ev)
+    }
+
+    private fun timingReset() {
+        tOpen = SystemClock.elapsedRealtime(); tVia = "api"; tApiMs = 0; tRaceMs = 0; tLinkMs = -1; tLinks = 0; tDone = false
+    }
+
     private fun fail(message: String) {
         hideArt()
         failed = true
+        timing(false, "error")
         if (req.optBoolean("live")) {
             showStatus(nmError?.takeIf { showSources }?.let { "$message\n\n($it)" } ?: message, logo = false)
             spinner.visibility = View.GONE
@@ -2332,6 +2376,7 @@ class PlayerActivity : ComponentActivity() {
         attempt = 0
         alternatives = 0
         sessionItem = null // otro episodio: memoria de fuentes y carrera de nuevo
+        timingReset()
         knownSources.clear(); forcedSource = null
         prepTried = false; fromPrep = false; nextPrepped = false
         tried.clear(); runs.clear(); total = 0
@@ -2673,6 +2718,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         stallEnd(true); StallReport.flush(this) // lo pendiente del reporte de trabadas (1.9.241)
+        if (isFinishing) { timing(false, "salió antes de empezar"); TimingReport.flush(this) } // 1.9.253
         val p = player ?: return
         val dur = p.duration.takeIf { it > 0 } ?: 0L
         val pos = if (p.playbackState == Player.STATE_ENDED && dur > 0) dur else p.currentPosition.takeIf { it > 0 } ?: position

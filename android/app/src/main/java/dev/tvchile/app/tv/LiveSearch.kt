@@ -79,7 +79,12 @@ object LiveSearch {
     /** Busca y llama a [update] (en el hilo principal) UNA vez, con todos los resultados juntos. */
     suspend fun search(ctx: Context, q: String, update: (List<Api.Item>, Boolean) -> Unit) {
         val key = norm(q) // 1.9.241: «Élite» y «Elite» son la misma búsqueda (y lo guardado vale para las dos)
-        lock.withLock { cache[key] }?.takeIf { System.currentTimeMillis() - it.at < CACHE_MS }?.let { update(it.items, true); return }
+        val tS = android.os.SystemClock.elapsedRealtime() // 1.9.253: reporte de tiempos (TimingReport)
+        lock.withLock { cache[key] }?.takeIf { System.currentTimeMillis() - it.at < CACHE_MS }?.let {
+            update(it.items, true)
+            dev.tvchile.app.TimingReport.add(ctx, "busqueda", org.json.JSONObject().put("q", q.take(60)).put("ms", 0).put("primero", 0).put("n", it.items.size).put("origen", "guardada"))
+            return
+        }
         val app = ctx.applicationContext
         val m = Mutex()
         var apiItems: List<Api.Item> = emptyList()
@@ -132,12 +137,14 @@ object LiveSearch {
         // (6 o más) o si ya está lo buscado (un nombre igual o que empieza igual); lo que falte se suma UNA vez al final.
         // Antes se esperaba siempre a la más lenta (hasta 2,5 s) aunque la API ya hubiera traído todo
         var early: List<String>? = null
+        var earlyMs = -1L
         withTimeoutOrNull(EARLY_MS) { all.join() }
         if (all.isActive) {
             val now = m.withLock { merged() }
             if (now.size >= EARLY_MIN || now.any { score(it.title, q) <= 1 }) {
                 early = now.map { it.id }
                 withContext(Dispatchers.Main) { update(now, false) }
+                earlyMs = android.os.SystemClock.elapsedRealtime() - tS
             }
             withTimeoutOrNull(TOTAL_MS - EARLY_MS) { all.join() }
         }
@@ -147,6 +154,11 @@ object LiveSearch {
         val list = m.withLock { merged() }
         SearchKit.learn(app, list) // 1.9.243: queda en el equipo para salir al instante la próxima vez
         if (list.map { it.id } != early || all.isCompleted) withContext(Dispatchers.Main) { update(list, all.isCompleted) }
+        // 1.9.253: cuánto tardó (lo primero a la vista y todo) y qué parte faltaba al tope
+        val doneMs = android.os.SystemClock.elapsedRealtime() - tS
+        dev.tvchile.app.TimingReport.add(app, "busqueda", org.json.JSONObject().put("q", q.take(60)).put("ms", doneMs)
+            .put("primero", if (earlyMs >= 0) earlyMs else doneMs).put("n", list.size).put("origen", "internet")
+            .put("faltaba", listOf("api" to api, "gnula" to parts[0], "netmirror" to parts[1]).filter { it.second.isActive }.joinToString(",") { it.first }))
         lock.withLock { cache[key] = Cached(System.currentTimeMillis(), list) }
         // Si algo llega después del tope, se suma una sola vez más (antes se perdía hasta la próxima búsqueda: así no
         // aparecía VisionQuest en una TV más lenta)

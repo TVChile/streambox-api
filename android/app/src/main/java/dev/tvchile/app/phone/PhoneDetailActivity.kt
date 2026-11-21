@@ -58,7 +58,7 @@ class PhoneDetailActivity : ComponentActivity() {
         // 1.9.246 (pedido del usuario: «que abra rápido» y «que no cambie de fondo»): con la ficha ya en memoria se arma
         // todo en el mismo cuadro; si no, el fondo de Cinemeta empieza ya, salvo que la ficha guardada diga que fue
         // cambiado a mano (antes salía el de Cinemeta y después se cambiaba)
-        Api.detailsCached(type, id)?.let { d -> detail = d; bind() } ?: CatalogUi.backdropOf(id)?.let { showBackdrop(it) }
+        Api.detailsCached(type, id)?.let { d -> tOrigen = "guardada"; detail = d; bind() } ?: CatalogUi.backdropOf(id)?.let { showBackdrop(it) }
         lifecycleScope.launch {
             Api.ensureConfig(this@PhoneDetailActivity)
             PlayLauncher.prepareQuick(this@PhoneDetailActivity, type, id) // 1.9.189: se prepara ya, sin esperar la ficha
@@ -78,6 +78,30 @@ class PhoneDetailActivity : ComponentActivity() {
         (list.adapter as? Adapter)?.refresh()
     }
 
+
+    // ---------- Reporte de tiempos (1.9.253, pedido del usuario: «cuánto se demora en abrir cada ficha») ----------
+    // Desde que se abre la ficha hasta tener sus datos y hasta ver el fondo; de dónde salieron los datos (memoria/equipo
+    // o internet). Se anota una vez, al tener los dos o al dejar la ficha
+    private val tOpen = android.os.SystemClock.elapsedRealtime()
+    private var tData = -1L
+    private var tBack = -1L
+    private var tOrigen = "internet"
+    private var tDone = false
+    private fun fichaTiming(force: Boolean = false) {
+        if (tDone || (!force && (tData < 0 || tBack < 0))) return
+        if (tData < 0 && tBack < 0) return
+        tDone = true
+        val ev = org.json.JSONObject().put("datos", tData).put("fondo", tBack).put("origen", tOrigen)
+            .put("id", intent.getStringExtra("id")).put("titulo", if (::detail.isInitialized) detail.title.take(80) else "")
+            .put("pantalla", "celular")
+        dev.tvchile.app.TimingReport.add(this, "ficha", ev)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        fichaTiming(force = true)
+    }
+
     private var backFailed = false
 
     private var shownBack: String? = null
@@ -95,7 +119,10 @@ class PhoneDetailActivity : ComponentActivity() {
                     if (::detail.isInitialized) (detail.backdrop ?: detail.poster)?.takeIf { it != url }?.let { u -> window.decorView.post { showBackdrop(u) } } // 1.9.230: después, no dentro del aviso de Glide (la app se cerraba)
                     return false
                 }
-                override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean) = false
+                override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
+                    if (tBack < 0) { tBack = android.os.SystemClock.elapsedRealtime() - tOpen; window.decorView.post { fichaTiming() } }
+                    return false
+                }
             })
             .into(header.findViewById<ImageView>(R.id.backdrop))
     }
@@ -103,6 +130,7 @@ class PhoneDetailActivity : ComponentActivity() {
     private fun cw(): JSONObject? = ContinueWatching.load(this).firstOrNull { it.optString("id") == detail.id }
 
     private fun bind() {
+        if (tData < 0) { tData = android.os.SystemClock.elapsedRealtime() - tOpen; fichaTiming() }
         findViewById<View>(R.id.loading).visibility = View.GONE
         // 1.9.193: el fondo de la ficha solo si el de Cinemeta no existe o falló (antes se cambiaba de uno a otro)
         if (CatalogUi.backdropOf(detail.id) == null || backFailed) (detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }

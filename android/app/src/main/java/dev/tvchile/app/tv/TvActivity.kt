@@ -248,11 +248,17 @@ class TvActivity : FragmentActivity() {
             Api.ensureConfig(this@TvActivity)
             // Al instante lo guardado en el equipo; lo nuevo lo reemplaza en silencio (solo si cambió)
             val nov0 = Novedades.cached(this@TvActivity) // 1.9.192: novedades del día (Novedades.kt), al instante lo guardado
-            Api.homeCached(this@TvActivity)?.let { home = Novedades.merge(it, nov0); render() }
+            // 1.9.253: reporte de tiempos (cuánto tarda el catálogo en salir: lo guardado y lo de internet)
+            val tC = android.os.SystemClock.elapsedRealtime()
+            var tGuardado = -1L; var tInternet = -1L
+            Api.homeCached(this@TvActivity)?.let { home = Novedades.merge(it, nov0); render(); tGuardado = android.os.SystemClock.elapsedRealtime() - tC }
             if (!Api.homeFresh()) {
                 val fresh = try { Api.home(20, this@TvActivity) } catch (e: Exception) { emptyList() }.let { Novedades.merge(it, nov0) }
                 if (fresh.isNotEmpty() && fresh != home) { home = fresh; render() }
+                tInternet = android.os.SystemClock.elapsedRealtime() - tC
             }
+            dev.tvchile.app.TimingReport.add(this@TvActivity, "catalogo", org.json.JSONObject().put("guardado", tGuardado).put("internet", tInternet)
+                .put("filas", home.size).put("pantalla", "tv"))
             // Las novedades se renuevan como mucho cada 1 h; solo se redibuja si cambiaron
             Novedades.refresh(this@TvActivity)?.takeIf { it != nov0 && home.isNotEmpty() }?.let { home = Novedades.merge(home, it); render() }
             if (home.isEmpty()) {

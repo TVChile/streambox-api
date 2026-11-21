@@ -225,8 +225,25 @@ async function route(req, c) {
     // Los cierres de la app (1.9.229) van en su propia lista: así los avisos de búsqueda no los empujan fuera
     const crash = q.get('src') === 'cierre';
     if (q.get('list') === '1') {
-      const [items, crashes, stalls] = await Promise.all(['diag:app', 'diag:cierre', 'diag:pegada'].map((k) => c.cache.get(k).then((r) => r?.value || []).catch(() => [])));
-      return json({ items, crashes, stalls });
+      const [items, crashes, stalls, tiempos] = await Promise.all(['diag:app', 'diag:cierre', 'diag:pegada', 'diag:tiempos'].map((k) => c.cache.get(k).then((r) => r?.value || []).catch(() => [])));
+      return json({ resumen: timingSummary(tiempos), tiempos, items, crashes, stalls });
+    }
+    // Tiempos de la app (1.9.253, pedido del usuario: «reportes de todo: cuánto se demora en abrir cada ficha, en
+    // reproducir cada título…»): la app manda los suyos juntos (como mucho 1 envío cada 3 min por equipo); se guardan
+    // los últimos 500, 14 días (1 lectura y 1 escritura por envío). ?list=1 trae además un resumen por tipo
+    if (q.get('src') === 'tiempos') {
+      const body = req.method === 'POST' ? await req.text().catch(() => '') : '';
+      let report = null;
+      try { report = body ? JSON.parse(body.slice(0, 40000)) : null; } catch { report = null; }
+      const evs = Array.isArray(report?.events) ? report.events.slice(0, 60) : [];
+      if (!evs.length) return json({ ok: true });
+      const device = String(report.device || '').slice(0, 80);
+      const v = String(q.get('v') || '').slice(0, 20);
+      const add = evs.filter((e) => e && typeof e === 'object' && typeof e.k === 'string')
+        .map((e) => ({ ...e, at: new Date(Number(e.t) || Date.now()).toISOString(), t: undefined, device, v, ...(report.weak ? { weak: true } : {}) }));
+      const cur = (await c.cache.get('diag:tiempos').catch(() => null))?.value || [];
+      await c.cache.set('diag:tiempos', [...add.reverse(), ...cur].slice(0, 500), 14 * 24 * 3600 * 1000);
+      return json({ ok: true });
     }
     // Trabadas viendo una película o serie (app 1.9.241, pedido del usuario: «saber por qué se pegan tanto»): cada
     // envío trae varias juntas (la app manda como mucho 1 por minuto); se guardan los últimos 100 envíos, 14 días
@@ -560,3 +577,25 @@ export default {
     }
   },
 };
+
+// Resumen de los tiempos de la app (1.9.253): por tipo, cuántos, la mediana y el 90 % (lo que tardan casi todos), y
+// en «reproducir» lo mismo por fuente y por de dónde salió el enlace. Se calcula al pedir la lista (0 escrituras)
+function timingSummary(list) {
+  const pct = (a, p) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))]; };
+  const stats = (evs, field = 'ms') => {
+    const ms = evs.map((e) => Number(e[field])).filter((n) => Number.isFinite(n) && n >= 0);
+    return { n: evs.length, mediana: pct(ms, 0.5), p90: pct(ms, 0.9), max: ms.length ? Math.max(...ms) : null };
+  };
+  const by = (evs, key) => Object.fromEntries(Object.entries(evs.reduce((m, e) => { const k = String(e[key] ?? '?'); (m[k] ||= []).push(e); return m; }, {})).map(([k, a]) => [k, stats(a)]));
+  const kind = (k) => list.filter((e) => e.k === k);
+  const play = kind('reproducir');
+  const ok = play.filter((e) => e.ok);
+  return {
+    reproducir: { ...stats(ok), fallidos: play.length - ok.length, porFuente: by(ok, 'fuente'), porVia: by(ok, 'via'), api: stats(ok, 'api'), carrera: stats(ok, 'carrera'), imagen: stats(ok, 'imagen') },
+    ficha: { datos: stats(kind('ficha'), 'datos'), fondo: stats(kind('ficha'), 'fondo') },
+    busqueda: { primero: stats(kind('busqueda'), 'primero'), todo: stats(kind('busqueda')) },
+    canal: { ...stats(kind('canal')), porComo: by(kind('canal'), 'como'), alAbrir: stats(kind('canal').filter((e) => e.desdeAbrir != null), 'desdeAbrir') },
+    catalogo: { guardado: stats(kind('catalogo').filter((e) => e.guardado >= 0), 'guardado'), internet: stats(kind('catalogo').filter((e) => e.internet >= 0), 'internet') },
+  };
+}
+
