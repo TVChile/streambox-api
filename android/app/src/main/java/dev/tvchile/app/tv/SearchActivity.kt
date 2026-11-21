@@ -313,7 +313,7 @@ class SearchActivity : FragmentActivity() {
     }
 
     private fun updateCompletions(q: String) {
-        fillList("Sugerencias", SearchKit.completions(lastItems, q, LIST_MAX), { pick(it) })
+        fillList("Sugerencias", SearchKit.completions(lastItems, q, LIST_MAX), { pick(it) }, icon = R.drawable.ic_tv_search) // 1.9.245: con la lupa (pedido del usuario)
     }
 
     // Fila de categorías arriba de las sugerencias (sin escribir): un toque las busca
