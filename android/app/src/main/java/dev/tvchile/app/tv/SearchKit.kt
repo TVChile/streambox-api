@@ -58,7 +58,9 @@ object SearchKit {
     }
 
     /** Lo que ya está en el equipo y se parece a lo escrito, lo más parecido primero (máx. [max]). */
-    suspend fun local(ctx: Context, q: String, max: Int = 24): List<Api.Item> {
+    suspend fun local(ctx: Context, q: String, max: Int = 24): List<Api.Item> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { localNow(ctx, q, max) }
+
+    private suspend fun localNow(ctx: Context, q: String, max: Int): List<Api.Item> {
         if (LiveSearch.norm(q).length < 2) return emptyList()
         val pool = LinkedHashMap<String, Api.Item>()
         runCatching {
@@ -69,8 +71,52 @@ object SearchKit {
         }
         runCatching { MyList.load(ctx).forEach { if (it.id !in pool) pool[it.id] = it } }
         Api.homeCached(ctx).orEmpty().forEach { r -> r.items.forEach { if (it.id !in pool) pool[it.id] = it } }
+        seen(ctx).forEach { if (it.id !in pool) pool[it.id] = it }
         return pool.values.filter { it.title.isNotBlank() && matches(it.title, q) }
             .withIndex().sortedWith(compareBy({ LiveSearch.score(it.value.title, q) }, { it.index })).map { it.value }.take(max)
+    }
+
+    // 1.9.243 (pedido del usuario: «arregla full la rapidez»): lo que trajeron búsquedas anteriores queda en el equipo
+    // (hasta 400 títulos, filesDir/search_seen.json) y sale al instante la próxima vez que se escribe algo parecido,
+    // aunque se haya cerrado la app. 0 peticiones.
+    private const val SEEN_MAX = 400
+    private var seenMem: LinkedHashMap<String, Api.Item>? = null
+    private fun seenFile(ctx: Context) = java.io.File(ctx.filesDir, "search_seen.json")
+
+    @Synchronized private fun seen(ctx: Context): List<Api.Item> {
+        val m = seenMem ?: LinkedHashMap<String, Api.Item>().also { map ->
+            runCatching {
+                val a = JSONArray(seenFile(ctx).takeIf { it.exists() }?.readText() ?: "[]")
+                for (i in 0 until a.length()) a.optJSONObject(i)?.let { o ->
+                    val id = o.optString("id"); if (id.isNotEmpty()) map[id] = Api.Item(id, o.optString("type", "movie"), o.optString("title"),
+                        o.optInt("year").takeIf { it > 0 }, o.optString("poster").ifEmpty { null }, o.optBoolean("pe"))
+                }
+            }
+            seenMem = map
+        }
+        return m.values.toList()
+    }
+
+    /** Guarda los resultados de una búsqueda (solo los ya identificados), lo más nuevo al final. */
+    fun learn(ctx: Context, items: List<Api.Item>) {
+        val fresh = items.filter { !it.id.startsWith("?") && it.title.isNotBlank() }
+        if (fresh.isEmpty()) return
+        val app = ctx.applicationContext
+        Thread({
+            runCatching {
+                synchronized(this) {
+                    seen(app)
+                    val m = seenMem!!
+                    var changed = false
+                    fresh.forEach { if (m[it.id] != it) { m.remove(it.id); m[it.id] = it; changed = true } }
+                    while (m.size > SEEN_MAX) { m.remove(m.keys.first()); changed = true }
+                    if (!changed) return@runCatching
+                    val a = JSONArray()
+                    m.values.forEach { a.put(org.json.JSONObject().put("id", it.id).put("type", it.type).put("title", it.title).put("year", it.year ?: 0).put("poster", it.poster ?: "").put("pe", it.posterEdited)) }
+                    val f = seenFile(app); val tmp = java.io.File(f.path + ".tmp"); tmp.writeText(a.toString()); tmp.renameTo(f)
+                }
+            }
+        }, "busquedas").apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
     /** Nombres para completar lo escrito: los de los primeros resultados que empiezan como lo escrito, sin repetir. */

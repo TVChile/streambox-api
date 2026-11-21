@@ -45,4 +45,13 @@ class SearchKitTest {
         assertEquals(listOf("Toy Story", "Toy Story 2", "El gran Toy"), SearchKit.completions(items, "toy"))
         assertTrue(SearchKit.completions(items, "toy story").none { LiveSearch.norm(it) == "toy story" }) // lo ya escrito no se sugiere
     }
+
+    // 1.9.243: lo que trajo una búsqueda anterior sale al instante la próxima vez (guardado en el equipo)
+    @Test fun loBuscadoAntesSaleAlInstante() {
+        SearchKit.learn(ctx, listOf(Api.Item("tt0001", "series", "Robotech", 1985, null), Api.Item("?robots-2005", "movie", "Robots", 2005, null)))
+        val until = System.currentTimeMillis() + 3000
+        var got: List<Api.Item> = emptyList()
+        while (System.currentTimeMillis() < until && got.isEmpty()) { Thread.sleep(50); got = kotlinx.coroutines.runBlocking { SearchKit.local(ctx, "robo") } }
+        assertEquals(listOf("tt0001"), got.map { it.id }) // lo sin identificar («?…») no se guarda
+    }
 }

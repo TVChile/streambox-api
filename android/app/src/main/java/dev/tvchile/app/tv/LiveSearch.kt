@@ -72,6 +72,8 @@ object LiveSearch {
     // y luego carga un montón más; me gustaría que todos se carguen a la vez»). Casi siempre todo llega antes (~1–1,5 s);
     // lo que llegue después del tope queda guardado para la próxima búsqueda igual, sin mover la lista que se ve
     private const val TOTAL_MS = 2500L
+    private const val EARLY_MS = 900L
+    private const val EARLY_MIN = 6
     private val bg = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
 
     /** Busca y llama a [update] (en el hilo principal) UNA vez, con todos los resultados juntos. */
@@ -126,18 +128,32 @@ object LiveSearch {
             }
         }
         val all = bg.launch { api.join(); parts.forEach { it.join() } }
-        withTimeoutOrNull(TOTAL_MS) { all.join() }
+        // 1.9.243 (pedido del usuario: «arregla full la rapidez»): a los 0,9 s se muestra lo que ya llegó si es bastante
+        // (6 o más) o si ya está lo buscado (un nombre igual o que empieza igual); lo que falte se suma UNA vez al final.
+        // Antes se esperaba siempre a la más lenta (hasta 2,5 s) aunque la API ya hubiera traído todo
+        var early: List<String>? = null
+        withTimeoutOrNull(EARLY_MS) { all.join() }
+        if (all.isActive) {
+            val now = m.withLock { merged() }
+            if (now.size >= EARLY_MIN || now.any { score(it.title, q) <= 1 }) {
+                early = now.map { it.id }
+                withContext(Dispatchers.Main) { update(now, false) }
+            }
+            withTimeoutOrNull(TOTAL_MS - EARLY_MS) { all.join() }
+        }
         // Diagnóstico (solo si algo falló o tardó): se ve en /v1/diag?list=1
         if (all.isActive) diag(app, "busqueda", "«$q»: a los ${android.os.SystemClock.elapsedRealtime() - t0} ms faltaba " +
             listOf("api" to api, "gnula" to parts[0], "netmirror" to parts[1]).filter { it.second.isActive }.joinToString { it.first })
         val list = m.withLock { merged() }
-        withContext(Dispatchers.Main) { update(list, all.isCompleted) }
+        SearchKit.learn(app, list) // 1.9.243: queda en el equipo para salir al instante la próxima vez
+        if (list.map { it.id } != early || all.isCompleted) withContext(Dispatchers.Main) { update(list, all.isCompleted) }
         lock.withLock { cache[key] = Cached(System.currentTimeMillis(), list) }
         // Si algo llega después del tope, se suma una sola vez más (antes se perdía hasta la próxima búsqueda: así no
         // aparecía VisionQuest en una TV más lenta)
         if (all.isActive) {
             all.join()
             val late = m.withLock { merged() }
+            SearchKit.learn(app, late)
             lock.withLock { cache[key] = Cached(System.currentTimeMillis(), late) }
             if (late.map { it.id } != list.map { it.id }) withContext(Dispatchers.Main) { update(late, true) }
         }
@@ -261,7 +277,7 @@ object LiveSearch {
 
     // /v1/search?stream=1: una línea JSON por parte (la 1.ª, lo del índice, al instante)
     private fun streamApi(q: String, onPart: (List<Api.Item>) -> Unit) {
-        val c = URL(Api.base().trimEnd('/') + "/v1/search?q=${enc(q)}&limit=40&stream=1&wait=1500&key=" + enc(Api.key())).openConnection() as HttpURLConnection
+        val c = URL(Api.base().trimEnd('/') + "/v1/search?q=${enc(q)}&limit=40&stream=1&wait=900&key=" + enc(Api.key())).openConnection() as HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 12000
         c.setRequestProperty("Accept", "application/x-ndjson")
         if (c.responseCode !in 200..299) { c.inputStream.close(); return }

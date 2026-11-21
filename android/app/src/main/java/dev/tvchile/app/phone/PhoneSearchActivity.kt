@@ -147,7 +147,7 @@ class PhoneSearchActivity : ComponentActivity() {
             show(now.map { searchCard(it) })
             hint.text = "Buscando «$q»…"
             fix.visibility = View.GONE
-            delay(250)
+            delay(150) // 1.9.243: antes 250 ms
             Api.ensureConfig(this@PhoneSearchActivity)
             // 1.9.192: API + fuentes a la vez (LiveSearch); 1.9.242: lo del equipo que la búsqueda no trajo, al final
             LiveSearch.search(this@PhoneSearchActivity, q) { found, done ->

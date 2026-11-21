@@ -290,7 +290,7 @@ class SearchActivity : FragmentActivity() {
             hint.text = "Buscando «$q»…"
             fix.visibility = View.GONE
             updateCompletions(q)
-            delay(250)
+            delay(150) // 1.9.243: antes 250 ms
             Api.ensureConfig(this@SearchActivity)
             // 1.9.192: API + fuentes a la vez (LiveSearch); 1.9.242: lo del equipo que la búsqueda no trajo, al final
             LiveSearch.search(this@SearchActivity, q) { found, done ->
