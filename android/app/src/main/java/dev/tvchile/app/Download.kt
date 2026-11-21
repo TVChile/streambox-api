@@ -90,8 +90,8 @@ class DownloadService : Service() {
                 } catch (e: Cancelled) {
                     toast("Descarga cancelada")
                 } catch (e: Exception) {
-                    toast("No se pudo descargar: ${e.message}")
-                    note("No se pudo descargar ${job.label}: ${e.message}", 0, false, ongoing = false)
+                    toast("No se pudo descargar: ${why(e)}")
+                    note("No se pudo descargar ${job.label}: ${why(e)}", 0, false, ongoing = false)
                 } finally {
                     active = null
                 }
@@ -138,9 +138,12 @@ class DownloadService : Service() {
     // Una sola conexión, con reanudación por Range si el archivo ya tenía algo (cortes de red)
     private fun downloadDirect(job: DownloadJob, tmp: File): String {
         var ext = extOfUrl(job.url)
-        for (tries in 0..3) {
+        var tries = 0
+        var lastHave = -1L
+        while (true) {
             checkCancel()
             var have = if (tmp.exists()) tmp.length() else 0L
+            if (have > lastHave) { if (lastHave >= 0) tries = 0; lastHave = have } // avanzó: los intentos vuelven a cero
             val c = open(job.url, job.headers, job.ua, if (have > 0) have else null)
             try {
                 val code = c.responseCode
@@ -175,13 +178,12 @@ class DownloadService : Service() {
             } catch (e: Cancelled) {
                 throw e
             } catch (e: IOException) {
-                if (e.message?.contains("venció") == true || tries >= 3) throw e
-                sleep(2000L * (tries + 1)) // corte de red: se reintenta y se reanuda
+                if (e.message?.contains("venció") == true || tries >= TRIES) throw e
+                pause(tries++) // corte de red o servidor que dejó de responder: se reintenta y se reanuda
             } finally {
                 c.disconnect()
             }
         }
-        return ext.ifEmpty { ".mp4" }
     }
 
     // ---------- HLS (m3u8): junta los trozos en un solo archivo ----------
@@ -372,8 +374,8 @@ class DownloadService : Service() {
     // ---------- HTTP y utilidades ----------
     private fun open(urlStr: String, headers: Map<String, String>, ua: String, rangeFrom: Long?): HttpURLConnection {
         val c = URL(urlStr).openConnection() as HttpURLConnection
-        c.connectTimeout = 20000
-        c.readTimeout = 30000
+        c.connectTimeout = 15000
+        c.readTimeout = 20000
         c.instanceFollowRedirects = true
         c.setRequestProperty("User-Agent", ua)
         headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
@@ -382,22 +384,22 @@ class DownloadService : Service() {
     }
 
     private fun getBytes(urlStr: String, job: DownloadJob): ByteArray {
-        for (tries in 0..3) {
+        for (tries in 0..TRIES) {
             checkCancel()
             val c = open(urlStr, job.headers, job.ua, null)
             try {
                 val code = c.responseCode
                 if (code in 200..299) return c.inputStream.use { it.readBytes() }
                 if (code == 403 || code == 401) throw IOException("el enlace venció, vuelve a tocar Descargar")
-                if (tries >= 3) throw IOException("HTTP $code")
+                if (tries >= TRIES) throw IOException("HTTP $code")
             } catch (e: Cancelled) {
                 throw e
             } catch (e: IOException) {
-                if (e.message?.contains("venció") == true || tries >= 3) throw e
+                if (e.message?.contains("venció") == true || tries >= TRIES) throw e
             } finally {
                 c.disconnect()
             }
-            sleep(1500L * (tries + 1))
+            pause(tries)
         }
         throw IOException("no respondió")
     }
@@ -449,6 +451,32 @@ class DownloadService : Service() {
     private class Cancelled : Exception()
     private fun checkCancel() { if (cancelActive) throw Cancelled() }
     private fun sleep(ms: Long) { try { Thread.sleep(ms) } catch (e: InterruptedException) {} }
+
+    // 21-11 (el usuario: «No se pudo descargar Los Simpson… timeout»): antes 4 intentos en ~20 s y se perdía todo lo
+    // bajado. Ahora hasta 12 intentos por trozo con espera creciente (2 s → 30 s, ~5 min en total) y, si no hay internet,
+    // se espera a que vuelva (hasta 10 min) sin gastar intentos
+    private val TRIES = 12
+
+    private fun pause(tries: Int) {
+        val until = System.currentTimeMillis() + 10 * 60_000L
+        while (!online() && System.currentTimeMillis() < until) { checkCancel(); sleep(2000) }
+        val wait = minOf(30_000L, 2000L * (tries + 1))
+        var waited = 0L
+        while (waited < wait) { checkCancel(); sleep(500); waited += 500 }
+    }
+
+    private fun online(): Boolean = runCatching {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(true)
+
+    /** El error en palabras simples (antes salía «timeout» en inglés). */
+    private fun why(e: Exception): String = when (e) {
+        is java.net.SocketTimeoutException -> "el servidor del video dejó de responder. Prueba de nuevo en un rato"
+        is java.net.UnknownHostException, is java.net.ConnectException -> "no hay conexión con el servidor del video"
+        is javax.net.ssl.SSLException -> "falló la conexión segura con el servidor del video"
+        else -> e.message?.takeIf { it.isNotBlank() } ?: "error desconocido"
+    }
     private fun toast(msg: String) = ui.post { Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show() }
 
     // ---------- Notificación ----------
