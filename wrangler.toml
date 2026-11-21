@@ -122,6 +122,8 @@ GNULA_ENABLED = "1"
 # LaMovie (lamovie.js, 15-11, pedido del usuario): trae torrents «Latino/Inglés Dual 1080p» por título.
 # Solo en la app de Android (lm=1): la app saca el magnet desde la casa y lo reproduce con Peerflix. "0" la apaga.
 LAMOVIE_ENABLED = "1"
+# MovieDays (moviedays.js, 21-11): MP4 latino de CineLink por su API con la clave del usuario (guardada cifrada en D1)
+MOVIEDAYS_ENABLED = "1"
 LAMOVIE_URL = "https://lamovie.org"
 GNULA_URL = "https://ww3.gnulahd.nu"
 # Catálogo de Nuve+ guardado en D1 (17-11, pedido del usuario: «descarga el catálogo de Nuve y guárdalo en D1»):

@@ -8,6 +8,7 @@ import { TONPLAYER_ID, tonplayerCandidate } from './tonplayer.js';
 import { VIDRIFT_ID, vidriftCandidate } from './vidrift.js';
 import { GNULA_ID, gnulaCandidate } from './gnula.js';
 import { LAMOVIE_ID, lamovieCandidate } from './lamovie.js';
+import { MOVIEDAYS_ID, moviedaysCandidates } from './moviedays.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
 import { NUVE_ID, nuveCandidate } from './nuve.js';
@@ -190,7 +191,7 @@ async function keepLink(c, s, check, titleKey) {
     }
     return;
   }
-  if (!check.ok || !free(c, s) || s.stream.behaviorHints?.proxyHeaders || !permanentUrl(check.finalUrl, s.src.baseUrl)) return;
+  if (!check.ok || s.noSave || !free(c, s) || s.stream.behaviorHints?.proxyHeaders || !permanentUrl(check.finalUrl, s.src.baseUrl)) return;
   await saveLink(c, titleKey, check.finalUrl, s.pool.id, s);
 }
 
@@ -522,6 +523,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
+    // MovieDays (moviedays.js, 21-11): MP4 latino de CineLink, comprobable desde aquí. A la vez que lo demás, tope 3 s
+    const mdPromise = round === 0 && !disabled?.has(MOVIEDAYS_ID)
+      ? Promise.race([moviedaysCandidates(c, type, id, { priority: pools.length }).catch(() => []), new Promise((r) => setTimeout(() => r([]), 3000))])
+      : null;
     // Peerflix se pide a la vez que lo demás (no suma espera al play)
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
     const [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
@@ -550,9 +555,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     await attachChecks(c, mine);
     // Peerflix (peerflix.js): torrents latinos que reproduce la app de Android (pf=1). La lista la pide la API (21-11)
     const pfItems = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? await pfPromise : [];
+    const mdItems = mdPromise ? await timed('moviedays', mdPromise) : [];
+    await attachChecks(c, mdItems);
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
     const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...mdItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)

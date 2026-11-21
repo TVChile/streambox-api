@@ -22,6 +22,7 @@ import { describe, permanentUrl, saveLink } from './streams.js';
 import { videoapiHas } from './videoapi.js';
 import { netmirrorCheck } from './netmirror.js';
 import { mifuenteCheck } from './mifuente.js';
+import { moviedaysCheck } from './moviedays.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
@@ -248,10 +249,15 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   if (index >= 0) return 1;
   // NetMirror (solo con audio latino) solo si ninguna otra lo confirmó: así no gasta subpeticiones en lo que ya
   // se sabe reproducible (2, o 4-6 la 1.ª vez)
+  // MovieDays (21-11): MP4 latino que la API puede comprobar sola; también solo si nadie más lo confirmó (1 subpetición
+  // a su API cada 12 h por título + 2 del reproductor + 1 byte)
+  const md = await moviedaysCheck(c, type, id).catch(() => null);
+  if (md === 1) return 1;
+  if (md === null) why.push('moviedays: no se sabe');
   const nm = await netmirrorCheck(c, type, id);
   if (nm === 1) return 1;
   if (nm === null) why.push('netmirror: no se sabe');
-  return nm === null || checks.some((x) => x.value === null) ? null : 0;
+  return nm === null || md === null || checks.some((x) => x.value === null) ? null : 0;
 }
 
 // Verifica hasta BATCH títulos en esta invocación y guarda el resultado
