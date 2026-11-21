@@ -564,7 +564,7 @@ async function buildDetails(c, type, id) {
   // Para no demorar la ficha, la primera vez se elige de fondo y se pone en la ficha guardada al terminar
   const logoCands = details.logos?.length ? details.logos : [details.logo];
   const lp = await savedLogo(c, id, logoCands);
-  if (lp) { details.logo = lp.url; if (lp.dark) details.logoDark = true; }
+  if (lp) { details.logo = lp.url; details.logoPicked = true; if (lp.dark) details.logoDark = true; }
   else if (details.logo && c.ctx?.waitUntil) c.ctx.waitUntil(pickLogo(c, id, logoCands).then((p) => p && applyLogo(c, type, id, p)).catch(() => {}));
   // Fondo ya elegido por algún equipo (para siempre): todos lo usan sin volver a elegir
   const pick = await c.cache.get(`backpick:${type}:${id}`).catch(() => null);
@@ -576,12 +576,13 @@ const FOREVER = 100 * 365 * 24 * 3600 * 1000;
 
 // El logo elegido de fondo (logotone.js) pasa a la ficha guardada sin esperar a que se rearme. 1 lectura + 1 escritura
 // solo si cambia algo
-async function applyLogo(c, type, id, p) {
+async function applyLogo(c, type, id, p, waitMs = 300) {
   const key = `meta:es5:${type}:${id}`;
-  await new Promise((r) => setTimeout(r, 300)); // la ficha recién armada termina de guardarse
+  if (waitMs) await new Promise((r) => setTimeout(r, waitMs)); // la ficha recién armada termina de guardarse
   const meta = await c.cache.get(key);
   const d = meta?.value;
-  if (!d || (d.logo === p.url && !!d.logoDark === !!p.dark)) return;
+  if (!d || (d.logoPicked && d.logo === p.url && !!d.logoDark === !!p.dark)) return;
+  d.logoPicked = true;
   d.logo = p.url;
   if (p.dark) d.logoDark = true; else delete d.logoDark;
   await c.cache.set(key, d, Math.max(60000, meta.fresh - Date.now()), Math.max(60000, meta.expires - Date.now()));
@@ -608,5 +609,17 @@ export function getDetails(c, type, id) {
   // el logo de la película dibujado y chocaba con el logo que la app pone encima). Cambiar la clave regenera
   // las fichas una vez a medida que se abren; después, SWR cada 6 h.
   // es4 (18-11): + edad, estudio/canal, países, idioma, título original, creadores, estado (misma consulta a TMDB)
-  return c.cache.swr(`meta:es5:${type}:${id}`, c.cfg.metaTtl, build).catch(() => null);
+  return c.cache.swr(`meta:es5:${type}:${id}`, c.cfg.metaTtl, build).then((d) => {
+    // Las fichas guardadas antes del 21-11: el logo se revisa una vez, de fondo (no esperan a rearmarse en 6 h)
+    if (d && d.logo && !d.logoPicked && c.ctx?.waitUntil && !logoBusy.has(id)) {
+      logoBusy.add(id);
+      const cands = d.logos?.length ? d.logos : [d.logo];
+      c.ctx.waitUntil((async () => {
+        const p = (await savedLogo(c, id, cands)) || (await pickLogo(c, id, cands));
+        if (p) await applyLogo(c, type, id, p, 0);
+      })().catch(() => {}).finally(() => logoBusy.delete(id)));
+    }
+    return d;
+  }).catch(() => null);
 }
+const logoBusy = new Set();
