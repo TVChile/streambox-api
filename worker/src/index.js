@@ -7,7 +7,7 @@ import { hasStrongMatch, liveSearch, LIVE_MIN_RESULTS, rankByTitle } from './liv
 import { enrichStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
-import { posterStep } from './posters.js';
+import { posterShapeStep, posterStep } from './posters.js';
 import { autoPlay, prepareLinks, reportSeen } from './streams.js';
 import { resolveItems } from './resolve.js';
 import { nuveCatalogStep, nuveCatalogStatus } from './nuvecat.js';
@@ -488,6 +488,11 @@ export default {
     // esta vuelta (sus llamadas a sí mismo usan el cupo de subpeticiones de la invocación)
     const verified = result.pages ? { skipped: 'indexando' } : await verifyStep(c).catch((err) => ({ error: err.message }));
     if (!verified.skipped) console.log('[verificación]', JSON.stringify(verified));
+    // Carátulas apaisadas o rotas → la oficial vertical (posters.js, 21-11): ≤ 15 subpeticiones a la CDN de imágenes
+    if (!result.pages) {
+      const shape = await posterShapeStep(c, state).catch((err) => ({ error: err.message }));
+      if (!shape.skipped) console.log('[carátulas]', JSON.stringify(shape));
+    }
     if (!result.pages && verified.skipped) {
       // discover.js: títulos populares de Cinemeta que tiene alguna fuente sin límite entran al catálogo.
       // harvest.js: enlaces fijos de a poco, aunque nadie los haya reproducido.

@@ -6,20 +6,15 @@
 // con el descubrimiento y la cosecha. Sin títulos pendientes, 1 lectura (índice parcial) y nada más.
 import { tmdbGet } from './catalog.js';
 
-const POSTERS_PER_RUN = 25; // subpeticiones por vuelta (tope de 50; 20 más quedan para la revisión de forma)
+const POSTERS_PER_RUN = 30; // subpeticiones por vuelta (tope de 50)
 const EVERY_MS = 5 * 60 * 1000;
 
 export async function posterStep(c, state) {
   const p = state.posters ? JSON.parse(state.posters) : {};
   if (Date.now() - (p.at || 0) < EVERY_MS) return { skipped: 'no toca' };
-  // Revisión de forma (21-11): carátulas apaisadas o rotas → la oficial vertical
-  const shape = await shapeStep(c, p).catch((err) => ({ error: err.message }));
-  const { results } = c.cfg.tmdbKey ? await c.db.prepare('SELECT type, id FROM titles WHERE lp = 0 LIMIT ?').bind(POSTERS_PER_RUN).all() : { results: [] };
-  if (!results.length) {
-    if (!shape.moved) return { skipped: 'todos listos' };
-    await c.db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('posters', ?)").bind(JSON.stringify({ ...p, ...shape.st, at: Date.now() })).run();
-    return { forma: { ...shape, st: undefined } };
-  }
+  if (!c.cfg.tmdbKey) return { skipped: 'sin TMDB_API_KEY' };
+  const { results } = await c.db.prepare('SELECT type, id FROM titles WHERE lp = 0 LIMIT ?').bind(POSTERS_PER_RUN).all();
+  if (!results.length) return { skipped: 'todos listos' };
   let changed = 0;
   let failed = 0;
   const stmts = await Promise.all(
@@ -38,9 +33,19 @@ export async function posterStep(c, state) {
   );
   await c.db.batch([
     ...stmts.filter(Boolean),
-    c.db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('posters', ?)").bind(JSON.stringify({ ...p, ...(shape.st || {}), at: Date.now() })),
+    c.db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('posters', ?)").bind(JSON.stringify({ at: Date.now() })),
   ]);
-  return { revisados: results.length, cambiados: changed, sinRespuesta: failed, forma: { ...shape, st: undefined } };
+  return { revisados: results.length, cambiados: changed, sinRespuesta: failed };
+}
+
+// La revisión de forma corre en TODAS las vueltas del cron, por su cuenta (21-11: dentro del turno de pósters casi
+// nunca le tocaba, porque ese turno solo corre cuando la verificación no tiene trabajo). Estado propio: 'postershape'
+export async function posterShapeStep(c, state) {
+  const p = state.postershape ? JSON.parse(state.postershape) : {};
+  const shape = await shapeStep(c, p);
+  if (!shape.moved) return { skipped: 'nada que revisar' };
+  await c.db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('postershape', ?)").bind(JSON.stringify(shape.st)).run();
+  return { revisadas: shape.revisadas, cambiadas: shape.cambiadas };
 }
 
 // ---------- Carátulas con la forma correcta (21-11, pedido del usuario con foto: «La edad dorada» mostraba en el inicio
@@ -52,7 +57,7 @@ export async function posterStep(c, state) {
 // catálogo en orden (rowid) y luego solo los títulos nuevos.
 // Coste: SHAPE_PER_RUN subpeticiones a la CDN de la imagen por vuelta (no a la API de TMDB), lecturas por clave
 // primaria y 1 escritura solo por carátula cambiada; con todo revisado, 1 lectura por vuelta.
-const SHAPE_PER_RUN = 20;
+const SHAPE_PER_RUN = 15; // corre en cada vuelta del cron, junto a las demás tareas: bajo el tope de 50
 const HOME_RECHECK_MS = 6 * 3600 * 1000;
 export const officialPoster = (id) => (/^tt\d+$/.test(id) ? `https://images.metahub.space/poster/medium/${id}/img` : null);
 const isOfficial = (u) => /images\.metahub\.space\/poster\//.test(u || '');
