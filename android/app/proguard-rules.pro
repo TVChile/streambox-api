@@ -21,3 +21,12 @@
 # archivo (antes salía «e1.d» u «o.a» y costaba encontrar la causa). La app se sigue achicando igual
 -keepattributes SourceFile,LineNumberTable
 -keepnames class dev.tvchile.app.** { *; }
+
+# 1.9.260: decodificador de AV1 por software (dav1d). Media3 busca Libgav1VideoRenderer por su nombre (reflexión) y la
+# librería nativa lee campos de VideoDecoderOutputBuffer y llama métodos nativos por su nombre
+-keep class androidx.media3.decoder.av1.Libgav1VideoRenderer { <init>(...); }
+-keepclasseswithmembernames class * { native <methods>; }
+-keep class androidx.media3.decoder.VideoDecoderOutputBuffer { *; }
+-keep class androidx.media3.decoder.av1.Dav1dDecoder { *; }
+-keep class androidx.media3.decoder.DecoderInputBuffer { java.nio.ByteBuffer data; }
+-keep class androidx.media3.decoder.Buffer { void setFlags(int); }

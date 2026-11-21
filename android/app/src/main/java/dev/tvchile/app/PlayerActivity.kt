@@ -659,7 +659,7 @@ class PlayerActivity : ComponentActivity() {
             val v = try {
                 nuveCached = Nuve.cached(nv)
                 nuveInfo = nv
-                Nuve.video(nv, Nuve.Device(maxq, has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1),
+                Nuve.video(nv, Nuve.Device(maxq, has(MimeTypes.VIDEO_H265), av1Ok(),
                     has(MimeTypes.VIDEO_DOLBY_VISION), uhdCodecs().contains("h265")))
             } catch (e: Nuve.NotFound) {
                 // Nuve+ no lo tiene: la cuenta de respaldo tampoco (es el mismo catálogo). Se salta sin pedírselo
@@ -710,7 +710,7 @@ class PlayerActivity : ComponentActivity() {
         r.optJSONObject("peerflix")?.let { pf ->
             extractFailed = false
             val stream = try {
-                val device = Torrent.Device(maxq, has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1))
+                val device = Torrent.Device(maxq, has(MimeTypes.VIDEO_H265), av1Ok())
                 val cands = Torrent.candidates(this, pf, device)
                 ui.post { showStatus("Buscando el video…") }
                 Torrent.open(this, cands, { !isFinishing && !isDestroyed }) { t -> ui.post { showStatus(t) } }
@@ -828,7 +828,7 @@ class PlayerActivity : ComponentActivity() {
         return try {
             nuveCached = Nuve.cached(nv)
             nuveInfo = nv
-            val v = Nuve.video(nv, Nuve.Device(maxq, has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1),
+            val v = Nuve.video(nv, Nuve.Device(maxq, has(MimeTypes.VIDEO_H265), av1Ok(),
                 has(MimeTypes.VIDEO_DOLBY_VISION), uhdCodecs().contains("h265")))
             Link(v.url, v.hls, v.headers, Nuve.UA, nuve = base)
         } catch (x: Nuve.NotFound) {
@@ -858,7 +858,7 @@ class PlayerActivity : ComponentActivity() {
                 val cands = e.optJSONObject("lamovie")?.let { lm ->
                     val m = try { LaMovie.resolve(lm) } catch (x: LaMovie.NotFound) { lmError = x.message; return null }
                     Torrent.candidatesFromMagnet(m.uri, m.title)
-                } ?: Torrent.candidates(this, e.getJSONObject("peerflix"), Torrent.Device(maxQuality(), has(MimeTypes.VIDEO_H265), has(MimeTypes.VIDEO_AV1)))
+                } ?: Torrent.candidates(this, e.getJSONObject("peerflix"), Torrent.Device(maxQuality(), has(MimeTypes.VIDEO_H265), av1Ok()))
                 Torrent.open(this, cands, alive) { t -> if (torrentAlone) ui.post { showStatus(t) } }
             } catch (x: Torrent.NotFound) { return null
             } catch (x: Throwable) { if (alive()) { extractFailed = true; unsure = true }; return null }
@@ -2756,6 +2756,10 @@ class PlayerActivity : ComponentActivity() {
 
     // ---------- Lo que este equipo reproduce (la API elige un enlace compatible) ----------
 
+    // AV1: por hardware o, desde la 1.9.260, por software con dav1d (va dentro de la app; Media3 lo usa solo si el equipo
+    // no tiene uno propio). Así los videos AV1 de Nuve+ se ven también en equipos sin AV1 (el SDMC DECO ENTEL de la casa)
+    private fun av1Ok() = has(MimeTypes.VIDEO_AV1) || runCatching { androidx.media3.decoder.av1.Dav1dLibrary.isAvailable() }.getOrDefault(false)
+
     private fun has(mime: String) = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
         !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
     }
@@ -2773,7 +2777,7 @@ class PlayerActivity : ComponentActivity() {
     private fun codecs(): String = listOfNotNull(
         "h264".takeIf { has(MimeTypes.VIDEO_H264) },
         "h265".takeIf { has(MimeTypes.VIDEO_H265) },
-        "av1".takeIf { has(MimeTypes.VIDEO_AV1) },
+        "av1".takeIf { av1Ok() },
     ).joinToString(",")
 
     // 4K solo en pantallas 4K (TV); si no, 1080p
