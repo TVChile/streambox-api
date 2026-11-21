@@ -287,12 +287,9 @@ class SearchActivity : FragmentActivity() {
         hint.visibility = View.VISIBLE
         job = lifecycleScope.launch {
             // Al instante (0 peticiones): lo que ya está en el equipo y se parece
+            // 21-11 (el usuario: «no me gusta que salgan unos y después otros»): lo del equipo ya no se muestra antes;
+            // la lista anterior queda quieta y se reemplaza UNA vez, con todo junto (lo del equipo que no trajo, al final)
             val local = SearchKit.local(this@SearchActivity, q)
-            // Lo ya mostrado que sigue calzando con lo escrito se queda (no parpadea al agregar una letra)
-            val keep = if (shownHeader) emptyList() else lastItems.filter { SearchKit.matches(it.title, q) }
-            val now = (keep + local).distinctBy { it.id }
-            lastItems = now
-            show(now.map { dev.tvchile.app.phone.searchCard(it) })
             hint.text = "Buscando «$q»…"
             fix.visibility = View.GONE
             updateCompletions(q)
@@ -302,7 +299,7 @@ class SearchActivity : FragmentActivity() {
             LiveSearch.search(this@SearchActivity, q) { found, done ->
                 val all = (found + local).distinctBy { it.id }
                 lastItems = all
-                if (all.isNotEmpty() || done) show(all.map { dev.tvchile.app.phone.searchCard(it) })
+                show(all.map { dev.tvchile.app.phone.searchCard(it) })
                 hint.text = if (all.isEmpty()) (if (done) "Sin resultados para «$q»" else "Buscando «$q»…") else "Resultados para «$q»"
                 val corr = LiveSearch.corrected(q)
                 fix.text = if (corr != null) "Mostrando resultados para «$corr»" else ""

@@ -146,10 +146,8 @@ class PhoneSearchActivity : ComponentActivity() {
         explore.visibility = View.GONE
         job = lifecycleScope.launch {
             // Al instante (0 peticiones): lo que ya está en el equipo y se parece; lo ya mostrado que sigue calzando se queda
+            // 21-11 (el usuario: «no me gusta que salgan unos y después otros»): se reemplaza UNA vez, con todo junto
             val local = SearchKit.local(this@PhoneSearchActivity, q)
-            val now = (lastItems.filter { SearchKit.matches(it.title, q) } + local).distinctBy { it.id }
-            lastItems = now
-            show(now.map { searchCard(it) })
             hint.text = "Buscando «$q»…"
             fix.visibility = View.GONE
             delay(150) // 1.9.243: antes 250 ms
@@ -158,7 +156,7 @@ class PhoneSearchActivity : ComponentActivity() {
             LiveSearch.search(this@PhoneSearchActivity, q) { found, done ->
                 val all = (found + local).distinctBy { it.id }
                 lastItems = all
-                if (all.isNotEmpty() || done) show(all.map { searchCard(it) })
+                show(all.map { searchCard(it) })
                 hint.text = if (all.isEmpty()) (if (done) "Sin resultados para «$q»" else "Buscando «$q»…") else "Resultados para «$q»"
                 val corr = LiveSearch.corrected(q)
                 fix.text = if (corr != null) "Mostrando resultados para «$corr»" else ""

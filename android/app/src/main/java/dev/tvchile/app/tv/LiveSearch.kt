@@ -72,8 +72,6 @@ object LiveSearch {
     // y luego carga un montón más; me gustaría que todos se carguen a la vez»). Casi siempre todo llega antes (~1–1,5 s);
     // lo que llegue después del tope queda guardado para la próxima búsqueda igual, sin mover la lista que se ve
     private const val TOTAL_MS = 2500L
-    private const val EARLY_MS = 900L
-    private const val EARLY_MIN = 6
     private val bg = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
 
     /** Busca y llama a [update] (en el hilo principal) UNA vez, con todos los resultados juntos. */
@@ -133,41 +131,28 @@ object LiveSearch {
             }
         }
         val all = bg.launch { api.join(); parts.forEach { it.join() } }
-        // 1.9.243 (pedido del usuario: «arregla full la rapidez»): a los 0,9 s se muestra lo que ya llegó si es bastante
-        // (6 o más) o si ya está lo buscado (un nombre igual o que empieza igual); lo que falte se suma UNA vez al final.
-        // Antes se esperaba siempre a la más lenta (hasta 2,5 s) aunque la API ya hubiera traído todo
-        var early: List<String>? = null
-        var earlyMs = -1L
-        withTimeoutOrNull(EARLY_MS) { all.join() }
-        if (all.isActive) {
-            val now = m.withLock { merged() }
-            if (now.size >= EARLY_MIN || now.any { score(it.title, q) <= 1 }) {
-                early = now.map { it.id }
-                withContext(Dispatchers.Main) { update(now, false) }
-                earlyMs = android.os.SystemClock.elapsedRealtime() - tS
-            }
-            withTimeoutOrNull(TOTAL_MS - EARLY_MS) { all.join() }
-        }
+        // 21-11 (el usuario: «no me gusta que salgan unos y después otros»): se muestra UNA sola vez, con todo junto (se
+        // quitó lo que salía a los 0,9 s, de la 1.9.243). Tope TOTAL_MS; lo que llegue después solo queda guardado
+        withTimeoutOrNull(TOTAL_MS) { all.join() }
         // Diagnóstico (solo si algo falló o tardó): se ve en /v1/diag?list=1
         if (all.isActive) diag(app, "busqueda", "«$q»: a los ${android.os.SystemClock.elapsedRealtime() - t0} ms faltaba " +
             listOf("api" to api, "gnula" to parts[0], "netmirror" to parts[1]).filter { it.second.isActive }.joinToString { it.first })
         val list = m.withLock { merged() }
         SearchKit.learn(app, list) // 1.9.243: queda en el equipo para salir al instante la próxima vez
-        if (list.map { it.id } != early || all.isCompleted) withContext(Dispatchers.Main) { update(list, all.isCompleted) }
+        withContext(Dispatchers.Main) { update(list, true) }
         // 1.9.253: cuánto tardó (lo primero a la vista y todo) y qué parte faltaba al tope
         val doneMs = android.os.SystemClock.elapsedRealtime() - tS
         dev.tvchile.app.TimingReport.add(app, "busqueda", org.json.JSONObject().put("q", q.take(60)).put("ms", doneMs)
-            .put("primero", if (earlyMs >= 0) earlyMs else doneMs).put("n", list.size).put("origen", "internet")
+            .put("primero", doneMs).put("n", list.size).put("origen", "internet")
             .put("faltaba", listOf("api" to api, "gnula" to parts[0], "netmirror" to parts[1]).filter { it.second.isActive }.joinToString(",") { it.first }))
         lock.withLock { cache[key] = Cached(System.currentTimeMillis(), list) }
-        // Si algo llega después del tope, se suma una sola vez más (antes se perdía hasta la próxima búsqueda: así no
-        // aparecía VisionQuest en una TV más lenta)
+        // Lo que llega después del tope ya no se suma a la lista que se ve (21-11: «unos y después otros»): queda guardado
+        // y sale junto con todo la próxima vez que se busque lo mismo
         if (all.isActive) {
             all.join()
             val late = m.withLock { merged() }
             SearchKit.learn(app, late)
             lock.withLock { cache[key] = Cached(System.currentTimeMillis(), late) }
-            if (late.map { it.id } != list.map { it.id }) withContext(Dispatchers.Main) { update(late, true) }
         }
     }
 
