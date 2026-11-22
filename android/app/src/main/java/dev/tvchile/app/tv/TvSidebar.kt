@@ -90,6 +90,7 @@ object TvSidebar {
             r.nextFocusDownId = rowsInBar[minOf(rowsInBar.size - 1, i + 1)].id
             r.nextFocusLeftId = r.id
         }
+        bar.setTag(R.id.sidebarActive, activeRow) // izquierda desde la primera tarjeta va directo aquí (FocusWall, 1.9.276)
         root.addView(bar)
         // Se abre al entrar al menú (llegando a la sección activa, como en Nuvio) y se cierra al salir
         root.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->

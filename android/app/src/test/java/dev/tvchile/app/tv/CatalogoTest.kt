@@ -114,6 +114,22 @@ class CatalogoTest {
         assertEquals("el foco no llegó a Búsqueda", "Búsqueda", f?.contentDescription?.toString())
     }
 
+    // 1.9.276 (el usuario: «en el primer título de una fila voy a la izquierda para ir al menú y pasa a la fila de abajo»)
+    @Test fun tvIzquierdaEnLaPrimeraTarjetaVaAlMenu() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+        val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+        fun fila(i: Int) = (rows.findViewHolderForAdapterPosition(i) as TvRowsAdapter.VH).list
+        // La fila de abajo queda corrida a la derecha (sus tarjetas pasan por detrás del menú)
+        fila(1).getChildAt(0).requestFocus(); loop.idleFor(java.time.Duration.ofMillis(400))
+        val abajo = fila(2)
+        repeat(4) { i -> abajo.layoutManager!!.findViewByPosition(i)?.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(300)) }
+        // Primera tarjeta de la fila de arriba e izquierda, como el control
+        fila(1).layoutManager!!.findViewByPosition(0)!!.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(400))
+        val ev = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT)
+        if (!a.dispatchKeyEvent(ev)) a.window.decorView.findFocus()?.focusSearch(View.FOCUS_LEFT)?.requestFocus(View.FOCUS_LEFT)
+        loop.idleFor(java.time.Duration.ofMillis(300))
+        assertEquals("no fue al menú", "Catálogo", a.window.decorView.findFocus()?.contentDescription?.toString())
+    }
+
     @Test fun tvFichaSerie() = abrir(DetailActivity::class.java, ficha("series", "pp0903747"), control = true) { a ->
         assertEquals(View.VISIBLE, a.findViewById<View>(R.id.page2).visibility)
         // Abre en la temporada del episodio en que se quedó (T2, 13 episodios)

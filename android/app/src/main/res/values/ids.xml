@@ -2,4 +2,5 @@
 <resources>
     <!-- 1.9.189: la tarea de preparar un episodio cuando el foco se queda quieto sobre su tarjeta -->
     <item name="prepTag" type="id" />
+    <item name="sidebarActive" type="id" /> <!-- 1.9.276: el ícono de la sección activa del menú lateral (FocusWall) -->
 </resources>
