@@ -189,11 +189,15 @@ object Prep {
         // Ya preparado o preparándose hace poco: no se repite
         ready[item]?.let { if (now - it.at < FRESH_MS) return }
         started[item]?.let { if (now - it < FRESH_MS) return }
-        // 1.9.189: ya hay un enlace que se vio bien hace menos de 3 h: no hace falta preparar nada (0 peticiones)
+        // 1.9.189: ya hay un enlace que se vio bien hace menos de 3 h: no hace falta preguntar a la API ni a las fuentes.
+        // 1.9.278: pero SÍ se deja listo para Reproducir (antes no se hacía nada y era justo lo más lento en la TV box:
+        // «guardado» tardaba 5–11 s): se comprueba ese enlace ahora (no al tocar Reproducir) y se baja su comienzo, así el
+        // reproductor parte del disco y con la conexión al servidor ya abierta
+        var good = false
         goodPrefs(ctx).getString(item, null)?.let { v -> val j = runCatching { JSONObject(v) }.getOrNull()
             val t = j?.optLong("t") ?: 0L
             val mineBlocks = j?.optString("sid") != MIFUENTE && Api.mineIds?.contains(item.trim('/').substringBefore(':').replace('/', ':')) == true
-            if (!mineBlocks && System.currentTimeMillis() - t in 0..(GOOD_MS - 600_000L)) return } // vence en más de 10 min: sirve
+            if (!mineBlocks && System.currentTimeMillis() - t in 0..(GOOD_MS - 600_000L)) good = true } // vence en más de 10 min: sirve
         started[item] = now
         missed.remove(item)
         val app = ctx.applicationContext
@@ -206,7 +210,11 @@ object Prep {
                 // Espera turno (máx. 2 a la vez); si mientras tanto se abrió otra ficha, ni empieza
                 while (!stale(g) && !got) got = slots.tryAcquire(200, java.util.concurrent.TimeUnit.MILLISECONDS)
                 if (stale(g)) { started.remove(item); return@Thread }
-                run(app, req, item, g)
+                val warm = if (good) lastGood(app, item) else null
+                if (warm != null) {
+                    ready[item] = warm
+                    if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(app, warm.url, warm.hls, warm.headers, warm.ua, req.optDouble("start", 0.0), warm.latino, maxQuality(app))
+                } else run(app, req, item, g)
             } catch (e: Throwable) { Log.w(TAG, "no se pudo preparar: ${e.message}") }
             finally { if (got) slots.release(); running.remove(item) }
         }, "preparar-video").apply { priority = Thread.NORM_PRIORITY - 1 }.start()

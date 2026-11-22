@@ -142,6 +142,7 @@ class LiveActivity : FragmentActivity() {
         if (ms < 0) return
         val ev = org.json.JSONObject().put("ms", ms).put("canal", LiveMonitor.startName.take(60)).put("como", LiveMonitor.lastStartKind)
         if (tFirstZap) ev.put("desdeAbrir", SystemClock.elapsedRealtime() - tOpen)
+        LiveMonitor.lastPhases.forEach { (k, v) -> ev.put(k, v) } // 1.9.278: cada paso del arranque
         tFirstZap = false
         dev.tvchile.app.TimingReport.add(this, "canal", ev)
     }
@@ -661,6 +662,15 @@ class LiveActivity : FragmentActivity() {
             override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
                 val b = main?.takeIf { it.p === p } ?: standby?.b?.takeIf { it.p === p } ?: spare?.takeIf { it.p === p } ?: return
                 b.dec = decoderName
+                if (main?.p === p) { LiveMonitor.mark("deco"); LiveMonitor.mark("decoMs", initializationDurationMs) }
+            }
+            // 1.9.278: cuándo llegan la 1.ª lista y el 1.er trozo de video del canal que se está poniendo
+            override fun onLoadCompleted(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData) {
+                if (main?.p !== p) return
+                if (data.dataType == C.DATA_TYPE_MANIFEST) { LiveMonitor.mark("lista"); LiveMonitor.mark("listaMs", info.loadDurationMs) }
+                else if (data.dataType == C.DATA_TYPE_MEDIA && (data.trackType == C.TRACK_TYPE_VIDEO || data.trackType == C.TRACK_TYPE_DEFAULT)) {
+                    LiveMonitor.mark("trozo1"); LiveMonitor.mark("trozo1Kb", info.bytesLoaded / 1024); LiveMonitor.mark("trozo1Ms", info.loadDurationMs)
+                }
             }
             override fun onDroppedVideoFrames(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
                 if (main?.p === p) LiveMonitor.dropped += droppedFrames // monitor de recursos (modo prueba)
@@ -1024,6 +1034,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     private fun start(b: Built, src: Src, play: Boolean = true) {
+        if (b === main) LiveMonitor.mark("enlace") // 1.9.278: el enlace listo (en Mega/page:, después de sacar el que tiene permiso)
         b.http.setUserAgent(src.ua).setDefaultRequestProperties(src.hdr)
         b.policy.failFast = src.token // solo Mega se rinde al instante ante un 403 (token vencido)
         b.policy.startup = true // hasta que se vea, un canal muerto no se reintenta una y otra vez (1.9.181)

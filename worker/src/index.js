@@ -662,12 +662,16 @@ function timingSummary(list) {
   const play = kind('reproducir');
   const ok = play.filter((e) => e.ok);
   return {
-    reproducir: { ...stats(ok), fallidos: play.length - ok.length, porFuente: by(ok, 'fuente'), porVia: by(ok, 'via'), api: stats(ok, 'api'), carrera: stats(ok, 'carrera'), imagen: stats(ok, 'imagen') },
+    reproducir: { ...stats(ok), fallidos: play.length - ok.length, porFuente: by(ok, 'fuente'), porVia: by(ok, 'via'), api: stats(ok, 'api'), carrera: stats(ok, 'carrera'), imagen: stats(ok, 'imagen'),
+      // 1.9.278: cada paso del arranque (ms desde Reproducir) y lo leído del disco
+      lista: stats(ok.filter((e) => e.lista != null), 'lista'), trozo1: stats(ok.filter((e) => e.trozo1 != null), 'trozo1'), deco: stats(ok.filter((e) => e.deco != null), 'deco'), decoMs: stats(ok.filter((e) => e.decoMs != null), 'decoMs'), listo: stats(ok.filter((e) => e.listo != null), 'listo'), discoKb: stats(ok.filter((e) => e.discoKb != null), 'discoKb') },
     ficha: { datos: stats(kind('ficha'), 'datos'), fondo: stats(kind('ficha'), 'fondo'), porColo: by(kind('ficha'), 'colo') },
     // 22-11: qué ciudad de Cloudflare atiende a cada equipo (API y web) y cuánto tarda el catálogo en cada una
     colo: { api: by(list, 'colo'), web: by(list, 'coloWeb') },
     busqueda: { primero: stats(kind('busqueda'), 'primero'), todo: stats(kind('busqueda')) },
-    canal: { ...stats(kind('canal')), porComo: by(kind('canal'), 'como'), alAbrir: stats(kind('canal').filter((e) => e.desdeAbrir != null), 'desdeAbrir') },
+    canal: { ...stats(kind('canal')), porComo: by(kind('canal'), 'como'), porCanal: by(kind('canal'), 'canal'),
+      // 1.9.278: cada paso del arranque del canal (ms desde que se eligió)
+      pasos: Object.fromEntries(['enlace', 'lista', 'trozo1', 'trozo1Ms', 'deco', 'decoMs'].map((f) => [f, stats(kind('canal').filter((e) => e[f] != null), f)])), alAbrir: stats(kind('canal').filter((e) => e.desdeAbrir != null), 'desdeAbrir') },
     catalogo: { guardado: stats(kind('catalogo').filter((e) => e.guardado >= 0), 'guardado'), internet: stats(kind('catalogo').filter((e) => e.internet >= 0), 'internet') },
   };
 }

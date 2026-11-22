@@ -93,4 +93,49 @@ mid.m3u8
         assertFalse(asked.any { it.startsWith("hi") })
         VideoStart.testUnmetered = null
     }
+
+    // 1.9.278: un MP4 con el índice (moov) al FINAL: además del comienzo se guarda el índice, así el reproductor no tiene que
+    // ir al final del archivo y volver antes de mostrar la primera imagen
+    @Test fun archivoConIndiceAlFinal() {
+        fun box(type: String, size: Int) = java.nio.ByteBuffer.allocate(8).putInt(size).put(type.toByteArray()).array()
+        val mdatSize = 6 * 1024 * 1024; val moovSize = 200 * 1024
+        val file = box("ftyp", 24) + ByteArray(16) + box("mdat", mdatSize) + ByteArray(mdatSize - 8) { (it % 251).toByte() } +
+            box("moov", moovSize) + ByteArray(moovSize - 8) { 7 }
+        val ranges = Collections.synchronizedList(mutableListOf<String>())
+        val srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (true) {
+                val sock = runCatching { srv.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    sock.use { so ->
+                        val rd = so.getInputStream().bufferedReader()
+                        rd.readLine() ?: return@use
+                        var range: String? = null
+                        while (true) { val l = rd.readLine() ?: break; if (l.isEmpty()) break; if (l.startsWith("Range:", true)) range = l.substringAfter("=").trim() }
+                        ranges += range ?: "todo"
+                        val (a, b) = range?.split("-")?.let { it[0].toInt() to (it.getOrNull(1)?.takeIf { x -> x.isNotEmpty() }?.toInt() ?: (file.size - 1)) } ?: (0 to file.size - 1)
+                        val out = so.getOutputStream()
+                        val body = file.copyOfRange(a, minOf(b, file.size - 1) + 1)
+                        val head = if (range != null) "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $a-${a + body.size - 1}/${file.size}\r\n" else "HTTP/1.1 200 OK\r\n"
+                        runCatching { out.write((head + "Content-Length: ${body.size}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n").toByteArray() + body) }
+                    }
+                }
+            }
+        }
+        val url = "http://127.0.0.1:${srv.localPort}/peli.mp4"
+        VideoStart.precache(ctx, url, false, emptyMap(), "ua", 0.0, null, 1080)
+        val moovAt = 24 + mdatSize // ftyp (24) + mdat
+        // El índice quedó en el equipo: se lee aunque el servidor ya no responda
+        val dead = DataSource.Factory { object : DataSource {
+            override fun open(dataSpec: DataSpec): Long = throw IOException("sin red")
+            override fun read(buffer: ByteArray, offset: Int, length: Int) = throw IOException("sin red")
+            override fun getUri(): Uri? = null
+            override fun close() {}
+            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {}
+        } }
+        val got = DataSourceInputStream(VideoStart.wrap(ctx, dead).createDataSource(),
+            DataSpec.Builder().setUri(Uri.parse(url)).setPosition(moovAt.toLong()).setLength(moovSize.toLong()).build()).use { it.readBytes() }
+        assertArrayEquals(ranges.toString(), file.copyOfRange(moovAt, moovAt + moovSize), got)
+        srv.close()
+    }
 }

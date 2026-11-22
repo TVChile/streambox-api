@@ -23,12 +23,24 @@ object LiveMonitor {
     @Volatile private var startAt = 0L
     @Volatile private var startKind = ""
     @Volatile var startName = "" // 1.9.253: el canal (para el reporte de tiempos)
-    fun started(kind: String, name: String = "") { startAt = SystemClock.elapsedRealtime(); startKind = kind; startName = name }
+    fun started(kind: String, name: String = "") { startAt = SystemClock.elapsedRealtime(); startKind = kind; startName = name; phases.clear() }
     /** Primera imagen del canal: cuánto tardó (ms), o -1 si no se estaba esperando ninguna. */
     fun firstFrame(): Long {
         if (startAt <= 0) return -1
         lastStartMs = SystemClock.elapsedRealtime() - startAt; lastStartKind = startKind; startAt = 0
+        lastPhases = HashMap(phases)
         return lastStartMs
+    }
+
+    // 1.9.278: cada paso del arranque del canal (ms desde que se eligió), para el reporte «canal»: enlace (Mega/page: el
+    // enlace con permiso), lista (la 1.ª lista m3u8 bajada) y su duración, trozo1 (el 1.er trozo de video bajado), sus KB y
+    // su duración, y deco (decodificador de video encendido) y cuánto tardó en encenderse. Solo el primero de cada uno
+    private val phases = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    @Volatile var lastPhases: Map<String, Long> = emptyMap(); private set
+    fun mark(name: String, value: Long? = null) {
+        val at = startAt
+        if (at <= 0) return
+        phases.putIfAbsent(name, value ?: (SystemClock.elapsedRealtime() - at))
     }
 
     private var lastCpu = -1L

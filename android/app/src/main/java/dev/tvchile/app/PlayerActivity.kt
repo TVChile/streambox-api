@@ -178,7 +178,7 @@ class PlayerActivity : ComponentActivity() {
     private var prepTried = false // ya se miró si había un video preparado al abrir la ficha (Prep)
     private var fromPrep = false // el que suena salió de lo preparado: si falla, se empieza con la API
     // 1.9.253: tiempos para el reporte (TimingReport): desde que se tocó Reproducir (o pasó al siguiente episodio)
-    private var tOpen = SystemClock.elapsedRealtime()
+    private var tOpen = SystemClock.elapsedRealtime().also { VideoStart.diskRead.set(0) } // 1.9.278: lo leído del disco, desde cero
     private var tVia = "api"      // de dónde salió el enlace: preparado, guardado, plan, api, nuve (directo)
     private var tApiMs = 0L       // esperando a la API (play)
     private var tRaceMs = 0L      // sacando el enlace en la carrera de fuentes
@@ -188,6 +188,9 @@ class PlayerActivity : ComponentActivity() {
     // 1.9.272: el tramo «del enlace a la imagen» por partes (para encontrar qué lo demora): el 1.er trozo de video que
     // llegó (cuándo, cuánto pesó y cuánto tardó en bajar) y cuándo el reproductor quedó listo para mostrar
     private var tChunkAt = -1L; private var tChunkKb = 0L; private var tChunkMs = 0L; private var tReadyAt = -1L
+    // 1.9.278: cada paso del arranque (pedido del usuario: «optimización extrema»): la 1.ª lista del video (cuándo y cuánto
+    // tardó en bajar), el decodificador de video (cuándo quedó listo y cuánto tardó en encenderse) y lo leído del disco
+    private var tListAt = -1L; private var tListMs = 0L; private var tDecAt = -1L; private var tDecMs = 0L; private var tDiskKb = -1L
     private var sessionItem: String? = null // título/episodio de la memoria de fuentes (SourceMemory)
     private var sessionPrefer: String? = null
     private var sessionSkip: List<String> = emptyList()
@@ -1258,13 +1261,14 @@ class PlayerActivity : ComponentActivity() {
         })
         p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onLoadCompleted(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData) {
+                if (data.dataType == C.DATA_TYPE_MANIFEST && tListAt < 0 && !tDone) { tListAt = TimingReport.since(tOpen); tListMs = info.loadDurationMs }
                 if (data.dataType != C.DATA_TYPE_MEDIA) return
                 lastLoadAt = SystemClock.elapsedRealtime()
                 if (tChunkAt < 0 && !tDone) { tChunkAt = TimingReport.since(tOpen); tChunkKb = info.bytesLoaded / 1024; tChunkMs = info.loadDurationMs }
                 synchronized(recentLoads) { recentLoads.addLast(longArrayOf(info.bytesLoaded, info.loadDurationMs, (data.mediaEndTimeMs - data.mediaStartTimeMs).coerceAtLeast(0))); while (recentLoads.size > 6) recentLoads.removeFirst() }
             }
             override fun onPlaybackStateChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, state: Int) {
-                if (state == Player.STATE_READY && tReadyAt < 0 && !tDone) tReadyAt = TimingReport.since(tOpen)
+                if (state == Player.STATE_READY && tReadyAt < 0 && !tDone) { tReadyAt = TimingReport.since(tOpen); tDiskKb = VideoStart.diskRead.get() / 1024 }
             }
             override fun onLoadError(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) {
                 if (!wasCanceled) { loadErrors++; lastLoadError = error.javaClass.simpleName + ": " + (error.message ?: "").take(80) }
@@ -1273,6 +1277,7 @@ class PlayerActivity : ComponentActivity() {
             override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
                 videoDecoder = decoderName
                 decStats = null
+                if (tDecAt < 0 && !tDone) { tDecAt = TimingReport.since(tOpen); tDecMs = initializationDurationMs }
                 window.decorView.removeCallbacks(decReport); window.decorView.postDelayed(decReport, 30_000)
             }
         })
@@ -2073,6 +2078,9 @@ class PlayerActivity : ComponentActivity() {
             .put("continuar", position > 3000)
         if (tChunkAt >= 0) ev.put("trozo1", tChunkAt).put("trozo1Kb", tChunkKb).put("trozo1Ms", tChunkMs)
         if (tReadyAt >= 0) ev.put("listo", tReadyAt)
+        if (tListAt >= 0) ev.put("lista", tListAt).put("listaMs", tListMs)
+        if (tDecAt >= 0) ev.put("deco", tDecAt).put("decoMs", tDecMs)
+        if (tDiskKb >= 0) ev.put("discoKb", tDiskKb)
         tipo?.let { ev.put("tipo", it) }
         lk?.url?.let { u -> runCatching { android.net.Uri.parse(u).host }.getOrNull()?.let { ev.put("host", it) } }
         why?.let { ev.put("motivo", it) }
@@ -2082,6 +2090,7 @@ class PlayerActivity : ComponentActivity() {
     private fun timingReset() {
         tOpen = SystemClock.elapsedRealtime(); tVia = "api"; tApiMs = 0; tRaceMs = 0; tLinkMs = -1; tLinks = 0; tDone = false
         tChunkAt = -1; tChunkKb = 0; tChunkMs = 0; tReadyAt = -1
+        tListAt = -1; tListMs = 0; tDecAt = -1; tDecMs = 0; tDiskKb = -1; VideoStart.diskRead.set(0)
     }
 
     private fun fail(message: String) {
