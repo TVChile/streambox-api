@@ -159,9 +159,14 @@ class ReadAheadTest {
         val base = "http://127.0.0.1:${srv.localPort}/p/"
         val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua")
         ra.onPlaylist(base + "v.m3u8", list(base))
-        ra.progress(0, 0, segs * 4_000L)
+        // 1.9.279: con POCO cargado en el reproductor (5 s), de a UN trozo: el internet queda para el que se necesita ya
+        ra.progress(0, 5_000, segs * 4_000L)
         ra.start(); ra.onFirstFrame() // 1.9.272: el adelanto parte con la primera imagen
         try {
+            Thread.sleep(3_000)
+            assertEquals("con poco cargado, a la vez: ${peak.get()}", 1, peak.get())
+            // Con margen (30 s cargados): varios a la vez, como siempre
+            ra.progress(0, 30_000, segs * 4_000L)
             assertTrue("a la vez: ${peak.get()}", waitFor(15_000) { peak.get() >= 3 })
         } finally { ra.stop(); srv.close() }
     }

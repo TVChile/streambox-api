@@ -186,7 +186,14 @@ class CapturasTest {
 
     // 1.9.211: pantalla de error del reproductor (demo «Error A» elegida por el usuario)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
-    @Test fun tvErrorReproducir() {
+    @Test fun tvErrorReproducir() = capturaError("tv-error-reproducir")
+
+    // 1.9.279 (el usuario con foto: «el diseño es más grande que la pantalla»): celular en modo TV, pantalla baja y letra
+    // muy grande: el bloque se achica entero y entra con aire arriba y abajo
+    @Config(sdk = [35], qualifiers = "w762dp-h343dp-land-xxhdpi")
+    @Test fun celTvErrorLetraMuyGrande() { org.robolectric.RuntimeEnvironment.setFontScale(1.25f); capturaError("celtv-error-letra-muy-grande") }
+
+    private fun capturaError(name: String) {
         fun bmp(u: String) = java.net.URL(u).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
         val bg = runCatching { bmp("https://images.metahub.space/background/medium/tt15239678/img") }.getOrNull()
         val lg = runCatching { bmp("https://images.metahub.space/logo/medium/tt15239678/img") }.getOrNull()
@@ -195,9 +202,9 @@ class CapturasTest {
         val a = c.get(); actual = a
         val root = android.widget.FrameLayout(a).also { a.setContentView(it) }
         esperar(1)
-        dev.tvchile.app.ErrorScreen.show(a, root, dev.tvchile.app.ErrorScreen.Kind.GENERIC, bg, lg, null, {}, {})
+        dev.tvchile.app.ErrorScreen.show(a, root, dev.tvchile.app.ErrorScreen.Kind.GENERIC, bg, lg, {}, {})
         esperar(2)
-        guardar(a, "tv-error-reproducir")
+        guardar(a, name)
     }
 
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")

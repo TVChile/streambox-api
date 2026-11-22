@@ -2112,7 +2112,8 @@ class PlayerActivity : ComponentActivity() {
             message.contains("saturados") -> ErrorScreen.Kind.BUSY
             else -> ErrorScreen.Kind.GENERIC
         }
-        val detail = if (showSources) listOfNotNull(message, nmError).joinToString(" · ") else null
+        // 1.9.279 (el usuario: «no añadas eso de NetMirror no tiene el título»): la pantalla de error NUNCA muestra el
+        // detalle de fuentes, ni en modo prueba (queda en el registro de /v1/diag)
         val root = findViewById<android.view.ViewGroup>(R.id.root)
         root.findViewWithTag<View>("errorScreen")?.let { root.removeView(it) }
         lifecycleScope.launch {
@@ -2120,7 +2121,7 @@ class PlayerActivity : ComponentActivity() {
             val lg = async(Dispatchers.IO) { req.optString("logo").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 600) }?.let(::toneLogo) }
             val b = bg.await(); val l = lg.await()
             if (isFinishing || isDestroyed || !failed) return@launch
-            ErrorScreen.show(this@PlayerActivity, root, kind, b, l, detail,
+            ErrorScreen.show(this@PlayerActivity, root, kind, b, l,
                 // Reintentar: desde cero, como al tocar Reproducir (misma pantalla, sin animación)
                 retry = { startActivity(intent); finish(); overridePendingTransition(0, 0) },
                 back = { finish() })

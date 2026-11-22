@@ -17,8 +17,8 @@ import android.widget.TextView
 // Pantalla de error del reproductor (1.9.211, pedido del usuario 18-11: «como Netflix»; eligió la demo «Error A»):
 // el fondo del título oscurecido, su logo, «No pudimos reproducir este título», una explicación corta y los botones
 // Reintentar (enfocado, blanco) y Volver; abajo un código chico. NUNCA nombra ni insinúa fuentes ni servidores
-// (pedido del usuario: «no debe nombrar siquiera fuente»): el detalle técnico solo con Modo prueba → «Mostrar fuentes
-// y servidores». Con el control y con el dedo. 0 peticiones (el fondo y el logo salen del caché de la ficha).
+// (pedido del usuario: «no debe nombrar siquiera fuente»). 1.9.279 (el usuario: «no añadas eso de NetMirror no tiene
+// el título»): sin detalle técnico NUNCA, ni en modo prueba (va al registro de /v1/diag). Con el control y con el dedo. 0 peticiones (el fondo y el logo salen del caché de la ficha).
 object ErrorScreen {
     enum class Kind(val title: String, val text: String, val code: String) {
         GENERIC("No pudimos reproducir este título", "Puede ser un problema momentáneo. Vuelve a intentarlo en un rato o elige otro título.", "R-01"),
@@ -26,7 +26,7 @@ object ErrorScreen {
         BUSY("No pudimos reproducir este título", "Hay mucha demanda en este momento. Vuelve a intentarlo en unos minutos.", "R-03"),
     }
 
-    fun show(a: Activity, root: ViewGroup, kind: Kind, backdrop: Bitmap?, logo: Bitmap?, detail: String?,
+    fun show(a: Activity, root: ViewGroup, kind: Kind, backdrop: Bitmap?, logo: Bitmap?,
              retry: () -> Unit, back: () -> Unit): View {
         fun dp(v: Int) = (v * a.resources.displayMetrics.density).toInt()
         val frame = FrameLayout(a).apply { setBackgroundColor(Color.BLACK); isClickable = true; tag = "errorScreen" }
@@ -72,12 +72,26 @@ object ErrorScreen {
         row.addView(button("Volver", R.drawable.ic_err_back, back))
         col.addView(row)
         col.addView(TextView(a).apply {
-            text = "Código de error: ${kind.code}" + (detail?.let { "\n$it" } ?: "")
+            text = "Código de error: ${kind.code}"
             setTextColor(Color.parseColor("#8A8F98")); textSize = 15f
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(26) })
-        frame.addView(col, FrameLayout.LayoutParams(minOf(dp(620), a.resources.displayMetrics.widthPixels - dp(64)), -2).apply {
+        val colW = minOf(dp(620), a.resources.displayMetrics.widthPixels - dp(64))
+        // 1.9.279 (el usuario con foto: «el diseño es más grande que la pantalla»: en el celular en modo TV y con la letra
+        // agrandada, el logo quedaba cortado arriba y el texto abajo): se mide el bloque entero ANTES de mostrarlo; si no
+        // cabe en el alto de la pantalla (con aire arriba y abajo), toma su alto real y se achica entero en la misma
+        // proporción, desde su borde izquierdo y al centro en alto
+        val screenH = root.height.takeIf { it > 0 } ?: a.resources.displayMetrics.heightPixels
+        col.measure(View.MeasureSpec.makeMeasureSpec(colW, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val natural = col.measuredHeight
+        val room = screenH - dp(32)
+        val fit = natural > room && room > 0
+        frame.addView(col, FrameLayout.LayoutParams(colW, if (fit) natural else -2).apply {
             gravity = Gravity.CENTER_VERTICAL or Gravity.START; marginStart = dp(if (a.resources.displayMetrics.widthPixels > dp(700)) 72 else 28)
         })
+        if (fit) { val sc = room.toFloat() / natural; col.pivotX = 0f; col.pivotY = natural / 2f; col.scaleX = sc; col.scaleY = sc }
+        // 1.9.279 (el usuario con foto: «el diseño es más grande que la pantalla»: en el celular en modo TV y con la letra
+        // agrandada, el logo quedaba cortado arriba y el texto abajo): si el bloque no cabe, se achica ENTERO en la misma
+        // proporción (desde su borde izquierdo y al centro en alto) hasta que entre con aire arriba y abajo
         root.addView(frame, ViewGroup.LayoutParams(-1, -1))
         frame.alpha = 0f; frame.animate().alpha(1f).setDuration(250).withLayer().start()
         retryB.requestFocus()

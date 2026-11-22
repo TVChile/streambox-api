@@ -51,6 +51,8 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         // CONEXIÓN con un video de 5 Mb/s y la casa con 30–68 Mb/s): si cada conexión rinde poco, se abren más a la vez
         // (hasta 8) para ir con margen (2,5 veces lo que pide el video)
         const val HLS_PARALLEL_MAX = 8
+        // 1.9.279: con menos de esto cargado en el reproductor, el adelanto baja de a un trozo (ver stepHls)
+        const val LOW_BUFFER_MS = 25_000L
 
         // 1.9.274: trozos que el adelanto está bajando AHORA. Si el reproductor llega a uno de ellos, espera a que termine
         // (va adelantado) y lo lee del disco, en vez de pedirlo otra vez desde cero por otra conexión (con servidores
@@ -201,7 +203,18 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         // Antes de la primera imagen se dejan los primeros ~12 s al reproductor (y a su adelantador en memoria)
         val from = maxOf(bufferedMs, positionMs) + (if (!firstFrame && !gentle) 12_000L else 0L)
         val until = positionMs + aheadMs(hlsBytesPerMs())
-        val max = if (gentle) 1 else if (!firstFrame) 2 else parallel()
+        // 1.9.279 (el usuario: «videoapi.la se pega siempre al inicio»; reportes: trabadas a los 3–30 s, con 0,1 s cargado y
+        // 4–6 trozos del adelanto bajando a la vez, mientras el trozo que el reproductor necesitaba tardaba 23 s): con POCO
+        // video cargado, el adelanto baja de a UN trozo (el más cercano) y el resto del internet queda para el que se
+        // necesita ya; con margen (≥ LOW_BUFFER_MS), varios a la vez como siempre. No es el freno quitado en la 1.9.274
+        // (ahí no bajaba NADA): uno sigue bajando siempre
+        val low = bufferedMs - positionMs < LOW_BUFFER_MS
+        val max = if (gentle) 1 else if (!firstFrame || low) (if (low && firstFrame) 1 else 2) else parallel()
+        // Poco cargado y varias descargas en camino (se achicó el margen): se cortan las más lejanas y queda la más cercana.
+        // Lo que alcanzaron a bajar queda en el disco y se retoma desde ahí
+        if (low && firstFrame && !gentle && inflight.size > 1) {
+            inflight.entries.sortedBy { it.value.second }.drop(1).forEach { it.value.first.cancel() }
+        }
         var launched = false
         // Los trozos que faltan más cercanos entre todas las listas (video y audio avanzan juntos), varios a la vez
         while (inflight.size < max && !stopped) {
