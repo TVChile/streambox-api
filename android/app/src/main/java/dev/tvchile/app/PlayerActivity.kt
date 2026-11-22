@@ -956,6 +956,8 @@ class PlayerActivity : ComponentActivity() {
         val isNuve = { e: JSONObject -> e.optJSONObject("nuve") != null }
         val isBackup = { e: JSONObject -> isNuve(e) && e.getJSONObject("nuve").optInt("slot", 0) > 0 }
         val isTorrent = { e: JSONObject -> e.optJSONObject("peerflix") != null || e.optJSONObject("lamovie") != null }
+        // 1.9.289: si hay torrents entre las opciones, el motor se enciende YA (DHT armándose) aunque parta a los 2,5 s
+        if (Torrent.supported && list.any(isTorrent)) Torrent.warm(this)
         val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else RACE_TIMEOUT_MS }
         val t0 = SystemClock.elapsedRealtime()
         // ¿Ya está lista alguna? (entonces Nuve+ y los torrents no hacen falta todavía)
@@ -1230,6 +1232,10 @@ class PlayerActivity : ComponentActivity() {
         dev.tvchile.app.tv.Tunnel.apply(this, p) // modo túnel (de fábrica en la TV desde la 1.9.185)
         // 1.9.272: el adelanto al disco parte recién con la primera imagen (no le quita internet al arranque)
         readAhead?.let { ra -> p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { ra.onFirstFrame() } }) }
+        // 1.9.289 (pedido del usuario: «que la pantalla de carga no espere al primer trozo completo para mostrar imagen»):
+        // en películas y series el fondo de carga se va apenas el video tiene su PRIMERA imagen (antes, recién cuando el
+        // reproductor juntaba ~1,5 s de video). Mientras termina de juntar, la imagen queda quieta con la carga encima
+        if (!req.optBoolean("live")) p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { if (player === p) revealFrame() } })
         // Protección (1.9.185): si con túnel el video suena pero no muestra imagen en 5 s, se sigue sin túnel
         if (dev.tvchile.app.tv.Tunnel.active(p)) p.addListener(object : Player.Listener {
             var framed = false
@@ -2014,6 +2020,12 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // Empezó a reproducirse: el fondo se va (solo se muestra al abrir)
+    // 1.9.289: deja ver la primera imagen (sin marcar el video como empezado: eso lo hace STATE_READY con hideArt)
+    private fun revealFrame() {
+        if (artBg.visibility != View.VISIBLE) return
+        artBg.animate().alpha(0f).setDuration(200).withEndAction { artBg.visibility = View.GONE; artBg.setImageDrawable(null) }.start()
+    }
+
     private fun hideArt() {
         loaded = true
         if (artBg.visibility != View.VISIBLE) return

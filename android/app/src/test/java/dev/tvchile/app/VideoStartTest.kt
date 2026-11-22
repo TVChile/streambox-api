@@ -145,8 +145,9 @@ mid.m3u8
         srv.close()
     }
 
-    // 22-11 (pedidos en paralelo): al tocar Reproducir, la principal, las listas de video y audio, y los primeros trozos
-    // se bajan por pasos JUNTOS (3 viajes, no 5); con cada pedido tardando 0,4 s queda todo en ~1,2 s
+    // 22-11 (pedidos en paralelo): al tocar Reproducir, la principal y las listas de video y audio se bajan por pasos
+    // JUNTOS (2 viajes, no 3). 1.9.289: el trozo de video ya NO se baja aquí (el reproductor lo esperaba entero): lo baja
+    // el reproductor recibiendo los datos a medida que llegan
     @Test fun arranqueEnParalelo() {
         val port = server()
         delayMs = 400
@@ -155,27 +156,50 @@ mid.m3u8
         VideoStart.kickstart(ctx, url, emptyMap(), "ua", 0.0, "Spanish", 1080)
         val base = "http://127.0.0.1:$port/"
         val until = t0 + 6000
-        while (!(VideoStart.fullyCached(ctx, base + "mid0.ts") && VideoStart.fullyCached(ctx, base + "es0.ts")) && System.currentTimeMillis() < until) Thread.sleep(20)
+        while (!(VideoStart.fullyCached(ctx, base + "mid.m3u8") && VideoStart.fullyCached(ctx, base + "es.m3u8")) && System.currentTimeMillis() < until) Thread.sleep(20)
         val took = System.currentTimeMillis() - t0
+        Thread.sleep(600) // por si bajara algo más
         delayMs = 0
-        assertTrue("no quedaron los primeros trozos: $asked", VideoStart.fullyCached(ctx, base + "mid0.ts") && VideoStart.fullyCached(ctx, base + "es0.ts"))
-        assertTrue("tardó $took ms (de a uno serían ≥ 2000)", took < 1800)
-        assertFalse("bajó lo que el reproductor no usa: $asked", asked.any { it.startsWith("hi") || it.startsWith("en") || it == "mid1.ts" })
+        assertTrue("no quedaron las listas: $asked", VideoStart.fullyCached(ctx, base + "mid.m3u8") && VideoStart.fullyCached(ctx, base + "es.m3u8"))
+        assertTrue("tardó $took ms (de a uno serían ≥ 1200)", took < 1150)
+        assertFalse("bajó trozos o lo que el reproductor no usa: $asked", asked.any { it.endsWith(".ts") || it.startsWith("hi") || it.startsWith("en") })
     }
 
-    // 1.9.287: «Niña Viuda» (videoapi.la) tardó 19 s: el arranque en paralelo bajaba el primer trozo por UNA conexión y
-    // esa conexión se quedó colgada. Ahora va por partes con pedido de respaldo: la colgada se vuelve a pedir por otra
-    @Test fun arranqueConTrozoColgado() {
-        val port = server()
-        dripOnce += "mid0.ts"
-        val url = "http://127.0.0.1:$port/master.m3u8"
-        val base = "http://127.0.0.1:$port/"
+    // 1.9.289 (pedido del usuario: «que la pantalla de carga no espere al primer trozo completo para mostrar imagen»):
+    // un trozo de 2 MB de un servidor lento por conexión: los primeros datos (la 1.ª parte, 256 KB, donde va la imagen)
+    // le llegan al reproductor mucho antes que el trozo entero (antes la 1.ª parte era de 1 MB)
+    @Test fun primeraParteChica() {
+        val big = ByteArray(2 shl 20) { (it % 251).toByte() }
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (true) {
+                val sock = runCatching { srv.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) { runCatching { sock.use { so ->
+                    val rd = so.getInputStream().bufferedReader()
+                    rd.readLine()
+                    var range: String? = null
+                    while (true) { val l = rd.readLine() ?: ""; if (l.isEmpty()) break; if (l.lowercase().startsWith("range:")) range = l.substringAfter(':').trim() }
+                    val (a, b) = range!!.removePrefix("bytes=").split('-').let { it[0].toInt() to (it[1].toIntOrNull() ?: (big.size - 1)) }
+                    val e = minOf(b, big.size - 1)
+                    val out = so.getOutputStream()
+                    out.write("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $a-$e/${big.size}\r\nContent-Length: ${e - a + 1}\r\nConnection: close\r\n\r\n".toByteArray())
+                    // 1 MB/s por conexión
+                    var o = a
+                    while (o <= e) { val n = minOf(32 * 1024, e - o + 1); out.write(big, o, n); out.flush(); o += n; Thread.sleep(31) }
+                } } }
+            }
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val ds = ParallelHttpDataSource("ua", emptyMap(), pool, HlsPrefetcher(), OkDataSource.Factory().createDataSource())
         val t0 = System.currentTimeMillis()
-        VideoStart.kickstart(ctx, url, emptyMap(), "ua", 0.0, "Spanish", 1080)
-        val until = t0 + 15_000
-        while (!VideoStart.fullyCached(ctx, base + "mid0.ts") && System.currentTimeMillis() < until) Thread.sleep(20)
-        val took = System.currentTimeMillis() - t0
-        assertTrue("no quedó el primer trozo: $asked", VideoStart.fullyCached(ctx, base + "mid0.ts"))
-        assertTrue("tardó $took ms esperando la conexión colgada", took < 8_000)
+        ds.open(DataSpec(Uri.parse("http://127.0.0.1:${srv.localPort}/seg1.ts")))
+        val buf = ByteArray(16 * 1024)
+        assertTrue(ds.read(buf, 0, buf.size) > 0)
+        val first = System.currentTimeMillis() - t0
+        var total = 0L
+        while (true) { val r = ds.read(buf, 0, buf.size); if (r < 0) break; total += r }
+        ds.close(); srv.close()
+        assertEquals((2 shl 20) - 16 * 1024L, total)
+        assertTrue("los primeros datos tardaron $first ms (con 1 MB serían ~1000)", first < 600)
     }
 }

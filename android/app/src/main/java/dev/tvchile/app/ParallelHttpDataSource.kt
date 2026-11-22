@@ -36,6 +36,7 @@ class ParallelHttpDataSource(
 ) : BaseDataSource(true) {
     companion object {
         const val CHUNK = 1L shl 20 // 1 MB por parte
+        const val FIRST_CHUNK = 256L shl 10 // 1.9.289: la 1.ª parte de cada trozo, 256 KB (la imagen llega antes)
         private const val CONNECT_MS = 15_000
         private const val READ_MS = 20_000
         private val RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
@@ -157,9 +158,11 @@ class ParallelHttpDataSource(
         internal fun hedgeAfterMs() = maxOf(HEDGE_MIN_MS, (typicalMs * 3).toLong())
 
         private fun hedged(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Pair<Part, Long> =
-            hedgedJob(s) { onConn -> fetch(s, ua, headers, from, to, onConn) }
+            hedgedJob(s, ((to - from + 1).toDouble() / CHUNK).coerceIn(0.25, 1.0)) { onConn -> fetch(s, ua, headers, from, to, onConn) }
 
-        private fun hedgedJob(s: DataSpec, job: ((HttpURLConnection) -> Unit) -> Pair<Part, Long>): Pair<Part, Long> {
+        // scale: tamaño de la parte respecto de una normal (1 MB). 1.9.289: la 1.ª parte de cada trozo es más chica; lo que
+        // tarda se cuenta como si fuera de 1 MB (así «lo normal» no baja y no se repiten pedidos de más)
+        private fun hedgedJob(s: DataSpec, scale: Double = 1.0, job: ((HttpURLConnection) -> Unit) -> Pair<Part, Long>): Pair<Part, Long> {
             val results = java.util.concurrent.LinkedBlockingQueue<Result<Pair<Part, Long>>>()
             val conns = java.util.concurrent.ConcurrentLinkedQueue<HttpURLConnection>()
             var launched = 0
@@ -183,7 +186,7 @@ class ParallelHttpDataSource(
                     r.getOrNull()?.let { ok ->
                         if (launched == 1) { // solo lo que bajó sin ayuda cuenta para «lo normal»
                             val dt = (android.os.SystemClock.elapsedRealtime() - t0).toDouble()
-                            typicalMs = typicalMs * 0.8 + dt * 0.2
+                            typicalMs = typicalMs * 0.8 + dt / scale * 0.2
                         }
                         return ok
                     }
@@ -264,7 +267,12 @@ class ParallelHttpDataSource(
             val wanted = s.length
             val unset = wanted == C.LENGTH_UNSET.toLong()
             if (!isWholeOnly(s, headers)) {
-                val firstEnd = if (!unset) minOf(start + wanted - 1, start + CHUNK - 1) else start + CHUNK - 1
+                // 1.9.289 (pedido del usuario: «que la pantalla de carga no espere al primer trozo completo para mostrar
+                // imagen»): la 1.ª parte de cada trozo es de 256 KB (antes 1 MB). El reproductor no recibe NADA hasta que
+                // esa parte llega entera; con 256 KB la primera imagen (que va al comienzo del trozo) le llega en una
+                // fracción del tiempo (con un servidor de 1,5 Mb/s por conexión: ~1,4 s en vez de ~5,5 s) y las demás
+                // partes salen antes en paralelo. La 2.ª completa hasta 1 MB y desde ahí, partes de 1 MB como siempre
+                val firstEnd = if (!unset) minOf(start + wanted - 1, start + FIRST_CHUNK - 1) else start + FIRST_CHUNK - 1
                 try {
                     return planParts(s, ua, headers, pool, start, wanted, hedged(s, ua, headers, start, firstEnd))
                 } catch (e: RangeIgnored) {
@@ -290,7 +298,7 @@ class ParallelHttpDataSource(
             var from = start + first.bytes.size
             while (from <= end) {
                 val a = from
-                val b = minOf(end, from + CHUNK - 1)
+                val b = minOf(end, if (from - start < CHUNK) start + CHUNK - 1 else from + CHUNK - 1) // 1.9.289: alinea a 1 MB tras la 1.ª
                 list += pool.submit(Callable { fetchRetry(s, ua, headers, a, b) })
                 from = b + 1
             }

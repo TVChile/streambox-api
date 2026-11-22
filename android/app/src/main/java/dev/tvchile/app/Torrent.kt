@@ -18,6 +18,7 @@ import org.libtorrent4j.SessionHandle
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
+import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.swig.address
@@ -191,9 +192,58 @@ object Torrent {
         StatFs(f.path).availableBytes
     }.getOrDefault(0L)
 
+    // ---------- 1.9.289 (optimización extrema de los torrents, pedido del usuario: «optimizar al máximo los torrents») ----------
+    // a) La red DHT (la «guía» que dice quién tiene cada torrent) ya no se arma desde cero cada vez: al apagar la sesión
+    //    se guardan en el equipo los nodos conocidos (`torrent_dht.bin`, solo eso: sin ajustes ni nada del usuario) y al
+    //    encenderla se parte con ellos. Antes cada torrent esperaba a que la DHT se armara (varios segundos).
+    // b) La ficha de cada torrent ya visto (qué archivos tiene y sus piezas) se guarda (`torrentmeta/<hash>.torrent`,
+    //    hasta 200): la próxima vez (otro episodio, volver a verlo, Continuar viendo) no hay que pedírsela a la gente.
+    // c) El motor se enciende apenas se toca Reproducir si hay torrents entre las opciones (`warm`), no recién a los
+    //    2,5 s cuando les toca partir. Sigue sin compartir nada (sin torrents agregados no hay nada que subir).
+    // Mismo motor (libtorrent: el más rápido que hay; cambiarlo no aceleraría). 0 peticiones a la API.
+    private var app: Context? = null
+    private fun dhtFile(ctx: Context) = File(ctx.filesDir, "torrent_dht.bin")
+    private fun metaDir(ctx: Context) = File(ctx.filesDir, "torrentmeta")
+
+    /** Enciende el motor de fondo (si este equipo lo tiene), para que la DHT ya esté armada cuando parta el torrent. */
+    fun warm(ctx: Context) {
+        if (!supported) return
+        val c = ctx.applicationContext
+        Thread({ runCatching { ensureSession(c) } }, "torrent-motor").apply { isDaemon = true }.start()
+    }
+
+    private fun saveDht(sm: SessionManager) = runCatching {
+        val ctx = app ?: return@runCatching
+        val f = org.libtorrent4j.swig.session_handle.save_dht_state
+        val buf = org.libtorrent4j.swig.session_params.write_session_params_buf(sm.swig().session_state(f), f)
+        val bytes = org.libtorrent4j.Vectors.byte_vector2bytes(buf)
+        if (bytes.size > 16) { val tmp = File(dhtFile(ctx).path + ".tmp"); tmp.writeBytes(bytes); tmp.renameTo(dhtFile(ctx)) }
+    }
+
+    private fun saveMeta(h: TorrentHandle, hash: String) {
+        val ctx = app ?: return
+        val f = File(metaDir(ctx), "$hash.torrent")
+        if (f.exists()) return
+        Thread({ runCatching {
+            val atp = org.libtorrent4j.swig.add_torrent_params()
+            atp.set_ti(h.torrentFile().swig())
+            val bytes = org.libtorrent4j.Vectors.byte_vector2bytes(org.libtorrent4j.swig.libtorrent.write_torrent_file_buf_ex(atp))
+            if (bytes.size < 64) return@runCatching
+            metaDir(ctx).mkdirs()
+            val tmp = File(f.path + ".tmp"); tmp.writeBytes(bytes); tmp.renameTo(f)
+            metaDir(ctx).listFiles()?.takeIf { it.size > 200 }?.let { fs -> fs.sortedBy { it.lastModified() }.take(fs.size - 200).forEach { it.delete() } }
+        } }, "torrent-ficha").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
+    }
+
+    private fun loadMeta(hash: String): TorrentInfo? = runCatching {
+        val f = File(metaDir(app ?: return null), "$hash.torrent")
+        if (!f.exists()) null else TorrentInfo(f.readBytes()).also { f.setLastModified(System.currentTimeMillis()) }
+    }.getOrNull()
+
     @Synchronized
     private fun ensureSession(ctx: Context): SessionManager {
         session?.let { if (it.isRunning) return it }
+        app = ctx.applicationContext
         val d = storageDir(ctx)
         d.deleteRecursively() // restos de una vez anterior (la app se cerró de golpe)
         d.mkdirs()
@@ -242,7 +292,8 @@ object Torrent {
         int(settings_pack.int_types.active_downloads, 8)
         int(settings_pack.int_types.active_limit, 8)
         int(settings_pack.int_types.tick_interval, 250)
-        val params = SessionParams(sp)
+        // a) con los nodos DHT guardados (si el archivo falla, como antes)
+        val params = runCatching { dhtFile(ctx).takeIf { it.exists() }?.readBytes()?.let { SessionParams(it).also { p -> p.setSettings(sp) } } }.getOrNull() ?: SessionParams(sp)
         params.setPosixDiskIO() // escrituras normales al archivo: se pueden leer al instante desde ExoPlayer
         val sm = SessionManager(false)
         sm.start(params)
@@ -265,6 +316,7 @@ object Torrent {
         val sm = session ?: return
         active.values.forEach { h -> runCatching { sm.remove(h, SessionHandle.DELETE_FILES) } }
         active.clear()
+        saveDht(sm) // a) para partir con la DHT armada la próxima vez
         runCatching { sm.stop() }
         session = null
         dir?.let { d -> Thread { runCatching { d.deleteRecursively() } }.start() }
@@ -275,6 +327,7 @@ object Torrent {
         val magnet = StringBuilder("magnet:?xt=urn:btih:").append(c.hash)
         (c.trackers + EXTRA_TRACKERS).distinct().forEach { magnet.append("&tr=").append(URLEncoder.encode(it, "UTF-8")) }
         val p = AddTorrentParams.parseMagnetUri(magnet.toString())
+        loadMeta(c.hash)?.let { runCatching { p.setTorrentInfo(it) } } // b) la ficha ya guardada: no se pide a la gente
         p.setSavePath(dir!!.absolutePath)
         // Empieza ya (sin cola). Sin DEFAULT_DONT_DOWNLOAD: con él, al llegar la ficha del torrent quedaba "terminado"
         // y cortaba a los seeds antes de elegir las piezas (las piezas se eligen apenas llega la ficha: Stream.start)
@@ -339,6 +392,7 @@ object Torrent {
                 peers += st.numPeers()
                 rate += st.downloadPayloadRate()
                 if (st.hasMetadata() && c.hash !in streams) {
+                    saveMeta(h, c.hash) // b)
                     streams[c.hash] = Stream(h, c.hash, pickFile(h, c.fileIdx), dir!!).also { it.start() }
                 }
                 val s = streams[c.hash] ?: continue

@@ -188,7 +188,10 @@ object VideoStart {
                     line.startsWith("#EXT-X-KEY") || line.startsWith("#EXT-X-MAP") ->
                         Regex("""URI="([^"]+)"""").find(line)?.groupValues?.get(1)?.let { out += URL(URL(base), it).toString() }
                     line.isNotEmpty() && !line.startsWith("#") -> {
-                        if (t + dur > startSec) { out += URL(URL(base), line).toString(); return out.takeLast(3) }
+                        // 1.9.289: el TROZO de video ya no se baja aquí (el reproductor lo esperaba ENTERO antes de recibir
+                        // nada); lo baja el reproductor, que va recibiendo los datos a medida que llegan (1.ª parte de
+                        // 256 KB: la imagen sale antes). Aquí solo la clave y el comienzo (#EXT-X-MAP), que son chicos
+                        if (t + dur > startSec) return out.takeLast(2)
                         t += dur; dur = 0.0
                     }
                 }
