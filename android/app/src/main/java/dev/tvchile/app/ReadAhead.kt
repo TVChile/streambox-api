@@ -195,6 +195,18 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         return kotlin.math.ceil(need * 2.5 / per).toInt().coerceIn(HLS_PARALLEL, HLS_PARALLEL_MAX)
     }
 
+    // 1.9.282 (el usuario: «Gnula se pega»; reportes de «Las Mejores», servidor de Vidara: 1080p de 5 Mb/s y ~1,5 Mb/s
+    // por conexión, con el adelanto bajando de a UN trozo por la regla de la 1.9.279 → un trozo tardó 24 s y se trabó):
+    // con poco cargado se bajan los trozos MÁS CERCANOS, pero tantos a la vez como hagan falta para ir 1,5 veces más
+    // rápido que el video según lo que rinde UNA conexión. videoapi.la (una conexión rinde más que el video) sigue de a
+    // uno, como pidió la 1.9.279; Vidara/GnulaHD (servidor que limita cada conexión) baja ~4–6 cercanos a la vez
+    private fun lowParallel(): Int {
+        val need = hlsBytesPerMs()
+        val per = connRate
+        if (need <= 0 || per <= 0) return 1 // aún no se sabe: de a uno hasta medir el primer trozo
+        return kotlin.math.ceil(need * 1.5 / per).toInt().coerceIn(1, parallel())
+    }
+
     private fun hlsBytesPerMs(): Double = lists.keys.sumOf { k -> wrote[k]?.let { if (it[1] > 0) it[0].toDouble() / it[1] else 0.0 } ?: 0.0 }
 
     // HLS: el siguiente trozo que falta entre lo que el reproductor ya tiene y lo que cabe por delante
@@ -208,11 +220,11 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         // necesita ya; con margen (≥ LOW_BUFFER_MS), varios a la vez como siempre. No es el freno quitado en la 1.9.274
         // (ahí no bajaba NADA): uno sigue bajando siempre
         val low = bufferedMs - positionMs < LOW_BUFFER_MS
-        val max = if (gentle) 1 else if (!firstFrame || low) (if (low && firstFrame) 1 else 2) else parallel()
-        // Poco cargado y varias descargas en camino (se achicó el margen): se cortan las más lejanas y queda la más cercana.
-        // Lo que alcanzaron a bajar queda en el disco y se retoma desde ahí
-        if (low && firstFrame && !gentle && inflight.size > 1) {
-            inflight.entries.sortedBy { it.value.second }.drop(1).forEach { it.value.first.cancel() }
+        val max = if (gentle) 1 else if (!firstFrame) 2 else if (low) lowParallel() else parallel()
+        // Poco cargado y más descargas en camino que las que hacen falta: se cortan las más lejanas y quedan las más
+        // cercanas. Lo que alcanzaron a bajar queda en el disco y se retoma desde ahí
+        if (low && firstFrame && !gentle && inflight.size > max) {
+            inflight.entries.sortedBy { it.value.second }.drop(max).forEach { it.value.first.cancel() }
         }
         var launched = false
         // Los trozos que faltan más cercanos entre todas las listas (video y audio avanzan juntos), varios a la vez
@@ -226,10 +238,10 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
             launched = true
             runCatching { segPool.execute {
                 try {
-                    val t0 = android.os.SystemClock.elapsedRealtime()
+                    val t0 = System.nanoTime() / 1_000_000 // reloj que corre también en las pruebas
                     val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) failed.merge(next.uri, 1, Int::plus) }.isSuccess
                     val got = VideoStart.cache(ctx).getCachedBytes(next.uri, 0, Long.MAX_VALUE)
-                    val took = android.os.SystemClock.elapsedRealtime() - t0
+                    val took = System.nanoTime() / 1_000_000 - t0
                     if (ok && got > 64 * 1024 && took > 50) noteRate(got.toDouble() / took)
                     if (got > 0 && next.durMs > 0) wrote.getOrPut(key) { LongArray(2) }.let { synchronized(it) { it[0] += got; it[1] += next.durMs } }
                 } finally {

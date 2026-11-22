@@ -170,4 +170,49 @@ class ReadAheadTest {
             assertTrue("a la vez: ${peak.get()}", waitFor(15_000) { peak.get() >= 3 })
         } finally { ra.stop(); srv.close() }
     }
+
+    // 1.9.282 (el usuario: «Gnula se pega»): servidor que limita cada conexión (como Vidara: ~1,5 Mb/s por conexión con
+    // un video de 5 Mb/s). Con poco cargado igual se bajan varios trozos cercanos a la vez (de a uno no alcanzaba)
+    @Test fun servidorLentoPorConexionBajaVariosCercanos() {
+        VideoStart.testUnmetered = true
+        val now = java.util.concurrent.atomic.AtomicInteger()
+        val peak = java.util.concurrent.atomic.AtomicInteger()
+        val srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (true) {
+                val sock = runCatching { srv.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    runCatching {
+                        sock.use { so ->
+                            val rd = so.getInputStream().bufferedReader()
+                            rd.readLine() ?: return@use
+                            var range: String? = null
+                            while (true) { val l = rd.readLine() ?: ""; if (l.isEmpty()) break; if (l.startsWith("Range:", true)) range = l.substringAfter(':').trim() }
+                            val n = now.incrementAndGet(); peak.accumulateAndGet(n) { a, b -> maxOf(a, b) }
+                            val full = 100_000
+                            val (a0, b0) = range?.removePrefix("bytes=")?.split('-')?.let { (it[0].toIntOrNull() ?: 0) to minOf(full - 1, it.getOrNull(1)?.toIntOrNull() ?: (full - 1)) } ?: (0 to full - 1)
+                            val len = b0 - a0 + 1
+                            val out = so.getOutputStream()
+                            out.write((if (range != null) "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $a0-$b0/$full\r\n" else "HTTP/1.1 200 OK\r\n").toByteArray())
+                            out.write("Content-Length: $len\r\nConnection: close\r\n\r\n".toByteArray())
+                            val chunk = ByteArray(len / 10 + 1)
+                            var left = len
+                            while (left > 0) { Thread.sleep(80); val k = minOf(left, chunk.size); out.write(chunk, 0, k); out.flush(); left -= k } // ~0,8 s por trozo
+                            now.decrementAndGet()
+                        }
+                    }
+                }
+            }
+        }
+        val base = "http://127.0.0.1:${srv.localPort}/g/"
+        // Trozos de 0,2 s de 100 KB: el video pide ~500 KB/s y una conexión da ~125 KB/s
+        val m3u = "#EXTM3U\n#EXT-X-TARGETDURATION:1\n" + (0 until 400).joinToString("") { "#EXTINF:0.2,\n${base}s$it.ts\n" } + "#EXT-X-ENDLIST\n"
+        val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua")
+        ra.onPlaylist(base + "v.m3u8", m3u)
+        ra.progress(0, 5_000, 80_000)
+        ra.start(); ra.onFirstFrame()
+        try {
+            assertTrue("con poco cargado y conexiones lentas, a la vez: ${peak.get()}", waitFor(10_000) { peak.get() >= 3 })
+        } finally { ra.stop(); srv.close() }
+    }
 }
