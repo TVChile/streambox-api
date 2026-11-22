@@ -301,6 +301,30 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 1.9.290 (el usuario: «al abrir la app se ve vacío»): sin canales vistos, la fila de recientes se llena con los primeros
+    // canales de la lista (sin el que suena): «Guía de TV» + 9
+    @Test fun recientesNuncaVacios() {
+        val chans = (1..12).map { Api.Channel(it, "C$it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 3).putString("lastCh", Api.channelJson(chans[2])).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, chans)
+        LiveActivity::class.java.getDeclaredField("loadFor").apply { isAccessible = true }.set(act, -1)
+        // Solo se vio el que suena (3): antes la fila quedaba solo con «Guía de TV»
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().putString("recent", "3").commit()
+        LiveActivity::class.java.getDeclaredMethod("showOverlay").apply { isAccessible = true }.invoke(act)
+        loop.idleFor(java.time.Duration.ofMillis(500))
+        val box = act.findViewById<android.widget.LinearLayout>(dev.tvchile.app.R.id.recents)
+        org.junit.Assert.assertEquals("Guía de TV + 9 canales", 10, box.childCount)
+        @Suppress("UNCHECKED_CAST")
+        val list = LiveActivity::class.java.getDeclaredField("recentList").apply { isAccessible = true }.get(act) as List<Api.Channel?>
+        org.junit.Assert.assertEquals(listOf(1, 2, 4, 5, 6, 7, 8, 9, 10), list.drop(1).map { it!!.id })
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     // 1.9.188: con En vivo atrás (una película encima), aunque algo intente abrir un canal, no suena; al volver, sí
     @Test fun noSuenaConLaPantallaAtras() {
         val a1 = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)

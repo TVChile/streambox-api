@@ -1654,6 +1654,7 @@ class LiveActivity : FragmentActivity() {
     private var overlay = false
     private var recentList: List<Api.Channel?> = emptyList() // null = "Ver guía"
     private var recSel = 0
+    private val REC_MAX = 9 // canales en la fila de recientes (la app recuerda 10; el que suena no va)
     private val hideOv = Runnable { hideOverlay() }
 
     private fun rememberRecent(ch: Api.Channel, ed: android.content.SharedPreferences.Editor? = null) {
@@ -1665,7 +1666,12 @@ class LiveActivity : FragmentActivity() {
         val cur = playing ?: return
         val ids = prefs.getString("recent", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
         // El canal que suena no va en la fila (ya está en la franja de arriba; pedido del usuario)
-        val chans = ids.mapNotNull { id -> all.firstOrNull { it.id == id } }.filter { it.id != cur.id }.take(10)
+        val seen = ids.mapNotNull { id -> all.firstOrNull { it.id == id } }.filter { it.id != cur.id }.take(REC_MAX)
+        // 1.9.290 (el usuario: «al abrir la app se ve vacío; debería tener los primeros canales sin contar el que está
+        // reproduciendo, para que no parta vacía»): con menos de REC_MAX vistos, se completa con los primeros canales
+        // de la lista (sin el que suena ni los que ya están)
+        val chans = if (seen.size >= REC_MAX) seen
+            else seen + all.asSequence().filter { c -> c.id != cur.id && seen.none { it.id == c.id } }.take(REC_MAX - seen.size)
         recentList = listOf<Api.Channel?>(null) + chans // "Guía de TV" primero (como la foto de referencia)
         recSel = 0
         overlay = true
@@ -1786,10 +1792,15 @@ class LiveActivity : FragmentActivity() {
         tile.layoutParams = tile.layoutParams.apply { width = dp(if (on) REC_W_ON else REC_W); height = dp(if (on) REC_H_ON else REC_H) }
     }
 
+    // 1.9.290 (el usuario: «la franja de recientes al navegar con el mando se siente raro»): antes el marcado cambiaba de
+    // tamaño al instante (empujando a los demás) y RECIÉN en el cuadro siguiente la fila empezaba a deslizarse con una
+    // animación (~0,25 s): un salto y después un deslizamiento, que con la flecha mantenida se quedaba atrás. Ahora la
+    // fila se corre en el MISMO cuadro que cambia la marca, a la posición exacta (los de antes del marcado miden todos lo
+    // mismo), sin animación: el marcado queda siempre quieto al inicio y la fila pasa por debajo (como el Catálogo y la guía)
     private fun scrollRec() {
-        val box = findViewById<LinearLayout>(R.id.recents)
         val sc = findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll)
-        box.post { box.getChildAt(recSel)?.let { sc.smoothScrollTo((it.left - dp(48)).coerceAtLeast(0), 0) } }
+        val step = dp(REC_W) + (3.5f * resources.displayMetrics.density).toInt()
+        sc.scrollTo(recSel * step, 0)
     }
 
     private fun activateRec() {
