@@ -8,11 +8,53 @@
 
 import { latinTrailer, tmdbGet } from './catalog.js';
 
+// 22-11 (el usuario: «Eres mi sangre no reproduce, ¿entonces por qué aparece?»): videoapi.la se cayó (su servidor de
+// reproductores, videoapp.zip, no contestaba y su catálogo daba 502) y sus filas se seguían mostrando desde lo guardado,
+// porque por la excepción de la REGLA 2 no se verifican título por título. Ahora el cron revisa en cada vuelta si su
+// servidor contesta (1 subpetición chica); con 2 vueltas seguidas sin contestar queda «caída»: sus filas y resultados de
+// búsqueda no se muestran y el play no la ofrece, hasta la primera vuelta en que vuelva a contestar.
+// Consumo: 1 subpetición por vuelta del cron; 1 escritura solo cuando cambia el estado (o suma una falla);
+// las peticiones leen el estado de memoria (1 lectura de kv por instancia cada 60 s).
+const HEALTH_KEY = 'videoapi:health';
+const HEALTH_FAILS = 2;
+let healthMemo = { at: 0, down: false };
+
+export async function videoapiDown(c) {
+  if (!c.cfg.videoapiEnabled) return false;
+  const now = Date.now();
+  if (now - healthMemo.at < 60_000) return healthMemo.down;
+  const h = await c.cache.get(HEALTH_KEY).catch(() => null);
+  healthMemo = { at: now, down: Boolean(h?.down) };
+  return healthMemo.down;
+}
+
+export async function videoapiHealthStep(c) {
+  if (!c.cfg.videoapiEnabled) return { skipped: 'apagada' };
+  let up = false;
+  let why = '';
+  try {
+    const res = await fetch(`${EMBED_BASE}/`, { headers: { 'User-Agent': UA, Referer: EMBED_REFERER }, signal: AbortSignal.timeout(6000) });
+    up = res.status < 500; // cualquier respuesta de su servidor (también 404) = contesta; 5xx/52x = caído
+    why = String(res.status);
+    res.body?.cancel?.();
+  } catch (err) {
+    why = err.name === 'TimeoutError' ? 'sin respuesta en 6 s' : err.message;
+  }
+  const prev = (await c.cache.get(HEALTH_KEY).catch(() => null)) || { down: false, fails: 0 };
+  const next = up ? { down: false, fails: 0 } : { down: prev.down || prev.fails + 1 >= HEALTH_FAILS, fails: prev.fails + 1, why, since: prev.since || Date.now() };
+  if (next.down !== prev.down || next.fails !== prev.fails) {
+    await c.cache.set(HEALTH_KEY, next, 3650 * 86400000).catch(() => {});
+    healthMemo = { at: Date.now(), down: next.down };
+  }
+  return { up, why, down: next.down, fails: next.fails, changed: next.down !== prev.down };
+}
+
 export function videoapiStatus(c) {
   return {
     id: 'videoapi.la',
     name: 'videoapi.la',
-    available: c.cfg.videoapiEnabled,
+    down: healthMemo.down,
+    available: c.cfg.videoapiEnabled && !healthMemo.down,
     accounts: [{ account: 'videoapi.la (embed gratuito)', loaded: true, paused: false, pausedForSeconds: 0, available: c.cfg.videoapiEnabled }],
   };
 }
@@ -287,7 +329,7 @@ async function playerUrl(path) {
 // La usa la carrera de la app (1.9.203): el teléfono abre esa página y su reproductor por su cuenta, a la vez que las
 // demás fuentes. null = no lo tiene (o no se sabe a qué TMDB corresponde)
 export async function videoapiTarget(c, type, id) {
-  if (!c.cfg.videoapiEnabled) return null;
+  if (!c.cfg.videoapiEnabled || (await videoapiDown(c))) return null; // caída: no se ofrece (la app no espera su tiempo)
   const [imdbId, season = null, episode = null] = id.split(':');
   if (type === 'series' && (!season || !episode)) return null;
   if (await c.cache.get(`videoapi:${type}:${id}`)) return null; // ya se sabe que no lo tiene (solo se guarda el "no")
@@ -297,7 +339,7 @@ export async function videoapiTarget(c, type, id) {
 
 // target: lo que ya calculó videoapiTarget (así no se lee dos veces la caché)
 export async function videoapiEmbed(c, type, id, target) {
-  if (!c.cfg.videoapiEnabled) return null;
+  if (!c.cfg.videoapiEnabled || (await videoapiDown(c))) return null;
   const [imdbId, season = null, episode = null] = id.split(':');
   if (type === 'series' && (!season || !episode)) return null;
   const cacheKey = `videoapi:${type}:${id}`;

@@ -11,7 +11,7 @@ import { posterShapeStep, posterStep } from './posters.js';
 import { autoPlay, prepareLinks, reportSeen } from './streams.js';
 import { resolveItems } from './resolve.js';
 import { nuveCatalogStep, nuveCatalogStatus } from './nuvecat.js';
-import { isVideoapiCatalog, isVideoapiId, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
+import { isVideoapiCatalog, isVideoapiId, videoapiDown, videoapiHealthStep, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
 import { netmirrorReport, netmirrorStatus, netmirrorStep } from './netmirror.js';
@@ -78,6 +78,8 @@ function context(env, ctx) {
 // (ok = 0). Con la fuente desactivada en el panel, sus filas salen vacías.
 async function videoapiVisible(c, items, disabled) {
   if (disabled?.has('videoapi.la')) return [];
+  // 22-11: con videoapi.la caída (videoapiHealthStep) sus títulos no se muestran: no se podrían reproducir (REGLA 2)
+  if (items.length && (await videoapiDown(c))) return [];
   if (!c.cfg.onlyPlayable || !items.length) return items;
   const st = await statuses(c, items); // 1 lectura por clave (con memoria)
   return items.filter((i) => {
@@ -206,6 +208,7 @@ async function route(req, c) {
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
     if (mine) sources.unshift({ ...mine, savedLinks: 0 });
+    await videoapiDown(c).catch(() => {}); // estado al día para mostrarlo
     sources.push({ ...videoapiStatus(c), savedLinks: 0 });
     // Catálogo de Nuve+ guardado en D1 (nuvecat.js): cuánto lleva bajado
     const nuveCatalog = c.cfg.nuveCatalog ? await nuveCatalogStatus(c).catch(() => null) : null;
@@ -612,6 +615,9 @@ export default {
     // las novedades una vez al día. Nunca videos ni enlaces
     const nc = await nuveCatalogStep(c).catch((err) => ({ error: err.message }));
     if (!nc.skipped) console.log('[catálogo Nuve+]', JSON.stringify(nc));
+    // ¿videoapi.la contesta? (22-11): si se cae, sus filas y su búsqueda se esconden hasta que vuelva. 1 subpetición
+    const va = await videoapiHealthStep(c).catch((err) => ({ error: err.message }));
+    if (va.changed || va.error || !va.up) console.log('[videoapi.la]', JSON.stringify(va));
     const state = await readState(env.DB);
     const result = await crawlStep(c, state).catch((err) => ({ error: err.message }));
     if (!result.skipped) console.log('[índice]', JSON.stringify(result));
