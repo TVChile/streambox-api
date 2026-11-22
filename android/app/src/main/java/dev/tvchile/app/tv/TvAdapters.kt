@@ -62,10 +62,10 @@ class TvCardsAdapter(
         }
         val vh = if (viewType == 1) Cw(v) else Poster(v)
         // 1.9.287 (optimización extrema): las escuchas de foco y de clic se arman UNA vez por tarjeta (antes, dos objetos
-        // nuevos cada vez que una tarjeta aparecía al deslizar); leen la tarjeta que tiene en ese momento
+        // nuevos cada vez que una tarjeta aparecía al deslizar); leen la tarjeta que se le pintó (guardada en la vista, como antes la capturaba cada escucha)
         val lift = ctx.dp(lift).toFloat()
         v.setOnFocusChangeListener { _, has ->
-            val c = cards.getOrNull(vh.bindingAdapterPosition) ?: return@setOnFocusChangeListener
+            val c = v.getTag(R.id.poster) as? Card ?: return@setOnFocusChangeListener
             // Las anchas («Continuar viendo») crecen menos: con 12 % se montaban sobre la de al lado
             val sc = if (c.wide && focusScale > FOCUS_SCALE) 1.06f else focusScale
             v.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
@@ -73,7 +73,7 @@ class TvCardsAdapter(
             v.elevation = if (has) lift else 0f
             if (has) onFocus(c)
         }
-        v.setOnClickListener { cards.getOrNull(vh.bindingAdapterPosition)?.let { c -> if (c.id.isNotEmpty()) onClick(c) } }
+        v.setOnClickListener { (v.getTag(R.id.poster) as? Card)?.let { c -> if (c.id.isNotEmpty()) onClick(c) } }
         return vh
     }
 
@@ -81,6 +81,7 @@ class TvCardsAdapter(
         val c = cards[position]
         if (holder is Cw) CardsAdapter.bindCw(holder.title, holder.badge, holder.bar, holder.cover, c)
         else if (holder is Poster) { holder.name.text = c.title; holder.img.loadFade(c.image, c.alt) }
+        holder.itemView.setTag(R.id.poster, c) // la tarjeta que muestra ahora (la leen las escuchas de foco y clic)
         holder.itemView.isFocusable = c.id.isNotEmpty() // las tarjetas vacías de "cargando" no se enfocan
     }
 
