@@ -174,6 +174,16 @@ async function route(req, c) {
     return fail(401, 'unauthorized', 'API key inválida');
   }
 
+  // Estado guardado de UN título (22-11, para saber por qué aparece): ok, cuándo se revisó y si es «de confianza» (catálogo
+  // de Nuve+). 1 lectura por clave primaria. /v1/titlestate?type=series&id=tt…
+  if (path === '/v1/titlestate') {
+    const type = q.get('type') === 'series' ? 'series' : 'movie';
+    const row = await c.db.prepare('SELECT type, id, title, year, ok, checked FROM titles WHERE type = ? AND id = ?').bind(type, q.get('id') || '').first();
+    if (!row) return json({ found: false });
+    const kind = row.checked >= TRUSTED ? { [TRUSTED]: 'nuve', [TRUSTED + 1]: 'nuve+otra', [TRUSTED + 2]: 'solo-nuve', [TRUSTED + 3]: 'nuve-sin-saber' }[row.checked] || 'nuve(?)' : null;
+    return json({ found: true, ...row, origen: kind, revisado: row.checked && row.checked < TRUSTED ? new Date(row.checked).toISOString() : null });
+  }
+
   if (path === '/v1/status') {
     const [pools, index, saved] = await Promise.all([
       getPools(c),
