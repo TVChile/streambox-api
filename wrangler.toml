@@ -2,6 +2,13 @@ name = "streambox-api"
 main = "worker/src/index.js"
 compatibility_date = "2025-09-01"
 
+# Smart Placement (22-11, optimización extrema): Cloudflare corre la API cerca de la base D1 (EE. UU.) cuando eso la hace
+# más rápida (lo mide solo y, si no conviene, la deja donde está). Las rutas con varias lecturas seguidas (reproducir,
+# buscar, fichas nuevas) pasan de ~150 ms por lectura a pocos ms, y con menos copias de la API la memoria acierta más.
+# Si los reportes de tiempos (`/v1/diag?list=1`) muestran que empeora, se quita este bloque
+[placement]
+mode = "smart"
+
 # App demo (archivos estáticos: tráfico ilimitado y no cuenta como petición al Worker)
 [assets]
 directory = "public"

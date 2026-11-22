@@ -1,5 +1,5 @@
 import { getConfig } from './config.js';
-import { createCache } from './cache.js';
+import { createCache, etagOf, sameEtag } from './cache.js';
 import { getPools } from './accounts.js';
 import { catalogList, getCatalogPage, getHome, getDetails, saveBackPick, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
@@ -25,7 +25,7 @@ import { drmCheck, adminToken } from './drmcheck.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
 import { gnulaReport, gnulaStatus } from './gnula.js';
-import { editImage, editsIndex, withEdit, withEdits } from './edits.js';
+import { editImage, editsIndex, editsVersion, withEdit, withEdits } from './edits.js';
 import { relatedFor, savedRelated } from './related.js';
 import { warmOne, warmStep } from './warm.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
@@ -58,6 +58,14 @@ const json = (body, status = 200, maxAge = 0) =>
   });
 
 const fail = (status, code, message) => json({ error: { code, message } }, status);
+
+// Respuesta con huella (ETag, 22-11, optimización extrema): si la app ya tiene esta misma respuesta guardada, 304 sin
+// cuerpo. La app no baja nada, no lee nada y no repinta nada; a la API le cuesta lo mismo (ni lecturas ni escrituras más)
+function tagged(req, text, maxAge, etag = etagOf(text)) {
+  const head = { ...CORS, 'Cache-Control': maxAge ? `public, max-age=${maxAge}` : 'no-store', ETag: etag };
+  if (sameEtag(req, etag)) return new Response(null, { status: 304, headers: head });
+  return new Response(text, { status: 200, headers: { ...head, 'Content-Type': 'application/json; charset=utf-8' } });
+}
 
 function context(env, ctx) {
   const cfg = getConfig(env);
@@ -104,6 +112,8 @@ const showResults = (list) => dedupe(list).map(({ _names, _es, ...r }) => r);
 // Búsqueda con los nombres y pósters cambiados en /mifuente (edits.js)
 const editedResults = (c, list) => withEdits(c, showResults(list));
 
+const HOME_MEMO_MS = 60 * 1000; // inicio ya armado (texto + huella) por instancia
+const homeMemo = new Map();
 const SEARCH_DONE_MS = 10 * 60 * 1000; // búsquedas completas recordadas en la instancia
 const VA_QUICK_MS = 500; // espera a videoapi.la cuando el índice ya encontró bien lo buscado
 const searchDone = new Map();
@@ -216,11 +226,7 @@ async function route(req, c) {
     // Con huella (ETag): si la app ya tiene esta misma lista guardada, 304 sin cuerpo (17-11). Cloudflare puede
     // volver «débil» la huella al comprimir, por eso se compara sin el «W/»
     const { text, etag } = await liveListText(c, url.origin);
-    const strip = (t) => String(t || '').replace(/^W\//, '').trim();
-    const inm = req.headers.get('if-none-match');
-    const head = { ...CORS, 'Cache-Control': 'public, max-age=60', ETag: etag };
-    if (inm && inm.split(',').some((t) => strip(t) === strip(etag))) return new Response(null, { status: 304, headers: head });
-    return new Response(text, { status: 200, headers: { ...head, 'Content-Type': 'application/json; charset=utf-8' } });
+    return tagged(req, text, 60, etag);
   }
   // Imagen de fondo de un canal en vivo (subida desde /tv). Se guarda un año en la caché del equipo (lleva versión)
   const liveImg = /^\/v1\/live\/img\/(\d+)$/.exec(path);
@@ -305,7 +311,15 @@ async function route(req, c) {
   const disabled = disabledList.length ? new Set(disabledList) : undefined;
 
   if (path === '/v1/home') {
-    const rows = await getHome(c, Math.min(50, Number(q.get('limit')) || 20));
+    // El inicio YA ARMADO como texto, 60 s por instancia (22-11, optimización extrema): antes, en cada pedido se revisaba
+    // fila por fila qué se puede ver, se ponían los cambios de /mifuente y se convertía todo a texto. Un cambio de
+    // /mifuente cambia la versión de los cambios (editsVersion, revisada como mucho cada 15 s) y con eso la memoria ya
+    // no sirve: el cambio se ve igual que antes. Lo que deja de poder verse (REGLA 2) sale en ≤ 60 s
+    const limit = Math.min(50, Number(q.get('limit')) || 20);
+    const memoKey = `${limit}|${disabledList.slice().sort().join(',')}|${await editsVersion(c).catch(() => '')}`;
+    const hit = homeMemo.get(memoKey);
+    if (hit && Date.now() - hit.at < HOME_MEMO_MS) return tagged(req, hit.text, 300, hit.etag);
+    const rows = await getHome(c, limit);
     const live = await Promise.all(
       rows.map(async (r) => ({ ...r, items: await (isVideoapiCatalog(r.id) ? videoapiVisible(c, r.items, disabled) : playable(c, r.items, disabled)) })),
     );
@@ -314,7 +328,11 @@ async function route(req, c) {
     const mine = disabled?.has('mifuente') ? [] : await mifuenteRows(c).catch(() => []);
     // Nombre y póster cambiados a mano en /mifuente (edits.js; en memoria: 0 lecturas si no hay cambios)
     const out = await Promise.all([...mine, ...live].filter((r) => r.items.length).map(async (r) => ({ ...r, items: await withEdits(c, r.items) })));
-    return json({ rows: out }, 200, 300);
+    const text = JSON.stringify({ rows: out });
+    const memo = { text, etag: etagOf(text), at: Date.now() };
+    if (homeMemo.size > 16) homeMemo.clear();
+    homeMemo.set(memoKey, memo);
+    return tagged(req, text, 300, memo.etag);
   }
 
   if (path === '/v1/catalogs') return json({ catalogs: await catalogList(c) }, 200, 3600);
@@ -452,7 +470,7 @@ async function route(req, c) {
       if (fresh.length >= (details.related?.length || 0)) details.related = fresh;
     }
     if (details?.related?.length) details.related = await withEdits(c, details.related); // con nombre y póster cambiados
-    return details ? json(details, 200, details.edited ? 60 : 3600) : fail(404, 'not_found', 'Título no encontrado');
+    return details ? tagged(req, JSON.stringify(details), details.edited ? 60 : 3600) : fail(404, 'not_found', 'Título no encontrado');
   }
 
   // Sugerencias de una ficha (1.9.269, related.js): saga, recomendadas y parecidas de TMDB que se pueden ver
@@ -479,7 +497,7 @@ async function route(req, c) {
       // 21-11: un título del catálogo de Nuve+ (de confianza) no se esconde por un aviso: el fallo puede ser del equipo
       // (ej. AV1 sin decodificador) y no del título. 1 lectura por aviso (pasa poco)
       const row = await c.db.prepare('SELECT checked FROM titles WHERE type = ? AND id = ?').bind(type, titleId).first();
-      if (!(row && row.checked >= TRUSTED)) await setPlayable(c, type, titleId, 0);
+      if (!(row && row.checked >= TRUSTED)) { await setPlayable(c, type, titleId, 0); homeMemo.clear(); }
     }
     return json({ ok: true });
   }
@@ -565,6 +583,9 @@ export default {
     res = new Response(res.body, res); // cabeceras editables (también en redirecciones)
     res.headers.set('Access-Control-Allow-Origin', origin || '*');
     res.headers.append('Vary', 'Origin');
+    // Nodo de Cloudflare que atendió (22-11): la app lo manda en sus reportes de tiempos para saber si a Chile la
+    // atiende Santiago u otra ciudad (en el plan gratis a veces es São Paulo o Miami). 0 lecturas, 0 escrituras
+    if (c.colo) res.headers.set('X-Colo', c.colo);
     return res;
   },
 
@@ -642,7 +663,9 @@ function timingSummary(list) {
   const ok = play.filter((e) => e.ok);
   return {
     reproducir: { ...stats(ok), fallidos: play.length - ok.length, porFuente: by(ok, 'fuente'), porVia: by(ok, 'via'), api: stats(ok, 'api'), carrera: stats(ok, 'carrera'), imagen: stats(ok, 'imagen') },
-    ficha: { datos: stats(kind('ficha'), 'datos'), fondo: stats(kind('ficha'), 'fondo') },
+    ficha: { datos: stats(kind('ficha'), 'datos'), fondo: stats(kind('ficha'), 'fondo'), porColo: by(kind('ficha'), 'colo') },
+    // 22-11: qué ciudad de Cloudflare atiende a cada equipo (API y web) y cuánto tarda el catálogo en cada una
+    colo: { api: by(list, 'colo'), web: by(list, 'coloWeb') },
     busqueda: { primero: stats(kind('busqueda'), 'primero'), todo: stats(kind('busqueda')) },
     canal: { ...stats(kind('canal')), porComo: by(kind('canal'), 'como'), alAbrir: stats(kind('canal').filter((e) => e.desdeAbrir != null), 'desdeAbrir') },
     catalogo: { guardado: stats(kind('catalogo').filter((e) => e.guardado >= 0), 'guardado'), internet: stats(kind('catalogo').filter((e) => e.internet >= 0), 'internet') },

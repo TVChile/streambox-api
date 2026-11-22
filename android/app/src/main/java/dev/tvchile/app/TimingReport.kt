@@ -33,6 +33,9 @@ object TimingReport {
     @Synchronized fun add(ctx: Context, kind: String, ev: JSONObject) {
         appCtx = ctx.applicationContext
         ev.put("k", kind).put("t", System.currentTimeMillis()).put("red", net(ctx))
+        // 22-11: qué ciudad de Cloudflare atendió a la API y a la web (cabecera cf-ray, Api.noteColo): ¿Santiago u otra?
+        ev.put("colo", dev.tvchile.app.tv.Api.apiColo).put("coloWeb", dev.tvchile.app.tv.Api.webColo)
+            .put("h3", dev.tvchile.app.tv.ApiNet.used) // HTTP/3 para la API (modo prueba)
         queue.add(ev)
         while (queue.size > MAX_QUEUE) queue.removeAt(0)
         if (queue.size >= BATCH || System.currentTimeMillis() - lastSent >= MIN_GAP_MS) flush(ctx)

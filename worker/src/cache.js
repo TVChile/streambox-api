@@ -73,3 +73,25 @@ export async function sha1(input) {
   const buf = await crypto.subtle.digest('SHA-1', data);
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+// Huella (ETag) de un texto: FNV-1a de 32 bits dos veces (con semillas distintas), 16 hex, rápido (~46 KB en < 1 ms) y
+// sin async. Sale del contenido: es la misma en todas las instancias de Cloudflare
+export function etagOf(text) {
+  let a = 0x811c9dc5, b = 0x9747b28c;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    a = Math.imul(a ^ ch, 16777619);
+    b = Math.imul(b ^ ch, 0x5bd1e995);
+  }
+  const hex = (n) => (n >>> 0).toString(16).padStart(8, '0');
+  return `W/"${hex(a)}${hex(b)}"`;
+}
+
+// ¿La app ya tiene esta misma respuesta? (If-None-Match). Cloudflare puede volver «débil» la huella al comprimir,
+// por eso se compara sin el «W/»
+export function sameEtag(req, etag) {
+  const inm = req.headers.get('if-none-match');
+  if (!inm) return false;
+  const strip = (t) => String(t || '').replace(/^W\//, '').trim();
+  return inm.split(',').some((t) => strip(t) === strip(etag));
+}

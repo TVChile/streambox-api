@@ -1,0 +1,96 @@
+package dev.tvchile.app.tv
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+
+// Inicio y fichas guardados en el equipo en formato binario ya armado (22-11, optimización extrema), como la guía
+// (Epg.writeBin, 1.9.177: 2–3 veces más rápido que leer el JSON). Antes, cada apertura leía el inicio como texto JSON
+// entero (~30 KB) y lo convertía objeto por objeto; cada ficha abierta, lo mismo (10–40 KB). Ahora se lee de corrido,
+// sin armar objetos JSON intermedios (menos basura para el recolector en una TV lenta). Cada archivo guarda también la
+// huella (ETag) que dio la API: al renovar, la API responde «no cambió» (304) y no se lee ni se repinta nada.
+// Si un archivo está dañado o es de otro formato, se lee como «no hay» (y se vuelve a pedir).
+internal object BinCache {
+    private const val HOME_MAGIC = 0x484F4D31 // "HOM1"
+    private const val DET_MAGIC = 0x46494331 // "FIC1"
+
+    private fun DataOutputStream.s(v: String?) {
+        if (v == null) { writeInt(-1); return }
+        val b = v.toByteArray(Charsets.UTF_8); writeInt(b.size); write(b)
+    }
+    private fun DataInputStream.s(): String? {
+        val n = readInt()
+        if (n < 0) return null
+        if (n > 4_000_000) throw java.io.IOException("dañado")
+        val b = ByteArray(n); readFully(b); return String(b, Charsets.UTF_8)
+    }
+    private fun DataOutputStream.list(v: List<String>) { writeInt(v.size); v.forEach { s(it) } }
+    private fun DataInputStream.list(): List<String> { val n = readInt(); if (n !in 0..100_000) throw java.io.IOException("dañado"); return List(n) { s() ?: "" } }
+    private fun DataOutputStream.item(i: Api.Item) { s(i.id); s(i.type); s(i.title); writeInt(i.year ?: 0); s(i.poster); writeBoolean(i.posterEdited) }
+    private fun DataInputStream.item() = Api.Item(s() ?: "", s() ?: "movie", s() ?: "", readInt().takeIf { it > 0 }, s(), readBoolean())
+    private fun DataOutputStream.items(v: List<Api.Item>) { writeInt(v.size); v.forEach { item(it) } }
+    private fun DataInputStream.items(): List<Api.Item> { val n = readInt(); if (n !in 0..100_000) throw java.io.IOException("dañado"); return List(n) { item() } }
+
+    private inline fun write(f: File, body: DataOutputStream.() -> Unit) {
+        val tmp = File(f.path + ".tmp")
+        DataOutputStream(BufferedOutputStream(FileOutputStream(tmp), 32 * 1024)).use { it.body() }
+        if (!tmp.renameTo(f)) tmp.delete()
+    }
+    private inline fun <T> read(f: File, body: DataInputStream.() -> T): T? {
+        if (!f.exists()) return null
+        return runCatching { DataInputStream(BufferedInputStream(FileInputStream(f), 32 * 1024)).use { it.body() } }.getOrNull()
+    }
+
+    /** Filas del inicio tal como llegan (sin ordenar por tema) + su huella. */
+    fun writeHome(f: File, rows: List<Api.Row>, etag: String?) = write(f) {
+        writeInt(HOME_MAGIC); s(etag); writeInt(rows.size)
+        for (r in rows) { s(r.title); s(r.type); s(r.id); items(r.items) }
+    }
+    fun readHome(f: File): Pair<String?, List<Api.Row>>? = read(f) {
+        if (readInt() != HOME_MAGIC) return@read null
+        val etag = s()
+        val n = readInt()
+        if (n !in 0..10_000) return@read null
+        etag to List(n) { val t = s() ?: ""; val ty = s() ?: ""; val id = s() ?: ""; Api.Row(t, items(), ty, id) }
+    }
+
+    fun writeDetails(f: File, d: Api.Details, etag: String?) = write(f) {
+        writeInt(DET_MAGIC); s(etag)
+        s(d.id); s(d.type); s(d.title); writeInt(d.year ?: 0); s(d.poster); s(d.backdrop); s(d.logo); s(d.overview)
+        list(d.genres); writeDouble(d.rating ?: 0.0); writeInt(d.runtime ?: 0); list(d.cast); s(d.trailer)
+        writeInt(d.seasons.size)
+        for (se in d.seasons) {
+            writeInt(se.number); writeInt(se.episodes.size)
+            for (e in se.episodes) { writeInt(e.season); writeInt(e.episode); s(e.title); s(e.overview); s(e.thumbnail) }
+        }
+        list(d.directors); s(d.age); list(d.studio); list(d.countries); s(d.language); s(d.originalTitle); s(d.released)
+        list(d.creators); s(d.status); writeInt(d.episodeCount ?: 0); list(d.backdrops); s(d.backPick)
+        writeBoolean(d.edited); writeBoolean(d.logoDark); items(d.related); writeBoolean(d.hasRelated)
+    }
+    fun readDetails(f: File): Pair<String?, Api.Details>? = read(f) {
+        if (readInt() != DET_MAGIC) return@read null
+        val etag = s()
+        val id = s() ?: ""; val type = s() ?: "movie"; val title = s() ?: ""; val year = readInt().takeIf { it > 0 }
+        val poster = s(); val backdrop = s(); val logo = s(); val overview = s()
+        val genres = list(); val rating = readDouble().takeIf { it > 0 }; val runtime = readInt().takeIf { it > 0 }
+        val cast = list(); val trailer = s()
+        val ns = readInt()
+        if (ns !in 0..10_000) return@read null
+        val seasons = List(ns) {
+            val number = readInt(); val ne = readInt()
+            if (ne !in 0..100_000) throw java.io.IOException("dañado")
+            Api.Season(number, List(ne) { Api.Episode(readInt(), readInt(), s() ?: "", s(), s()) })
+        }
+        val directors = list(); val age = s(); val studio = list(); val countries = list(); val language = s()
+        val originalTitle = s(); val released = s(); val creators = list(); val status = s()
+        val episodeCount = readInt().takeIf { it > 0 }; val backdrops = list(); val backPick = s()
+        val edited = readBoolean(); val logoDark = readBoolean(); val related = items(); val hasRelated = readBoolean()
+        etag to Api.Details(id, type, title, year, poster, backdrop, logo, overview, genres, rating, runtime, cast, trailer, seasons,
+            directors, age, studio, countries, language, originalTitle, released, creators, status, episodeCount, backdrops,
+            backPick, edited, logoDark, related, hasRelated)
+    }
+}

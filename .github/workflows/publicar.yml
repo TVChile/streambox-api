@@ -127,6 +127,7 @@ jobs:
             public/app/epg/img
             public/app/epg/logo
             public/app/epg/*-state.json
+            .home-copias
           key: epg-copias-${{ github.run_id }}
           restore-keys: epg-copias-
 

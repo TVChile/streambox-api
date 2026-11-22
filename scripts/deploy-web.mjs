@@ -4,6 +4,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { buildEpg } from '../epg/build.js';
+import { snapshotHome } from './home-snapshot.mjs';
 
 // Regenera la guía de TV (EPG) en public/app/epg/ antes de copiar la web, para que cada publicación
 // lleve la guía fresca. Si la fuente no responde, build.js no lanza error y se mantiene lo que había.
@@ -64,9 +65,11 @@ try {
   console.warn('[web] sin minificar:', err.message);
   cpSync('public/app', '.web-dist', { recursive: true, filter: (src) => !src.endsWith('config.js') });
 }
+// Copia del inicio y de sus pósters (scripts/home-snapshot.mjs, 22-11): respaldo de la app sin API y pósters livianos
+await snapshotHome(vars.API_BASE, vars.API_KEY, '.web-dist').catch((err) => console.warn('[inicio] sin copia:', err.message));
 // Caché larga para los archivos del motor con versión en el nombre (cambian de nombre si cambian)
 // La guía (EPG) se refresca al publicar: caché corta (1 h) y CORS abierto para que la app/web la lean.
-writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n');
+writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n/home/*\n  Cache-Control: public, max-age=3600\n/home/p/*.webp\n  Cache-Control: public, max-age=604800\n');
 
 // Funciones de Pages (pages/functions/: p. ej. /epg/index.json armado al momento). wrangler las toma de
 // la carpeta "functions" del directorio desde donde se publica, así que se publica desde .web-fn (que

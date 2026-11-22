@@ -17,8 +17,8 @@ android {
         applicationId = "tv.chile" // 1.9.168+: nombre interno nuevo (pedido del usuario 16-11; antes cl.tvchile desde la 1.9.29): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 314
-        versionName = "1.9.274"
+        versionCode = 315
+        versionName = "1.9.275"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         // Solo ARM (1.9.152): TV, cajas y celulares son ARM; las piezas x86 (emuladores de PC) solo agrandaban la APK
@@ -38,6 +38,10 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // 22-11 (optimización extrema): con el perfil de inicio (src/main/baselineProfiles/startup-prof.txt), R8 deja
+            // junto al principio el código que corre al abrir (menos lecturas del almacenamiento al abrir la app)
+            experimentalProperties["android.experimental.art-profile-r8-rewriting"] = true
+            experimentalProperties["android.experimental.r8.dex-startup-optimization"] = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }

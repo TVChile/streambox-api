@@ -31,9 +31,13 @@ data class Card(
  *  «hay títulos que tienen portadas raras»: el índice a veces guardaba otra imagen de TMDB, no el póster).
  *  1.9.238: en TODAS las filas (inicio, Mi lista, sugerencias, búsqueda), no solo en la búsqueda (pedido del usuario con
  *  foto: «La edad dorada» mostraba una imagen apaisada de la serie, 342x192, en vez de su carátula). */
+private val TT = Regex("tt\\d+") // armada una vez (antes, una por tarjeta)
 fun searchCard(it: dev.tvchile.app.tv.Api.Item): Card {
     // 1.9.229: un póster cambiado a mano en /mifuente manda sobre el oficial
-    val official = if (!it.posterEdited && it.id.matches(Regex("tt\\d+"))) "https://images.metahub.space/poster/medium/${it.id}/img" else null
+    val official = if (!it.posterEdited && TT.matches(it.id)) "https://images.metahub.space/poster/medium/${it.id}/img" else null
+    // 22-11: la copia liviana de Pages (PosterMirror: WebP del tamaño de la tarjeta) y, si falla, el oficial
+    val light = if (official != null) dev.tvchile.app.tv.PosterMirror.url(it.id) else null
+    if (light != null) return Card(it.id, it.type, it.title, null, light, false, year = it.year, alt = official)
     return Card(it.id, it.type, it.title, null, official ?: it.poster, false, year = it.year, alt = if (official != null) it.poster else null)
 }
 

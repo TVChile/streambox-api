@@ -34,6 +34,12 @@ async function all(c) {
 }
 const bumpVersion = (c, now) => c.db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('editsv', ?)").bind(String(now));
 
+/** Versión de los cambios de /mifuente (para la memoria del inicio ya armado: un cambio la invalida en ≤ 15 s). */
+export async function editsVersion(c) {
+  await all(c);
+  return String(memo?.v ?? '');
+}
+
 /** GET /v1/edits: qué títulos tienen cambios y cuándo (la app borra lo que tenga guardado de los que cambiaron). */
 export async function editsIndex(c) {
   const map = await all(c);

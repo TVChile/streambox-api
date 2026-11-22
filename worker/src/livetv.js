@@ -11,6 +11,7 @@
 // 1 escritura en lote (live_images + image_ver); cada equipo la baja una vez (GET /v1/live/img/:id?v=…, 1 lectura,
 // guardada en caché un año: la versión cambia al subir otra) y el Worker la guarda en memoria.
 import { isIptv } from './health.js';
+import { etagOf } from './cache.js';
 
 const MEMO_MS = 60 * 1000;
 let memo = { at: 0, rows: null };
@@ -32,15 +33,7 @@ export async function liveListText(c, origin = '') {
   const rows = await channels(c);
   if (listMemo && listMemo.rows === rows && listMemo.origin === origin) return listMemo;
   const text = JSON.stringify(await liveList(c, origin));
-  // FNV-1a de 32 bits dos veces (con semillas distintas): 16 hex, rápido (~46 KB en < 1 ms) y sin async
-  let a = 0x811c9dc5, b = 0x9747b28c;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text.charCodeAt(i);
-    a = Math.imul(a ^ ch, 16777619);
-    b = Math.imul(b ^ ch, 0x5bd1e995);
-  }
-  const hex = (n) => (n >>> 0).toString(16).padStart(8, '0');
-  listMemo = { rows, origin, text, etag: `W/"${hex(a)}${hex(b)}"` };
+  listMemo = { rows, origin, text, etag: etagOf(text) };
   return listMemo;
 }
 

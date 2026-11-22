@@ -13,11 +13,25 @@ import java.io.File
 //   espacio; lo bajado una vez queda (Glide solo descarta lo más viejo si se llena).
 // - Memoria: el doble de pantallas que el valor por defecto, para que entren los logos de toda la guía.
 class App : Application() {
+    private companion object {
+        // Los que se usan al abrir o al navegar (primero los de la pantalla de inicio)
+        val PREFS = listOf("player", "tv", "live", "liveAlt", "srcmem", "plan", "lastgood", "net", "imgdisk", "logomirror",
+            "liveresolve", "mega", "edits", "search", "trackshow", "update", "netmirror", "nuvebad", "mylist", "backpick")
+    }
+
     override fun onCreate() {
         super.onCreate()
+        // 22-11 (optimización extrema): los ajustes guardados se empiezan a leer del disco YA, todos a la vez y de fondo
+        // (Android lee cada archivo en su propio hilo al pedirlo por primera vez). Antes cada uno se leía recién cuando
+        // una pantalla lo necesitaba, y esa pantalla esperaba al disco (en una TV box lenta, varios ms cada uno)
+        for (n in PREFS) getSharedPreferences(n, MODE_PRIVATE)
+        if (BuildConfig.DEBUG) android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder()
+            .detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build()) // solo al desarrollar: avisa en el registro
         TextSize.install(this) // 1.9.231: tamaño de letra de toda la app
         CrashLog.install(this) // 1.9.229: si la app se cierra por un error, la causa llega al registro al volver a abrirla
-        forgetAv1Failures()
+        Thread({ forgetAv1Failures() }, "av1-olvido").apply { priority = Thread.MIN_PRIORITY }.start() // 22-11: de fondo (leía el disco)
+        dev.tvchile.app.tv.PosterMirror.init(this) // 22-11: pósters livianos del inicio desde Pages
+        dev.tvchile.app.tv.ApiNet.init(this) // 22-11: HTTP/3 para la API (solo en modo prueba)
         GnulaNet.init(this) // 1.9.198: GnulaHD por el motor de Chrome si el proveedor la bloquea
         runCatching { Net.install(this) } // 1.9.196: sitios bloqueados por el proveedor de internet → DNS cifrado (antes que cualquier conexión)
         dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco

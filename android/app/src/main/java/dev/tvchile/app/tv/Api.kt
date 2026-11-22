@@ -139,16 +139,17 @@ object Api {
     private const val HOME_FRESH_MS = 5 * 60_000L
     // 1.9.271 (el usuario: «odio eso de guardar 7 días; debe funcionar siempre todo instantáneo»): el inicio guardado en el
     // equipo se muestra SIEMPRE al instante (antes solo si era de hoy: si no, se esperaba a internet) y se renueva de fondo
-    private const val HOME_KEEP_MS = Long.MAX_VALUE / 4
 
     private fun cleanRowTitle(t: String) = t.replace(Regex("\\s*\\((videoapi\\.la|[a-z0-9.-]+\\.[a-z]{2,})\\)\\s*$", RegexOption.IGNORE_CASE), "").trim()
 
-    private fun parseHome(text: String): List<Row> {
+    private fun parseHome(text: String): List<Row> = arrange(parseHomeRaw(text))
+    // Las filas tal como llegan (sin ordenar por tema): es lo que se guarda en el equipo (BinCache)
+    private fun parseHomeRaw(text: String): List<Row> {
         val rows = JSONObject(text).optJSONArray("rows") ?: JSONArray()
-        return arrange((0 until rows.length()).mapNotNull { i ->
+        return (0 until rows.length()).mapNotNull { i ->
             val r = rows.optJSONObject(i) ?: return@mapNotNull null
             Row(cleanRowTitle(r.optString("title")), items(r.optJSONArray("items")), r.optString("type"), r.optString("id"))
-        }.filter { it.items.isNotEmpty() })
+        }.filter { it.items.isNotEmpty() }
     }
 
     // El inicio como en las plataformas de pago (1.9.142, pedido del usuario: «catalogado por fuentes se ve poco
@@ -178,7 +179,7 @@ object Api {
 
     /** ¿Este título (path "/movie/tt…" o "/series/tt…") tiene algo en Mi fuente? Lee el inicio guardado si hace falta. */
     fun isMine(ctx: Context?, path: String): Boolean {
-        if (mineIds == null && ctx != null) runCatching { homeFile(ctx).takeIf { it.exists() }?.let { parseHome(it.readText()) } }
+        if (mineIds == null && ctx != null) runCatching { readHomeLocal(ctx) }
         return mineIds?.contains(path.trim('/').substringBefore(':').replace('/', ':')) == true
     }
 
@@ -207,28 +208,51 @@ object Api {
         return out
     }
 
-    private fun homeFile(ctx: Context) = java.io.File(ctx.filesDir, "home_cache.json")
+    private fun homeFile(ctx: Context) = java.io.File(ctx.filesDir, "home_cache.json") // formato viejo (hasta la 1.9.274)
+    private fun homeBin(ctx: Context) = java.io.File(ctx.filesDir, "home_cache.bin")
+    @Volatile private var homeEtag: String? = null // huella del inicio guardado (la API responde 304 si no cambió)
+
+    // El inicio guardado en el equipo (binario ya armado, 22-11). El JSON de versiones anteriores se convierte una vez
+    private fun readHomeLocal(ctx: Context): List<Row>? {
+        BinCache.readHome(homeBin(ctx))?.let { (etag, raw) -> homeEtag = etag; return arrange(raw) }
+        val json = homeFile(ctx)
+        if (!json.exists()) return null
+        val raw = parseHomeRaw(json.readText())
+        runCatching { BinCache.writeHome(homeBin(ctx), raw, null); json.delete() }
+        return arrange(raw)
+    }
 
     /** El inicio ya bajado (memoria o equipo) para mostrarlo al instante; null si no hay. No pide nada. */
     fun homeInMemory(): List<Row>? = homeMem // sin leer el disco (respaldo de las sugerencias, 1.9.270)
 
     suspend fun homeCached(ctx: Context): List<Row>? = withContext(Dispatchers.IO) {
-        homeMem ?: runCatching {
-            val f = homeFile(ctx)
-            if (!f.exists() || System.currentTimeMillis() - f.lastModified() > HOME_KEEP_MS) null else parseHome(f.readText())
-        }.getOrNull()?.takeIf { it.isNotEmpty() }?.also { homeMem = it }
+        homeMem ?: runCatching { readHomeLocal(ctx) }.getOrNull()?.takeIf { it.isNotEmpty() }?.also { homeMem = it }
     }
 
     /** ¿El inicio en memoria es reciente? (entonces no hace falta pedirlo otra vez) */
     fun homeFresh() = homeMem != null && System.currentTimeMillis() - homeAt < HOME_FRESH_MS
     fun homeMemory(): List<Row>? = homeMem
 
+    // 22-11 (optimización extrema): se pide con la huella del que ya se tiene. Si no cambió, la API responde 304 sin
+    // cuerpo y se devuelve EL MISMO inicio (mismo objeto: las pantallas no repintan nada). Si la API no responde y no hay
+    // nada guardado (primera vez), la copia del inicio en Pages (scripts/home-snapshot.mjs) para no quedar en blanco;
+    // la API sigue mandando (REGLA 2): la copia no se guarda y la próxima vez se vuelve a preguntar a la API
     suspend fun home(limit: Int = 20, ctx: Context? = null): List<Row> = withContext(Dispatchers.IO) {
-        val text = get(url("/v1/home", "limit=$limit"))
-        val rows = parseHome(text)
+        val known = homeMem
+        val r = try { getCond(url("/v1/home", "limit=$limit"), if (known != null) homeEtag else null, quick = false) } catch (e: Exception) {
+            if (known != null) throw e
+            val pages = runCatching { parseHome(get(webUrl().trimEnd('/') + "/home/home.json")) }.getOrNull()
+            if (pages.isNullOrEmpty()) throw e
+            homeMem = pages; homeEtag = null; homeAt = 0L
+            return@withContext pages
+        }
+        if (r.code == 304 && known != null) { homeAt = System.currentTimeMillis(); return@withContext known }
+        val raw = parseHomeRaw(r.text)
+        val rows = arrange(raw)
         if (rows.isNotEmpty()) {
-            homeMem = rows; homeAt = System.currentTimeMillis()
-            ctx?.let { runCatching { homeFile(it).writeText(text) } }
+            homeMem = rows; homeAt = System.currentTimeMillis(); homeEtag = r.etag
+            ctx?.let { runCatching { BinCache.writeHome(homeBin(it), raw, r.etag); homeFile(it).delete() } }
+            PosterMirror.refresh(ctx)
         }
         rows
     }
@@ -276,20 +300,32 @@ object Api {
     internal fun getRawCond(u: String, etag: String?): CondResult = getCond(u, etag, quick = false)
 
     // GET con huella: 304 = sin cambios (sin cuerpo). Android pide y descomprime gzip solo.
-    private fun getCond(u: String, etag: String?, quick: Boolean): CondResult {
-        val c = URL(u).openConnection() as HttpURLConnection
+    private fun getCond(u: String, etag: String?, quick: Boolean): CondResult = via(u, if (quick) 13_000 else 40_000) { c ->
         c.connectTimeout = if (quick) 5000 else 15000
         c.readTimeout = if (quick) 8000 else 25000
         c.setRequestProperty("Accept", "application/json")
         if (etag != null) c.setRequestProperty("If-None-Match", etag)
         return try {
             val code = c.responseCode
+            noteColo(u, c)
             if (code == 304) return CondResult(304, "", etag)
             val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) throw java.io.IOException("HTTP $code")
             CondResult(code, text, c.getHeaderField("ETag"))
         } finally {
             c.disconnect()
+        }
+    }
+
+    // La conexión: por HTTP/3 a la API si está encendido en modo prueba (ApiNet); si esa falla por la red, se repite una
+    // vez por la de siempre (un error HTTP de la API no se repite)
+    private inline fun <T> via(u: String, maxMs: Long, block: (HttpURLConnection) -> T): T {
+        val host = if (base.isNotEmpty() && u.startsWith(base)) runCatching { URL(base).host }.getOrNull() else null
+        val h3 = (if (host != null) ApiNet.open(u, host, maxMs) else null) ?: return block(URL(u).openConnection() as HttpURLConnection)
+        return try { block(h3) } catch (e: java.io.IOException) {
+            if (e.message?.startsWith("HTTP ") == true) throw e
+            ApiNet.failed()
+            block(URL(u).openConnection() as HttpURLConnection)
         }
     }
 
@@ -355,7 +391,21 @@ object Api {
         val want = java.io.File(ctx.filesDir, "fichas")
         if (dir?.path != want.path) dir = want.apply { mkdirs() }
     }
-    private fun detailsFile(type: String, id: String) = dir?.let { java.io.File(it, "${if (type == "series") "s" else "m"}_${id.replace(Regex("[^A-Za-z0-9_.-]"), "_")}.json") }
+    private fun detailsName(type: String, id: String) = "${if (type == "series") "s" else "m"}_${id.replace(Regex("[^A-Za-z0-9_.-]"), "_")}"
+    // 22-11: binario ya armado con la huella de la API (BinCache); el .json de versiones anteriores se convierte una vez
+    private fun detailsFile(type: String, id: String) = dir?.let { java.io.File(it, detailsName(type, id) + ".bin") }
+    private fun detailsJson(type: String, id: String) = dir?.let { java.io.File(it, detailsName(type, id) + ".json") }
+    private val detailsEtag = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** La ficha guardada en el disco y su huella (convierte la del formato viejo). */
+    private fun diskDetails(type: String, id: String): Pair<String?, Details>? {
+        val f = detailsFile(type, id) ?: return null
+        BinCache.readDetails(f)?.let { return it }
+        val j = detailsJson(type, id)?.takeIf { it.exists() } ?: return null
+        val d = runCatching { parseDetails(JSONObject(j.readText()), type) }.getOrNull() ?: return null
+        runCatching { val at = j.lastModified(); BinCache.writeDetails(f, d, null); f.setLastModified(at); j.delete() }
+        return null to d
+    }
 
     /** La ficha guardada en el equipo (memoria o disco, sin pedir nada); null si no hay. */
     suspend fun detailsLocal(type: String, id: String): Details? = withContext(Dispatchers.IO) {
@@ -363,22 +413,25 @@ object Api {
     }
 
     private fun readDisk(type: String, id: String): Pair<Long, Details>? = runCatching {
-        val f = detailsFile(type, id)?.takeIf { it.exists() } ?: return null
+        val (etag, d) = diskDetails(type, id) ?: return null
+        val f = detailsFile(type, id) ?: return null
         val age = System.currentTimeMillis() - f.lastModified()
         if (age > DISK_KEEP_MS) return null
-        val d = parseDetails(JSONObject(f.readText()), type)
         if (!d.hasRelated) return null // guardada antes de que la ficha trajera las sugerencias: se pide de nuevo
+        if (etag != null) detailsEtag["$type:$id"] = etag
         synchronized(detailsMem) { detailsMem["$type:$id"] = f.lastModified() to d }
         age to d
     }.getOrNull()
 
-    private fun writeDisk(type: String, id: String, raw: String) = runCatching {
+    private fun writeDisk(type: String, id: String, d: Details, etag: String?) = runCatching {
         val f = detailsFile(type, id) ?: return@runCatching
-        val tmp = java.io.File(f.path + ".tmp"); tmp.writeText(raw); tmp.renameTo(f)
-        // Tope: se borran las más viejas
-        val all = f.parentFile?.listFiles()?.filter { it.name.endsWith(".json") } ?: return@runCatching
+        BinCache.writeDetails(f, d, etag)
+        // Tope: se borran las más viejas (cada ~50 escrituras: listar 2.000 archivos en cada ficha costaba)
+        if (++writes % 50 != 1) return@runCatching
+        val all = f.parentFile?.listFiles()?.filter { it.name.endsWith(".bin") || it.name.endsWith(".json") } ?: return@runCatching
         if (all.size > DISK_MAX) all.sortedBy { it.lastModified() }.take(all.size - DISK_MAX).forEach { it.delete() }
     }
+    @Volatile private var writes = 0
 
     // Sugerencias de un título (1.9.269–1.9.270, pedidos del usuario: «nada que ver con el título», «un título SIEMPRE
     // tiene que tener sugerencias» y «esto lo debe tener ya listo la API, el esfuerzo de la app debe ser nulo: es para TV
@@ -401,7 +454,7 @@ object Api {
         try { fetchDetails(type, id) }
         catch (e: Exception) {
             // Sin internet: la guardada, aunque sea vieja
-            runCatching { detailsFile(type, id)?.takeIf { it.exists() }?.let { parseDetails(JSONObject(it.readText()), type) } }.getOrNull() ?: throw e
+            runCatching { diskDetails(type, id)?.second }.getOrNull() ?: throw e
         }
     }
 
@@ -433,7 +486,7 @@ object Api {
         if (changed.isNotEmpty()) withContext(Dispatchers.IO) {
             for (id in changed) for (t in listOf("movie", "series")) {
                 synchronized(detailsMem) { detailsMem.remove("$t:$id") }
-                runCatching { detailsFile(t, id)?.delete() }
+                runCatching { detailsFile(t, id)?.delete(); detailsJson(t, id)?.delete() }; detailsEtag.remove("$t:$id")
             }
             homeAt = 0L // el inicio se vuelve a pedir (nombres y pósters)
             dev.tvchile.app.tv.LiveSearch.forget()
@@ -442,12 +495,26 @@ object Api {
         changed // la primera vez: todos los que tienen cambios (lo guardado antes pudo quedar viejo)
     }
 
+    // 22-11: con la huella de la guardada (si hay): si no cambió, 304 sin cuerpo y se sigue con la guardada (no se lee nada)
     private fun fetchDetails(type: String, id: String): Details {
         val kind = if (type == "series") "series" else "movies"
-        val raw = get(url("/v1/$kind/${enc(id)}"))
-        val d = parseDetails(JSONObject(raw), type)
-        synchronized(detailsMem) { detailsMem["$type:$id"] = System.currentTimeMillis() to d }
-        writeDisk(type, id, raw)
+        val key = "$type:$id"
+        val etag = detailsEtag[key]
+        val r = getCond(url("/v1/$kind/${enc(id)}"), etag, quick = false)
+        if (r.code == 304) {
+            val saved = synchronized(detailsMem) { detailsMem[key]?.second } ?: diskDetails(type, id)?.second
+            if (saved != null) {
+                synchronized(detailsMem) { detailsMem[key] = System.currentTimeMillis() to saved }
+                runCatching { detailsFile(type, id)?.setLastModified(System.currentTimeMillis()) }
+                return saved
+            }
+            detailsEtag.remove(key)
+            return fetchDetails(type, id)
+        }
+        val d = parseDetails(JSONObject(r.text), type)
+        synchronized(detailsMem) { detailsMem[key] = System.currentTimeMillis() to d }
+        if (r.etag != null) detailsEtag[key] = r.etag else detailsEtag.remove(key)
+        writeDisk(type, id, d, r.etag)
         return d
     }
 
@@ -526,13 +593,23 @@ object Api {
         } finally { c.disconnect() }
     }
 
-    private fun get(u: String): String {
-        val c = URL(u).openConnection() as HttpURLConnection
+    // Ciudad de Cloudflare que atendió la última vez (22-11): va en los reportes de tiempos (TimingReport) para saber si a
+    // Chile la atiende Santiago (SCL) u otra (en el plan gratis a veces São Paulo o Miami). Sale de la cabecera cf-ray
+    // («…-SCL») que ya trae toda respuesta: 0 peticiones
+    @Volatile var apiColo: String? = null
+    @Volatile var webColo: String? = null
+    private fun noteColo(u: String, c: HttpURLConnection) = runCatching {
+        val colo = c.getHeaderField("cf-ray")?.substringAfterLast('-', "")?.takeIf { it.length in 3..4 } ?: return@runCatching
+        if (base.isNotEmpty() && u.startsWith(base)) apiColo = colo else webColo = colo
+    }
+
+    private fun get(u: String): String = via(u, 40_000) { c ->
         c.connectTimeout = 15000
         c.readTimeout = 25000
         c.setRequestProperty("Accept", "application/json")
         return try {
             val code = c.responseCode
+            noteColo(u, c)
             val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
             if (code !in 200..299) throw java.io.IOException("HTTP $code")
             text

@@ -91,6 +91,12 @@ class PhoneSettingsActivity : ComponentActivity() {
                     player.edit().putBoolean("pickSource", i == 1).apply()
                 }
             },
+            Row("HTTP/3 para la API", "Conecta con la API por HTTP/3 (motor de Chrome): más rápido con Starlink o datos móviles.",
+                { if (player.getBoolean("h3Api", false)) "Sí" else "No" }) {
+                choose("HTTP/3 para la API", listOf("No", "Sí"), if (player.getBoolean("h3Api", false)) 1 else 0) { i ->
+                    player.edit().putBoolean("h3Api", i == 1).apply()
+                }
+            },
             Row("Mostrar fuentes y servidores", "Muestra de qué fuente sale el video y los avisos de «probando otro servidor».",
                 { if (player.getBoolean("showSources", false)) "Sí" else "No" }) {
                 choose("Mostrar fuentes y servidores", listOf("No", "Sí"), if (player.getBoolean("showSources", false)) 1 else 0) { i ->

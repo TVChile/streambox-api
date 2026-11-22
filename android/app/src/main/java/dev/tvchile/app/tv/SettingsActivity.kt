@@ -181,6 +181,11 @@ class SettingsActivity : FragmentActivity() {
                 "Muestra el botón «Fuente» en el reproductor de películas y series: lista las fuentes que tiene ese título (Mi fuente, Nuve+…) y cambia a la elegida en el mismo minuto.",
                 values = { listOf("No", "Sí") }, current = { if (player.getBoolean("pickSource", false)) 1 else 0 },
                 choose = { i -> player.edit().putBoolean("pickSource", i == 1).apply() }),
+            // 22-11 (optimización extrema): para comparar con los reportes de tiempos antes de dejarlo de fábrica
+            Option("HTTP/3 para la API",
+                "Conecta con la API por HTTP/3 (el motor de Chrome): abrir y retomar la conexión es más rápido con Starlink o datos móviles. En prueba: si falla, sigue como siempre.",
+                values = { listOf("No", "Sí") }, current = { if (player.getBoolean("h3Api", false)) 1 else 0 },
+                choose = { i -> player.edit().putBoolean("h3Api", i == 1).apply() }),
             Option("Monitor de recursos",
                 "Un recuadro en En vivo con la memoria, el procesador, los hilos, las imágenes botadas y cuánto tardó en partir cada canal.",
                 values = { listOf("No", "Sí") }, current = { if (LiveMonitor.on(this)) 1 else 0 },
