@@ -495,6 +495,37 @@ object Api {
         }
     }
 
+    // 22-11 (el usuario: «en fichas no visitadas sigue siendo lentito»; eligió «pedirlas antes»): las fichas de las
+    // tarjetas que se ven en una fila se piden JUNTAS (GET /v1/details?ids=…, hasta 12) y quedan en memoria y en el equipo:
+    // al hacer clic abren al instante. Se salta lo que ya está (memoria o equipo) y lo ya pedido en esta sesión. La API
+    // entrega solo las ya armadas; las que falten se piden como siempre al abrirlas. Consumo: 1 petición por fila visitada
+    private val prefetched = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    private val prefetchScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+    fun prefetchDetails(list: List<Pair<String, String>>) {
+        if (base.isEmpty()) return
+        val want = list.asSequence().filter { (t, id) -> id.isNotEmpty() && !id.startsWith("?") && (t == "movie" || t == "series") }
+            .map { (t, id) -> "$t:$id" }.distinct()
+            .filter { k -> k !in prefetched && synchronized(detailsMem) { detailsMem[k] } == null }
+            .toList()
+        if (want.isEmpty()) return
+        prefetchScope.launch {
+            val all = want.filter { k -> val (t, id) = k.split(':', limit = 2); detailsFile(t, id)?.exists() != true }
+            if (all.isEmpty()) return@launch
+            prefetched.addAll(all)
+            for (todo in all.chunked(12)) runCatching {
+                val r = getCond(url("/v1/details", "ids=" + todo.joinToString(",") { enc(it) }), null, quick = false)
+                val items = JSONObject(r.text).optJSONObject("items") ?: return@runCatching
+                for (k in items.keys()) {
+                    val (t, id) = k.split(':', limit = 2).takeIf { it.size == 2 } ?: continue
+                    val d = runCatching { parseDetails(items.getJSONObject(k), t) }.getOrNull() ?: continue
+                    if (!d.hasRelated) continue
+                    synchronized(detailsMem) { if (detailsMem[k] == null) detailsMem[k] = System.currentTimeMillis() to d }
+                    writeDisk(t, id, d, null)
+                }
+            }.onFailure { prefetched.removeAll(todo.toSet()) } // sin red: se vuelve a intentar la próxima vez
+        }
+    }
+
     // 22-11 (el usuario: «la ficha tarda mucho en abrir y queda mucho tiempo en negro»): si la ficha ya se está pidiendo
     // (foco quieto en la tarjeta, la portada del Catálogo, el clic), quien la pide de nuevo ESPERA esa misma respuesta en
     // vez de hacer otro pedido desde cero (antes, abrir la ficha mientras se preparaba volvía a esperar toda la red)

@@ -127,6 +127,21 @@ class TvActivity : FragmentActivity() {
         out.putInt("spotRowPos", spotRowPos); out.putInt("spotCardPos", spotCardPos)
     }
 
+    // Fichas por adelantado (22-11, el usuario: «en fichas no visitadas sigue siendo lentito»): con el foco quieto 0,3 s en
+    // una fila, se piden juntas las fichas de esa fila desde la tarjeta enfocada (≈8) y las primeras de la fila de abajo;
+    // al hacer clic abren al instante. Api.prefetchDetails salta lo que ya está y lo ya pedido
+    private val prefetchRun = Runnable {
+        if (gone() || spotCard.isEmpty()) return@Runnable
+        val row = spotRowPos
+        // Por bloques de 10 (y el siguiente si se está cerca del final del bloque): avanzar de a una tarjeta no hace un
+        // pedido por tarjeta; las ya pedidas se saltan
+        val block = spotCardPos / 10 * 10
+        val here = adapter.cardsAt(row).drop(block).take(if (spotCardPos - block >= 6) 20 else 10)
+        val below = adapter.cardsAt(row + 1).take(6)
+        Api.prefetchDetails((here + below).map { it.type to it.id })
+    }
+    private fun prefetchRows() { ui.removeCallbacks(prefetchRun); ui.postDelayed(prefetchRun, 300) }
+
     // Recuerda dónde está el foco (se llama en cada cambio de tarjeta)
     private fun rememberSpot(v: View?, c: Card) {
         if (v == null || c.id.isEmpty()) return
@@ -182,6 +197,7 @@ class TvActivity : FragmentActivity() {
     private fun onCardFocus(c: Card) {
         val v = window.decorView.findFocus()
         rememberSpot(v, c)
+        prefetchRows()
         val row = v?.let { rows.findContainingViewHolder(it)?.bindingAdapterPosition } ?: 0
         if (row > 0) {
             setHeroAway(true)

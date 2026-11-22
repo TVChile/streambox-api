@@ -64,7 +64,28 @@ export function createCache(db, ctx) {
     return refresh(key, freshMs, keepMs, fn);
   }
 
-  return { get, set, del, swr };
+  // Varias claves con UNA consulta (22-11, fichas por adelantado): lo que esté en memoria no se lee; el resto en 1 SELECT
+  async function getMany(keys) {
+    const now = Date.now();
+    const out = new Map();
+    const miss = [];
+    for (const k of keys) {
+      const m = mem.get(k);
+      if (m && m.expires > now) out.set(k, m); else miss.push(k);
+    }
+    if (miss.length) {
+      const { results } = await db.prepare(`SELECT key, value, fresh, expires FROM kv WHERE key IN (${miss.map(() => '?').join(',')})`).bind(...miss).all();
+      for (const row of results || []) {
+        if (row.expires <= now) continue;
+        const entry = { value: JSON.parse(row.value), fresh: row.fresh, expires: row.expires };
+        memSet(row.key, entry);
+        out.set(row.key, entry);
+      }
+    }
+    return out;
+  }
+
+  return { get, set, del, swr, getMany };
 }
 
 // Hash corto y estable (para claves y para no exponer tokens)

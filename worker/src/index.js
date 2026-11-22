@@ -471,6 +471,36 @@ async function route(req, c) {
     return new Response(JSON.stringify(await editsIndex(c)), { headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
   }
 
+  // Fichas por adelantado (22-11, el usuario: «en fichas no visitadas sigue siendo lentito»; eligió «pedirlas antes»): al
+  // llegar a una fila, la app pide de una vez las fichas de las tarjetas que se ven (?ids=movie:tt1,series:tt2…, hasta 12)
+  // y al hacer clic ya están en el equipo. Solo las YA ARMADAS (el cron las arma de antemano, warm.js); las que falten se
+  // arman de fondo (hasta 2 por pedido) para la próxima vez. Consumo: 1 petición por fila visitada, 1 lectura de D1 con
+  // todas las claves juntas (0 si están en memoria), 0 subpeticiones salvo las ≤ 2 que se arman de fondo
+  if (path === '/v1/details') {
+    const ids = (q.get('ids') || '').split(',').map((x) => x.trim()).filter((x) => /^(movie|series):[^:,]+$/.test(x)).slice(0, 12);
+    const keys = ids.map((x) => `meta:es5:${x}`);
+    const got = ids.length ? await c.cache.getMany(keys) : new Map();
+    const items = {};
+    const missing = [];
+    for (let i = 0; i < ids.length; i++) {
+      const d = got.get(keys[i])?.value;
+      if (d && d.related?.length) items[ids[i]] = d;
+      else missing.push(ids[i]);
+    }
+    await Promise.all(Object.keys(items).map(async (k) => {
+      const d = { ...(await withEdit(c, items[k])) }; // copia: no se toca la guardada en memoria
+      if (d.related?.length) d.related = await withEdits(c, d.related);
+      items[k] = d;
+    }));
+    if (missing.length && c.ctx?.waitUntil) {
+      for (const k of missing.slice(0, 2)) {
+        const [t, id] = k.split(':');
+        c.ctx.waitUntil(getDetails(c, t, id).catch(() => {}));
+      }
+    }
+    return json({ items }, 200, 300);
+  }
+
   // Ficha
   if ((m = /^\/v1\/(movies|series)\/([^/]+)$/.exec(path))) {
     // Con lo cambiado a mano en /mifuente encima (edits.js); una ficha cambiada se guarda poco en el equipo

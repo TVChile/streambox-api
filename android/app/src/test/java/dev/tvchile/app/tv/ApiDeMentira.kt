@@ -32,7 +32,22 @@ class ApiDeMentira(private val sinRed: Boolean) {
                             val path = line.split(" ").getOrElse(1) { "/" }.substringBefore('?')
                             pedidos.getOrPut(path) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
                             if (demoraMs > 0) Thread.sleep(demoraMs)
+                            val query = line.split(" ").getOrElse(1) { "/" }.substringAfter('?', "")
+                            fun ficha(id: String): String? = res("$id.json") ?: items[id]?.let {
+                                JSONObject(it.toString()).put("backdrop", CatalogUi.backdropOf(id))
+                                    .put("overview", "Una historia que atrapa desde el primer minuto: secretos, decisiones difíciles y un final que nadie espera.")
+                                    .put("genres", JSONArray(listOf("Drama", "Suspenso"))).put("rating", 7.6).put("runtime", "118 min").toString()
+                            }
                             val body = when {
+                                path == "/v1/details" -> {
+                                    val ids = java.net.URLDecoder.decode(query.split('&').firstOrNull { it.startsWith("ids=") }?.substringAfter("ids=") ?: "", "UTF-8")
+                                    val out = JSONObject()
+                                    for (k in ids.split(',').filter { it.isNotBlank() }) {
+                                        val id = k.substringAfter(':').replace(Regex("^pp"), "tt")
+                                        ficha(id)?.let { f -> out.put(k, JSONObject(f).apply { if (!has("related")) put("related", JSONArray()) }) }
+                                    }
+                                    JSONObject().put("items", out).toString()
+                                }
                                 path == "/v1/home" -> home
                                 path == "/v1/live" -> res("live.json") // canales de ejemplo para la guía de En vivo
                                 path == "/v1/search" -> JSONObject().put("results", JSONArray(items.values.filter { it.optString("title").contains("the", true) }.take(21))).toString()

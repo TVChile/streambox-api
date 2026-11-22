@@ -111,6 +111,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     fun indexOf(title: String): Int = rows.indexOfFirst { it.title == title }
     fun cardIndex(row: Int, id: String): Int = rows.getOrNull(row)?.cards?.indexOfFirst { it.id == id } ?: -1
     fun cardCount(row: Int): Int = rows.getOrNull(row)?.cards?.size ?: 0
+    fun cardsAt(row: Int): List<Card> = rows.getOrNull(row)?.cards ?: emptyList()
 
     inner class VH(v: View) : RecyclerView.ViewHolder(v) {
         val title: TextView = v.findViewById(R.id.rowTitle); val list: RecyclerView = v.findViewById(R.id.rowList)
