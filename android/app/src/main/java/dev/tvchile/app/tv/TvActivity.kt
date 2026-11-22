@@ -50,6 +50,10 @@ class TvActivity : FragmentActivity() {
     private var focusedId = ""
     private var home: List<Api.Row> = emptyList()
     private var shownKey = ""     // lo que está dibujado (para no redibujar si nada cambió)
+    // 22-11 (el usuario: «al salir de una ficha vuelve al inicio del catálogo, no donde estaba»): la fila y la tarjeta
+    // enfocadas (título de la fila, id de la tarjeta y sus posiciones). Al volver de una ficha, si el catálogo se redibuja
+    // (p. ej. cambió «Continuar viendo») o el foco se perdió, se vuelve a esa tarjeta en vez de a la primera
+    private var spotRow = ""; private var spotCard = ""; private var spotRowPos = 0; private var spotCardPos = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -101,23 +105,63 @@ class TvActivity : FragmentActivity() {
                 if (first != RecyclerView.NO_POSITION) setHeroAway(first > 0)
             }
         })
-        TvSidebar.attach(this, TvSidebar.Section.HOME) { rows.scrollToPosition(0); focusFirst() }
+        TvSidebar.attach(this, TvSidebar.Section.HOME) { spotCard = ""; rows.scrollToPosition(0); focusFirst() }
         // Atrás: si se bajó por las filas, primero vuelve arriba (a la primera fila); desde arriba, sale a En vivo
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val first = (rows.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
-                if (first > 0) { rows.scrollToPosition(0); focusFirst() } else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                if (first > 0) { spotCard = ""; rows.scrollToPosition(0); focusFirst() } else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
             }
         })
+        savedInstanceState?.let { b ->
+            spotRow = b.getString("spotRow", ""); spotCard = b.getString("spotCard", "")
+            spotRowPos = b.getInt("spotRowPos"); spotCardPos = b.getInt("spotCardPos")
+        }
         showSkeleton()
         load()
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putString("spotRow", spotRow); out.putString("spotCard", spotCard)
+        out.putInt("spotRowPos", spotRowPos); out.putInt("spotCardPos", spotCardPos)
+    }
+
+    // Recuerda dónde está el foco (se llama en cada cambio de tarjeta)
+    private fun rememberSpot(v: View?, c: Card) {
+        if (v == null || c.id.isEmpty()) return
+        val row = rows.findContainingViewHolder(v)?.bindingAdapterPosition ?: return
+        if (row < 0) return
+        val inner = (rows.findViewHolderForAdapterPosition(row) as? TvRowsAdapter.VH)?.list
+        val card = inner?.findContainingViewHolder(v)?.bindingAdapterPosition ?: -1
+        spotRow = adapter.titleAt(row) ?: ""; spotRowPos = row
+        spotCard = c.id; if (card >= 0) spotCardPos = card
+    }
+
+    // Vuelve a la tarjeta recordada (la misma fila por su título y la misma tarjeta por su id; si ya no están, la misma
+    // posición). Sin nada recordado, la primera
+    private fun focusSpot(): Boolean {
+        if (spotCard.isEmpty() || adapter.itemCount == 0) return false
+        var row = adapter.indexOf(spotRow).takeIf { it >= 0 } ?: spotRowPos.coerceAtMost(adapter.itemCount - 1)
+        if (row < 0) row = 0
+        val n = adapter.cardCount(row)
+        if (n == 0) return false
+        val card = adapter.cardIndex(row, spotCard).takeIf { it >= 0 } ?: spotCardPos.coerceIn(0, n - 1)
+        setHeroAway(row > 0)
+        rows.scrollToPosition(row)
+        rows.post {
+            val vh = rows.findViewHolderForAdapterPosition(row) as? TvRowsAdapter.VH ?: return@post focusFirst()
+            vh.list.scrollToPosition(card)
+            vh.list.post { (vh.list.layoutManager?.findViewByPosition(card) ?: vh.list.getChildAt(0))?.requestFocus() }
+        }
+        return true
     }
 
     // Con el control: si por algo no hay nada enfocado (p. ej. la fila se redibujó), la primera tecla devuelve el foco
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
         if (event.action == android.view.KeyEvent.ACTION_DOWN && ::rows.isInitialized && window.decorView.findFocus() == null &&
-            event.keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER) { focusFirst(); return true }
+            event.keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER) { if (!focusSpot()) focusFirst(); return true }
         return super.dispatchKeyEvent(event)
     }
 
@@ -137,6 +181,7 @@ class TvActivity : FragmentActivity() {
 
     private fun onCardFocus(c: Card) {
         val v = window.decorView.findFocus()
+        rememberSpot(v, c)
         val row = v?.let { rows.findContainingViewHolder(it)?.bindingAdapterPosition } ?: 0
         if (row > 0) {
             setHeroAway(true)
@@ -297,6 +342,8 @@ class TvActivity : FragmentActivity() {
         shownKey = key
         focusedId = ""
         adapter.submit(list)
+        // 22-11: al volver de una ficha (u otra pantalla) se queda donde estaba; solo la primera vez parte arriba
+        if (focusSpot()) return
         rows.scrollToPosition(0); setHeroAway(false)
         list.firstOrNull()?.cards?.firstOrNull()?.let { showHero(it, first = true) }
         focusFirst()

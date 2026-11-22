@@ -91,6 +91,42 @@ class CatalogoTest {
         assertTrue(a.findViewById<TextView>(R.id.tvMeta).text.contains("IMDb"))
     }
 
+    // 22-11 (el usuario: «al salir de una ficha vuelve al inicio del catálogo, no donde estaba»): si el catálogo se
+    // redibuja al volver (p. ej. cambió «Continuar viendo») o se perdió el foco, sigue en la misma tarjeta
+    @Test fun tvAlVolverDeUnaFichaSigueDondeEstaba() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+        val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+        (rows.findViewHolderForAdapterPosition(1) as TvRowsAdapter.VH).list.getChildAt(0).requestFocus()
+        loop.idleFor(java.time.Duration.ofMillis(600))
+        val vh = rows.findViewHolderForAdapterPosition(1) as TvRowsAdapter.VH
+        vh.list.getChildAt(minOf(2, vh.list.childCount - 1)).requestFocus()
+        assertTrue("la fila de prueba tiene una sola tarjeta", vh.list.childCount > 1)
+        loop.idleFor(java.time.Duration.ofMillis(600))
+        fun donde(): Pair<Int, Int> {
+            val f = a.window.decorView.findFocus() ?: return -1 to -1
+            val r = rows.findContainingViewHolder(f)?.bindingAdapterPosition ?: -1
+            val inner = (rows.findViewHolderForAdapterPosition(r) as? TvRowsAdapter.VH)?.list
+            return r to (inner?.findContainingViewHolder(f)?.bindingAdapterPosition ?: -1)
+        }
+        val antes = donde()
+        assertEquals(1, antes.first)
+        // Se redibuja como al volver de una ficha con algo cambiado
+        TvActivity::class.java.getDeclaredField("shownKey").apply { isAccessible = true }.set(a, "")
+        TvActivity::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(a)
+        loop.idleFor(java.time.Duration.ofMillis(800))
+        val tras = donde(); val hero = a.findViewById<View>(R.id.tvHero)
+        assertEquals("al redibujar volvió al inicio (antes=$antes tras=$tras hero=${hero.visibility} first=${(rows.layoutManager as androidx.recyclerview.widget.LinearLayoutManager).findFirstVisibleItemPosition()})", antes, tras)
+        // Sin foco (como al volver de otra pantalla): la primera tecla vuelve a la misma tarjeta
+        a.window.decorView.findFocus()?.clearFocus()
+        rows.descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        loop.idleFor(java.time.Duration.ofMillis(100))
+        rows.descendantFocusability = android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
+        if (a.window.decorView.findFocus() == null) {
+            a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+            loop.idleFor(java.time.Duration.ofMillis(800))
+            assertEquals("sin foco volvió al inicio", antes, donde())
+        }
+    }
+
     // 21-11 (el usuario: «en el menú no puedo acceder a la búsqueda; solo desde el catálogo estando arriba, si bajo no»)
     @Test fun tvMenuLlegaABusquedaAunqueSeHayaBajado() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
         val rows = a.findViewById<RecyclerView>(R.id.tvRows)
