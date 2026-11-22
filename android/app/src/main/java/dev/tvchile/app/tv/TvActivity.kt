@@ -63,6 +63,7 @@ class TvActivity : FragmentActivity() {
             startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return
         }
         setContentView(R.layout.activity_tv)
+        dev.tvchile.app.StartupReport.first(this, "catalogo-tv") // 22-11: medición del arranque (tras saber que esta pantalla se queda)
         TvSidebar.composeLayer(findViewById(R.id.tvHero)) // 1.9.273: portada (fondos, degradados y datos) compuesta una vez
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         // Pase de NetMirror listo de fondo para las películas (1.9.180: antes se sacaba al abrir En vivo)
@@ -207,7 +208,7 @@ class TvActivity : FragmentActivity() {
                 // ficha de las filas 2+ se pedía recién al abrirla. Con el foco quieto 0,5 s queda lista (datos, fondo
                 // elegido y logo, CatalogUi.warm); 1 ficha por título enfocado, la misma que se pediría al abrirla
                 ui.postAtTime({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 500)
-                ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 1200)
+                ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + PREP_FOCUS_MS)
             }
             return
         }
@@ -242,7 +243,7 @@ class TvActivity : FragmentActivity() {
         focusedId = c.id
         ui.removeCallbacksAndMessages(TOKEN)
         // 1.9.189: si el foco se queda 1,2 s en este título, su video se prepara de fondo (reproducir al instante)
-        ui.postAtTime({ if (focusedId == c.id && !isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 1200)
+        ui.postAtTime({ if (focusedId == c.id && !isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + PREP_FOCUS_MS)
         val known = Api.detailsCached(c.type, c.id)
         if (known != null) { fill(c, known, true); return } // 1.9.246: el fondo lo pone fill (el definitivo; antes salía antes el guardado y a veces se cambiaba)
         // Mientras llega: el bloque de datos se apaga (nada de nombre suelto que después cambia)
@@ -312,6 +313,7 @@ class TvActivity : FragmentActivity() {
     // 22-11: la ficha se empieza a pedir en el mismo clic (la pantalla nueva tarda en armarse); la ficha se une a ese pedido
     private fun openDetail(type: String, id: String) {
         if (Api.detailsCached(type, id) == null) CatalogUi.warm(this, type, id)
+        PlayLauncher.prepareQuick(this, type, id) // 22-11: el video se empieza a preparar en el clic (Prep no repite lo que ya va)
         startActivity(Intent(this, DetailActivity::class.java).putExtra("type", type).putExtra("id", id).putExtra(TvSidebar.EXTRA_FROM, "home"))
     }
 
@@ -380,5 +382,7 @@ class TvActivity : FragmentActivity() {
     private companion object {
         val TOKEN = Any()
         const val HERO_PEEK = 54 // con la portada a la vista, se asoma entero el título de la 2.ª fila
+        // 22-11 (optimización extrema): el video del título enfocado se prepara con el foco quieto 0,8 s (antes 1,2)
+        const val PREP_FOCUS_MS = 800L
     }
 }

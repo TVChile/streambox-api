@@ -149,7 +149,9 @@ class LiveActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.tvchile.app.StartupReport.first(this, "envivo-tv") // 22-11: medición del arranque
         EpgArt.init(this) // imágenes del recuadro de arriba: las guardadas pasan a memoria desde ya
+        LiveMaster.init(this) // 22-11: listas principales de Mega recordadas
         // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_tv_live)
@@ -633,7 +635,7 @@ class LiveActivity : FragmentActivity() {
         val gain = LiveGain() // volumen del canal (09-11)
         val p = ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
             .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(LiveMaster.wrap(http)).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http)))
             .setLoadControl(gate)
             // Estimación inicial baja: el reproductor arranca en una calidad baja (se ve enseguida) y SUBE SOLO a la
             // mejor a medida que mide la conexión (ABR), entre segmentos y SIN PAUSA. Sin forzar la calidad a mano
@@ -695,6 +697,8 @@ class LiveActivity : FragmentActivity() {
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
                 // Dirección final recordada (salto del redirector) que ya no sirve: se olvida y se abre la original (1.9.163)
                 cur?.let { c -> val base0 = playing; if (!everReady && base0 != null && LiveRedirect.has(c.url)) { LiveRedirect.forget(c.url); play(base0, fresh = true); return } }
+                // Lista principal recordada (22-11, LiveMaster) con la que el canal no arrancó: se olvida y se pide de nuevo
+                cur?.let { c -> val base0 = playing; if (!everReady && base0 != null && LiveMaster.has(c.url)) { LiveMaster.forget(c.url); play(base0, fresh = true); return } }
                 // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
                 val wc = cur
                 if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(main!!, Src(wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url)), null, false, null)); return }

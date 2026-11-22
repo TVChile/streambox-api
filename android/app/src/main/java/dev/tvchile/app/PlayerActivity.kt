@@ -1150,6 +1150,10 @@ class PlayerActivity : ComponentActivity() {
             ra.start()
         } else null
         if (vod) VideoStart.playlists(l.url).forEach { (u, t) -> prefetcher.onPlaylist(u, t) }
+        // 22-11 (pedidos en paralelo): listas, clave y primer trozo se piden juntos apenas hay enlace (VideoStart.kickstart);
+        // el reproductor espera lo que ya viene en camino y lo lee del disco. Nunca Nuve+, torrents, DRM ni En vivo
+        if (vod && l.hls && l.drm == null && l.url.startsWith("http"))
+            VideoStart.kickstart(this, l.url, l.headers, l.ua, position / 1000.0, l.latino ?: latinoHint, maxQuality())
         // Se pasó a otra fuente: el torrent anterior se borra (no sigue bajando de fondo)
         if (l.torrent == null) Thread { Torrent.release() }.start()
         val torrent = l.torrent

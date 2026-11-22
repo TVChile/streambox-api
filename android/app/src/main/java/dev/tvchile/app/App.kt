@@ -20,6 +20,7 @@ class App : Application() {
     }
 
     override fun onCreate() {
+        StartupReport.appStart = android.os.SystemClock.elapsedRealtime() // 22-11: medición del arranque
         super.onCreate()
         // 22-11 (optimización extrema): los ajustes guardados se empiezan a leer del disco YA, todos a la vez y de fondo
         // (Android lee cada archivo en su propio hilo al pedirlo por primera vez). Antes cada uno se leía recién cuando
@@ -64,6 +65,7 @@ class App : Application() {
             // ARGB_8888 en los logos con fondo transparente. Los fondos a pantalla completa piden ARGB (sin bandas)
             .setDefaultRequestOptions(com.bumptech.glide.request.RequestOptions().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)))
         runCatching { OkGlide.install(Glide.get(this)) } // 22-11: imágenes directo por OkHttp (sin la capa de HttpURLConnection)
+        StartupReport.appDone = android.os.SystemClock.elapsedRealtime()
     }
 
     // Con la app atrás, se sueltan las imágenes guardadas en memoria (se vuelven a leer del equipo al volver) (1.9.174).

@@ -725,6 +725,11 @@ function timingSummary(list) {
       // 1.9.278: cada paso del arranque del canal (ms desde que se eligió)
       pasos: Object.fromEntries(['enlace', 'lista', 'trozo1', 'trozo1Ms', 'deco', 'decoMs'].map((f) => [f, stats(kind('canal').filter((e) => e[f] != null), f)])), alAbrir: stats(kind('canal').filter((e) => e.desdeAbrir != null), 'desdeAbrir') },
     catalogo: { guardado: stats(kind('catalogo').filter((e) => e.guardado >= 0), 'guardado'), internet: stats(kind('catalogo').filter((e) => e.internet >= 0), 'internet') },
+    // 22-11: arranque de la app (ms desde que Android lanzó el proceso): en frío y en tibio, y sus partes
+    arranque: Object.fromEntries([['frio', true], ['tibio', false]].map(([k, f]) => {
+      const l = kind('arranque').filter((e) => Boolean(e.frio) === f);
+      return [k, { primerCuadro: stats(l, 'primerCuadro'), proceso: stats(l.filter((e) => e.proceso != null), 'proceso'), app: stats(l.filter((e) => e.app != null), 'app'), porPantalla: by(l, 'pantalla') }];
+    })),
   };
 }
 

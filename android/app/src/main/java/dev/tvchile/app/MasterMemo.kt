@@ -29,6 +29,9 @@ object MasterMemo {
         map[url] = E(text.toByteArray(), now)
     }
 
+    /** La lista guardada sin sacarla (el arranque en paralelo la lee; el reproductor la saca después) */
+    fun peek(url: String): String? = map[url]?.takeIf { SystemClock.elapsedRealtime() - it.at <= TTL_MS }?.bytes?.toString(Charsets.UTF_8)
+
     fun take(url: String): ByteArray? {
         val e = map.remove(url) ?: return null
         return e.bytes.takeIf { SystemClock.elapsedRealtime() - e.at <= TTL_MS }

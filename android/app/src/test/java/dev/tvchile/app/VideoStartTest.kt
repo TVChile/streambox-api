@@ -29,6 +29,8 @@ class VideoStartTest {
 
     private fun seg(name: String) = ByteArray(1000) { (name.hashCode() + it).toByte() }
 
+    @Volatile private var delayMs = 0L
+
     private fun server(): Int {
         val srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         val master = """#EXTM3U
@@ -49,6 +51,7 @@ mid.m3u8
                         val path = (rd.readLine() ?: return@use).split(" ")[1].trimStart('/')
                         while ((rd.readLine() ?: "").isNotEmpty()) { }
                         asked += path
+                        if (delayMs > 0) Thread.sleep(delayMs)
                         val b = when {
                             path == "master.m3u8" -> master.toByteArray()
                             path.endsWith(".m3u8") -> media(path.removeSuffix(".m3u8")).toByteArray()
@@ -137,5 +140,23 @@ mid.m3u8
             DataSpec.Builder().setUri(Uri.parse(url)).setPosition(moovAt.toLong()).setLength(moovSize.toLong()).build()).use { it.readBytes() }
         assertArrayEquals(ranges.toString(), file.copyOfRange(moovAt, moovAt + moovSize), got)
         srv.close()
+    }
+
+    // 22-11 (pedidos en paralelo): al tocar Reproducir, la principal, las listas de video y audio, y los primeros trozos
+    // se bajan por pasos JUNTOS (3 viajes, no 5); con cada pedido tardando 0,4 s queda todo en ~1,2 s
+    @Test fun arranqueEnParalelo() {
+        val port = server()
+        delayMs = 400
+        val url = "http://127.0.0.1:$port/master.m3u8"
+        val t0 = System.currentTimeMillis()
+        VideoStart.kickstart(ctx, url, emptyMap(), "ua", 0.0, "Spanish", 1080)
+        val base = "http://127.0.0.1:$port/"
+        val until = t0 + 6000
+        while (!(VideoStart.fullyCached(ctx, base + "mid0.ts") && VideoStart.fullyCached(ctx, base + "es0.ts")) && System.currentTimeMillis() < until) Thread.sleep(20)
+        val took = System.currentTimeMillis() - t0
+        delayMs = 0
+        assertTrue("no quedaron los primeros trozos: $asked", VideoStart.fullyCached(ctx, base + "mid0.ts") && VideoStart.fullyCached(ctx, base + "es0.ts"))
+        assertTrue("tardó $took ms (de a uno serían ≥ 2000)", took < 1800)
+        assertFalse("bajó lo que el reproductor no usa: $asked", asked.any { it.startsWith("hi") || it.startsWith("en") || it == "mid1.ts" })
     }
 }

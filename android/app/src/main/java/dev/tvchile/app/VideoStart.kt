@@ -93,6 +93,8 @@ object VideoStart {
             dev.tvchile.app.ReadAhead.awaitIfFetching(dataSpec.uri.toString(), 30_000)
             // 1.9.278: si el comienzo guardado está bajando esta misma lista, se espera (máx. 8 s) en vez de pedirla aparte
             awaitPrecacheList(dataSpec.uri.toString(), 8_000)
+            // 22-11: si el arranque en paralelo (kickstart) está bajando esto mismo, se espera y se lee del disco
+            kick[dataSpec.uri.toString()]?.let { runCatching { it.await(KICK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
             return inner.open(dataSpec)
         }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int = inner.read(buffer, offset, length)
@@ -131,6 +133,97 @@ object VideoStart {
         if (!activeIsList || activeUri != uri) return
         val until = System.currentTimeMillis() + maxMs
         synchronized(listLock) { while (activeIsList && activeUri == uri && System.currentTimeMillis() < until) runCatching { listLock.wait(100) } }
+    }
+
+    // ---------- Arranque en paralelo (22-11, el usuario: «optimización EXTREMA, sin afectar el funcionamiento»; eligió
+    // «pedidos en paralelo») ----------
+    // Los reportes mostraban que, ya con el enlace listo, el reproductor pedía de a uno: la lista principal → la del video
+    // → la del audio → la clave → el primer trozo; cada viaje a esos servidores cuesta 0,3–0,5 s y el trozo en sí bajaba
+    // en 0,4–0,8 s, pero llegaba 2–5 s después de la lista. Ahora, al tocar Reproducir, aquí se piden A LA VEZ (por pasos:
+    // la principal; después video y audio juntos; después clave y primeros trozos juntos) y quedan en el disco; el
+    // reproductor, si llega a algo que se está bajando aquí, lo espera y lo lee del disco (no lo pide dos veces).
+    // Mismos pedidos que haría el reproductor (la misma calidad con que parte), solo que juntos. Nunca Nuve+, torrents,
+    // DRM ni En vivo (los decide PlayerActivity). 0 peticiones a la API
+    private const val KICK_WAIT_MS = 10_000L
+    private val kick = ConcurrentHashMap<String, java.util.concurrent.CountDownLatch>()
+    private val kickPool = java.util.concurrent.Executors.newFixedThreadPool(4) { r -> Thread(r, "arranque").apply { isDaemon = true } }
+
+    fun kickstart(ctx: Context, url: String, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int) {
+        if (!url.startsWith("http")) return
+        val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers)
+        val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(http)
+        // Registra el pedido ANTES de lanzarlo (así el reproductor sabe que viene) y lo baja en otro hilo
+        fun fetch(uri: String): java.util.concurrent.Future<*>? {
+            if (fullyCached(ctx, uri) || kick.containsKey(uri)) return null
+            val latch = java.util.concurrent.CountDownLatch(1)
+            if (kick.putIfAbsent(uri, latch) != null) return null
+            return runCatching { kickPool.submit {
+                try { CacheWriter(ds.createDataSource(), DataSpec(Uri.parse(uri)), null, null).cache() }
+                catch (e: Exception) { Log.w(TAG, "arranque: ${e.message}") }
+                finally { kick.remove(uri, latch); latch.countDown() }
+            } }.onFailure { kick.remove(uri, latch); latch.countDown() }.getOrNull()
+        }
+        fun read(uri: String): String? = runCatching {
+            DataSourceInputStream(ds.createDataSource(), DataSpec(Uri.parse(uri))).use { it.readBytes() }.toString(Charsets.UTF_8)
+        }.getOrNull()
+        fun join(vararg fs: java.util.concurrent.Future<*>?) = fs.forEach { f -> runCatching { f?.get(KICK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
+        // El primer trozo desde startSec (y la clave / el trozo de inicio que use)
+        fun firstOf(base: String, playlist: String): List<String> {
+            if (playlist.contains("#EXT-X-BYTERANGE")) return emptyList()
+            val out = ArrayList<String>()
+            var t = 0.0; var dur = 0.0
+            for (l in playlist.lines()) {
+                val line = l.trim()
+                when {
+                    line.startsWith("#EXTINF:") -> dur = line.removePrefix("#EXTINF:").substringBefore(',').toDoubleOrNull() ?: 0.0
+                    line.startsWith("#EXT-X-KEY") || line.startsWith("#EXT-X-MAP") ->
+                        Regex("""URI="([^"]+)"""").find(line)?.groupValues?.get(1)?.let { out += URL(URL(base), it).toString() }
+                    line.isNotEmpty() && !line.startsWith("#") -> {
+                        if (t + dur > startSec) { out += URL(URL(base), line).toString(); return out.takeLast(3) }
+                        t += dur; dur = 0.0
+                    }
+                }
+            }
+            return emptyList()
+        }
+        kickPool.execute {
+            runCatching {
+                // 1) La principal (si la carrera ya la leyó, de memoria: MasterMemo / la del comienzo guardado)
+                val master = lists[url]?.get(url) ?: MasterMemo.peek(url) ?: run { join(fetch(url)); read(url) } ?: return@runCatching
+                if (!master.contains("#EXT-X-STREAM-INF")) {
+                    firstOf(url, master).map { fetch(it) }.let { join(*it.toTypedArray()) }
+                    return@runCatching
+                }
+                val lines = master.lines()
+                data class V(val bw: Long, val h: Int, val uri: String, val audio: String?)
+                val vs = ArrayList<V>()
+                for ((i, l) in lines.withIndex()) {
+                    if (!l.startsWith("#EXT-X-STREAM-INF")) continue
+                    val u = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") } ?: continue
+                    val bw = Regex("""[:,]BANDWIDTH=(\d+)""").find(l)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+                    val h = Regex("""RESOLUTION=\d+x(\d+)""").find(l)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    val au = Regex("""AUDIO="([^"]+)"""").find(l)?.groupValues?.get(1)
+                    vs += V(bw, h, URL(URL(url), u.trim()).toString(), au)
+                }
+                val fit = vs.filter { it.h <= maxq || it.h == 0 }
+                val v = fit.filter { it.bw <= PICK_BPS }.maxByOrNull { it.bw } ?: fit.minByOrNull { it.bw } ?: vs.minByOrNull { it.bw } ?: return@runCatching
+                val audio = v.audio?.let { g ->
+                    val rs = lines.filter { it.startsWith("#EXT-X-MEDIA") && it.contains("TYPE=AUDIO") && it.contains("GROUP-ID=\"$g\"") && it.contains("URI=") }
+                    fun attr(l: String, k: String) = Regex("""$k="([^"]*)"""").find(l)?.groupValues?.get(1)
+                    (rs.firstOrNull { latino != null && attr(it, "NAME") == latino }
+                        ?: rs.firstOrNull { attr(it, "LANGUAGE")?.lowercase()?.let { x -> x.startsWith("es") || x.startsWith("spa") } == true }
+                        ?: rs.firstOrNull { it.contains("DEFAULT=YES") })?.let { attr(it, "URI") }?.let { URL(URL(url), it).toString() }
+                }
+                // 2) Las listas del video y del audio, juntas
+                join(fetch(v.uri), audio?.let { fetch(it) })
+                val vText = read(v.uri)
+                val aText = audio?.let { read(it) }
+                // 3) Clave y primeros trozos del video y del audio, juntos
+                val firsts = (vText?.let { firstOf(v.uri, it) }.orEmpty()) + (if (audio != null && aText != null) firstOf(audio, aText) else emptyList())
+                join(*firsts.distinct().map { fetch(it) }.toTypedArray())
+            }.onFailure { Log.w(TAG, "arranque: ${it.message}") }
+        }
     }
 
     fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int) {
