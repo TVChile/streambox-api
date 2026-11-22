@@ -139,6 +139,31 @@ export async function moviedaysCandidates(c, type, id, { priority }) {
   return out.filter(Boolean);
 }
 
+// ---------- Play para la app 1.9.272+ (md=1): solo los reproductores; el MP4 lo saca el teléfono en la carrera ----------
+// 22-11 (reportes de tiempos: el play esperaba hasta 1,5 s a que el Worker sacara el MP4 de MovieDays en cada pedido).
+// La lista de reproductores está guardada 12 h (milisegundos); la página y su config (2 pedidos chicos, sin cuenta y el
+// MP4 no va atado a la IP) las pide la app a la vez que las demás fuentes. 0 subpeticiones al reproductor por play
+export async function moviedaysDevice(c, type, id, { priority }) {
+  if (!c.cfg.moviedaysEnabled) return [];
+  const [titleId, season, episode] = id.split(':');
+  const tmdb = await toTmdb(c, type, titleId).catch(() => null);
+  if (!tmdb) return [];
+  const embeds = await embedsOf(c, type, tmdb, season, episode).catch(() => []);
+  if (!embeds.length) return [];
+  const e = embeds[0];
+  return [{
+    stream: { url: e.url, name: `MovieDays · ${e.name}`, title: e.quality },
+    info: { quality: /4k|2160/i.test(e.quality) ? 2160 : /720/.test(e.quality) ? 720 : 1080, codec: 'H264', hdr: 'SDR', languages: ['es'] },
+    accountId: MOVIEDAYS_ID,
+    src: SRC,
+    pool: POOL,
+    priority,
+    noSave: true,
+    mdExtract: { embeds: embeds.slice(0, 2).map((x) => x.url) },
+    check: { ok: true, checkedAt: Date.now(), finalUrl: e.url, contentType: 'video/mp4' },
+  }];
+}
+
 // ---------- Verificación del catálogo (verify.js): 1 = da video, 0 = no lo tiene, null = no se supo ----------
 export async function moviedaysCheck(c, type, id) {
   if (!c.cfg.moviedaysEnabled || !(await apiKey(c))) return 0;

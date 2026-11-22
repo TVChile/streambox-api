@@ -185,6 +185,9 @@ class PlayerActivity : ComponentActivity() {
     private var tLinkMs = -1L     // hasta tener el 1.er enlace
     private var tLinks = 0        // enlaces probados (más de 1 = falló alguno)
     private var tDone = false     // ya se anotó este título/episodio
+    // 1.9.272: el tramo «del enlace a la imagen» por partes (para encontrar qué lo demora): el 1.er trozo de video que
+    // llegó (cuándo, cuánto pesó y cuánto tardó en bajar) y cuándo el reproductor quedó listo para mostrar
+    private var tChunkAt = -1L; private var tChunkKb = 0L; private var tChunkMs = 0L; private var tReadyAt = -1L
     private var sessionItem: String? = null // título/episodio de la memoria de fuentes (SourceMemory)
     private var sessionPrefer: String? = null
     private var sessionSkip: List<String> = emptyList()
@@ -535,7 +538,8 @@ class PlayerActivity : ComponentActivity() {
         // vr=1: y sacar VidRift (audio dual latino + inglés) desde el teléfono (VidRift.kt)
         // gn=1: y sacar el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
         // va=1 (1.9.203): y sacar videoapi.la en la carrera, a la vez que las demás (Videoapi.kt)
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1")
+        // md=1 (1.9.272): y sacar el MP4 de MovieDays en la carrera (MovieDays.kt): el play de la API ya no lo espera
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1&md=1")
         if (Torrent.supported) q.append("&pf=1")
         // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
         if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
@@ -630,6 +634,12 @@ class PlayerActivity : ComponentActivity() {
             }
             latinoHint = v.latinoName
             return Link(v.url, true, v.headers, NetMirror.UA)
+        }
+        // MovieDays (1.9.272): la opción elegida es MovieDays: el MP4 se saca aquí (2 pedidos chicos)
+        r.optJSONObject("moviedays")?.let { md ->
+            extractFailed = false
+            return try { Link(MovieDays.resolve(md), false, emptyMap(), MovieDays.UA) }
+            catch (e: Exception) { playErrors.add("MovieDays: ${e.message?.take(60)}"); unsure = true; null }
         }
         // NasriPlay: se saca aquí, desde el teléfono (el servidor no alcanza nsrplay). Enlace directo de vimeos (libre)
         r.optJSONObject("nasriplay")?.let { np ->
@@ -833,6 +843,11 @@ class PlayerActivity : ComponentActivity() {
                 vaRetry.add(e.optInt("attempt")); playErrors.add("videoapi.la: ${x.javaClass.simpleName} ${x.message?.take(60)}"); null
             }
         }
+        // MovieDays (1.9.272): el MP4 se saca aquí, a la vez que las demás (2 pedidos chicos)
+        e.optJSONObject("moviedays")?.let { md ->
+            return try { Link(MovieDays.resolve(md), false, emptyMap(), MovieDays.UA) }
+            catch (x: Exception) { playErrors.add("MovieDays: ${x.message?.take(60)}"); null }
+        }
         e.optJSONObject("vidrift")?.let { vr ->
             return try {
                 val v = VidRift.resolve(vr)
@@ -911,7 +926,7 @@ class PlayerActivity : ComponentActivity() {
     // Enlace directo de la carrera que la API todavía no revisó: si falla en el teléfono, se le pide a la API
     private fun apiCanRetry(e: JSONObject) = (e.optJSONObject("videoapi") != null && e.optInt("attempt") in vaRetry) ||
         e.optString("url").startsWith("http") && !e.optBoolean("verified", true) &&
-        listOf("netmirror", "gnula", "vidrift", "nuve", "videoapi", "nasriplay").none { e.optJSONObject(it) != null }
+        listOf("netmirror", "gnula", "vidrift", "nuve", "videoapi", "nasriplay", "moviedays").none { e.optJSONObject(it) != null }
     private val vaRetry = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>() // videoapi.la falló por red en la carrera
 
     // 1.9.203 (pedido del usuario 18-11: «deben en paralelo buscarse fuentes, nada debe frenar a nada»): TODAS las
@@ -1120,6 +1135,7 @@ class PlayerActivity : ComponentActivity() {
         val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null
         // 1.9.195: minutos por adelantado al disco mientras se ve (nunca torrents ni En vivo; Nuve+ en modo tranquilo)
         readAhead?.stop()
+        VideoStart.stopPrecache() // 1.9.272: lo que se bajaba del comienzo se corta; el reproductor tiene todo el internet
         // 1.9.208: Nuve+ también, en modo tranquilo (3 min, una conexión, solo cuando el reproductor no baja: ReadAhead)
         val disk = !req.optBoolean("live") && l.torrent == null && l.drm == null && l.url.startsWith("http")
         val pf = prefetcher
@@ -1205,6 +1221,8 @@ class PlayerActivity : ComponentActivity() {
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, trackPref("subs") != "on")
             .build()
         dev.tvchile.app.tv.Tunnel.apply(this, p) // modo túnel (de fábrica en la TV desde la 1.9.185)
+        // 1.9.272: el adelanto al disco parte recién con la primera imagen (no le quita internet al arranque)
+        readAhead?.let { ra -> p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { ra.onFirstFrame() } }) }
         // Protección (1.9.185): si con túnel el video suena pero no muestra imagen en 5 s, se sigue sin túnel
         if (dev.tvchile.app.tv.Tunnel.active(p)) p.addListener(object : Player.Listener {
             var framed = false
@@ -1242,7 +1260,11 @@ class PlayerActivity : ComponentActivity() {
             override fun onLoadCompleted(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData) {
                 if (data.dataType != C.DATA_TYPE_MEDIA) return
                 lastLoadAt = SystemClock.elapsedRealtime()
+                if (tChunkAt < 0 && !tDone) { tChunkAt = TimingReport.since(tOpen); tChunkKb = info.bytesLoaded / 1024; tChunkMs = info.loadDurationMs }
                 synchronized(recentLoads) { recentLoads.addLast(longArrayOf(info.bytesLoaded, info.loadDurationMs, (data.mediaEndTimeMs - data.mediaStartTimeMs).coerceAtLeast(0))); while (recentLoads.size > 6) recentLoads.removeFirst() }
+            }
+            override fun onPlaybackStateChanged(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, state: Int) {
+                if (state == Player.STATE_READY && tReadyAt < 0 && !tDone) tReadyAt = TimingReport.since(tOpen)
             }
             override fun onLoadError(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) {
                 if (!wasCanceled) { loadErrors++; lastLoadError = error.javaClass.simpleName + ": " + (error.message ?: "").take(80) }
@@ -2049,6 +2071,8 @@ class PlayerActivity : ComponentActivity() {
             .put("imagen", if (ok && tLinkMs >= 0) TimingReport.since(tOpen) - tLinkMs else JSONObject.NULL)
             .put("fuente", (if (ok) source else source ?: pendingSource) ?: JSONObject.NULL).put("enlaces", tLinks)
             .put("continuar", position > 3000)
+        if (tChunkAt >= 0) ev.put("trozo1", tChunkAt).put("trozo1Kb", tChunkKb).put("trozo1Ms", tChunkMs)
+        if (tReadyAt >= 0) ev.put("listo", tReadyAt)
         tipo?.let { ev.put("tipo", it) }
         lk?.url?.let { u -> runCatching { android.net.Uri.parse(u).host }.getOrNull()?.let { ev.put("host", it) } }
         why?.let { ev.put("motivo", it) }
@@ -2057,6 +2081,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun timingReset() {
         tOpen = SystemClock.elapsedRealtime(); tVia = "api"; tApiMs = 0; tRaceMs = 0; tLinkMs = -1; tLinks = 0; tDone = false
+        tChunkAt = -1; tChunkKb = 0; tChunkMs = 0; tReadyAt = -1
     }
 
     private fun fail(message: String) {

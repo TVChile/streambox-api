@@ -37,6 +37,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     companion object {
         private const val TAG = "ReadAhead"
         const val AHEAD_MS = 5 * 60_000L // hasta 5 min por delante de lo que se ve
+        private const val STARVING_MS = 12_000L // 1.9.272: con menos de esto cargado en el reproductor, el adelanto espera
         private const val DIRECT_CHUNK_FAST = 4L * 1024 * 1024
         private const val GENTLE_AHEAD_MS = 3 * 60_000L // Nuve+: 3 min por delante, como un reproductor normal
         private const val GENTLE_CHUNK = 16L * 1024 * 1024
@@ -92,6 +93,9 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private val thread = Thread({ loop() }, "adelanto").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }
 
     fun start() { thread.start() }
+    @Volatile private var firstFrame = false
+    /** El reproductor ya muestra imagen: recién ahí empieza a bajar por adelantado. */
+    fun onFirstFrame() { firstFrame = true; synchronized(wake) { wake.notifyAll() } }
     fun stop() { stopped = true; thread.interrupt(); inflight.values.forEach { it.first.cancel() }; segPool.shutdownNow(); pool.shutdownNow(); noPrefetch.shutdown() }
 
     /** Lo avisa el reproductor a cada rato: dónde va, hasta dónde tiene en memoria y cuánto dura. */
@@ -141,12 +145,17 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
 
     private fun loop() {
         try {
-            Thread.sleep(3000) // primero que el reproductor arranque tranquilo
+            // 1.9.272: primero que el reproductor muestre la PRIMERA IMAGEN (antes partía a los 3 s aunque el reproductor
+            // siguiera bajando el primer trozo, y le quitaba internet justo en el arranque); como mucho 60 s
+            synchronized(wake) { val until = android.os.SystemClock.elapsedRealtime() + 60_000; while (!firstFrame && !stopped && android.os.SystemClock.elapsedRealtime() < until) wake.wait(500) }
+            Thread.sleep(1500)
             while (!stopped) {
                 val rest = pauseUntil - android.os.SystemClock.elapsedRealtime()
                 if (rest > 0) { synchronized(wake) { wake.wait(rest) }; continue }
                 // Nuve+: solo cuando el reproductor no está bajando (una conexión a la vez)
-                val did = if (VideoStart.freeBytes(ctx) < MIN_FREE_BYTES || (gentle && playerLoading)) false
+                // 1.9.272: si el reproductor está bajando y le quedan menos de 12 s cargados, se le deja todo el internet
+                val starving = playerLoading && bufferedMs - positionMs < STARVING_MS
+                val did = if (VideoStart.freeBytes(ctx) < MIN_FREE_BYTES || (gentle && playerLoading) || starving) false
                     else if (hls) stepHls() else stepDirect()
                 runCatching { updateReady(); cleanBehind() }
                 if (!did) synchronized(wake) { wake.wait(if (gentle) 1000 else 2000) }

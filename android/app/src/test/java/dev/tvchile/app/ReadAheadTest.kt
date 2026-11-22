@@ -60,7 +60,7 @@ class ReadAheadTest {
         val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua")
         ra.onPlaylist(base + "v.m3u8", list(base))
         ra.progress(0, 0, segs * 4_000L)
-        ra.start()
+        ra.start(); ra.onFirstFrame() // 1.9.272: el adelanto parte con la primera imagen
         try {
             assertTrue("bajó ${asked.size}", waitFor(40_000) { asked.size >= segs })
             assertTrue("lista ${ra.readyMs}", waitFor(5_000) { ra.readyMs >= segs * 4_000L })
@@ -77,7 +77,7 @@ class ReadAheadTest {
         val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua")
         ra.onPlaylist(base + "v.m3u8", list(base))
         ra.progress(0, 0, segs * 4_000L)
-        ra.start()
+        ra.start(); ra.onFirstFrame() // 1.9.272: el adelanto parte con la primera imagen
         try {
             assertTrue(waitFor(40_000) { asked.size >= 75 }) // 5 min = 75 trozos de 4 s
             Thread.sleep(3_000)
@@ -119,7 +119,7 @@ class ReadAheadTest {
         val url = "http://127.0.0.1:${srv.localPort}/nuve.mkv"
         val ra = ReadAhead(ctx, url, false, emptyMap(), "AgenteNuve", gentle = true)
         ra.progress(0, 0, 600_000L, loading = true)
-        ra.start()
+        ra.start(); ra.onFirstFrame() // 1.9.272: el adelanto parte con la primera imagen
         try {
             Thread.sleep(5_000)
             assertTrue("bajó mientras el reproductor bajaba: $ranges", ranges.isEmpty())
@@ -160,7 +160,7 @@ class ReadAheadTest {
         val ra = ReadAhead(ctx, base + "v.m3u8", true, emptyMap(), "ua")
         ra.onPlaylist(base + "v.m3u8", list(base))
         ra.progress(0, 0, segs * 4_000L)
-        ra.start()
+        ra.start(); ra.onFirstFrame() // 1.9.272: el adelanto parte con la primera imagen
         try {
             assertTrue("a la vez: ${peak.get()}", waitFor(15_000) { peak.get() >= 3 })
         } finally { ra.stop(); srv.close() }

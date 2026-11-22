@@ -103,6 +103,13 @@ object VideoStart {
         (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered.not()
     } catch (_: Exception) { false }
 
+    // 1.9.272: al tocar Reproducir se corta lo que se estaba bajando del comienzo (`stopPrecache`): el reproductor pide
+    // los mismos trozos y, mientras otro los escribe, los baja aparte (los dos peleaban el internet en el arranque). Lo
+    // que alcanzó a quedar guardado lo lee igual del disco
+    private val precacheGen = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var activeWriter: CacheWriter? = null
+    fun stopPrecache() { precacheGen.incrementAndGet(); activeWriter?.cancel() }
+
     fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int) {
         // 1.9.206 (pedido del usuario 18-11: eligió «comienzo guardado con datos»): también con datos móviles (antes solo
         // con wifi o cable). Como mucho ~25 MB por título (con la calidad media de partida, ~3–6 MB)
@@ -111,10 +118,14 @@ object VideoStart {
             .setConnectTimeoutMs(6000).setReadTimeoutMs(10000).setDefaultRequestProperties(headers)
         val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(http)
         var budget = MAX_PER_TITLE
+        val myGen = precacheGen.get()
         fun write(uri: String, pos: Long = 0, len: Long = androidx.media3.common.C.LENGTH_UNSET.toLong()): Long {
-            if (budget <= 0) return 0
+            if (budget <= 0 || myGen != precacheGen.get()) return 0
             var got = 0L
-            CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len).build(), null) { _, cached, _ -> got = cached }.cache()
+            val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len).build(), null) { _, cached, _ -> got = cached }
+            activeWriter = w
+            try { w.cache() } catch (e: java.io.InterruptedIOException) { budget = 0; return got } finally { if (activeWriter === w) activeWriter = null }
+            if (myGen != precacheGen.get()) budget = 0 // se tocó Reproducir: lo que falta ya no se baja aquí
             budget -= got
             return got
         }

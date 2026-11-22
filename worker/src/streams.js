@@ -8,7 +8,7 @@ import { TONPLAYER_ID, tonplayerCandidate } from './tonplayer.js';
 import { VIDRIFT_ID, vidriftCandidate } from './vidrift.js';
 import { GNULA_ID, gnulaCandidate } from './gnula.js';
 import { LAMOVIE_ID, lamovieCandidate } from './lamovie.js';
-import { MOVIEDAYS_ID, moviedaysCandidates } from './moviedays.js';
+import { MOVIEDAYS_ID, moviedaysCandidates, moviedaysDevice } from './moviedays.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
 import { NUVE_ID, nuveCandidate } from './nuve.js';
@@ -378,6 +378,7 @@ function raceEntries(usable, attempt, va = false) {
       if (v) out.push({ ...base, videoapi: v });
     }
     else if (s.gnExtract) out.push({ ...base, gnula: s.gnExtract });
+    else if (s.mdExtract) out.push({ ...base, moviedays: s.mdExtract }); // 1.9.272: el MP4 lo saca la app
     else if (s.vrExtract) out.push({ ...base, vidrift: s.vrExtract });
     // Enlaces directos: también los que la API aún no revisó (1.9.173): el teléfono los prueba con un pedido chico
     // antes de darlos por buenos (PlayerActivity.probe). Los que ya fallaron no van
@@ -494,7 +495,7 @@ export async function reportSeen(c, type, id, { won, miss = [] }) {
   return changed;
 }
 
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, va, tp, prefer, fresh, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, va, md, tp, prefer, fresh, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Lo que ya saben los otros equipos de la casa (solo la app: la web no saca fuentes desde el equipo)
   // fresh=1 (app 1.9.204): última pasada cuando nada reprodujo: sin la memoria (puede que la fuente lo haya agregado)
@@ -524,8 +525,13 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
     // MovieDays (moviedays.js, 21-11): MP4 latino de CineLink, comprobable desde aquí. A la vez que lo demás, tope 1,5 s (no hace esperar al play)
+    // 22-11: con la app 1.9.272+ (md=1) solo los reproductores (guardados 12 h): el MP4 lo saca el teléfono en la carrera
+    // y el play ya no espera hasta 1,5 s. La primera vez de un título (sin lista guardada) se espera como mucho 0,5 s;
+    // si no alcanzó, termina de fondo y queda para el próximo
     const mdPromise = round === 0 && !disabled?.has(MOVIEDAYS_ID)
-      ? Promise.race([moviedaysCandidates(c, type, id, { priority: pools.length }).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1500))])
+      ? (app && md
+        ? (() => { const full = moviedaysDevice(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 500))]); })()
+        : Promise.race([moviedaysCandidates(c, type, id, { priority: pools.length }).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1500))]))
       : null;
     // Peerflix se pide a la vez que lo demás (no suma espera al play)
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
@@ -609,7 +615,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     if (chosen?.pending) chosen = (await vapi.full)[0] || null;
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/VidRift/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
-    if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract && !chosen.nvExtract && !chosen.vrExtract && !chosen.gnExtract && !chosen.lmExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
+    if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract && !chosen.nvExtract && !chosen.vrExtract && !chosen.gnExtract && !chosen.lmExtract && !chosen.mdExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
     if (chosen) {
       const media = chosen.check?.media || null;
       return {
@@ -644,6 +650,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         vidrift: chosen.vrExtract || null,
         // GnulaHD: la app busca el título y saca el enlace latino desde el teléfono con estos datos (Gnula.kt)
         gnula: chosen.gnExtract || null,
+        // MovieDays (app 1.9.272+): la app abre el reproductor y saca el MP4 desde el teléfono (MovieDays.kt)
+        moviedays: chosen.mdExtract || null,
         // LaMovie: la app saca el magnet y lo reproduce con Peerflix (LaMovie.kt)
         lamovie: chosen.lmExtract || null,
         // Peerflix: la app de Android pide los torrents latinos y los reproduce desde el teléfono (Torrent.kt)

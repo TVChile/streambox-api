@@ -61,9 +61,12 @@ object Prep {
     fun onlyNuve(item: String): Boolean = missed[item]?.let { SystemClock.elapsedRealtime() - it < FRESH_MS } ?: false
 
     // Si se tocó Reproducir mientras se preparaba: se espera esa preparación (hasta maxMs) en vez de hacer otra igual
+    // 1.9.272 (reportes de tiempos: muchos «preparado» tardaban ~10 s en tener el enlace): la preparación seguía «en
+    // curso» mientras bajaba el comienzo del video (hasta 25 MB) y Reproducir esperaba eso aunque el enlace ya estaba
+    // listo. Ahora se deja de esperar apenas el enlace está listo (lo que se alcanzó a bajar igual se usa)
     fun await(item: String, maxMs: Long) {
         val end = SystemClock.elapsedRealtime() + maxMs
-        while (item in running && SystemClock.elapsedRealtime() < end) Thread.sleep(50)
+        while (item in running && !ready.containsKey(item) && SystemClock.elapsedRealtime() < end) Thread.sleep(30)
     }
 
     fun itemKey(req: JSONObject) = req.optString("path") +
@@ -110,7 +113,7 @@ object Prep {
     // Nunca Nuve+, torrents ni videoapi.la (no entran al plan). Hasta 60 títulos
     private const val PLAN_MS = 24 * 3600_000L
     private const val PLAN_MAX = 60
-    private val PLAN_KEYS = listOf("url", "contentType", "headers", "source", "sourceId", "netmirror", "gnula", "vidrift", "verified")
+    private val PLAN_KEYS = listOf("url", "contentType", "headers", "source", "sourceId", "netmirror", "gnula", "vidrift", "moviedays", "verified")
     private val BLOCKED = listOf("nuve", "peerflix", "lamovie", "nasriplay", "tonplayer", "extract")
     private fun planPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("plan", Context.MODE_PRIVATE)
 
@@ -123,7 +126,7 @@ object Prep {
         val out = JSONArray()
         for (e in all) {
             if (BLOCKED.any { e.optJSONObject(it) != null } || e.optString("sourceId") == "videoapi.la") continue
-            if (listOf("netmirror", "gnula", "vidrift").none { e.optJSONObject(it) != null } && !e.optString("url").startsWith("http")) continue
+            if (listOf("netmirror", "gnula", "vidrift", "moviedays").none { e.optJSONObject(it) != null } && !e.optString("url").startsWith("http")) continue
             val o = JSONObject()
             for (k in PLAN_KEYS) if (e.has(k) && !e.isNull(k)) o.put(k, e.get(k))
             out.put(o)
@@ -233,7 +236,7 @@ object Prep {
         val ep = if (req.has("season")) "/${req.getInt("season")}/${req.getInt("episode")}" else ""
         // SIN nv=1 (Nuve+), SIN pf/lm (torrents): la API no los incluye
         // va=1 (1.9.203): videoapi.la también entra a la carrera (Videoapi.kt): un título que solo está ahí queda listo
-        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&va=1&prep=1")
+        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&va=1&md=1&prep=1")
         SourceMemory.preferred(ctx, req.optString("path"))?.takeIf { it != "app.nuvehub.plus" }?.let { q.append("&prefer=").append(enc(it)) }
         val dis = (req.optString("disabled").split(',') + SourceMemory.skipped(ctx, item) + "app.nuvehub.plus").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         q.append("&disabled=").append(enc(dis.joinToString(",")))
@@ -314,6 +317,10 @@ object Prep {
         }
         e.optJSONObject("nasriplay")?.let { np ->
             return try { Ready(NasriPlay.resolve(np), true, emptyMap(), UA, source, sourceId, null) } catch (_: NasriPlay.NotFound) { null }
+        }
+        // MovieDays (1.9.272): el MP4 desde el teléfono (2 pedidos chicos)
+        e.optJSONObject("moviedays")?.let { md ->
+            return try { Ready(MovieDays.resolve(md), false, emptyMap(), MovieDays.UA, source, sourceId, null) } catch (_: Exception) { null }
         }
         // videoapi.la (1.9.203): su reproductor, con su agente de PC (sus enlaces «atados» solo responden a ese)
         e.optJSONObject("videoapi")?.let { va ->
