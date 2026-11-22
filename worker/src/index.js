@@ -26,7 +26,7 @@ import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
 import { gnulaReport, gnulaStatus } from './gnula.js';
 import { editImage, editsIndex, withEdit, withEdits } from './edits.js';
-import { relatedFor } from './related.js';
+import { relatedFor, relatedStep } from './related.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -435,7 +435,11 @@ async function route(req, c) {
   if ((m = /^\/v1\/(movies|series)\/([^/]+)$/.exec(path))) {
     // Con lo cambiado a mano en /mifuente encima (edits.js); una ficha cambiada se guarda poco en el equipo
     const details = await withEdit(c, await getDetails(c, m[1] === 'movies' ? 'movie' : 'series', m[2]));
-    if (details?.related?.length) details.related = await withEdits(c, details.related); // sugerencias con nombre y póster cambiados
+    // Sugerencias SIEMPRE listas en la ficha (22-11, el usuario: «esto lo debe tener ya listo la API, el esfuerzo de la app
+    // debe ser nulo»). Casi siempre ya vienen (el cron las arma de antemano, related.js); si no, se arman aquí antes de
+    // responder (una vez por título: ≤ 23 subpeticiones) y quedan guardadas
+    if (details && !details.related?.length) details.related = await relatedFor(c, details.type, details.id, details.genres || []).catch(() => []);
+    if (details?.related?.length) details.related = await withEdits(c, details.related); // con nombre y póster cambiados
     return details ? json(details, 200, details.edited ? 60 : 3600) : fail(404, 'not_found', 'Título no encontrado');
   }
 
@@ -591,6 +595,7 @@ export default {
         ['[descubrimiento]', discoverStep, at('discover')],
         ['[enlaces fijos]', harvestStep, at('harvest')],
         ['[pósters]', posterStep, at('posters')],
+        ['[sugerencias]', relatedStep, at('related')], // related.js (22-11): fichas con sugerencias listas, ≤ 23 subpeticiones
       ].sort((a, b) => a[2] - b[2]);
       for (const [label, step] of steps) {
         const r = await step(c, state).catch((err) => ({ error: err.message }));

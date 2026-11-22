@@ -81,11 +81,13 @@ async function shapeStep(c, p) {
     for (const r of res) if (r.results?.[0]) rows.push(r.results[0]);
   }
   if (rows.length < SHAPE_PER_RUN) {
-    const { results } = await c.db.prepare('SELECT rowid AS rid, type, id, poster FROM titles WHERE rowid > ? ORDER BY rowid LIMIT ?').bind(st.shapeCursor, SHAPE_PER_RUN * 3).all();
+    // 22-11: titles es WITHOUT ROWID (no tiene rowid: esta consulta fallaba siempre); se recorre por su clave (type, id)
+    const [ct, ci] = typeof st.shapeCursor === 'string' && st.shapeCursor ? st.shapeCursor.split('|') : ['', ''];
+    const { results } = await c.db.prepare('SELECT type, id, poster FROM titles WHERE (type, id) > (?, ?) ORDER BY type, id LIMIT ?').bind(ct, ci, SHAPE_PER_RUN * 3).all();
     // Solo las que hay que pedir cuentan para el tope (las de metahub o sin carátula se saltan gratis)
     let asked = rows.length;
     for (const r of results) {
-      st.shapeCursor = r.rid;
+      st.shapeCursor = `${r.type}|${r.id}`;
       if (!r.poster || isOfficial(r.poster) || homeSet.has(`${r.type}:${r.id}`)) continue;
       rows.push(r);
       if (++asked >= SHAPE_PER_RUN) break;

@@ -1,7 +1,7 @@
 import { getPools } from './accounts.js';
 import { searchRow } from './enrich.js';
 import { LOGO_V, pickLogo, savedLogo } from './logotone.js';
-import { computeRelated, savedRelated } from './related.js';
+import { computeRelated, playableOnly, savedRelated } from './related.js';
 import { cleanTitle } from './text.js';
 import { isTrusted, TRUSTED, trust } from './verify.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
@@ -147,7 +147,7 @@ export const searchCatalogs = (pool) =>
 // Estado del índice en una sola lectura (sin el vocabulario, que es grande)
 export async function readState(db) {
   const { results } = await db
-    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover', 'crawl_targets', 'postershape')")
+    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover', 'crawl_targets', 'postershape', 'related')")
     .all();
   return Object.fromEntries(results.map((r) => [r.key, r.value]));
 }
@@ -576,7 +576,7 @@ async function buildDetails(c, type, id) {
   // Sugerencias (22-11, related.js): la saga, las recomendadas y las parecidas de TMDB que están en el catálogo. Lo
   // guardado sale al instante; si no hay o venció, se arma de fondo y se pone en la ficha guardada al terminar
   const rel = await savedRelated(c, type, id);
-  if (rel) details.related = rel.list;
+  if (rel) details.related = await playableOnly(c, type, rel.list);
   if ((!rel || rel.stale) && tmdbRaw && c.ctx?.waitUntil) {
     c.ctx.waitUntil(computeRelated(c, type, id, tmdbRaw).then((list) => applyRelated(c, type, id, list)).catch(() => {}));
   }

@@ -8,15 +8,19 @@
 // reproducir (titles.ok = 1: REGLA 2). La ficha trae `related` [{id, type, title, year, poster}].
 //
 // Consumo: recomendaciones y parecidas vienen en la MISMA consulta a TMDB de la ficha (append_to_response: 0
-// subpeticiones nuevas). Aparte, una vez por título cada 7 días y de fondo (no demora la ficha): la colección (1, solo
+// subpeticiones nuevas). Aparte, una vez por título (se guarda para siempre y se rearma de fondo cada 30 días) (no demora la ficha): la colección (1, solo
 // películas que la tienen) + external_ids de hasta 30 candidatas (las ya conocidas, de memoria) + 1 lectura de D1
 // (por clave primaria) + 1 escritura (kv `related:<tipo>:<id>`). Al armar cada ficha: 1 lectura de esa kv.
 import { applyRelated, tmdbGet } from './catalog.js';
 import { toTmdb } from './nasriplay.js';
 import { search } from './search.js';
 
-const WEEK = 7 * 24 * 3600 * 1000;
-const MAX_CANDS = 30; // 30 + colección + ficha de TMDB + toTmdb = 33 subpeticiones como mucho (tope 50)
+const DAY = 24 * 3600 * 1000;
+// Para siempre (22-11, el usuario: «¿7 días? mejor para siempre»): la lista nunca se borra; a los 30 días se rearma de
+// fondo (el cron o al rearmar la ficha) para sumar lo que entró después al catálogo, sin que nadie espere
+const REFRESH = 30 * DAY;
+const FOREVER = 100 * 365 * DAY;
+const MAX_CANDS = 20; // 20 + colección + ficha de TMDB + toTmdb = 23 subpeticiones como mucho (cabe junto a la ficha)
 const MAX_OUT = 18;
 const MIN_OUT = 12;
 const imdbOf = new Map(); // `${type}:${tmdbId}` → tt… (o '' si no tiene)
@@ -92,7 +96,7 @@ async function build(c, type, id, data) {
   // 22-11, el usuario: «un título SIEMPRE tiene que tener sugerencias». Si TMDB no dio suficientes que estén en el
   // catálogo, se completa con lo más popular de sus mismos géneros (el buscador por tema, search_fts: 1–2 consultas)
   if (list.length < MIN_OUT) list = list.concat(await byGenre(c, type, id, data, list)).slice(0, MAX_OUT);
-  await c.cache.set(`related3:${type}:${id}`, list, WEEK, 2 * WEEK);
+  await c.cache.set(`related3:${type}:${id}`, list, REFRESH, FOREVER);
   return list;
 }
 
@@ -105,8 +109,8 @@ export async function savedRelated(c, type, id) {
 
 // GET /v1/<movies|series>/<id>/related: para la app cuando la ficha llegó sin `related` (ficha guardada de antes o
 // recién armada). Lo guardado sale al instante; si no hay, se arma en el momento (1 consulta a TMDB + las de arriba,
-// una vez por título cada 7 días) y se pone también en la ficha guardada
-export async function relatedFor(c, type, id) {
+// una vez por título; se guarda para siempre) y se pone también en la ficha guardada
+export async function relatedFor(c, type, id, genres = []) {
   if (!/^tt\d+$/.test(id)) return [];
   const saved = await savedRelated(c, type, id);
   if (saved && !saved.stale) return saved.list;
@@ -114,7 +118,23 @@ export async function relatedFor(c, type, id) {
     c.ctx.waitUntil(fresh(c, type, id).catch(() => {}));
     return saved.list;
   }
-  return fresh(c, type, id).catch(() => []);
+  const list = await fresh(c, type, id).catch(() => []);
+  if (list.length) return list;
+  // TMDB no respondió: sus géneros (de la ficha) y, si tampoco, lo del inicio. Nunca vacío (no se guarda: se reintenta)
+  const g = await byGenre(c, type, id, { genres: genres.map((name) => ({ name })) }, []).catch(() => []);
+  return g.length ? g.slice(0, MAX_OUT) : fromHome(c, type, id);
+}
+
+// Último recurso: del mismo tipo, de las filas del inicio (1 lectura de kv)
+async function fromHome(c, type, id) {
+  const home = (await c.cache.get('home4:20').catch(() => null))?.value || [];
+  const seen = new Set([id]);
+  const out = [];
+  for (const r of home) for (const i of r.items || []) {
+    if (i.type !== type || seen.has(i.id) || !i.poster) continue;
+    seen.add(i.id); out.push({ id: i.id, type, title: i.title, year: i.year || null, poster: i.poster });
+  }
+  return out.slice(0, MAX_OUT);
 }
 async function fresh(c, type, id) {
   const inside = inflight.get(`${type}:${id}`);
@@ -124,7 +144,8 @@ async function fresh(c, type, id) {
   const data = await tmdbGet(c, `/${type === 'series' ? 'tv' : 'movie'}/${tmdb}`, { language: c.cfg.tmdbLang, append_to_response: 'recommendations,similar' });
   if (!data) return [];
   const list = await computeRelated(c, type, id, data);
-  await applyRelated(c, type, id, list).catch(() => {});
+  if (c.ctx?.waitUntil) c.ctx.waitUntil(applyRelated(c, type, id, list).catch(() => {}));
+  else await applyRelated(c, type, id, list).catch(() => {});
   return list;
 }
 
@@ -147,4 +168,60 @@ async function byGenre(c, type, id, data, have) {
     .catch(() => ({ results: [] }));
   const ok = new Set(results.map((r) => r.id));
   return found.filter((r) => ok.has(r.id)).map((r) => ({ id: r.id, type, title: r.title, year: r.year || null, poster: r.poster || null }));
+}
+
+// ---------- Cron: sugerencias listas de antemano (22-11, el usuario: «esto lo debe tener ya listo la API, el esfuerzo
+// de la app debe ser nulo») ----------
+// Primero los títulos de las filas del inicio (se repasan cada 6 h), después todo el catálogo en orden (type, id). Por
+// vuelta: se mira si ya hay lista vigente (1 lectura por título, hasta RELATED_LOOK) y se arma UNA que falte (≤ 23
+// subpeticiones). Estado propio 'related' (1 escritura por vuelta, solo si avanzó).
+const RELATED_LOOK = 8;
+export async function relatedStep(c, state) {
+  if (!c.cfg.tmdbKey) return { skipped: 'sin TMDB' };
+  const st = state.related ? JSON.parse(state.related) : {};
+  st.home ||= []; st.homeAt ||= 0; st.cursor ||= '';
+  if (Date.now() - st.homeAt > 6 * 3600 * 1000) {
+    const home = (await c.cache.get('home4:20').catch(() => null))?.value || [];
+    st.home = [...new Set(home.flatMap((r) => (r.items || []).filter((i) => /^tt\d+$/.test(i.id)).map((i) => `${i.type}:${i.id}`)))];
+    st.homeAt = Date.now();
+  }
+  const look = st.home.splice(0, RELATED_LOOK);
+  if (look.length < RELATED_LOOK) {
+    // titles es WITHOUT ROWID: se recorre por su clave (type, id)
+    const [ct, ci] = st.cursor ? String(st.cursor).split('|') : ['', ''];
+    const { results = [] } = await c.db
+      .prepare("SELECT type, id FROM titles WHERE (type, id) > (?, ?) AND ok = 1 ORDER BY type, id LIMIT ?")
+      .bind(ct, ci, RELATED_LOOK - look.length)
+      .all()
+      .catch(() => ({ results: [] }));
+    for (const r of results) { st.cursor = `${r.type}|${r.id}`; if (/^tt\d+$/.test(r.id)) look.push(`${r.type}:${r.id}`); }
+    if (!results.length) st.cursor = ''; // vuelta completa: se empieza de nuevo (las vencidas se rearman)
+  }
+  let built = null;
+  for (let i = 0; i < look.length; i++) {
+    const [type, id] = look[i].split(':');
+    const saved = await savedRelated(c, type, id);
+    if (saved && !saved.stale) continue;
+    const list = await fresh(c, type, id).catch(() => null);
+    built = { id, n: list?.length ?? null };
+    st.home.unshift(...look.slice(i + 1).filter((k) => st.home.length < 2000 && !st.home.includes(k))); // lo no mirado, para la próxima
+    break;
+  }
+  if (!look.length) return { skipped: 'nada que armar' };
+  st.at = Date.now(); // turno rotativo del cron (index.js)
+  await c.db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('related', ?)").bind(JSON.stringify(st)).run();
+  return built ? { armada: built } : { revisadas: look.length };
+}
+
+// REGLA 2: al rearmar la ficha (cada 6 h) se quitan las que dejaron de poder verse. 1 lectura por clave (≤ 18 filas)
+export async function playableOnly(c, type, list) {
+  if (!list?.length) return list || [];
+  const { results } = await c.db
+    .prepare(`SELECT id FROM titles WHERE type = ? AND id IN (${list.map(() => '?').join(',')}) AND ok = 1`)
+    .bind(type, ...list.map((x) => x.id))
+    .all()
+    .catch(() => ({ results: null }));
+  if (!results) return list;
+  const ok = new Set(results.map((r) => r.id));
+  return list.filter((x) => ok.has(x.id));
 }
