@@ -582,7 +582,7 @@ class DetailActivity : FragmentActivity() {
                 title.text = "También te puede gustar"; seasons.visibility = View.INVISIBLE; panel.visibility = View.GONE
                 val items = similar.orEmpty()
                 strip.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
-                if (items.isEmpty() && similar != null) { title.text = "Sin sugerencias por ahora"; panel.visibility = View.GONE }
+                if (items.isEmpty()) title.text = if (similar == null) "Buscando sugerencias…" else "También te puede gustar"
                 strip.adapter = TvCardsAdapter(items.map { dev.tvchile.app.phone.searchCard(it) }, onFocus = { c ->
                     // 1.9.214: el fondo de la sugerencia enfocada se deja bajado (al abrirla sale al instante)
                     // 1.9.246: y su ficha entera (datos, fondo elegido, logo)
@@ -601,14 +601,11 @@ class DetailActivity : FragmentActivity() {
 
     // «También te puede gustar»: secuelas, precuelas y parecidas de verdad (la API, Api.related)
     private fun loadSimilar() {
-        lifecycleScope.launch {
-            // 1.9.269: de la API (saga, recomendadas y parecidas de TMDB); ya no del inicio (salían siempre las mismas)
-            similar = Api.related(detail).take(18)
-            if (isFinishing || isDestroyed) return@launch
-            // Películas: las sugerencias se asoman abajo de las pestañas desde el principio
-            if (level == 0 && tab == Tab.MORE) { fillTab(Tab.MORE); showPage2() }
-            // Sin la línea «TOP 10» (el usuario la quitó)
-        }
+        // 1.9.270 (el usuario: «esto lo debe tener ya listo la API, el esfuerzo de la app debe ser nulo»): vienen armadas
+        // en la ficha, se ponen en el mismo cuadro; solo una ficha sin internet que no las trae usa el inicio guardado
+        similar = Api.related(detail).take(18).ifEmpty { Api.relatedFallback(Api.homeInMemory().orEmpty(), detail.id, detail.type, 18) }
+        // Películas: las sugerencias se asoman abajo de las pestañas desde el principio
+        if (tab == Tab.MORE) { fillTab(Tab.MORE); if (level == 0) showPage2() }
     }
 
     private fun showTop(rank: Int) {

@@ -85,6 +85,7 @@ object Api {
         val logoDark: Boolean = false, // 1.9.247: todos los logos del título son oscuros: la app lo aclara (LogoTone)
         // 1.9.269: sugerencias de verdad de la API (saga, recomendadas y parecidas de TMDB que se pueden ver)
         val related: List<Item> = emptyList(),
+        val hasRelated: Boolean = false, // la ficha ya trae `related` (las guardadas antes de la 1.9.270, no)
     )
 
     // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
@@ -207,6 +208,8 @@ object Api {
     private fun homeFile(ctx: Context) = java.io.File(ctx.filesDir, "home_cache.json")
 
     /** El inicio ya bajado (memoria o equipo) para mostrarlo al instante; null si no hay. No pide nada. */
+    fun homeInMemory(): List<Row>? = homeMem // sin leer el disco (respaldo de las sugerencias, 1.9.270)
+
     suspend fun homeCached(ctx: Context): List<Row>? = withContext(Dispatchers.IO) {
         homeMem ?: runCatching {
             val f = homeFile(ctx)
@@ -329,7 +332,7 @@ object Api {
 
     /** La ficha si ya está en memoria (no pide nada). */
     fun detailsCached(type: String, id: String): Details? = synchronized(detailsMem) {
-        detailsMem["$type:$id"]?.takeIf { System.currentTimeMillis() - it.first < DETAILS_KEEP_MS }?.second
+        detailsMem["$type:$id"]?.takeIf { System.currentTimeMillis() - it.first < DETAILS_KEEP_MS && it.second.hasRelated }?.second
     }
 
     // 1.9.246 (pedido del usuario: «que abra rápido las fichas, optimiza al máximo»): cada ficha bajada queda también en
@@ -360,6 +363,7 @@ object Api {
         val age = System.currentTimeMillis() - f.lastModified()
         if (age > DISK_KEEP_MS) return null
         val d = parseDetails(JSONObject(f.readText()), type)
+        if (!d.hasRelated) return null // guardada antes de que la ficha trajera las sugerencias: se pide de nuevo
         synchronized(detailsMem) { detailsMem["$type:$id"] = f.lastModified() to d }
         age to d
     }.getOrNull()
@@ -372,19 +376,16 @@ object Api {
         if (all.size > DISK_MAX) all.sortedBy { it.lastModified() }.take(all.size - DISK_MAX).forEach { it.delete() }
     }
 
-    // Sugerencias de un título (1.9.269, pedido del usuario: «las sugerencias son siempre las mismas y nada que ver con el
-    // título»): la saga, las recomendadas y las parecidas de TMDB que se pueden ver. Vienen en la ficha (`related`); si
-    // la ficha llegó sin ellas (guardada de antes o recién armada), 1 consulta a la API, recordada 30 min en memoria
-    private val relatedMem = HashMap<String, Pair<Long, List<Item>>>()
-    suspend fun related(d: Details): List<Item> = withContext(Dispatchers.IO) {
-        if (d.related.isNotEmpty()) return@withContext d.related
-        val k = "${d.type}:${d.id}"
-        synchronized(relatedMem) { relatedMem[k]?.let { if (System.currentTimeMillis() - it.first < 30 * 60_000L) return@withContext it.second } }
-        val kind = if (d.type == "series") "series" else "movies"
-        val list = runCatching { items(JSONObject(get(url("/v1/$kind/${enc(d.id)}/related"))).optJSONArray("related")) }.getOrNull()
-            ?: return@withContext emptyList()
-        synchronized(relatedMem) { relatedMem[k] = System.currentTimeMillis() to list }
-        list.filter { it.id != d.id }
+    // Sugerencias de un título (1.9.269–1.9.270, pedidos del usuario: «nada que ver con el título», «un título SIEMPRE
+    // tiene que tener sugerencias» y «esto lo debe tener ya listo la API, el esfuerzo de la app debe ser nulo: es para TV
+    // lentas»): vienen YA ARMADAS en la ficha (`related`: saga, recomendadas, parecidas y lo popular de sus géneros). La
+    // app no pide ni calcula nada; una ficha guardada de antes, sin `related`, se vuelve a pedir una vez (`hasRelated`)
+    fun related(d: Details): List<Item> = d.related.filter { it.id != d.id }
+
+    // Último recurso (sin internet o la API no respondió): del mismo tipo, del inicio ya bajado. Nunca vacío
+    fun relatedFallback(home: List<Row>, id: String, type: String, max: Int): List<Item> {
+        val (own, rest) = home.partition { r -> r.items.any { it.id == id } }
+        return (own + rest).flatMap { it.items }.filter { it.id != id && it.type == type && it.poster != null }.distinctBy { it.id }.take(max)
     }
 
     suspend fun details(type: String, id: String): Details = withContext(Dispatchers.IO) {
@@ -473,7 +474,7 @@ object Api {
             text(o, "age"), list("studio"), list("countries"), text(o, "language"), text(o, "originalTitle"),
             text(o, "released"), list("creators"), text(o, "status"), o.optInt("episodes").takeIf { it > 0 },
             list("backdrops"), text(o, "backPick"), o.optBoolean("edited"), o.optBoolean("logoDark"),
-            items(o.optJSONArray("related")),
+            items(o.optJSONArray("related")), o.has("related"),
         )
     }
 
