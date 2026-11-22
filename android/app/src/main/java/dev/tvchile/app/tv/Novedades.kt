@@ -11,11 +11,11 @@ import org.json.JSONObject
 // marca LAT de lo que tiene audio latino. La app la lee desde el equipo (a Cloudflare no le muestra el sitio) como
 // mucho 1 vez por hora (~70 KB comprimidos), identifica cada título con la API (`/v1/resolve`, una vez para todos los
 // equipos) y suma dos filas al inicio: «Películas nuevas» y «Series nuevas» (el inicio no nombra fuentes). Se guarda
-// en el equipo (filesDir/novedades.json): al abrir sale al instante; vale 24 h si no se puede renovar.
+// en el equipo (filesDir/novedades.json): al abrir sale al instante; desde la 1.9.271 no vence (se renueva cada hora).
 object Novedades {
     private const val FILE = "novedades.json"
     private const val FRESH_MS = 3600_000L
-    private const val KEEP_MS = 24 * 3600_000L
+    private const val KEEP_MS = Long.MAX_VALUE / 4 // 1.9.271: sin vencer (sale al instante; se renueva cada hora)
     private const val PER_ROW = 20
     private val SECTIONS = listOf("Novedades · Películas" to ("Películas nuevas" to "movie"), "Novedades · Series" to ("Series nuevas" to "series"))
     @Volatile private var mem: Pair<Long, List<Api.Row>>? = null

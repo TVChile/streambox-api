@@ -125,7 +125,7 @@ class TvActivity : FragmentActivity() {
 
     // ---------- La portada se va al bajar (1.9.237, pedido del usuario: «no me gusta que el hero sea pegajoso») ----------
     // En la 1.ª fila se ve la portada; al bajar, sube y se apaga y las filas usan toda la pantalla sobre fondo negro (como
-    // Disney+); al volver a la 1.ª fila, vuelve. Mientras no está, no se le pide nada (ni ficha ni fondo): 0 peticiones;
+    // Disney+); al volver a la 1.ª fila, vuelve. Mientras no está, la ficha del título enfocado 0,5 s se deja lista (1.9.271);
     // el video del título enfocado se sigue preparando si el foco se queda 1,2 s (como siempre).
     private lateinit var hero: View
     private var heroAway = false
@@ -137,7 +137,13 @@ class TvActivity : FragmentActivity() {
         if (row > 0) {
             setHeroAway(true)
             ui.removeCallbacksAndMessages(TOKEN)
-            if (c.id.isNotEmpty()) ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 1200)
+            if (c.id.isNotEmpty()) {
+                // 1.9.271 (el usuario: «igual demora harto en abrir una ficha»): con la portada fuera no se pedía nada y la
+                // ficha de las filas 2+ se pedía recién al abrirla. Con el foco quieto 0,5 s queda lista (datos, fondo
+                // elegido y logo, CatalogUi.warm); 1 ficha por título enfocado, la misma que se pediría al abrirla
+                ui.postAtTime({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 500)
+                ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 1200)
+            }
             return
         }
         if (heroAway) { setHeroAway(false); focusedId = "" } // vuelve: se repinta (lo pendiente pudo quedar a medias)

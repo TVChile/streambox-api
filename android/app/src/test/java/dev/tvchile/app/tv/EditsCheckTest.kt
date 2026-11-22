@@ -37,7 +37,7 @@ class EditsCheckTest {
                         val path = (rd.readLine() ?: return@use).split(" ")[1]
                         while ((rd.readLine() ?: "").isNotEmpty()) { }
                         val body = if (path.startsWith("/v1/edits")) edits
-                            else """{"id":"tt1","type":"movie","title":"$title","year":2020}"""
+                            else """{"id":"tt1","type":"movie","title":"$title","year":2020,"related":[]}"""
                         val b = body.toByteArray()
                         so.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray() + b)
                     }

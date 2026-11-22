@@ -137,7 +137,9 @@ object Api {
     @Volatile private var homeMem: List<Row>? = null
     @Volatile private var homeAt = 0L
     private const val HOME_FRESH_MS = 5 * 60_000L
-    private const val HOME_KEEP_MS = 24 * 3600_000L // el guardado en el equipo se muestra solo si es de hoy
+    // 1.9.271 (el usuario: «odio eso de guardar 7 días; debe funcionar siempre todo instantáneo»): el inicio guardado en el
+    // equipo se muestra SIEMPRE al instante (antes solo si era de hoy: si no, se esperaba a internet) y se renueva de fondo
+    private const val HOME_KEEP_MS = Long.MAX_VALUE / 4
 
     private fun cleanRowTitle(t: String) = t.replace(Regex("\\s*\\((videoapi\\.la|[a-z0-9.-]+\\.[a-z]{2,})\\)\\s*$", RegexOption.IGNORE_CASE), "").trim()
 
@@ -340,8 +342,10 @@ object Api {
     // menos de 30 min se usa tal cual; más vieja (hasta 7 días) se muestra igual al instante y se renueva de fondo para la
     // próxima vez. Sin internet sirve la guardada aunque sea más vieja. Consumo: igual o menos (menos fichas pedidas).
     private const val DISK_FRESH_MS = 30 * 60_000L
-    private const val DISK_KEEP_MS = 7 * 24 * 3600_000L
-    private const val DISK_MAX = 400
+    // 1.9.271: las fichas guardadas no vencen (antes 7 días: después se esperaba a internet); se renuevan de fondo si
+    // tienen más de 30 min. Se guardan hasta 2.000 (las más viejas se borran primero; ~10–40 KB cada una)
+    private const val DISK_KEEP_MS = Long.MAX_VALUE / 4
+    private const val DISK_MAX = 2000
     @Volatile private var dir: java.io.File? = null
     private val bg = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     private val refreshing = java.util.Collections.synchronizedSet(HashSet<String>())

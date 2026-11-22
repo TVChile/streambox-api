@@ -19,7 +19,7 @@ import java.net.URLEncoder
 object NetMirror {
     const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0 /OS.GatuNewTV v1.0"
     private const val NEWTV_UA = UA
-    private const val ID_TTL = 7 * 24 * 3600_000L
+    private const val ID_TTL = 365L * 24 * 3600_000L // 1.9.271: el id de NetMirror de un título no cambia (antes 7 días)
     private const val API_URL_TTL = 6 * 3600_000L
     private const val BLOCK_PAUSE_MS = 10 * 60_000L // tras un bloqueo, no se le pide nada por 10 min (se levanta solo)
     private val AUDIO = Regex("#EXT-X-MEDIA:[^\\n]*TYPE=AUDIO[^\\n]*")

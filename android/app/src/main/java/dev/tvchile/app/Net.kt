@@ -28,7 +28,7 @@ import javax.net.ssl.SSLPeerUnverifiedException
 // sitio bloqueado cada 30 min.
 object Net {
     private const val TAG = "Net"
-    private const val BLOCK_MS = 7 * 24 * 3600_000L
+    private const val BLOCK_MS = 365L * 24 * 3600_000L // 1.9.271: un sitio bloqueado por el proveedor sigue yendo por DNS cifrado (antes 7 días)
     private const val CACHE_MS = 30 * 60_000L
     // Ya se sabe que están bloqueados en Chile (sitios de películas): se van directo por DNS cifrado
     private val SEED = listOf("gnulahd.nu")

@@ -49,8 +49,11 @@ export function createCache(db, ctx) {
     return p;
   }
 
-  // Stale-while-revalidate: responde al instante con lo guardado y refresca en segundo plano
-  async function swr(key, freshMs, fn, keepMs = 7 * 24 * 3600 * 1000) {
+  // Stale-while-revalidate: responde al instante con lo guardado y refresca en segundo plano.
+  // 22-11 (el usuario: «odio eso de guardar 7 días; debe funcionar siempre todo instantáneo»): lo guardado NO vence
+  // (antes a los 7 días se borraba y la siguiente petición esperaba al origen); todas estas claves dependen del
+  // catálogo (filas, fichas, ids de las fuentes), así que no crecen sin fin
+  async function swr(key, freshMs, fn, keepMs = 10 * 365 * 24 * 3600 * 1000) {
     const entry = await get(key);
     if (entry) {
       if (Date.now() > entry.fresh) ctx.waitUntil(refresh(key, freshMs, keepMs, fn).catch(() => {}));
