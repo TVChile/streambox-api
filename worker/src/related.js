@@ -9,13 +9,13 @@
 //
 // Consumo: recomendaciones y parecidas vienen en la MISMA consulta a TMDB de la ficha (append_to_response: 0
 // subpeticiones nuevas). Aparte, una vez por título cada 7 días y de fondo (no demora la ficha): la colección (1, solo
-// películas que la tienen) + external_ids de hasta 16 candidatas (las ya conocidas, de memoria) + 1 lectura de D1
+// películas que la tienen) + external_ids de hasta 30 candidatas (las ya conocidas, de memoria) + 1 lectura de D1
 // (por clave primaria) + 1 escritura (kv `related:<tipo>:<id>`). Al armar cada ficha: 1 lectura de esa kv.
 import { applyRelated, tmdbGet } from './catalog.js';
 import { toTmdb } from './nasriplay.js';
 
 const WEEK = 7 * 24 * 3600 * 1000;
-const MAX_CANDS = 16;
+const MAX_CANDS = 30; // 30 + colección + ficha de TMDB + toTmdb = 33 subpeticiones como mucho (tope 50)
 const MAX_OUT = 18;
 const imdbOf = new Map(); // `${type}:${tmdbId}` → tt… (o '' si no tiene)
 
@@ -87,13 +87,13 @@ async function build(c, type, id, data) {
       return { id: k, type, title: t.title || r.title, year: t.year || r.year || null, poster: t.poster || r.poster || null };
     });
   }
-  await c.cache.set(`related:${type}:${id}`, list, WEEK, 2 * WEEK);
+  await c.cache.set(`related2:${type}:${id}`, list, WEEK, 2 * WEEK);
   return list;
 }
 
 // Lo ya guardado (1 lectura); null si nunca se armó o venció (entonces se arma de fondo)
 export async function savedRelated(c, type, id) {
-  const e = await c.cache.get(`related:${type}:${id}`).catch(() => null);
+  const e = await c.cache.get(`related2:${type}:${id}`).catch(() => null);
   if (!e) return null;
   return { list: e.value || [], stale: Date.now() > e.fresh };
 }
