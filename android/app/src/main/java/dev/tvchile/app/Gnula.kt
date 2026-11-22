@@ -125,7 +125,7 @@ object Gnula {
         for (i in 0 until langs.length()) {
             val l = langs.optJSONObject(i) ?: continue
             val label = l.optString("label").trim()
-            if (!Regex("latino|^lat$", RegexOption.IGNORE_CASE).containsMatchIn(label) && l.optString("flag") != "MX") continue
+            if (!RX_LAT.containsMatchIn(label) && l.optString("flag") != "MX") continue
             val servers = l.optJSONArray("servers") ?: continue
             for (j in 0 until servers.length()) {
                 val src = servers.optJSONObject(j)?.optString("src") ?: continue
@@ -168,8 +168,12 @@ object Gnula {
         return Video(url, mapOf("Referer" to page), UA)
     }
 
+    // 1.9.287 (optimización extrema): expresiones armadas UNA vez (antes se armaban de nuevo en cada llamada)
+    private val RX_ACC = Regex("[\\u0300-\\u036f'’`´]")
+    private val RX_NON_ALNUM = Regex("[^a-z0-9]+")
+    private val RX_LAT = Regex("latino|^lat$", RegexOption.IGNORE_CASE)
     private fun norm(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
-        .replace(Regex("[\\u0300-\\u036f'’`´]"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+        .replace(RX_ACC, "").replace(RX_NON_ALNUM, " ").trim()
     private fun same(a: String, b: String) = b.isNotEmpty() && norm(a) == norm(b)
     private fun decode(s: String) = s.replace("&amp;", "&").replace("&#039;", "'").replace("&#39;", "'").replace("&#8217;", "'").replace("&quot;", "\"").replace("&#8211;", "–")
 

@@ -374,9 +374,7 @@ object Prep {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
-    private fun has(mime: String) = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-        !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
-    }
+    private fun has(mime: String) = Codecs.has(mime) // 1.9.287: leído una vez (Codecs)
 
     private fun codecs(): String = listOfNotNull(
         "h264".takeIf { has(MimeTypes.VIDEO_H264) },

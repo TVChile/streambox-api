@@ -376,6 +376,9 @@ object NetMirror {
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    // 1.9.287 (optimización extrema): expresiones armadas UNA vez (antes se armaban de nuevo en cada llamada)
+    private val RX_ACC = Regex("[\\u0300-\\u036f''`´]")
+    private val RX_NON_ALNUM = Regex("[^a-z0-9]+")
     private fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
-        .replace(Regex("[\\u0300-\\u036f''`´]"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+        .replace(RX_ACC, "").replace(RX_NON_ALNUM, " ").trim()
 }

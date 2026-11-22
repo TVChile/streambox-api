@@ -37,7 +37,13 @@ object Net {
     private var prefs: android.content.SharedPreferences? = null
     @Volatile var installed = false
 
-    private val bootstrap = OkHttpClient.Builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
+    // 1.9.287 (optimización extrema): sale del cliente de la app (comparte su conexión segura ya armada) y recién cuando
+    // hace falta una consulta cifrada. Antes se armaba al abrir la app con su PROPIA conexión segura (leer los
+    // certificados del sistema: decenas de ms en una TV box), aunque casi nunca se use
+    private val bootstrap by lazy {
+        client.newBuilder().dns(Dns.SYSTEM).apply { interceptors().clear() }
+            .connectTimeout(5, TimeUnit.SECONDS).readTimeout(5, TimeUnit.SECONDS).build()
+    }
     private fun doh(url: String, vararg ips: String) = DnsOverHttps.Builder().client(bootstrap).url(HttpUrl.get(url))
         .bootstrapDnsHosts(ips.map { InetAddress.getByName(it) }).includeIPv6(false).build()
     private val cloudflare by lazy { doh("https://cloudflare-dns.com/dns-query", "1.1.1.1", "1.0.0.1") }
@@ -110,7 +116,8 @@ object Net {
         }
     }
 
-    private fun isIp(h: String) = h.matches(Regex("[0-9.]+")) || h.contains(':')
+    private val IPV4 = Regex("[0-9.]+")
+    private fun isIp(h: String) = h.matches(IPV4) || h.contains(':')
 
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder().dns(dns).addInterceptor(unblock)

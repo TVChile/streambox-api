@@ -82,9 +82,11 @@ class PhoneLiveActivity : ComponentActivity() {
     private fun hmOf(s: String): Pair<Int, Int> { val i = s.indexOf(':'); return (s.take(i.coerceAtLeast(0)).toIntOrNull() ?: 0) to (if (i >= 0) s.substring(i + 1).toIntOrNull() ?: 0 else 0) }
     private fun fmtRange(a: String, b: String): String {
         val (ah, am) = hmOf(a); val (bh, bm) = hmOf(b)
-        return if (ampm(ah) == ampm(bh)) String.format("%d:%02d – %d:%02d %s", h12(ah), am, h12(bh), bm, ampm(ah))
-        else String.format("%d:%02d %s – %d:%02d %s", h12(ah), am, ampm(ah), h12(bh), bm, ampm(bh))
+        // 1.9.287: armado a mano (String.format leía el formato en cada fila de la guía); mismo texto
+        return if (ampm(ah) == ampm(bh)) "${h12(ah)}:${mm(am)} – ${h12(bh)}:${mm(bm)} ${ampm(ah)}"
+        else "${h12(ah)}:${mm(am)} ${ampm(ah)} – ${h12(bh)}:${mm(bm)} ${ampm(bh)}"
     }
+    private fun mm(m: Int) = if (m in 0..9) "0$m" else m.toString()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -479,7 +481,8 @@ class PhoneLiveActivity : ComponentActivity() {
     override fun onStop() { stopNetWatch?.invoke(); stopNetWatch = null; stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
     override fun onDestroy() { super.onDestroy(); player?.release(); player = null }
 
-    private fun initials(name: String) = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
+    private val RX_SPACES = Regex("\\s+") // 1.9.287: armada una vez (se usaba en cada fila)
+    private fun initials(name: String) = name.split(RX_SPACES).mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
     private fun colorFor(ch: Api.Channel): Int {
         val colors = intArrayOf(0xFF2563EB.toInt(), 0xFF16A34A.toInt(), 0xFFE11D48.toInt(), 0xFFDB2777.toInt(), 0xFFF97316.toInt(), 0xFF7C3AED.toInt(), 0xFF0EA5E9.toInt())
         return colors[(ch.id.coerceAtLeast(0)) % colors.size]

@@ -1096,18 +1096,12 @@ class PlayerActivity : ComponentActivity() {
 
     private fun extractVideoapi(playerUrl: String): String? = runCatching { Videoapi.extract(playerUrl) }.getOrNull()
 
+    // 1.9.287 (optimización extrema): directo por OkHttp (el mismo cliente de la app), sin la capa de HttpURLConnection +
+    // OkUrlFactory: es el pedido del play, el que el usuario espera al tocar Reproducir. Mismos tiempos y respuestas
+    private val httpClient by lazy { Net.client.newBuilder().connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS).readTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build() }
     private fun httpGet(url: String, desktop: Boolean = false): Pair<Int, String> {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 15000
-        c.readTimeout = 20000
-        c.setRequestProperty("User-Agent", if (desktop) DESKTOP_UA else UA)
-        return try {
-            val code = c.responseCode
-            val stream = if (code in 200..299) c.inputStream else c.errorStream
-            code to (stream?.bufferedReader()?.use { it.readText() } ?: "{}")
-        } finally {
-            c.disconnect()
-        }
+        val req = okhttp3.Request.Builder().url(url).header("User-Agent", if (desktop) DESKTOP_UA else UA).build()
+        httpClient.newCall(req).execute().use { r -> return r.code() to (r.body()?.string()?.takeIf { it.isNotEmpty() || r.isSuccessful } ?: "{}") }
     }
 
     // ---------- Reproducir ----------
@@ -2669,6 +2663,15 @@ class PlayerActivity : ComponentActivity() {
     // Nombre limpio de una pista: "Español (Latinoamérica)", "Inglés · CC"… Del código de idioma del archivo (o, si
     // no lo trae, de su nombre) y solo lo que el nombre dice de verdad (región, CC, comentarios); nunca las
     // etiquetas de la fuente ("[LatinoStreams]", "Track 1"…)
+    // 1.9.287 (optimización extrema): expresiones armadas UNA vez (antes se armaban de nuevo en cada llamada)
+    private val RX_PT = Regex("portugu|brasil")
+    private val RX_FR = Regex("fran[cç]|french")
+    private val RX_IT = Regex("italian")
+    private val RX_JA = Regex("japon|japanese")
+    private val RX_BR = Regex("""\bbr\b|brasil|brazil|pt-br""")
+    private val RX_CC = Regex("""\b(cc|sdh)\b""")
+    private val RX_COMM = Regex("comentario|commentary")
+    private val RX_AD = Regex("descrip|audio description")
     private fun trackName(f: Format): String? {
         val label = f.label.orEmpty().replace(BRACKETS, " ").replace(SOURCE_TAGS, " ").lowercase(Locale.ROOT)
         val all = f.label.orEmpty().lowercase(Locale.ROOT)
@@ -2676,10 +2679,10 @@ class PlayerActivity : ComponentActivity() {
             ?: when {
                 SPANISH.containsMatchIn(label) -> "es"
                 ENGLISH.containsMatchIn(label) -> "en"
-                Regex("portugu|brasil").containsMatchIn(label) -> "pt"
-                Regex("fran[cç]|french").containsMatchIn(label) -> "fr"
-                Regex("italian").containsMatchIn(label) -> "it"
-                Regex("japon|japanese").containsMatchIn(label) -> "ja"
+                RX_PT.containsMatchIn(label) -> "pt"
+                RX_FR.containsMatchIn(label) -> "fr"
+                RX_IT.containsMatchIn(label) -> "it"
+                RX_JA.containsMatchIn(label) -> "ja"
                 else -> null
             }
             ?: return null
@@ -2695,13 +2698,13 @@ class PlayerActivity : ComponentActivity() {
             iso == "es" && hint != null && !LATINO.containsMatchIn(code) -> "España"
             iso == "es" && CASTILIAN.containsMatchIn(code) -> "España"
             iso == "es" && LATINO.containsMatchIn(code) -> "Latinoamérica"
-            iso == "pt" && Regex("""\bbr\b|brasil|brazil|pt-br""").containsMatchIn(code) -> "Brasil"
+            iso == "pt" && RX_BR.containsMatchIn(code) -> "Brasil"
             else -> null
         }
         val extras = listOfNotNull(
-            "CC".takeIf { Regex("""\b(cc|sdh)\b""").containsMatchIn(all) },
-            "Comentarios".takeIf { Regex("comentario|commentary").containsMatchIn(label) },
-            "Audiodescripción".takeIf { Regex("descrip|audio description").containsMatchIn(label) },
+            "CC".takeIf { RX_CC.containsMatchIn(all) },
+            "Comentarios".takeIf { RX_COMM.containsMatchIn(label) },
+            "Audiodescripción".takeIf { RX_AD.containsMatchIn(label) },
         )
         return (if (region != null) "$base ($region)" else base) + extras.joinToString("") { " · $it" }
     }
@@ -2874,19 +2877,10 @@ class PlayerActivity : ComponentActivity() {
     // no tiene uno propio). Así los videos AV1 de Nuve+ se ven también en equipos sin AV1 (el SDMC DECO ENTEL de la casa)
     private fun av1Ok() = has(MimeTypes.VIDEO_AV1) || runCatching { androidx.media3.decoder.av1.Dav1dLibrary.isAvailable() }.getOrDefault(false)
 
-    private fun has(mime: String) = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-        !info.isEncoder && info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
-    }
+    private fun has(mime: String) = Codecs.has(mime) // 1.9.287: leído una vez (Codecs)
 
-    // Códecs con un decodificador que soporta 3840×2160 a 30 cuadros
-    private fun uhdCodecs(): String = listOf(MimeTypes.VIDEO_H264 to "h264", MimeTypes.VIDEO_H265 to "h265", MimeTypes.VIDEO_AV1 to "av1")
-        .filter { (mime, _) ->
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
-                !info.isEncoder && info.supportedTypes.any { it.equals(mime, true) } &&
-                    runCatching { info.getCapabilitiesForType(mime).videoCapabilities?.areSizeAndRateSupported(3840, 2160, 30.0) == true }.getOrDefault(false)
-            }
-        }
-        .joinToString(",") { it.second }
+    // Códecs con un decodificador que soporta 3840×2160 a 30 cuadros (1.9.287: calculado una vez, Codecs.uhd)
+    private fun uhdCodecs(): String = Codecs.uhd
 
     private fun codecs(): String = listOfNotNull(
         "h264".takeIf { has(MimeTypes.VIDEO_H264) },

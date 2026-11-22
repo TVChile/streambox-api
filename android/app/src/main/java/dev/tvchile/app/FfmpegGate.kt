@@ -17,12 +17,7 @@ import androidx.media3.exoplayer.RendererCapabilities
 @UnstableApi
 object FfmpegGate {
     /** Los tipos de sonido que el equipo decodifica solo (se lee una vez) */
-    val platform: Set<String> by lazy {
-        runCatching {
-            android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos
-                .filter { !it.isEncoder }.flatMap { it.supportedTypes.toList() }.map { it.lowercase() }.toSet()
-        }.getOrDefault(emptySet())
-    }
+    val platform: Set<String> get() = Codecs.all // 1.9.287: leído una vez, de fondo al abrir (Codecs)
 
     /** Envuelve la pieza de FFmpeg de la lista (si está) */
     fun wrap(out: ArrayList<Renderer>) {

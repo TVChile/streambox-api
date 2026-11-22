@@ -167,8 +167,7 @@ class LiveRenderersFactory(ctx: Context, val gain: LiveGain = LiveGain()) : Defa
         // AAC (casi todos), AC3/E-AC3 (Dolby, canales de cable) y MPEG capa 2 (algunos canales en TS). Se revisa una vez.
         val platformAudioOk: Boolean by lazy {
             runCatching {
-                val names = android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos
-                    .filter { !it.isEncoder }.flatMap { it.supportedTypes.toList() }.map { it.lowercase() }.toSet()
+                val names = dev.tvchile.app.Codecs.all // 1.9.287: leído una vez, de fondo al abrir
                 listOf("audio/mp4a-latm", "audio/ac3", "audio/eac3", "audio/mpeg-l2").all { it in names }
             }.getOrDefault(false)
         }

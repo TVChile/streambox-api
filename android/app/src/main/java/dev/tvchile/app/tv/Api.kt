@@ -142,7 +142,11 @@ object Api {
     // 1.9.271 (el usuario: «odio eso de guardar 7 días; debe funcionar siempre todo instantáneo»): el inicio guardado en el
     // equipo se muestra SIEMPRE al instante (antes solo si era de hoy: si no, se esperaba a internet) y se renueva de fondo
 
-    private fun cleanRowTitle(t: String) = t.replace(Regex("\\s*\\((videoapi\\.la|[a-z0-9.-]+\\.[a-z]{2,})\\)\\s*$", RegexOption.IGNORE_CASE), "").trim()
+    // 1.9.287 (optimización extrema): expresiones armadas UNA vez (antes se armaban de nuevo en cada llamada)
+    private val RX_ROW_SRC = Regex("\\s*\\((videoapi\\.la|[a-z0-9.-]+\\.[a-z]{2,})\\)\\s*$", RegexOption.IGNORE_CASE)
+    private val RX_FILE_BAD = Regex("[^A-Za-z0-9_.-]")
+    private val RX_DIGITS = Regex("\\d+")
+    private fun cleanRowTitle(t: String) = t.replace(RX_ROW_SRC, "").trim()
 
     private fun parseHome(text: String): List<Row> = arrange(parseHomeRaw(text))
     // Las filas tal como llegan (sin ordenar por tema): es lo que se guarda en el equipo (BinCache)
@@ -428,7 +432,7 @@ object Api {
         val want = java.io.File(ctx.filesDir, "fichas")
         if (dir?.path != want.path) dir = want.apply { mkdirs() }
     }
-    private fun detailsName(type: String, id: String) = "${if (type == "series") "s" else "m"}_${id.replace(Regex("[^A-Za-z0-9_.-]"), "_")}"
+    private fun detailsName(type: String, id: String) = "${if (type == "series") "s" else "m"}_${id.replace(RX_FILE_BAD, "_")}"
     // 22-11: binario ya armado con la huella de la API (BinCache); el .json de versiones anteriores se convierte una vez
     private fun detailsFile(type: String, id: String) = dir?.let { java.io.File(it, detailsName(type, id) + ".bin") }
     private fun detailsJson(type: String, id: String) = dir?.let { java.io.File(it, detailsName(type, id) + ".json") }
@@ -627,7 +631,7 @@ object Api {
             list("genres"),
             o.optDouble("rating").takeIf { !it.isNaN() && it > 0 },
             // La duración llega como "145 min" (Cinemeta) o como número: se toma el primer número
-            Regex("\\d+").find(o.optString("runtime"))?.value?.toIntOrNull()?.takeIf { it > 0 },
+            RX_DIGITS.find(o.optString("runtime"))?.value?.toIntOrNull()?.takeIf { it > 0 },
             list("cast"),
             text(o, "trailer"), seasons, list("directors"),
             text(o, "age"), list("studio"), list("countries"), text(o, "language"), text(o, "originalTitle"),

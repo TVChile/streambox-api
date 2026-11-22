@@ -44,9 +44,11 @@ object Updater {
         if (Build.FINGERPRINT == "robolectric") return
         app = a
         // Sin nada automático: se cancela la revisión diaria que dejaron las versiones anteriores y se borran las APK viejas
-        runCatching { (a.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler).cancel(JOB_ID) }
-        runCatching { a.getSharedPreferences("update", Context.MODE_PRIVATE).edit().clear().apply() }
-        Thread({ runCatching { dir().listFiles()?.forEach { f ->
+        // 1.9.287: todo de fondo (antes la llamada al sistema y el borrado de ajustes iban en el hilo de la pantalla al abrir)
+        Thread({
+            runCatching { (a.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler).cancel(JOB_ID) }
+            runCatching { a.getSharedPreferences("update", Context.MODE_PRIVATE).let { p -> if (p.all.isNotEmpty()) p.edit().clear().apply() } }
+            runCatching { dir().listFiles()?.forEach { f ->
             val code = Regex("""app-(\d+)\.apk""").find(f.name)?.groupValues?.get(1)?.toIntOrNull()
             if (code == null || code <= BuildConfig.VERSION_CODE) f.delete()
         } } }, "actualizar-limpiar").apply { priority = Thread.MIN_PRIORITY }.start()

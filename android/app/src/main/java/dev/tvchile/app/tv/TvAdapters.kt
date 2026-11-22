@@ -60,25 +60,28 @@ class TvCardsAdapter(
             topMargin = ctx.dp(gapV); bottomMargin = ctx.dp(gapV) // cuadrícula del buscador: aire entre filas
             leftMargin = ctx.dp(gapH); rightMargin = ctx.dp(gapH)
         }
-        return if (viewType == 1) Cw(v) else Poster(v)
-    }
-
-    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-        val c = cards[position]
-        val ctx = holder.itemView.context
-        if (holder is Cw) CardsAdapter.bindCw(holder.title, holder.badge, holder.bar, holder.cover, c)
-        else if (holder is Poster) { holder.name.text = c.title; holder.img.loadFade(c.image, c.alt) }
-        val v = holder.itemView
-        v.isFocusable = c.id.isNotEmpty() // las tarjetas vacías de "cargando" no se enfocan
+        val vh = if (viewType == 1) Cw(v) else Poster(v)
+        // 1.9.287 (optimización extrema): las escuchas de foco y de clic se arman UNA vez por tarjeta (antes, dos objetos
+        // nuevos cada vez que una tarjeta aparecía al deslizar); leen la tarjeta que tiene en ese momento
+        val lift = ctx.dp(lift).toFloat()
         v.setOnFocusChangeListener { _, has ->
+            val c = cards.getOrNull(vh.bindingAdapterPosition) ?: return@setOnFocusChangeListener
             // Las anchas («Continuar viendo») crecen menos: con 12 % se montaban sobre la de al lado
             val sc = if (c.wide && focusScale > FOCUS_SCALE) 1.06f else focusScale
             v.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
             v.foreground = if (has) focusRing(ctx) else null
-            v.elevation = if (has) ctx.dp(lift).toFloat() else 0f
+            v.elevation = if (has) lift else 0f
             if (has) onFocus(c)
         }
-        v.setOnClickListener { if (c.id.isNotEmpty()) onClick(c) }
+        v.setOnClickListener { cards.getOrNull(vh.bindingAdapterPosition)?.let { c -> if (c.id.isNotEmpty()) onClick(c) } }
+        return vh
+    }
+
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        val c = cards[position]
+        if (holder is Cw) CardsAdapter.bindCw(holder.title, holder.badge, holder.bar, holder.cover, c)
+        else if (holder is Poster) { holder.name.text = c.title; holder.img.loadFade(c.image, c.alt) }
+        holder.itemView.isFocusable = c.id.isNotEmpty() // las tarjetas vacías de "cargando" no se enfocan
     }
 
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {

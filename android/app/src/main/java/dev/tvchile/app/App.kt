@@ -28,13 +28,17 @@ class App : Application() {
         for (n in PREFS) getSharedPreferences(n, MODE_PRIVATE)
         if (BuildConfig.DEBUG) android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder()
             .detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build()) // solo al desarrollar: avisa en el registro
+        Codecs.warm() // 1.9.287: decodificadores del equipo leídos de fondo (antes al tocar Reproducir)
         TextSize.install(this) // 1.9.231: tamaño de letra de toda la app
         CrashLog.install(this) // 1.9.229: si la app se cierra por un error, la causa llega al registro al volver a abrirla
         Thread({ forgetAv1Failures() }, "av1-olvido").apply { priority = Thread.MIN_PRIORITY }.start() // 22-11: de fondo (leía el disco)
         dev.tvchile.app.tv.PosterMirror.init(this) // 22-11: pósters livianos del inicio desde Pages
         dev.tvchile.app.tv.ApiNet.init(this) // 22-11: HTTP/3 para la API (solo en modo prueba)
         GnulaNet.init(this) // 1.9.198: GnulaHD por el motor de Chrome si el proveedor la bloquea
-        runCatching { Net.install(this) } // 1.9.196: sitios bloqueados por el proveedor de internet → DNS cifrado (antes que cualquier conexión)
+        // 1.9.196: sitios bloqueados por el proveedor de internet → DNS cifrado. 1.9.287: de fondo, apenas abre la app: armar
+        // el cliente (conexión segura con los certificados del sistema) costaba decenas de ms en el hilo de la pantalla en
+        // una TV box; así queda listo en paralelo para el primer pedido (video, imágenes y API usan el mismo cliente)
+        Thread({ runCatching { Net.install(this) } }, "red-arranque").start()
         dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco
         Updater.init(this) // actualizaciones solo a mano (1.9.180): cancela la revisión diaria de las versiones anteriores
         val mem = MemorySizeCalculator.Builder(this).setMemoryCacheScreens(4f).build()

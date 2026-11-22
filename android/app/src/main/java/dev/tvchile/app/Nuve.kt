@@ -30,12 +30,18 @@ object Nuve {
     private val LIMIT_HEADER = Regex("^x-(?!ratelimit)[\\w-]*(limit|quota|blocked)", RegexOption.IGNORE_CASE)
     private val DECOY_PATH = Regex("/(notice|notices|limit|limited|quota|blocked|banned|denied|error|errors|captcha|warning|aviso)(/|\\.|$)", RegexOption.IGNORE_CASE)
 
+    // 1.9.287 (optimización extrema): expresiones armadas UNA vez (antes se armaban de nuevo en cada llamada)
+    private val Q2160 = Regex("2160p|\\b4k\\b|uhd", RegexOption.IGNORE_CASE)
+    private val Q1440 = Regex("1440p|\\b2k\\b", RegexOption.IGNORE_CASE)
+    private val Q1080 = Regex("1080p|full ?hd|fhd", RegexOption.IGNORE_CASE)
+    private val Q720 = Regex("720p|\\bhd\\b", RegexOption.IGNORE_CASE)
+    private val Q480 = Regex("480p|\\bsd\\b", RegexOption.IGNORE_CASE)
     private fun quality(t: String) = when {
-        Regex("2160p|\\b4k\\b|uhd", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 2160
-        Regex("1440p|\\b2k\\b", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 1440
-        Regex("1080p|full ?hd|fhd", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 1080
-        Regex("720p|\\bhd\\b", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 720
-        Regex("480p|\\bsd\\b", RegexOption.IGNORE_CASE).containsMatchIn(t) -> 480
+        Q2160.containsMatchIn(t) -> 2160
+        Q1440.containsMatchIn(t) -> 1440
+        Q1080.containsMatchIn(t) -> 1080
+        Q720.containsMatchIn(t) -> 720
+        Q480.containsMatchIn(t) -> 480
         else -> 0
     }
 

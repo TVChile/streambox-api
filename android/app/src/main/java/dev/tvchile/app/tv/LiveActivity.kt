@@ -828,17 +828,19 @@ class LiveActivity : FragmentActivity() {
         cur = ch
         LiveFallback.setActive(base, ch, alt) // la guía sigue al enlace que suena
         everReady = false
-        prefs.edit().putInt("lastId", base.id).putString("lastCh", Api.channelJson(base)).apply()
-        rememberRecent(base)
+        // 1.9.287: lo que se recuerda del canal va en UNA sola escritura del archivo de ajustes (antes 2–3 por cambio de canal)
+        val ed = prefs.edit().putInt("lastId", base.id).putString("lastCh", Api.channelJson(base))
+        rememberRecent(base, ed)
         warmZap(base)
         findViewById<View>(R.id.liveStatus).visibility = View.GONE
         megaJob?.cancel(); megaJob = null
         pagePost = null
         warmFor = null
         // Para precargar la sesión al volver a abrir En vivo: solo si el último canal es page: (LiveWarm)
-        if (LiveResolve.isPage(ch.url)) prefs.edit().putString("warmPage", LiveResolve.pageOf(ch.url)).putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
-        else prefs.edit().remove("warmPage").apply()
-        if (Mega.isMega(ch.url)) prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
+        if (LiveResolve.isPage(ch.url)) ed.putString("warmPage", LiveResolve.pageOf(ch.url)).putString("pageLast", LiveResolve.pageOf(ch.url))
+        else ed.remove("warmPage")
+        if (Mega.isMega(ch.url)) ed.putString("megaLast", Mega.idOf(ch.url))
+        ed.apply()
         // ¿Es el canal recién dejado (estacionado)? Pasa por el mismo camino que la reserva: sale casi al instante
         prev?.let { pv -> if (!fresh && Api.samePlayback(pv.ch, ch) && standby?.ch?.let { Api.samePlayback(it, ch) } != true) {
             ui.removeCallbacks(prevExpire); prev = null; dropStandby(); standby = pv
@@ -1654,9 +1656,9 @@ class LiveActivity : FragmentActivity() {
     private var recSel = 0
     private val hideOv = Runnable { hideOverlay() }
 
-    private fun rememberRecent(ch: Api.Channel) {
+    private fun rememberRecent(ch: Api.Channel, ed: android.content.SharedPreferences.Editor? = null) {
         val ids = (listOf(ch.id) + prefs.getString("recent", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }.filter { it != ch.id }).take(10)
-        prefs.edit().putString("recent", ids.joinToString(",")).apply()
+        if (ed != null) ed.putString("recent", ids.joinToString(",")) else prefs.edit().putString("recent", ids.joinToString(",")).apply()
     }
 
     private fun showOverlay() {

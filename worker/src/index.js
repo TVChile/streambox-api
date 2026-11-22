@@ -382,6 +382,14 @@ async function route(req, c) {
       }
       return json({ query, corrected: memoHit.corrected, results }, 200, 300);
     }
+    // 22-11 (optimización extrema): parte ANTES del índice, a la vez (antes recién después del índice y de leer los
+    // estados: su espera se sumaba a la del índice). Mismo pedido, mismos resultados
+    // videoapi.la se consulta siempre (1 llamada interna, en memoria 30 min): su catálogo no está en el índice.
+    // Lo que encuentra se muestra directo (excepción de la REGLA 2), sin escribir nada
+    const withVa = query.trim().length >= 3 && !disabled?.has('videoapi.la');
+    const vaP = withVa
+      ? videoapiSearch(c, query, type ? [type] : ['movie', 'series']).then((l) => videoapiVisible(c, l.map(({ trusted, ...i }) => i), disabled)).catch(() => [])
+      : Promise.resolve([]);
     const found = { ...(await search(c, query, { type, limit })) }; // copia: el resultado vive en la memoria del buscador
     // Solo lo que se puede reproducir (verify.js): lo ya verificado sale al instante; lo que nunca se verificó
     // se verifica ahora (en paralelo) y se agrega solo si funciona
@@ -397,12 +405,6 @@ async function route(req, c) {
     // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta, TMDB y las fuentes (como
     // Stremio)
     const needsLive = local.results.length < LIVE_MIN_RESULTS || local.partial || !hasStrongMatch([query, local.corrected], local.results);
-    // videoapi.la se consulta siempre (1 llamada interna, en memoria 30 min): su catálogo no está en el índice.
-    // Lo que encuentra se muestra directo (excepción de la REGLA 2), sin escribir nada
-    const withVa = query.trim().length >= 3 && !disabled?.has('videoapi.la');
-    const vaP = withVa
-      ? videoapiSearch(c, query, type ? [type] : ['movie', 'series']).then((l) => videoapiVisible(c, l.map(({ trusted, ...i }) => i), disabled)).catch(() => [])
-      : Promise.resolve([]);
     const more = needsLive || pending.length > 0 || withVa;
     // wait=<ms> (app 1.9.193): la app muestra todo junto y no quiere esperar los 3 s; lo que tarde más sigue de fondo y
     // queda guardado (índice, memoria) para la próxima vez, igual que antes

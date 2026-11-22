@@ -237,6 +237,7 @@ class TvActivity : FragmentActivity() {
     // está, antes salía al tiro el nombre escrito con solo «Serie» y después saltaba al logo con año, nota, géneros y
     // sinopsis. Ahora el bloque de datos se apaga suave y vuelve de UNA vez, ya completo (logo incluido), con un fundido.
     // El primer título (al abrir el Catálogo) pide su ficha al instante, sin la espera de 0,45 s de cuando se navega.
+    private var lastHeroAt = 0L
     private fun showHero(c: Card, first: Boolean = false) {
         if (gone()) return // 1.9.251: la pantalla ya se cerró (registro de cierres: «cannot start a load for a destroyed activity»)
         if (c.id.isEmpty() || c.id == focusedId) return
@@ -245,6 +246,13 @@ class TvActivity : FragmentActivity() {
         // 1.9.189: si el foco se queda 1,2 s en este título, su video se prepara de fondo (reproducir al instante)
         ui.postAtTime({ if (focusedId == c.id && !isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + PREP_FOCUS_MS)
         val known = Api.detailsCached(c.type, c.id)
+        // 1.9.287 (optimización extrema): con la flecha mantenida (pasos a menos de 160 ms) la portada no se arma en cada
+        // tarjeta de paso (cada una decodificaba un fondo de 1280x720 —~3,7 MB— y el logo): se arma al detenerse 160 ms.
+        // Un toque suelto sigue siendo al instante, como siempre
+        val now = android.os.SystemClock.uptimeMillis()
+        val rapid = now - lastHeroAt < HERO_RAPID_MS
+        lastHeroAt = now
+        if (known != null && rapid) { ui.postAtTime({ if (focusedId == c.id && !gone()) fill(c, known, true) }, TOKEN, now + HERO_RAPID_MS); return }
         if (known != null) { fill(c, known, true); return } // 1.9.246: el fondo lo pone fill (el definitivo; antes salía antes el guardado y a veces se cambiaba)
         // Mientras llega: el bloque de datos se apaga (nada de nombre suelto que después cambia)
         hideInfo()
@@ -384,5 +392,6 @@ class TvActivity : FragmentActivity() {
         const val HERO_PEEK = 54 // con la portada a la vista, se asoma entero el título de la 2.ª fila
         // 22-11 (optimización extrema): el video del título enfocado se prepara con el foco quieto 0,8 s (antes 1,2)
         const val PREP_FOCUS_MS = 800L
+        const val HERO_RAPID_MS = 160L // 1.9.287: pasos más seguidos que esto = flecha mantenida
     }
 }

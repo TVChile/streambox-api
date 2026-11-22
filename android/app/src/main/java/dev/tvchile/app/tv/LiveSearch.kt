@@ -167,10 +167,13 @@ object LiveSearch {
         return " $x ".contains(" $y ") || " $y ".contains(" $x ")
     }
 
-    internal fun stripAccents(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
+    // 1.9.287 (optimización extrema): expresiones armadas UNA vez (antes se armaban de nuevo en cada llamada)
+    private val RX_MARKS = Regex("\\p{M}+")
+    private val RX_NON_ALNUM = Regex("[^a-z0-9]+")
+    internal fun stripAccents(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(RX_MARKS, "")
 
     internal fun norm(s: String) = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+        .replace(RX_MARKS, "").replace(RX_NON_ALNUM, " ").trim()
 
     /** ¿El nombre tiene todas las palabras buscadas? («vision» está en «VisionQuest»; «Hooper» no) */
     internal fun relevant(name: String, q: String): Boolean {

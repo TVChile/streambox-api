@@ -18,20 +18,26 @@ object LogoMirror {
     // Logos que vienen DENTRO de la APK (22-11, scripts/logos-apk.mjs: assets/logos/l/<huella>): la primera vez, recién
     // instalada la app, salen del equipo sin bajar nada. Un logo cambiado en /tv tiene otra dirección (otra huella) y se
     // baja como siempre. La lista de los que vienen se lee una vez al abrir (los nombres, sin abrir ninguno)
-    @Volatile private var bundled: Set<String> = emptySet()
+    // 1.9.287: la lista de logos que vienen dentro de la APK se lee de fondo al abrir (antes en el hilo de la pantalla);
+    // si se pide antes de que esté (raro), se lee ahí mismo
+    @Volatile private var bundled: Set<String>? = null
+    private var assets: android.content.res.AssetManager? = null
+    private fun bundledSet(): Set<String> = bundled ?: synchronized(this) {
+        bundled ?: (runCatching { assets?.list("logos/l")?.toHashSet() }.getOrNull() ?: emptySet<String>()).also { if (assets != null) bundled = it }
+    }
 
     /** El logo de adentro de la APK para esta dirección (para Glide), o null si no viene. */
     fun asset(url: String): String? {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return null
         val h = hash(url)
-        return if (h in bundled) "file:///android_asset/logos/l/$h" else null
+        return if (h in bundledSet()) "file:///android_asset/logos/l/$h" else null
     }
 
     /** Lo que se usa para este logo (para las marcas de «ya guardado»): el de adentro, la copia o la original. */
     fun model(url: String): String = asset(url) ?: of(url) ?: url
 
     fun init(c: Context) {
-        if (bundled.isEmpty()) bundled = runCatching { c.assets.list("logos/l")?.toHashSet() }.getOrNull() ?: emptySet()
+        if (assets == null) { assets = c.applicationContext.assets; Thread({ bundledSet() }, "logos-apk").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start() }
         if (prefs != null) return
         val p = c.applicationContext.getSharedPreferences("logomirror", Context.MODE_PRIVATE)
         // 1.9.234: hasta la 1.9.233 un corte de red al abrir anotaba copias que SÍ existen (revisadas: están las 83);

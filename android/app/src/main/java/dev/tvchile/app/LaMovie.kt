@@ -101,8 +101,13 @@ object LaMovie {
         }
     }
 
+    // 1.9.287 (optimización extrema): expresiones armadas UNA vez (antes se armaban de nuevo en cada llamada)
+    private val RX_ACC = Regex("[\\u0300-\\u036f]")
+    private val RX_BAD = Regex("[^a-z0-9\\s-]")
+    private val RX_SPACES = Regex("\\s+")
+    private val RX_DASHES = Regex("-+")
     internal fun slugify(s: String): String {
-        val norm = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("[\\u0300-\\u036f]"), "")
-        return norm.replace(Regex("[^a-z0-9\\s-]"), " ").replace(Regex("\\s+"), "-").replace(Regex("-+"), "-").trim('-')
+        val norm = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(RX_ACC, "")
+        return norm.replace(RX_BAD, " ").replace(RX_SPACES, "-").replace(RX_DASHES, "-").trim('-')
     }
 }
