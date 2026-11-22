@@ -438,7 +438,7 @@ async function route(req, c) {
     // Sugerencias SIEMPRE listas en la ficha (22-11, el usuario: «esto lo debe tener ya listo la API, el esfuerzo de la app
     // debe ser nulo»). Casi siempre ya vienen (el cron las arma de antemano, related.js); si no, se arman aquí antes de
     // responder (una vez por título: ≤ 23 subpeticiones) y quedan guardadas
-    if (details && !details.related?.length) details.related = await relatedFor(c, details.type, details.id, details.genres || []).catch(() => []);
+    if (details && (details.related?.length || 0) < 12) details.related = await relatedFor(c, details.type, details.id, details.genres || []).catch(() => []);
     if (details?.related?.length) details.related = await withEdits(c, details.related); // con nombre y póster cambiados
     return details ? json(details, 200, details.edited ? 60 : 3600) : fail(404, 'not_found', 'Título no encontrado');
   }
