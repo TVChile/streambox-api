@@ -13,10 +13,12 @@
 // (por clave primaria) + 1 escritura (kv `related:<tipo>:<id>`). Al armar cada ficha: 1 lectura de esa kv.
 import { applyRelated, tmdbGet } from './catalog.js';
 import { toTmdb } from './nasriplay.js';
+import { search } from './search.js';
 
 const WEEK = 7 * 24 * 3600 * 1000;
 const MAX_CANDS = 30; // 30 + colección + ficha de TMDB + toTmdb = 33 subpeticiones como mucho (tope 50)
 const MAX_OUT = 18;
+const MIN_OUT = 12;
 const imdbOf = new Map(); // `${type}:${tmdbId}` → tt… (o '' si no tiene)
 
 // Candidatas de TMDB en orden (saga primero), sin repetir ni el propio título
@@ -87,13 +89,16 @@ async function build(c, type, id, data) {
       return { id: k, type, title: t.title || r.title, year: t.year || r.year || null, poster: t.poster || r.poster || null };
     });
   }
-  await c.cache.set(`related2:${type}:${id}`, list, WEEK, 2 * WEEK);
+  // 22-11, el usuario: «un título SIEMPRE tiene que tener sugerencias». Si TMDB no dio suficientes que estén en el
+  // catálogo, se completa con lo más popular de sus mismos géneros (el buscador por tema, search_fts: 1–2 consultas)
+  if (list.length < MIN_OUT) list = list.concat(await byGenre(c, type, id, data, list)).slice(0, MAX_OUT);
+  await c.cache.set(`related3:${type}:${id}`, list, WEEK, 2 * WEEK);
   return list;
 }
 
 // Lo ya guardado (1 lectura); null si nunca se armó o venció (entonces se arma de fondo)
 export async function savedRelated(c, type, id) {
-  const e = await c.cache.get(`related2:${type}:${id}`).catch(() => null);
+  const e = await c.cache.get(`related3:${type}:${id}`).catch(() => null);
   if (!e) return null;
   return { list: e.value || [], stale: Date.now() > e.fresh };
 }
@@ -121,4 +126,25 @@ async function fresh(c, type, id) {
   const list = await computeRelated(c, type, id, data);
   await applyRelated(c, type, id, list).catch(() => {});
   return list;
+}
+
+// Del mismo género, lo más popular del catálogo que se puede ver (REGLA 2), sin repetir lo que ya está
+async function byGenre(c, type, id, data, have) {
+  const genres = (data?.genres || []).map((g) => g?.name).filter(Boolean).slice(0, 2);
+  const skip = new Set([id, ...have.map((x) => x.id)]);
+  const found = [];
+  for (const g of genres) {
+    const { results = [] } = await search(c, g, { type, limit: 40 }).catch(() => ({}));
+    for (const r of results) if (/^tt\d+$/.test(r.id) && !skip.has(r.id)) { skip.add(r.id); found.push(r); }
+    if (found.length >= MAX_OUT) break;
+  }
+  if (!found.length) return [];
+  const keys = found.slice(0, 60).map((r) => r.id);
+  const { results = [] } = await c.db
+    .prepare(`SELECT id FROM titles WHERE type = ? AND id IN (${keys.map(() => '?').join(',')}) AND ok = 1`)
+    .bind(type, ...keys)
+    .all()
+    .catch(() => ({ results: [] }));
+  const ok = new Set(results.map((r) => r.id));
+  return found.filter((r) => ok.has(r.id)).map((r) => ({ id: r.id, type, title: r.title, year: r.year || null, poster: r.poster || null }));
 }
