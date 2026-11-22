@@ -114,6 +114,10 @@ object Net {
 
     val client: OkHttpClient by lazy {
         OkHttpClient.Builder().dns(dns).addInterceptor(unblock)
+            // 1.9.272 (optimización extrema): hasta 16 conexiones abiertas listas para reusar, 5 min (antes 5: entre el
+            // video —varias partes a la vez—, el adelanto, las imágenes y la API se cerraban y se volvían a abrir, y
+            // cada apertura segura cuesta 1–3 viajes de ida y vuelta; con servidores lejanos, 0,3–1 s)
+            .connectionPool(okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true).build()
     }
