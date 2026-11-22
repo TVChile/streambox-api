@@ -177,8 +177,9 @@ class PhoneDetailActivity : ComponentActivity() {
     // "También te puede gustar" (películas): del inicio ya bajado, sin pedir nada
     private fun buildMore() {
         lifecycleScope.launch {
-            val items = CatalogUi.similar(Api.homeCached(this@PhoneDetailActivity).orEmpty(), detail.id, detail.type, 16)
-            if (items.isEmpty()) return@launch
+            // 1.9.269: secuelas, precuelas y parecidas de verdad (la API); ya no del inicio
+            val items = Api.related(detail).take(16)
+            if (items.isEmpty() || isFinishing || isDestroyed) return@launch
             val more = header.findViewById<RecyclerView>(R.id.more)
             more.layoutManager = LinearLayoutManager(this@PhoneDetailActivity, LinearLayoutManager.HORIZONTAL, false)
             more.adapter = CardsAdapter(items.map { searchCard(it) }) { c ->

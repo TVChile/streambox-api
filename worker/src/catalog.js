@@ -1,6 +1,7 @@
 import { getPools } from './accounts.js';
 import { searchRow } from './enrich.js';
 import { LOGO_V, pickLogo, savedLogo } from './logotone.js';
+import { computeRelated, savedRelated } from './related.js';
 import { cleanTitle } from './text.js';
 import { isTrusted, TRUSTED, trust } from './verify.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
@@ -417,23 +418,26 @@ export function logoChoices(images) {
 // en 1 subpetición (append_to_response). Las temporadas que pasen del tope quedan con Cinemeta (inglés).
 async function tmdbSeries(c, tvId, seasons) {
   const list = seasons.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 17)); // TMDB acepta 20 en append_to_response
+  // Sugerencias (related.js) en la misma consulta si caben; si no (series de 16+ temporadas), related.js las pide aparte
+  const rel = list.length <= 15 ? ['recommendations', 'similar'] : [];
   const data = await tmdbGet(c, `/tv/${tvId}`, {
     language: c.cfg.tmdbLang,
     include_video_language: 'es',
     include_image_language: 'es,en,null',
-    append_to_response: ['videos', 'images', 'content_ratings', ...list.map((n) => `season/${n}`)].join(','),
+    append_to_response: ['videos', 'images', 'content_ratings', ...rel, ...list.map((n) => `season/${n}`)].join(','),
   });
   const eps = new Map();
   for (const n of list) for (const e of data?.[`season/${n}`]?.episodes || []) eps.set(`${n}:${e.episode_number}`, e);
-  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: seriesFacts(data) };
+  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: seriesFacts(data), raw: data };
 }
 
 // Películas: tráiler y logo van aparte porque /find no los trae (1 subpetición: los mismos de antes, solo videos
 // en español y logos en español o inglés)
 async function tmdbMovieExtras(c, movieId) {
   // include_image_language con "null" al final: TMDB incluye los backdrops textless (sin texto) en la respuesta
-  const data = await tmdbGet(c, `/movie/${movieId}`, { include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates' });
-  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: movieFacts(data) };
+  // 22-11: + recommendations y similar (sugerencias de verdad, related.js) en la MISMA consulta; con el idioma latino
+  const data = await tmdbGet(c, `/movie/${movieId}`, { language: c.cfg.tmdbLang, include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates,recommendations,similar' });
+  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: movieFacts(data), raw: data };
 }
 
 // ---------- Datos de la ficha (pedido del usuario 18-11: «más info, como apto para qué público, datos de la
@@ -514,8 +518,10 @@ async function buildDetails(c, type, id) {
     directors: extra?.director || [],
     trailer: extra?.trailers?.[0]?.source ? `https://www.youtube.com/watch?v=${extra.trailers[0].source}` : null,
   };
+  let tmdbRaw = null; // respuesta de TMDB de la ficha: de ahí salen las sugerencias (related.js)
   if (type === 'movie' && es?.id) {
     const more = await tmdbMovieExtras(c, es.id);
+    tmdbRaw = more.raw;
     if (more.backdrop) details.backdrop = more.backdrop;
     if (more.backdrops?.length) details.backdrops = more.backdrops;
     details.trailer = more.trailer || details.trailer;
@@ -529,6 +535,7 @@ async function buildDetails(c, type, id) {
     const numbers = [...new Set(videos.map((v) => v.season))].sort((a, b) => a - b);
     const info = new Map((extra?.videos || []).map((v) => [`${v.season}:${v.episode}`, v]));
     const tv = es?.id ? await tmdbSeries(c, es.id, numbers) : null;
+    tmdbRaw = tv?.raw || null;
     const latin = tv?.eps || new Map();
     if (tv?.trailer) details.trailer = tv.trailer;
     if (tv?.logo) details.logo = tv.logo;
@@ -566,6 +573,13 @@ async function buildDetails(c, type, id) {
   const lp = await savedLogo(c, id, logoCands);
   if (lp) { details.logo = lp.url; details.logoPicked = LOGO_V; if (lp.dark) details.logoDark = true; }
   else if (details.logo && c.ctx?.waitUntil) c.ctx.waitUntil(pickLogo(c, id, logoCands).then((p) => p && applyLogo(c, type, id, p)).catch(() => {}));
+  // Sugerencias (22-11, related.js): la saga, las recomendadas y las parecidas de TMDB que están en el catálogo. Lo
+  // guardado sale al instante; si no hay o venció, se arma de fondo y se pone en la ficha guardada al terminar
+  const rel = await savedRelated(c, type, id);
+  if (rel) details.related = rel.list;
+  if ((!rel || rel.stale) && tmdbRaw && c.ctx?.waitUntil) {
+    c.ctx.waitUntil(computeRelated(c, type, id, tmdbRaw).then((list) => applyRelated(c, type, id, list)).catch(() => {}));
+  }
   // Fondo ya elegido por algún equipo (para siempre): todos lo usan sin volver a elegir
   const pick = await c.cache.get(`backpick:${type}:${id}`).catch(() => null);
   if (pick?.value) details.backPick = pick.value;
@@ -585,6 +599,17 @@ async function applyLogo(c, type, id, p, waitMs = 300) {
   d.logoPicked = LOGO_V;
   d.logo = p.url;
   if (p.dark) d.logoDark = true; else delete d.logoDark;
+  await c.cache.set(key, d, Math.max(60000, meta.fresh - Date.now()), Math.max(60000, meta.expires - Date.now()));
+}
+
+// Las sugerencias armadas de fondo pasan a la ficha guardada (como el logo). 1 lectura + 1 escritura
+export async function applyRelated(c, type, id, list) {
+  await new Promise((r) => setTimeout(r, 300)); // la ficha recién armada termina de guardarse
+  const key = `meta:es5:${type}:${id}`;
+  const meta = await c.cache.get(key);
+  const d = meta?.value;
+  if (!d || JSON.stringify(d.related || []) === JSON.stringify(list)) return;
+  d.related = list;
   await c.cache.set(key, d, Math.max(60000, meta.fresh - Date.now()), Math.max(60000, meta.expires - Date.now()));
 }
 

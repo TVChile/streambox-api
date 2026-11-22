@@ -582,7 +582,7 @@ class DetailActivity : FragmentActivity() {
                 title.text = "También te puede gustar"; seasons.visibility = View.INVISIBLE; panel.visibility = View.GONE
                 val items = similar.orEmpty()
                 strip.visibility = if (items.isEmpty()) View.GONE else View.VISIBLE
-                if (items.isEmpty()) { title.text = "Sin sugerencias por ahora"; panel.visibility = View.GONE }
+                if (items.isEmpty() && similar != null) { title.text = "Sin sugerencias por ahora"; panel.visibility = View.GONE }
                 strip.adapter = TvCardsAdapter(items.map { dev.tvchile.app.phone.searchCard(it) }, onFocus = { c ->
                     // 1.9.214: el fondo de la sugerencia enfocada se deja bajado (al abrirla sale al instante)
                     // 1.9.246: y su ficha entera (datos, fondo elegido, logo)
@@ -599,11 +599,12 @@ class DetailActivity : FragmentActivity() {
         }
     }
 
-    // «También te puede gustar», del inicio ya bajado (0 peticiones; si aún no se abrió el Catálogo, se pide una vez)
+    // «También te puede gustar»: secuelas, precuelas y parecidas de verdad (la API, Api.related)
     private fun loadSimilar() {
         lifecycleScope.launch {
-            val home = Api.homeCached(this@DetailActivity) ?: runCatching { Api.home(20, this@DetailActivity) }.getOrNull()
-            similar = CatalogUi.similar(home.orEmpty(), detail.id, detail.type, 18)
+            // 1.9.269: de la API (saga, recomendadas y parecidas de TMDB); ya no del inicio (salían siempre las mismas)
+            similar = Api.related(detail).take(18)
+            if (isFinishing || isDestroyed) return@launch
             // Películas: las sugerencias se asoman abajo de las pestañas desde el principio
             if (level == 0 && tab == Tab.MORE) { fillTab(Tab.MORE); showPage2() }
             // Sin la línea «TOP 10» (el usuario la quitó)

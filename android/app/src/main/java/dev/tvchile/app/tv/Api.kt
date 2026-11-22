@@ -83,6 +83,8 @@ object Api {
         val backPick: String? = null, // fondo ya elegido por algún equipo (para siempre)
         val edited: Boolean = false, // 1.9.228: datos cambiados a mano en /mifuente (nombre, fondo, logo…)
         val logoDark: Boolean = false, // 1.9.247: todos los logos del título son oscuros: la app lo aclara (LogoTone)
+        // 1.9.269: sugerencias de verdad de la API (saga, recomendadas y parecidas de TMDB que se pueden ver)
+        val related: List<Item> = emptyList(),
     )
 
     // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
@@ -370,6 +372,21 @@ object Api {
         if (all.size > DISK_MAX) all.sortedBy { it.lastModified() }.take(all.size - DISK_MAX).forEach { it.delete() }
     }
 
+    // Sugerencias de un título (1.9.269, pedido del usuario: «las sugerencias son siempre las mismas y nada que ver con el
+    // título»): la saga, las recomendadas y las parecidas de TMDB que se pueden ver. Vienen en la ficha (`related`); si
+    // la ficha llegó sin ellas (guardada de antes o recién armada), 1 consulta a la API, recordada 30 min en memoria
+    private val relatedMem = HashMap<String, Pair<Long, List<Item>>>()
+    suspend fun related(d: Details): List<Item> = withContext(Dispatchers.IO) {
+        if (d.related.isNotEmpty()) return@withContext d.related
+        val k = "${d.type}:${d.id}"
+        synchronized(relatedMem) { relatedMem[k]?.let { if (System.currentTimeMillis() - it.first < 30 * 60_000L) return@withContext it.second } }
+        val kind = if (d.type == "series") "series" else "movies"
+        val list = runCatching { items(JSONObject(get(url("/v1/$kind/${enc(d.id)}/related"))).optJSONArray("related")) }.getOrNull()
+            ?: return@withContext emptyList()
+        synchronized(relatedMem) { relatedMem[k] = System.currentTimeMillis() to list }
+        list.filter { it.id != d.id }
+    }
+
     suspend fun details(type: String, id: String): Details = withContext(Dispatchers.IO) {
         detailsCached(type, id)?.let { return@withContext it }
         readDisk(type, id)?.let { (age, d) ->
@@ -456,6 +473,7 @@ object Api {
             text(o, "age"), list("studio"), list("countries"), text(o, "language"), text(o, "originalTitle"),
             text(o, "released"), list("creators"), text(o, "status"), o.optInt("episodes").takeIf { it > 0 },
             list("backdrops"), text(o, "backPick"), o.optBoolean("edited"), o.optBoolean("logoDark"),
+            items(o.optJSONArray("related")),
         )
     }
 

@@ -232,7 +232,9 @@ class CatalogoTest {
         assertEquals("49 min", CatalogUi.runtime(49))
         assertEquals("Quedan 26 min", CatalogUi.remaining(1260.0, 2820.0))
         assertEquals(null, CatalogUi.remaining(0.0, 0.0))
-        val home = listOf(Api.Row("A", listOf(Api.Item("1", "movie", "x", null, "p"), Api.Item("2", "movie", "y", null, "p"))), Api.Row("B", listOf(Api.Item("3", "series", "z", null, "p"), Api.Item("4", "movie", "w", null, "p"))))
-        assertEquals(listOf("2", "4"), CatalogUi.similar(home, "1", "movie", 10).map { it.id })
+        // 1.9.269: las sugerencias vienen de la API (`related` en la ficha)
+        val rel = Api.items(org.json.JSONArray("""[{"id":"tt2","type":"movie","title":"Secuela","year":2004,"poster":"https://image.tmdb.org/t/p/w185/a.jpg"},{"type":"movie"}]"""))
+        assertEquals(listOf("tt2"), rel.map { it.id })
+        assertEquals("https://image.tmdb.org/t/p/w342/a.jpg", rel[0].poster)
     }
 }

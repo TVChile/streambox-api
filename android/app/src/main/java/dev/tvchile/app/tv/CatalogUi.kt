@@ -266,15 +266,6 @@ object CatalogUi {
         }).into(logo)
     }
 
-    /**
-     * "También te puede gustar": otros títulos del inicio ya bajado (no pide nada). Primero los de las filas donde
-     * está este título, después los demás de su mismo tipo; sin repetir y sin él mismo.
-     */
-    fun similar(home: List<Api.Row>, id: String, type: String, max: Int): List<Api.Item> {
-        val (own, rest) = home.partition { r -> r.items.any { it.id == id } }
-        return (own + rest).flatMap { it.items }.filter { it.id != id && it.type == type && it.poster != null }.distinctBy { it.id }.take(max)
-    }
-
     /** "Reparto: A, B, C" con la etiqueta en blanco y los nombres en gris claro. */
     fun credit(label: String, names: List<String>, max: Int): CharSequence? {
         if (names.isEmpty()) return null

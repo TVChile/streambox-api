@@ -1,1 +1,95 @@
-{"id": "tt22084616", "type": "movie", "title": "Spider-Man: Un nuevo día", "year": 2026, "poster": "https://image.tmdb.org/t/p/w500/fBFjaDWfNslvrs6bJjknmG27wOS.jpg", "backdrop": "https://images.metahub.space/background/medium/tt22084616/img", "logo": "https://image.tmdb.org/t/p/w500/fyaOQR7bgacK0BQNgEBDeIHdKhE.png", "overview": "A medida qué Spider-Man está en la cima de su carrera protegiendo la ciudad de Nueva York, una serie de crímenes inusuales lo arrastran a una red de misterios más grande de lo que jamás haya enfrentado.", "genres": ["Ciencia ficción", "Acción", "Aventura"], "rating": 8, "runtime": "145 min", "cast": ["Tom Holland", "Zendaya", "Mark Ruffalo"], "directors": ["Destin Daniel Cretton"], "trailer": "https://www.youtube.com/watch?v=P3uI5sLosKU", "age": "+13", "studio": ["Marvel Studios", "Columbia Pictures"], "countries": ["Estados Unidos"], "language": "Inglés", "originalTitle": "Spider-Man: Brand New Day", "released": "2026-07-31"}
+{
+ "id": "tt22084616",
+ "type": "movie",
+ "title": "Spider-Man: Un nuevo día",
+ "year": 2026,
+ "poster": "https://image.tmdb.org/t/p/w500/fBFjaDWfNslvrs6bJjknmG27wOS.jpg",
+ "backdrop": "https://images.metahub.space/background/medium/tt22084616/img",
+ "logo": "https://image.tmdb.org/t/p/w500/fyaOQR7bgacK0BQNgEBDeIHdKhE.png",
+ "overview": "A medida qué Spider-Man está en la cima de su carrera protegiendo la ciudad de Nueva York, una serie de crímenes inusuales lo arrastran a una red de misterios más grande de lo que jamás haya enfrentado.",
+ "genres": [
+  "Ciencia ficción",
+  "Acción",
+  "Aventura"
+ ],
+ "rating": 8,
+ "runtime": "145 min",
+ "cast": [
+  "Tom Holland",
+  "Zendaya",
+  "Mark Ruffalo"
+ ],
+ "directors": [
+  "Destin Daniel Cretton"
+ ],
+ "trailer": "https://www.youtube.com/watch?v=P3uI5sLosKU",
+ "age": "+13",
+ "studio": [
+  "Marvel Studios",
+  "Columbia Pictures"
+ ],
+ "countries": [
+  "Estados Unidos"
+ ],
+ "language": "Inglés",
+ "originalTitle": "Spider-Man: Brand New Day",
+ "released": "2026-07-31",
+ "related": [
+  {
+   "id": "tt14173636",
+   "type": "movie",
+   "title": "The Invite",
+   "year": 2026,
+   "poster": "https://images.metahub.space/poster/small/tt14173636/img"
+  },
+  {
+   "id": "tt12042730",
+   "type": "movie",
+   "title": "Project Hail Mary",
+   "year": 2026,
+   "poster": "https://images.metahub.space/poster/medium/tt12042730/img"
+  },
+  {
+   "id": "tt34384900",
+   "type": "movie",
+   "title": "Love of Your Life",
+   "year": 2026,
+   "poster": "https://image.tmdb.org/t/p/w342/nqeDR6qGU8mqguQHRkAUg2ySBZv.jpg"
+  },
+  {
+   "id": "tt0112642",
+   "type": "movie",
+   "title": "Casper",
+   "year": 1995,
+   "poster": "https://images.metahub.space/poster/medium/tt0112642/img"
+  },
+  {
+   "id": "tt27369017",
+   "type": "movie",
+   "title": "Hope",
+   "year": 2026,
+   "poster": "https://images.metahub.space/poster/small/tt27369017/img"
+  },
+  {
+   "id": "tt36983905",
+   "type": "movie",
+   "title": "The Uprising",
+   "year": 2026,
+   "poster": "https://image.tmdb.org/t/p/w342/rveEjlQQ0LlyyPk8ev2pHBmQPZZ.jpg"
+  },
+  {
+   "id": "tt27165187",
+   "type": "movie",
+   "title": "The End of Oak Street",
+   "year": 2026,
+   "poster": "https://images.metahub.space/poster/small/tt27165187/img"
+  },
+  {
+   "id": "tt0111161",
+   "type": "movie",
+   "title": "The Shawshank Redemption",
+   "year": 1994,
+   "poster": "https://images.metahub.space/poster/medium/tt0111161/img"
+  }
+ ]
+}

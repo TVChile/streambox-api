@@ -1,0 +1,124 @@
+// Sugerencias de verdad para una ficha (22-11, pedido del usuario: «las sugerencias son siempre las mismas y nada que
+// ver con el título: no son secuelas, ni precuelas, del mismo estudio, ni del mismo género»). Antes la app las sacaba
+// de las filas del inicio. Ahora la API arma la lista con TMDB, en este orden:
+//   1) la SAGA (secuelas y precuelas: la colección de TMDB, por fecha de estreno), solo películas;
+//   2) las RECOMENDACIONES de TMDB (mismo estudio, género, palabras clave, lo que ve la gente que vio esta);
+//   3) las PARECIDAS de TMDB (género y palabras clave) para completar.
+// Cada una se pasa a IMDb (external_ids de TMDB, en memoria) y solo quedan las que están en el catálogo y se pueden
+// reproducir (titles.ok = 1: REGLA 2). La ficha trae `related` [{id, type, title, year, poster}].
+//
+// Consumo: recomendaciones y parecidas vienen en la MISMA consulta a TMDB de la ficha (append_to_response: 0
+// subpeticiones nuevas). Aparte, una vez por título cada 7 días y de fondo (no demora la ficha): la colección (1, solo
+// películas que la tienen) + external_ids de hasta 16 candidatas (las ya conocidas, de memoria) + 1 lectura de D1
+// (por clave primaria) + 1 escritura (kv `related:<tipo>:<id>`). Al armar cada ficha: 1 lectura de esa kv.
+import { applyRelated, tmdbGet } from './catalog.js';
+import { toTmdb } from './nasriplay.js';
+
+const WEEK = 7 * 24 * 3600 * 1000;
+const MAX_CANDS = 16;
+const MAX_OUT = 18;
+const imdbOf = new Map(); // `${type}:${tmdbId}` → tt… (o '' si no tiene)
+
+// Candidatas de TMDB en orden (saga primero), sin repetir ni el propio título
+export function relatedCandidates(data, type, collectionParts = []) {
+  const self = data?.id;
+  const seen = new Set([self]);
+  const out = [];
+  const push = (r) => {
+    if (!r?.id || seen.has(r.id) || out.length >= MAX_CANDS) return;
+    seen.add(r.id);
+    out.push({
+      tmdb: r.id,
+      title: r.title || r.name || '',
+      year: Number(String(r.release_date || r.first_air_date || '').slice(0, 4)) || null,
+      poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : null,
+    });
+  };
+  [...collectionParts].sort((a, b) => String(a.release_date || '9999').localeCompare(String(b.release_date || '9999'))).forEach(push);
+  for (const r of data?.recommendations?.results || []) push(r);
+  for (const r of data?.similar?.results || []) push(r);
+  return out;
+}
+
+async function toImdb(c, type, tmdb) {
+  const k = `${type}:${tmdb}`;
+  if (imdbOf.has(k)) return imdbOf.get(k);
+  const d = await tmdbGet(c, `/${type === 'series' ? 'tv' : 'movie'}/${tmdb}/external_ids`, {}).catch(() => null);
+  const id = /^tt\d+$/.test(d?.imdb_id || '') ? d.imdb_id : '';
+  if (d) { imdbOf.set(k, id); if (imdbOf.size > 5000) imdbOf.delete(imdbOf.keys().next().value); }
+  return id;
+}
+
+// Arma y guarda la lista (de fondo). `data` = la respuesta de TMDB de la ficha (con recommendations y similar).
+// Si ya se está armando en esta instancia, se espera esa (la ficha y GET …/related a la vez no la arman dos veces)
+const inflight = new Map();
+export function computeRelated(c, type, id, data) {
+  const k = `${type}:${id}`;
+  if (!inflight.has(k)) inflight.set(k, build(c, type, id, data).finally(() => inflight.delete(k)));
+  return inflight.get(k);
+}
+async function build(c, type, id, data) {
+  let parts = [];
+  const col = type === 'movie' ? data?.belongs_to_collection?.id : null;
+  if (col) parts = (await tmdbGet(c, `/collection/${col}`, { language: c.cfg.tmdbLang }).catch(() => null))?.parts || [];
+  if (!data?.recommendations && data?.id) {
+    // Serie larga: no cupieron en la consulta de la ficha (1 subpetición, de fondo)
+    const kind = type === 'series' ? 'tv' : 'movie';
+    const r = await tmdbGet(c, `/${kind}/${data.id}/recommendations`, { language: c.cfg.tmdbLang }).catch(() => null);
+    data = { ...data, recommendations: r || { results: [] } };
+  }
+  const cands = relatedCandidates(data, type, parts);
+  const ids = await Promise.all(cands.map((x) => toImdb(c, type, x.tmdb).catch(() => '')));
+  const byId = new Map();
+  cands.forEach((x, i) => { if (ids[i] && ids[i] !== id && !byId.has(ids[i])) byId.set(ids[i], x); });
+  let list = [];
+  if (byId.size) {
+    const keys = [...byId.keys()];
+    const { results = [] } = await c.db
+      .prepare(`SELECT id, title, year, poster FROM titles WHERE type = ? AND id IN (${keys.map(() => '?').join(',')}) AND ok = 1`)
+      .bind(type, ...keys)
+      .all()
+      .catch(() => ({ results: [] }));
+    const ok = new Map(results.map((r) => [r.id, r]));
+    // En el orden de TMDB (saga, recomendadas, parecidas); nombre y póster en latino de TMDB, si no los del catálogo
+    list = keys.filter((k) => ok.has(k)).slice(0, MAX_OUT).map((k) => {
+      const t = byId.get(k);
+      const r = ok.get(k);
+      return { id: k, type, title: t.title || r.title, year: t.year || r.year || null, poster: t.poster || r.poster || null };
+    });
+  }
+  await c.cache.set(`related:${type}:${id}`, list, WEEK, 2 * WEEK);
+  return list;
+}
+
+// Lo ya guardado (1 lectura); null si nunca se armó o venció (entonces se arma de fondo)
+export async function savedRelated(c, type, id) {
+  const e = await c.cache.get(`related:${type}:${id}`).catch(() => null);
+  if (!e) return null;
+  return { list: e.value || [], stale: Date.now() > e.fresh };
+}
+
+// GET /v1/<movies|series>/<id>/related: para la app cuando la ficha llegó sin `related` (ficha guardada de antes o
+// recién armada). Lo guardado sale al instante; si no hay, se arma en el momento (1 consulta a TMDB + las de arriba,
+// una vez por título cada 7 días) y se pone también en la ficha guardada
+export async function relatedFor(c, type, id) {
+  if (!/^tt\d+$/.test(id)) return [];
+  const saved = await savedRelated(c, type, id);
+  if (saved && !saved.stale) return saved.list;
+  if (saved && c.ctx?.waitUntil) {
+    c.ctx.waitUntil(fresh(c, type, id).catch(() => {}));
+    return saved.list;
+  }
+  return fresh(c, type, id).catch(() => []);
+}
+async function fresh(c, type, id) {
+  const inside = inflight.get(`${type}:${id}`);
+  if (inside) return inside;
+  const tmdb = await toTmdb(c, type, id).catch(() => null);
+  if (!tmdb) return [];
+  const data = await tmdbGet(c, `/${type === 'series' ? 'tv' : 'movie'}/${tmdb}`, { language: c.cfg.tmdbLang, append_to_response: 'recommendations,similar' });
+  if (!data) return [];
+  const list = await computeRelated(c, type, id, data);
+  await applyRelated(c, type, id, list).catch(() => {});
+  return list;
+}

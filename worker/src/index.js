@@ -26,6 +26,7 @@ import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
 import { gnulaReport, gnulaStatus } from './gnula.js';
 import { editImage, editsIndex, withEdit, withEdits } from './edits.js';
+import { relatedFor } from './related.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -434,7 +435,14 @@ async function route(req, c) {
   if ((m = /^\/v1\/(movies|series)\/([^/]+)$/.exec(path))) {
     // Con lo cambiado a mano en /mifuente encima (edits.js); una ficha cambiada se guarda poco en el equipo
     const details = await withEdit(c, await getDetails(c, m[1] === 'movies' ? 'movie' : 'series', m[2]));
+    if (details?.related?.length) details.related = await withEdits(c, details.related); // sugerencias con nombre y póster cambiados
     return details ? json(details, 200, details.edited ? 60 : 3600) : fail(404, 'not_found', 'Título no encontrado');
+  }
+
+  // Sugerencias de una ficha (1.9.269, related.js): saga, recomendadas y parecidas de TMDB que se pueden ver
+  if ((m = /^\/v1\/(movies|series)\/([^/]+)\/related$/.exec(path))) {
+    const list = await relatedFor(c, m[1] === 'movies' ? 'movie' : 'series', m[2]);
+    return json({ related: await withEdits(c, list) }, 200, 3600);
   }
 
   // Fondo elegido (1.9.222, pedido del usuario: «la elección debe compartirse entre equipos, para siempre»): el
