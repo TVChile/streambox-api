@@ -356,7 +356,12 @@ export async function netmirrorCheck(c, type, id) {
     if (why[0] !== 'apagada') logMiss(c, 'verificación', id, why.join('; '));
     return 0;
   } catch (err) {
-    if (!(err instanceof NetMirrorCfBlocked)) logMiss(c, 'verificación', id, `error: ${err.message}`);
+    // 22-11 (el usuario: «no debe aparecer ningún título que las fuentes no tengan», tras «Sheriff Country»): NetMirror
+    // bloquea a Cloudflare desde el 24-10, así que aquí SIEMPRE daba «no se sabe» (null) y con eso la verificación nunca
+    // podía concluir «no»: un título cuya fuente murió seguía visible hasta 10 días. Bloqueada = no lo confirma (0). La
+    // app igual le pregunta a NetMirror desde la casa al reproducir y al buscar
+    if (err instanceof NetMirrorCfBlocked) return 0;
+    logMiss(c, 'verificación', id, `error: ${err.message}`);
     return null;
   }
 }
