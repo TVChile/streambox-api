@@ -81,7 +81,11 @@ object VideoStart {
 
     private class NetOnlyMeter(private val inner: DataSource, private val net: DataSource) : DataSource {
         override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) = net.addTransferListener(transferListener)
-        override fun open(dataSpec: DataSpec): Long = inner.open(dataSpec)
+        override fun open(dataSpec: DataSpec): Long {
+            // 1.9.274: si el adelanto ya está bajando este trozo, se espera (máx. 30 s) y se lee del disco
+            dev.tvchile.app.ReadAhead.awaitIfFetching(dataSpec.uri.toString(), 30_000)
+            return inner.open(dataSpec)
+        }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int = inner.read(buffer, offset, length)
         override fun getUri(): android.net.Uri? = inner.uri
         override fun getResponseHeaders(): Map<String, List<String>> = inner.responseHeaders

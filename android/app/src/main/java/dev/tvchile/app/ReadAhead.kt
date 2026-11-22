@@ -37,7 +37,6 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     companion object {
         private const val TAG = "ReadAhead"
         const val AHEAD_MS = 5 * 60_000L // hasta 5 min por delante de lo que se ve
-        private const val STARVING_MS = 12_000L // 1.9.272: con menos de esto cargado en el reproductor, el adelanto espera
         private const val DIRECT_CHUNK_FAST = 4L * 1024 * 1024
         private const val GENTLE_AHEAD_MS = 3 * 60_000L // Nuve+: 3 min por delante, como un reproductor normal
         private const val GENTLE_CHUNK = 16L * 1024 * 1024
@@ -48,6 +47,18 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         // la casa tenga 40–68 Mb/s, y un 1080p pide ~3–4,5): los trozos HLS se bajan VARIOS A LA VEZ (cada uno por su
         // conexión), no de a uno. Nuve+ (modo tranquilo) sigue de a uno
         const val HLS_PARALLEL = 4
+        // 1.9.274 (el usuario: «hay fuentes que todavía se pegan harto»; reportes: Vidara de GnulaHD entrega 1–2 Mb/s POR
+        // CONEXIÓN con un video de 5 Mb/s y la casa con 30–68 Mb/s): si cada conexión rinde poco, se abren más a la vez
+        // (hasta 8) para ir con margen (2,5 veces lo que pide el video)
+        const val HLS_PARALLEL_MAX = 8
+
+        // 1.9.274: trozos que el adelanto está bajando AHORA. Si el reproductor llega a uno de ellos, espera a que termine
+        // (va adelantado) y lo lee del disco, en vez de pedirlo otra vez desde cero por otra conexión (con servidores
+        // lentos por conexión eran dos bajadas del mismo trozo y la del reproductor partía de cero)
+        private val fetching = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CountDownLatch>()
+        fun awaitIfFetching(uri: String, maxMs: Long) {
+            fetching[uri]?.let { runCatching { it.await(maxMs, java.util.concurrent.TimeUnit.MILLISECONDS) } }
+        }
     }
 
     /** Hasta dónde (ms) está bajado de corrido desde lo que se ve: la 2.ª barra del reproductor. */
@@ -67,7 +78,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     // 1.9.254: los trozos que se están bajando a la vez (dirección → (escritor, inicio en ms))
     private val inflight = ConcurrentHashMap<String, Pair<CacheWriter, Long>>()
     val inflightCount get() = inflight.size
-    private val segPool = java.util.concurrent.Executors.newFixedThreadPool(if (gentle) 1 else HLS_PARALLEL) { r -> Thread(r, "adelanto-trozo").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val segPool = java.util.concurrent.Executors.newFixedThreadPool(if (gentle) 1 else HLS_PARALLEL_MAX) { r -> Thread(r, "adelanto-trozo").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
     private val noPrefetch = HlsPrefetcher()
     private val chunk = if (gentle) GENTLE_CHUNK else DIRECT_CHUNK_FAST
     @Volatile private var playerLoading = false
@@ -96,7 +107,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     @Volatile private var firstFrame = false
     /** El reproductor ya muestra imagen: recién ahí empieza a bajar por adelantado. */
     fun onFirstFrame() { firstFrame = true; synchronized(wake) { wake.notifyAll() } }
-    fun stop() { stopped = true; thread.interrupt(); inflight.values.forEach { it.first.cancel() }; segPool.shutdownNow(); pool.shutdownNow(); noPrefetch.shutdown() }
+    fun stop() { stopped = true; thread.interrupt(); inflight.keys.forEach { fetching.remove(it)?.countDown() }; inflight.values.forEach { it.first.cancel() }; segPool.shutdownNow(); pool.shutdownNow(); noPrefetch.shutdown() }
 
     /** Lo avisa el reproductor a cada rato: dónde va, hasta dónde tiene en memoria y cuánto dura. */
     fun progress(position: Long, buffered: Long, duration: Long, loading: Boolean = false) {
@@ -145,18 +156,18 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
 
     private fun loop() {
         try {
-            // 1.9.272: primero que el reproductor muestre la PRIMERA IMAGEN (antes partía a los 3 s aunque el reproductor
-            // siguiera bajando el primer trozo, y le quitaba internet justo en el arranque); como mucho 60 s
-            synchronized(wake) { val until = android.os.SystemClock.elapsedRealtime() + 60_000; while (!firstFrame && !stopped && android.os.SystemClock.elapsedRealtime() < until) wake.wait(500) }
-            Thread.sleep(1500)
+            // 1.9.274: parte al tiro (los reportes: con Vidara el primer trozo tardaba hasta 9 s por UNA conexión y el
+            // adelanto esperaba la primera imagen). Hasta que se ve la imagen, solo 2 trozos a la vez y siempre DESPUÉS de
+            // lo que pide el reproductor (no le pelea esos); con la imagen, todos los que hagan falta
+            Thread.sleep(300)
             while (!stopped) {
                 val rest = pauseUntil - android.os.SystemClock.elapsedRealtime()
                 if (rest > 0) { synchronized(wake) { wake.wait(rest) }; continue }
                 // Nuve+: solo cuando el reproductor no está bajando (una conexión a la vez)
-                // 1.9.272: si el reproductor está bajando y le quedan menos de 12 s cargados, se le deja todo el internet
-                val starving = playerLoading && bufferedMs - positionMs < STARVING_MS
-                val did = if (VideoStart.freeBytes(ctx) < MIN_FREE_BYTES || (gentle && playerLoading) || starving) false
-                    else if (hls) stepHls() else stepDirect()
+                // 1.9.274: sin el freno de la 1.9.272 («si el reproductor tiene menos de 12 s, esperar»): en los servidores
+                // lentos por conexión (Vidara) eso es SIEMPRE, y justo ahí bajar varios trozos a la vez es lo que alcanza
+                val did = if (VideoStart.freeBytes(ctx) < MIN_FREE_BYTES || (gentle && playerLoading)) false
+                    else if (hls) stepHls() else if (firstFrame || gentle) stepDirect() else false // archivo: el mismo archivo que baja el reproductor, recién con la imagen
                 runCatching { updateReady(); cleanBehind() }
                 if (!did) synchronized(wake) { wake.wait(if (gentle) 1000 else 2000) }
             }
@@ -173,13 +184,24 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         return maxOf(AHEAD_MS, (budget / bytesPerMs).toLong())
     }
 
+    // Cuánto rinde UNA conexión (bytes por ms, promedio que se va moviendo) y cuántas abrir a la vez para ir con margen
+    @Volatile private var connRate = 0.0
+    private fun noteRate(r: Double) { connRate = if (connRate <= 0) r else connRate * 0.7 + r * 0.3 }
+    private fun parallel(): Int {
+        val need = hlsBytesPerMs() // bytes de video (y audio) por ms de película
+        val per = connRate
+        if (need <= 0 || per <= 0) return HLS_PARALLEL
+        return kotlin.math.ceil(need * 2.5 / per).toInt().coerceIn(HLS_PARALLEL, HLS_PARALLEL_MAX)
+    }
+
     private fun hlsBytesPerMs(): Double = lists.keys.sumOf { k -> wrote[k]?.let { if (it[1] > 0) it[0].toDouble() / it[1] else 0.0 } ?: 0.0 }
 
     // HLS: el siguiente trozo que falta entre lo que el reproductor ya tiene y lo que cabe por delante
     private fun stepHls(): Boolean {
-        val from = maxOf(bufferedMs, positionMs)
+        // Antes de la primera imagen se dejan los primeros ~12 s al reproductor (y a su adelantador en memoria)
+        val from = maxOf(bufferedMs, positionMs) + (if (!firstFrame && !gentle) 12_000L else 0L)
         val until = positionMs + aheadMs(hlsBytesPerMs())
-        val max = if (gentle) 1 else HLS_PARALLEL
+        val max = if (gentle) 1 else if (!firstFrame) 2 else parallel()
         var launched = false
         // Los trozos que faltan más cercanos entre todas las listas (video y audio avanzan juntos), varios a la vez
         while (inflight.size < max && !stopped) {
@@ -188,13 +210,18 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
             }.minByOrNull { it.second.startMs } ?: break
             val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(next.uri).build(), null, null)
             inflight[next.uri] = w to next.startMs
+            fetching[next.uri] = java.util.concurrent.CountDownLatch(1)
             launched = true
             runCatching { segPool.execute {
                 try {
-                    runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) failed.merge(next.uri, 1, Int::plus) }
+                    val t0 = android.os.SystemClock.elapsedRealtime()
+                    val ok = runCatching { w.cache() }.onFailure { if (it !is java.io.InterruptedIOException && it !is InterruptedException) failed.merge(next.uri, 1, Int::plus) }.isSuccess
                     val got = VideoStart.cache(ctx).getCachedBytes(next.uri, 0, Long.MAX_VALUE)
+                    val took = android.os.SystemClock.elapsedRealtime() - t0
+                    if (ok && got > 64 * 1024 && took > 50) noteRate(got.toDouble() / took)
                     if (got > 0 && next.durMs > 0) wrote.getOrPut(key) { LongArray(2) }.let { synchronized(it) { it[0] += got; it[1] += next.durMs } }
                 } finally {
+                    fetching.remove(next.uri)?.countDown()
                     inflight.remove(next.uri)
                     synchronized(wake) { wake.notifyAll() } // se libera un lugar: el siguiente trozo parte ya
                 }
