@@ -2,7 +2,9 @@
 // Regla del proyecto: leer D1 solo por clave y escribir solo cuando el dato cambia.
 
 const mem = new Map(); // key -> { value, fresh, expires }
-const MEM_MAX = 400;
+// 22-11 (optimización extrema): 1.500 (antes 400). Las fichas, filas y catálogos se empujaban entre sí y cada vez había
+// que leer la base (D1, en EE. UU.: ~150 ms por lectura desde Chile). ~20 KB de promedio: ~30 MB de los 128 de la instancia
+const MEM_MAX = 1500;
 const inflight = new Map(); // une peticiones simultáneas al mismo origen
 
 function memSet(key, entry) {
