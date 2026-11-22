@@ -31,7 +31,7 @@ import { warmOne, warmStep } from './warm.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
-import { onlyTrusted, playable, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
+import { onlyTrusted, playable, probeTitle, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
@@ -181,7 +181,9 @@ async function route(req, c) {
     const row = await c.db.prepare('SELECT type, id, title, year, ok, checked FROM titles WHERE type = ? AND id = ?').bind(type, q.get('id') || '').first();
     if (!row) return json({ found: false });
     const kind = row.checked >= TRUSTED ? { [TRUSTED]: 'nuve', [TRUSTED + 1]: 'nuve+otra', [TRUSTED + 2]: 'solo-nuve', [TRUSTED + 3]: 'nuve-sin-saber' }[row.checked] || 'nuve(?)' : null;
-    return json({ found: true, ...row, origen: kind, revisado: row.checked && row.checked < TRUSTED ? new Date(row.checked).toISOString() : null });
+    // ?probar=1: qué fuente dice «lo tengo» ahora mismo (sin guardar nada; 1 vez por título cada 10 min)
+    const probe = q.get('probar') === '1' ? await probeTitle(c, type, row.id) : undefined;
+    return json({ found: true, ...row, origen: kind, revisado: row.checked && row.checked < TRUSTED ? new Date(row.checked).toISOString() : null, probe });
   }
 
   if (path === '/v1/status') {

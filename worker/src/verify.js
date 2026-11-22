@@ -233,6 +233,7 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
     const { index, checks } = await firstOk(best.map((s) => lightCheck(quick, s.stream, { playlists: true })));
     if (index >= 0) {
       if (!checks[index].playlist && permanentUrl(checks[index].finalUrl, account.baseUrl)) await saveLink(c, `${type}:${streamId}`, checks[index].finalUrl, pool.id, best[index]).catch(() => {});
+      why.push(`${pool.id}: SÍ (${(best[index].stream.name || '').replace(/\s+/g, ' ').slice(0, 40)} · ${String(checks[index].finalUrl || '').slice(0, 60)})`);
       return 1;
     }
     why.push(...checks.map((x) => `${pool.id}: ${x.reason}`));
@@ -241,9 +242,9 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   // Nunca se le pide nada a las fuentes con límite (Nuve+): sus títulos se marcan con trust()
   const tasks = pools.filter((p) => !limited(p) && p.supports('stream', type, id)).map((p) => free(p).catch(() => null));
   // videoapi.la: si la tiene, es reproducible (1 subpetición, sin reproducciones)
-  const vapiTask = videoapiHas(c, type, streamId).then((ok) => (ok ? 1 : 0)).catch(() => null);
+  const vapiTask = videoapiHas(c, type, streamId).then((ok) => (ok ? (why.push('videoapi.la: SÍ'), 1) : 0)).catch(() => null);
   // Mi fuente (buckets propios): 1 lectura por índice y 1 byte (sin buckets, nada)
-  const mineTask = mifuenteCheck(c, type, id).catch(() => null);
+  const mineTask = mifuenteCheck(c, type, id).then((ok) => (ok === 1 && why.push('mifuente: SÍ'), ok)).catch(() => null);
   const all = [...tasks, vapiTask, mineTask];
   const { index, checks } = await firstOk(all.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
   if (index >= 0) return 1;
@@ -252,10 +253,10 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   // MovieDays (21-11): MP4 latino que la API puede comprobar sola; también solo si nadie más lo confirmó (1 subpetición
   // a su API cada 12 h por título + 2 del reproductor + 1 byte)
   const md = await moviedaysCheck(c, type, id).catch(() => null);
-  if (md === 1) return 1;
+  if (md === 1) return why.push('moviedays: SÍ'), 1;
   if (md === null) why.push('moviedays: no se sabe');
   const nm = await netmirrorCheck(c, type, id);
-  if (nm === 1) return 1;
+  if (nm === 1) return why.push('netmirror: SÍ'), 1;
   if (nm === null) why.push('netmirror: no se sabe');
   return nm === null || md === null || checks.some((x) => x.value === null) ? null : 0;
 }
@@ -333,4 +334,18 @@ export async function verifyStep(c) {
   const done = await verifyMany(c, results);
   const n = (v) => [...done.values()].filter((x) => x === v).length;
   return { revisados: results.length, funcionan: n(1), sinEnlaces: n(0), sinRespuesta: n(null) };
+}
+
+// Diagnóstico (22-11): qué fuente dice «lo tengo» para UN título, en vivo y SIN guardar nada. Nunca le pide nada a Nuve+
+// (como la verificación). Como mucho 1 vez por título cada 10 min por instancia
+const probeMemo = new Map();
+export async function probeTitle(c, type, id) {
+  const k = `${type}:${id}`;
+  const prev = probeMemo.get(k);
+  if (prev && Date.now() - prev.at < 600000) return prev.r;
+  const why = [];
+  const ok = await checkOne(c, await getPools(c), { type, id }, CHECK_MS, why).catch((err) => (why.push(err.message), null));
+  const r = { ok, fuentes: why.slice(0, 12) };
+  probeMemo.set(k, { at: Date.now(), r });
+  return r;
 }
