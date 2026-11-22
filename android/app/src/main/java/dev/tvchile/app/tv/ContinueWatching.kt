@@ -44,12 +44,19 @@ object ContinueWatching {
         save(ctx, list.take(MAX))
     }
 
+    // 1.9.277: leído UNA vez y recordado mientras no cambie (antes se convertía el texto entero en cada repintado del
+    // Catálogo, en cada ficha y en cada «Continuar»). Mismo texto guardado = misma lista ya armada
+    @Volatile private var memo: Pair<String, List<JSONObject>>? = null
+
     fun load(ctx: Context): List<JSONObject> {
         val raw = prefs(ctx).getString("continue", null) ?: return emptyList()
-        return try {
+        memo?.let { if (it.first == raw) return it.second }
+        val list = try {
             val a = JSONArray(raw)
             (0 until a.length()).mapNotNull { a.optJSONObject(it) }
         } catch (e: Exception) { emptyList() }
+        memo = raw to list
+        return list
     }
 
     // Dónde quedó un título (segundos), para "Continuar" en la ficha

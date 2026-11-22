@@ -2355,7 +2355,13 @@ class PlayerActivity : ComponentActivity() {
         val s = (ms.coerceAtLeast(0) / 1000)
         val h = s / 3600
         val m = s % 3600 / 60
-        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s % 60) else String.format(Locale.US, "%d:%02d", m, s % 60)
+        // 1.9.277: armado a mano (String.format leía el formato en cada llamada; esto corre varias veces por segundo)
+        val sb = StringBuilder(8)
+        if (h > 0) { sb.append(h).append(':'); if (m < 10) sb.append('0') }
+        sb.append(m).append(':')
+        val ss = s % 60
+        if (ss < 10) sb.append('0')
+        return sb.append(ss).toString()
     }
 
     // Control remoto de la TV: con los controles ocultos, izquierda/derecha = ±10 s y OK = pausa;

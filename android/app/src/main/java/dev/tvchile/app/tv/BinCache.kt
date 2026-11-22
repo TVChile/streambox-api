@@ -17,6 +17,8 @@ import java.io.FileOutputStream
 internal object BinCache {
     private const val HOME_MAGIC = 0x484F4D31 // "HOM1"
     private const val DET_MAGIC = 0x46494331 // "FIC1"
+    private const val LIVE_MAGIC = 0x4C495631 // "LIV1"
+    private const val ITEMS_MAGIC = 0x49544D31 // "ITM1"
 
     private fun DataOutputStream.s(v: String?) {
         if (v == null) { writeInt(-1); return }
@@ -92,5 +94,33 @@ internal object BinCache {
         etag to Api.Details(id, type, title, year, poster, backdrop, logo, overview, genres, rating, runtime, cast, trailer, seasons,
             directors, age, studio, countries, language, originalTitle, released, creators, status, episodeCount, backdrops,
             backPick, edited, logoDark, related, hasRelated)
+    }
+
+    // ---------- Lista de canales (1.9.277): se leía como JSON (~46 KB) en cada apertura de En vivo ----------
+    // El DRM, las cabeceras y los respaldos (pocos canales los tienen) van como texto y se arman solo si están
+    fun writeLive(f: File, list: List<Api.Channel>, etag: String?) = write(f) {
+        writeInt(LIVE_MAGIC); s(etag); writeInt(list.size)
+        for (c in list) {
+            writeInt(c.id); s(c.name); s(c.category); s(c.url); s(c.logo); s(c.image); s(c.description); s(c.resolved); writeLong(c.resolvedAt)
+            s(c.drm?.toString()); s(c.tvgId); writeBoolean(c.logoFlat); s(c.whiteLogo); writeInt(c.whiteLogoScale); s(c.headers?.toString())
+            writeInt(c.volume); s(c.backups?.toString())
+        }
+    }
+    fun readLive(f: File): Pair<String?, List<Api.Channel>>? = read(f) {
+        if (readInt() != LIVE_MAGIC) return@read null
+        val etag = s()
+        val n = readInt()
+        if (n !in 0..100_000) return@read null
+        etag to List(n) {
+            Api.Channel(readInt(), s() ?: "", s() ?: "General", s() ?: "", s(), s(), s(), s(), readLong(), s()?.let { org.json.JSONObject(it) },
+                s(), readBoolean(), s(), readInt(), s()?.let { org.json.JSONObject(it) }, readInt(), s()?.let { org.json.JSONArray(it) })
+        }
+    }
+
+    // ---------- Lista de títulos con un número (novedades del día, lo ya buscado): 1.9.277 ----------
+    fun writeItems(f: File, stamp: Long, items: List<Api.Item>) = write(f) { writeInt(ITEMS_MAGIC); writeLong(stamp); items(items) }
+    fun readItems(f: File): Pair<Long, List<Api.Item>>? = read(f) {
+        if (readInt() != ITEMS_MAGIC) return@read null
+        readLong() to items()
     }
 }

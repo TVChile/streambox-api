@@ -265,32 +265,48 @@ object Api {
 
     // Canales "En vivo" (livetv.js).
     // Lista guardada en el equipo (1.9.176, pedido del usuario 17-11: «si falla la API, que sigan los canales»):
-    // cada lista que llega bien se guarda (filesDir/live_cache.json + su huella ETag en prefs `tv`/`liveEtag`). Al
+    // cada lista que llega bien se guarda (filesDir/live_cache.bin desde la 1.9.277, con su huella ETag adentro). Al
     // pedirla se manda la huella (If-None-Match): si no cambió nada, la API responde 304 sin cuerpo y se usa la
     // guardada (0 KB en vez de ~14 KB comprimidos). Si la API no responde (sin red, caída, error), se usa la guardada:
     // se puede seguir cambiando entre todos los canales. Consumo: las mismas peticiones al Worker y lecturas de D1 que
     // antes (el 304 sale de la lista en memoria del Worker), menos datos.
-    private const val LIVE_FILE = "live_cache.json"
+    private const val LIVE_FILE = "live_cache.json" // formato viejo (hasta la 1.9.276): se convierte una vez
+    private const val LIVE_BIN = "live_cache.bin"
+    // 1.9.277: la lista ya leída queda en memoria (volver a En vivo no la vuelve a leer) y en el equipo en binario
+    @Volatile private var liveMem: Pair<String?, List<Channel>>? = null
+    @Volatile private var liveMemDir: String? = null // de qué carpeta es lo que está en memoria
+
+    private fun liveLocal(app: Context): Pair<String?, List<Channel>>? {
+        val bin = java.io.File(app.filesDir, LIVE_BIN)
+        if (liveMemDir == bin.path) liveMem?.let { return it }
+        BinCache.readLive(bin)?.let { liveMem = it; liveMemDir = bin.path; return it }
+        val json = java.io.File(app.filesDir, LIVE_FILE)
+        val text = runCatching { json.takeIf { it.exists() }?.readText() }.getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+        val list = runCatching { parseLive(text) }.getOrNull() ?: return null
+        val etag = app.getSharedPreferences("tv", Context.MODE_PRIVATE).getString("liveEtag", null)
+        val tagged = etag?.let { "${key.hashCode()}|$it" }
+        runCatching { BinCache.writeLive(bin, list, tagged); json.delete() }
+        return (tagged to list).also { liveMem = it; liveMemDir = bin.path }
+    }
 
     suspend fun live(ctx: Context? = null): List<Channel> = withContext(Dispatchers.IO) {
         if (ctx == null) return@withContext parseLive(get(url("/v1/live")))
         val app = ctx.applicationContext
-        val prefs = app.getSharedPreferences("tv", Context.MODE_PRIVATE)
-        val file = java.io.File(app.filesDir, LIVE_FILE)
-        val saved = runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull()?.takeIf { it.isNotBlank() }
-        val etag = if (saved != null) prefs.getString("liveEtag", null) else null
+        val saved = liveLocal(app)
         // Con lista guardada se espera menos a una API caída (5 s para conectar, 8 para leer; sin guardada, lo de siempre)
+        // La huella va junto a la clave con que se armaron las direcciones de las imágenes (si la clave cambia, se pide entera)
+        val mark = "${key.hashCode()}|"
+        val etag = saved?.first?.takeIf { it.startsWith(mark) }?.removePrefix(mark)
         val r = try { getCond(url("/v1/live"), etag, quick = saved != null) } catch (e: Exception) {
-            if (saved != null) return@withContext runCatching { parseLive(saved) }.getOrElse { throw e }
+            if (saved != null) return@withContext saved.second
             throw e
         }
-        if (r.code == 304 && saved != null) return@withContext parseLive(saved)
+        if (r.code == 304 && saved != null) return@withContext saved.second
         val list = parseLive(r.text) // si no es una lista válida, falla aquí y no se guarda
-        runCatching {
-            val tmp = java.io.File(app.filesDir, "$LIVE_FILE.tmp")
-            tmp.writeText(r.text)
-            if (tmp.renameTo(file)) prefs.edit().apply { if (r.etag != null) putString("liveEtag", r.etag) else remove("liveEtag") }.apply()
-        }
+        val tagged = r.etag?.let { mark + it }
+        val bin = java.io.File(app.filesDir, LIVE_BIN)
+        liveMem = tagged to list; liveMemDir = bin.path
+        runCatching { BinCache.writeLive(bin, list, tagged) }
         list
     }
 

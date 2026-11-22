@@ -30,3 +30,8 @@
 -keep class androidx.media3.decoder.av1.Dav1dDecoder { *; }
 -keep class androidx.media3.decoder.DecoderInputBuffer { java.nio.ByteBuffer data; }
 -keep class androidx.media3.decoder.Buffer { void setFlags(int); }
+
+# 1.9.277 (optimización extrema): R8 puede volver públicos o fusionar métodos privados para meterlos dentro de quien los
+# llama (menos saltos y menos código: medido, ~3.000 instrucciones menos en la APK). Los chequeos de nulos de Kotlin R8
+# ya los sacaba solo (medido: 0 en la APK), no hace falta nada más
+-allowaccessmodification

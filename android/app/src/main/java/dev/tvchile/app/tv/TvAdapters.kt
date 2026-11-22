@@ -74,7 +74,7 @@ class TvCardsAdapter(
             // Las anchas («Continuar viendo») crecen menos: con 12 % se montaban sobre la de al lado
             val sc = if (c.wide && focusScale > FOCUS_SCALE) 1.06f else focusScale
             v.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
-            v.foreground = if (has) ctx.getDrawable(R.drawable.nv_focus_ring) else null
+            v.foreground = if (has) focusRing(ctx) else null
             v.elevation = if (has) ctx.dp(lift).toFloat() else 0f
             if (has) onFocus(c)
         }
@@ -88,7 +88,16 @@ class TvCardsAdapter(
 
     override fun getItemCount() = cards.size
 
-    companion object { const val FOCUS_SCALE = 1.08f }
+    companion object {
+        const val FOCUS_SCALE = 1.08f
+        // 1.9.277: el anillo de foco se lee del XML UNA vez; cada tarjeta enfocada recibe una copia liviana del mismo
+        // (antes se volvía a armar desde los recursos en cada flecha)
+        private var ring: android.graphics.drawable.Drawable.ConstantState? = null
+        fun focusRing(ctx: android.content.Context): android.graphics.drawable.Drawable? {
+            val st = ring ?: ctx.getDrawable(R.drawable.nv_focus_ring)?.constantState?.also { ring = it } ?: return ctx.getDrawable(R.drawable.nv_focus_ring)
+            return st.newDrawable(ctx.resources)
+        }
+    }
 }
 
 // Filas de la TV (título + fila horizontal de tarjetas). Cada fila recuerda hasta dónde se había deslizado: al

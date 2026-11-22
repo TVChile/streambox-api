@@ -28,7 +28,8 @@ object WhiteLogos {
     private val main = Handler(Looper.getMainLooper())
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "wlogo").apply { mkdirs() }
-    private fun ver(url: String) = Regex("[?&]v=([^&]+)").find(url)?.groupValues?.get(1)?.filter { it.isLetterOrDigit() } ?: "0"
+    private val VER = Regex("[?&]v=([^&]+)") // armada una vez (1.9.277): se usa cada vez que se muestra un logo
+    private fun ver(url: String) = VER.find(url)?.groupValues?.get(1)?.filter { it.isLetterOrDigit() } ?: "0"
     private fun name(ch: Api.Channel) = "${ch.id}_${ver(ch.whiteLogo ?: "")}.png"
 
     // En memoria o, si no, del archivo guardado (es chico: ≤ 160 px de alto). null si todavía no se bajó.

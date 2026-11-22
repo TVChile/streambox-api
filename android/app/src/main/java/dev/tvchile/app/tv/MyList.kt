@@ -13,14 +13,18 @@ object MyList {
     private const val PREFS = "mylist"
     private const val MAX = 200
 
-    private fun read(ctx: Context): JSONArray =
-        runCatching { JSONArray(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("items", "[]")) }.getOrDefault(JSONArray())
+    // 1.9.277: leída UNA vez y recordada mientras no cambie (antes se convertía el texto en cada repintado del Catálogo)
+    @Volatile private var memo: Pair<String, List<Api.Item>>? = null
 
     fun load(ctx: Context): List<Api.Item> {
-        val a = read(ctx)
-        return (0 until a.length()).mapNotNull { i ->
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("items", "[]") ?: "[]"
+        memo?.let { if (it.first == raw) return it.second }
+        val a = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+        val list = (0 until a.length()).mapNotNull { i ->
             a.optJSONObject(i)?.let { o -> Api.Item(o.optString("id"), o.optString("type", "movie"), o.optString("title"), o.optInt("year").takeIf { it > 0 }, o.optString("poster").ifEmpty { null }) }
         }.filter { it.id.isNotEmpty() }
+        memo = raw to list
+        return list
     }
 
     fun has(ctx: Context, id: String): Boolean = load(ctx).any { it.id == id }

@@ -81,16 +81,22 @@ object SearchKit {
     // aunque se haya cerrado la app. 0 peticiones.
     private const val SEEN_MAX = 400
     private var seenMem: LinkedHashMap<String, Api.Item>? = null
-    private fun seenFile(ctx: Context) = java.io.File(ctx.filesDir, "search_seen.json")
+    private fun seenFile(ctx: Context) = java.io.File(ctx.filesDir, "search_seen.json") // formato viejo (hasta la 1.9.276)
+    private fun seenBin(ctx: Context) = java.io.File(ctx.filesDir, "search_seen.bin")
 
     @Synchronized private fun seen(ctx: Context): List<Api.Item> {
         val m = seenMem ?: LinkedHashMap<String, Api.Item>().also { map ->
-            runCatching {
+            // 1.9.277: en binario (BinCache); el .json de versiones anteriores se lee y se convierte una vez
+            val bin = seenBin(ctx)
+            val fromBin = BinCache.readItems(bin)?.second
+            if (fromBin != null) fromBin.forEach { map[it.id] = it }
+            else runCatching {
                 val a = JSONArray(seenFile(ctx).takeIf { it.exists() }?.readText() ?: "[]")
                 for (i in 0 until a.length()) a.optJSONObject(i)?.let { o ->
                     val id = o.optString("id"); if (id.isNotEmpty()) map[id] = Api.Item(id, o.optString("type", "movie"), o.optString("title"),
                         o.optInt("year").takeIf { it > 0 }, o.optString("poster").ifEmpty { null }, o.optBoolean("pe"))
                 }
+                if (map.isNotEmpty()) { BinCache.writeItems(bin, 0L, map.values.toList()); seenFile(ctx).delete() }
             }
             seenMem = map
         }
@@ -111,9 +117,7 @@ object SearchKit {
                     fresh.forEach { if (m[it.id] != it) { m.remove(it.id); m[it.id] = it; changed = true } }
                     while (m.size > SEEN_MAX) { m.remove(m.keys.first()); changed = true }
                     if (!changed) return@runCatching
-                    val a = JSONArray()
-                    m.values.forEach { a.put(org.json.JSONObject().put("id", it.id).put("type", it.type).put("title", it.title).put("year", it.year ?: 0).put("poster", it.poster ?: "").put("pe", it.posterEdited)) }
-                    val f = seenFile(app); val tmp = java.io.File(f.path + ".tmp"); tmp.writeText(a.toString()); tmp.renameTo(f)
+                    BinCache.writeItems(seenBin(app), System.currentTimeMillis(), m.values.toList())
                 }
             }
         }, "busquedas").apply { priority = Thread.MIN_PRIORITY }.start()

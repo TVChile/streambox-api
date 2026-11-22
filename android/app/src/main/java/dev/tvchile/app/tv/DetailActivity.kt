@@ -786,7 +786,7 @@ class DetailActivity : FragmentActivity() {
                 v.removeCallbacks(v.getTag(R.id.prepTag) as? Runnable)
                 if (has) Runnable { if (v.hasFocus() && !isFinishing) PlayLauncher.prepareEpisode(this@DetailActivity, detail, e.season, e.episode, if (on) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0) }
                     .also { v.setTag(R.id.prepTag, it); v.postDelayed(it, 900) }
-                h.frame.foreground = if (has) getDrawable(R.drawable.nv_focus_ring) else null
+                h.frame.foreground = if (has) TvCardsAdapter.focusRing(h.frame.context) else null
                 v.animate().scaleX(if (has) 1.05f else 1f).scaleY(if (has) 1.05f else 1f).setDuration(120).start()
             }
             v.setOnClickListener {

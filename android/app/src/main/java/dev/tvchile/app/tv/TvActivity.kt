@@ -77,6 +77,9 @@ class TvActivity : FragmentActivity() {
         // Con más alto (TV 16:9) cabe una línea más de sinopsis
         overview.maxLines = if (dm.heightPixels >= dp(620)) 3 else 2
         rows.layoutManager = AnchorLayoutManager(this, LinearLayoutManager.VERTICAL)
+        // 1.9.277: la lista ocupa la pantalla (no depende de sus filas) y guarda 4 filas armadas fuera de la vista (antes 2):
+        // subir y bajar entre filas cercanas no las vuelve a armar ni a pedir sus pósters
+        rows.setHasFixedSize(true); rows.setItemViewCacheSize(4)
         rows.itemAnimator = null
         rows.adapter = adapter
         // Portada que se va al bajar (1.9.237): con la portada a la vista, las filas se corren hacia abajo para quedar en

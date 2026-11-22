@@ -6,7 +6,7 @@
     android:layout_marginHorizontal="9dp" android:clickable="true" android:focusable="true">
     <FrameLayout android:id="@+id/epFrame" android:layout_width="match_parent" android:layout_height="162dp"
         android:background="@drawable/nv_card" android:clipToOutline="true">
-        <ImageView android:id="@+id/epThumb" android:layout_width="match_parent" android:layout_height="match_parent"
+        <dev.tvchile.app.tv.FixedImageView android:id="@+id/epThumb" android:layout_width="match_parent" android:layout_height="match_parent"
             android:scaleType="centerCrop" android:contentDescription="@null"/>
         <TextView android:id="@+id/epNum" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_gravity="top|start" android:layout_margin="10dp" android:background="@drawable/nv_badge"

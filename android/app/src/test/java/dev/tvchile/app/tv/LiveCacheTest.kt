@@ -61,7 +61,7 @@ class LiveCacheTest {
 
     @Test fun guardaUsaHuellaYSigueSinApi() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        File(ctx.filesDir, "live_cache.json").delete()
+        File(ctx.filesDir, "live_cache.json").delete(); File(ctx.filesDir, "live_cache.bin").delete(); Api::class.java.getDeclaredField("liveMem").apply { isAccessible = true }.set(Api, null)
         ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().clear().commit()
 
         // 1) Primera vez: sin huella, llega la lista y se guarda

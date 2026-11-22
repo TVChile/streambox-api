@@ -21,6 +21,10 @@ import kotlin.math.roundToInt
 // Piezas comunes del Catálogo (TV y celular), diseño 1.9.142: textos de datos, imágenes grandes y el fundido de fondos.
 // Nada de aquí le pide algo a la API: las imágenes salen de images.metahub.space / image.tmdb.org (REGLA 1).
 object CatalogUi {
+    // Armadas una vez (1.9.277; antes en cada ficha, portada y póster grande)
+    private val RX_META_POSTER = Regex("images\\.metahub\\.space/poster/(small|medium)/")
+    private val RX_TMDB_SIZE = Regex("image\\.tmdb\\.org/t/p/w\\d+/")
+    private val RX_ISO = Regex("^(\\d{4})-(\\d{2})-(\\d{2})")
     private val IMDB = Regex("^tt\\d+$")
     const val GOLD = 0xFFFFD54A.toInt()
 
@@ -86,8 +90,8 @@ object CatalogUi {
 
     /** El mismo póster en más calidad, para la portada grande del celular (780 px de ancho). */
     fun bigPoster(url: String?): String? = url
-        ?.replace(Regex("images\\.metahub\\.space/poster/(small|medium)/"), "images.metahub.space/poster/large/")
-        ?.replace(Regex("image\\.tmdb\\.org/t/p/w\\d+/"), "image.tmdb.org/t/p/w780/")
+        ?.replace(RX_META_POSTER, "images.metahub.space/poster/large/")
+        ?.replace(RX_TMDB_SIZE, "image.tmdb.org/t/p/w780/")
 
     fun kind(type: String) = if (type == "series") "Serie" else "Película"
 
@@ -173,7 +177,7 @@ object CatalogUi {
         val now = java.util.Calendar.getInstance()
         if (d.type == "series") return false // el año de la serie es el del estreno, no el de la última temporada
         val iso = d.released ?: return false
-        val m = Regex("^(\\d{4})-(\\d{2})-(\\d{2})").find(iso) ?: return false
+        val m = RX_ISO.find(iso) ?: return false
         val c = java.util.Calendar.getInstance().apply { set(m.groupValues[1].toInt(), m.groupValues[2].toInt() - 1, m.groupValues[3].toInt()) }
         val days = (now.timeInMillis - c.timeInMillis) / 86_400_000L
         return days in 0..60
@@ -221,7 +225,7 @@ object CatalogUi {
 
     /** «15 de junio de 1994» */
     fun date(iso: String?): String? = iso?.let {
-        val m = Regex("^(\\d{4})-(\\d{2})-(\\d{2})").find(it) ?: return null
+        val m = RX_ISO.find(it) ?: return null
         val meses = listOf("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
         "${m.groupValues[3].toInt()} de ${meses[m.groupValues[2].toInt() - 1]} de ${m.groupValues[1]}"
     }

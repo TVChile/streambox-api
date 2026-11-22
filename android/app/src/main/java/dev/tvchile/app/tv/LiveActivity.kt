@@ -55,6 +55,7 @@ import android.os.SystemClock
 //  - Las 3 barritas azules del canal que suena se mueven con su sonido real (LiveAudio).
 // Consumo: un solo canal a la vez, del servidor del canal directo al equipo; 0 peticiones a la API por canal.
 @OptIn(UnstableApi::class)
+private val SPACES = Regex("\\s+") // armada una vez (1.9.277)
 class LiveActivity : FragmentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
 
@@ -1952,10 +1953,18 @@ class LiveActivity : FragmentActivity() {
 
     // Horario real de la EPG en 12 h: "4:45 – 6:15 p. m." (o con los dos sufijos si cruza el mediodía/medianoche)
     private fun hmOf(s: String): Pair<Int, Int> { val i = s.indexOf(':'); return (s.take(i.coerceAtLeast(0)).toIntOrNull() ?: 0) to (if (i >= 0) s.substring(i + 1).toIntOrNull() ?: 0 else 0) }
-    private fun fmtRange(a: String, b: String): String {
+    // 1.9.277: armado a mano y recordado (los mismos horarios se repiten en todas las filas y en cada minuto; antes
+    // String.format en cada uno)
+    private val rangeMemo = HashMap<String, String>()
+    private fun hm(sb: StringBuilder, h: Int, m: Int) { sb.append(h12(h)).append(':'); if (m < 10) sb.append('0'); sb.append(m) }
+    private fun fmtRange(a: String, b: String): String = rangeMemo.getOrPut("$a|$b") {
+        if (rangeMemo.size > 512) rangeMemo.clear()
         val (ah, am) = hmOf(a); val (bh, bm) = hmOf(b)
-        return if (ampm(ah) == ampm(bh)) String.format("%d:%02d – %d:%02d %s", h12(ah), am, h12(bh), bm, ampm(ah))
-        else String.format("%d:%02d %s – %d:%02d %s", h12(ah), am, ampm(ah), h12(bh), bm, ampm(bh))
+        val sb = StringBuilder(24)
+        hm(sb, ah, am)
+        if (ampm(ah) != ampm(bh)) sb.append(' ').append(ampm(ah))
+        sb.append(" – "); hm(sb, bh, bm); sb.append(' ').append(ampm(bh))
+        sb.toString()
     }
 
     // ---------- Monitor de recursos (1.9.183, solo en modo prueba) ----------
@@ -2006,7 +2015,7 @@ class LiveActivity : FragmentActivity() {
         override fun run() {
             val c = java.util.Calendar.getInstance()
             val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
-            findViewById<TextView>(R.id.liveClock).text = String.format("%d:%02d %s", h12(h), m, ampm(h))
+            findViewById<TextView>(R.id.liveClock).text = StringBuilder(12).also { hm(it, h, m); it.append(' ').append(ampm(h)) }
             // Cada minuto, con la guía abierta, el programa en curso cambia solo (sin navegar): refresca filas y hero
             if (Epg.ready) afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // programa nuevo: su imagen, lista antes de verla
             if (Epg.ready && guide.visibility == View.VISIBLE) {
@@ -2311,7 +2320,7 @@ class LiveActivity : FragmentActivity() {
         override fun getItemCount() = chans.size
     }
 
-    private fun initials(name: String) = name.split(Regex("\\s+")).mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
+    private fun initials(name: String) = name.split(SPACES).mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
     private fun colorFor(ch: Api.Channel): Int {
         val colors = intArrayOf(0xFF2563EB.toInt(), 0xFF16A34A.toInt(), 0xFFE11D48.toInt(), 0xFFDB2777.toInt(), 0xFFF97316.toInt(), 0xFF7C3AED.toInt(), 0xFF0EA5E9.toInt())
         return colors[(ch.id.coerceAtLeast(0)) % colors.size]

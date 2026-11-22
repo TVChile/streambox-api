@@ -13,7 +13,8 @@ import org.json.JSONObject
 // equipos) y suma dos filas al inicio: «Películas nuevas» y «Series nuevas» (el inicio no nombra fuentes). Se guarda
 // en el equipo (filesDir/novedades.json): al abrir sale al instante; desde la 1.9.271 no vence (se renueva cada hora).
 object Novedades {
-    private const val FILE = "novedades.json"
+    private const val FILE = "novedades.json" // formato viejo (hasta la 1.9.276)
+    private const val BIN = "novedades.bin"
     private const val FRESH_MS = 3600_000L
     private const val KEEP_MS = Long.MAX_VALUE / 4 // 1.9.271: sin vencer (sale al instante; se renueva cada hora)
     private const val PER_ROW = 20
@@ -23,18 +24,24 @@ object Novedades {
     /** Lo guardado (memoria o equipo), sin pedir nada. */
     fun cached(ctx: Context): List<Api.Row> {
         mem?.let { if (System.currentTimeMillis() - it.first < KEEP_MS) return it.second }
-        return runCatching {
-            val j = JSONObject(java.io.File(ctx.filesDir, FILE).readText())
-            val t = j.optLong("t")
-            if (System.currentTimeMillis() - t > KEEP_MS) return emptyList()
-            parse(j.optJSONArray("rows")).also { mem = t to it }
-        }.getOrDefault(emptyList())
+        return local(ctx)?.also { mem = it }?.second.orEmpty()
     }
+
+    // 1.9.277: en binario (BinCache: mismas filas que el inicio; la hora va en el lugar de la huella). Se lee en el hilo de
+    // la pantalla al abrir el Catálogo: antes, ~70 títulos en JSON. El .json de versiones anteriores se convierte una vez
+    private fun local(ctx: Context): Pair<Long, List<Api.Row>>? = runCatching {
+        val bin = java.io.File(ctx.filesDir, BIN)
+        BinCache.readHome(bin)?.let { (t, rows) -> return@runCatching (t?.toLongOrNull() ?: 0L) to rows }
+        val json = java.io.File(ctx.filesDir, FILE).takeIf { it.exists() } ?: return@runCatching null
+        val j = JSONObject(json.readText())
+        val out = j.optLong("t") to parse(j.optJSONArray("rows"))
+        BinCache.writeHome(bin, out.second, out.first.toString()); json.delete()
+        out
+    }.getOrNull()
 
     /** Si lo guardado tiene más de 1 h, se renueva (null si no hacía falta o falló). */
     suspend fun refresh(ctx: Context): List<Api.Row>? = withContext(Dispatchers.IO) {
-        val f = java.io.File(ctx.filesDir, FILE)
-        val at = mem?.first ?: runCatching { JSONObject(f.readText()).optLong("t") }.getOrDefault(0L)
+        val at = mem?.first ?: local(ctx)?.first ?: 0L
         if (System.currentTimeMillis() - at < FRESH_MS) return@withContext null
         val html = runCatching { LiveSearch.fetch(LiveSearch.gnulaBase(ctx) + "/", 10000) }.getOrNull() ?: return@withContext null
         val rows = ArrayList<Api.Row>()
@@ -48,7 +55,7 @@ object Novedades {
         if (rows.isEmpty()) return@withContext null
         val now = System.currentTimeMillis()
         mem = now to rows
-        runCatching { f.writeText(JSONObject().put("t", now).put("rows", toJson(rows)).toString()) }
+        runCatching { BinCache.writeHome(java.io.File(ctx.filesDir, BIN), rows, now.toString()) }
         rows
     }
 
@@ -58,14 +65,6 @@ object Novedades {
         val base = home.filter { !it.id.startsWith("novedades~") }
         val at = if (base.firstOrNull()?.title == "Destacados") 1 else 0
         return base.take(at) + nov + base.drop(at)
-    }
-
-    private fun toJson(rows: List<Api.Row>) = JSONArray().apply {
-        rows.forEach { r ->
-            put(JSONObject().put("title", r.title).put("type", r.type).put("id", r.id).put("items", JSONArray().apply {
-                r.items.forEach { i -> put(JSONObject().put("id", i.id).put("type", i.type).put("title", i.title).put("year", i.year ?: 0).put("poster", i.poster ?: "")) }
-            }))
-        }
     }
 
     private fun parse(a: JSONArray?): List<Api.Row> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
