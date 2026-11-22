@@ -474,12 +474,16 @@ async function route(req, c) {
   // Ficha
   if ((m = /^\/v1\/(movies|series)\/([^/]+)$/.exec(path))) {
     // Con lo cambiado a mano en /mifuente encima (edits.js); una ficha cambiada se guarda poco en el equipo
-    const details = await withEdit(c, await getDetails(c, m[1] === 'movies' ? 'movie' : 'series', m[2]));
+    const dtype = m[1] === 'movies' ? 'movie' : 'series';
+    // 22-11 (el usuario: «la ficha tarda mucho en abrir»): la ficha y sus sugerencias guardadas se leen A LA VEZ (antes una
+    // detrás de otra: desde Chile cada lectura de D1 es un viaje a EE. UU., ~150–300 ms). Mismas lecturas, menos espera
+    const relP = savedRelated(c, dtype, m[2]).catch(() => null);
+    const details = await withEdit(c, await getDetails(c, dtype, m[2]));
     // Sugerencias SIEMPRE listas en la ficha (22-11, el usuario: «esto lo debe tener ya listo la API, el esfuerzo de la app
     // debe ser nulo»). Casi siempre ya vienen (el cron las arma de antemano, related.js); si no, se arman aquí antes de
     // responder (una vez por título: ≤ 23 subpeticiones) y quedan guardadas
     // 22-11: las guardadas sin las candidatas de TMDB (antes de hoy) se rearman de fondo la primera vez que se pide la ficha
-    const relSaved = details ? await savedRelated(c, details.type, details.id).catch(() => null) : null;
+    const relSaved = details ? (details.id === m[2] && details.type === dtype ? await relP : await savedRelated(c, details.type, details.id).catch(() => null)) : null;
     if (details && ((details.related?.length || 0) < 12 || !relSaved?.cands)) {
       const fresh = await relatedFor(c, details.type, details.id, details.genres || []).catch(() => []);
       if (fresh.length >= (details.related?.length || 0)) details.related = fresh;

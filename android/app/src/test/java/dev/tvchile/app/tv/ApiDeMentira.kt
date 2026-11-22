@@ -10,6 +10,9 @@ import java.net.ServerSocket
 // direcciones de las imágenes y los ids para que la app no intente bajar nada de internet (las pruebas no salen a la red).
 class ApiDeMentira(private val sinRed: Boolean) {
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    /** Cuántas veces se pidió cada dirección (para comprobar que no se pide de más) y cuánto tarda en responder */
+    val pedidos = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+    @Volatile var demoraMs = 0L
 
     private fun res(name: String): String? = javaClass.getResourceAsStream("/capturas/$name")?.bufferedReader()?.use { it.readText() }
     private fun out(s: String) = if (sinRed) s.replace("https://", "http://127.0.0.1:9/").replace("http://image.", "http://127.0.0.1:9/image.").replace("\"tt", "\"pp") else s
@@ -27,6 +30,8 @@ class ApiDeMentira(private val sinRed: Boolean) {
                         sock.use { k ->
                             val line = k.getInputStream().bufferedReader().readLine() ?: return@use
                             val path = line.split(" ").getOrElse(1) { "/" }.substringBefore('?')
+                            pedidos.getOrPut(path) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
+                            if (demoraMs > 0) Thread.sleep(demoraMs)
                             val body = when {
                                 path == "/v1/home" -> home
                                 path == "/v1/live" -> res("live.json") // canales de ejemplo para la guía de En vivo

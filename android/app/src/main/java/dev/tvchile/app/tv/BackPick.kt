@@ -97,7 +97,7 @@ object BackPick {
     private fun save(ctx: Context, id: String, u: String, edited: Boolean = false) =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(id, "${if (edited) "e" else ""}${System.currentTimeMillis()}|$u").apply()
 
-    private fun thumb(u: String) = u.replace("/t/p/w1280/", "/t/p/w300/").replace("/t/p/original/", "/t/p/w300/")
+    internal fun thumb(u: String) = u.replace("/t/p/w1280/", "/t/p/w300/").replace("/t/p/original/", "/t/p/w300/")
         .replace("metahub.space/background/medium/", "metahub.space/background/small/")
 
     /**

@@ -293,8 +293,11 @@ class TvActivity : FragmentActivity() {
         CatalogUi.titleArt(logo, title, urls, onShown = { showInfo(c.id) }, dark = d.logoDark && d.logo != null) { focusedId == c.id }
     }
 
-    private fun openDetail(type: String, id: String) =
+    // 22-11: la ficha se empieza a pedir en el mismo clic (la pantalla nueva tarda en armarse); la ficha se une a ese pedido
+    private fun openDetail(type: String, id: String) {
+        if (Api.detailsCached(type, id) == null) CatalogUi.warm(this, type, id)
         startActivity(Intent(this, DetailActivity::class.java).putExtra("type", type).putExtra("id", id).putExtra(TvSidebar.EXTRA_FROM, "home"))
+    }
 
     // Mientras llega el inicio por primera vez: filas de tarjetas vacías (después se muestra al instante el guardado)
     private fun showSkeleton() {

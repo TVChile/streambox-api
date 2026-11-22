@@ -3,6 +3,7 @@ package dev.tvchile.app.tv
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -38,5 +39,24 @@ class FichaRapidaTest {
         assertEquals("https://local/1.jpg", BackPick.known(ctx, d("tt1")))
         assertEquals(CatalogUi.backdropOf("tt2"), BackPick.known(ctx, d("tt2")))
         assertNull(BackPick.known(ctx, d("tt3", backs = listOf("/a.jpg", "/b.jpg"))))
+    }
+
+    // 22-11 (el usuario: «la ficha tarda mucho en abrir»): si la ficha ya se está pidiendo (foco quieto, clic) y se pide
+    // otra vez, se espera ESA respuesta: un solo pedido a la API
+    @Test fun unSoloPedidoAunqueSePidaDosVeces() {
+        val api = ApiDeMentira(true).also { it.start(); it.demoraMs = 600 }
+        (Api::class.java.getDeclaredField("detailsMem").apply { isAccessible = true }.get(Api) as MutableMap<*, *>).clear()
+        java.io.File(ctx.filesDir, "fichas").deleteRecursively()
+        val (a, b) = runBlocking {
+            Api.ensureConfig(ctx)
+            val x = async(kotlinx.coroutines.Dispatchers.IO) { Api.details("series", "pp0096697") }
+            kotlinx.coroutines.delay(150)
+            val y = async(kotlinx.coroutines.Dispatchers.IO) { Api.details("series", "pp0096697") }
+            x.await() to y.await()
+        }
+        api.stop()
+        assertEquals(a.title, b.title)
+        val n = api.pedidos.filterKeys { it.contains("pp0096697") }.values.sumOf { it.get() }
+        assertEquals("se pidió la misma ficha $n veces", 1, n)
     }
 }

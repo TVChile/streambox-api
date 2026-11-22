@@ -488,10 +488,30 @@ object Api {
             if (age > DISK_FRESH_MS && refreshing.add("$type:$id")) bg.launch { try { runCatching { fetchDetails(type, id) } } finally { refreshing.remove("$type:$id") } }
             return@withContext d
         }
-        try { fetchDetails(type, id) }
+        try { fetchShared(type, id) }
         catch (e: Exception) {
             // Sin internet: la guardada, aunque sea vieja
             runCatching { diskDetails(type, id)?.second }.getOrNull() ?: throw e
+        }
+    }
+
+    // 22-11 (el usuario: «la ficha tarda mucho en abrir y queda mucho tiempo en negro»): si la ficha ya se está pidiendo
+    // (foco quieto en la tarjeta, la portada del Catálogo, el clic), quien la pide de nuevo ESPERA esa misma respuesta en
+    // vez de hacer otro pedido desde cero (antes, abrir la ficha mientras se preparaba volvía a esperar toda la red)
+    private val detailsInflight = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Details>>()
+    private suspend fun fetchShared(type: String, id: String): Details {
+        val key = "$type:$id"
+        val mine = kotlinx.coroutines.CompletableDeferred<Details>()
+        val running = detailsInflight.putIfAbsent(key, mine)
+        if (running != null) return running.await()
+        try {
+            val d = fetchDetails(type, id)
+            mine.complete(d)
+            return d
+        } catch (e: Exception) {
+            mine.completeExceptionally(e); throw e
+        } finally {
+            detailsInflight.remove(key, mine)
         }
     }
 
