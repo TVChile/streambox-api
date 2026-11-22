@@ -25,6 +25,12 @@ object LiveImages {
     // con la misma receta (tamaño y recorte)
     private fun logo(rm: RequestManager, ch: Api.Channel, recipe: (RequestBuilder<Drawable>) -> RequestBuilder<Drawable>): RequestBuilder<Drawable> {
         val orig = ch.logo!!
+        // 22-11: el que viene dentro de la APK (recién instalada, sin bajar nada); si fallara, la copia o la original
+        LogoMirror.asset(orig)?.let { a -> return recipe(base(rm, a)).error(logoNet(rm, orig, recipe)) }
+        return logoNet(rm, orig, recipe)
+    }
+
+    private fun logoNet(rm: RequestManager, orig: String, recipe: (RequestBuilder<Drawable>) -> RequestBuilder<Drawable>): RequestBuilder<Drawable> {
         val copy = LogoMirror.of(orig) ?: return recipe(base(rm, orig))
         return recipe(base(rm, copy)).listener(object : com.bumptech.glide.request.RequestListener<Drawable> {
             override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?,
@@ -121,7 +127,7 @@ object LiveImages {
                 // solo el de la lista y el de la franja (antes también el del recuadro de arriba y el de los recientes:
                 // 4 tamaños × 86 canales al abrir); esos dos se sacan del disco de Glide al usarlos
                 rowLogo(rm, c, ch).priority(LOW).preload()
-                val k = "z" + c.dp(92) + ":" + (LogoMirror.of(ch.logo!!) ?: ch.logo) + (if (ch.logoFlat) "|f" else "")
+                val k = "z" + c.dp(92) + ":" + LogoMirror.model(ch.logo!!) + (if (ch.logoFlat) "|f" else "")
                 if (k !in marked) zapLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).preload()
             } else phoneLogo(rm, c, ch).priority(LOW).preload()
         }

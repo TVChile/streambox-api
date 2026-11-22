@@ -38,8 +38,32 @@ object WhiteLogos {
         val n = name(ch)
         mem.get(n)?.let { return it }
         val f = File(dir(ctx), n)
-        if (!f.exists()) return null
+        if (!f.exists()) return fromApk(ctx, ch) // 22-11: el que viene dentro de la APK (recién instalada)
         return BitmapFactory.decodeFile(f.path)?.also { mem.put(n, it) }
+    }
+
+    // El logo blanco que viene DENTRO de la APK (22-11, scripts/logos-apk.mjs: assets/logos/w/<id>_<versión>.png, con el
+    // mismo nombre que el guardado): se lee, se recorta y queda guardado en el equipo como si se hubiera bajado. Si en /tv
+    // se sube otro, cambia la versión, no está adentro y se baja como siempre. null si no viene
+    private fun fromApk(ctx: Context, ch: Api.Channel): Bitmap? {
+        val n = name(ch)
+        val bytes = runCatching { ctx.assets.open("logos/w/$n").use { it.readBytes() } }.getOrNull() ?: return null
+        return save(ctx, ch, bytes)
+    }
+
+    private fun save(ctx: Context, ch: Api.Channel, bytes: ByteArray): Bitmap? {
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        val t = trimTransparent(bmp)
+        val d = dir(ctx); val n = name(ch)
+        mem.put(n, t)
+        // Guardarlo en el disco (comprimir el PNG) nunca en el hilo de la pantalla
+        val write = Runnable {
+            val tmp = File(d, "$n.tmp")
+            runCatching { tmp.outputStream().use { t.compress(Bitmap.CompressFormat.PNG, 100, it) }; tmp.renameTo(File(d, n)) }
+            d.listFiles()?.forEach { if (it.name.startsWith("${ch.id}_") && it.name != n) { forget(it.name); it.delete() } }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) io.execute(write) else write.run()
+        return t
     }
 
     // Lo baja (una vez), lo recorta y lo guarda; borra versiones viejas del mismo canal. Corre en el hilo de fondo.
@@ -50,14 +74,7 @@ object WhiteLogos {
             val c = URL(url).openConnection() as HttpURLConnection
             c.connectTimeout = 10000; c.readTimeout = 15000
             val bytes = try { if (c.responseCode != 200) return null; c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-            val t = trimTransparent(bmp)
-            val d = dir(ctx); val n = name(ch)
-            val tmp = File(d, "$n.tmp")
-            tmp.outputStream().use { t.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            tmp.renameTo(File(d, n))
-            d.listFiles()?.forEach { if (it.name.startsWith("${ch.id}_") && it.name != n) { forget(it.name); it.delete() } }
-            mem.put(n, t); t
+            save(ctx, ch, bytes)
         } catch (e: Exception) { null }
     }
 

@@ -15,7 +15,23 @@ object LogoMirror {
     private var prefs: android.content.SharedPreferences? = null
     private val missing = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
+    // Logos que vienen DENTRO de la APK (22-11, scripts/logos-apk.mjs: assets/logos/l/<huella>): la primera vez, recién
+    // instalada la app, salen del equipo sin bajar nada. Un logo cambiado en /tv tiene otra dirección (otra huella) y se
+    // baja como siempre. La lista de los que vienen se lee una vez al abrir (los nombres, sin abrir ninguno)
+    @Volatile private var bundled: Set<String> = emptySet()
+
+    /** El logo de adentro de la APK para esta dirección (para Glide), o null si no viene. */
+    fun asset(url: String): String? {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return null
+        val h = hash(url)
+        return if (h in bundled) "file:///android_asset/logos/l/$h" else null
+    }
+
+    /** Lo que se usa para este logo (para las marcas de «ya guardado»): el de adentro, la copia o la original. */
+    fun model(url: String): String = asset(url) ?: of(url) ?: url
+
     fun init(c: Context) {
+        if (bundled.isEmpty()) bundled = runCatching { c.assets.list("logos/l")?.toHashSet() }.getOrNull() ?: emptySet()
         if (prefs != null) return
         val p = c.applicationContext.getSharedPreferences("logomirror", Context.MODE_PRIVATE)
         // 1.9.234: hasta la 1.9.233 un corte de red al abrir anotaba copias que SÍ existen (revisadas: están las 83);
