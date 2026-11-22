@@ -115,7 +115,7 @@ object PauseScreen {
         col.translationX = -dp(20).toFloat()
         col.animate().translationX(0f).setDuration(500).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         root.addView(frame, ViewGroup.LayoutParams(-1, -1))
-        frame.alpha = 0f; frame.animate().alpha(1f).setDuration(600).start()
+        frame.alpha = 0f; frame.animate().alpha(1f).setDuration(600).withLayer().start()
         return frame
     }
 }

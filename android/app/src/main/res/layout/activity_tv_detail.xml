@@ -6,8 +6,13 @@
         asoman las tarjetas de lo que sigue (episodios o «También te puede gustar»);
      2) al bajar, la portada se va y quedan las temporadas y los episodios (o las sugerencias) enteros. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/detailRoot" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_bg">
+    android:id="@+id/detailRoot" android:layout_width="match_parent" android:layout_height="match_parent">
 
+    <!-- 1.9.273 (optimización extrema): fondo + sus dos degradados en UN bloque que la tarjeta gráfica compone una vez
+         (capa, DetailActivity) y después pega en cada cuadro: 1 capa de pantalla completa en vez de 3. Se rehace solo
+         cuando cambia el fondo -->
+    <!-- El negro de la ficha va aquí (antes en la raíz: una pasada de pantalla completa menos) -->
+    <FrameLayout android:id="@+id/backLayer" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_bg">
     <ImageView android:id="@+id/backdrop" android:layout_width="match_parent" android:layout_height="match_parent"
         android:layout_marginStart="0dp" android:scaleType="centerCrop" android:contentDescription="@null"/>
     <!-- Oscurecido solo a la izquierda (ancho puesto en código) y abajo -->
@@ -15,6 +20,7 @@
         android:layout_marginStart="0dp" android:background="@drawable/pm_scrim_left_detail"/>
     <View android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginStart="0dp"
         android:background="@drawable/pm_scrim_bottom_detail"/>
+    </FrameLayout>
     <!-- Se oscurece el fondo al pasar a los episodios -->
     <View android:id="@+id/dim" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_marginStart="0dp"
         android:background="#000000" android:alpha="0"/>

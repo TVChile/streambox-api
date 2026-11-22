@@ -88,7 +88,7 @@ class LiveActivity : FragmentActivity() {
         // abiertos, la franja de arriba es parte de ellos y se va junto con la fila (hideOverlay), nunca sola
         if (overlay) return@Runnable
         if (z.visibility != View.VISIBLE) return@Runnable
-        z.animate().alpha(0f).translationY(dp(28).toFloat()).scaleX(0.985f).scaleY(0.985f).setDuration(260)
+        z.animate().alpha(0f).translationY(dp(28).toFloat()).scaleX(0.985f).scaleY(0.985f).setDuration(260).withLayer()
             .setInterpolator(android.view.animation.AccelerateInterpolator(1.6f))
             .withEndAction { z.visibility = View.GONE }.start()
     }
@@ -1263,8 +1263,10 @@ class LiveActivity : FragmentActivity() {
         if (loadPulse?.isRunning == true) return
         val box = findViewById<View>(R.id.loadPulse)
         val front = listOf(findViewById<View>(R.id.loadLogo), findViewById<View>(R.id.loadName))
-        // Capa propia en la GPU: el latido solo cambia transparencia y tamaño, el logo no se vuelve a dibujar
-        front.forEach { it.setLayerType(View.LAYER_TYPE_HARDWARE, null) }
+        // Capa propia en la GPU solo para el nombre (quieto: el latido solo cambia transparencia y tamaño). El logo NO
+        // (1.9.273): la luz que lo cruza cambia su dibujo en cada cuadro y con capa se rehacía la capa entera y además se
+        // pegaba encima (trabajo doble); sin capa, su transparencia se aplica directo al dibujarlo
+        findViewById<View>(R.id.loadName).setLayerType(View.LAYER_TYPE_HARDWARE, null)
         val sheen = findViewById<SheenImageView>(R.id.loadLogo)
         loadPulse = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 2600; repeatCount = android.animation.ValueAnimator.INFINITE
@@ -1345,7 +1347,7 @@ class LiveActivity : FragmentActivity() {
         if (zapAfterLoad) { zapAfterLoad = false; if (!failed && guide.visibility != View.VISIBLE && !overlay) showZap() }
         if (loadCard.visibility != View.VISIBLE) return
         loadCard.animate().cancel()
-        loadCard.animate().alpha(0f).setDuration(250).withEndAction { if (loadFor == null) { loadCard.visibility = View.GONE; stopLoadPulse() } }.start()
+        loadCard.animate().alpha(0f).setDuration(250).withLayer().withEndAction { if (loadFor == null) { loadCard.visibility = View.GONE; stopLoadPulse() } }.start()
     }
 
     // Repinta las filas visibles (barritas en el canal que suena) sin rearmar la lista (no pierde el foco)
@@ -1621,7 +1623,7 @@ class LiveActivity : FragmentActivity() {
             if (box.visibility != View.VISIBLE) { box.alpha = 0f; box.translationY = dp(28).toFloat(); box.scaleX = 0.985f; box.scaleY = 0.985f }
             box.visibility = View.VISIBLE
             box.animate().cancel()
-            box.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(380)
+            box.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(380).withLayer()
                 .setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).withEndAction(null).start()
         }
         ui.removeCallbacks(hideZap); if (autoHide && !overlay) ui.postDelayed(hideZap, 8000) // dura más (pedido del usuario)
@@ -1658,11 +1660,13 @@ class LiveActivity : FragmentActivity() {
         // Entrada (1.9.42: más rápida, ~0,3 s, pedido del usuario): la franja baja desde arriba, la fila sube desde abajo y las sombras suaves aparecen con un fundido
         val ease = android.view.animation.DecelerateInterpolator(2f)
         z.animate().cancel(); z.alpha = 0f; z.translationY = -dp(36).toFloat(); z.scaleX = 1f; z.scaleY = 1f
-        z.animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(ease).withEndAction(null).start()
+        z.animate().alpha(1f).translationY(0f).setDuration(300).withLayer().setInterpolator(ease).withEndAction(null).start()
         val rs = findViewById<View>(R.id.recentsScroll)
         rs.animate().cancel(); rs.alpha = 0f; rs.translationY = dp(48).toFloat(); rs.visibility = View.VISIBLE
-        rs.animate().alpha(1f).translationY(0f).setDuration(320).setInterpolator(ease).withEndAction(null).start()
+        rs.animate().alpha(1f).translationY(0f).setDuration(320).withLayer().setInterpolator(ease).withEndAction(null).start()
         for (id in intArrayOf(R.id.ovTopShade, R.id.ovBottomShade)) findViewById<View>(id).apply {
+            // Sombra de un solo degradado: el brillo se aplica directo al dibujarla, sin capa aparte (1.9.273)
+            if (android.os.Build.VERSION.SDK_INT >= 24) forceHasOverlappingRendering(false)
             animate().cancel(); alpha = 0f; visibility = View.VISIBLE; animate().alpha(1f).setDuration(300).withEndAction(null).start()
         }
         touchOverlay()
@@ -1681,11 +1685,11 @@ class LiveActivity : FragmentActivity() {
             animate().cancel(); animate().alpha(0f).setDuration(220).withEndAction { visibility = View.GONE }.start()
         }
         findViewById<View>(R.id.recentsScroll).apply {
-            animate().cancel(); animate().alpha(0f).translationY(dp(48).toFloat()).setDuration(220).setInterpolator(ease).withEndAction { visibility = View.GONE }.start()
+            animate().cancel(); animate().alpha(0f).translationY(dp(48).toFloat()).setDuration(220).withLayer().setInterpolator(ease).withEndAction { visibility = View.GONE }.start()
         }
         val z = findViewById<View>(R.id.zap)
         z.animate().cancel()
-        z.animate().alpha(0f).translationY(-dp(36).toFloat()).setDuration(200).setInterpolator(ease).withEndAction {
+        z.animate().alpha(0f).translationY(-dp(36).toFloat()).setDuration(200).withLayer().setInterpolator(ease).withEndAction {
             z.visibility = View.GONE; z.translationY = 0f
             z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(10) }
             if (!overlay) LiveClock.show(findViewById(R.id.liveClock), true)

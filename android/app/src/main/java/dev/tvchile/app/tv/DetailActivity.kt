@@ -64,6 +64,7 @@ class DetailActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_detail)
+        TvSidebar.composeLayer(findViewById(R.id.backLayer)) // 1.9.273: fondo + degradados compuestos una vez
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         // 1.9.221 (pedido del usuario con foto de Disney+): la ficha va SIN menú lateral, a pantalla completa; Atrás vuelve
         TvSidebar.fullscreen(this)
@@ -506,7 +507,7 @@ class DetailActivity : FragmentActivity() {
         skeleton = null
         sk.isFocusable = false
         sk.animate().alpha(0f).setDuration(200).withEndAction { (sk.parent as? ViewGroup)?.removeView(sk) }.start()
-        page1.alpha = 0f; page1.animate().alpha(1f).setDuration(250).start()
+        page1.alpha = 0f; page1.animate().alpha(1f).setDuration(250).withLayer().start()
     }
 
     // ---------- Pestañas (1.9.213) ----------
@@ -684,7 +685,7 @@ class DetailActivity : FragmentActivity() {
         show.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         if (to == 1) level2Target()?.requestFocus() else (tabView(tab) ?: actions.getChildAt(0))?.requestFocus()
         hide.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        page1.animate().translationY(if (to == 1) -root.height * 0.22f else 0f).alpha(if (to == 1) 0f else 1f).setDuration(SLIDE_MS).setInterpolator(EASE).start()
+        page1.animate().translationY(if (to == 1) -root.height * 0.22f else 0f).alpha(if (to == 1) 0f else 1f).setDuration(SLIDE_MS).withLayer().setInterpolator(EASE).start()
         // En el nivel 2, el bloque (temporadas + tarjetas) queda centrado en el alto de la pantalla
         val content = (0 until page2.childCount).sumOf { page2.getChildAt(it).height }
         val top = ((root.height - content) / 2).coerceAtLeast(dp(24)).toFloat()
@@ -692,10 +693,11 @@ class DetailActivity : FragmentActivity() {
             val h = (0 until page2.childCount).sumOf { page2.getChildAt(it).let { c -> if (c.visibility == View.GONE) 0 else c.height } }
             val t = ((root.height - h) / 2).coerceAtLeast(dp(24)).toFloat()
             page2.animate().translationY(if (level == 1) t else peekY()).setDuration(SLIDE_MS).setInterpolator(EASE).start()
-            page2.getChildAt(0).animate().alpha(if (level == 1) 1f else 0f).setDuration(SLIDE_MS).start()
-            strip.animate().alpha(if (level == 1) 1f else PEEK_ALPHA).setDuration(SLIDE_MS).start()
-            findViewById<View>(R.id.detailsPanel).animate().alpha(if (level == 1) 1f else PEEK_ALPHA).setDuration(SLIDE_MS).start()
+            page2.getChildAt(0).animate().alpha(if (level == 1) 1f else 0f).setDuration(SLIDE_MS).withLayer().start()
+            strip.animate().alpha(if (level == 1) 1f else PEEK_ALPHA).setDuration(SLIDE_MS).withLayer().start()
+            findViewById<View>(R.id.detailsPanel).animate().alpha(if (level == 1) 1f else PEEK_ALPHA).setDuration(SLIDE_MS).withLayer().start()
         }
+        findViewById<View>(R.id.dim).apply { if (android.os.Build.VERSION.SDK_INT >= 24) forceHasOverlappingRendering(false) } // un solo color: sin capa aparte (1.9.273)
         findViewById<View>(R.id.dim).animate().alpha(if (to == 1) 0.78f else 0f).setDuration(SLIDE_MS).start()
     }
 

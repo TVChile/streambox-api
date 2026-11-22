@@ -79,7 +79,7 @@ object ErrorScreen {
             gravity = Gravity.CENTER_VERTICAL or Gravity.START; marginStart = dp(if (a.resources.displayMetrics.widthPixels > dp(700)) 72 else 28)
         })
         root.addView(frame, ViewGroup.LayoutParams(-1, -1))
-        frame.alpha = 0f; frame.animate().alpha(1f).setDuration(250).start()
+        frame.alpha = 0f; frame.animate().alpha(1f).setDuration(250).withLayer().start()
         retryB.requestFocus()
         return frame
     }

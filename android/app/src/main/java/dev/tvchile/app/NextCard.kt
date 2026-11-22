@@ -85,7 +85,7 @@ class NextCard(private val a: Activity, root: ViewGroup) {
         setFill(0f)
         if (!shown) {
             view.alpha = 0f; view.translationY = dp(24f); view.visibility = View.VISIBLE
-            view.animate().alpha(1f).translationY(0f).setDuration(260).start()
+            view.animate().alpha(1f).translationY(0f).setDuration(260).withLayer().start()
         }
     }
 

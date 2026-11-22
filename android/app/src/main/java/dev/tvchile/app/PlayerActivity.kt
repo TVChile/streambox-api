@@ -2296,13 +2296,13 @@ class PlayerActivity : ComponentActivity() {
             if (controls.visibility != View.VISIBLE) {
                 controls.alpha = 0f
                 controls.visibility = View.VISIBLE
-                controls.animate().alpha(1f).setDuration(150).start()
+                controls.animate().alpha(1f).setDuration(150).withLayer().start()
                 playPause.requestFocus()
             }
             updateProgress()
             scheduleHide()
         } else if (controls.visibility == View.VISIBLE && panel.visibility != View.VISIBLE) {
-            controls.animate().alpha(0f).setDuration(200).withEndAction { controls.visibility = View.GONE }.start()
+            controls.animate().alpha(0f).setDuration(200).withLayer().withEndAction { controls.visibility = View.GONE }.start()
         }
     }
 
@@ -2474,7 +2474,7 @@ class PlayerActivity : ComponentActivity() {
         val root = findViewById<android.view.ViewGroup>(R.id.root)
         val v = root.findViewWithTag<View>("pauseScreen") ?: return false
         v.tag = null
-        v.animate().alpha(0f).setDuration(200).withEndAction { root.removeView(v) }.start()
+        v.animate().alpha(0f).setDuration(200).withLayer().withEndAction { root.removeView(v) }.start()
         return true
     }
 

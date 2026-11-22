@@ -104,6 +104,15 @@ object TvSidebar {
         return bar
     }
 
+    // 1.9.273 (optimización extrema): un bloque de varias capas de pantalla completa (fondo + degradados) que la tarjeta
+    // gráfica compone UNA vez en una imagen y después solo pega en cada cuadro (1 pasada en vez de 3 o 4 mientras se
+    // navega: lo más caro en una TV lenta). Se rehace solo cuando cambia algo adentro. Solo hasta Full HD (en una TV que
+    // dibuja la interfaz en 4K la imagen ocuparía ~33 MB): ahí sigue como antes
+    fun composeLayer(v: android.view.View) {
+        val dm = v.resources.displayMetrics
+        if (dm.widthPixels.toLong() * dm.heightPixels <= 2_300_000L) v.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+    }
+
     // La interfaz de TV siempre a pantalla completa (pedido del usuario, 1.9.44): sin barra de estado ni de navegación,
     // también en un celular en modo TV (deslizando desde el borde aparecen un momento y se vuelven a esconder)
     fun fullscreen(a: Activity) {

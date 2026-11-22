@@ -59,6 +59,7 @@ class TvActivity : FragmentActivity() {
             startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return
         }
         setContentView(R.layout.activity_tv)
+        TvSidebar.composeLayer(findViewById(R.id.tvHero)) // 1.9.273: portada (fondos, degradados y datos) compuesta una vez
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         // Pase de NetMirror listo de fondo para las películas (1.9.180: antes se sacaba al abrir En vivo)
         dev.tvchile.app.NetMirror.init(this); dev.tvchile.app.NetMirror.warmUp()
@@ -198,13 +199,13 @@ class TvActivity : FragmentActivity() {
 
     private fun hideInfo() {
         info.animate().cancel()
-        if (info.alpha > 0f) info.animate().alpha(0f).setDuration(120).start()
+        if (info.alpha > 0f) info.animate().alpha(0f).setDuration(120).withLayer().start()
     }
     private fun showInfo(id: String) {
         if (focusedId != id) return
         ui.removeCallbacks(revealLate)
         info.animate().cancel()
-        if (info.alpha < 1f) info.animate().alpha(1f).setDuration(220).start()
+        if (info.alpha < 1f) info.animate().alpha(1f).setDuration(220).withLayer().start()
     }
     private var revealLate = Runnable {}
 
