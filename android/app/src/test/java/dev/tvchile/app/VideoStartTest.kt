@@ -30,6 +30,8 @@ class VideoStartTest {
     private fun seg(name: String) = ByteArray(1000) { (name.hashCode() + it).toByte() }
 
     @Volatile private var delayMs = 0L
+    // Trozos cuya PRIMERA conexión se queda colgada 20 s (como videoapi.la, 1 de cada 5)
+    private val dripOnce: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
     private fun server(): Int {
         val srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -52,6 +54,7 @@ mid.m3u8
                         while ((rd.readLine() ?: "").isNotEmpty()) { }
                         asked += path
                         if (delayMs > 0) Thread.sleep(delayMs)
+                        if (dripOnce.remove(path)) Thread.sleep(20_000)
                         val b = when {
                             path == "master.m3u8" -> master.toByteArray()
                             path.endsWith(".m3u8") -> media(path.removeSuffix(".m3u8")).toByteArray()
@@ -158,5 +161,21 @@ mid.m3u8
         assertTrue("no quedaron los primeros trozos: $asked", VideoStart.fullyCached(ctx, base + "mid0.ts") && VideoStart.fullyCached(ctx, base + "es0.ts"))
         assertTrue("tardó $took ms (de a uno serían ≥ 2000)", took < 1800)
         assertFalse("bajó lo que el reproductor no usa: $asked", asked.any { it.startsWith("hi") || it.startsWith("en") || it == "mid1.ts" })
+    }
+
+    // 1.9.287: «Niña Viuda» (videoapi.la) tardó 19 s: el arranque en paralelo bajaba el primer trozo por UNA conexión y
+    // esa conexión se quedó colgada. Ahora va por partes con pedido de respaldo: la colgada se vuelve a pedir por otra
+    @Test fun arranqueConTrozoColgado() {
+        val port = server()
+        dripOnce += "mid0.ts"
+        val url = "http://127.0.0.1:$port/master.m3u8"
+        val base = "http://127.0.0.1:$port/"
+        val t0 = System.currentTimeMillis()
+        VideoStart.kickstart(ctx, url, emptyMap(), "ua", 0.0, "Spanish", 1080)
+        val until = t0 + 15_000
+        while (!VideoStart.fullyCached(ctx, base + "mid0.ts") && System.currentTimeMillis() < until) Thread.sleep(20)
+        val took = System.currentTimeMillis() - t0
+        assertTrue("no quedó el primer trozo: $asked", VideoStart.fullyCached(ctx, base + "mid0.ts"))
+        assertTrue("tardó $took ms esperando la conexión colgada", took < 8_000)
     }
 }

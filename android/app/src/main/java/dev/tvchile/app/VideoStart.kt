@@ -144,15 +144,23 @@ object VideoStart {
     // reproductor, si llega a algo que se está bajando aquí, lo espera y lo lee del disco (no lo pide dos veces).
     // Mismos pedidos que haría el reproductor (la misma calidad con que parte), solo que juntos. Nunca Nuve+, torrents,
     // DRM ni En vivo (los decide PlayerActivity). 0 peticiones a la API
-    private const val KICK_WAIT_MS = 10_000L
+    // 1.9.287: el reproductor espera lo que viene en camino como mucho 6 s (antes 10): con «Niña Viuda» (videoapi.la) esperó
+    // 10 s a una conexión que goteaba y recién ahí pidió el trozo él mismo (19 s hasta la imagen)
+    private const val KICK_WAIT_MS = 6_000L
     private val kick = ConcurrentHashMap<String, java.util.concurrent.CountDownLatch>()
     private val kickPool = java.util.concurrent.Executors.newFixedThreadPool(4) { r -> Thread(r, "arranque").apply { isDaemon = true } }
+    // 1.9.287: las partes de cada trozo (las baja ParallelHttpDataSource, con pedido de respaldo si una se cuelga)
+    private val kickParts = java.util.concurrent.Executors.newFixedThreadPool(6) { r -> Thread(r, "arranque-parte").apply { isDaemon = true } }
 
     fun kickstart(ctx: Context, url: String, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int) {
         if (!url.startsWith("http")) return
         val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers)
-        val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(http)
+        // 1.9.287: los trozos se bajan IGUAL que en el reproductor: por partes de 1 MB y, si una se queda goteando
+        // (videoapi.la: 1 de cada 5), se pide otra vez por otra conexión (ParallelHttpDataSource.hedged). Antes iban por
+        // UNA conexión sin respaldo y el reproductor quedaba esperando ese trozo lento. Las listas van por la conexión normal
+        val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(
+            androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, kickParts, HlsPrefetcher().apply { skip = { true } }, http.createDataSource()) })
         // Registra el pedido ANTES de lanzarlo (así el reproductor sabe que viene) y lo baja en otro hilo
         fun fetch(uri: String): java.util.concurrent.Future<*>? {
             if (fullyCached(ctx, uri) || kick.containsKey(uri)) return null
