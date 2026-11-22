@@ -48,7 +48,6 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
@@ -1154,7 +1153,7 @@ class PlayerActivity : ComponentActivity() {
         // Se pasó a otra fuente: el torrent anterior se borra (no sigue bajando de fondo)
         if (l.torrent == null) Thread { Torrent.release() }.start()
         val torrent = l.torrent
-        val http = DefaultHttpDataSource.Factory()
+        val http = OkDataSource.Factory()
             .setUserAgent(l.ua)
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(8000) // 1.9.172: un servidor caído ya no traba 15 s antes de pasar a otro
@@ -1172,6 +1171,13 @@ class PlayerActivity : ComponentActivity() {
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                         .build()
+                // 22-11: FFmpeg solo si el equipo no sabe decodificar ese sonido (FfmpegGate)
+                override fun buildAudioRenderers(context: android.content.Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+                    enableDecoderFallback: Boolean, audioSink: androidx.media3.exoplayer.audio.AudioSink, eventHandler: android.os.Handler,
+                    eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>) {
+                    super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
+                    FfmpegGate.wrap(out)
+                }
             })
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)

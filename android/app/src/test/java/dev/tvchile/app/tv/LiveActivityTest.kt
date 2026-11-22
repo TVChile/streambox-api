@@ -89,6 +89,8 @@ class LiveActivityTest {
             android.graphics.Bitmap.createBitmap(150, 84, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF0000FF.toInt()) }.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
         ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().putInt("loadSnapId", 7).commit()
+        waitOver.setBoolean(a, false) // durante la espera de 1 s se cumplen los 0,8 s: se vuelve a dejar «guía pendiente»
+        Epg::class.java.getDeclaredField("chans").apply { isAccessible = true }.set(Epg, emptyList<Any>())
         paint.invoke(a, ch)
         val c0 = color()
         org.junit.Assert.assertTrue("salió el fondo del canal antes que la guía", android.graphics.Color.blue(c0) > android.graphics.Color.red(c0))

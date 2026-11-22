@@ -29,7 +29,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import dev.tvchile.app.OkDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.ExoPlayer
@@ -414,7 +414,7 @@ class LiveActivity : FragmentActivity() {
     // otro canal, al cerrar la guía sin elegirlo o a los 60 s. Sin reserva (o si falló), todo es como antes.
     // Consumo (REGLA 1): 0 en el Worker/D1/cuentas. En la red de la casa, ~4 s de video por canal en que el foco se
     // detiene (las listas; a lo más un trozo si el canal no dice sus códecs en la lista). Mega: el mismo token que ya se sacaba al marcarlo.
-    private class Built(val p: ExoPlayer, val http: DefaultHttpDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl, val policy: LiveErrorPolicy, val gain: LiveGain) {
+    private class Built(val p: ExoPlayer, val http: OkDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl, val policy: LiveErrorPolicy, val gain: LiveGain) {
         var dec: String? = null    // decodificador de video abierto (LiveDecoder, 1.9.173)
         var hwTries = 0            // intentos de volver al de hardware en este canal
         var swCap = false          // ¿quedó en 720p/30 por no conseguir el de hardware? (solo mientras se ve este canal)
@@ -622,7 +622,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     private fun buildPlayer(): Built {
-        val http = DefaultHttpDataSource.Factory().setTransferListener(LiveRedirect.listener) // anota los saltos (1.9.163)
+        val http = OkDataSource.Factory().setTransferListener(LiveRedirect.listener) // anota los saltos (1.9.163)
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que

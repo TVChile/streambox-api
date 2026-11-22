@@ -10,6 +10,8 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.net.URL
+import java.util.concurrent.TimeUnit
+import dev.tvchile.app.Net
 
 // Cliente de la API para la app nativa de TV. Pide lo mismo que la web (/v1/home, /v1/catalogs, /v1/search, fichas),
 // así que no gasta nada nuevo: la API ya cachea todo (REGLA 1). La clave de la API es pública (viaja en el config.js
@@ -315,33 +317,52 @@ object Api {
     /** GET con huella (If-None-Match) para archivos de la web: 304 = no cambió (sin cuerpo). Lo usa la guía (1.9.234). */
     internal fun getRawCond(u: String, etag: String?): CondResult = getCond(u, etag, quick = false)
 
-    // GET con huella: 304 = sin cambios (sin cuerpo). Android pide y descomprime gzip solo.
-    private fun getCond(u: String, etag: String?, quick: Boolean): CondResult = via(u, if (quick) 13_000 else 40_000) { c ->
+    // GET con huella: 304 = sin cambios (sin cuerpo). OkHttp pide y descomprime gzip solo.
+    // 22-11 (optimización): por la conexión de siempre va DIRECTO a OkHttp (antes HttpURLConnection → OkUrlFactory →
+    // OkHttp, una capa intermedia que traducía cada pedido) y el texto se lee de una vez desde los bytes (antes letra por
+    // letra con un lector de caracteres). Mismo cliente (Net.client), mismos tiempos de espera. 0 peticiones nuevas
+    private fun getCond(u: String, etag: String?, quick: Boolean): CondResult {
+        val host = if (base.isNotEmpty() && u.startsWith(base)) runCatching { URL(base).host }.getOrNull() else null
+        val h3 = if (host != null) ApiNet.open(u, host, if (quick) 13_000 else 40_000) else null
+        if (h3 != null) {
+            try { return condOver(h3, u, etag, quick) } catch (e: java.io.IOException) {
+                if (e.message?.startsWith("HTTP ") == true) throw e
+                ApiNet.failed() // HTTP/3 falló por la red: se repite una vez por la de siempre
+            }
+        }
+        return okCond(u, etag, quick)
+    }
+
+    private val okQuick by lazy { Net.client.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build() }
+    private val okNormal by lazy { Net.client.newBuilder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build() }
+
+    private fun okCond(u: String, etag: String?, quick: Boolean): CondResult {
+        val rb = okhttp3.Request.Builder().url(u).header("Accept", "application/json")
+        if (etag != null) rb.header("If-None-Match", etag)
+        (if (quick) okQuick else okNormal).newCall(rb.build()).execute().use { r ->
+            val code = r.code()
+            noteColo(u, r.header("cf-ray"))
+            if (code == 304) return CondResult(304, "", etag)
+            val text = r.body()?.string() ?: ""
+            if (code !in 200..299) throw java.io.IOException("HTTP $code")
+            return CondResult(code, text, r.header("ETag"))
+        }
+    }
+
+    private fun condOver(c: HttpURLConnection, u: String, etag: String?, quick: Boolean): CondResult {
         c.connectTimeout = if (quick) 5000 else 15000
         c.readTimeout = if (quick) 8000 else 25000
         c.setRequestProperty("Accept", "application/json")
         if (etag != null) c.setRequestProperty("If-None-Match", etag)
         return try {
             val code = c.responseCode
-            noteColo(u, c)
+            noteColo(u, c.getHeaderField("cf-ray"))
             if (code == 304) return CondResult(304, "", etag)
-            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.use { String(it.readBytes(), Charsets.UTF_8) } ?: ""
             if (code !in 200..299) throw java.io.IOException("HTTP $code")
             CondResult(code, text, c.getHeaderField("ETag"))
         } finally {
             c.disconnect()
-        }
-    }
-
-    // La conexión: por HTTP/3 a la API si está encendido en modo prueba (ApiNet); si esa falla por la red, se repite una
-    // vez por la de siempre (un error HTTP de la API no se repite)
-    private inline fun <T> via(u: String, maxMs: Long, block: (HttpURLConnection) -> T): T {
-        val host = if (base.isNotEmpty() && u.startsWith(base)) runCatching { URL(base).host }.getOrNull() else null
-        val h3 = (if (host != null) ApiNet.open(u, host, maxMs) else null) ?: return block(URL(u).openConnection() as HttpURLConnection)
-        return try { block(h3) } catch (e: java.io.IOException) {
-            if (e.message?.startsWith("HTTP ") == true) throw e
-            ApiNet.failed()
-            block(URL(u).openConnection() as HttpURLConnection)
         }
     }
 
@@ -614,25 +635,12 @@ object Api {
     // («…-SCL») que ya trae toda respuesta: 0 peticiones
     @Volatile var apiColo: String? = null
     @Volatile var webColo: String? = null
-    private fun noteColo(u: String, c: HttpURLConnection) = runCatching {
-        val colo = c.getHeaderField("cf-ray")?.substringAfterLast('-', "")?.takeIf { it.length in 3..4 } ?: return@runCatching
+    private fun noteColo(u: String, ray: String?) = runCatching {
+        val colo = ray?.substringAfterLast('-', "")?.takeIf { it.length in 3..4 } ?: return@runCatching
         if (base.isNotEmpty() && u.startsWith(base)) apiColo = colo else webColo = colo
     }
 
-    private fun get(u: String): String = via(u, 40_000) { c ->
-        c.connectTimeout = 15000
-        c.readTimeout = 25000
-        c.setRequestProperty("Accept", "application/json")
-        return try {
-            val code = c.responseCode
-            noteColo(u, c)
-            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code !in 200..299) throw java.io.IOException("HTTP $code")
-            text
-        } finally {
-            c.disconnect()
-        }
-    }
+    private fun get(u: String): String = getCond(u, null, quick = false).text
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 }

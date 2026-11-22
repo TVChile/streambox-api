@@ -178,6 +178,15 @@ class LiveRenderersFactory(ctx: Context, val gain: LiveGain = LiveGain()) : Defa
             .setAudioProcessors(arrayOf(gain)) // volumen y barritas en una sola pasada (1.9.182)
             .setEnableFloatOutput(false)
             .build()
+
+    // 22-11: si igual se usa FFmpeg (equipo sin algún decodificador, o películas con volumen de canal), solo para el
+    // sonido que el equipo no sabe tocar
+    override fun buildAudioRenderers(context: Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
+        enableDecoderFallback: Boolean, audioSink: AudioSink, eventHandler: android.os.Handler,
+        eventListener: androidx.media3.exoplayer.audio.AudioRendererEventListener, out: java.util.ArrayList<androidx.media3.exoplayer.Renderer>) {
+        super.buildAudioRenderers(context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback, audioSink, eventHandler, eventListener, out)
+        dev.tvchile.app.FfmpegGate.wrap(out)
+    }
 }
 
 // Las 3 barritas azules de "sonando" (graves, medios, agudos): suben rápido con el golpe del sonido y bajan suave,

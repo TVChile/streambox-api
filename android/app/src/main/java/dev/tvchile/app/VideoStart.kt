@@ -10,7 +10,6 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -138,7 +137,7 @@ object VideoStart {
         // 1.9.206 (pedido del usuario 18-11: eligió «comienzo guardado con datos»): también con datos móviles (antes solo
         // con wifi o cable). Como mucho ~25 MB por título (con la calidad media de partida, ~3–6 MB)
         if (!url.startsWith("http")) return
-        val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
+        val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(6000).setReadTimeoutMs(10000).setDefaultRequestProperties(headers)
         val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(http)
         var budget = MAX_PER_TITLE

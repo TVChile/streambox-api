@@ -1,0 +1,218 @@
+package dev.tvchile.app
+
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSourceException
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.HttpDataSource.HttpDataSourceException
+import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+import androidx.media3.datasource.HttpUtil
+import androidx.media3.datasource.TransferListener
+import okhttp3.Call
+import okhttp3.MediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.io.InputStream
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+
+// 22-11 (optimización, pedido del usuario: «hazlo»): el reproductor le pide el video DIRECTO a OkHttp. Antes iba por
+// DefaultHttpDataSource → HttpURLConnection → OkUrlFactory → OkHttp: una capa intermedia de Android que traduce cada
+// pedido, copia las cabeceras dos veces y arma objetos de más en cada trozo (varios por segundo). Ahora es el mismo
+// cliente de siempre (Net.client: mismo DNS para sitios bloqueados, mismas conexiones guardadas para reusar), sin la
+// capa del medio. Se porta igual que DefaultHttpDataSource: mismas cabeceras, rango, saltos entre http y https,
+// 416 = «no queda nada», servidor que ignora el rango (salta lo que sobra) y los mismos errores para el reproductor.
+// 0 peticiones nuevas.
+@UnstableApi
+class OkDataSource private constructor(
+    private val client: OkHttpClient,
+    private val userAgent: String?,
+    private val defaults: HttpDataSource.RequestProperties,
+) : BaseDataSource(true), HttpDataSource {
+
+    /** Igual que DefaultHttpDataSource.Factory (mismos nombres), para cambiarlo sin tocar nada más. */
+    class Factory : HttpDataSource.Factory {
+        private val defaults = HttpDataSource.RequestProperties()
+        private var ua: String? = null
+        private var connectMs = 8000L
+        private var readMs = 8000L
+        private var listener: TransferListener? = null
+        @Volatile private var built: OkHttpClient? = null
+
+        fun setUserAgent(ua: String?) = apply { this.ua = ua }
+        fun setConnectTimeoutMs(ms: Int) = apply { connectMs = ms.toLong(); built = null }
+        fun setReadTimeoutMs(ms: Int) = apply { readMs = ms.toLong(); built = null }
+        fun setTransferListener(l: TransferListener?) = apply { listener = l }
+        // OkHttp sigue los saltos entre http y https siempre (como allowCrossProtocolRedirects = true)
+        @Suppress("UNUSED_PARAMETER") fun setAllowCrossProtocolRedirects(allow: Boolean) = this
+        override fun setDefaultRequestProperties(props: Map<String, String>) = apply { defaults.clearAndSet(props) }
+
+        // newBuilder comparte las conexiones guardadas y el DNS del cliente de la app: solo cambian los tiempos
+        private fun client(): OkHttpClient = built ?: Net.client.newBuilder()
+            .connectTimeout(connectMs, TimeUnit.MILLISECONDS).readTimeout(readMs, TimeUnit.MILLISECONDS)
+            .build().also { built = it }
+
+        override fun createDataSource(): OkDataSource =
+            OkDataSource(client(), ua, defaults).also { ds -> listener?.let { ds.addTransferListener(it) } }
+    }
+
+    private val props = HttpDataSource.RequestProperties()
+    private var spec: DataSpec? = null
+    private var response: Response? = null
+    private var call: Call? = null
+    private var stream: InputStream? = null
+    private var opened = false
+    private var toSkip = 0L
+    private var toRead = 0L
+    private var readSoFar = 0L
+
+    override fun getUri(): Uri? = response?.let { Uri.parse(it.request().url().toString()) } ?: spec?.uri
+    override fun getResponseCode(): Int = response?.code() ?: -1
+    override fun getResponseHeaders(): Map<String, List<String>> = response?.headers()?.toMultimap() ?: emptyMap()
+    override fun setRequestProperty(name: String, value: String) { props.set(name, value) }
+    override fun clearRequestProperty(name: String) { props.remove(name) }
+    override fun clearAllRequestProperties() { props.clear() }
+
+    override fun open(dataSpec: DataSpec): Long {
+        spec = dataSpec
+        readSoFar = 0; toSkip = 0
+        transferInitializing(dataSpec)
+        val req = buildRequest(dataSpec)
+        val resp: Response
+        try {
+            call = client.newCall(req)
+            resp = call!!.execute()
+        } catch (e: IOException) {
+            throw openError(e, dataSpec)
+        }
+        response = resp
+        val code = resp.code()
+        val body = resp.body()
+        if (code !in 200..299) {
+            if (code == 416) {
+                // Se pidió desde el final del archivo: no queda nada (no es un error), como DefaultHttpDataSource
+                val size = HttpUtil.getDocumentSize(resp.header("Content-Range"))
+                if (dataSpec.position == size) {
+                    closeQuietly()
+                    opened = true
+                    transferStarted(dataSpec)
+                    return if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else 0
+                }
+            }
+            val bytes = runCatching { body?.bytes() }.getOrNull() ?: ByteArray(0)
+            val headers = resp.headers().toMultimap()
+            closeQuietly()
+            val cause = if (code == 416) DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE) else null
+            throw InvalidResponseCodeException(code, resp.message(), cause, headers, dataSpec, bytes)
+        }
+        // El servidor ignoró el rango (respondió 200 entero): se salta lo que no se pidió
+        if (code == 200 && dataSpec.position != 0L) toSkip = dataSpec.position
+        val gzip = resp.header("Content-Encoding")?.equals("gzip", true) == true
+        toRead = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length
+        else if (gzip) C.LENGTH_UNSET.toLong()
+        else {
+            val len = HttpUtil.getContentLength(resp.header("Content-Length"), resp.header("Content-Range"))
+            if (len != C.LENGTH_UNSET.toLong()) len - toSkip else C.LENGTH_UNSET.toLong()
+        }
+        stream = body?.byteStream()
+        opened = true
+        transferStarted(dataSpec)
+        try {
+            skipFully(toSkip, dataSpec)
+        } catch (e: HttpDataSourceException) {
+            closeQuietly(); throw e
+        }
+        return toRead
+    }
+
+    private fun buildRequest(ds: DataSpec): Request {
+        val b = Request.Builder().url(ds.uri.toString())
+        for ((k, v) in defaults.snapshot) b.header(k, v)
+        for ((k, v) in props.snapshot) b.header(k, v)
+        for ((k, v) in ds.httpRequestHeaders) b.header(k, v)
+        HttpUtil.buildRangeRequestHeader(ds.position, ds.length)?.let { b.header("Range", it) }
+        userAgent?.let { b.header("User-Agent", it) }
+        // Sin gzip salvo que el reproductor lo permita (los trozos de video no se comprimen y el largo debe calzar)
+        if (!ds.isFlagSet(DataSpec.FLAG_ALLOW_GZIP)) b.header("Accept-Encoding", "identity")
+        val body = ds.httpBody
+        when {
+            body != null -> b.method(ds.httpMethodString, RequestBody.create(null as MediaType?, body))
+            ds.httpMethod == DataSpec.HTTP_METHOD_POST -> b.method("POST", RequestBody.create(null as MediaType?, ByteArray(0)))
+            else -> b.method(ds.httpMethodString, null)
+        }
+        return b.build()
+    }
+
+    private fun openError(e: IOException, ds: DataSpec): HttpDataSourceException {
+        val code = when (e) {
+            is SocketTimeoutException -> PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+            is UnknownHostException -> PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+            is InterruptedIOException -> PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+            else -> PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+        }
+        return HttpDataSourceException(e, ds, code, HttpDataSourceException.TYPE_OPEN)
+    }
+
+    private fun skipFully(n: Long, ds: DataSpec) {
+        if (n <= 0) return
+        val buf = ByteArray(16 * 1024)
+        var left = n
+        val s = stream ?: return
+        try {
+            while (left > 0) {
+                val r = s.read(buf, 0, minOf(left, buf.size.toLong()).toInt())
+                if (Thread.currentThread().isInterrupted) throw InterruptedIOException()
+                if (r == -1) throw HttpDataSourceException(ds, PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE, HttpDataSourceException.TYPE_OPEN)
+                left -= r
+                bytesTransferred(r)
+            }
+        } catch (e: IOException) {
+            if (e is HttpDataSourceException) throw e
+            throw HttpDataSourceException(e, ds, PlaybackException.ERROR_CODE_IO_UNSPECIFIED, HttpDataSourceException.TYPE_OPEN)
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        var len = length
+        if (toRead != C.LENGTH_UNSET.toLong()) {
+            val left = toRead - readSoFar
+            if (left == 0L) return C.RESULT_END_OF_INPUT
+            len = minOf(len.toLong(), left).toInt()
+        }
+        val s = stream ?: return C.RESULT_END_OF_INPUT
+        val r = try { s.read(buffer, offset, len) } catch (e: IOException) {
+            throw HttpDataSourceException.createForIOException(e, spec ?: DataSpec(Uri.EMPTY), HttpDataSourceException.TYPE_READ)
+        }
+        if (r == -1) return C.RESULT_END_OF_INPUT
+        readSoFar += r
+        bytesTransferred(r)
+        return r
+    }
+
+    override fun close() {
+        if (opened) {
+            opened = false
+            transferEnded()
+            closeQuietly()
+        } else closeQuietly()
+        response = null
+        spec = null
+    }
+
+    private fun closeQuietly() {
+        runCatching { stream?.close() }
+        runCatching { response?.body()?.close() }
+        stream = null
+        call = null
+    }
+}

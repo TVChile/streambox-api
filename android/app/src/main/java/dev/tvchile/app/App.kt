@@ -63,6 +63,7 @@ class App : Application() {
             // Imágenes con la mitad de memoria (1.9.152): RGB_565 en las que no tienen transparencia; Glide pasa solo a
             // ARGB_8888 en los logos con fondo transparente. Los fondos a pantalla completa piden ARGB (sin bandas)
             .setDefaultRequestOptions(com.bumptech.glide.request.RequestOptions().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)))
+        runCatching { OkGlide.install(Glide.get(this)) } // 22-11: imágenes directo por OkHttp (sin la capa de HttpURLConnection)
     }
 
     // Con la app atrás, se sueltan las imágenes guardadas en memoria (se vuelven a leer del equipo al volver) (1.9.174).

@@ -17,7 +17,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import dev.tvchile.app.OkDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.ExoPlayer
@@ -61,7 +61,7 @@ class PhoneLiveActivity : ComponentActivity() {
         return true
     }
     private var player: ExoPlayer? = null
-    private var http: DefaultHttpDataSource.Factory? = null
+    private var http: OkDataSource.Factory? = null
     // Mega (mega:<id>): el enlace con token lo saca el equipo (Mega.kt); si vence a mitad, se pide otro (3 cada 10 min)
     private var megaJob: Job? = null
     private val megaRetries = ArrayDeque<Long>()
@@ -140,7 +140,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private val gain = LiveGain() // volumen del canal (09-11)
     private var warmFor: Int? = null // canal que empezó con una sesión precargada (LiveWarm)
     private fun ensurePlayer(): ExoPlayer = player ?: run {
-        val http = DefaultHttpDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true).setTransferListener(dev.tvchile.app.tv.LiveRedirect.listener)
+        val http = OkDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true).setTransferListener(dev.tvchile.app.tv.LiveRedirect.listener)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))

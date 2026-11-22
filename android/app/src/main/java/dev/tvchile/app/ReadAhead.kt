@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSpec
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import java.net.URL
@@ -71,7 +70,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     private val wrote = ConcurrentHashMap<String, LongArray>()
     private var lastClean = 0L
 
-    private val http = DefaultHttpDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
+    private val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(8000).setReadTimeoutMs(15000).setDefaultRequestProperties(headers)
     // 1.9.201: los trozos HLS por partes con pedido de respaldo (ParallelHttpDataSource): un trozo que se queda
     // goteando (videoapi.la, 1 de cada 5) ya no frena el adelanto 10–25 s. Sin trozos por adelantado propios
