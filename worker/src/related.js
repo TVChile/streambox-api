@@ -96,7 +96,12 @@ async function build(c, type, id, data) {
   // 22-11, el usuario: «un título SIEMPRE tiene que tener sugerencias». Si TMDB no dio suficientes que estén en el
   // catálogo, se completa con lo más popular de sus mismos géneros (el buscador por tema, search_fts: 1–2 consultas)
   if (list.length < MIN_OUT) list = list.concat(await byGenre(c, type, id, data, list)).slice(0, MAX_OUT);
-  await c.cache.set(`related3:${type}:${id}`, list, REFRESH, FOREVER);
+  // 22-11 (el usuario: «¿por qué Moana no sugiere Moana 2? ¿y Moana live action?»: estaban en el catálogo, pero las
+  // sugerencias de Moana se armaron antes de que esas dos se pudieran ver y quedaron así). Se guardan TAMBIÉN todas las
+  // candidatas de TMDB (`cands`, en su orden: saga primero), aunque hoy no se puedan ver: al rearmar la ficha (cada 6 h)
+  // las que ya se pueden ver entran solas (`refreshRelated`, la misma 1 lectura de antes)
+  const all = [...byId.entries()].map(([k, t]) => ({ id: k, type, title: t.title, year: t.year || null, poster: t.poster || null }));
+  await c.cache.set(`related3:${type}:${id}`, { list, cands: all }, REFRESH, FOREVER);
   return list;
 }
 
@@ -104,7 +109,10 @@ async function build(c, type, id, data) {
 export async function savedRelated(c, type, id) {
   const e = await c.cache.get(`related3:${type}:${id}`).catch(() => null);
   if (!e) return null;
-  return { list: e.value || [], stale: Date.now() > e.fresh };
+  const v = e.value || [];
+  // Guardadas antes del 22-11: solo la lista (sin candidatas) → se rearman de fondo
+  if (Array.isArray(v)) return { list: v, cands: null, stale: true };
+  return { list: v.list || [], cands: v.cands || null, stale: Date.now() > e.fresh };
 }
 
 // GET /v1/<movies|series>/<id>/related: para la app cuando la ficha llegó sin `related` (ficha guardada de antes o
@@ -168,6 +176,26 @@ async function byGenre(c, type, id, data, have) {
     .catch(() => ({ results: [] }));
   const ok = new Set(results.map((r) => r.id));
   return found.filter((r) => ok.has(r.id)).map((r) => ({ id: r.id, type, title: r.title, year: r.year || null, poster: r.poster || null }));
+}
+
+// Al rearmar la ficha (cada 6 h): las candidatas de TMDB que hoy se pueden ver, en su orden (saga primero), y después lo
+// que completó por género; nunca las que no se pueden ver (REGLA 2). 1 lectura por clave (≤ 38 filas)
+export async function refreshRelated(c, type, rel) {
+  if (!rel?.cands) return playableOnly(c, type, rel?.list || []);
+  const inCands = new Set(rel.cands.map((x) => x.id));
+  const all = [...rel.cands, ...rel.list.filter((x) => !inCands.has(x.id))];
+  if (!all.length) return [];
+  const { results } = await c.db
+    .prepare(`SELECT id, title, year, poster FROM titles WHERE type = ? AND id IN (${all.map(() => '?').join(',')}) AND ok = 1`)
+    .bind(type, ...all.map((x) => x.id))
+    .all()
+    .catch(() => ({ results: null }));
+  if (!results) return rel.list;
+  const ok = new Map(results.map((r) => [r.id, r]));
+  return all.filter((x) => ok.has(x.id)).slice(0, MAX_OUT).map((x) => {
+    const r = ok.get(x.id);
+    return { id: x.id, type, title: x.title || r.title, year: x.year || r.year || null, poster: x.poster || r.poster || null };
+  });
 }
 
 // REGLA 2: al rearmar la ficha (cada 6 h) se quitan las que dejaron de poder verse. 1 lectura por clave (≤ 18 filas)

@@ -24,7 +24,8 @@ export async function warmOne(c, type, id) {
 
 async function missing(c, type, id) {
   const [meta, rel] = await Promise.all([c.cache.get(`meta:es5:${type}:${id}`).catch(() => null), c.cache.get(`related3:${type}:${id}`).catch(() => null)]);
-  return !meta || !rel;
+  // Sugerencias guardadas antes del 22-11 (solo la lista, sin las candidatas de TMDB): también se rearman
+  return !meta || !rel || Array.isArray(rel.value);
 }
 
 export async function warmStep(c, state, perRun = PER_RUN) {

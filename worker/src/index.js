@@ -26,7 +26,7 @@ import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
 import { gnulaReport, gnulaStatus } from './gnula.js';
 import { editImage, editsIndex, withEdit, withEdits } from './edits.js';
-import { relatedFor } from './related.js';
+import { relatedFor, savedRelated } from './related.js';
 import { warmOne, warmStep } from './warm.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
@@ -445,7 +445,12 @@ async function route(req, c) {
     // Sugerencias SIEMPRE listas en la ficha (22-11, el usuario: «esto lo debe tener ya listo la API, el esfuerzo de la app
     // debe ser nulo»). Casi siempre ya vienen (el cron las arma de antemano, related.js); si no, se arman aquí antes de
     // responder (una vez por título: ≤ 23 subpeticiones) y quedan guardadas
-    if (details && (details.related?.length || 0) < 12) details.related = await relatedFor(c, details.type, details.id, details.genres || []).catch(() => []);
+    // 22-11: las guardadas sin las candidatas de TMDB (antes de hoy) se rearman de fondo la primera vez que se pide la ficha
+    const relSaved = details ? await savedRelated(c, details.type, details.id).catch(() => null) : null;
+    if (details && ((details.related?.length || 0) < 12 || !relSaved?.cands)) {
+      const fresh = await relatedFor(c, details.type, details.id, details.genres || []).catch(() => []);
+      if (fresh.length >= (details.related?.length || 0)) details.related = fresh;
+    }
     if (details?.related?.length) details.related = await withEdits(c, details.related); // con nombre y póster cambiados
     return details ? json(details, 200, details.edited ? 60 : 3600) : fail(404, 'not_found', 'Título no encontrado');
   }
