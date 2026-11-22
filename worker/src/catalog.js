@@ -147,7 +147,7 @@ export const searchCatalogs = (pool) =>
 // Estado del índice en una sola lectura (sin el vocabulario, que es grande)
 export async function readState(db) {
   const { results } = await db
-    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover', 'crawl_targets', 'postershape', 'related')")
+    .prepare("SELECT key, value FROM state WHERE key IN ('finished_at', 'enrich', 'enrich_fail', 'search_at', 'harvest', 'discover', 'crawl_targets', 'postershape', 'warm')")
     .all();
   return Object.fromEntries(results.map((r) => [r.key, r.value]));
 }
@@ -628,13 +628,17 @@ export async function saveBackPick(c, type, id, u, force = false) {
   return true;
 }
 
+const FICHA_KEEP = 10 * 365 * 24 * 3600 * 1000;
 export function getDetails(c, type, id) {
   const build = isVideoapiId(id) ? () => videoapiDetails(c, type, id) : () => buildDetails(c, type, id);
   // es3: desde el 15-11 la ficha incluye backdrop sin texto/logo (pedido del usuario; antes venía de Cinemeta con
   // el logo de la película dibujado y chocaba con el logo que la app pone encima). Cambiar la clave regenera
   // las fichas una vez a medida que se abren; después, SWR cada 6 h.
   // es4 (18-11): + edad, estudio/canal, países, idioma, título original, creadores, estado (misma consulta a TMDB)
-  return c.cache.swr(`meta:es5:${type}:${id}`, c.cfg.metaTtl, build).then((d) => {
+  // 22-11 (el usuario: «demora harto en abrir una ficha»): la ficha guardada NO se borra (antes a los 7 días sin uso se
+  // armaba de nuevo mientras la app esperaba 1–10 s); se renueva de fondo cada 6 h al pedirla y el cron (warm.js)
+  // deja armadas de antemano las de todo el catálogo
+  return c.cache.swr(`meta:es5:${type}:${id}`, c.cfg.metaTtl, build, FICHA_KEEP).then((d) => {
     // Las fichas guardadas antes del 21-11: el logo se revisa una vez, de fondo (no esperan a rearmarse en 6 h)
     if (d && d.logo && d.logoPicked !== LOGO_V && c.ctx?.waitUntil && !logoBusy.has(id)) {
       logoBusy.add(id);

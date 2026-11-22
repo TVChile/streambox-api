@@ -26,7 +26,8 @@ import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
 import { gnulaReport, gnulaStatus } from './gnula.js';
 import { editImage, editsIndex, withEdit, withEdits } from './edits.js';
-import { relatedFor, relatedStep } from './related.js';
+import { relatedFor } from './related.js';
+import { warmOne, warmStep } from './warm.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -141,6 +142,12 @@ async function route(req, c) {
   if (path === '/v1/internal/verify-pass') {
     if (!c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     return json(await verifyStep(c));
+  }
+  // Una ficha armada de antemano (warm.js): la llama el cron, con el cupo de subpeticiones de esta invocación
+  if (path === '/v1/internal/warm') {
+    if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    const body = await req.json();
+    return json(await warmOne(c, body.type === 'series' ? 'series' : 'movie', String(body.id || '')));
   }
   // Un paso del índice a pedido (el mismo del cron): recorre catálogos y marca lo de Nuve+ (verify.js)
   if (path === '/v1/internal/crawl') {
@@ -580,6 +587,12 @@ export default {
     // esta vuelta (sus llamadas a sí mismo usan el cupo de subpeticiones de la invocación)
     const verified = result.pages ? { skipped: 'indexando' } : await verifyStep(c).catch((err) => ({ error: err.message }));
     if (!verified.skipped) console.log('[verificación]', JSON.stringify(verified));
+    // Fichas y sugerencias armadas de antemano (warm.js, 22-11): ≤ 4 llamadas a sí mismo (cada una con su cupo)
+    if (!result.pages) {
+      // con la verificación trabajando (hasta 25 llamadas a sí mismo; Cloudflare permite 32) solo 2
+      const warmed = await warmStep(c, state, verified.skipped ? 4 : 2).catch((err) => ({ error: err.message }));
+      if (!warmed.skipped) console.log('[fichas]', JSON.stringify(warmed));
+    }
     // Carátulas apaisadas o rotas → la oficial vertical (posters.js, 21-11): ≤ 15 subpeticiones a la CDN de imágenes
     if (!result.pages) {
       const shape = await posterShapeStep(c, state).catch((err) => ({ error: err.message }));
@@ -595,7 +608,6 @@ export default {
         ['[descubrimiento]', discoverStep, at('discover')],
         ['[enlaces fijos]', harvestStep, at('harvest')],
         ['[pósters]', posterStep, at('posters')],
-        ['[sugerencias]', relatedStep, at('related')], // related.js (22-11): fichas con sugerencias listas, ≤ 23 subpeticiones
       ].sort((a, b) => a[2] - b[2]);
       for (const [label, step] of steps) {
         const r = await step(c, state).catch((err) => ({ error: err.message }));
