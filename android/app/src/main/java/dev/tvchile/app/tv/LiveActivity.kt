@@ -1696,6 +1696,8 @@ class LiveActivity : FragmentActivity() {
         touchOverlay()
     }
 
+    private val clockBack = Runnable { if (!overlay) LiveClock.show(findViewById(R.id.liveClock), true) }
+
     private fun touchOverlay() { ui.removeCallbacks(hideOv); ui.postDelayed(hideOv, 8000) }
 
     private fun hideOverlay() {
@@ -1718,6 +1720,9 @@ class LiveActivity : FragmentActivity() {
             z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.BOTTOM; topMargin = 0; bottomMargin = dp(10) }
             if (!overlay) LiveClock.show(findViewById(R.id.liveClock), true)
         }.start()
+        // El fin de la animación no corre si otra la corta (cambiar de canal, abrir la guía o marcar un número en esos
+        // 0,2 s): el reloj quedaba escondido hasta volver a abrir la app. Se muestra igual al terminar el tiempo.
+        ui.removeCallbacks(clockBack); ui.postDelayed(clockBack, 230)
     }
 
     // Fila de abajo como la foto de referencia del usuario (1.9.41): "Guía de TV" primero y cada canal en un recuadro
@@ -2043,7 +2048,10 @@ class LiveActivity : FragmentActivity() {
         override fun run() {
             val c = java.util.Calendar.getInstance()
             val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
-            findViewById<TextView>(R.id.liveClock).text = StringBuilder(12).also { hm(it, h, m); it.append(' ').append(ampm(h)) }
+            findViewById<TextView>(R.id.liveClock).let {
+                it.text = StringBuilder(12).also { b -> hm(b, h, m); b.append(' ').append(ampm(h)) }
+                LiveClock.show(it, !overlay) // por si algo lo dejó escondido: a más tardar vuelve en el minuto siguiente
+            }
             // Cada minuto, con la guía abierta, el programa en curso cambia solo (sin navegar): refresca filas y hero
             if (Epg.ready) afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // programa nuevo: su imagen, lista antes de verla
             if (Epg.ready && guide.visibility == View.VISIBLE) {

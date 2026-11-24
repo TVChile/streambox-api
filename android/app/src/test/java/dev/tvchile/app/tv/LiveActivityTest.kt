@@ -325,6 +325,30 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 1.9.291 (el usuario: «a veces abre sin el reloj aunque esté activado»): al cerrar los recientes eligiendo «Guía de
+    // TV», la guía cortaba la animación de salida y el reloj (que volvía al final de ella) quedaba escondido
+    @Test fun relojVuelveTrasLosRecientes() {
+        val chans = (1..4).map { Api.Channel(it, "C$it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 1).putString("lastCh", Api.channelJson(chans[0])).commit()
+        LiveClock.setOn(ctx, true)
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, chans)
+        LiveActivity::class.java.getDeclaredField("loadFor").apply { isAccessible = true }.set(act, -1)
+        val clock = act.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.liveClock)
+        LiveActivity::class.java.getDeclaredMethod("showOverlay").apply { isAccessible = true }.invoke(act)
+        loop.idleFor(java.time.Duration.ofMillis(500))
+        org.junit.Assert.assertEquals(android.view.View.GONE, clock.visibility)
+        // OK sobre «Guía de TV» (la primera): se cierran los recientes y se abre la guía en el mismo momento
+        LiveActivity::class.java.getDeclaredMethod("activateRec").apply { isAccessible = true }.invoke(act)
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertEquals("el reloj quedó escondido", android.view.View.VISIBLE, clock.visibility)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     // 1.9.188: con En vivo atrás (una película encima), aunque algo intente abrir un canal, no suena; al volver, sí
     @Test fun noSuenaConLaPantallaAtras() {
         val a1 = Api.Channel(1, "A", "Nacionales", "https://example.com/a.m3u8", null)
