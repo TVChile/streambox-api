@@ -2048,10 +2048,7 @@ class LiveActivity : FragmentActivity() {
         override fun run() {
             val c = java.util.Calendar.getInstance()
             val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
-            findViewById<TextView>(R.id.liveClock).let {
-                it.text = StringBuilder(12).also { b -> hm(b, h, m); b.append(' ').append(ampm(h)) }
-                LiveClock.show(it, !overlay) // por si algo lo dejó escondido: a más tardar vuelve en el minuto siguiente
-            }
+            findViewById<TextView>(R.id.liveClock).text = StringBuilder(12).also { hm(it, h, m); it.append(' ').append(ampm(h)) }
             // Cada minuto, con la guía abierta, el programa en curso cambia solo (sin navegar): refresca filas y hero
             if (Epg.ready) afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // programa nuevo: su imagen, lista antes de verla
             if (Epg.ready && guide.visibility == View.VISIBLE) {
