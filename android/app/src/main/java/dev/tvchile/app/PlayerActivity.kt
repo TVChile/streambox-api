@@ -274,7 +274,8 @@ class PlayerActivity : ComponentActivity() {
     private val tapSeek = Runnable { tapTarget?.let { tapTarget = null; fastSeek(it) } }
 
     // Series: episodios desde el actual (temporada, episodio, nombre), en orden. Vacío en películas
-    private data class Ep(val season: Int, val episode: Int, val title: String, val overview: String = "", val thumb: String = "")
+    private data class Ep(val season: Int, val episode: Int, val title: String, val overview: String = "", val thumb: String = "",
+                          val rating: Double = 0.0) // nota de IMDb del capítulo (1.9.294, pantalla de pausa)
     private var episodes: List<Ep> = emptyList()
     private var nextDismissed = false // se cerró el aviso del siguiente (quiere ver los créditos)
     private var countdown = 0
@@ -362,7 +363,7 @@ class PlayerActivity : ComponentActivity() {
         Nuve.init(getSharedPreferences("nuvebad", MODE_PRIVATE)) // enlaces de Nuve+ que este equipo no puede mostrar
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         episodes = req.optJSONArray("episodes")?.let { a ->
-            (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { e -> Ep(e.optInt(0), e.optInt(1), e.optString(2), e.optString(3), e.optString(4)) } }
+            (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { e -> Ep(e.optInt(0), e.optInt(1), e.optString(2), e.optString(3), e.optString(4), e.optDouble(5, 0.0)) } }
         }.orEmpty()
         // Android cerró la app mientras estaba en otra: se sigue donde quedó, con el mismo servidor
         savedInstanceState?.let {
@@ -2487,7 +2488,12 @@ class PlayerActivity : ComponentActivity() {
                 req.optInt("year").takeIf { it > 0 }?.toString(),
                 (if (dur > 0) (dur / 60_000).toInt() else req.optInt("runtime")).takeIf { it > 0 }?.let { m -> if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min" },
                 left.takeIf { it >= 1 }?.let { "Quedan $it min" },
-            ).joinToString(" · ").ifEmpty { null }
+            ).joinToString(" · ").ifEmpty { null }.let { m ->
+                // 1.9.294 (pedido del usuario): la nota de IMDb del capítulo (o de la película) al final de la línea
+                val r = if (season > 0) epNow?.rating ?: 0.0 else req.optDouble("rating", 0.0)
+                val badge = dev.tvchile.app.tv.CatalogUi.imdb(r.takeIf { it > 0 }) ?: return@let m
+                if (m == null) badge else android.text.SpannableStringBuilder(m).append(" · ").append(badge)
+            }
             setControls(false)
             controls.visibility = View.GONE
             PauseScreen.show(this@PlayerActivity, root, PauseScreen.Info(logo, name, epLine, meta, overview))

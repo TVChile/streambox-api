@@ -63,7 +63,7 @@ object PlayLauncher {
         if (i >= 0) {
             val eps = JSONArray()
             // 1.9.211: con el resumen de cada episodio (los 60 primeros) para la pantalla de pausa
-            all.drop(i).take(300).forEachIndexed { k, it -> eps.put(JSONArray().put(it.season).put(it.episode).put(it.title).apply { if (k < 60) put(it.overview ?: "").put(epArt(it.thumbnail) ?: "") }) }
+            all.drop(i).take(300).forEachIndexed { k, it -> eps.put(JSONArray().put(it.season).put(it.episode).put(it.title).apply { if (k < 60) put(it.overview ?: "").put(epArt(it.thumbnail) ?: "").put(it.rating ?: 0.0) }) }
             req.put("episodes", eps)
         }
         launch(ctx, req)
@@ -114,6 +114,7 @@ object PlayLauncher {
         .put("overview", d.overview ?: "")
         .put("year", d.year ?: 0)
         .put("runtime", d.runtime ?: 0)
+        .put("rating", d.rating ?: 0.0) // nota de IMDb para la pantalla de pausa (1.9.294)
 
     // Imagen del capítulo para la pantalla completa de carga: la de TMDB viene en w300 (borrosa estirada) → w780
     private fun epArt(url: String?): String? = url?.takeIf { it.isNotBlank() }?.replace("/t/p/w300/", "/t/p/w780/")

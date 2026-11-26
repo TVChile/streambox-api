@@ -20,7 +20,7 @@ import android.widget.TextView
 // duración · cuánto queda. Cualquier tecla la quita (play/pausa u OK siguen el video).
 // 0 peticiones: el logo sale del caché de la ficha y el resumen viene en el pedido.
 object PauseScreen {
-    class Info(val logo: Bitmap?, val name: String, val episode: String?, val meta: String?, val overview: String? = null)
+    class Info(val logo: Bitmap?, val name: String, val episode: String?, val meta: CharSequence?, val overview: String? = null)
 
 
     /**
@@ -72,7 +72,7 @@ object PauseScreen {
                 intArrayOf(Color.argb(230, 0, 0, 0), Color.argb(140, 0, 0, 0), Color.argb(0, 0, 0, 0)))
         }, FrameLayout.LayoutParams((dm.widthPixels * 0.78f).toInt(), -1))
         val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
-        fun text(s: String, demo: Float, color: Int, bold: Boolean = false, lines: Int = 1, min: Float = minSp) = TextView(a).apply {
+        fun text(s: CharSequence, demo: Float, color: Int, bold: Boolean = false, lines: Int = 1, min: Float = minSp) = TextView(a).apply {
             text = s; textSize = maxOf(demo * u, min); setTextColor(color); maxLines = lines; ellipsize = android.text.TextUtils.TruncateAt.END
             includeFontPadding = false
             if (bold) setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL))
