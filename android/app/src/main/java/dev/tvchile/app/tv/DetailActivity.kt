@@ -778,7 +778,8 @@ class DetailActivity : FragmentActivity() {
             val e = list[position]
             h.num.text = e.episode.toString()
             h.title.text = e.title
-            h.overview.text = e.overview ?: ""
+            // 1.9.293 (pedido del usuario): la nota de IMDb del capítulo al comienzo de la sinopsis
+            h.overview.text = CatalogUi.imdb(e.rating)?.apply { if (!e.overview.isNullOrEmpty()) append("   ").append(e.overview) } ?: e.overview ?: ""
             h.thumb.loadFade(e.thumbnail)
             val on = e.episode == current
             h.track.visibility = if (on) View.VISIBLE else View.GONE

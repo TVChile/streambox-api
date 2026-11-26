@@ -16,7 +16,7 @@ import java.io.FileOutputStream
 // Si un archivo está dañado o es de otro formato, se lee como «no hay» (y se vuelve a pedir).
 internal object BinCache {
     private const val HOME_MAGIC = 0x484F4D31 // "HOM1"
-    private const val DET_MAGIC = 0x46494331 // "FIC1"
+    private const val DET_MAGIC = 0x46494332 // "FIC2" (1.9.293: con la nota de cada capítulo; las «FIC1» se vuelven a pedir)
     private const val LIVE_MAGIC = 0x4C495631 // "LIV1"
     private const val ITEMS_MAGIC = 0x49544D31 // "ITM1"
 
@@ -67,7 +67,7 @@ internal object BinCache {
         writeInt(d.seasons.size)
         for (se in d.seasons) {
             writeInt(se.number); writeInt(se.episodes.size)
-            for (e in se.episodes) { writeInt(e.season); writeInt(e.episode); s(e.title); s(e.overview); s(e.thumbnail) }
+            for (e in se.episodes) { writeInt(e.season); writeInt(e.episode); s(e.title); s(e.overview); s(e.thumbnail); writeDouble(e.rating ?: 0.0) }
         }
         list(d.directors); s(d.age); list(d.studio); list(d.countries); s(d.language); s(d.originalTitle); s(d.released)
         list(d.creators); s(d.status); writeInt(d.episodeCount ?: 0); list(d.backdrops); s(d.backPick)
@@ -85,7 +85,7 @@ internal object BinCache {
         val seasons = List(ns) {
             val number = readInt(); val ne = readInt()
             if (ne !in 0..100_000) throw java.io.IOException("dañado")
-            Api.Season(number, List(ne) { Api.Episode(readInt(), readInt(), s() ?: "", s(), s()) })
+            Api.Season(number, List(ne) { Api.Episode(readInt(), readInt(), s() ?: "", s(), s(), readDouble().takeIf { it > 0 }) })
         }
         val directors = list(); val age = s(); val studio = list(); val countries = list(); val language = s()
         val originalTitle = s(); val released = s(); val creators = list(); val status = s()

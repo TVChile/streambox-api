@@ -361,6 +361,12 @@ async function tmdbFind(c, type, id) {
 // Sin latino se queda el original en inglés de Cinemeta.
 const SUBTITLED = /subtitulad|\bv\.?o\.?s\.?e?\b/i;
 
+// Nota de IMDb de un capítulo («7.6» o 7.6) → número con un decimal, o null si no hay
+function epRating(r) {
+  const n = parseFloat(r);
+  return n > 0 && n <= 10 ? Math.round(n * 10) / 10 : null;
+}
+
 export function latinTrailer(videos) {
   const ok = (videos?.results || []).filter((v) => v.site === 'YouTube' && v.iso_639_1 === 'es' && v.iso_3166_1 !== 'ES' && /^(Trailer|Teaser)$/.test(v.type) && !SUBTITLED.test(v.name));
   ok.sort((a, b) => (b.type === 'Trailer') - (a.type === 'Trailer') || b.official - a.official);
@@ -557,6 +563,8 @@ async function buildDetails(c, type, id) {
         overview: t.overview || e.overview || e.description || null,
         thumbnail: e.thumbnail || v.thumbnail || (t.still_path ? `https://image.tmdb.org/t/p/w300${t.still_path}` : null),
         released: e.released || v.released || null,
+        // 26-11 (pedido del usuario): nota de IMDb del capítulo, la trae Cinemeta en la misma respuesta (0 subpeticiones)
+        rating: epRating(e.rating ?? v.rating),
       });
     }
     details.seasons = [...seasons.entries()]

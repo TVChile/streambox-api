@@ -20,28 +20,53 @@ object ContinueWatching {
         val type = if (path.contains("/series/")) "series" else "movie"
         val pos = posMs / 1000.0
         val dur = durMs / 1000.0
-        val list = load(ctx).filter { it.optString("id") != id }.toMutableList()
-        // Terminado (>93 %) o casi al empezar (<30 s): no queda en "Continuar viendo"
+        val all = load(ctx)
+        val before = all.firstOrNull { it.optString("id") == id }
+        val list = all.filter { it.optString("id") != id }.toMutableList()
+        // Terminado (>93 %) o casi al empezar (<30 s): una película no queda en "Continuar viendo"
         val done = dur > 0 && pos / dur > 0.93
         val tooEarly = pos < 30
-        if (!done && !tooEarly) {
-            list.add(0, JSONObject().apply {
-                put("id", id)
-                put("type", type)
-                put("title", req.optString("name").ifEmpty { req.optString("title") })
-                put("poster", req.optString("poster"))
-                put("backdrop", req.optString("backdrop"))
-                put("pos", pos)
-                put("dur", dur)
-                put("at", System.currentTimeMillis())
-                if (type == "series") {
-                    put("season", req.optInt("season"))
-                    put("episode", req.optInt("episode"))
-                    put("epTitle", req.optString("title"))
-                }
-            })
+        fun entry(season: Int, episode: Int, epTitle: String, p: Double, d: Double) = JSONObject().apply {
+            put("id", id)
+            put("type", type)
+            put("title", req.optString("name").ifEmpty { req.optString("title") })
+            put("poster", req.optString("poster"))
+            put("backdrop", req.optString("backdrop"))
+            put("pos", p)
+            put("dur", d)
+            put("at", System.currentTimeMillis())
+            if (type == "series") {
+                put("season", season)
+                put("episode", episode)
+                put("epTitle", epTitle)
+            }
+        }
+        if (type == "series") {
+            // 1.9.293 (pedido del usuario: «paso del capítulo 3 al 4, salgo y no se muestra en continuar viendo»):
+            // una serie ya empezada no se borra por haber visto poco del capítulo nuevo: queda en ESE capítulo;
+            // y un capítulo terminado deja la serie lista en el siguiente (si se sabe cuál es)
+            val s = req.optInt("season"); val e = req.optInt("episode")
+            if (done) {
+                nextEpisode(req, s, e)?.let { (ns, ne, nt) -> list.add(0, entry(ns, ne, nt, 0.0, 0.0)) }
+            } else if (!tooEarly || before != null) {
+                list.add(0, entry(s, e, req.optString("title"), pos, dur))
+            }
+        } else if (!done && !tooEarly) {
+            list.add(0, entry(0, 0, "", pos, dur))
         }
         save(ctx, list.take(MAX))
+    }
+
+    // El capítulo que sigue a (s, e), de la lista que trae el play ([temporada, episodio, nombre, …])
+    private fun nextEpisode(req: JSONObject, s: Int, e: Int): Triple<Int, Int, String>? {
+        val a = req.optJSONArray("episodes") ?: return null
+        val eps = (0 until a.length()).mapNotNull { a.optJSONArray(it) }
+        val i = eps.indexOfFirst { it.optInt(0) == s && it.optInt(1) == e }
+        if (i < 0) return null
+        val n = eps.getOrNull(i + 1) ?: return null
+        val show = req.optString("show").ifEmpty { req.optString("title").substringBefore(" · ") }
+        val name = n.optString(2)
+        return Triple(n.optInt(0), n.optInt(1), "$show · T${n.optInt(0)}:E${n.optInt(1)}" + if (name.isNotBlank()) " $name" else "")
     }
 
     // 1.9.277: leído UNA vez y recordado mientras no cambie (antes se convertía el texto entero en cada repintado del

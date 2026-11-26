@@ -112,6 +112,17 @@ object CatalogUi {
      * Línea de datos, corta (1.9.143): 2026   ·   2 h 37 min   ·   [IMDb] 6.9 (series: «5 temporadas»). El tipo y los
      * géneros van en otra línea ([tags]), así no queda una tira larga de datos.
      */
+    /** «[IMDb] 7.6» de un capítulo (1.9.293), la misma etiqueta amarilla de la ficha; null si no tiene nota */
+    fun imdb(rating: Double?): SpannableStringBuilder? {
+        rating ?: return null
+        val out = SpannableStringBuilder("IMDb")
+        out.setSpan(ImdbBadgeSpan(), 0, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val b = out.length; out.append("\u2009\u2009${"%.1f".format(rating)}")
+        out.setSpan(ForegroundColorSpan(0xFFFFFFFF.toInt()), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        out.setSpan(StyleSpan(Typeface.BOLD), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return out
+    }
+
     fun meta(type: String, year: Int?, d: Api.Details?, sep: String = "   ·   "): CharSequence {
         val out = SpannableStringBuilder()
         fun add(s: CharSequence) { if (out.isNotEmpty()) out.append(sep); out.append(s) }

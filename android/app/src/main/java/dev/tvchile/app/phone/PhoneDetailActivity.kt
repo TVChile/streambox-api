@@ -310,8 +310,12 @@ class PhoneDetailActivity : ComponentActivity() {
             val pos = c?.optDouble("pos", 0.0) ?: 0.0; val dur = c?.optDouble("dur", 0.0) ?: 0.0
             val on = c != null && dur > 0
             h.track.visibility = if (on) View.VISIBLE else View.GONE
-            h.sub.visibility = if (on) View.VISIBLE else View.GONE
-            if (on) { h.bar.pivotX = 0f; h.bar.scaleX = (pos / dur).toFloat().coerceIn(0.03f, 1f); h.sub.text = CatalogUi.remaining(pos, dur) ?: "Lo estabas viendo" }
+            if (on) { h.bar.pivotX = 0f; h.bar.scaleX = (pos / dur).toFloat().coerceIn(0.03f, 1f) }
+            // 1.9.293 (pedido del usuario): la nota de IMDb del capítulo, y si se estaba viendo, cuánto falta
+            val left = if (on) CatalogUi.remaining(pos, dur) ?: "Lo estabas viendo" else null
+            val sub = CatalogUi.imdb(e.rating)?.apply { left?.let { append("   ·   ").append(it) } } ?: left
+            h.sub.visibility = if (sub != null) View.VISIBLE else View.GONE
+            h.sub.text = sub ?: ""
             h.itemView.setOnClickListener { PlayLauncher.playEpisode(this@PhoneDetailActivity, detail, e.season, e.episode, if (on) pos else 0.0) }
         }
     }

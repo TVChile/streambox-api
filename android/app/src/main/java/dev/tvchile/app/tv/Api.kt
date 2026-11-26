@@ -69,7 +69,8 @@ object Api {
 
     // type: "movie" | "series" (para filtrar el inicio por Películas / Series sin pedir nada); id: el catálogo de la fila
     data class Row(val title: String, val items: List<Item>, val type: String = "", val id: String = "")
-    data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?)
+    data class Episode(val season: Int, val episode: Int, val title: String, val overview: String?, val thumbnail: String?,
+                       val rating: Double? = null) // nota de IMDb del capítulo (1.9.293)
     data class Season(val number: Int, val episodes: List<Episode>)
     data class Details(
         val id: String, val type: String, val title: String, val year: Int?,
@@ -618,7 +619,7 @@ object Api {
                 Season(s.optInt("number"), (0 until eps.length()).map { j ->
                     val e = eps.getJSONObject(j)
                     Episode(e.optInt("season"), e.optInt("episode"), e.optString("title"),
-                        text(e, "overview"), text(e, "thumbnail"))
+                        text(e, "overview"), text(e, "thumbnail"), e.optDouble("rating").takeIf { it > 0 })
                 })
             }
         } ?: emptyList()
