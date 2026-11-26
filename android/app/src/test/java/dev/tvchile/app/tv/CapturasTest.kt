@@ -313,6 +313,9 @@ class CapturasTest {
         val a = abrir(DetailActivity::class.java, ficha("series", "tt0903747"), 7)
         a.findViewById<android.view.ViewGroup>(dev.tvchile.app.R.id.actions).getChildAt(0).requestFocus()
         a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        esperar(1)
+        // desde la 1.9.213: el 1.er abajo va a las pestañas y el 2.º abre los episodios
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
         esperar(6)
         guardar(a, "tv-ficha-serie-episodios")
     }
@@ -321,6 +324,9 @@ class CapturasTest {
     @Test fun tvAngostoFichaSerieEpisodios() {
         val a = abrir(DetailActivity::class.java, ficha("series", "tt0903747"), 7)
         a.findViewById<android.view.ViewGroup>(dev.tvchile.app.R.id.actions).getChildAt(0).requestFocus()
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        esperar(1)
+        // desde la 1.9.213: el 1.er abajo va a las pestañas y el 2.º abre los episodios
         a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
         esperar(6)
         guardar(a, "tvmovil-ficha-serie-episodios")
