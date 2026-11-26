@@ -656,7 +656,17 @@ export function getDetails(c, type, id) {
         if (p) await applyLogo(c, type, id, p, 0);
       })().catch(() => {}).finally(() => logoBusy.delete(id)));
     }
+    // 26-11 (el usuario: «a mí no me aparece» la nota de los capítulos): una ficha de serie guardada antes de las notas
+    // de IMDb por capítulo se rearma UNA vez de fondo, sin esperar a que le toque renovarse (hasta 6 h). La app ve
+    // las notas al volver a abrirla. Mismo costo que la renovación de siempre, una sola vez por serie
+    const ep = d?.seasons?.[0]?.episodes?.[0];
+    if (type === 'series' && ep && !('rating' in ep) && c.ctx?.waitUntil && !ratingBusy.has(id)) {
+      ratingBusy.add(id);
+      c.ctx.waitUntil(build().then((nd) => nd && c.cache.set(`meta:es5:${type}:${id}`, nd, c.cfg.metaTtl, FICHA_KEEP))
+        .catch(() => {}).finally(() => ratingBusy.delete(id)));
+    }
     return d;
   }).catch(() => null);
 }
 const logoBusy = new Set();
+const ratingBusy = new Set();
