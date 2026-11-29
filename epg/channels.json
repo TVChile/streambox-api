@@ -17,7 +17,7 @@
     "zapping",
     "sim"
   ],
-  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario: Meganoticias (08-11) y La Red (09-11) con Zapping primero; (Mega 2 con mega.cl primero se probó el 09-11 y se deshizo: esa madrugada el canal iba atrasado respecto de TODAS las guías); Mega Tiempo (09-11) con Zapping primero.",
+  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario: Meganoticias (08-11) y La Red (09-11) con Zapping primero; (Mega 2 con mega.cl primero se probó el 09-11 y se deshizo: esa madrugada el canal iba atrasado respecto de TODAS las guías); Mega Tiempo (09-11) con Zapping primero. Mega (29-11, pedido del usuario con foto: pantallazo traía mal el domingo —«Detrás del Muro» 17:00 cuando mega.cl decía «Mega Humor» 17:45—): mega.cl primero; la madrugada de cada columna ya pasa al día siguiente (mega.js), lo que la había bajado de primera el 08-11.",
   "_doc_descriptions": "Descripciones fijas (pedido del usuario): a todo programa de cualquier canal cuyo título CONTENGA 'title' (sin importar mayúsculas ni tildes) se le pone siempre esta descripción, aunque una fuente traiga otra.",
   "descriptions": [
     {
@@ -28,7 +28,8 @@
   "primary": {
     "meganoticias": "zapping",
     "la-red": "zapping",
-    "megatiempo": "zapping"
+    "megatiempo": "zapping",
+    "mega": "mega"
   },
   "_doc_unify": "Ids distintos del MISMO canal en distintas fuentes: el de la izquierda pasa a ser el de la derecha (build.js), así las fuentes se complementan en un solo canal. El id viejo queda como tvg-id.",
   "unify": {
