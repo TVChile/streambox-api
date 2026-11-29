@@ -119,6 +119,26 @@ class LiveActivityTest {
         c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
     }
 
+    // 1.9.295 (pedido del usuario con el archivo): con el aviso de canal caído suena su audio; se corta al dejar la app
+    @Test fun canalCaidoConAudio() {
+        org.robolectric.shadows.ShadowMediaPlayer.setMediaInfoProvider { org.robolectric.shadows.ShadowMediaPlayer.MediaInfo(5000, 0) }
+        val ch = Api.Channel(9, "Nueve", "Nacionales", "https://example.com/9.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 9).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val a = c.get()
+        val field = LiveActivity::class.java.getDeclaredField("downSound").apply { isAccessible = true }
+        LiveActivity::class.java.getDeclaredMethod("showDown", Api.Channel::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, ch, false)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        val mp = field.get(a) as android.media.MediaPlayer?
+        org.junit.Assert.assertNotNull("sin audio del canal caído", mp)
+        org.junit.Assert.assertTrue("el audio no suena", mp!!.isPlaying)
+        c.pause().stop(); shadowOf(Looper.getMainLooper()).idle()
+        org.junit.Assert.assertNull("el audio sigue con la app atrás", field.get(a))
+        c.destroy(); shadowOf(Looper.getMainLooper()).idle()
+    }
+
     // 1.9.181 (pedido del usuario: «tarda en aparecer»): un canal sin respaldo cuyo servidor dice «no existe» (404)
     // muestra el aviso de canal caído enseguida, y uno cuyo servidor no contesta nunca, a los 20 s como máximo
     private fun caido(srv: (java.net.Socket) -> Unit): Long {

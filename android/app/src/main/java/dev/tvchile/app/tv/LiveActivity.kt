@@ -486,6 +486,7 @@ class LiveActivity : FragmentActivity() {
     private var previewFor: Int? = null
     private var previewSince = 0L
     private val DEAD_MS = 20_000L // un enlace normal que no se ve en este tiempo se da por caído (1.9.181)
+    private val DOWN_SOUND_EVERY_MS = 30_000L // el audio del canal caído se repite cada 30 s mientras siga el aviso (1.9.295)
     private val PREVIEW_DELAY_MS = 7000L // cuánto tiene que quedarse el foco en un canal para ver la vista previa
     private val previewRun = object : Runnable {
         override fun run() {
@@ -1203,6 +1204,7 @@ class LiveActivity : FragmentActivity() {
 
     private fun showLoadCard(ch: Api.Channel) {
         loadFor = ch.id
+        stopDownSound()
         findViewById<View>(R.id.loadErr).visibility = View.GONE; findViewById<View>(R.id.loadPulse).visibility = View.VISIBLE
         // La ruedita de «cargando la lista» no va encima del logo: el logo ya es la carga (1.9.157, pedido del usuario)
         loading.visibility = View.GONE
@@ -1329,8 +1331,29 @@ class LiveActivity : FragmentActivity() {
         ui.postDelayed({ if (stoppedAt == 0L && !isFinishing && playing === base) { showLoadCard(base); play(base, fresh = true) } }, 1500)
     }
 
+    // Audio del canal caído (1.9.295, pedido del usuario 29-11 con el archivo: «cuando un canal no funciona, aparte del
+    // mensaje "Señal temporalmente caída", debe tener ese audio»): res/raw/canal_caido.mp3 (5 s). Suena al salir el aviso
+    // y se repite cada 30 s mientras siga en pantalla; se corta al cambiar de canal, si el canal vuelve o al dejar la
+    // app. Sin internet no suena (ese aviso es otro). 0 peticiones (va dentro de la APK).
+    private var downSound: android.media.MediaPlayer? = null
+    private val downRepeat = Runnable { playDownSound() }
+    private fun playDownSound() {
+        if (stoppedAt > 0 || isFinishing) return
+        try {
+            val mp = downSound ?: android.media.MediaPlayer.create(this, R.raw.canal_caido)?.also { downSound = it } ?: return
+            mp.setOnCompletionListener { ui.removeCallbacks(downRepeat); ui.postDelayed(downRepeat, DOWN_SOUND_EVERY_MS) }
+            mp.seekTo(0); mp.start()
+        } catch (_: Exception) { stopDownSound() }
+    }
+    private fun stopDownSound() {
+        ui.removeCallbacks(downRepeat)
+        downSound?.let { try { it.release() } catch (_: Exception) {} }
+        downSound = null
+    }
+
     private fun showDown(ch: Api.Channel?, offline: Boolean = false) {
         ui.removeCallbacks(deadWatch)
+        stopDownSound()
         findViewById<TextView>(R.id.liveStatus).visibility = View.GONE
         val c = ch ?: return
         ui.removeCallbacks(loadFallback)
@@ -1347,6 +1370,7 @@ class LiveActivity : FragmentActivity() {
         findViewById<View>(R.id.loadErr).visibility = View.VISIBLE
         findViewById<TextView>(R.id.loadNum).apply { val n = all.indexOfFirst { it.id == c.id } + 1; if (n > 0) { text = n.toString(); visibility = View.VISIBLE } else visibility = View.GONE }
         loadCard.animate().cancel(); loadCard.alpha = 1f; loadCard.visibility = View.VISIBLE
+        if (!offline) playDownSound()
     }
 
     // La pantalla de carga sigue a la vista: vuelve a poner el logo y el fondo (por si llegaron después de mostrarla)
@@ -1360,6 +1384,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     private fun hideLoadCard(failed: Boolean = false) {
+        if (!failed) stopDownSound()
         ui.removeCallbacks(loadFallback)
         loadFor = null
         if (zapAfterLoad) { zapAfterLoad = false; if (!failed && guide.visibility != View.VISIBLE && !overlay) showZap() }
@@ -1932,6 +1957,7 @@ class LiveActivity : FragmentActivity() {
     private var stoppedAt = 0L
     override fun onStop() {
         stoppedAt = SystemClock.elapsedRealtime()
+        stopDownSound()
         stopNetWatch?.invoke(); stopNetWatch = null
         LiveBandwidth.save(this)
         LivePreheat.stop(); ui.removeCallbacks(monitorTick); ui.removeCallbacks(freezeWatch); dropPrev()
@@ -1956,6 +1982,7 @@ class LiveActivity : FragmentActivity() {
     }
     override fun onDestroy() {
         super.onDestroy()
+        stopDownSound()
         loadPulse?.cancel()
         ui.removeCallbacksAndMessages(null)
         dropStandby()
