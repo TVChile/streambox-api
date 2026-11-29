@@ -227,8 +227,12 @@ class LiveActivity : FragmentActivity() {
 
     private fun load() {
         lifecycleScope.launch {
+            // La lista guardada en el equipo, al instante (1.9.302, el usuario: «es estúpido que esté vacío y sin número
+            // después de la primera vez»): OK, los números y la franja funcionan antes de que responda la API
+            if (all.isEmpty()) Api.liveSaved(this@LiveActivity)?.let { saved -> all = saved; openAskedOverlay() }
             Api.ensureConfig(this@LiveActivity)
-            all = try { Api.live(this@LiveActivity) } catch (e: Exception) { emptyList() }
+            all = try { Api.live(this@LiveActivity) } catch (e: Exception) { all.ifEmpty { emptyList() } }
+            openAskedOverlay()
             // logos blancos: guardados en el equipo, se bajan solo si faltan. Al terminar, si la pantalla de carga sigue
             // sin logo (no estaba guardado o falló al abrir), se pone (1.9.177)
             WhiteLogos.preload(this@LiveActivity, all) { refreshLoadCard() }
@@ -1627,7 +1631,8 @@ class LiveActivity : FragmentActivity() {
         if (!overlay && (box.layoutParams as android.widget.FrameLayout.LayoutParams).gravity != Gravity.BOTTOM) zapToBottom()
         // 1.9.77 (diseño R1): número grande + logo con el nombre del canal debajo; AHORA (horario, programa, barra) y
         // A CONTINUACIÓN (programa, horario) en un solo bloque, con la imagen de fondo del canal al inicio
-        findViewById<TextView>(R.id.zapNum).text = typed ?: (all.indexOfFirst { it.id == ch.id } + 1).toString()
+        // Sin lista todavía (o un canal que no está en ella) no se muestra un «0» (1.9.302)
+        findViewById<TextView>(R.id.zapNum).text = typed ?: (all.indexOfFirst { it.id == ch.id } + 1).takeIf { it > 0 }?.toString().orEmpty()
         findViewById<TextView>(R.id.zapChName).text = if (typed != null) "" else ch.name
         val timeTop = findViewById<TextView>(R.id.zapTime); val timeBelow = findViewById<TextView>(R.id.zapTimeBelow)
         val progName = findViewById<TextView>(R.id.zapName)
@@ -1716,7 +1721,17 @@ class LiveActivity : FragmentActivity() {
         if (ed != null) ed.putString("recent", ids.joinToString(",")) else prefs.edit().putString("recent", ids.joinToString(",")).apply()
     }
 
+    // OK antes de que llegue la lista de canales (1.9.302, el usuario: «salía el número 0 y no aparecían los recientes»):
+    // la fila no se arma vacía; se abre sola apenas llega la lista, si fue hace menos de 5 s
+    private var overlayAskedAt = 0L
+    private fun openAskedOverlay() {
+        if (all.isEmpty() || overlayAskedAt == 0L) return
+        val asked = SystemClock.elapsedRealtime() - overlayAskedAt
+        overlayAskedAt = 0L
+        if (asked < 5000 && !overlay && guide.visibility != View.VISIBLE && !isFinishing) showOverlay()
+    }
     private fun showOverlay() {
+        if (all.isEmpty()) { overlayAskedAt = SystemClock.elapsedRealtime(); return }
         val cur = playing ?: return
         val ids = prefs.getString("recent", "").orEmpty().split(',').mapNotNull { it.toIntOrNull() }
         // El canal que suena no va en la fila (ya está en la franja de arriba; pedido del usuario)

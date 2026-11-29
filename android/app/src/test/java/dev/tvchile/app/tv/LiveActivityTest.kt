@@ -303,6 +303,8 @@ class LiveActivityTest {
         val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
         loop.idleFor(java.time.Duration.ofSeconds(1))
         LiveActivity::class.java.getDeclaredField("loadFor").apply { isAccessible = true }.set(act, -1) // el canal ya se ve
+        // con lista de canales (la guardada en el equipo; sin lista, desde la 1.9.302 OK no arma la fila vacía)
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, listOf(ch, Api.Channel(4, "Cuatro", "Nacionales", "https://example.com/4.m3u8", null)))
         LiveActivity::class.java.getDeclaredMethod("showOverlay").apply { isAccessible = true }.invoke(act)
         loop.idleFor(java.time.Duration.ofMillis(500))
         // Llega la lista de canales con los recientes abiertos (antes programaba esconder la franja a los 8 s)
@@ -792,5 +794,49 @@ class LiveActivityTest {
         assertFalse(ts.shown)
         assertFalse(act.isFinishing)
         c.pause().stop().destroy(); loop.idle()
+    }
+
+    // 1.9.302: OK antes de que llegue la lista de canales no arma la fila de recientes vacía (salía el número «0»)
+    @Test fun okAntesDeLaListaNoMuestraCero() {
+        val ch = Api.Channel(31, "Mega", "Nacionales", "https://example.com/m.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 31).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar() // la lista nunca llega (sin red)
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofMillis(300))
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+        act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveVideo).performClick()
+        loop.idleFor(java.time.Duration.ofMillis(500))
+        val overlay = LiveActivity::class.java.getDeclaredField("overlay").apply { isAccessible = true }.getBoolean(act)
+        assertFalse("abrió la fila vacía", overlay)
+        org.junit.Assert.assertNotEquals("0", act.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.zapNum).text.toString())
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    // 1.9.302: con la lista guardada en el equipo (cualquier apertura después de la primera), OK abre los recientes al
+    // instante con el número del canal, aunque la API no responda
+    @Test fun okConListaGuardadaAlInstante() {
+        val chs = (1..5).map { Api.Channel(40 + it, "Canal $it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+        BinCache.writeLive(java.io.File(ctx.filesDir, "live_cache.bin"), chs, "x|y")
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 43).putString("lastCh", Api.channelJson(chs[2])).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        for (i in 0 until 20) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20) }
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_CENTER))
+        loop.idleFor(java.time.Duration.ofMillis(500))
+        val overlay = LiveActivity::class.java.getDeclaredField("overlay").apply { isAccessible = true }.getBoolean(act)
+        org.junit.Assert.assertTrue("no abrió los recientes", overlay)
+        org.junit.Assert.assertEquals("3", act.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.zapNum).text.toString())
+        org.junit.Assert.assertTrue(act.findViewById<android.widget.LinearLayout>(dev.tvchile.app.R.id.recents).childCount > 1)
+        c.pause().stop().destroy(); loop.idle()
+        // que la lista guardada no quede para las demás pruebas
+        java.io.File(ctx.filesDir, "live_cache.bin").delete()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
     }
 }

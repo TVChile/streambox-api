@@ -298,6 +298,10 @@ object Api {
         return (tagged to list).also { liveMem = it; liveMemDir = bin.path }
     }
 
+    /** La lista de canales guardada en el equipo, sin ir a internet (null la primera vez). 1.9.302: En vivo la usa al
+     *  instante al abrir, así OK (recientes) y los números funcionan antes de que responda la API. */
+    suspend fun liveSaved(ctx: Context): List<Channel>? = withContext(Dispatchers.IO) { runCatching { liveLocal(ctx.applicationContext)?.second }.getOrNull()?.takeIf { it.isNotEmpty() } }
+
     suspend fun live(ctx: Context? = null): List<Channel> = withContext(Dispatchers.IO) {
         if (ctx == null) return@withContext parseLive(get(url("/v1/live")))
         val app = ctx.applicationContext
