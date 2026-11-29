@@ -235,7 +235,12 @@ async function tmdbEpisodes(ch, cache) {
   const list = [];
   try {
     for (let s = 1; s <= 40 && list.length < ch.total + 40; s++) {
-      const eps = await tmdbSeason(ch.tmdb, s);
+      // TMDB corta a ratos con 403 si se le pide seguido: pausa entre temporadas y hasta 6 intentos con espera creciente
+      let eps = null;
+      for (let k = 0; k < 6 && !eps; k++) {
+        if (k || s > 1) await new Promise((res) => setTimeout(res, k ? 8000 * k : 2500));
+        eps = await tmdbSeason(ch.tmdb, s).catch(() => null);
+      }
       if (!eps || !eps.length) break;
       list.push(...eps);
     }
