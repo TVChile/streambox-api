@@ -229,9 +229,11 @@ function bundled(ch) {
 }
 
 async function tmdbEpisodes(ch, cache) {
-  if (cache?.list?.length && Date.now() - cache.at < TMDB_WEEK) return cache.list;
+  // La lista guardada en el repositorio manda (29-11): TMDB no responde desde GitHub y la copia de la semana en el
+  // estado publicado podía quedar con datos viejos (descripciones cortadas a 200 letras)
   const saved = bundled(ch);
   if (saved?.length && !process.argv.includes('--tmdb')) return saved;
+  if (cache?.list?.length && Date.now() - cache.at < TMDB_WEEK) return cache.list;
   const list = [];
   try {
     for (let s = 1; s <= 40 && list.length < ch.total + 40; s++) {
