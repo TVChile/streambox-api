@@ -17,8 +17,11 @@ import { join } from 'node:path';
 const STATE = 'placeholders-state.json';
 const WEB_URL = 'https://tvchile.pages.dev';
 
-// Solo las imágenes que alojan fuentes con este tipo de relleno
-const CHECKED = /^https:\/\/raw\.githubusercontent\.com\/Puticastillo\/EPGCL\//;
+// 29-11 (pedido del usuario con foto: El Gourmet «Especial Día de muertos» mostraba el relleno de «zapping»; «esa imagen
+// no debe aparecer nunca»): se revisan las imágenes de TODAS las fuentes, no solo las de EPGCL. Cada imagen una sola vez
+// (queda en el estado); como mucho MAX_NEW nuevas por vuelta para no alargar la primera.
+const CHECKED = /^https?:\/\//;
+const MAX_NEW = 2500;
 
 function gray64(url) {
   return new Promise((ok) => {
@@ -57,7 +60,7 @@ export async function dropPlaceholders(grids, outDir) {
   if (!ok) { console.error('[epg] sin ffmpeg: no se revisan las imágenes de relleno'); return 0; }
   const state = await loadState(outDir); // url → 1 (relleno) | 0 (foto real)
   const urls = [...new Set(grids.flatMap((g) => Object.values(g).flat().map((p) => p.image)).filter((u) => u && CHECKED.test(u)))];
-  const todo = urls.filter((u) => !(u in state));
+  const todo = urls.filter((u) => !(u in state)).slice(0, MAX_NEW);
   let i = 0;
   await Promise.all(Array.from({ length: 6 }, async () => {
     while (i < todo.length) {
