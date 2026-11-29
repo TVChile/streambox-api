@@ -53,7 +53,10 @@ export const CHANNELS = [
   // lista no calza con TMDB ni con otra numeración pública: los nombres se aprenden de lo leído (cada 3 h uno más)
   // y lo que todavía no se leyó sale como «El Chavo del 8». Se supone que va en orden (n → n+1), como los otros.
   // id = el de la guía fija (fijo.js), que queda de respaldo si no hay lectura.
-  { id: 'chavo-del-8-24h', name: 'El Chavo del 8', total: 999, plain: true, crop: 'iw*0.45:ih*0.11:0:0',
+  // Nombres de los que vienen (29-11): la lista de TVMaze (300 capítulos en orden de emisión, en español) calza con
+  // la del canal corrida en un número fijo (el 258 del canal es el 285 de TVMaze: al canal le faltan 27); se alinea
+  // por el NOMBRE leído en el video, así un capítulo faltante más adelante se corrige solo en la vuelta siguiente.
+  { id: 'chavo-del-8-24h', name: 'El Chavo del 8', total: 273, maxRead: 300, plain: true, byPosition: true, crop: 'iw*0.45:ih*0.11:0:0', tvmaze: 24307,
     stream: 'https://stream-cdn-iad3.vaughnsoft.net/play/live_mega_chavo.flv' },
 ];
 
@@ -137,7 +140,7 @@ async function readChannel(ch) {
         try {
           await run('ffmpeg', ['-loglevel', 'error', '-y', '-i', frame, '-vf', vf, img], { timeout: 20_000 });
           const { stdout } = await run('tesseract', [img, 'stdout', '--psm', '6', '-l', 'spa'], { timeout: 30_000 });
-          const r = ch.plain ? parsePlain(stdout, ch.total) : parseOverlay(stdout, ch.total);
+          const r = ch.plain ? parsePlain(stdout, ch.maxRead || ch.total) : parseOverlay(stdout, ch.total);
           if (r) reads.push({ ...r, start: at - r.elapsed * 1000 });
         } catch { /* esa versión no se pudo leer */ }
       }
@@ -242,6 +245,19 @@ async function tmdbEpisodes(ch, cache) {
   return list;
 }
 
+// ---------- Capítulos desde TVMaze (API pública sin clave; 1 pedido por semana, lista guardada de respaldo) ----------
+const TVMAZE_SAVED = join(here, '../listas/chavo-tvmaze.json');
+async function tvmazeEpisodes(ch, cache) {
+  if (cache?.list?.length && Date.now() - cache.at < TMDB_WEEK) return cache.list;
+  try {
+    const r = await fetch(`https://api.tvmaze.com/shows/${ch.tvmaze}/episodes`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const list = (await r.json()).map((x) => ({ se: `${x.season}x${String(x.number).padStart(2, '0')}`, t: x.name || null, d: null, img: x.image?.original || null }));
+    if (list.length) return list;
+  } catch (e) { console.error(`[epg] Maratón ${ch.name}: TVMaze: ${e.message}`); }
+  try { return JSON.parse(readFileSync(TVMAZE_SAVED, 'utf8'))[ch.id] || cache?.list || null; } catch { return cache?.list || null; }
+}
+
 const seKey = (se) => { const m = /(\d+)\s*x\s*(\d+)/.exec(se || ''); return m ? `${Number(m[1])}x${Number(m[2])}` : null; };
 
 // posición → { se, t, d, img }
@@ -252,7 +268,15 @@ function metaFor(ch, st, eps) {
   let off = 0;
   const ref = st.anchor && st.se?.[st.anchor.p] ? st.anchor.p : Object.keys(st.se || {}).map(Number).pop();
   if (ref) { const i = eps.findIndex((e) => seKey(e.se) === seKey(st.se[ref])); if (i >= 0) off = i - (ref - 1); }
-  if (ch.byPosition) for (let p = 1; p <= ch.total; p++) { const e = eps[p - 1 + off]; if (e) meta[p] = e; }
+  else if (ch.plain && st.anchor && st.titles?.[st.anchor.p]) {
+    // Sin «temporada x capítulo» (Chavo): se alinea por el nombre leído del capítulo de AHORA
+    const i = eps.findIndex((e) => similar(e.t, st.titles[st.anchor.p]));
+    if (i >= 0) off = i - (st.anchor.p - 1);
+  }
+  // Chavo: la diferencia con TVMaze vale cerca de lo leído; tras dar la vuelta (273 → 1) es otra, así que ahí solo
+  // sale el nombre si ya se leyó alguna vez (lo leído manda, abajo)
+  const from = ch.plain ? st.anchor?.p || 1 : 1;
+  if (ch.byPosition) for (let p = from; p <= ch.total; p++) { const e = eps[p - 1 + off]; if (e) meta[p] = e; }
   // Lo leído en el video manda: si el nombre leído no calza con el de esa posición, se busca por nombre
   for (const [p, title] of Object.entries(st.titles || {})) {
     // Si el «temporada x capítulo» leído calza con la lista, manda la lista (el nombre leído puede venir con errores)
@@ -285,7 +309,7 @@ export function buildGrid(ch, st, meta, now = Date.now()) {
   for (let n = 0; t < end && n < 200; n++) {
     const s = local(t); const e = local(t + dur(p));
     const m = meta[p] || {};
-    const se = st.se?.[p] || m.se;
+    const se = ch.plain ? null : st.se?.[p] || m.se;
     const name = m.t || st.titles?.[p];
     const title = se && name ? `${se} · ${name}` : name || (se ? `${ch.name} ${se}` : ch.plain ? ch.name : `${ch.name} · capítulo ${p}`);
     (grid[s.day] ||= []).push({ start: s.hm, stop: e.hm, title, desc: m.d || null, image: m.img || null });
@@ -324,7 +348,7 @@ export async function fetchSource() {
     }
     // Capítulos: los de TMDB en latino (guardados 1 semana); si no se pudo, la ficha de la API
     const cache = state._tmdb?.[ch.id];
-    const tm = ch.tmdb ? await tmdbEpisodes(ch, cache) : null;
+    const tm = ch.tmdb ? await tmdbEpisodes(ch, cache) : ch.tvmaze ? await tvmazeEpisodes(ch, cache) : null;
     if (tm && tm !== cache?.list) ((state._tmdb ||= {})[ch.id] = { at: Date.now(), list: tm });
     const meta = ch.imdb || tm ? metaFor(ch, st, tm || await episodes(cfg, ch.imdb)) : {};
     const grid = buildGrid(ch, st, meta);
