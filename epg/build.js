@@ -178,14 +178,19 @@ export function mergeChannel(entries, gapFill = false) {
 // Descripciones fijas (channels.json 'descriptions', pedido del usuario 09-11): a todo programa cuyo título CONTENGA
 // el texto indicado (sin mayúsculas ni tildes; p. ej. «Lugares que hablan • Celebración») se le pone siempre esa
 // descripción, aunque la fuente traiga otra.
-export function applyDescriptions(rules, grid) {
-  const list = (rules || []).filter((r) => r?.title && r?.desc).map((r) => ({ key: norm(r.title), desc: r.desc }));
+// 29-11 (pedido del usuario: MasterChef de TVN con una foto mejor que el logo de Movistar): una regla también puede
+// traer 'image' (imagen fija) y 'channel' (solo en ese canal de la guía, por su id).
+export function applyDescriptions(rules, grid, channelId = null) {
+  const list = (rules || []).filter((r) => r?.title && (r?.desc || r?.image) && (!r.channel || r.channel === channelId))
+    .map((r) => ({ key: norm(r.title), desc: r.desc || null, image: r.image || null }));
   if (!list.length) return 0;
   let n = 0;
   for (const p of Object.values(grid).flat()) {
     const t = norm(p.title);
     const r = list.find((x) => t.includes(x.key));
-    if (r && p.desc !== r.desc) { p.desc = r.desc; n++; }
+    if (!r) continue;
+    if (r.desc && p.desc !== r.desc) { p.desc = r.desc; n++; }
+    if (r.image && p.image !== r.image) { p.image = r.image; n++; }
   }
   return n;
 }
@@ -309,7 +314,7 @@ export async function buildEpg() {
       grid[day] = withStops(ch.grid[day]);
       programs += grid[day].length;
     }
-    applyDescriptions(cfg.descriptions, grid);
+    applyDescriptions(cfg.descriptions, grid, id);
     const match = cfg.match[id] || {};
     // tvg-ids: los de channels.json o, si no hay, los de todas las fuentes del canal juntos (sin repetir)
     const tvgId = match.tvgId || [...new Set(entries.flatMap((e) => e.ch.tvgId || []))];
