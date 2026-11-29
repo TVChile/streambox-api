@@ -315,6 +315,14 @@ export async function buildEpg() {
       programs += grid[day].length;
     }
     applyDescriptions(cfg.descriptions, grid, id);
+    // Sin el círculo rojo 🔴 que algunas fuentes ponen en los títulos («🔴 SportsCenter»; pedido del usuario 29-11:
+    // «que la guía no muestre ese emoji, solo ese emoji»)
+    for (const p of Object.values(grid).flat()) {
+      if (p.title?.includes('\u{1F534}')) p.title = p.title.replace(/\s*\u{1F534}\uFE0F?\s*/gu, ' ').trim();
+      if (p.desc?.includes('\u{1F534}')) p.desc = p.desc.replace(/\s*\u{1F534}\uFE0F?\s*/gu, ' ').trim();
+      // y sin «En vivo ‖» delante de la descripción («En vivo ‖ SportsCenter es todo el deporte…», mismo pedido)
+      if (p.desc && /en vivo\s*(?:\u2016|\|\|)/i.test(p.desc)) p.desc = p.desc.replace(/\s*en vivo\s*(?:\u2016|\|\|)\s*/giu, ' ').trim() || null;
+    }
     const match = cfg.match[id] || {};
     // tvg-ids: los de channels.json o, si no hay, los de todas las fuentes del canal juntos (sin repetir)
     const tvgId = match.tvgId || [...new Set(entries.flatMap((e) => e.ch.tvgId || []))];
