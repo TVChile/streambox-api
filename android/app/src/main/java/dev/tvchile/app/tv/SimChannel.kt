@@ -15,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
  * así todos ven lo mismo sin que ningún servidor emita nada. El reproductor recibe el capítulo actual (desde ese segundo)
  * y los 2 siguientes en lista: pasa de uno a otro solo; al terminar la lista se vuelve a calcular.
  *
- * Consumo (REGLA 1): la grilla, 1 pedido a Pages cada 6 h por equipo (se guarda en el equipo); los capítulos con video
+ * Consumo (REGLA 1): la grilla, 1 pedido a Pages cada 1 h por equipo, solo mientras se ve el canal (se guarda en el equipo); los capítulos con video
  * directo (gumlet), 0 a la API; los de un bucket de Mi fuente (`play`), 1 pedido a la API por capítulo (enlace firmado,
  * guardado 12 h en memoria). 0 lecturas de D1 extra salvo ese play.
  */
@@ -28,7 +28,8 @@ object SimChannel {
     /** Qué poner: los videos desde el capítulo actual y desde qué milisegundo del primero. */
     class Plan(val urls: List<String>, val startMs: Long, val index: Int)
 
-    private const val REFRESH_MS = 6 * 3600_000L
+    // 1.9.299 (pedido del usuario): cada 1 h (antes 6 h), así un capítulo cambiado en la grilla llega pronto
+    private const val REFRESH_MS = 3600_000L
     private const val LINK_MS = 12 * 3600_000L
     private val mem = ConcurrentHashMap<String, Sched>()
     private val links = ConcurrentHashMap<String, Pair<String, Long>>() // play → (enlace firmado, cuándo)
@@ -58,7 +59,7 @@ object SimChannel {
     private suspend fun sched(ctx: Context, name: String): Sched? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         mem[name]?.takeIf { now - it.at < REFRESH_MS }?.let { return@withContext it }
-        // Del equipo (sale al instante); si tiene más de 6 h se vuelve a pedir y, si falla, sirve la guardada
+        // Del equipo (sale al instante); si tiene más de 1 h se vuelve a pedir y, si falla, sirve la guardada
         val f = file(ctx, name)
         val saved = if (f.exists()) runCatching { parse(f.readText(), f.lastModified()) }.getOrNull() else null
         if (saved != null && now - saved.at < REFRESH_MS) { mem[name] = saved; return@withContext saved }
