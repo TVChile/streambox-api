@@ -1,5 +1,5 @@
 // Fuente EPG: canales «maratón» 24/7 que muestran ARRIBA DEL VIDEO qué capítulo va (pedido del usuario 09-11):
-// Los Simpson y Futurama (de vaughnsoft.net). El video dice, p. ej., «[92/360] 5x11 Homero detective
+// Los Simpson y Futurama (de vaughnsoft.net) y, desde el 29-11, El Chavo del 8 (ver CHANNELS). El video dice, p. ej., «[92/360] 5x11 Homero detective
 // 00:16:58/00:21:56»: posición en la lista (que va EN ORDEN y sin pausas entre capítulos: comprobado el 09-11 con
 // dos lecturas, el 93 empezó justo cuando terminaba el 92), temporada x capítulo, nombre, cuánto lleva y cuánto dura.
 //
@@ -48,12 +48,19 @@ export const CHANNELS = [
     stream: 'https://stream-cdn-iad.vaughnsoft.net/play/live_simpson_maniahd193.flv' },
   { id: 'maraton-futurama', name: 'Futurama', total: 133, imdb: 'tt0149460', tmdb: 615, byPosition: true,
     stream: 'https://stream-cdn-iad.vaughnsoft.net/play/live_futurama_mania_.flv' },
+  // El Chavo del 8 (29-11, pedido del usuario: desde hace poco el canal también escribe el capítulo arriba, en otro
+  // formato: «258 Cartas para la Chilindrina» y debajo «00:13:47/00:22:34»; sin total ni temporada x capítulo). La
+  // lista no calza con TMDB ni con otra numeración pública: los nombres se aprenden de lo leído (cada 3 h uno más)
+  // y lo que todavía no se leyó sale como «El Chavo del 8». Se supone que va en orden (n → n+1), como los otros.
+  // id = el de la guía fija (fijo.js), que queda de respaldo si no hay lectura.
+  { id: 'chavo-del-8-24h', name: 'El Chavo del 8', total: 999, plain: true, crop: 'iw*0.45:ih*0.11:0:0',
+    stream: 'https://stream-cdn-iad3.vaughnsoft.net/play/live_mega_chavo.flv' },
 ];
 
 // ---------- Lectura del texto del video ----------
-const VARIANTS = [
-  'crop=iw*0.6:ih*0.10:0:0,scale=iw*3:-1,format=gray',
-  "crop=iw*0.6:ih*0.10:0:0,scale=iw*3:-1,format=gray,lutyuv=y='if(gt(val,200),0,255)'",
+const variants = (crop = 'iw*0.6:ih*0.10:0:0') => [
+  `crop=${crop},scale=iw*3:-1,format=gray`,
+  `crop=${crop},scale=iw*3:-1,format=gray,lutyuv=y='if(gt(val,200),0,255)'`,
 ];
 
 const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9ñ]+/g, ' ').trim();
@@ -66,6 +73,23 @@ export function similar(a, b) {
   if (!wx.size || !wy.size) return false;
   let both = 0; for (const w of wx) if (wy.has(w)) both++;
   return both / Math.max(wx.size, wy.size) >= 0.6;
+}
+
+// Formato del Chavo: «258 Cartas para la Chilindrina 00:13:47/00:22:34» → { p, se: null, title, elapsed, dur }
+export function parsePlain(text, total = 999) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  const mt = /(\d{2})\s*:\s*(\d{2})\s*\/\s*\d{2}\s*:\s*(\d{2})\s*:\s*(\d{2})/.exec(t);
+  if (!mt) return null;
+  const mp = /(?:^|\s)(\d{1,3})\s+([A-Za-zÁÉÍÓÚÑáéíóúñ¿¡«"][^]*)$/.exec(t.slice(0, mt.index).trim());
+  if (!mp) return null;
+  const p = Number(mp[1]);
+  const elapsed = Number(mt[1]) * 60 + Number(mt[2]);
+  const dur = Number(mt[3]) * 60 + Number(mt[4]);
+  if (!(p >= 1 && p <= total) || !(dur >= 10 * 60 && dur <= 45 * 60) || !(elapsed >= 0 && elapsed <= dur)) return null;
+  const words = mp[2].replace(/[|_—–=~<>{}\[\]]/g, ' ').split(' ').filter(Boolean);
+  while (words.length && !/[A-Za-zÁÉÍÓÚÑáéíóúñ]{2}/.test(words[words.length - 1])) words.pop();
+  const title = words.join(' ').trim();
+  return { p, se: null, title: title.length >= 3 ? title : null, elapsed, dur };
 }
 
 // Texto leído → { p, se, title, elapsed, dur } o null
@@ -108,12 +132,12 @@ async function readChannel(ch) {
           '-i', `${ch.stream}?`, '-frames:v', '1', frame], { timeout: 45_000 });
       } catch (e) { console.error(`[epg] Maratón ${ch.name}: no se pudo sacar la imagen ${i + 1} (${e.message.split('\n')[0]})`); continue; }
       const at = Date.now();
-      for (const [k, vf] of VARIANTS.entries()) {
+      for (const [k, vf] of variants(ch.crop).entries()) {
         const img = join(dir, `f${i}v${k}.png`);
         try {
           await run('ffmpeg', ['-loglevel', 'error', '-y', '-i', frame, '-vf', vf, img], { timeout: 20_000 });
           const { stdout } = await run('tesseract', [img, 'stdout', '--psm', '6', '-l', 'spa'], { timeout: 30_000 });
-          const r = parseOverlay(stdout, ch.total);
+          const r = ch.plain ? parsePlain(stdout, ch.total) : parseOverlay(stdout, ch.total);
           if (r) reads.push({ ...r, start: at - r.elapsed * 1000 });
         } catch { /* esa versión no se pudo leer */ }
       }
@@ -263,7 +287,7 @@ export function buildGrid(ch, st, meta, now = Date.now()) {
     const m = meta[p] || {};
     const se = st.se?.[p] || m.se;
     const name = m.t || st.titles?.[p];
-    const title = se && name ? `${se} · ${name}` : name || (se ? `${ch.name} ${se}` : `${ch.name} · capítulo ${p}`);
+    const title = se && name ? `${se} · ${name}` : name || (se ? `${ch.name} ${se}` : ch.plain ? ch.name : `${ch.name} · capítulo ${p}`);
     (grid[s.day] ||= []).push({ start: s.hm, stop: e.hm, title, desc: m.d || null, image: m.img || null });
     t += dur(p); p = next(p);
   }
@@ -302,7 +326,7 @@ export async function fetchSource() {
     const cache = state._tmdb?.[ch.id];
     const tm = ch.tmdb ? await tmdbEpisodes(ch, cache) : null;
     if (tm && tm !== cache?.list) ((state._tmdb ||= {})[ch.id] = { at: Date.now(), list: tm });
-    const meta = metaFor(ch, st, tm || await episodes(cfg, ch.imdb));
+    const meta = ch.imdb || tm ? metaFor(ch, st, tm || await episodes(cfg, ch.imdb)) : {};
     const grid = buildGrid(ch, st, meta);
     if (!grid) { console.error(`[epg] Maratón ${ch.name}: sin lectura reciente, sin guía`); continue; }
     out.push({ id: ch.id, name: ch.name, tz: TZ, source: id, grid, tvgId: [ch.id] });

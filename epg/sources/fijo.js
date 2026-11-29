@@ -1,7 +1,7 @@
 // Fuente EPG: guías FIJAS para canales 24/7 de los que no se puede saber qué capítulo va (pedido del usuario 09-11).
-// El canal del Chavo del 8 (vaughnsoft, «serie completa las 24 horas») no muestra ningún texto en el video ni en su
-// página: la guía dice solo el nombre, en bloques de 1 hora (así la barra de avance se mueve), sin descripción ni
-// imagen. Para agregar otro: una línea en FIJOS y su emparejamiento en channels.json (`match`).
+// El canal del Chavo del 8 (vaughnsoft, «serie completa las 24 horas») no mostraba ningún texto en el video: la guía
+// dice solo el nombre, en bloques de 1 hora (así la barra de avance se mueve), sin descripción ni imagen. Desde el
+// 29-11 el canal escribe el capítulo y lo lee maraton.js (va antes en 'sources'): esta guía queda solo de respaldo. Para agregar otro: una línea en FIJOS y su emparejamiento en channels.json (`match`).
 //
 // Consumo (REGLA 1): 0 descargas (se arma aquí mismo).
 

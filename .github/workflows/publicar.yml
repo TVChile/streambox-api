@@ -106,7 +106,7 @@ jobs:
         # deja solo las de wrangler.toml y borra, p. ej., SOURCE_KEYS si se puso como Variable en vez de Secret).
         run: npx wrangler deploy --keep-vars
 
-      # Guía de los canales «maratón» (Los Simpson, Futurama 24/7): se lee el capítulo escrito sobre el video
+      # Guía de los canales «maratón» (Los Simpson, Futurama, El Chavo del 8 24/7): se lee el capítulo escrito sobre el video
       # (epg/sources/maraton.js). ~30 s; si falla, la guía usa la última lectura guardada y se publica igual
       - name: Lector de texto para la guía (ffmpeg + Tesseract)
         if: steps.cambios.outputs.web
