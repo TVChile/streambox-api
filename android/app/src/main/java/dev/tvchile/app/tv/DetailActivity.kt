@@ -46,6 +46,8 @@ class DetailActivity : FragmentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
 
     private lateinit var detail: Api.Details
+    // 29-11 (pedido del usuario): la imagen de un capítulo que no tiene la suya = el fondo de la serie (el elegido)
+    private val epFallback: String? get() = CatalogUi.sized(BackPick.chosen(this, detail.id) ?: detail.backPick ?: CatalogUi.backdropOf(detail.id) ?: detail.backdrop)
     private lateinit var page1: ViewGroup
     private lateinit var page2: ViewGroup
     private lateinit var actions: LinearLayout
@@ -780,7 +782,7 @@ class DetailActivity : FragmentActivity() {
             h.title.text = e.title
             // 1.9.293 (pedido del usuario): la nota de IMDb del capítulo al comienzo de la sinopsis
             h.overview.text = CatalogUi.imdb(e.rating)?.apply { if (!e.overview.isNullOrEmpty()) append("   ").append(e.overview) } ?: e.overview ?: ""
-            h.thumb.loadFade(e.thumbnail)
+            h.thumb.loadFade(e.thumbnail, epFallback) // 29-11: sin foto del capítulo, el fondo de la serie
             val on = e.episode == current
             h.track.visibility = if (on) View.VISIBLE else View.GONE
             if (on) { h.bar.pivotX = 0f; h.bar.scaleX = progress.coerceIn(0.03f, 1f) }

@@ -32,6 +32,7 @@ object ContinueWatching {
             put("title", req.optString("name").ifEmpty { req.optString("title") })
             put("poster", req.optString("poster"))
             put("backdrop", req.optString("backdrop"))
+            req.optString("showBackdrop").takeIf { it.isNotEmpty() }?.let { put("showBackdrop", it) }
             put("pos", p)
             put("dur", d)
             put("at", System.currentTimeMillis())

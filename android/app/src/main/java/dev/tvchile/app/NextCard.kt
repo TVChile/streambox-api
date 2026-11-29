@@ -72,14 +72,14 @@ class NextCard(private val a: Activity, root: ViewGroup) {
     val creditsFocused get() = credits.isFocused
 
     /** Muestra la tarjeta con el capítulo siguiente. [w]: ancho de la imagen (el resto se ajusta). */
-    fun show(thumbUrl: String?, line: String) {
+    fun show(thumbUrl: String?, line: String, fallback: String? = null) {
         // La imagen tan ancha como los botones (o el 24 % de la pantalla, lo que sea mayor)
         setPlayText("Siguiente episodio")
         buttons.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val w = maxOf((a.window.decorView.width.takeIf { it > 0 } ?: a.resources.displayMetrics.widthPixels) * 0.24f, buttons.measuredWidth.toFloat())
         thumb.layoutParams = LinearLayout.LayoutParams(w.toInt(), (w * 9 / 16).toInt())
         title.maxWidth = w.toInt()
-        if (!thumbUrl.isNullOrEmpty()) { thumb.visibility = View.VISIBLE; Glide.with(a).load(thumbUrl).centerCrop().into(thumb) } else thumb.visibility = View.GONE
+        if (!thumbUrl.isNullOrEmpty()) { thumb.visibility = View.VISIBLE; Glide.with(a).load(thumbUrl).centerCrop().let { r -> fallback?.let { f -> r.error(Glide.with(a).load(f).centerCrop()) } ?: r }.into(thumb) } else thumb.visibility = View.GONE
         title.text = line
         setPlayText("Siguiente episodio")
         setFill(0f)

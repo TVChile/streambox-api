@@ -1981,6 +1981,9 @@ class PlayerActivity : ComponentActivity() {
     // 1.9.247: un logo que la API marcó oscuro se aclara (como en la ficha)
     private fun toneLogo(b: Bitmap): Bitmap = if (req.optBoolean("logoDark")) runCatching { dev.tvchile.app.tv.LogoTone.whiten(b) }.getOrDefault(b) else b
 
+    // 29-11 (pedido del usuario): si la imagen del capítulo no existe, el fondo de la serie
+    private fun showBack(): Bitmap? = req.optString("showBackdrop").takeIf { it.isNotEmpty() && it != req.optString("backdrop") }?.let { cachedBitmap(it, 1280) }
+
     private fun showArt() {
         val backdrop = req.optString("backdrop")
         val logo = req.optString("logo")
@@ -1988,7 +1991,7 @@ class PlayerActivity : ComponentActivity() {
         logoExpected = logo.isNotEmpty()
         if (backdrop.isNotEmpty()) artBg.visibility = View.VISIBLE
         lifecycleScope.launch {
-            val bg = async(Dispatchers.IO) { backdrop.takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 1280) } }
+            val bg = async(Dispatchers.IO) { backdrop.takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 1280) } ?: showBack() }
             val lg = async(Dispatchers.IO) { logo.takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 600) }?.let(::toneLogo) }
             bg.await()?.let { if (!loaded) artBg.setImageBitmap(it) }
             val lgb = lg.await()
@@ -2134,7 +2137,7 @@ class PlayerActivity : ComponentActivity() {
         val root = findViewById<android.view.ViewGroup>(R.id.root)
         root.findViewWithTag<View>("errorScreen")?.let { root.removeView(it) }
         lifecycleScope.launch {
-            val bg = async(Dispatchers.IO) { req.optString("backdrop").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 1280) } }
+            val bg = async(Dispatchers.IO) { req.optString("backdrop").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 1280) } ?: showBack() }
             val lg = async(Dispatchers.IO) { req.optString("logo").takeIf { it.isNotEmpty() }?.let { cachedBitmap(it, 600) }?.let(::toneLogo) }
             val b = bg.await(); val l = lg.await()
             if (isFinishing || isDestroyed || !failed) return@launch
@@ -2531,7 +2534,7 @@ class PlayerActivity : ComponentActivity() {
             val sameSeason = ep.season == req.optInt("season")
             val num = if (sameSeason) "E${ep.episode}" else "T${ep.season}:E${ep.episode}"
             nextCard.resetLabel()
-            nextCard.show(ep.thumb.ifEmpty { null }, if (ep.title.isNotBlank()) "$num · ${ep.title}" else "Episodio ${ep.episode}" + if (sameSeason) "" else " · Temporada ${ep.season}")
+            nextCard.show(ep.thumb.ifEmpty { null } ?: req.optString("showBackdrop").ifEmpty { null }, if (ep.title.isNotBlank()) "$num · ${ep.title}" else "Episodio ${ep.episode}" + if (sameSeason) "" else " · Temporada ${ep.season}", fallback = req.optString("showBackdrop").ifEmpty { null })
         }
         nextCard.setPlayText(text)
         if (controls.visibility != View.VISIBLE || !controls.hasFocus()) nextCard.focusPlay()

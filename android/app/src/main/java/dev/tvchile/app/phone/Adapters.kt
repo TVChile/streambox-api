@@ -48,7 +48,10 @@ class RowModel(val title: String, val cards: List<Card>, val heroes: List<Card>?
 fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
 /** Carga una imagen con un fundido corto (aparece suave en vez de "saltar"); sin dirección, deja la tarjeta vacía. */
-fun ImageView.loadFade(url: String?, alt: String? = null) {
+fun ImageView.loadFade(url0: String?, alt0: String? = null) {
+    // 29-11 (pedido del usuario): sin imagen propia (p. ej. un capítulo sin foto) se usa directo la de respaldo
+    val url = url0?.takeIf { it.isNotBlank() } ?: alt0?.takeIf { it.isNotBlank() }
+    val alt = alt0?.takeIf { it.isNotBlank() && it != url }
     // 1.9.234: también el póster ya achicado queda en el disco (DiskCacheStrategy.ALL): al abrir la app (memoria vacía) se lee
     // el chico ya recortado en vez de volver a decodificar y recortar el original en cada tarjeta
     if (url != null) Glide.with(context).load(url).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().transition(DrawableTransitionOptions.withCrossFade(180))
@@ -91,7 +94,7 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
             title.text = c.title
             sub.text = c.subtitle ?: ""; sub.visibility = if (c.subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE
             bar.pivotX = 0f; bar.scaleX = c.progress.coerceIn(0.03f, 1f)
-            cover.loadFade(c.image)
+            cover.loadFade(c.image, c.alt)
         }
     }
 }

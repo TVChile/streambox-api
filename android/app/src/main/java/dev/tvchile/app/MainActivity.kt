@@ -151,7 +151,11 @@ class MainActivity : ComponentActivity() {
             val left = CatalogUi.remaining(pos, dur)
             val sub = listOfNotNull(if (type == "series") "T${o.optInt("season")}:E${o.optInt("episode")}" else null, left).joinToString("  ·  ").ifEmpty { null }
             val img = o.optString("backdrop").ifEmpty { o.optString("poster") }.ifEmpty { null }
-            return Card(o.optString("id"), type, o.optString("title"), sub, img, true, if (dur > 0) (pos / dur).toFloat() else 0f)
+            // 29-11 (pedido del usuario con foto de «Pulentos»: la tarjeta salía negra): si la imagen del capítulo no
+            // existe, el fondo de la serie (el guardado al verla o, en las ya guardadas, el de Cinemeta)
+            val show = o.optString("showBackdrop").ifEmpty { null } ?: CatalogUi.backdropOf(o.optString("id"))
+            return Card(o.optString("id"), type, o.optString("title"), sub, img, true, if (dur > 0) (pos / dur).toFloat() else 0f,
+                alt = show?.takeIf { it != img } ?: o.optString("poster").ifEmpty { null }?.takeIf { it != img })
         }
     }
 }

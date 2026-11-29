@@ -57,6 +57,7 @@ object PlayLauncher {
             .put("season", season).put("episode", episode).put("show", d.title).put("start", startSec)
         // 1.9.226 (pedido del usuario): en una serie, la pantalla de carga usa la imagen DEL CAPÍTULO (la misma de su
         // tarjeta en la ficha, ya bajada); si el capítulo no tiene, queda el fondo de la serie
+        req.optString("backdrop").takeIf { it.isNotBlank() }?.let { req.put("showBackdrop", it) } // 29-11: respaldo si la del capítulo no existe
         epArt(ep?.thumbnail)?.takeIf { it.isNotBlank() }?.let { req.put("backdrop", it) }
         // Los episodios desde el actual (como la web): el reproductor pasa solo al siguiente
         val i = all.indexOfFirst { it.season == season && it.episode == episode }

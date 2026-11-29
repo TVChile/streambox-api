@@ -37,6 +37,8 @@ import org.json.JSONObject
 class PhoneDetailActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     private lateinit var detail: Api.Details
+    // 29-11 (pedido del usuario): la imagen de un capítulo que no tiene la suya = el fondo de la serie
+    private val epFallback: String? get() = CatalogUi.sized(detail.backPick ?: CatalogUi.backdropOf(detail.id) ?: detail.backdrop)
     private lateinit var header: View
     private lateinit var list: RecyclerView
     private val chips = ArrayList<TextView>()
@@ -304,7 +306,7 @@ class PhoneDetailActivity : ComponentActivity() {
             val e = eps[position - 1]
             h.title.text = "${e.episode}. ${e.title}"
             h.overview.text = e.overview ?: ""; h.overview.visibility = if (e.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
-            h.thumb.loadFade(e.thumbnail)
+            h.thumb.loadFade(e.thumbnail, epFallback) // 29-11: sin foto del capítulo, el fondo de la serie
             // El episodio en que se quedó: barra de avance y cuánto falta
             val c = cw?.takeIf { it.optInt("season") == e.season && it.optInt("episode") == e.episode }
             val pos = c?.optDouble("pos", 0.0) ?: 0.0; val dur = c?.optDouble("dur", 0.0) ?: 0.0
