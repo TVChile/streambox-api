@@ -213,7 +213,7 @@ async function tmdbSeason(tmdb, season) {
     let d = unescape(/<div class="overview">\s*<p>([\s\S]*?)<\/p>/.exec(chunk)?.[1]);
     if (/^no tenemos/i.test(d)) d = '';
     const file = /media\.themoviedb\.org\/t\/p\/[^/"]+\/([A-Za-z0-9_-]+\.(?:jpg|png|webp))/.exec(chunk)?.[1];
-    out.push({ se: `${season}x${String(Number(m[2])).padStart(2, '0')}`, t: t || null, d: d ? (d.length > 200 ? `${d.slice(0, 197).replace(/\s+\S*$/, '')}…` : d) : null,
+    out.push({ se: `${season}x${String(Number(m[2])).padStart(2, '0')}`, t: t || null, d: d || null,
       img: file ? `https://media.themoviedb.org/t/p/w780/${file}` : null });
   }
   return out;
@@ -367,7 +367,7 @@ export async function fetchSource() {
 // node epg/sources/maraton.js --tmdb → vuelve a armar epg/listas/maraton-tmdb.json (desde un equipo donde TMDB responde)
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && process.argv.includes('--tmdb')) {
   const out = {};
-  for (const ch of CHANNELS) out[ch.id] = await tmdbEpisodes(ch, null);
+  for (const ch of CHANNELS) if (ch.tmdb) out[ch.id] = await tmdbEpisodes(ch, null);
   writeFileSync(BUNDLED, JSON.stringify(out));
   console.log(`escrito ${BUNDLED}: ${Object.entries(out).map(([k, v]) => `${k} ${v?.length || 0}`).join(', ')}`);
 }
