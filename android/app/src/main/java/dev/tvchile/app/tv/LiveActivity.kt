@@ -196,6 +196,7 @@ class LiveActivity : FragmentActivity() {
         }
         // 1.9.239: la guía guardada se empieza a leer YA (antes, recién al llegar la lista de canales de la API): así la
         // pantalla de carga del primer canal sale con la imagen del programa y no con la de fondo del canal
+        Epg.appOpened() // la guía se revisa en cada apertura (1.9.301)
         lifecycleScope.launch { Epg.ensure(this@LiveActivity) { onEpgReady() } }
         // Último canal: empieza a sonar YA con lo guardado en el equipo, sin esperar la lista de la API (1.9.113)
         Api.channelFrom(prefs.getString("lastCh", null))?.let { play(it) }
@@ -1725,8 +1726,7 @@ class LiveActivity : FragmentActivity() {
         // de la lista (sin el que suena ni los que ya están)
         val chans = if (seen.size >= REC_MAX) seen
             else seen + all.asSequence().filter { c -> c.id != cur.id && seen.none { it.id == c.id } }.take(REC_MAX - seen.size)
-        // «Retroceder» (1.9.300) después de la guía, solo si el canal que suena permite pausar y retroceder
-        recentList = listOf<Api.Channel?>(null) + (if (tsState() != null) listOf(TS_TILE) else emptyList()) + chans // "Guía de TV" primero (como la foto de referencia)
+        recentList = listOf<Api.Channel?>(null) + chans // "Guía de TV" primero (como la foto de referencia)
         recSel = 0
         overlay = true
         val z = findViewById<View>(R.id.zap)
@@ -1799,9 +1799,8 @@ class LiveActivity : FragmentActivity() {
                 setPadding(0, if (ch == null) dp(41) else dp(9), 0, 0)
                 background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFA303030.toInt() else 0xF0191919.toInt()) } // colores medidos de la foto de referencia (1.9.43)
             }
-            if (ch == null || ch === TS_TILE) {
-                tile.setPadding(0, dp(41), 0, 0)
-                tile.addView(ImageView(this).apply { setImageResource(if (ch == null) R.drawable.ic_guide_list else R.drawable.ic_timeshift) }, LinearLayout.LayoutParams(dp(66), dp(55)).apply { bottomMargin = dp(23) })
+            if (ch == null) {
+                tile.addView(ImageView(this).apply { setImageResource(R.drawable.ic_guide_list) }, LinearLayout.LayoutParams(dp(66), dp(55)).apply { bottomMargin = dp(23) })
             } else {
                 val logoBox = android.widget.FrameLayout(this).apply {
                     clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(17).toFloat(); setColor(0x00000000) }
@@ -1841,9 +1840,8 @@ class LiveActivity : FragmentActivity() {
         val old = recSel; recSel = n
         box.getChildAt(old)?.let { styleRec(it, false) }
         box.getChildAt(n)?.let { styleRec(it, true) }
-        val nc = recentList.getOrNull(n)?.takeIf { it !== TS_TILE }
-        nc?.let { if (Mega.isMega(it.url) || LiveResolve.isPage(it.url)) megaPrefetch(it) else ui.removeCallbacks(megaPre) }
-        preloadLater(nc) // reserva (1.9.114); "Guía de TV" (null) y «Retroceder» no cargan nada
+        recentList.getOrNull(n)?.let { if (Mega.isMega(it.url) || LiveResolve.isPage(it.url)) megaPrefetch(it) else ui.removeCallbacks(megaPre) }
+        preloadLater(recentList.getOrNull(n)) // reserva (1.9.114); "Guía de TV" (null) no carga nada
         scrollRec()
         touchOverlay()
     }
@@ -1868,7 +1866,6 @@ class LiveActivity : FragmentActivity() {
         val ch = recentList.getOrNull(recSel)
         hideOverlay()
         if (ch == null) { showGuide(true); return }
-        if (ch === TS_TILE) { ts.open(); return }
         if (ch.id != playing?.id) play(ch)
         zapWhenLoaded()
     }
@@ -1908,9 +1905,9 @@ class LiveActivity : FragmentActivity() {
     private lateinit var ts: LiveTimeshift
     private var simShiftNext = 0L       // atraso con que se va a planear el próximo tramo del canal simulado
     private var simBehindAtStop = 0L    // atraso al salir de la app (canal simulado)
-    private val TS_TILE = Api.Channel(-77, "Retroceder", "", "", null) // recuadro de la fila de recientes
     private val TS_KEYS = intArrayOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
         KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+    private val LIVE_KEYS = intArrayOf(KeyEvent.KEYCODE_TV) // «En vivo» / «TV» del control
     private val TS_STEP = 30_000L
     private val TS_MARGIN = 10_000L     // en un canal de verdad no se llega al borde de lo guardado (se borra solo)
     private val TS_MIN_WINDOW = 120_000L
@@ -2013,6 +2010,11 @@ class LiveActivity : FragmentActivity() {
         // Pausar y retroceder (1.9.300): con la barra a la vista, sus teclas; Play/Pausa, Retroceder y Adelantar del control
         // la abren en los canales que lo permiten (en los demás no hacen nada)
         if (guide.visibility != View.VISIBLE && ts.key(e)) return true
+        // Botón «En vivo» del control (1.9.301, pedido del usuario): si se está atrasado (pausa o retroceso), vuelve al vivo
+        if (guide.visibility != View.VISIBLE && k in LIVE_KEYS) {
+            if (down && e.repeatCount == 0) { val st = tsState(); if (st != null && (st.paused || st.behindMs > 3000)) { tsLive(); ts.close(); ts.refresh() } }
+            return true
+        }
         if (guide.visibility != View.VISIBLE && k in TS_KEYS) {
             if (down && e.repeatCount == 0 && !overlay && tsState() != null) {
                 when (k) {
@@ -2074,8 +2076,10 @@ class LiveActivity : FragmentActivity() {
                 // arriba = el anterior (del 1 da la vuelta al último). Antes era al revés
                 KeyEvent.KEYCODE_DPAD_UP -> { if (down) zap(-1); return true }
                 KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) zap(+1); return true }
-                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-                KeyEvent.KEYCODE_GUIDE -> { if (e.action == KeyEvent.ACTION_UP) showGuide(true); return true }
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_GUIDE -> { if (e.action == KeyEvent.ACTION_UP) showGuide(true); return true }
+                // Izquierda/derecha con el canal a pantalla completa no hacen nada (1.9.301, pedido del usuario: antes
+                // abrían la guía; la guía se abre con Menú o Guía, o desde «Guía de TV» de la fila que sale con OK)
+                KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> return true
                 in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
                     if (down) {
                         digits = (digits + (k - KeyEvent.KEYCODE_0)).takeLast(4)
@@ -2105,6 +2109,7 @@ class LiveActivity : FragmentActivity() {
         val base = playing
         // Canal simulado atrasado (pausa o retroceso): al volver sigue igual de atrasado, sumando lo que se estuvo fuera
         if (SimChannel.isSim(cur?.url)) simShiftNext = if (simBehindAtStop > 5000) simBehindAtStop + away else 0L
+        if (away > 60_000L) Epg.appOpened() // volver a la app = abrirla: la guía se revisa (1.9.301)
         if (away > 60_000L && base != null && main != null) { showLoadCard(base); play(base) }
         // Canal simulado: aunque se haya salido un rato, vuelve al capítulo y segundo que van ahora (como todos)
         else if (away > 3000L && base != null && main != null && SimChannel.isSim(cur?.url)) play(base, fresh = true)

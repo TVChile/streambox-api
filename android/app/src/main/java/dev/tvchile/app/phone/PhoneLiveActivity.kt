@@ -90,6 +90,7 @@ class PhoneLiveActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.tvchile.app.tv.Epg.appOpened() // la guía se revisa en cada apertura (1.9.301)
         dev.tvchile.app.StartupReport.first(this, "envivo-cel") // 22-11: medición del arranque
         // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -488,6 +489,7 @@ class PhoneLiveActivity : ComponentActivity() {
         val away = if (stoppedAt > 0) android.os.SystemClock.elapsedRealtime() - stoppedAt else 0L
         stoppedAt = 0L // primero «a la vista» (candado 1.9.188)
         val base = playing
+        if (away > 60_000L) dev.tvchile.app.tv.Epg.appOpened() // la guía se revisa al volver (1.9.301)
         if (away > 60_000L && base != null && player != null) play(base)
         else if (away > 3000L && base != null && player != null && dev.tvchile.app.tv.SimChannel.isSim(cur?.url)) play(base, fresh = true) // simulado: al segundo que va
         else player?.playWhenReady = true

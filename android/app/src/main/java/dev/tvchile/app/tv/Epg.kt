@@ -55,6 +55,12 @@ object Epg {
     // abierta; antes eran ~86 pedidos en cada apertura). Excepción: si un canal de la lista tiene un tvg-id que la
     // guardada no trae (recién conectado en /tv), se baja igual (una vez por apertura)
     @Volatile private var forced = false
+    // 1.9.301 (pedido del usuario: «debería hacerlo cada vez que se abre la app», tras ver la guía de Mega mal una hora
+    // después de corregirla): al abrir la app (o volver a ella tras más de 1 min) la guía se revisa SIEMPRE, aunque la
+    // guardada tenga menos de 1 h. Sale igual al instante con la guardada; los archivos se piden con su huella, así que
+    // lo que no cambió responde 304 sin cuerpo (≈25 pedidos chicos a Pages por apertura, 0 Worker/D1)
+    @Volatile private var openCheck = true
+    fun appOpened() { openCheck = true }
     suspend fun ensure(ctx: Context, channels: List<Api.Channel> = emptyList(), onReady: () -> Unit = {}) {
         val app = ctx.applicationContext
         if (chans.isEmpty()) {
@@ -67,9 +73,10 @@ object Epg {
         }
         val missing = !forced && channels.any { c -> c.tvgId?.lowercase()?.takeIf { it.isNotEmpty() }?.let { t -> chans.none { t in it.tvgIds } } == true }
         if (missing) forced = true
-        if (!missing && loadedAt != 0L && System.currentTimeMillis() - loadedAt < 60 * 60 * 1000L) return // 1.9.109: cada 1 h (antes 6): los cambios del día (p. ej. la Teletón) llegan antes
+        if (!missing && !openCheck && loadedAt != 0L && System.currentTimeMillis() - loadedAt < 60 * 60 * 1000L) return // 1.9.109: cada 1 h (antes 6): los cambios del día (p. ej. la Teletón) llegan antes
         if (refreshing) return
         refreshing = true
+        openCheck = false
         try {
             val before = chans
             val fresh = withContext(Dispatchers.IO) { runCatching { download(app) }.getOrNull() }

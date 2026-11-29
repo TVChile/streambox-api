@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- «Retroceder» en la fila de recientes de En vivo (1.9.300): doble flecha hacia atrás y pausa, mismo tamaño que la guía -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="58dp" android:height="48dp" android:viewportWidth="118" android:viewportHeight="98">
-    <path android:fillColor="#FFFFFF" android:pathData="M42,14 L0,49 L42,84 Z M84,14 L42,49 L84,84 Z M92,14h10v70h-10z M108,14h10v70h-10z"/>
-</vector>

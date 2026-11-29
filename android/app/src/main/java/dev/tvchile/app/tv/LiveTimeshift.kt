@@ -17,7 +17,8 @@ import android.widget.TextView
  * Pausar y retroceder en En vivo de la TV (1.9.300, pedido del usuario: «¿se podrá integrar el catchup?» → «hazlo así,
  * los dos»). Barra de abajo con el programa, cuánto se va atrasado del vivo y los botones «Desde el principio», «−30 s»,
  * «Pausa/Seguir», «+30 s», «En vivo» y, en los canales simulados, «Capítulos anteriores». Solo sale en los canales que
- * lo permiten: los simulados (sim:, todo es video guardado) y los de verdad cuyo servidor guarda 2 min o más
+ * lo permiten (se abre con Play/Pausa, Retroceder o Adelantar del control; sin recuadro en la fila de recientes:
+ * el usuario no lo pidió, 1.9.301): los simulados (sim:, todo es video guardado) y los de verdad cuyo servidor guarda 2 min o más
  * (`LiveActivity.tsState`). Abajo a la izquierda queda un aviso chico «Diferido −3:20» / «En pausa» mientras no se está
  * en el vivo. La lógica (qué es posible, cómo se salta) la pone `LiveActivity`; esto solo dibuja y maneja las teclas.
  * 0 peticiones.
