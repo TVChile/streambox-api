@@ -173,10 +173,13 @@ export function rankByTitle(q, items, { keepAll = false } = {}) {
   const top = scored.reduce((a, b) => (b.s > (a?.s ?? -1) ? b : a), null);
   if (top && top.s >= 60) {
     const family = top.names.filter((n) => n.length >= 6 && n.includes(' ')).map((n) => n.replace(/ \d+$/, ''));
+    // 29-11 (pedido del usuario con foto de «Home Alone»: «sería genial que estuvieran ordenadas»): también es de la saga
+    // lo que empieza con lo buscado («harry potter» → las 8 películas, aunque la mejor sea «… Deathly Hallows Part 1»)
+    for (const t of (Array.isArray(q) ? q : [q]).filter(Boolean)) { const n = normalize(t); if (n.length >= 6 && n.includes(' ')) family.push(n); }
     for (const x of scored) {
       if (x === top || !x.names.some((n) => family.some((f) => n === f || n.startsWith(`${f} `)))) continue;
       x.saga = true;
-      x.s = Math.max(x.s, top.s - 1);
+      x.s = top.s; // toda la saga junta, en orden de estreno (abajo: a igual puntaje, por año)
     }
     top.saga = true;
   }

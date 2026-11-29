@@ -33,6 +33,14 @@ class LiveSearchTest {
     }
 
     // 1.9.241: «robot» también pregunta por «robots» (y al revés)
+    // 29-11 (pedido del usuario con foto de «Home Alone»): la saga queda en orden de estreno, en los lugares que ocupaba
+    @Test fun sagaEnOrden() {
+        fun it(t: String, y: Int?, type: String = "movie") = Api.Item(t, type, t, y, null)
+        val got = LiveSearch.sagaOrder(listOf(it("Toy Story 3", 2010), it("Toy Story", 1995), it("Toy Story (serie)", 2000, "series"),
+            it("Toy Story 2", 1999), it("Lightyear", 2022)), "toy story")
+        assertEquals(listOf("Toy Story", "Toy Story 2", "Toy Story (serie)", "Toy Story 3", "Lightyear"), got.map { it.title })
+    }
+
     @Test fun singularYPlural() {
         assertEquals("robots", LiveSearch.variant("robot"))
         assertEquals("robot", LiveSearch.variant("Robots")?.lowercase())

@@ -97,8 +97,14 @@ object LiveSearch {
             // si la API ya trajo uno del mismo año (±1) cuyo nombre contiene al otro («Dr. Seuss' The Grinch» = «The Grinch»)
             val api = apiItems
             fun dupOfApi(i: Api.Item) = i.id.startsWith("?") && api.any { a -> sameTitle(a, i) }
-            return (apiItems + sourceItems).filter { seen.add(it.id) && names.add(norm(it.title) + "|" + (it.year ?: 0)) && !dupOfApi(it) }.withIndex()
+            // 29-11 (pedido del usuario con foto de «Home Alone»: «sería genial que estuvieran ordenadas»): lo de la API va
+            // en SU orden (ya pone la saga junta y por año, con todos sus nombres: «Mi pobre angelito 4» es de «Home
+            // Alone»); antes se reordenaba por el nombre que se muestra y la saga quedaba revuelta. Lo que solo trajeron
+            // las fuentes va detrás, lo más parecido primero, y al final la saga queda en orden de estreno (`sagaOrder`)
+            val fromApi = apiItems.filter { seen.add(it.id) && names.add(norm(it.title) + "|" + (it.year ?: 0)) }
+            val extra = sourceItems.filter { seen.add(it.id) && names.add(norm(it.title) + "|" + (it.year ?: 0)) && !dupOfApi(it) }.withIndex()
                 .sortedWith(compareBy({ score(it.value.title, q) }, { it.index })).map { it.value }
+            return sagaOrder(fromApi + extra, q)
         }
         // La API por partes (la 1.ª línea en 0,2–0,5 s; la completa reemplaza a la anterior)
         val api = bg.launch { runCatching { streamApi(q) { list -> kotlinx.coroutines.runBlocking { m.withLock { apiItems = list } } } } }
@@ -180,6 +186,19 @@ object LiveSearch {
         val n = norm(name); val nc = n.replace(" ", "")
         val words = norm(q).split(" ").filter { it.isNotEmpty() }
         return words.isNotEmpty() && words.all { n.contains(it) || nc.contains(it) }
+    }
+
+    /** Las películas cuyo nombre empieza con lo buscado (la saga: «Toy Story», «Toy Story 2»…) quedan en orden de estreno,
+     *  en los mismos lugares que ocupaban; lo demás no se mueve. Sin año, al final de la saga. (29-11) */
+    internal fun sagaOrder(items: List<Api.Item>, q: String): List<Api.Item> {
+        val qn = norm(q)
+        if (qn.length < 3) return items
+        val slots = items.indices.filter { i -> items[i].type == "movie" && norm(items[i].title).let { it == qn || it.startsWith("$qn ") } }
+        if (slots.size < 2) return items
+        val sorted = slots.map { items[it] }.sortedBy { it.year ?: 9999 }
+        val out = items.toMutableList()
+        slots.forEachIndexed { k, i -> out[i] = sorted[k] }
+        return out
     }
 
     /** 0 igual, 1 empieza igual, 2 una palabra empieza igual, 3 lo tiene adentro, 4 nada */
