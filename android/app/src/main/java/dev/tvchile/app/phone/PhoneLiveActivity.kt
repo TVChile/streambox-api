@@ -149,7 +149,7 @@ class PhoneLiveActivity : ComponentActivity() {
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
             .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(http).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(dev.tvchile.app.tv.SimMaster.wrap(http)).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http)))
             // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
             // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26)
             .setLoadControl(DefaultLoadControl.Builder()
@@ -312,7 +312,7 @@ class PhoneLiveActivity : ComponentActivity() {
                     findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo abrir ${ch.name}."; visibility = View.VISIBLE }
                     return@launch
                 }
-                http?.setUserAgent(UA)?.setDefaultRequestProperties(emptyMap())
+                http?.setUserAgent(pl.ua ?: UA)?.setDefaultRequestProperties(pl.headers)
                 policy.failFast = false
                 simStartedAt = android.os.SystemClock.elapsedRealtime()
                 p.setMediaItems(pl.urls.map { androidx.media3.common.MediaItem.fromUri(it) }, 0, pl.startMs); p.prepare(); p.playWhenReady = true

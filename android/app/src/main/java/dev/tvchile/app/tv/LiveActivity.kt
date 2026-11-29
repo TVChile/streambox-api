@@ -642,7 +642,7 @@ class LiveActivity : FragmentActivity() {
         val gain = LiveGain() // volumen del canal (09-11)
         val p = ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
             .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(LiveMaster.wrap(http)).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(SimMaster.wrap(LiveMaster.wrap(http))).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http)))
             .setLoadControl(gate)
             // Estimación inicial baja: el reproductor arranca en una calidad baja (se ve enseguida) y SUBE SOLO a la
             // mejor a medida que mide la conexión (ABR), entre segmentos y SIN PAUSA. Sin forzar la calidad a mano
@@ -811,7 +811,7 @@ class LiveActivity : FragmentActivity() {
         // Canal simulado 24/7 (sim:<nombre>, 29-11): el capítulo que va según el reloj, desde su segundo, y los siguientes
         if (SimChannel.isSim(ch.url)) {
             val pl = SimChannel.plan(this, ch.url, simShiftNext) ?: return null
-            return Src(pl.urls[0], UA, emptyMap(), null, false, null, sim = pl)
+            return Src(pl.urls[0], pl.ua ?: UA, pl.headers, null, false, null, sim = pl)
         }
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) {
             // page: ya hay un m3u8 guardado por otra app (para TODOS): se usa al instante, sin extraer nada.

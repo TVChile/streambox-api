@@ -500,7 +500,7 @@ class PlayerActivity : ComponentActivity() {
                 val pl = runBlocking { dev.tvchile.app.tv.SimChannel.plan(this@PlayerActivity, u) }
                     ?: throw Exception("No se pudo abrir el canal")
                 position = pl.startMs
-                return Link(pl.urls[0], pl.urls[0].contains(".m3u8", true), emptyMap(), UA)
+                return Link(pl.urls[0], pl.urls[0].contains(".m3u8", true), pl.headers, pl.ua ?: UA)
             }
             // page:<url>: canal cuyo m3u8 cambia de servidor; se busca el actual en el equipo (LiveResolve.kt)
             if (LiveResolve.isPage(u)) {
@@ -1200,7 +1200,7 @@ class PlayerActivity : ComponentActivity() {
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
                     l.hls && l.nuve == null -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
                     else -> http
-                }.let { up -> if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else up }, // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
+                }.let { up -> if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else dev.tvchile.app.tv.SimMaster.wrap(up) }, // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
             ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)

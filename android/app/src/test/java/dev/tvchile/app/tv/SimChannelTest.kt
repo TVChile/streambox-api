@@ -35,5 +35,25 @@ class SimChannelTest {
         assertEquals("heidi", SimChannel.nameOf("sim:Heidi"))
     }
 
+    // Mundo Natural (29-11): capítulos de NetMirror en la grilla y su lista con solo el audio latino
+    @Test fun capitulosDeNetMirror() {
+        val s = assertNotNullAndGet(SimChannel.parse("""{"epoch":0,"items":[{"t":"Uno","dur":1000,"nm":"80988075"}]}"""))
+        assertEquals("80988075", s.items[0].nm)
+        val master = "#EXTM3U\r\n" +
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Spanish\",LANGUAGE=\"es\",URI=\"https://s/es.m3u8\"\n" +
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"eng\",NAME=\"2. English\",DEFAULT=YES,URI=\"https://a/1.m3u8\"\n" +
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"spa\",NAME=\"3. Spanish\",DEFAULT=NO,URI=\"https://a/2.m3u8\"\n" +
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"spa\",NAME=\"4. Spanish\",DEFAULT=NO,URI=\"https://a/3.m3u8\"\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=600000,AUDIO=\"aac\",RESOLUTION=1280x720,SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE\n" +
+            "https://v/720p.m3u8\n"
+        val out = SimMaster.onlyLatino(master, "3. Spanish")
+        assertEquals(1, Regex("TYPE=AUDIO").findAll(out).count())
+        assert(out.contains("NAME=\"3. Spanish\",DEFAULT=YES")) { out }
+        assert(!out.contains("SUBTITLES")) { out }
+        assert(out.contains("https://v/720p.m3u8"))
+        // Sin la pista pedida, la lista queda tal cual
+        assertEquals(master, SimMaster.onlyLatino(master, "9. Nada"))
+    }
+
     private fun <T> assertNotNullAndGet(v: T?): T { assertNotNull(v); return v!! }
 }

@@ -45,8 +45,10 @@ export function buildGrid(sched, now = Date.now()) {
   for (let n = 0; t < end && n < 1000; n++) {
     const it = items[i];
     const s = local(t); const e = local(t + it.dur);
-    const title = `T${it.s}:E${it.e} · ${it.t}`;
-    (grid[s.day] ||= []).push({ start: s.hm, stop: e.hm, title, desc: it.d || null, image: it.img || null });
+    // `full` (Mundo Natural): el nombre ya dice la serie y el capítulo; la temporada y el episodio van en la descripción
+    const title = it.full ? it.t : `T${it.s}:E${it.e} · ${it.t}`;
+    const desc = it.full && !it.movie ? `Temporada ${it.s}, episodio ${it.e}.${it.d ? ` ${it.d}` : ''}` : (it.d || null);
+    (grid[s.day] ||= []).push({ start: s.hm, stop: e.hm, title, desc, image: it.img || null });
     t += it.dur; i = (i + 1) % items.length;
   }
   return grid;

@@ -76,7 +76,7 @@ object NetMirror {
 
     // latinoName: el NAME de la pista latina en el m3u8 (Prime trae dos "Spanish": la 1.ª es latina y la 2.ª de
     // España; comprobado el 15-11 escuchándolas), para que el reproductor elija esa y no la otra
-    data class Video(val url: String, val headers: Map<String, String>, val latinoName: String? = null)
+    data class Video(val url: String, val headers: Map<String, String>, val latinoName: String? = null, val master: String? = null)
     private val OTTS = listOf("nf", "pv")
 
     private var prefs: SharedPreferences? = null
@@ -208,7 +208,6 @@ object NetMirror {
         }
         // La ficha ya dice los idiomas: sin ningún español no se pide el video (menos pedidos, REGLA 1)
         if (show.optBoolean("noSpanish")) throw NotFound("NetMirror: sin audio latino")
-        val title = show.optString("title")
         val nmId: String
         if (type == "series") {
             val season = info.getInt("season")
@@ -219,6 +218,17 @@ object NetMirror {
         } else {
             nmId = show.getString("id")
         }
+        return playId(apiBase, ott, nmId, info.optString("base", "https://net52.cc"))
+    }
+
+    /** Un capítulo o película por su id de NetMirror (canal simulado «Mundo Natural», 29-11): mismo camino que al
+     *  reproducir (pase, player.php, lista y audio latino), sin buscar el título. 1–2 pedidos a su API + la lista. */
+    fun byId(nmId: String, ott: String = "nf"): Video {
+        if (System.currentTimeMillis() < (prefs?.getLong("blockedUntil", 0L) ?: 0L)) throw Busy("NetMirror en pausa")
+        return playId(resolveApiUrl(), ott, nmId, "https://net52.cc")
+    }
+
+    private fun playId(apiBase: String, ott: String, nmId: String, base: String): Video {
         // Con pase real: player.php devuelve un video_link con ?in=<token>. Sin él (o con el pase vencido) la
         // respuesta es status=otp y el video_link apunta a /files/220884/… (placeholder "STOP Abuse")
         var tok = userToken(apiBase)
@@ -233,7 +243,7 @@ object NetMirror {
         if (rawUrl.isEmpty()) throw NotFound("NetMirror: player sin video")
         if (PLACEHOLDER.containsMatchIn(rawUrl)) throw NotFound("NetMirror: solo entrega el aviso «STOP» (pase rechazado)")
         val url = rawUrl
-        val referer = player.optString("referer").ifEmpty { info.optString("base", "https://net52.cc").trimEnd('/') + "/" }
+        val referer = player.optString("referer").ifEmpty { base.trimEnd('/') + "/" }
         val headers = mapOf("Referer" to referer, "Cookie" to "hd=on")
         val (code, m3u8) = http(url, headers + ("User-Agent" to NEWTV_UA))
         if (RATE_LIMITED.containsMatchIn(m3u8)) markBusy()
@@ -250,7 +260,7 @@ object NetMirror {
             lang.matches(Regex("spa|es-419|es-mx|es-la", RegexOption.IGNORE_CASE)) && !SPAIN.containsMatchIn(name)
         } ?: throw NotFound("NetMirror: sin audio latino")
         MasterMemo.put(url, m3u8) // 1.9.206: el reproductor no la vuelve a pedir
-        return Video(url, headers, latino.second.ifEmpty { null })
+        return Video(url, headers, latino.second.ifEmpty { null }, m3u8)
     }
 
     private fun lookup(apiBase: String, ott: String, type: String, imdb: String, name: String, year: Int): JSONObject? {

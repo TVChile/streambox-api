@@ -1,0 +1,759 @@
+{
+ "name": "Mundo Natural",
+ "epoch": 1795921200000,
+ "items": [
+  {
+   "s": 1,
+   "e": 1,
+   "t": "Nuestro planeta: Un planeta",
+   "dur": 3002074,
+   "nm": "80094026",
+   "d": "Descubre la deslumbrante diversidad de nuestro planeta: desde aves marinas que bombardean cardúmenes, hasta ñus que intentan huir de perros salvajes africanos.",
+   "img": "https://episodes.metahub.space/tt9253866/1/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "La Tierra de noche: Luz de luna",
+   "dur": 3162400,
+   "nm": "80988075",
+   "d": "Desde la sabana africana hasta el desierto peruano, las vidas de presas y depredadores están estrechamente ligadas a los ciclos lunares y las oportunidades que brindan.",
+   "img": "https://episodes.metahub.space/tt11497922/1/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "La vida a color con David Attenborough: Ver en color",
+   "dur": 2982200,
+   "nm": "81094026",
+   "d": "Con la tecnología de cámaras más moderna, David Attenborough revela las formas extraordinarias en que los animales usan el color: para conquistar pareja, enfrentar rivales y advertir a sus enemigos.",
+   "img": "https://episodes.metahub.space/tt11053426/1/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "Nuestros grandiosos parques nacionales: Un mundo de maravillas",
+   "dur": 3086760,
+   "nm": "81193599",
+   "d": "De las playas de África a las islas de Japón y la Gran Barrera de Coral de Australia: la belleza salvaje del mundo natural en todo su esplendor.",
+   "img": "https://episodes.metahub.space/tt18750552/1/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "Nuestro Universo: Bajo la luz del sol",
+   "dur": 2620200,
+   "nm": "81320081",
+   "d": "Un profundo análisis del sol como fuente de energía esencial... y de su impacto en la búsqueda de comida de un guepardo por las extensas llanuras del Serengueti.",
+   "img": "https://episodes.metahub.space/tt23181168/1/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "El imperio de los chimpancés: El paraíso",
+   "dur": 3179930,
+   "nm": "81349316",
+   "d": "Dentro del grupo central de los chimpancés de Ngogo, el macho alfa Jackson enfrenta posibles amenazas contra su liderazgo, y Christine —una madre de dos— se dedica a su nuevo bebé.",
+   "img": "https://episodes.metahub.space/tt27205918/1/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "Animales Bebés: Recién llegados",
+   "dur": 2044160,
+   "nm": "81203515",
+   "d": "Sin su mamá cerca, la foca bebé Tabo aprende a ser valiente. La leoncita Kaya se esconde gracias a sus manchas, y Jasiri, una cría de elefante, logra un cruce peligroso.",
+   "img": "https://episodes.metahub.space/tt19398016/1/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "Fauna Minúscula: Arizona",
+   "dur": 1543880,
+   "nm": "81019323",
+   "d": "En Arizona, los pequeños animales enfrentan una tierra dura: una joven rata canguro debe ser muy ágil para esquivar a una serpiente de cascabel, a un monstruo de Gila… y a una moto.",
+   "img": "https://episodes.metahub.space/tt12759334/1/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "La vida en nuestro planeta: Capítulo 1: Las reglas de la vida",
+   "dur": 2569154,
+   "nm": "80214435",
+   "d": "Evolución. Competencia. Extinción masiva. Tres reglas fundamentales que han permitido el surgimiento y la caída de la vida en la Tierra por más de cuatro mil millones de años.",
+   "img": "https://episodes.metahub.space/tt23181388/1/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "Bailando con los Pájaros",
+   "dur": 3093922,
+   "nm": "80186796",
+   "d": "Película documental sobre el mundo de las aves. Aves pavoneándose, danzas vistosas, exhibición de plumajes de todos los colores... Bailando con los pájaros muestra los rituales de apareamiento de las aves más espectaculares.",
+   "img": "https://image.tmdb.org/t/p/w780/dqm09gnToqrjuQ3x5nwHzobS2Y9.jpg",
+   "movie": true,
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "La vida entre leopardos",
+   "dur": 4267680,
+   "nm": "81462291",
+   "d": "En este íntimo documental sobre la naturaleza, un equipo de filmación sigue a dos cachorros de leopardo a través de su fascinante recorrido de la infancia a la edad adulta.",
+   "img": "https://image.tmdb.org/t/p/w780/dUfRICbbBih2C9uO3z2ZOVOlv0q.jpg",
+   "movie": true,
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "David Attenborough: Una vida en nuestro planeta",
+   "dur": 5027065,
+   "nm": "80216393",
+   "d": "A sus 93 años, David Attenborough ha visitado todos los continentes del planeta, explorando cientos de lugares, documentando el mundo viviente en todo su esplendor. Ahora, por primera vez, reflexiona sobre las experiencias más relevantes de su vida como naturalista.",
+   "img": "https://image.tmdb.org/t/p/w780/hHL4pwGzYS4njLpXhIjfc9skAQJ.jpg",
+   "movie": true,
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 1,
+   "t": "Planeta absurdo: Las cosas más extrañas",
+   "dur": 1152395,
+   "nm": "81127807",
+   "d": "Saluda al elenco estelar de bestias desconcertantes de la Madre Naturaleza, con el lagarto más metalero de Madagascar: el gecko satánico de cola de hoja.",
+   "img": "https://episodes.metahub.space/tt12027008/1/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 2,
+   "t": "Nuestro planeta: Mundos congelados",
+   "dur": 3246793,
+   "nm": "80094031",
+   "d": "En la implacable frontera del cambio climático, osos polares, morsas, focas y pingüinos ven colapsar sus paraísos de hielo.",
+   "img": "https://episodes.metahub.space/tt9253866/1/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 2,
+   "t": "La Tierra de noche: Noches congeladas",
+   "dur": 2678040,
+   "nm": "80988074",
+   "d": "Madres y cachorros luchan por sobrevivir, mientras un grupo de monos recurre al contacto físico para soportar el frío durante las noches más largas del planeta.",
+   "img": "https://episodes.metahub.space/tt11497922/1/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 2,
+   "t": "La vida a color con David Attenborough: Esconderse con color",
+   "dur": 3019680,
+   "nm": "81094027",
+   "d": "David Attenborough revela las formas extraordinarias en que algunos animales usan el color para esconderse y desaparecer en su entorno.",
+   "img": "https://episodes.metahub.space/tt11053426/1/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 2,
+   "t": "Nuestros grandiosos parques nacionales: Patagonia chilena",
+   "dur": 3239120,
+   "nm": "81193603",
+   "d": "Con 24 parques nacionales únicos, la magnífica Patagonia chilena se está convirtiendo en uno de los lugares más protegidos del planeta.",
+   "img": "https://episodes.metahub.space/tt18750552/1/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 2,
+   "t": "Nuestro Universo: El reloj cósmico",
+   "dur": 2631840,
+   "nm": "81320082",
+   "d": "Desde los orígenes en el vientre materno hasta un último momento de paz, observaremos el correr incesante del reloj del universo a través de los ojos del chimpancé.",
+   "img": "https://episodes.metahub.space/tt23181168/1/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 2,
+   "t": "El imperio de los chimpancés: Los otros",
+   "dur": 2594348,
+   "nm": "81349317",
+   "d": "En busca de comida, los chimpancés de Ngogo occidental se adentran a un territorio en disputa y aprovechan la oportunidad para enviar un mensaje a sus rivales, el grupo central.",
+   "img": "https://episodes.metahub.space/tt27205918/1/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 2,
+   "t": "Animales Bebés: Solos en casa",
+   "dur": 1735600,
+   "nm": "81203516",
+   "d": "Kaya y sus hermanos se pierden explorando el mundo. El pangolín Matengu y su mamá buscan un nuevo hogar. Tabo hace un amigo.",
+   "img": "https://episodes.metahub.space/tt19398016/1/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 2,
+   "t": "Fauna Minúscula: Nueva York",
+   "dur": 1509960,
+   "nm": "81019322",
+   "d": "Cuando sus dueños no están, un consentido hámster dorado sale a jugar. ¿Bajará el ritmo al llegar a las calles de Nueva York y vivir una verdadera aventura?",
+   "img": "https://episodes.metahub.space/tt12759334/1/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 2,
+   "t": "La vida en nuestro planeta: Capítulo 2: La primera frontera",
+   "dur": 3254551,
+   "nm": "80214436",
+   "d": "Durante millones de años, la superficie de la Tierra fue inhóspita. Pero en el mar, la depredación permitió que especies prosperaran antes —y después— de dos extinciones masivas.",
+   "img": "https://episodes.metahub.space/tt23181388/1/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 2,
+   "t": "Planeta absurdo: Aguas bravas",
+   "dur": 1164366,
+   "nm": "81127806",
+   "d": "Sumérgete en un mundo submarino lleno de anfibios coquetos, peces amistosos y babosas de mar que funcionan como aspiradoras y mantienen todo limpio.",
+   "img": "https://episodes.metahub.space/tt12027008/1/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 3,
+   "t": "Nuestro planeta: Las selvas",
+   "dur": 3092295,
+   "nm": "80094030",
+   "d": "Las junglas y selvas albergan a una increíble variedad de especies, como aves presumidas, orangutanes inteligentes y hormigas de lo más ambiciosas.",
+   "img": "https://episodes.metahub.space/tt9253866/1/3/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 3,
+   "t": "La Tierra de noche: Selva nocturna",
+   "dur": 3155600,
+   "nm": "80988076",
+   "d": "Bajo el espeso follaje de la jungla, la noche cobra vida y revela fantásticas bestias, grandes y pequeñas, que usan la oscuridad para socializar, cazar y trasladarse.",
+   "img": "https://episodes.metahub.space/tt11497922/1/3/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 3,
+   "t": "La vida a color con David Attenborough: Persiguiendo el color",
+   "dur": 2653600,
+   "nm": "81094028",
+   "d": "Los animales usan el color para cazar, escapar y sobrevivir. David Attenborough muestra cómo la luz y los colores deciden quién come y quién es comido.",
+   "img": "https://image.tmdb.org/t/p/w780/jSBu2PKzLx3Lf1foTMxUMKDkjG5.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 3,
+   "t": "Nuestros grandiosos parques nacionales: Tsavo, Kenia",
+   "dur": 3026280,
+   "nm": "81193601",
+   "d": "En el Parque Nacional Tsavo, en Kenia, miles de elefantes recorren un paisaje enorme e impresionante, junto a hipopótamos, rinocerontes, cálaos y más.",
+   "img": "https://episodes.metahub.space/tt18750552/1/3/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 3,
+   "t": "Nuestro Universo: Cambio de estaciones",
+   "dur": 2641000,
+   "nm": "81320083",
+   "d": "Entre los gélidos meses de invierno y la calidez del verano, exploraremos el largo año del oso pardo de Alaska a través del ciclo estacional de la Tierra.",
+   "img": "https://episodes.metahub.space/tt23181168/1/3/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 3,
+   "t": "El imperio de los chimpancés: La batalla",
+   "dur": 3000489,
+   "nm": "81349318",
+   "d": "Algunos chimpancés forman nuevos lazos, y otros incitan a la rebelión. Años de rencor amenazan con un estallido de violencia cuando un grupo de occidentales se arriesga a salir.",
+   "img": "https://episodes.metahub.space/tt27205918/1/3/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 3,
+   "t": "Animales Bebés: En marcha",
+   "dur": 1832000,
+   "nm": "81203517",
+   "d": "Mina es una orangutana bebé que anhela la libertad, pero su mamá la quiere cerca. Los leoncitos comen carne por primera vez. Una diminuta tortuga emerge de la arena.",
+   "img": "https://episodes.metahub.space/tt19398016/1/3/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 3,
+   "t": "Fauna Minúscula: Minnesota",
+   "dur": 1491040,
+   "nm": "81019326",
+   "d": "Un búho de madriguera esquiva a los caddies de un campo de golf hasta que un hurón lo aleja de su hogar. Tendrá que ser más astuto que sus rivales para volver.",
+   "img": "https://episodes.metahub.space/tt12759334/1/3/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 3,
+   "t": "La vida en nuestro planeta: Capítulo 3: Invasores de la tierra",
+   "dur": 3395618,
+   "nm": "80214437",
+   "d": "El musgo, los árboles enormes, los insectos voladores, los anfibios con extremidades: las primeras especies buscaban dominio, mientras la tierra pasaba de hostil a hospitalaria.",
+   "img": "https://episodes.metahub.space/tt23181388/1/3/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 3,
+   "t": "Planeta absurdo: Expectativas de pareja",
+   "dur": 1190727,
+   "nm": "81127808",
+   "d": "Hablemos de las aves, las abejas y todos los animales con extraños rituales de apareamiento. Cuando dos escorpiones se enamoran, todo puede pasar.",
+   "img": "https://episodes.metahub.space/tt12027008/1/3/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 4,
+   "t": "Nuestro planeta: Aguas costeras",
+   "dur": 3022179,
+   "nm": "80094032",
+   "d": "El noventa por ciento de la fauna marina, de tiburones a erizos de mar, habita en aguas costeras. Proteger estos hábitats es una batalla que la humanidad debe ganar.",
+   "img": "https://episodes.metahub.space/tt9253866/1/4/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 4,
+   "t": "La Tierra de noche: Mares oscuros",
+   "dur": 2881320,
+   "nm": "80988077",
+   "d": "La luna ejerce su influencia sobre las mareas, así como sobre las criaturas que se reflejan en su luz, desde el enorme tiburón ballena hasta el langostino más pequeño.",
+   "img": "https://episodes.metahub.space/tt11497922/1/4/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 4,
+   "t": "Nuestros grandiosos parques nacionales: Bahía de Monterey, EE. UU.",
+   "dur": 3131600,
+   "nm": "81193600",
+   "d": "La vibrante costa de California en primer plano, con el delicado equilibrio entre la vida salvaje y las personas.",
+   "img": "https://episodes.metahub.space/tt18750552/1/4/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 4,
+   "t": "Nuestro Universo: Elemental",
+   "dur": 2592160,
+   "nm": "81320084",
+   "d": "Los elementos que componen a cada ser vivo se formaron a partir de las primeras estrellas. Hoy, una tortuga verde los busca en el océano.",
+   "img": "https://episodes.metahub.space/tt23181168/1/4/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 4,
+   "t": "El imperio de los chimpancés: El juicio",
+   "dur": 2762193,
+   "nm": "81349319",
+   "d": "Las heridas de Jackson lo dejan vulnerable, por igual, ante sus enemigos y sus supuestos aliados mientras una tormenta azota Ngogo. ¿Terminará aquí su reinado como macho alfa?",
+   "img": "https://episodes.metahub.space/tt27205918/1/4/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 4,
+   "t": "Animales Bebés: Familias numerosas",
+   "dur": 1666480,
+   "nm": "81203518",
+   "d": "En una enorme familia de monos, el pequeño Chico debe encontrar su lugar. Jasiri disfruta su rol como bebé de la manada. Kaya y sus hermanos conocen a su padre.",
+   "img": "https://episodes.metahub.space/tt19398016/1/4/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 4,
+   "t": "Fauna Minúscula: Texas",
+   "dur": 1549360,
+   "nm": "81019321",
+   "d": "In a hostile Texas landscape, a ranch offers fast food to an agile mother mouse. But she must be clever to avoid turning into a barn owl's dinner.",
+   "img": "https://episodes.metahub.space/tt12759334/1/4/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 4,
+   "t": "La vida en nuestro planeta: Capítulo 4: A sangre fría",
+   "dur": 3319704,
+   "nm": "80214438",
+   "d": "Después de la tercera extinción masiva, los ancestros de los mamíferos fueron los reyes del supercontinente Pangea. Pero las lagartijas pronto dieron paso a la era de los reptiles.",
+   "img": "https://episodes.metahub.space/tt23181388/1/4/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 4,
+   "t": "Planeta absurdo: El ciclo de la vida",
+   "dur": 1142592,
+   "nm": "81127805",
+   "d": "Para el roedor más grande del mundo, la vida es una playa. Las efímeras viven solo un día. Lo que importa no es cuánto, sino cómo… y a veces, el canibalismo.",
+   "img": "https://episodes.metahub.space/tt12027008/1/4/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 5,
+   "t": "Nuestro planeta: Desde los desiertos a las praderas",
+   "dur": 3088958,
+   "nm": "80094028",
+   "d": "Las cámaras acompañan a elefantes del desierto que buscan sustento, a bisontes que atraviesan las praderas norteamericanas y a orugas que llevan la gran vida bajo tierra.",
+   "img": "https://episodes.metahub.space/tt9253866/1/5/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 5,
+   "t": "La Tierra de noche: Ciudades noctámbulas",
+   "dur": 2445040,
+   "nm": "80988078",
+   "d": "Al anochecer, el mundo natural hace su aparición en lugares antinaturales: elefantes recorren un pueblo en su camino migratorio, y nutrias urbanas invaden una ciudad.",
+   "img": "https://episodes.metahub.space/tt11497922/1/5/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 5,
+   "t": "Nuestros grandiosos parques nacionales: Gunung Leuser, Indonesia",
+   "dur": 3139480,
+   "nm": "81193602",
+   "d": "Próxima parada: el Parque Nacional Gunung Leuser, en Indonesia, hogar de algunas de las especies más amenazadas del planeta, como el raro tigre de Sumatra.",
+   "img": "https://episodes.metahub.space/tt18750552/1/5/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 5,
+   "t": "Nuestro Universo: El mundo del agua",
+   "dur": 2736840,
+   "nm": "81320085",
+   "d": "La historia de la milagrosa llegada del agua a nuestro planeta y su papel fundamental en la supervivencia —y el entretenimiento— de una manada de elefantes.",
+   "img": "https://episodes.metahub.space/tt23181168/1/5/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 5,
+   "t": "Animales Bebés: Lazos irrompibles",
+   "dur": 1741360,
+   "nm": "81203519",
+   "d": "Quito, un chiquitín de una familia de mangostas rayadas, necesita un mentor. La nutria marina Kesari es una cría mimada, y la cachorra de licaón Duma lidera el camino.",
+   "img": "https://episodes.metahub.space/tt19398016/1/5/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 5,
+   "t": "Fauna Minúscula: Luisiana",
+   "dur": 1543120,
+   "nm": "81019325",
+   "d": "Una vista aguda y un carácter juguetón guían a una ardilla especial que explora una casa de las afueras, el lugar menos pensado para encontrar a su sorprendente pareja.",
+   "img": "https://episodes.metahub.space/tt12759334/1/5/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 5,
+   "t": "La vida en nuestro planeta: Capítulo 5: A la sombra de los gigantes",
+   "dur": 3037528,
+   "nm": "80214439",
+   "d": "La formación de los continentes, con sus distintos ambientes, permitió que hubiera una explosión de biodiversidad, y aceleró al máximo la evolución de los enormes dinosaurios.",
+   "img": "https://episodes.metahub.space/tt23181388/1/5/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 5,
+   "t": "Planeta absurdo: Mares asombrosos",
+   "dur": 1196817,
+   "nm": "81127809",
+   "d": "En los océanos del mundo ocurren dramas insólitos, como una foca leopardo y un crustáceo que se unen para arruinarle el día a un pulpo.",
+   "img": "https://episodes.metahub.space/tt12027008/1/5/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 6,
+   "t": "Nuestro planeta: Alta mar",
+   "dur": 2946389,
+   "nm": "80094033",
+   "d": "Sumérgete en las profundidades de los oscuros y desolados océanos, hogar de un inmenso abanico de criaturas tan hermosas como extrañas.",
+   "img": "https://episodes.metahub.space/tt9253866/1/6/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 6,
+   "t": "La Tierra de noche: Del crepúsculo al amanecer",
+   "dur": 3069320,
+   "nm": "80243334",
+   "d": "Tras el atardecer y al amparo de la noche, la magia está en el aire; el drama, en lo profundo; y el peligro, en la superficie.",
+   "img": "https://episodes.metahub.space/tt11497922/1/6/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 6,
+   "t": "Nuestro Universo: Fuerza de atracción",
+   "dur": 2462320,
+   "nm": "81320086",
+   "d": "La gravedad mantiene todas las piezas de nuestro universo en su lugar... y también puede ayudar a dos pingüinos rey a encontrar a sus almas gemelas.",
+   "img": "https://episodes.metahub.space/tt23181168/1/6/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 6,
+   "t": "Animales Bebés: Su lugar en el mundo",
+   "dur": 1773920,
+   "nm": "81203520",
+   "d": "La macaca huérfana Amma busca aceptación. Venus, la hermana de Duma, toma el mando. Una pareja de carriceros cría a un exigente polluelo impostor.",
+   "img": "https://episodes.metahub.space/tt19398016/1/6/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 6,
+   "t": "Fauna Minúscula: Florida",
+   "dur": 1550200,
+   "nm": "81019324",
+   "d": "En los Everglades de Florida, la inteligencia se enfrenta a la agilidad: un cuervo y una rata se disputan una cabaña de pesca. ¿Podrán estos rivales ser amigos?",
+   "img": "https://episodes.metahub.space/tt12759334/1/6/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 6,
+   "t": "La vida en nuestro planeta: Capítulo 6: De las cenizas",
+   "dur": 3199659,
+   "nm": "80214440",
+   "d": "El impacto cataclísmico de un asteroide acaba con los dinosaurios. Las aves resurgen de entre las cenizas y se reinventan hasta conseguir una dinastía que abarca 10 000 especies.",
+   "img": "https://episodes.metahub.space/tt23181388/1/6/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 6,
+   "t": "Planeta absurdo: Lo más extremo",
+   "dur": 1188141,
+   "nm": "81127810",
+   "d": "El milagroso lagarto basilisco, que corre sobre el agua, y el escarabajo bombardero, que lanza un chorro hirviente, destacan entre las criaturas más antiguas, rápidas y extravagantes de la naturaleza.",
+   "img": "https://episodes.metahub.space/tt12027008/1/6/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 7,
+   "t": "Nuestro planeta: Agua dulce",
+   "dur": 2958319,
+   "nm": "80094027",
+   "d": "La necesidad de agua dulce es tan urgente como siempre; sin embargo, el suministro es cada vez más impredecible para toda clase de especies.",
+   "img": "https://episodes.metahub.space/tt9253866/1/7/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 7,
+   "t": "Animales Bebés: Hogares hostiles",
+   "dur": 1686320,
+   "nm": "81231200",
+   "d": "El pingüino Pico cuenta con el abrigo de sus padres. Con su vida en peligro, Minnie se refugia en la manada. Silver, una cachorra de zorro ártico, aprende a cazar.",
+   "img": "https://episodes.metahub.space/tt19398016/1/7/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 7,
+   "t": "Fauna Minúscula: Washington",
+   "dur": 1511640,
+   "nm": "81019327",
+   "d": "Rescatada de la basura, una patita recién nacida recorre su nuevo hogar: el dormitorio de un niño. Pero su refugio está lleno de peligros.",
+   "img": "https://episodes.metahub.space/tt12759334/1/7/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 7,
+   "t": "La vida en nuestro planeta: Capítulo 7: Herederos de la Tierra",
+   "dur": 3142891,
+   "nm": "80214441",
+   "d": "Los mamíferos surgieron de las sombras de los dinosaurios y pasaron de ser los menos favorecidos a los conquistadores de la tierra, el aire y el mar gracias a adaptaciones únicas.",
+   "img": "https://episodes.metahub.space/tt23181388/1/7/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 7,
+   "t": "Planeta absurdo: A volar",
+   "dur": 1175294,
+   "nm": "81127813",
+   "d": "Sube a los cielos para descubrir las asombrosas bandadas de estorninos y los adorables y regordetes frailecillos. Y no te preocupes por las serpientes voladoras.",
+   "img": "https://episodes.metahub.space/tt12027008/1/7/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 8,
+   "t": "Nuestro planeta: Los bosques",
+   "dur": 2932333,
+   "nm": "80094029",
+   "d": "Descubre la frágil interdependencia que existe entre la gran variedad de habitantes del bosque, incluidos los perros salvajes, los tigres siberianos y las águilas calvas.",
+   "img": "https://episodes.metahub.space/tt9253866/1/8/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 8,
+   "t": "Animales Bebés: La aventura de crecer",
+   "dur": 1624840,
+   "nm": "81231201",
+   "d": "Spruce, un oso pardo de un año, aprende a cavar en busca de almejas, mientras Kai, un joven delfín, perfecciona sus habilidades de pescador. Minnie logra defenderse.",
+   "img": "https://episodes.metahub.space/tt19398016/1/8/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 8,
+   "t": "Fauna Minúscula: New Hampshire",
+   "dur": 1462800,
+   "nm": "81019328",
+   "d": "As night falls, a shy striped skunk prowls for grub till a roving rodent opens up her world. When confronted by a hawk, will she spray or will she go?",
+   "img": "https://episodes.metahub.space/tt12759334/1/8/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 8,
+   "t": "La vida en nuestro planeta: Capítulo 8: La Edad de Hielo y Fuego",
+   "dur": 3021052,
+   "nm": "80214442",
+   "d": "Al término de la era de hielo, los humanos se ponen al frente. Pero, con una sexta extinción masiva en el horizonte, ¿será que nuestro ingenio traerá nuestra caída?",
+   "img": "https://episodes.metahub.space/tt23181388/1/8/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 8,
+   "t": "Planeta absurdo: Comer o ser comido",
+   "dur": 1185555,
+   "nm": "81127811",
+   "d": "Una mariposa que bebe lágrimas de tortuga es solo uno de los muchos seres con apetitos inusuales y formas aún más raras de cazar y digerir su comida.",
+   "img": "https://episodes.metahub.space/tt12027008/1/8/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 2,
+   "e": 1,
+   "t": "Nuestro planeta: Capítulo 1: El mundo se mueve",
+   "dur": 3052503,
+   "nm": "81236554",
+   "d": "Búfalos, osos polares, ballenas jorobadas, albatros: la migración es una estrategia de supervivencia que les permite a los animales alimentarse, reproducirse y encontrar un hogar.",
+   "img": "https://episodes.metahub.space/tt9253866/2/1/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 9,
+   "t": "Planeta absurdo: ¡Peleas, cámara, acción!",
+   "dur": 1184178,
+   "nm": "81127812",
+   "d": "Prepárate para una batalla en la selva. Arañando, chocando o a cabezazos, los gladiadores del reino animal pelean cuando hay amor o poder en juego.",
+   "img": "https://episodes.metahub.space/tt12027008/1/9/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 2,
+   "e": 2,
+   "t": "Nuestro planeta: Capítulo 2: Seguir el sol",
+   "dur": 3004451,
+   "nm": "81236556",
+   "d": "Mientras el verano recorre y calienta nuestro planeta, las abejas trabajan, los gansos se reproducen, los renacuajos despiertan y los leones acechan a los ñus en busca de pasto.",
+   "img": "https://episodes.metahub.space/tt9253866/2/2/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 10,
+   "t": "Planeta absurdo: Cosas todavía más extrañas",
+   "dur": 1169830,
+   "nm": "81127814",
+   "d": "El desfile de rarezas parte con una lagartija que cabe en la punta de un dedo y monos de nariz enorme. Y sí: parte de la arena de Hawái es caca de pez.",
+   "img": "https://episodes.metahub.space/tt12027008/1/10/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 2,
+   "e": 3,
+   "t": "Nuestro planeta: Capítulo 3: La próxima generación",
+   "dur": 3030187,
+   "nm": "81236557",
+   "d": "Cuando llegan a la adolescencia, estas valientes crías de tortuga, elefantes marinos, pumas y cangrejos deben aprender a valerse por sí mismas hasta encontrar su propio camino.",
+   "img": "https://episodes.metahub.space/tt9253866/2/3/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 11,
+   "t": "Planeta absurdo: Todos somos iguales",
+   "dur": 1180967,
+   "nm": "81127815",
+   "d": "Los humanos compartimos muchísimos rasgos con los animales: usar herramientas, bostezar, darse baños de vapor e incluso cambiarse de casa.",
+   "img": "https://episodes.metahub.space/tt12027008/1/11/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 2,
+   "e": 4,
+   "t": "Nuestro planeta: Capítulo 4: Libertad para deambular",
+   "dur": 3105434,
+   "nm": "81236558",
+   "d": "Gansos de nieve, antílopes, hormigas guerreras y ballenas grises escapan de sus depredadores y la contaminación. Un análisis del impacto del mundo moderno en la migración animal.",
+   "img": "https://episodes.metahub.space/tt9253866/2/4/w780.jpg",
+   "full": true
+  },
+  {
+   "s": 1,
+   "e": 12,
+   "t": "Planeta absurdo: Absurdo es la palabra",
+   "dur": 1183344,
+   "nm": "81127816",
+   "d": "¿Sabías que las cabras hablan con acentos según su región? Datos increíbles sobre animales comunes llevan a una conclusión: ser diferente es genial.",
+   "img": "https://episodes.metahub.space/tt12027008/1/12/w780.jpg",
+   "full": true
+  }
+ ]
+}

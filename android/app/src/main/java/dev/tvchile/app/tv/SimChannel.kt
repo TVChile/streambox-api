@@ -18,17 +18,23 @@ import java.util.concurrent.ConcurrentHashMap
  * Consumo (REGLA 1): la grilla, 1 pedido a Pages cada 1 h por equipo, solo mientras se ve el canal (se guarda en el equipo); los capítulos con video
  * directo (gumlet), 0 a la API; los de un bucket de Mi fuente (`play`), 1 pedido a la API por capítulo (enlace firmado,
  * guardado 12 h en memoria). 0 lecturas de D1 extra salvo ese play.
+ *
+ * Capítulos de NetMirror (`nm` = id del capítulo en su espejo de Netflix; «Mundo Natural», 29-11): el enlace va atado
+ * a la IP de quien lo pide y vence, así que lo saca CADA equipo al llegar el capítulo (NetMirror.byId: 1–2 pedidos a su
+ * API + la lista) y se recuerda 20 min. Como vence, un capítulo de NetMirror va solo en la lista (el siguiente se saca al
+ * terminar). La lista principal queda con solo el audio latino (SimMaster).
  */
 object SimChannel {
     fun isSim(url: String?) = url != null && url.startsWith("sim:", ignoreCase = true)
     fun nameOf(url: String) = url.substringAfter(':').trim().lowercase().filter { it.isLetterOrDigit() || it == '-' }
 
-    class Item(val s: Int, val e: Int, val title: String, val dur: Long, val url: String?, val play: String?)
+    class Item(val s: Int, val e: Int, val title: String, val dur: Long, val url: String?, val play: String?, val nm: String? = null)
     class Sched(val epoch: Long, val items: List<Item>, val at: Long) { val total = items.sumOf { it.dur } }
     /** Qué poner: los videos desde el capítulo actual y desde qué milisegundo del primero. [items] son los capítulos de
      *  esos videos (mismo orden) y [contentStart] la hora «del canal» que corresponde al segundo 0 del primero: con eso se
      *  sabe cuánto va atrasado lo que se ve respecto del vivo (pausar y retroceder, 1.9.300). */
-    class Plan(val urls: List<String>, val startMs: Long, val index: Int, val items: List<Item> = emptyList(), val contentStart: Long = 0L)
+    class Plan(val urls: List<String>, val startMs: Long, val index: Int, val items: List<Item> = emptyList(), val contentStart: Long = 0L,
+               val ua: String? = null, val headers: Map<String, String> = emptyMap())
     /** Un capítulo que ya pasó (o el que va): cuándo empezó en la hora del canal. */
     class Past(val item: Item, val startedAt: Long)
 
@@ -37,6 +43,8 @@ object SimChannel {
     private const val LINK_MS = 12 * 3600_000L
     private val mem = ConcurrentHashMap<String, Sched>()
     private val links = ConcurrentHashMap<String, Pair<String, Long>>() // play → (enlace firmado, cuándo)
+    private const val NM_MS = 20 * 60_000L
+    private val nmLinks = ConcurrentHashMap<String, Pair<dev.tvchile.app.NetMirror.Video, Long>>() // id → (video, cuándo)
     @Volatile internal var nowOverride: (() -> Long)? = null // solo pruebas
     /** La hora del canal (la del equipo; en las pruebas, la fijada). */
     fun now() = nowOverride?.invoke() ?: System.currentTimeMillis()
@@ -47,8 +55,9 @@ object SimChannel {
         val items = (0 until arr.length()).map { i ->
             val x = arr.getJSONObject(i)
             Item(x.optInt("s", 1), x.optInt("e", i + 1), x.optString("t"), x.getLong("dur"),
-                x.optString("url").takeIf { it.isNotBlank() }, x.optString("play").takeIf { it.isNotBlank() })
-        }.filter { it.dur > 0 && (it.url != null || it.play != null) }
+                x.optString("url").takeIf { it.isNotBlank() }, x.optString("play").takeIf { it.isNotBlank() },
+                x.optString("nm").takeIf { it.isNotBlank() })
+        }.filter { it.dur > 0 && (it.url != null || it.play != null || it.nm != null) }
         if (items.isEmpty()) null else Sched(o.getLong("epoch"), items, at)
     }.getOrNull()
 
@@ -76,8 +85,19 @@ object SimChannel {
         (fresh ?: saved)?.also { mem[name] = it }
     }
 
+    private suspend fun nmOf(ctx: Context, id: String): dev.tvchile.app.NetMirror.Video? {
+        nmLinks[id]?.takeIf { System.currentTimeMillis() - it.second < NM_MS }?.let { return it.first }
+        val v = withContext(Dispatchers.IO) {
+            runCatching { dev.tvchile.app.NetMirror.init(ctx); dev.tvchile.app.NetMirror.byId(id) }.getOrNull()
+        } ?: return null
+        v.master?.let { SimMaster.put(v.url, SimMaster.onlyLatino(it, v.latinoName)) }
+        nmLinks[id] = v to System.currentTimeMillis()
+        return v
+    }
+
     private suspend fun urlOf(ctx: Context, it: Item): String? {
         it.url?.let { u -> return u }
+        it.nm?.let { id -> return nmOf(ctx, id)?.url }
         val p = it.play ?: return null
         links[p]?.takeIf { System.currentTimeMillis() - it.second < LINK_MS }?.let { return it.first }
         val u = runCatching { JSONObject(Api.apiText(ctx, p)).optString("url").takeIf { it.startsWith("http") } }.getOrNull() ?: return null
@@ -94,7 +114,13 @@ object SimChannel {
         // A menos de 3 s del final: se parte con el siguiente (no vale la pena abrir un video para 3 s)
         if (s.items[i].dur - pos < 3000) { i = (i + 1) % s.items.size; pos = 0 }
         val urls = ArrayList<String>(3)
+        // Un capítulo de NetMirror va solo (su enlace vence y lleva sus cabeceras); los demás, hasta 3 seguidos
+        s.items[i].nm?.let { id ->
+            val v = nmOf(ctx, id) ?: return null
+            return Plan(listOf(v.url), pos, i, listOf(s.items[i]), now - pos, dev.tvchile.app.NetMirror.UA, v.headers)
+        }
         for (k in 0 until minOf(3, s.items.size)) {
+            if (k > 0 && s.items[(i + k) % s.items.size].nm != null) break
             val u = urlOf(ctx, s.items[(i + k) % s.items.size])
             if (u == null) { if (k == 0) return null else break }
             urls += u
