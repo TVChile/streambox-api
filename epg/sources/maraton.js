@@ -53,7 +53,7 @@ export const CHANNELS = [
   // lista no calza con TMDB ni con otra numeración pública: los nombres se aprenden de lo leído (cada 3 h uno más)
   // y lo que todavía no se leyó sale como «El Chavo del 8». Se supone que va en orden (n → n+1), como los otros.
   // id = el de la guía fija (fijo.js), que queda de respaldo si no hay lectura.
-  // Nombres de los que vienen (29-11): la lista de TVMaze (300 capítulos en orden de emisión, en español) calza con
+  // Nombres, descripción e imagen de los que vienen (29-11): la lista de TVMaze (300 capítulos en orden de emisión, en español) calza con
   // la del canal corrida en un número fijo (el 258 del canal es el 285 de TVMaze: al canal le faltan 27); se alinea
   // por el NOMBRE leído en el video, así un capítulo faltante más adelante se corrige solo en la vuelta siguiente.
   { id: 'chavo-del-8-24h', name: 'El Chavo del 8', total: 273, maxRead: 300, plain: true, byPosition: true, crop: 'iw*0.45:ih*0.11:0:0', tvmaze: 24307,
@@ -247,7 +247,11 @@ async function tmdbEpisodes(ch, cache) {
 
 // ---------- Capítulos desde TVMaze (API pública sin clave; 1 pedido por semana, lista guardada de respaldo) ----------
 const TVMAZE_SAVED = join(here, '../listas/chavo-tvmaze.json');
+// La lista guardada trae además la descripción y la imagen de cada capítulo, sacadas de TMDB (página pública en es-MX,
+// emparejadas por fecha de emisión: 295 de 300). Se arma desde la sesión (TMDB no responde desde GitHub); TVMaze en
+// vivo es solo el respaldo si el archivo faltara.
 async function tvmazeEpisodes(ch, cache) {
+  try { const saved = JSON.parse(readFileSync(TVMAZE_SAVED, 'utf8'))[ch.id]; if (saved?.length) return saved; } catch { /* sigue */ }
   if (cache?.list?.length && Date.now() - cache.at < TMDB_WEEK) return cache.list;
   try {
     const r = await fetch(`https://api.tvmaze.com/shows/${ch.tvmaze}/episodes`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
