@@ -128,6 +128,9 @@ const isMega = (url) => /^mega:[0-9a-f]{24}$/i.test(url);
 // (puede ser http, certificado propio o depender de la red del usuario): la app busca el m3u8 actual al reproducir
 // (LiveResolve.kt). No es IPTV. 0 peticiones en el Worker.
 const isPage = (url) => /^page:https?:\/\/.+/i.test(url);
+// "sim:<nombre>" (29-11): canal simulado 24/7 (p. ej. sim:heidi). Su grilla es un archivo de la web (/sim/<nombre>.json)
+// y cada app calcula con su reloj qué capítulo va; el Worker no prueba nada (0 subpeticiones)
+const isSim = (url) => /^sim:[a-z0-9-]{1,40}$/i.test(url);
 
 // ---------- DRM de los canales (pedido del usuario, 06-11: ".mpd con keys, de todo tipo") ----------
 // Acepta:
@@ -222,6 +225,10 @@ export function parseDrm(typeIn, textIn) {
 function validUrl(url) {
   if (/^mega:/i.test(url)) {
     if (!isMega(url)) throw new Error('Para Mega escribe mega: y el id de la transmisión (24 letras y números), p. ej. mega:631a1d95d3d77c082535e614');
+    return null;
+  }
+  if (/^sim:/i.test(url)) {
+    if (!isSim(url)) throw new Error('Para un canal simulado escribe sim: y su nombre, p. ej. sim:heidi');
     return null;
   }
   if (/^page:/i.test(url)) {
@@ -353,7 +360,7 @@ const actions = {
     return {
       ok: true,
       id: info.meta?.last_row_id,
-      warning: isMega(url) ? 'Canal de Mega: solo se ve en la app de Android (1.9.60 o más nueva) y desde Chile.' : isPage(url) ? 'Canal que cambia de servidor: la app (1.9.68 o más nueva) busca el enlace actual al reproducir. En la web no funciona.' : url.startsWith('http:') ? 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por el proxy (gasta). Si hay versión https, mejor usa esa.' : null,
+      warning: isSim(url) ? 'Canal simulado 24/7: solo en la app de Android (1.9.298 o más nueva).' : isMega(url) ? 'Canal de Mega: solo se ve en la app de Android (1.9.60 o más nueva) y desde Chile.' : isPage(url) ? 'Canal que cambia de servidor: la app (1.9.68 o más nueva) busca el enlace actual al reproducir. En la web no funciona.' : url.startsWith('http:') ? 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por el proxy (gasta). Si hay versión https, mejor usa esa.' : null,
     };
   },
 

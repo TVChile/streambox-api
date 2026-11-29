@@ -710,4 +710,41 @@ class LiveActivityTest {
         // Ida y vuelta por el JSON guardado en el equipo
         org.junit.Assert.assertEquals(3, Api.channelFrom(Api.channelJson(a))!!.variants().size)
     }
+
+    // Canal simulado 24/7 (29-11, Heidi): al abrirlo pone el capítulo que va según el reloj, desde su segundo, con los
+    // siguientes en lista (todos los equipos calculan lo mismo); la grilla sale de la web (/sim/<nombre>.json)
+    @Test fun canalSimuladoSegunElReloj() {
+        val json = """{"epoch":0,"items":[{"e":1,"t":"Uno","dur":60000,"url":"http://127.0.0.1:9/1.m3u8"},{"e":2,"t":"Dos","dur":60000,"url":"http://127.0.0.1:9/2.m3u8"},{"e":3,"t":"Tres","dur":60000,"url":"http://127.0.0.1:9/3.m3u8"},{"e":4,"t":"Cuatro","dur":60000,"url":"http://127.0.0.1:9/4.m3u8"}]}"""
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                so.use { s -> s.getInputStream().bufferedReader().readLine()
+                    val b = json.toByteArray()
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray() + b) } }
+        }
+        val ch = Api.Channel(21, "Heidi", "Canales 24/7", "sim:prueba", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        java.io.File(ctx.filesDir, "sim_prueba.json").delete()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 21).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        Api.webOverride = "http://127.0.0.1:${srv.localPort}/"
+        SimChannel.nowOverride = { 60000L * 4 * 10 + 60000 + 25000 } // 10 vueltas + capítulo 2, segundo 25
+        try {
+            val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+            val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+            var p: androidx.media3.exoplayer.ExoPlayer? = null
+            for (i in 0 until 50) {
+                loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(50)
+                val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: continue
+                p = m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m) as androidx.media3.exoplayer.ExoPlayer
+                if (p.mediaItemCount == 3) break
+            }
+            org.junit.Assert.assertEquals(3, p!!.mediaItemCount)
+            org.junit.Assert.assertEquals("http://127.0.0.1:9/2.m3u8", p.getMediaItemAt(0).localConfiguration?.uri.toString())
+            org.junit.Assert.assertEquals("http://127.0.0.1:9/4.m3u8", p.getMediaItemAt(2).localConfiguration?.uri.toString())
+            org.junit.Assert.assertTrue("no partió en el segundo 25: ${p.currentPosition}", p.currentPosition in 24_000L..26_000L)
+            assertFalse(act.isFinishing)
+            c.pause().stop().destroy(); loop.idle()
+        } finally { Api.webOverride = null; SimChannel.nowOverride = null; srv.close() }
+    }
 }

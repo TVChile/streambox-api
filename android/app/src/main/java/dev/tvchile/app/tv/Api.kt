@@ -127,6 +127,8 @@ object Api {
 
     // Descarga de texto suelta (para la guía EPG, que vive en archivos estáticos de la web, no en la API)
     suspend fun getRaw(u: String): String = withContext(Dispatchers.IO) { get(u) }
+    // Un pedido suelto a la API (con la clave), p. ej. el play de un capítulo de un canal simulado (SimChannel)
+    suspend fun apiText(ctx: Context, path: String): String { ensureConfig(ctx); return withContext(Dispatchers.IO) { get(url(path)) } }
 
     private fun url(path: String, extra: String = ""): String {
         val sep = if (path.contains('?')) '&' else '?'

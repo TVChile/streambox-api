@@ -170,6 +170,12 @@ class PhoneLiveActivity : ComponentActivity() {
                 p.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(state: Int) {
                         findViewById<View>(R.id.videoLoading).visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+                        // Canal simulado 24/7 (29-11): se acabó la lista → se calcula qué va ahora
+                        if (state == Player.STATE_ENDED && dev.tvchile.app.tv.SimChannel.isSim(cur?.url)) {
+                            val b0 = playing ?: return
+                            val wait = if (android.os.SystemClock.elapsedRealtime() - simStartedAt < 5000) 2000L else 0L
+                            ui.postDelayed({ if (playing === b0 && !isFinishing && player?.playbackState == Player.STATE_ENDED) play(b0, fresh = true) }, wait)
+                        }
                         if (state == Player.STATE_READY) {
                             findViewById<View>(R.id.videoMsg).visibility = View.GONE
                             // Enlaces de respaldo: este funcionó (si es un respaldo, se recuerda 3 h)
@@ -292,6 +298,24 @@ class PhoneLiveActivity : ComponentActivity() {
                 start(p, u ?: m3u8, LiveResolve.UA, hdr)
             }
             maybeRefreshPage(ch)
+        } else if (dev.tvchile.app.tv.SimChannel.isSim(ch.url)) {
+            // Canal simulado 24/7 (sim:<nombre>, 29-11): el capítulo que va según el reloj, desde su segundo
+            p.stop()
+            findViewById<View>(R.id.videoLoading).visibility = View.VISIBLE
+            megaJob = lifecycleScope.launch {
+                val pl = dev.tvchile.app.tv.SimChannel.plan(this@PhoneLiveActivity, ch.url)
+                if (cur !== ch || isFinishing) return@launch
+                if (pl == null) {
+                    if (failover()) return@launch
+                    findViewById<View>(R.id.videoLoading).visibility = View.GONE
+                    findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo abrir ${ch.name}."; visibility = View.VISIBLE }
+                    return@launch
+                }
+                http?.setUserAgent(UA)?.setDefaultRequestProperties(emptyMap())
+                policy.failFast = false
+                simStartedAt = android.os.SystemClock.elapsedRealtime()
+                p.setMediaItems(pl.urls.map { androidx.media3.common.MediaItem.fromUri(it) }, 0, pl.startMs); p.prepare(); p.playWhenReady = true
+            }
         } else if (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) {
             if (Mega.isMega(ch.url)) prefs.edit().putString("megaLast", Mega.idOf(ch.url)).apply()
             else prefs.edit().putString("pageLast", LiveResolve.pageOf(ch.url)).apply()
@@ -464,7 +488,9 @@ class PhoneLiveActivity : ComponentActivity() {
         val away = if (stoppedAt > 0) android.os.SystemClock.elapsedRealtime() - stoppedAt else 0L
         stoppedAt = 0L // primero «a la vista» (candado 1.9.188)
         val base = playing
-        if (away > 60_000L && base != null && player != null) play(base) else player?.playWhenReady = true
+        if (away > 60_000L && base != null && player != null) play(base)
+        else if (away > 3000L && base != null && player != null && dev.tvchile.app.tv.SimChannel.isSim(cur?.url)) play(base, fresh = true) // simulado: al segundo que va
+        else player?.playWhenReady = true
         // Vuelve internet (1.9.197): si el canal quedó sin conexión, con aviso o con error, se vuelve a abrir solo
         stopNetWatch?.invoke(); stopNetWatch = dev.tvchile.app.tv.NetWatch.listen(this) {
             val b = playing; val p = player
@@ -476,6 +502,7 @@ class PhoneLiveActivity : ComponentActivity() {
         ui.removeCallbacks(epgTick); ui.post(epgTick)
     }
     private var stoppedAt = 0L
+    private var simStartedAt = 0L
     private var waitingNet = false
     private var stopNetWatch: (() -> Unit)? = null
     override fun onStop() { stopNetWatch?.invoke(); stopNetWatch = null; stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa

@@ -494,6 +494,14 @@ class PlayerActivity : ComponentActivity() {
                     ?: throw Exception("No se pudo abrir la señal (solo se ve desde Chile)")
                 return Link(m, true, Mega.headers(), Mega.UA)
             }
+            // Canal simulado 24/7 (sim:<nombre>, 29-11): el capítulo que va según el reloj, desde su segundo. Al terminar ese
+            // capítulo se cierra la pantalla completa y En vivo del celular sigue con el siguiente (al segundo que va)
+            if (dev.tvchile.app.tv.SimChannel.isSim(u)) {
+                val pl = runBlocking { dev.tvchile.app.tv.SimChannel.plan(this@PlayerActivity, u) }
+                    ?: throw Exception("No se pudo abrir el canal")
+                position = pl.startMs
+                return Link(pl.urls[0], pl.urls[0].contains(".m3u8", true), emptyMap(), UA)
+            }
             // page:<url>: canal cuyo m3u8 cambia de servidor; se busca el actual en el equipo (LiveResolve.kt)
             if (LiveResolve.isPage(u)) {
                 ui.post { showStatus("Conectando con ${req.optString("name").ifEmpty { "el canal" }}…") }

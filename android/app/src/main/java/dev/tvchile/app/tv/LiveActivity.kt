@@ -423,7 +423,7 @@ class LiveActivity : FragmentActivity() {
         var src: Src? = null       // qué está cargado (para estacionarlo al cambiar de canal, 1.9.184)
         var framed = false         // ¿ya mostró una imagen? (protección del modo túnel, 1.9.185)
     }
-    private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?, val token: Boolean = false)
+    private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?, val token: Boolean = false, val sim: SimChannel.Plan? = null)
     private class Standby(val ch: Api.Channel, val b: Built, val src: Src)
 
     private var main: Built? = null
@@ -732,6 +732,14 @@ class LiveActivity : FragmentActivity() {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) policy.startup = false // ya se ve: los cortes se reintentan como siempre
                 if (main?.p !== p) return
+                // Canal simulado: se acabó la lista → se vuelve a calcular qué va ahora (siguiente capítulo, al segundo)
+                // (si terminó recién partido —el video dura un poco menos que lo anotado— se espera 2 s: sin vueltas seguidas)
+                if (state == Player.STATE_ENDED && SimChannel.isSim(cur?.url)) {
+                    val base0 = playing ?: return
+                    val wait = if (SystemClock.elapsedRealtime() - simStartedAt < 5000) 2000L else 0L
+                    ui.postDelayed({ if (playing === base0 && !isFinishing && main?.p?.playbackState == Player.STATE_ENDED) play(base0, fresh = true) }, wait)
+                    return
+                }
                 if (state == Player.STATE_READY) {
                     ui.removeCallbacks(deadWatch)
                     main?.let { m -> if (Tunnel.active(m.p) && !m.framed) { ui.removeCallbacks(tunnelWatch); ui.postDelayed(tunnelWatch, 5000) } }
@@ -769,7 +777,7 @@ class LiveActivity : FragmentActivity() {
     /** Estaciona [m] (el reproductor del canal [c] que se deja); false si no corresponde (no llegó a verse). */
     private fun park(m: Built, c: Api.Channel?, wasReady: Boolean): Boolean {
         val s = m.src ?: return false
-        if (c == null || !wasReady || isFinishing) return false
+        if (c == null || !wasReady || isFinishing || s.sim != null) return false // simulado: al volver se recalcula
         dropPrev()
         try {
             m.p.playWhenReady = false; m.p.volume = 0f
@@ -792,6 +800,11 @@ class LiveActivity : FragmentActivity() {
 
     // ¿Qué reproducir de este canal? (dirección, agente, cabeceras, DRM). Mega y page: se sacan en el equipo
     private suspend fun source(ch: Api.Channel, fresh: Boolean): Src? {
+        // Canal simulado 24/7 (sim:<nombre>, 29-11): el capítulo que va según el reloj, desde su segundo, y los siguientes
+        if (SimChannel.isSim(ch.url)) {
+            val pl = SimChannel.plan(this, ch.url) ?: return null
+            return Src(pl.urls[0], UA, emptyMap(), null, false, null, sim = pl)
+        }
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) {
             // page: ya hay un m3u8 guardado por otra app (para TODOS): se usa al instante, sin extraer nada.
             // Si la sesión del canal ya se abrió por adelantado (LiveWarm, 1.9.96), se entra directo a la lista real
@@ -896,7 +909,7 @@ class LiveActivity : FragmentActivity() {
         val b = ensurePlayer()
         b.gain.setChannel(ch.volume) // volumen del canal (el de /tv)
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) maybeRefreshPage(ch) // si quedó viejo, se refresca por detrás
-        val plain = !Mega.isMega(ch.url) && !LiveResolve.isPage(ch.url)
+        val plain = !Mega.isMega(ch.url) && !LiveResolve.isPage(ch.url) && !SimChannel.isSim(ch.url)
         if (plain) {
             start(b, Src(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders(), ch.drm, false, null))
             if (!again || altIdx != null) ui.postDelayed(deadWatch, DEAD_MS)
@@ -962,6 +975,7 @@ class LiveActivity : FragmentActivity() {
         when {
             Mega.isMega(ch.url) -> Mega.prefetch(this, Mega.idOf(ch.url))
             LiveResolve.isPage(ch.url) -> ch.resolved?.let { LiveWarm.warm(it, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url))) }
+            SimChannel.isSim(ch.url) -> Unit
             ch.drm == null -> LivePreheat.warm(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders())
         }
     }
@@ -979,6 +993,7 @@ class LiveActivity : FragmentActivity() {
     private fun startStandby(baseCh: Api.Channel, zapping: Boolean = false) {
         val ch = LiveFallback.pick(this, baseCh).second // el respaldo que funcionó hace poco, o el principal
         if (isFinishing || ch.id == playing?.id || !LiveDrm.canPreload(ch.drm)) return // DRM con licencia por servidor no (ClearKey con claves sí)
+        if (SimChannel.isSim(ch.url)) return // canal simulado: lo cargado quedaría atrasado respecto del reloj; se abre al elegirlo
         if (!zapping && guide.visibility != View.VISIBLE && !overlay) return
         if (standby?.ch?.let { Api.samePlayback(it, ch) } == true) return
         dropStandby()
@@ -1040,6 +1055,7 @@ class LiveActivity : FragmentActivity() {
         }
     }
 
+    private var simStartedAt = 0L
     private fun start(b: Built, src: Src, play: Boolean = true) {
         if (b === main) LiveMonitor.mark("enlace") // 1.9.278: el enlace listo (en Mega/page:, después de sacar el que tiene permiso)
         b.http.setUserAgent(src.ua).setDefaultRequestProperties(src.hdr)
@@ -1051,10 +1067,18 @@ class LiveActivity : FragmentActivity() {
         // La calidad la maneja el reproductor solo (ABR, estimación inicial baja): arranca bajo y sube a la mejor
         // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
-        val item = LiveDrm.mediaItem(src.url, src.drm)
         newChannelDecoder(b)
-        b.ks.arm()
-        b.p.setMediaItem(item); b.p.prepare(); b.p.playWhenReady = play && stoppedAt == 0L // con la pantalla atrás, no suena
+        val sim = src.sim
+        if (sim != null) {
+            simStartedAt = SystemClock.elapsedRealtime()
+            // Canal simulado: el capítulo actual desde su segundo y los siguientes en lista (pasa de uno a otro solo).
+            // Sin LiveKeyStart: no es un vivo (el salto a la imagen completa es para canales que parten a mitad de trozo)
+            b.p.setMediaItems(sim.urls.map { androidx.media3.common.MediaItem.fromUri(it) }, 0, sim.startMs)
+        } else {
+            b.ks.arm()
+            b.p.setMediaItem(LiveDrm.mediaItem(src.url, src.drm))
+        }
+        b.p.prepare(); b.p.playWhenReady = play && stoppedAt == 0L // con la pantalla atrás, no suena
     }
 
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
@@ -1949,6 +1973,8 @@ class LiveActivity : FragmentActivity() {
         stoppedAt = 0L // primero «a la vista» (el candado de 1.9.188 deja sonar solo con la pantalla a la vista)
         val base = playing
         if (away > 60_000L && base != null && main != null) { showLoadCard(base); play(base) }
+        // Canal simulado: aunque se haya salido un rato, vuelve al capítulo y segundo que van ahora (como todos)
+        else if (away > 3000L && base != null && main != null && SimChannel.isSim(cur?.url)) play(base, fresh = true)
         else player?.playWhenReady = true
         ui.removeCallbacks(bgRelease)
         zapPreloadLater(2000); ui.removeCallbacks(clockTick); clockTick.run()
