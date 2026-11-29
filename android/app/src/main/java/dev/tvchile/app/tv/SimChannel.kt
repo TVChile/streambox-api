@@ -25,8 +25,12 @@ object SimChannel {
 
     class Item(val s: Int, val e: Int, val title: String, val dur: Long, val url: String?, val play: String?)
     class Sched(val epoch: Long, val items: List<Item>, val at: Long) { val total = items.sumOf { it.dur } }
-    /** Qué poner: los videos desde el capítulo actual y desde qué milisegundo del primero. */
-    class Plan(val urls: List<String>, val startMs: Long, val index: Int)
+    /** Qué poner: los videos desde el capítulo actual y desde qué milisegundo del primero. [items] son los capítulos de
+     *  esos videos (mismo orden) y [contentStart] la hora «del canal» que corresponde al segundo 0 del primero: con eso se
+     *  sabe cuánto va atrasado lo que se ve respecto del vivo (pausar y retroceder, 1.9.300). */
+    class Plan(val urls: List<String>, val startMs: Long, val index: Int, val items: List<Item> = emptyList(), val contentStart: Long = 0L)
+    /** Un capítulo que ya pasó (o el que va): cuándo empezó en la hora del canal. */
+    class Past(val item: Item, val startedAt: Long)
 
     // 1.9.299 (pedido del usuario): cada 1 h (antes 6 h), así un capítulo cambiado en la grilla llega pronto
     private const val REFRESH_MS = 3600_000L
@@ -34,6 +38,8 @@ object SimChannel {
     private val mem = ConcurrentHashMap<String, Sched>()
     private val links = ConcurrentHashMap<String, Pair<String, Long>>() // play → (enlace firmado, cuándo)
     @Volatile internal var nowOverride: (() -> Long)? = null // solo pruebas
+    /** La hora del canal (la del equipo; en las pruebas, la fijada). */
+    fun now() = nowOverride?.invoke() ?: System.currentTimeMillis()
 
     fun parse(text: String, at: Long = System.currentTimeMillis()): Sched? = runCatching {
         val o = JSONObject(text)
@@ -80,9 +86,10 @@ object SimChannel {
     }
 
     /** Lo que hay que reproducir AHORA en el canal `sim:<nombre>` (null si no se pudo). */
-    suspend fun plan(ctx: Context, url: String): Plan? {
+    /** [shift]: cuánto atrasado respecto del vivo (0 = en vivo; pausar y retroceder lo suben, 1.9.300). */
+    suspend fun plan(ctx: Context, url: String, shift: Long = 0L): Plan? {
         val s = sched(ctx, nameOf(url)) ?: return null
-        val now = nowOverride?.invoke() ?: System.currentTimeMillis()
+        val now = now() - shift.coerceAtLeast(0L)
         var (i, pos) = locate(s, now)
         // A menos de 3 s del final: se parte con el siguiente (no vale la pena abrir un video para 3 s)
         if (s.items[i].dur - pos < 3000) { i = (i + 1) % s.items.size; pos = 0 }
@@ -92,6 +99,24 @@ object SimChannel {
             if (u == null) { if (k == 0) return null else break }
             urls += u
         }
-        return Plan(urls, pos, i)
+        val its = urls.indices.map { s.items[(i + it) % s.items.size] }
+        return Plan(urls, pos, i, its, now - pos)
+    }
+
+    /** Los [n] capítulos anteriores al que va en la hora del canal [at] y ese mismo (el último), con cuándo empezó cada
+     *  uno. Sale de la grilla ya guardada (0 pedidos); null si todavía no se leyó. */
+    fun history(url: String, at: Long, n: Int = 10): List<Past>? {
+        val s = mem[nameOf(url)] ?: return null
+        val (i, pos) = locate(s, at)
+        val out = ArrayList<Past>(n + 1)
+        var start = at - pos
+        var k = i
+        out += Past(s.items[k], start)
+        repeat(minOf(n, s.items.size - 1)) {
+            k = (k - 1 + s.items.size) % s.items.size
+            start -= s.items[k].dur
+            out += Past(s.items[k], start)
+        }
+        return out.reversed()
     }
 }

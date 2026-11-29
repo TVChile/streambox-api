@@ -714,13 +714,19 @@ class LiveActivityTest {
     // Canal simulado 24/7 (29-11, Heidi): al abrirlo pone el capítulo que va según el reloj, desde su segundo, con los
     // siguientes en lista (todos los equipos calculan lo mismo); la grilla sale de la web (/sim/<nombre>.json)
     @Test fun canalSimuladoSegunElReloj() {
-        val json = """{"epoch":0,"items":[{"e":1,"t":"Uno","dur":60000,"url":"http://127.0.0.1:9/1.m3u8"},{"e":2,"t":"Dos","dur":60000,"url":"http://127.0.0.1:9/2.m3u8"},{"e":3,"t":"Tres","dur":60000,"url":"http://127.0.0.1:9/3.m3u8"},{"e":4,"t":"Cuatro","dur":60000,"url":"http://127.0.0.1:9/4.m3u8"}]}"""
+        // Video de verdad muy chico (64x36, 70 s, hecho con ffmpeg: resources/sim/video.mp4) para que el reproductor ande
+        val mp4 = javaClass.classLoader!!.getResourceAsStream("sim/video.mp4")!!.readBytes()
         val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val base = "http://127.0.0.1:${srv.localPort}"
+        val json = """{"epoch":0,"items":[{"e":1,"t":"Uno","dur":60000,"url":"$base/1.mp4"},{"e":2,"t":"Dos","dur":60000,"url":"$base/2.mp4"},{"e":3,"t":"Tres","dur":60000,"url":"$base/3.mp4"},{"e":4,"t":"Cuatro","dur":60000,"url":"$base/4.mp4"}]}"""
         kotlin.concurrent.thread(isDaemon = true) {
             while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
-                so.use { s -> s.getInputStream().bufferedReader().readLine()
-                    val b = json.toByteArray()
-                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray() + b) } }
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val video = req.contains(".mp4")
+                    val b = if (video) mp4 else json.toByteArray()
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: ${if (video) "video/mp4" else "application/json"}\r\nContent-Length: ${b.size}\r\nConnection: close\r\n\r\n".toByteArray() + b) } } }
+            }
         }
         val ch = Api.Channel(21, "Heidi", "Canales 24/7", "sim:prueba", null)
         val ctx = ApplicationProvider.getApplicationContext<Context>()
@@ -740,11 +746,51 @@ class LiveActivityTest {
                 if (p.mediaItemCount == 3) break
             }
             org.junit.Assert.assertEquals(3, p!!.mediaItemCount)
-            org.junit.Assert.assertEquals("http://127.0.0.1:9/2.m3u8", p.getMediaItemAt(0).localConfiguration?.uri.toString())
-            org.junit.Assert.assertEquals("http://127.0.0.1:9/4.m3u8", p.getMediaItemAt(2).localConfiguration?.uri.toString())
-            org.junit.Assert.assertTrue("no partió en el segundo 25: ${p.currentPosition}", p.currentPosition in 24_000L..26_000L)
+            org.junit.Assert.assertEquals("$base/2.mp4", p.getMediaItemAt(0).localConfiguration?.uri.toString())
+            org.junit.Assert.assertEquals("$base/4.mp4", p.getMediaItemAt(2).localConfiguration?.uri.toString())
+            org.junit.Assert.assertTrue("no partió en el segundo 25: ${p.currentPosition}", p.currentPosition in 24_000L..32_000L)
+            // Pausar y retroceder (1.9.300): Play/Pausa del control pausa y abre la barra; otra vez sigue
+            fun key(k: Int) { act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k)); act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k)); loop.idleFor(java.time.Duration.ofMillis(100)) }
+            key(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            val ts = LiveActivity::class.java.getDeclaredField("ts").apply { isAccessible = true }.get(act) as LiveTimeshift
+            org.junit.Assert.assertTrue("no abrió la barra", ts.shown)
+            org.junit.Assert.assertFalse("no pausó", p.playWhenReady)
+            key(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            org.junit.Assert.assertTrue("no siguió", p.playWhenReady)
+            // −30 s desde el segundo ~25 del capítulo 2: queda en el capítulo 1, ~30 s atrás del vivo (el reloj de prueba está quieto)
+            key(android.view.KeyEvent.KEYCODE_MEDIA_REWIND)
+            var p2: androidx.media3.exoplayer.ExoPlayer = p
+            for (i in 0 until 50) {
+                loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(50)
+                val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: continue
+                p2 = m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m) as androidx.media3.exoplayer.ExoPlayer
+                if (p2.mediaItemCount == 3 && p2.getMediaItemAt(0).localConfiguration?.uri.toString().endsWith("/1.mp4")) break
+            }
+            org.junit.Assert.assertEquals("$base/1.mp4", p2.getMediaItemAt(0).localConfiguration?.uri.toString())
+            // Capítulos anteriores: los 10 de antes + el que va (el 1 ahora; el último de la lista es el que suena)
+            val cb = LiveActivity::class.java.getDeclaredField("tsCallbacks").apply { isAccessible = true }.get(act) as LiveTimeshift.Callbacks
+            val past = cb.pasts()!!
+            org.junit.Assert.assertEquals(1, past.last().item.e)
+            org.junit.Assert.assertEquals(4, past[past.size - 2].item.e)
             assertFalse(act.isFinishing)
             c.pause().stop().destroy(); loop.idle()
         } finally { Api.webOverride = null; SimChannel.nowOverride = null; srv.close() }
+    }
+
+    // Un canal de verdad sin nada guardado para atrás: Play/Pausa no hace nada (no aparece la barra)
+    @Test fun canalSinRetrocesoIgnoraPausa() {
+        val ch = Api.Channel(22, "Normal", "Nacionales", "https://example.com/n.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 22).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        loop.idleFor(java.time.Duration.ofMillis(200))
+        val ts = LiveActivity::class.java.getDeclaredField("ts").apply { isAccessible = true }.get(act) as LiveTimeshift
+        assertFalse(ts.shown)
+        assertFalse(act.isFinishing)
+        c.pause().stop().destroy(); loop.idle()
     }
 }

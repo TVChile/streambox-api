@@ -277,6 +277,44 @@ class CapturasTest {
         guardar(a, "tv-envivo-caido")
     }
 
+    // Pausar y retroceder (1.9.300): la barra de abajo en un canal simulado (Heidi), con la lista de capítulos anteriores,
+    // y en un canal de verdad que guarda 12 min
+    private fun barraTiempo(nombre: String, st: LiveTimeshift.State, pasados: Boolean = false) {
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val a = abrir(LiveActivity::class.java, seg = 3)
+        a.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility = android.view.View.GONE
+        a.findViewById<android.view.View>(dev.tvchile.app.R.id.loadCard).visibility = android.view.View.VISIBLE
+        System.getProperty("capturas")?.let { "$it/fondo.jpg" }?.let { f -> android.graphics.BitmapFactory.decodeFile(f)?.let { b ->
+            a.findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.loadArt).setImageBitmap(b) } }
+        for (id in intArrayOf(dev.tvchile.app.R.id.loadPulse, dev.tvchile.app.R.id.loadErr, dev.tvchile.app.R.id.loadNum)) a.findViewById<android.view.View>(id).visibility = android.view.View.GONE
+        val root = a.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).parent as android.widget.FrameLayout
+        val now = System.currentTimeMillis()
+        val eps = listOf("Hola abuelita", "Una ligera esperanza", "Te lo prometo abuelita", "Clara se tiene en pie", "Clara ya puede andar")
+        val ts = LiveTimeshift(a, root, a.findViewById(dev.tvchile.app.R.id.guide), object : LiveTimeshift.Callbacks {
+            override fun state() = st
+            override fun pauseToggle() {}
+            override fun back() {}
+            override fun fwd() {}
+            override fun fromStart() {}
+            override fun live() {}
+            override fun pasts() = eps.mapIndexed { i, t -> SimChannel.Past(SimChannel.Item(1, 47 + i, t, 1_550_000, "x", null), now - (eps.size - i) * 1_550_000L + 600_000) }
+            override fun pickPast(p: SimChannel.Past) {}
+        })
+        ts.open()
+        if (pasados) LiveTimeshift::class.java.getDeclaredMethod("showPasts").apply { isAccessible = true }.invoke(ts)
+        esperar(1)
+        guardar(a, nombre)
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoRetrocederSimulado() = barraTiempo("tv-envivo-retroceder-heidi",
+        LiveTimeshift.State("T1:E49 · Te lo prometo abuelita", true, 754_000, true, 641_000, 1_550_000, Long.MAX_VALUE, true))
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoRetrocederCapitulos() = barraTiempo("tv-envivo-retroceder-capitulos",
+        LiveTimeshift.State("T1:E49 · Te lo prometo abuelita", false, 754_000, true, 641_000, 1_550_000, Long.MAX_VALUE, true), pasados = true)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoRetrocederCanal() = barraTiempo("tv-envivo-retroceder-canal",
+        LiveTimeshift.State("Meganoticias Prime", false, 200_000, false, 0, 0, 720_000, true))
+
     // ---------- TV 16:9 (1920x1080) ----------
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tv-inicio") }

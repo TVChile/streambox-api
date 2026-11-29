@@ -163,6 +163,7 @@ class LiveActivity : FragmentActivity() {
         // El canal elegido queda al centro, salvo los primeros y los últimos, que quedan arriba o abajo sin espacio vacío
         // (1.9.161, pedido del usuario con foto: el espacio vacío sobre el canal 1 de la 1.9.155 «está mal»)
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
+        ts = LiveTimeshift(this, guide.parent as android.widget.FrameLayout, guide, tsCallbacks) // pausar y retroceder (1.9.300)
         heroPreview = findViewById(R.id.heroPreview)
         loadCard = findViewById(R.id.loadCard)
         // Mega: si la última vez quedó un canal de Mega, empezar a sacar su token YA, en paralelo a cargar la
@@ -736,6 +737,8 @@ class LiveActivity : FragmentActivity() {
                 // (si terminó recién partido —el video dura un poco menos que lo anotado— se espera 2 s: sin vueltas seguidas)
                 if (state == Player.STATE_ENDED && SimChannel.isSim(cur?.url)) {
                     val base0 = playing ?: return
+                    // Si se venía atrasado (pausa, retroceso o un capítulo anterior), se sigue igual de atrasado (1.9.300)
+                    simShiftNext = main?.src?.sim?.let { pl -> SimChannel.now() - (pl.contentStart + pl.items.sumOf { it.dur }) }?.takeIf { it > 5000 } ?: 0L
                     val wait = if (SystemClock.elapsedRealtime() - simStartedAt < 5000) 2000L else 0L
                     ui.postDelayed({ if (playing === base0 && !isFinishing && main?.p?.playbackState == Player.STATE_ENDED) play(base0, fresh = true) }, wait)
                     return
@@ -802,7 +805,7 @@ class LiveActivity : FragmentActivity() {
     private suspend fun source(ch: Api.Channel, fresh: Boolean): Src? {
         // Canal simulado 24/7 (sim:<nombre>, 29-11): el capítulo que va según el reloj, desde su segundo, y los siguientes
         if (SimChannel.isSim(ch.url)) {
-            val pl = SimChannel.plan(this, ch.url) ?: return null
+            val pl = SimChannel.plan(this, ch.url, simShiftNext) ?: return null
             return Src(pl.urls[0], UA, emptyMap(), null, false, null, sim = pl)
         }
         if (LiveResolve.isPage(ch.url) && !fresh && ch.resolved != null) {
@@ -830,6 +833,7 @@ class LiveActivity : FragmentActivity() {
     // mismo canal (reintento) sigue con el mismo enlace; si no, el respaldo que funcionó hace poco o el principal
     private fun play(base: Api.Channel, fresh: Boolean = false, altIdx: Int? = null) {
         val again = playing === base
+        if (!again) { simShiftNext = 0L; ts.reset() } // pausar y retroceder: otro canal parte en el vivo (1.9.300)
         val leaving = if (again) null else cur // el enlace que sonaba (para estacionarlo, 1.9.184)
         val leavingReady = everReady
         // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
@@ -1519,7 +1523,7 @@ class LiveActivity : FragmentActivity() {
         // Al cerrar la guía: la reserva pasa a ser la del zapping (el canal siguiente; si no era ese, se cambia)
         if (!show) { ui.removeCallbacks(previewRun); previewFor = null; hidePreview() } // la vista previa es solo de la guía
         if (!show && !overlay) { ui.removeCallbacks(preloadRun); zapPreloadLater(1500) } else if (show) ui.removeCallbacks(zapPreRun)
-        if (show) hideOverlay()
+        if (show) { hideOverlay(); ts.close() } else ts.refresh()
         lowRes(show)
         guideLight(show)
         guide.visibility = if (show) View.VISIBLE else View.GONE
@@ -1721,7 +1725,8 @@ class LiveActivity : FragmentActivity() {
         // de la lista (sin el que suena ni los que ya están)
         val chans = if (seen.size >= REC_MAX) seen
             else seen + all.asSequence().filter { c -> c.id != cur.id && seen.none { it.id == c.id } }.take(REC_MAX - seen.size)
-        recentList = listOf<Api.Channel?>(null) + chans // "Guía de TV" primero (como la foto de referencia)
+        // «Retroceder» (1.9.300) después de la guía, solo si el canal que suena permite pausar y retroceder
+        recentList = listOf<Api.Channel?>(null) + (if (tsState() != null) listOf(TS_TILE) else emptyList()) + chans // "Guía de TV" primero (como la foto de referencia)
         recSel = 0
         overlay = true
         val z = findViewById<View>(R.id.zap)
@@ -1794,8 +1799,9 @@ class LiveActivity : FragmentActivity() {
                 setPadding(0, if (ch == null) dp(41) else dp(9), 0, 0)
                 background = GradientDrawable().apply { cornerRadius = r; setColor(if (on) 0xFA303030.toInt() else 0xF0191919.toInt()) } // colores medidos de la foto de referencia (1.9.43)
             }
-            if (ch == null) {
-                tile.addView(ImageView(this).apply { setImageResource(R.drawable.ic_guide_list) }, LinearLayout.LayoutParams(dp(66), dp(55)).apply { bottomMargin = dp(23) })
+            if (ch == null || ch === TS_TILE) {
+                tile.setPadding(0, dp(41), 0, 0)
+                tile.addView(ImageView(this).apply { setImageResource(if (ch == null) R.drawable.ic_guide_list else R.drawable.ic_timeshift) }, LinearLayout.LayoutParams(dp(66), dp(55)).apply { bottomMargin = dp(23) })
             } else {
                 val logoBox = android.widget.FrameLayout(this).apply {
                     clipToOutline = true; background = GradientDrawable().apply { cornerRadius = dp(17).toFloat(); setColor(0x00000000) }
@@ -1835,8 +1841,9 @@ class LiveActivity : FragmentActivity() {
         val old = recSel; recSel = n
         box.getChildAt(old)?.let { styleRec(it, false) }
         box.getChildAt(n)?.let { styleRec(it, true) }
-        recentList.getOrNull(n)?.let { if (Mega.isMega(it.url) || LiveResolve.isPage(it.url)) megaPrefetch(it) else ui.removeCallbacks(megaPre) }
-        preloadLater(recentList.getOrNull(n)) // reserva (1.9.114); "Guía de TV" (null) no carga nada
+        val nc = recentList.getOrNull(n)?.takeIf { it !== TS_TILE }
+        nc?.let { if (Mega.isMega(it.url) || LiveResolve.isPage(it.url)) megaPrefetch(it) else ui.removeCallbacks(megaPre) }
+        preloadLater(nc) // reserva (1.9.114); "Guía de TV" (null) y «Retroceder» no cargan nada
         scrollRec()
         touchOverlay()
     }
@@ -1861,6 +1868,7 @@ class LiveActivity : FragmentActivity() {
         val ch = recentList.getOrNull(recSel)
         hideOverlay()
         if (ch == null) { showGuide(true); return }
+        if (ch === TS_TILE) { ts.open(); return }
         if (ch.id != playing?.id) play(ch)
         zapWhenLoaded()
     }
@@ -1891,10 +1899,133 @@ class LiveActivity : FragmentActivity() {
         backToast = Toast.makeText(this, "Presiona Atrás otra vez para salir", Toast.LENGTH_SHORT).also { it.show() }
     }
 
+    // ---------- Pausar y retroceder (1.9.300, pedido del usuario: «catchup», «hazlo así, los dos») ----------
+    // Canales simulados (sim:): todo es video guardado: pausar, ±30 s, desde el principio del capítulo, capítulos
+    // anteriores y volver al vivo; el atraso se recuerda como «cuánto detrás del vivo» y al terminar la lista se sigue
+    // igual de atrasado. Canales de verdad: solo dentro de lo que guarda su servidor (ventana de 2 min o más, medido por
+    // el reproductor: en la mayoría es menos y ahí no aparece nada); «desde el principio» solo si el comienzo del programa
+    // (de la guía) todavía está guardado. 0 peticiones (en un simulado, saltar a otro capítulo de un bucket = 1 play).
+    private lateinit var ts: LiveTimeshift
+    private var simShiftNext = 0L       // atraso con que se va a planear el próximo tramo del canal simulado
+    private var simBehindAtStop = 0L    // atraso al salir de la app (canal simulado)
+    private val TS_TILE = Api.Channel(-77, "Retroceder", "", "", null) // recuadro de la fila de recientes
+    private val TS_KEYS = intArrayOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
+        KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+    private val TS_STEP = 30_000L
+    private val TS_MARGIN = 10_000L     // en un canal de verdad no se llega al borde de lo guardado (se borra solo)
+    private val TS_MIN_WINDOW = 120_000L
+
+    private fun tsState(): LiveTimeshift.State? {
+        if (guide.visibility == View.VISIBLE || overlay) return null
+        val b = main ?: return null; val p = b.p; val base = playing ?: return null; val c = cur ?: return null
+        if (p.playbackState == Player.STATE_IDLE || p.currentTimeline.isEmpty) return null
+        val paused = !p.playWhenReady
+        val pl = b.src?.sim
+        if (pl != null && SimChannel.isSim(c.url)) {
+            val idx = p.currentMediaItemIndex.coerceIn(0, (pl.items.size - 1).coerceAtLeast(0))
+            val it = pl.items.getOrNull(idx) ?: return null
+            val pos = p.currentPosition.coerceAtLeast(0)
+            val content = pl.contentStart + pl.items.take(idx).sumOf { x -> x.dur } + pos
+            val behind = (SimChannel.now() - content).coerceAtLeast(0)
+            return LiveTimeshift.State("T${it.s}:E${it.e} · ${it.title}", paused, behind, true, pos, it.dur, Long.MAX_VALUE, true)
+        }
+        if (!p.isCurrentMediaItemLive || !p.isCurrentMediaItemSeekable) return null
+        val w = androidx.media3.common.Timeline.Window()
+        p.currentTimeline.getWindow(p.currentMediaItemIndex, w)
+        if (w.durationMs == C.TIME_UNSET || w.durationMs < TS_MIN_WINDOW) return null
+        val livePos = w.defaultPositionMs
+        val pos = p.currentPosition
+        val behind = (livePos - pos).coerceAtLeast(0)
+        val rewind = (livePos - TS_MARGIN).coerceAtLeast(0)
+        val slot = Epg.slotFor(base)
+        val elapsed = slot?.now?.let { progElapsed(it, slot.progress) }
+        return LiveTimeshift.State(slot?.now?.title ?: base.name, paused, behind, false, pos, w.durationMs, rewind,
+            elapsed != null && elapsed <= rewind)
+    }
+
+    // Cuánto lleva el programa de la guía (ms), de su horario y su avance
+    private fun progElapsed(pr: Epg.Prog, progress: Float): Long? {
+        fun min(hm: String) = hm.split(':').takeIf { it.size == 2 }?.let { (h, m) -> h.toIntOrNull()?.let { hh -> m.toIntOrNull()?.let { hh * 60 + it } } }
+        val a = min(pr.start) ?: return null; val z = min(pr.stop) ?: return null
+        val len = ((z - a + 1440) % 1440).let { if (it == 0) 1440 else it }
+        return (progress.coerceIn(0f, 1f) * len * 60_000L).toLong()
+    }
+
+    private fun simReplan(shift: Long) {
+        val base = playing ?: return
+        simShiftNext = if (shift > 5000) shift else 0L
+        play(base, fresh = true)
+    }
+
+    private fun tsPause() { main?.p?.let { it.playWhenReady = !it.playWhenReady } }
+
+    private fun tsBack() {
+        val st = tsState() ?: return; val p = main?.p ?: return
+        if (st.sim) {
+            if (st.posMs >= TS_STEP) p.seekTo(p.currentMediaItemIndex, st.posMs - TS_STEP) else simReplan(st.behindMs + TS_STEP)
+        } else p.seekTo((p.currentPosition - TS_STEP).coerceAtLeast(p.currentPosition - (st.rewindMs - st.behindMs)))
+    }
+
+    private fun tsFwd() {
+        val st = tsState() ?: return; val p = main?.p ?: return
+        if (st.behindMs - TS_STEP < 5000) { tsLive(); return }
+        if (st.sim) {
+            if (st.posMs + TS_STEP < st.durMs - 3000) p.seekTo(p.currentMediaItemIndex, st.posMs + TS_STEP) else simReplan(st.behindMs - TS_STEP)
+        } else p.seekTo(p.currentPosition + TS_STEP)
+    }
+
+    private fun tsFromStart() {
+        val st = tsState() ?: return; val p = main?.p ?: return
+        if (st.sim) p.seekTo(p.currentMediaItemIndex, 0)
+        else {
+            val slot = playing?.let { Epg.slotFor(it) } ?: return
+            val el = slot.now?.let { progElapsed(it, slot.progress) } ?: return
+            p.seekTo((p.currentPosition + st.behindMs - el).coerceAtLeast(0))
+        }
+        p.playWhenReady = true
+    }
+
+    private fun tsLive() {
+        val p = main?.p ?: return
+        if (SimChannel.isSim(cur?.url)) { if ((tsState()?.behindMs ?: 0) > 3000 || !p.playWhenReady) simReplan(0L) }
+        else { p.seekToDefaultPosition(); p.playWhenReady = true }
+    }
+
+    private val tsCallbacks = object : LiveTimeshift.Callbacks {
+        override fun state() = tsState()
+        override fun pauseToggle() = tsPause()
+        override fun back() = tsBack()
+        override fun fwd() = tsFwd()
+        override fun fromStart() = tsFromStart()
+        override fun live() = tsLive()
+        override fun pasts(): List<SimChannel.Past>? {
+            val st = tsState()?.takeIf { it.sim } ?: return null
+            val c = cur ?: return null
+            return SimChannel.history(c.url, SimChannel.now() - st.behindMs)
+        }
+        override fun pickPast(p: SimChannel.Past) { simReplan(SimChannel.now() - p.startedAt) }
+    }
+
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (FocusWall.blocks(this, e)) return true // tope al final de las filas y del menú
         val k = e.keyCode
         val down = e.action == KeyEvent.ACTION_DOWN
+        // Pausar y retroceder (1.9.300): con la barra a la vista, sus teclas; Play/Pausa, Retroceder y Adelantar del control
+        // la abren en los canales que lo permiten (en los demás no hacen nada)
+        if (guide.visibility != View.VISIBLE && ts.key(e)) return true
+        if (guide.visibility != View.VISIBLE && k in TS_KEYS) {
+            if (down && e.repeatCount == 0 && !overlay && tsState() != null) {
+                when (k) {
+                    KeyEvent.KEYCODE_MEDIA_REWIND -> tsBack()
+                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> tsFwd()
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> main?.p?.playWhenReady = true
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> main?.p?.playWhenReady = false
+                    else -> tsPause()
+                }
+                ts.open()
+            }
+            return true
+        }
         // CH+/CH− cambian de canal siempre; CC, subtítulos
         when (k) {
             KeyEvent.KEYCODE_CHANNEL_UP -> { if (down) zap(+1); return true }
@@ -1972,6 +2103,8 @@ class LiveActivity : FragmentActivity() {
         val away = if (stoppedAt > 0) SystemClock.elapsedRealtime() - stoppedAt else 0L
         stoppedAt = 0L // primero «a la vista» (el candado de 1.9.188 deja sonar solo con la pantalla a la vista)
         val base = playing
+        // Canal simulado atrasado (pausa o retroceso): al volver sigue igual de atrasado, sumando lo que se estuvo fuera
+        if (SimChannel.isSim(cur?.url)) simShiftNext = if (simBehindAtStop > 5000) simBehindAtStop + away else 0L
         if (away > 60_000L && base != null && main != null) { showLoadCard(base); play(base) }
         // Canal simulado: aunque se haya salido un rato, vuelve al capítulo y segundo que van ahora (como todos)
         else if (away > 3000L && base != null && main != null && SimChannel.isSim(cur?.url)) play(base, fresh = true)
@@ -1982,6 +2115,7 @@ class LiveActivity : FragmentActivity() {
     }
     private var stoppedAt = 0L
     override fun onStop() {
+        simBehindAtStop = tsState()?.takeIf { it.sim }?.behindMs ?: 0L
         stoppedAt = SystemClock.elapsedRealtime()
         stopDownSound()
         stopNetWatch?.invoke(); stopNetWatch = null
