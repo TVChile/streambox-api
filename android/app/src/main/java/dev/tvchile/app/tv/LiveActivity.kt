@@ -629,10 +629,24 @@ class LiveActivity : FragmentActivity() {
         if (b.src?.sim != null) simReplan(tsState()?.behindMs ?: 0L) else play(base, fresh = true)
     }
 
+    // Pausa larga (1.9.310, el usuario: «cuando pause un en vivo que siga pudiendo ver en diferido sin saltar a en vivo»):
+    // con el canal en pausa o atrasado, LiveRewind conserva la lista desde ese punto y sigue bajando los trozos nuevos al
+    // disco (hasta 30 min de atraso). En el vivo, nada de eso (el retroceso sigue siendo 1,5 min).
+    private val holdWin = androidx.media3.common.Timeline.Window()
+    private fun holdCheck(b: Built) {
+        val p = b.p
+        if (b.src?.sim != null || stoppedAt > 0 || p.currentTimeline.isEmpty || !p.isCurrentMediaItemLive) { LiveRewind.holding = false; return }
+        p.currentTimeline.getWindow(p.currentMediaItemIndex, holdWin)
+        val behind = if (holdWin.defaultPositionMs == C.TIME_UNSET) 0L else (holdWin.defaultPositionMs - p.currentPosition).coerceAtLeast(0)
+        LiveRewind.holdMs = behind
+        LiveRewind.holding = !p.playWhenReady || behind > 8_000L
+    }
+
     private val freezeWatch: Runnable = object : Runnable {
         override fun run() {
             ui.postDelayed(this, 1000)
-            val b = main ?: return
+            val b = main ?: run { LiveRewind.holding = false; return }
+            holdCheck(b)
             stuckCheck(b)
             val p = b.p
             if (!b.framed || !p.isPlaying || !p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) { frozenCount = -1; return }
@@ -2196,6 +2210,7 @@ class LiveActivity : FragmentActivity() {
     }
     private var stoppedAt = 0L
     override fun onStop() {
+        LiveRewind.holding = false
         simBehindAtStop = tsState()?.takeIf { it.sim }?.behindMs ?: 0L
         stoppedAt = SystemClock.elapsedRealtime()
         stopDownSound()

@@ -40,6 +40,13 @@ import java.io.File
 object LiveRewind {
     const val BACK_MS = 90_000L                  // lo que se puede retroceder (pedido del usuario: 1 minuto y medio)
     private const val CACHE_BYTES = 200L * 1024 * 1024
+    private const val CACHE_MAX = 1536L * 1024 * 1024 // con espacio libre, hasta 1,5 GB (pausas largas en 1080p)
+    /** Pausa larga (1.9.310): como mucho este atraso se guarda; más allá, al seguir salta al vivo. */
+    const val MAX_HOLD_MS = 30 * 60_000L
+    /** Cuánto va atrasado lo que se ve respecto del vivo (lo fija LiveActivity cada segundo). Con pausa o atraso, la
+     *  lista conserva desde ese punto (más el 1,5 min de retroceso) y los trozos nuevos se siguen bajando al disco. */
+    @Volatile var holdMs = 0L
+    @Volatile var holding = false
     private const val MIN_FREE = 400L * 1024 * 1024 // con menos espacio libre en el equipo no se guarda nada
     private const val MAX_LISTS = 8
 
@@ -52,8 +59,11 @@ object LiveRewind {
         return synchronized(this) {
             cache ?: runCatching {
                 val dir = File(ctx.applicationContext.cacheDir, "liverewind")
-                if (dir.parentFile?.usableSpace ?: 0L < MIN_FREE) { off = true; return@runCatching null }
-                SimpleCache(dir, LeastRecentlyUsedCacheEvictor(CACHE_BYTES), StandaloneDatabaseProvider(ctx.applicationContext))
+                val free = dir.parentFile?.usableSpace ?: 0L
+                if (free < MIN_FREE) { off = true; return@runCatching null }
+                // Lo que quepa sin apretar el equipo: la mitad de lo libre sobre 1 GB, entre 200 MB y 1,5 GB
+                val size = ((free - 1024L * 1024 * 1024) / 2).coerceIn(CACHE_BYTES, CACHE_MAX)
+                SimpleCache(dir, LeastRecentlyUsedCacheEvictor(size), StandaloneDatabaseProvider(ctx.applicationContext))
             }.getOrElse { off = true; null }?.also { cache = it }
         }
     }
@@ -118,7 +128,8 @@ object LiveRewind {
         val before = old.orEmpty().filter { it.seq < first }
         // Con un hueco (se volvió al canal después de un rato, o la lista partió de nuevo) no se junta nada
         val joined = if (before.isNotEmpty() && before.last().seq == first - 1) before else emptyList()
-        val keepMs = maxOf(now.segs.sumOf { it.durMs }, BACK_MS + 10_000L + 5 * now.targetMs)
+        val hold = if (holding) holdMs.coerceIn(0, MAX_HOLD_MS) + 60_000L else 0L
+        val keepMs = maxOf(now.segs.sumOf { it.durMs }, BACK_MS + 10_000L + 5 * now.targetMs + hold)
         val out = ArrayDeque<Seg>(now.segs)
         var total = now.segs.sumOf { it.durMs }
         for (s in joined.asReversed()) {
@@ -169,7 +180,27 @@ object LiveRewind {
     }.getOrDefault(false)
 
     /** Lista (manifest): se lee entera y se devuelve con lo ya visto delante. */
-    private class ListSource(private val up: DataSource, private val c: SimpleCache) : DataSource {
+    // ---------- Pausa larga (1.9.310): con pausa o atraso se siguen bajando al disco los trozos nuevos ----------
+    // El reproductor en pausa deja de bajar al llenar su memoria y los trozos salen del servidor antes de verlos: sin
+    // esto, al seguir se saltaba al vivo. Un solo hilo de prioridad baja, de a un trozo, solo los que no están en el
+    // disco; el reproductor después los lee de ahí (no se bajan dos veces).
+    private val fetchQ = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "liverewind-pausa").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val queued = java.util.Collections.synchronizedSet(HashSet<String>())
+    private fun keepFetching(c: SimpleCache, f: DataSource.Factory, segs: List<Seg>) {
+        if (!holding) return
+        for (s in segs) {
+            if (isCached(c, s.uri) || !queued.add(s.uri)) continue
+            fetchQ.execute {
+                try {
+                    if (holding && !isCached(c, s.uri))
+                        androidx.media3.datasource.cache.CacheWriter(CacheDataSource(c, f.createDataSource()), DataSpec(Uri.parse(s.uri)), null, null).cache()
+                } catch (_: Throwable) {} finally { queued.remove(s.uri) }
+            }
+        }
+    }
+
+    private class ListSource(private val f: DataSource.Factory, private val c: SimpleCache) : DataSource {
+        private val up: DataSource = f.createDataSource()
         private var mem: ByteArray? = null
         private var pos = 0
         private var uri: Uri? = null
@@ -186,6 +217,7 @@ object LiveRewind {
             up.close()
             val text = String(raw, Charsets.UTF_8)
             val r = runCatching { rewrite(text, spec.uri.toString(), finalUrl) { isCached(c, it) } }.getOrNull()
+            if (holding) runCatching { parse(text, finalUrl)?.let { keepFetching(c, f, it.segs) } }
             mem = r?.toByteArray() ?: raw
             uri = up.uri ?: spec.uri
             pos = 0
@@ -209,7 +241,7 @@ object LiveRewind {
         val c = cache(ctx) ?: return null
         return HlsMediaSource.Factory { type ->
             when (type) {
-                C.DATA_TYPE_MANIFEST -> ListSource(up.createDataSource(), c)
+                C.DATA_TYPE_MANIFEST -> ListSource(up, c)
                 C.DATA_TYPE_MEDIA, C.DATA_TYPE_MEDIA_INITIALIZATION, C.DATA_TYPE_DRM ->
                     CacheDataSource(c, up.createDataSource(), CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 else -> up.createDataSource()

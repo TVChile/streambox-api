@@ -85,4 +85,59 @@ class LiveRewindPlayerTest {
         assertTrue("pidió al servidor trozos que ya no tiene: $served404", served404.isEmpty())
         p.release(); srv.close()
     }
+
+    // 1.9.310: pausa larga. En pausa 25 s (el servidor guarda 6 s y el reproductor deja de bajar): al seguir, sigue
+    // atrasado desde donde quedó, sin saltar al vivo ni pedirle al servidor trozos que ya sacó
+    @Test fun pausaLargaSigueEnDiferido() {
+        LiveRewind.clearForTests()
+        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+        val t0 = System.currentTimeMillis()
+        fun head() = ((System.currentTimeMillis() - t0) / 2000).toInt() + 3
+        val served404 = Collections.synchronizedList(ArrayList<Int>())
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val h = head().coerceAtMost(29)
+                    val (code, type, body) = if (req.contains(".m3u8")) {
+                        val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
+                        for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
+                        Triple(200, "application/vnd.apple.mpegurl", sb.toString().toByteArray())
+                    } else {
+                        val n = Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()
+                        if (n < h - 2 || n > h) { served404 += n; Triple(404, "text/plain", ByteArray(0)) } else Triple(200, "video/mp2t", segs[n])
+                    }
+                    s.getOutputStream().write("HTTP/1.1 $code X\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val up = DefaultHttpDataSource.Factory()
+        val p = ExoPlayer.Builder(ctx)
+            .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(2000, 4000, 1000, 1000).build())
+            .setMediaSourceFactory(LiveRewind.SourceFactory(DefaultMediaSourceFactory(ctx).setDataSourceFactory(up), LiveRewind.hlsFactory(ctx, up)))
+            .build()
+        var err: PlaybackException? = null
+        p.addListener(object : Player.Listener { override fun onPlayerError(e: PlaybackException) { err = e } })
+        p.setMediaItem(MediaItem.fromUri("http://127.0.0.1:${srv.localPort}/live.m3u8"))
+        p.prepare(); p.play()
+        val loop = shadowOf(Looper.getMainLooper())
+        fun behind(): Long { if (p.currentTimeline.isEmpty) return 0; val w = Timeline.Window(); p.currentTimeline.getWindow(0, w); return w.defaultPositionMs - p.currentPosition }
+        fun run(ms: Long) { val end = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < end && err == null) {
+            // Lo mismo que hace LiveActivity cada segundo
+            LiveRewind.holdMs = behind().coerceAtLeast(0); LiveRewind.holding = !p.playWhenReady || behind() > 8_000
+            loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100) } }
+        run(4_000)
+        p.pause()
+        run(25_000)
+        val atPause = behind()
+        p.play()
+        run(4_000)
+        println("PAUSA atraso al seguir=$atPause ahora=${behind()} estado=${p.playbackState} 404=$served404 err=${err?.message}")
+        try {
+            assertNull("error al seguir: ${err?.message}", err)
+            assertTrue("saltó al vivo (atraso ${behind()} ms)", behind() > 18_000)
+            assertTrue("pidió trozos que el servidor ya no tiene: $served404", served404.isEmpty())
+        } finally { LiveRewind.holding = false; p.release(); srv.close() }
+    }
 }
