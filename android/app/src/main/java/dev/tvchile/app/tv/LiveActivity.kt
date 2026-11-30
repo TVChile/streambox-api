@@ -583,10 +583,44 @@ class LiveActivity : FragmentActivity() {
     // minuto por canal (si sigue pegado es la señal, no el equipo). Se revisa cada segundo, sin pedir nada a internet.
     private var frozenCount = -1; private var frozenSince = 0L
     private val unfreezes = ArrayDeque<Long>()
+    // ---------- Canal pegado del todo (1.9.306, el usuario: «el canal quedó pegado en un frame, no cargando sino pegado;
+    // al cambiar y volver de canal se solucionó, pero no debería pasar») ----------
+    // Lo de arriba solo actúa si el sonido avanza. Si el canal debería andar (no está en pausa, la app a la vista, ya se
+    // había visto) y su posición no avanza nada en STUCK_MS, se vuelve a abrir solo (como cambiar y volver) y se avisa al
+    // registro (/v1/diag «vivo-pegado») con lo que había, para encontrar la causa. Como mucho 2 veces cada 2 min.
+    private val STUCK_MS = 12_000L
+    private var stuckPos = Long.MIN_VALUE; private var stuckSince = 0L
+    private val stuckFixes = ArrayDeque<Long>()
+    @androidx.annotation.VisibleForTesting internal var stuckReloads = 0
+    private fun stuckCheck(b: Built) {
+        val p = b.p
+        val now = SystemClock.elapsedRealtime()
+        val base = playing
+        if (base == null || stoppedAt > 0 || !(b.framed || everReady) || !p.playWhenReady || p.playbackState == Player.STATE_ENDED || p.playbackState == Player.STATE_IDLE) {
+            stuckPos = Long.MIN_VALUE; return
+        }
+        // Con el canal pegado «listo», el reproductor sigue estimando la posición y la hace ir y volver (~1 s): se mira
+        // si el punto más avanzado crece (un salto atrás de pausar y retroceder parte de nuevo)
+        val pos = p.currentPosition
+        if (stuckPos == Long.MIN_VALUE || pos > stuckPos + 500 || pos < stuckPos - 5000) { stuckPos = pos; stuckSince = now; return }
+        if (now - stuckSince < STUCK_MS) return
+        stuckPos = Long.MIN_VALUE
+        while (stuckFixes.isNotEmpty() && now - stuckFixes.first() > 120_000L) stuckFixes.removeFirst()
+        if (stuckFixes.size >= 2) return
+        stuckFixes.addLast(now); stuckReloads++
+        val st = when (p.playbackState) { Player.STATE_BUFFERING -> "cargando"; Player.STATE_READY -> "listo"; else -> "${p.playbackState}" }
+        val host = runCatching { android.net.Uri.parse(cur?.url).host }.getOrNull()
+        LiveSearch.diagPublic(this, "vivo-pegado", "canal=${base.name} host=$host estado=$st sonando=${p.isPlaying} pos=$pos " +
+            "cargado=${p.totalBufferedDuration} cargando=${p.isLoading} imagenes=${p.videoDecoderCounters?.renderedOutputBufferCount} " +
+            "atraso=${tsState()?.behindMs} sim=${b.src?.sim != null}")
+        if (b.src?.sim != null) simReplan(tsState()?.behindMs ?: 0L) else play(base, fresh = true)
+    }
+
     private val freezeWatch: Runnable = object : Runnable {
         override fun run() {
             ui.postDelayed(this, 1000)
             val b = main ?: return
+            stuckCheck(b)
             val p = b.p
             if (!b.framed || !p.isPlaying || !p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) { frozenCount = -1; return }
             val c = p.videoDecoderCounters ?: return
@@ -1929,9 +1963,9 @@ class LiveActivity : FragmentActivity() {
         KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
     private val LIVE_KEYS = intArrayOf(KeyEvent.KEYCODE_TV) // «En vivo» / «TV» del control
     private val TS_STEP = 30_000L
-    private val TS_MARGIN = 10_000L     // en un canal de verdad no se llega al borde de lo guardado (se borra solo)
-    // 1.9.305: con LiveRewind la ventana crece sola hasta 1,5 min de lo ya visto; la barra sale desde 40 s guardados
-    private val TS_MIN_WINDOW = 40_000L
+    // En un canal de verdad no se llega al borde más viejo de lo guardado (el servidor lo borra; lo que el reproductor
+    // ya bajó queda en el disco por LiveRewind). 1.9.306: 6 s (antes 10) para poder volver algo desde el principio
+    private val TS_MARGIN = 6_000L
 
     private fun tsState(): LiveTimeshift.State? {
         if (guide.visibility == View.VISIBLE || overlay) return null
@@ -1950,7 +1984,10 @@ class LiveActivity : FragmentActivity() {
         if (!p.isCurrentMediaItemLive || !p.isCurrentMediaItemSeekable) return null
         val w = androidx.media3.common.Timeline.Window()
         p.currentTimeline.getWindow(p.currentMediaItemIndex, w)
-        if (w.durationMs == C.TIME_UNSET || w.durationMs < TS_MIN_WINDOW) return null
+        // 1.9.306 (pedido del usuario: «a los segundos de entrar no permite retroceder ni pausar hasta que completa un
+        // mínimo de guardado, no debería ser así»): sin mínimo; pausar al instante y volver lo que haya (con LiveRewind
+        // crece hasta 1,5 min de lo ya visto). Antes: ventana de 40 s o más
+        if (w.durationMs == C.TIME_UNSET) return null
         val livePos = w.defaultPositionMs
         val pos = p.currentPosition
         val behind = (livePos - pos).coerceAtLeast(0)

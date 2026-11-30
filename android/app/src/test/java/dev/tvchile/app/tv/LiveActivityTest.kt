@@ -796,6 +796,86 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 1.9.306 (pedido del usuario: «a los segundos de entrar no permite retroceder ni pausar hasta que completa un mínimo
+    // de guardado»): en un canal en vivo recién abierto (servidor que guarda solo 6 s), Pausa funciona al instante
+    @Test fun pausaAlInstanteEnCualquierCanal() {
+        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+        val t0 = System.currentTimeMillis()
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val h = (((System.currentTimeMillis() - t0) / 2000).toInt() + 3).coerceAtMost(29)
+                    val body = if (req.contains(".m3u8")) {
+                        val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
+                        for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
+                        sb.toString().toByteArray()
+                    } else segs[Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()]
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val ch = Api.Channel(23, "Vivo", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 23).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        var p: androidx.media3.exoplayer.ExoPlayer? = null
+        for (i in 0 until 40) {
+            loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100)
+            val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: continue
+            p = m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m) as androidx.media3.exoplayer.ExoPlayer
+            if (p.isPlaying) break
+        }
+        org.junit.Assert.assertTrue("el canal no partió", p?.isPlaying == true)
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        loop.idleFor(java.time.Duration.ofMillis(200))
+        val ts = LiveActivity::class.java.getDeclaredField("ts").apply { isAccessible = true }.get(act) as LiveTimeshift
+        org.junit.Assert.assertTrue("no abrió la barra", ts.shown)
+        org.junit.Assert.assertFalse("no pausó", p!!.playWhenReady)
+        c.pause().stop().destroy(); loop.idle(); srv.close()
+    }
+
+    // 1.9.306 (el usuario: «el canal quedó pegado en un frame… al cambiar y volver de canal se solucionó»): si el canal
+    // deja de avanzar del todo (aquí: el servidor deja de entregar los trozos sin cortar la conexión), se vuelve a abrir solo
+    @Test fun canalPegadoSeReabreSolo() {
+        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+        val t0 = System.currentTimeMillis()
+        val hang = java.util.concurrent.atomic.AtomicBoolean(false)
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val h = (((System.currentTimeMillis() - t0) / 2000).toInt() + 3).coerceAtMost(29)
+                    val body = if (req.contains(".m3u8")) {
+                        val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
+                        for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
+                        sb.toString().toByteArray()
+                    } else { if (hang.get()) Thread.sleep(120_000); segs[Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()] }
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val ch = Api.Channel(24, "Vivo", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 24).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        fun player(): androidx.media3.exoplayer.ExoPlayer? {
+            val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: return null
+            return m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m) as androidx.media3.exoplayer.ExoPlayer
+        }
+        for (i in 0 until 40) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100); if (player()?.isPlaying == true) break }
+        org.junit.Assert.assertTrue("el canal no partió", player()?.isPlaying == true)
+        hang.set(true) // de aquí en adelante los trozos no llegan: se acaba lo cargado y se queda quieto
+        for (i in 0 until 400) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100); if (act.stuckReloads > 0) break }
+        org.junit.Assert.assertTrue("no se volvió a abrir", act.stuckReloads > 0)
+        c.pause().stop().destroy(); loop.idle(); srv.close()
+    }
+
     // 1.9.302: OK antes de que llegue la lista de canales no arma la fila de recientes vacía (salía el número «0»)
     @Test fun okAntesDeLaListaNoMuestraCero() {
         val ch = Api.Channel(31, "Mega", "Nacionales", "https://example.com/m.m3u8", null)
