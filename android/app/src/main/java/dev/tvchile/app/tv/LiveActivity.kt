@@ -492,7 +492,12 @@ class LiveActivity : FragmentActivity() {
     private var previewFor: Int? = null
     private var previewSince = 0L
     private val DEAD_MS = 20_000L // un enlace normal que no se ve en este tiempo se da por caído (1.9.181)
-    private val DOWN_SOUND_EVERY_MS = 30_000L // el audio del canal caído se repite cada 30 s mientras siga el aviso (1.9.295)
+    // Audio del canal caído (1.9.307, pedido del usuario: «debe aparecer si me quedo mucho tiempo en el canal, y repetirse
+    // pero cada vez espera más tiempo»): la 1.ª vez a los 20 s de seguir en el canal caído y después cada vez el doble
+    // (40 s, 80 s, 2 min 40 s…) hasta 5 min entre una y otra. Antes: al instante y cada 30 s
+    private val DOWN_SOUND_FIRST_MS = 20_000L
+    private val DOWN_SOUND_MAX_MS = 300_000L
+    private var downWait = DOWN_SOUND_FIRST_MS
     private val PREVIEW_DELAY_MS = 7000L // cuánto tiene que quedarse el foco en un canal para ver la vista previa
     private val previewRun = object : Runnable {
         override fun run() {
@@ -1413,7 +1418,11 @@ class LiveActivity : FragmentActivity() {
         if (stoppedAt > 0 || isFinishing) return
         try {
             val mp = downSound ?: android.media.MediaPlayer.create(this, R.raw.canal_caido)?.also { downSound = it } ?: return
-            mp.setOnCompletionListener { ui.removeCallbacks(downRepeat); ui.postDelayed(downRepeat, DOWN_SOUND_EVERY_MS) }
+            mp.setOnCompletionListener {
+                ui.removeCallbacks(downRepeat)
+                downWait = (downWait * 2).coerceAtMost(DOWN_SOUND_MAX_MS)
+                ui.postDelayed(downRepeat, downWait)
+            }
             mp.seekTo(0); mp.start()
         } catch (_: Exception) { stopDownSound() }
     }
@@ -1442,7 +1451,7 @@ class LiveActivity : FragmentActivity() {
         findViewById<View>(R.id.loadErr).visibility = View.VISIBLE
         findViewById<TextView>(R.id.loadNum).apply { val n = all.indexOfFirst { it.id == c.id } + 1; if (n > 0) { text = n.toString(); visibility = View.VISIBLE } else visibility = View.GONE }
         loadCard.animate().cancel(); loadCard.alpha = 1f; loadCard.visibility = View.VISIBLE
-        if (!offline) playDownSound()
+        if (!offline) { downWait = DOWN_SOUND_FIRST_MS; ui.postDelayed(downRepeat, DOWN_SOUND_FIRST_MS) }
     }
 
     // La pantalla de carga sigue a la vista: vuelve a poner el logo y el fondo (por si llegaron después de mostrarla)

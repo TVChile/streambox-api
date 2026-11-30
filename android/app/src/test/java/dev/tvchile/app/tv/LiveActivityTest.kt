@@ -130,10 +130,22 @@ class LiveActivityTest {
         val a = c.get()
         val field = LiveActivity::class.java.getDeclaredField("downSound").apply { isAccessible = true }
         LiveActivity::class.java.getDeclaredMethod("showDown", Api.Channel::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, ch, false)
-        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+        // 1.9.307: no suena al instante, sino si se sigue 20 s en el canal; después cada vez espera el doble
+        val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofMillis(500))
+        org.junit.Assert.assertNull("sonó al instante", field.get(a))
+        loop.idleFor(java.time.Duration.ofSeconds(20))
         val mp = field.get(a) as android.media.MediaPlayer?
         org.junit.Assert.assertNotNull("sin audio del canal caído", mp)
         org.junit.Assert.assertTrue("el audio no suena", mp!!.isPlaying)
+        loop.idleFor(java.time.Duration.ofSeconds(6)) // terminó (5 s)
+        org.junit.Assert.assertFalse("sigue sonando", mp.isPlaying)
+        val wait = LiveActivity::class.java.getDeclaredField("downWait").apply { isAccessible = true }
+        org.junit.Assert.assertEquals(40_000L, wait.get(a))
+        loop.idleFor(java.time.Duration.ofSeconds(30))
+        org.junit.Assert.assertFalse("se repitió antes de los 40 s", mp.isPlaying)
+        loop.idleFor(java.time.Duration.ofSeconds(11))
+        org.junit.Assert.assertTrue("no se repitió a los 40 s", mp.isPlaying)
         c.pause().stop(); shadowOf(Looper.getMainLooper()).idle()
         org.junit.Assert.assertNull("el audio sigue con la app atrás", field.get(a))
         c.destroy(); shadowOf(Looper.getMainLooper()).idle()
