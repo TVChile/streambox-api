@@ -103,6 +103,12 @@ class LiveTimeshift(private val a: Activity, root: FrameLayout, under: View, pri
 
     fun open(focusPause: Boolean = true) {
         val st = cb.state() ?: return
+        // Ya abierta (pausar/seguir o atrasar con la barra a la vista, 30-11): no se vuelve a armar ni a animar; solo se
+        // repintan los textos y se reinicia el tiempo para esconderse. Desde la lista de capítulos vuelve a los botones.
+        if (shown) {
+            if (pastMode) { pastMode = false; val cur = acts.getOrNull(sel); build(st); sel = acts.indexOf(cur).coerceAtLeast(0); style() }
+            touch(); refresh(); return
+        }
         shown = true; pastMode = false
         build(st)
         sel = if (focusPause) acts.indexOf(Act.PAUSE).coerceAtLeast(0) else 0

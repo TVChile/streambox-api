@@ -847,6 +847,17 @@ class LiveActivityTest {
         val ts = LiveActivity::class.java.getDeclaredField("ts").apply { isAccessible = true }.get(act) as LiveTimeshift
         org.junit.Assert.assertTrue("no abrió la barra", ts.shown)
         org.junit.Assert.assertFalse("no pausó", p!!.playWhenReady)
+        // 1.9.308 (el usuario: «al pausar o despausar… como que lo vuelve a abrir»): con la barra abierta, otra pausa
+        // solo cambia el estado; los mismos botones siguen ahí y no se vuelve a animar la entrada
+        val btns = LiveTimeshift::class.java.getDeclaredField("buttons").apply { isAccessible = true }.get(ts) as android.view.ViewGroup
+        val panel = LiveTimeshift::class.java.getDeclaredField("panel").apply { isAccessible = true }.get(ts) as android.view.View
+        loop.idleFor(java.time.Duration.ofMillis(400))
+        val first = btns.getChildAt(0)
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        org.junit.Assert.assertTrue("no siguió", p.playWhenReady)
+        org.junit.Assert.assertSame("volvió a armar la barra", first, btns.getChildAt(0))
+        org.junit.Assert.assertEquals("volvió a animar la entrada", 1f, panel.alpha, 0.01f)
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
