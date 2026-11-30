@@ -53,6 +53,12 @@ class SimChannelTest {
         assert(out.contains("https://v/720p.m3u8"))
         // Sin la pista pedida, la lista queda tal cual
         assertEquals(master, SimMaster.onlyLatino(master, "9. Nada"))
+        // Solo la calidad más alta (30-11)
+        val two = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=854x480\nhttps://v/480.m3u8\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=900000,AVERAGE-BANDWIDTH=1,RESOLUTION=1920x1080\nhttps://v/1080.m3u8\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=1280x720\nhttps://v/720.m3u8\n"
+        val best = SimMaster.bestOnly(two)
+        assert(best.contains("https://v/1080.m3u8") && !best.contains("480.m3u8") && !best.contains("720.m3u8")) { best }
     }
 
     private fun <T> assertNotNullAndGet(v: T?): T { assertNotNull(v); return v!! }

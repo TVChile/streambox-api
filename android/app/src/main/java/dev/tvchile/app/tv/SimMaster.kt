@@ -40,7 +40,32 @@ object SimMaster {
             out.append(l).append('\n')
         }
         // Sin la pista latina (no debería pasar: NetMirror.kt ya la comprobó) se deja la lista tal cual
-        return if (kept) out.toString() else master
+        return bestOnly(if (kept) out.toString() else master)
+    }
+
+    /** Solo la calidad más alta (pedido del usuario, 30-11: «tienen que mostrarse en su máxima calidad»): el reproductor
+     *  no puede partir ni bajar a otra. Se elige por resolución y, si empata, por BANDWIDTH. */
+    fun bestOnly(master: String): String {
+        val lines = master.split('\n')
+        var best = -1; var bestPx = -1L; var bestBw = -1L
+        for (i in lines.indices) {
+            val l = lines[i]
+            if (!l.startsWith("#EXT-X-STREAM-INF:") || i + 1 >= lines.size) continue
+            val res = Regex("RESOLUTION=(\\d+)x(\\d+)").find(l)?.groupValues
+            val px = if (res != null) res[1].toLong() * res[2].toLong() else 0L
+            val bw = Regex("[^-]BANDWIDTH=(\\d+)").find(l)?.groupValues?.get(1)?.toLong() ?: 0L
+            if (px > bestPx || (px == bestPx && bw > bestBw)) { best = i; bestPx = px; bestBw = bw }
+        }
+        if (best < 0) return master
+        val out = StringBuilder()
+        var i = 0
+        while (i < lines.size) {
+            val l = lines[i]
+            if (l.startsWith("#EXT-X-STREAM-INF:") && i != best) { i += 2; continue }
+            out.append(l); if (i < lines.size - 1) out.append('\n')
+            i++
+        }
+        return out.toString()
     }
 
     fun put(url: String, text: String) {

@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  * directo (gumlet), 0 a la API; los de un bucket de Mi fuente (`play`), 1 pedido a la API por capítulo (enlace firmado,
  * guardado 12 h en memoria). 0 lecturas de D1 extra salvo ese play.
  *
- * Capítulos de NetMirror (`nm` = id del capítulo en su espejo de Netflix; «Mundo Natural», 29-11): el enlace va atado
+ * Capítulos de NetMirror (`nm` = id del capítulo; `ott` = su espejo: «nf» Netflix, de fábrica, o «pv» Prime Video; «Mundo Natural», 29-11): el enlace va atado
  * a la IP de quien lo pide y vence, así que lo saca CADA equipo al llegar el capítulo (NetMirror.byId: 1–2 pedidos a su
  * API + la lista) y se recuerda 20 min. Como vence, un capítulo de NetMirror va solo en la lista (el siguiente se saca al
  * terminar). La lista principal queda con solo el audio latino (SimMaster).
@@ -28,7 +28,7 @@ object SimChannel {
     fun isSim(url: String?) = url != null && url.startsWith("sim:", ignoreCase = true)
     fun nameOf(url: String) = url.substringAfter(':').trim().lowercase().filter { it.isLetterOrDigit() || it == '-' }
 
-    class Item(val s: Int, val e: Int, val title: String, val dur: Long, val url: String?, val play: String?, val nm: String? = null)
+    class Item(val s: Int, val e: Int, val title: String, val dur: Long, val url: String?, val play: String?, val nm: String? = null, val ott: String = "nf")
     class Sched(val epoch: Long, val items: List<Item>, val at: Long) { val total = items.sumOf { it.dur } }
     /** Qué poner: los videos desde el capítulo actual y desde qué milisegundo del primero. [items] son los capítulos de
      *  esos videos (mismo orden) y [contentStart] la hora «del canal» que corresponde al segundo 0 del primero: con eso se
@@ -56,7 +56,7 @@ object SimChannel {
             val x = arr.getJSONObject(i)
             Item(x.optInt("s", 1), x.optInt("e", i + 1), x.optString("t"), x.getLong("dur"),
                 x.optString("url").takeIf { it.isNotBlank() }, x.optString("play").takeIf { it.isNotBlank() },
-                x.optString("nm").takeIf { it.isNotBlank() })
+                x.optString("nm").takeIf { it.isNotBlank() }, x.optString("ott").ifBlank { "nf" })
         }.filter { it.dur > 0 && (it.url != null || it.play != null || it.nm != null) }
         if (items.isEmpty()) null else Sched(o.getLong("epoch"), items, at)
     }.getOrNull()
@@ -85,10 +85,10 @@ object SimChannel {
         (fresh ?: saved)?.also { mem[name] = it }
     }
 
-    private suspend fun nmOf(ctx: Context, id: String): dev.tvchile.app.NetMirror.Video? {
+    private suspend fun nmOf(ctx: Context, id: String, ott: String): dev.tvchile.app.NetMirror.Video? {
         nmLinks[id]?.takeIf { System.currentTimeMillis() - it.second < NM_MS }?.let { return it.first }
         val v = withContext(Dispatchers.IO) {
-            runCatching { dev.tvchile.app.NetMirror.init(ctx); dev.tvchile.app.NetMirror.byId(id) }.getOrNull()
+            runCatching { dev.tvchile.app.NetMirror.init(ctx); dev.tvchile.app.NetMirror.byId(id, ott) }.getOrNull()
         } ?: return null
         v.master?.let { SimMaster.put(v.url, SimMaster.onlyLatino(it, v.latinoName)) }
         nmLinks[id] = v to System.currentTimeMillis()
@@ -97,7 +97,7 @@ object SimChannel {
 
     private suspend fun urlOf(ctx: Context, it: Item): String? {
         it.url?.let { u -> return u }
-        it.nm?.let { id -> return nmOf(ctx, id)?.url }
+        it.nm?.let { id -> return nmOf(ctx, id, it.ott)?.url }
         val p = it.play ?: return null
         links[p]?.takeIf { System.currentTimeMillis() - it.second < LINK_MS }?.let { return it.first }
         val u = runCatching { JSONObject(Api.apiText(ctx, p)).optString("url").takeIf { it.startsWith("http") } }.getOrNull() ?: return null
@@ -116,7 +116,7 @@ object SimChannel {
         val urls = ArrayList<String>(3)
         // Un capítulo de NetMirror va solo (su enlace vence y lleva sus cabeceras); los demás, hasta 3 seguidos
         s.items[i].nm?.let { id ->
-            val v = nmOf(ctx, id) ?: return null
+            val v = nmOf(ctx, id, s.items[i].ott) ?: return null
             return Plan(listOf(v.url), pos, i, listOf(s.items[i]), now - pos, dev.tvchile.app.NetMirror.UA, v.headers)
         }
         for (k in 0 until minOf(3, s.items.size)) {
