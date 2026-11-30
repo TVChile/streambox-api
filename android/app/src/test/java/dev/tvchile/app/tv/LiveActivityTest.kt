@@ -899,6 +899,40 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
+    // 1.9.309 (el usuario: «el canal se actualiza sin que se haya pegado, todo el tiempo»): un canal que anda bien, con la
+    // ventana del servidor que avanza sola (sin guardar para retroceder, como pasa al llenarse lo guardado), no se reabre
+    @Test fun canalQueAndaNoSeReabre() {
+        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+        val t0 = System.currentTimeMillis()
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val h = (((System.currentTimeMillis() - t0) / 2000).toInt() + 3).coerceAtMost(29)
+                    val body = if (req.contains(".m3u8")) {
+                        val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
+                        for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
+                        sb.toString().toByteArray()
+                    } else segs[Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()]
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val off = LiveRewind::class.java.getDeclaredField("off").apply { isAccessible = true }
+        off.setBoolean(LiveRewind, true)
+        try {
+            val ch = Api.Channel(25, "Vivo", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 25).putString("lastCh", Api.channelJson(ch)).commit()
+            SinRed.aplicar()
+            val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+            val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+            for (i in 0 until 260) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100) }
+            org.junit.Assert.assertEquals("se reabrió sin estar pegado", 0, act.stuckReloads)
+            c.pause().stop().destroy(); loop.idle()
+        } finally { off.setBoolean(LiveRewind, false); srv.close() }
+    }
+
     // 1.9.302: OK antes de que llegue la lista de canales no arma la fila de recientes vacía (salía el número «0»)
     @Test fun okAntesDeLaListaNoMuestraCero() {
         val ch = Api.Channel(31, "Mega", "Nacionales", "https://example.com/m.m3u8", null)

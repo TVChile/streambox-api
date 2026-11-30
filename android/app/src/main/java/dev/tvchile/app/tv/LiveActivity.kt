@@ -428,6 +428,7 @@ class LiveActivity : FragmentActivity() {
         var swCap = false          // ¿quedó en 720p/30 por no conseguir el de hardware? (solo mientras se ve este canal)
         var src: Src? = null       // qué está cargado (para estacionarlo al cambiar de canal, 1.9.184)
         var framed = false         // ¿ya mostró una imagen? (protección del modo túnel, 1.9.185)
+        var lastMedia = 0L         // cuándo llegó el último trozo de video o sonido (canal pegado, 1.9.309)
     }
     private class Src(val url: String, val ua: String, val hdr: Map<String, String>, val drm: org.json.JSONObject?, val warm: Boolean, val post: String?, val token: Boolean = false, val sim: SimChannel.Plan? = null)
     private class Standby(val ch: Api.Channel, val b: Built, val src: Src)
@@ -594,7 +595,7 @@ class LiveActivity : FragmentActivity() {
     // había visto) y su posición no avanza nada en STUCK_MS, se vuelve a abrir solo (como cambiar y volver) y se avisa al
     // registro (/v1/diag «vivo-pegado») con lo que había, para encontrar la causa. Como mucho 2 veces cada 2 min.
     private val STUCK_MS = 12_000L
-    private var stuckPos = Long.MIN_VALUE; private var stuckSince = 0L
+    private var stuckPos = Long.MIN_VALUE; private var stuckSince = 0L; private var stuckFrames = -1
     private val stuckFixes = ArrayDeque<Long>()
     @androidx.annotation.VisibleForTesting internal var stuckReloads = 0
     private fun stuckCheck(b: Built) {
@@ -605,9 +606,16 @@ class LiveActivity : FragmentActivity() {
             stuckPos = Long.MIN_VALUE; return
         }
         // Con el canal pegado «listo», el reproductor sigue estimando la posición y la hace ir y volver (~1 s): se mira
-        // si el punto más avanzado crece (un salto atrás de pausar y retroceder parte de nuevo)
+        // si el punto más avanzado crece (un salto atrás de pausar y retroceder parte de nuevo).
+        // 1.9.309 (el usuario: «el canal se actualiza sin que se haya pegado, todo el tiempo»): la posición no sirve (en
+        // vivo se mide desde el comienzo de lo que guarda el servidor y, pegado, el reproductor igual la estima). Se mira
+        // lo real: si salen imágenes nuevas o si siguen llegando trozos del servidor, el canal NO está pegado.
         val pos = p.currentPosition
-        if (stuckPos == Long.MIN_VALUE || pos > stuckPos + 500 || pos < stuckPos - 5000) { stuckPos = pos; stuckSince = now; return }
+        val c = p.videoDecoderCounters?.also { it.ensureUpdated() }
+        val frames = if (c == null) -1 else c.renderedOutputBufferCount + c.skippedOutputBufferCount
+        val moving = (frames >= 0 && frames != stuckFrames) || (b.lastMedia > 0 && now - b.lastMedia < STUCK_MS)
+        stuckFrames = frames
+        if (stuckPos == Long.MIN_VALUE || moving) { stuckPos = pos; stuckSince = now; return }
         if (now - stuckSince < STUCK_MS) return
         stuckPos = Long.MIN_VALUE
         while (stuckFixes.isNotEmpty() && now - stuckFixes.first() > 120_000L) stuckFixes.removeFirst()
@@ -719,6 +727,7 @@ class LiveActivity : FragmentActivity() {
             }
             // 1.9.278: cuándo llegan la 1.ª lista y el 1.er trozo de video del canal que se está poniendo
             override fun onLoadCompleted(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData) {
+                if (data.dataType == C.DATA_TYPE_MEDIA) main?.takeIf { it.p === p }?.lastMedia = SystemClock.elapsedRealtime()
                 if (main?.p !== p) return
                 if (data.dataType == C.DATA_TYPE_MANIFEST) { LiveMonitor.mark("lista"); LiveMonitor.mark("listaMs", info.loadDurationMs) }
                 else if (data.dataType == C.DATA_TYPE_MEDIA && (data.trackType == C.TRACK_TYPE_VIDEO || data.trackType == C.TRACK_TYPE_DEFAULT)) {
