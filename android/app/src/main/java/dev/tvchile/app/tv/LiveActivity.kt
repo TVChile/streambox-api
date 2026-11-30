@@ -642,7 +642,12 @@ class LiveActivity : FragmentActivity() {
         val gain = LiveGain() // volumen del canal (09-11)
         val p = ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
             .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(SimMaster.wrap(LiveMaster.wrap(http))).setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http)))
+            // Retroceder lo ya visto en cualquier canal HLS (1.9.305): los HLS van por LiveRewind (lista con lo ya visto delante y
+            // trozos guardados en el disco); lo demás como siempre
+            .setMediaSourceFactory(SimMaster.wrap(LiveMaster.wrap(http)).let { up ->
+                LiveRewind.SourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(up), LiveRewind.hlsFactory(this, up))
+                    .setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http))
+            })
             .setLoadControl(gate)
             // Estimación inicial baja: el reproductor arranca en una calidad baja (se ve enseguida) y SUBE SOLO a la
             // mejor a medida que mide la conexión (ABR), entre segmentos y SIN PAUSA. Sin forzar la calidad a mano
@@ -1914,8 +1919,8 @@ class LiveActivity : FragmentActivity() {
     // ---------- Pausar y retroceder (1.9.300, pedido del usuario: «catchup», «hazlo así, los dos») ----------
     // Canales simulados (sim:): todo es video guardado: pausar, ±30 s, desde el principio del capítulo, capítulos
     // anteriores y volver al vivo; el atraso se recuerda como «cuánto detrás del vivo» y al terminar la lista se sigue
-    // igual de atrasado. Canales de verdad: solo dentro de lo que guarda su servidor (ventana de 2 min o más, medido por
-    // el reproductor: en la mayoría es menos y ahí no aparece nada); «desde el principio» solo si el comienzo del programa
+    // igual de atrasado. Canales de verdad: dentro de lo que guarda su servidor y, desde la 1.9.305, de lo ya visto en el
+    // equipo (LiveRewind: hasta 1,5 min, en los canales HLS); «desde el principio» solo si el comienzo del programa
     // (de la guía) todavía está guardado. 0 peticiones (en un simulado, saltar a otro capítulo de un bucket = 1 play).
     private lateinit var ts: LiveTimeshift
     private var simShiftNext = 0L       // atraso con que se va a planear el próximo tramo del canal simulado
@@ -1925,7 +1930,8 @@ class LiveActivity : FragmentActivity() {
     private val LIVE_KEYS = intArrayOf(KeyEvent.KEYCODE_TV) // «En vivo» / «TV» del control
     private val TS_STEP = 30_000L
     private val TS_MARGIN = 10_000L     // en un canal de verdad no se llega al borde de lo guardado (se borra solo)
-    private val TS_MIN_WINDOW = 120_000L
+    // 1.9.305: con LiveRewind la ventana crece sola hasta 1,5 min de lo ya visto; la barra sale desde 40 s guardados
+    private val TS_MIN_WINDOW = 40_000L
 
     private fun tsState(): LiveTimeshift.State? {
         if (guide.visibility == View.VISIBLE || overlay) return null
