@@ -71,6 +71,25 @@ await snapshotHome(vars.API_BASE, vars.API_KEY, '.web-dist').catch((err) => cons
 // La guía (EPG) se refresca al publicar: caché corta (1 h) y CORS abierto para que la app/web la lean.
 writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n/home/*\n  Cache-Control: public, max-age=3600\n/home/p/*.webp\n  Cache-Control: public, max-age=604800\n');
 
+// APK de más de 25 MB (01-12, 1.9.311 con Telegram: 37 MB): Pages no acepta archivos tan grandes (el repositorio es
+// privado: tampoco sirve desde GitHub). Se parte en trozos de 20 MB (/apk/app.apk.0, .1…) con su lista
+// (/apk/parts.json) y la función pages/functions/apk/app.apk.js los entrega pegados en /apk/app.apk: la página /apk y
+// «Buscar actualizaciones» de la app siguen igual (version.json trae el tamaño y la huella de la APK entera)
+const apkFile = '.web-dist/apk/app.apk';
+if (existsSync(apkFile) && statSync(apkFile).size > 25 * 1024 * 1024) {
+  const buf = readFileSync(apkFile);
+  const PART = 20 * 1024 * 1024;
+  const sizes = [];
+  for (let i = 0, o = 0; o < buf.length; i++, o += PART) {
+    const piece = buf.subarray(o, Math.min(buf.length, o + PART));
+    writeFileSync(`.web-dist/apk/app.apk.${i}`, piece);
+    sizes.push(piece.length);
+  }
+  rmSync(apkFile);
+  writeFileSync('.web-dist/apk/parts.json', JSON.stringify({ sizes }));
+  console.log(`[apk] ${buf.length} bytes en ${sizes.length} trozos (Pages acepta hasta 25 MB por archivo)`);
+}
+
 // Funciones de Pages (pages/functions/: p. ej. /epg/index.json armado al momento). wrangler las toma de
 // la carpeta "functions" del directorio desde donde se publica, así que se publica desde .web-fn (que
 // solo tiene functions/) con la web de .web-dist: el código de las funciones no queda como archivo público.
