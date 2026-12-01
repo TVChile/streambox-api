@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Prueba de Telegram</title>
+  <!-- Prueba de velocidad de Telegram (01-12, pedido del usuario): antes de agregar Telegram como bodega de
+       videos de Mi fuente, medir si una cuenta baja lo bastante rápido para ver una película sin trabas.
+       Todo pasa en este navegador: la sesión queda solo aquí (localStorage) y a la API solo va el resultado
+       (velocidades y tamaño del video, nunca el número ni la sesión) por /v1/diag?src=telegram. -->
+  <style>
+    :root { color-scheme: dark; --bg: #000; --card: #16161d; --line: #2a2a35; --text: #f2f2f5; --muted: #a3a3b2; --accent: #1e88e5; --ok: #3fb950; --bad: #f85149; --warn: #e3b341; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    main { max-width: 760px; margin: 0 auto; padding: 28px 16px 64px; }
+    h1 { font-size: 1.7rem; margin: 0 0 6px; }
+    h2 { font-size: 1.15rem; margin: 0 0 10px; }
+    p.lead, .muted { color: var(--muted); }
+    p.lead { margin: 0 0 20px; }
+    .muted { font-size: .92rem; }
+    .card { background: var(--card); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+    .card.off { opacity: .45; pointer-events: none; }
+    label { display: block; font-size: .9rem; color: var(--muted); margin: 10px 0 4px; }
+    input, select { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
+    button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; margin-top: 12px; }
+    button.ghost { background: #23232d; }
+    button:disabled { opacity: .5; cursor: default; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+    @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+    .msg { margin-top: 10px; font-size: .95rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+    ol { margin: 6px 0 0; padding-left: 22px; color: var(--muted); }
+    a { color: #6cb6ff; }
+    .vid { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); align-items: center; }
+    .vid .name { overflow-wrap: anywhere; }
+    .vid button { margin-top: 0; flex: none; }
+    .big { font-size: 1.35rem; font-weight: 700; margin: 6px 0; }
+    .big.ok { color: var(--ok); } .big.bad { color: var(--bad); } .big.warn { color: var(--warn); }
+    .bar { height: 8px; background: #23232d; border-radius: 4px; overflow: hidden; margin-top: 10px; }
+    .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: .95rem; }
+    td { padding: 6px 0; border-top: 1px solid var(--line); }
+    td:last-child { text-align: right; font-weight: 600; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Prueba de Telegram</h1>
+  <p class="lead">Mide qué tan rápido baja un video guardado en Telegram, para saber si sirve como bodega de películas. Ábrela en el celular o el computador <b>conectado al mismo wifi que la TV</b>.</p>
+
+  <section class="card" id="c1">
+    <h2>1. Datos de la app de Telegram</h2>
+    <p class="muted">Telegram pide que cada programa tenga su propio permiso. Se saca una sola vez:</p>
+    <ol>
+      <li>Entra a <a href="https://my.telegram.org/apps" target="_blank" rel="noopener">my.telegram.org/apps</a> con el número de la cuenta que vas a usar.</li>
+      <li>Si te pide crear una app, pon cualquier nombre (por ejemplo «Mis videos») y elige «Other».</li>
+      <li>Copia aquí <b>App api_id</b> (un número) y <b>App api_hash</b> (letras y números).</li>
+    </ol>
+    <div class="grid">
+      <div><label for="apiId">App api_id</label><input id="apiId" inputmode="numeric" autocomplete="off"></div>
+      <div><label for="apiHash">App api_hash</label><input id="apiHash" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <button id="saveApp">Guardar</button>
+    <div class="msg" id="m1"></div>
+  </section>
+
+  <section class="card off" id="c2">
+    <h2>2. Entrar a Telegram</h2>
+    <p class="muted">Usa de preferencia una cuenta aparte, no tu Telegram personal. La sesión queda solo en este navegador.</p>
+    <div id="loginForm">
+      <label for="phone">Número con código de país (ej. +56912345678)</label>
+      <input id="phone" type="tel" autocomplete="tel">
+      <button id="sendCode">Enviarme el código</button>
+      <div id="codeBox" hidden>
+        <label for="code">Código que te llegó a Telegram</label>
+        <input id="code" inputmode="numeric" autocomplete="one-time-code">
+        <div id="pwBox" hidden>
+          <label for="pw">Contraseña de verificación en dos pasos</label>
+          <input id="pw" type="password" autocomplete="current-password">
+        </div>
+        <button id="signIn">Entrar</button>
+      </div>
+    </div>
+    <div id="loggedBox" hidden class="row">
+      <span id="who"></span>
+      <button class="ghost" id="logout">Salir</button>
+    </div>
+    <div class="msg" id="m2"></div>
+  </section>
+
+  <section class="card off" id="c3">
+    <h2>3. Elegir un video</h2>
+    <p class="muted">Sube antes una película (de preferencia 1080p, como archivo o como video) a un canal privado o a tus «Mensajes guardados».</p>
+    <label for="chat">¿Dónde está?</label>
+    <select id="chat"></select>
+    <div id="vids"></div>
+    <div class="msg" id="m3"></div>
+  </section>
+
+  <section class="card off" id="c4">
+    <h2>4. Resultado</h2>
+    <div id="testName" class="muted"></div>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="msg" id="m4"></div>
+    <div id="result"></div>
+  </section>
+</main>
+
+<script type="module">
+import { TelegramClient, Api, StringSession, FileMigrateError, bigInt } from './gramjs-2.26.22.mjs';
+import { API_BASE, API_KEY } from '../config.js';
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
+};
+const say = (id, text, kind = '') => { const el = $(id); el.textContent = text; el.className = 'msg' + (kind ? ' ' + kind : ''); };
+const on = (id, yes) => $(id).classList.toggle('off', !yes);
+const mb = (b) => (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + ' MB';
+const mbps = (bps) => (bps / 1e6).toFixed(1) + ' Mb/s';
+
+// Errores de Telegram en palabras simples
+function why(e) {
+  const m = String(e?.errorMessage || e?.message || e);
+  if (/PHONE_NUMBER_INVALID/.test(m)) return 'El número no es válido. Escríbelo con + y el código de país.';
+  if (/PHONE_CODE_INVALID/.test(m)) return 'El código no es correcto.';
+  if (/PHONE_CODE_EXPIRED/.test(m)) return 'El código venció. Pide otro.';
+  if (/PASSWORD_HASH_INVALID/.test(m)) return 'La contraseña no es correcta.';
+  if (/API_ID_INVALID|API_ID_PUBLISHED_FLOOD/.test(m)) return 'El api_id o el api_hash no son correctos. Revisa el paso 1.';
+  if (/FLOOD_WAIT_(\d+)/.test(m)) return `Telegram pide esperar ${Math.ceil(Number(m.match(/FLOOD_WAIT_(\d+)/)[1]) / 60)} min antes de intentar de nuevo.`;
+  if (/AUTH_KEY_UNREGISTERED|SESSION_REVOKED/.test(m)) return 'La sesión se cerró. Vuelve a entrar.';
+  return 'Error: ' + m;
+}
+
+// --- 1. Datos de la app ---
+$('apiId').value = store.get('tgApiId');
+$('apiHash').value = store.get('tgApiHash');
+let client = null;
+
+async function connect() {
+  const apiId = Number(store.get('tgApiId'));
+  const apiHash = store.get('tgApiHash');
+  if (!apiId || !apiHash) return false;
+  if (client) { try { await client.disconnect(); } catch {} }
+  client = new TelegramClient(new StringSession(store.get('tgSession')), apiId, apiHash, { connectionRetries: 3, useWSS: true });
+  client.setLogLevel('error');
+  await client.connect();
+  return true;
+}
+
+$('saveApp').onclick = async () => {
+  const id = $('apiId').value.trim(), hash = $('apiHash').value.trim();
+  if (!/^\d+$/.test(id) || !/^[0-9a-f]{32}$/i.test(hash)) return say('m1', 'Revisa los datos: api_id es solo números y api_hash tiene 32 letras y números.', 'bad');
+  store.set('tgApiId', id); store.set('tgApiHash', hash);
+  $('saveApp').disabled = true;
+  say('m1', 'Conectando con Telegram…');
+  try { await connect(); say('m1', 'Listo.', 'ok'); on('c2', true); await refreshLogin(); }
+  catch (e) { say('m1', why(e), 'bad'); }
+  $('saveApp').disabled = false;
+};
+
+// --- 2. Entrar ---
+let codeHash = '';
+let me = null;
+
+async function refreshLogin() {
+  me = null;
+  try { if (await client.checkAuthorization()) me = await client.getMe(); } catch {}
+  $('loginForm').hidden = !!me;
+  $('loggedBox').hidden = !me;
+  if (me) {
+    $('who').textContent = `Conectado como ${me.firstName || ''} ${me.lastName || ''}`.trim() + (me.premium ? ' · tiene Premium' : ' · sin Premium');
+    say('m2', '');
+    on('c3', true);
+    await loadChats();
+  } else on('c3', false);
+}
+
+$('sendCode').onclick = async () => {
+  const phone = $('phone').value.replace(/[\s-]/g, '');
+  if (!/^\+\d{7,15}$/.test(phone)) return say('m2', 'Escribe el número con + y el código de país (ej. +56912345678).', 'bad');
+  $('sendCode').disabled = true;
+  say('m2', 'Pidiendo el código…');
+  try {
+    const r = await client.sendCode({ apiId: Number(store.get('tgApiId')), apiHash: store.get('tgApiHash') }, phone);
+    codeHash = r.phoneCodeHash;
+    $('codeBox').hidden = false;
+    say('m2', 'Te llegó un código en la app de Telegram (no por SMS). Escríbelo abajo.', 'ok');
+    $('code').focus();
+  } catch (e) { say('m2', why(e), 'bad'); }
+  $('sendCode').disabled = false;
+};
+
+$('signIn').onclick = async () => {
+  $('signIn').disabled = true;
+  try {
+    if (!$('pwBox').hidden) {
+      await client.signInWithPassword({ apiId: Number(store.get('tgApiId')), apiHash: store.get('tgApiHash') },
+        { password: async () => $('pw').value, onError: async (e) => { throw e; } });
+    } else {
+      try {
+        await client.invoke(new Api.auth.SignIn({ phoneNumber: $('phone').value.replace(/[\s-]/g, ''), phoneCodeHash: codeHash, phoneCode: $('code').value.trim() }));
+      } catch (e) {
+        if (/SESSION_PASSWORD_NEEDED/.test(String(e?.errorMessage || e))) {
+          $('pwBox').hidden = false;
+          say('m2', 'Esta cuenta tiene verificación en dos pasos: escribe la contraseña.', 'ok');
+          $('pw').focus();
+          $('signIn').disabled = false;
+          return;
+        }
+        throw e;
+      }
+    }
+    store.set('tgSession', client.session.save());
+    await refreshLogin();
+  } catch (e) { say('m2', why(e), 'bad'); }
+  $('signIn').disabled = false;
+};
+
+$('logout').onclick = async () => {
+  try { await client.invoke(new Api.auth.LogOut()); } catch {}
+  store.set('tgSession', '');
+  await connect();
+  $('codeBox').hidden = true; $('pwBox').hidden = true;
+  await refreshLogin();
+};
+
+// --- 3. Elegir video ---
+let chats = [];
+async function loadChats() {
+  say('m3', 'Buscando tus canales…');
+  const dialogs = await client.getDialogs({ limit: 200 });
+  chats = [{ title: 'Mensajes guardados', entity: 'me' }];
+  for (const d of dialogs) if (d.isChannel || d.isGroup) chats.push({ title: d.title || 'Sin nombre', entity: d.entity });
+  $('chat').innerHTML = chats.map((c, i) => `<option value="${i}">${c.title.replace(/</g, '&lt;')}</option>`).join('');
+  say('m3', '');
+  await loadVideos();
+}
+$('chat').onchange = () => loadVideos();
+
+function videoInfo(msg) {
+  const doc = msg.media?.document;
+  if (!(doc instanceof Api.Document)) return null;
+  const name = doc.attributes.find((a) => a instanceof Api.DocumentAttributeFilename)?.fileName || '';
+  const va = doc.attributes.find((a) => a instanceof Api.DocumentAttributeVideo);
+  const isVideo = /^video\//.test(doc.mimeType || '') || va || /\.(mkv|mp4|avi|ts|m4v|webm|mov)$/i.test(name);
+  if (!isVideo) return null;
+  const size = Number(doc.size);
+  return { doc, size, name: name || msg.message?.slice(0, 80) || 'Video', duration: va?.duration || 0, mime: doc.mimeType || '' };
+}
+
+async function loadVideos() {
+  $('vids').innerHTML = '';
+  const chat = chats[Number($('chat').value) || 0];
+  if (!chat) return;
+  say('m3', 'Buscando videos…');
+  try {
+    const seen = new Set();
+    const list = [];
+    for (const filter of [new Api.InputMessagesFilterVideo(), new Api.InputMessagesFilterDocument()]) {
+      const msgs = await client.getMessages(chat.entity, { limit: 40, filter });
+      for (const m of msgs) { const v = videoInfo(m); if (v && !seen.has(String(v.doc.id))) { seen.add(String(v.doc.id)); list.push(v); } }
+    }
+    list.sort((a, b) => b.size - a.size);
+    if (!list.length) return say('m3', 'No encontré videos ahí. Sube una película a ese canal (o a Mensajes guardados) y vuelve a elegirlo.', 'bad');
+    say('m3', 'Elige un video de al menos 300 MB para que la prueba sea real.');
+    for (const v of list.slice(0, 30)) {
+      const row = document.createElement('div');
+      row.className = 'vid';
+      const dur = v.duration ? ` · ${Math.round(v.duration / 60)} min` : '';
+      row.innerHTML = `<div class="name">${v.name.replace(/</g, '&lt;')}<div class="muted">${mb(v.size)}${dur}</div></div>`;
+      const b = document.createElement('button');
+      b.textContent = 'Probar';
+      b.onclick = () => runTest(v);
+      row.appendChild(b);
+      $('vids').appendChild(row);
+    }
+  } catch (e) { say('m3', why(e), 'bad'); }
+}
+
+// --- 4. Prueba de velocidad ---
+const PART = 1024 * 1024;     // Telegram entrega como mucho 1 MB por pedido
+const PHASE_MS = 15000;       // cada fase dura 15 s como máximo
+const PHASE_BYTES = 40 * PART; // o hasta 40 MB
+let running = false;
+
+async function senderFor(dcId) { return client.getSender(dcId); }
+
+async function getPart(loc, dc, offset) {
+  const req = new Api.upload.GetFile({ location: loc, offset: bigInt(offset), limit: PART, precise: false });
+  try {
+    return { bytes: (await client.invokeWithSender(req, await senderFor(dc.id))).bytes.length };
+  } catch (e) {
+    if (e instanceof FileMigrateError) { dc.id = e.newDc; return getPart(loc, dc, offset); }
+    throw e;
+  }
+}
+
+// Baja desde `start` con `parallel` pedidos a la vez; devuelve bytes, ms y el tiempo del primer trozo
+async function phase(loc, dc, start, size, parallel, progress) {
+  let next = start, bytes = 0, first = 0;
+  const t0 = performance.now();
+  const end = Math.min(size, start + PHASE_BYTES);
+  const worker = async () => {
+    while (next < end && performance.now() - t0 < PHASE_MS) {
+      const off = next; next += PART;
+      const r = await getPart(loc, dc, off);
+      if (!first) first = performance.now() - t0;
+      bytes += r.bytes;
+      progress(Math.min(1, Math.max(bytes / (end - start), (performance.now() - t0) / PHASE_MS)));
+      if (r.bytes < PART) { next = end; break; }
+    }
+  };
+  await Promise.all(Array.from({ length: parallel }, worker));
+  return { bytes, ms: performance.now() - t0, first };
+}
+
+function report(data) {
+  const msg = JSON.stringify(data).slice(0, 300);
+  const key = API_KEY || store.get('apiKey');
+  fetch(`${API_BASE}/v1/diag?src=telegram&msg=${encodeURIComponent(msg)}${key ? `&key=${encodeURIComponent(key)}` : ''}`).catch(() => {});
+}
+
+async function runTest(v) {
+  if (running) return;
+  running = true;
+  on('c4', true);
+  document.querySelectorAll('.vid button').forEach((b) => (b.disabled = true));
+  $('testName').textContent = `${v.name} · ${mb(v.size)}`;
+  $('result').innerHTML = '';
+  $('c4').scrollIntoView({ behavior: 'smooth' });
+  const loc = new Api.InputDocumentFileLocation({ id: v.doc.id, accessHash: v.doc.accessHash, fileReference: v.doc.fileReference, thumbSize: '' });
+  const dc = { id: v.doc.dcId };
+  // Parte por la mitad del archivo (alineado a 1 MB), como cuando se sigue viendo una película
+  const mid = Math.floor(v.size / 2 / PART) * PART;
+  const startA = v.size > 3 * PHASE_BYTES ? mid - PHASE_BYTES : 0;
+  const startB = v.size > 3 * PHASE_BYTES ? mid : 0;
+  try {
+    say('m4', 'Paso 1 de 2: bajando por una sola conexión (como un reproductor sencillo)…');
+    const a = await phase(loc, dc, startA, v.size, 1, (p) => ($('bar').style.width = (p * 50) + '%'));
+    say('m4', 'Paso 2 de 2: bajando 4 trozos a la vez (como lo haría la app)…');
+    const b = await phase(loc, dc, startB, v.size, 4, (p) => ($('bar').style.width = (50 + p * 50) + '%'));
+    $('bar').style.width = '100%';
+    const bpsA = a.bytes * 8 / (a.ms / 1000), bpsB = b.bytes * 8 / (b.ms / 1000);
+    const best = Math.max(bpsA, bpsB);
+    // Lo que pide el video: su tamaño entre su duración; si no se sabe, un 1080p típico (5 Mb/s)
+    const need = v.duration ? v.size * 8 / v.duration : 5e6;
+    const ratio = best / need;
+    let verdict, cls;
+    if (ratio >= 1.5) { verdict = 'Alcanza de sobra para verla sin trabas'; cls = 'ok'; }
+    else if (ratio >= 1.1) { verdict = 'Alcanza justo: podría trabarse a ratos'; cls = 'warn'; }
+    else { verdict = 'No alcanza: se trabaría'; cls = 'bad'; }
+    say('m4', '');
+    $('result').innerHTML = `
+      <div class="big ${cls}">${verdict}</div>
+      <table>
+        <tr><td>Velocidad con 1 conexión</td><td>${mbps(bpsA)}</td></tr>
+        <tr><td>Velocidad con 4 a la vez</td><td>${mbps(bpsB)}</td></tr>
+        <tr><td>Lo que pide este video${v.duration ? '' : ' (estimado, 1080p)'}</td><td>${mbps(need)}</td></tr>
+        <tr><td>Primer trozo en llegar</td><td>${(a.first / 1000).toFixed(1)} s</td></tr>
+        <tr><td>Cuenta</td><td>${me?.premium ? 'Con Premium' : 'Sin Premium'}</td></tr>
+      </table>
+      <p class="muted">El resultado ya me llegó. Puedes repetir la prueba con otro video o a otra hora.</p>`;
+    report({ uno: Math.round(bpsA / 1000), cuatro: Math.round(bpsB / 1000), pide: Math.round(need / 1000), primero: Math.round(a.first),
+      mb: Math.round(v.size / PART), min: Math.round(v.duration / 60), premium: !!me?.premium, dc: dc.id, mime: v.mime, bajado: Math.round((a.bytes + b.bytes) / PART) });
+  } catch (e) {
+    say('m4', why(e), 'bad');
+    report({ error: String(e?.errorMessage || e?.message || e).slice(0, 150), premium: !!me?.premium });
+  }
+  document.querySelectorAll('.vid button').forEach((b) => (b.disabled = false));
+  running = false;
+}
+
+// Al abrir: si ya hay datos guardados, conectar solo
+(async () => {
+  if (!store.get('tgApiId')) return;
+  say('m1', 'Conectando con Telegram…');
+  try { await connect(); say('m1', 'Listo.', 'ok'); on('c2', true); await refreshLogin(); }
+  catch (e) { say('m1', why(e), 'bad'); }
+})();
+</script>
+</body>
+</html>
