@@ -19,6 +19,7 @@ import { lamovieReport, lamovieStatus } from './lamovie.js';
 import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
 import { moviedaysAdmin, moviedaysStatus } from './moviedays.js';
+import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
 import { drmCheck, adminToken } from './drmcheck.js';
@@ -222,6 +223,14 @@ async function route(req, c) {
   if (path === '/v1/moviedays') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
     const r = await moviedaysAdmin(c, await req.json().catch(() => null));
+    return json(r.body, r.status);
+  }
+
+  // Telegram (telegram.js): la página /telegram guarda la sesión de la API; la app pide aquí que se apruebe su
+  // propio inicio de sesión (cada equipo con su sesión). El video nunca pasa por la API
+  if (path === '/v1/telegram') {
+    if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
+    const r = await telegramAdmin(c, await req.json().catch(() => null));
     return json(r.body, r.status);
   }
 

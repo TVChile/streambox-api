@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Telegram</title>
+  <!-- Telegram como bodega de videos de Mi fuente (01-12, pedido del usuario). Aquí se entra UNA vez a la cuenta de
+       Telegram (en este navegador) y se le crea a la API su propia sesión, que queda guardada cifrada en D1: con ella
+       la API aprueba sola a cada equipo nuevo (cada TV o celular con su propia sesión, sin entrar uno por uno).
+       También se ven y se cierran las sesiones de la cuenta. La sesión de este navegador queda solo aquí. -->
+  <style>
+    :root { color-scheme: dark; --bg: #000; --card: #16161d; --line: #2a2a35; --text: #f2f2f5; --muted: #a3a3b2; --accent: #1e88e5; --ok: #3fb950; --bad: #f85149; --warn: #e3b341; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    main { max-width: 760px; margin: 0 auto; padding: 28px 16px 64px; }
+    h1 { font-size: 1.7rem; margin: 0 0 6px; }
+    h2 { font-size: 1.15rem; margin: 0 0 10px; }
+    p.lead, .muted { color: var(--muted); }
+    p.lead { margin: 0 0 20px; }
+    .muted { font-size: .92rem; }
+    .card { background: var(--card); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+    .card.off { opacity: .45; pointer-events: none; }
+    label { display: block; font-size: .9rem; color: var(--muted); margin: 10px 0 4px; }
+    input { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
+    button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; margin-top: 12px; }
+    button.ghost { background: #23232d; }
+    button.danger { background: #3a1d1d; color: #ffb4ae; }
+    button:disabled { opacity: .5; cursor: default; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+    @media (max-width: 600px) { .grid { grid-template-columns: 1fr; } }
+    .msg { margin-top: 10px; font-size: .95rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+    ol { margin: 6px 0 0; padding-left: 22px; color: var(--muted); }
+    a { color: #6cb6ff; }
+    .state { font-weight: 700; }
+    .state.ok { color: var(--ok); } .state.bad { color: var(--bad); } .state.warn { color: var(--warn); }
+    .sess { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); align-items: center; }
+    .sess .name { overflow-wrap: anywhere; }
+    .sess button { margin-top: 0; flex: none; }
+    .tag { display: inline-block; font-size: .78rem; padding: 1px 8px; border-radius: 6px; background: #23232d; color: var(--muted); margin-left: 6px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Telegram</h1>
+  <p class="lead">Conecta una cuenta de Telegram para guardar ahí películas y series. Se hace una sola vez: después cada TV o celular entra solo.</p>
+
+  <section class="card" id="c1">
+    <h2>1. Datos de la app de Telegram</h2>
+    <p class="muted">Telegram pide un permiso propio para cada programa. Se saca una sola vez:</p>
+    <ol>
+      <li>Entra a <a href="https://my.telegram.org/apps" target="_blank" rel="noopener">my.telegram.org/apps</a> con el número de la cuenta.</li>
+      <li>Si te pide crear una app, pon cualquier nombre y elige «Other».</li>
+      <li>Copia aquí <b>App api_id</b> y <b>App api_hash</b>.</li>
+    </ol>
+    <div class="grid">
+      <div><label for="apiId">App api_id</label><input id="apiId" inputmode="numeric" autocomplete="off"></div>
+      <div><label for="apiHash">App api_hash</label><input id="apiHash" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <button id="saveApp">Guardar</button>
+    <div class="msg" id="m1"></div>
+  </section>
+
+  <section class="card off" id="c2">
+    <h2>2. Entrar a Telegram</h2>
+    <p class="muted">Usa una cuenta solo para los videos, no tu Telegram personal: los equipos entran solos y la clave de la API es pública.</p>
+    <div id="loginForm">
+      <label for="phone">Número con código de país (ej. +56912345678)</label>
+      <input id="phone" type="tel" autocomplete="tel">
+      <button id="sendCode">Enviarme el código</button>
+      <div id="codeBox" hidden>
+        <label for="code">Código que te llegó a Telegram</label>
+        <input id="code" inputmode="numeric" autocomplete="one-time-code">
+        <div id="pwBox" hidden>
+          <label for="pw">Contraseña de verificación en dos pasos</label>
+          <input id="pw" type="password" autocomplete="current-password">
+        </div>
+        <button id="signIn">Entrar</button>
+      </div>
+    </div>
+    <div id="loggedBox" hidden class="row">
+      <span id="who"></span>
+      <button class="ghost" id="logout">Salir de este navegador</button>
+    </div>
+    <div class="msg" id="m2"></div>
+  </section>
+
+  <section class="card off" id="c3">
+    <h2>3. Conectar la API</h2>
+    <p class="muted">Crea una sesión aparte para la API. Con ella la API aprueba sola a cada equipo nuevo. El video nunca pasa por la API: va de Telegram directo a la TV.</p>
+    <div>Estado: <span class="state" id="apiState">revisando…</span></div>
+    <div id="pwApiBox" hidden>
+      <label for="pwApi">Contraseña de verificación en dos pasos (la necesitan los equipos para entrar solos)</label>
+      <input id="pwApi" type="password" autocomplete="off">
+    </div>
+    <div class="row">
+      <button id="connectApi">Conectar la API</button>
+      <button class="ghost" id="checkApi">Revisar</button>
+      <button class="danger" id="removeApi" hidden>Desconectar</button>
+    </div>
+    <div class="msg" id="m3"></div>
+  </section>
+
+  <section class="card off" id="c4">
+    <h2>4. Sesiones de la cuenta</h2>
+    <p class="muted">Cada equipo que entra aparece aquí. Si ves uno que no reconoces, ciérralo.</p>
+    <div id="sessions"></div>
+    <button class="ghost" id="reloadSess">Actualizar</button>
+    <div class="msg" id="m4"></div>
+  </section>
+</main>
+
+<script type="module">
+import { TelegramClient, Api, StringSession } from './gramjs-2.26.22.mjs';
+import { API_BASE, API_KEY } from '../config.js';
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get: (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+  set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
+};
+const say = (id, text, kind = '') => { const el = $(id); el.textContent = text; el.className = 'msg' + (kind ? ' ' + kind : ''); };
+const on = (id, yes) => $(id).classList.toggle('off', !yes);
+const esc = (s) => String(s || '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+const app = () => ({ apiId: Number(store.get('tgApiId')), apiHash: store.get('tgApiHash') });
+const KEY = API_KEY || new URLSearchParams(location.search).get('key') || store.get('apiKey');
+
+async function api(body) {
+  const r = await fetch(`${API_BASE}/v1/telegram${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({ ok: false, error: `Error ${r.status}` }));
+  if (!j.ok) throw new Error(j.error || `Error ${r.status}`);
+  return j;
+}
+
+function why(e) {
+  const m = String(e?.errorMessage || e?.message || e);
+  if (/PHONE_NUMBER_INVALID/.test(m)) return 'El número no es válido. Escríbelo con + y el código de país.';
+  if (/PHONE_CODE_INVALID/.test(m)) return 'El código no es correcto.';
+  if (/PHONE_CODE_EXPIRED/.test(m)) return 'El código venció. Pide otro.';
+  if (/PASSWORD_HASH_INVALID/.test(m)) return 'La contraseña no es correcta.';
+  if (/API_ID_INVALID|API_ID_PUBLISHED_FLOOD/.test(m)) return 'El api_id o el api_hash no son correctos. Revisa el paso 1.';
+  if (/FRESH_|SESSION_TOO_FRESH/.test(m)) return 'Telegram no deja hacer esto con una sesión recién creada. Prueba de nuevo en unas horas (hasta 24 h).';
+  if (/FLOOD_WAIT_(\d+)/.test(m)) return `Telegram pide esperar ${Math.ceil(Number(m.match(/FLOOD_WAIT_(\d+)/)[1]) / 60)} min antes de intentar de nuevo.`;
+  if (/AUTH_KEY_UNREGISTERED|SESSION_REVOKED/.test(m)) return 'La sesión se cerró. Vuelve a entrar.';
+  return 'Error: ' + m;
+}
+
+// --- 1. Datos de la app (los mismos que en /telegram-prueba: si ya los pusiste ahí, siguen aquí) ---
+$('apiId').value = store.get('tgApiId');
+$('apiHash').value = store.get('tgApiHash');
+let client = null;
+
+async function connect() {
+  const { apiId, apiHash } = app();
+  if (!apiId || !apiHash) return false;
+  if (client) { try { await client.disconnect(); } catch {} }
+  client = new TelegramClient(new StringSession(store.get('tgSession')), apiId, apiHash, { connectionRetries: 3, useWSS: true });
+  client.setLogLevel('error');
+  await client.connect();
+  return true;
+}
+
+$('saveApp').onclick = async () => {
+  const id = $('apiId').value.trim(), hash = $('apiHash').value.trim();
+  if (!/^\d+$/.test(id) || !/^[0-9a-f]{32}$/i.test(hash)) return say('m1', 'Revisa los datos: api_id es solo números y api_hash tiene 32 letras y números.', 'bad');
+  store.set('tgApiId', id); store.set('tgApiHash', hash);
+  $('saveApp').disabled = true;
+  say('m1', 'Conectando con Telegram…');
+  try { await connect(); say('m1', 'Listo.', 'ok'); on('c2', true); await refreshLogin(); }
+  catch (e) { say('m1', why(e), 'bad'); }
+  $('saveApp').disabled = false;
+};
+
+// --- 2. Entrar ---
+let codeHash = '';
+let me = null;
+
+async function refreshLogin() {
+  me = null;
+  try { if (await client.checkAuthorization()) me = await client.getMe(); } catch {}
+  $('loginForm').hidden = !!me;
+  $('loggedBox').hidden = !me;
+  if (me) {
+    $('who').textContent = `Conectado como ${me.firstName || ''} ${me.lastName || ''}`.trim();
+    say('m2', '');
+  }
+  on('c3', !!me); on('c4', !!me);
+  if (me) { await apiStatus(false); await loadSessions(); }
+}
+
+$('sendCode').onclick = async () => {
+  const phone = $('phone').value.replace(/[\s-]/g, '');
+  if (!/^\+\d{7,15}$/.test(phone)) return say('m2', 'Escribe el número con + y el código de país (ej. +56912345678).', 'bad');
+  $('sendCode').disabled = true;
+  say('m2', 'Pidiendo el código…');
+  try {
+    const r = await client.sendCode(app(), phone);
+    codeHash = r.phoneCodeHash;
+    $('codeBox').hidden = false;
+    say('m2', 'Te llegó un código en la app de Telegram (no por SMS). Escríbelo abajo.', 'ok');
+    $('code').focus();
+  } catch (e) { say('m2', why(e), 'bad'); }
+  $('sendCode').disabled = false;
+};
+
+$('signIn').onclick = async () => {
+  $('signIn').disabled = true;
+  try {
+    if (!$('pwBox').hidden) {
+      await client.signInWithPassword(app(), { password: async () => $('pw').value, onError: async (e) => { throw e; } });
+      // Los equipos van a necesitar la misma contraseña para entrar solos
+      $('pwApi').value = $('pw').value;
+    } else {
+      try {
+        await client.invoke(new Api.auth.SignIn({ phoneNumber: $('phone').value.replace(/[\s-]/g, ''), phoneCodeHash: codeHash, phoneCode: $('code').value.trim() }));
+      } catch (e) {
+        if (/SESSION_PASSWORD_NEEDED/.test(String(e?.errorMessage || e))) {
+          $('pwBox').hidden = false;
+          say('m2', 'Esta cuenta tiene verificación en dos pasos: escribe la contraseña.', 'ok');
+          $('pw').focus();
+          $('signIn').disabled = false;
+          return;
+        }
+        throw e;
+      }
+    }
+    store.set('tgSession', client.session.save());
+    await refreshLogin();
+  } catch (e) { say('m2', why(e), 'bad'); }
+  $('signIn').disabled = false;
+};
+
+$('logout').onclick = async () => {
+  try { await client.invoke(new Api.auth.LogOut()); } catch {}
+  store.set('tgSession', '');
+  await connect();
+  $('codeBox').hidden = true; $('pwBox').hidden = true;
+  await refreshLogin();
+};
+
+// --- 3. Conectar la API ---
+async function hasPassword() {
+  try { return (await client.invoke(new Api.account.GetPassword())).hasPassword; } catch { return false; }
+}
+
+async function apiStatus(check) {
+  const el = $('apiState');
+  try {
+    const s = await api({ action: 'status', check });
+    $('removeApi').hidden = !s.saved;
+    $('connectApi').textContent = s.saved ? 'Volver a conectar' : 'Conectar la API';
+    if (!s.saved) { el.textContent = 'sin conectar'; el.className = 'state warn'; }
+    else if (s.alive === false) { el.textContent = 'sesión cerrada: vuelve a conectarla'; el.className = 'state bad'; }
+    else { el.textContent = `conectada desde el ${new Date(s.since).toLocaleDateString('es-CL')}${check ? ' · funciona' : ''}`; el.className = 'state ok'; }
+  } catch (e) { el.textContent = 'no se pudo revisar: ' + e.message; el.className = 'state bad'; }
+  $('pwApiBox').hidden = !(await hasPassword());
+}
+
+$('checkApi').onclick = async () => { say('m3', 'Revisando con Telegram…'); await apiStatus(true); say('m3', ''); };
+
+$('connectApi').onclick = async () => {
+  $('connectApi').disabled = true;
+  const needPw = !$('pwApiBox').hidden;
+  if (needPw && !$('pwApi').value) { say('m3', 'Escribe la contraseña de verificación en dos pasos.', 'bad'); $('connectApi').disabled = false; return; }
+  say('m3', 'Creando la sesión de la API…');
+  let other = null;
+  try {
+    const { apiId, apiHash } = app();
+    // Sesión nueva en el mismo centro de datos de la cuenta, aprobada desde este navegador (como escanear el QR)
+    other = new TelegramClient(new StringSession(''), apiId, apiHash, { connectionRetries: 3, useWSS: true });
+    other.setLogLevel('error');
+    other.session.setDC(client.session.dcId, client.session.serverAddress, client.session.port);
+    await other.connect();
+    const t = await other.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash, exceptIds: [] }));
+    await client.invoke(new Api.auth.AcceptLoginToken({ token: t.token }));
+    try {
+      let r = await other.invoke(new Api.auth.ExportLoginToken({ apiId, apiHash, exceptIds: [] }));
+      if (r instanceof Api.auth.LoginTokenMigrateTo) {
+        await other._switchDC(r.dcId);
+        r = await other.invoke(new Api.auth.ImportLoginToken({ token: r.token }));
+      }
+    } catch (e) {
+      if (!/SESSION_PASSWORD_NEEDED/.test(String(e?.errorMessage || e))) throw e;
+      await other.signInWithPassword(app(), { password: async () => $('pwApi').value, onError: async (err) => { throw err; } });
+    }
+    const session = other.session.save();
+    await other.disconnect();
+    other = null;
+    say('m3', 'Guardando en la API…');
+    await api({ action: 'setup', apiId, apiHash, session, password: needPw ? $('pwApi').value : '' });
+    say('m3', 'Listo. La API ya puede aprobar equipos nuevos.', 'ok');
+    await apiStatus(false);
+    await loadSessions();
+  } catch (e) {
+    say('m3', why(e), 'bad');
+    if (other) { try { await other.disconnect(); } catch {} }
+  }
+  $('connectApi').disabled = false;
+};
+
+$('removeApi').onclick = async () => {
+  if (!confirm('¿Desconectar la API? Los equipos que ya entraron siguen funcionando, pero los nuevos no podrán entrar.')) return;
+  try { await api({ action: 'remove' }); say('m3', 'Desconectada. Cierra también su sesión en el paso 4.', 'ok'); } catch (e) { say('m3', e.message, 'bad'); }
+  await apiStatus(false);
+};
+
+// --- 4. Sesiones de la cuenta ---
+async function loadSessions() {
+  $('sessions').innerHTML = '';
+  try {
+    const r = await client.invoke(new Api.account.GetAuthorizations());
+    for (const a of r.authorizations) {
+      const row = document.createElement('div');
+      row.className = 'sess';
+      const when = new Date(a.dateActive * 1000).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' });
+      const tag = a.current ? '<span class="tag">este navegador</span>' : a.deviceModel === 'API de la casa' ? '<span class="tag">API</span>' : '';
+      row.innerHTML = `<div class="name">${esc(a.deviceModel || a.appName)}${tag}<div class="muted">${esc(a.appName)} ${esc(a.appVersion)} · ${esc(a.country)} · activo ${when}</div></div>`;
+      if (!a.current) {
+        const b = document.createElement('button');
+        b.className = 'danger';
+        b.textContent = 'Cerrar';
+        b.onclick = async () => {
+          if (!confirm('¿Cerrar esta sesión? Ese equipo tendrá que volver a entrar (lo hace solo si la API está conectada).')) return;
+          try { await client.invoke(new Api.account.ResetAuthorization({ hash: a.hash })); await loadSessions(); }
+          catch (e) { say('m4', why(e), 'bad'); }
+        };
+        row.appendChild(b);
+      }
+      $('sessions').appendChild(row);
+    }
+    say('m4', '');
+  } catch (e) { say('m4', why(e), 'bad'); }
+}
+$('reloadSess').onclick = () => loadSessions();
+
+// Al abrir: si ya hay datos guardados, conectar solo
+(async () => {
+  if (!store.get('tgApiId')) return;
+  say('m1', 'Conectando con Telegram…');
+  try { await connect(); say('m1', 'Listo.', 'ok'); on('c2', true); await refreshLogin(); }
+  catch (e) { say('m1', why(e), 'bad'); }
+})();
+</script>
+</body>
+</html>
