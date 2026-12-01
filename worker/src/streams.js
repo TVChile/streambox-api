@@ -364,7 +364,8 @@ function raceEntries(usable, attempt, va = false) {
     // Tope de 6 (las versiones viejas); con va=1 van todas: la app las saca todas a la vez
     if (!va && out.length >= RACE_MAX) continue;
     const base = { attempt: i, source: s.pool?.name || null, sourceId: s.pool?.id || null };
-    if (s.nmExtract) out.push({ ...base, netmirror: s.nmExtract });
+    if (s.tgExtract) out.push({ ...base, telegram: s.tgExtract }); // Mi fuente en Telegram (01-12): lo baja la app
+    else if (s.nmExtract) out.push({ ...base, netmirror: s.nmExtract });
     // videoapi.la (1.9.203): el teléfono abre su reproductor y saca el m3u8 a la vez que las demás (~1 s). Va última en la
     // carrera (solo gana si las de arriba fallan) y la app no la deja ganarle a Nuve+ (que queda de respaldo, arriba)
     // NasriPlay (1.9.203): 1 pedido desde el teléfono; también a la vez (antes iba sola, con otra vuelta a la API)
@@ -495,7 +496,7 @@ export async function reportSeen(c, type, id, { won, miss = [] }) {
   return changed;
 }
 
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, va, md, tp, prefer, fresh, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, va, md, tp, tg, prefer, fresh, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Lo que ya saben los otros equipos de la casa (solo la app: la web no saca fuentes desde el equipo)
   // fresh=1 (app 1.9.204): última pasada cuando nada reprodujo: sin la memoria (puede que la fuente lo haya agregado)
@@ -557,7 +558,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const saved = await savedLinks(c, titleKey, live, disabled);
     await attachChecks(c, saved);
     // Mi fuente (mifuente.js): videos propios en buckets R2/B2. Sin buckets, ni una lectura
-    const mine = round === 0 && !disabled?.has(MIFUENTE_ID) ? await mifuenteCandidates(c, type, id).catch(() => []) : [];
+    const mine = round === 0 && !disabled?.has(MIFUENTE_ID) ? await mifuenteCandidates(c, type, id, { tg }).catch(() => []) : [];
     await attachChecks(c, mine);
     // Peerflix (peerflix.js): torrents latinos que reproduce la app de Android (pf=1). La lista la pide la API (21-11)
     const pfItems = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? await pfPromise : [];
@@ -640,6 +641,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         extract: chosen.extract ? { player: chosen.stream.url } : null,
         // NetMirror: su CDN exige un Referer que la web no puede poner; lo pone la extensión (extension/rules.json)
         needsExtension: chosen.needsExtension ? NETMIRROR_ID : null,
+        // Telegram (Mi fuente, 01-12): la app lo baja con su propia sesión de Telegram ({ channel, chat, msg })
+        telegram: chosen.tgExtract || null,
         // NetMirror: la app lo saca desde el teléfono con estos datos (NetMirror.kt)
         netmirror: chosen.nmExtract || null,
         // NasriPlay: la app/web lo saca desde el dispositivo con estos datos (NasriPlay.kt / app.js)

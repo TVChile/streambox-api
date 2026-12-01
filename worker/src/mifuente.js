@@ -29,6 +29,11 @@ const MEMO_MS = 5 * 60 * 1000;
 let memo = { at: 0, list: [], links: false, rows: null, keys: new Set() };
 // Enlaces directos (pegados a mano, sin bucket): van en my_videos con bucket 0 y la dirección en path
 const LINKS = 0;
+// Videos guardados en Telegram (01-12, telegram.js): bucket -1 y path "tg:<id del canal>:<id del mensaje>/<archivo>".
+// El id del mensaje de un canal no cambia nunca: el video se encuentra igual aunque el canal tenga miles. Solo la app
+// los reproduce (tg=1: cada equipo con su propia sesión, aprobada por la API); el video va de Telegram al equipo
+const TELEGRAM = -1;
+const TG_PATH = /^tg:(\d{1,15}):(\d{1,12})(?:\/(.*))?$/;
 
 // Material del cifrado de las claves de los buckets: secretos que ya existen (si cambian, hay que volver a
 // agregar los buckets)
@@ -77,7 +82,7 @@ async function buckets(c, fresh = false) {
     keys.add(r.title_key);
     keys.add(r.title_key.split(':').slice(0, 2).join(':')); // la serie entera, para la verificación
   }
-  memo = { at: Date.now(), list, links: links.results.some((r) => r.bucket === LINKS), rows: null, keys };
+  memo = { at: Date.now(), list, links: links.results.some((r) => r.bucket === LINKS || r.bucket === TELEGRAM), rows: null, keys };
   return list;
 }
 
@@ -90,6 +95,10 @@ async function active(c) {
 
 // Dirección del video: el enlace tal cual, o el archivo del bucket con firma
 async function urlOf(list, r) {
+  if (r.bucket === TELEGRAM) {
+    const m = TG_PATH.exec(r.path);
+    return m ? { url: `tg:${m[1]}/${m[2]}`, name: 'Telegram', file: m[3] || '', tg: { channel: m[1], chat: `-100${m[1]}`, msg: Number(m[2]) } } : null;
+  }
   if (r.bucket === LINKS) return { url: r.path, name: 'enlace', file: decodeURIComponent(new URL(r.path).pathname.split('/').pop() || '') };
   const b = list.find((x) => x.id === r.bucket);
   return b ? { url: await presignGet(b, r.path), name: b.name, file: r.path.split('/').pop() } : null;
@@ -110,7 +119,7 @@ async function videosOf(c, titleKey, anyEpisode = false) {
 }
 
 // Candidatos para el play (streams.js). Preferencia: PRIMERO (antes de Nuve+, que queda de respaldo; orden en autoPlay).
-export async function mifuenteCandidates(c, type, id) {
+export async function mifuenteCandidates(c, type, id, { tg = false } = {}) {
   const list = await active(c);
   if (!list || !memo.keys.has(`${type}:${id}`)) return []; // no es de Mi fuente: 0 lecturas
   const rows = await videosOf(c, `${type}:${id}`);
@@ -118,6 +127,23 @@ export async function mifuenteCandidates(c, type, id) {
   for (const r of rows) {
     const v = await urlOf(list, r).catch(() => null);
     if (!v || isIptv(v.url)) continue;
+    if (v.tg) {
+      // Telegram: solo la app (tg=1) sabe reproducirlo; se comprobó al asignarlo (el Worker no baja video)
+      if (!tg) continue;
+      out.push({
+        stream: { url: v.url, name: 'Mi fuente · Telegram', title: v.file },
+        info: describe({ name: v.file }),
+        accountId: MINE_SRC.id,
+        src: MINE_SRC,
+        pool: MINE_POOL,
+        priority: -1,
+        mine: true,
+        tgExtract: v.tg,
+        noSave: true,
+        check: { ok: true, checkedAt: Date.now(), finalUrl: v.url, contentType: 'video/mp4' },
+      });
+      continue;
+    }
     out.push({
       stream: { url: v.url, name: `Mi fuente · ${v.name}`, title: v.file },
       info: describe({ name: v.file }), // calidad y códec por el nombre del archivo ("… 1080p x265.mkv")
@@ -140,6 +166,9 @@ export async function mifuenteCheck(c, type, id) {
   for (const r of rows) {
     const v = await urlOf(list, r).catch(() => null);
     if (!v || isIptv(v.url)) continue;
+    // Telegram: comprobado al asignarlo desde /mifuente (el navegador vio el video en el canal). El Worker no lo puede
+    // volver a mirar sin bajar nada; si el mensaje se borra, el play falla en la app y el título se oculta (/dead)
+    if (v.tg) return 1;
     // playlists: un enlace pegado a mano puede ser HLS (m3u8)
     const check = await lightCheck(c, { url: v.url }, { playlists: true });
     if (check.ok) return 1;
@@ -189,11 +218,13 @@ export async function mifuenteStatus(c) {
   const { results } = await c.db.prepare('SELECT bucket, COUNT(*) AS n FROM my_videos GROUP BY bucket').all();
   const count = new Map(results.map((r) => [r.bucket, r.n]));
   const links = count.get(LINKS) || 0;
+  const tgCount = count.get(TELEGRAM) || 0;
   return {
     id: MIFUENTE_ID,
     name: 'Mi fuente',
-    available: usable(list).length > 0 || links > 0,
+    available: usable(list).length > 0 || links > 0 || tgCount > 0,
     accounts: [
+      ...(tgCount ? [{ account: `Telegram (${tgCount} videos)`, loaded: true, paused: false, pausedForSeconds: 0, available: true, lastError: null }] : []),
       ...(links ? [{ account: `Enlaces directos (${links})`, loaded: true, paused: false, pausedForSeconds: 0, available: true, lastError: null }] : []),
       ...list.map((b) => ({
       account: `${b.name} (${count.get(b.id) || 0} videos)`,
@@ -434,6 +465,19 @@ const actions = {
       sizeBytes: check.size || null,
       warning: u.protocol === 'http:' ? 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por la API (gasta mucho). Si existe la versión https, mejor usa esa.' : null,
     };
+  },
+
+  // Un video de un canal de Telegram (01-12). Lo comprueba el navegador en /mifuente (ve el mensaje con el video en el
+  // canal con su propia sesión); aquí solo se guarda: 1–2 escrituras, 0 subpeticiones
+  async assignTelegram(c, body) {
+    const channel = String(body.channel || '').replace(/^-100/, '');
+    const msg = String(body.msg || '');
+    if (!/^\d{1,15}$/.test(channel) || !/^\d{1,12}$/.test(msg)) throw new Error('Falta el canal o el mensaje de Telegram');
+    titleOf(body);
+    const file = String(body.file || '').replace(/[\r\n]/g, ' ').slice(0, 200);
+    const key = await save(c, body, TELEGRAM, `tg:${channel}:${msg}${file ? `/${file}` : ''}`);
+    memo.at = 0;
+    return { ok: true, titleKey: key };
   },
 
   // ---------- Almacenamiento ----------

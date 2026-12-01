@@ -126,6 +126,39 @@
       <div id="links" style="margin-top:12px"></div>
     </section>
 
+    <section class="card" id="tgCard">
+      <h2>Videos de Telegram</h2>
+      <p class="muted">Elige un video de tu canal de Telegram y dile qué película o capítulo es. Se ve en la app de la TV y el celular (no en esta web). Se busca por número de mensaje: sirve igual aunque el canal tenga miles de videos.</p>
+      <div id="tgLogin" class="msg">Para usar Telegram, primero conecta la cuenta en <a href="../telegram/">/telegram</a> (en este mismo navegador).</div>
+      <div id="tgBox" hidden>
+        <div class="row"><button id="tgConnect">Ver mis canales</button></div>
+        <div id="tgPanel" hidden>
+          <label for="tgChat">Canal</label>
+          <select id="tgChat"></select>
+          <div class="assign movie" style="grid-template-columns:1fr auto">
+            <input id="tgQ" placeholder="Buscar por nombre del archivo o texto (vacío: los más nuevos)">
+            <button id="tgFind">Buscar</button>
+          </div>
+          <div id="tgList"></div>
+          <div class="row"><button class="ghost" id="tgMore" hidden>Ver más</button></div>
+        </div>
+        <div id="tgAssign" hidden style="margin-top:12px">
+          <div>Video elegido: <b id="tgChosen"></b></div>
+          <div class="assign" id="tPicker">
+            <select data-f="type"><option value="movie">Película</option><option value="series">Serie</option></select>
+            <input data-f="q" placeholder="Nombre o id de IMDb (tt…)">
+            <input data-f="season" type="number" min="0" placeholder="Temp.">
+            <input data-f="episode" type="number" min="1" placeholder="Cap.">
+            <button data-a="find">Buscar</button>
+          </div>
+          <div class="results" id="tResults"></div>
+          <div class="row"><button id="tgSave" disabled>Guardar</button></div>
+        </div>
+        <div class="msg" id="tgMsg"></div>
+      </div>
+      <div id="tgSaved" style="margin-top:12px"></div>
+    </section>
+
     <section class="card">
       <h2>Agregar un bucket</h2>
       <div class="grid">
@@ -233,6 +266,7 @@ async function load() {
     state = await call('state');
     $('#app').hidden = false;
     renderBuckets();
+    renderTgSaved();
   } catch (e) {
     $('#app').hidden = false;
     say($('#loadMsg'), e.message, false);
@@ -989,6 +1023,155 @@ function fileRow(file, assigned) {
     ev.target.disabled = false;
   };
   return el;
+}
+
+// ---------- Videos de Telegram (01-12) ----------
+// Con la sesión de Telegram de ESTE navegador (la de /telegram, mismo sitio). Se lista el canal y se guarda solo
+// el número del canal y del mensaje: la app lo pide así a Telegram (no busca entre los demás)
+const TELEGRAM = -1;
+const tgStore = (k) => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
+let tg = null; // { client, Api } de GramJS
+let tgChats = [];
+let tgNext = 0; // id del último mensaje mostrado (para «Ver más»)
+let tgPickVid = null;
+const tPick = picker($('#tPicker'), $('#tResults'), $('#tgMsg'), (r) => { $('#tgSave').disabled = !r; });
+
+if (tgStore('tgSession') && tgStore('tgApiId')) { $('#tgLogin').hidden = true; $('#tgBox').hidden = false; }
+
+const tgSize = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.round(n / 1e6)} MB`);
+const tgPath = (channel, msg, file) => `tg:${channel}:${msg}${file ? `/${file}` : ''}`;
+const tgParse = (path) => { const m = /^tg:(\d+):(\d+)(?:\/(.*))?$/.exec(path); return m ? { channel: m[1], msg: Number(m[2]), file: m[3] || '' } : null; };
+
+function tgVideo(m) {
+  const doc = m.media?.document;
+  if (!doc || !tg || !(doc instanceof tg.Api.Document)) return null;
+  const name = doc.attributes.find((a) => a instanceof tg.Api.DocumentAttributeFilename)?.fileName || '';
+  const va = doc.attributes.find((a) => a instanceof tg.Api.DocumentAttributeVideo);
+  if (!(/^video\//.test(doc.mimeType || '') || va || /\.(mkv|mp4|avi|ts|m4v|webm|mov)$/i.test(name))) return null;
+  return { msg: m.id, file: name || (m.message || '').split('\n')[0].slice(0, 120) || `Video ${m.id}`, size: Number(doc.size), duration: va?.duration || 0, date: m.date };
+}
+
+$('#tgConnect').onclick = async () => {
+  const btn = $('#tgConnect');
+  btn.disabled = true;
+  say($('#tgMsg'), 'Conectando con Telegram…');
+  try {
+    if (!tg) {
+      const g = await import('../telegram/gramjs-2.26.22.mjs');
+      const client = new g.TelegramClient(new g.StringSession(tgStore('tgSession')), Number(tgStore('tgApiId')), tgStore('tgApiHash'), { connectionRetries: 3, useWSS: true });
+      client.setLogLevel('error');
+      await client.connect();
+      if (!(await client.checkAuthorization())) throw new Error('La sesión de Telegram de este navegador se cerró: vuelve a entrar en /telegram.');
+      tg = { client, Api: g.Api };
+    }
+    const dialogs = await tg.client.getDialogs({ limit: 200 });
+    tgChats = dialogs.filter((d) => d.isChannel).map((d) => ({ title: d.title || 'Sin nombre', id: String(d.entity.id), entity: d.entity }));
+    if (!tgChats.length) throw new Error('Esta cuenta no tiene canales. Crea un canal privado en Telegram y sube ahí los videos.');
+    $('#tgChat').innerHTML = tgChats.map((ch, i) => `<option value="${i}">${esc(ch.title)}</option>`).join('');
+    $('#tgPanel').hidden = false;
+    say($('#tgMsg'), '');
+    await tgSearch(true);
+  } catch (e) {
+    say($('#tgMsg'), e.message, false);
+  }
+  btn.disabled = false;
+};
+$('#tgChat').onchange = () => tgSearch(true);
+$('#tgFind').onclick = () => tgSearch(true);
+$('#tgQ').onkeydown = (ev) => { if (ev.key === 'Enter') tgSearch(true); };
+$('#tgMore').onclick = () => tgSearch(false);
+
+async function tgSearch(fresh) {
+  const ch = tgChats[Number($('#tgChat').value) || 0];
+  if (!ch) return;
+  if (fresh) { $('#tgList').innerHTML = ''; tgNext = 0; }
+  say($('#tgMsg'), 'Buscando videos…');
+  try {
+    const q = $('#tgQ').value.trim();
+    const seen = new Set([...$('#tgList').querySelectorAll('[data-msg]')].map((x) => Number(x.dataset.msg)));
+    const found = [];
+    for (const filter of [new tg.Api.InputMessagesFilterVideo(), new tg.Api.InputMessagesFilterDocument()]) {
+      const msgs = await tg.client.getMessages(ch.entity, { limit: 30, filter, search: q || undefined, offsetId: tgNext || undefined });
+      for (const m of msgs) { const v = tgVideo(m); if (v && !seen.has(v.msg)) { seen.add(v.msg); found.push(v); } }
+    }
+    found.sort((a, b) => b.msg - a.msg);
+    for (const v of found) $('#tgList').append(tgRow(ch, v));
+    if (found.length) tgNext = Math.min(...found.map((v) => v.msg));
+    $('#tgMore').hidden = found.length < 10;
+    say($('#tgMsg'), $('#tgList').children.length ? '' : (q ? 'No encontré videos con ese texto.' : 'No hay videos en este canal.'));
+  } catch (e) {
+    say($('#tgMsg'), e.message, false);
+  }
+}
+
+function tgRow(ch, v) {
+  const el = document.createElement('div');
+  el.className = 'bucket';
+  el.dataset.msg = v.msg;
+  const path = tgPath(ch.id, v.msg, v.file);
+  const done = state.videos.filter((x) => x.bucket === TELEGRAM && tgParse(x.path)?.channel === ch.id && tgParse(x.path)?.msg === v.msg);
+  const dur = v.duration ? ` · ${Math.round(v.duration / 60)} min` : '';
+  el.innerHTML = `<div style="min-width:0;flex:1"><div style="word-break:break-all">${esc(v.file)}</div><div class="muted">${tgSize(v.size)}${dur} · mensaje ${v.msg}${done.length ? ` · <span class="assigned">${esc(done.map(labelOf).join(', '))}</span>` : ''}</div></div><button>${done.length ? 'Cambiar' : 'Asignar'}</button>`;
+  el.querySelector('button').onclick = () => {
+    tgPickVid = { channel: ch.id, ...v, path };
+    $('#tgChosen').textContent = v.file;
+    $('#tgAssign').hidden = false;
+    const g = guess(v.file);
+    const root = $('#tPicker');
+    root.querySelector('[data-f="type"]').value = g.type;
+    root.querySelector('[data-f="type"]').onchange();
+    root.querySelector('[data-f="q"]').value = g.q;
+    root.querySelector('[data-f="season"]').value = g.season;
+    root.querySelector('[data-f="episode"]').value = g.episode;
+    $('#tgAssign').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    tPick.find();
+  };
+  return el;
+}
+
+$('#tgSave').onclick = async () => {
+  const r = tPick.chosen;
+  const v = tgPickVid;
+  if (!r || !v) return;
+  const d = tPick.data();
+  if (d.type === 'series' && !(Number(d.season) >= 0 && Number(d.episode) >= 1)) return say($('#tgMsg'), 'Escribe la temporada y el capítulo.', false);
+  $('#tgSave').disabled = true;
+  say($('#tgMsg'), 'Guardando…');
+  try {
+    const res = await call('assignTelegram', { ...d, channel: v.channel, msg: v.msg, file: v.file, id: r.id, title: r.title, year: r.year, poster: r.poster });
+    state.videos = state.videos.filter((x) => !(x.bucket === TELEGRAM && x.title_key === res.titleKey && x.path === v.path));
+    state.videos.push({ title_key: res.titleKey, bucket: TELEGRAM, path: v.path, name: r.title });
+    say($('#tgMsg'), `Listo: «${labelOf({ title_key: res.titleKey, name: r.title })}» ya aparece en la app y se reproduce desde Telegram.`, true);
+    $('#tgAssign').hidden = true;
+    renderTgSaved();
+    const row = $('#tgList').querySelector(`[data-msg="${v.msg}"]`);
+    const ch = tgChats.find((x) => x.id === v.channel);
+    if (row && ch) row.replaceWith(tgRow(ch, v));
+  } catch (e) {
+    say($('#tgMsg'), e.message, false);
+  }
+  $('#tgSave').disabled = false;
+};
+
+function renderTgSaved() {
+  const box = $('#tgSaved');
+  const list = state.videos.filter((v) => v.bucket === TELEGRAM).sort((a, b) => labelOf(a).localeCompare(labelOf(b), 'es'));
+  box.innerHTML = list.length ? `<h2 style="font-size:1rem;margin:8px 0 0">Asignados (${list.length})</h2>` : '';
+  for (const v of list) {
+    const p = tgParse(v.path);
+    const el = document.createElement('div');
+    el.className = 'bucket';
+    el.innerHTML = `<div style="min-width:0;flex:1"><div><b>${esc(labelOf(v))}</b></div><div class="muted" style="word-break:break-all">${esc(p?.file || '')} · mensaje ${p?.msg ?? ''}</div></div><button class="danger">Quitar</button>`;
+    el.querySelector('button').onclick = async () => {
+      if (!confirm(`¿Quitar el video de Telegram de "${labelOf(v)}"? (El video sigue en el canal)`)) return;
+      try {
+        await call('unassign', { bucket: TELEGRAM, path: v.path, titleKey: v.title_key });
+        state.videos = state.videos.filter((x) => x !== v);
+        renderTgSaved();
+      } catch (e) { alert(e.message); }
+    };
+    box.append(el);
+  }
 }
 
 load();
