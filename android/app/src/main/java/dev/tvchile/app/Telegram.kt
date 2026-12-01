@@ -55,8 +55,14 @@ object Telegram {
 
     class NotFound(msg: String) : Exception(msg)
 
-    /** El video ya ubicado en Telegram (lo que necesita el reproductor). */
-    class FileInfo(val chat: Long, val msg: Long, val fileId: Int, val size: Long, val mime: String, val name: String)
+    /** Una parte del video (un mensaje del canal). */
+    class Part(val fileId: Int, val size: Long)
+
+    /** El video ya ubicado en Telegram (lo que necesita el reproductor). Un video de más de 2 GB va en varias partes
+     *  (mensajes seguidos, 1.9.313): se leen como si fueran un solo archivo, una detrás de otra. */
+    class FileInfo(val chat: Long, val msg: Long, val parts: List<Part>, val mime: String, val name: String) {
+        val size: Long = parts.sumOf { it.size }
+    }
 
     @Volatile private var client: TdlClient? = null
     // Un error dentro de TDLib nunca cierra la app: se anota y el video pasa a otra fuente
@@ -71,7 +77,7 @@ object Telegram {
     @Volatile private var password: String? = null
     @Volatile private var approvedLink: String? = null
     private val local = ConcurrentHashMap<Int, dev.g000sha256.tdl.dto.LocalFile>()
-    @Volatile private var current: Int? = null
+    private val current = java.util.Collections.newSetFromMap(ConcurrentHashMap<Int, Boolean>()) // lo que se bajó para el reproductor
     private lateinit var app: Context
 
     private fun <T> TdlResult<T>.ok(): T = when (this) {
@@ -186,28 +192,32 @@ object Telegram {
         return c
     }
 
-    /** Ubica el video del mensaje ({ channel, chat, msg } del play). Bloquea: llamar fuera del hilo principal. */
+    /** Ubica el video del mensaje ({ channel, chat, msg, msgs? } del play). Bloquea: llamar fuera del hilo principal. */
     fun open(ctx: Context, t: JSONObject, apiBase: String, apiKey: String): FileInfo {
         val c = awaitReady(ctx, apiBase, apiKey)
         val channel = t.optString("channel").toLongOrNull() ?: throw NotFound("falta el canal")
-        val msg = t.optLong("msg")
+        val msgs = t.optJSONArray("msgs")?.let { a -> (0 until a.length()).map { a.getLong(it) } } ?: listOf(t.optLong("msg"))
         return runBlocking(Dispatchers.IO) {
-            withTimeout(20_000) {
+            withTimeout(20_000L + 5_000L * msgs.size) {
                 // El canal: TDLib lo arma con su id (la cuenta es miembro). Mensaje: id de Telegram × 2^20 en TDLib
                 val chat = c.createSupergroupChat(channel, false).ok().id
-                val m = when (val r = c.getMessage(chat, msg shl 20)) {
-                    is TdlResult.Success -> r.result
-                    is TdlResult.Failure -> throw NotFound("el mensaje $msg ya no está en el canal (${r.message})")
+                var mime = ""; var name = ""
+                val parts = msgs.map { msg ->
+                    val m = when (val r = c.getMessage(chat, msg shl 20)) {
+                        is TdlResult.Success -> r.result
+                        is TdlResult.Failure -> throw NotFound("el mensaje $msg ya no está en el canal (${r.message})")
+                    }
+                    val (file, mi, na) = when (val content = m.content) {
+                        is MessageVideo -> Triple(content.video.video, content.video.mimeType, content.video.fileName)
+                        is MessageDocument -> Triple(content.document.document, content.document.mimeType, content.document.fileName)
+                        else -> throw NotFound("el mensaje $msg no tiene un video")
+                    }
+                    if (name.isEmpty()) { mime = mi; name = na }
+                    local[file.id] = file.local
+                    Part(file.id, if (file.size > 0) file.size else file.expectedSize)
                 }
-                val content = m.content
-                val (file, mime, name) = when (content) {
-                    is MessageVideo -> Triple(content.video.video, content.video.mimeType, content.video.fileName)
-                    is MessageDocument -> Triple(content.document.document, content.document.mimeType, content.document.fileName)
-                    else -> throw NotFound("el mensaje $msg no tiene un video")
-                }
-                local[file.id] = file.local
-                val size = if (file.size > 0) file.size else file.expectedSize
-                FileInfo(chat, msg, file.id, size, mime, name)
+                if (parts.any { it.size <= 0 }) throw NotFound("una parte del video no tiene tamaño")
+                FileInfo(chat, msgs[0], parts, mime, name)
             }
         }
     }
@@ -215,7 +225,7 @@ object Telegram {
     /** Pide a Telegram que baje desde [offset] (hasta el final). Si ya bajaba en otro punto, se mueve ahí. */
     private fun download(fileId: Int, offset: Long) {
         val c = client ?: throw Exception("Telegram se cerró")
-        current = fileId
+        current.add(fileId)
         runBlocking(Dispatchers.IO) { c.downloadFile(fileId, 32, offset, 0, false).ok() }.let { local[fileId] = it.local }
     }
 
@@ -225,26 +235,52 @@ object Telegram {
         return runBlocking(Dispatchers.IO) { c.getFileDownloadedPrefixSize(fileId, offset).ok().size }
     }
 
-    /** Al salir del reproductor (o pasar a otra fuente): se corta la bajada y se borra lo bajado. */
+    /** Al salir del reproductor (o pasar a otra fuente): se corta la bajada y se borra lo bajado (todas las partes). */
     fun release() {
-        val id = current ?: return
-        current = null
+        if (current.isEmpty()) return
+        val ids = current.toList()
+        current.clear()
         val c = client ?: return
         scope.launch {
-            runCatching { c.cancelDownloadFile(id, false) }
-            runCatching { c.deleteFile(id) }
-            local.remove(id)
+            for (id in ids) {
+                runCatching { c.cancelDownloadFile(id, false) }
+                runCatching { c.deleteFile(id) }
+                local.remove(id)
+            }
         }
     }
 
-    /** Lector para ExoPlayer: lee del archivo que TDLib va bajando; si el trozo aún no está, lo espera. */
+    private fun drop(id: Int) {
+        val c = client ?: return
+        current.remove(id)
+        scope.launch { runCatching { c.cancelDownloadFile(id, false) }; runCatching { c.deleteFile(id) }; local.remove(id) }
+    }
+
+    /** Lector para ExoPlayer: lee del archivo que TDLib va bajando; si el trozo aún no está, lo espera. Con varias
+     *  partes, la posición del video se traduce a (parte, posición dentro de la parte) y al terminar una se sigue con
+     *  la siguiente; solo se baja la parte que se está leyendo. */
     class DataSource(private val f: FileInfo) : BaseDataSource(true) {
         private var uri: Uri? = null
-        private var pos = 0L
+        private var pos = 0L // posición en el video entero
         private var remaining = 0L
         private var raf: RandomAccessFile? = null
         private var rafPath: String? = null
-        private var avail = 0L // bytes seguidos ya bajados desde pos (de la última consulta)
+        private var avail = 0L // bytes seguidos ya bajados desde pos, dentro de la parte actual
+        private var part = -1 // parte que se está bajando/leyendo
+        private val starts = LongArray(f.parts.size).also { var a = 0L; for (i in f.parts.indices) { it[i] = a; a += f.parts[i].size } }
+
+        private fun partAt(p: Long): Int { var i = f.parts.size - 1; while (i > 0 && starts[i] > p) i--; return i }
+
+        // Que TDLib baje la parte de pos desde ahí (si cambió de parte o de punto)
+        private fun follow() {
+            val i = partAt(pos)
+            if (i != part) {
+                // Al pasar a la parte siguiente, la anterior se borra (equipos con poco espacio: cada parte pesa ~2 GB)
+                if (part >= 0 && i == part + 1) drop(f.parts[part].fileId)
+                part = i; avail = 0
+                try { download(f.parts[i].fileId, pos - starts[i]) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
+            }
+        }
 
         override fun open(dataSpec: DataSpec): Long {
             uri = dataSpec.uri
@@ -252,8 +288,8 @@ object Telegram {
             pos = dataSpec.position
             if (f.size > 0 && pos > f.size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
             remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else f.size - pos
-            avail = 0
-            try { download(f.fileId, pos) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
+            avail = 0; part = -1
+            if (remaining > 0) follow()
             transferStarted(dataSpec)
             return remaining
         }
@@ -261,10 +297,13 @@ object Telegram {
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
             if (length == 0) return 0
             if (remaining <= 0) return C.RESULT_END_OF_INPUT
+            follow()
             if (avail <= 0) waitData()
-            val n = min(min(length.toLong(), remaining), avail).toInt()
-            val file = fileAt() ?: throw DataSourceException(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
-            file.seek(pos)
+            val p = f.parts[part]
+            val inPart = pos - starts[part]
+            val n = min(min(length.toLong(), remaining), min(avail, p.size - inPart)).toInt()
+            val file = fileAt(p.fileId) ?: throw DataSourceException(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+            file.seek(inPart)
             val got = file.read(buffer, offset, n)
             if (got <= 0) { avail = 0; return 0 }
             pos += got; remaining -= got; avail -= got
@@ -274,25 +313,27 @@ object Telegram {
 
         // Espera hasta que haya algo bajado justo en pos (TDLib avisa cada avance de la bajada)
         private fun waitData() {
+            val id = f.parts[part].fileId
             val until = System.currentTimeMillis() + DATA_WAIT_MS
             var asked = System.currentTimeMillis()
             while (true) {
-                avail = try { prefix(f.fileId, pos) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
+                val inPart = pos - starts[part]
+                avail = try { prefix(id, inPart) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
                 if (avail > 0) return
                 val now = System.currentTimeMillis()
                 if (now > until) throw DataSourceException(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
                 // Si TDLib dejó de bajar (o baja otro punto), se le vuelve a pedir este
-                val l = local[f.fileId]
-                if (now - asked > 3000 && (l == null || !l.isDownloadingActive || l.downloadOffset > pos)) {
-                    runCatching { download(f.fileId, pos) }
+                val l = local[id]
+                if (now - asked > 3000 && (l == null || !l.isDownloadingActive || l.downloadOffset > inPart)) {
+                    runCatching { download(id, inPart) }
                     asked = now
                 }
                 synchronized(lock) { lock.wait(150) }
             }
         }
 
-        private fun fileAt(): RandomAccessFile? {
-            val path = local[f.fileId]?.path?.takeIf { it.isNotEmpty() } ?: return null
+        private fun fileAt(id: Int): RandomAccessFile? {
+            val path = local[id]?.path?.takeIf { it.isNotEmpty() } ?: return null
             if (path != rafPath) { raf?.close(); raf = RandomAccessFile(path, "r"); rafPath = path }
             return raf
         }

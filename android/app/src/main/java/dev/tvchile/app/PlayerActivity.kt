@@ -550,7 +550,7 @@ class PlayerActivity : ComponentActivity() {
         // gn=1: y sacar el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
         // va=1 (1.9.203): y sacar videoapi.la en la carrera, a la vez que las demás (Videoapi.kt)
         // md=1 (1.9.272): y sacar el MP4 de MovieDays en la carrera (MovieDays.kt): el play de la API ya no lo espera
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1&md=1&tg=1") // tg=1 (01-12): sabe ver Mi fuente en Telegram
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1&md=1&tg=2") // tg=1 (01-12): sabe ver Mi fuente en Telegram
         if (Torrent.supported) q.append("&pf=1")
         // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
         if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
@@ -1868,7 +1868,7 @@ class PlayerActivity : ComponentActivity() {
             // API (1 pedido; a Nuve+ no se le pide nada: solo vienen sus datos)
             if (knownSources.size < 2) withContext(Dispatchers.IO) {
                 runCatching {
-                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1&tg=1" + (if (Torrent.supported) "&pf=1" else "") +
+                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1&tg=2" + (if (Torrent.supported) "&pf=1" else "") +
                         (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
                     val (code, body) = httpGet(apiUrl("play") + q)
                     if (code == 200) noteSources(JSONObject(body))

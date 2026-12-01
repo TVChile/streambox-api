@@ -1040,7 +1040,8 @@ if (tgStore('tgSession') && tgStore('tgApiId')) { $('#tgLogin').hidden = true; $
 
 const tgSize = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(2)} GB` : `${Math.round(n / 1e6)} MB`);
 const tgPath = (channel, msg, file) => `tg:${channel}:${msg}${file ? `/${file}` : ''}`;
-const tgParse = (path) => { const m = /^tg:(\d+):(\d+)(?:\/(.*))?$/.exec(path); return m ? { channel: m[1], msg: Number(m[2]), file: m[3] || '' } : null; };
+// Partido en varias partes (más de 2 GB, subido desde la app): "tg:<canal>:<m1>+<m2>/<archivo>"
+const tgParse = (path) => { const m = /^tg:(\d+):(\d+(?:\+\d+)*)(?:\/(.*))?$/.exec(path); if (!m) return null; const msgs = m[2].split('+').map(Number); return { channel: m[1], msg: msgs[0], parts: msgs.length, file: m[3] || '' }; };
 
 function tgVideo(m) {
   const doc = m.media?.document;
@@ -1161,7 +1162,7 @@ function renderTgSaved() {
     const p = tgParse(v.path);
     const el = document.createElement('div');
     el.className = 'bucket';
-    el.innerHTML = `<div style="min-width:0;flex:1"><div><b>${esc(labelOf(v))}</b></div><div class="muted" style="word-break:break-all">${esc(p?.file || '')} · mensaje ${p?.msg ?? ''}</div></div><button class="danger">Quitar</button>`;
+    el.innerHTML = `<div style="min-width:0;flex:1"><div><b>${esc(labelOf(v))}</b></div><div class="muted" style="word-break:break-all">${esc(p?.file || '')} · mensaje ${p?.msg ?? ''}${p?.parts > 1 ? ` (en ${p.parts} partes)` : ''}</div></div><button class="danger">Quitar</button>`;
     el.querySelector('button').onclick = async () => {
       if (!confirm(`¿Quitar el video de Telegram de "${labelOf(v)}"? (El video sigue en el canal)`)) return;
       try {

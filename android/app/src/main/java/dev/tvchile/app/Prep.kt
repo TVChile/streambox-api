@@ -244,7 +244,7 @@ object Prep {
         val ep = if (req.has("season")) "/${req.getInt("season")}/${req.getInt("episode")}" else ""
         // SIN nv=1 (Nuve+), SIN pf/lm (torrents): la API no los incluye
         // va=1 (1.9.203): videoapi.la también entra a la carrera (Videoapi.kt): un título que solo está ahí queda listo
-        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&va=1&md=1&tg=1&prep=1")
+        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&va=1&md=1&tg=2&prep=1")
         SourceMemory.preferred(ctx, req.optString("path"))?.takeIf { it != "app.nuvehub.plus" }?.let { q.append("&prefer=").append(enc(it)) }
         val dis = (req.optString("disabled").split(',') + SourceMemory.skipped(ctx, item) + "app.nuvehub.plus").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         q.append("&disabled=").append(enc(dis.joinToString(",")))

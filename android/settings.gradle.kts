@@ -16,3 +16,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "TVChile"
 include(":app")
+include(":subir") // 01-12: app aparte para subir películas a Telegram (pedido del usuario: «debe ser una app aparte»)

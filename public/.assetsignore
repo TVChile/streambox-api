@@ -1,3 +1,5 @@
 # La API no sirve la APK (la entrega Pages, en trozos: scripts/deploy-web.mjs). Desde la 1.9.311 pesa más de 25 MB,
 # el máximo de un archivo en Workers (01-12)
 app/apk/*.apk
+# La app «Subir a Telegram» (01-12) también la entrega Pages, no la API
+app/subir/*.apk

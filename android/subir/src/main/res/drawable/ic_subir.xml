@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono: círculo azul con una flecha hacia arriba -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#1E88E5" android:pathData="M24,2a22,22 0,1 0,0.001 0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M24,11l-10,10h6.5v10h7v-10h6.5z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M14,34h20v4h-20z" />
+</vector>

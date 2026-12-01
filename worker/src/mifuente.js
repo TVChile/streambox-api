@@ -30,10 +30,12 @@ let memo = { at: 0, list: [], links: false, rows: null, keys: new Set() };
 // Enlaces directos (pegados a mano, sin bucket): van en my_videos con bucket 0 y la dirección en path
 const LINKS = 0;
 // Videos guardados en Telegram (01-12, telegram.js): bucket -1 y path "tg:<id del canal>:<id del mensaje>/<archivo>".
+// Una película de más de 2 GB (límite de Telegram sin Premium) va partida en varios mensajes, en orden:
+// "tg:<canal>:<m1>+<m2>+…/<archivo>" (la sube la app, 1.9.313); la app las une al reproducir.
 // El id del mensaje de un canal no cambia nunca: el video se encuentra igual aunque el canal tenga miles. Solo la app
 // los reproduce (tg=1: cada equipo con su propia sesión, aprobada por la API); el video va de Telegram al equipo
 const TELEGRAM = -1;
-const TG_PATH = /^tg:(\d{1,15}):(\d{1,12})(?:\/(.*))?$/;
+const TG_PATH = /^tg:(\d{1,15}):(\d{1,12}(?:\+\d{1,12}){0,15})(?:\/(.*))?$/;
 
 // Material del cifrado de las claves de los buckets: secretos que ya existen (si cambian, hay que volver a
 // agregar los buckets)
@@ -97,7 +99,9 @@ async function active(c) {
 async function urlOf(list, r) {
   if (r.bucket === TELEGRAM) {
     const m = TG_PATH.exec(r.path);
-    return m ? { url: `tg:${m[1]}/${m[2]}`, name: 'Telegram', file: m[3] || '', tg: { channel: m[1], chat: `-100${m[1]}`, msg: Number(m[2]) } } : null;
+    if (!m) return null;
+    const msgs = m[2].split('+').map(Number);
+    return { url: `tg:${m[1]}/${m[2]}`, name: 'Telegram', file: m[3] || '', tg: { channel: m[1], chat: `-100${m[1]}`, msg: msgs[0], ...(msgs.length > 1 ? { msgs } : {}) } };
   }
   if (r.bucket === LINKS) return { url: r.path, name: 'enlace', file: decodeURIComponent(new URL(r.path).pathname.split('/').pop() || '') };
   const b = list.find((x) => x.id === r.bucket);
@@ -128,8 +132,9 @@ export async function mifuenteCandidates(c, type, id, { tg = false } = {}) {
     const v = await urlOf(list, r).catch(() => null);
     if (!v || isIptv(v.url)) continue;
     if (v.tg) {
-      // Telegram: solo la app (tg=1) sabe reproducirlo; se comprobó al asignarlo (el Worker no baja video)
-      if (!tg) continue;
+      // Telegram: solo la app (tg=1) sabe reproducirlo; se comprobó al asignarlo (el Worker no baja video). Partido en
+      // varios mensajes: solo la app que sabe unirlos (tg=2, 1.9.313+)
+      if (!tg || (v.tg.msgs && tg < 2)) continue;
       out.push({
         stream: { url: v.url, name: 'Mi fuente · Telegram', title: v.file },
         info: describe({ name: v.file }),
@@ -471,11 +476,12 @@ const actions = {
   // canal con su propia sesión); aquí solo se guarda: 1–2 escrituras, 0 subpeticiones
   async assignTelegram(c, body) {
     const channel = String(body.channel || '').replace(/^-100/, '');
-    const msg = String(body.msg || '');
-    if (!/^\d{1,15}$/.test(channel) || !/^\d{1,12}$/.test(msg)) throw new Error('Falta el canal o el mensaje de Telegram');
+    // Un mensaje, o varios en orden (`msgs`) si el video va partido (más de 2 GB)
+    const list = Array.isArray(body.msgs) && body.msgs.length ? body.msgs.map(String) : [String(body.msg || '')];
+    if (!/^\d{1,15}$/.test(channel) || list.length > 16 || !list.every((m) => /^\d{1,12}$/.test(m))) throw new Error('Falta el canal o el mensaje de Telegram');
     titleOf(body);
     const file = String(body.file || '').replace(/[\r\n]/g, ' ').slice(0, 200);
-    const key = await save(c, body, TELEGRAM, `tg:${channel}:${msg}${file ? `/${file}` : ''}`);
+    const key = await save(c, body, TELEGRAM, `tg:${channel}:${list.join('+')}${file ? `/${file}` : ''}`);
     memo.at = 0;
     return { ok: true, titleKey: key };
   },
