@@ -36,6 +36,11 @@ import java.io.FileOutputStream
 class UploadJob(val o: JSONObject) {
     val id get() = o.getString("id")
     val uri: Uri get() = Uri.parse(o.getString("uri"))
+    /** De dónde sale: file (elegido en el teléfono), url (enlace directo) o torrent (magnet o .torrent). */
+    val src get() = o.optString("src", "file")
+    val link get() = o.optString("link")
+    /** El video ya bajado al teléfono (torrent, o enlace que no deja pedir por partes). */
+    val local get() = o.optString("local")
     val name get() = o.getString("name")
     val size get() = o.getLong("size")
     val chatId get() = o.getLong("chat")
@@ -85,6 +90,7 @@ class UploadService : Service() {
     private var worker: Job? = null
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
+    @Volatile private var stopping = false
 
     companion object {
         private const val CHANNEL = "subir"
@@ -106,11 +112,12 @@ class UploadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         foreground("Preparando…", -1)
         if (intent?.action == ACTION_STOP) {
+            stopping = true
             worker?.cancel(); worker = null
             Jobs.all(this).filter { it.state == "run" }.forEach { it.state = "error"; it.error = "Detenido. Toca «Seguir» para continuar."; Jobs.update(this, it) }
             finish(); return START_NOT_STICKY
         }
-        if (worker?.isActive != true) worker = Tg.scope.launch { loop() }
+        if (worker?.isActive != true) { stopping = false; worker = Tg.scope.launch { loop() } }
         return START_STICKY
     }
 
@@ -140,19 +147,49 @@ class UploadService : Service() {
 
     private suspend fun upload(job: UploadJob) {
         val c = run { show(job, "Conectando con Telegram…", -1); Tg.awaitReady(this) }
-        val n = job.parts
         val dir = File(filesDir, "subir/${job.id}").apply { mkdirs() }
+        val stopped = { stopping }
+        // Enlaces: primero se trae el video (o se averigua cuánto pesa)
+        var remote: Fetch.Remote? = null
+        if (job.src == "torrent" && job.local.isEmpty()) {
+            val f = Fetch.torrent(job.link, File(dir, "torrent"), stopped) { t, p -> show(job, t, p) }
+            job.o.put("local", f.absolutePath).put("name", f.name).put("size", f.length())
+            Jobs.update(this, job)
+        }
+        if (job.src == "url" && job.local.isEmpty()) {
+            show(job, "Revisando el enlace…", -1)
+            val r = Fetch.probe(job.link)
+            remote = r
+            if (job.size <= 0) { job.o.put("name", r.name).put("size", r.size); Jobs.update(this, job) }
+            if (!r.ranges) {
+                // El servidor no deja pedir por partes: se baja entero primero
+                val whole = File(dir, "entero/${job.name}").apply { parentFile?.mkdirs() }
+                val need = job.size + (if (job.size > UploadJob.PART) UploadJob.PART else 0) + 150_000_000L
+                val free = dir.usableSpace + whole.length()
+                if (free < need) throw Exception("Falta espacio en el teléfono: hacen falta ${gb(need)} libres y hay ${gb(free)}.")
+                Fetch.range(r, 0, job.size, whole, stopped) { d -> show(job, "Bajando del enlace: ${gb(d)} de ${gb(job.size)}", (d * 100 / job.size).toInt()) }
+                job.o.put("local", whole.absolutePath)
+                Jobs.update(this, job)
+            }
+        }
+        val n = job.parts
         var i = job.msgs.size
         while (i < n) {
             val from = i * UploadJob.PART
             val len = minOf(UploadJob.PART, job.size - from)
             val partName = if (n == 1) job.name else "${job.name}.${(i + 1).toString().padStart(3, '0')}"
-            val file = File(dir, partName)
             val tag = if (n == 1) "" else " (parte ${i + 1} de $n)"
+            // Ya bajado y de una sola parte: se sube tal cual (sin copiarlo)
+            val file = if (n == 1 && job.local.isNotEmpty()) File(job.local) else File(dir, partName)
             if (file.length() != len) {
                 val free = dir.usableSpace + file.length()
                 if (free < len + 150_000_000L) throw Exception("Falta espacio en el teléfono: hacen falta ${gb(len + 150_000_000L)} libres y hay ${gb(free)}.")
-                copy(job, from, len, file) { done -> show(job, "Preparando$tag…", (done * 100 / len).toInt()) }
+                val r = remote
+                if (job.src == "url" && job.local.isEmpty() && r != null) {
+                    Fetch.range(r, from, len, file, stopped) { d -> show(job, "Bajando del enlace$tag: ${gb(d)} de ${gb(len)}", (d * 100 / len).toInt()) }
+                } else {
+                    copy(job, from, len, file) { done -> show(job, "Preparando$tag…", (done * 100 / len).toInt()) }
+                }
             }
             show(job, "Subiendo$tag…", 0)
             val doc = InputMessageDocument(InputDocument(InputFileLocal(file.absolutePath), null, true), FormattedText(partName, emptyArray<TextEntity>()))
@@ -188,7 +225,8 @@ class UploadService : Service() {
 
     // Copia [from, from+len) del video a la memoria de la app (Telegram necesita un archivo propio)
     private fun copy(job: UploadJob, from: Long, len: Long, to: File, progress: (Long) -> Unit) {
-        val pfd = contentResolver.openFileDescriptor(job.uri, "r") ?: throw Exception("No se pudo abrir el video (¿se borró o se movió?)")
+        val pfd = if (job.local.isNotEmpty()) android.os.ParcelFileDescriptor.open(File(job.local), android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            else contentResolver.openFileDescriptor(job.uri, "r") ?: throw Exception("No se pudo abrir el video (¿se borró o se movió?)")
         pfd.use {
             FileInputStream(it.fileDescriptor).use { input ->
                 val ch = input.channel

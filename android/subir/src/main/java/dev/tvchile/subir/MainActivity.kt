@@ -49,7 +49,9 @@ class MainActivity : Activity() {
     private lateinit var episode: EditText
     private lateinit var queue: LinearLayout
 
+    private lateinit var linkBox: EditText
     private var uri: Uri? = null
+    private var link: String? = null // enlace directo o torrent (en vez de un archivo del teléfono)
     private var fileName = ""
     private var fileSize = 0L
     private var channels: List<Tg.Channel> = emptyList()
@@ -64,6 +66,18 @@ class MainActivity : Activity() {
 
         col.addView(section("1 · Video"))
         fileBtn = button("Elegir video") { pickFile() }.also { col.addView(it, lp(top = 6)) }
+        col.addView(text("o pega un enlace: torrent (magnet o .torrent) o directo a un video (.mp4, .mkv, .avi…)", 14f, GRAY), lp(top = 10))
+        linkBox = EditText(this).apply {
+            hint = "magnet:?xt=… o https://sitio.com/video.mkv"; setTextColor(WHITE); setHintTextColor(GRAY); textSize = 15f; isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            setOnEditorActionListener { _, _, _ -> useLink(); true }
+            background = round(CARD); setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        val lRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        lRow.addView(linkBox, LinearLayout.LayoutParams(0, -2, 1f))
+        lRow.addView(button("Usar") { useLink() }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+        col.addView(lRow, lp(top = 6))
         fileInfo = text("", 15f, GRAY).also { col.addView(it, lp(top = 6)) }
 
         col.addView(section("2 · Canal"))
@@ -147,11 +161,23 @@ class MainActivity : Activity() {
             if (c.moveToFirst()) { fileName = c.getString(0) ?: "video"; fileSize = c.getLong(1) }
         }
         if (fileSize <= 0) { Toast.makeText(this, "No se pudo saber cuánto pesa el video", Toast.LENGTH_LONG).show(); return }
-        uri = u
+        uri = u; link = null; linkBox.setText("")
         val parts = ((fileSize + UploadJob.PART - 1) / UploadJob.PART).toInt()
         fileBtn.text = fileName
         fileInfo.text = gb(fileSize) + if (parts > 1) " · se subirá en $parts partes" else ""
         // Adivinar el título, la temporada y el capítulo por el nombre del archivo
+        guess(fileName)
+        search()
+    }
+
+    private fun useLink() {
+        val l = linkBox.text.toString().trim()
+        val ok = l.startsWith("magnet:", true) || Regex("(?i)^https?://\\S+$").matches(l)
+        if (!ok) return toast("Pega un enlace magnet:, de un .torrent o directo a un video (https://…)")
+        link = l; uri = null
+        fileName = Fetch.guessName(l); fileSize = 0
+        fileBtn.text = "Elegir video"
+        fileInfo.text = (if (Fetch.isTorrent(l)) "Torrent" else "Enlace directo") + ": se baja en el teléfono y después se sube (si pasa de 2 GB, en partes)"
         guess(fileName)
         search()
     }
@@ -196,7 +222,9 @@ class MainActivity : Activity() {
     }
 
     private fun enqueue() {
-        val u = uri ?: return toast("Elige el video")
+        val u = uri
+        val l = link
+        if (u == null && l == null) return toast("Elige el video o pega un enlace")
         val ch = channel ?: return toast("Elige el canal")
         val t = title ?: return toast("Elige la película o el capítulo")
         val tj = JSONObject().put("type", t.type).put("id", t.id).put("title", t.title)
@@ -208,12 +236,12 @@ class MainActivity : Activity() {
             tj.put("season", s).put("episode", e)
             label += " · T$s:E$e"
         }
-        val job = UploadJob(JSONObject().put("id", UUID.randomUUID().toString()).put("uri", u.toString()).put("name", fileName)
-            .put("size", fileSize).put("chat", ch.chatId).put("channel", ch.supergroupId).put("label", label).put("title", tj).put("state", "wait"))
+        val job = UploadJob(JSONObject().put("id", UUID.randomUUID().toString()).put("uri", u?.toString() ?: "").put("name", fileName)
+            .put("size", fileSize).put("src", if (l == null) "file" else if (Fetch.isTorrent(l)) "torrent" else "url").put("link", l ?: "").put("chat", ch.chatId).put("channel", ch.supergroupId).put("label", label).put("title", tj).put("state", "wait"))
         Jobs.update(this, job)
         UploadService.start(this)
         toast("Agregado: $label")
-        uri = null; title = null; fileBtn.text = "Elegir video"; fileInfo.text = ""; picked.text = ""; epRow.visibility = View.GONE
+        uri = null; link = null; linkBox.setText(""); title = null; fileBtn.text = "Elegir video"; fileInfo.text = ""; picked.text = ""; epRow.visibility = View.GONE
         season.setText(""); episode.setText("")
         renderQueue()
     }
@@ -225,7 +253,7 @@ class MainActivity : Activity() {
         for (j in list.asReversed()) {
             val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = round(CARD); setPadding(dp(14), dp(12), dp(14), dp(12)) }
             box.addView(text(j.label, 16f, WHITE, bold = true))
-            box.addView(text(j.name + " · " + gb(j.size) + if (j.parts > 1) " · ${j.msgs.size}/${j.parts} partes" else "", 13f, GRAY))
+            box.addView(text(j.name + " · " + (if (j.size > 0) gb(j.size) else if (j.src == "torrent") "torrent" else "enlace") + if (j.parts > 1) " · ${j.msgs.size}/${j.parts} partes" else "", 13f, GRAY))
             val running = j.id == UploadService.runningId
             val (msg, color) = when (j.state) {
                 "done" -> "Listo: ya está en Mi fuente" to 0xFF66BB6A.toInt()

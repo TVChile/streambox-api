@@ -75,19 +75,22 @@ writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: p
 // privado: tampoco sirve desde GitHub). Se parte en trozos de 20 MB (/apk/app.apk.0, .1…) con su lista
 // (/apk/parts.json) y la función pages/functions/apk/app.apk.js los entrega pegados en /apk/app.apk: la página /apk y
 // «Buscar actualizaciones» de la app siguen igual (version.json trae el tamaño y la huella de la APK entera)
-const apkFile = '.web-dist/apk/app.apk';
-if (existsSync(apkFile) && statSync(apkFile).size > 25 * 1024 * 1024) {
+// Lo mismo para la app «Subir a Telegram» (01-12, 29 MB con torrents): /subir/subir.apk.N + /subir/parts.json y la
+// función pages/functions/subir/subir.apk.js
+for (const [folder, file] of [['apk', 'app.apk'], ['subir', 'subir.apk']]) {
+  const apkFile = `.web-dist/${folder}/${file}`;
+  if (!existsSync(apkFile) || statSync(apkFile).size <= 25 * 1024 * 1024) continue;
   const buf = readFileSync(apkFile);
   const PART = 20 * 1024 * 1024;
   const sizes = [];
   for (let i = 0, o = 0; o < buf.length; i++, o += PART) {
     const piece = buf.subarray(o, Math.min(buf.length, o + PART));
-    writeFileSync(`.web-dist/apk/app.apk.${i}`, piece);
+    writeFileSync(`${apkFile}.${i}`, piece);
     sizes.push(piece.length);
   }
   rmSync(apkFile);
-  writeFileSync('.web-dist/apk/parts.json', JSON.stringify({ sizes }));
-  console.log(`[apk] ${buf.length} bytes en ${sizes.length} trozos (Pages acepta hasta 25 MB por archivo)`);
+  writeFileSync(`.web-dist/${folder}/parts.json`, JSON.stringify({ sizes }));
+  console.log(`[apk] ${file}: ${buf.length} bytes en ${sizes.length} trozos (Pages acepta hasta 25 MB por archivo)`);
 }
 
 // Funciones de Pages (pages/functions/: p. ej. /epg/index.json armado al momento). wrangler las toma de
