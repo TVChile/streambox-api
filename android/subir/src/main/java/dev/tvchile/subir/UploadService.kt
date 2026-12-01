@@ -221,7 +221,8 @@ class UploadService : Service() {
                     val need = job.size + (if (job.size > UploadJob.PART) UploadJob.PART else 0) + 150_000_000L
                     val free = dir.usableSpace + whole.length()
                     if (free < need) throw Exception("Falta espacio en el teléfono: hacen falta ${gb(need)} libres y hay ${gb(free)}.")
-                    withContext(Dispatchers.IO) { Fetch.range(r, 0, job.size, whole, stopped) { d -> show(job, "Bajando del enlace: ${gb(d)} de ${gb(job.size)}", (d * 100 / job.size).toInt()) } }
+                    val wholeRate = Fetch.Rate()
+                    withContext(Dispatchers.IO) { Fetch.range(r, 0, job.size, whole, stopped) { d -> val bps = wholeRate.update(d); show(job, "Bajando del enlace: ${d * 100 / job.size}% · ${gb(d)} de ${gb(job.size)} · ${Fetch.mbs(bps)} · ${Fetch.left(job.size - d, bps)}", (d * 100 / job.size).toInt()) } }
                     job.o.put("local", whole.absolutePath).put("localDone", true)
                     Jobs.update(this@UploadService, job)
                 }
@@ -253,7 +254,11 @@ class UploadService : Service() {
                 if (free < len + 150_000_000L) throw IOException("Falta espacio en el teléfono: hacen falta ${gb(len + 150_000_000L)} libres y hay ${gb(free)}.")
                 val r = remote
                 if (job.src == "url" && job.local.isEmpty() && r != null) {
-                    Fetch.range(r, from, len, file, stopped) { d -> setText("Bajando ${tag}${gb(d)} de ${gb(len)} (${Fetch.CONNS} conexiones)") }
+                    val rate = Fetch.Rate()
+                    Fetch.range(r, from, len, file, stopped) { d ->
+                        val bps = rate.update(d)
+                        setText("Bajando ${tag}${d * 100 / len}% · ${gb(d)} de ${gb(len)} · ${Fetch.mbs(bps)} · ${Fetch.left(len - d, bps)}")
+                    }
                 } else {
                     copy(job, from, len, file) { d -> setText("Preparando ${tag}${(d * 100 / len)}%") }
                 }
@@ -281,6 +286,7 @@ class UploadService : Service() {
                     }
                 }
                 upText = "Subiendo$tag"; upPct = 0; showBoth(job)
+                val upRate = Fetch.Rate()
                 val partName = file.name
                 val doc = InputMessageDocument(InputDocument(InputFileLocal(file.absolutePath), null, true), FormattedText(partName, emptyArray<TextEntity>()))
                 val tmp = c.sendMessage(job.chatId, null, null, null, null, doc).ok()
@@ -291,7 +297,8 @@ class UploadService : Service() {
                     if (stopping) throw Exception("detenido")
                     val up = fileId?.let { Tg.uploaded[it] } ?: 0L
                     upPct = if (len > 0) (up * 100 / len).toInt().coerceIn(0, 99) else 0
-                    upText = "Subiendo$tag $upPct%"
+                    val ubps = upRate.update(up)
+                    upText = "Subiendo$tag $upPct% · ${Fetch.mbs(ubps)} · ${Fetch.left(len - up, ubps)}"
                     showBoth(job)
                     delay(700)
                 }

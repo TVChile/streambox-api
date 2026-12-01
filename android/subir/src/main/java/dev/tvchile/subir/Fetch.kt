@@ -236,9 +236,19 @@ object Fetch {
         int(settings_pack.int_types.allowed_fast_set_size, 0)
         int(settings_pack.int_types.seeding_piece_quota, 0)
         int(settings_pack.int_types.active_seeds, 0)
-        bool(settings_pack.bool_types.enable_upnp, false)
-        bool(settings_pack.bool_types.enable_natpmp, false)
-        bool(settings_pack.bool_types.enable_lsd, false)
+        // 1.3 (el usuario: «en la app de torrent descarga mucho más rápido»): como las apps de torrent normales, se abre
+        // un puerto en el router (UPnP / NAT-PMP) y se busca gente en la red local. Así la gente que también está detrás
+        // de un router puede conectarse con este celular (antes solo se podía llegar a quien tuviera el puerto abierto:
+        // pocas personas). NO cambia lo de compartir: sigue sin subirle video a nadie (lo de arriba)
+        bool(settings_pack.bool_types.enable_upnp, true)
+        bool(settings_pack.bool_types.enable_natpmp, true)
+        bool(settings_pack.bool_types.enable_lsd, true)
+        bool(settings_pack.bool_types.enable_incoming_utp, true)
+        bool(settings_pack.bool_types.enable_outgoing_utp, true)
+        bool(settings_pack.bool_types.enable_incoming_tcp, true)
+        bool(settings_pack.bool_types.enable_outgoing_tcp, true)
+        int(settings_pack.int_types.max_peerlist_size, 4000)
+        int(settings_pack.int_types.unchoke_interval, 15)
         // Encontrar gente rápido y pedirle mucho (igual que la app de TV)
         bool(settings_pack.bool_types.enable_dht, true)
         bool(settings_pack.bool_types.announce_to_all_trackers, true)
@@ -253,6 +263,8 @@ object Fetch {
         int(settings_pack.int_types.request_timeout, 15)
         int(settings_pack.int_types.max_out_request_queue, 1500)
         int(settings_pack.int_types.min_reconnect_time, 10)
+        int(settings_pack.int_types.request_queue_time, 3)
+        int(settings_pack.int_types.whole_pieces_threshold, 5)
         // Con los nodos de la red DHT guardados la vez anterior (si no hay o fallan, desde cero)
         val p = runCatching { dht.takeIf { it.exists() }?.readBytes()?.let { SessionParams(it).also { x -> x.setSettings(sp) } } }.getOrNull() ?: SessionParams(sp)
         p.setPosixDiskIO()
@@ -376,8 +388,10 @@ object Fetch {
                         lastAnnounce = now
                         runCatching { h.forceReannounce() }; runCatching { h.forceDHTAnnounce() }
                     }
-                    status = "Torrent: ${gb(done)} de ${gb(size)} · ${st.numPeers()} personas (${st.numSeeds()} con la película completa)" +
-                        if (rate > 0) " · ${String.format(java.util.Locale.US, "%.1f", rate / 1_048_576.0)} MB/s" else ""
+                    // «45 % · 1,6 GB de 3,6 GB · 2,3 MB/s · faltan 15 min · 5 personas (40 la tienen completa)»
+                    val known = st.numComplete().takeIf { it > 0 }
+                    status = "Torrent: ${done * 100 / size}% · ${gb(done)} de ${gb(size)} · ${mbs(rate.toLong())} · ${left(size - done, rate.toLong())} · " +
+                        "${st.numPeers()} personas (${st.numSeeds()} con la película completa" + (known?.let { ", $it en total" } ?: "") + ")"
                     Thread.sleep(1000)
                 }
                 if (stopped) return
@@ -392,6 +406,39 @@ object Fetch {
                 saveDht(sm, dht) // la próxima vez parte con la red DHT armada (encuentra gente más rápido)
                 runCatching { sm.stop() }
             }
+        }
+    }
+
+    fun mbs(bps: Long) = String.format(java.util.Locale.US, "%.1f MB/s", bps / 1_048_576.0)
+
+    /** «faltan 1 h 20 min» con lo que queda y la velocidad (bytes por segundo). */
+    fun left(bytes: Long, bps: Long): String {
+        if (bps <= 0) return "calculando tiempo"
+        val s = bytes / bps
+        return when {
+            s < 60 -> "falta menos de 1 min"
+            s < 3600 -> "faltan ${s / 60} min"
+            s < 360_000 -> "faltan ${s / 3600} h ${(s % 3600) / 60} min"
+            else -> "faltan más de 100 h"
+        }
+    }
+
+    /** Velocidad suavizada (promedio de los últimos ~20 s) a partir de cuántos bytes van. */
+    class Rate {
+        private var lastBytes = -1L
+        private var lastAt = 0L
+        @Volatile var bps = 0L; private set
+        fun update(bytes: Long): Long {
+            val now = System.nanoTime()
+            if (lastBytes >= 0 && bytes >= lastBytes) {
+                val dt = (now - lastAt) / 1e9
+                if (dt >= 0.5) {
+                    val cur = ((bytes - lastBytes) / dt).toLong()
+                    bps = if (bps == 0L) cur else (bps * 0.8 + cur * 0.2).toLong()
+                    lastBytes = bytes; lastAt = now
+                }
+            } else { lastBytes = bytes; lastAt = now }
+            return bps
         }
     }
 
