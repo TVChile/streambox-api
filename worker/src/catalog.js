@@ -353,7 +353,18 @@ async function tmdbFind(c, type, id) {
   const field = type === 'movie' ? 'movie_results' : 'tv_results';
   const find = async (language) => (await tmdbGet(c, `/find/${id}`, { external_source: 'imdb_id', language }))?.[field]?.[0] || null;
   const r = await find(c.cfg.tmdbLang);
-  if (r && !r.overview && c.cfg.tmdbLang !== 'es-ES') r.overview = (await find('es-ES'))?.overview || '';
+  // 01-12 (pedido del usuario: «todo en español por defecto»): sin traducción latina TMDB devuelve el nombre original
+  // (inglés) o la sinopsis vacía; entonces se usa el español de España antes que el inglés (1 subpetición, solo si falta)
+  const nameOf = (x) => x?.title || x?.name || '';
+  const original = (x) => x?.original_title || x?.original_name || '';
+  const untranslated = (x) => x && nameOf(x) && nameOf(x) === original(x) && x.original_language !== 'es';
+  if (r && c.cfg.tmdbLang !== 'es-ES' && (!r.overview || untranslated(r))) {
+    const s = await find('es-ES');
+    if (s) {
+      if (!r.overview) r.overview = s.overview || '';
+      if (untranslated(r) && !untranslated(s) && nameOf(s)) { if (r.title) r.title = s.title; else r.name = s.name; }
+    }
+  }
   return r;
 }
 
@@ -368,9 +379,19 @@ function epRating(r) {
 }
 
 export function latinTrailer(videos) {
-  const ok = (videos?.results || []).filter((v) => v.site === 'YouTube' && v.iso_639_1 === 'es' && v.iso_3166_1 !== 'ES' && /^(Trailer|Teaser)$/.test(v.type) && !SUBTITLED.test(v.name));
-  ok.sort((a, b) => (b.type === 'Trailer') - (a.type === 'Trailer') || b.official - a.official);
-  return ok[0] ? `https://www.youtube.com/watch?v=${ok[0].key}` : null;
+  const es = (videos?.results || []).filter((v) => v.site === 'YouTube' && v.iso_639_1 === 'es' && /^(Trailer|Teaser)$/.test(v.type) && !SUBTITLED.test(v.name));
+  // 01-12: el de España (doblado) va después del latino y antes del inglés de Cinemeta (pedido: todo en español)
+  es.sort((a, b) => (a.iso_3166_1 === 'ES') - (b.iso_3166_1 === 'ES') || (b.type === 'Trailer') - (a.type === 'Trailer') || b.official - a.official);
+  return es[0] ? `https://www.youtube.com/watch?v=${es[0].key}` : null;
+}
+
+// Póster en español (01-12, pedido del usuario: portadas en español por defecto): de las imágenes de TMDB (misma
+// consulta), el latino primero, después el de España; sin ninguno, null (queda el de siempre)
+export function spanishPoster(images) {
+  const score = (p) => (p.iso_639_1 !== 'es' ? 0 : p.iso_3166_1 === 'ES' ? 1 : 2);
+  const best = (images?.posters || []).filter((p) => p.file_path && score(p) > 0 && (!p.aspect_ratio || p.aspect_ratio < 0.8))
+    .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))[0];
+  return best ? `https://image.tmdb.org/t/p/w500${best.file_path}` : null;
 }
 
 // Backdrop sin texto/logo incrustado (pedido del usuario, 15-11): la pantalla de carga de la ficha superpone el
@@ -399,7 +420,7 @@ export function backdropChoices(images) {
 // Sin ninguno de los dos, null (queda el de Cinemeta, en inglés).
 export function latinLogo(images) {
   const score = (l) =>
-    l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? 0 : l.iso_3166_1 ? 3 : 2) : l.iso_639_1 === 'en' ? 1 : 0;
+    l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? 2 : l.iso_3166_1 ? 4 : 3) : l.iso_639_1 === 'en' ? 1 : 0; // 01-12: España antes que inglés
   const best = (images?.logos || [])
     .filter((l) => l.file_path && score(l) > 0)
     .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))[0];
@@ -412,7 +433,7 @@ export function latinLogo(images) {
 // no sea oscuro. Misma consulta a TMDB (0 subpeticiones nuevas).
 export function logoChoices(images) {
   const score = (l) =>
-    l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? 0 : l.iso_3166_1 ? 4 : 3) : l.iso_639_1 === 'en' ? 2 : !l.iso_639_1 ? 1 : 0;
+    l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? 3 : l.iso_3166_1 ? 5 : 4) : l.iso_639_1 === 'en' ? 2 : !l.iso_639_1 ? 1 : 0;
   return (images?.logos || [])
     .filter((l) => l.file_path && score(l) > 0 && !/\.svg$/i.test(l.file_path))
     .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))
@@ -434,7 +455,26 @@ async function tmdbSeries(c, tvId, seasons) {
   });
   const eps = new Map();
   for (const n of list) for (const e of data?.[`season/${n}`]?.episodes || []) eps.set(`${n}:${e.episode_number}`, e);
-  return { eps, trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: seriesFacts(data), raw: data };
+  // 01-12 (pedido del usuario con foto de «La familia Ingalls»: los capítulos salían en inglés): si en latino faltan
+  // nombres o sinopsis, se piden SOLO esas temporadas en español de España (1 subpetición, solo cuando falta algo)
+  const lacking = (e) => !e || !e.name || GENERIC_EPISODE.test(e.name) || !e.overview;
+  const missing = c.cfg.tmdbLang === 'es-ES' ? [] : list.filter((n) => {
+    const s = data?.[`season/${n}`]?.episodes || [];
+    return !s.length || s.some(lacking);
+  });
+  if (missing.length) {
+    const es = await tmdbGet(c, `/tv/${tvId}`, { language: 'es-ES', append_to_response: missing.map((n) => `season/${n}`).join(',') });
+    for (const n of missing) {
+      for (const e of es?.[`season/${n}`]?.episodes || []) {
+        const k = `${n}:${e.episode_number}`;
+        const cur = eps.get(k);
+        if (!cur) { eps.set(k, e); continue; }
+        if ((!cur.name || GENERIC_EPISODE.test(cur.name)) && e.name && !GENERIC_EPISODE.test(e.name)) cur.name = e.name;
+        if (!cur.overview && e.overview) cur.overview = e.overview;
+      }
+    }
+  }
+  return { eps, poster: spanishPoster(data?.images), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: seriesFacts(data), raw: data };
 }
 
 // Películas: tráiler y logo van aparte porque /find no los trae (1 subpetición: los mismos de antes, solo videos
@@ -443,7 +483,7 @@ async function tmdbMovieExtras(c, movieId) {
   // include_image_language con "null" al final: TMDB incluye los backdrops textless (sin texto) en la respuesta
   // 22-11: + recommendations y similar (sugerencias de verdad, related.js) en la MISMA consulta; con el idioma latino
   const data = await tmdbGet(c, `/movie/${movieId}`, { language: c.cfg.tmdbLang, include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates,recommendations,similar' });
-  return { trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: movieFacts(data), raw: data };
+  return { poster: spanishPoster(data?.images), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: movieFacts(data), raw: data };
 }
 
 // ---------- Datos de la ficha (pedido del usuario 18-11: «más info, como apto para qué público, datos de la
@@ -532,6 +572,7 @@ async function buildDetails(c, type, id) {
     if (more.backdrops?.length) details.backdrops = more.backdrops;
     details.trailer = more.trailer || details.trailer;
     details.logo = more.logo || details.logo;
+    if (more.poster) { details.poster = more.poster; details.posterEs = true; }
     if (more.logos?.length) details.logos = more.logos;
     if (more.facts) Object.assign(details, more.facts);
   }
@@ -544,6 +585,7 @@ async function buildDetails(c, type, id) {
     tmdbRaw = tv?.raw || null;
     const latin = tv?.eps || new Map();
     if (tv?.trailer) details.trailer = tv.trailer;
+    if (tv?.poster) { details.poster = tv.poster; details.posterEs = true; }
     if (tv?.logo) details.logo = tv.logo;
     if (tv?.logos?.length) details.logos = tv.logos;
     if (tv?.backdrop) details.backdrop = tv.backdrop;
@@ -567,7 +609,11 @@ async function buildDetails(c, type, id) {
         rating: epRating(e.rating ?? v.rating),
       });
     }
+    // 01-12 (el usuario: «La familia Ingalls solo tiene 9 temporadas, no 10»): Cinemeta a veces trae una temporada
+    // fantasma (capítulos sin nombre, sin fecha y sin resumen, que salían como «Episodio 1, 2…»): se descarta
+    const ghost = (eps) => eps.every((e) => GENERIC_EPISODE.test(e.title) && !e.released && !e.overview);
     details.seasons = [...seasons.entries()]
+      .filter(([, eps]) => !ghost(eps))
       .sort((a, b) => a[0] - b[0])
       .map(([number, eps]) => ({ number, episodes: eps.sort((a, b) => a.episode - b.episode) }));
   }
@@ -591,8 +637,12 @@ async function buildDetails(c, type, id) {
   // Fondo ya elegido por algún equipo (para siempre): todos lo usan sin volver a elegir
   const pick = await c.cache.get(`backpick:${type}:${id}`).catch(() => null);
   if (pick?.value) details.backPick = pick.value;
+  details.lang = LANG_V;
   return details;
 }
+// 01-12 (pedido del usuario: «todo en español por defecto»): versión de la ficha en español. Las fichas guardadas con una
+// versión anterior se rearman UNA vez de fondo al pedirlas (la app las ve en español al volver a abrirlas)
+const LANG_V = 2;
 
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
 
@@ -638,7 +688,11 @@ export async function saveBackPick(c, type, id, u, force = false) {
 
 const FICHA_KEEP = 10 * 365 * 24 * 3600 * 1000;
 export function getDetails(c, type, id) {
-  const build = isVideoapiId(id) ? () => videoapiDetails(c, type, id) : () => buildDetails(c, type, id);
+  // 01-12: cada ficha armada deja su portada en español también en las filas (spanishRowPoster, de fondo)
+  const build = isVideoapiId(id) ? () => videoapiDetails(c, type, id) : () => buildDetails(c, type, id).then((d) => {
+    if (d?.posterEs && c.ctx?.waitUntil) c.ctx.waitUntil(spanishRowPoster(c, type, id, d).catch(() => {}));
+    return d;
+  });
   // es3: desde el 15-11 la ficha incluye backdrop sin texto/logo (pedido del usuario; antes venía de Cinemeta con
   // el logo de la película dibujado y chocaba con el logo que la app pone encima). Cambiar la clave regenera
   // las fichas una vez a medida que se abren; después, SWR cada 6 h.
@@ -660,13 +714,22 @@ export function getDetails(c, type, id) {
     // de IMDb por capítulo se rearma UNA vez de fondo, sin esperar a que le toque renovarse (hasta 6 h). La app ve
     // las notas al volver a abrirla. Mismo costo que la renovación de siempre, una sola vez por serie
     const ep = d?.seasons?.[0]?.episodes?.[0];
-    if (type === 'series' && ep && !('rating' in ep) && c.ctx?.waitUntil && !ratingBusy.has(id)) {
+    const old = (type === 'series' && ep && !('rating' in ep)) || (d && !isVideoapiId(id) && d.lang !== LANG_V);
+    if (old && c.ctx?.waitUntil && !ratingBusy.has(id)) {
       ratingBusy.add(id);
-      c.ctx.waitUntil(build().then((nd) => nd && c.cache.set(`meta:es5:${type}:${id}`, nd, c.cfg.metaTtl, FICHA_KEEP))
-        .catch(() => {}).finally(() => ratingBusy.delete(id)));
+      c.ctx.waitUntil(build().then(async (nd) => {
+        if (!nd) return;
+        await c.cache.set(`meta:es5:${type}:${id}`, nd, c.cfg.metaTtl, FICHA_KEEP);
+      }).catch(() => {}).finally(() => ratingBusy.delete(id)));
     }
     return d;
   }).catch(() => null);
+}
+// La portada en español de la ficha pasa también a las filas (titles.poster): 1 escritura por título, solo si cambia.
+// lp = 1: la revisión de pósters del cron (posters.js) ya no la toca
+async function spanishRowPoster(c, type, id, d) {
+  if (!d?.posterEs || !d.poster) return;
+  await c.db.prepare('UPDATE titles SET poster = ?, lp = 1 WHERE type = ? AND id = ? AND (poster IS NULL OR poster != ?)').bind(d.poster, type, id, d.poster).run();
 }
 const logoBusy = new Set();
 const ratingBusy = new Set();

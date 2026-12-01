@@ -37,7 +37,11 @@ fun searchCard(it: dev.tvchile.app.tv.Api.Item): Card {
     val official = if (!it.posterEdited && TT.matches(it.id)) "https://images.metahub.space/poster/medium/${it.id}/img" else null
     // 22-11: la copia liviana de Pages (PosterMirror: WebP del tamaño de la tarjeta) y, si falla, el oficial
     val light = if (official != null) dev.tvchile.app.tv.PosterMirror.url(it.id) else null
-    if (light != null) return Card(it.id, it.type, it.title, null, light, false, year = it.year, alt = official)
+    // 01-12 (pedido del usuario: «portadas en español por defecto»): la de TMDB que entrega la API (la API elige la
+    // española cuando existe y ya revisó que sea vertical) va antes que la oficial de Cinemeta, que casi siempre es en inglés
+    val tmdb = it.poster?.takeIf { p -> p.contains("image.tmdb.org/") }
+    if (light != null) return Card(it.id, it.type, it.title, null, light, false, year = it.year, alt = tmdb ?: official)
+    if (tmdb != null) return Card(it.id, it.type, it.title, null, tmdb, false, year = it.year, alt = official)
     return Card(it.id, it.type, it.title, null, official ?: it.poster, false, year = it.year, alt = if (official != null) it.poster else null)
 }
 

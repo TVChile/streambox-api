@@ -8,7 +8,7 @@
 //    una TV lenta. home/p/list.json dice cuáles hay; la app usa la copia solo para esos y si falla, el original.
 // Las copias se guardan entre vueltas (actions/cache) o se vuelven a bajar de Pages; solo se hacen las que faltan.
 // Consumo: 1 petición a la API por publicación; 0 D1 extra (el inicio sale de su memoria); pósters nuevos: 1 vez cada uno.
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 
@@ -52,23 +52,37 @@ export async function snapshotHome(apiBase, apiKey, outDir, keepDir = '.home-cop
   mkdirSync(join(outDir, 'home'), { recursive: true });
   writeFileSync(join(outDir, 'home', 'home.json'), JSON.stringify(home));
 
-  const ids = [...new Set(home.rows.flatMap((r) => (r.items || []).filter((i) => /^tt\d+$/.test(i.id || '') && !i.posterEdited).map((i) => i.id)))];
+  // 01-12 (pedido del usuario: portadas en español): la copia sale de la portada que entrega la API (la española de TMDB
+  // cuando existe); si no es de TMDB, de la oficial de Cinemeta. Cada id recuerda de dónde salió (src): si cambia, se rehace
+  const srcOf = new Map();
+  for (const r of home.rows) for (const i of r.items || []) {
+    if (!/^tt\d+$/.test(i.id || '') || i.posterEdited || srcOf.has(i.id)) continue;
+    srcOf.set(i.id, /^https:\/\/image\.tmdb\.org\//.test(i.poster || '') ? i.poster.replace(/\/t\/p\/w\d+\//, '/t/p/w342/') : `https://images.metahub.space/poster/medium/${i.id}/img`);
+  }
+  const ids = [...srcOf.keys()];
   if (process.env.HOME_SNAPSHOT_MAX) ids.length = Math.min(ids.length, Number(process.env.HOME_SNAPSHOT_MAX)); // solo pruebas
   if (!(await hasFfmpeg())) { console.warn('[inicio] sin ffmpeg: sin copias de pósters'); return; }
   mkdirSync(keepDir, { recursive: true });
+  // De dónde salió cada copia: lo guardado entre vueltas o, si no, la lista ya publicada
+  const srcFile = join(keepDir, '..', 'src.json');
+  let prev = {};
+  try { prev = JSON.parse(readFileSync(srcFile, 'utf8')); } catch {
+    try { const r = await fetch(`${WEB_URL}/home/p/list.json`); if (r.ok) prev = (await r.json()).src || {}; } catch {}
+  }
   const have = new Set();
   const todo = [];
   for (const id of ids) {
     const f = join(keepDir, `${id}.webp`);
-    if (existsSync(f) && statSync(f).size > 0) have.add(id); else todo.push(id);
+    if (existsSync(f) && statSync(f).size > 0 && prev[id] === srcOf.get(id)) have.add(id);
+    else { rmSync(f, { force: true }); todo.push(id); }
   }
   let made = 0, reused = 0, failed = 0, i = 0;
   await Promise.all(Array.from({ length: PARALLEL }, async () => {
     while (i < todo.length) {
       const id = todo[i++];
       const file = join(keepDir, `${id}.webp`);
-      if (await fromPages(`home/p/${id}.webp`, file)) { have.add(id); reused++; continue; }
-      const src = `https://images.metahub.space/poster/medium/${id}/img`;
+      const src = srcOf.get(id);
+      if (prev[id] === src && (await fromPages(`home/p/${id}.webp`, file))) { have.add(id); reused++; continue; }
       const ok = await ffmpeg(['-user_agent', 'Mozilla/5.0', '-i', src, '-vf', 'scale=300:450:force_original_aspect_ratio=increase,crop=300:450',
         '-frames:v', '1', '-c:v', 'libwebp', '-quality', '78', file], 25000);
       if (ok && existsSync(file) && statSync(file).size > 500) { have.add(id); made++; } else { rmSync(file, { force: true }); failed++; }
@@ -79,6 +93,8 @@ export async function snapshotHome(apiBase, apiKey, outDir, keepDir = '.home-cop
   const pub = join(outDir, 'home', 'p');
   mkdirSync(pub, { recursive: true });
   for (const id of have) copyFileSync(join(keepDir, `${id}.webp`), join(pub, `${id}.webp`));
-  writeFileSync(join(pub, 'list.json'), JSON.stringify({ ids: [...have].sort() }));
+  const src = Object.fromEntries([...have].sort().map((id) => [id, srcOf.get(id)]));
+  writeFileSync(srcFile, JSON.stringify(src));
+  writeFileSync(join(pub, 'list.json'), JSON.stringify({ ids: [...have].sort(), src }));
   console.log(`[inicio] copia del inicio (${home.rows.length} filas) y ${have.size} pósters (${made} nuevos, ${reused} de Pages, ${failed} sin poder copiar)`);
 }
