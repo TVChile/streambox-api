@@ -11,6 +11,7 @@ plugins {
 val signing = Properties().apply { file("../keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
 
 android {
+    testOptions { unitTests { isReturnDefaultValues = true } }
     namespace = "dev.tvchile.subir"
     compileSdk = 35
 
@@ -18,8 +19,8 @@ android {
         applicationId = "tv.chile.subir"
         minSdk = 23
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
@@ -54,6 +55,7 @@ android {
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("dev.g000sha256:tdl-coroutines-android:18.0.0")
     // Torrents (magnet o .torrent): libtorrent, la misma de la app de TV, sin compartir (Fetch.kt). Solo ARM

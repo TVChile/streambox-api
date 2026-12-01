@@ -20,7 +20,11 @@ import dev.g000sha256.tdl.dto.InputMessageDocument
 import dev.g000sha256.tdl.dto.MessageDocument
 import dev.g000sha256.tdl.dto.TextEntity
 import dev.tvchile.subir.Tg.ok
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -131,10 +135,22 @@ class UploadService : Service() {
                 try {
                     upload(job)
                     job.state = "done"; status = "Listo: ${job.label}"; pct = 100
+                    job.o.remove("tries")
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
-                    job.state = "error"; job.error = e.message ?: e.javaClass.simpleName
+                    val why = e.message ?: e.javaClass.simpleName
+                    val tries = job.o.optInt("tries") + 1
+                    // Cortes de internet y fallas pasajeras: se reintenta solo (esperando que vuelva internet), hasta 8
+                    // veces con espera creciente. Lo que no se arregla esperando (sin espacio, torrent sin gente) no
+                    if (!stopping && tries <= 8 && retryable(why)) {
+                        job.o.put("tries", tries)
+                        job.state = "wait"; job.error = "Se cortó ($why). Reintentando sola…"
+                        Jobs.update(this, job)
+                        waitToRetry(job, tries)
+                        continue
+                    }
+                    job.state = "error"; job.error = why
                 }
                 Jobs.update(this, job)
             }
@@ -145,69 +161,149 @@ class UploadService : Service() {
         }
     }
 
-    private suspend fun upload(job: UploadJob) {
-        val c = run { show(job, "Conectando con Telegram…", -1); Tg.awaitReady(this) }
+    private fun retryable(why: String) = !why.startsWith("Falta espacio") && !why.contains("detenido") &&
+        !why.contains("no se encontró el torrent") && !why.contains("no avanza") && !why.contains("abre una página") &&
+        !why.contains("no trae archivos") && !why.contains("Elige el título")
+
+    // Espera creciente (30 s, 1, 2, 4… hasta 15 min) y, si no hay internet, hasta que vuelva
+    private suspend fun waitToRetry(job: UploadJob, tries: Int) {
+        val until = System.currentTimeMillis() + minOf(15 * 60_000L, 30_000L shl (tries - 1))
+        while (!stopping && (System.currentTimeMillis() < until || !online())) {
+            show(job, if (online()) "Reintentando en un momento…" else "Sin internet: sigue sola cuando vuelva", -1)
+            delay(5_000)
+        }
+    }
+
+    private fun online(): Boolean = runCatching {
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        if (Build.VERSION.SDK_INT >= 23) cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        else @Suppress("DEPRECATION") cm.activeNetworkInfo?.isConnected == true
+    }.getOrDefault(true)
+
+    // Lo que se ve en el aviso mientras se sube una parte y se prepara la siguiente a la vez
+    @Volatile private var upText = ""
+    @Volatile private var dlText = ""
+    @Volatile private var upPct = -1
+
+    private fun showBoth(job: UploadJob) {
+        val t = listOf(upText, dlText).filter { it.isNotEmpty() }.joinToString(" · ")
+        show(job, t.ifEmpty { "Trabajando…" }, upPct)
+    }
+
+    private suspend fun upload(job: UploadJob) = kotlinx.coroutines.coroutineScope {
+        upText = ""; dlText = ""; upPct = -1
+        val c = run { show(job, "Conectando con Telegram…", -1); Tg.awaitReady(this@UploadService) }
         val dir = File(filesDir, "subir/${job.id}").apply { mkdirs() }
         val stopped = { stopping }
-        // Enlaces: primero se trae el video (o se averigua cuánto pesa)
         var remote: Fetch.Remote? = null
-        if (job.src == "torrent" && job.local.isEmpty()) {
-            val f = Fetch.torrent(job.link, File(dir, "torrent"), stopped) { t, p -> show(job, t, p) }
-            job.o.put("local", f.absolutePath).put("name", f.name).put("size", f.length())
-            Jobs.update(this, job)
-        }
-        if (job.src == "url" && job.local.isEmpty()) {
-            show(job, "Revisando el enlace…", -1)
-            val r = Fetch.probe(job.link)
-            remote = r
-            if (job.size <= 0) { job.o.put("name", r.name).put("size", r.size); Jobs.update(this, job) }
-            if (!r.ranges) {
-                // El servidor no deja pedir por partes: se baja entero primero
-                val whole = File(dir, "entero/${job.name}").apply { parentFile?.mkdirs() }
-                val need = job.size + (if (job.size > UploadJob.PART) UploadJob.PART else 0) + 150_000_000L
-                val free = dir.usableSpace + whole.length()
-                if (free < need) throw Exception("Falta espacio en el teléfono: hacen falta ${gb(need)} libres y hay ${gb(free)}.")
-                Fetch.range(r, 0, job.size, whole, stopped) { d -> show(job, "Bajando del enlace: ${gb(d)} de ${gb(job.size)}", (d * 100 / job.size).toInt()) }
-                job.o.put("local", whole.absolutePath)
-                Jobs.update(this, job)
+        var torrent: Fetch.TorrentRun? = null
+        try {
+            if (job.src == "torrent" && !job.o.optBoolean("localDone")) {
+                val t = Fetch.TorrentRun(job.link, File(dir, "torrent"), File(filesDir, "torrent_dht.bin")).start()
+                torrent = t
+                // Espera a saber qué archivo es (nombre y tamaño)
+                while (t.file == null) {
+                    t.error?.let { throw it }
+                    if (stopping) throw Exception("detenido")
+                    show(job, t.status, -1); delay(1000)
+                }
+                job.o.put("local", t.file!!.absolutePath).put("name", t.file!!.name).put("size", t.size)
+                Jobs.update(this@UploadService, job)
             }
-        }
-        val n = job.parts
-        var i = job.msgs.size
-        while (i < n) {
-            val from = i * UploadJob.PART
-            val len = minOf(UploadJob.PART, job.size - from)
-            val partName = if (n == 1) job.name else "${job.name}.${(i + 1).toString().padStart(3, '0')}"
-            val tag = if (n == 1) "" else " (parte ${i + 1} de $n)"
-            // Ya bajado y de una sola parte: se sube tal cual (sin copiarlo)
-            val file = if (n == 1 && job.local.isNotEmpty()) File(job.local) else File(dir, partName)
-            if (file.length() != len) {
-                val free = dir.usableSpace + file.length()
-                if (free < len + 150_000_000L) throw Exception("Falta espacio en el teléfono: hacen falta ${gb(len + 150_000_000L)} libres y hay ${gb(free)}.")
-                val r = remote
-                if (job.src == "url" && job.local.isEmpty() && r != null) {
-                    Fetch.range(r, from, len, file, stopped) { d -> show(job, "Bajando del enlace$tag: ${gb(d)} de ${gb(len)}", (d * 100 / len).toInt()) }
-                } else {
-                    copy(job, from, len, file) { done -> show(job, "Preparando$tag…", (done * 100 / len).toInt()) }
+            if (job.src == "url" && job.local.isEmpty()) {
+                show(job, "Revisando el enlace…", -1)
+                val r = withContext(Dispatchers.IO) { Fetch.probe(job.link) }
+                remote = r
+                if (job.size <= 0) { job.o.put("name", r.name).put("size", r.size); Jobs.update(this@UploadService, job) }
+                if (!r.ranges) {
+                    // El servidor no deja pedir por partes: se baja entero primero (una conexión)
+                    val whole = File(dir, "entero/${job.name}").apply { parentFile?.mkdirs() }
+                    val need = job.size + (if (job.size > UploadJob.PART) UploadJob.PART else 0) + 150_000_000L
+                    val free = dir.usableSpace + whole.length()
+                    if (free < need) throw Exception("Falta espacio en el teléfono: hacen falta ${gb(need)} libres y hay ${gb(free)}.")
+                    withContext(Dispatchers.IO) { Fetch.range(r, 0, job.size, whole, stopped) { d -> show(job, "Bajando del enlace: ${gb(d)} de ${gb(job.size)}", (d * 100 / job.size).toInt()) } }
+                    job.o.put("local", whole.absolutePath).put("localDone", true)
+                    Jobs.update(this@UploadService, job)
                 }
             }
-            show(job, "Subiendo$tag…", 0)
-            val doc = InputMessageDocument(InputDocument(InputFileLocal(file.absolutePath), null, true), FormattedText(partName, emptyArray<TextEntity>()))
-            val tmp = c.sendMessage(job.chatId, null, null, null, null, doc).ok()
-            val fileId = (tmp.content as? MessageDocument)?.document?.document?.id
-            var last = -1
-            while (true) {
-                val r = Tg.sent.remove(tmp.id)
-                if (r != null) { job.addMsg(r.getOrThrow() shr 20); break } // id de Telegram = id de TDLib / 2^20
-                val up = fileId?.let { Tg.uploaded[it] } ?: 0L
-                val p = if (len > 0) (up * 100 / len).toInt().coerceIn(0, 99) else 0
-                if (p != last) { last = p; show(job, "Subiendo$tag…", p) }
-                delay(700)
+            val n = job.parts
+            fun partFile(i: Int): File {
+                val name = if (n == 1) job.name else "${job.name}.${(i + 1).toString().padStart(3, '0')}"
+                // Ya bajado y de una sola parte: se sube tal cual (sin copiarlo)
+                return if (n == 1 && job.local.isNotEmpty()) File(job.local) else File(dir, name)
             }
-            fileId?.let { runCatching { c.deleteFile(it) }; Tg.uploaded.remove(it) }
-            file.delete()
-            Jobs.update(this, job) // la parte quedó subida (si se corta, se sigue desde la siguiente)
-            i++
+            // Deja lista la parte i (bajándola, esperando al torrent o copiándola). Bloquea; corre en IO
+            fun prepare(i: Int, setText: (String) -> Unit) {
+                val from = i * UploadJob.PART
+                val len = minOf(UploadJob.PART, job.size - from)
+                val file = partFile(i)
+                val tag = if (n == 1) "" else "parte ${i + 1}: "
+                val t = torrent
+                if (t != null) {
+                    t.focus(from, from + len)
+                    while (!t.have(from, from + len)) {
+                        t.error?.let { throw it }
+                        if (stopping) throw IOException("detenido")
+                        setText(t.status); Thread.sleep(1000)
+                    }
+                    if (n == 1) return // se sube el archivo del torrent tal cual
+                }
+                if (file.length() == len && !File(file.path + ".ok").exists()) return
+                val free = dir.usableSpace + file.length()
+                if (free < len + 150_000_000L) throw IOException("Falta espacio en el teléfono: hacen falta ${gb(len + 150_000_000L)} libres y hay ${gb(free)}.")
+                val r = remote
+                if (job.src == "url" && job.local.isEmpty() && r != null) {
+                    Fetch.range(r, from, len, file, stopped) { d -> setText("Bajando ${tag}${gb(d)} de ${gb(len)} (${Fetch.CONNS} conexiones)") }
+                } else {
+                    copy(job, from, len, file) { d -> setText("Preparando ${tag}${(d * 100 / len)}%") }
+                }
+            }
+            var i = job.msgs.size
+            var ahead: kotlinx.coroutines.Deferred<Unit>? = null
+            while (i < n) {
+                val from = i * UploadJob.PART
+                val len = minOf(UploadJob.PART, job.size - from)
+                val file = partFile(i)
+                val tag = if (n == 1) "" else " (parte ${i + 1} de $n)"
+                // La parte actual: la que ya se venía preparando, o se prepara ahora
+                val cur = ahead ?: async(Dispatchers.IO) { prepare(i) { t -> dlText = t; showBoth(job) } }
+                ahead = null
+                while (cur.isActive) { delay(500); showBoth(job) }
+                cur.await()
+                dlText = ""
+                // Mientras sube esta, se prepara la siguiente (si hay espacio para las dos)
+                if (i + 1 < n) {
+                    val nextLen = minOf(UploadJob.PART, job.size - (i + 1) * UploadJob.PART)
+                    val torrentLeft = torrent?.let { if (it.finished) 0L else (it.size - it.downloaded) } ?: 0L
+                    if (dir.usableSpace - torrentLeft > nextLen + 300_000_000L) {
+                        val k = i + 1
+                        ahead = async(Dispatchers.IO) { prepare(k) { t -> dlText = t; showBoth(job) } }
+                    }
+                }
+                upText = "Subiendo$tag"; upPct = 0; showBoth(job)
+                val partName = file.name
+                val doc = InputMessageDocument(InputDocument(InputFileLocal(file.absolutePath), null, true), FormattedText(partName, emptyArray<TextEntity>()))
+                val tmp = c.sendMessage(job.chatId, null, null, null, null, doc).ok()
+                val fileId = (tmp.content as? MessageDocument)?.document?.document?.id
+                while (true) {
+                    val r = Tg.sent.remove(tmp.id)
+                    if (r != null) { job.addMsg(r.getOrThrow() shr 20); break } // id de Telegram = id de TDLib / 2^20
+                    if (stopping) throw Exception("detenido")
+                    val up = fileId?.let { Tg.uploaded[it] } ?: 0L
+                    upPct = if (len > 0) (up * 100 / len).toInt().coerceIn(0, 99) else 0
+                    upText = "Subiendo$tag $upPct%"
+                    showBoth(job)
+                    delay(700)
+                }
+                upText = ""; upPct = -1
+                fileId?.let { runCatching { c.deleteFile(it) }; Tg.uploaded.remove(it) }
+                file.delete()
+                Jobs.update(this@UploadService, job) // la parte quedó subida (si se corta, se sigue desde la siguiente)
+                i++
+            }
+            ahead?.cancel()
+        } finally {
+            torrent?.let { t -> withContext(Dispatchers.IO) { t.stop() } }
         }
         dir.deleteRecursively()
         // Asignar al título en Mi fuente
@@ -217,8 +313,8 @@ class UploadService : Service() {
         val msgs = job.msgs
         if (msgs.size == 1) body.put("msg", msgs[0].toString()) else body.put("msgs", JSONArray(msgs.map { it.toString() }))
         var err: Exception? = null
-        repeat(4) { k ->
-            try { Cfg.ensure(this); Cfg.post("/v1/mifuente", body); return } catch (e: Exception) { err = e; delay(3000L * (k + 1)) }
+        for (k in 0 until 4) {
+            try { withContext(Dispatchers.IO) { Cfg.ensure(this@UploadService); Cfg.post("/v1/mifuente", body) }; return@coroutineScope } catch (e: Exception) { err = e; delay(3000L * (k + 1)) }
         }
         throw Exception("Se subió a Telegram, pero no se pudo guardar en Mi fuente: ${err?.message}. Toca «Seguir» para reintentar.")
     }
@@ -257,7 +353,7 @@ class UploadService : Service() {
     }
 
     private fun acquire() {
-        wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "subir:upload").apply { acquire(12 * 3600_000L) }
+        wake = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "subir:upload").apply { acquire(24 * 3600_000L) }
         @Suppress("DEPRECATION")
         wifi = (applicationContext.getSystemService(WIFI_SERVICE) as WifiManager).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "subir:upload").apply { acquire() }
     }
@@ -276,7 +372,9 @@ class UploadService : Service() {
 
     private fun foreground(text: String, p: Int) {
         val n = build(text, p, true)
-        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(NOTE, n)
+        // Android 14+: tipo «uso especial» (no tiene el tope de 6 h por día que Android 15 le pone a «sincronizar datos»)
+        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        else if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(NOTE, n)
     }
 
     private fun note(text: String, p: Int) {

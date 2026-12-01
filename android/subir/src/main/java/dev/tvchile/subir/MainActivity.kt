@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var queue: LinearLayout
 
     private lateinit var linkBox: EditText
+    private lateinit var batteryCard: LinearLayout
     private var uri: Uri? = null
     private var link: String? = null // enlace directo o torrent (en vez de un archivo del teléfono)
     private var fileName = ""
@@ -63,6 +64,11 @@ class MainActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(18), dp(18), dp(30)) }
         col.addView(text("Subir a Telegram", 26f, WHITE, bold = true))
         tgState = text("Conectando con Telegram…", 15f, GRAY).also { col.addView(it, lp(top = 4)) }
+        // Ahorro de batería: si la app está «optimizada», algunos celulares la cierran con la pantalla apagada
+        batteryCard = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = round(0xFF2A2210.toInt()); setPadding(dp(14), dp(12), dp(14), dp(12)) }
+        batteryCard.addView(text("Para que siga subiendo con la pantalla apagada, deja la app fuera del ahorro de batería.", 15f, 0xFFFFD54F.toInt()))
+        batteryCard.addView(button("Permitir") { askBattery() }, lp(top = 8))
+        col.addView(batteryCard, lp(top = 12))
 
         col.addView(section("1 · Video"))
         fileBtn = button("Elegir video") { pickFile() }.also { col.addView(it, lp(top = 6)) }
@@ -115,7 +121,19 @@ class MainActivity : Activity() {
         if (Jobs.all(this).any { it.state == "wait" || it.state == "run" } && UploadService.runningId == null) UploadService.start(this)
     }
 
-    override fun onResume() { super.onResume(); tick() }
+    override fun onResume() { super.onResume(); batteryCard.visibility = if (batteryFree()) View.GONE else View.VISIBLE; tick() }
+
+    private fun batteryFree(): Boolean = Build.VERSION.SDK_INT < 23 ||
+        (getSystemService(POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
+
+    // Una pantalla de Android: «¿Permitir que la app siga en segundo plano?» (la app no está en Google Play: se puede)
+    private fun askBattery() {
+        if (batteryFree()) return
+        runCatching {
+            @Suppress("BatteryLife")
+            startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }.onFailure { runCatching { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+    }
     override fun onPause() { super.onPause(); ui.removeCallbacksAndMessages(null) }
     override fun onDestroy() { super.onDestroy(); main.cancel() }
 
@@ -241,6 +259,9 @@ class MainActivity : Activity() {
         Jobs.update(this, job)
         UploadService.start(this)
         toast("Agregado: $label")
+        // La primera vez, pide quedar fuera del ahorro de batería (una sola pregunta)
+        val ui = getSharedPreferences("ui", MODE_PRIVATE)
+        if (!batteryFree() && !ui.getBoolean("askedBattery", false)) { ui.edit().putBoolean("askedBattery", true).apply(); askBattery() }
         uri = null; link = null; linkBox.setText(""); title = null; fileBtn.text = "Elegir video"; fileInfo.text = ""; picked.text = ""; epRow.visibility = View.GONE
         season.setText(""); episode.setText("")
         renderQueue()
