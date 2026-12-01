@@ -345,7 +345,7 @@ class PlayerActivity : ComponentActivity() {
     // player: el reproductor de videoapi.la del que salió (para pedir otro servidor si este se traba)
     // torrent: Peerflix (Torrent.kt): el video sale del archivo que va bajando el teléfono, no de una dirección
     // nuve: la cuenta de Nuve+ de la que salió (el video va por UNA conexión y, si falla, se vuelve a pedir)
-    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null, val latino: String? = null)
+    private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null, val latino: String? = null, val telegram: Telegram.FileInfo? = null)
 
     // Una opción de la carrera sacándose de fondo (en su propio hilo: los pedidos no se pueden cortar a la mitad)
     private class RaceRun(val entry: JSONObject) {
@@ -550,7 +550,7 @@ class PlayerActivity : ComponentActivity() {
         // gn=1: y sacar el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
         // va=1 (1.9.203): y sacar videoapi.la en la carrera, a la vez que las demás (Videoapi.kt)
         // md=1 (1.9.272): y sacar el MP4 de MovieDays en la carrera (MovieDays.kt): el play de la API ya no lo espera
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1&md=1")
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1&md=1&tg=1") // tg=1 (01-12): sabe ver Mi fuente en Telegram
         if (Torrent.supported) q.append("&pf=1")
         // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
         if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
@@ -619,6 +619,9 @@ class PlayerActivity : ComponentActivity() {
                 ?: r.optString("videoapiPlayer").takeIf { it.isNotEmpty() }?.let { pl -> r.put("videoapi", JSONObject().put("url", r.optString("url")).put("player", pl)) }
         }
         // 1.9.203 («deben en paralelo buscarse fuentes, nada debe frenar a nada»): siempre en carrera, también Nuve+ y torrents
+        // Mi fuente en Telegram (01-12): va sola, sin carrera (REGLA 5: Mi fuente siempre primero si lo tiene). La 1.ª vez
+        // en un equipo entra solo a Telegram (la API aprueba) y tarda unos segundos; si falla, la siguiente opción
+        r.optJSONObject("telegram")?.let { return resolveTelegram(it) }
         r.optJSONArray("race")?.takeIf { raceable(r) }?.let { return runRace(r, it) }
         val headers = mutableMapOf<String, String>()
         r.optJSONObject("headers")?.let { h -> h.keys().forEach { k -> headers[k] = h.getString(k) } }
@@ -811,6 +814,7 @@ class PlayerActivity : ComponentActivity() {
         val item = itemKey()
         // 1.9.203: Nuve+ y los torrents también van en la carrera (ver runRace: cuándo parten)
         e.optJSONObject("nuve")?.let { nv -> return resolveNuve(nv) }
+        e.optJSONObject("telegram")?.let { return resolveTelegram(it) }
         if (e.optJSONObject("peerflix") != null || e.optJSONObject("lamovie") != null) return resolveTorrent(e)
         e.optJSONObject("netmirror")?.let { nm ->
             return try {
@@ -878,6 +882,20 @@ class PlayerActivity : ComponentActivity() {
         return Link(ok, hls, h, UA)
     }
 
+    // Mi fuente en Telegram (01-12, Telegram.kt): se ubica el video del mensaje con la sesión propia de este equipo
+    private fun resolveTelegram(t: JSONObject): Link? {
+        extractFailed = false
+        ui.post { showStatus(dbg("Conectando con Telegram…")) }
+        return try {
+            val f = Telegram.open(this, t, req.optString("api"), req.optString("key"))
+            Link("tg://${f.chat}/${f.msg}", false, emptyMap(), UA, telegram = f)
+        } catch (x: Telegram.NotFound) {
+            playErrors.add("Telegram: ${x.message?.take(80)}"); null
+        } catch (x: Throwable) {
+            playErrors.add("Telegram: ${x.message?.take(80)}"); unsure = true; extractFailed = true; null
+        }
+    }
+
     // Nuve+ en la carrera: lo mismo que al pedirla sola (lista + redirección desde la casa, REGLA 4)
     @Volatile private var nuveMiss = false // Nuve+ no lo tiene: tampoco su cuenta de respaldo (mismo catálogo)
     @Volatile private var nuveLimited = false // la principal avisó límite o rechazo: entra la de respaldo
@@ -937,7 +955,7 @@ class PlayerActivity : ComponentActivity() {
     // Enlace directo de la carrera que la API todavía no revisó: si falla en el teléfono, se le pide a la API
     private fun apiCanRetry(e: JSONObject) = (e.optJSONObject("videoapi") != null && e.optInt("attempt") in vaRetry) ||
         e.optString("url").startsWith("http") && !e.optBoolean("verified", true) &&
-        listOf("netmirror", "gnula", "vidrift", "nuve", "videoapi", "nasriplay", "moviedays").none { e.optJSONObject(it) != null }
+        listOf("netmirror", "gnula", "vidrift", "nuve", "videoapi", "nasriplay", "moviedays", "telegram").none { e.optJSONObject(it) != null }
     private val vaRetry = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>() // videoapi.la falló por red en la carrera
 
     // 1.9.203 (pedido del usuario 18-11: «deben en paralelo buscarse fuentes, nada debe frenar a nada»): TODAS las
@@ -1139,7 +1157,7 @@ class PlayerActivity : ComponentActivity() {
         prefetcher.shutdown()
         prefetcher = HlsPrefetcher()
         // Comienzo guardado al preparar (VideoStart): el adelantador de trozos conoce ya las listas m3u8
-        val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null
+        val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null && l.telegram == null
         // 1.9.195: minutos por adelantado al disco mientras se ve (nunca torrents ni En vivo; Nuve+ en modo tranquilo)
         readAhead?.stop()
         VideoStart.stopPrecache() // 1.9.272: lo que se bajaba del comienzo se corta; el reproductor tiene todo el internet
@@ -1161,6 +1179,7 @@ class PlayerActivity : ComponentActivity() {
             VideoStart.kickstart(this, l.url, l.headers, l.ua, position / 1000.0, l.latino ?: latinoHint, maxQuality())
         // Se pasó a otra fuente: el torrent anterior se borra (no sigue bajando de fondo)
         if (l.torrent == null) Thread { Torrent.release() }.start()
+        if (l.telegram == null) Telegram.release() // otra fuente: lo bajado de Telegram se borra
         val torrent = l.torrent
         val http = OkDataSource.Factory()
             .setUserAgent(l.ua)
@@ -1197,10 +1216,11 @@ class PlayerActivity : ComponentActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
                 when {
                     torrent != null -> DataSource.Factory { Torrent.DataSource(torrent) }
+                    l.telegram != null -> DataSource.Factory { Telegram.DataSource(l.telegram) }
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
                     l.hls && l.nuve == null -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
                     else -> http
-                }.let { up -> if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else dev.tvchile.app.tv.SimMaster.wrap(up) }, // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
+                }.let { up -> if (l.telegram != null) up else if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else dev.tvchile.app.tv.SimMaster.wrap(up) }, // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
             ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
@@ -1323,10 +1343,10 @@ class PlayerActivity : ComponentActivity() {
                             if (keep) reportSeen(sourceId)
                             // 1.9.189: el enlace que se está viendo queda guardado 3 h para volver a abrirlo al instante
                             // (nunca Nuve+, torrents, videoapi.la, DRM ni En vivo)
-                            link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null && lk.player == null && lk.drm == null)
+                            link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null && lk.telegram == null && lk.player == null && lk.drm == null)
                                 Prep.remember(this@PlayerActivity, itemKey(), lk.url, lk.hls, lk.headers, lk.ua, source, sourceId, lk.latino) }
                             // El plan solo se guarda si lo que se ve salió de él (no de Nuve+ ni de un torrent)
-                            link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null) planCandidate?.let { Prep.savePlan(this@PlayerActivity, itemKey(), it) } }
+                            link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null && lk.telegram == null) planCandidate?.let { Prep.savePlan(this@PlayerActivity, itemKey(), it) } }
                             planCandidate = null
                         }
                     }
@@ -1848,7 +1868,7 @@ class PlayerActivity : ComponentActivity() {
             // API (1 pedido; a Nuve+ no se le pide nada: solo vienen sus datos)
             if (knownSources.size < 2) withContext(Dispatchers.IO) {
                 runCatching {
-                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1" + (if (Torrent.supported) "&pf=1" else "") +
+                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1&tg=1" + (if (Torrent.supported) "&pf=1" else "") +
                         (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
                     val (code, body) = httpGet(apiUrl("play") + q)
                     if (code == 200) noteSources(JSONObject(body))
@@ -3009,6 +3029,7 @@ class PlayerActivity : ComponentActivity() {
         downloads.shutdownNow()
         // Peerflix: se borra lo bajado y se apaga el torrent (nada queda conectado al salir)
         if (isFinishing) Thread { Torrent.release() }.start()
+        if (isFinishing) Telegram.release()
         super.onDestroy()
     }
 }

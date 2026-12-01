@@ -17,8 +17,8 @@ android {
         applicationId = "tv.chile" // 1.9.168+: nombre interno nuevo (pedido del usuario 16-11; antes cl.tvchile desde la 1.9.29): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 350
-        versionName = "1.9.310"
+        versionCode = 351
+        versionName = "1.9.311"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         // Solo ARM (1.9.152): TV, cajas y celulares son ARM; las piezas x86 (emuladores de PC) solo agrandaban la APK
@@ -57,8 +57,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
 }
+
+// Kotlin 2.3: kotlinOptions ya no existe (01-12)
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 dependencies {
     val media3 = "1.8.0"
@@ -85,7 +87,10 @@ dependencies {
     // solo para GnulaHD: esconde el nombre del sitio (ECH) y usa HTTP/3, que el proveedor del usuario no bloquea (GnulaNet.kt)
     implementation("com.google.android.gms:play-services-cronet:18.1.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    // 01-12: Telegram como bodega de videos de Mi fuente (Telegram.kt): TDLib, la librería oficial de Telegram, con
+    // envoltura de corrutinas. Solo se enciende al ver un video de Telegram. Pesa ~13 MB comprimida (solo ARM)
+    implementation("dev.g000sha256:tdl-coroutines-android:18.0.0")
     // App nativa de TV (tv/): Leanback (máximo rendimiento en TV, también en equipos baratos) + Glide para las imágenes
     implementation("com.github.bumptech.glide:glide:4.16.0")
     // Interfaz nativa del celular (phone/): listas con RecyclerView
