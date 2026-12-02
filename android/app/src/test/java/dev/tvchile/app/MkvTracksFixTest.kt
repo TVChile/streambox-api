@@ -98,6 +98,15 @@ class MkvTracksFixTest {
         assertArrayEquals(whole, pieces)
     }
 
+    // El índice y la lista de pistas se bajan de UNA vez desde el índice (el primero de los dos al final)
+    @Test fun elFinalSeBajaDeUnaVez() {
+        val file = res("pistas-al-final.mkv")
+        val at = MkvTracksFix.tailStart(file.copyOf(65_536.coerceAtMost(file.size)))
+        assertNotNull(at)
+        val cues = (0 until file.size - 4).last { file[it] == 0x1C.toByte() && file[it + 1] == 0x53.toByte() && file[it + 2] == 0xBB.toByte() && file[it + 3] == 0x6B.toByte() }
+        assertEquals(cues.toLong(), at)
+    }
+
     @Test fun unMkvNormalNoSeToca() {
         val file = res("normal.mkv")
         assertNull(plan(file))

@@ -420,8 +420,9 @@ object Telegram {
                     throw DataSourceException(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
                 }
                 // Si TDLib dejó de bajar (o baja otro punto), se le vuelve a pedir este
-                val l = local[id]
-                if (now - asked > 3000 && (l == null || !l.isDownloadingActive || l.downloadOffset > inPart)) {
+                // 02-12: también si TDLib dice que está bajando: puede haber dejado un hueco justo aquí (bajó 36 MB y lo
+                // seguido quedó en 2 MB por 30 s); pedir de nuevo este punto lo pone primero
+                if (now - asked > 3000) {
                     runCatching { download(id, inPart) }
                     asked = now
                 }
@@ -436,7 +437,14 @@ object Telegram {
             f.fixTried = true
             val patches = runCatching {
                 val head = readAbs(0, minOf(65_536L, f.size).toInt()) ?: return@runCatching null
-                MkvTracksFix.plan(head, f.size) { at, n -> readAbs(at, n) }
+                // El final que se va a pedir (índice + lista de pistas) de UNA vez: queda bajado en TDLib y el reproductor
+                // lo lee al instante cuando va a buscar el índice
+                val tailAt = MkvTracksFix.tailStart(head)?.takeIf { f.size - it in 1..2_000_000 }
+                val tail = tailAt?.let { readAbs(it, (f.size - it).toInt()) }
+                MkvTracksFix.plan(head, f.size) { at, n ->
+                    if (tail != null && tailAt != null && at >= tailAt && at + n <= f.size) tail.copyOfRange((at - tailAt).toInt(), (at - tailAt).toInt() + n)
+                    else readAbs(at, n)
+                }
             }.onFailure { note("revisar MKV falló: ${it.message?.take(60)}") }.getOrNull()
             if (patches != null) { f.patches = patches; note("MKV con las pistas al final: se ponen al comienzo") }
             part = -1 // lo que se pidió bajar para revisar no es lo que sigue: follow() vuelve a pedir

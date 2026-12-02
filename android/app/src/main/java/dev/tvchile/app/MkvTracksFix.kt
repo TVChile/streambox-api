@@ -69,7 +69,7 @@ object MkvTracksFix {
             if (id.value == ID_TRACKS) return null // ya está al comienzo: nada que hacer
             val end = data.toLong() + sz.value
             if (end > head.size) return null
-            if (id.value == ID_SEEKHEAD) tracksRel = seekTracks(head, data, end.toInt()) ?: tracksRel
+            if (id.value == ID_SEEKHEAD) seekEntries(head, data, end.toInt())[ID_TRACKS]?.let { tracksRel = it }
             els.add(El(id.value, p.toLong(), data.toLong(), end))
             p = end.toInt()
         }
@@ -106,10 +106,38 @@ object MkvTracksFix {
         return null
     }
 
-    // Posición de Tracks (relativa al Segment) según el SeekHead
-    private fun seekTracks(b: ByteArray, from: Int, to: Int): Long? {
+    /** Desde dónde está al final lo que el reproductor va a pedir antes de partir (el índice y la lista de pistas,
+     *  según el SeekHead), si está después del video. Para bajarlo de una vez (02-12: eran 3 viajes a Telegram, ~7 s). */
+    fun tailStart(head: ByteArray): Long? {
+        val ebmlId = vint(head, 0, true) ?: return null
+        if (ebmlId.value != ID_EBML) return null
+        val ebmlSize = vint(head, ebmlId.len, false) ?: return null
+        var p = ebmlId.len + ebmlSize.len + ebmlSize.value.toInt()
+        val segId = vint(head, p, true) ?: return null
+        if (segId.value != ID_SEGMENT) return null
+        val segSize = vint(head, p + segId.len, false) ?: return null
+        val segStart = (p + segId.len + segSize.len).toLong()
+        p = segStart.toInt()
+        var entries: Map<Long, Long> = emptyMap()
+        var clusterAt = -1L
+        while (p < head.size) {
+            val id = vint(head, p, true) ?: return null
+            val sz = vint(head, p + id.len, false) ?: return null
+            val data = p + id.len + sz.len
+            if (id.value == ID_CLUSTER) { clusterAt = p.toLong(); break }
+            val end = data.toLong() + sz.value
+            if (end > head.size) return null
+            if (id.value == ID_SEEKHEAD) entries = seekEntries(head, data, end.toInt())
+            p = end.toInt()
+        }
+        if (clusterAt < 0) return null
+        return entries.values.map { segStart + it }.filter { it > clusterAt }.minOrNull()
+    }
+
+    // Lo que dice el SeekHead: id del elemento → posición (relativa al Segment)
+    private fun seekEntries(b: ByteArray, from: Int, to: Int): Map<Long, Long> {
         var p = from
-        var found: Long? = null
+        val found = HashMap<Long, Long>()
         while (p < to) {
             val id = vint(b, p, true) ?: return found
             val sz = vint(b, p + id.len, false) ?: return found
@@ -125,7 +153,7 @@ object MkvTracksFix {
                     if (cid.value == ID_SEEK_POS) { var v = 0L; for (k in 0 until csz.value.toInt()) v = (v shl 8) or (b[cd + k].toLong() and 0xFF); spos = v }
                     q = cd + csz.value.toInt()
                 }
-                if (sid == ID_TRACKS && spos >= 0) found = spos
+                if (sid >= 0 && spos >= 0) found[sid] = spos
             }
             p = end
         }
