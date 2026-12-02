@@ -49,6 +49,7 @@ class TvActivity : FragmentActivity() {
     private val ui = Handler(Looper.getMainLooper())
     private var focusedId = ""
     private var home: List<Api.Row> = emptyList()
+    private var because: Api.Row? = null // 1.9.314: «Porque viste…» (Because.kt)
     private var shownKey = ""     // lo que está dibujado (para no redibujar si nada cambió)
     // 22-11 (el usuario: «al salir de una ficha vuelve al inicio del catálogo, no donde estaba»): la fila y la tarjeta
     // enfocadas (título de la fila, id de la tarjeta y sus posiciones). Al volver de una ficha, si el catálogo se redibuja
@@ -184,6 +185,7 @@ class TvActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume(); if (home.isNotEmpty()) render()
         // 21-11: cambios de /mifuente al instante (nombres, pósters, fondos): si hubo, se vuelve a pedir el inicio
+        lifecycleScope.launch { Because.row(this@TvActivity).let { b -> if (b?.id != because?.id && !gone()) { because = b; if (home.isNotEmpty()) render() } } }
         lifecycleScope.launch { Api.ensureConfig(this@TvActivity); if (Api.editsCheck(this@TvActivity).isNotEmpty() && !gone()) load() }
     }
 
@@ -339,9 +341,10 @@ class TvActivity : FragmentActivity() {
             // 1.9.253: reporte de tiempos (cuánto tarda el catálogo en salir: lo guardado y lo de internet)
             val tC = android.os.SystemClock.elapsedRealtime()
             var tGuardado = -1L; var tInternet = -1L
+            because = Because.row(this@TvActivity) // 1.9.314: «Porque viste…» (de la ficha guardada, 0 peticiones)
             Api.homeCached(this@TvActivity)?.let { home = Novedades.merge(it, nov0); render(); tGuardado = android.os.SystemClock.elapsedRealtime() - tC }
             if (!Api.homeFresh()) {
-                val fresh = try { Api.home(20, this@TvActivity) } catch (e: Exception) { emptyList() }.let { Novedades.merge(it, nov0) }
+                val fresh = try { Api.home(30, this@TvActivity) } catch (e: Exception) { emptyList() }.let { Novedades.merge(it, nov0) }
                 if (fresh.isNotEmpty() && fresh != home) { home = fresh; render() }
                 tInternet = android.os.SystemClock.elapsedRealtime() - tC
             }
@@ -364,9 +367,10 @@ class TvActivity : FragmentActivity() {
         // «Mi lista» (1.9.231): lo guardado en el equipo para ver después
         val mine = dev.tvchile.app.tv.MyList.load(this).map { i -> dev.tvchile.app.phone.searchCard(i) }
         if (mine.isNotEmpty()) list.add(RowModel("Mi lista", mine))
+        because?.let { b -> list.add(RowModel(b.title, b.items.map { i -> dev.tvchile.app.phone.searchCard(i) })) }
         home.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
-        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + mine.joinToString(",") { it.id } + "|" + System.identityHashCode(home)
+        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + mine.joinToString(",") { it.id } + "|" + because?.id + "|" + System.identityHashCode(home)
         if (key == shownKey) return
         shownKey = key
         focusedId = ""
