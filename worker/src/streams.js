@@ -622,15 +622,15 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // REGLA (pedido del usuario 18-11): «Mi fuente debe ser la primera opción SIEMPRE, solo si Mi fuente la tiene».
     // Va antes que todo: antes de NETMIRROR_FIRST/GNULA_FIRST y de la fuente recordada del equipo (prefer, más abajo)
     const mineList = ranked.filter((s) => s.mine);
-    const usable = [...mineList, ...nmFirst, ...gnFirst, ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula && !(nmFirst.length && isNm(s)))];
+    // CineCalidad (02-12, pedido del usuario: «alta prioridad pero debajo de Mi fuente y NetMirror»): justo después de
+    // ellas, antes de GnulaHD, Nuve+, VidRift y el resto
+    const ccList = ranked.filter((s) => s.ccExtract);
+    const usable = [...mineList, ...nmFirst, ...ccList, ...gnFirst, ...(vrAhead ? [...vrList, ...nuveItems] : [...nuveItems, ...vrList]), ...gnAfter, ...ranked.filter((s) => !s.mine && !s.nuve && !s.vrExtract && !s.gnula && !s.ccExtract && !(nmFirst.length && isNm(s)))];
     // 1.9.203 (pedido del usuario 18-11: «tarda una barbaridad en reproducir un título»): en la app los torrents
     // (LaMovie, Peerflix) van SIEMPRE al final, después de todo lo demás (también de videoapi.la). Un torrent sin gente
     // compartiendo hacía esperar hasta 50 s cada uno antes de pasar a lo siguiente. Quedan de último respaldo
     // Mubiplex: baja prioridad (pedido del usuario 02-12): al final, después de todo lo demás salvo los torrents
     // Videro de FuegoCine (02-12, el usuario: «se pega mucho»: entrega 10–450 KB/s): también al final
-    // CineCalidad (02-12): tarda ~6 s en sacarse (abre el reproductor de Filemoon), así que va después de lo que parte
-    // más rápido, pero antes de lo lento y de los torrents. En la carrera parte igual desde el primer instante
-    if (usable.some((s) => s.ccExtract)) usable.splice(0, usable.length, ...usable.filter((s) => !s.ccExtract), ...usable.filter((s) => s.ccExtract));
     const low = (s) => s.mubiplex || s.slowSource;
     if (usable.some(low)) usable.splice(0, usable.length, ...usable.filter((s) => !low(s)), ...usable.filter(low));
     // AnimeAV1 en japonés con subtítulos (02-12, pedido del usuario: «idealmente latino, si no en su idioma original»):
@@ -652,6 +652,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       // de la casa) recuerde otra fuente para este título
       // Salvo que el equipo la haya ELEGIDO A MANO (pin=1, app 1.9.315: botón «Fuente» del modo prueba): esa manda
       const nmTop = c.cfg.netmirrorFirst && !pin ? usable.filter((x) => !x.mine && isNm(x) && !isPref(x)) : [];
+      // CineCalidad también va delante de la recordada (salvo elegida a mano)
+      if (!pin) nmTop.push(...usable.filter((x) => x.ccExtract && !isPref(x)));
       if (pref.length) usable.splice(0, usable.length, ...mineList, ...nmTop, ...pref, ...usable.filter((x) => !isPref(x) && !x.mine && !nmTop.includes(x)));
     }
     let chosen = await timed('elegir', pick(c, usable.slice(attempt), titleKey));

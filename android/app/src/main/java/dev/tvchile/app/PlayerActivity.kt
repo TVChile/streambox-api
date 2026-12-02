@@ -100,6 +100,7 @@ class PlayerActivity : ComponentActivity() {
         private const val TAP_JOIN_MS = 400L // toques seguidos de ±10 s fuera de lo cargado: un solo salto
         // Carrera de fuentes (1.9.172): ventaja de las de más arriba y espera máxima de cada una
         private const val RACE_GRACE_MS = 2_500L
+        private const val CC_GRACE_MS = 14_000L // CineCalidad con la película confirmada: ventaja para sacar su video
         private const val RACE_TIMEOUT_MS = 8_000L
         private const val NUVE_RACE_DELAY_MS = 1_500L // Nuve+ (si no es la 1.ª opción) parte a 1,5 s si nada está listo
         private const val TORRENT_RACE_DELAY_MS = 2_500L // los torrents, a 2,5 s si nada está listo
@@ -365,6 +366,8 @@ class PlayerActivity : ComponentActivity() {
         val at = SystemClock.elapsedRealtime()
         @Volatile var done = false
         @Volatile var link: Link? = null
+        // CineCalidad (02-12): el sitio ya confirmó que tiene la película (falta abrir el reproductor de Filemoon)
+        @Volatile var found = false
         val source: String? get() = entry.optString("source").ifEmpty { null }
         val sourceId: String? get() = entry.optString("sourceId").ifEmpty { null }
     }
@@ -823,8 +826,8 @@ class PlayerActivity : ComponentActivity() {
         (r.optJSONObject("extract") == null || r.optJSONObject("videoapi") != null)
 
     // CineCalidad: la película en el sitio, su Filemoon y el video (~6 s la 1.ª vez; 2 h de memoria). null = no sirve
-    private fun resolveCineCalidad(cc: JSONObject): Link? = try {
-        val v = CineCalidad.resolve(this, cc)
+    private fun resolveCineCalidad(cc: JSONObject, onFound: (() -> Unit)? = null): Link? = try {
+        val v = CineCalidad.resolve(this, cc, onFound)
         Link(v.url, true, v.headers, CineCalidad.UA, latino = v.latino)
     } catch (x: CineCalidad.NotFound) {
         ccError = "CineCalidad ${x.message}"; playErrors.add(ccError!!); SourceMemory.notHave(this, itemKey(), "cinecalidad"); null
@@ -835,14 +838,14 @@ class PlayerActivity : ComponentActivity() {
     private fun startRun(e: JSONObject): RaceRun {
         val run = RaceRun(e)
         Thread {
-            run.link = try { resolveEntry(e) } catch (_: Throwable) { unsure = true; extractFailed = true; null }
+            run.link = try { resolveEntry(e, run) } catch (_: Throwable) { unsure = true; extractFailed = true; null }
             run.done = true
         }.start()
         return run
     }
 
     // Saca el enlace de UNA opción de la carrera (en su hilo). null = no sirve (no lo tiene, sin latino o falló)
-    private fun resolveEntry(e: JSONObject): Link? {
+    private fun resolveEntry(e: JSONObject, run: RaceRun? = null): Link? {
         val item = itemKey()
         // 1.9.203: Nuve+ y los torrents también van en la carrera (ver runRace: cuándo parten)
         e.optJSONObject("nuve")?.let { nv -> return resolveNuve(nv) }
@@ -872,7 +875,7 @@ class PlayerActivity : ComponentActivity() {
                 gnError = "GnulaHD falló: " + (x.message ?: x.javaClass.simpleName); unsure = true; extractFailed = true; null
             }
         }
-        e.optJSONObject("cinecalidad")?.let { cc -> return resolveCineCalidad(cc) }
+        e.optJSONObject("cinecalidad")?.let { cc -> return resolveCineCalidad(cc) { run?.found = true } }
         // NasriPlay (1.9.203): también en la carrera (1 pedido; enlace directo de vimeos)
         e.optJSONObject("nasriplay")?.let { np ->
             return try { Link(NasriPlay.resolve(np), true, emptyMap(), UA) }
@@ -1074,7 +1077,9 @@ class PlayerActivity : ComponentActivity() {
                 if (!run.done) {
                     if (now - run.at > timeout(e)) continue // no respondió a tiempo: se da por fallida
                     waiting = true; if (!isTorrent(e)) othersLeft = true
-                    if (now - t0 < grace) break // las de más arriba aún tienen ventaja
+                    // CineCalidad (02-12, pedido del usuario: alta prioridad, debajo de Mi fuente y NetMirror): si el sitio
+                    // ya confirmó la película, las de abajo esperan a que salga su video (Filemoon tarda ~6 s)
+                    if (now - t0 < (if (run.found) maxOf(grace, CC_GRACE_MS) else grace)) break // las de más arriba aún tienen ventaja
                     continue
                 }
                 if (run.link != null) { winner = run; break }

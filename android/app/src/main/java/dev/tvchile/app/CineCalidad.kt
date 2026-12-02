@@ -64,9 +64,10 @@ object CineCalidad {
     private val kept = ConcurrentHashMap<String, Kept>()
     private val locks = ConcurrentHashMap<String, Any>()
 
-    fun resolve(a: Activity, info: JSONObject): Video {
+    fun resolve(a: Activity, info: JSONObject, onFound: (() -> Unit)? = null): Video {
         val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
         val code = filemoonCode(base, info)
+        onFound?.invoke() // la tiene: en la carrera, las de abajo le esperan
         // Una sola ventana por video: si la carrera y el camino normal la piden a la vez, el 2.º espera al 1.º
         synchronized(locks.getOrPut(code) { Any() }) {
             kept[code]?.takeIf { SystemClock.elapsedRealtime() - it.at < REUSE_MS }?.let { return it.v }
