@@ -89,4 +89,24 @@ class SkipPrintTest {
         assertEquals(2_500_000L, s.creditsStart())
         s.detach(); assertNull(s.button.parent)
     }
+
+    // 1.9.333: la semilla (el tramo que una base marcó como intro en otro capítulo) se reconoce en un capítulo sin datos
+    @Test fun semillaDeOtroCapituloDaLaIntro() {
+        val act = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val root = FrameLayout(act); act.setContentView(root)
+        val s = SkipIntro(act, root, SkipPrint.Tap(), "http://127.0.0.1:9", "k", "tt0108778", 3, 4) { }
+        s.post = { _, _ -> }
+        val seed = prints(music(7, 30.0)) // el centro de la intro en el capítulo que sí estaba en la base
+        val mine = prints(music(3, 35.0), music(7, 40.0), music(4, 60.0)) // aquí empieza a los 35 s
+        val head = IntArray(SkipPrint.HEAD_SLOTS); mine.copyInto(head)
+        s.compareSeedsNow(head, listOf(seed))
+        val p = s.printIntro
+        assertNotNull(p)
+        assertTrue("comienzo ${p!!.s}", p.s in 34_000L..37_000L)
+        // Y nada en común: no inventa
+        val s2 = SkipIntro(act, root, SkipPrint.Tap(), "http://127.0.0.1:9", "k", "tt0108778", 3, 5) { }
+        val other = IntArray(SkipPrint.HEAD_SLOTS); prints(music(11, 120.0)).copyInto(other)
+        s2.compareSeedsNow(other, listOf(seed))
+        assertNull(s2.printIntro)
+    }
 }

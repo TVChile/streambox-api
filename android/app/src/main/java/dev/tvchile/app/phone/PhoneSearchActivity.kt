@@ -161,6 +161,8 @@ class PhoneSearchActivity : ComponentActivity() {
             val local = SearchKit.local(this@PhoneSearchActivity, q)
             hint.text = "Buscando «$q»…"
             fix.visibility = View.GONE
+            // 1.9.333 (el usuario: «queda lo anterior»): mientras busca, la lista de la búsqueda anterior se quita
+            if (!LiveSearch.hasFresh(q)) { lastItems = emptyList(); show(emptyList()) }
             delay(150) // 1.9.243: antes 250 ms
             Api.ensureConfig(this@PhoneSearchActivity)
             // 1.9.192: API + fuentes a la vez (LiveSearch); 1.9.242: lo del equipo que la búsqueda no trajo, al final

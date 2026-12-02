@@ -1420,9 +1420,9 @@ class PlayerActivity : ComponentActivity() {
                             if (keep) { if (forcedSource != null) SourceMemory.pin(this@PlayerActivity, showKey(), sourceId) else SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId) }
                             if (keep) reportSeen(sourceId)
                             // 1.9.189: el enlace que se está viendo queda guardado 3 h para volver a abrirlo al instante
-                            // (nunca Nuve+, torrents, videoapi.la, DRM ni En vivo)
-                            link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null && lk.telegram == null && lk.player == null && lk.drm == null)
-                                Prep.remember(this@PlayerActivity, itemKey(), lk.url, lk.hls, lk.headers, lk.ua, source, sourceId, lk.latino) }
+                            // (nunca Nuve+, torrents, DRM ni En vivo; videoapi.la sí desde la 1.9.333, con su reproductor)
+                            link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null && lk.telegram == null && lk.drm == null)
+                                Prep.remember(this@PlayerActivity, itemKey(), lk.url, lk.hls, lk.headers, lk.ua, source, sourceId, lk.latino, lk.player) }
                             // El plan solo se guarda si lo que se ve salió de él (no de Nuve+ ni de un torrent)
                             link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null && lk.telegram == null) planCandidate?.let { Prep.savePlan(this@PlayerActivity, itemKey(), it) } }
                             planCandidate = null
@@ -2167,9 +2167,37 @@ class PlayerActivity : ComponentActivity() {
 
     // Empezó a reproducirse: el fondo se va (solo se muestra al abrir)
     // 1.9.289: deja ver la primera imagen (sin marcar el video como empezado: eso lo hace STATE_READY con hideArt)
+    // 1.9.333 (el usuario con fotos de Los Simpson: «pasa a negro y todavía no carga el video»): muchos videos parten con
+    // un cuadro NEGRO (fundido de entrada) y con un servidor lento quedaba negro con el logo hasta 14 s (T6:E3, videoapi.la:
+    // 1.ª imagen a los 28 s, listo a los 42 s). Ahora se mira la 1.ª imagen en chico (32x18, PixelCopy, Android 7+): si
+    // es casi negra, el fondo se queda hasta que el video de verdad esté listo (hideArt, como antes de la 1.9.289). Si no
+    // se puede mirar (Android 6, túnel, error), también espera a hideArt. 0 peticiones.
     private fun revealFrame() {
-        if (artBg.visibility != View.VISIBLE) return
-        artBg.animate().alpha(0f).setDuration(200).withEndAction { artBg.visibility = View.GONE; artBg.setImageDrawable(null) }.start()
+        if (artBg.visibility != View.VISIBLE || loaded) return
+        if (Build.VERSION.SDK_INT < 24) return
+        val sv = video.videoSurfaceView as? android.view.SurfaceView ?: return
+        if (!sv.holder.surface.isValid) return
+        val bmp = runCatching { Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888) }.getOrNull() ?: return
+        runCatching {
+            android.view.PixelCopy.request(sv, bmp, { r ->
+                val show = r == android.view.PixelCopy.SUCCESS && !darkFrame(bmp)
+                bmp.recycle()
+                if (show && !loaded && artBg.visibility == View.VISIBLE && !isDestroyed)
+                    artBg.animate().alpha(0f).setDuration(200).withEndAction { artBg.visibility = View.GONE; artBg.setImageDrawable(null) }.start()
+            }, ui)
+        }
+    }
+
+    /** Casi negra: menos del 4 % de los puntos con algo de luz (un logo chico o un subtítulo no la hacen «con imagen»). */
+    private fun darkFrame(b: Bitmap): Boolean {
+        val px = IntArray(b.width * b.height)
+        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        var lit = 0
+        for (c in px) {
+            val l = (((c shr 16) and 0xFF) * 3 + ((c shr 8) and 0xFF) * 6 + (c and 0xFF)) / 10
+            if (l > 40) lit++
+        }
+        return lit * 25 < px.size
     }
 
     private fun hideArt() {

@@ -80,6 +80,10 @@ object LiveSearch {
     // fuentes hasta [EXTRA_MS] más, todo junto igual (sigue saliendo UNA sola vez). Con buenos resultados, como antes
     private const val EXTRA_MS = 5000L
     private const val WEAK_MIN = 6
+    private const val SOURCES_GRACE_MS = 350L
+
+    /** 1.9.333: ¿esta búsqueda ya está guardada (sale al instante)? Si no, la pantalla limpia la lista anterior. */
+    suspend fun hasFresh(q: String): Boolean = lock.withLock { cache[norm(q)] }?.let { System.currentTimeMillis() - it.at < CACHE_MS } == true
     private val bg = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
 
     /** Busca y llama a [update] (en el hilo principal) UNA vez, con todos los resultados juntos. */
@@ -146,11 +150,19 @@ object LiveSearch {
         }
         val all = bg.launch { api.join(); parts.forEach { it.join() } }
         // 21-11 (el usuario: «no me gusta que salgan unos y después otros»): se muestra UNA sola vez, con todo junto (se
-        // quitó lo que salía a los 0,9 s, de la 1.9.243). Tope TOTAL_MS; lo que llegue después solo queda guardado
-        withTimeoutOrNull(TOTAL_MS) { all.join() }
-        if (all.isActive && !api.isActive) {
-            val sofar = m.withLock { merged() }
-            if (sofar.size < WEAK_MIN || sofar.none { score(it.title, q) <= 1 }) withTimeoutOrNull(EXTRA_MS) { all.join() }
+        // quitó lo que salía a los 0,9 s, de la 1.9.243). Tope TOTAL_MS; lo que llegue después solo queda guardado.
+        // 1.9.333 (el usuario: «la búsqueda es muy lenta»; mediana 1,6 s y muchas en el tope de 2,5 s esperando a
+        // NetMirror): si la API ya respondió con buenos resultados (WEAK_MIN o más y alguno que se parece de verdad), a
+        // las fuentes se les espera como mucho SOURCES_GRACE_MS más; lo que traigan después queda guardado igual
+        withTimeoutOrNull(TOTAL_MS) { api.join() }
+        val good = !api.isActive && m.withLock { merged() }.let { l -> l.size >= WEAK_MIN && l.any { score(it.title, q) <= 1 } }
+        if (good) withTimeoutOrNull(SOURCES_GRACE_MS) { all.join() }
+        else {
+            withTimeoutOrNull((TOTAL_MS - (android.os.SystemClock.elapsedRealtime() - t0)).coerceAtLeast(0)) { all.join() }
+            if (all.isActive && !api.isActive) {
+                val sofar = m.withLock { merged() }
+                if (sofar.size < WEAK_MIN || sofar.none { score(it.title, q) <= 1 }) withTimeoutOrNull(EXTRA_MS) { all.join() }
+            }
         }
         // Diagnóstico (solo si algo falló o tardó): se ve en /v1/diag?list=1
         if (all.isActive) diag(app, "busqueda", "«$q»: a los ${android.os.SystemClock.elapsedRealtime() - t0} ms faltaba " +

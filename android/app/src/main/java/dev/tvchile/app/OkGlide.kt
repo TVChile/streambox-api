@@ -26,6 +26,10 @@ import java.util.concurrent.TimeUnit
 // (HttpException con el código), así LiveImages.netGlitch sigue funcionando igual. Se pide cancelar de verdad: si la
 // imagen ya no hace falta (se movió el foco), se corta la conexión. 0 peticiones nuevas.
 object OkGlide {
+    // 1.9.333 (el usuario con foto de «Gambito de dama» en el celular: sin fondo ni logo; «las imágenes tardan un exceso»):
+    // con 2,5 s para conectar y entre bytes, con wifi débil el fondo (~700 KB) y el logo fallaban y no volvían a pedirse:
+    // la ficha quedaba vacía para siempre. Ahora se espera hasta 8 s: tarde, pero llegan. 0 peticiones nuevas.
+    const val MIN_TIMEOUT_MS = 8000
     private val clients = ConcurrentHashMap<Int, OkHttpClient>()
     private fun clientFor(ms: Int): OkHttpClient = clients.getOrPut(ms) {
         Net.client.newBuilder().connectTimeout(ms.toLong(), TimeUnit.MILLISECONDS).readTimeout(ms.toLong(), TimeUnit.MILLISECONDS).build()
@@ -43,7 +47,7 @@ object OkGlide {
 
     private class Loader : ModelLoader<GlideUrl, InputStream> {
         override fun buildLoadData(model: GlideUrl, width: Int, height: Int, options: Options) =
-            ModelLoader.LoadData(model, Fetcher(model, options.get(HttpGlideUrlLoader.TIMEOUT) ?: 2500))
+            ModelLoader.LoadData(model, Fetcher(model, (options.get(HttpGlideUrlLoader.TIMEOUT) ?: 2500).coerceAtLeast(MIN_TIMEOUT_MS)))
         override fun handles(model: GlideUrl) = true
     }
 

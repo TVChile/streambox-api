@@ -89,6 +89,13 @@ class SkipIntro(
     @Volatile private var peerHead: IntArray? = null
     @Volatile private var peerTail: IntArray? = null
     @Volatile var asked = false; private set
+    // 1.9.333 (el usuario: «faltan muchos títulos con omitir intro»): semillas = el sonido del tramo que una base marcó
+    // como intro en OTRO capítulo de la serie. Si este capítulo repite ese sonido, se aprende la intro (para toda la
+    // serie). Y si este capítulo tiene la intro de una base y la serie no tiene huella, se manda su sonido como semilla
+    @Volatile private var seeds: List<IntArray> = emptyList()
+    @Volatile private var wantSeed = false
+    @Volatile private var seedOut: JSONObject? = null
+    @Volatile private var seedCompared = false
 
     // ---------- Huellas de este capítulo, en su segundo ----------
     val head = IntArray(SkipPrint.HEAD_SLOTS)
@@ -240,6 +247,8 @@ class SkipIntro(
 
     private fun learn(posMs: Long) {
         if (!headCompared && peerHead != null && headDone(posMs)) { headCompared = true; compareHead() }
+        if (!seedCompared && seeds.isNotEmpty() && introPrints.isEmpty() && headDone(posMs)) { seedCompared = true; compareSeeds() }
+        makeSeed(posMs)
         if (!tailCompared && peerTail != null && tailDone(posMs)) { tailCompared = true; compareTail() }
     }
 
@@ -251,6 +260,36 @@ class SkipIntro(
     }
     private fun compareHead() { val mine = head.copyOf(); background { compareHeadNow(mine) } }
     private fun compareTail() { val mine = tail.copyOf(); val at = tailAt; background { compareTailNow(mine, at) } }
+
+    private fun compareSeeds() { val mine = head.copyOf(); val list = seeds; background { compareSeedsNow(mine, list) } }
+
+    /** ¿Este capítulo repite el sonido de una semilla? Lo que se repite (8 s o más, la mayor parte de la semilla) es la intro. */
+    internal fun compareSeedsNow(mine: IntArray, list: List<IntArray>) {
+        if (foundIntro != null) return
+        for (seed in list) {
+            val r = SkipPrint.commonRun(mine, seed) ?: continue
+            if (r.length < 80 || r.length * 10 < seed.size * 6) continue
+            val len = r.length * SkipPrint.HOP_MS
+            if (len > 240_000) continue
+            val s = r.start * SkipPrint.HOP_MS
+            foundIntro = JSONObject().put("a", JSONArray().put(s).put(s + len)).put("h", SkipPrint.encode(mine, r.start, r.end))
+            if (printIntro == null) printIntro = Span(s, s + len)
+            return
+        }
+    }
+
+    /** Pasada la intro que marcó una base: su sonido en ESTA copia (sin 1 s de cada borde, por si va un poco corrida). */
+    private fun makeSeed(posMs: Long) {
+        if (seedOut != null || !wantSeed || introPrints.isNotEmpty()) return
+        val i = dbIntro ?: return
+        val e = i.e ?: return
+        if (posMs < e + 2_000) return
+        val from = (i.s / SkipPrint.HOP_MS).toInt() + 10
+        val to = minOf((e / SkipPrint.HOP_MS).toInt() - 10, head.size)
+        if (to - from !in 80..2400) { wantSeed = false; return }
+        if (coverage(head.copyOfRange(from, to), to - from) < 0.8) { wantSeed = false; return }
+        seedOut = JSONObject().put("h", SkipPrint.encode(head, from, to)).put("a", JSONArray().put(from * SkipPrint.HOP_MS).put(to * SkipPrint.HOP_MS))
+    }
 
     private fun compareHeadNow(mine: IntArray) {
         val other = peerHead ?: return
@@ -300,6 +339,8 @@ class SkipIntro(
             (0 until arr.length()).mapNotNull { SkipPrint.decode(arr.optString(it))?.takeIf { p -> p.size >= 50 } }
         } ?: emptyList()
         introPrints = prints("intro")
+        seeds = o.optJSONArray("seeds")?.let { arr -> (0 until arr.length()).mapNotNull { SkipPrint.decode(arr.optString(it))?.takeIf { p -> p.size >= 80 } } } ?: emptyList()
+        wantSeed = o.optBoolean("seed")
         creditPrints = prints("credits")
         want = o.optBoolean("want")
         o.optJSONObject("peer")?.let { p ->
@@ -322,6 +363,7 @@ class SkipIntro(
         // Lo pendiente de comparar (se salió justo al terminar)
         if (!headCompared && peerHead != null && headDone(posMs)) { headCompared = true; compareHead() }
         if (!tailCompared && peerTail != null && tailDone(posMs)) { tailCompared = true; compareTail() }
+        if (!seedCompared && seeds.isNotEmpty() && introPrints.isEmpty() && headDone(posMs)) { seedCompared = true; compareSeeds() }
         val headSlots = minOf(head.size, (durMs / SkipPrint.HOP_MS).toInt().takeIf { it > 0 } ?: head.size)
         val body = JSONObject().put("id", id).put("s", season).put("e", episode).put("fp", SkipPrint.VERSION).put("dur", durMs / 1000)
         var useful = false
@@ -332,6 +374,7 @@ class SkipIntro(
         }
         // La huella de la temporada no se reconoció (otra música en esta copia) y no hubo otra forma de saber la intro
         if (introPrints.isNotEmpty() && printIntro == null && dbIntro == null && headDone(posMs)) { body.put("miss", 1); useful = true }
+        seedOut?.let { body.put("seed", it); useful = true }
         val waitFor = synchronized(learners) { learners.toList() }
         if (!useful && waitFor.isEmpty() && foundIntro == null && foundCredits == null) return
         val u = "${api.trimEnd('/')}/v1/skip?key=${URLEncoder.encode(key, "UTF-8")}"

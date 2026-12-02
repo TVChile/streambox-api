@@ -165,6 +165,16 @@ export function pick(list, kind, durMs, anime) {
 const stateKey = (id, s) => `skips:${id}:${s}`;
 const fpKey = (id, s, e) => `skipfp:${id}:${s}:${e}`;
 const dbKey = (id, s, e) => `skipdb1:${id}:${s}:${e}`;
+// 1.9.333 (el usuario: «faltan muchos títulos con omitir intro»): lo aprendido vale para TODA la serie (la intro casi
+// siempre es la misma en todas las temporadas) y «semillas»: el sonido del tramo que una base marcó como intro en un
+// capítulo; otro capítulo sin datos lo compara con el suyo y, si se repite, aprende la intro (se vuelve huella)
+const seriesKey = (id) => `skipser:${id}`;
+const MAX_SERIES_PRINTS = 4;
+const MAX_SEEDS = 3;
+function normSeries(v) {
+  const x = v && typeof v === 'object' ? v : {};
+  return { intro: Array.isArray(x.intro) ? x.intro : [], credits: Array.isArray(x.credits) ? x.credits : [], seeds: Array.isArray(x.seeds) ? x.seeds : [] };
+}
 
 function emptyState() {
   return { intro: [], credits: [], eps: [], learned: {}, miss: 0 };
@@ -193,7 +203,7 @@ export async function skipGet(c, q) {
   const durMs = Number(q.get('dur')) > 0 ? Math.round(Number(q.get('dur')) * 1000) : null;
 
   // Todo lo guardado en UNA consulta: lo de las bases, la temporada y la anterior (su intro suele ser la misma)
-  const keys = [dbKey(id, s, e), stateKey(id, s), ...(s > 1 ? [stateKey(id, s - 1)] : [])];
+  const keys = [dbKey(id, s, e), stateKey(id, s), seriesKey(id), ...(s > 1 ? [stateKey(id, s - 1)] : [])];
   const got = await c.cache.getMany(keys).catch(() => new Map());
   let db = got.get(keys[0]);
   if (!db || Date.now() > db.fresh) {
@@ -207,7 +217,8 @@ export async function skipGet(c, q) {
   }
   const anime = ['intro', 'credits'].some((k) => (db.value?.[k] || []).some((x) => x.src === 'aniskip'));
   const st = normState(got.get(keys[1])?.value);
-  const prev = keys[2] ? normState(got.get(keys[2])?.value) : null;
+  const ser = normSeries(got.get(keys[2])?.value);
+  const prev = keys[3] ? normState(got.get(keys[3])?.value) : null;
   const out = { v: 1, fp: FP_VERSION };
   for (const k of ['intro', 'recap', 'credits']) out[k] = pick(db.value?.[k], k, durMs, anime);
 
@@ -222,7 +233,15 @@ export async function skipGet(c, q) {
     for (const p of prev.intro) if (prints.intro.length < MAX_PRINTS + 1 && !prints.intro.includes(p.h)) prints.intro.push(p.h);
     for (const p of prev.credits) if (prints.credits.length < MAX_PRINTS + 1 && !prints.credits.includes(p.h)) prints.credits.push(p.h);
   }
+  // Lo aprendido en cualquier otra temporada de la serie
+  for (const p of ser.intro) if (prints.intro.length < MAX_PRINTS + 3 && !prints.intro.includes(p.h)) prints.intro.push(p.h);
+  for (const p of ser.credits) if (prints.credits.length < MAX_PRINTS + 3 && !prints.credits.includes(p.h)) prints.credits.push(p.h);
   if (prints.intro.length || prints.credits.length) out.prints = prints;
+  // Sin huella de intro: las semillas para comparar, y si faltan, pedirle una al equipo (si tiene la intro de una base)
+  if (!prints.intro.length) {
+    if (ser.seeds.length) out.seeds = ser.seeds.map((x) => x.h);
+    out.seed = ser.seeds.length < MAX_SEEDS;
+  }
 
   out.want = wants(st, e);
   // Otro capítulo de la temporada ya escuchado: el equipo compara y manda lo que se repite
@@ -245,7 +264,11 @@ export async function skipPost(c, body) {
   if (!valid(id) || Number(body?.fp) !== FP_VERSION) return { ok: false };
   const maxMs = 6 * 3600000;
   const key = stateKey(id, s);
-  const st = normState((await c.cache.get(key).catch(() => null))?.value);
+  const sk = seriesKey(id);
+  const got = await c.cache.getMany([key, sk]).catch(() => new Map());
+  const st = normState(got.get(key)?.value);
+  const ser = normSeries(got.get(sk)?.value);
+  const serBefore = JSON.stringify(ser);
   const before = JSON.stringify(st);
   const writes = [];
 
@@ -262,6 +285,8 @@ export async function skipPost(c, body) {
     if (peer && pair(x.b, maxMs)) (st.learned[peer] ||= {})[short] = x.b;
     const list = st[k];
     if (list.length < MAX_PRINTS && !list.some((p) => p.h === x.h)) list.push({ h: x.h, at: Date.now() });
+    const sl = ser[k];
+    if (sl.length < MAX_SERIES_PRINTS && !sl.some((p) => p.h === x.h)) sl.push({ h: x.h, s, at: Date.now() });
     if (k === 'intro') st.miss = 0;
   }
   // La huella de la temporada no se reconoció en este capítulo y no había otra forma de saber la intro
@@ -273,6 +298,14 @@ export async function skipPost(c, body) {
     writes.push(c.cache.set(fpKey(id, s, e), { fp: FP_VERSION, head: body.head, tail: body.tail || null, tailAt }, 180 * DAY));
     st.eps.push(e);
   }
+  // Semilla: el sonido del tramo que una base marcó como intro en este capítulo (8 s a 4 min)
+  const sd = body?.seed;
+  if (sd && b64ok(sd.h, MAX_PRINT_B64) && !ser.intro.length && ser.seeds.length < MAX_SEEDS && !ser.seeds.some((p) => p.h === sd.h)) {
+    const n = Math.floor((sd.h.length * 3) / 4 / 4); // huellas de 100 ms
+    if (n >= 80 && n <= 2400) ser.seeds.push({ h: sd.h, s, e, at: Date.now() });
+  }
+  if (ser.intro.length && ser.seeds.length) ser.seeds = []; // ya hay huella de verdad: las semillas sobran
+  if (JSON.stringify(ser) !== serBefore) writes.push(c.cache.set(sk, ser, FOUND_KEEP));
   if (JSON.stringify(st) !== before) writes.push(c.cache.set(key, st, FOUND_KEEP));
   await Promise.all(writes).catch(() => {});
   return { ok: true, want: wants(st, e) };

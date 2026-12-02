@@ -84,16 +84,24 @@ object Prep {
     // Cuando un video (película o episodio) empieza a verse, su enlace queda guardado en el equipo 3 h. Si se vuelve a
     // abrir (salir y entrar, o reabrir la app), se usa directo: sin preguntar a la API ni volver a probar las fuentes.
     // Si tiene más de 2 min se comprueba antes con 1 pedido corto (4 KB); si ya no sirve se olvida y se sigue como
-    // siempre. Nunca Nuve+, torrents, videoapi.la ni canales en vivo. Hasta 30 títulos. 0 peticiones a la API.
+    // siempre. Nunca Nuve+, torrents ni canales en vivo (videoapi.la sí desde la 1.9.333). Hasta 30 títulos. 0 peticiones a la API.
     private const val GOOD_MS = 3 * 3600_000L
     private const val GOOD_MAX = 30
     private fun goodPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("lastgood", Context.MODE_PRIVATE)
 
-    fun remember(ctx: Context, item: String, url: String, hls: Boolean, headers: Map<String, String>, ua: String, source: String?, sourceId: String?, latino: String?) {
+    // 1.9.333 (el usuario: «salí de un título, volví a entrar al tiro, se demoró igual y usó otra fuente»): videoapi.la
+    // (Los Simpson) nunca se guardaba y al volver se corría la carrera de nuevo (ganaba otra). Ahora se guarda también,
+    // con su reproductor (para cambiar de servidor si se traba); su enlace va atado al agente, que se guarda igual
+    fun remember(ctx: Context, item: String, url: String, hls: Boolean, headers: Map<String, String>, ua: String, source: String?, sourceId: String?, latino: String?, player: String? = null) {
         if (item.isEmpty() || !url.startsWith("http")) return
         val now = System.currentTimeMillis()
         val j = JSONObject().put("url", url).put("hls", hls).put("ua", ua).put("t", now)
             .put("h", JSONObject(headers as Map<*, *>)).put("src", source ?: "").put("sid", sourceId ?: "").put("lat", latino ?: "")
+        if (!player.isNullOrEmpty()) j.put("pl", player)
+        // 1.9.333 (el usuario: «La Odisea sonaba en CineCalidad, salí, entré al tiro y cambió a videoapi.la»): una
+        // preparación de la ficha (que nunca usa CineCalidad: necesita abrir una ventana) terminó después de que ya sonaba
+        // y al volver le ganaba al enlace que se estaba viendo. Lo que se vio bien manda: la preparación se descarta
+        ready.remove(item); started.remove(item)
         val p = goodPrefs(ctx)
         val e = p.edit().putString(item, j.toString())
         // Que no crezca: se quedan los más nuevos
@@ -182,7 +190,8 @@ object Prep {
         val ua = j.optString("ua").ifEmpty { UA }
         var url = j.optString("url")
         if (age > 120_000L) url = probe(url, h, ua) ?: run { forget(ctx, item); return null }
-        return Ready(url, j.optBoolean("hls"), h, ua, j.optString("src").ifEmpty { null }, j.optString("sid").ifEmpty { null }, j.optString("lat").ifEmpty { null })
+        return Ready(url, j.optBoolean("hls"), h, ua, j.optString("src").ifEmpty { null }, j.optString("sid").ifEmpty { null }, j.optString("lat").ifEmpty { null },
+            player = j.optString("pl").ifEmpty { null })
     }
 
     fun prepare(ctx: Context, req: JSONObject) {
@@ -240,10 +249,18 @@ object Prep {
         }
     }
 
+    /** Una preparación que empezó antes de que algo se viera bien en este título no se guarda (1.9.333). */
+    private fun keepReady(ctx: Context, item: String, win: Ready, since: Long) {
+        val seen = goodPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it).optLong("t") }.getOrNull() } ?: 0L
+        if (seen >= since) return
+        ready[item] = win
+    }
+
     private fun run(ctx: Context, req: JSONObject, item: String, g: Int = gen.get()) {
+        val since = System.currentTimeMillis()
         // 1.9.190: con plan guardado, la carrera parte ya, sin preguntar a la API
         fromPlan(ctx, item, req.optString("path"))?.let { win ->
-            ready[item] = win
+            keepReady(ctx, item, win, since)
             if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx))
             return
         }
@@ -281,7 +298,7 @@ object Prep {
         val win = race(ctx, entries, item, if (pref != null && r.optString("sourceId") == pref) PREFERRED_GRACE_MS else GRACE_MS) { stale(g) }
             ?: run { if (stale(g)) started.remove(item) else { missed[item] = SystemClock.elapsedRealtime(); reportMiss(ctx, req, item) }; return }
         savePlan(ctx, item, r) // solo si alguna opción sirvió (1.9.191: un título solo de Nuve+ no deja un plan inútil)
-        ready[item] = win
+        keepReady(ctx, item, win, since)
         Log.i(TAG, "listo $item: ${win.source}")
         // El comienzo del video (o donde quedó) guardado en el equipo (VideoStart); solo para la ficha que sigue siendo la actual
         if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx))
