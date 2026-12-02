@@ -618,8 +618,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     if (prefer) {
       const isPref = (x) => x.pool?.id === prefer || x.accountId === prefer;
       const pref = usable.filter(isPref);
-      // …pero nunca delante de Mi fuente (regla de arriba)
-      if (pref.length) usable.splice(0, usable.length, ...mineList, ...pref, ...usable.filter((x) => !isPref(x) && !x.mine));
+      // …pero nunca delante de Mi fuente (regla de arriba) ni de NetMirror (02-12, pedido del usuario: «NetMirror alta
+      // prioridad, no más que Mi fuente»): con NETMIRROR_FIRST queda justo después de Mi fuente aunque el equipo (o otro
+      // de la casa) recuerde otra fuente para este título
+      const nmTop = c.cfg.netmirrorFirst ? usable.filter((x) => !x.mine && isNm(x) && !isPref(x)) : [];
+      if (pref.length) usable.splice(0, usable.length, ...mineList, ...nmTop, ...pref, ...usable.filter((x) => !isPref(x) && !x.mine && !nmTop.includes(x)));
     }
     let chosen = await timed('elegir', pick(c, usable.slice(attempt), titleKey));
     // Se llegó al lugar reservado de videoapi.la (todo lo demás falló): ahora sí se espera la de verdad
