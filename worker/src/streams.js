@@ -542,8 +542,9 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const mbPromise = round === 0 && type === 'movie' && !disabled?.has(MUBIPLEX_ID)
       ? (() => { const full = mubiplexCandidates(c, type, id, { priority: pools.length + 1 }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1200))]); })()
       : null;
-    // FuegoCine (fuegocine.js, 02-12): HLS latino 1080p de Videro, solo películas. A la vez que lo demás; como mucho 1 s
-    const fcPromise = round === 0 && type === 'movie' && !disabled?.has(FUEGOCINE_ID)
+    // FuegoCine (fuegocine.js, 02-12): Drive (rápido) y Videro (lento, al final), películas y series. A la vez que lo
+    // demás; como mucho 1 s
+    const fcPromise = round === 0 && !disabled?.has(FUEGOCINE_ID)
       ? (() => { const full = fuegocineCandidates(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1000))]); })()
       : null;
     // AnimeAV1 (animeav1.js, 02-12): anime en latino y japonés subtitulado. A la vez que lo demás; como mucho 1,5 s
@@ -621,7 +622,9 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // (LaMovie, Peerflix) van SIEMPRE al final, después de todo lo demás (también de videoapi.la). Un torrent sin gente
     // compartiendo hacía esperar hasta 50 s cada uno antes de pasar a lo siguiente. Quedan de último respaldo
     // Mubiplex: baja prioridad (pedido del usuario 02-12): al final, después de todo lo demás salvo los torrents
-    if (usable.some((s) => s.mubiplex)) usable.splice(0, usable.length, ...usable.filter((s) => !s.mubiplex), ...usable.filter((s) => s.mubiplex));
+    // Videro de FuegoCine (02-12, el usuario: «se pega mucho»: entrega 10–450 KB/s): también al final
+    const low = (s) => s.mubiplex || s.slowSource;
+    if (usable.some(low)) usable.splice(0, usable.length, ...usable.filter((s) => !low(s)), ...usable.filter(low));
     // AnimeAV1 en japonés con subtítulos (02-12, pedido del usuario: «idealmente latino, si no en su idioma original»):
     // detrás de todo lo latino (antes solo de los torrents)
     if (usable.some((s) => s.subbed)) usable.splice(0, usable.length, ...usable.filter((s) => !s.subbed), ...usable.filter((s) => s.subbed));
@@ -633,7 +636,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     if (seen.miss.size) usable.splice(0, usable.length, ...usable.filter((x) => !seen.miss.has(x.pool?.id)));
     // La fuente que ya funcionó en este título en el equipo (prefer=<id>, app 1.9.172) va primera: se va directo a ella
     if (prefer) {
-      const isPref = (x) => x.pool?.id === prefer || x.accountId === prefer;
+      // Lo lento (Videro de FuegoCine) no se adelanta por recordado, salvo elegido a mano
+      const isPref = (x) => (x.pool?.id === prefer || x.accountId === prefer) && (pin || !x.slowSource);
       const pref = usable.filter(isPref);
       // …pero nunca delante de Mi fuente (regla de arriba) ni de NetMirror (02-12, pedido del usuario: «NetMirror alta
       // prioridad, no más que Mi fuente»): con NETMIRROR_FIRST queda justo después de Mi fuente aunque el equipo (o otro
