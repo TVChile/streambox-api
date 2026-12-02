@@ -1276,7 +1276,23 @@ class PlayerActivity : ComponentActivity() {
                 override fun onRenderedFirstFrame() { tgFramed = true }
                 override fun onPlayerError(error: PlaybackException) { Telegram.note("error ${error.errorCodeName}: ${error.cause?.message?.take(80)}") }
             })
-            ui.postDelayed({ if (player === p && !tgFramed) Telegram.report(this, "sin imagen a los 20 s (estado ${p.playbackState})", tf) }, 20_000)
+            ui.postDelayed({
+                if (player === p && !tgFramed) {
+                    // Lo que sabe el reproductor: posición, cuánto cargó, si sigue cargando y qué pistas trae (formato y códec)
+                    Telegram.playerInfo = runCatching {
+                        val info = org.json.JSONObject().put("estado", p.playbackState).put("pos", p.currentPosition)
+                            .put("cargadoMs", p.bufferedPosition).put("cargando", p.isLoading).put("duracion", p.duration)
+                        val tracks = org.json.JSONArray()
+                        for (g in p.currentTracks.groups) for (i in 0 until g.length) {
+                            val fm = g.getTrackFormat(i)
+                            tracks.put("${fm.sampleMimeType} ${fm.codecs ?: ""} ${fm.width}x${fm.height} ${fm.bitrate / 1000}kb ${fm.language ?: ""}" +
+                                (if (g.isTrackSelected(i)) " [elegida]" else "") + (if (!g.isTrackSupported(i)) " [NO soportada]" else ""))
+                        }
+                        info.put("pistas", tracks)
+                    }.getOrNull()
+                    Telegram.report(this, "sin imagen a los 20 s (estado ${p.playbackState})", tf)
+                }
+            }, 20_000)
         }
         // Protección (1.9.185): si con túnel el video suena pero no muestra imagen en 5 s, se sigue sin túnel
         if (dev.tvchile.app.tv.Tunnel.active(p)) p.addListener(object : Player.Listener {

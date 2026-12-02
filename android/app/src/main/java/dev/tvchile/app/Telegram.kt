@@ -230,6 +230,12 @@ object Telegram {
     // Lo que se le pidió a Telegram (abrir, bajar desde, esperas) con la hora, y el estado de cada parte: se manda a
     // /v1/diag?src=pegada (se lee en /v1/diag?list=1 → stalls). Como mucho 1 por video. Consumo: 1 petición por caso
     private val trail = ArrayDeque<String>()
+    // Hasta dónde leyó el reproductor (para el reporte)
+    @Volatile var readPos = 0L
+    @Volatile var readTotal = 0L
+    @Volatile var lastReadAt = 0L
+    /** Lo que sabe el reproductor (lo llena PlayerActivity en el hilo principal antes de mandar el reporte). */
+    @Volatile var playerInfo: JSONObject? = null
     private var trailStart = 0L
     @Volatile private var reported = false
     fun note(s: String) = synchronized(trail) {
@@ -239,7 +245,7 @@ object Telegram {
         while (trail.size > 40) trail.removeFirst()
     }
     /** Nuevo video: se empieza el registro de cero. */
-    fun newPlay() { synchronized(trail) { trail.clear() }; reported = false }
+    fun newPlay() { synchronized(trail) { trail.clear() }; reported = false; readPos = 0; readTotal = 0; lastReadAt = 0; playerInfo = null }
 
     fun report(ctx: Context, why: String, f: FileInfo?) {
         if (reported) return
@@ -258,6 +264,9 @@ object Telegram {
                     }))
                 }
                 j.put("pasos", org.json.JSONArray(synchronized(trail) { trail.toList() }))
+                j.put("leidoHasta", readPos).put("leidoMb", readTotal / 1_000_000)
+                    .put("ultimaLecturaHaceMs", if (lastReadAt > 0) System.currentTimeMillis() - lastReadAt else -1)
+                playerInfo?.let { j.put("reproductor", it) }
                 j.put("libreMb", File(app.cacheDir, "tdfiles").let { d -> d.mkdirs(); d.usableSpace / 1_000_000 })
                 // Lo último del registro de TDLib (avisos y errores)
                 runCatching { File(app.filesDir, "tdlib.log").readLines().takeLast(25).map { it.take(220) } }.getOrNull()
@@ -282,6 +291,10 @@ object Telegram {
     private fun download(fileId: Int, offset: Long) {
         val c = client ?: throw Exception("Telegram se cerró")
         note("bajar parte=$fileId desde=$offset")
+        // 02-12 (reporte de «Mi pobre angelito»): el reproductor lee el índice al final del archivo (2.ª parte) y vuelve
+        // al comienzo; TDLib seguía bajando la 2.ª parte ENTERA (1 GB) de fondo, peleándole el internet a la que se ve.
+        // Se lee de a una parte a la vez: las otras paran (lo ya bajado queda y no se borra)
+        for (other in current) if (other != fileId) runCatching { runBlocking(Dispatchers.IO) { c.cancelDownloadFile(other, false) } }
         current.add(fileId)
         runBlocking(Dispatchers.IO) { c.downloadFile(fileId, 32, offset, 0, false).ok() }.let { local[fileId] = it.local }
     }
@@ -365,6 +378,7 @@ object Telegram {
             val got = file.read(buffer, offset, n)
             if (got <= 0) { avail = 0; return 0 }
             pos += got; remaining -= got; avail -= got
+            readPos = pos; readTotal += got; lastReadAt = System.currentTimeMillis()
             bytesTransferred(got)
             return got
         }
