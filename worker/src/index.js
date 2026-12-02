@@ -340,26 +340,28 @@ async function route(req, c) {
     // fila por fila qué se puede ver, se ponían los cambios de /mifuente y se convertía todo a texto. Un cambio de
     // /mifuente cambia la versión de los cambios (editsVersion, revisada como mucho cada 15 s) y con eso la memoria ya
     // no sirve: el cambio se ve igual que antes. Lo que deja de poder verse (REGLA 2) sale en ≤ 60 s
-    const limit = Math.min(50, Number(q.get('limit')) || 20);
-    const memoKey = `${chileDay()}|${limit}|${disabledList.slice().sort().join(',')}|${await editsVersion(c).catch(() => '')}`;
+    // 02-12: filas largas como Netflix (30 títulos aunque la app pida 20; ≤ 40). v=2: app 1.9.314+ (Destacados del día)
+    const limit = Math.min(40, Math.max(30, Number(q.get('limit')) || 30));
+    const v2 = q.get('v') === '2';
+    const memoKey = `${chileDay()}|${v2 ? 2 : 1}|${limit}|${disabledList.slice().sort().join(',')}|${await editsVersion(c).catch(() => '')}`;
     const hit = homeMemo.get(memoKey);
     if (hit && Date.now() - hit.at < HOME_MEMO_MS) return tagged(req, hit.text, 300, hit.etag);
-    // 02-12 (pedido del usuario: «Netflix lo cambia cada día»): además de las filas de siempre, las del tema del día
-    // (daily.js), y cada día otra mezcla de títulos y otro orden de filas. La clave de memoria lleva el día
+    // 02-12 (pedido del usuario: «Netflix lo cambia cada día»): además de las filas de siempre, las del día (daily.js:
+    // temas y nuevos lanzamientos, ya solo con lo que se puede ver), y cada día otra mezcla y otro orden
     const day = chileDay();
-    const [rows, themes] = await Promise.all([getHome(c, limit), dailyRows(c, day).catch(() => [])]);
+    const [rows, themes] = await Promise.all([getHome(c, 20), dailyRows(c, day).catch(() => [])]);
     const visible = (list) => Promise.all(
       list.map(async (r) => ({ ...r, items: await (isVideoapiCatalog(r.id) ? videoapiVisible(c, r.items, disabled) : playable(c, r.items, disabled)) })),
     );
     const [live, liveThemes] = await Promise.all([visible(rows), visible(themes)]);
-    // Mi fuente (lo agregado a mano en /mifuente) primero. Ya salen solo los verificados (ok = 1, leído de D1:
+    // Mi fuente (lo agregado a mano en /mifuente). Ya salen solo los verificados (ok = 1, leído de D1:
     // no pasan por la memoria de playable, que en otra instancia podía tenerlos aún como ocultos). Sin nada, 0 lecturas
     const mine = disabled?.has('mifuente') ? [] : await mifuenteRows(c).catch(() => []);
     // Un título no se repite en las filas del tema (sí puede estar en populares y en su tema, como en Netflix, pero no
     // en dos temas a la vez)
     const used = new Set();
-    const themed = liveThemes.map((r) => ({ ...r, items: r.items.filter((i) => !used.has(i.id) && used.add(i.id)) })).filter((r) => r.items.length >= 6);
-    const dayRows = arrangeDay(mine.filter((r) => r.items.length), live.filter((r) => r.items.length), themed, limit, day);
+    const themed = liveThemes.map((r) => ({ ...r, items: r.items.filter((i) => !used.has(i.id) && used.add(i.id)) }));
+    const dayRows = arrangeDay({ mine: mine.filter((r) => r.items.length), base: live.filter((r) => r.items.length), themes: themed, v2 }, limit, day);
     // Nombre y póster cambiados a mano en /mifuente (edits.js; en memoria: 0 lecturas si no hay cambios)
     const out = await Promise.all(dayRows.map(async (r) => ({ ...r, items: await withEdits(c, r.items) })));
     const text = JSON.stringify({ rows: out });
