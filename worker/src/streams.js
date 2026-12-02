@@ -497,7 +497,7 @@ export async function reportSeen(c, type, id, { won, miss = [] }) {
   return changed;
 }
 
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, va, md, tp, tg, prefer, fresh, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, va, md, tp, tg, prefer, pin, fresh, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Lo que ya saben los otros equipos de la casa (solo la app: la web no saca fuentes desde el equipo)
   // fresh=1 (app 1.9.204): última pasada cuando nada reprodujo: sin la memoria (puede que la fuente lo haya agregado)
@@ -621,7 +621,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       // …pero nunca delante de Mi fuente (regla de arriba) ni de NetMirror (02-12, pedido del usuario: «NetMirror alta
       // prioridad, no más que Mi fuente»): con NETMIRROR_FIRST queda justo después de Mi fuente aunque el equipo (o otro
       // de la casa) recuerde otra fuente para este título
-      const nmTop = c.cfg.netmirrorFirst ? usable.filter((x) => !x.mine && isNm(x) && !isPref(x)) : [];
+      // Salvo que el equipo la haya ELEGIDO A MANO (pin=1, app 1.9.315: botón «Fuente» del modo prueba): esa manda
+      const nmTop = c.cfg.netmirrorFirst && !pin ? usable.filter((x) => !x.mine && isNm(x) && !isPref(x)) : [];
       if (pref.length) usable.splice(0, usable.length, ...mineList, ...nmTop, ...pref, ...usable.filter((x) => !isPref(x) && !x.mine && !nmTop.includes(x)));
     }
     let chosen = await timed('elegir', pick(c, usable.slice(attempt), titleKey));

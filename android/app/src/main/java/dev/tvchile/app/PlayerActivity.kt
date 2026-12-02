@@ -576,6 +576,8 @@ class PlayerActivity : ComponentActivity() {
         if (freshPass) q.append("&fresh=1")
         if (dis.isNotEmpty()) q.append("&disabled=").append(URLEncoder.encode(dis.joinToString(","), "UTF-8"))
         sessionPrefer?.let { q.append("&prefer=").append(URLEncoder.encode(it, "UTF-8")) }
+        // 02-12: elegida a mano (ahora o antes, fijada): va primera también delante de NetMirror
+        if (forcedSource != null || (sessionPrefer != null && sessionPrefer == SourceMemory.pinned(this, showKey()))) q.append("&pin=1")
         nmError?.let { q.append("&nmerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         nmError = null // se avisa una vez (antes se repetía en cada intento siguiente)
         vrError?.let { q.append("&vrerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
@@ -1339,7 +1341,7 @@ class PlayerActivity : ComponentActivity() {
                             // 1.9.262: si Nuve+ falló solo porque ESTE equipo no sabía mostrar su video, la otra fuente no
                             // queda recordada (si no, el título se quedaba pegado en ella aunque Nuve+ sí lo tenga)
                             val keep = !req.optBoolean("live") && !(nuveDeviceFail && link?.nuve == null)
-                            if (keep) SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId)
+                            if (keep) { if (forcedSource != null) SourceMemory.pin(this@PlayerActivity, showKey(), sourceId) else SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId) }
                             if (keep) reportSeen(sourceId)
                             // 1.9.189: el enlace que se está viendo queda guardado 3 h para volver a abrirlo al instante
                             // (nunca Nuve+, torrents, videoapi.la, DRM ni En vivo)
@@ -1887,6 +1889,12 @@ class PlayerActivity : ComponentActivity() {
     // Vuelve a abrir el video desde la fuente elegida, en el mismo minuto
     private fun switchSource(id: String) {
         forcedSource = id
+        // 02-12 (el usuario: «cambié de fuente en una película y siguió recordando la anterior»): lo guardado de la fuente
+        // anterior (el enlace bueno de 3 h y el plan de 24 h) se olvida; la elegida queda recordada al empezar a verse
+        // (SourceMemory.worked) y, si se puede guardar, su enlace (Prep.remember). Los demás equipos se enteran (seen)
+        Prep.forget(this, itemKey())
+        Prep.forgetPlan(this, itemKey())
+        seenSent = null
         player?.let { if (it.currentPosition > 0) position = it.currentPosition }
         player?.release(); player = null; video.player = null
         link = null; attempt = 0; alternatives = 0

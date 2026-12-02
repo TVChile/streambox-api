@@ -38,4 +38,21 @@ class SourceMemoryTest {
         assertTrue(SourceMemory.skipped(ctx, ep, now + day).isEmpty())
         assertEquals("netmirror", SourceMemory.preferred(ctx, "/series/tt9", now + day))
     }
+
+    // 02-12 (el usuario: «cambié de fuente en una película y siguió recordando la anterior»): la elegida a mano queda
+    // fijada y manda sobre lo que funcionó solo; si esa fuente dice que no lo tiene, se suelta
+    @Test fun laElegidaAManoQuedaFijada() {
+        val now = 1_000_000_000_000L
+        val show = "/movies/tt77"
+        SourceMemory.worked(ctx, show, show, "netmirror", now)
+        SourceMemory.pin(ctx, show, "gnula", now + 1000)
+        assertEquals("gnula", SourceMemory.preferred(ctx, show, now + day))
+        assertEquals("gnula", SourceMemory.pinned(ctx, show, now + day))
+        // Otra fuente que funcione sola después no le quita el lugar a la elegida
+        SourceMemory.worked(ctx, show, show, "netmirror", now + 2000)
+        assertEquals("gnula", SourceMemory.preferred(ctx, show, now + day))
+        // La elegida dijo que no lo tiene: se suelta
+        SourceMemory.notHave(ctx, show, "gnula", now + 3000)
+        assertNull(SourceMemory.pinned(ctx, show, now + day))
+    }
 }

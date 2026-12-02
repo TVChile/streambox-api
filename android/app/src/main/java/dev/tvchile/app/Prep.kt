@@ -142,6 +142,9 @@ object Prep {
 
     fun hasPlan(ctx: Context, item: String): Boolean = planEntries(ctx, item) != null
 
+    /** Olvida el plan guardado del título/episodio (02-12: al elegir otra fuente a mano en el reproductor). */
+    fun forgetPlan(ctx: Context, item: String) { planPrefs(ctx).edit().remove(item).apply() }
+
     private fun planEntries(ctx: Context, item: String): List<JSONObject>? {
         val j = planPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
         if (System.currentTimeMillis() - j.optLong("t") !in 0..PLAN_MS) { planPrefs(ctx).edit().remove(item).apply(); return null }
@@ -185,6 +188,9 @@ object Prep {
     fun prepare(ctx: Context, req: JSONObject) {
         if (req.optBoolean("live") || req.optString("path").isEmpty()) return
         val item = itemKey(req)
+        // 02-12: fijada a mano una fuente que aquí no se prepara (Nuve+, torrents): no se prepara otra que le gane al
+        // tocar Reproducir (el usuario cambió a mano y seguía saliendo la anterior)
+        SourceMemory.pinned(ctx, req.optString("path"))?.let { if (it == "app.nuvehub.plus" || it == "peerflix" || it == "lamovie") return }
         val now = SystemClock.elapsedRealtime()
         // Ya preparado o preparándose hace poco: no se repite
         ready[item]?.let { if (now - it.at < FRESH_MS) return }
@@ -246,6 +252,7 @@ object Prep {
         // va=1 (1.9.203): videoapi.la también entra a la carrera (Videoapi.kt): un título que solo está ahí queda listo
         val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&va=1&md=1&tg=2&prep=1")
         SourceMemory.preferred(ctx, req.optString("path"))?.takeIf { it != "app.nuvehub.plus" }?.let { q.append("&prefer=").append(enc(it)) }
+        if (SourceMemory.pinned(ctx, req.optString("path")) != null) q.append("&pin=1")
         val dis = (req.optString("disabled").split(',') + SourceMemory.skipped(ctx, item) + "app.nuvehub.plus").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         q.append("&disabled=").append(enc(dis.joinToString(",")))
         req.optString("key").takeIf { it.isNotEmpty() }?.let { q.append("&key=").append(enc(it)) }

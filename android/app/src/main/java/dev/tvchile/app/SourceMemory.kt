@@ -25,9 +25,22 @@ object SourceMemory {
         return if (now - at in 0..maxAge) v.substring(0, i) else null
     }
 
-    // La fuente que funcionó en este título (película o serie), si es reciente
+    // La fuente que funcionó en este título (película o serie), si es reciente. La elegida a mano manda (pinned)
     fun preferred(ctx: Context, show: String, now: Long = System.currentTimeMillis()): String? =
-        fresh(prefs(ctx).getString("ok:$show", null), OK_MS, now)
+        pinned(ctx, show, now) ?: fresh(prefs(ctx).getString("ok:$show", null), OK_MS, now)
+
+    // 02-12 (el usuario: «cambié de fuente en una película y siguió recordando la anterior»): la fuente elegida A MANO en
+    // el reproductor (botón «Fuente», modo prueba) queda fijada 30 días para el título: va primera también delante de
+    // NetMirror (la API recibe pin=1). Se suelta si esa fuente dice que no lo tiene
+    fun pinned(ctx: Context, show: String, now: Long = System.currentTimeMillis()): String? =
+        fresh(prefs(ctx).getString("pin:$show", null), OK_MS, now)
+
+    fun pin(ctx: Context, show: String, sourceId: String?, now: Long = System.currentTimeMillis()) {
+        if (sourceId.isNullOrEmpty()) return
+        val p = prefs(ctx)
+        prune(p, now)
+        p.edit().putString("pin:$show", "$sourceId|$now").putString("ok:$show", "$sourceId|$now").apply()
+    }
 
     // Las fuentes que hace poco dijeron que no tienen este título/episodio
     fun skipped(ctx: Context, item: String, now: Long = System.currentTimeMillis()): List<String> {
@@ -43,7 +56,11 @@ object SourceMemory {
         if (sourceId == null || sourceId !in SKIPPABLE) return
         val p = prefs(ctx)
         prune(p, now)
-        p.edit().putString("no:$item|$sourceId", "1|$now").apply()
+        val e = p.edit().putString("no:$item|$sourceId", "1|$now")
+        // La fijada a mano dijo que no lo tiene: se suelta (vuelve el orden de siempre)
+        val show = item.substringBefore(':', item).let { if (it.startsWith("/")) it else item }
+        if (fresh(p.getString("pin:$show", null), OK_MS, now) == sourceId) e.remove("pin:$show")
+        e.apply()
     }
 
     // Empezó a verse: se recuerda la fuente para el título y se olvida un «no lo tiene» viejo de esa misma fuente
@@ -66,7 +83,7 @@ object SourceMemory {
         }.sortedBy { it.second }
         var left = all.size
         for ((k, at) in dated) {
-            val max = if (k.startsWith("ok:")) OK_MS else NO_MS
+            val max = if (k.startsWith("ok:") || k.startsWith("pin:")) OK_MS else NO_MS
             if (now - at > max || left > MAX_KEYS * 3 / 4) { ed.remove(k); left-- }
         }
         ed.apply()
