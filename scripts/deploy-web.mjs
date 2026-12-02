@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statS
 import { execFileSync } from 'node:child_process';
 import { buildEpg } from '../epg/build.js';
 import { snapshotHome } from './home-snapshot.mjs';
+import { buildAnimeIndex } from './anime-index.mjs';
 
 // Regenera la guía de TV (EPG) en public/app/epg/ antes de copiar la web, para que cada publicación
 // lleve la guía fresca. Si la fuente no responde, build.js no lanza error y se mantiene lo que había.
@@ -67,9 +68,17 @@ try {
 }
 // Copia del inicio y de sus pósters (scripts/home-snapshot.mjs, 22-11): respaldo de la app sin API y pósters livianos
 await snapshotHome(vars.API_BASE, vars.API_KEY, '.web-dist').catch((err) => console.warn('[inicio] sin copia:', err.message));
+// Índice de anime IMDb → AnimeAV1 (scripts/anime-index.mjs, 02-12): lo lee la API (animeav1.js). Si falla, se publica
+// el de la vuelta anterior (guardado en .anime-copias/out)
+try {
+  await buildAnimeIndex('.anime-copias/out');
+} catch (err) {
+  console.warn('[anime] índice no actualizado:', err.message);
+}
+if (existsSync('.anime-copias/out/anime')) cpSync('.anime-copias/out/anime', '.web-dist/anime', { recursive: true });
 // Caché larga para los archivos del motor con versión en el nombre (cambian de nombre si cambian)
 // La guía (EPG) se refresca al publicar: caché corta (1 h) y CORS abierto para que la app/web la lean.
-writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/subir/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n/home/*\n  Cache-Control: public, max-age=3600\n/home/p/*.webp\n  Cache-Control: public, max-age=604800\n');
+writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/subir/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n/home/*\n  Cache-Control: public, max-age=3600\n/home/p/*.webp\n  Cache-Control: public, max-age=604800\n/anime/*\n  Cache-Control: public, max-age=3600\n');
 
 // APK de más de 25 MB (01-12, 1.9.311 con Telegram: 37 MB): Pages no acepta archivos tan grandes (el repositorio es
 // privado: tampoco sirve desde GitHub). Se parte en trozos de 20 MB (/apk/app.apk.0, .1…) con su lista

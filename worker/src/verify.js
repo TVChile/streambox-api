@@ -24,6 +24,7 @@ import { netmirrorCheck } from './netmirror.js';
 import { mifuenteCheck } from './mifuente.js';
 import { moviedaysCheck } from './moviedays.js';
 import { fuegocineCheck } from './fuegocine.js';
+import { animeav1Check } from './animeav1.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
@@ -248,7 +249,9 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   const mineTask = mifuenteCheck(c, type, id).then((ok) => (ok === 1 && why.push('mifuente: SÍ'), ok)).catch(() => null);
   // FuegoCine (02-12): si el índice lo tiene, la lista HLS de Videro (1 subpetición; 0 si no está en su índice)
   const fcTask = fuegocineCheck(c, type, id).then((ok) => (ok === 1 && why.push('fuegocine: SÍ'), ok)).catch(() => null);
-  const all = [...tasks, vapiTask, mineTask, fcTask];
+  // AnimeAV1 (02-12): si el índice lo tiene, su lista HLS (1–2 subpeticiones; 0 si no es anime de su índice)
+  const avTask = animeav1Check(c, type, id).then((ok) => (ok === 1 && why.push('animeav1: SÍ'), ok)).catch(() => null);
+  const all = [...tasks, vapiTask, mineTask, fcTask, avTask];
   const { index, checks } = await firstOk(all.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
   if (index >= 0) return 1;
   // NetMirror (solo con audio latino) solo si ninguna otra lo confirmó: así no gasta subpeticiones en lo que ya
