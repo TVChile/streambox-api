@@ -110,14 +110,15 @@ export async function getCatalogPage(c, catalogId, page = 1) {
   return { id: catalogId, page, hasMore: items.length >= PAGE_SIZE, items };
 }
 
-// Inicio: primera página de cada catálogo. Se guarda entera para leer D1 una sola vez.
+// Inicio: primera página de cada catálogo. Se guarda entera para leer D1 una sola vez. Con el doble de títulos de los
+// que se muestran (02-12): /v1/home muestra cada día otra mezcla de ellos (daily.js)
 export async function getHome(c, limit = 20) {
   return c.cache.swr(`home4:${limit}`, c.cfg.catalogTtl, async () => {
     const list = await catalogList(c);
     const rows = await Promise.all(
       list.map(async (cat) => {
         const page = await getCatalogPage(c, cat.id, 1).catch(() => null);
-        return page?.items.length ? { ...cat, items: page.items.slice(0, limit) } : null;
+        return page?.items.length ? { ...cat, items: page.items.slice(0, limit * 2) } : null;
       }),
     );
     return rows.filter(Boolean);
