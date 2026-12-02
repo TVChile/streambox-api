@@ -976,4 +976,33 @@ class LiveActivityTest {
         java.io.File(ctx.filesDir, "live_cache.bin").delete()
         for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
     }
+
+    // 02-12 (el usuario: «en En vivo con el menú abierto, OK en "En vivo" no cierra el menú»): OK en la sección en la que
+    // ya se está devuelve el foco a la guía (el canal marcado) y el menú se cierra
+    @Test fun okEnEnVivoCierraElMenu() {
+        val chs = (1..5).map { Api.Channel(40 + it, "Canal $it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+        BinCache.writeLive(java.io.File(ctx.filesDir, "live_cache.bin"), chs, "x|y")
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 43).putString("lastCh", Api.channelJson(chs[2])).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        for (i in 0 until 20) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20) }
+        LiveActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(act, true)
+        loop.idleFor(java.time.Duration.ofMillis(500))
+        val live = act.window.decorView.let { root ->
+            val found = ArrayList<android.view.View>(); root.findViewsWithText(found, "En vivo", android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION); found.first()
+        }
+        live.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(300))
+        org.junit.Assert.assertTrue("el menú no tomó el foco", live.hasFocus())
+        live.performClick(); loop.idleFor(java.time.Duration.ofMillis(500))
+        val focused = act.window.decorView.findFocus()
+        org.junit.Assert.assertFalse("el foco sigue en el menú", focused === live)
+        val list = act.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list)
+        org.junit.Assert.assertTrue("el foco no volvió a la guía", focused != null && list.findContainingItemView(focused) != null)
+        c.pause().stop().destroy(); loop.idle()
+        java.io.File(ctx.filesDir, "live_cache.bin").delete()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+    }
 }

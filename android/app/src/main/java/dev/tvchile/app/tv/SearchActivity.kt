@@ -64,7 +64,7 @@ class SearchActivity : FragmentActivity() {
         setContentView(R.layout.activity_tv_search)
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
-        TvSidebar.attach(this, TvSidebar.Section.SEARCH)
+        TvSidebar.attach(this, TvSidebar.Section.SEARCH) { firstKey?.requestFocus() }
         hint = findViewById(R.id.hint); fix = findViewById(R.id.fix); results = findViewById(R.id.results)
         query = findViewById(R.id.query); caret = findViewById(R.id.caret); keys = findViewById(R.id.keys)
         listTitle = findViewById(R.id.listTitle); list = findViewById(R.id.list)

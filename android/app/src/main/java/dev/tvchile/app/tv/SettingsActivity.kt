@@ -52,7 +52,7 @@ class SettingsActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         cats = buildCategories()
         setContentView(buildLayout())
-        TvSidebar.attach(this, TvSidebar.Section.SETTINGS)
+        TvSidebar.attach(this, TvSidebar.Section.SETTINGS) { catList.getChildAt(catIndex)?.requestFocus() }
         // 1.9.231: al rearmarse (cambió el tamaño de letra) vuelve a la misma opción
         val cat = savedInstanceState?.getInt("cat", -1) ?: -1
         val opt = savedInstanceState?.getInt("opt", -1) ?: -1

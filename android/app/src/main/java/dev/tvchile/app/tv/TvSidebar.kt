@@ -46,10 +46,12 @@ object TvSidebar {
             // 1.9.49 (pedido del usuario, con imagen de referencia): Búsqueda, En vivo, Catálogo (películas y series) y
             // Configuración, con sus iconos; En vivo es la sección que se abre siempre al entrar
             Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section == Section.SEARCH) onHome?.invoke() else goSection(a, Intent(a, SearchActivity::class.java)) },
-            Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section != Section.LIVE) goLive(a) },
+            // 02-12 (el usuario: «en En vivo con el menú abierto, OK en "En vivo" no cierra el menú»): OK en la sección en
+            // la que ya se está cierra el menú y devuelve el foco a la pantalla (onHome); antes no hacía nada
+            Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section == Section.LIVE) onHome?.invoke() else goLive(a) },
             Item(R.drawable.ic_tv_catalog, "Catálogo", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goSection(a, catalogIntent(a)) },
             // 1.9.182 (pedido del usuario): Configuración es una sección propia (antes, un cuadro de diálogo)
-            Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section != Section.SETTINGS) goSection(a, Intent(a, SettingsActivity::class.java)) },
+            Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section == Section.SETTINGS) onHome?.invoke() else goSection(a, Intent(a, SettingsActivity::class.java)) },
         )
         var activeRow: View? = null
         for (item in items) {
