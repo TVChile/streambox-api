@@ -36,6 +36,11 @@ object Nuve {
     private val Q1080 = Regex("1080p|full ?hd|fhd", RegexOption.IGNORE_CASE)
     private val Q720 = Regex("720p|\\bhd\\b", RegexOption.IGNORE_CASE)
     private val Q480 = Regex("480p|\\bsd\\b", RegexOption.IGNORE_CASE)
+    // 02-12 (foto del usuario: «Acceso gratuito en pausa… hazte Supporter»): Nuve+ apagó el acceso gratuito y entrega
+    // un aviso en vez del video. Esos enlaces nunca se reproducen: la cuenta descansa y se pasa a otra fuente
+    private val PAUSED_TEXT = Regex("acceso gratuito|gratuito en pausa|free access|access (is )?paused", RegexOption.IGNORE_CASE)
+    // En la dirección (no en el nombre: un enlace «Supporter» de una cuenta pagada es bueno)
+    private val PAUSED_URL = Regex("supporter|free-?access|paused", RegexOption.IGNORE_CASE)
     private fun quality(t: String) = when {
         Q2160.containsMatchIn(t) -> 2160
         Q1440.containsMatchIn(t) -> 1440
@@ -140,11 +145,13 @@ object Nuve {
         if (code != 200) throw IOException("Nuve+ HTTP $code")
         val streams = JSONObject(body).optJSONArray("streams") ?: throw NotFound("Nuve+ no lo tiene")
         val cands = mutableListOf<Cand>()
+        var paused = 0
         for (i in 0 until streams.length()) {
             val s = streams.optJSONObject(i) ?: continue
             val url = s.optString("url")
             if (!url.startsWith("http")) continue
             val t = "${s.optString("name")} ${s.optString("title")} ${s.optString("description")}"
+            if (PAUSED_TEXT.containsMatchIn(t) || PAUSED_URL.containsMatchIn(url)) { paused++; continue }
             val q = quality(t)
             val hevc = Regex("\\b(h\\.?265|hevc|x265)\\b", RegexOption.IGNORE_CASE).containsMatchIn(t)
             val av1 = Regex("\\bav1\\b", RegexOption.IGNORE_CASE).containsMatchIn(t)
@@ -160,6 +167,7 @@ object Nuve {
             }
             cands += Cand(url, headers, q, score)
         }
+        if (cands.isEmpty() && paused > 0) throw Rejected("Nuve+: acceso gratuito en pausa")
         if (cands.isEmpty()) throw NotFound("Nuve+ no lo tiene")
         val sorted = cands.sortedByDescending { it.score }
         val best = sorted.first()
@@ -187,6 +195,7 @@ object Nuve {
                 val loc = c.getHeaderField("Location")
                 if (code in 300..399 && loc != null) {
                     val next = URL(URL(url), loc)
+                    if (PAUSED_URL.containsMatchIn(next.toString()) || (!next.host.equals(host, true) && next.host.endsWith("nuvehub.app", true))) throw Rejected("Nuve+: acceso gratuito en pausa")
                     if (DECOY_PATH.containsMatchIn(next.path)) throw Limited("Nuve+ redirige a un aviso")
                     if (!next.host.equals(host, true)) return next.toString() // salió de Nuve+: ese es el video
                     url = next.toString()
