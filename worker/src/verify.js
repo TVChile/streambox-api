@@ -15,6 +15,7 @@
 // verifica BATCH títulos con su propio cupo de 50 subpeticiones. Así una búsqueda verifica al momento lo que
 // le falta, y el catálogo entero se verifica en minutos.
 // Coste por título: 1-2 listas + hasta 3 verificaciones de 1 byte; 1 escritura en D1 (la verificación).
+import { suspendedIds } from './srchealth.js';
 import { fetchJson, getPools } from './accounts.js';
 import { addTitles } from './catalog.js';
 import { streamAllowed, lightCheck } from './health.js';
@@ -242,15 +243,18 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
     return checks.some((x) => x.error || /^HTTP 5/.test(x.reason || '')) ? null : 0;
   };
   // Nunca se le pide nada a las fuentes con límite (Nuve+): sus títulos se marcan con trust()
-  const tasks = pools.filter((p) => !limited(p) && p.supports('stream', type, id)).map((p) => free(p).catch(() => null));
+  // 02-12: las fuentes suspendidas por fallar en varios títulos (srchealth.js) no cuentan para mostrar un título
+  const susp = await suspendedIds(c).catch(() => new Set());
+  const off = (id) => susp.has(id);
+  const tasks = pools.filter((p) => !limited(p) && !off(p.id) && p.supports('stream', type, id)).map((p) => free(p).catch(() => null));
   // videoapi.la: si la tiene, es reproducible (1 subpetición, sin reproducciones)
-  const vapiTask = videoapiHas(c, type, streamId).then((ok) => (ok ? (why.push('videoapi.la: SÍ'), 1) : 0)).catch(() => null);
+  const vapiTask = off('videoapi.la') ? Promise.resolve(0) : videoapiHas(c, type, streamId).then((ok) => (ok ? (why.push('videoapi.la: SÍ'), 1) : 0)).catch(() => null);
   // Mi fuente (buckets propios): 1 lectura por índice y 1 byte (sin buckets, nada)
   const mineTask = mifuenteCheck(c, type, id).then((ok) => (ok === 1 && why.push('mifuente: SÍ'), ok)).catch(() => null);
   // FuegoCine (02-12): si el índice lo tiene, la lista HLS de Videro (1 subpetición; 0 si no está en su índice)
-  const fcTask = fuegocineCheck(c, type, id).then((ok) => (ok === 1 && why.push('fuegocine: SÍ'), ok)).catch(() => null);
+  const fcTask = off('fuegocine') ? Promise.resolve(0) : fuegocineCheck(c, type, id).then((ok) => (ok === 1 && why.push('fuegocine: SÍ'), ok)).catch(() => null);
   // AnimeAV1 (02-12): si el índice lo tiene, su lista HLS (1–2 subpeticiones; 0 si no es anime de su índice)
-  const avTask = animeav1Check(c, type, id).then((ok) => (ok === 1 && why.push('animeav1: SÍ'), ok)).catch(() => null);
+  const avTask = off('animeav1') ? Promise.resolve(0) : animeav1Check(c, type, id).then((ok) => (ok === 1 && why.push('animeav1: SÍ'), ok)).catch(() => null);
   const all = [...tasks, vapiTask, mineTask, fcTask, avTask];
   const { index, checks } = await firstOk(all.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
   if (index >= 0) return 1;
@@ -258,10 +262,10 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   // se sabe reproducible (2, o 4-6 la 1.ª vez)
   // MovieDays (21-11): MP4 latino que la API puede comprobar sola; también solo si nadie más lo confirmó (1 subpetición
   // a su API cada 12 h por título + 2 del reproductor + 1 byte)
-  const md = await moviedaysCheck(c, type, id).catch(() => null);
+  const md = off('moviedays') ? 0 : await moviedaysCheck(c, type, id).catch(() => null);
   if (md === 1) return why.push('moviedays: SÍ'), 1;
   if (md === null) why.push('moviedays: no se sabe');
-  const nm = await netmirrorCheck(c, type, id);
+  const nm = off('netmirror') ? 0 : await netmirrorCheck(c, type, id);
   if (nm === 1) return why.push('netmirror: SÍ'), 1;
   if (nm === null) why.push('netmirror: no se sabe');
   return nm === null || md === null || checks.some((x) => x.value === null) ? null : 0;

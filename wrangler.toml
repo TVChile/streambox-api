@@ -33,12 +33,15 @@ crons = ["*/5 * * * *"]
 # Webs que pueden usar la API desde el navegador, separadas por coma (vacío = cualquiera)
 ALLOWED_ORIGINS = "https://tvchile.pages.dev"
 # Fuentes sin cuenta ni token (públicas), después de SOURCES y SOURCES_EXTRA: "etiqueta=url", separadas por coma.
-# DeepFlix (20-10): solo enlaces (sin catálogo), películas y series por IMDb, latino, 720p; su video va por http
+# DeepFlix QUITADA el 02-12 (pedido del usuario con «Operación Cachorro»: aparecía y no reproducía): desde Cloudflare
+# su video responde, pero en la casa del usuario NUNCA funcionó (0 de todos los reportes; el proveedor de internet
+# bloquea su servidor http). Como la verificación lo daba por bueno, mostraba títulos que nadie podía ver. No volver a ponerla.
+# Historia — DeepFlix (20-10): solo enlaces (sin catálogo), películas y series por IMDb, latino, 720p; su video va por http
 # (https: 526), así que en la web solo se usa si no hay otra (proxy, regla 13b); la app lo reproduce directo.
 # NoTorrent (11-11, pedido del usuario): addon gratis (con plan pago aparte) que mezcla inglés, turco, castellano y
 # latino; con "+latino" solo cuentan sus enlaces latinos (🇲🇽 «Audio Latino», 1080p). Sus enlaces pasan por su
 # servidor (llevan token): no se guardan. Algunos dicen "FREE TRIAL": pueden dejar de andar.
-SOURCES_PUBLIC = "deepflix=https://mg.homelabx.qzz.io/manifest.json,notorrent+latino=https://addon.notorrent2.workers.dev/manifest.json"
+SOURCES_PUBLIC = "notorrent+latino=https://addon.notorrent2.workers.dev/manifest.json"
 SOURCE_TIMEOUT_MS = "12000"
 CHECK_TIMEOUT_MS = "8000"
 MIN_VIDEO_MB = "15"

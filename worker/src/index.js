@@ -10,6 +10,7 @@ import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { posterShapeStep, posterStep } from './posters.js';
 import { autoPlay, prepareLinks, reportSeen } from './streams.js';
+import { healthStatus, reportHealth, suspendedIds } from './srchealth.js';
 import { resolveItems } from './resolve.js';
 import { nuveCatalogStep, nuveCatalogStatus } from './nuvecat.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiDown, videoapiHealthStep, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
@@ -234,7 +235,7 @@ async function route(req, c) {
     sources.push({ ...videoapiStatus(c), savedLinks: 0 });
     // Catálogo de Nuve+ guardado en D1 (nuvecat.js): cuánto lleva bajado
     const nuveCatalog = c.cfg.nuveCatalog ? await nuveCatalogStatus(c).catch(() => null) : null;
-    return json({ ok: true, index, nuveCatalog, sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
+    return json({ ok: true, index, nuveCatalog, fuentesSalud: await healthStatus(c).catch(() => ({})), sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
 
   // Mi fuente (mifuente.js): la página /mifuente administra los buckets propios. POST con cuerpo text/plain (sin
@@ -331,7 +332,7 @@ async function route(req, c) {
     const body = crash && req.method === 'POST' ? await req.text().catch(() => '') : '';
     let report = null;
     if (body) { try { report = JSON.parse(body.slice(0, 60000)); } catch { report = { raw: body.slice(0, 60000) }; } }
-    const msg = String(report?.error || q.get('msg') || '').slice(0, crash ? 1500 : 300);
+    const msg = String(report?.error || q.get('msg') || '').slice(0, crash ? 1500 : 700);
     const item = { at: new Date().toISOString(), src: String(q.get('src') || '').slice(0, 30), msg, v: String(q.get('v') || report?.version || '').slice(0, 20), ...(report ? { report } : {}) };
     if (item.src) await c.cache.set(key, [item, ...cur].slice(0, crash ? 20 : 30), (crash ? 30 : 7) * 24 * 3600 * 1000);
     return json({ ok: true });
@@ -353,7 +354,7 @@ async function route(req, c) {
 
   // Fuentes desactivadas por el usuario (panel de la web): se excluyen del catálogo y del play
   const disabledList = (q.get('disabled') || '').split(',').map((x) => x.trim()).filter(Boolean);
-  const disabled = disabledList.length ? new Set(disabledList) : undefined;
+  let disabled = disabledList.length ? new Set(disabledList) : undefined;
 
   if (path === '/v1/home') {
     // El inicio YA ARMADO como texto, 60 s por instancia (22-11, optimización extrema): antes, en cada pedido se revisaba
@@ -612,10 +613,16 @@ async function route(req, c) {
     const id = type === 'series' ? `${titleId}:${season}:${episode}` : titleId;
     const list = (k) => (q.get(k) || '').split(',').map((x) => x.trim()).filter(Boolean);
     const device = { codecs: list('codecs'), maxq: Number(q.get('maxq')) || 0, kbps: Number(q.get('kbps')) || 0, uhd: list('uhd') };
+    // Fuentes suspendidas solas (srchealth.js): no se ofrecen al reproducir (en memoria: 0 lecturas casi siempre)
+    const susp = await suspendedIds(c);
+    if (susp.size) disabled = new Set([...(disabled || []), ...susp]);
     if (action === 'prepare') return json(await prepareLinks(c, type, id, { disabled }));
     // La app avisa qué fuente lo reprodujo y cuáles no lo tenían (1.9.191): sirve a los demás equipos (reportSeen)
     if (action === 'seen') {
-      await reportSeen(c, type, id, { won: q.get('won') || null, miss: list('miss') });
+      if (q.get('won') || list('miss').length) await reportSeen(c, type, id, { won: q.get('won') || null, miss: list('miss') });
+      // 02-12: fuentes que fallaron DE VERDAD en este título (404, caída; no por internet) → se suspenden solas si
+      // fallan en varios títulos distintos (srchealth.js). Un éxito borra su cuenta
+      if (q.get('won') || list('broken').length) await reportHealth(c, titleId, { worked: q.get('won') || null, broken: list('broken') });
       return json({ ok: true });
     }
     // Navegador (envía Origin o Sec-Fetch-Site): se prefiere https, que no necesita el proxy
