@@ -22,7 +22,7 @@ async function resolveOne(c, it) {
   const name = String(it.name || '').slice(0, 120);
   const year = Number(it.year) || 0;
   if (!name) return null;
-  const key = `resolve2:${type}:${norm(name)}:${year}`; // 2 (21-11): con nombres que contienen al otro (los «no encontrados» de antes se vuelven a mirar)
+  const key = `resolve3:${type}:${norm(name)}:${year}`; // 2 (21-11): con nombres que contienen al otro; 3 (02-12): mismo nombre antes de «:» (los «no encontrados» de antes se vuelven a mirar)
   const hit = await c.cache.get(key).catch(() => null);
   if (hit) return hit.value;
   const params = { query: name, language: c.cfg.tmdbLang, include_adult: 'false' };
@@ -38,9 +38,21 @@ async function resolveOne(c, it) {
   // con el MISMO año (±1); sin año, solo idéntico
   const n0 = norm(name);
   const close = (t) => { const a = norm(t); if (a.length < 4 || n0.length < 4) return false; return (` ${n0} `).includes(` ${a} `) || (` ${a} `).includes(` ${n0} `); };
-  const best = (img && found.find((r) => imgKey(r.poster_path) === img || imgKey(r.backdrop_path) === img)) ||
+  // 02-12 (el usuario buscó «di maria» y no salía): NetMirror lo llama «Ángel Di María: Breaking Down the Wall» y TMDB
+  // «Ángel Di María: Romper la pared» (otro subtítulo por idioma). Con el MISMO año (±1) vale el mismo nombre principal
+  // (lo de antes de «:», 2+ palabras y 8+ letras)
+  const head = (t) => norm(String(t || '').split(/[:：]| - /)[0]);
+  const h0 = head(name);
+  const sameHead = (t) => h0.length >= 8 && h0.includes(' ') && head(t) === h0;
+  let best = (img && found.find((r) => imgKey(r.poster_path) === img || imgKey(r.backdrop_path) === img)) ||
     found.find((r) => titlesOf(r).some((t) => norm(t) === n0) && (!year || Math.abs(yearOf(r) - year) <= 1)) ||
-    (year ? found.find((r) => titlesOf(r).some(close) && Math.abs(yearOf(r) - year) <= 1) : null) || null;
+    (year ? found.find((r) => titlesOf(r).some(close) && Math.abs(yearOf(r) - year) <= 1) : null) ||
+    (year ? found.find((r) => titlesOf(r).some(sameHead) && Math.abs(yearOf(r) - year) <= 1) : null) || null;
+  // Sin nada: una 2.ª búsqueda solo con el nombre principal (1 subpetición más, solo en los no encontrados)
+  if (!best && year && h0.length >= 8 && h0.includes(' ') && h0 !== n0) {
+    const more = ((await tmdbGet(c, path, { ...params, query: String(name).split(/[:：]| - /)[0].trim() }))?.results || []).filter((r) => given || r.media_type === 'movie' || r.media_type === 'tv');
+    best = more.find((r) => titlesOf(r).some(sameHead) && Math.abs(yearOf(r) - year) <= 1) || null;
+  }
   let out = null;
   if (best) {
     if (!given) type = best.media_type === 'tv' ? 'series' : 'movie';
