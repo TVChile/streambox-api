@@ -74,6 +74,12 @@ object LiveSearch {
     // y luego carga un montón más; me gustaría que todos se carguen a la vez»). Casi siempre todo llega antes (~1–1,5 s);
     // lo que llegue después del tope queda guardado para la próxima búsqueda igual, sin mover la lista que se ve
     private const val TOTAL_MS = 2500L
+    // 02-12 (el usuario con foto: buscó «di maria» y no salió la serie de NetMirror; el registro: «a los 2501 ms faltaba
+    // gnula, netmirror»): en el celular NetMirror necesita 2 viajes (buscar + ficha con los idiomas) y a veces pasa del
+    // tope. Si la API trajo poco (menos de [WEAK_MIN]) o nada que se parezca de verdad a lo buscado, se espera a las
+    // fuentes hasta [EXTRA_MS] más, todo junto igual (sigue saliendo UNA sola vez). Con buenos resultados, como antes
+    private const val EXTRA_MS = 5000L
+    private const val WEAK_MIN = 6
     private val bg = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
 
     /** Busca y llama a [update] (en el hilo principal) UNA vez, con todos los resultados juntos. */
@@ -142,6 +148,10 @@ object LiveSearch {
         // 21-11 (el usuario: «no me gusta que salgan unos y después otros»): se muestra UNA sola vez, con todo junto (se
         // quitó lo que salía a los 0,9 s, de la 1.9.243). Tope TOTAL_MS; lo que llegue después solo queda guardado
         withTimeoutOrNull(TOTAL_MS) { all.join() }
+        if (all.isActive && !api.isActive) {
+            val sofar = m.withLock { merged() }
+            if (sofar.size < WEAK_MIN || sofar.none { score(it.title, q) <= 1 }) withTimeoutOrNull(EXTRA_MS) { all.join() }
+        }
         // Diagnóstico (solo si algo falló o tardó): se ve en /v1/diag?list=1
         if (all.isActive) diag(app, "busqueda", "«$q»: a los ${android.os.SystemClock.elapsedRealtime() - t0} ms faltaba " +
             listOf("api" to api, "gnula" to parts[0], "netmirror" to parts[1]).filter { it.second.isActive }.joinToString { it.first })
