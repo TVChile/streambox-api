@@ -230,6 +230,27 @@ export async function animeav1Step(c) {
   }
 }
 
+// ---------- Diagnóstico: GET /v1/animeav1?type=series&id=tt…:2:3 (qué página, qué capítulo y qué enlaces; sin guardar) ----------
+export async function animeav1Probe(c, type, id) {
+  const out = { type, id };
+  try {
+    const imdb = id.split(':')[0];
+    const r = await fetch(`${c.cfg.animeIndexUrl}/${imdb.slice(-2)}.json`, { signal: AbortSignal.timeout(4000) });
+    out.index = { status: r.status, type: r.headers.get('content-type'), entry: r.ok ? (await r.json().catch(() => ({})))[imdb] || null : null };
+    out.target = await animeav1Target(c, type, id);
+    if (out.target) {
+      const p = await fetch(`${SITE}/media/${encodeURIComponent(out.target.slug)}/${out.target.ep}/__data.json`, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal: AbortSignal.timeout(6000) });
+      const body = await p.text();
+      out.page = { status: p.status, type: p.headers.get('content-type'), start: body.slice(0, 120) };
+      out.saved = (await c.cache.get(`animeav1:ep:${out.target.slug}:${out.target.ep}`).catch(() => null))?.value ?? null;
+    }
+  } catch (err) {
+    out.error = String(err.message || err);
+  }
+  out.lastError = lastError;
+  return out;
+}
+
 // ---------- /v1/status ----------
 export async function animeav1Status(c) {
   const on = Boolean(c.cfg.animeav1Enabled);
