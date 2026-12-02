@@ -134,6 +134,10 @@ export function getConfig(env) {
     moviedaysEnabled: (env.MOVIEDAYS_ENABLED ?? '1') !== '0',
     mubiplexEnabled: (env.MUBIPLEX_ENABLED ?? '1') !== '0',
     fuegocineEnabled: (env.FUEGOCINE_ENABLED ?? '1') !== '0',
+    // AnimeAV1 (animeav1.js, 02-12): anime en latino y japonés subtitulado. "0" la apaga
+    animeav1Enabled: (env.ANIMEAV1_ENABLED ?? '1') !== '0',
+    // Índice IMDb → AnimeAV1 en Pages (scripts/anime-index.mjs)
+    animeIndexUrl: String(env.ANIME_INDEX_URL || 'https://tvchile.pages.dev/anime').replace(/\/$/, ''),
     lamovieUrl: env.LAMOVIE_URL || 'https://lamovie.org',
     gnulaUrl: String(env.GNULA_URL || 'https://ww3.gnulahd.nu').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.

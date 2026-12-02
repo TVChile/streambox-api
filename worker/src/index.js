@@ -22,6 +22,7 @@ import { peerflixStatus } from './peerflix.js';
 import { moviedaysAdmin, moviedaysStatus } from './moviedays.js';
 import { mubiplexStatus } from './mubiplex.js';
 import { fuegocineStatus, fuegocineStep, fuegocineDue } from './fuegocine.js';
+import { animeav1Status, animeav1Step, animeav1Due } from './animeav1.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
@@ -170,6 +171,11 @@ async function route(req, c) {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     return json(await fuegocineStep(c));
   }
+  // AnimeAV1 (animeav1.js): suma al catálogo los animes del índice que falten; lo llama el cron
+  if (path === '/v1/internal/animeav1') {
+    if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    return json(await animeav1Step(c));
+  }
   // Un paso del índice a pedido (el mismo del cron): recorre catálogos y marca lo de Nuve+ (verify.js)
   if (path === '/v1/internal/crawl') {
     if (!c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
@@ -216,6 +222,7 @@ async function route(req, c) {
     if (c.cfg.moviedaysEnabled) sources.push({ ...(await moviedaysStatus(c)), savedLinks: 0 });
     if (c.cfg.mubiplexEnabled) sources.push({ ...mubiplexStatus(c), savedLinks: 0 });
     if (c.cfg.fuegocineEnabled) sources.push({ ...(await fuegocineStatus(c)), savedLinks: 0 });
+    if (c.cfg.animeav1Enabled) sources.push({ ...(await animeav1Status(c)), savedLinks: 0 });
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
     if (mine) sources.unshift({ ...mine, savedLinks: 0 });
@@ -695,6 +702,12 @@ export default {
       const fc = await c.env.SELF.fetch('https://self/v1/internal/fuegocine', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
         .then((r) => r.json()).catch((err) => ({ error: err.message }));
       console.log('[fuegocine]', JSON.stringify(fc));
+    }
+    // AnimeAV1 (02-12): suma al catálogo los animes de su índice que falten (de a 8 por vuelta; 1 lectura si no hay nada)
+    if (c.env.SELF && env.INTERNAL_KEY && (await animeav1Due(c).catch(() => false))) {
+      const av = await c.env.SELF.fetch('https://self/v1/internal/animeav1', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
+        .then((r) => r.json()).catch((err) => ({ error: err.message }));
+      console.log('[animeav1]', JSON.stringify(av));
     }
     const state = await readState(env.DB);
     const result = await crawlStep(c, state).catch((err) => ({ error: err.message }));

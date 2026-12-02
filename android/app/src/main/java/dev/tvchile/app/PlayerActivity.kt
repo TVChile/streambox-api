@@ -2716,6 +2716,8 @@ class PlayerActivity : ComponentActivity() {
         fun guess(): String = when {
             req.optBoolean("live") -> if (unnamed++ == 0) "Español" else "Otro idioma"
             original != null -> original
+            // 02-12: anime en japonés con subtítulos en español (AnimeAV1, la API la llama «AnimeAV1 (japonés)»)
+            source?.contains("japonés", ignoreCase = true) == true -> "Japonés (idioma original)"
             unnamed++ == 0 -> "Español (Latinoamérica)"
             else -> "Idioma original"
         }
