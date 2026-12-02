@@ -31,7 +31,7 @@ object Gnula {
     private val SAVEFILES = Regex("""//(?:www\.)?savefiles\.[a-z]+/(?:e/)?([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
 
     class NotFound(message: String) : Exception(message)
-    class Video(val url: String, val headers: Map<String, String>, val ua: String)
+    class Video(val url: String, val headers: Map<String, String>, val ua: String, val servers: List<Server> = emptyList())
     data class Card(val url: String, val title: String, val year: Int?)
     data class Server(val host: String, val code: String)
 
@@ -45,7 +45,7 @@ object Gnula {
         if (p.isEmpty()) throw NotFound("no trae servidores")
         val servers = latinServers(unpack(p))
         if (servers.isEmpty()) throw NotFound("no lo tiene en latino")
-        return pickVideo(servers)
+        return pickVideo(servers).let { Video(it.url, it.headers, it.ua, servers) } // REGLA 6: sus códigos se guardan en la API
     }
 
     // La película o el episodio: (id, token, dirección de la ficha)
@@ -144,16 +144,20 @@ object Gnula {
                 if (v != null) return v
             } catch (e: IOException) {
                 lastError = e
-            }
+            } catch (e: NotFound) { /* ese servidor ya no lo tiene: el siguiente */ }
         }
         lastError?.let { throw it }
         throw NotFound("los servidores no dieron el video")
     }
 
+    /** REGLA 6 (02-12): el video de un servidor con SOLO su código (guardado en la API), sin pasar por GnulaHD. */
+    fun byCode(host: String, code: String): Video? = if (host == "vidara") vidara(code) else savefiles(code)
+
     private fun vidara(code: String): Video? {
         val page = "$vidaraBase/e/$code"
         val body = JSONObject().put("filecode", code).put("device", "desktop").put("codecs", JSONArray().put("h264").put("aac")).toString()
         val (status, text) = post("$vidaraBase/api/stream", body, "application/json", mapOf("Referer" to page, "Origin" to vidaraBase, "Accept" to "application/json"))
+        if (status == 404) throw NotFound("Vidara: ya no está")
         if (status != 200) throw IOException("Vidara HTTP $status")
         val url = runCatching { JSONObject(text).optString("streaming_url") }.getOrDefault("")
         return if (url.startsWith("http")) Video(url, mapOf("Referer" to page), UA) else null
@@ -163,6 +167,7 @@ object Gnula {
         val page = "$savefilesBase/e/$code"
         val form = "op=embed&file_code=" + URLEncoder.encode(code, "UTF-8") + "&auto=1&referer=" + URLEncoder.encode("https://ww3.gnulahd.nu/", "UTF-8")
         val (status, text) = post("$savefilesBase/dl", form, "application/x-www-form-urlencoded", mapOf("Referer" to page, "Origin" to savefilesBase))
+        if (status == 404) throw NotFound("Savefiles: ya no está")
         if (status != 200) throw IOException("Savefiles HTTP $status")
         val url = M3U8.find(text)?.value ?: return null
         return Video(url, mapOf("Referer" to page), UA)

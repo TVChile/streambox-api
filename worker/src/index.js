@@ -32,6 +32,7 @@ import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
 import { gnulaReport, gnulaStatus } from './gnula.js';
 import { cinecalidadReport, cinecalidadStatus } from './cinecalidad.js';
+import { parseEmb, reportEmbeds } from './hosters.js';
 import { editImage, editsIndex, editsVersion, withEdit, withEdits } from './edits.js';
 import { relatedFor, savedRelated } from './related.js';
 import { warmOne, warmStep } from './warm.js';
@@ -636,6 +637,8 @@ async function route(req, c) {
     // La app avisa qué fuente lo reprodujo y cuáles no lo tenían (1.9.191): sirve a los demás equipos (reportSeen)
     if (action === 'seen') {
       if (q.get('won') || list('miss').length) await reportSeen(c, type, id, { won: q.get('won') || null, miss: list('miss') });
+      // REGLA 6 (02-12): códigos de los videos en su servidor (emb) y los que ya no existen (embdead)
+      if (list('emb').length || list('embdead').length) await reportEmbeds(c, type, id, { found: parseEmb(list('emb')), dead: parseEmb(list('embdead')) });
       // 02-12: fuentes que fallaron DE VERDAD en este título (404, caída; no por internet) → se suspenden solas si
       // fallan en varios títulos distintos (srchealth.js). Un éxito borra su cuenta
       if (q.get('won') || list('broken').length) await reportHealth(c, titleId, { worked: q.get('won') || null, broken: list('broken') });
@@ -668,7 +671,7 @@ async function route(req, c) {
     // lm=1: la app busca en LaMovie y saca el magnet dual latino 1080p desde el teléfono (LaMovie.kt)
     // tp=1: el cliente sabe abrir TONPlayer (hoy ninguno: la app y la web mandaban np=1 y recibían un TONPlayer que no
     // sabían abrir, y ese intento fallaba siempre)
-    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', cc: q.get('cc') === '1', lm: q.get('lm') === '1', va: q.get('va') === '1', md: q.get('md') === '1', tg: Number(q.get('tg')) || 0, fresh: q.get('fresh') === '1', tp: q.get('tp') === '1', prefer: q.get('prefer') || undefined, attempt: Number(q.get('attempt')) || 0, disabled });
+    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', cc: q.get('cc') === '1', lm: q.get('lm') === '1', va: q.get('va') === '1', md: q.get('md') === '1', tg: Number(q.get('tg')) || 0, hs: q.get('hs') === '1', pin: q.get('pin') === '1', fresh: q.get('fresh') === '1', tp: q.get('tp') === '1', prefer: q.get('prefer') || undefined, attempt: Number(q.get('attempt')) || 0, disabled });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);

@@ -50,7 +50,7 @@ object CineCalidad {
     internal var filemoonBase = "https://bysedikamoum.com" // se cambia en las pruebas
 
     class NotFound(message: String) : Exception(message)
-    class Video(val url: String, val headers: Map<String, String>, val latino: String?)
+    class Video(val url: String, val headers: Map<String, String>, val latino: String?, val code: String? = null)
 
     private val CARD = Regex("""href=["']?(https?://[^\s"'>]+/pelicula/[^\s"'>]+)["']?\s*>\s*<img[^>]*?alt="([^"]*?)\s*\(((?:19|20)\d\d)\)"""")
     private val FILEMOON = Regex("""service=["']?OnlineFilemoon["']?\s+data=["']?([A-Za-z0-9]+)""")
@@ -68,12 +68,17 @@ object CineCalidad {
         val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
         val code = filemoonCode(base, info)
         onFound?.invoke() // la tiene: en la carrera, las de abajo le esperan
+        return resolveCode(a, code, "$base/")
+    }
+
+    /** REGLA 6 (02-12): el video de Filemoon con SOLO su código (guardado en la API), sin pasar por el sitio. */
+    fun resolveCode(a: Activity, code: String, referer: String = "https://www.cinecalidad.my/"): Video {
         // Una sola ventana por video: si la carrera y el camino normal la piden a la vez, el 2.º espera al 1.º
         synchronized(locks.getOrPut(code) { Any() }) {
             kept[code]?.takeIf { SystemClock.elapsedRealtime() - it.at < REUSE_MS }?.let { return it.v }
-            val (url, headers) = runBlocking { capture(a, code, "$base/") } ?: throw IOException("Filemoon no entregó el video")
+            val (url, headers) = runBlocking { capture(a, code, referer) } ?: throw IOException("Filemoon no entregó el video")
             val latino = latinoName(url, headers)
-            return Video(url, headers, latino).also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
+            return Video(url, headers, latino, code).also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
         }
     }
 

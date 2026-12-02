@@ -569,7 +569,7 @@ class PlayerActivity : ComponentActivity() {
         // gn=1: y sacar el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
         // va=1 (1.9.203): y sacar videoapi.la en la carrera, a la vez que las demás (Videoapi.kt)
         // md=1 (1.9.272): y sacar el MP4 de MovieDays en la carrera (MovieDays.kt): el play de la API ya no lo espera
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&md=1&tg=2") // cc=1 (02-12): sabe sacar CineCalidad (Filemoon); tg=1 (01-12): sabe ver Mi fuente en Telegram
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&md=1&tg=2&hs=1") // cc=1 (02-12): sabe sacar CineCalidad (Filemoon); tg=1 (01-12): sabe ver Mi fuente en Telegram
         if (Torrent.supported) q.append("&pf=1")
         // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
         if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
@@ -714,7 +714,7 @@ class PlayerActivity : ComponentActivity() {
             extractFailed = false
             ui.post { showStatus(dbg("Buscando en GnulaHD (latino)…")) }
             val v = try {
-                Gnula.resolve(gn)
+                Gnula.resolve(gn).also { g -> g.servers.forEach { noteEmb(it.host, it.code) } }
             } catch (e: Gnula.NotFound) {
                 SourceMemory.notHave(this, itemKey(), "gnula")
                 gnError = "GnulaHD ${e.message}"
@@ -733,6 +733,8 @@ class PlayerActivity : ComponentActivity() {
             ui.post { showStatus(dbg("Buscando en CineCalidad (Filemoon)…")) }
             return resolveCineCalidad(cc) ?: run { if (ccError?.startsWith("CineCalidad falló") == true) { extractFailed = true; unsure = true }; null }
         }
+        // REGLA 6 (02-12): el video guardado en su servidor (Filemoon/Vidara/Savefiles), sin pasar por el sitio
+        r.optJSONObject("hoster")?.let { h -> extractFailed = false; return resolveHoster(h) ?: run { extractFailed = true; null } }
         // Nuve+: la lista y la redirección se piden desde aquí (la casa), solo ahora que se tocó Reproducir (Nuve.kt)
         r.optJSONObject("nuve")?.let { nv ->
             extractFailed = false
@@ -831,11 +833,45 @@ class PlayerActivity : ComponentActivity() {
     // CineCalidad: la película en el sitio, su Filemoon y el video (~6 s la 1.ª vez; 2 h de memoria). null = no sirve
     private fun resolveCineCalidad(cc: JSONObject, onFound: (() -> Unit)? = null): Link? = try {
         val v = CineCalidad.resolve(this, cc, onFound)
+        v.code?.let { noteEmb("filemoon", it) }
         Link(v.url, true, v.headers, CineCalidad.UA, latino = v.latino)
     } catch (x: CineCalidad.NotFound) {
         ccError = "CineCalidad ${x.message}"; playErrors.add(ccError!!); SourceMemory.notHave(this, itemKey(), "cinecalidad"); null
     } catch (x: Exception) {
         ccError = "CineCalidad falló: " + (x.message ?: x.javaClass.simpleName); playErrors.add(ccError!!); unsure = true; null
+    }
+
+    // ---------- REGLA 6 (02-12, pedido del usuario: «usar el link directo de los videos o el embed, si cae [el sitio]
+    // siguen los videos») ----------
+    // Los códigos de los servidores (Filemoon de CineCalidad; Vidara y Savefiles de GnulaHD) se avisan a la API, que los
+    // guarda para siempre; al reproducir vuelven como opciones que se abren directo en el servidor, sin pasar por el sitio
+    private val embFound = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    private val embDead = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    private fun noteEmb(host: String, code: String) { if (code.isNotBlank()) embFound.add("$host:$code") }
+    /** «&emb=…&embdead=…» para el aviso a la API (y se vacían). */
+    private fun embParams(): String {
+        val f = synchronized(embFound) { embFound.toList().also { embFound.clear() } }
+        val d = synchronized(embDead) { embDead.toList().also { embDead.clear() } }
+        return (if (f.isNotEmpty()) "&emb=" + URLEncoder.encode(f.take(6).joinToString(","), "UTF-8") else "") +
+            (if (d.isNotEmpty()) "&embdead=" + URLEncoder.encode(d.take(6).joinToString(","), "UTF-8") else "")
+    }
+    private fun resolveHoster(h: JSONObject): Link? {
+        val host = h.optString("host"); val code = h.optString("code")
+        return try {
+            when (host) {
+                "filemoon" -> CineCalidad.resolveCode(this, code).let { v -> Link(v.url, true, v.headers, CineCalidad.UA, latino = v.latino) }
+                "vidara", "savefiles" -> {
+                    val v = Gnula.byCode(host, code) ?: return null
+                    val ok = probe(v.url, v.headers, v.ua) ?: run { playErrors.add("$host guardado: el video no respondió"); return null }
+                    Link(ok, true, v.headers, v.ua)
+                }
+                else -> null
+            }
+        } catch (x: Gnula.NotFound) {
+            embDead.add("$host:$code"); playErrors.add("$host guardado: ya no está"); null
+        } catch (x: Exception) {
+            playErrors.add("$host guardado: " + (x.message ?: x.javaClass.simpleName).take(80)); unsure = true; null
+        }
     }
 
     private fun startRun(e: JSONObject): RaceRun {
@@ -868,7 +904,7 @@ class PlayerActivity : ComponentActivity() {
         }
         e.optJSONObject("gnula")?.let { gn ->
             return try {
-                val v = Gnula.resolve(gn)
+                val v = Gnula.resolve(gn).also { g -> g.servers.forEach { noteEmb(it.host, it.code) } }
                 // Su servidor a veces da 404 o tarda mucho: se comprueba antes de darlo por bueno (1.9.173)
                 val ok = probe(v.url, v.headers, v.ua) ?: run { gnError = "GnulaHD: el video no respondió"; return null }
                 Link(ok, true, v.headers, v.ua)
@@ -879,6 +915,7 @@ class PlayerActivity : ComponentActivity() {
             }
         }
         e.optJSONObject("cinecalidad")?.let { cc -> return resolveCineCalidad(cc) { run?.found = true } }
+        e.optJSONObject("hoster")?.let { h -> return resolveHoster(h) }
         // NasriPlay (1.9.203): también en la carrera (1 pedido; enlace directo de vimeos)
         e.optJSONObject("nasriplay")?.let { np ->
             return try { Link(NasriPlay.resolve(np), true, emptyMap(), UA) }
@@ -1872,9 +1909,9 @@ class PlayerActivity : ComponentActivity() {
     }
     /** Avisa a la API las fuentes que fallaron de verdad (sin una que haya funcionado). 1 pedido, solo si hubo alguna */
     private fun reportBroken() {
-        if (broken.isEmpty() || !req.has("path")) return
+        if ((broken.isEmpty() && embFound.isEmpty() && embDead.isEmpty()) || !req.has("path")) return
         val ids = synchronized(broken) { broken.toList().also { broken.clear() } }
-        val url = apiUrl("seen") + keyParam().ifEmpty { "?" } + "&broken=" + URLEncoder.encode(ids.joinToString(","), "UTF-8")
+        val url = apiUrl("seen") + keyParam().ifEmpty { "?" } + (if (ids.isNotEmpty()) "&broken=" + URLEncoder.encode(ids.joinToString(","), "UTF-8") else "") + embParams()
         lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(url) } }
     }
     private fun noteSourceErrors() {
@@ -1974,7 +2011,7 @@ class PlayerActivity : ComponentActivity() {
             // API (1 pedido; a Nuve+ no se le pide nada: solo vienen sus datos)
             if (knownSources.size < 2) withContext(Dispatchers.IO) {
                 runCatching {
-                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&tg=2" + (if (Torrent.supported) "&pf=1" else "") +
+                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&tg=2&hs=1" + (if (Torrent.supported) "&pf=1" else "") +
                         (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
                     val (code, body) = httpGet(apiUrl("play") + q)
                     if (code == 200) noteSources(JSONObject(body))
@@ -2021,7 +2058,7 @@ class PlayerActivity : ComponentActivity() {
         val bad = synchronized(broken) { broken.filter { it != won }.also { broken.clear() } }
         val url = apiUrl("seen") + keyParam().ifEmpty { "?" } +
             "&won=" + URLEncoder.encode(won, "UTF-8") + (if (miss.isNotEmpty()) "&miss=" + URLEncoder.encode(miss.joinToString(","), "UTF-8") else "") +
-            (if (bad.isNotEmpty()) "&broken=" + URLEncoder.encode(bad.joinToString(","), "UTF-8") else "")
+            (if (bad.isNotEmpty()) "&broken=" + URLEncoder.encode(bad.joinToString(","), "UTF-8") else "") + embParams()
         lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(url) } }
     }
 
@@ -3219,6 +3256,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        // REGLA 6: los códigos de video que se encontraron después del aviso de «empezó a verse» (1 pedido, solo si hay)
+        if (embFound.isNotEmpty() || embDead.isNotEmpty()) runCatching {
+            if (req.has("path")) { val u = apiUrl("seen") + keyParam().ifEmpty { "?" } + embParams(); Thread { runCatching { httpGet(u) } }.start() }
+        }
         ui.removeCallbacksAndMessages(null)
         window.decorView.removeCallbacks(decReport)
         player?.release()
