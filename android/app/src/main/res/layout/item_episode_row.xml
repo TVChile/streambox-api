@@ -6,7 +6,7 @@
     android:paddingHorizontal="16dp" android:paddingVertical="11dp"
     android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-        <FrameLayout android:layout_width="136dp" android:layout_height="76dp" android:background="@drawable/nv_card" android:clipToOutline="true">
+        <FrameLayout android:id="@+id/thumbBox" android:layout_width="136dp" android:layout_height="76dp" android:background="@drawable/nv_card" android:clipToOutline="true">
             <dev.tvchile.app.tv.FixedImageView android:id="@+id/thumb" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
             <ImageView android:layout_width="32dp" android:layout_height="32dp" android:layout_gravity="center"
                 android:background="@drawable/pm_play_circle" android:padding="6dp" android:src="@drawable/ic_play" android:contentDescription="@null"/>

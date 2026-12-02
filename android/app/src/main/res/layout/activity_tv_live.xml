@@ -147,7 +147,7 @@
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="16dp" android:paddingTop="16dp" android:clipChildren="false" android:clipToPadding="false">
             <!-- 1.9.151 (pedido del usuario 15-11, «la imagen deja mucho espacio abajo»): la imagen llega hasta donde termina el
                  texto de la derecha (alto de la fila; nunca menos de 169 dp) -->
-            <FrameLayout android:layout_width="300dp" android:layout_height="match_parent" android:minHeight="169dp" android:background="@drawable/nv_himg" android:clipToOutline="true">
+            <FrameLayout android:id="@+id/heroImgBox" android:layout_width="300dp" android:layout_height="match_parent" android:minHeight="169dp" android:background="@drawable/nv_himg" android:clipToOutline="true">
                 <ImageView android:id="@+id/heroArt" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
                 <ImageView android:id="@+id/heroLogo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:maxWidth="170dp" android:maxHeight="90dp" android:adjustViewBounds="true" android:contentDescription="@null"/>
                 <TextView android:id="@+id/heroIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="40sp" android:textStyle="bold"/>

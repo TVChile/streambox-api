@@ -156,6 +156,8 @@ class LiveActivity : FragmentActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_tv_live)
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
+        // clipToOutline del XML solo vale desde Android 12: en código, para las TV más viejas
+        findViewById<View>(R.id.heroImgBox).clipToOutline = true; findViewById<View>(R.id.zapImage).clipToOutline = true
         heroArt = findViewById(R.id.heroArt); heroLogo = findViewById(R.id.heroLogo); heroIni = findViewById(R.id.heroIni)
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         fixHeroHeight()

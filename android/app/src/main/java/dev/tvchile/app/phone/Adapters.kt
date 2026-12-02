@@ -75,9 +75,10 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inf = LayoutInflater.from(parent.context)
-        return if (viewType == 1) Cw(inf.inflate(R.layout.item_cw, parent, false))
+        // clipToOutline en código: el del XML solo vale desde Android 12 (esquinas redondeadas)
+        return if (viewType == 1) Cw(inf.inflate(R.layout.item_cw, parent, false).apply { clipToOutline = true })
         else {
-            val v = inf.inflate(R.layout.item_poster, parent, false)
+            val v = inf.inflate(R.layout.item_poster, parent, false).apply { clipToOutline = true }
             if (gridWidth > 0) v.layoutParams = v.layoutParams.apply { width = gridWidth; height = gridWidth * 3 / 2 }
             Poster(v)
         }
@@ -214,6 +215,7 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onPlay: (Card
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
         val v = LayoutInflater.from(parent.context).inflate(R.layout.item_hero_page, parent, false)
         val vh = VH(v)
+        vh.card.clipToOutline = true // el del XML solo vale desde Android 12
         // La tarjeta: casi todo el ancho en un celular (tope 360 dp en tablets o apaisado), póster 2:3
         val ctx = parent.context
         val w = minOf(ctx.resources.displayMetrics.widthPixels - ctx.dp(56), ctx.dp(360))

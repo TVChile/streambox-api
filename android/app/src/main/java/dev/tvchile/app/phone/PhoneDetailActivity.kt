@@ -299,7 +299,7 @@ class PhoneDetailActivity : ComponentActivity() {
         override fun getItemCount() = 1 + eps.size
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
-            if (viewType == 0) Head(header) else Ep(LayoutInflater.from(parent.context).inflate(R.layout.item_episode_row, parent, false))
+            if (viewType == 0) Head(header) else Ep(LayoutInflater.from(parent.context).inflate(R.layout.item_episode_row, parent, false).apply { findViewById<View>(R.id.thumbBox).clipToOutline = true })
 
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
             if (h !is Ep) return

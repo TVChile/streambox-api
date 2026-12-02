@@ -55,6 +55,8 @@ class TvCardsAdapter(
         val ctx = parent.context
         val v = LayoutInflater.from(ctx).inflate(if (viewType == 1) R.layout.item_cw else R.layout.item_poster, parent, false)
         v.foreground = null // en TV el realce es el anillo de foco, no el "ripple"
+        // android:clipToOutline del XML solo vale desde Android 12: en las TV más viejas el póster quedaba cuadrado bajo el anillo redondeado
+        v.clipToOutline = true
         v.layoutParams = (v.layoutParams as ViewGroup.MarginLayoutParams).apply {
             height = ctx.dp(tall); width = ctx.dp(if (viewType == 1) tall * 16 / 9 else tall * 2 / 3)
             topMargin = ctx.dp(gapV); bottomMargin = ctx.dp(gapV) // cuadrícula del buscador: aire entre filas

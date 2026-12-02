@@ -772,7 +772,7 @@ class DetailActivity : FragmentActivity() {
             // En la TV 16:9 hay más alto: tarjetas más grandes
             val w = dp(if (roomy) 400 else 330) // un poco más grandes (pedido del usuario)
             v.layoutParams = v.layoutParams.apply { width = w }
-            v.findViewById<View>(R.id.epFrame).apply { layoutParams = layoutParams.apply { height = w * 9 / 16 } }
+            v.findViewById<View>(R.id.epFrame).apply { layoutParams = layoutParams.apply { height = w * 9 / 16 }; clipToOutline = true } // el del XML solo vale desde Android 12
             return VH(v)
         }
 
