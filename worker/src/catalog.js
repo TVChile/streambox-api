@@ -366,7 +366,8 @@ async function tmdbFind(c, type, id) {
     const s = await find('es-ES');
     if (s) {
       if (!r.overview) r.overview = s.overview || '';
-      if (untranslated(r) && !untranslated(s) && nameOf(s)) { if (r.title) r.title = s.title; else r.name = s.name; }
+      // 02-12 (el usuario con foto: «tiene que decir Moana, no Vaiana»): el NOMBRE de España nunca se usa. Que el
+      // latino sea igual al original casi siempre es porque en Latinoamérica se dejó así (Moana, Coco…)
     }
   }
   return r;
@@ -391,11 +392,26 @@ export function latinTrailer(videos) {
 
 // Póster en español (01-12, pedido del usuario: portadas en español por defecto): de las imágenes de TMDB (misma
 // consulta), el latino primero, después el de España; sin ninguno, null (queda el de siempre)
-export function spanishPoster(images) {
-  const score = (p) => (p.iso_639_1 !== 'es' ? 0 : p.iso_3166_1 === 'ES' ? 1 : 2);
+// 02-12: las de España (iso_3166_1 «ES») solo si allá el título se llama igual que en latino (`esOk`, de spainSame)
+export function spanishPoster(images, esOk = true) {
+  const score = (p) => (p.iso_639_1 !== 'es' ? 0 : p.iso_3166_1 === 'ES' ? (esOk ? 1 : 0) : 2);
   const best = (images?.posters || []).filter((p) => p.file_path && score(p) > 0 && (!p.aspect_ratio || p.aspect_ratio < 0.8))
     .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))[0];
   return best ? `https://image.tmdb.org/t/p/w500${best.file_path}` : null;
+}
+
+const ENT = { amp: '&', apos: "'", quot: '"', lt: '<', gt: '>', nbsp: ' ' };
+const unEntity = (x) => typeof x !== 'string' ? x : x.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) =>
+  e[0] === '#' ? String.fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENT[e.toLowerCase()] ?? m);
+
+// 02-12 (el usuario con foto: Moana salía como «Vaiana»): ¿en España el título se llama igual que en latino? Sale de
+// `translations` (en la MISMA consulta a TMDB). Un título vacío en la traducción = el original. Sin datos: no
+const normT = (x) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+export function spainSame(data, latinName) {
+  const t = (data?.translations?.translations || []).find((x) => x.iso_639_1 === 'es' && x.iso_3166_1 === 'ES');
+  if (!t) return false;
+  const es = t.data?.title || t.data?.name || data?.original_title || data?.original_name || '';
+  return !!latinName && normT(es) === normT(latinName);
 }
 
 // Backdrop sin texto/logo incrustado (pedido del usuario, 15-11): la pantalla de carga de la ficha superpone el
@@ -422,9 +438,9 @@ export function backdropChoices(images) {
 // su idioma y, en los nuevos, su país: el español de España (ES) suele traer otro título ("Gru" / "Mi villano
 // favorito"), así que no cuenta como latino. Español sin país: se acepta (casi siempre es el mismo en todos lados).
 // Sin ninguno de los dos, null (queda el de Cinemeta, en inglés).
-export function latinLogo(images) {
+export function latinLogo(images, esOk = true) {
   const score = (l) =>
-    l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? 2 : l.iso_3166_1 ? 4 : 3) : l.iso_639_1 === 'en' ? 1 : 0; // 01-12: España antes que inglés
+    l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? (esOk ? 2 : 0) : l.iso_3166_1 ? 4 : 3) : l.iso_639_1 === 'en' ? 1 : 0; // 01-12: España antes que inglés
   const best = (images?.logos || [])
     .filter((l) => l.file_path && score(l) > 0)
     .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))[0];
@@ -435,9 +451,9 @@ export function latinLogo(images) {
 // se veía sobre el fondo oscuro; «debe priorizar los blancos u otros colores menos el negro»). El mismo orden que
 // latinLogo (latino → español → inglés) y después los sin idioma; la app mira cada uno y se queda con el primero que
 // no sea oscuro. Misma consulta a TMDB (0 subpeticiones nuevas).
-export function logoChoices(images) {
+export function logoChoices(images, esOk = true) {
   const score = (l) =>
-    l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? 3 : l.iso_3166_1 ? 5 : 4) : l.iso_639_1 === 'en' ? 2 : !l.iso_639_1 ? 1 : 0;
+    l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? (esOk ? 3 : 0) : l.iso_3166_1 ? 5 : 4) : l.iso_639_1 === 'en' ? 2 : !l.iso_639_1 ? 1 : 0;
   return (images?.logos || [])
     .filter((l) => l.file_path && score(l) > 0 && !/\.svg$/i.test(l.file_path))
     .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))
@@ -447,7 +463,7 @@ export function logoChoices(images) {
 
 // Capítulos, tráiler y logo de la serie en latino: hasta tmdbMaxSeasons temporadas, los videos y las imágenes
 // en 1 subpetición (append_to_response). Las temporadas que pasen del tope quedan con Cinemeta (inglés).
-async function tmdbSeries(c, tvId, seasons) {
+async function tmdbSeries(c, tvId, seasons, latinName) {
   const list = seasons.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 17)); // TMDB acepta 20 en append_to_response
   // Sugerencias (related.js) en la misma consulta si caben; si no (series de 16+ temporadas), related.js las pide aparte
   const rel = list.length <= 15 ? ['recommendations', 'similar'] : [];
@@ -455,7 +471,7 @@ async function tmdbSeries(c, tvId, seasons) {
     language: c.cfg.tmdbLang,
     include_video_language: 'es',
     include_image_language: 'es,en,null',
-    append_to_response: ['videos', 'images', 'content_ratings', ...rel, ...list.map((n) => `season/${n}`)].join(','),
+    append_to_response: ['videos', 'images', 'content_ratings', 'translations', ...rel, ...list.map((n) => `season/${n}`)].join(','),
   });
   const eps = new Map();
   for (const n of list) for (const e of data?.[`season/${n}`]?.episodes || []) eps.set(`${n}:${e.episode_number}`, e);
@@ -478,16 +494,19 @@ async function tmdbSeries(c, tvId, seasons) {
       }
     }
   }
-  return { eps, poster: spanishPoster(data?.images), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: seriesFacts(data), raw: data };
+  const esOk = spainSame(data, latinName);
+  return { eps, poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: seriesFacts(data), raw: data };
 }
 
 // Películas: tráiler y logo van aparte porque /find no los trae (1 subpetición: los mismos de antes, solo videos
 // en español y logos en español o inglés)
-async function tmdbMovieExtras(c, movieId) {
+async function tmdbMovieExtras(c, movieId, latinName) {
   // include_image_language con "null" al final: TMDB incluye los backdrops textless (sin texto) en la respuesta
   // 22-11: + recommendations y similar (sugerencias de verdad, related.js) en la MISMA consulta; con el idioma latino
-  const data = await tmdbGet(c, `/movie/${movieId}`, { language: c.cfg.tmdbLang, include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates,recommendations,similar' });
-  return { poster: spanishPoster(data?.images), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images), logos: logoChoices(data?.images), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: movieFacts(data), raw: data };
+  const data = await tmdbGet(c, `/movie/${movieId}`, { language: c.cfg.tmdbLang, include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates,recommendations,similar,translations' });
+  const esOk = spainSame(data, latinName);
+  if (data) delete data.translations; // no se guarda con lo demás (related.js usa raw)
+  return { poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: movieFacts(data), raw: data };
 }
 
 // ---------- Datos de la ficha (pedido del usuario 18-11: «más info, como apto para qué público, datos de la
@@ -564,13 +583,14 @@ async function buildDetails(c, type, id) {
     genres: esGenres.length ? esGenres : extra?.genres || extra?.genre || [],
     rating: extra?.imdbRating ? Number(extra.imdbRating) : null,
     runtime: extra?.runtime || null,
-    cast: (extra?.cast || []).slice(0, 10),
-    directors: extra?.director || [],
+    // 02-12: Cinemeta trae algunos nombres con códigos HTML («Laga&apos;aia»)
+    cast: (extra?.cast || []).slice(0, 10).map(unEntity),
+    directors: (extra?.director || []).map(unEntity),
     trailer: extra?.trailers?.[0]?.source ? `https://www.youtube.com/watch?v=${extra.trailers[0].source}` : null,
   };
   let tmdbRaw = null; // respuesta de TMDB de la ficha: de ahí salen las sugerencias (related.js)
   if (type === 'movie' && es?.id) {
-    const more = await tmdbMovieExtras(c, es.id);
+    const more = await tmdbMovieExtras(c, es.id, details.title);
     tmdbRaw = more.raw;
     if (more.backdrop) details.backdrop = more.backdrop;
     if (more.backdrops?.length) details.backdrops = more.backdrops;
@@ -585,7 +605,7 @@ async function buildDetails(c, type, id) {
     const videos = (src?.videos || extra?.videos || []).filter((x) => x.season > 0);
     const numbers = [...new Set(videos.map((v) => v.season))].sort((a, b) => a - b);
     const info = new Map((extra?.videos || []).map((v) => [`${v.season}:${v.episode}`, v]));
-    const tv = es?.id ? await tmdbSeries(c, es.id, numbers) : null;
+    const tv = es?.id ? await tmdbSeries(c, es.id, numbers, details.title) : null;
     tmdbRaw = tv?.raw || null;
     const latin = tv?.eps || new Map();
     if (tv?.trailer) details.trailer = tv.trailer;
@@ -646,7 +666,7 @@ async function buildDetails(c, type, id) {
 }
 // 01-12 (pedido del usuario: «todo en español por defecto»): versión de la ficha en español. Las fichas guardadas con una
 // versión anterior se rearman UNA vez de fondo al pedirlas (la app las ve en español al volver a abrirlas)
-const LANG_V = 2;
+const LANG_V = 3; // 3 (02-12): sin nombre, logo ni portada de España si allá se llama distinto
 
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
 
@@ -694,7 +714,7 @@ const FICHA_KEEP = 10 * 365 * 24 * 3600 * 1000;
 export function getDetails(c, type, id) {
   // 01-12: cada ficha armada deja su portada en español también en las filas (spanishRowPoster, de fondo)
   const build = isVideoapiId(id) ? () => videoapiDetails(c, type, id) : () => buildDetails(c, type, id).then((d) => {
-    if (d?.posterEs && c.ctx?.waitUntil) c.ctx.waitUntil(spanishRowPoster(c, type, id, d).catch(() => {}));
+    if (d?.poster && c.ctx?.waitUntil) c.ctx.waitUntil(spanishRowPoster(c, type, id, d).catch(() => {}));
     return d;
   });
   // es3: desde el 15-11 la ficha incluye backdrop sin texto/logo (pedido del usuario; antes venía de Cinemeta con
@@ -732,7 +752,12 @@ export function getDetails(c, type, id) {
 // La portada en español de la ficha pasa también a las filas (titles.poster): 1 escritura por título, solo si cambia.
 // lp = 1: la revisión de pósters del cron (posters.js) ya no la toca
 async function spanishRowPoster(c, type, id, d) {
-  if (!d?.posterEs || !d.poster) return;
+  if (!d?.poster) return;
+  // 02-12: sin portada en español, solo se cambia la que se había puesto desde una ficha (TMDB w500: podía ser la de España)
+  if (!d.posterEs) {
+    await c.db.prepare("UPDATE titles SET poster = ? WHERE type = ? AND id = ? AND poster LIKE 'https://image.tmdb.org/t/p/w500/%' AND poster != ?").bind(d.poster, type, id, d.poster).run();
+    return;
+  }
   await c.db.prepare('UPDATE titles SET poster = ?, lp = 1 WHERE type = ? AND id = ? AND (poster IS NULL OR poster != ?)').bind(d.poster, type, id, d.poster).run();
 }
 const logoBusy = new Set();
