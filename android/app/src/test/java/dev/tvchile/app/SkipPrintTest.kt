@@ -1,0 +1,92 @@
+package dev.tvchile.app
+
+import android.app.Activity
+import android.widget.FrameLayout
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.random.Random
+
+// «Omitir intro» (02-12): la huella reconoce el mismo sonido en dos capítulos aunque esté en otro segundo
+@RunWith(RobolectricTestRunner::class)
+class SkipPrintTest {
+    private val fs = 5512
+
+    // «Música»: notas al azar (semilla fija) de 0,25 s, con armónicos; «ruido»: otra semilla
+    private fun music(seed: Int, secs: Double): FloatArray {
+        val r = Random(seed); val n = (fs * secs).toInt(); val out = FloatArray(n)
+        val noteLen = fs / 4; var f = 440.0
+        for (i in 0 until n) {
+            if (i % noteLen == 0) f = 300.0 * Math.pow(2.0, r.nextInt(30) / 12.0)
+            val t = i.toDouble() / fs
+            out[i] = (0.5 * sin(2 * PI * f * t) + 0.25 * sin(4 * PI * f * t) + 0.12 * sin(6 * PI * f * t)).toFloat()
+        }
+        return out
+    }
+
+    private fun prints(vararg parts: FloatArray): IntArray {
+        val h = SkipPrint.Hasher(fs); val list = ArrayList<Int>()
+        for (p in parts) for ((k, x) in p.withIndex()) { val v = h.add(x * (0.9f + 0.1f * ((k / 997) % 2))); if (v != 0) list.add(v) }
+        return list.toIntArray()
+    }
+
+    @Test fun laIntroSeEncuentraEnDosCapitulos() {
+        val intro = music(7, 40.0)
+        val a = prints(music(1, 20.0), intro, music(2, 60.0))
+        val b = prints(music(3, 35.0), intro, music(4, 60.0))
+        val run = SkipPrint.commonRun(a, b, maxShift = 1000)
+        assertNotNull(run)
+        // en A la intro empieza en ~200 (20 s), en B en ~350: el corrimiento es ~150 huellas
+        assertTrue("corrimiento ${run!!.shift}", kotlin.math.abs(kotlin.math.abs(run.shift) - 150) <= 3)
+        assertTrue("largo ${run.length}", run.length in 330..420)
+        assertTrue("comienzo ${run.start}", run.start in 190..215 || run.start in 340..365)
+    }
+
+    @Test fun reconoceLaIntroEnElMomento() {
+        val introPrint = prints(music(7, 40.0))
+        // 4 s del medio de la intro, en otra copia (otro volumen)
+        val live = prints(music(9, 2.0), music(7, 40.0)).let { it.copyOfRange(20 + 150, 20 + 190) }
+        val k = SkipPrint.locate(live, introPrint)
+        assertNotNull(k)
+        assertTrue("posición $k", kotlin.math.abs(k!! - 150) <= 3)
+        // Algo que no es la intro no se reconoce
+        assertNull(SkipPrint.locate(prints(music(11, 6.0)).copyOfRange(10, 50), introPrint))
+    }
+
+    @Test fun nadaEnComunNoDaIntro() {
+        assertNull(SkipPrint.commonRun(prints(music(21, 60.0)), prints(music(22, 60.0)), maxShift = 400))
+    }
+
+    @Test fun codificarYLeer() {
+        val a = intArrayOf(0, 1, -5, Int.MAX_VALUE, Int.MIN_VALUE)
+        assertTrue(a.contentEquals(SkipPrint.decode(SkipPrint.encode(a))))
+    }
+
+    @Test fun botonOmitirIntroYResumen() {
+        val act = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val root = FrameLayout(act); act.setContentView(root)
+        var saltoA = -1L
+        val s = SkipIntro(act, root, SkipPrint.Tap(), "http://127.0.0.1:9", "k", "tt0903747", 1, 2) { saltoA = it }
+        s.post = { _, _ -> }
+        s.apply(JSONObject("""{"v":1,"fp":1,"recap":{"s":0,"e":30000},"intro":{"s":40000,"e":95000},"credits":{"s":2500000},"want":false}"""))
+        s.tick(5_000, 2_700_000, true)
+        assertTrue(s.shown); assertEquals("Omitir resumen", s.button.text.toString())
+        s.tick(35_000, 2_700_000, true)
+        assertFalse(s.shown)
+        s.tick(41_000, 2_700_000, true)
+        assertTrue(s.shown); assertEquals("Omitir intro", s.button.text.toString())
+        s.press()
+        assertEquals(95_000L, saltoA); assertFalse(s.shown)
+        assertEquals(2_500_000L, s.creditsStart())
+        s.detach(); assertNull(s.button.parent)
+    }
+}

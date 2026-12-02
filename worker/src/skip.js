@@ -1,0 +1,279 @@
+// «Omitir intro» (02-12, pedido del usuario: «haz todo lo más conveniente para que cubra todo»).
+//
+// Dos capas, para que el botón salga en prácticamente todas las series:
+//  1) Bases públicas de tiempos (sin cuenta ni clave), preguntadas A LA VEZ y una sola vez por capítulo para todos:
+//     introdb.app (IMDb), theintrodb.org (IMDb), skipdb.tv (IMDb) y, en anime, AniSkip (número de MyAnimeList, con el
+//     índice IMDb → MyAnimeList que deja scripts/skip-index.mjs en Pages). Se junta lo mejor de cada una: si dos
+//     coinciden (±4 s) gana esa; si no, el orden de confianza. Guardado para siempre (sin nada: se vuelve a preguntar a
+//     los 7 días por si alguien lo agregó).
+//  2) Lo que la app APRENDE escuchando (SkipPrint.kt): la intro de una serie es el mismo sonido en todos los capítulos.
+//     Mientras se ve un capítulo la app saca una «huella» del sonido del comienzo (12 min) y del final (5 min), 10 por
+//     segundo, y la manda aquí. Cuando otro equipo ve otro capítulo de la misma temporada, recibe esa huella (`peer`),
+//     las compara en el equipo y manda lo que se repite: la intro y los créditos, con su huella. Desde ahí, en cualquier
+//     capítulo de la temporada, la app reconoce la intro EN EL MOMENTO (como Shazam) con su copia, aunque esté corrida.
+//     Así cubre también novelas, series turcas y todo lo que ninguna base tiene.
+//
+// GET  /v1/skip?id=tt…&s=1&e=2[&dur=segundos] → { intro, recap, credits, prints, want, peer }  (tiempos en ms)
+// POST /v1/skip { id, s, e, fp, dur, head, tail, tailAt, found, miss }  ← la app (huellas y lo aprendido)
+//
+// Consumo: GET 1 lectura de D1 (todas las claves en 1 consulta; memoria de la instancia antes); la 1.ª vez por capítulo
+// hasta 4 subpeticiones (bases) + 1 escritura. POST solo la 1.ª vez por capítulo y mientras falte aprender: 1–2
+// escrituras. Fuentes de video y Nuve+: nada.
+import { getDetails } from './catalog.js';
+
+const DAY = 86400000;
+const FOUND_KEEP = 10 * 365 * DAY;
+const EMPTY_RETRY = 7 * DAY;
+const SRC_TIMEOUT = 3500;
+const FP_VERSION = 1; // versión de la huella (SkipPrint.kt); solo se comparan huellas de la misma versión
+const MAX_EPS = 6; // capítulos con huella guardada por temporada (para aprender)
+const MAX_PRINTS = 3; // huellas de intro distintas por temporada (copias con otra música)
+const MAX_HEAD_B64 = 60000; // 12 min a 10 por segundo = 7.200 enteros = 28,8 KB → ~38 KB en base64
+const MAX_TAIL_B64 = 24000; // 5 min = 3.000 enteros → ~16 KB
+const MAX_PRINT_B64 = 16000; // intro/créditos hasta ~5 min
+
+const valid = (id) => /^tt\d{5,10}$/.test(id);
+
+// ---------- Capa 1: bases públicas ----------
+
+async function getJson(url) {
+  const r = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'streambox-api' }, signal: AbortSignal.timeout(SRC_TIMEOUT) });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+const seg = (s, e) => {
+  const a = Number.isFinite(s) && s > 0 ? Math.round(s) : 0;
+  const b = Number.isFinite(e) && e > 0 ? Math.round(e) : null;
+  return b != null && b <= a ? null : { s: a, e: b };
+};
+
+async function fromIntrodb(id, s, e) {
+  const d = await getJson(`https://api.introdb.app/segments?imdb_id=${id}&season=${s}&episode=${e}`);
+  if (!d) return {};
+  const one = (x) => (x ? seg(x.start_ms, x.end_ms) : null);
+  return { intro: one(d.intro), recap: one(d.recap), credits: one(d.outro) };
+}
+
+async function fromTheIntroDb(id, s, e) {
+  const d = await getJson(`https://api.theintrodb.org/v2/media?imdb_id=${id}&season=${s}&episode=${e}`);
+  if (!d || d.error) return {};
+  const one = (list) => (Array.isArray(list) && list.length ? seg(list[0].start_ms ?? 0, list[0].end_ms) : null);
+  return { intro: one(d.intro), recap: one(d.recap), credits: one(d.credits) };
+}
+
+async function fromSkipDb(id, s, e) {
+  const d = await getJson(`https://api.skipdb.tv/api/segments?imdb_id=${id}&season=${s}&episode=${e}`);
+  const g = d?.segments;
+  if (!g) return {};
+  const one = (x) => (x ? seg(x.start_ms, x.end_ms) : null);
+  return { intro: one(g.intro), recap: one(g.recap), credits: one(g.outro) };
+}
+
+// Índice IMDb → MyAnimeList (Pages, en memoria 6 h por instancia)
+const malShards = new Map();
+async function malShard(c, imdb) {
+  const k = imdb.slice(-2);
+  const m = malShards.get(k);
+  if (m && Date.now() - m.at < 6 * 3600000) return m.value;
+  try {
+    const r = await fetch(`${c.cfg.skipIndexUrl}/${k}.json`, { signal: AbortSignal.timeout(3000) });
+    const value = r.ok ? await r.json() : {};
+    malShards.set(k, { at: Date.now(), value });
+    return value;
+  } catch {
+    return m?.value || {};
+  }
+}
+
+// Qué anime y qué capítulo de MyAnimeList corresponden (misma lógica que AnimeAV1: tramos por temporada con desfase;
+// sin temporada de TVDB = numeración absoluta, contando los capítulos de las temporadas anteriores de nuestra ficha)
+export async function malTarget(c, imdb, season, ep) {
+  const list = (await malShard(c, imdb))[imdb];
+  if (!list?.length) return null;
+  const inSeason = list.filter((x) => x[0] === season && ep > x[2]).sort((a, b) => b[2] - a[2])[0];
+  if (inSeason) return { mal: inSeason[1], ep: ep - inSeason[2] };
+  const abs = list.find((x) => x[0] === -1);
+  if (!abs || season === 0) return null;
+  if (season === 1) return { mal: abs[1], ep };
+  const d = await getDetails(c, 'series', imdb).catch(() => null);
+  const before = (d?.seasons || []).filter((x) => x.number > 0 && x.number < season).reduce((n, x) => n + (x.episodes?.length || 0), 0);
+  return before ? { mal: abs[1], ep: before + ep } : null;
+}
+
+async function fromAniSkip(c, id, s, e) {
+  const t = await malTarget(c, id, s, e);
+  if (!t) return {};
+  const d = await getJson(`https://api.aniskip.com/v2/skip-times/${t.mal}/${t.ep}?types=op&types=ed&types=recap&episodeLength=0`);
+  const out = {};
+  for (const r of d?.results || []) {
+    const v = seg(r.interval?.startTime * 1000, r.interval?.endTime * 1000);
+    const k = r.skipType === 'op' ? 'intro' : r.skipType === 'ed' ? 'credits' : r.skipType === 'recap' ? 'recap' : null;
+    if (k && v && !out[k]) out[k] = v;
+  }
+  return out;
+}
+
+const SOURCES = [['introdb', fromIntrodb], ['theintrodb', fromTheIntroDb], ['skipdb', fromSkipDb], ['aniskip', fromAniSkip]];
+
+// Lo que trajo cada base, sin decidir (se decide al responder, con el largo del video de esa copia)
+async function askSources(c, id, s, e) {
+  const got = await Promise.all(SOURCES.map(([name, fn]) =>
+    (name === 'aniskip' ? fn(c, id, s, e) : fn(id, s, e)).then((v) => [name, v], () => [name, null])));
+  const out = {};
+  let failed = 0;
+  for (const [name, v] of got) {
+    if (v === null) { failed++; continue; }
+    for (const k of ['intro', 'recap', 'credits']) if (v[k]) (out[k] ||= []).push({ ...v[k], src: name });
+  }
+  return { cands: out, failed };
+}
+
+const near = (a, b) => Math.abs(a.s - b.s) <= 4000 && Math.abs((a.e ?? a.s) - (b.e ?? b.s)) <= 4000;
+
+// Elige un tramo: el que más bases comparten; si empatan, el orden de confianza (en anime, AniSkip primero)
+export function pick(list, kind, durMs, anime) {
+  const order = anime ? ['aniskip', 'introdb', 'theintrodb', 'skipdb'] : ['introdb', 'theintrodb', 'skipdb', 'aniskip'];
+  const ok = (list || []).filter((x) => {
+    const end = x.e ?? durMs ?? null;
+    if (kind === 'intro' || kind === 'recap') {
+      if (x.e == null) return false;
+      const len = x.e - x.s;
+      if (len < 5000 || len > (kind === 'intro' ? 240000 : 300000)) return false;
+      if (x.s > 20 * 60000) return false;
+      if (durMs && x.e > durMs * 0.6) return false;
+      return true;
+    }
+    // Créditos: en la 2.ª mitad del capítulo (theintrodb a veces marca la apertura del anime como créditos en 0 s)
+    if (durMs) return x.s >= durMs * 0.5 && x.s < durMs && (!end || end - x.s >= 5000);
+    return x.s >= 5 * 60000;
+  });
+  if (!ok.length) return null;
+  let best = null;
+  let bestScore = -1;
+  for (const x of ok) {
+    const agree = ok.filter((y) => y !== x && near(x, y)).length;
+    const score = agree * 10 + (order.length - order.indexOf(x.src));
+    if (score > bestScore) { best = x; bestScore = score; }
+  }
+  return { s: best.s, e: best.e ?? null, src: best.src };
+}
+
+// ---------- Capa 2: huellas aprendidas ----------
+
+const stateKey = (id, s) => `skips:${id}:${s}`;
+const fpKey = (id, s, e) => `skipfp:${id}:${s}:${e}`;
+const dbKey = (id, s, e) => `skipdb1:${id}:${s}:${e}`;
+
+function emptyState() {
+  return { intro: [], credits: [], eps: [], learned: {}, miss: 0 };
+}
+
+function normState(v) {
+  const st = { ...emptyState(), ...(v || {}) };
+  st.intro = Array.isArray(st.intro) ? st.intro : [];
+  st.credits = Array.isArray(st.credits) ? st.credits : [];
+  st.eps = Array.isArray(st.eps) ? st.eps : [];
+  st.learned = st.learned && typeof st.learned === 'object' ? st.learned : {};
+  return st;
+}
+
+// ¿Hace falta que este equipo saque huellas de este capítulo?
+function wants(st, e) {
+  if (st.eps.length >= MAX_EPS || st.eps.includes(e)) return false;
+  return !st.intro.length || !st.credits.length || (st.miss >= 2 && st.intro.length < MAX_PRINTS);
+}
+
+export async function skipGet(c, q) {
+  const id = String(q.get('id') || '');
+  const s = Math.max(0, Math.min(200, Number(q.get('s')) || 0));
+  const e = Math.max(1, Math.min(5000, Number(q.get('e')) || 1));
+  if (!valid(id)) return { error: 'id' };
+  const durMs = Number(q.get('dur')) > 0 ? Math.round(Number(q.get('dur')) * 1000) : null;
+
+  // Todo lo guardado en UNA consulta: lo de las bases, la temporada y la anterior (su intro suele ser la misma)
+  const keys = [dbKey(id, s, e), stateKey(id, s), ...(s > 1 ? [stateKey(id, s - 1)] : [])];
+  const got = await c.cache.getMany(keys).catch(() => new Map());
+  let db = got.get(keys[0]);
+  if (!db || Date.now() > db.fresh) {
+    const fresh = await askSources(c, id, s, e);
+    const found = Object.keys(fresh.cands).length > 0;
+    // Si todas fallaron por la red, se guarda lo de antes (o nada) y se vuelve a preguntar en 1 h
+    const value = fresh.failed === SOURCES.length && db ? db.value : fresh.cands;
+    const ms = found ? FOUND_KEEP : fresh.failed === SOURCES.length ? 3600000 : EMPTY_RETRY;
+    await c.cache.set(keys[0], value, ms, FOUND_KEEP).catch(() => {});
+    db = { value };
+  }
+  const anime = ['intro', 'credits'].some((k) => (db.value?.[k] || []).some((x) => x.src === 'aniskip'));
+  const st = normState(got.get(keys[1])?.value);
+  const prev = keys[2] ? normState(got.get(keys[2])?.value) : null;
+  const out = { v: 1, fp: FP_VERSION };
+  for (const k of ['intro', 'recap', 'credits']) out[k] = pick(db.value?.[k], k, durMs, anime);
+
+  // Lo aprendido escuchando este mismo capítulo (de otra copia, puede ir corrido: la huella manda en la app)
+  const mine = st.learned[e];
+  if (mine?.i && !out.intro) out.intro = { s: mine.i[0], e: mine.i[1], src: 'audio' };
+  if (mine?.c && !out.credits) out.credits = { s: mine.c[0], e: mine.c[1] ?? null, src: 'audio' };
+
+  // Huellas de la temporada (y de la anterior, por si es la misma intro)
+  const prints = { intro: st.intro.map((p) => p.h), credits: st.credits.map((p) => p.h) };
+  if (prev) {
+    for (const p of prev.intro) if (prints.intro.length < MAX_PRINTS + 1 && !prints.intro.includes(p.h)) prints.intro.push(p.h);
+    for (const p of prev.credits) if (prints.credits.length < MAX_PRINTS + 1 && !prints.credits.includes(p.h)) prints.credits.push(p.h);
+  }
+  if (prints.intro.length || prints.credits.length) out.prints = prints;
+
+  out.want = wants(st, e);
+  // Otro capítulo de la temporada ya escuchado: el equipo compara y manda lo que se repite
+  const needLearn = !st.intro.length || !st.credits.length || st.miss >= 2;
+  const peerE = needLearn ? [...st.eps].reverse().find((x) => x !== e) : undefined;
+  if (peerE != null) {
+    const fp = await c.cache.get(fpKey(id, s, peerE)).catch(() => null);
+    if (fp?.value?.fp === FP_VERSION) out.peer = { e: peerE, head: fp.value.head, tail: fp.value.tail, tailAt: fp.value.tailAt };
+  }
+  return out;
+}
+
+const b64ok = (x, max) => typeof x === 'string' && x.length > 0 && x.length <= max && /^[A-Za-z0-9+/=]+$/.test(x);
+const pair = (x, maxMs) => Array.isArray(x) && x.length === 2 && x.every((v) => v == null || (Number.isFinite(v) && v >= 0 && v <= maxMs)) && x[0] != null && (x[1] == null || x[1] > x[0]);
+
+export async function skipPost(c, body) {
+  const id = String(body?.id || '');
+  const s = Math.max(0, Math.min(200, Number(body?.s) || 0));
+  const e = Math.max(1, Math.min(5000, Number(body?.e) || 1));
+  if (!valid(id) || Number(body?.fp) !== FP_VERSION) return { ok: false };
+  const maxMs = 6 * 3600000;
+  const key = stateKey(id, s);
+  const st = normState((await c.cache.get(key).catch(() => null))?.value);
+  const before = JSON.stringify(st);
+  const writes = [];
+
+  // Lo encontrado comparando con otro capítulo (intro y créditos, con su huella)
+  const f = body?.found || {};
+  const peer = Number(f.peer) || 0;
+  for (const [k, short, minLen, maxLen] of [['intro', 'i', 8000, 240000], ['credits', 'c', 8000, 900000]]) {
+    const x = f[k];
+    if (!x || !pair(x.a, maxMs) || !b64ok(x.h, MAX_PRINT_B64)) continue;
+    const len = (x.a[1] ?? x.a[0] + minLen) - x.a[0];
+    if (len < minLen || len > maxLen) continue;
+    if (k === 'intro' && x.a[0] > 20 * 60000) continue;
+    (st.learned[e] ||= {})[short] = x.a;
+    if (peer && pair(x.b, maxMs)) (st.learned[peer] ||= {})[short] = x.b;
+    const list = st[k];
+    if (list.length < MAX_PRINTS && !list.some((p) => p.h === x.h)) list.push({ h: x.h, at: Date.now() });
+    if (k === 'intro') st.miss = 0;
+  }
+  // La huella de la temporada no se reconoció en este capítulo y no había otra forma de saber la intro
+  if (body?.miss && st.intro.length) st.miss = Math.min(9, (st.miss || 0) + 1);
+
+  // Huella de este capítulo (para que otro equipo compare)
+  if (wants(st, e) && b64ok(body?.head, MAX_HEAD_B64) && (!body.tail || b64ok(body.tail, MAX_TAIL_B64))) {
+    const tailAt = Number(body.tailAt) > 0 ? Math.round(Number(body.tailAt)) : 0;
+    writes.push(c.cache.set(fpKey(id, s, e), { fp: FP_VERSION, head: body.head, tail: body.tail || null, tailAt }, 180 * DAY));
+    st.eps.push(e);
+  }
+  if (JSON.stringify(st) !== before) writes.push(c.cache.set(key, st, FOUND_KEEP));
+  await Promise.all(writes).catch(() => {});
+  return { ok: true, want: wants(st, e) };
+}

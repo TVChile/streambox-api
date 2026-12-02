@@ -156,6 +156,9 @@ class PlayerActivity : ComponentActivity() {
     private var forcedSource: String? = null // la elegida a mano: el play se pide solo con ella
     private lateinit var nextUp: TextView
     private lateinit var nextCard: NextCard // 1.9.231: fin de capítulo como Netflix
+    // «Omitir intro» (02-12): el paso que escucha el sonido (huella) y el botón del capítulo que suena
+    private val skipTap = SkipPrint.Tap()
+    private var skipIntro: SkipIntro? = null
 
     private var player: ExoPlayer? = null
     private var attempt = 0
@@ -1199,6 +1202,7 @@ class PlayerActivity : ComponentActivity() {
         audioPicked = false
         subsPicked = false
         subs.setCues(emptyList())
+        ensureSkip()
         player?.release()
         prefetcher.shutdown()
         prefetcher = HlsPrefetcher()
@@ -1244,6 +1248,9 @@ class PlayerActivity : ComponentActivity() {
                     @Suppress("DEPRECATION") androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                         .setEnableFloatOutput(enableFloatOutput)
                         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                        // «Omitir intro» (02-12): en un capítulo de serie el sonido pasa por el paso que saca su huella
+                        // (no lo cambia; solo trabaja en los primeros 12 min y los últimos 5)
+                        .apply { if (skipIntro != null) setAudioProcessors(arrayOf<androidx.media3.common.audio.AudioProcessor>(skipTap)) }
                         .build()
                 // 22-11: FFmpeg solo si el equipo no sabe decodificar ese sonido (FfmpegGate)
                 override fun buildAudioRenderers(context: android.content.Context, extensionRendererMode: Int, mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector,
@@ -1427,7 +1434,7 @@ class PlayerActivity : ComponentActivity() {
                         onStall()
                     }
                     // Series: cuenta atrás y el siguiente episodio; si no hay más, sale
-                    Player.STATE_ENDED -> if (nextEp() == null) finish() else if (nextCard.shown && !nextDismissed && countdown <= 0) { nextCard.setFill(1f); ui.post(countdownTick) } else startCountdown()
+                    Player.STATE_ENDED -> if (run { skipIntro?.finish(p.duration); nextEp() == null }) finish() else if (nextCard.shown && !nextDismissed && countdown <= 0) { nextCard.setFill(1f); ui.post(countdownTick) } else startCountdown()
                     else -> Unit
                 }
                 updateProgress()
@@ -2438,6 +2445,7 @@ class PlayerActivity : ComponentActivity() {
     // También avisa al adelanto al disco que deje lo que bajaba para el punto viejo.
     private fun fastSeek(target: Long) {
         val p = player ?: return
+        skipIntro?.onSeek()
         val cur = p.currentPosition
         if (req.optBoolean("live") || inMemory(p, target)) p.setSeekParameters(SeekParameters.EXACT)
         else {
@@ -2467,11 +2475,13 @@ class PlayerActivity : ComponentActivity() {
                 controls.visibility = View.VISIBLE
                 controls.animate().alpha(1f).setDuration(150).withLayer().start()
                 playPause.requestFocus()
+                skipIntro?.controlsShown(true)
             }
             updateProgress()
             scheduleHide()
         } else if (controls.visibility == View.VISIBLE && panel.visibility != View.VISIBLE) {
             controls.animate().alpha(0f).setDuration(200).withLayer().withEndAction { controls.visibility = View.GONE }.start()
+            skipIntro?.controlsShown(false)
         }
     }
 
@@ -2499,9 +2509,12 @@ class PlayerActivity : ComponentActivity() {
         }
         seek.isEnabled = true
         seek.max = (duration / 1000).toInt()
-        // Series: en los últimos 40 s aparece "Siguiente episodio" (si se retrocede, se va)
+        if (loaded) skipIntro?.tick(p.currentPosition, duration, p.isPlaying)
+        // Series: en los últimos 40 s aparece "Siguiente episodio" (si se retrocede, se va). 02-12: si se sabe dónde
+        // empiezan los créditos (SkipIntro: huella del sonido o bases públicas), aparece ahí, como Netflix
         if (countdown <= 0 && p.playbackState != Player.STATE_ENDED && nextEp() != null && duration >= MIN_EPISODE_MS) {
-            val near = duration - p.currentPosition <= NEXT_SHOW_MS
+            val creditsAt = skipIntro?.creditsStart()
+            val near = duration - p.currentPosition <= NEXT_SHOW_MS || (creditsAt != null && p.currentPosition >= creditsAt)
             if (near && !nextDismissed && !nextCard.shown) showNext("Siguiente episodio")
             if (nextCard.shown && countdown <= 0) nextCard.setFill(1f - (duration - p.currentPosition).toFloat() / NEXT_FILL_MS)
             else if (!near && nextCard.shown) { nextCard.hide(); nextDismissed = false }
@@ -2577,6 +2590,8 @@ class PlayerActivity : ComponentActivity() {
                         }
                         // Con el aviso "Siguiente episodio" en pantalla, OK lo empieza ya
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                            // «Omitir intro» a la vista (02-12): OK lo aprieta
+                            if (skipIntro?.shown == true && !nextCard.shown) { skipIntro?.press(); return true }
                             val ep = nextEp()
                             if (nextCard.shown && nextCard.creditsFocused) dismissNext()
                             else if (nextCard.shown && ep != null) { autoEpisodes = 0; playEpisode(ep) } else togglePlay()
@@ -2694,8 +2709,33 @@ class PlayerActivity : ComponentActivity() {
         ui.post(countdownTick)
     }
 
+    // ---------- «Omitir intro» (02-12) ----------
+    // Un control por capítulo de serie (con id de IMDb; no En vivo ni películas). Si cambia el capítulo, el anterior
+    // manda lo aprendido y se quita su botón
+    private fun ensureSkip() {
+        val id = SkipIntro.seriesId(req.optString("path"))
+        val s = req.optInt("season", -1); val e = req.optInt("episode", -1)
+        val cur = skipIntro
+        if (cur != null && cur.id == id && cur.season == s && cur.episode == e) return
+        cur?.finish(player?.currentPosition ?: 0L); cur?.detach()
+        skipIntro = if (id == null || req.optBoolean("live") || s < 0 || e < 1) null
+            else SkipIntro(this, findViewById(R.id.root), skipTap, req.optString("api").ifEmpty { dev.tvchile.app.tv.Api.base() },
+                req.optString("key").ifEmpty { dev.tvchile.app.tv.Api.key() }, id, s, e) { t -> skipTo(t) }
+    }
+
+    // Saltar la intro: al segundo exacto (con la tolerancia de fastSeek podía quedar antes y oírse el final de la intro)
+    private fun skipTo(t: Long) {
+        val p = player ?: return
+        skipIntro?.onSeek()
+        readAhead?.onSeek(t)
+        p.setSeekParameters(SeekParameters.EXACT)
+        p.seekTo(t)
+        updateProgress()
+    }
+
     // Mismo reproductor, otro episodio: se pide su enlace a la API como al abrir (desde el principio)
     private fun playEpisode(ep: Ep) {
+        skipIntro?.finish(player?.currentPosition ?: 0L)
         ui.removeCallbacks(countdownTick)
         countdown = 0
         nextDismissed = false
@@ -3060,6 +3100,7 @@ class PlayerActivity : ComponentActivity() {
     // Al salir del reproductor (atrás, terminar o pasar a otra app): el punto exacto donde quedó
     override fun onPause() {
         super.onPause()
+        if (isFinishing) skipIntro?.finish(player?.currentPosition ?: position) // «Omitir intro»: lo aprendido
         stallEnd(true); StallReport.flush(this) // lo pendiente del reporte de trabadas (1.9.241)
         if (isFinishing) { timing(false, "salió antes de empezar"); TimingReport.flush(this) } // 1.9.253
         val p = player ?: return
