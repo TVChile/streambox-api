@@ -95,6 +95,7 @@ class PlayerActivity : ComponentActivity() {
         private const val RECONNECTS = 3 // reintentos del mismo enlace si se corta a mitad de la película
         private const val NET_RETRIES = 6 // sin internet: reintentos con espera creciente (1, 2, 4, 8, 15, 15 s)
         private const val SKIP_MS = 10_000L
+        private const val BG_KEEP_MS = 10 * 60_000L // 02-12: cuánto sigue cargando de fondo un video que aún no empezaba
         private const val BACK_MS = 20_000L // lo ya visto que queda en memoria (atrasar al instante)
         private const val TAP_JOIN_MS = 400L // toques seguidos de ±10 s fuera de lo cargado: un solo salto
         // Carrera de fuentes (1.9.172): ventaja de las de más arriba y espera máxima de cada una
@@ -255,6 +256,17 @@ class PlayerActivity : ComponentActivity() {
     private var lmError: String? = null // por qué falló LaMovie (se avisa una vez y se ve en /v1/status) (se muestra y va a la API en el siguiente pedido: registros)
     private var apiRetries = 0 // la API dijo "no hay enlace" (videoapi.la tardó): se reintenta antes de rendirse
     private var resumeOnStart = false // se salió de la app: al volver se sigue en el mismo punto
+    private var bgKept = false // 02-12: salió de la app mientras cargaba: el video sigue cargando en pausa
+    // Si queda mucho rato atrás, se suelta como antes (al volver se sigue en el mismo punto)
+    private val bgRelease = Runnable {
+        if (started || !bgKept) return@Runnable
+        bgKept = false
+        player?.let {
+            if (it.currentPosition > 0) position = it.currentPosition
+            it.release(); player = null; video.player = null
+            resumeOnStart = true
+        }
+    }
     private var started = false // la pantalla está visible (entre onStart y onStop). Lifecycle aún dice CREATED
                                 // DENTRO de onStart: por eso al volver se quedaba cargando para siempre
     private var audioPicked = false // ya se eligió el audio de este enlace
@@ -1149,11 +1161,9 @@ class PlayerActivity : ComponentActivity() {
         sourceId = pendingSourceId
         pendingSourceId = null
         sourceShown = false
-        // Fuera de la app (llegó un reintento mientras tanto): no suena de fondo; empieza al volver (onStart)
-        if (!started) {
-            resumeOnStart = true
-            return
-        }
+        // 02-12: fuera de la app (salió mientras cargaba o llegó un reintento) se prepara igual, SIN sonar: al volver ya
+        // está listo (antes esperaba a volver para empezar a cargar)
+        if (!started) bgKept = true
         audioPicked = false
         subsPicked = false
         subs.setCues(emptyList())
@@ -1449,7 +1459,7 @@ class PlayerActivity : ComponentActivity() {
         }
         p.setMediaItem(item, position)
         p.prepare()
-        p.playWhenReady = true
+        p.playWhenReady = started
         video.player = p
         player = p
     }
@@ -2256,6 +2266,7 @@ class PlayerActivity : ComponentActivity() {
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 val p = player ?: return
+                if (!loaded) { updateProgress(); return }
                 timeLeft.text = "-" + clock(p.duration - progress * 1000L)
                 if (!dragging) { // control de la TV: cada flecha mueve 10 s (las seguidas se juntan en un salto)
                     ui.removeCallbacks(tapSeek)
@@ -2272,6 +2283,7 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onStopTrackingTouch(bar: SeekBar) {
                 dragging = false
+                if (!loaded) { updateProgress(); return }
                 fastSeek(bar.progress * 1000L)
                 scheduleHide()
             }
@@ -2314,6 +2326,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun skip(ms: Long) {
         val p = player ?: return
+        if (!loaded) return // 02-12: aún no empieza: no se puede adelantar ni atrasar
         val base = tapTarget ?: p.currentPosition
         val target = (base + ms).coerceIn(0, if (p.duration > 0) p.duration else Long.MAX_VALUE)
         // Dentro de lo cargado (o lo recién visto) salta al tiro; fuera, espera un instante por si vienen más toques
@@ -2339,6 +2352,7 @@ class PlayerActivity : ComponentActivity() {
     // y muestra a qué minuto va; el salto se hace una sola vez, al soltarla
     private fun holdSeek(event: KeyEvent, forward: Boolean) {
         val p = player ?: return
+        if (!loaded) return
         val step = if (event.repeatCount > 20) 30_000L else SKIP_MS
         val max = if (p.duration > 0) p.duration else Long.MAX_VALUE
         val target = ((pendingSeek ?: p.currentPosition) + if (forward) step else -step).coerceIn(0, max)
@@ -3007,6 +3021,14 @@ class PlayerActivity : ComponentActivity() {
         super.onStart()
         started = true
         ui.post(ticker)
+        ui.removeCallbacks(bgRelease)
+        // 02-12: siguió cargando de fondo: arranca donde quedó, sin volver a pedir nada
+        if (bgKept) {
+            bgKept = false
+            val p = player
+            if (p != null && !failed) { resumeOnStart = false; p.playWhenReady = true; return }
+            if (p == null && link == null && !resumeOnStart) return // el enlace aún no llega: play() lo empieza
+        }
         // Al volver a la app: el mismo enlace en el mismo punto (sin pedir nada a la API); si venció, onError pide
         // uno nuevo del mismo servidor
         if (resumeOnStart) {
@@ -3029,6 +3051,15 @@ class PlayerActivity : ComponentActivity() {
             ui.removeCallbacks(countdownTick)
             countdown = 0
             nextCard.setPlayText("Siguiente episodio"); nextCard.setFill(0f)
+        }
+        // 02-12 (el usuario: «abro un título, aún no arranca, aprieto Home… al volver debe ya haber arrancado»): si
+        // todavía no empezaba, sigue cargando en pausa (sin sonido); se suelta como antes si pasan 10 min fuera
+        if (!loaded && !failed && !isFinishing) {
+            bgKept = true
+            player?.playWhenReady = false
+            ui.postDelayed(bgRelease, BG_KEEP_MS)
+            setControls(true)
+            return
         }
         player?.let {
             if (it.currentPosition > 0) position = it.currentPosition
