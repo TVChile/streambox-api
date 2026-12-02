@@ -10,6 +10,7 @@ import { GNULA_ID, gnulaCandidate } from './gnula.js';
 import { LAMOVIE_ID, lamovieCandidate } from './lamovie.js';
 import { MOVIEDAYS_ID, moviedaysCandidates, moviedaysDevice } from './moviedays.js';
 import { MUBIPLEX_ID, mubiplexCandidates } from './mubiplex.js';
+import { FUEGOCINE_ID, fuegocineCandidates } from './fuegocine.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
 import { NUVE_ID, nuveCandidate } from './nuve.js';
@@ -540,6 +541,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const mbPromise = round === 0 && type === 'movie' && !disabled?.has(MUBIPLEX_ID)
       ? (() => { const full = mubiplexCandidates(c, type, id, { priority: pools.length + 1 }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1200))]); })()
       : null;
+    // FuegoCine (fuegocine.js, 02-12): HLS latino 1080p de Videro, solo películas. A la vez que lo demás; como mucho 1 s
+    const fcPromise = round === 0 && type === 'movie' && !disabled?.has(FUEGOCINE_ID)
+      ? (() => { const full = fuegocineCandidates(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1000))]); })()
+      : null;
     // Peerflix se pide a la vez que lo demás (no suma espera al play)
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
     const [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
@@ -571,10 +576,12 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const mdItems = mdPromise ? await timed('moviedays', mdPromise) : [];
     await attachChecks(c, mdItems);
     const mbItems = mbPromise ? await timed('mubiplex', mbPromise) : [];
+    const fcItems = fcPromise ? await timed('fuegocine', fcPromise) : [];
+    await attachChecks(c, fcItems);
     await attachChecks(c, mbItems);
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
     const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...fcItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)

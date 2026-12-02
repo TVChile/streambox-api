@@ -21,6 +21,7 @@ import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
 import { moviedaysAdmin, moviedaysStatus } from './moviedays.js';
 import { mubiplexStatus } from './mubiplex.js';
+import { fuegocineStatus, fuegocineStep, fuegocineDue } from './fuegocine.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
@@ -164,6 +165,11 @@ async function route(req, c) {
     const body = await req.json();
     return json(await warmOne(c, body.type === 'series' ? 'series' : 'movie', String(body.id || '')));
   }
+  // FuegoCine (fuegocine.js): un paso del índice TMDB → Videro; lo llama el cron con el cupo de esta invocación
+  if (path === '/v1/internal/fuegocine') {
+    if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    return json(await fuegocineStep(c));
+  }
   // Un paso del índice a pedido (el mismo del cron): recorre catálogos y marca lo de Nuve+ (verify.js)
   if (path === '/v1/internal/crawl') {
     if (!c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
@@ -209,6 +215,7 @@ async function route(req, c) {
     if (c.cfg.peerflixEnabled) sources.push({ ...peerflixStatus(c), savedLinks: 0 });
     if (c.cfg.moviedaysEnabled) sources.push({ ...(await moviedaysStatus(c)), savedLinks: 0 });
     if (c.cfg.mubiplexEnabled) sources.push({ ...mubiplexStatus(c), savedLinks: 0 });
+    if (c.cfg.fuegocineEnabled) sources.push({ ...(await fuegocineStatus(c)), savedLinks: 0 });
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
     if (mine) sources.unshift({ ...mine, savedLinks: 0 });
@@ -682,6 +689,13 @@ export default {
     // ¿videoapi.la contesta? (22-11): si se cae, sus filas y su búsqueda se esconden hasta que vuelva. 1 subpetición
     const va = await videoapiHealthStep(c).catch((err) => ({ error: err.message }));
     if (va.changed || va.error || !va.up) console.log('[videoapi.la]', JSON.stringify(va));
+    // FuegoCine (02-12): índice TMDB → Videro de a poco. Solo con algo pendiente (1 lectura si no); el trabajo va en
+    // una llamada a sí mismo (1 subpetición de esta vuelta; adentro, ≤ 17 con su propio cupo)
+    if (c.env.SELF && env.INTERNAL_KEY && (await fuegocineDue(c).catch(() => false))) {
+      const fc = await c.env.SELF.fetch('https://self/v1/internal/fuegocine', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
+        .then((r) => r.json()).catch((err) => ({ error: err.message }));
+      console.log('[fuegocine]', JSON.stringify(fc));
+    }
     const state = await readState(env.DB);
     const result = await crawlStep(c, state).catch((err) => ({ error: err.message }));
     if (!result.skipped) console.log('[índice]', JSON.stringify(result));

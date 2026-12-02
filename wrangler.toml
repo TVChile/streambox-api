@@ -134,6 +134,8 @@ MOVIEDAYS_ENABLED = "1"
 # Mubiplex (mubiplex.js, 02-12): catálogo de cuevana4prohd.blogspot.com, MP4 directo por TMDB, solo películas, baja
 # prioridad (al final del play, antes de los torrents). "0" la apaga
 MUBIPLEX_ENABLED = "1"
+# FuegoCine (fuegocine.js, 02-12): películas latinas 1080p por Videro (HLS directo, sin cuenta). "0" la apaga
+FUEGOCINE_ENABLED = "1"
 LAMOVIE_URL = "https://lamovie.org"
 GNULA_URL = "https://ww3.gnulahd.nu"
 # Catálogo de Nuve+ guardado en D1 (17-11, pedido del usuario: «descarga el catálogo de Nuve y guárdalo en D1»):
