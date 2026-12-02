@@ -123,6 +123,10 @@ async function episodeIds(c, slug, ep) {
   }
 }
 
+// `?f=.m3u8`: el servidor lo ignora (comprobado: 200 con la misma lista), pero así la dirección «se ve» como HLS para la
+// carrera de la app (DIRECT_MEDIA en streams.js) y para el reproductor (todas las versiones miran si dice «.m3u8»)
+const hlsUrl = (id) => `${HLS}/m3u8/${id}?f=.m3u8`;
+
 // ---------- Play (streams.js) ----------
 export async function animeav1Candidates(c, type, id, { priority }) {
   if (!c.cfg.animeav1Enabled) return [];
@@ -131,12 +135,12 @@ export async function animeav1Candidates(c, type, id, { priority }) {
   const ids = await episodeIds(c, t.slug, t.ep);
   const out = [];
   if (ids?.dub) out.push({
-    stream: { url: `${HLS}/m3u8/${ids.dub}`, name: 'AnimeAV1', title: 'Latino' },
+    stream: { url: hlsUrl(ids.dub), name: 'AnimeAV1', title: 'Latino' },
     info: { quality: 1080, codec: 'H264', hdr: 'SDR', languages: ['es'] },
     accountId: ANIMEAV1_ID, src: SRC, pool: POOL, priority, noSave: true,
   });
   if (ids?.sub) out.push({
-    stream: { url: `${HLS}/m3u8/${ids.sub}`, name: 'AnimeAV1', title: 'Japonés subtitulado' },
+    stream: { url: hlsUrl(ids.sub), name: 'AnimeAV1', title: 'Japonés subtitulado' },
     info: { quality: 1080, codec: 'H264', hdr: 'SDR', languages: ['ja'] },
     accountId: ANIMEAV1_ID, src: SRC, pool: POOL_SUB, priority: priority + 1, noSave: true,
     subbed: true, // japonés con subtítulos: al final (streams.js)
