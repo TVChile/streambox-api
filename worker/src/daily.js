@@ -10,11 +10,13 @@
 //    «Destacados») también cambia cada día.
 // 3) El orden de las filas cambia cada día: populares arriba y entre medio las del tema del día.
 //
-// Consumo: las filas por tema se arman UNA vez al día para todos (kv `daily:<fecha>`: ~11 consultas a search_fts de
+// Consumo: las filas por tema se arman UNA vez al día para todos (kv `daily2:<fecha>`: ~11 consultas a search_fts de
 // ≤ 60 filas = ~700 lecturas de D1 al día, 1 escritura); 0 subpeticiones. Mezclar es cálculo en memoria (< 1 ms).
 // El inicio sigue con huella (ETag): cambia una vez al día, el resto del día la app recibe 304.
 import { cleanTitle } from './text.js';
 
+// Clave de lo guardado por día (subir el número si cambian los temas: si no, se ve lo de antes hasta mañana)
+export const DAILY_KEY = 'daily2:';
 const ROW = 20; // títulos por fila
 const POOL = 60; // candidatos por tema
 
@@ -35,29 +37,29 @@ const THEMES = [
   { id: 'belicas', type: 'movie', q: 'guerra OR war OR belico OR belica', live: true, title: 'Películas bélicas' },
   { id: 'documentales', type: 'movie', q: 'documental OR documentary', title: 'Documentales' },
   { id: 'heroes', type: 'movie', q: 'superheroes OR superhero OR superheroe', title: 'Superhéroes' },
-  { id: 'mexicanas', type: 'movie', q: 'mexico OR mexicana OR mexicano', title: 'Cine mexicano' },
-  { id: 'coreanas', type: 'movie', q: 'corea OR korea OR coreana OR korean', title: 'Cine coreano' },
+  { id: 'mexicanas', type: 'movie', q: '(mexico OR mexicana OR mexicano) AND (espanol OR spanish)', title: 'Cine mexicano' },
+  { id: 'coreanas', type: 'movie', q: '(corea OR korea) AND (coreano OR korean)', title: 'Cine coreano' },
   { id: 'zombis', type: 'movie', q: 'zombi OR zombie OR zombies OR zombis', title: 'Zombis' },
   { id: 'western', type: 'movie', q: 'western', title: 'Vaqueros del oeste' },
   { id: 'musicales', type: 'movie', q: 'musical', title: 'Musicales' },
   { id: 'infantiles', type: 'movie', q: 'infantil OR children OR family OR familiar', title: 'Para los más chicos' },
   { id: 'misterio', type: 'movie', q: 'misterio OR mystery', live: true, title: 'Misterios por resolver' },
-  { id: 'japonesas', type: 'movie', q: 'japon OR japan OR japonesa OR japanese', title: 'Cine japonés' },
+  { id: 'japonesas', type: 'movie', q: '(japon OR japan) AND (japones OR japanese)', title: 'Cine japonés' },
   { id: 's-comedia', type: 'series', q: 'comedia OR comedy', title: 'Series de comedia' },
   { id: 's-crimen', type: 'series', q: 'crimen OR crime OR policiaco OR policial', live: true, title: 'Series policiales' },
   { id: 's-drama', type: 'series', q: 'drama', live: true, title: 'Series dramáticas' },
-  { id: 's-doramas', type: 'series', q: 'corea OR korea OR coreana OR korean', title: 'Doramas' },
-  { id: 's-turcas', type: 'series', q: 'turquia OR turkey OR turca OR turkish', title: 'Series turcas' },
+  { id: 's-doramas', type: 'series', q: '(corea OR korea) AND (coreano OR korean)', title: 'Doramas' },
+  { id: 's-turcas', type: 'series', q: '(turquia OR turkey) AND (turco OR turkish)', title: 'Series turcas' },
   { id: 's-misterio', type: 'series', q: 'misterio OR mystery', live: true, title: 'Series de misterio' },
   { id: 's-animadas', type: 'series', q: 'animacion OR animated OR animation', title: 'Series animadas' },
   { id: 's-scifi', type: 'series', q: '"ciencia ficcion" OR "science fiction" OR fantasia OR fantasy', title: 'Series de ciencia ficción' },
   { id: 's-documentales', type: 'series', q: 'documental OR documentary', title: 'Series documentales' },
   { id: 's-accion', type: 'series', q: 'accion OR action OR aventura OR adventure', live: true, title: 'Series de acción y aventura' },
   { id: 's-infantiles', type: 'series', q: 'infantil OR children OR family OR familiar', title: 'Series para niños' },
-  { id: 's-mexicanas', type: 'series', q: 'mexico OR mexicana OR mexicano', title: 'Series mexicanas' },
-  { id: 's-espanolas', type: 'series', q: 'espana OR spain OR espanola OR spanish', title: 'Series españolas' },
+  { id: 's-mexicanas', type: 'series', q: '(mexico OR mexicana OR mexicano) AND (espanol OR spanish)', title: 'Series mexicanas' },
+  { id: 's-espanolas', type: 'series', q: '(espana OR spain) AND (espanol OR spanish)', title: 'Series españolas' },
 ];
-const XMAS = { id: 'navidad', type: '', q: 'navidad OR christmas OR navidena OR navideno', names: true, title: 'Especial de Navidad' };
+const XMAS = { id: 'navidad', type: '', q: 'navidad OR christmas OR navidena OR navideno OR grinch OR noel', cols: 'names', title: 'Especial de Navidad' };
 
 // Fecha de Chile (el día cambia a medianoche de Chile, no de UTC)
 export function chileDay(now = Date.now()) {
@@ -126,7 +128,7 @@ function themesOf(day) {
 // 1 consulta a search_fts por índice FTS + rowid (= popularidad), ≤ 60 filas
 const ANIM = 'animacion OR animated OR animation OR anime';
 async function themeItems(c, t, day) {
-  const cols = t.names ? '{names tags}' : 'tags';
+  const cols = t.cols || 'tags'; // Navidad: solo por el nombre (por etiqueta traía películas que solo pasan en Navidad)
   const match = `${cols} : (${t.q})` + (t.live ? ` NOT tags : (${ANIM})` : '');
   const sql = `SELECT type, id, title, year, poster FROM search_fts WHERE search_fts MATCH ?${t.type ? ' AND type = ?' : ''} ORDER BY rowid DESC LIMIT ${POOL}`;
   const stmt = c.db.prepare(sql);
@@ -146,7 +148,7 @@ async function themeItems(c, t, day) {
 // Filas por tema de hoy (sin filtrar por «se puede ver»: eso lo hace /v1/home como con todas, REGLA 2). Guardadas
 // 1 día para todos; con más títulos que los que se muestran (el filtro de reproducible saca algunos)
 export async function dailyRows(c, day = chileDay()) {
-  return c.cache.swr(`daily:${day}`, 26 * 3600 * 1000, async () => {
+  return c.cache.swr(`${DAILY_KEY}${day}`, 26 * 3600 * 1000, async () => {
     const rows = [];
     for (const t of themesOf(day)) {
       const items = await themeItems(c, t, day);
