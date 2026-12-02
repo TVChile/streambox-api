@@ -16,6 +16,7 @@
 // de uno que sí, 1 lectura por índice y 1 subpetición de 1 byte. Escrituras solo al administrar (asignar o quitar un video: 1-4 filas).
 import { addTitles, cinemetaPage, getDetails } from './catalog.js';
 import { search } from './search.js';
+import { normalize } from './text.js';
 import { videoapiSearch } from './videoapi.js';
 import { describe } from './streams.js';
 import { isIptv, lightCheck } from './health.js';
@@ -434,6 +435,11 @@ const actions = {
     const results = [...idx, ...va.map(({ trusted, ...i }) => i), ...cm]
       .filter((r) => r?.id && r.type === type && !seen.has(r.id) && seen.add(r.id))
       .map((r) => ({ id: r.id, type: r.type, title: r.title || r.name, year: r.year || null, poster: r.poster || null }));
+    // Lo que más se parece a lo escrito, primero (nombre igual → empieza igual → tiene todas las palabras); si no, el orden de arriba
+    const nq = normalize(q);
+    const words = nq.split(' ').filter(Boolean);
+    const rank = (r) => { const n = normalize(r.title || ''); return n === nq ? 0 : n.startsWith(nq) ? 1 : words.every((w) => n.split(' ').includes(w)) ? 2 : 3; };
+    results.sort((a, b) => rank(a) - rank(b));
     return { results: results.slice(0, 12) };
   },
 

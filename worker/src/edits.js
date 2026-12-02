@@ -81,7 +81,8 @@ async function tmdbChoices(c, type, id) {
     tmdb = (type === 'series' ? found?.tv_results : found?.movie_results)?.[0]?.id || 0;
   }
   if (!tmdb) return empty;
-  const img = await tmdbGet(c, `/${kind}/${tmdb}/images`, { include_image_language: 'es,en,null' });
+  // Las novelas de videoapi.la (turcas, indias…) suelen tener sus imágenes solo en su idioma: ahí, todas
+  const img = await tmdbGet(c, `/${kind}/${tmdb}/images`, va ? {} : { include_image_language: 'es,en,null' });
   const rank = (l) => (l === 'es' ? 0 : l === 'en' ? 1 : 2);
   const pick = (list, n) => (list || []).filter((x) => x.file_path)
     .sort((a, b) => rank(a.iso_639_1) - rank(b.iso_639_1) || (b.vote_average || 0) - (a.vote_average || 0)).slice(0, n);
