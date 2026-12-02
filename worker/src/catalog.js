@@ -113,7 +113,7 @@ export async function getCatalogPage(c, catalogId, page = 1) {
 // Inicio: primera página de cada catálogo (Cinemeta: dos). Se guarda entera para leer D1 una sola vez. Con hasta 6 veces
 // los títulos que se muestran (02-12): /v1/home saca lo que no se puede ver y muestra cada día otra mezcla (daily.js)
 export async function getHome(c, limit = 20) {
-  return c.cache.swr(`home4:${limit}`, c.cfg.catalogTtl, async () => {
+  return c.cache.swr(`home5:${limit}`, c.cfg.catalogTtl, async () => {
     const list = await catalogList(c);
     const rows = await Promise.all(
       list.map(async (cat) => {

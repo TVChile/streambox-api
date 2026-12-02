@@ -39,7 +39,7 @@ export async function warmStep(c, state, perRun = PER_RUN) {
   if (Date.now() - st.homeAt > 6 * 3600 * 1000) {
     // 02-12: también las filas del tema del día (daily.js), que ya están guardadas (0 lecturas extra si no hay)
     const [home, day] = await Promise.all([
-      c.cache.get('home4:20').then((e) => e?.value || []).catch(() => []),
+      c.cache.get('home5:20').then((e) => e?.value || []).catch(() => []),
       c.cache.get(`${DAILY_KEY}${chileDay()}`).then((e) => e?.value || []).catch(() => []),
     ]);
     home.push(...day);

@@ -10,14 +10,14 @@
 // 3) Filas largas: 30 títulos (Cinemeta con 2 páginas); una fila con menos de 12 no se muestra. Las de siempre muestran
 //    cada día otra mezcla (los más populares con más chance) y el orden de las filas cambia cada día.
 //
-// Consumo: las filas del día se arman UNA vez al día para todos (kv `daily3:<fecha>`: 16 consultas a search_fts unidas a
+// Consumo: las filas del día se arman UNA vez al día para todos (kv `daily4:<fecha>`: 16 consultas a search_fts unidas a
 // titles, ≤ 90 filas cada una, salvo «Nuevos lanzamientos», que recorre por popularidad hasta juntar 90; 1 escritura);
 // 0 subpeticiones (Cinemeta: 4 páginas más, guardadas como todas, al renovar las filas cada 30 min). Mezclar es cálculo
 // en memoria. El inicio sigue con huella (ETag): cambia una vez al día, el resto del día la app recibe 304.
 import { cleanTitle } from './text.js';
 
 // Clave de lo guardado por día (subir el número si cambian los temas: si no, se ve lo de antes hasta mañana)
-export const DAILY_KEY = 'daily3:';
+export const DAILY_KEY = 'daily4:';
 const POOL = 90; // candidatos por fila del día
 export const MIN_ROW = 12; // una fila con menos no se muestra (Netflix no muestra filas de 3 títulos)
 
@@ -136,7 +136,10 @@ function toItems(results) {
     .filter((r) => /^tt\d+$/.test(r.id) && r.poster)
     .map((r) => {
       const clean = cleanTitle(r.title);
-      return { id: r.id, type: r.type, title: clean.title, year: r.year || clean.year || null, poster: r.poster };
+      // Nombres sucios de algunas fuentes («Y tu mamá también (Es) ( ) (H264) (LatinoStreams)»): sin paréntesis que no
+      // sean el año
+      const title = clean.title.replace(/\s*[([][^)\]]*[)\]]/g, (m) => (/^\s*[([]\d{4}[)\]]$/.test(m) ? m : '')).replace(/\s+/g, ' ').trim() || clean.title;
+      return { id: r.id, type: r.type, title, year: r.year || clean.year || null, poster: r.poster };
     });
 }
 async function themeItems(c, t, day) {

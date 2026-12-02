@@ -135,7 +135,7 @@ export async function relatedFor(c, type, id, genres = []) {
 
 // Último recurso: del mismo tipo, de las filas del inicio (1 lectura de kv)
 async function fromHome(c, type, id) {
-  const home = (await c.cache.get('home4:20').catch(() => null))?.value || [];
+  const home = (await c.cache.get('home5:20').catch(() => null))?.value || [];
   const seen = new Set([id]);
   const out = [];
   for (const r of home) for (const i of r.items || []) {
