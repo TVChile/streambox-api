@@ -203,6 +203,14 @@ object Nuve {
                 }
                 if (code == 401 || code == 403) throw Rejected("Nuve+ rechazó la cuenta (HTTP $code)")
                 if (code != 200 && code != 206) throw NotFound("Nuve+: el enlace no responde (HTTP $code)")
+                // 02-12 (WALL·E en el celular mostró «Acceso gratuito en pausa»): el aviso lo entrega el propio servidor de
+                // Nuve+ (plus.nuvehub.app, 131 KB) sin redirigir a su CDN de videos. Un video de Nuve+ siempre sale de
+                // su CDN; y una película nunca pesa menos de 20 MB
+                if (URL(url).host.endsWith("nuvehub.app", true)) throw Rejected("Nuve+: acceso gratuito en pausa (aviso en vez del video)")
+                val total = c.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+                val ct = c.contentType ?: ""
+                if (total != null && total in 1 until 20_000_000L && !ct.contains("mpegurl", true) && !url.contains(".m3u8"))
+                    throw Rejected("Nuve+: el enlace es un aviso, no una película (${total / 1024} KB)")
                 return url // sin redirección: el video está ahí mismo
             } finally {
                 c.disconnect()
