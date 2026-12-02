@@ -267,9 +267,25 @@ object Telegram {
                 j.put("leidoHasta", readPos).put("leidoMb", readTotal / 1_000_000)
                     .put("ultimaLecturaHaceMs", if (lastReadAt > 0) System.currentTimeMillis() - lastReadAt else -1)
                 playerInfo?.let { j.put("reproductor", it) }
+                // Encabezado del archivo (donde van las pistas) y el comienzo de la última parte, en hexadecimal, para revisarlos
+                f?.let { fi ->
+                    fun hex(id: Int, from: Long, n: Int): String? = runCatching {
+                        val path = local[id]?.path?.takeIf { it.isNotEmpty() } ?: return null
+                        RandomAccessFile(path, "r").use { r ->
+                            if (r.length() <= from) return null
+                            val b = ByteArray(min(n.toLong(), r.length() - from).toInt()); r.seek(from); r.readFully(b)
+                            b.joinToString("") { "%02x".format(it) }
+                        }
+                    }.getOrNull()
+                    hex(fi.parts[0].fileId, 0, 3000)?.let { j.put("inicioHex", it) }
+                    if (fi.parts.size > 1) {
+                        val last = fi.parts.last()
+                        hex(last.fileId, (last.size - 30331).coerceAtLeast(0), 96)?.let { j.put("colaHex", it) }
+                    }
+                }
                 j.put("libreMb", File(app.cacheDir, "tdfiles").let { d -> d.mkdirs(); d.usableSpace / 1_000_000 })
                 // Lo último del registro de TDLib (avisos y errores)
-                runCatching { File(app.filesDir, "tdlib.log").readLines().takeLast(25).map { it.take(220) } }.getOrNull()
+                runCatching { File(app.filesDir, "tdlib.log").readLines().takeLast(12).map { it.take(200) } }.getOrNull()
                     ?.let { j.put("tdlib", org.json.JSONArray(it)) }
                 kotlinx.coroutines.runBlocking { dev.tvchile.app.tv.Api.ensureConfig(app) }
                 val base = dev.tvchile.app.tv.Api.base().trimEnd('/')

@@ -206,6 +206,7 @@ class PlayerActivity : ComponentActivity() {
     private var source: String? = null
     private var sourceShown = true
     private var position = 0L
+    private var tgNoCues = false // Telegram: plan B sin el índice del final del MKV (02-12)
     private var reconnects = 0
     @Volatile private var megaFresh = false
     private val megaRetries = ArrayDeque<Long>()
@@ -890,6 +891,7 @@ class PlayerActivity : ComponentActivity() {
         ui.post { showStatus(dbg("Conectando con Telegram…")) }
         return try {
             Telegram.newPlay()
+            tgNoCues = false // otro video: se parte con el índice (lo normal)
             val f = Telegram.open(this, t, req.optString("api"), req.optString("key"))
             Telegram.note("ubicado: ${f.parts.size} parte(s), ${f.size / 1_000_000} MB")
             Link("tg://${f.chat}/${f.msg}", false, emptyMap(), UA, telegram = f)
@@ -1217,7 +1219,10 @@ class PlayerActivity : ComponentActivity() {
             // 1.9.182: el motor solo despierta cuando tiene algo que hacer (antes cada ~10 ms, aunque no hubiera nada)
             .experimentalSetDynamicSchedulingEnabled(true)
             // HLS (videoapi.la y otros): cada trozo por 6 conexiones a la vez y los 3 siguientes por adelantado
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(
+            // 02-12 (Telegram, «Mi pobre angelito»): plan B sin leer el índice del final del MKV (ver tgNoCues)
+            .setMediaSourceFactory((if (l.telegram != null && tgNoCues) DefaultMediaSourceFactory(this,
+                androidx.media3.extractor.DefaultExtractorsFactory().setMatroskaExtractorFlags(androidx.media3.extractor.mkv.MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES))
+                else DefaultMediaSourceFactory(this)).setDataSourceFactory(
                 when {
                     torrent != null -> DataSource.Factory { Torrent.DataSource(torrent) }
                     l.telegram != null -> DataSource.Factory { Telegram.DataSource(l.telegram) }
@@ -1270,6 +1275,17 @@ class PlayerActivity : ComponentActivity() {
         // reproductor juntaba ~1,5 s de video). Mientras termina de juntar, la imagen queda quieta con la carga encima
         if (!req.optBoolean("live")) p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { if (player === p) revealFrame() } })
         // Telegram que no muestra imagen en 20 s: se manda el reporte (qué se pidió y qué bajó Telegram)
+        // 02-12 (2.º reporte de «Mi pobre angelito»): el reproductor leyó 198 MB y nunca reconoció pistas ni duración: se
+        // queda esperando el índice del final del MKV. Plan B: si a los 10 s no se preparó (sin duración), se vuelve a
+        // abrir el mismo video sin leer ese índice (MatroskaExtractor.FLAG_DISABLE_SEEK_FOR_CUES): parte igual; adelantar
+        // lejos se vuelve más lento. Lo ya bajado de Telegram se reusa (no se borra)
+        if (l.telegram != null && !tgNoCues) ui.postDelayed({
+            if (player === p && link === l && p.duration == C.TIME_UNSET && p.currentTracks.groups.isEmpty()) {
+                Telegram.note("10 s sin prepararse: se abre sin el índice del final")
+                tgNoCues = true
+                play(l)
+            }
+        }, 10_000)
         l.telegram?.let { tf ->
             var tgFramed = false
             p.addListener(object : Player.Listener {
@@ -1288,7 +1304,7 @@ class PlayerActivity : ComponentActivity() {
                             tracks.put("${fm.sampleMimeType} ${fm.codecs ?: ""} ${fm.width}x${fm.height} ${fm.bitrate / 1000}kb ${fm.language ?: ""}" +
                                 (if (g.isTrackSelected(i)) " [elegida]" else "") + (if (!g.isTrackSupported(i)) " [NO soportada]" else ""))
                         }
-                        info.put("pistas", tracks)
+                        info.put("pistas", tracks).put("sinIndice", tgNoCues)
                     }.getOrNull()
                     Telegram.report(this, "sin imagen a los 20 s (estado ${p.playbackState})", tf)
                 }
