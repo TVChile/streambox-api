@@ -70,12 +70,14 @@ try {
 await snapshotHome(vars.API_BASE, vars.API_KEY, '.web-dist').catch((err) => console.warn('[inicio] sin copia:', err.message));
 // Índice de anime IMDb → AnimeAV1 (scripts/anime-index.mjs, 02-12): lo lee la API (animeav1.js). Si falla, se publica
 // el de la vuelta anterior (guardado en .anime-copias/out)
-try {
+// Si AnimeAV1 está apagada en wrangler.toml (ANIMEAV1_ENABLED = "0"), no se le pide nada a su sitio
+const animeOn = !/^ANIMEAV1_ENABLED\s*=\s*"0"/m.test(readFileSync('wrangler.toml', 'utf8'));
+if (animeOn) try {
   await buildAnimeIndex('.anime-copias/out');
 } catch (err) {
   console.warn('[anime] índice no actualizado:', err.message);
 }
-if (existsSync('.anime-copias/out/anime')) cpSync('.anime-copias/out/anime', '.web-dist/anime', { recursive: true });
+if (animeOn && existsSync('.anime-copias/out/anime')) cpSync('.anime-copias/out/anime', '.web-dist/anime', { recursive: true });
 // Caché larga para los archivos del motor con versión en el nombre (cambian de nombre si cambian)
 // La guía (EPG) se refresca al publicar: caché corta (1 h) y CORS abierto para que la app/web la lean.
 writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/subir/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n/home/*\n  Cache-Control: public, max-age=3600\n/home/p/*.webp\n  Cache-Control: public, max-age=604800\n/anime/*\n  Cache-Control: public, max-age=3600\n');

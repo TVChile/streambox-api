@@ -137,7 +137,9 @@ MUBIPLEX_ENABLED = "1"
 # FuegoCine (fuegocine.js, 02-12): películas latinas 1080p por Videro (HLS directo, sin cuenta). "0" la apaga
 FUEGOCINE_ENABLED = "1"
 # AnimeAV1 (animeav1.js, 02-12): anime en latino (DUB) y japonés con subtítulos en español (SUB), HLS directo. "0" la apaga
-ANIMEAV1_ENABLED = "1"
+# APAGADA el 02-12: su servidor de video (player.zilla-networks.com) responde 403 (protección de Cloudflare) a los trozos
+# de video pedidos por la app, también desde la casa del usuario: solo su reproductor en un navegador los recibe
+ANIMEAV1_ENABLED = "0"
 LAMOVIE_URL = "https://lamovie.org"
 GNULA_URL = "https://ww3.gnulahd.nu"
 # Catálogo de Nuve+ guardado en D1 (17-11, pedido del usuario: «descarga el catálogo de Nuve y guárdalo en D1»):
