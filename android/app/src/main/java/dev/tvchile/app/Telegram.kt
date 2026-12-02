@@ -62,6 +62,9 @@ object Telegram {
      *  (mensajes seguidos, 1.9.313): se leen como si fueran un solo archivo, una detrás de otra. */
     class FileInfo(val chat: Long, val msg: Long, val parts: List<Part>, val mime: String, val name: String) {
         val size: Long = parts.sumOf { it.size }
+        // MKV con la lista de pistas al final (MkvTracksFix): lo que se muestra distinto al leer; se calcula una vez
+        @Volatile var patches: List<MkvTracksFix.Patch> = emptyList()
+        @Volatile var fixTried = false
     }
 
     @Volatile private var client: TdlClient? = null
@@ -376,6 +379,7 @@ object Telegram {
             if (f.size > 0 && pos > f.size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
             remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else f.size - pos
             avail = 0; part = -1
+            if (!f.fixTried) fixMkv()
             if (remaining > 0) follow()
             transferStarted(dataSpec)
             return remaining
@@ -393,6 +397,7 @@ object Telegram {
             file.seek(inPart)
             val got = file.read(buffer, offset, n)
             if (got <= 0) { avail = 0; return 0 }
+            if (f.patches.isNotEmpty()) MkvTracksFix.apply(f.patches, pos, buffer, offset, got)
             pos += got; remaining -= got; avail -= got
             readPos = pos; readTotal += got; lastReadAt = System.currentTimeMillis()
             bytesTransferred(got)
@@ -422,6 +427,43 @@ object Telegram {
                 }
                 synchronized(lock) { lock.wait(150) }
             }
+        }
+
+        // 02-12: MKV con la lista de pistas al final (reporte de «Mi pobre angelito»). Una vez por video: se lee el
+        // comienzo (64 KB) y, si hace falta, la lista del final (~2 KB) y se arma lo que se mostrará distinto
+        private fun fixMkv() = synchronized(f) {
+            if (f.fixTried) return@synchronized
+            f.fixTried = true
+            val patches = runCatching {
+                val head = readAbs(0, minOf(65_536L, f.size).toInt()) ?: return@runCatching null
+                MkvTracksFix.plan(head, f.size) { at, n -> readAbs(at, n) }
+            }.onFailure { note("revisar MKV falló: ${it.message?.take(60)}") }.getOrNull()
+            if (patches != null) { f.patches = patches; note("MKV con las pistas al final: se ponen al comienzo") }
+            part = -1 // lo que se pidió bajar para revisar no es lo que sigue: follow() vuelve a pedir
+        }
+
+        // Bytes del video entero en [at, at+n) (pueden cruzar partes): los pide a Telegram y espera que lleguen
+        private fun readAbs(at: Long, n: Int): ByteArray? {
+            val out = ByteArray(n)
+            var done = 0
+            while (done < n) {
+                val abs = at + done
+                val i = partAt(abs)
+                val p = f.parts[i]
+                val inPart = abs - starts[i]
+                val take = minOf((n - done).toLong(), p.size - inPart).toInt()
+                if (take <= 0) return null
+                download(p.fileId, inPart)
+                val until = System.currentTimeMillis() + DATA_WAIT_MS
+                while (prefix(p.fileId, inPart) < take) {
+                    if (System.currentTimeMillis() > until) return null
+                    synchronized(lock) { lock.wait(150) }
+                }
+                val path = local[p.fileId]?.path?.takeIf { it.isNotEmpty() } ?: return null
+                RandomAccessFile(path, "r").use { r -> r.seek(inPart); r.readFully(out, done, take) }
+                done += take
+            }
+            return out
         }
 
         private fun fileAt(id: Int): RandomAccessFile? {
