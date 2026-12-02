@@ -889,7 +889,9 @@ class PlayerActivity : ComponentActivity() {
         extractFailed = false
         ui.post { showStatus(dbg("Conectando con Telegram…")) }
         return try {
+            Telegram.newPlay()
             val f = Telegram.open(this, t, req.optString("api"), req.optString("key"))
+            Telegram.note("ubicado: ${f.parts.size} parte(s), ${f.size / 1_000_000} MB")
             Link("tg://${f.chat}/${f.msg}", false, emptyMap(), UA, telegram = f)
         } catch (x: Telegram.NotFound) {
             playErrors.add("Telegram: ${x.message?.take(80)}"); null
@@ -1267,6 +1269,15 @@ class PlayerActivity : ComponentActivity() {
         // en películas y series el fondo de carga se va apenas el video tiene su PRIMERA imagen (antes, recién cuando el
         // reproductor juntaba ~1,5 s de video). Mientras termina de juntar, la imagen queda quieta con la carga encima
         if (!req.optBoolean("live")) p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { if (player === p) revealFrame() } })
+        // Telegram que no muestra imagen en 20 s: se manda el reporte (qué se pidió y qué bajó Telegram)
+        l.telegram?.let { tf ->
+            var tgFramed = false
+            p.addListener(object : Player.Listener {
+                override fun onRenderedFirstFrame() { tgFramed = true }
+                override fun onPlayerError(error: PlaybackException) { Telegram.note("error ${error.errorCodeName}: ${error.cause?.message?.take(80)}") }
+            })
+            ui.postDelayed({ if (player === p && !tgFramed) Telegram.report(this, "sin imagen a los 20 s (estado ${p.playbackState})", tf) }, 20_000)
+        }
         // Protección (1.9.185): si con túnel el video suena pero no muestra imagen en 5 s, se sigue sin túnel
         if (dev.tvchile.app.tv.Tunnel.active(p)) p.addListener(object : Player.Listener {
             var framed = false

@@ -99,7 +99,11 @@ object Telegram {
         lastError = null
         val c = TdlClient.create()
         client = c
-        scope.launch { runCatching { c.setLogVerbosityLevel(1) } }
+        // Registro propio de TDLib en un archivo chico (avisos y errores): va en el reporte de un video que no parte
+        scope.launch {
+            runCatching { c.setLogStream(dev.g000sha256.tdl.dto.LogStreamFile(File(app.filesDir, "tdlib.log").absolutePath, 1_000_000L, false)) }
+            runCatching { c.setLogVerbosityLevel(2) }
+        }
         scope.launch { c.authorizationStateUpdates.collect { onState(c, it.authorizationState) } }
         scope.launch {
             c.fileUpdates.collect { u ->
@@ -222,9 +226,62 @@ object Telegram {
         }
     }
 
+    // ---- Reporte de un video de Telegram que no parte (02-12, el usuario: «Mi pobre angelito de Telegram no abre») ----
+    // Lo que se le pidió a Telegram (abrir, bajar desde, esperas) con la hora, y el estado de cada parte: se manda a
+    // /v1/diag?src=pegada (se lee en /v1/diag?list=1 → stalls). Como mucho 1 por video. Consumo: 1 petición por caso
+    private val trail = ArrayDeque<String>()
+    private var trailStart = 0L
+    @Volatile private var reported = false
+    fun note(s: String) = synchronized(trail) {
+        val now = System.currentTimeMillis()
+        if (trail.isEmpty()) trailStart = now
+        trail.addLast("${now - trailStart}ms $s")
+        while (trail.size > 40) trail.removeFirst()
+    }
+    /** Nuevo video: se empieza el registro de cero. */
+    fun newPlay() { synchronized(trail) { trail.clear() }; reported = false }
+
+    fun report(ctx: Context, why: String, f: FileInfo?) {
+        if (reported) return
+        reported = true
+        val app = ctx.applicationContext
+        Thread({
+            runCatching {
+                val j = JSONObject().put("src", "telegram").put("why", why).put("ready", ready).put("error", lastError ?: "")
+                f?.let { fi ->
+                    j.put("name", fi.name).put("mime", fi.mime).put("msg", fi.msg)
+                    j.put("parts", org.json.JSONArray(fi.parts.map { p ->
+                        val l = local[p.fileId]
+                        JSONObject().put("id", p.fileId).put("size", p.size).put("path", !l?.path.isNullOrEmpty())
+                            .put("puede", l?.canBeDownloaded).put("bajando", l?.isDownloadingActive).put("completo", l?.isDownloadingCompleted)
+                            .put("desde", l?.downloadOffset).put("seguido", l?.downloadedPrefixSize).put("bajado", l?.downloadedSize)
+                    }))
+                }
+                j.put("pasos", org.json.JSONArray(synchronized(trail) { trail.toList() }))
+                j.put("libreMb", File(app.cacheDir, "tdfiles").let { d -> d.mkdirs(); d.usableSpace / 1_000_000 })
+                // Lo último del registro de TDLib (avisos y errores)
+                runCatching { File(app.filesDir, "tdlib.log").readLines().takeLast(25).map { it.take(220) } }.getOrNull()
+                    ?.let { j.put("tdlib", org.json.JSONArray(it)) }
+                kotlinx.coroutines.runBlocking { dev.tvchile.app.tv.Api.ensureConfig(app) }
+                val base = dev.tvchile.app.tv.Api.base().trimEnd('/')
+                if (base.isEmpty()) return@runCatching
+                val u = "$base/v1/diag?src=pegada&key=" + Uri.encode(dev.tvchile.app.tv.Api.key()) + "&v=" + Uri.encode(BuildConfig.VERSION_NAME) +
+                    "&msg=" + Uri.encode("telegram: $why · ${f?.name ?: ""}")
+                val c = URL(u).openConnection() as HttpURLConnection
+                c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 8000; c.readTimeout = 8000
+                c.setRequestProperty("Content-Type", "application/json")
+                val body = JSONObject().put("events", org.json.JSONArray().put(j))
+                    .put("device", "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}")
+                c.outputStream.use { it.write(body.toString().toByteArray()) }
+                try { c.responseCode } finally { c.disconnect() }
+            }
+        }, "telegram-reporte").apply { isDaemon = true }.start()
+    }
+
     /** Pide a Telegram que baje desde [offset] (hasta el final). Si ya bajaba en otro punto, se mueve ahí. */
     private fun download(fileId: Int, offset: Long) {
         val c = client ?: throw Exception("Telegram se cerró")
+        note("bajar parte=$fileId desde=$offset")
         current.add(fileId)
         runBlocking(Dispatchers.IO) { c.downloadFile(fileId, 32, offset, 0, false).ok() }.let { local[fileId] = it.local }
     }
@@ -286,6 +343,7 @@ object Telegram {
             uri = dataSpec.uri
             transferInitializing(dataSpec)
             pos = dataSpec.position
+            note("abrir pos=$pos largo=${dataSpec.length}")
             if (f.size > 0 && pos > f.size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
             remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else f.size - pos
             avail = 0; part = -1
@@ -321,7 +379,11 @@ object Telegram {
                 avail = try { prefix(id, inPart) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
                 if (avail > 0) return
                 val now = System.currentTimeMillis()
-                if (now > until) throw DataSourceException(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+                if (now > until) {
+                    note("sin datos 30 s parte=$id en=$inPart")
+                    if (::app.isInitialized) report(app, "sin datos en 30 s", f)
+                    throw DataSourceException(PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+                }
                 // Si TDLib dejó de bajar (o baja otro punto), se le vuelve a pedir este
                 val l = local[id]
                 if (now - asked > 3000 && (l == null || !l.isDownloadingActive || l.downloadOffset > inPart)) {
