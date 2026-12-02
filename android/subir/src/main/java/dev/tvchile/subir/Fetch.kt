@@ -1,15 +1,17 @@
 package dev.tvchile.subir
 
 import android.net.Uri
+import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.swig.error_code
 import org.libtorrent4j.swig.settings_pack
-import org.libtorrent4j.swig.torrent_flags_t
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -248,7 +250,6 @@ object Fetch {
         bool(settings_pack.bool_types.enable_incoming_tcp, true)
         bool(settings_pack.bool_types.enable_outgoing_tcp, true)
         int(settings_pack.int_types.max_peerlist_size, 4000)
-        int(settings_pack.int_types.unchoke_interval, 15)
         // Encontrar gente rápido y pedirle mucho (igual que la app de TV)
         bool(settings_pack.bool_types.enable_dht, true)
         bool(settings_pack.bool_types.announce_to_all_trackers, true)
@@ -342,15 +343,56 @@ object Fetch {
             dir.mkdirs()
             val sm = session(dht)
             try {
-                val ti: TorrentInfo = if (link.startsWith("magnet:", true)) {
-                    val m = link + TRACKERS.joinToString("") { "&tr=" + Uri.encode(it) }
-                    val bytes = sm.fetchMagnet(m, 600, dir) ?: throw IOException("no se encontró el torrent (nadie lo comparte o el enlace está mal)")
-                    TorrentInfo.bdecode(bytes)
-                } else {
-                    val c = open(link, null)
-                    val bytes = try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
-                    if (bytes.size > 20_000_000) throw IOException("el archivo .torrent es demasiado grande")
-                    TorrentInfo(bytes)
+                // 1.4 (el usuario: «desde la 1.3 se queda todo el tiempo buscando torrent»). Antes la ficha del torrent
+                // (qué archivos trae) se pedía con fetchMagnet: esperaba callado hasta 10 min, después SACABA el torrent de la
+                // sesión (perdiendo a la gente ya encontrada) y lo volvía a agregar, y en cada reintento empezaba de cero.
+                // Ahora se agrega una sola vez y la ficha llega en el mismo torrent (como la app de TV, Torrent.kt.add);
+                // mientras tanto se ve cuánta gente y cuántos nodos de la red hay. La ficha se guarda en la carpeta del
+                // trabajo (meta.torrent): un reintento no la vuelve a buscar
+                val meta = File(dir, "meta.torrent")
+                var saved: TorrentInfo? = runCatching { if (meta.length() > 64) TorrentInfo(meta.readBytes()) else null }.getOrNull()
+                val magnet = if (link.startsWith("magnet:", true)) link else {
+                    if (saved == null) {
+                        val c = open(link, null)
+                        val bytes = try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
+                        if (bytes.size > 20_000_000) throw IOException("el archivo .torrent es demasiado grande")
+                        saved = TorrentInfo(bytes)
+                        runCatching { meta.writeBytes(bytes) }
+                    }
+                    "magnet:?xt=urn:btih:" + saved!!.infoHash().toHex()
+                }
+                val p = AddTorrentParams.parseMagnetUri(magnet + TRACKERS.joinToString("") { "&tr=" + Uri.encode(it) })
+                saved?.let { runCatching { p.setTorrentInfo(it) } }
+                p.setSavePath(dir.absolutePath)
+                p.setFlags(p.getFlags()
+                    .and_(TorrentFlags.AUTO_MANAGED.inv())
+                    .and_(TorrentFlags.PAUSED.inv())
+                    .and_(TorrentFlags.SEQUENTIAL_DOWNLOAD.inv()))
+                p.setMaxUploads(0) // nadie desbloqueado en este torrent (además de lo de la sesión): no se comparte
+                val ec = error_code()
+                val h = TorrentHandle(sm.swig().add_torrent(p.swig(), ec))
+                if (ec.value() != 0 || !h.isValid) throw IOException("no se pudo empezar el torrent: ${ec.message()}")
+                TRACKERS.forEach { t -> runCatching { h.addTracker(AnnounceEntry(t)) } }
+                val t0 = System.currentTimeMillis()
+                var lastAsk = t0
+                while (!h.status().hasMetadata()) {
+                    if (stopped) return
+                    val now = System.currentTimeMillis()
+                    val secs = (now - t0) / 1000
+                    if (secs > 15 * 60) throw IOException("no se encontró el torrent en 15 minutos (nadie lo comparte, el enlace está mal o la red bloquea los torrents)")
+                    if (now - lastAsk > 60_000) { lastAsk = now; runCatching { h.forceReannounce() }; runCatching { h.forceDHTAnnounce() } }
+                    val st = h.status()
+                    status = "Buscando el torrent… ${secs / 60}:${(secs % 60).toString().padStart(2, '0')} · ${st.numPeers()} personas · " +
+                        "${runCatching { sm.dhtNodes() }.getOrDefault(0)} nodos de la red" +
+                        (if (secs > 120) ". Si estás con datos móviles, tu compañía puede estar bloqueando los torrents: prueba con wifi" else "")
+                    Thread.sleep(1000)
+                }
+                val ti = saved ?: h.torrentFile() ?: throw IOException("el torrent no trajo su ficha")
+                if (saved == null) runCatching {
+                    val atp = org.libtorrent4j.swig.add_torrent_params()
+                    atp.set_ti(ti.swig())
+                    val bytes = org.libtorrent4j.Vectors.byte_vector2bytes(org.libtorrent4j.swig.libtorrent.write_torrent_file_buf_ex(atp))
+                    if (bytes.size > 64) { val tmp = File(meta.path + ".tmp"); tmp.writeBytes(bytes); tmp.renameTo(meta) }
                 }
                 if (stopped) return
                 val fs = ti.files()
@@ -365,9 +407,7 @@ object Fetch {
                 val need = size + (if (size > UploadJob.PART) UploadJob.PART else 0) + 150_000_000L
                 if (free < need) throw IOException("Falta espacio en el teléfono: el video pesa ${gb(size)} y hacen falta ${gb(need)} libres (hay ${gb(free)}).")
                 val prio = Array(fs.numFiles()) { if (it == idx) Priority.DEFAULT else Priority.IGNORE }
-                sm.download(ti, dir, null, prio, null, torrent_flags_t())
-                val h = sm.find(ti.infoHash()) ?: throw IOException("no se pudo empezar el torrent")
-                TRACKERS.forEach { t -> runCatching { h.addTracker(AnnounceEntry(t)) } }
+                h.prioritizeFiles(prio)
                 handle = h
                 file = f
                 applyFocus()
