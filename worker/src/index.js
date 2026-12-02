@@ -22,7 +22,7 @@ import { peerflixStatus } from './peerflix.js';
 import { moviedaysAdmin, moviedaysStatus } from './moviedays.js';
 import { mubiplexStatus } from './mubiplex.js';
 import { fuegocineStatus, fuegocineStep, fuegocineDue } from './fuegocine.js';
-import { animeav1Status, animeav1Step, animeav1Due } from './animeav1.js';
+import { animeav1Status, animeav1Step, animeav1Due, animeav1Probe } from './animeav1.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
@@ -189,6 +189,10 @@ async function route(req, c) {
   // Clave opcional: cabecera X-Api-Key o ?key=
   if (c.cfg.apiKey && req.headers.get('x-api-key') !== c.cfg.apiKey && q.get('key') !== c.cfg.apiKey) {
     return fail(401, 'unauthorized', 'API key inválida');
+  }
+  // AnimeAV1: diagnóstico de un título (1–2 subpeticiones; con la clave de la API, como todo /v1)
+  if (path === '/v1/animeav1') {
+    return json(await animeav1Probe(c, url.searchParams.get('type') === 'movie' ? 'movie' : 'series', String(url.searchParams.get('id') || '')));
   }
 
   // Estado guardado de UN título (22-11, para saber por qué aparece): ok, cuándo se revisó y si es «de confianza» (catálogo
