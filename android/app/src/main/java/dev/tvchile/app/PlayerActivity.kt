@@ -250,6 +250,7 @@ class PlayerActivity : ComponentActivity() {
     private var nuveDeviceFail = false // 1.9.262: Nuve+ tenía el video pero este equipo no lo pudo mostrar
     private var unsure = false // NetMirror no se pudo consultar (pase, red) en algún intento: no se da el título por caído
     private var nmBusy = false // NetMirror respondió "ocupado" (bloqueo temporal por muchas peticiones): no es caído
+    private var ccError: String? = null // por qué CineCalidad (Filemoon) no dio el video (ccerr, se ve en /v1/status)
     private var gnError: String? = null // por qué GnulaHD no dio el video (va a la API: gnerr, se ve en /v1/status)
     private var vrError: String? = null // por qué VidRift no dio el video (se avisa en pantalla y va a la API: vrerr)
     private var nmError: String? = null // por qué falló NetMirror
@@ -562,7 +563,7 @@ class PlayerActivity : ComponentActivity() {
         // gn=1: y sacar el enlace de GnulaHD (Vidara 1080p / Savefiles) desde el teléfono (Gnula.kt)
         // va=1 (1.9.203): y sacar videoapi.la en la carrera, a la vez que las demás (Videoapi.kt)
         // md=1 (1.9.272): y sacar el MP4 de MovieDays en la carrera (MovieDays.kt): el play de la API ya no lo espera
-        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1&md=1&tg=2") // tg=1 (01-12): sabe ver Mi fuente en Telegram
+        val q = StringBuilder("?attempt=$attempt&maxq=$maxq&codecs=${codecs()}&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&md=1&tg=2") // cc=1 (02-12): sabe sacar CineCalidad (Filemoon); tg=1 (01-12): sabe ver Mi fuente en Telegram
         if (Torrent.supported) q.append("&pf=1")
         // Configuración → "Probar VidRift primero": en este equipo VidRift va antes que Nuve+
         if (prefs.getBoolean("vrFirst", false)) q.append("&vrfirst=1")
@@ -595,6 +596,7 @@ class PlayerActivity : ComponentActivity() {
         vrError?.let { q.append("&vrerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         vrError = null
         gnError?.let { q.append("&gnerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
+        ccError?.let { q.append("&ccerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         gnError = null
         lmError?.let { q.append("&lmerr=").append(URLEncoder.encode(it.take(200), "UTF-8")) }
         lmError = null
@@ -719,6 +721,12 @@ class PlayerActivity : ComponentActivity() {
             }
             return Link(v.url, true, v.headers, v.ua)
         }
+        // CineCalidad (02-12): su Filemoon se abre aquí, en una ventana escondida (CineCalidad.kt)
+        r.optJSONObject("cinecalidad")?.let { cc ->
+            extractFailed = false
+            ui.post { showStatus(dbg("Buscando en CineCalidad (Filemoon)…")) }
+            return resolveCineCalidad(cc) ?: run { if (ccError?.startsWith("CineCalidad falló") == true) { extractFailed = true; unsure = true }; null }
+        }
         // Nuve+: la lista y la redirección se piden desde aquí (la casa), solo ahora que se tocó Reproducir (Nuve.kt)
         r.optJSONObject("nuve")?.let { nv ->
             extractFailed = false
@@ -814,6 +822,16 @@ class PlayerActivity : ComponentActivity() {
     private fun raceable(r: JSONObject) = r.optJSONObject("tonplayer") == null &&
         (r.optJSONObject("extract") == null || r.optJSONObject("videoapi") != null)
 
+    // CineCalidad: la película en el sitio, su Filemoon y el video (~6 s la 1.ª vez; 2 h de memoria). null = no sirve
+    private fun resolveCineCalidad(cc: JSONObject): Link? = try {
+        val v = CineCalidad.resolve(this, cc)
+        Link(v.url, true, v.headers, CineCalidad.UA, latino = v.latino)
+    } catch (x: CineCalidad.NotFound) {
+        ccError = "CineCalidad ${x.message}"; playErrors.add(ccError!!); SourceMemory.notHave(this, itemKey(), "cinecalidad"); null
+    } catch (x: Exception) {
+        ccError = "CineCalidad falló: " + (x.message ?: x.javaClass.simpleName); playErrors.add(ccError!!); unsure = true; null
+    }
+
     private fun startRun(e: JSONObject): RaceRun {
         val run = RaceRun(e)
         Thread {
@@ -854,6 +872,7 @@ class PlayerActivity : ComponentActivity() {
                 gnError = "GnulaHD falló: " + (x.message ?: x.javaClass.simpleName); unsure = true; extractFailed = true; null
             }
         }
+        e.optJSONObject("cinecalidad")?.let { cc -> return resolveCineCalidad(cc) }
         // NasriPlay (1.9.203): también en la carrera (1 pedido; enlace directo de vimeos)
         e.optJSONObject("nasriplay")?.let { np ->
             return try { Link(NasriPlay.resolve(np), true, emptyMap(), UA) }
@@ -978,7 +997,7 @@ class PlayerActivity : ComponentActivity() {
     // Enlace directo de la carrera que la API todavía no revisó: si falla en el teléfono, se le pide a la API
     private fun apiCanRetry(e: JSONObject) = (e.optJSONObject("videoapi") != null && e.optInt("attempt") in vaRetry) ||
         e.optString("url").startsWith("http") && !e.optBoolean("verified", true) &&
-        listOf("netmirror", "gnula", "vidrift", "nuve", "videoapi", "nasriplay", "moviedays", "telegram").none { e.optJSONObject(it) != null }
+        listOf("netmirror", "gnula", "cinecalidad", "vidrift", "nuve", "videoapi", "nasriplay", "moviedays", "telegram").none { e.optJSONObject(it) != null }
     private val vaRetry = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>() // videoapi.la falló por red en la carrera
 
     // 1.9.203 (pedido del usuario 18-11: «deben en paralelo buscarse fuentes, nada debe frenar a nada»): TODAS las
@@ -1008,7 +1027,8 @@ class PlayerActivity : ComponentActivity() {
         val isTorrent = { e: JSONObject -> e.optJSONObject("peerflix") != null || e.optJSONObject("lamovie") != null }
         // 1.9.289: si hay torrents entre las opciones, el motor se enciende YA (DHT armándose) aunque parta a los 2,5 s
         if (Torrent.supported && list.any(isTorrent)) Torrent.warm(this)
-        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else RACE_TIMEOUT_MS }
+        // CineCalidad (02-12): buscar + abrir el reproductor de Filemoon escondido tarda ~6–10 s; hasta 30 s
+        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else if (e.optJSONObject("cinecalidad") != null) 30_000L else RACE_TIMEOUT_MS }
         val t0 = SystemClock.elapsedRealtime()
         // ¿Ya está lista alguna? (entonces Nuve+ y los torrents no hacen falta todavía)
         val anyReady = { list.any { runs[it.optInt("attempt")]?.link != null } }
@@ -1887,7 +1907,8 @@ class PlayerActivity : ComponentActivity() {
             // volver a la API a pedir lo mismo
             if (run != null && !run.done) {
                 lifecycleScope.launch {
-                    withContext(Dispatchers.IO) { while (!run.done && SystemClock.elapsedRealtime() - run.at < RACE_TIMEOUT_MS && !isFinishing) Thread.sleep(40) }
+                    val lim = if (run.entry.optJSONObject("cinecalidad") != null) 30_000L else RACE_TIMEOUT_MS // CineCalidad: no abrir otra ventana
+                    withContext(Dispatchers.IO) { while (!run.done && SystemClock.elapsedRealtime() - run.at < lim && !isFinishing) Thread.sleep(40) }
                     if (isFinishing || attempt != n) return@launch
                     val got = run.link
                     if (got != null) { pendingSource = run.source; pendingSourceId = run.sourceId; latinoHint = got.latino; play(got) }
@@ -1941,7 +1962,7 @@ class PlayerActivity : ComponentActivity() {
             // API (1 pedido; a Nuve+ no se le pide nada: solo vienen sus datos)
             if (knownSources.size < 2) withContext(Dispatchers.IO) {
                 runCatching {
-                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&lm=1&va=1&tg=2" + (if (Torrent.supported) "&pf=1" else "") +
+                    val q = "?attempt=0&nm=1&np=1&nv=1&vr=1&gn=1&cc=1&lm=1&va=1&tg=2" + (if (Torrent.supported) "&pf=1" else "") +
                         (req.optString("key").takeIf { it.isNotEmpty() }?.let { "&key=" + URLEncoder.encode(it, "UTF-8") } ?: "")
                     val (code, body) = httpGet(apiUrl("play") + q)
                     if (code == 200) noteSources(JSONObject(body))

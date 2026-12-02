@@ -139,6 +139,9 @@ export function getConfig(env) {
     // Índice IMDb → AnimeAV1 en Pages (scripts/anime-index.mjs)
     animeIndexUrl: String(env.ANIME_INDEX_URL || 'https://tvchile.pages.dev/anime').replace(/\/$/, ''),
     lamovieUrl: env.LAMOVIE_URL || 'https://lamovie.org',
+    // CineCalidad (cinecalidad.js, 02-12): solo su Filemoon (latino + inglés 1080p), lo saca la app. "0" la apaga
+    cinecalidadEnabled: (env.CINECALIDAD_ENABLED ?? '1') !== '0',
+    cinecalidadUrl: String(env.CINECALIDAD_URL || 'https://www.cinecalidad.my').replace(/\/$/, ''),
     gnulaUrl: String(env.GNULA_URL || 'https://ww3.gnulahd.nu').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.
     peerflixEnabled: (env.PEERFLIX_ENABLED ?? '1') !== '0',

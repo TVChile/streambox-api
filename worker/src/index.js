@@ -31,6 +31,7 @@ import { drmCheck, adminToken } from './drmcheck.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
 import { gnulaReport, gnulaStatus } from './gnula.js';
+import { cinecalidadReport, cinecalidadStatus } from './cinecalidad.js';
 import { editImage, editsIndex, editsVersion, withEdit, withEdits } from './edits.js';
 import { relatedFor, savedRelated } from './related.js';
 import { warmOne, warmStep } from './warm.js';
@@ -222,6 +223,7 @@ async function route(req, c) {
     if (c.cfg.tonplayerEnabled) sources.push({ ...tonplayerStatus(c), savedLinks: 0 });
     if (c.cfg.vidriftEnabled) sources.push({ ...(await vidriftStatus(c)), savedLinks: 0 });
     if (c.cfg.gnulaEnabled) sources.push({ ...(await gnulaStatus(c)), savedLinks: 0 });
+    if (c.cfg.cinecalidadEnabled) sources.push({ ...(await cinecalidadStatus(c)), savedLinks: 0 });
     if (c.cfg.lamovieEnabled) sources.push({ ...(await lamovieStatus(c)), savedLinks: 0 });
     if (c.cfg.peerflixEnabled) sources.push({ ...peerflixStatus(c), savedLinks: 0 });
     if (c.cfg.moviedaysEnabled) sources.push({ ...(await moviedaysStatus(c)), savedLinks: 0 });
@@ -639,6 +641,8 @@ async function route(req, c) {
     if (q.get('vrerr')) c.ctx.waitUntil(vidriftReport(c, type, id, q.get('vrerr')).catch(() => {}));
     // gnerr: por qué GnulaHD no dio el video en el teléfono (se ve en /v1/status, fuente gnula)
     if (q.get('gnerr')) c.ctx.waitUntil(gnulaReport(c, type, id, q.get('gnerr')).catch(() => {}));
+    // ccerr: por qué CineCalidad (Filemoon) no dio el video en el teléfono (se ve en /v1/status, fuente cinecalidad)
+    if (q.get('ccerr')) c.ctx.waitUntil(cinecalidadReport(c, type, id, q.get('ccerr')).catch(() => {}));
     // lmerr: por qué LaMovie no dio el torrent dual en el teléfono (/v1/status, fuente lamovie)
     if (q.get('lmerr')) c.ctx.waitUntil(lamovieReport(c, type, id, q.get('lmerr')).catch(() => {}));
     // np=1: el cliente (app/web) sabe sacar NasriPlay desde el dispositivo (el servidor no alcanza nsrplay)
@@ -650,7 +654,7 @@ async function route(req, c) {
     // lm=1: la app busca en LaMovie y saca el magnet dual latino 1080p desde el teléfono (LaMovie.kt)
     // tp=1: el cliente sabe abrir TONPlayer (hoy ninguno: la app y la web mandaban np=1 y recibían un TONPlayer que no
     // sabían abrir, y ese intento fallaba siempre)
-    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', lm: q.get('lm') === '1', va: q.get('va') === '1', md: q.get('md') === '1', tg: Number(q.get('tg')) || 0, fresh: q.get('fresh') === '1', tp: q.get('tp') === '1', prefer: q.get('prefer') || undefined, attempt: Number(q.get('attempt')) || 0, disabled });
+    const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', cc: q.get('cc') === '1', lm: q.get('lm') === '1', va: q.get('va') === '1', md: q.get('md') === '1', tg: Number(q.get('tg')) || 0, fresh: q.get('fresh') === '1', tp: q.get('tp') === '1', prefer: q.get('prefer') || undefined, attempt: Number(q.get('attempt')) || 0, disabled });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
       const accounts = (await getPools(c)).flatMap((p) => p.accounts);

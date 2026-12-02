@@ -20,7 +20,7 @@ const POOL = { id: GNULA_ID, name: 'GnulaHD', available: true };
 const SRC = { id: GNULA_ID, available: true, limit() {}, recovered() {} };
 
 // Nombre en latino, nombre original, año e imágenes de TMDB (1 subpetición a TMDB la 1.ª vez; 30 días en caché)
-async function tmdbInfo(c, type, imdbId) {
+export async function tmdbInfo(c, type, imdbId) {
   if (!c.cfg.tmdbKey || !/^tt\d+$/.test(imdbId)) return null;
   return c.cache.swr(`gnula:tmdb2:${type}:${imdbId}`, 30 * DAY, async () => {
     const field = type === 'series' ? 'tv_results' : 'movie_results';

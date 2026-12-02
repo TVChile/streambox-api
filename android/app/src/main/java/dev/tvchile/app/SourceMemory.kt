@@ -14,7 +14,7 @@ object SourceMemory {
     private const val GNULA_FIXED_AT = 1_794_980_676_999L // 18-11: arreglo de las tarjetas de GnulaHD (1.9.205)
     private const val MAX_KEYS = 400
     // Solo estas se saltan por «no lo tiene»: las demás o ya las revisa la API o son de respaldo
-    val SKIPPABLE = setOf("netmirror", "gnula", "vidrift")
+    val SKIPPABLE = setOf("netmirror", "gnula", "vidrift", "cinecalidad")
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("srcmem", Context.MODE_PRIVATE)
 

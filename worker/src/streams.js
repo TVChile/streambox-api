@@ -7,6 +7,7 @@ import { NASRIPLAY_ID, nasriplayCandidate } from './nasriplay.js';
 import { TONPLAYER_ID, tonplayerCandidate } from './tonplayer.js';
 import { VIDRIFT_ID, vidriftCandidate } from './vidrift.js';
 import { GNULA_ID, gnulaCandidate } from './gnula.js';
+import { CINECALIDAD_ID, cinecalidadCandidate } from './cinecalidad.js';
 import { LAMOVIE_ID, lamovieCandidate } from './lamovie.js';
 import { MOVIEDAYS_ID, moviedaysCandidates, moviedaysDevice } from './moviedays.js';
 import { MUBIPLEX_ID, mubiplexCandidates } from './mubiplex.js';
@@ -382,6 +383,7 @@ function raceEntries(usable, attempt, va = false) {
       if (v) out.push({ ...base, videoapi: v });
     }
     else if (s.gnExtract) out.push({ ...base, gnula: s.gnExtract });
+    else if (s.ccExtract) out.push({ ...base, cinecalidad: s.ccExtract }); // 02-12: Filemoon, lo saca la app (~6 s)
     else if (s.mdExtract) out.push({ ...base, moviedays: s.mdExtract }); // 1.9.272: el MP4 lo saca la app
     else if (s.vrExtract) out.push({ ...base, vidrift: s.vrExtract });
     // Enlaces directos: también los que la API aún no revisó (1.9.173): el teléfono los prueba con un pedido chico
@@ -499,7 +501,7 @@ export async function reportSeen(c, type, id, { won, miss = [] }) {
   return changed;
 }
 
-export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, lm, va, md, tp, tg, prefer, pin, fresh, attempt = 0, disabled } = {}) {
+export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext, app, np, pf, nv, vr, vrfirst, gn, cc, lm, va, md, tp, tg, prefer, pin, fresh, attempt = 0, disabled } = {}) {
   const titleKey = `${type}:${id}`;
   // Lo que ya saben los otros equipos de la casa (solo la app: la web no saca fuentes desde el equipo)
   // fresh=1 (app 1.9.204): última pasada cuando nada reprodujo: sin la memoria (puede que la fuente lo haya agregado)
@@ -552,6 +554,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       ? (() => { const full = animeav1Candidates(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1500))]); })()
       : null;
     // Peerflix se pide a la vez que lo demás (no suma espera al play)
+    // CineCalidad (cinecalidad.js, 02-12): solo películas, lo saca la app (cc=1). 0 subpeticiones (TMDB de la caché)
+    const ccPromise = round === 0 && cc && type === 'movie' && !disabled?.has(CINECALIDAD_ID) ? cinecalidadCandidate(c, type, id, { priority: pools.length }).catch(() => []) : null;
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
     const [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
       timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled })),
@@ -589,7 +593,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     await attachChecks(c, avItems);
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
     const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...fcItems, ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    const ccItems = ccPromise ? await timed('cinecalidad', ccPromise) : [];
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...fcItems, ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)
@@ -623,6 +628,9 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // compartiendo hacía esperar hasta 50 s cada uno antes de pasar a lo siguiente. Quedan de último respaldo
     // Mubiplex: baja prioridad (pedido del usuario 02-12): al final, después de todo lo demás salvo los torrents
     // Videro de FuegoCine (02-12, el usuario: «se pega mucho»: entrega 10–450 KB/s): también al final
+    // CineCalidad (02-12): tarda ~6 s en sacarse (abre el reproductor de Filemoon), así que va después de lo que parte
+    // más rápido, pero antes de lo lento y de los torrents. En la carrera parte igual desde el primer instante
+    if (usable.some((s) => s.ccExtract)) usable.splice(0, usable.length, ...usable.filter((s) => !s.ccExtract), ...usable.filter((s) => s.ccExtract));
     const low = (s) => s.mubiplex || s.slowSource;
     if (usable.some(low)) usable.splice(0, usable.length, ...usable.filter((s) => !low(s)), ...usable.filter(low));
     // AnimeAV1 en japonés con subtítulos (02-12, pedido del usuario: «idealmente latino, si no en su idioma original»):
@@ -651,7 +659,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     if (chosen?.pending) chosen = (await vapi.full)[0] || null;
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/VidRift/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
-    if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract && !chosen.nvExtract && !chosen.vrExtract && !chosen.gnExtract && !chosen.lmExtract && !chosen.mdExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
+    if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract && !chosen.nvExtract && !chosen.vrExtract && !chosen.gnExtract && !chosen.ccExtract && !chosen.lmExtract && !chosen.mdExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
     if (chosen) {
       const media = chosen.check?.media || null;
       return {
@@ -688,6 +696,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         vidrift: chosen.vrExtract || null,
         // GnulaHD: la app busca el título y saca el enlace latino desde el teléfono con estos datos (Gnula.kt)
         gnula: chosen.gnExtract || null,
+        // CineCalidad: la app busca la película y saca el video de Filemoon desde el teléfono (CineCalidad.kt)
+        cinecalidad: chosen.ccExtract || null,
         // MovieDays (app 1.9.272+): la app abre el reproductor y saca el MP4 desde el teléfono (MovieDays.kt)
         moviedays: chosen.mdExtract || null,
         // LaMovie: la app saca el magnet y lo reproduce con Peerflix (LaMovie.kt)

@@ -145,6 +145,11 @@ FUEGOCINE_ENABLED = "1"
 ANIMEAV1_ENABLED = "0"
 LAMOVIE_URL = "https://lamovie.org"
 GNULA_URL = "https://ww3.gnulahd.nu"
+# CineCalidad (cinecalidad.js, 02-12, pedido del usuario): solo películas y solo su servidor Filemoon (1080p, latino +
+# inglés). El Worker no le pide nada: la app (cc=1) busca la película y saca el video desde la casa abriendo el
+# reproductor de Filemoon en una ventana escondida. No agrega títulos al catálogo. "0" la apaga
+CINECALIDAD_ENABLED = "1"
+CINECALIDAD_URL = "https://www.cinecalidad.my"
 # Catálogo de Nuve+ guardado en D1 (17-11, pedido del usuario: «descarga el catálogo de Nuve y guárdalo en D1»):
 # solo las listas (nunca videos), con la cuenta principal y sin insistir; "0" lo apaga (nuvecat.js)
 NUVE_CATALOG = "1"
