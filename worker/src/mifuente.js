@@ -15,6 +15,8 @@
 // Consumo: play y verificación de un título que no es de Mi fuente, 0 (la lista de títulos vive en memoria 5 min);
 // de uno que sí, 1 lectura por índice y 1 subpetición de 1 byte. Escrituras solo al administrar (asignar o quitar un video: 1-4 filas).
 import { addTitles, cinemetaPage, getDetails } from './catalog.js';
+import { search } from './search.js';
+import { videoapiSearch } from './videoapi.js';
 import { describe } from './streams.js';
 import { isIptv, lightCheck } from './health.js';
 import { setPlayable, TRUSTED } from './verify.js';
@@ -420,8 +422,19 @@ const actions = {
     if (q.length < 2) return { results: [] };
     if (/^tt\d{5,}$/.test(q)) return { results: [{ id: q, type: body.type === 'series' ? 'series' : 'movie', title: q, year: null, poster: null }] };
     const type = body.type === 'series' ? 'series' : 'movie';
-    const results = await cinemetaPage(c, type, 'top', 0, `search=${encodeURIComponent(q)}`);
-    return { results: results.slice(0, 8) };
+    // 02-12 (el usuario: «Amor y prejuicio» no aparecía): primero lo que ve la app, con el nombre en español —el
+    // índice del catálogo (1 consulta a D1) y, para cambiar datos, videoapi.la (sus novelas no tienen id de IMDb;
+    // en memoria 30 min)—; después Cinemeta (todo IMDb, en inglés) para lo que aún no está en el catálogo
+    const [idx, va, cm] = await Promise.all([
+      search(c, q, { type, limit: 8 }).then((r) => r.results || []).catch(() => []),
+      body.edit ? videoapiSearch(c, q, [type]).catch(() => []) : [],
+      cinemetaPage(c, type, 'top', 0, `search=${encodeURIComponent(q)}`).catch(() => []),
+    ]);
+    const seen = new Set();
+    const results = [...idx, ...va.map(({ trusted, ...i }) => i), ...cm]
+      .filter((r) => r?.id && r.type === type && !seen.has(r.id) && seen.add(r.id))
+      .map((r) => ({ id: r.id, type: r.type, title: r.title || r.name, year: r.year || null, poster: r.poster || null }));
+    return { results: results.slice(0, 12) };
   },
 
   // Todos los capítulos de una serie, para pegarle un enlace a cada uno. Sale de la misma ficha que usa la app

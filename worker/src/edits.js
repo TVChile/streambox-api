@@ -72,10 +72,16 @@ async function tmdbChoices(c, type, id) {
   if (hit && Date.now() - hit.at < 3600_000) return hit.v;
   const empty = { posters: [], backdrops: [], logos: [] };
   if (!c.cfg.tmdbKey) return empty;
-  const found = await tmdbGet(c, `/find/${id}`, { external_source: 'imdb_id' });
-  const t = (type === 'series' ? found?.tv_results : found?.movie_results)?.[0];
-  if (!t?.id) return empty;
-  const img = await tmdbGet(c, `/${type === 'series' ? 'tv' : 'movie'}/${t.id}/images`, { include_image_language: 'es,en,null' });
+  // Los de videoapi.la ya traen el número de TMDB en el id (1 subpetición menos)
+  const va = VA_EDIT_ID.exec(id);
+  let tmdb = va ? Number(va[2]) : 0;
+  const kind = va ? (va[1] === 'movie' ? 'movie' : 'tv') : type === 'series' ? 'tv' : 'movie';
+  if (!va) {
+    const found = await tmdbGet(c, `/find/${id}`, { external_source: 'imdb_id' });
+    tmdb = (type === 'series' ? found?.tv_results : found?.movie_results)?.[0]?.id || 0;
+  }
+  if (!tmdb) return empty;
+  const img = await tmdbGet(c, `/${kind}/${tmdb}/images`, { include_image_language: 'es,en,null' });
   const rank = (l) => (l === 'es' ? 0 : l === 'en' ? 1 : 2);
   const pick = (list, n) => (list || []).filter((x) => x.file_path)
     .sort((a, b) => rank(a.iso_639_1) - rank(b.iso_639_1) || (b.vote_average || 0) - (a.vote_average || 0)).slice(0, n);
@@ -159,9 +165,12 @@ export async function editImage(c, type, id, kind, ver = 0) {
 const titleKey = (body) => {
   const type = body.type === 'series' ? 'series' : 'movie';
   const id = String(body.id || '');
-  if (!/^tt\d{5,}$/.test(id)) throw new Error('Elige el título');
+  // 02-12 (el usuario: «Amor y prejuicio» no aparecía): también los títulos de videoapi.la, que no tienen id de IMDb
+  // (va-novel-233943…): la app los muestra con ese id y los cambios se guardan y se aplican por id
+  if (!/^tt\d{5,}$/.test(id) && !VA_EDIT_ID.test(id)) throw new Error('Elige el título');
   return { type, id };
 };
+const VA_EDIT_ID = /^va-(movie|tv|anime|novel|wwe)-(\d+)$/;
 const text = (s, max) => String(s ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').trim().slice(0, max) || null;
 const httpUrl = (s) => {
   const u = String(s ?? '').trim();
@@ -182,14 +191,15 @@ export const editActions = {
     const id = k.id;
     const [r, ch] = await Promise.all([rowOf(c, type, id).then((x) => x || null), tmdbChoices(c, type, id).catch(() => ({ posters: [], backdrops: [], logos: [] }))]);
     const tmdb = (p) => `https://image.tmdb.org/t/p/w1280${p}`;
+    const meta = (k, size = 'medium') => (/^tt/.test(id) ? `https://images.metahub.space/${k}/${size}/${id}/img` : null); // Cinemeta solo conoce ids de IMDb
     return {
       type, // el tipo real (la página guarda con este)
       original: { name: d.title, overview: d.overview, poster: d.poster, background: d.backPick || d.backdrop, logo: d.logo },
       edit: r ? { name: r.name, overview: r.overview, poster: pic(c, r, 'poster'), background: pic(c, r, 'background'), logo: pic(c, r, 'logo'), up: Object.fromEntries(KINDS.map((k) => [k, r[k] === 'up'])) } : null,
       // Para elegir con un toque: lo que ya trae la ficha (TMDB + Cinemeta) y lo demás que TMDB tiene del título
-      backgrounds: [...new Set([`https://images.metahub.space/background/medium/${id}/img`, d.backdrop, ...(d.backdrops || []).map(tmdb), ...ch.backdrops].filter(Boolean))].slice(0, 20),
-      posters: [...new Set([d.poster?.replace('/poster/small/', '/poster/medium/'), `https://images.metahub.space/poster/medium/${id}/img`, ...ch.posters].filter(Boolean))].slice(0, 20),
-      logos: [...new Set([d.logo, `https://images.metahub.space/logo/medium/${id}/img`, ...ch.logos].filter(Boolean))].slice(0, 16),
+      backgrounds: [...new Set([meta('background'), d.backdrop, ...(d.backdrops || []).map(tmdb), ...ch.backdrops].filter(Boolean))].slice(0, 20),
+      posters: [...new Set([d.poster?.replace('/poster/small/', '/poster/medium/'), meta('poster'), ...ch.posters].filter(Boolean))].slice(0, 20),
+      logos: [...new Set([d.logo, meta('logo'), ...ch.logos].filter(Boolean))].slice(0, 16),
     };
   },
 

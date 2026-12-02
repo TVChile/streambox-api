@@ -266,7 +266,7 @@ async function route(req, c) {
   if (liveLogo) return liveImage(c, Number(liveLogo[1]), Number(url.searchParams.get('v')) || 0, 'logo');
 
   // Imagen subida en /mifuente para cambiar el póster, el fondo o el logo de un título (edits.js, 19-11)
-  if ((m = /^\/v1\/edit\/img\/(movie|series)\/(tt\d+)\/(poster|background|logo)$/.exec(path))) return editImage(c, m[1], m[2], m[3], Number(q.get('v')) || 0);
+  if ((m = /^\/v1\/edit\/img\/(movie|series)\/(tt\d+|va-(?:movie|tv|anime|novel|wwe)-\d+)\/(poster|background|logo)$/.exec(path))) return editImage(c, m[1], m[2], m[3], Number(q.get('v')) || 0);
 
   // Diagnóstico de la app (1.9.195): por qué una fuente de la búsqueda en vivo falló o tardó en un equipo real
   // (GnulaHD/NetMirror no se pueden probar desde aquí igual que desde la casa). La app solo avisa cuando algo falla.

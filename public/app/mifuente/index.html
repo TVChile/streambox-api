@@ -359,15 +359,15 @@ function picker(root, results, msg, onChange) {
     say(msg, 'Buscando…');
     set(null);
     try {
-      const k = `${type.value}|${q('[data-f="q"]').value.trim().toLowerCase()}`;
-      if (!findCache.has(k)) findCache.set(k, call('find', { q: q('[data-f="q"]').value, type: type.value }).catch((e) => { findCache.delete(k); throw e; }));
+      const k = `${root.id === 'ePicker' ? 'e' : ''}|${type.value}|${q('[data-f="q"]').value.trim().toLowerCase()}`;
+      if (!findCache.has(k)) findCache.set(k, call('find', { q: q('[data-f="q"]').value, type: type.value, edit: root.id === 'ePicker' }).catch((e) => { findCache.delete(k); throw e; }));
       const { results: found } = await findCache.get(k);
       results.innerHTML = '';
       say(msg, found.length ? 'Toca el título correcto.' : 'No encontré nada: prueba con otro nombre o pega el id de IMDb (tt…).');
       for (const r of found) {
         const card = document.createElement('div');
         card.className = 'result';
-        card.innerHTML = `${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy">` : '<img alt="">'}<div>${esc(r.title)}</div><div class="muted">${esc(r.year || '')}</div>`;
+        card.innerHTML = `${r.poster ? `<img src="${esc(r.poster)}" alt="" loading="lazy" onerror="this.removeAttribute('src')">` : '<img alt="">'}<div>${esc(r.title)}</div><div class="muted">${esc(r.year || '')}</div>`;
         card.onclick = () => {
           results.querySelectorAll('.result').forEach((x) => x.classList.remove('sel'));
           card.classList.add('sel');
