@@ -50,7 +50,9 @@ class NvDialog private constructor(private val a: Activity, title: String) {
     private fun pill(fill: Int, focusedFill: Int, stroke: Int = 0): StateListDrawable = StateListDrawable().apply {
         fun d(c: Int, s: Int) = GradientDrawable().apply { setColor(c); cornerRadius = dp(12).toFloat(); if (s != 0) setStroke(dp(2), s) }
         addState(intArrayOf(android.R.attr.state_focused), d(focusedFill, 0))
-        addState(intArrayOf(android.R.attr.state_pressed), d(focusedFill, 0))
+        // 02-12 (foto del usuario: al tocar «Grande» quedaba un bloque blanco sin letra): con el dedo, el toque es solo un
+        // gris un poco más claro y la letra se ve igual; el blanco con letra negra es solo del foco del control de la TV
+        addState(intArrayOf(android.R.attr.state_pressed), d(if (fill == Color.TRANSPARENT) Color.parseColor("#2A2F37") else Color.parseColor("#343A44"), stroke))
         addState(intArrayOf(), d(fill, stroke))
     }
 
