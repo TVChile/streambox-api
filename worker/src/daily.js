@@ -17,15 +17,19 @@
 import { cleanTitle } from './text.js';
 
 // Clave de lo guardado por día (subir el número si cambian los temas: si no, se ve lo de antes hasta mañana)
-export const DAILY_KEY = 'daily4:';
+export const DAILY_KEY = 'daily5:';
 const POOL = 90; // candidatos por fila del día
 export const MIN_ROW = 12; // una fila con menos no se muestra (Netflix no muestra filas de 3 títulos)
 
 // Títulos sin «max», «star», «prime», «apple», «disney»…: la app junta en «Series para maratonear» las filas cuyo
 // nombre parece de una plataforma (Api.arrange, PLATFORM)
+// Comedias de verdad (02-12, el usuario con foto: «¿Breaking Bad de comedia?»): Wikidata le pone «humor negro» junto a
+// drama, crimen y suspenso. Cuenta lo que es sitcom o comedia, pero no lo de crimen, suspenso o terror con algo de humor
+const COMEDY = 'sitcom OR "comedia situacion" OR ((comedia OR comedy) NOT (crime OR crimen OR policiaca OR policial OR thriller OR suspenso OR suspense OR terror OR horror))';
+
 const THEMES = [
   { id: 'accion', type: 'movie', q: 'accion OR action', live: true, title: 'Acción sin pausa' },
-  { id: 'comedia', type: 'movie', q: 'comedia OR comedy', title: 'Comedias para reír' },
+  { id: 'comedia', type: 'movie', q: COMEDY, title: 'Comedias para reír' },
   { id: 'terror', type: 'movie', q: 'terror OR horror', live: true, title: 'Noche de terror' },
   { id: 'animadas', type: 'movie', q: 'animacion OR animated OR animation', title: 'Animadas para toda la familia' },
   { id: 'romance', type: 'movie', q: 'romance OR romantica OR romantico OR romantic', live: true, title: 'Historias de amor' },
@@ -46,7 +50,7 @@ const THEMES = [
   { id: 'infantiles', type: 'movie', q: 'infantil OR children OR family OR familiar', title: 'Para los más chicos' },
   { id: 'misterio', type: 'movie', q: 'misterio OR mystery', live: true, title: 'Misterios por resolver' },
   { id: 'japonesas', type: 'movie', q: '(japon OR japan) AND (japones OR japanese)', title: 'Cine japonés' },
-  { id: 's-comedia', type: 'series', q: 'comedia OR comedy', title: 'Series de comedia' },
+  { id: 's-comedia', type: 'series', q: COMEDY, title: 'Series de comedia' },
   { id: 's-crimen', type: 'series', q: 'crimen OR crime OR policiaco OR policial', live: true, title: 'Series policiales' },
   { id: 's-drama', type: 'series', q: 'drama', live: true, title: 'Series dramáticas' },
   { id: 's-doramas', type: 'series', q: '(corea OR korea) AND (coreano OR korean)', title: 'Doramas' },
