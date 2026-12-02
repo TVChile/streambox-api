@@ -236,7 +236,7 @@ object LiveSearch {
         if (offline) return
         bg.launch {
             runCatching {
-                get(Api.base().trimEnd('/') + "/v1/diag?key=" + enc(Api.key()) + "&src=" + enc(src) + "&msg=" + enc(msg.take(280)) + "&v=" + enc(dev.tvchile.app.BuildConfig.VERSION_NAME), 6000)
+                get(Api.base().trimEnd('/') + "/v1/diag?key=" + enc(Api.key()) + "&src=" + enc(src) + "&msg=" + enc(msg.take(700)) + "&v=" + enc(dev.tvchile.app.BuildConfig.VERSION_NAME), 6000)
             }
         }
     }

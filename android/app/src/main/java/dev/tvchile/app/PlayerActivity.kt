@@ -892,7 +892,14 @@ class PlayerActivity : ComponentActivity() {
         e.optJSONObject("headers")?.let { o -> o.keys().forEach { k -> h[k] = o.getString(k) } }
         val hls = e.optString("contentType").contains("mpegurl", true) || url.contains(".m3u8")
         // Enlace directo de una fuente: puede no estar revisado por la API; se prueba con un pedido chico (1.9.173)
-        val ok = probe(url, h, UA) ?: return null
+        // 02-12: si no responde desde la casa se anota (antes era una falla muda y no se sabía qué fuente no servía) y, si
+        // la falla es de la fuente (404, caída; no la red), se avisa a la API para suspenderla si se repite (srchealth.js)
+        val (ok, real) = Prep.probeEx(url, h, UA)
+        if (ok == null) {
+            playErrors.add("${e.optString("source").ifEmpty { "enlace" }} (${runCatching { URL(url).host }.getOrNull()}): ${if (real) "no funciona" else "no respondió"}")
+            if (real) noteBroken(e.optString("sourceId"))
+            return null
+        }
         return Link(ok, hls, h, UA)
     }
 
@@ -1733,6 +1740,10 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun onError(error: PlaybackException) {
+        // 02-12: falla DE LA FUENTE antes de verse (403/404/410/5xx, una página en vez de video): cuenta para suspenderla
+        // sola si se repite en varios títulos (srchealth.js). La red de la casa, los decodificadores y los cortes a mitad
+        // de película (enlaces que vencen) no cuentan
+        if (!loaded && sourceFault(error)) noteBroken(sourceId)
         // 1.9.199: para el registro (si al final nada reproduce): qué fuente y qué error
         playErrors.add("${pendingSource ?: link?.let { runCatching { URL(it.url).host }.getOrNull() } ?: "?"}: ${error.errorCodeName} ${error.cause?.javaClass?.simpleName ?: ""} ${error.cause?.message?.take(60) ?: ""}".trim())
         val p = player ?: return
@@ -1812,6 +1823,28 @@ class PlayerActivity : ComponentActivity() {
 
     // Qué falló en este título (fuente: motivo), para el registro de la API (1.9.199)
     private val playErrors = ArrayList<String>()
+
+    // 02-12: fuentes que fallaron DE VERDAD en este título (solo si el equipo tiene internet: nunca por la red de la casa)
+    private val broken = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+    private fun noteBroken(id: String?) {
+        if (id.isNullOrEmpty() || id == "mifuente" || id == "telegram") return
+        if (dev.tvchile.app.tv.NetWatch.online(this)) broken.add(id)
+    }
+    private fun sourceFault(e: PlaybackException): Boolean = when (e.errorCode) {
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ->
+            (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode?.let { it != 429 } ?: true
+        PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+        PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> true
+        else -> false
+    }
+    /** Avisa a la API las fuentes que fallaron de verdad (sin una que haya funcionado). 1 pedido, solo si hubo alguna */
+    private fun reportBroken() {
+        if (broken.isEmpty() || !req.has("path")) return
+        val ids = synchronized(broken) { broken.toList().also { broken.clear() } }
+        val url = apiUrl("seen") + keyParam().ifEmpty { "?" } + "&broken=" + URLEncoder.encode(ids.joinToString(","), "UTF-8")
+        lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(url) } }
+    }
     private fun noteSourceErrors() {
         listOfNotNull(nmError?.let { "NetMirror: $it" }, gnError, vrError?.let { "VidRift: $it" }, lmError?.let { "LaMovie: $it" })
             .forEach { if (it !in playErrors) playErrors.add(it.take(120)) }
@@ -1885,7 +1918,8 @@ class PlayerActivity : ComponentActivity() {
         }
         fail("No se pudo reproducir este título")
         // 1.9.199: al registro de la API, qué fuentes se probaron y por qué fallaron (sin esto no se ve qué pasa en la casa)
-        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "reproducir", "${itemKey()}: ${playErrors.joinToString(" | ").take(260)}")
+        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "reproducir", "${itemKey()}: ${playErrors.joinToString(" | ").take(600)}")
+        reportBroken()
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
         // videoapi.la (red), no: el título puede estar bien
         if (!extractFailed && !unsure) lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
@@ -1951,8 +1985,10 @@ class PlayerActivity : ComponentActivity() {
         if (won.isNullOrEmpty() || seenSent == item || !req.has("path")) return
         seenSent = item
         val miss = SourceMemory.skipped(this, item).filter { it != won }
+        val bad = synchronized(broken) { broken.filter { it != won }.also { broken.clear() } }
         val url = apiUrl("seen") + keyParam().ifEmpty { "?" } +
-            "&won=" + URLEncoder.encode(won, "UTF-8") + (if (miss.isNotEmpty()) "&miss=" + URLEncoder.encode(miss.joinToString(","), "UTF-8") else "")
+            "&won=" + URLEncoder.encode(won, "UTF-8") + (if (miss.isNotEmpty()) "&miss=" + URLEncoder.encode(miss.joinToString(","), "UTF-8") else "") +
+            (if (bad.isNotEmpty()) "&broken=" + URLEncoder.encode(bad.joinToString(","), "UTF-8") else "")
         lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(url) } }
     }
 

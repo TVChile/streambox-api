@@ -363,7 +363,20 @@ object Prep {
 
     // ¿El enlace responde con video de verdad? Un pedido de 4 KB (la lista m3u8 o el comienzo del archivo), con poca
     // espera. Devuelve la dirección FINAL (tras los saltos), para no repetir el salto, o null si no sirve
-    fun probe(url: String, h: Map<String, String>, ua: String): String? {
+    fun probe(url: String, h: Map<String, String>, ua: String): String? = probeEx(url, h, ua).first
+
+    /**
+     * Como [probe], y además dice si la falla es DE LA FUENTE (true): respondió 4xx/5xx (salvo 429), el servidor no
+     * existe o rechazó la conexión, o entregó una página en vez de video. Una demora o un corte de internet = false
+     * (02-12: así se suspenden solas las fuentes que no funcionan, nunca por la red de la casa).
+     */
+    fun probeEx(url: String, h: Map<String, String>, ua: String): Pair<String?, Boolean> {
+        var real = false
+        val r = probeInner(url, h, ua) { real = it }
+        return r to (r == null && real)
+    }
+
+    private fun probeInner(url: String, h: Map<String, String>, ua: String, real: (Boolean) -> Unit): String? {
         if (!url.startsWith("http")) return url
         val c = try { URL(url).openConnection() as HttpURLConnection } catch (_: Exception) { return null }
         c.connectTimeout = 4000; c.readTimeout = 5000
@@ -373,12 +386,15 @@ object Prep {
         // primera respuesta sin mirar el rango y la entregarían cortada a todos
         if (!url.substringBefore('?').endsWith(".m3u8") && !url.contains(".m3u8?")) c.setRequestProperty("Range", "bytes=0-4095")
         return try {
-            if (c.responseCode !in 200..299) return null
+            val code = c.responseCode
+            if (code !in 200..299) { real(code >= 400 && code != 429); return null }
             val b = c.inputStream.use { inp -> val buf = ByteArray(4096); var n = 0; while (n < buf.size) { val r = inp.read(buf, n, buf.size - n); if (r < 0) break; n += r }; buf.copyOf(n) }
             val head = String(b, Charsets.ISO_8859_1).trimStart().take(15).lowercase()
             val good = b.isNotEmpty() && !head.startsWith("<!doctype") && !head.startsWith("<html") && !head.startsWith("{")
             // Solo se usa la final si el salto quedó en el mismo tipo de enlace (https); si no, la original
-            if (!good) null else c.url.toString().takeIf { it.startsWith("https") || !url.startsWith("https") } ?: url
+            if (!good) { real(true); null } else c.url.toString().takeIf { it.startsWith("https") || !url.startsWith("https") } ?: url
+        } catch (x: java.net.UnknownHostException) { real(true); null
+        } catch (x: java.net.ConnectException) { real(true); null
         } catch (_: Exception) { null } finally { c.disconnect() }
     }
 
