@@ -194,13 +194,18 @@ object Api {
 
     internal fun arrange(rows: List<Row>): List<Row> {
         mineIds = rows.filter { it.id.startsWith("mifuente~") }.flatMap { r -> r.items.map { "${it.type.ifEmpty { r.type }}:${it.id}" } }.toSet()
+        // 1.9.314 (v=2, «como Netflix»): la API manda «Destacados» del día (Mi fuente mezclado con lo mejor de hoy, otros
+        // títulos cada día) y las filas de Mi fuente solo sirven para saber qué títulos son suyos: no se muestran
+        val featured = rows.any { it.id == "destacados~hoy" }
         val out = ArrayList<Row>()
         var mineAt = -1; var seriesAt = -1; var moviesAt = -1
         val mine = ArrayList<Item>(); val series = ArrayList<Item>(); val movies = ArrayList<Item>()
         for (r in rows) {
             val known = ROW_NAMES[r.id]
             when {
-                r.id.startsWith("mifuente~") -> { if (mineAt < 0) { mineAt = out.size; out.add(r) }; mine += r.items }
+                r.id.startsWith("mifuente~") -> if (!featured) { if (mineAt < 0) { mineAt = out.size; out.add(r) }; mine += r.items }
+                // Filas del día de la API (Top 10, nuevos lanzamientos, temas): con su nombre tal cual
+                r.id.startsWith("destacados~") || r.id.startsWith("top10~") || r.id.startsWith("nuevos~") || r.id.startsWith("tema~") -> out.add(r)
                 known != null -> out.add(r.copy(title = known))
                 // Catálogo de una fuente con nombre de plataforma: se junta con los demás del mismo tipo
                 !r.id.startsWith("cinemeta~") && !r.id.startsWith("videoapi~") && PLATFORM.containsMatchIn(r.title) ->
@@ -248,7 +253,7 @@ object Api {
     // la API sigue mandando (REGLA 2): la copia no se guarda y la próxima vez se vuelve a preguntar a la API
     suspend fun home(limit: Int = 20, ctx: Context? = null): List<Row> = withContext(Dispatchers.IO) {
         val known = homeMem
-        val r = try { getCond(url("/v1/home", "limit=$limit"), if (known != null) homeEtag else null, quick = false) } catch (e: Exception) {
+        val r = try { getCond(url("/v1/home", "limit=$limit&v=2"), if (known != null) homeEtag else null, quick = false) } catch (e: Exception) {
             if (known != null) throw e
             val pages = runCatching { parseHome(get(webUrl().trimEnd('/') + "/home/home.json")) }.getOrNull()
             if (pages.isNullOrEmpty()) throw e

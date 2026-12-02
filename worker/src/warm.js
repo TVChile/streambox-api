@@ -1,3 +1,4 @@
+import { chileDay, DAILY_KEY } from './daily.js';
 // Fichas listas de antemano (22-11, el usuario: «igual demora harto en abrir una ficha; quiero 0 % cuellos de botella»).
 // Los reportes de la app mostraron que casi todo el tiempo de abrir una ficha era la API armándola en el momento
 // (1–10 s: Cinemeta, TMDB, episodios, sugerencias) cuando no estaba guardada. Ahora el cron las arma antes de que
@@ -36,7 +37,12 @@ export async function warmStep(c, state, perRun = PER_RUN) {
   st.home ||= []; st.homeAt ||= 0; st.cursor ||= '';
   const before = JSON.stringify(st);
   if (Date.now() - st.homeAt > 6 * 3600 * 1000) {
-    const home = (await c.cache.get('home4:20').catch(() => null))?.value || [];
+    // 02-12: también las filas del tema del día (daily.js), que ya están guardadas (0 lecturas extra si no hay)
+    const [home, day] = await Promise.all([
+      c.cache.get('home5:20').then((e) => e?.value || []).catch(() => []),
+      c.cache.get(`${DAILY_KEY}${chileDay()}`).then((e) => e?.value || []).catch(() => []),
+    ]);
+    home.push(...day);
     st.home = [...new Set(home.flatMap((r) => (r.items || []).filter((i) => /^tt\d+$/.test(i.id)).map((i) => `${i.type}:${i.id}`)))];
     st.homeAt = Date.now();
   }

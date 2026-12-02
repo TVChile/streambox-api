@@ -68,7 +68,7 @@ async function shapeStep(c, p) {
   const startCursor = st.shapeCursor;
   // Las filas del inicio (lo que se ve primero): se vuelven a mirar cada 6 h, sin repetir las ya revisadas
   if (Date.now() - st.shapeHomeAt > HOME_RECHECK_MS) {
-    const home = (await c.cache.get('home4:20').catch(() => null))?.value || [];
+    const home = (await c.cache.get('home5:20').catch(() => null))?.value || [];
     const keys = [...new Set(home.flatMap((r) => (r.items || []).map((i) => `${i.type}:${i.id}`)))];
     st.shapeHome = keys.filter((k) => !st.shapeOk[k]);
     st.shapeHomeAt = Date.now();

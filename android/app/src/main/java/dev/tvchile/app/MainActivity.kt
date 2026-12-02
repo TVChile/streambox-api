@@ -16,6 +16,7 @@ import dev.tvchile.app.phone.PhoneDetailActivity
 import dev.tvchile.app.phone.PhoneSearchActivity
 import dev.tvchile.app.phone.RowModel
 import dev.tvchile.app.tv.Api
+import dev.tvchile.app.tv.Because
 import dev.tvchile.app.tv.CatalogUi
 import dev.tvchile.app.tv.ContinueWatching
 import dev.tvchile.app.tv.PlayLauncher
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var empty: TextView
     private lateinit var rows: RecyclerView
     private var home: List<Api.Row> = emptyList()
+    private var because: Api.Row? = null // 1.9.314: «Porque viste…» (Because.kt)
     private var shownKey = ""      // lo que está dibujado (para no redibujar si nada cambió)
     private var opening = false
 
@@ -68,6 +70,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (home.isNotEmpty()) render() // "Continuar viendo" pudo cambiar al volver del reproductor
         // 21-11: cambios de /mifuente al instante: si hubo, se vuelve a pedir el inicio
+        lifecycleScope.launch { Because.row(this@MainActivity).let { b -> if (b?.id != because?.id && !(isFinishing || isDestroyed)) { because = b; if (home.isNotEmpty()) render() } } }
         lifecycleScope.launch { Api.ensureConfig(this@MainActivity); if (Api.editsCheck(this@MainActivity).isNotEmpty() && !isFinishing && !isDestroyed) load() }
     }
 
@@ -97,10 +100,11 @@ class MainActivity : ComponentActivity() {
             // 1.9.253: reporte de tiempos (cuánto tarda el catálogo en salir: lo guardado y lo de internet)
             val tC = android.os.SystemClock.elapsedRealtime()
             var tGuardado = -1L; var tInternet = -1L
+            because = Because.row(this@MainActivity) // 1.9.314: «Porque viste…» (de la ficha guardada, 0 peticiones)
             Api.homeCached(this@MainActivity)?.let { home = Novedades.merge(it, nov0); render(); tGuardado = android.os.SystemClock.elapsedRealtime() - tC }
             loading.visibility = if (home.isEmpty()) View.VISIBLE else View.GONE
             if (!Api.homeFresh()) {
-                val fresh = try { Api.home(20, this@MainActivity) } catch (e: Exception) { emptyList() }.let { Novedades.merge(it, nov0) }
+                val fresh = try { Api.home(30, this@MainActivity) } catch (e: Exception) { emptyList() }.let { Novedades.merge(it, nov0) }
                 if (fresh.isNotEmpty() && fresh != home) { home = fresh; render() }
                 tInternet = android.os.SystemClock.elapsedRealtime() - tC
             }
@@ -124,9 +128,10 @@ class MainActivity : ComponentActivity() {
         // «Mi lista» (1.9.231): lo guardado en el equipo para ver después
         val mine = dev.tvchile.app.tv.MyList.load(this).map { i -> dev.tvchile.app.phone.searchCard(i) }
         if (mine.isNotEmpty()) list.add(RowModel("Mi lista", mine))
+        because?.let { b -> list.add(RowModel(b.title, b.items.map { i -> dev.tvchile.app.phone.searchCard(i) })) }
         list.addAll(shown)
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: las filas quedan donde estaban
-        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + mine.joinToString(",") { it.id } + "|" + System.identityHashCode(home)
+        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + mine.joinToString(",") { it.id } + "|" + because?.id + "|" + System.identityHashCode(home)
         if (key == shownKey) return
         shownKey = key
         adapter.submit(list)
