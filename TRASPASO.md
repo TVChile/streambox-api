@@ -1,5 +1,9 @@
 # Traspaso (19-10-2026)
 
+## Último (02-12): «Omitir intro» / «Omitir resumen» (APK 1.9.331, versionCode 371)
+
+Ver CLAUDE.md (sección App Android, «Omitir intro»). API `worker/src/skip.js` (`/v1/skip`), índice de anime `scripts/skip-index.mjs`, app `SkipPrint.kt` + `SkipIntro.kt`. Pendiente: verlo en el equipo real (que el botón calce con la intro en una serie de las bases, p. ej. Breaking Bad, y en una novela tras ver 2 capítulos seguidos).
+
 Nota para seguir el trabajo desde una sesión nueva (en la nube o en otro equipo). Lo permanente está en `CLAUDE.md` y `AGENTS.md`; aquí va el estado del momento y lo pendiente.
 
 ## Último (12-11): Catálogo de la TV rehecho de verdad (APK 1.9.143, versionCode 183)

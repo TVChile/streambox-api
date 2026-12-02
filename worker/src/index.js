@@ -35,6 +35,7 @@ import { cinecalidadReport, cinecalidadStatus } from './cinecalidad.js';
 import { editImage, editsIndex, editsVersion, withEdit, withEdits } from './edits.js';
 import { relatedFor, savedRelated } from './related.js';
 import { warmOne, warmStep } from './warm.js';
+import { skipGet, skipPost } from './skip.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -514,6 +515,19 @@ async function route(req, c) {
     }
     const results = more ? await complete().catch(() => local.results) : local.results;
     return json({ query, corrected: local.corrected, results: await editedResults(c, results) }, 200, 300);
+  }
+
+  // «Omitir intro» (skip.js, 02-12): tiempos de intro, resumen y créditos de un capítulo (bases públicas + lo que la app
+  // aprende escuchando). GET al empezar un capítulo; POST con las huellas del sonido (solo mientras falte aprender)
+  if (path === '/v1/skip') {
+    if (req.method === 'POST') {
+      const text = await req.text().catch(() => '');
+      let body = null;
+      try { body = text.length <= 150000 ? JSON.parse(text) : null; } catch { body = null; }
+      return json(body ? await skipPost(c, body) : { ok: false });
+    }
+    const r = await skipGet(c, q);
+    return r.error ? fail(400, 'bad_request', 'Falta el id de IMDb') : json(r);
   }
 
   // Cambios hechos en /mifuente (21-11): qué títulos y cuándo. La app lo consulta al abrir una ficha, el catálogo o la

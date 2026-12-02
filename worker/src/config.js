@@ -138,6 +138,8 @@ export function getConfig(env) {
     animeav1Enabled: (env.ANIMEAV1_ENABLED ?? '1') !== '0',
     // Índice IMDb → AnimeAV1 en Pages (scripts/anime-index.mjs)
     animeIndexUrl: String(env.ANIME_INDEX_URL || 'https://tvchile.pages.dev/anime').replace(/\/$/, ''),
+    // «Omitir intro» (skip.js, 02-12): índice IMDb → MyAnimeList en Pages (scripts/skip-index.mjs) para AniSkip
+    skipIndexUrl: String(env.SKIP_INDEX_URL || 'https://tvchile.pages.dev/skip/mal').replace(/\/$/, ''),
     lamovieUrl: env.LAMOVIE_URL || 'https://lamovie.org',
     // CineCalidad (cinecalidad.js, 02-12): solo su Filemoon (latino + inglés 1080p), lo saca la app. "0" la apaga
     cinecalidadEnabled: (env.CINECALIDAD_ENABLED ?? '1') !== '0',
