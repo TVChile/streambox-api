@@ -55,4 +55,33 @@ class PhoneLiveActivityTest {
         assertFalse(act.isFinishing)
         c.pause().stop().destroy(); loop.idle()
     }
+
+    // 02-12 (el usuario: «al poner en pantalla completa un canal en vivo como que abre de nuevo el canal»): la pantalla
+    // completa es el mismo video agrandado: no abre otra pantalla, el reproductor es el mismo y la guía se esconde;
+    // Atrás vuelve a la vista normal sin cerrar En vivo
+    @Test fun pantallaCompletaSigueElMismoCanal() {
+        val a = Api.Channel(7, "Prueba", "Nacionales", "https://example.com/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 7).putString("lastCh", Api.channelJson(a)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(PhoneLiveActivity::class.java).setup()
+        val act = c.get()
+        val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        fun player(): Any? = PhoneLiveActivity::class.java.getDeclaredField("player").apply { isAccessible = true }.get(act)
+        val before = player()
+        org.junit.Assert.assertNotNull(before)
+        act.findViewById<android.view.View>(dev.tvchile.app.R.id.full).performClick()
+        loop.idle()
+        org.junit.Assert.assertNull("abrió otra pantalla", shadowOf(act).nextStartedActivity)
+        org.junit.Assert.assertSame("cambió el reproductor", before, player())
+        org.junit.Assert.assertEquals(android.view.View.GONE, act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveList).visibility)
+        org.junit.Assert.assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, act.requestedOrientation)
+        act.onBackPressedDispatcher.onBackPressed()
+        loop.idle()
+        assertFalse("Atrás cerró En vivo", act.isFinishing)
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveList).visibility)
+        org.junit.Assert.assertSame(before, player())
+        c.pause().stop().destroy(); loop.idle()
+    }
 }

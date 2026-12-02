@@ -1,0 +1,51 @@
+package dev.tvchile.app.phone
+
+import android.app.Activity
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.widget.ImageView
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import dev.tvchile.app.MainActivity
+import dev.tvchile.app.R
+
+/**
+ * Barra de abajo del celular (02-12, pedido del usuario: «Catálogo pasa a primera opción, se llamará Inicio y tendrá
+ * icono de casita; en la búsqueda igual va a tener el navbottom»). Una sola para todas las pantallas que la llevan
+ * (`res/layout/phone_nav.xml`): Inicio, Búsqueda, En vivo y Configuración, con la sección activa marcada.
+ * Ir a Inicio vuelve a la pantalla de inicio que ya está abierta (no abre otra encima). 0 peticiones.
+ */
+object PhoneNav {
+    enum class Tab { HOME, SEARCH, LIVE, SETTINGS }
+
+    /** Arma la barra de [a]; [onSame] corre al tocar la sección en la que ya se está (p. ej. subir al principio). */
+    fun attach(a: Activity, current: Tab, onSame: () -> Unit = {}) {
+        val tabs = listOf(Tab.HOME to R.id.navHome, Tab.SEARCH to R.id.navSearch, Tab.LIVE to R.id.navLive, Tab.SETTINGS to R.id.navSettings)
+        val icons = mapOf(R.id.navHome to R.id.navHomeIcon, R.id.navSearch to R.id.navSearchIcon, R.id.navLive to R.id.navLiveIcon, R.id.navSettings to R.id.navSettingsIcon)
+        val texts = mapOf(R.id.navHome to R.id.navHomeText, R.id.navSearch to R.id.navSearchText, R.id.navLive to R.id.navLiveText, R.id.navSettings to R.id.navSettingsText)
+        val on = ContextCompat.getColor(a, R.color.nv_accent2)
+        val off = ContextCompat.getColor(a, R.color.nv_tertiary)
+        for ((tab, id) in tabs) {
+            val active = tab == current
+            a.findViewById<ImageView>(icons.getValue(id))?.imageTintList = ColorStateList.valueOf(if (active) on else off)
+            a.findViewById<TextView>(texts.getValue(id))?.setTextColor(if (active) 0xFFFFFFFF.toInt() else off)
+            a.findViewById<android.view.View>(id)?.setOnClickListener {
+                if (active) { onSame(); return@setOnClickListener }
+                when (tab) {
+                    // El inicio ya está abierto debajo: se vuelve a él (sin dejar la búsqueda u otra pantalla abierta encima)
+                    Tab.HOME -> a.startActivity(Intent(a, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    Tab.SEARCH -> go(a, PhoneSearchActivity::class.java, current)
+                    Tab.LIVE -> go(a, PhoneLiveActivity::class.java, current)
+                    Tab.SETTINGS -> go(a, PhoneSettingsActivity::class.java, current)
+                }
+                // Desde una sección que no es el inicio, al cambiar se cierra la actual: Atrás siempre vuelve al inicio
+                if (current != Tab.HOME) a.finish()
+                a.overridePendingTransition(0, 0)
+            }
+        }
+    }
+
+    private fun go(a: Activity, cls: Class<out Activity>, current: Tab) {
+        a.startActivity(Intent(a, cls).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+    }
+}

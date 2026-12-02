@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import dev.tvchile.app.tv.TvActivity
 
-// "¿En qué dispositivo estás?" como en Nuvio (device.js): el usuario elige TV o celular/computador y la app abre la
+// "¿En qué dispositivo estás?" como en Nuvio (device.js): el usuario elige TV o celular y la app abre la
 // interfaz que corresponde. Se guarda en el equipo (SharedPreferences "tv", clave "uiMode": "tv" | "phone").
 // Sin elegir nada, manda el lanzador (en TV abre TvActivity, en celular MainActivity).
 object Device {
@@ -76,7 +76,7 @@ object Device {
     }
 
     fun showPicker(a: Activity) {
-        val opciones = listOf("TV", "Celular o tablet", "Computador")
+        val opciones = listOf("TV", "Celular o tablet") // 02-12: sin «Computador» (pedido del usuario)
         val cur = when (prefs(a).getString("uiMode", null)) { "tv" -> 0; "phone" -> 1; else -> -1 }
         NvDialog.build(a, "¿En qué dispositivo estás?")
             .options(opciones, cur) { which ->

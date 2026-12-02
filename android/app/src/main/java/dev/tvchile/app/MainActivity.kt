@@ -57,10 +57,8 @@ class MainActivity : ComponentActivity() {
         rows = findViewById(R.id.rows)
         rows.layoutManager = LinearLayoutManager(this)
         rows.adapter = adapter
-        findViewById<View>(R.id.navHome).setOnClickListener { rows.smoothScrollToPosition(0) }
-        findViewById<View>(R.id.navSearch).setOnClickListener { startActivity(Intent(this, PhoneSearchActivity::class.java)) }
-        findViewById<View>(R.id.navLive).setOnClickListener { startActivity(Intent(this, dev.tvchile.app.phone.PhoneLiveActivity::class.java)) }
-        findViewById<View>(R.id.navSettings).setOnClickListener { startActivity(Intent(this, dev.tvchile.app.phone.PhoneSettingsActivity::class.java)) } // pantalla propia (1.9.185)
+        // 02-12: barra de abajo única (PhoneNav): Inicio (esta pantalla) primero; tocarlo de nuevo sube al principio
+        dev.tvchile.app.phone.PhoneNav.attach(this, dev.tvchile.app.phone.PhoneNav.Tab.HOME) { rows.smoothScrollToPosition(0) }
         NetMirror.init(this)
         NetMirror.warmUp()
         load()

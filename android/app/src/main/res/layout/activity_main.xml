@@ -12,30 +12,6 @@
         android:layout_gravity="center" android:textColor="@color/nv_muted" android:textSize="16sp"
         android:visibility="gone" android:padding="24dp" android:gravity="center"/>
 
-    <!-- Barra inferior de Nuvio (celular) -->
-    <LinearLayout android:id="@+id/bottomNav" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_gravity="bottom" android:orientation="horizontal" android:background="#EB000000"
-        android:paddingTop="6dp" android:paddingBottom="8dp">
-        <!-- Mismas secciones e iconos que la TV (1.9.50, pedido del usuario): Búsqueda, En vivo, Catálogo, Configuración -->
-        <LinearLayout android:id="@+id/navSearch" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:orientation="vertical" android:gravity="center" android:paddingVertical="4dp" android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
-            <ImageView android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/ic_tv_search" android:tint="@color/nv_tertiary" android:contentDescription="Búsqueda"/>
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Búsqueda" android:textColor="@color/nv_tertiary" android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="3dp"/>
-        </LinearLayout>
-        <LinearLayout android:id="@+id/navLive" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:orientation="vertical" android:gravity="center" android:paddingVertical="4dp" android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
-            <ImageView android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/ic_tv_live" android:tint="@color/nv_tertiary" android:contentDescription="En vivo"/>
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="En vivo" android:textColor="@color/nv_tertiary" android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="3dp"/>
-        </LinearLayout>
-        <LinearLayout android:id="@+id/navHome" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:orientation="vertical" android:gravity="center" android:paddingVertical="4dp" android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
-            <ImageView android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/ic_tv_catalog" android:tint="@color/nv_accent2" android:contentDescription="Catálogo"/>
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Catálogo" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="3dp"/>
-        </LinearLayout>
-        <LinearLayout android:id="@+id/navSettings" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-            android:orientation="vertical" android:gravity="center" android:paddingVertical="4dp" android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
-            <ImageView android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/ic_tv_settings" android:tint="@color/nv_tertiary" android:contentDescription="Configuración"/>
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Configuración" android:textColor="@color/nv_tertiary" android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="3dp"/>
-        </LinearLayout>
-    </LinearLayout>
+    <!-- Barra de abajo (PhoneNav): Inicio, Búsqueda, En vivo, Configuración -->
+    <include layout="@layout/phone_nav" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"/>
 </FrameLayout>

@@ -97,9 +97,16 @@ class PhoneLiveActivity : ComponentActivity() {
         setContentView(R.layout.activity_phone_live)
         video = findViewById(R.id.liveVideo)
         // El video ocupa el ancho en 16:9
-        video.layoutParams = video.layoutParams.apply { height = resources.displayMetrics.widthPixels * 9 / 16 }
-        findViewById<View>(R.id.back).setOnClickListener { finish() }
-        findViewById<View>(R.id.full).setOnClickListener { (cur ?: playing)?.let { PlayLauncher.playLive(this, it) } }
+        video.layoutParams = video.layoutParams.apply { height = portraitVideoHeight() }
+        findViewById<View>(R.id.back).setOnClickListener { if (isFull) setFull(false) else finish() }
+        // 02-12 (el usuario: «al poner en pantalla completa un canal en vivo como que abre de nuevo el canal, no mantiene
+        // el mismo»): antes abría OTRO reproductor (PlayerActivity) con el mismo canal y se volvía a cargar desde cero.
+        // Ahora la pantalla completa es este mismo video agrandado: gira a horizontal y esconde la guía y las barras
+        // del sistema; el canal sigue sonando sin cortarse. Atrás o el botón vuelven a la vista normal
+        findViewById<View>(R.id.full).setOnClickListener { setFull(!isFull) }
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { if (isFull) setFull(false) else finish() }
+        })
         LiveAudio.active = true // las barritas siempre se ven en el celular
         prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) } // Mega: adelantar el token
         prefs.getString("pageLast", null)?.let { LiveResolve.prefetch(this, it) }
@@ -503,6 +510,41 @@ class PhoneLiveActivity : ComponentActivity() {
         }
         ui.removeCallbacks(epgTick); ui.post(epgTick)
     }
+    // ---- Pantalla completa dentro de la misma pantalla (02-12): mismo reproductor, sin volver a abrir el canal ----
+    private var isFull = false
+    private fun portraitVideoHeight() = resources.displayMetrics.let { minOf(it.widthPixels, it.heightPixels) } * 9 / 16
+
+    private fun setFull(on: Boolean) {
+        isFull = on
+        val ctl = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        findViewById<View>(R.id.liveList).visibility = if (on) View.GONE else View.VISIBLE
+        findViewById<android.widget.ImageButton>(R.id.full).setImageResource(if (on) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
+        findViewById<View>(R.id.full).contentDescription = if (on) "Salir de pantalla completa" else "Pantalla completa"
+        if (on) {
+            ctl.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            ctl.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ctl.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        fitVideo()
+    }
+
+    // Alto del video: toda la pantalla en pantalla completa; si no, 16:9 del ancho del celular parado
+    private fun fitVideo() {
+        findViewById<View>(R.id.videoBox).layoutParams = findViewById<View>(R.id.videoBox).layoutParams.apply {
+            height = if (isFull) android.view.ViewGroup.LayoutParams.MATCH_PARENT else android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        }
+        video.layoutParams = video.layoutParams.apply { height = if (isFull) android.view.ViewGroup.LayoutParams.MATCH_PARENT else portraitVideoHeight() }
+    }
+
+    // La pantalla no se rearma al girar (configChanges en el manifiesto): solo se acomoda el alto del video
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        fitVideo()
+    }
+
     private var stoppedAt = 0L
     private var simStartedAt = 0L
     private var waitingNet = false

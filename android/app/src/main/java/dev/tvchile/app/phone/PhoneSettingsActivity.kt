@@ -148,7 +148,8 @@ class PhoneSettingsActivity : ComponentActivity() {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(16), dp(14), dp(14), dp(14)); minimumHeight = dp(64)
         isClickable = true; isFocusable = true
-        foreground = getDrawable(android.R.drawable.list_selector_background)
+        // 02-12: antes list_selector_background (en los Samsung, un bloque naranjo opaco que tapaba la fila al tocarla)
+        foreground = getDrawable(R.drawable.nv_press)
         setOnClickListener { r.onTap() }
         val texts = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(TextView(context).apply { text = r.label; setTextColor(WHITE); textSize = 17f })

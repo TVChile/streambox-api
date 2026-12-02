@@ -65,6 +65,11 @@ class PhoneSearchActivity : ComponentActivity() {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         query.requestFocus()
+        // 02-12 (pedido del usuario): la barra de abajo también aquí; tocar «Búsqueda» de nuevo abre el teclado
+        PhoneNav.attach(this, PhoneNav.Tab.SEARCH) {
+            query.requestFocus()
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(query, 0)
+        }
         // Buscar con la voz (1.9.180)
         val voice = dev.tvchile.app.VoiceSearch(this, query)
         findViewById<View>(R.id.mic).setOnClickListener { voice.start() }
