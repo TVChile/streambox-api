@@ -25,6 +25,7 @@ object PhoneNav {
         val texts = mapOf(R.id.navHome to R.id.navHomeText, R.id.navSearch to R.id.navSearchText, R.id.navLive to R.id.navLiveText, R.id.navSettings to R.id.navSettingsText)
         val on = ContextCompat.getColor(a, R.color.nv_accent2)
         val off = ContextCompat.getColor(a, R.color.nv_tertiary)
+        hideWithKeyboard(a)
         for ((tab, id) in tabs) {
             val active = tab == current
             a.findViewById<ImageView>(icons.getValue(id))?.imageTintList = ColorStateList.valueOf(if (active) on else off)
@@ -47,5 +48,20 @@ object PhoneNav {
 
     private fun go(a: Activity, cls: Class<out Activity>, current: Tab) {
         a.startActivity(Intent(a, cls).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+    }
+
+    // 02-12 (foto del usuario: «la barra de abajo no debe subir con el teclado»): con el teclado abierto la barra se
+    // esconde (la pantalla se achica para el teclado y la barra quedaba encima de él); al cerrarlo vuelve
+    private fun hideWithKeyboard(a: Activity) {
+        val nav = a.findViewById<android.view.View>(R.id.bottomNav) ?: return
+        val root = a.window.decorView
+        val r = android.graphics.Rect()
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            root.getWindowVisibleDisplayFrame(r)
+            val screen = root.rootView.height
+            val keyboard = screen > 0 && screen - r.bottom > screen * 0.15f
+            val want = if (keyboard) android.view.View.GONE else android.view.View.VISIBLE
+            if (nav.visibility != want) nav.visibility = want
+        }
     }
 }
