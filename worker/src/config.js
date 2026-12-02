@@ -132,6 +132,7 @@ export function getConfig(env) {
     // LaMovie (torrents dual latino+inglés 1080p, la saca la app) (pedido del usuario 15-11)
     lamovieEnabled: (env.LAMOVIE_ENABLED ?? '1') !== '0',
     moviedaysEnabled: (env.MOVIEDAYS_ENABLED ?? '1') !== '0',
+    mubiplexEnabled: (env.MUBIPLEX_ENABLED ?? '1') !== '0',
     lamovieUrl: env.LAMOVIE_URL || 'https://lamovie.org',
     gnulaUrl: String(env.GNULA_URL || 'https://ww3.gnulahd.nu').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.

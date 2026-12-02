@@ -20,6 +20,7 @@ import { lamovieReport, lamovieStatus } from './lamovie.js';
 import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
 import { moviedaysAdmin, moviedaysStatus } from './moviedays.js';
+import { mubiplexStatus } from './mubiplex.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
@@ -207,6 +208,7 @@ async function route(req, c) {
     if (c.cfg.lamovieEnabled) sources.push({ ...(await lamovieStatus(c)), savedLinks: 0 });
     if (c.cfg.peerflixEnabled) sources.push({ ...peerflixStatus(c), savedLinks: 0 });
     if (c.cfg.moviedaysEnabled) sources.push({ ...(await moviedaysStatus(c)), savedLinks: 0 });
+    if (c.cfg.mubiplexEnabled) sources.push({ ...mubiplexStatus(c), savedLinks: 0 });
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
     if (mine) sources.unshift({ ...mine, savedLinks: 0 });

@@ -9,6 +9,7 @@ import { VIDRIFT_ID, vidriftCandidate } from './vidrift.js';
 import { GNULA_ID, gnulaCandidate } from './gnula.js';
 import { LAMOVIE_ID, lamovieCandidate } from './lamovie.js';
 import { MOVIEDAYS_ID, moviedaysCandidates, moviedaysDevice } from './moviedays.js';
+import { MUBIPLEX_ID, mubiplexCandidates } from './mubiplex.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
 import { NUVE_ID, nuveCandidate } from './nuve.js';
@@ -534,6 +535,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         ? (() => { const full = moviedaysDevice(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 500))]); })()
         : Promise.race([moviedaysCandidates(c, type, id, { priority: pools.length }).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1500))]))
       : null;
+    // Mubiplex (mubiplex.js, 02-12): MP4 directo, solo películas, baja prioridad. A la vez que lo demás; como mucho 1,2 s
+    // (lo que no alcance termina de fondo y queda guardado para el próximo play)
+    const mbPromise = round === 0 && type === 'movie' && !disabled?.has(MUBIPLEX_ID)
+      ? (() => { const full = mubiplexCandidates(c, type, id, { priority: pools.length + 1 }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1200))]); })()
+      : null;
     // Peerflix se pide a la vez que lo demás (no suma espera al play)
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
     const [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
@@ -564,9 +570,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const pfItems = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? await pfPromise : [];
     const mdItems = mdPromise ? await timed('moviedays', mdPromise) : [];
     await attachChecks(c, mdItems);
+    const mbItems = mbPromise ? await timed('mubiplex', mbPromise) : [];
+    await attachChecks(c, mbItems);
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
     const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...mdItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...live, ...saved, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)
@@ -598,6 +606,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // 1.9.203 (pedido del usuario 18-11: «tarda una barbaridad en reproducir un título»): en la app los torrents
     // (LaMovie, Peerflix) van SIEMPRE al final, después de todo lo demás (también de videoapi.la). Un torrent sin gente
     // compartiendo hacía esperar hasta 50 s cada uno antes de pasar a lo siguiente. Quedan de último respaldo
+    // Mubiplex: baja prioridad (pedido del usuario 02-12): al final, después de todo lo demás salvo los torrents
+    if (usable.some((s) => s.mubiplex)) usable.splice(0, usable.length, ...usable.filter((s) => !s.mubiplex), ...usable.filter((s) => s.mubiplex));
     if (app) {
       const isTorrent = (s) => Boolean(s.pfExtract || s.lmExtract);
       if (usable.some(isTorrent)) usable.splice(0, usable.length, ...usable.filter((s) => !isTorrent(s)), ...usable.filter(isTorrent));
