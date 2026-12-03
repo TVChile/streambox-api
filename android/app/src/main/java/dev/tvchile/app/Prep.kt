@@ -325,7 +325,13 @@ object Prep {
                 if (run == null || !run.done) {
                     if (run != null && now - run.at > TIMEOUT_MS) continue
                     waiting = true
-                    if (now - t0 < (if (i == 0) grace else GRACE_MS)) break else continue
+                    // Respeta la prioridad (pedido del usuario 03-12): NetMirror/GnulaHD, que el teléfono tarda unos
+                    // segundos en sacar, bloquean a las de menor prioridad (videoapi.la) hasta que confirmen; si dicen
+                    // «no lo tengo» (run.done sin enlace) la carrera pasa enseguida
+                    val e = entries[i]
+                    val hiPri = e.optJSONObject("netmirror") != null || e.optJSONObject("gnula") != null
+                    val hold = if (i == 0) grace else if (hiPri) TIMEOUT_MS else GRACE_MS
+                    if (now - t0 < hold) break else continue
                 }
                 run.link?.let { return it }
             }

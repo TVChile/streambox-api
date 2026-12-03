@@ -101,6 +101,7 @@ class PlayerActivity : ComponentActivity() {
         // Carrera de fuentes (1.9.172): ventaja de las de más arriba y espera máxima de cada una
         private const val RACE_GRACE_MS = 2_500L
         private const val CC_GRACE_MS = 14_000L // CineCalidad con la película confirmada: ventaja para sacar su video
+        private const val CC_SEARCH_GRACE_MS = 6_000L // CineCalidad buscando en el sitio: confirma o descarta rápido
         private const val RACE_TIMEOUT_MS = 8_000L
         private const val NUVE_RACE_DELAY_MS = 1_500L // Nuve+ (si no es la 1.ª opción) parte a 1,5 s si nada está listo
         private const val TORRENT_RACE_DELAY_MS = 2_500L // los torrents, a 2,5 s si nada está listo
@@ -1073,6 +1074,11 @@ class PlayerActivity : ComponentActivity() {
         val isNuve = { e: JSONObject -> e.optJSONObject("nuve") != null }
         val isBackup = { e: JSONObject -> isNuve(e) && e.getJSONObject("nuve").optInt("slot", 0) > 0 }
         val isTorrent = { e: JSONObject -> e.optJSONObject("peerflix") != null || e.optJSONObject("lamovie") != null }
+        // Fuentes de prioridad alta que el teléfono tarda unos segundos en sacar (NetMirror/GnulaHD desde la casa,
+        // CineCalidad abre una ventana): deben GANAR si tienen el título, aunque videoapi.la (más abajo) responda antes
+        val isNm = { e: JSONObject -> e.optJSONObject("netmirror") != null }
+        val isGn = { e: JSONObject -> e.optJSONObject("gnula") != null }
+        val isCc = { e: JSONObject -> e.optJSONObject("cinecalidad") != null }
         // 1.9.289: si hay torrents entre las opciones, el motor se enciende YA (DHT armándose) aunque parta a los 2,5 s
         if (Torrent.supported && list.any(isTorrent)) Torrent.warm(this)
         // CineCalidad (02-12): buscar + abrir el reproductor de Filemoon escondido tarda ~6–10 s; hasta 30 s
@@ -1122,9 +1128,19 @@ class PlayerActivity : ComponentActivity() {
                 if (!run.done) {
                     if (now - run.at > timeout(e)) continue // no respondió a tiempo: se da por fallida
                     waiting = true; if (!isTorrent(e)) othersLeft = true
-                    // CineCalidad (02-12, pedido del usuario: alta prioridad, debajo de Mi fuente y NetMirror): si el sitio
-                    // ya confirmó la película, las de abajo esperan a que salga su video (Filemoon tarda ~6 s)
-                    if (now - t0 < (if (run.found) maxOf(grace, CC_GRACE_MS) else grace)) break // las de más arriba aún tienen ventaja
+                    // Respeta la prioridad (pedido del usuario 03-12: «ir directo a la fuente de más prioridad que TIENE el
+                    // título»): mientras una fuente de prioridad alta sigue sacando su enlace, las de menor prioridad
+                    // (videoapi.la) esperan a que confirme. NetMirror/GnulaHD tardan 3–5 s desde el teléfono; antes, con
+                    // solo RACE_GRACE_MS (2,5 s), videoapi.la (enlace directo, ~1 s) les ganaba aunque ellas tuvieran el
+                    // título, y encima quedaba recordada. Si dicen «no lo tengo» (run.done sin enlace) la carrera pasa
+                    // enseguida. CineCalidad confirma la película (run.found) antes de abrir Filemoon
+                    val hold = when {
+                        run.found -> maxOf(grace, CC_GRACE_MS)              // CineCalidad con la película confirmada
+                        isCc(e) -> maxOf(grace, CC_SEARCH_GRACE_MS)         // CineCalidad buscando en el sitio
+                        isNm(e) || isGn(e) -> maxOf(grace, timeout(e))      // NetMirror/GnulaHD sacando el enlace (hasta su tope)
+                        else -> grace
+                    }
+                    if (now - t0 < hold) break // la de más prioridad aún puede ganar
                     continue
                 }
                 if (run.link != null) { winner = run; break }
