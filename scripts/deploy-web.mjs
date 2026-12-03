@@ -71,8 +71,11 @@ try {
 await snapshotHome(vars.API_BASE, vars.API_KEY, '.web-dist').catch((err) => console.warn('[inicio] sin copia:', err.message));
 // Índice de anime IMDb → AnimeAV1 (scripts/anime-index.mjs, 02-12): lo lee la API (animeav1.js). Si falla, se publica
 // el de la vuelta anterior (guardado en .anime-copias/out)
-// Si AnimeAV1 está apagada en wrangler.toml (ANIMEAV1_ENABLED = "0"), no se le pide nada a su sitio
-const animeOn = !/^ANIMEAV1_ENABLED\s*=\s*"0"/m.test(readFileSync('wrangler.toml', 'utf8'));
+// Si AnimeAV1 está apagada en wrangler.toml (en FUENTES_APAGADAS, o la vieja ANIMEAV1_ENABLED = "0"), no se le pide
+// nada a su sitio
+const wtoml = readFileSync('wrangler.toml', 'utf8');
+const offList = (wtoml.match(/^FUENTES_APAGADAS\s*=\s*"([^"]*)"/m) || [])[1] || '';
+const animeOn = !/^ANIMEAV1_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('animeav1');
 if (animeOn) try {
   await buildAnimeIndex('.anime-copias/out');
 } catch (err) {

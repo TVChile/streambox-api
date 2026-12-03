@@ -89,87 +89,20 @@ TMDB_MAX_SEASONS = "10"
 # (1 consulta cada 100 títulos nuevos, una sola vez por título). Vacío = desactivado.
 WIKIDATA_URL = "https://query.wikidata.org/sparql"
 ENRICH_PER_RUN = "100"
-# videoapi.la: el play entrega su enlace directo (m3u8 "libre", i=0.0) para el reproductor de la web; nunca iframe.
-# "0" la apaga (sin filas, búsqueda ni play). Ver AGENTS.md.
-VIDEOAPI_ENABLED = "1"
-# NetMirror (netmirror.js, 24-10): espejo del catálogo de Netflix, sin cuenta. Solo cuenta lo que trae audio latino
-# (pista "spa"; la "eu_spa" es de España). Su CDN exige Referer: Android lo manda; la web, con la extensión.
-# El dominio cambia de número (net52 → net53…): NETMIRROR_URL es la base del CDN (para Referer).
-# La API ya no va por aquí: usa /newtv/ con descubrimiento dinámico (netmirror.js). "0" la apaga.
-NETMIRROR_ENABLED = "1"
-NETMIRROR_URL = "https://net52.cc"
-# NetMirror responde 403 a Cloudflare: el play se lo pasa a la app (Netflix y, desde la 1.9.165, Prime), que lo saca
-# desde la casa. "1" = primera al reproducir (pedido del usuario 15-11: «si funciona, que quede de primera»).
-NETMIRROR_FIRST = "1"
-
-# NasriPlay (nasriplay.js): API de embeds por TMDB ID (nsrplay.space). Solo latino, entrega enlace m3u8 directo
-# de vimeos (libre, i=0.0: reproduce en web y app sin extensión). Su API Key va en el secreto único SOURCE_KEYS
-# ("nasriplay=np_live_..."), junto con las de las demás fuentes con token (no aquí). Límite: 20 peticiones/min.
-# "0" la apaga.
-NASRIPLAY_ENABLED = "0" # 21-11: nsrplay.space caída para todos (error 1016 de Cloudflare, tampoco responde desde fuera); el usuario pidió apagarla
-
-# TONPlayer (tonplayer.js): servidores multi-idioma por TMDB ID (tonplayer.space). Solo latino, lo resuelve
-# el dispositivo (embed → m3u8). Sin clave ni cuenta. "0" la apaga.
-TONPLAYER_ENABLED = "1"
-
-# VidRift (vidrift.js, 11-11, pedido del usuario: "dual gratis"): el reproductor de 7movies.ac. Por TMDB entrega un
-# m3u8 con varias pistas de audio (latino + inglés). Lo saca la app de Android al tocar Reproducir (vr=1); el
-# Worker no le pide nada. Solo cuenta si trae audio latino. Si cambian de dominio, se cambia aquí (sin APK nueva).
-# "0" la apaga.
-VIDRIFT_ENABLED = "1"
-VIDRIFT_URL = "https://embed.vidrift.net"
-VIDRIFT_PARENT = "https://7movies.ac"
-# PRUEBA (11-11, pedido del usuario): "1" = VidRift va antes que Nuve+ para todos, para poder probarlo. Si no trae
-# latino, la app pasa sola a Nuve+. Volver a "0" cuando termine la prueba (la opción por equipo queda en la app).
-VIDRIFT_FIRST = "1"
-
-# GnulaHD (gnula.js, 12-11, pedido del usuario): películas, series y anime en LATINO hasta 1080p, sin cuenta. A los
-# servidores de Cloudflare no les muestra el sitio, así que el Worker no le pide nada: la app de Android (gn=1) busca
-# el título y saca el enlace desde la casa al tocar Reproducir. Solo cuenta el latino. No agrega títulos al catálogo.
-# Si cambian de dominio (ww3 → ww4…), se cambia aquí (sin APK nueva). "0" la apaga.
-GNULA_ENABLED = "1"
-
-# LaMovie (lamovie.js, 15-11, pedido del usuario): trae torrents «Latino/Inglés Dual 1080p» por título.
-# Solo en la app de Android (lm=1): la app saca el magnet desde la casa y lo reproduce con Peerflix. "0" la apaga.
-LAMOVIE_ENABLED = "1"
-# MovieDays (moviedays.js, 21-11): MP4 latino de CineLink por su API con la clave del usuario (guardada cifrada en D1)
-MOVIEDAYS_ENABLED = "1"
-# Mubiplex (mubiplex.js, 02-12): catálogo de cuevana4prohd.blogspot.com, MP4 directo por TMDB, solo películas, baja
-# prioridad (al final del play, antes de los torrents). "0" la apaga
-MUBIPLEX_ENABLED = "1"
-# FuegoCine (fuegocine.js, 02-12): películas latinas 1080p por Videro (HLS directo, sin cuenta). "0" la apaga
-FUEGOCINE_ENABLED = "1"
-# AnimeAV1 (animeav1.js, 02-12): anime en latino (DUB) y japonés con subtítulos en español (SUB), HLS directo. "0" la apaga
-# APAGADA el 02-12: su servidor de video (player.zilla-networks.com) responde 403 (protección de Cloudflare) a los trozos
-# de video pedidos por la app, también desde la casa del usuario: solo su reproductor en un navegador los recibe
-ANIMEAV1_ENABLED = "0"
-LAMOVIE_URL = "https://lamovie.org"
-GNULA_URL = "https://ww3.gnulahd.nu"
-# CineCalidad (cinecalidad.js, 02-12, pedido del usuario): solo películas y solo su servidor Filemoon (1080p, latino +
-# inglés). El Worker no le pide nada: la app (cc=1) busca la película y saca el video desde la casa abriendo el
-# reproductor de Filemoon en una ventana escondida. No agrega títulos al catálogo. "0" la apaga
-CINECALIDAD_ENABLED = "1"
-CINECALIDAD_URL = "https://www.cinecalidad.my"
-# SkipMe.db (skip.js): sin variables aquí (el plan gratis permite 64 por Worker y con ellas eran 66). Encendida por
-# defecto en config.js; para apagarla, SKIPME_ENABLED = "0" (y quitar otra variable).
-# Catálogo de Nuve+ guardado en D1 (17-11, pedido del usuario: «descarga el catálogo de Nuve y guárdalo en D1»):
-# solo las listas (nunca videos), con la cuenta principal y sin insistir; "0" lo apaga (nuvecat.js)
-NUVE_CATALOG = "1"
-# PRUEBA (13-11, pedido del usuario): "1" = GnulaHD va primera de todas (antes que Mi fuente, Nuve+ y VidRift), para
-# probarla. Si no lo tiene en latino, la app pasa sola a la siguiente. Volver a "0" cuando termine la prueba.
-GNULA_FIRST = "1"
-
-# Nuve+ en el dispositivo (nuve.js, 02-11, pedido del usuario): el Worker NO usa las cuentas de Nuve+ para nada
-# (ni catálogo, ni búsqueda, ni fichas, ni play). La app de Android de la casa le pide los enlaces al tocar
-# Reproducir. Usa UNA cuenta: la última de Nuve+ en SOURCES / SOURCES_EXTRA (o "nuve=…" en SOURCE_KEYS).
-# "0" vuelve a lo de antes (no hacerlo: así se deshabilitaron las cuentas).
-NUVE_DEVICE = "1"
-
-# Peerflix (peerflix.js, 02-11): addon Stremio de torrents. Solo audio latino y solo en la app de Android, que
-# reproduce el torrent desde el teléfono sin compartir (subida en 0). El Worker no le pide nada (0 subpeticiones).
-# No agrega títulos al catálogo (un torrent no se puede verificar: REGLA 2). "0" la apaga.
-PEERFLIX_ENABLED = "1"
-PEERFLIX_URL = "https://peerflix.mov"
+# FUENTES (03-12): el plan gratis de Workers permite como máximo 64 variables por Worker (secretos incluidos) y
+# llegamos a 66. Por eso las fuentes NO llevan una variable cada una: todas vienen ENCENDIDAS de fábrica (config.js) y
+# aquí solo se nombran las apagadas y las que van primero. Sus direcciones (NetMirror, VidRift, GnulaHD, LaMovie,
+# CineCalidad, Peerflix) viven en config.js como valor por defecto; si una cambia de dominio, se cambia ahí (o se
+# agrega aquí su variable de siempre, p. ej. GNULA_URL = "…", que manda sobre lo de config.js).
+# Nombres: videoapi, netmirror, nasriplay, tonplayer, vidrift, gnula, lamovie, moviedays, mubiplex, fuegocine,
+# animeav1, cinecalidad, peerflix, skipme, nuve-catalogo (catálogo de Nuve+ en D1, nuvecat.js), nuve-device
+# (Nuve+ desde el equipo: NO apagarla, así se deshabilitaron las cuentas). La historia de cada fuente está en
+# CLAUDE.md / AGENTS.md. Una variable vieja (p. ej. NETMIRROR_ENABLED = "0") sigue funcionando y manda.
+#   - nasriplay: 21-11, nsrplay.space caída para todos (error 1016); el usuario pidió apagarla.
+#   - animeav1: 02-12, su servidor de video responde 403 a los trozos pedidos por la app, también desde la casa.
+FUENTES_APAGADAS = "nasriplay,animeav1"
+# Primeras al reproducir (pruebas pedidas por el usuario: NetMirror 15-11, VidRift 11-11, GnulaHD 13-11).
+FUENTES_PRIMERO = "netmirror,vidrift,gnula"
 
 # NetMirror: todas sus peticiones salen de este Durable Object (SQLite: el del plan gratuito),
 # ubicado en el este de Norteamérica (locationHint "enam"), para que su CDN no rechace por región.

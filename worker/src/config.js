@@ -36,7 +36,14 @@ export function getConfig(env) {
   );
   const allSources = [...parseSources(env.SOURCES), ...parseSources(env.SOURCES_EXTRA), ...parseSources(env.SOURCES_PUBLIC)];
   const isNuve = (x) => /nuvehub/i.test(x.url);
-  const nuveDevice = (env.NUVE_DEVICE ?? '1') !== '0';
+  // 03-12: tope de 64 variables del plan gratis → las fuentes vienen encendidas de fábrica; wrangler.toml solo nombra
+  // las apagadas (FUENTES_APAGADAS) y las primeras (FUENTES_PRIMERO). Una variable vieja (X_ENABLED / X_FIRST) manda.
+  const words = (v) => new Set(String(v || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
+  const fuentesOff = words(env.FUENTES_APAGADAS);
+  const fuentesFirst = words(env.FUENTES_PRIMERO);
+  const on = (name, legacy) => (env[legacy] != null && env[legacy] !== '' ? env[legacy] !== '0' : !fuentesOff.has(name));
+  const first = (name, legacy) => (env[legacy] != null && env[legacy] !== '' ? env[legacy] === '1' : fuentesFirst.has(name));
+  const nuveDevice = on('nuve-device', 'NUVE_DEVICE');
   const cfg = {
     sourceKeys, // mapa nombre->clave (SOURCE_KEYS); cada fuente con token lee la suya de aquí
     // El orden es la preferencia: primero SOURCES (Nuve+, la mejor), luego SOURCES_EXTRA (otro secreto:
@@ -104,38 +111,38 @@ export function getConfig(env) {
     wikidataUrl: env.WIKIDATA_URL === undefined ? 'https://query.wikidata.org/sparql' : String(env.WIKIDATA_URL),
     enrichPerRun: num('ENRICH_PER_RUN', 100), // ~3-5 ms de CPU por tanda (límite gratuito: 10 ms)
     // videoapi.la: fuente de embed gratuita (HLS). "0" la apaga.
-    videoapiEnabled: (env.VIDEOAPI_ENABLED ?? '1') !== '0',
+    videoapiEnabled: on('videoapi', 'VIDEOAPI_ENABLED'),
     // NetMirror (netmirror.js): espejo de Netflix, solo lo que trae audio latino. "0" la apaga.
-    netmirrorEnabled: (env.NETMIRROR_ENABLED ?? '1') !== '0',
+    netmirrorEnabled: on('netmirror', 'NETMIRROR_ENABLED'),
     netmirrorUrl: String(env.NETMIRROR_URL || 'https://net52.cc').replace(/\/$/, ''),
     // NasriPlay (nasriplay.js): API de embeds por TMDB, solo latino, enlace m3u8 directo. "0" la apaga.
-    nasriplayEnabled: (env.NASRIPLAY_ENABLED ?? '1') !== '0',
+    nasriplayEnabled: on('nasriplay', 'NASRIPLAY_ENABLED'),
     // La clave va en el secreto único SOURCE_KEYS ("nasriplay=np_live_..."); NASRIPLAY_KEY suelto sigue valiendo
     nasriplayKey: env.NASRIPLAY_KEY || sourceKeys.nasriplay || '',
     // TONPlayer (tonplayer.js): servidores multi-idioma por TMDB. Sin clave, sin cuenta. "0" la apaga.
-    tonplayerEnabled: (env.TONPLAYER_ENABLED ?? '1') !== '0',
+    tonplayerEnabled: on('tonplayer', 'TONPLAYER_ENABLED'),
     // VidRift (vidrift.js): m3u8 con audio dual (latino + inglés), lo saca la app de Android. "0" la apaga.
-    vidriftEnabled: (env.VIDRIFT_ENABLED ?? '1') !== '0',
+    vidriftEnabled: on('vidrift', 'VIDRIFT_ENABLED'),
     vidriftUrl: String(env.VIDRIFT_URL || 'https://embed.vidrift.net').replace(/\/$/, ''),
     // "1": VidRift va ANTES que Nuve+ para todos (prueba, pedido del usuario 11-11). Cada equipo también puede pedirlo
     // con vrfirst=1 (Configuración → "Probar VidRift primero")
-    vidriftFirst: env.VIDRIFT_FIRST === '1',
+    vidriftFirst: first('vidrift', 'VIDRIFT_FIRST'),
     vidriftParent: String(env.VIDRIFT_PARENT || 'https://7movies.ac').replace(/\/$/, ''),
     // GnulaHD (gnula.js, 12-11): latino hasta 1080p. El Worker verifica y la app saca el enlace. "0" la apaga.
-    gnulaEnabled: (env.GNULA_ENABLED ?? '1') !== '0',
+    gnulaEnabled: on('gnula', 'GNULA_ENABLED'),
     // Catálogo de Nuve+ guardado en D1 (nuvecat.js, pedido del usuario 17-11; excepción a la REGLA 4 solo para las listas)
-    nuveCatalog: (env.NUVE_CATALOG ?? '1') !== '0',
+    nuveCatalog: on('nuve-catalogo', 'NUVE_CATALOG'),
     // "1": GnulaHD va PRIMERA para todos, antes que Mi fuente, Nuve+ y VidRift (prueba, pedido del usuario 13-11)
-    gnulaFirst: env.GNULA_FIRST === '1',
+    gnulaFirst: first('gnula', 'GNULA_FIRST'),
     // NetMirror (Netflix y Prime, lo saca la app) primero al reproducir (pedido del usuario 15-11)
-    netmirrorFirst: env.NETMIRROR_FIRST === '1',
+    netmirrorFirst: first('netmirror', 'NETMIRROR_FIRST'),
     // LaMovie (torrents dual latino+inglés 1080p, la saca la app) (pedido del usuario 15-11)
-    lamovieEnabled: (env.LAMOVIE_ENABLED ?? '1') !== '0',
-    moviedaysEnabled: (env.MOVIEDAYS_ENABLED ?? '1') !== '0',
-    mubiplexEnabled: (env.MUBIPLEX_ENABLED ?? '1') !== '0',
-    fuegocineEnabled: (env.FUEGOCINE_ENABLED ?? '1') !== '0',
+    lamovieEnabled: on('lamovie', 'LAMOVIE_ENABLED'),
+    moviedaysEnabled: on('moviedays', 'MOVIEDAYS_ENABLED'),
+    mubiplexEnabled: on('mubiplex', 'MUBIPLEX_ENABLED'),
+    fuegocineEnabled: on('fuegocine', 'FUEGOCINE_ENABLED'),
     // AnimeAV1 (animeav1.js, 02-12): anime en latino y japonés subtitulado. "0" la apaga
-    animeav1Enabled: (env.ANIMEAV1_ENABLED ?? '1') !== '0',
+    animeav1Enabled: on('animeav1', 'ANIMEAV1_ENABLED'),
     // Índice IMDb → AnimeAV1 en Pages (scripts/anime-index.mjs)
     animeIndexUrl: String(env.ANIME_INDEX_URL || 'https://tvchile.pages.dev/anime').replace(/\/$/, ''),
     // «Omitir intro» (skip.js, 02-12): índice IMDb → MyAnimeList en Pages (scripts/skip-index.mjs) para AniSkip
@@ -150,15 +157,15 @@ export function getConfig(env) {
     // integración está CORRECTA y empezará a devolver tiempos sola en cuanto su servidor vuelva; mientras tanto cada
     // capítulo hace 1 subpetición que falla, en paralelo con las otras fuentes, sin romper nada. Ojo con la licencia
     // (NOTICE del plugin): limita los datos a Jellyfin y prohíbe los «skip-segment services» y la recolección automática.
-    skipmeEnabled: (env.SKIPME_ENABLED ?? '1') !== '0', // sin variable en wrangler.toml (tope de 64)
+    skipmeEnabled: on('skipme', 'SKIPME_ENABLED'),
     skipmeUrl: String(env.SKIPME_URL || 'https://database.skipme.deno.net/v3').replace(/\/$/, ''),
     lamovieUrl: env.LAMOVIE_URL || 'https://lamovie.org',
     // CineCalidad (cinecalidad.js, 02-12): solo su Filemoon (latino + inglés 1080p), lo saca la app. "0" la apaga
-    cinecalidadEnabled: (env.CINECALIDAD_ENABLED ?? '1') !== '0',
+    cinecalidadEnabled: on('cinecalidad', 'CINECALIDAD_ENABLED'),
     cinecalidadUrl: String(env.CINECALIDAD_URL || 'https://www.cinecalidad.my').replace(/\/$/, ''),
     gnulaUrl: String(env.GNULA_URL || 'https://ww3.gnulahd.nu').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.
-    peerflixEnabled: (env.PEERFLIX_ENABLED ?? '1') !== '0',
+    peerflixEnabled: on('peerflix', 'PEERFLIX_ENABLED'),
     peerflixUrl: String(env.PEERFLIX_URL || 'https://peerflix.mov').replace(/\/$/, ''),
   };
   memo.set(env, cfg);
