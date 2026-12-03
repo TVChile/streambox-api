@@ -30,6 +30,7 @@ class App : Application() {
             .detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build()) // solo al desarrollar: avisa en el registro
         Codecs.warm() // 1.9.287: decodificadores del equipo leídos de fondo (antes al tocar Reproducir)
         TextSize.install(this) // 1.9.231: tamaño de letra de toda la app
+        installDex()
         CrashLog.install(this) // 1.9.229: si la app se cierra por un error, la causa llega al registro al volver a abrirla
         Thread({ forgetAv1Failures() }, "av1-olvido").apply { priority = Thread.MIN_PRIORITY }.start() // 22-11: de fondo (leía el disco)
         dev.tvchile.app.tv.PosterMirror.init(this) // 22-11: pósters livianos del inicio desde Pages
@@ -95,5 +96,27 @@ class App : Application() {
             e.apply()
         }
         flag.edit().putBoolean("av1Forgot", true).apply()
+    }
+
+    // 03-12: Samsung DeX. Al volver a una pantalla, y al entrar o salir de DeX con la app abierta (llega como cambio de
+    // configuración, sin rearmar la pantalla), se pasa a la interfaz que corresponde (Device.enforce). 0 peticiones
+    private var resumed: java.lang.ref.WeakReference<android.app.Activity>? = null
+    private fun installDex() {
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(a: android.app.Activity) { resumed = java.lang.ref.WeakReference(a); Device.enforce(a) }
+            override fun onActivityPaused(a: android.app.Activity) { if (resumed?.get() === a) resumed = null }
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityStarted(a: android.app.Activity) {}
+            override fun onActivityStopped(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
+        registerComponentCallbacks(object : android.content.ComponentCallbacks {
+            override fun onConfigurationChanged(c: android.content.res.Configuration) {
+                // Después de que la pantalla recibió su nueva configuración
+                android.os.Handler(android.os.Looper.getMainLooper()).post { resumed?.get()?.let { Device.enforce(it) } }
+            }
+            override fun onLowMemory() {}
+        })
     }
 }

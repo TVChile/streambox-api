@@ -21,8 +21,8 @@ object Tunnel {
         if (on) e.remove("tunnelBroken").remove("tunnelOff") // encenderlo a mano vuelve a probar en todos los canales
         e.apply()
     }
-    private fun isTv(ctx: Context): Boolean = ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).getString("uiMode", null)?.let { it == "tv" }
-        ?: ((ctx.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager)?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
+    private fun isTv(ctx: Context): Boolean = !dev.tvchile.app.Device.isDex(ctx) && (ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).getString("uiMode", null)?.let { it == "tv" }
+        ?: ((ctx.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager)?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION))
 
     /** ¿Usar túnel para esta dirección? (encendido, en la TV, la TV no lo tiene roto y el canal no falló con él) */
     fun want(ctx: Context, url: String?): Boolean {

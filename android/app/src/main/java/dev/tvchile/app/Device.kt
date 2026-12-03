@@ -10,7 +10,34 @@ import dev.tvchile.app.tv.TvActivity
 // Sin elegir nada, manda el lanzador (en TV abre TvActivity, en celular MainActivity).
 object Device {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("tv", Context.MODE_PRIVATE)
-    fun mode(ctx: Context): String? = prefs(ctx).getString("uiMode", null)
+    // 03-12 (pedido del usuario: «en Samsung, el celular normal en modo celular y en DeX en modo TV; que DeX mande siempre
+    // por defecto, pero si lo cambio en Configuración, que lo recuerde»): en DeX vale otra elección aparte («uiModeDex»,
+    // TV si nunca se cambió); fuera de DeX, la de siempre («uiMode»)
+    fun mode(ctx: Context): String? =
+        if (isDex(ctx)) prefs(ctx).getString("uiModeDex", "tv") else prefs(ctx).getString("uiMode", null)
+
+    /** Samsung DeX encendido (la forma que documenta Samsung: el campo «semDesktopModeEnabled» de la configuración).
+     *  En otros equipos el campo no existe → false. */
+    fun isDex(ctx: Context): Boolean = dexOverride ?: runCatching {
+        val cfg = ctx.resources.configuration
+        val c = cfg.javaClass
+        c.getField("SEM_DESKTOP_MODE_ENABLED").getInt(c) == c.getField("semDesktopModeEnabled").getInt(cfg)
+    }.getOrDefault(false)
+    @Volatile var dexOverride: Boolean? = null // solo pruebas
+
+    // Al volver a una pantalla o al entrar/salir de DeX con la app abierta: si la interfaz que corresponde es la otra, se
+    // cambia (las pantallas reciben el cambio de DeX sin rearmarse: «uiMode» en configChanges). El reproductor y lo que no
+    // es de una interfaz no se tocan
+    fun enforce(a: Activity) {
+        if (a.isFinishing || a.isDestroyed) return
+        val n = a.javaClass.name
+        val tvSide = n.startsWith("dev.tvchile.app.tv.")
+        val phoneSide = a is MainActivity || n.startsWith("dev.tvchile.app.phone.")
+        when (mode(a)) {
+            "tv" -> if (phoneSide) go(a, TvActivity::class.java)
+            "phone" -> if (tvSide) go(a, MainActivity::class.java)
+        }
+    }
 
     // Al abrir cada interfaz: si el usuario eligió la otra, se cambia a esa (sin bucles: cada una revisa lo contrario)
     fun redirectIfNeeded(a: Activity): Boolean {
@@ -77,11 +104,12 @@ object Device {
 
     fun showPicker(a: Activity) {
         val opciones = listOf("TV", "Celular o tablet") // 02-12: sin «Computador» (pedido del usuario)
-        val cur = when (prefs(a).getString("uiMode", null)) { "tv" -> 0; "phone" -> 1; else -> -1 }
-        NvDialog.build(a, "¿En qué dispositivo estás?")
+        val cur = when (mode(a)) { "tv" -> 0; "phone" -> 1; else -> -1 }
+        val dex = isDex(a)
+        NvDialog.build(a, if (dex) "¿Qué interfaz usar en DeX?" else "¿En qué dispositivo estás?")
             .options(opciones, cur) { which ->
                 val m = if (which == 0) "tv" else "phone"
-                prefs(a).edit().putString("uiMode", m).apply()
+                prefs(a).edit().putString(if (dex) "uiModeDex" else "uiMode", m).apply() // en DeX se recuerda aparte
                 val target = if (m == "tv") TvActivity::class.java else MainActivity::class.java
                 if (a.javaClass == target) a.recreate() else go(a, target)
             }
