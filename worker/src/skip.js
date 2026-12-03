@@ -2,8 +2,10 @@
 //
 // Dos capas, para que el botón salga en prácticamente todas las series:
 //  1) Bases públicas de tiempos (sin cuenta ni clave), preguntadas A LA VEZ y una sola vez por capítulo para todos:
-//     introdb.app (IMDb), theintrodb.org (IMDb), skipdb.tv (IMDb) y, en anime, AniSkip (número de MyAnimeList, con el
-//     índice IMDb → MyAnimeList que deja scripts/skip-index.mjs en Pages). Se junta lo mejor de cada una: si dos
+//     introdb.app (IMDb), theintrodb.org (IMDb), skipdb.tv (IMDb), SkipMe.db (db.skipme.workers.dev, solo si
+//     SKIPME_ENABLED="1": POST /movies por lotes con el User-Agent de su plugin de Jellyfin) y, en anime, AniSkip
+//     (número de MyAnimeList, con el índice IMDb → MyAnimeList que deja scripts/skip-index.mjs en Pages). Se junta lo
+//     mejor de cada una: si dos
 //     coinciden (±4 s) gana esa; si no, el orden de confianza. Guardado para siempre (sin nada: se vuelve a preguntar a
 //     los 7 días por si alguien lo agregó).
 //  2) Lo que la app APRENDE escuchando (SkipPrint.kt): la intro de una serie es el mismo sonido en todos los capítulos.
@@ -40,6 +42,19 @@ async function getJson(url) {
   const r = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'streambox-api' }, signal: AbortSignal.timeout(SRC_TIMEOUT) });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+// POST como el plugin de SkipMe.db: su servidor exige ESTE User-Agent (a otros clientes responde «Client not supported»)
+async function postJson(url, body) {
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'User-Agent': 'SkipMe.db/0.0' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(SRC_TIMEOUT),
+  });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`HTTP ${r.status}`); // 503/USAGE_EXCEEDED cuando su backend está suspendido
   return r.json();
 }
 
@@ -115,12 +130,30 @@ async function fromAniSkip(c, id, s, e) {
   return out;
 }
 
-const SOURCES = [['introdb', fromIntrodb], ['theintrodb', fromTheIntroDb], ['skipdb', fromSkipDb], ['aniskip', fromAniSkip]];
+// SkipMe.db: mismo protocolo que su plugin de Jellyfin (Models/MovieLookupRequest.cs y MediaResponse.cs). Un episodio se
+// consulta en /movies con el id de la SERIE + temporada + episodio + duración en ms; devuelve un array (posicional, null =
+// sin dato) de { intro, recap, credits, preview }, cada uno lista de { start_ms, end_ms, duration_ms, submissions } en ms.
+// Nos quedamos con el tramo más votado (submissions). Apagada salvo SKIPME_ENABLED="1" (ver config.js: servicio inestable
+// y licencia que prohíbe este uso); apagada no hace ninguna petición.
+async function fromSkipMe(c, id, s, e, durMs) {
+  if (!c.cfg.skipmeEnabled) return {};
+  const d = await postJson(`${c.cfg.skipmeUrl}/movies`, [{ imdb_id: id, season: s, episode: e, duration_ms: durMs || 0 }]);
+  const m = Array.isArray(d) ? d[0] : null;
+  if (!m) return {};
+  const best = (list) => {
+    if (!Array.isArray(list) || !list.length) return null;
+    const x = list.reduce((a, b) => ((b?.submissions || 0) > (a?.submissions || 0) ? b : a));
+    return x ? seg(x.start_ms, x.end_ms) : null;
+  };
+  return { intro: best(m.intro), recap: best(m.recap), credits: best(m.credits) };
+}
+
+const SOURCES = [['introdb', fromIntrodb], ['theintrodb', fromTheIntroDb], ['skipdb', fromSkipDb], ['skipme', fromSkipMe], ['aniskip', fromAniSkip]];
 
 // Lo que trajo cada base, sin decidir (se decide al responder, con el largo del video de esa copia)
-async function askSources(c, id, s, e) {
+async function askSources(c, id, s, e, durMs) {
   const got = await Promise.all(SOURCES.map(([name, fn]) =>
-    (name === 'aniskip' ? fn(c, id, s, e) : fn(id, s, e)).then((v) => [name, v], () => [name, null])));
+    (name === 'aniskip' ? fn(c, id, s, e) : name === 'skipme' ? fn(c, id, s, e, durMs) : fn(id, s, e)).then((v) => [name, v], () => [name, null])));
   const out = {};
   let failed = 0;
   for (const [name, v] of got) {
@@ -134,7 +167,7 @@ const near = (a, b) => Math.abs(a.s - b.s) <= 4000 && Math.abs((a.e ?? a.s) - (b
 
 // Elige un tramo: el que más bases comparten; si empatan, el orden de confianza (en anime, AniSkip primero)
 export function pick(list, kind, durMs, anime) {
-  const order = anime ? ['aniskip', 'introdb', 'theintrodb', 'skipdb'] : ['introdb', 'theintrodb', 'skipdb', 'aniskip'];
+  const order = anime ? ['aniskip', 'skipme', 'introdb', 'theintrodb', 'skipdb'] : ['introdb', 'theintrodb', 'skipdb', 'skipme', 'aniskip'];
   const ok = (list || []).filter((x) => {
     const end = x.e ?? durMs ?? null;
     if (kind === 'intro' || kind === 'recap') {
@@ -207,7 +240,7 @@ export async function skipGet(c, q) {
   const got = await c.cache.getMany(keys).catch(() => new Map());
   let db = got.get(keys[0]);
   if (!db || Date.now() > db.fresh) {
-    const fresh = await askSources(c, id, s, e);
+    const fresh = await askSources(c, id, s, e, durMs);
     const found = Object.keys(fresh.cands).length > 0;
     // Si todas fallaron por la red, se guarda lo de antes (o nada) y se vuelve a preguntar en 1 h
     const value = fresh.failed === SOURCES.length && db ? db.value : fresh.cands;
