@@ -36,7 +36,17 @@ object StartupReport {
                 val ev = JSONObject().put("pantalla", pantalla).put("frio", frio).put("primerCuadro", now - launch).put("ms", now - launch)
                 if (appStart > 0) ev.put("proceso", appStart - launch)
                 if (appDone > 0 && appStart > 0) ev.put("app", appDone - appStart)
-                runCatching { TimingReport.add(a, "arranque", ev) }
+                // 03-12: si el código de la app ya está optimizado por Android (`compilada`) o sigue «interpretado»
+                // (`perfil` = código de la librería de perfiles: 1 compilada, 2 en espera, 3 compilada con otro perfil…).
+                // De fondo: lee un archivo del sistema
+                val ctx = a.applicationContext
+                Thread({
+                    runCatching {
+                        val st = androidx.profileinstaller.ProfileVerifier.getCompilationStatusAsync().get(3, java.util.concurrent.TimeUnit.SECONDS)
+                        ev.put("compilada", st.isCompiledWithProfile).put("perfil", st.profileInstallResultCode)
+                    }
+                    runCatching { TimingReport.add(ctx, "arranque", ev) }
+                }, "arranque-informe").apply { priority = Thread.MIN_PRIORITY }.start()
             }
         }
         runCatching { root.viewTreeObserver.addOnDrawListener(l) }

@@ -146,24 +146,59 @@ object Updater {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun install(f: File) { Thread({ commit(f) }, "instalar").start() }
+    private fun install(f: File) { Thread({ commit(f, withProfile = true) }, "instalar").start() }
 
-    private fun commit(f: File) {
+    // 03-12 (el usuario: «en TV box al iniciar es muy lenta y luego anda mejor»): los reportes de arranque del M96Plus
+    // mostraron 6,8–7,3 s en la 1.ª apertura de cada versión nueva (1–3 s las demás). Al instalar una APK suelta, Android
+    // deja el código sin optimizar y lo optimiza recién cuando el equipo queda en reposo (una TV box casi nunca lo
+    // queda): mientras tanto la app corre «interpretada». Play Store lo evita mandando el perfil de arranque junto con la
+    // APK (un archivo .dm); aquí se hace lo mismo: el perfil que trae la APK nueva (assets/dexopt) se pasa al formato de
+    // este equipo con la librería de perfiles (DeviceProfileWriter, lo mismo que hace al abrir la app) y va en la misma
+    // instalación como «app.dm» → Android compila la app al instalarla. Si Android rechaza la instalación con el perfil,
+    // se repite sola sin él (como antes). 0 peticiones.
+    @Volatile private var lastApk: File? = null
+    @Volatile private var lastHadProfile = false
+
+    private fun commit(f: File, withProfile: Boolean) {
             try {
+                val dm = if (withProfile) runCatching { dexMetadata(f) }.onFailure { Log.w(TAG, "perfil: ${it.message}") }.getOrNull() else null
+                lastApk = f; lastHadProfile = dm != null
                 val pi = app.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 params.setAppPackageName(app.packageName)
-                params.setSize(f.length())
+                params.setSize(f.length() + (dm?.length() ?: 0))
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
                 val id = pi.createSession(params)
                 pi.openSession(id).use { s ->
                     s.openWrite("app.apk", 0, f.length()).use { out -> f.inputStream().use { it.copyTo(out, 64 * 1024) }; s.fsync(out) }
+                    if (dm != null) s.openWrite("app.dm", 0, dm.length()).use { out -> dm.inputStream().use { it.copyTo(out) }; s.fsync(out) }
                     val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                         (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
                     val intent = Intent(app, UpdateReceiver::class.java).setAction(ACTION_STATUS)
                     s.commit(PendingIntent.getBroadcast(app, id, intent, flags).intentSender)
                 }
-            } catch (e: Exception) { Log.w(TAG, "no se pudo instalar: ${e.message}") }
+            } catch (e: Exception) {
+                Log.w(TAG, "no se pudo instalar: ${e.message}")
+                if (withProfile) commit(f, withProfile = false) // con el perfil falló: como antes, sin él
+            }
+    }
+
+    /** El perfil de arranque de la APK nueva, en el formato de este equipo, empaquetado como .dm (zip con «primary.prof»).
+     *  null si el equipo no lo admite (Android < 9) o la APK no trae perfil. */
+    internal fun dexMetadata(apk: File, sdk: Int = Build.VERSION.SDK_INT): File? {
+        if (sdk < Build.VERSION_CODES.P) return null // .dm en la instalación: desde Android 9
+        // «base.apk»: el nombre que tendrá la APK ya instalada (las claves del perfil van con ese nombre)
+        val bytes = androidx.profileinstaller.PerfilDm.build(apk, "base.apk", sdk) ?: return null
+        val dir = File(apk.parentFile, "dm").apply { deleteRecursively(); mkdirs() }
+        val out = File(dir, "app.dm")
+        java.util.zip.ZipOutputStream(out.outputStream()).use { z ->
+            val e = java.util.zip.ZipEntry("primary.prof")
+            // sin comprimir, como los .dm de Play (ART lo lee directo del zip)
+            e.method = java.util.zip.ZipEntry.STORED; e.size = bytes.size.toLong(); e.compressedSize = bytes.size.toLong()
+            e.crc = java.util.zip.CRC32().apply { update(bytes) }.value
+            z.putNextEntry(e); z.write(bytes); z.closeEntry()
+        }
+        return out
     }
 
     // Respuesta de Android a la instalación: abre el aviso «¿Instalar?» en la pantalla que pidió buscar
@@ -178,7 +213,13 @@ object Updater {
                 } catch (e: Exception) { Log.w(TAG, "aviso: ${e.message}") }
             }
             PackageInstaller.STATUS_SUCCESS -> {}
-            else -> Log.w(TAG, "instalación: ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+            PackageInstaller.STATUS_FAILURE_ABORTED -> {} // la persona dijo que no
+            else -> {
+                Log.w(TAG, "instalación: ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+                // Si Android rechazó la instalación con el perfil, se repite sola sin él (como era antes)
+                val f = lastApk
+                if (lastHadProfile && f != null && f.exists()) { lastHadProfile = false; Thread({ commit(f, withProfile = false) }, "instalar").start() }
+            }
         }
     }
 }
