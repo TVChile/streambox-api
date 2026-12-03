@@ -18,7 +18,8 @@ public final class PerfilDm {
     private PerfilDm() {}
 
     static byte[] desired(int sdk) {
-        if (sdk < 24 || sdk > ProfileVersion.MAX_SUPPORTED_SDK) return null;
+        // 1.9.340: librería 1.4.1, sin tope arriba (Android 12 en adelante, incluidos 15, 16…, usan el formato S)
+        if (sdk < 24) return null;
         if (sdk <= 25) return ProfileVersion.V001_N;
         if (sdk == 26) return ProfileVersion.V005_O;
         if (sdk == 27) return ProfileVersion.V009_O_MR1;

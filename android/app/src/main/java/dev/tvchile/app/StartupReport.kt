@@ -44,6 +44,9 @@ object StartupReport {
                     runCatching {
                         val st = androidx.profileinstaller.ProfileVerifier.getCompilationStatusAsync().get(3, java.util.concurrent.TimeUnit.SECONDS)
                         ev.put("compilada", st.isCompiledWithProfile).put("perfil", st.profileInstallResultCode)
+                        // 1.9.340: instalada de otro lado y sin compilar → ofrecer «Optimizar» una vez por versión
+                        val code = st.profileInstallResultCode
+                        root.post { runCatching { Updater.afterStartup(a, code) } }
                     }
                     runCatching { TimingReport.add(ctx, "arranque", ev) }
                 }, "arranque-informe").apply { priority = Thread.MIN_PRIORITY }.start()

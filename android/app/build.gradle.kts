@@ -17,8 +17,8 @@ android {
         applicationId = "tv.chile" // 1.9.168+: nombre interno nuevo (pedido del usuario 16-11; antes cl.tvchile desde la 1.9.29): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 379
-        versionName = "1.9.339"
+        versionCode = 380
+        versionName = "1.9.340"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         // Solo ARM (1.9.152): TV, cajas y celulares son ARM; las piezas x86 (emuladores de PC) solo agrandaban la APK
@@ -97,7 +97,7 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     // Perfil de arranque (1.9.152): al instalar, Android deja compilado de antemano lo que se usa al abrir (la app y las
     // librerías que traen el suyo: Media3, RecyclerView…). Abre más rápido y gasta menos procesador; nada cambia a la vista
-    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     // Peerflix (Torrent.kt): motor de torrents libtorrent. Solo ARM (celulares y TV); los x86 casi no existen
     val libtorrent = "2.1.0-39"
     implementation("org.libtorrent4j:libtorrent4j:$libtorrent")

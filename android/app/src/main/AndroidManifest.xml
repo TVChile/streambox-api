@@ -101,6 +101,13 @@
         <receiver
             android:name=".UpdateReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".OptimizeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <activity
             android:name=".PlayerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"

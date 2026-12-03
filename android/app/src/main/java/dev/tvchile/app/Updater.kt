@@ -159,15 +159,18 @@ object Updater {
     @Volatile private var lastApk: File? = null
     @Volatile private var lastHadProfile = false
 
-    private fun commit(f: File, withProfile: Boolean) {
+    private fun commit(f: File, withProfile: Boolean, self: Boolean = false) {
             try {
-                val dm = if (withProfile) runCatching { dexMetadata(f) }.onFailure { Log.w(TAG, "perfil: ${it.message}") }.getOrNull() else null
-                lastApk = f; lastHadProfile = dm != null
+                val dm = if (withProfile) runCatching { dexMetadata(f, outDir = dir()) }.onFailure { Log.w(TAG, "perfil: ${it.message}") }.getOrNull() else null
+                lastApk = f; lastHadProfile = dm != null && !self // reinstalarse sin perfil no sirve de nada
+                if (self && dm == null) return
                 val pi = app.packageManager.packageInstaller
                 val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
                 params.setAppPackageName(app.packageName)
                 params.setSize(f.length() + (dm?.length() ?: 0))
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(
+                    // optimizar: sin preguntar donde Android lo permite (si no, pregunta igual)
+                    if (self) PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
                 val id = pi.createSession(params)
                 pi.openSession(id).use { s ->
                     s.openWrite("app.apk", 0, f.length()).use { out -> f.inputStream().use { it.copyTo(out, 64 * 1024) }; s.fsync(out) }
@@ -179,17 +182,17 @@ object Updater {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "no se pudo instalar: ${e.message}")
-                if (withProfile) commit(f, withProfile = false) // con el perfil falló: como antes, sin él
+                if (withProfile && !self) commit(f, withProfile = false) // con el perfil falló: como antes, sin él
             }
     }
 
     /** El perfil de arranque de la APK nueva, en el formato de este equipo, empaquetado como .dm (zip con «primary.prof»).
      *  null si el equipo no lo admite (Android < 9) o la APK no trae perfil. */
-    internal fun dexMetadata(apk: File, sdk: Int = Build.VERSION.SDK_INT): File? {
+    internal fun dexMetadata(apk: File, sdk: Int = Build.VERSION.SDK_INT, outDir: File = apk.parentFile!!): File? {
         if (sdk < Build.VERSION_CODES.P) return null // .dm en la instalación: desde Android 9
         // «base.apk»: el nombre que tendrá la APK ya instalada (las claves del perfil van con ese nombre)
         val bytes = androidx.profileinstaller.PerfilDm.build(apk, "base.apk", sdk) ?: return null
-        val dir = File(apk.parentFile, "dm").apply { deleteRecursively(); mkdirs() }
+        val dir = File(outDir, "dm").apply { deleteRecursively(); mkdirs() }
         val out = File(dir, "app.dm")
         java.util.zip.ZipOutputStream(out.outputStream()).use { z ->
             val e = java.util.zip.ZipEntry("primary.prof")
@@ -199,6 +202,43 @@ object Updater {
             z.putNextEntry(e); z.write(bytes); z.closeEntry()
         }
         return out
+    }
+
+    // 1.9.340 (el usuario: «debe ser una solución para todos los Android, altos y bajos, instalado de donde sea»): lo de
+    // arriba solo sirve si la versión llega por «Buscar actualizaciones». Si la APK se instaló de otro lado (navegador,
+    // /apk, USB, otra tienda), Android la deja igual sin optimizar. Al abrir, si Android 9 o más dice que el código sigue
+    // sin compilar (`perfil` 0 = sin perfil, 2 = perfil en espera del reposo), se ofrece UNA vez por versión
+    // «Optimizar»: la app se vuelve a instalar a sí misma (la MISMA APK que ya está instalada, sin bajar nada, mismos
+    // datos) junto con su perfil (.dm) → Android la compila en ese momento. En Android 12+ va sin preguntar donde
+    // Android lo permite; si no, sale su aviso «¿Instalar?». Al terminar se vuelve a abrir sola (OptimizeReceiver).
+    // Android 7–8 no admite el perfil en la instalación: ahí no se ofrece (la librería deja el perfil para el reposo).
+    internal fun shouldOptimize(sdk: Int, code: Int, asked: Int, now: Int) =
+        sdk >= Build.VERSION_CODES.P && (code == 0 || code == 2) && asked != now
+
+    fun afterStartup(a: Activity, code: Int) {
+        if (Build.FINGERPRINT == "robolectric") return
+        val prefs = a.getSharedPreferences("optimize", Context.MODE_PRIVATE)
+        if (!shouldOptimize(Build.VERSION.SDK_INT, code, prefs.getInt("asked", 0), BuildConfig.VERSION_CODE)) return
+        val info = a.applicationInfo
+        if (!info.splitSourceDirs.isNullOrEmpty()) return // instalada en partes: no se puede repetir con una sola APK
+        val apk = File(info.sourceDir)
+        if (!apk.canRead()) return
+        if (!::app.isInitialized) app = a.application
+        // 4 s después, para no tapar la primera imagen; solo si la pantalla sigue al frente y no es el reproductor
+        main.postDelayed({
+            if (a.isFinishing || a.isDestroyed || !a.hasWindowFocus() || a is PlayerActivity) return@postDelayed
+            prefs.edit().putInt("asked", BuildConfig.VERSION_CODE).apply()
+            NvDialog.build(a, "Abrir más rápido")
+                .message("Android todavía no optimizó la app en este equipo, por eso abre lento. " +
+                    "¿Optimizarla ahora? Tarda unos segundos: la app se cierra y vuelve a abrir.")
+                .button("Ahora no")
+                .button("Optimizar") {
+                    asker = java.lang.ref.WeakReference(a)
+                    prefs.edit().putLong("relaunchAt", System.currentTimeMillis()).apply()
+                    Thread({ commit(apk, withProfile = true, self = true) }, "optimizar").start()
+                }
+                .show()
+        }, 4_000)
     }
 
     // Respuesta de Android a la instalación: abre el aviso «¿Instalar?» en la pantalla que pidió buscar
@@ -226,4 +266,16 @@ object Updater {
 
 class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, i: Intent) = Updater.onStatus(ctx, i)
+}
+
+// Tras «Optimizar» Android cierra la app para reinstalarla: al terminar la vuelve a abrir (solo si se pidió hace poco)
+class OptimizeReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, i: Intent) {
+        if (i.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        val p = ctx.getSharedPreferences("optimize", Context.MODE_PRIVATE)
+        val at = p.getLong("relaunchAt", 0)
+        if (at == 0L || System.currentTimeMillis() - at > 5 * 60_000) return
+        p.edit().remove("relaunchAt").apply()
+        runCatching { ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    }
 }
