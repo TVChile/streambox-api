@@ -625,10 +625,32 @@ class LiveActivity : FragmentActivity() {
         stuckFixes.addLast(now); stuckReloads++
         val st = when (p.playbackState) { Player.STATE_BUFFERING -> "cargando"; Player.STATE_READY -> "listo"; else -> "${p.playbackState}" }
         val host = runCatching { android.net.Uri.parse(cur?.url).host }.getOrNull()
+        val tunnel = Tunnel.active(p)
+        // 1.9.335 (el usuario: «los canales se recargan constantemente, piensa que está pegado pero no»): los reportes
+        // (TVN por Claro, cada ~3 min) mostraban el reproductor «cargando» con 52–56 s ya bajados, sin bajar nada y sin
+        // imágenes nuevas: no falta video, es el decodificador el que se quedó sin sacar imagen. Reabrir el canal entero
+        // (pantalla de carga y de vuelta al vivo) era de más. Ahora, primero lo liviano y sin pantalla de carga:
+        //  - con túnel: ese canal pasa a abrirse sin túnel (se recuerda) y se cambia en el mismo reproductor;
+        //  - sin túnel: se cierra y se vuelve a abrir solo la imagen (como «imagen pegada»).
+        // Solo si con video guardado vuelve a pegarse antes de 2 min, se reabre el canal como antes.
+        val fix = when {
+            b.src?.sim != null -> "simulado"
+            p.totalBufferedDuration < 4_000L || stuckFixes.size >= 2 -> "reabrir"
+            tunnel -> "sin-tunel"
+            else -> "imagen"
+        }
         LiveSearch.diagPublic(this, "vivo-pegado", "canal=${base.name} host=$host estado=$st sonando=${p.isPlaying} pos=$pos " +
             "cargado=${p.totalBufferedDuration} cargando=${p.isLoading} imagenes=${p.videoDecoderCounters?.renderedOutputBufferCount} " +
-            "atraso=${tsState()?.behindMs} sim=${b.src?.sim != null}")
-        if (b.src?.sim != null) simReplan(tsState()?.behindMs ?: 0L) else play(base, fresh = true)
+            "atraso=${tsState()?.behindMs} sim=${b.src?.sim != null} tunel=$tunnel deco=${b.dec} arreglo=$fix")
+        when (fix) {
+            "simulado" -> simReplan(tsState()?.behindMs ?: 0L)
+            "sin-tunel" -> { b.src?.url?.let { Tunnel.failed(this, it) }; Tunnel.setFor(p, false) }
+            "imagen" -> {
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+                ui.postDelayed({ if (main === b && !isFinishing) p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, false).build() }, 250)
+            }
+            else -> play(base, fresh = true)
+        }
     }
 
     // Pausa larga (1.9.310, el usuario: «cuando pause un en vivo que siga pudiendo ver en diferido sin saltar a en vivo»):
