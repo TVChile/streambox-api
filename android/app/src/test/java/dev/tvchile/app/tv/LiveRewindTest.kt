@@ -55,6 +55,25 @@ class LiveRewindTest {
         assertTrue(out, out.contains("#EXT-X-MEDIA-SEQUENCE:45\n"))
     }
 
+    // 1.9.336 (TVN por Claro se reabría cada ~1,5 min): la hora del 1.er trozo (#EXT-X-PROGRAM-DATE-TIME antes del
+    // 1.er #EXTINF, como la manda Claro) tiene que seguir en SU trozo al juntar, no pasar al trozo guardado más viejo
+    @Test fun laHoraSigueEnSuTrozo() {
+        fun pdtList(from: Long): String {
+            val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:$from\n")
+            val secs = 1_000_000L + from * 4 // trozo n = segundo 1.000.000 + 4n
+            sb.append("#EXT-X-PROGRAM-DATE-TIME:").append(java.time.Instant.ofEpochSecond(secs)).append('\n')
+            for (i in 0 until 5) sb.append("#EXTINF:4.000,\nseg${from + i}.ts\n")
+            return sb.toString()
+        }
+        LiveRewind.rewrite(pdtList(10), base, base) { true }
+        val out = LiveRewind.rewrite(pdtList(15), base, base) { true }!!
+        val pl = androidx.media3.exoplayer.hls.playlist.HlsPlaylistParser()
+            .parse(android.net.Uri.parse(base), out.byteInputStream()) as androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist
+        assertEquals(10L, pl.mediaSequence)
+        // La lista empieza en el trozo 10: su hora tiene que ser la del trozo 10 (antes quedaba la del 15: 20 s después)
+        assertEquals((1_000_000L + 40) * 1_000_000L, pl.startTimeUs)
+    }
+
     @Test fun discontinuidadesYClaves() {
         LiveRewind.rewrite(list(10, 5, dseq = 3, discAt = 12, key = "k1.key"), base, base) { true }
         val out = LiveRewind.rewrite(list(15, 5, dseq = 4, key = "k1.key"), base, base) { true }!!

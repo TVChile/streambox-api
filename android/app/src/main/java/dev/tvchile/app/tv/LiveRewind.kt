@@ -83,6 +83,10 @@ object LiveRewind {
     private val URI_ATTR = Regex("URI=\"([^\"]*)\"")
     private fun absAttr(base: String, line: String) = line.replace(URI_ATTR) { m -> "URI=\"" + abs(base, m.groupValues[1]) + "\"" }
 
+    private val LIST_TAGS = setOf("#EXT-X-VERSION", "#EXT-X-TARGETDURATION", "#EXT-X-PLAYLIST-TYPE", "#EXT-X-INDEPENDENT-SEGMENTS",
+        "#EXT-X-START", "#EXT-X-SERVER-CONTROL", "#EXT-X-PART-INF", "#EXT-X-ALLOW-CACHE", "#EXT-X-I-FRAMES-ONLY", "#EXT-X-DEFINE",
+        "#EXT-X-SKIP")
+
     /** null si la lista no se toca (no es de vivo, o trae cosas que no se saben juntar). */
     fun parse(text: String, base: String): Parsed? {
         if (!text.startsWith("#EXTM3U") || !text.contains("#EXTINF")) return null
@@ -109,7 +113,14 @@ object LiveRewind {
                     dur = ((l.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: 0.0) * 1000).toLong()
                     pending += l; inSegs = true
                 }
-                l.startsWith("#") -> if (inSegs) pending += l else if (l != "#EXTM3U") header += l
+                // 1.9.336: solo las etiquetas de la lista van arriba. Las de un trozo (sobre todo la hora,
+                // #EXT-X-PROGRAM-DATE-TIME, que muchos servidores —Claro— ponen solo antes del 1.er trozo) van con su
+                // trozo: si quedaban arriba, al juntar lo guardado la hora del 1.er trozo del servidor pasaba al trozo
+                // guardado más viejo (hasta 1,5 min antes), el reproductor ubicaba el video en otro momento y se quedaba
+                // «cargando» con ~50 s bajados (TVN por Claro se reabría cada ~1,5 min).
+                l.startsWith("#") -> if (l == "#EXTM3U") Unit
+                    else if (inSegs || l.substringBefore(':') !in LIST_TAGS) { pending += l; inSegs = true }
+                    else header += l
                 else -> {
                     segs += Seg(seq, dur, abs(base, l), pending, key, map, disc, dseq)
                     seq++; pending = ArrayList(); dur = 0; disc = false
