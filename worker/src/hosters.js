@@ -1,6 +1,6 @@
 // Videos guardados por servidor (02-12, REGLA 6, pedido del usuario: «usar el link directo de los videos o el embed,
 // entonces si cae [el sitio] siguen los videos»). Sitios como CineCalidad o GnulaHD son solo un ÍNDICE: el video vive
-// en un servidor aparte (Filemoon, Vidara, Savefiles) con un código propio. Cuando la app saca un video de esos sitios,
+// en un servidor aparte (Filemoon, Vidara, Savefiles, Vimeos) con un código propio. Cuando la app saca un video de esos sitios,
 // avisa los códigos del servidor (`/seen?emb=filemoon:abc123,vidara:xyz`) y quedan guardados PARA SIEMPRE por título
 // (o episodio), para todos los equipos. Al reproducir, van como opciones más («Filemoon guardado»…): la app los abre
 // directo en el servidor, sin pasar por el sitio. Si el sitio murió o fue suspendido, salen de inmediato; si está vivo,
@@ -18,6 +18,8 @@ export const HOSTS = {
   filemoon: { name: 'Filemoon guardado', origin: 'cinecalidad', quality: 1080, languages: ['es', 'en'] },
   vidara: { name: 'Vidara guardado', origin: 'gnula', quality: 1080, languages: ['es'] },
   savefiles: { name: 'Savefiles guardado', origin: 'gnula', quality: 720, languages: ['es'] },
+  // 03-12: el servidor de videoapi.la (y de cinecalidad.am). La app guarda el código de su reproductor (embed-<código>)
+  vimeos: { name: 'Vimeos guardado', origin: 'videoapi', quality: 1080, languages: ['es'] },
 };
 const CODE = /^[A-Za-z0-9_-]{4,64}$/;
 const key = (type, id) => `emb:${type}:${id}`;

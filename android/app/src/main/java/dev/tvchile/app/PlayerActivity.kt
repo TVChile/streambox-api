@@ -865,6 +865,11 @@ class PlayerActivity : ComponentActivity() {
                     val ok = probe(v.url, v.headers, v.ua) ?: run { playErrors.add("$host guardado: el video no respondió"); return null }
                     Link(ok, true, v.headers, v.ua)
                 }
+                "vimeos" -> {
+                    val player = "https://vimeos.net/embed-$code.html"
+                    val url = Videoapi.extract(player) ?: throw java.io.IOException("vimeos: sin video")
+                    Link(url, true, emptyMap(), DESKTOP_UA, player)
+                }
                 else -> null
             }
         } catch (x: Gnula.NotFound) {
@@ -1455,6 +1460,8 @@ class PlayerActivity : ComponentActivity() {
                             // queda recordada (si no, el título se quedaba pegado en ella aunque Nuve+ sí lo tenga)
                             val keep = !req.optBoolean("live") && !(nuveDeviceFail && link?.nuve == null)
                             if (keep) { if (forcedSource != null) SourceMemory.pin(this@PlayerActivity, showKey(), sourceId) else SourceMemory.worked(this@PlayerActivity, showKey(), itemKey(), sourceId) }
+                            // REGLA 6: el código de Vimeos (servidor de videoapi.la) queda guardado para siempre
+                            if (keep) link?.player?.let { Videoapi.codeOf(it) }?.let { noteEmb("vimeos", it) }
                             if (keep) reportSeen(sourceId)
                             // 1.9.189: el enlace que se está viendo queda guardado 3 h para volver a abrirlo al instante
                             // (nunca Nuve+, torrents, DRM ni En vivo; videoapi.la sí desde la 1.9.333, con su reproductor)

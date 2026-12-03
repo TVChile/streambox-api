@@ -52,6 +52,10 @@ object Videoapi {
         return last
     }
 
+    private val CODE = Regex("^https://vimeos\\.net/embed-([\\w-]{4,64})\\.html")
+    /** El código de Vimeos de su reproductor (para guardarlo en la API: REGLA 6). */
+    fun codeOf(player: String): String? = CODE.find(player)?.groupValues?.get(1)
+
     /** La dirección de su reproductor dentro de la página de embed. */
     fun playerIn(html: String): String? = PLAYER_IN_EMBED.find(html)?.groupValues?.get(1)
 
