@@ -91,7 +91,7 @@ class MainActivity : Activity() {
 
         col.addView(section("3 · Película o capítulo"))
         query = EditText(this).apply {
-            hint = "Buscar el título"; setTextColor(WHITE); setHintTextColor(GRAY); textSize = 17f; isSingleLine = true
+            hint = "Nombre o id de IMDb (tt…)"; setTextColor(WHITE); setHintTextColor(GRAY); textSize = 17f; isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setOnEditorActionListener { _, _, _ -> search(); true }
             background = round(CARD); setPadding(dp(14), dp(12), dp(14), dp(12))
@@ -222,7 +222,7 @@ class MainActivity : Activity() {
                 results.removeAllViews(); results.addView(text("No se pudo buscar: ${it.message}", 15f, GRAY)); return@launch
             }
             results.removeAllViews()
-            if (list.isEmpty()) results.addView(text("Sin resultados. Prueba con otro nombre.", 15f, GRAY))
+            if (list.isEmpty()) results.addView(text(if (Regex("(?i)tt\\d{5,}").containsMatchIn(q)) "No se encontró ese id de IMDb." else "Sin resultados. Prueba con otro nombre.", 15f, GRAY))
             for (t in list.take(8)) {
                 val row = text("${t.title}${t.year?.let { " ($it)" } ?: ""} · ${if (t.type == "series") "Serie" else "Película"}", 16f, WHITE)
                 row.setPadding(dp(14), dp(12), dp(14), dp(12)); row.background = round(CARD)
