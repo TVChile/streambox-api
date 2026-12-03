@@ -84,4 +84,31 @@ class PhoneLiveActivityTest {
         org.junit.Assert.assertSame(before, player())
         c.pause().stop().destroy(); loop.idle()
     }
+
+    // 03-12 (pedido del usuario): En vivo con la barra de abajo, y girar el celular entra y sale de pantalla completa
+    @Test fun girarElCelularEsPantallaCompleta() {
+        val a = Api.Channel(7, "Prueba", "Nacionales", "https://example.com/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 7).putString("lastCh", Api.channelJson(a)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(PhoneLiveActivity::class.java).setup()
+        val act = c.get()
+        val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        val nav = act.findViewById<android.view.View>(dev.tvchile.app.R.id.bottomNav)
+        org.junit.Assert.assertNotNull("sin barra de abajo", nav)
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, nav.visibility)
+        fun girar(land: Boolean) {
+            val cfg = android.content.res.Configuration(act.resources.configuration)
+            cfg.orientation = if (land) android.content.res.Configuration.ORIENTATION_LANDSCAPE else android.content.res.Configuration.ORIENTATION_PORTRAIT
+            act.onConfigurationChanged(cfg); loop.idle()
+        }
+        girar(true)
+        org.junit.Assert.assertEquals(android.view.View.GONE, act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveList).visibility)
+        org.junit.Assert.assertEquals(android.view.View.GONE, nav.visibility)
+        girar(false)
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveList).visibility)
+        org.junit.Assert.assertEquals(android.view.View.VISIBLE, nav.visibility)
+        c.pause().stop().destroy(); loop.idle()
+    }
 }

@@ -107,6 +107,10 @@ class PhoneLiveActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (isFull) setFull(false) else finish() }
         })
+        // 03-12 (pedido del usuario): la barra de abajo también en En vivo; tocar «En vivo» otra vez sube la guía
+        PhoneNav.attach(this, PhoneNav.Tab.LIVE) { findViewById<android.widget.ScrollView>(R.id.liveList).smoothScrollTo(0, 0) }
+        // Abierta con el celular ya girado: pantalla completa de una
+        if (isPhone() && resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) setFull(true, byRotation = true)
         LiveAudio.active = true // las barritas siempre se ven en el celular
         prefs.getString("megaLast", null)?.let { Mega.prefetch(this, it) } // Mega: adelantar el token
         prefs.getString("pageLast", null)?.let { LiveResolve.prefetch(this, it) }
@@ -491,6 +495,7 @@ class PhoneLiveActivity : ComponentActivity() {
     }
 
     override fun onStart() {
+        if (lock != Lock.NONE && tilt.canDetectOrientation()) tilt.enable()
         super.onStart()
         // Fuera más de 1 min (1.9.160, pedido del usuario): el canal se vuelve a cargar al vivo, no sigue lo de antes
         val away = if (stoppedAt > 0) android.os.SystemClock.elapsedRealtime() - stoppedAt else 0L
@@ -514,19 +519,48 @@ class PhoneLiveActivity : ComponentActivity() {
     private var isFull = false
     private fun portraitVideoHeight() = resources.displayMetrics.let { minOf(it.widthPixels, it.heightPixels) } * 9 / 16
 
-    private fun setFull(on: Boolean) {
+    // 03-12 (pedido del usuario: «al girar en horizontal el celular, el reproductor quede en pantalla completa»):
+    // girar el celular entra a pantalla completa y volver a pararlo sale, como YouTube. Con el botón, la pantalla se
+    // queda en esa posición hasta que el celular de verdad quede así (si no, al salir con el celular acostado volvería
+    // a entrar sola); ahí vuelve a seguir el giro. Solo en celulares (en una tablet acostada se sigue viendo la guía).
+    private enum class Lock { NONE, LANDSCAPE, PORTRAIT }
+    private var lock = Lock.NONE
+    private fun isPhone() = resources.configuration.smallestScreenWidthDp < 600
+    private val tilt by lazy {
+        object : android.view.OrientationEventListener(this) {
+            override fun onOrientationChanged(deg: Int) {
+                if (deg == ORIENTATION_UNKNOWN || lock == Lock.NONE) return
+                val upright = deg <= 25 || deg >= 335 || deg in 155..205
+                val lying = deg in 65..115 || deg in 245..295
+                if ((lock == Lock.LANDSCAPE && lying) || (lock == Lock.PORTRAIT && upright)) {
+                    lock = Lock.NONE
+                    requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+            }
+        }
+    }
+
+    private fun setFull(on: Boolean, byRotation: Boolean = false) {
         isFull = on
         val ctl = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
         findViewById<View>(R.id.liveList).visibility = if (on) View.GONE else View.VISIBLE
+        PhoneNav.hide(this, on)
         findViewById<android.widget.ImageButton>(R.id.full).setImageResource(if (on) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
         findViewById<View>(R.id.full).contentDescription = if (on) "Salir de pantalla completa" else "Pantalla completa"
         if (on) {
             ctl.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             ctl.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         } else {
             ctl.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
-            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (!byRotation) {
+            val landNow = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            when {
+                on && !landNow -> { lock = Lock.LANDSCAPE; requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
+                !on && landNow && isPhone() -> { lock = Lock.PORTRAIT; requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT }
+                else -> { lock = Lock.NONE; requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+            }
+            if (lock != Lock.NONE && tilt.canDetectOrientation()) tilt.enable()
         }
         fitVideo()
     }
@@ -542,6 +576,11 @@ class PhoneLiveActivity : ComponentActivity() {
     // La pantalla no se rearma al girar (configChanges en el manifiesto): solo se acomoda el alto del video
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        // Girar el celular entra o sale de pantalla completa (salvo mientras el botón dejó la pantalla fija)
+        if (lock == Lock.NONE && isPhone()) {
+            val land = newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            if (land != isFull) { setFull(land, byRotation = true); return }
+        }
         fitVideo()
     }
 
@@ -549,7 +588,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private var simStartedAt = 0L
     private var waitingNet = false
     private var stopNetWatch: (() -> Unit)? = null
-    override fun onStop() { stopNetWatch?.invoke(); stopNetWatch = null; stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
+    override fun onStop() { tilt.disable(); stopNetWatch?.invoke(); stopNetWatch = null; stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
     override fun onDestroy() { super.onDestroy(); player?.release(); player = null }
 
     private val RX_SPACES = Regex("\\s+") // 1.9.287: armada una vez (se usaba en cada fila)

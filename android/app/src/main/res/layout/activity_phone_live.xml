@@ -22,7 +22,7 @@
         <TextView android:id="@+id/videoMsg" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:textColor="#FFFFFF" android:textSize="15sp" android:gravity="center" android:padding="16dp" android:visibility="gone"/>
     </FrameLayout>
 
-    <ScrollView android:id="@+id/liveList" android:layout_width="match_parent" android:layout_height="match_parent" android:overScrollMode="never">
+    <ScrollView android:id="@+id/liveList" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:overScrollMode="never">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:paddingBottom="24dp">
             <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="16dp" android:paddingTop="14dp" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
             <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingHorizontal="16dp" android:paddingTop="4dp" android:textColor="#AEAEAE" android:textSize="15sp" android:maxLines="2" android:ellipsize="end"/>
@@ -43,4 +43,7 @@
             <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/nv_muted" android:textSize="15sp" android:gravity="center" android:padding="24dp" android:visibility="gone"/>
         </LinearLayout>
     </ScrollView>
+
+    <!-- Barra de abajo (PhoneNav), igual que en Inicio y Búsqueda (03-12, pedido del usuario); se esconde en pantalla completa -->
+    <include layout="@layout/phone_nav" android:layout_width="match_parent" android:layout_height="wrap_content"/>
 </LinearLayout>

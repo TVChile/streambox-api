@@ -46,6 +46,13 @@ object PhoneNav {
         }
     }
 
+    /** Esconde la barra mientras haga falta (p. ej. pantalla completa de En vivo), sin que el teclado la vuelva a mostrar. */
+    fun hide(a: Activity, hidden: Boolean) {
+        val nav = a.findViewById<android.view.View>(R.id.bottomNav) ?: return
+        nav.setTag(R.id.bottomNav, hidden)
+        nav.visibility = if (hidden) android.view.View.GONE else android.view.View.VISIBLE
+    }
+
     private fun go(a: Activity, cls: Class<out Activity>, current: Tab) {
         a.startActivity(Intent(a, cls).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
     }
@@ -60,7 +67,7 @@ object PhoneNav {
             root.getWindowVisibleDisplayFrame(r)
             val screen = root.rootView.height
             val keyboard = screen > 0 && screen - r.bottom > screen * 0.15f
-            val want = if (keyboard) android.view.View.GONE else android.view.View.VISIBLE
+            val want = if (keyboard || nav.getTag(R.id.bottomNav) == true) android.view.View.GONE else android.view.View.VISIBLE
             if (nav.visibility != want) nav.visibility = want
         }
     }
