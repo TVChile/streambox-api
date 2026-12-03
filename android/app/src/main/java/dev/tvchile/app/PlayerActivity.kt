@@ -177,6 +177,7 @@ class PlayerActivity : ComponentActivity() {
     private var seenSent: String? = null // ya se avisó a la API qué fuente reprodujo este título/episodio
     private val tried: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet() // opciones ya probadas (o descartadas) en este título/episodio
     private val runs = java.util.concurrent.ConcurrentHashMap<Int, RaceRun>()
+    @Volatile private var preparedForRace: Prep.Ready? = null // 1.9.343: enlace ya preparado al abrir la ficha, inyectado en la carrera
     @Volatile private var pendingSourceId: String? = null
     private var sourceId: String? = null
     private var nextPrepped = false // ya se preparó el siguiente episodio (Prep)
@@ -545,20 +546,33 @@ class PlayerActivity : ComponentActivity() {
             // Se tocó Reproducir mientras se preparaba: se espera esa preparación (no se hace otra igual desde cero)
             Prep.await(itemKey(), 10_000L)
             // 1.9.189: si no hay uno recién preparado, el último enlace que se vio bien (salir y volver a entrar: al instante)
-            (Prep.take(itemKey())?.also { tVia = "preparado" } ?: Prep.lastGood(this, itemKey())?.also { tVia = "guardado" })?.let { p ->
+            val ready = Prep.take(itemKey())?.also { tVia = "preparado" } ?: Prep.lastGood(this, itemKey())?.also { tVia = "guardado" }
+            // 1.9.343 (pedido del usuario 03-12: «CineCalidad tiene prioridad sobre GnulaHD»): CineCalidad no se puede
+            // preparar al abrir la ficha (abre una ventana al tocar Reproducir), pero tiene más prioridad que GnulaHD y el
+            // resto (solo debajo de Mi fuente y NetMirror). Si lo preparado es de MENOR prioridad y es una PELÍCULA que no
+            // está fijada a mano, NO se usa directo: se corre la carrera (que SÍ incluye CineCalidad) y el enlace ya
+            // preparado se inyecta en ella (runRaceInner): gana al instante solo si CineCalidad no tiene la película
+            val ccMayOutrank = ready != null && !req.has("season") && SourceMemory.pinned(this, showKey()) == null &&
+                ready.sourceId != "mifuente" && ready.sourceId != "netmirror" && ready.sourceId != "cinecalidad" &&
+                "cinecalidad" !in SourceMemory.skipped(this, itemKey()) // CineCalidad ya dijo «no la tengo»: se usa lo preparado directo
+            if (ready != null && !ccMayOutrank) {
                 fromPrep = true
-                pendingSource = p.source
-                pendingSourceId = p.sourceId
-                latinoHint = p.latino
-                return Link(p.url, p.hls, p.headers, p.ua, p.player, latino = p.latino)
+                pendingSource = ready.source
+                pendingSourceId = ready.sourceId
+                latinoHint = ready.latino
+                return Link(ready.url, ready.hls, ready.headers, ready.ua, ready.player, latino = ready.latino)
             }
-            // 1.9.190: el plan guardado de este título (qué fuentes lo tienen): la carrera parte ya, sin esperar a la API
-            if (!Prep.onlyNuve(itemKey())) Prep.fromPlan(this, itemKey(), showKey())?.let { p ->
-                fromPrep = true; tVia = "plan"
-                pendingSource = p.source
-                pendingSourceId = p.sourceId
-                latinoHint = p.latino
-                return Link(p.url, p.hls, p.headers, p.ua, latino = p.latino)
+            if (ready != null) {
+                preparedForRace = ready // se inyecta en la carrera como opción ya resuelta de su fuente (gana al instante si CineCalidad no lo tiene)
+            } else if (!Prep.onlyNuve(itemKey())) {
+                // 1.9.190: el plan guardado de este título (qué fuentes lo tienen): la carrera parte ya, sin esperar a la API
+                Prep.fromPlan(this, itemKey(), showKey())?.let { p ->
+                    fromPrep = true; tVia = "plan"
+                    pendingSource = p.source
+                    pendingSourceId = p.sourceId
+                    latinoHint = p.latino
+                    return Link(p.url, p.hls, p.headers, p.ua, latino = p.latino)
+                }
             }
         }
         val maxq = maxQuality()
@@ -1071,6 +1085,18 @@ class PlayerActivity : ComponentActivity() {
         // Nuve+ (sus datos ya vinieron en `standby`): la principal y la de respaldo
         standby.values.forEach { sb -> if (entries.none { it.optInt("attempt") == sb.optInt("attempt") }) entries.add(sb) }
         val list = entries.filter { it.optInt("attempt") !in tried || it.optInt("attempt") == attempt }.sortedBy { it.optInt("attempt") }
+        // 1.9.343: el enlace ya preparado al abrir la ficha entra como opción YA RESUELTA de su fuente. Así la carrera
+        // respeta la prioridad (CineCalidad por encima de GnulaHD): si CineCalidad tiene la película, la deja ganar; si
+        // no, este enlace gana al instante, sin volver a sacarlo. Si su fuente ya no está en la carrera, no se usa.
+        preparedForRace?.let { pr ->
+            list.firstOrNull { it.optString("sourceId").isNotEmpty() && it.optString("sourceId") == pr.sourceId }?.let { e ->
+                val run = RaceRun(e)
+                run.link = Link(pr.url, pr.hls, pr.headers, pr.ua, pr.player, latino = pr.latino)
+                run.done = true
+                runs[e.optInt("attempt")] = run
+            }
+            preparedForRace = null
+        }
         val isNuve = { e: JSONObject -> e.optJSONObject("nuve") != null }
         val isBackup = { e: JSONObject -> isNuve(e) && e.getJSONObject("nuve").optInt("slot", 0) > 0 }
         val isTorrent = { e: JSONObject -> e.optJSONObject("peerflix") != null || e.optJSONObject("lamovie") != null }
