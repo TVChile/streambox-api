@@ -56,7 +56,7 @@ jobs:
           files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
           echo "$files"
           if grep -q '^\.github/workflows/publicar\.yml$' <<<"$files"; then all; exit 0; fi
-          grep -qE '^(worker/|wrangler\.toml$|package(-lock)?\.json$)' <<<"$files" && echo "api=1" >> "$GITHUB_OUTPUT"
+          grep -qE '^(worker/|scripts/deploy-api\.mjs|wrangler\.toml$|package(-lock)?\.json$)' <<<"$files" && echo "api=1" >> "$GITHUB_OUTPUT"
           grep -q '^migrations/' <<<"$files" && echo "db=1" >> "$GITHUB_OUTPUT"
           # 01-12: también las funciones de Pages (pages/) y los scripts de publicación de la web
           grep -qE '^(public/app|epg|pages)/|^scripts/(deploy-web|home-snapshot|anime-index|skip-index)\.mjs$' <<<"$files" && echo "web=1" >> "$GITHUB_OUTPUT"
@@ -103,9 +103,10 @@ jobs:
 
       - name: Publicar la API
         if: steps.cambios.outputs.api
-        # --keep-vars: no borrar las variables de texto puestas en el panel de Cloudflare (sin esto, cada deploy
-        # deja solo las de wrangler.toml y borra, p. ej., SOURCE_KEYS si se puso como Variable en vez de Secret).
-        run: npx wrangler deploy --keep-vars
+        # scripts/deploy-api.mjs (03-12): conserva las variables de texto puestas en el panel de Cloudflare (lo que hacía
+        # --keep-vars, p. ej. SOURCE_KEYS si se puso como Variable en vez de Secret) pero borra las que retiramos de
+        # wrangler.toml a propósito (tope de 64 variables del plan gratis). Los secretos nunca se tocan.
+        run: node scripts/deploy-api.mjs
 
       # Guía de los canales «maratón» (Los Simpson, Futurama, El Chavo del 8 24/7): se lee el capítulo escrito sobre el video
       # (epg/sources/maraton.js). ~30 s; si falla, la guía usa la última lectura guardada y se publica igual
