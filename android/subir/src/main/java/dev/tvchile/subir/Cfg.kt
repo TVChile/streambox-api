@@ -57,7 +57,26 @@ object Cfg {
 
     class Title(val type: String, val id: String, val title: String, val year: Int?, val poster: String?)
 
+    private val IMDB = Regex("(?i)\\btt\\d{5,10}\\b")
+
+    /**
+     * Si lo escrito es un id de IMDb (o un enlace de imdb.com), se busca directo en Cinemeta (público, 0 peticiones a
+     * la API): primero como serie (con capítulos) y si no como película (Cinemeta responde
+     * a cualquier id como película, así que al revés confundiría las series). El buscador de la API busca por nombre y no encuentra ids.
+     */
+    private fun byImdb(id: String): List<Title> {
+        for (type in listOf("series", "movie")) {
+            val m = runCatching { JSONObject(get("https://v3-cinemeta.strem.io/meta/$type/$id.json")).optJSONObject("meta") }.getOrNull() ?: continue
+            val name = m.optString("name")
+            if (name.isEmpty() || (type == "series" && (m.optJSONArray("videos")?.length() ?: 0) == 0)) continue
+            val year = Regex("\\d{4}").find(m.optString("releaseInfo").ifEmpty { m.optString("year") })?.value?.toIntOrNull()
+            return listOf(Title(type, id, name, year, m.optString("poster").ifEmpty { null }))
+        }
+        return emptyList()
+    }
+
     fun search(q: String): List<Title> {
+        IMDB.find(q)?.let { return byImdb(it.value.lowercase()) }
         val j = JSONObject(get(withKey("/v1/search", "q=${Uri.encode(q)}&limit=20")))
         val a = j.optJSONArray("results") ?: return emptyList()
         return (0 until a.length()).mapNotNull { i ->
