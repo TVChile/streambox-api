@@ -150,6 +150,15 @@ GNULA_URL = "https://ww3.gnulahd.nu"
 # reproductor de Filemoon en una ventana escondida. No agrega títulos al catálogo. "0" la apaga
 CINECALIDAD_ENABLED = "1"
 CINECALIDAD_URL = "https://www.cinecalidad.my"
+# SkipMe.db (skip.js, 03-12): base pública de tiempos de intro/recap/créditos (db.skipme.workers.dev), 5.ª fuente de
+# «Omitir intro», en paralelo con introdb/theintrodb/skipdb/AniSkip. Se consulta igual que su plugin de Jellyfin
+# (POST /movies por lotes con el User-Agent "SkipMe.db/0.0"; a otros clientes responde «Client not supported»).
+# APAGADA y SIN EFECTO: el 03-12, probado desde la sesión, su API responde 410 Gone con {"error":"Service termination"}
+# en TODAS las rutas /v1 y /v2 (solo la portada GET / sigue viva). El servicio fue CERRADO (concuerda con el issue #40
+# del plugin, «Functionally Dead?»). El código queda listo por si vuelve; encender con "1" solo entonces (y con la
+# licencia del NOTICE en cuenta: limita los datos a Jellyfin y prohíbe los «skip-segment services»). No hace peticiones.
+SKIPME_ENABLED = "0"
+SKIPME_URL = "https://db.skipme.workers.dev"
 # Catálogo de Nuve+ guardado en D1 (17-11, pedido del usuario: «descarga el catálogo de Nuve y guárdalo en D1»):
 # solo las listas (nunca videos), con la cuenta principal y sin insistir; "0" lo apaga (nuvecat.js)
 NUVE_CATALOG = "1"

@@ -140,6 +140,17 @@ export function getConfig(env) {
     animeIndexUrl: String(env.ANIME_INDEX_URL || 'https://tvchile.pages.dev/anime').replace(/\/$/, ''),
     // «Omitir intro» (skip.js, 02-12): índice IMDb → MyAnimeList en Pages (scripts/skip-index.mjs) para AniSkip
     skipIndexUrl: String(env.SKIP_INDEX_URL || 'https://tvchile.pages.dev/skip/mal').replace(/\/$/, ''),
+    // SkipMe.db (db.skipme.workers.dev): base pública de tiempos (intro/recap/créditos), la misma que usa el plugin de
+    // Jellyfin intro-skipper/skipme.db-plugin. Se consulta igual que su plugin: POST /movies por lotes con el
+    // User-Agent "SkipMe.db/0.0" (rechaza a otros clientes: por eso el 02-12 nos respondía «Client not supported»).
+    // APAGADA y SIN EFECTO: el 03-12, probado desde la sesión, su API responde 410 Gone con {"error":"Service
+    // termination"} en TODAS las rutas (/v1/movies, /v1/shows, /v2/...); solo sigue viva la portada (GET / → "SkipMe.db").
+    // El servicio fue CERRADO (concuerda con el issue #40 del plugin, «Functionally Dead?»). El código queda listo por si
+    // vuelve a funcionar; encender con SKIPME_ENABLED="1" solo entonces. Aun así, la licencia de sus datos (NOTICE del
+    // proyecto) los limita a Jellyfin y prohíbe los «skip-segment services» y la recolección automática, que es justo lo
+    // que haría esta API: habría que pedir permiso escrito a sus mantenedores. Como fuente va en paralelo (tope 3,5 s).
+    skipmeEnabled: (env.SKIPME_ENABLED ?? '0') !== '0',
+    skipmeUrl: String(env.SKIPME_URL || 'https://db.skipme.workers.dev').replace(/\/$/, ''),
     lamovieUrl: env.LAMOVIE_URL || 'https://lamovie.org',
     // CineCalidad (cinecalidad.js, 02-12): solo su Filemoon (latino + inglés 1080p), lo saca la app. "0" la apaga
     cinecalidadEnabled: (env.CINECALIDAD_ENABLED ?? '1') !== '0',
