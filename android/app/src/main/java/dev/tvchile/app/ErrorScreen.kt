@@ -83,7 +83,10 @@ object ErrorScreen {
         val screenH = root.height.takeIf { it > 0 } ?: a.resources.displayMetrics.heightPixels
         col.measure(View.MeasureSpec.makeMeasureSpec(colW, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         val natural = col.measuredHeight
-        val room = screenH - dp(32)
+        // 1.9.341 (el usuario con foto de un celular acostado: «se ve muy grande en pantallas chicas»): el bloque ocupa
+        // como mucho el 60 % del alto de la pantalla (en una TV ya mide eso: no cambia); en una pantalla baja se achica
+        // entero en la misma proporción, letra, logo y botones juntos
+        val room = (screenH * 0.6f).toInt()
         val fit = natural > room && room > 0
         frame.addView(col, FrameLayout.LayoutParams(colW, if (fit) natural else -2).apply {
             gravity = Gravity.CENTER_VERTICAL or Gravity.START; marginStart = dp(if (a.resources.displayMetrics.widthPixels > dp(700)) 72 else 28)

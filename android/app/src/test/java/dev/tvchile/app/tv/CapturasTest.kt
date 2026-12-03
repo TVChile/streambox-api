@@ -193,6 +193,10 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w762dp-h343dp-land-xxhdpi")
     @Test fun celTvErrorLetraMuyGrande() { org.robolectric.RuntimeEnvironment.setFontScale(1.25f); capturaError("celtv-error-letra-muy-grande") }
 
+    // 1.9.341 (el usuario con foto: «se ve muy grande en pantallas chicas»): celular acostado de 2000x900
+    @Config(sdk = [35], qualifiers = "w667dp-h300dp-land-xxhdpi")
+    @Test fun celErrorReproducir() = capturaError("cel-error-reproducir")
+
     private fun capturaError(name: String) {
         fun bmp(u: String) = java.net.URL(u).openStream().use { android.graphics.BitmapFactory.decodeStream(it) }
         val bg = runCatching { bmp("https://images.metahub.space/background/medium/tt15239678/img") }.getOrNull()
