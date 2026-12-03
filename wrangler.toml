@@ -150,17 +150,8 @@ GNULA_URL = "https://ww3.gnulahd.nu"
 # reproductor de Filemoon en una ventana escondida. No agrega títulos al catálogo. "0" la apaga
 CINECALIDAD_ENABLED = "1"
 CINECALIDAD_URL = "https://www.cinecalidad.my"
-# SkipMe.db (skip.js, 03-12): base pública de tiempos de intro/recap/créditos, 5.ª fuente de «Omitir intro», en paralelo
-# con introdb/theintrodb/skipdb/AniSkip. URL REAL sacada del DLL oficial del plugin v0.2.6.0: database.skipme.deno.net/v3
-# (el db.skipme.workers.dev probado primero era un host viejo ya cerrado). Se consulta igual que su plugin de Jellyfin:
-# POST /v3/movies (y /v3/shows) por lotes con el User-Agent "SkipMe.db/0.0" (a otros clientes responde «Client not
-# supported»). ENCENDIDA ("1", pedido del usuario 03-12). Estado 03-12 (probado desde la sesión): el servidor responde
-# pero da 500 en todas las consultas (imdb/tmdb/tvdb): su backend (Deno Deploy) está caído/suspendido, concuerda con el
-# issue #40 del plugin «Functionally Dead?». La integración es CORRECTA y devolverá tiempos sola en cuanto su servidor
-# vuelva; mientras tanto cada capítulo hace 1 subpetición que falla, en paralelo, sin romper nada. Ojo con la licencia
-# (NOTICE): limita los datos a Jellyfin y prohíbe los «skip-segment services». "0" la apaga.
-SKIPME_ENABLED = "1"
-SKIPME_URL = "https://database.skipme.deno.net/v3"
+# SkipMe.db (skip.js): sin variables aquí (el plan gratis permite 64 por Worker y con ellas eran 66). Encendida por
+# defecto en config.js; para apagarla, SKIPME_ENABLED = "0" (y quitar otra variable).
 # Catálogo de Nuve+ guardado en D1 (17-11, pedido del usuario: «descarga el catálogo de Nuve y guárdalo en D1»):
 # solo las listas (nunca videos), con la cuenta principal y sin insistir; "0" lo apaga (nuvecat.js)
 NUVE_CATALOG = "1"

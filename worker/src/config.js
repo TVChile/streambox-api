@@ -150,7 +150,7 @@ export function getConfig(env) {
     // integración está CORRECTA y empezará a devolver tiempos sola en cuanto su servidor vuelva; mientras tanto cada
     // capítulo hace 1 subpetición que falla, en paralelo con las otras fuentes, sin romper nada. Ojo con la licencia
     // (NOTICE del plugin): limita los datos a Jellyfin y prohíbe los «skip-segment services» y la recolección automática.
-    skipmeEnabled: (env.SKIPME_ENABLED ?? '0') !== '0',
+    skipmeEnabled: (env.SKIPME_ENABLED ?? '1') !== '0', // sin variable en wrangler.toml (tope de 64)
     skipmeUrl: String(env.SKIPME_URL || 'https://database.skipme.deno.net/v3').replace(/\/$/, ''),
     lamovieUrl: env.LAMOVIE_URL || 'https://lamovie.org',
     // CineCalidad (cinecalidad.js, 02-12): solo su Filemoon (latino + inglés 1080p), lo saca la app. "0" la apaga
