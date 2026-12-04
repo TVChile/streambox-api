@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fundido de la imagen de arriba de la guía con el negro, hacia la izquierda (04-12, demo minimalista) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:angle="0" android:startColor="#FF000000" android:centerColor="#80000000" android:centerX="0.45" android:endColor="#00000000"/>
+</shape>

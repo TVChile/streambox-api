@@ -13,6 +13,8 @@ class ApiDeMentira(private val sinRed: Boolean) {
     /** Cuántas veces se pidió cada dirección (para comprobar que no se pide de más) y cuánto tarda en responder */
     val pedidos = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
     @Volatile var demoraMs = 0L
+    /** Lista de canales de En vivo que se entrega (04-12: «demo/live.json» = canales reales con logos blancos) */
+    @Volatile var liveFile = "live.json"
 
     private fun res(name: String): String? = javaClass.getResourceAsStream("/capturas/$name")?.bufferedReader()?.use { it.readText() }
     private fun out(s: String) = if (sinRed) s.replace("https://", "http://127.0.0.1:9/").replace("http://image.", "http://127.0.0.1:9/image.").replace("\"tt", "\"pp") else s
@@ -33,6 +35,20 @@ class ApiDeMentira(private val sinRed: Boolean) {
                             pedidos.getOrPut(path) { java.util.concurrent.atomic.AtomicInteger() }.incrementAndGet()
                             if (demoraMs > 0) Thread.sleep(demoraMs)
                             val query = line.split(" ").getOrElse(1) { "/" }.substringAfter('?', "")
+                            // Imágenes de la demo de la guía (logos blancos e imágenes de programas guardados en recursos)
+                            val bin = when {
+                                path.startsWith("/v1/live/wlogo/") -> "/capturas/demo/wlogo/${path.substringAfterLast('/')}.png"
+                                path.startsWith("/v1/live/img/") -> "/capturas/demo/img/${path.substringAfterLast('/')}.jpg"
+                                else -> null
+                            }
+                            if (bin != null) {
+                                val b = javaClass.getResourceAsStream(bin)?.use { it.readBytes() }
+                                k.getOutputStream().apply {
+                                    write("HTTP/1.1 ${if (b == null) 404 else 200} OK\r\nContent-Type: image/*\r\nContent-Length: ${b?.size ?: 0}\r\nConnection: close\r\n\r\n".toByteArray())
+                                    b?.let { write(it) }; flush()
+                                }
+                                return@use
+                            }
                             fun ficha(id: String): String? = res("$id.json") ?: items[id]?.let {
                                 JSONObject(it.toString()).put("backdrop", CatalogUi.backdropOf(id))
                                     .put("overview", "Una historia que atrapa desde el primer minuto: secretos, decisiones difíciles y un final que nadie espera.")
@@ -49,7 +65,7 @@ class ApiDeMentira(private val sinRed: Boolean) {
                                     JSONObject().put("items", out).toString()
                                 }
                                 path == "/v1/home" -> home
-                                path == "/v1/live" -> res("live.json") // canales de ejemplo para la guía de En vivo
+                                path == "/v1/live" -> res(liveFile) // canales de ejemplo para la guía de En vivo
                                 path == "/v1/search" -> JSONObject().put("results", JSONArray(items.values.filter { it.optString("title").contains("the", true) }.take(21))).toString()
                                 else -> {
                                     val id = path.substringAfterLast('/').replace(Regex("^pp"), "tt")

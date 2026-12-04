@@ -1,35 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Fila de En vivo (TV). Tres tarjetas negras separadas (pedido del usuario: no mezclar el canal con la programación):
-     CANAL: número + logo + nombre del canal. AHORA: programa actual + horario + barrita de avance (+ "sonando").
-     A CONTINUACIÓN: programa siguiente + horario. El canal elegido aclara toda la fila y solo AHORA lleva borde blanco. -->
+<!-- Fila de En vivo (TV). 04-12, demo «moderno y minimalista» (pedido del usuario): sin tarjetas grises; canal, AHORA y
+     A CONTINUACIÓN alineados en columnas sobre el negro. Solo el canal elegido lleva un fondo suave redondeado que
+     cubre toda la fila (y un borde azul, para verse de lejos). Logo blanco del canal, sin cuadrados de color. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/row" android:layout_width="match_parent" android:layout_height="70dp"
-    android:orientation="horizontal" android:layout_marginBottom="6dp"
+    android:id="@+id/row" android:layout_width="match_parent" android:layout_height="76dp"
+    android:orientation="horizontal" android:layout_marginBottom="4dp"
     android:clickable="true" android:focusable="true">
 
     <LinearLayout android:id="@+id/chanCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="29"
-        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="4dp" android:paddingEnd="12dp">
-        <TextView android:id="@+id/num" android:layout_width="26dp" android:layout_height="wrap_content" android:gravity="center"
-            android:textColor="#B5B5B5" android:textSize="20sp"/>
-        <FrameLayout android:id="@+id/logoBox" android:layout_width="56dp" android:layout_height="56dp" android:layout_marginStart="18dp"
-            android:background="@drawable/nv_logo_box" android:clipToOutline="true">
-            <dev.tvchile.app.tv.FixedImageView android:id="@+id/logo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
-            <TextView android:id="@+id/ini" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"/>
+        android:orientation="horizontal" android:gravity="center_vertical" android:paddingStart="10dp" android:paddingEnd="12dp">
+        <TextView android:id="@+id/num" android:layout_width="38dp" android:layout_height="wrap_content" android:gravity="center"
+            android:textColor="#A8A8AE" android:textSize="20sp"/>
+        <!-- Logo blanco (o el normal si el canal no tiene blanco), sin fondo -->
+        <FrameLayout android:id="@+id/logoBox" android:layout_width="96dp" android:layout_height="44dp" android:layout_marginStart="10dp">
+            <dev.tvchile.app.tv.FixedImageView android:id="@+id/logo" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitCenter" android:contentDescription="@null"/>
+            <ImageView android:id="@+id/wlogo" android:layout_width="wrap_content" android:layout_height="34dp" android:maxWidth="96dp" android:layout_gravity="center"
+                android:adjustViewBounds="true" android:scaleType="fitCenter" android:visibility="gone" android:contentDescription="@null"/>
+            <TextView android:id="@+id/ini" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone"/>
         </FrameLayout>
-        <TextView android:id="@+id/name" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="12dp"
-            android:textColor="#FFFFFF" android:textSize="17sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end" android:lineSpacingMultiplier="1.05"/>
+        <TextView android:id="@+id/name" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="14dp"
+            android:textColor="#E6E6EA" android:textSize="19sp" android:maxLines="2" android:ellipsize="end" android:lineSpacingMultiplier="1.05"/>
     </LinearLayout>
-
-    <View android:layout_width="10dp" android:layout_height="match_parent"/>
 
     <LinearLayout android:id="@+id/nowCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="40"
         android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="14dp">
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-            <TextView android:id="@+id/prog" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="18sp" android:maxLines="1" android:ellipsize="end"/>
-            <!-- Horario a la izquierda y barrita de avance a su derecha, en la misma línea (pedido del usuario) -->
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp">
-                <TextView android:id="@+id/time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#C4C4C4" android:textSize="16sp"/>
-                <FrameLayout android:id="@+id/track" android:layout_width="0dp" android:layout_weight="1" android:layout_height="3dp" android:layout_marginStart="12dp" android:background="#3A3A3A">
+            <TextView android:id="@+id/prog" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="21sp" android:maxLines="1" android:ellipsize="end"/>
+            <!-- Cuánto falta («Quedan 34 min») y una barrita fina de avance en la misma línea -->
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="5dp">
+                <TextView android:id="@+id/time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#B4B8C0" android:textSize="16sp"/>
+                <FrameLayout android:id="@+id/track" android:layout_width="0dp" android:layout_weight="1" android:layout_height="2dp" android:layout_marginStart="12dp" android:background="#2E2E2E">
                     <View android:id="@+id/bar" android:layout_width="0dp" android:layout_height="match_parent" android:background="#FFFFFF"/>
                 </FrameLayout>
             </LinearLayout>
@@ -38,14 +38,9 @@
         <dev.tvchile.app.tv.EqView android:id="@+id/eq" android:layout_width="20dp" android:layout_height="20dp" android:layout_marginStart="12dp" android:visibility="gone"/>
     </LinearLayout>
 
-    <View android:layout_width="10dp" android:layout_height="match_parent"/>
-
     <LinearLayout android:id="@+id/nextCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="31"
         android:orientation="vertical" android:gravity="center_vertical" android:paddingHorizontal="14dp">
-        <TextView android:id="@+id/nameNext" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="18sp" android:maxLines="1" android:ellipsize="end"/>
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp">
-            <TextView android:id="@+id/timeNext" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#C4C4C4" android:textSize="16sp"/>
-            <View android:id="@+id/trackNext" android:layout_width="0dp" android:layout_weight="1" android:layout_height="3dp" android:layout_marginStart="12dp" android:background="#3A3A3A"/>
-        </LinearLayout>
+        <TextView android:id="@+id/nameNext" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#C8C8CC" android:textSize="20sp" android:maxLines="1" android:ellipsize="end"/>
+        <TextView android:id="@+id/timeNext" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="5dp" android:textColor="#A8A8AE" android:textSize="16sp"/>
     </LinearLayout>
 </LinearLayout>
