@@ -32,10 +32,10 @@ object TvSidebar {
     // termina PILL_AIR después de ese nombre; el negro sólido sigue BLACK_PAST más allá de la píldora y recién ahí
     // empieza el degradado a transparente (FADE). Así la píldora queda siempre DENTRO del negro (el usuario: «la píldora
     // se ve fuera de la navbar, en la parte degradado-transparente»)
-    // Íconos 38 dp (04-12, el usuario: «un poco más grandes, abierta y cerrada»; antes 34). El margen baja de 26 a 24
+    // Íconos 36 dp (04-12, el usuario: «un poco más grandes, abierta y cerrada»; antes 34, se probó 38 y pidió 36). El margen baja de 26 a 25
     // para que el centro del ícono quede donde estaba (el menú cerrado sigue de 72 dp)
-    private const val ICON = 38
-    private const val ICON_PAD = 24
+    private const val ICON = 36
+    private const val ICON_PAD = 25
     private const val CONTENT_START = ICON_PAD + ICON + 16 // margen + ícono + espacio hasta el nombre
     private const val PILL_START = 14
     private const val PILL_AIR = 24
