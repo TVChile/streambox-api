@@ -130,20 +130,28 @@ object TvSidebar {
                 addView(pillBg); addView(content)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(58)).apply { bottomMargin = a.dp(16) }
             }
-            row.setOnFocusChangeListener { _, has ->
-                // Enfocado: píldora blanca ancha uniforme con ícono y nombre en negro; crece desde la izquierda y aparece
-                // con fundido (premium). Sin foco: ícono y nombre en celeste si es la sección activa, blanco si no
+            // Enfocado: píldora blanca ancha uniforme con ícono y nombre en negro; crece desde la izquierda y aparece
+            // con fundido (premium). Sin foco: ícono y nombre en celeste si es la sección activa, blanco si no.
+            // [anim] = false: de una (al llegar a una sección desde el menú, la píldora ya está puesta)
+            val paint = { has: Boolean, anim: Boolean ->
                 pillBg.animate().cancel()
                 if (has) {
                     ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt())
-                    pillBg.visibility = View.VISIBLE; pillBg.alpha = 0f; pillBg.scaleX = 0.84f
-                    pillBg.animate().alpha(1f).scaleX(1f).setDuration(210)
-                        .setInterpolator(android.view.animation.OvershootInterpolator(1.1f)).start()
+                    pillBg.visibility = View.VISIBLE
+                    if (anim) {
+                        pillBg.alpha = 0f; pillBg.scaleX = 0.84f
+                        pillBg.animate().alpha(1f).scaleX(1f).setDuration(210)
+                            .setInterpolator(android.view.animation.OvershootInterpolator(1.1f)).start()
+                    } else { pillBg.alpha = 1f; pillBg.scaleX = 1f }
                 } else {
                     ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt())
-                    pillBg.animate().alpha(0f).scaleX(0.9f).setDuration(120).withEndAction { pillBg.visibility = View.GONE }.start()
+                    // 04-12 (el usuario: «el cierre es muy rápido y poco premium»): se apaga más lento y con curva suave
+                    pillBg.animate().alpha(0f).scaleX(0.94f).setDuration(220).setInterpolator(SMOOTH)
+                        .withEndAction { pillBg.visibility = View.GONE }.start()
                 }
             }
+            paintOf[row] = paint
+            row.setOnFocusChangeListener { _, has -> paint(has, true) }
             row.setOnClickListener { item.action() }
             row.tag = lbl
             if (active) activeRow = row
@@ -168,9 +176,14 @@ object TvSidebar {
         root.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
             val inNew = new != null && isInside(new, bar)
             val inOld = old != null && isInside(old, bar)
-            if (inNew && !inOld) expand(a, bar, true)
-            else if (!inNew && inOld) expand(a, bar, false)
+            if (inNew && !inOld) {
+                // 04-12 (el usuario: «en Catálogo, izquierda abre el menú y derecha lo cierra pero baja una fila»): se
+                // recuerda dónde estaba el foco antes de entrar al menú; derecha vuelve justo ahí (FocusWall.outOfSidebar)
+                if (old != null) returnTo[bar] = java.lang.ref.WeakReference(old)
+                expand(a, bar, true)
+            } else if (!inNew && inOld) expand(a, bar, false)
         }
+        arriveFromMenu(a, bar, a.intent)
         return bar
     }
 
@@ -212,16 +225,56 @@ object TvSidebar {
         if (open) for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.visibility = View.VISIBLE
         widthAnim.remove(bar)?.cancel()
         android.animation.ValueAnimator.ofInt(from, to).apply {
-            duration = if (open) 240L else 190L
-            interpolator = if (open) android.view.animation.DecelerateInterpolator(1.5f) else android.view.animation.AccelerateInterpolator(1.2f)
+            // 04-12 (el usuario: «la animación de cerrar la navbar al acceder a una sección se hace muy rápido y poco
+            // premium»): el cierre dura más (antes 190 ms acelerando, se sentía un golpe) y frena suave al final
+            duration = if (open) 240L else 340L
+            interpolator = if (open) android.view.animation.DecelerateInterpolator(1.5f) else SMOOTH
             addUpdateListener { va -> bar.layoutParams = bar.layoutParams.apply { width = va.animatedValue as Int } }
             widthAnim[bar] = this; start()
         }
         for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.let { lbl ->
             lbl.animate().cancel()
-            if (open) { lbl.translationX = a.dp(-12).toFloat(); lbl.animate().alpha(1f).translationX(0f).setStartDelay(50).setDuration(240).start() }
-            else lbl.animate().alpha(0f).translationX(a.dp(-8).toFloat()).setDuration(120).withEndAction { lbl.visibility = View.GONE }.start()
+            if (open) { lbl.translationX = a.dp(-12).toFloat(); lbl.animate().alpha(1f).translationX(0f).setStartDelay(50).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator(1.5f)).start() }
+            else lbl.animate().alpha(0f).translationX(a.dp(-10).toFloat()).setStartDelay(0).setDuration(220).setInterpolator(SMOOTH)
+                .withEndAction { lbl.visibility = View.GONE }.start()
         }
+    }
+
+    private val SMOOTH = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f) // curva «rápido al salir, suave al llegar»
+    private val paintOf = java.util.WeakHashMap<View, (Boolean, Boolean) -> Unit>()
+    private val returnTo = java.util.WeakHashMap<View, java.lang.ref.WeakReference<View>>()
+
+    /** Dónde estaba el foco antes de entrar al menú (si sigue en pantalla), para volver ahí con la derecha. */
+    fun returnTarget(bar: View): View? = returnTo[bar]?.get()?.takeIf {
+        it.isAttachedToWindow && it.isShown && it.isFocusable && !isInside(it, bar)
+    }
+
+    /** Marca para la pantalla que se abre desde el menú: llega con el menú abierto y lo cierra con la animación. */
+    const val EXTRA_MENU = "fromMenu"
+
+    /** 04-12 (el usuario: «la animación de cerrar la navbar al acceder a una sección se hace muy rápido y poco
+     *  premium»): antes la pantalla nueva aparecía con el menú ya cerrado (un corte seco). Ahora llega con el menú
+     *  abierto, la sección elegida con su píldora, y un instante después se cierra suave. Solo al llegar desde el menú
+     *  (no con Atrás ni al abrir la app). */
+    fun arriveFromMenu(a: Activity, bar: View, intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_MENU, false) != true) return
+        intent.removeExtra(EXTRA_MENU) // una sola vez (al rearmar la pantalla no se repite)
+        val b = bar as? LinearLayout ?: return
+        val openW = expandedW[b] ?: return
+        widthAnim.remove(b)?.cancel()
+        b.layoutParams = b.layoutParams.apply { width = openW }
+        val activeRow = b.getTag(R.id.sidebarActive) as? View
+        for (i in 0 until b.childCount) {
+            val row = b.getChildAt(i)
+            (row.tag as? TextView)?.let { it.animate().cancel(); it.visibility = View.VISIBLE; it.alpha = 1f; it.translationX = 0f }
+            if (row === activeRow) paintOf[row]?.invoke(true, false)
+        }
+        b.postDelayed({
+            val f = a.window.decorView.findFocus()
+            if (f != null && isInside(f, b)) return@postDelayed // el foco entró al menú: se queda abierto
+            activeRow?.let { if (!it.hasFocus()) paintOf[it]?.invoke(false, true) }
+            expand(a, b, false)
+        }, 180)
     }
 
     /** Cierra el menú al instante, sin animación (ancho, nombres y píldoras). Para cuando el foco sale del menú con la
@@ -270,13 +323,14 @@ object TvSidebar {
     private fun liveIntent(a: Activity) = Intent(a, LiveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     private fun goLive(a: Activity) {
-        a.startActivity(liveIntent(a))
+        a.startActivity(liveIntent(a).putExtra(EXTRA_MENU, true))
         if (a !is LiveActivity) a.finish()
         noAnim(a)
     }
 
     // Búsqueda y Catálogo quedan siempre justo encima de En vivo (Atrás vuelve a En vivo, sin apilar pantallas)
     private fun goSection(a: Activity, target: Intent) {
+        target.putExtra(EXTRA_MENU, true)
         if (a is LiveActivity) { a.startActivity(target); noAnim(a); return }
         a.startActivities(arrayOf(liveIntent(a), target))
         a.finish()

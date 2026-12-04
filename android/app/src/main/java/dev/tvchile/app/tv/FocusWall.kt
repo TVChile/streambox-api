@@ -46,12 +46,22 @@ object FocusWall {
         }
         // Arriba/abajo en una lista con vuelta propia (la guía): la maneja la pantalla, no se bloquea
         if ((dir == View.FOCUS_UP || dir == View.FOCUS_DOWN) && insideWrapList(f)) return false
+        // 04-12 (el usuario: «en Catálogo, izquierda abre el menú y derecha lo cierra pero baja una fila»): derecha desde
+        // el menú vuelve a lo que estaba enfocado antes de entrar (Android elegía lo más cercano al ícono: otra fila)
+        if (dir == View.FOCUS_RIGHT && outOfSidebar(w, f)) return true
         // Reglas precisas de las dos filas conocidas (más seguras que la geometría: Android a veces encuentra «lo más
         // cercano» en otra fila que sí queda a la derecha/abajo): última tarjeta de una fila horizontal (derecha) y
         // último ícono del menú lateral (abajo). Además, la geometría general para todo lo demás (p. ej. la guía)
         if (dir == View.FOCUS_RIGHT && lastInHorizontalRow(f)) return true
         if (dir == View.FOCUS_DOWN && lastInWall(f)) return true
         return wrongWay(root, f, dir, strictRow = dir == View.FOCUS_RIGHT && insideList(f))
+    }
+
+    private fun outOfSidebar(w: Window, f: View): Boolean {
+        val bar = findBar(w.decorView) ?: return false
+        if (!isInside(f, bar)) return false
+        val t = TvSidebar.returnTarget(bar) ?: return false
+        return t.requestFocus()
     }
 
     private fun intoSidebar(root: ViewGroup, w: Window, f: View): Boolean {

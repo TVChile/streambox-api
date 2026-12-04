@@ -166,6 +166,41 @@ class CatalogoTest {
         assertEquals("no fue al menú", "Catálogo", a.window.decorView.findFocus()?.contentDescription?.toString())
     }
 
+    // 04-12 (el usuario: «en Catálogo, izquierda abre el menú y derecha lo cierra pero baja una fila»): derecha desde el
+    // menú vuelve a la MISMA tarjeta
+    @Test fun tvDerechaDesdeElMenuVuelveALaMismaTarjeta() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+        val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+        fun fila(i: Int) = (rows.findViewHolderForAdapterPosition(i) as TvRowsAdapter.VH).list
+        fun tecla(code: Int) {
+            val ev = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code)
+            val dir = if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) View.FOCUS_LEFT else View.FOCUS_RIGHT
+            if (!a.dispatchKeyEvent(ev)) a.window.decorView.findFocus()?.focusSearch(dir)?.requestFocus(dir)
+            loop.idleFor(java.time.Duration.ofMillis(400))
+        }
+        fila(1).getChildAt(0).requestFocus(); loop.idleFor(java.time.Duration.ofMillis(400))
+        val tarjeta = fila(1).layoutManager!!.findViewByPosition(0)!!
+        tarjeta.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(400))
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals("no fue al menú", "Catálogo", a.window.decorView.findFocus()?.contentDescription?.toString())
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertTrue("no volvió a la misma tarjeta", a.window.decorView.findFocus() === tarjeta)
+    }
+
+    // 04-12 (el usuario: «el cierre de la navbar al acceder a una sección es muy rápido y poco premium»): al llegar desde
+    // el menú, la sección abre con el menú abierto y lo cierra con animación
+    @Test fun tvLlegarDesdeElMenuCierraSuave() {
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val c = Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true).putExtra(TvSidebar.EXTRA_MENU, true))
+        val a = c.setup().get()
+        val content = a.findViewById<android.view.ViewGroup>(android.R.id.content)
+        val bar = (0 until content.childCount).map { content.getChildAt(it) }.last { it.tag == FocusWall.TAG }
+        val cerrado = (72 * a.resources.displayMetrics.density).toInt()
+        assertTrue("no llegó abierto", bar.layoutParams.width > cerrado)
+        loop.idleFor(java.time.Duration.ofMillis(1000))
+        assertEquals("no se cerró", cerrado, bar.layoutParams.width)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     @Test fun tvFichaSerie() = abrir(DetailActivity::class.java, ficha("series", "pp0903747"), control = true) { a ->
         assertEquals(View.VISIBLE, a.findViewById<View>(R.id.page2).visibility)
         // Abre en la temporada del episodio en que se quedó (T2, 13 episodios)

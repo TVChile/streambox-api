@@ -2270,6 +2270,11 @@ class LiveActivity : FragmentActivity() {
         zapPreloadLater(2000); ui.removeCallbacks(clockTick); clockTick.run()
         stopNetWatch?.invoke(); stopNetWatch = NetWatch.listen(this) { netBack() } // vuelve internet → se retoma el canal
     }
+    // 04-12: al volver a En vivo desde el menú de otra sección, el menú llega abierto y se cierra suave (TvSidebar)
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (::sidebar.isInitialized) TvSidebar.arriveFromMenu(this, sidebar, intent)
+    }
     private var stoppedAt = 0L
     override fun onStop() {
         // 04-12 (el usuario: «estoy en Catálogo, retrocedo, vuelvo a la guía y se ve como se cierra la navbar y ahí
