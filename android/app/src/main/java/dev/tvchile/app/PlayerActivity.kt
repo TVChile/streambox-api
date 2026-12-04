@@ -2604,12 +2604,22 @@ class PlayerActivity : ComponentActivity() {
         if (player?.isPlaying == true && !dragging && panel.visibility != View.VISIBLE) ui.postDelayed(hideControls, HIDE_MS)
     }
 
+    // Lo que pide el video por segundo (bits): del manifiesto si lo trae; si no (FuegoCine/Videro, muchos Mi fuente:
+    // «1080p 0 kb/s»), se estima por la resolución, así un video pesado igual se detecta como pesado y abre varias
+    // conexiones en servidores lentos (1.9.345). 0 = no se sabe todavía.
+    private fun videoBps(): Long {
+        val vf = player?.videoFormat ?: return 0
+        if (vf.bitrate > 0) return vf.bitrate.toLong()
+        val h = vf.height
+        return when { h <= 0 -> 0; h >= 1000 -> 4_500_000; h >= 700 -> 3_000_000; h >= 450 -> 1_500_000; else -> 800_000 }
+    }
+
     private fun updateProgress() {
         val p = player ?: return
         val duration = p.duration
         // 1.9.345: se le pasa el bitrate que pide el video (del manifiesto): con un stream pesado abre varias conexiones
         // sin esperar a medir (fuentes con servidor lento que no bajan de calidad, como GnulaHD/Vidara)
-        readAhead?.progress(p.currentPosition, p.bufferedPosition, duration, p.isLoading, (p.videoFormat?.bitrate ?: 0).toLong())
+        readAhead?.progress(p.currentPosition, p.bufferedPosition, duration, p.isLoading, videoBps())
         // Nuve+ en HLS (1.9.208): los trozos de la lista que ya tiene el reproductor, sin pedirla otra vez
         if (link?.nuve != null && link?.hls == true) (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist?.takeIf { it !== nuveList }?.let { mp ->
             nuveList = mp
