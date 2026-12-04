@@ -42,7 +42,7 @@ object TvSidebar {
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(), 0x00000000))
-            setPadding(a.dp(10), 0, a.dp(10), 0); clipChildren = false
+            clipChildren = false // los márgenes de la píldora los pone cada fila
             layoutParams = FrameLayout.LayoutParams(a.dp(COLLAPSED), ViewGroup.LayoutParams.MATCH_PARENT)
             tag = FocusWall.TAG // abajo en el último ícono: el foco se queda (no salta a otra parte)
         }
@@ -69,36 +69,40 @@ object TvSidebar {
                 text = item.label; setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt()); textSize = 20f // activa en celeste; letra un poco más grande (04-12, pedido del usuario)
                 setTypeface(typeface, Typeface.BOLD); visibility = View.GONE; alpha = 0f; setPadding(a.dp(16), 0, 0, 0)
             }
-            // 04-12 (pedido del usuario: «la píldora blanca queda fuera de la navbar»): el ícono y el nombre van en una
-            // «pastilla» del ancho justo del contenido (WRAP_CONTENT con relleno), así el fondo blanco del foco queda
-            // contenido y con margen negro alrededor. El foco la hace crecer y aparecer (fundido) para un efecto premium
+            // 04-12 (pedido del usuario): la píldora del foco es ANCHA y UNIFORME (el mismo ancho para todas las secciones,
+            // no abraza el texto: con textos de distinto largo se veía dispar), con margen a izquierda y derecha para no
+            // salirse de la navbar. Va en una vista propia (`pillBg`) detrás del ícono y el nombre; crece desde la izquierda
+            // y aparece con fundido al enfocar (premium). El ícono y el nombre quedan fijos, alineados a la izquierda
             val content = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(a.dp(15), a.dp(9), a.dp(24), a.dp(9)); addView(ic); addView(lbl)
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                setPadding(a.dp(26), 0, 0, 0); addView(ic); addView(lbl)
+                layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT,
+                    Gravity.START or Gravity.CENTER_VERTICAL)
             }
-            val pill = a.getDrawable(R.drawable.nv_btn_primary)!!.mutate() // fondo blanco de la pastilla (su alpha se anima)
-            val row = LinearLayout(a).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            val pill = a.getDrawable(R.drawable.nv_btn_primary)!!.mutate()
+            val pillBg = View(a).apply {
+                background = pill; visibility = View.GONE; alpha = 0f; pivotX = 0f
+                layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                    marginStart = a.dp(14); marginEnd = a.dp(108); topMargin = a.dp(5); bottomMargin = a.dp(5) // misma anchura para todas; margen izq/der
+                }
+            }
+            val row = FrameLayout(a).apply {
                 isFocusable = true; clipChildren = false; contentDescription = item.label
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(58)).apply { bottomMargin = a.dp(18) }
-                addView(content)
+                addView(pillBg); addView(content)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(58)).apply { bottomMargin = a.dp(16) }
             }
             row.setOnFocusChangeListener { _, has ->
-                // Enfocado: pastilla blanca con ícono y nombre en negro (se ve de lejos; pedido del usuario), que crece
-                // desde el ícono con un leve rebote y aparece con fundido. Sin foco: celeste si es la sección activa
-                content.animate().cancel(); content.pivotX = a.dp(26).toFloat()
+                // Enfocado: píldora blanca ancha uniforme con ícono y nombre en negro; crece desde la izquierda y aparece
+                // con fundido (premium). Sin foco: ícono y nombre en celeste si es la sección activa, blanco si no
+                pillBg.animate().cancel()
                 if (has) {
                     ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt())
-                    pill.alpha = 0; content.background = pill; content.scaleX = 0.93f; content.scaleY = 0.86f
-                    content.animate().scaleX(1f).scaleY(1f).setDuration(210)
-                        .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
-                        .setUpdateListener { pill.alpha = (255 * minOf(1f, it.animatedFraction * 1.7f)).toInt() }.start()
+                    pillBg.visibility = View.VISIBLE; pillBg.alpha = 0f; pillBg.scaleX = 0.84f
+                    pillBg.animate().alpha(1f).scaleX(1f).setDuration(210)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(1.1f)).start()
                 } else {
                     ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt())
-                    content.animate().scaleX(0.95f).scaleY(0.88f).setDuration(120)
-                        .setUpdateListener { pill.alpha = (255 * (1f - it.animatedFraction)).toInt() }
-                        .withEndAction { content.background = null; content.scaleX = 1f; content.scaleY = 1f }.start()
+                    pillBg.animate().alpha(0f).scaleX(0.9f).setDuration(120).withEndAction { pillBg.visibility = View.GONE }.start()
                 }
             }
             row.setOnClickListener { item.action() }
