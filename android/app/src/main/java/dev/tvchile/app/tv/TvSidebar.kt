@@ -54,25 +54,13 @@ object TvSidebar {
         if (section != Section.NONE && !sub) noAnimSelf(a)
         fullscreen(a)
         val root = a.findViewById<FrameLayout>(android.R.id.content)
-        val bar = LinearLayout(a).apply {
+        val bar = SideBar(a).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
             // 04-12 (rediseño, pedido del usuario con imagen): fondo que se desvanece de negro (izquierda) a transparente
-            // (derecha), así el contenido se ve por detrás; sin panel sólido. El tramo negro cubre los nombres
-            // Negro puro hasta el 75 % del ancho (cubre los nombres) y recién ahí se desvanece (04-12, pedido del usuario:
-            // «más negro detrás de los nombres»)
-            // Negro sólido y degradado solo en el último tramo (FADE dp; cerrado, el último 25 %), medido en dp y no en
-            // proporción del ancho: así la píldora nunca cae en la parte transparente
-            background = android.graphics.drawable.ShapeDrawable(android.graphics.drawable.shapes.RectShape()).apply {
-                shaderFactory = object : android.graphics.drawable.ShapeDrawable.ShaderFactory() {
-                    override fun resize(width: Int, height: Int): android.graphics.Shader {
-                        val w = width.coerceAtLeast(1)
-                        val fade = minOf(a.dp(FADE), (w * 0.25f).toInt())
-                        return android.graphics.LinearGradient(0f, 0f, w.toFloat(), 0f,
-                            intArrayOf(0xFF000000.toInt(), 0xFF000000.toInt(), 0x00000000), floatArrayOf(0f, (w - fade).toFloat() / w, 1f),
-                            android.graphics.Shader.TileMode.CLAMP)
-                    }
-                }
-            }
+            // (derecha), así el contenido se ve por detrás; sin panel sólido. Negro sólido y degradado solo en el último
+            // tramo (FADE dp; cerrado, el último 25 %), medido en dp: así la píldora nunca cae en la parte transparente.
+            // El fondo se dibuja según el ancho que SE VE (SideBg), así al abrir y cerrar no hay que rearmar la pantalla
+            background = SideBg(this, a.dp(FADE).toFloat())
             clipChildren = false // los márgenes de la píldora los pone cada fila
             layoutParams = FrameLayout.LayoutParams(a.dp(COLLAPSED), ViewGroup.LayoutParams.MATCH_PARENT)
             tag = FocusWall.TAG // abajo en el último ícono: el foco se queda (no salta a otra parte)
@@ -84,7 +72,7 @@ object TvSidebar {
             Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section == Section.SEARCH) onHome?.invoke() else goSection(a, Intent(a, SearchActivity::class.java)) },
             // 02-12 (el usuario: «en En vivo con el menú abierto, OK en "En vivo" no cierra el menú»): OK en la sección en
             // la que ya se está cierra el menú y devuelve el foco a la pantalla (onHome); antes no hacía nada
-            Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section == Section.LIVE) onHome?.invoke() else goLive(a) },
+            Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section == Section.LIVE) onHome?.invoke() else goLive(a, menu = true) },
             Item(R.drawable.ic_tv_catalog, "Catálogo", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goSection(a, catalogIntent(a)) },
             // 1.9.182 (pedido del usuario): Configuración es una sección propia (antes, un cuadro de diálogo)
             Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section == Section.SETTINGS) onHome?.invoke() else goSection(a, Intent(a, SettingsActivity::class.java)) },
@@ -130,28 +118,21 @@ object TvSidebar {
                 addView(pillBg); addView(content)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(58)).apply { bottomMargin = a.dp(16) }
             }
-            // Enfocado: píldora blanca ancha uniforme con ícono y nombre en negro; crece desde la izquierda y aparece
-            // con fundido (premium). Sin foco: ícono y nombre en celeste si es la sección activa, blanco si no.
-            // [anim] = false: de una (al llegar a una sección desde el menú, la píldora ya está puesta)
-            val paint = { has: Boolean, anim: Boolean ->
-                pillBg.animate().cancel()
+            // Enfocado: píldora blanca ancha uniforme con ícono y nombre en negro. Sin foco: ícono y nombre en celeste si
+            // es la sección activa, blanco si no. 04-12 (el usuario: «no quiero que la píldora del foco tenga animación»):
+            // aparece y se va de una, sin fundido ni crecimiento
+            val paint = { has: Boolean ->
+                pillBg.animate().cancel(); pillBg.alpha = 1f; pillBg.scaleX = 1f
                 if (has) {
                     ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt())
                     pillBg.visibility = View.VISIBLE
-                    if (anim) {
-                        pillBg.alpha = 0f; pillBg.scaleX = 0.84f
-                        pillBg.animate().alpha(1f).scaleX(1f).setDuration(210)
-                            .setInterpolator(android.view.animation.OvershootInterpolator(1.1f)).start()
-                    } else { pillBg.alpha = 1f; pillBg.scaleX = 1f }
                 } else {
                     ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt())
-                    // 04-12 (el usuario: «el cierre es muy rápido y poco premium»): se apaga más lento y con curva suave
-                    pillBg.animate().alpha(0f).scaleX(0.94f).setDuration(220).setInterpolator(SMOOTH)
-                        .withEndAction { pillBg.visibility = View.GONE }.start()
+                    pillBg.visibility = View.GONE
                 }
             }
             paintOf[row] = paint
-            row.setOnFocusChangeListener { _, has -> paint(has, true) }
+            row.setOnFocusChangeListener { _, has -> paint(has) }
             row.setOnClickListener { item.action() }
             row.tag = lbl
             if (active) activeRow = row
@@ -218,30 +199,47 @@ object TvSidebar {
     // 04-12 (pedido del usuario: «las animaciones de abrir, cerrar y moverse deben ser premium»): la navbar se abre y se
     // cierra animando su ancho con una curva suave, y los nombres aparecen con un fundido deslizando desde la izquierda
     private val widthAnim = java.util.WeakHashMap<LinearLayout, android.animation.ValueAnimator>()
+    // 04-12 (el usuario: «hay muchos glitches, sobre todo al entrar a En vivo, y la navbar se pega»): antes se animaba el
+    // ANCHO del menú, y cada cuadro obligaba a rearmar la pantalla de atrás (en la guía de En vivo, pesada). Ahora el
+    // menú toma el ancho abierto UNA vez y se anima solo lo que se ve (recorte + fondo, `SideBar.visW`): cada cuadro
+    // redibuja solo el menú. Al terminar de cerrarse vuelve a su ancho chico (una sola vez)
     private fun expand(a: Activity, bar: LinearLayout, open: Boolean) {
+        val sb = bar as? SideBar ?: return
         val openW = expandedW[bar] ?: a.dp(300)
-        val to = if (open) openW else a.dp(COLLAPSED)
-        val from = bar.width.takeIf { it > 0 } ?: if (open) a.dp(COLLAPSED) else openW
+        val small = a.dp(COLLAPSED)
+        val to = if (open) openW else small
+        val from = if (sb.visW >= 0) sb.visW else sb.width.takeIf { it > 0 } ?: if (open) small else openW
         if (open) for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.visibility = View.VISIBLE
         widthAnim.remove(bar)?.cancel()
+        if (bar.layoutParams.width != openW) bar.layoutParams = bar.layoutParams.apply { width = openW }
+        sb.visW = from
         android.animation.ValueAnimator.ofInt(from, to).apply {
-            // 04-12 (el usuario: «la animación de cerrar la navbar al acceder a una sección se hace muy rápido y poco
-            // premium»): el cierre dura más (antes 190 ms acelerando, se sentía un golpe) y frena suave al final
+            // Cierre suave (340 ms, frena al final; antes 190 ms acelerando se sentía un golpe)
             duration = if (open) 240L else 340L
             interpolator = if (open) android.view.animation.DecelerateInterpolator(1.5f) else SMOOTH
-            addUpdateListener { va -> bar.layoutParams = bar.layoutParams.apply { width = va.animatedValue as Int } }
+            addUpdateListener { va -> sb.visW = va.animatedValue as Int }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                var cut = false
+                override fun onAnimationCancel(an: android.animation.Animator) { cut = true }
+                override fun onAnimationEnd(an: android.animation.Animator) {
+                    if (cut) return
+                    widthAnim.remove(bar)
+                    if (!open) bar.layoutParams = bar.layoutParams.apply { width = small }
+                    sb.visW = -1
+                }
+            })
             widthAnim[bar] = this; start()
         }
         for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.let { lbl ->
             lbl.animate().cancel()
             if (open) { lbl.translationX = a.dp(-12).toFloat(); lbl.animate().alpha(1f).translationX(0f).setStartDelay(50).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator(1.5f)).start() }
-            else lbl.animate().alpha(0f).translationX(a.dp(-10).toFloat()).setStartDelay(0).setDuration(220).setInterpolator(SMOOTH)
+            else lbl.animate().alpha(0f).translationX(a.dp(-10).toFloat()).setStartDelay(0).setDuration(160).setInterpolator(SMOOTH)
                 .withEndAction { lbl.visibility = View.GONE }.start()
         }
     }
 
     private val SMOOTH = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f) // curva «rápido al salir, suave al llegar»
-    private val paintOf = java.util.WeakHashMap<View, (Boolean, Boolean) -> Unit>()
+    private val paintOf = java.util.WeakHashMap<View, (Boolean) -> Unit>()
     private val returnTo = java.util.WeakHashMap<View, java.lang.ref.WeakReference<View>>()
 
     /** Dónde estaba el foco antes de entrar al menú (si sigue en pantalla), para volver ahí con la derecha. */
@@ -259,22 +257,30 @@ object TvSidebar {
     fun arriveFromMenu(a: Activity, bar: View, intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_MENU, false) != true) return
         intent.removeExtra(EXTRA_MENU) // una sola vez (al rearmar la pantalla no se repite)
-        val b = bar as? LinearLayout ?: return
+        val b = bar as? SideBar ?: return
         val openW = expandedW[b] ?: return
         widthAnim.remove(b)?.cancel()
         b.layoutParams = b.layoutParams.apply { width = openW }
+        b.visW = -1
         val activeRow = b.getTag(R.id.sidebarActive) as? View
         for (i in 0 until b.childCount) {
             val row = b.getChildAt(i)
             (row.tag as? TextView)?.let { it.animate().cancel(); it.visibility = View.VISIBLE; it.alpha = 1f; it.translationX = 0f }
-            if (row === activeRow) paintOf[row]?.invoke(true, false)
+            if (row === activeRow) paintOf[row]?.invoke(true)
         }
-        b.postDelayed({
+        // 04-12 (el usuario: «glitches al entrar a En vivo»): el cierre parte recién cuando la pantalla nueva ya se dibujó
+        // y el hilo de la pantalla quedó libre (si no, competía con el arranque del canal y se veía a saltos); máx. 0,8 s
+        var done = false
+        val close = Runnable {
+            if (done) return@Runnable
+            done = true
             val f = a.window.decorView.findFocus()
-            if (f != null && isInside(f, b)) return@postDelayed // el foco entró al menú: se queda abierto
-            activeRow?.let { if (!it.hasFocus()) paintOf[it]?.invoke(false, true) }
+            if (f != null && isInside(f, b)) return@Runnable // el foco entró al menú: se queda abierto
+            activeRow?.let { if (!it.hasFocus()) paintOf[it]?.invoke(false) }
             expand(a, b, false)
-        }, 180)
+        }
+        b.postDelayed(close, 800)
+        b.post { android.os.Looper.myQueue().addIdleHandler { b.postDelayed(close, 120); false } }
     }
 
     /** Cierra el menú al instante, sin animación (ancho, nombres y píldoras). Para cuando el foco sale del menú con la
@@ -283,6 +289,7 @@ object TvSidebar {
     fun collapseNow(a: Activity, bar: View) {
         val b = bar as? LinearLayout ?: return
         widthAnim.remove(b)?.cancel()
+        (b as? SideBar)?.visW = -1
         b.layoutParams = b.layoutParams.apply { width = a.dp(COLLAPSED) }
         for (i in 0 until b.childCount) {
             val row = b.getChildAt(i) as? ViewGroup ?: continue
@@ -322,8 +329,8 @@ object TvSidebar {
     // En vivo siempre es la base (1.9.49): se vuelve a ella cerrando lo que haya encima
     private fun liveIntent(a: Activity) = Intent(a, LiveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
-    private fun goLive(a: Activity) {
-        a.startActivity(liveIntent(a).putExtra(EXTRA_MENU, true))
+    private fun goLive(a: Activity, menu: Boolean = false) {
+        a.startActivity(liveIntent(a).also { if (menu) it.putExtra(EXTRA_MENU, true) })
         if (a !is LiveActivity) a.finish()
         noAnim(a)
     }
@@ -336,4 +343,42 @@ object TvSidebar {
         a.finish()
         noAnim(a)
     }
+}
+
+/** El menú lateral: [visW] es el ancho que se ve mientras se abre o se cierra (-1 = todo). Se recorta y el fondo se dibuja
+ *  hasta ahí, sin cambiar su tamaño (así la pantalla de atrás no se rearma en cada cuadro). */
+internal class SideBar(c: android.content.Context) : LinearLayout(c) {
+    private val clip = android.graphics.Rect()
+    var visW = -1
+        set(v) {
+            if (field == v) return
+            field = v
+            clipBounds = if (v < 0) null else clip.apply { set(0, 0, v, maxOf(1, height)) }
+            invalidate()
+        }
+    fun shownW(): Int = if (visW < 0) width else minOf(visW, width)
+    // Mientras se cierra, un toque fuera de lo que se ve pasa a la pantalla de atrás
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean =
+        if (visW >= 0 && e.x > visW) false else super.dispatchTouchEvent(e)
+}
+
+/** Fondo del menú: negro sólido y, en el último tramo de lo que se ve, degradado a transparente (FADE; cerrado, el 25 %). */
+internal class SideBg(private val bar: SideBar, private val fadeMax: Float) : android.graphics.drawable.Drawable() {
+    private val black = android.graphics.Paint().apply { color = 0xFF000000.toInt() }
+    private val shader = android.graphics.LinearGradient(0f, 0f, 1f, 0f, 0xFF000000.toInt(), 0x00000000, android.graphics.Shader.TileMode.CLAMP)
+    private val fadePaint = android.graphics.Paint().apply { this.shader = this@SideBg.shader }
+    private val m = android.graphics.Matrix()
+    override fun draw(canvas: android.graphics.Canvas) {
+        val w = bar.shownW().toFloat()
+        if (w <= 0f) return
+        val h = bounds.height().toFloat()
+        val fade = minOf(fadeMax, w * 0.25f)
+        canvas.drawRect(0f, 0f, w - fade, h, black)
+        m.setScale(fade, 1f); m.postTranslate(w - fade, 0f); shader.setLocalMatrix(m)
+        canvas.drawRect(w - fade, 0f, w, h, fadePaint)
+    }
+    override fun setAlpha(alpha: Int) {}
+    override fun setColorFilter(cf: android.graphics.ColorFilter?) {}
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
 }

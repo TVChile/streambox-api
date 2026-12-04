@@ -196,7 +196,7 @@ class CatalogoTest {
         val bar = (0 until content.childCount).map { content.getChildAt(it) }.last { it.tag == FocusWall.TAG }
         val cerrado = (72 * a.resources.displayMetrics.density).toInt()
         assertTrue("no llegó abierto", bar.layoutParams.width > cerrado)
-        loop.idleFor(java.time.Duration.ofMillis(1000))
+        loop.idleFor(java.time.Duration.ofMillis(1600))
         assertEquals("no se cerró", cerrado, bar.layoutParams.width)
         c.pause().stop().destroy(); loop.idle()
     }

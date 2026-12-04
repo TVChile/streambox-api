@@ -130,6 +130,24 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
     @Test fun celFinDeCapitulo() = capturaFin("cel-fin-capitulo")
 
+    // 04-12: menú lateral abierto, a mitad del cierre (recorte + degradado que sigue el ancho que se ve) y cerrado
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvMenuLateral() {
+        val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true))
+        val content = a.findViewById<android.view.ViewGroup>(android.R.id.content)
+        val bar = (0 until content.childCount).map { content.getChildAt(it) }.last { it.tag == FocusWall.TAG }
+        val card = a.window.decorView.findFocus()
+        (bar.getTag(dev.tvchile.app.R.id.sidebarActive) as android.view.View).requestFocus(); esperar(1)
+        guardar(a, "tv-menu-abierto")
+        // A mitad del cierre (fijo: guardar espera y la animación terminaría): recorte y degradado en el borde que se ve
+        (bar as SideBar).visW = bar.width * 6 / 10; bar.invalidate()
+        guardar(a, "tv-menu-cerrando")
+        bar.visW = -1
+        card?.requestFocus()
+        esperar(1)
+        guardar(a, "tv-menu-cerrado")
+    }
+
     // 1.9.231: letra «Muy grande» en la ficha, la guía de En vivo y el celular; «Mi lista» en el inicio
     private fun letra(i: Int) = ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putInt("textSize", i).commit()
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
