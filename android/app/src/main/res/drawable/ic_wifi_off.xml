@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1.9.354: wifi tachado del aviso «Sin internet» (OfflineBadge), ámbar como la demo G -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group>
+        <path android:pathData="M2,8.8a15,15 0,0 1,4.2 -2.6M10.2,5.1A15,15 0,0 1,22 8.8M5,12.6a10,10 0,0 1,3.4 -2M13.6,10.3A10,10 0,0 1,19 12.6M8.5,16.4a5,5 0,0 1,7 0M3,3l18,18"
+            android:strokeColor="#FFB020" android:strokeWidth="2.2" android:strokeLineCap="round" android:strokeLineJoin="round"
+            android:fillColor="#00000000" />
+        <path android:pathData="M12,20m-1.2,0a1.2,1.2 0,1 1,2.4 0a1.2,1.2 0,1 1,-2.4 0" android:fillColor="#FFB020" />
+    </group>
+</vector>

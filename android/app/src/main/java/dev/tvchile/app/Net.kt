@@ -107,7 +107,7 @@ object Net {
     private val unblock = Interceptor { chain ->
         val host = chain.request().url().host()
         try {
-            chain.proceed(chain.request())
+            chain.proceed(chain.request()).also { dev.tvchile.app.tv.OfflineBadge.gotResponse() } // hay internet (aviso «Sin internet»)
         } catch (e: IOException) {
             val looksBlocked = e is SSLPeerUnverifiedException || e is UnknownHostException || e is SSLHandshakeException
             if (!looksBlocked || isBlocked(host) || isIp(host)) throw e

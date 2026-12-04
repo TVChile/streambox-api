@@ -114,6 +114,7 @@ class App : Application() {
     private var resumed: java.lang.ref.WeakReference<android.app.Activity>? = null
     private var started = 0
     private fun installDex() {
+        dev.tvchile.app.tv.OfflineBadge.install(this) // aviso «Sin internet» arriba a la derecha (1.9.354)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: android.app.Activity) { resumed = java.lang.ref.WeakReference(a); Device.enforce(a) }
             override fun onActivityPaused(a: android.app.Activity) { if (resumed?.get() === a) resumed = null }
