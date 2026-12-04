@@ -2607,7 +2607,9 @@ class PlayerActivity : ComponentActivity() {
     private fun updateProgress() {
         val p = player ?: return
         val duration = p.duration
-        readAhead?.progress(p.currentPosition, p.bufferedPosition, duration, p.isLoading)
+        // 1.9.345: se le pasa el bitrate que pide el video (del manifiesto): con un stream pesado abre varias conexiones
+        // sin esperar a medir (fuentes con servidor lento que no bajan de calidad, como GnulaHD/Vidara)
+        readAhead?.progress(p.currentPosition, p.bufferedPosition, duration, p.isLoading, (p.videoFormat?.bitrate ?: 0).toLong())
         // Nuve+ en HLS (1.9.208): los trozos de la lista que ya tiene el reproductor, sin pedirla otra vez
         if (link?.nuve != null && link?.hls == true) (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist?.takeIf { it !== nuveList }?.let { mp ->
             nuveList = mp

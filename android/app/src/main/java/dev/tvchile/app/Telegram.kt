@@ -59,6 +59,7 @@ object Telegram {
     private const val LOW_FREE_BYTES = 500L * 1_000_000   // menos de ~500 MB libres: recuperar disco
     private const val RECLAIM_BACK = 4L * 1024 * 1024     // se dejan 4 MB atrás por si el reproductor retrocede un poco
     private const val RECLAIM_STEP = 192L * 1024 * 1024   // no recuperar más seguido que cada 192 MB vistos
+    private const val AHEAD = 128L * 1024 * 1024          // cuánto se baja por delante de donde se ve (~2 min de video)
 
     class NotFound(msg: String) : Exception(msg)
 
@@ -313,8 +314,8 @@ object Telegram {
         }, "telegram-reporte").apply { isDaemon = true }.start()
     }
 
-    /** Pide a Telegram que baje desde [offset] (hasta el final). Si ya bajaba en otro punto, se mueve ahí. */
-    private fun download(fileId: Int, offset: Long) {
+    /** Pide a Telegram que baje una ventana desde [offset] (por defecto [AHEAD] bytes). Si ya bajaba en otro punto, se mueve ahí. */
+    private fun download(fileId: Int, offset: Long, limit: Long = AHEAD) {
         val c = client ?: throw Exception("Telegram se cerró")
         // La carpeta de TDLib puede desaparecer si Android limpia la caché por falta de espacio: sin ella TDLib no puede
         // crear su carpeta temporal («Creation of directory …/tdfiles/temp/ failed») y la bajada se cuelga para siempre
@@ -326,7 +327,11 @@ object Telegram {
         // Se lee de a una parte a la vez: las otras paran (lo ya bajado queda y no se borra)
         for (other in current) if (other != fileId) runCatching { runBlocking(Dispatchers.IO) { c.cancelDownloadFile(other, false) } }
         current.add(fileId)
-        runBlocking(Dispatchers.IO) { c.downloadFile(fileId, 32, offset, 0, false).ok() }.let { local[fileId] = it.local }
+        // 04-12 (pedido del usuario: «muchos equipos son chinos con poco… almacenamiento y hasta poco internet»): se baja
+        // SOLO una ventana por delante (limit), no el archivo entero. Así en equipos con poco espacio el disco no se
+        // llena, y en internet lento no se gasta bajando de más lo que quizá ni se llegue a ver. La ventana se desliza
+        // hacia adelante a medida que se reproduce (TDLib conserva lo ya bajado: deslizar no re-baja nada).
+        runBlocking(Dispatchers.IO) { c.downloadFile(fileId, 32, offset, limit, false).ok() }.let { local[fileId] = it.local }
     }
 
     /** Cuántos bytes seguidos hay ya bajados desde [offset]. */
@@ -381,6 +386,7 @@ object Telegram {
         private var avail = 0L // bytes seguidos ya bajados desde pos, dentro de la parte actual
         private var part = -1 // parte que se está bajando/leyendo
         private var lastReclaim = 0L // posición en la que se recuperó disco por última vez
+        private var windowFrom = -1L // desde dónde se le pidió a TDLib la ventana actual
         private val starts = LongArray(f.parts.size).also { var a = 0L; for (i in f.parts.indices) { it[i] = a; a += f.parts[i].size } }
 
         private fun partAt(p: Long): Int { var i = f.parts.size - 1; while (i > 0 && starts[i] > p) i--; return i }
@@ -391,19 +397,31 @@ object Telegram {
             if (i != part) {
                 // Al pasar a la parte siguiente, la anterior se borra (equipos con poco espacio: cada parte pesa ~2 GB)
                 if (part >= 0 && i == part + 1) drop(f.parts[part].fileId)
-                part = i; avail = 0; lastReclaim = 0L
-                try { download(f.parts[i].fileId, pos - starts[i]) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
-            } else reclaimIfLow()
+                part = i; avail = 0; lastReclaim = 0L; windowFrom = pos - starts[i]
+                try { download(f.parts[i].fileId, windowFrom) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
+            } else {
+                reclaimIfLow()
+                // Deslizar la ventana hacia adelante cuando ya se consumió la mitad: TDLib conserva lo ya bajado y solo
+                // trae lo nuevo, así siempre hay búfer por delante sin re-bajar nada (bueno para internet lento).
+                val inPart = pos - starts[part]
+                if (windowFrom in 0 until inPart - AHEAD / 2) {
+                    windowFrom = inPart
+                    runCatching { download(f.parts[part].fileId, inPart) }
+                }
+            }
         }
 
         // Equipos con poco espacio y una parte más grande que el disco libre: TDLib guarda TODO lo bajado, así que al
         // avanzar se llena el disco y la película se pega. Cada 192 MB vistos, si queda poco espacio, se borra lo ya
-        // visto de esta parte y se vuelve a bajar desde 16 MB antes de donde se lee (reabriendo el archivo).
+        // visto de esta parte y se vuelve a bajar desde 4 MB antes de donde se lee (reabriendo el archivo). Como la
+        // ventana va acotada (AHEAD), al recuperar se re-baja poco: bueno también para internet lento.
         private fun reclaimIfLow() {
             val inPart = pos - starts[part]
             if (inPart - lastReclaim < RECLAIM_STEP || !lowSpace()) return
             lastReclaim = inPart
-            reclaim(f.parts[part].fileId, maxOf(0L, inPart - RECLAIM_BACK))
+            val from = maxOf(0L, inPart - RECLAIM_BACK)
+            reclaim(f.parts[part].fileId, from)
+            windowFrom = from
             raf?.close(); raf = null; rafPath = null // el archivo se borró y se vuelve a crear: reabrir
             avail = 0
         }
@@ -460,6 +478,7 @@ object Telegram {
                 // 02-12: también si TDLib dice que está bajando: puede haber dejado un hueco justo aquí (bajó 36 MB y lo
                 // seguido quedó en 2 MB por 30 s); pedir de nuevo este punto lo pone primero
                 if (now - asked > 3000) {
+                    windowFrom = inPart
                     runCatching { download(id, inPart) }
                     asked = now
                 }
@@ -498,7 +517,7 @@ object Telegram {
                 val inPart = abs - starts[i]
                 val take = minOf((n - done).toLong(), p.size - inPart).toInt()
                 if (take <= 0) return null
-                download(p.fileId, inPart)
+                download(p.fileId, inPart, maxOf(take.toLong(), 4L * 1024 * 1024)) // solo el trozo pedido (índice/cabecera MKV), no 128 MB
                 val until = System.currentTimeMillis() + DATA_WAIT_MS
                 while (prefix(p.fileId, inPart) < take) {
                     if (System.currentTimeMillis() > until) return null

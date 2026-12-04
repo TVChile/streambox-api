@@ -52,6 +52,11 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         const val HLS_PARALLEL_MAX = 8
         // 1.9.279: con menos de esto cargado en el reproductor, el adelanto baja de a un trozo (ver stepHls)
         const val LOW_BUFFER_MS = 25_000L
+        // 1.9.345 (04-12, pedido del usuario: «todas las fuentes al 100% en equipos flojos e internet lento»; reportes:
+        // GnulaHD/Vidara con un video de 5 Mb/s se quedaba bajando de a 1 trozo —bajando=1— y nunca medía la velocidad de
+        // una conexión para subir a varias: círculo vicioso). Con un video PESADO (≥ 3 Mb/s), aunque no se haya medido
+        // todavía, se abren varias conexiones ya; los videos livianos (videoapi.la ~1,2 Mb/s) siguen de a uno hasta medir.
+        const val HEAVY_BYTES_PER_MS = 3_000_000.0 / 8 / 1000 // 3 Mb/s en bytes por ms (~375)
 
         // 1.9.274: trozos que el adelanto está bajando AHORA. Si el reproductor llega a uno de ellos, espera a que termine
         // (va adelantado) y lo lee del disco, en vez de pedirlo otra vez desde cero por otra conexión (con servidores
@@ -110,9 +115,12 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     fun onFirstFrame() { firstFrame = true; synchronized(wake) { wake.notifyAll() } }
     fun stop() { stopped = true; thread.interrupt(); inflight.keys.forEach { fetching.remove(it)?.countDown() }; inflight.values.forEach { it.first.cancel() }; segPool.shutdownNow(); pool.shutdownNow(); noPrefetch.shutdown() }
 
-    /** Lo avisa el reproductor a cada rato: dónde va, hasta dónde tiene en memoria y cuánto dura. */
-    fun progress(position: Long, buffered: Long, duration: Long, loading: Boolean = false) {
+    @Volatile private var knownBps = 0.0 // bytes/ms que pide el video según el reproductor (del manifiesto, al instante)
+
+    /** Lo avisa el reproductor a cada rato: dónde va, hasta dónde tiene en memoria, cuánto dura y qué bitrate pide. */
+    fun progress(position: Long, buffered: Long, duration: Long, loading: Boolean = false, bitrate: Long = 0) {
         positionMs = position; bufferedMs = buffered; durationMs = duration; playerLoading = loading
+        if (bitrate > 0) knownBps = bitrate / 8.0 / 1000.0
     }
 
     /** Nuve+ en HLS: los trozos salen de la lista que ya tiene el reproductor (sin pedirla otra vez). */
@@ -189,7 +197,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     @Volatile private var connRate = 0.0
     private fun noteRate(r: Double) { connRate = if (connRate <= 0) r else connRate * 0.7 + r * 0.3 }
     private fun parallel(): Int {
-        val need = hlsBytesPerMs() // bytes de video (y audio) por ms de película
+        val need = maxOf(hlsBytesPerMs(), knownBps) // bytes de video (y audio) por ms de película (medido o del manifiesto)
         val per = connRate
         if (need <= 0 || per <= 0) return HLS_PARALLEL
         return kotlin.math.ceil(need * 2.5 / per).toInt().coerceIn(HLS_PARALLEL, HLS_PARALLEL_MAX)
@@ -201,9 +209,12 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     // rápido que el video según lo que rinde UNA conexión. videoapi.la (una conexión rinde más que el video) sigue de a
     // uno, como pidió la 1.9.279; Vidara/GnulaHD (servidor que limita cada conexión) baja ~4–6 cercanos a la vez
     private fun lowParallel(): Int {
-        val need = hlsBytesPerMs()
+        val need = maxOf(hlsBytesPerMs(), knownBps)
         val per = connRate
-        if (need <= 0 || per <= 0) return 1 // aún no se sabe: de a uno hasta medir el primer trozo
+        // Aún no se midió una conexión: si el video es PESADO (servidor que limita cada conexión, como GnulaHD/Vidara)
+        // se abren varias YA, sin esperar; si es liviano (videoapi.la), de a uno hasta medir (1.9.279).
+        if (per <= 0) return if (need >= HEAVY_BYTES_PER_MS) HLS_PARALLEL else 1
+        if (need <= 0) return 1
         return kotlin.math.ceil(need * 1.5 / per).toInt().coerceIn(1, parallel())
     }
 
