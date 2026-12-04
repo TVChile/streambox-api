@@ -19,11 +19,17 @@ object StartupReport {
     @Volatile var appStart = 0L
     @Volatile var appDone = 0L
     @Volatile private var done = false
+    // 04-12: pasos del arranque (ms desde que Android lanzó el proceso), para saber dónde se va el tiempo entre App.onCreate
+    // y la primera imagen (catálogo → En vivo, armar la pantalla, poner el canal…)
+    private val marks = java.util.LinkedHashMap<String, Long>()
+    @Volatile private var marksDone = false
+    private fun launchAt(): Long = if (Build.VERSION.SDK_INT >= 24) Process.getStartElapsedRealtime() else appStart
+    fun mark(k: String) { if (!marksDone) synchronized(marks) { if (!marks.containsKey(k)) marks[k] = SystemClock.elapsedRealtime() - launchAt() } }
 
     fun first(a: Activity, pantalla: String) {
         if (done) return
         done = true
-        val launch = if (Build.VERSION.SDK_INT >= 24) Process.getStartElapsedRealtime() else appStart
+        val launch = launchAt()
         val frio = appStart > 0 && appStart - launch < 5_000 // el proceso nació para abrir esta pantalla
         val root = a.window?.decorView ?: return
         val l = object : ViewTreeObserver.OnDrawListener {
@@ -36,6 +42,8 @@ object StartupReport {
                 val ev = JSONObject().put("pantalla", pantalla).put("frio", frio).put("primerCuadro", now - launch).put("ms", now - launch)
                 if (appStart > 0) ev.put("proceso", appStart - launch)
                 if (appDone > 0 && appStart > 0) ev.put("app", appDone - appStart)
+                marksDone = true
+                synchronized(marks) { if (marks.isNotEmpty()) ev.put("pasos", JSONObject().apply { marks.forEach { (k, v) -> put(k, v) } }) }
                 // 03-12: si el código de la app ya está optimizado por Android (`compilada`) o sigue «interpretado»
                 // (`perfil` = código de la librería de perfiles: 1 compilada, 2 en espera, 3 compilada con otro perfil…).
                 // De fondo: lee un archivo del sistema

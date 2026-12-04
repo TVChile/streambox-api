@@ -150,11 +150,13 @@ class LiveActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         dev.tvchile.app.StartupReport.first(this, "envivo-tv") // 22-11: medición del arranque
+        dev.tvchile.app.StartupReport.mark("envivo") // 04-12: pasos del arranque
         EpgArt.init(this) // imágenes del recuadro de arriba: las guardadas pasan a memoria desde ya
         LiveMaster.init(this) // 22-11: listas principales de Mega recordadas
         // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_tv_live)
+        dev.tvchile.app.StartupReport.mark("envivoVista")
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         // clipToOutline del XML solo vale desde Android 12: en código, para las TV más viejas
         findViewById<View>(R.id.heroImgBox).clipToOutline = true; findViewById<View>(R.id.zapImage).clipToOutline = true
@@ -200,10 +202,13 @@ class LiveActivity : FragmentActivity() {
         // 1.9.239: la guía guardada se empieza a leer YA (antes, recién al llegar la lista de canales de la API): así la
         // pantalla de carga del primer canal sale con la imagen del programa y no con la de fondo del canal
         Epg.appOpened() // la guía se revisa en cada apertura (1.9.301)
-        lifecycleScope.launch { Epg.ensure(this@LiveActivity) { onEpgReady() } }
+        // 04-12: aquí solo la guardada (net = false); la revisión por internet cuando el canal ya se ve (load → afterStart)
+        lifecycleScope.launch { Epg.ensure(this@LiveActivity, net = false) { onEpgReady() } }
         // Último canal: empieza a sonar YA con lo guardado en el equipo, sin esperar la lista de la API (1.9.113)
         Api.channelFrom(prefs.getString("lastCh", null))?.let { play(it) }
+        dev.tvchile.app.StartupReport.mark("envivoCanal")
         load()
+        dev.tvchile.app.StartupReport.mark("envivoListo")
     }
 
     // Llegó la lista: si el canal que ya suena es el mismo (arrancado con lo guardado), solo se toma su versión al
@@ -232,7 +237,14 @@ class LiveActivity : FragmentActivity() {
         lifecycleScope.launch {
             // La lista guardada en el equipo, al instante (1.9.302, el usuario: «es estúpido que esté vacío y sin número
             // después de la primera vez»): OK, los números y la franja funcionan antes de que responda la API
-            if (all.isEmpty()) Api.liveSaved(this@LiveActivity)?.let { saved -> all = saved; openAskedOverlay() }
+            // 04-12 (el usuario: «a veces al abrir la guía está vacía, se demora en cargar»): la guía también se arma YA con la
+            // lista guardada (antes recién al responder la API: en un TV box recién abierto, varios segundos con la guía vacía)
+            if (all.isEmpty()) Api.liveSaved(this@LiveActivity)?.let { saved ->
+                all = saved; openAskedOverlay()
+                if (playing == null) { val last = prefs.getInt("lastId", -1); play(saved.firstOrNull { it.id == last } ?: saved[0]) }
+                buildChips(); show(); loading.visibility = View.GONE
+            }
+            val savedList = all
             Api.ensureConfig(this@LiveActivity)
             all = try { Api.live(this@LiveActivity) } catch (e: Exception) { all.ifEmpty { emptyList() } }
             openAskedOverlay()
@@ -274,20 +286,35 @@ class LiveActivity : FragmentActivity() {
             val last = prefs.getInt("lastId", -1)
             playOrAdopt(all.firstOrNull { it.id == last } ?: all[0])
             playing?.let { warmZap(it) } // con la lista ya se conocen sus vecinos
-            buildChips(); show()
+            // Si la de internet es igual a la guardada (lo normal) no se rearma nada: la guía ya está dibujada
+            if (!sameChannels(all, savedList) || list.adapter == null) {
+                val f = window.decorView.findFocus()
+                val guideFocus = guide.visibility == View.VISIBLE && f != null && isInside(f, list)
+                buildChips(); show()
+                if (guide.visibility == View.VISIBLE && !guideFocus) (f ?: video).let { if (it.isAttachedToWindow) it.requestFocus() }
+            }
             // Al abrir, la franja del canal abajo unos segundos (número, logo y programa), como al hacer zapping
             if (!openZap && guide.visibility != View.VISIBLE) { openZap = true; zapWhenLoaded() }
             // Guía EPG (archivos estáticos de la web, epg/): se carga aparte para no demorar los canales.
             // Al llegar, se refrescan las filas, el recuadro de arriba y la franja con AHORA / A CONTINUACIÓN.
             // Primero la guía guardada en el equipo (al instante) y después la recién bajada, en silencio (1.9.98)
-            lifecycleScope.launch {
-                var called = false
-                Epg.ensure(this@LiveActivity, all) { called = true; onEpgReady() }
-                // 1.9.239: la guía guardada ya se leyó al abrir (onCreate): si no hubo que bajar nada nuevo, ensure no avisa
-                if (!called && Epg.ready) onEpgReady()
+            // 04-12: la revisión por internet cuando el canal ya se ve (afterStart); sin guía guardada, al tiro
+            val epgNet = {
+                lifecycleScope.launch {
+                    var called = false
+                    Epg.ensure(this@LiveActivity, all) { called = true; onEpgReady() }
+                    // 1.9.239: la guía guardada ya se leyó al abrir (onCreate): si no hubo que bajar nada nuevo, ensure no avisa
+                    if (!called && Epg.ready) onEpgReady()
+                }
+                Unit
             }
+            if (Epg.ready) { onEpgReady(); afterStart("epgnet") { ui.postDelayed({ if (!isDestroyed) epgNet() }, 3000) } } else epgNet()
         }
     }
+
+    // Misma lista (la de internet igual a la guardada): por su texto, porque el DRM va en un JSONObject (sin igualdad)
+    private fun sameChannels(a: List<Api.Channel>, b: List<Api.Channel>): Boolean =
+        a === b || (a.size == b.size && a.indices.all { i -> a[i] == b[i] || Api.channelJson(a[i]) == Api.channelJson(b[i]) })
 
     private fun buildChips() {
         val box = findViewById<LinearLayout>(R.id.chips); box.removeAllViews()
@@ -2262,7 +2289,13 @@ class LiveActivity : FragmentActivity() {
         // Canal simulado atrasado (pausa o retroceso): al volver sigue igual de atrasado, sumando lo que se estuvo fuera
         if (SimChannel.isSim(cur?.url)) simShiftNext = if (simBehindAtStop > 5000) simBehindAtStop + away else 0L
         if (away > 60_000L) Epg.appOpened() // volver a la app = abrirla: la guía se revisa (1.9.301)
-        if (away > 60_000L && base != null && main != null) { showLoadCard(base); play(base) }
+        startedAt = SystemClock.elapsedRealtime()
+        // 04-12 (el usuario: «sigue glitcheando al ir de Catálogo a En vivo»): la pantalla de carga sale ya, pero el canal se
+        // vuelve a abrir recién después del primer cuadro (antes, en el mismo momento en que la pantalla volvía a dibujarse)
+        if (away > 60_000L && base != null && main != null) {
+            showLoadCard(base)
+            android.view.Choreographer.getInstance().postFrameCallback { ui.post { if (playing === base && stoppedAt == 0L && !isFinishing) play(base) } }
+        }
         // Canal simulado: aunque se haya salido un rato, vuelve al capítulo y segundo que van ahora (como todos)
         else if (away > 3000L && base != null && main != null && SimChannel.isSim(cur?.url)) play(base, fresh = true)
         else player?.playWhenReady = true
@@ -2271,6 +2304,9 @@ class LiveActivity : FragmentActivity() {
         stopNetWatch?.invoke(); stopNetWatch = NetWatch.listen(this) { netBack() } // vuelve internet → se retoma el canal
     }
     // 04-12: al volver a En vivo desde el menú de otra sección, el menú llega abierto y se cierra suave (TvSidebar)
+    // 04-12: al volver a En vivo desde otra sección, qué traba el hilo de la pantalla esos segundos (solo anota)
+    override fun onRestart() { super.onRestart(); dev.tvchile.app.MainWatch.watch(this, "volver-envivo", 4000) }
+    private var startedAt = 0L
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (::sidebar.isInitialized) TvSidebar.arriveFromMenu(this, sidebar, intent)
@@ -2416,7 +2452,7 @@ class LiveActivity : FragmentActivity() {
             // Guía nueva cada 1 h aunque la TV quede horas en un canal (1.9.109: antes solo al abrir En vivo; la app mostró
             // «Dale Play» cuando Mega había cambiado su programación por la Teletón). Si no pasó la hora, no hace nada.
             lifecycleScope.launch {
-                Epg.ensure(this@LiveActivity) {
+                Epg.ensure(this@LiveActivity, net = heavyOk && SystemClock.elapsedRealtime() - startedAt > 8000) { // 04-12: por internet solo cuando el canal ya arrancó
                     if (Epg.ready && !isFinishing) {
                         (list.adapter as? LiveAdapter)?.refreshEpg()
                         shown.getOrNull(selected)?.let { paintHero(it, selected) }

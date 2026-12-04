@@ -61,7 +61,10 @@ object Epg {
     // lo que no cambió responde 304 sin cuerpo (≈25 pedidos chicos a Pages por apertura, 0 Worker/D1)
     @Volatile private var openCheck = true
     fun appOpened() { openCheck = true }
-    suspend fun ensure(ctx: Context, channels: List<Api.Channel> = emptyList(), onReady: () -> Unit = {}) {
+    // 04-12 (el usuario: «al abrirla anda lentísima, luego anda mejor»): `net = false` solo lee la guía guardada en el equipo;
+    // la revisión por internet (~86 pedidos y armar la guía si cambió) la pide En vivo de la TV cuando el canal ya se ve
+    // (antes partía junto con el canal y le quitaba red y procesador en un TV box). Sin guía guardada se baja igual al tiro
+    suspend fun ensure(ctx: Context, channels: List<Api.Channel> = emptyList(), net: Boolean = true, onReady: () -> Unit = {}) {
         val app = ctx.applicationContext
         if (chans.isEmpty()) {
             val disk = withContext(Dispatchers.IO) { runCatching { readCache(app) }.getOrNull() }
@@ -71,6 +74,7 @@ object Epg {
                 withContext(Dispatchers.Main) { onReady() }
             }
         }
+        if (!net && chans.isNotEmpty()) return
         val missing = !forced && channels.any { c -> c.tvgId?.lowercase()?.takeIf { it.isNotEmpty() }?.let { t -> chans.none { t in it.tvgIds } } == true }
         if (missing) forced = true
         if (!missing && !openCheck && loadedAt != 0L && System.currentTimeMillis() - loadedAt < 60 * 60 * 1000L) return // 1.9.109: cada 1 h (antes 6): los cambios del día (p. ej. la Teletón) llegan antes
@@ -101,6 +105,8 @@ object Epg {
         val arr = index.optJSONArray("channels") ?: return@coroutineScope null
         val old = chans.associateBy { it.id }
         val prefs = ctx.getSharedPreferences(ETAGS, Context.MODE_PRIVATE)
+        // 04-12: de a 6 a la vez (antes los ~86 juntos: en un TV box eran decenas de hilos armando JSON a la vez)
+        val gate = kotlinx.coroutines.sync.Semaphore(6)
         val files = (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             val cid = o.optString("id").ifEmpty { return@mapNotNull null }
@@ -108,10 +114,13 @@ object Epg {
             // La huella solo sirve si se tiene en memoria la guía de ese canal (para reusarla)
             val tag = if (old.containsKey(cid)) prefs.getString(cid, null) else null
             cid to async(Dispatchers.IO) {
-                runCatching {
-                    val r = Api.getRawCond("$base/$file", tag)
-                    if (r.code == 304) Got(null, tag, true) else Got(JSONObject(r.text), r.etag, false)
-                }.getOrNull()
+                gate.acquire()
+                try {
+                    runCatching {
+                        val r = Api.getRawCond("$base/$file", tag)
+                        if (r.code == 304) Got(null, tag, true) else Got(JSONObject(r.text), r.etag, false)
+                    }.getOrNull()
+                } finally { gate.release() }
             }
         }.associate { (cid, job) -> cid to job.await() }
         val list = ArrayList<Chan>()

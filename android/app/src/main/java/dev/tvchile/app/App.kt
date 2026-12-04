@@ -22,6 +22,7 @@ class App : Application() {
     override fun onCreate() {
         StartupReport.appStart = android.os.SystemClock.elapsedRealtime() // 22-11: medición del arranque
         super.onCreate()
+        MainWatch.watch(this, "arranque", 15_000) // 04-12: qué traba el hilo de la pantalla al abrir (solo anota)
         // 22-11 (optimización extrema): los ajustes guardados se empiezan a leer del disco YA, todos a la vez y de fondo
         // (Android lee cada archivo en su propio hilo al pedirlo por primera vez). Antes cada uno se leía recién cuando
         // una pantalla lo necesitaba, y esa pantalla esperaba al disco (en una TV box lenta, varios ms cada uno)

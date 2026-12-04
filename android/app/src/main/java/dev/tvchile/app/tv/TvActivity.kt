@@ -58,6 +58,7 @@ class TvActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.tvchile.app.StartupReport.mark("lanzador") // 04-12: pasos del arranque
         if (dev.tvchile.app.Device.redirectIfNeeded(this)) return
         // Al abrir la app se entra siempre a En vivo (1.9.49, pedido del usuario); el catálogo se abre desde el menú
         if (!intent.getBooleanExtra(TvSidebar.EXTRA_CATALOG, false)) {

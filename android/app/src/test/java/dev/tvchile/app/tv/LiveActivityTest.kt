@@ -977,6 +977,37 @@ class LiveActivityTest {
         for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
     }
 
+    // 04-12 (el usuario: «a veces al abrir la guía está vacía, se demora en cargar»): con la API colgada (TV box recién
+    // abierto, red lenta), la guía se arma igual con la lista guardada en el equipo, sin esperar la respuesta
+    @Test fun guiaConListaGuardadaSinEsperarLaApi() {
+        val chs = (1..5).map { Api.Channel(40 + it, "Canal $it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+        BinCache.writeLive(java.io.File(ctx.filesDir, "live_cache.bin"), chs, "x|y")
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 43).putString("lastCh", Api.channelJson(chs[2])).commit()
+        // Una API que acepta la conexión y no contesta nunca
+        val server = java.net.ServerSocket(0)
+        val held = java.util.Collections.synchronizedList(ArrayList<java.net.Socket>())
+        Thread { runCatching { while (true) held.add(server.accept()) } }.apply { isDaemon = true }.start()
+        SinRed.aplicar()
+        Api::class.java.getDeclaredField("base").apply { isAccessible = true }.set(Api, "http://127.0.0.1:${server.localPort}")
+        try {
+            val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+            val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+            for (i in 0 until 10) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20) }
+            LiveActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(act, true)
+            loop.idleFor(java.time.Duration.ofMillis(300))
+            val list = act.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list)
+            org.junit.Assert.assertEquals("la guía no tiene los canales guardados", 5, list.adapter?.itemCount ?: 0)
+            org.junit.Assert.assertTrue("la API respondió (la prueba no sirve)", held.isNotEmpty())
+            c.pause().stop().destroy(); loop.idle()
+        } finally {
+            runCatching { server.close() }; held.forEach { runCatching { it.close() } }
+            java.io.File(ctx.filesDir, "live_cache.bin").delete()
+            for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+        }
+    }
+
     // 02-12 (el usuario: «en En vivo con el menú abierto, OK en "En vivo" no cierra el menú»): OK en la sección en la que
     // ya se está devuelve el foco a la guía (el canal marcado) y el menú se cierra
     @Test fun okEnEnVivoCierraElMenu() {
