@@ -32,7 +32,11 @@ object TvSidebar {
     // termina PILL_AIR después de ese nombre; el negro sólido sigue BLACK_PAST más allá de la píldora y recién ahí
     // empieza el degradado a transparente (FADE). Así la píldora queda siempre DENTRO del negro (el usuario: «la píldora
     // se ve fuera de la navbar, en la parte degradado-transparente»)
-    private const val CONTENT_START = 26 + 34 + 16 // margen + ícono + espacio hasta el nombre
+    // Íconos 38 dp (04-12, el usuario: «un poco más grandes, abierta y cerrada»; antes 34). El margen baja de 26 a 24
+    // para que el centro del ícono quede donde estaba (el menú cerrado sigue de 72 dp)
+    private const val ICON = 38
+    private const val ICON_PAD = 24
+    private const val CONTENT_START = ICON_PAD + ICON + 16 // margen + ícono + espacio hasta el nombre
     private const val PILL_START = 14
     private const val PILL_AIR = 24
     private const val BLACK_PAST = 14
@@ -96,7 +100,7 @@ object TvSidebar {
             val active = item.sec == section && section != Section.NONE
             val ic = ImageView(a).apply {
                 setImageResource(item.icon); setColorFilter(if (active) ACTIVE else IDLE)
-                layoutParams = LinearLayout.LayoutParams(a.dp(34), a.dp(34)) // más grandes (1.9.50, pedido del usuario)
+                layoutParams = LinearLayout.LayoutParams(a.dp(ICON), a.dp(ICON)) // más grandes (1.9.50 y 04-12, pedidos del usuario)
             }
             val lbl = TextView(a).apply {
                 text = item.label; setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt()); textSize = 20f // activa en celeste; letra un poco más grande (04-12, pedido del usuario)
@@ -108,7 +112,7 @@ object TvSidebar {
             // y aparece con fundido al enfocar (premium). El ícono y el nombre quedan fijos, alineados a la izquierda
             val content = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(a.dp(26), 0, 0, 0); addView(ic); addView(lbl)
+                setPadding(a.dp(ICON_PAD), 0, 0, 0); addView(ic); addView(lbl)
                 layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT,
                     Gravity.START or Gravity.CENTER_VERTICAL)
             }
