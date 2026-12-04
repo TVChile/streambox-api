@@ -3,50 +3,80 @@ package dev.tvchile.app.tv
 import android.content.Context
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 // Precarga liviana del zapping (1.9.183, pedido del usuario 17-11: «la precarga optimizarla al máximo, que use cosas
 // más lite pero que hagan la pega»). Desde la 1.9.185 ENCENDIDA de fábrica (pedido del usuario); la alternativa es la reserva (un 2.º reproductor que deja el canal siguiente preparado). Con la precarga liviana no hay
-// 2.º reproductor: un solo hilo de prioridad baja mantiene «caliente» el canal siguiente (DNS, conexión segura abierta
-// y sus listas al día, cada 20 s); al cambiar, el reproductor principal lo abre con todo eso listo. Usa mucha menos
-// memoria; se compara con el monitor de recursos (tiempo de partida de cada canal) para ver si parte igual de rápido.
+// 2.º reproductor: hilos de prioridad baja mantienen «calientes» los canales que probablemente se abran (DNS, conexión
+// segura abierta y sus listas al día, cada 20 s); al cambiar, el reproductor principal lo abre con todo eso listo.
 // Solo canales normales (m3u8 sin DRM); Mega y page: siguen con su precarga de siempre. 0 peticiones a la API.
+//
+// 1.9.349 (04-12, el usuario: «hay canales que abren lentos»): los reportes mostraron 37 de 47 aperturas SIN precarga
+// (con precarga: 0,7–1,3 s; sin ella hasta 9 s), porque solo se calentaba UN canal: el siguiente en la dirección en que
+// se venía cambiando. Ahora se calientan varios a la vez (los dos vecinos y el que se está marcando con números) y la
+// lista principal que se bajó se le entrega al reproductor al instante (LiveMaster.fresh): ya no la vuelve a pedir.
 object LivePreheat {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("player", Context.MODE_PRIVATE)
     // 1.9.185: encendida de fábrica (pedido del usuario 17-11) y fuera del modo prueba (Configuración → Imagen y reproductor)
     fun on(ctx: Context) = prefs(ctx).getBoolean("lightPreload", true)
     fun set(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("lightPreload", v).apply() }
 
-    @Volatile private var target: String? = null
-    private val exec = LowPriority.idle1(LowPriority.factory("precarga"))
+    /** Un canal a calentar: dirección del video, agente y cabeceras. */
+    class Spec(val url: String, val ua: String, val headers: Map<String, String>)
 
-    /** Mantiene caliente [url] (lista principal y la de mejor calidad) hasta que se pida otro o se llame [stop]. */
-    fun warm(url: String, ua: String, headers: Map<String, String>) {
-        if (target == url) return
-        target = url
-        exec.execute { loop(url, ua, headers) }
+    private const val MAX = 3 // como mucho 3 canales calientes a la vez (vecinos + el marcado con números)
+    private val targets = ConcurrentHashMap<String, Spec>()
+
+    /** Mantiene calientes [specs] (los anteriores que no estén aquí dejan de calentarse). */
+    fun warm(specs: List<Spec>) {
+        val want = specs.distinctBy { it.url }.take(MAX)
+        val keep = want.map { it.url }.toSet()
+        targets.keys.retainAll(keep)
+        for (s in want) if (targets.putIfAbsent(s.url, s) == null) start(s)
     }
 
-    fun stop() { target = null }
-    fun isWarm(url: String) = target == url
+    /** Agrega [s] a los calientes sin soltar los demás (al marcar un número). */
+    fun add(s: Spec) {
+        if (targets.containsKey(s.url)) return
+        if (targets.size >= MAX) targets.keys.firstOrNull()?.let { targets.remove(it) }
+        if (targets.putIfAbsent(s.url, s) == null) start(s)
+    }
 
-    private fun loop(url: String, ua: String, headers: Map<String, String>) {
-        while (target == url) {
+    /** Compatibilidad: calienta solo [url]. */
+    fun warm(url: String, ua: String, headers: Map<String, String>) = warm(listOf(Spec(url, ua, headers)))
+
+    fun stop() { targets.clear() }
+    fun isWarm(url: String) = targets.containsKey(url)
+
+    private fun start(s: Spec) {
+        Thread({ loop(s) }, "precarga").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
+    }
+
+    private fun loop(s: Spec) {
+        while (targets[s.url] === s) {
             runCatching {
-                val master = get(url, ua, headers)
+                val (master, final) = get(s.url, s.ua, s.headers)
+                // Lista principal lista para el reproductor (si es maestra): al abrir este canal no la vuelve a pedir.
+                // Solo si el servidor no redirigió (las direcciones de adentro pueden ser relativas a la dirección final)
+                if (final == s.url) runCatching { LiveMaster.fresh(s.url, master) }
                 // Lista de la mejor calidad (la que elige el reproductor en vivo); si no es lista maestra, ya está
-                variant(url, master)?.let { get(it, ua, headers) }
+                variant(final, master)?.let { get(it, s.ua, s.headers) }
             }
-            // Cada 20 s (la conexión sigue abierta y el servidor no la cierra), mirando cada segundo si cambió el canal
-            for (i in 0 until 20) { if (target != url) return; Thread.sleep(1000) }
+            // Cada 20 s (la conexión sigue abierta y el servidor no la cierra), mirando cada 0,5 s si dejó de hacer falta
+            for (i in 0 until 40) { if (targets[s.url] !== s) return; Thread.sleep(500) }
         }
     }
 
-    private fun get(u: String, ua: String, headers: Map<String, String>): String {
+    /** Texto de [u] y la dirección final (tras redirecciones). */
+    private fun get(u: String, ua: String, headers: Map<String, String>): Pair<String, String> {
         val c = URL(u).openConnection() as HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 8000
         c.setRequestProperty("User-Agent", ua)
         for ((k, v) in headers) c.setRequestProperty(k, v)
-        return try { c.inputStream.use { it.readBytes().decodeToString() } } finally { /* sin disconnect: la conexión queda abierta para reusarla */ }
+        // sin disconnect: la conexión queda abierta para reusarla
+        val text = c.inputStream.use { it.readBytes().decodeToString() }
+        if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode}")
+        return text to c.url.toString()
     }
 
     /** La variante de más BANDWIDTH de una lista maestra, como dirección completa (o null si no es maestra). */
@@ -57,10 +87,11 @@ object LivePreheat {
         for (i in lines.indices) {
             val l = lines[i]
             if (!l.startsWith("#EXT-X-STREAM-INF")) continue
-            val b = Regex("BANDWIDTH=(\\d+)").find(l)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            val b = BANDWIDTH.find(l)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
             val uri = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim() ?: continue
             if (b > bw) { bw = b; best = uri }
         }
         return best?.let { URL(URL(base), it).toString() }
     }
+    private val BANDWIDTH = Regex("BANDWIDTH=(\\d+)")
 }

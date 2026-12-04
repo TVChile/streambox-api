@@ -1072,19 +1072,38 @@ class LiveActivity : FragmentActivity() {
         if (next.id == playing?.id) return@Runnable
         if (standby?.ch?.let { Api.samePlayback(it, next) } == true) return@Runnable
         preloadPending = next
-        // Precarga liviana (1.9.183, prueba): sin 2.º reproductor; solo se mantiene caliente el canal siguiente
-        if (LivePreheat.on(this)) { preheat(next); return@Runnable }
+        // Precarga liviana (1.9.183): sin 2.º reproductor. 1.9.349: se calientan los DOS vecinos (antes solo el de la
+        // dirección en que se venía: al cambiar de dirección el canal abría en frío, hasta 9 s en los reportes)
+        if (LivePreheat.on(this)) {
+            val other = all[(i - zapDir + all.size) % all.size]
+            preheat(listOf(next) + (if (other.id != playing?.id && other.id != next.id) listOf(other) else emptyList()))
+            return@Runnable
+        }
         startStandby(next, zapping = true)
     }
-    private fun preheat(next: Api.Channel) {
+    private fun preheat(chs: List<Api.Channel>) {
         dropStandby(); spare?.p?.release(); spare = null // fuera el 2.º reproductor (y su memoria)
-        val ch = LiveFallback.pick(this, next).second
-        when {
-            Mega.isMega(ch.url) -> Mega.prefetch(this, Mega.idOf(ch.url))
-            LiveResolve.isPage(ch.url) -> ch.resolved?.let { LiveWarm.warm(it, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url))) }
-            SimChannel.isSim(ch.url) -> Unit
-            ch.drm == null -> LivePreheat.warm(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders())
+        LivePreheat.warm(chs.withIndex().mapNotNull { (k, c) -> preheatSpec(c, primary = k == 0) })
+    }
+    /** Lo que hay que calentar de [c]. Mega y page: su precarga propia, solo si es el principal (pide permisos). */
+    private fun preheatSpec(c: Api.Channel, primary: Boolean): LivePreheat.Spec? {
+        val ch = LiveFallback.pick(this, c).second
+        return when {
+            Mega.isMega(ch.url) -> { if (primary) Mega.prefetch(this, Mega.idOf(ch.url)); null }
+            LiveResolve.isPage(ch.url) -> { if (primary) ch.resolved?.let { LiveWarm.warm(it, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url))) }; null }
+            SimChannel.isSim(ch.url) -> null
+            ch.drm == null -> LivePreheat.Spec(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders())
+            else -> null
         }
+    }
+    // 1.9.349: al marcar un número, el canal se calienta mientras se espera el siguiente dígito (1,5 s): al abrir ya
+    // tiene la conexión y la lista principal (antes los números siempre abrían en frío)
+    private fun preheatNumber(num: String) {
+        if (!LivePreheat.on(this) || all.isEmpty()) return
+        val n = num.toIntOrNull() ?: return
+        val ch = all[n.coerceIn(1, all.size) - 1]
+        if (ch.id == playing?.id) return
+        preheatSpec(ch, primary = true)?.let { LivePreheat.add(it) }
     }
     private fun zapPreloadLater(delayMs: Long = 800) { ui.removeCallbacks(zapPreRun); ui.postDelayed(zapPreRun, delayMs) }
 
@@ -2218,6 +2237,7 @@ class LiveActivity : FragmentActivity() {
                         zapAfterLoad = false
                         ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).apply { animate().cancel(); visibility = View.GONE }
                         showDigits(digits)
+                        preheatNumber(digits)
                         ui.removeCallbacks(goDigits); ui.postDelayed(goDigits, 1500)
                     }
                     return true
@@ -2252,6 +2272,14 @@ class LiveActivity : FragmentActivity() {
     }
     private var stoppedAt = 0L
     override fun onStop() {
+        // 04-12 (el usuario: «estoy en Catálogo, retrocedo, vuelvo a la guía y se ve como se cierra la navbar y ahí
+        // muestra la guía»): al irse a otra sección desde el menú, En vivo queda debajo con el foco en el menú abierto.
+        // Ya tapada, el foco vuelve al canal marcado y el menú se cierra al instante: al volver se ve la guía de una
+        val f = window.decorView.findFocus()
+        if (f != null && isInside(f, sidebar)) {
+            focusSelected(0)
+            list.post { TvSidebar.collapseNow(this, sidebar) }
+        }
         LiveRewind.holding = false
         simBehindAtStop = tsState()?.takeIf { it.sim }?.behindMs ?: 0L
         stoppedAt = SystemClock.elapsedRealtime()

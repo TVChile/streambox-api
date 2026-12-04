@@ -46,4 +46,49 @@ class LivePreheatTest {
             assertTrue(!LivePreheat.isWarm(url))
         } finally { LivePreheat.stop(); server.close() }
     }
+    // 1.9.349 (el usuario: «hay canales que abren lentos»): varios canales calientes a la vez (los dos vecinos y el que
+    // se marca con números) y su lista principal queda lista para el reproductor (LiveMaster); con redirección, no
+    @Test fun variosCalientesYListaParaElReproductor() {
+        val seen = ConcurrentHashMap<String, Int>()
+        val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        val port = server.localPort
+        Thread {
+            try { while (true) { val s = server.accept(); Thread {
+                try {
+                    s.getInputStream().bufferedReader().let { r ->
+                        while (true) {
+                            val line = r.readLine() ?: break
+                            val path = line.split(' ').getOrNull(1) ?: break
+                            while (r.readLine()?.isNotEmpty() == true) {}
+                            seen.merge(path, 1, Int::plus)
+                            val out = s.getOutputStream()
+                            if (path == "/r/master.m3u8") {
+                                out.write("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:$port/a/master.m3u8\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                            } else {
+                                val body = if (path.endsWith("master.m3u8")) "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4000000\nalto.m3u8\n" else "#EXTM3U\n#EXTINF:6,\nseg.ts\n"
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\n\r\n$body".toByteArray())
+                            }
+                            out.flush()
+                        }
+                    }
+                } catch (_: Exception) {} }.start() } } catch (_: Exception) {}
+        }.start()
+        try {
+            val a = "http://127.0.0.1:$port/a/master.m3u8"
+            val b = "http://127.0.0.1:$port/b/master.m3u8"
+            val r = "http://127.0.0.1:$port/r/master.m3u8"
+            LivePreheat.warm(listOf(LivePreheat.Spec(a, "prueba", emptyMap()), LivePreheat.Spec(b, "prueba", emptyMap())))
+            LivePreheat.add(LivePreheat.Spec(r, "prueba", emptyMap())) // el marcado con números no suelta a los vecinos
+            assertTrue(LivePreheat.isWarm(a) && LivePreheat.isWarm(b) && LivePreheat.isWarm(r))
+            val until = System.currentTimeMillis() + 5000
+            while ((seen["/a/alto.m3u8"] == null || seen["/b/alto.m3u8"] == null || !LiveMaster.has(a) || !LiveMaster.has(b)) && System.currentTimeMillis() < until) Thread.sleep(50)
+            assertTrue("la lista de A no quedó lista", LiveMaster.has(a))
+            assertTrue("la lista de B no quedó lista", LiveMaster.has(b))
+            assertTrue("con redirección no se debe entregar", !LiveMaster.has(r))
+            // Ya no hacen falta: dejan de calentarse
+            LivePreheat.warm(listOf(LivePreheat.Spec(b, "prueba", emptyMap())))
+            assertTrue(!LivePreheat.isWarm(a) && LivePreheat.isWarm(b) && !LivePreheat.isWarm(r))
+            LiveMaster.forget(a); assertTrue(!LiveMaster.has(a))
+        } finally { LivePreheat.stop(); server.close() }
+    }
 }

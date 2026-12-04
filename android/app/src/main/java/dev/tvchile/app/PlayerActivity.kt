@@ -601,6 +601,7 @@ class PlayerActivity : ComponentActivity() {
             sessionSkip = SourceMemory.skipped(this, item)
             tried.clear(); runs.clear(); total = 0; standby.clear()
             freshPass = false; apiSkipped = 0; pass1Sources.clear()
+            tgGaveUp = false
         }
         // Fuente elegida a mano (modo prueba): todas las demás conocidas quedan fuera de este play
         val forcedOff = forcedSource?.let { f -> knownSources.keys.filter { it != f } }.orEmpty()
@@ -988,6 +989,8 @@ class PlayerActivity : ComponentActivity() {
     // Mi fuente en Telegram (01-12, Telegram.kt): se ubica el video del mensaje con la sesión propia de este equipo
     private fun resolveTelegram(t: JSONObject): Link? {
         extractFailed = false
+        // Ya se probó Telegram en este título y no mostró imagen: no se vuelve a intentar (se pasa a otra fuente)
+        if (tgGaveUp) { playErrors.add("Telegram: descartado (no mostró imagen)"); unsure = true; return null }
         ui.post { showStatus(dbg("Conectando con Telegram…")) }
         return try {
             Telegram.newPlay()
@@ -1424,6 +1427,9 @@ class PlayerActivity : ComponentActivity() {
                         info.put("pistas", tracks)
                     }.getOrNull()
                     Telegram.report(this, "sin imagen a los 20 s (estado ${p.playbackState})", tf)
+                    // 04-12: además de avisar, se deja Telegram y se pasa a otra fuente (REGLA 6): el video ya no se
+                    // queda congelado para siempre cuando Telegram no arranca (poco espacio, internet/servidor lento)
+                    videoNotShown(p, "Telegram sin imagen en 20 s")
                 }
             }, 20_000)
         }
@@ -1813,6 +1819,10 @@ class PlayerActivity : ComponentActivity() {
     // ---------- Video que no se puede mostrar (21-11, «solo reproduce audio y se ve todo en negro») ----------
     private var videoFailHandled: Link? = null
     @Volatile private var nuveInfo: JSONObject? = null // los datos de Nuve+ del enlace que suena (para pedir otro de su lista)
+    // 04-12 (el usuario: «El Príncipe de Egipto se sigue pegando ferozmente»): si un video de Mi fuente por Telegram no
+    // muestra imagen (equipo con poco espacio, internet/servidor lento), se descarta por este título y no se vuelve a
+    // probar en este play (REGLA 6: no quedarse colgado en una sola fuente). Se reinicia por título/episodio.
+    @Volatile private var tgGaveUp = false
 
     /** El video trae imagen, pero este equipo no sabe mostrarla (Dolby Vision perfil 5, AV1 sin decodificador…). */
     private fun checkVideo(p: ExoPlayer, tracks: Tracks) {
@@ -1834,6 +1844,7 @@ class PlayerActivity : ComponentActivity() {
         // (antes se avisaba /dead y la API escondía «Hermanos de Sangre» para todos)
         unsure = true
         if (l.nuve != null) nuveDeviceFail = true
+        if (l.telegram != null) { tgGaveUp = true; Telegram.release() } // no reintentar Telegram en este título; soltar lo bajado
         // Al registro siempre (aunque otra fuente lo arregle): así se sabe qué formatos no se ven en qué equipos
         dev.tvchile.app.tv.LiveSearch.diagPublic(this, "sin-imagen", "${itemKey()} ${source ?: ""} $host: $why · $fmt · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
         if (p.currentPosition > 0) position = p.currentPosition

@@ -1005,4 +1005,47 @@ class LiveActivityTest {
         java.io.File(ctx.filesDir, "live_cache.bin").delete()
         for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
     }
+
+    // 04-12 (pedidos del usuario): 1) izquierda desde la guía entra al menú en «En vivo» (antes caía en Configuración);
+    // 2) derecha en un canal de la guía no sube a las píldoras de grupos (tope); 3) si se va a otra sección con el foco
+    // en el menú, al quedar tapada el menú se cierra al instante y el foco vuelve a la guía (al volver no se ve cerrarse)
+    @Test fun menuYTopesDeLaGuia() {
+        val chs = (1..5).map { Api.Channel(40 + it, "Canal $it", if (it % 2 == 0) "Deportes" else "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+        BinCache.writeLive(java.io.File(ctx.filesDir, "live_cache.bin"), chs, "x|y")
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 43).putString("lastCh", Api.channelJson(chs[2])).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        for (i in 0 until 20) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20) }
+        LiveActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(act, true)
+        loop.idleFor(java.time.Duration.ofMillis(500))
+        val list = act.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list)
+        fun press(k: Int) {
+            act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k))
+            act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k))
+            loop.idleFor(java.time.Duration.ofMillis(300))
+        }
+        fun inGuide() = act.window.decorView.findFocus()?.let { list.findContainingItemView(it) } != null
+        if (!inGuide()) { list.getChildAt(list.childCount / 2)?.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(300)) }
+        org.junit.Assert.assertTrue("la guía no tiene el foco", inGuide())
+        // 2) derecha: tope (no se va a las píldoras de grupos)
+        val antes = act.window.decorView.findFocus()
+        press(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+        org.junit.Assert.assertTrue("derecha sacó el foco de la guía", inGuide())
+        org.junit.Assert.assertSame("derecha movió el foco", antes, act.window.decorView.findFocus())
+        // 1) izquierda: al menú, en «En vivo»
+        press(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
+        val f = act.window.decorView.findFocus()
+        org.junit.Assert.assertEquals("el menú no abrió en En vivo", "En vivo", f?.contentDescription)
+        // 3) se tapa con otra sección: el menú queda cerrado y el foco en la guía
+        c.pause().stop(); loop.idleFor(java.time.Duration.ofMillis(500))
+        org.junit.Assert.assertTrue("el foco no volvió a la guía", inGuide())
+        val bar = act.window.decorView.let { root -> val found = ArrayList<android.view.View>(); root.findViewsWithText(found, "En vivo", android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION); found.first().parent as android.view.View }
+        org.junit.Assert.assertEquals("el menú quedó abierto", (72 * act.resources.displayMetrics.density).toInt(), bar.layoutParams.width)
+        c.destroy(); loop.idle()
+        java.io.File(ctx.filesDir, "live_cache.bin").delete()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+    }
 }

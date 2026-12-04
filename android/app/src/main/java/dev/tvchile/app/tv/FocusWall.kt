@@ -33,6 +33,10 @@ object FocusWall {
         val f = root.findFocus() ?: return false
         // Izquierda: primero el salto deseado al menú lateral (desde la primera tarjeta de una fila junto al menú)
         if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && toSidebar(w, f)) return true
+        // 04-12 (el usuario: «al abrir la navbar desde En vivo queda enfocado Configuración»): entrar al menú con la
+        // izquierda, desde donde sea, lleva SIEMPRE a la sección en la que se está (antes Android elegía el ícono más
+        // cercano: desde la guía, Configuración). Se hace antes de mover el foco: sin salto visible
+        if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && intoSidebar(root, w, f)) return true
         val dir = when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
             KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
@@ -47,7 +51,25 @@ object FocusWall {
         // último ícono del menú lateral (abajo). Además, la geometría general para todo lo demás (p. ej. la guía)
         if (dir == View.FOCUS_RIGHT && lastInHorizontalRow(f)) return true
         if (dir == View.FOCUS_DOWN && lastInWall(f)) return true
-        return wrongWay(root, f, dir)
+        return wrongWay(root, f, dir, strictRow = dir == View.FOCUS_RIGHT && insideList(f))
+    }
+
+    private fun intoSidebar(root: ViewGroup, w: Window, f: View): Boolean {
+        val bar = findBar(w.decorView) ?: return false
+        if (bar.visibility != View.VISIBLE || isInside(f, bar)) return false
+        val next = FocusFinder.getInstance().findNextFocus(root, f, View.FOCUS_LEFT) ?: return false
+        if (!isInside(next, bar)) return false
+        val target = (bar.getTag(dev.tvchile.app.R.id.sidebarActive) as? View)?.takeIf { it.visibility == View.VISIBLE } ?: return false
+        if (target === next) return false // Android ya iba a la sección activa: que lo haga él
+        target.requestFocus()
+        return true
+    }
+
+    // ¿El foco está dentro de una lista (la guía, una grilla de resultados, una fila de tarjetas)?
+    private fun insideList(f: View): Boolean {
+        var p = f.parent
+        while (p is View) { if (p is RecyclerView) return true; p = p.parent }
+        return false
     }
 
     private fun lastInHorizontalRow(f: View): Boolean {
@@ -82,11 +104,16 @@ object FocusWall {
     // El destino que elegiría Android (FocusFinder) existe pero NO está de verdad en la dirección pedida: es un salto a
     // otra fila/columna → se bloquea. Se compara por el centro de cada vista en la pantalla. Si no hay destino, o el
     // destino es la misma vista, no se bloquea (Android tampoco movería el foco por su cuenta)
-    private fun wrongWay(root: ViewGroup, f: View, dir: Int): Boolean {
+    // [strictRow] (04-12, el usuario: «en la guía y en la búsqueda, a la derecha no hay tope: se va arriba a las píldoras
+    // de grupos / géneros»): dentro de una lista, a la derecha solo se pasa a algo que esté en la MISMA altura (que se
+    // cruce de arriba a abajo con lo enfocado). Las píldoras quedan arriba-derecha: su centro está más a la derecha que
+    // el de la fila y la regla del centro no las frenaba
+    private fun wrongWay(root: ViewGroup, f: View, dir: Int, strictRow: Boolean = false): Boolean {
         val next = FocusFinder.getInstance().findNextFocus(root, f, dir) ?: return false
         if (next === f) return false
         val fr = Rect().also { f.getGlobalVisibleRect(it) }
         val cr = Rect().also { next.getGlobalVisibleRect(it) }
+        if (strictRow && (cr.top >= fr.bottom || cr.bottom <= fr.top)) return true
         return when (dir) {
             View.FOCUS_RIGHT -> cr.centerX() <= fr.centerX()
             View.FOCUS_LEFT -> cr.centerX() >= fr.centerX()

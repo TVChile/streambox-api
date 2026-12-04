@@ -28,9 +28,29 @@ object LiveMaster {
 
     fun init(ctx: Context) { if (prefs == null) prefs = ctx.applicationContext.getSharedPreferences("livemaster", Context.MODE_PRIVATE) }
 
-    private fun eligible(url: String) = url.contains("mdstrm.com", true) && url.contains(".m3u8", true)
+    // Mega (mdstrm): recordada 20 min, también en el equipo
+    private fun persistent(url: String) = url.contains("mdstrm.com", true) && url.contains(".m3u8", true)
+    private fun eligible(url: String) = persistent(url) || freshGet(url) != null
+
+    // 1.9.349: la lista principal que acaba de bajar la precarga liviana (LivePreheat), de cualquier canal. Vale 60 s
+    // (mientras el canal está caliente se renueva cada 20 s): así es la misma que pediría el reproductor, con sus
+    // permisos al día. Solo en memoria
+    private const val FRESH_MS = 60_000L
+    private val freshMem = ConcurrentHashMap<String, E>()
+    fun fresh(url: String, text: String) {
+        if (!text.startsWith("#EXTM3U") || !text.contains("#EXT-X-STREAM-INF")) return // solo la principal
+        freshMem[url] = E(text.toByteArray(), System.nanoTime() / 1_000_000)
+        if (freshMem.size > 8) freshMem.entries.minByOrNull { it.value.at }?.let { freshMem.remove(it.key) }
+    }
+    private fun freshGet(url: String): ByteArray? {
+        val e = freshMem[url] ?: return null
+        if (System.nanoTime() / 1_000_000 - e.at < FRESH_MS) return e.bytes
+        freshMem.remove(url); return null
+    }
 
     private fun get(url: String): ByteArray? {
+        freshGet(url)?.let { return it }
+        if (!persistent(url)) return null
         mem[url]?.let { e -> if (wall - e.at < TTL_MS) return e.bytes; mem.remove(url) }
         val v = prefs?.getString(url, null) ?: return null
         val at = v.substringBefore('|').toLongOrNull() ?: return null
@@ -50,7 +70,7 @@ object LiveMaster {
 
     /** ¿Se está usando la recordada para este enlace? (si el canal falla antes de verse, se olvida) */
     fun has(url: String) = eligible(url) && get(url) != null
-    fun forget(url: String) { mem.remove(url); prefs?.edit()?.remove(url)?.apply() }
+    fun forget(url: String) { freshMem.remove(url); mem.remove(url); prefs?.edit()?.remove(url)?.apply() }
 
     fun wrap(up: DataSource.Factory): DataSource.Factory = DataSource.Factory { Src(up.createDataSource()) }
 
@@ -66,7 +86,7 @@ object LiveMaster {
             val url = spec.uri.toString()
             if (eligible(url) && spec.position == 0L && spec.httpBody == null) {
                 get(url)?.let { b -> mem = b; pos = 0; return if (spec.length != C.LENGTH_UNSET.toLong()) minOf(spec.length, b.size.toLong()) else b.size.toLong() }
-                record = ByteArrayOutputStream(); recUrl = url
+                if (persistent(url)) { record = ByteArrayOutputStream(); recUrl = url }
             }
             return up.open(spec)
         }

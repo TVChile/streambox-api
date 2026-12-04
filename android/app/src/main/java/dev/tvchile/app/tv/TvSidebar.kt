@@ -27,7 +27,17 @@ object TvSidebar {
     fun openLiveGuide(a: Activity) { if (a is LiveActivity) return; openGuide = true; goLive(a) }
 
     private const val COLLAPSED = 72
-    private const val EXPANDED = 400 // 04-12 (rediseño): navbar abierta ancha (pedido del usuario; 460→400: «un poco menor»)
+    // 04-12 (rediseño): navbar abierta (pedido del usuario; 460→400: «un poco menor»; 400→~300: «está muy ancha»).
+    // El ancho NO es fijo: sale del nombre más largo («Configuración») al tamaño de letra elegido. La píldora del foco
+    // termina PILL_AIR después de ese nombre; el negro sólido sigue BLACK_PAST más allá de la píldora y recién ahí
+    // empieza el degradado a transparente (FADE). Así la píldora queda siempre DENTRO del negro (el usuario: «la píldora
+    // se ve fuera de la navbar, en la parte degradado-transparente»)
+    private const val CONTENT_START = 26 + 34 + 16 // margen + ícono + espacio hasta el nombre
+    private const val PILL_START = 14
+    private const val PILL_AIR = 24
+    private const val BLACK_PAST = 14
+    private const val FADE = 60
+    private val expandedW = java.util.WeakHashMap<LinearLayout, Int>()
     private const val ACTIVE = 0xFF3AA9F2.toInt() // celeste de la referencia del usuario (04-12; antes el azul #1E88E5)
     private const val IDLE = 0xFFE0E3E8.toInt()
 
@@ -46,9 +56,19 @@ object TvSidebar {
             // (derecha), así el contenido se ve por detrás; sin panel sólido. El tramo negro cubre los nombres
             // Negro puro hasta el 75 % del ancho (cubre los nombres) y recién ahí se desvanece (04-12, pedido del usuario:
             // «más negro detrás de los nombres»)
-            background = android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(), 0x00000000))
+            // Negro sólido y degradado solo en el último tramo (FADE dp; cerrado, el último 25 %), medido en dp y no en
+            // proporción del ancho: así la píldora nunca cae en la parte transparente
+            background = android.graphics.drawable.ShapeDrawable(android.graphics.drawable.shapes.RectShape()).apply {
+                shaderFactory = object : android.graphics.drawable.ShapeDrawable.ShaderFactory() {
+                    override fun resize(width: Int, height: Int): android.graphics.Shader {
+                        val w = width.coerceAtLeast(1)
+                        val fade = minOf(a.dp(FADE), (w * 0.25f).toInt())
+                        return android.graphics.LinearGradient(0f, 0f, w.toFloat(), 0f,
+                            intArrayOf(0xFF000000.toInt(), 0xFF000000.toInt(), 0x00000000), floatArrayOf(0f, (w - fade).toFloat() / w, 1f),
+                            android.graphics.Shader.TileMode.CLAMP)
+                    }
+                }
+            }
             clipChildren = false // los márgenes de la píldora los pone cada fila
             layoutParams = FrameLayout.LayoutParams(a.dp(COLLAPSED), ViewGroup.LayoutParams.MATCH_PARENT)
             tag = FocusWall.TAG // abajo en el último ícono: el foco se queda (no salta a otra parte)
@@ -65,6 +85,12 @@ object TvSidebar {
             // 1.9.182 (pedido del usuario): Configuración es una sección propia (antes, un cuadro de diálogo)
             Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section == Section.SETTINGS) onHome?.invoke() else goSection(a, Intent(a, SettingsActivity::class.java)) },
         )
+        // Ancho abierto según el nombre más largo, con la misma letra que los nombres (respeta «Tamaño de letra»)
+        val measure = TextView(a).apply { textSize = 20f; setTypeface(typeface, Typeface.BOLD) }.paint
+        val longest = items.maxOf { measure.measureText(it.label) }.toInt()
+        val pillEnd = a.dp(CONTENT_START) + longest + a.dp(PILL_AIR)
+        val openW = pillEnd + a.dp(BLACK_PAST) + a.dp(FADE)
+        expandedW[bar] = openW
         var activeRow: View? = null
         for (item in items) {
             val active = item.sec == section && section != Section.NONE
@@ -90,11 +116,13 @@ object TvSidebar {
             val pillBg = View(a).apply {
                 background = pill; visibility = View.GONE; alpha = 0f; pivotX = 0f
                 layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
-                    marginStart = a.dp(14); marginEnd = a.dp(108); topMargin = a.dp(5); bottomMargin = a.dp(5) // misma anchura para todas; margen izq/der
+                    marginStart = a.dp(PILL_START); marginEnd = openW - pillEnd; topMargin = a.dp(5); bottomMargin = a.dp(5) // misma anchura para todas; margen izq/der
                 }
             }
             val row = FrameLayout(a).apply {
                 isFocusable = true; clipChildren = false; contentDescription = item.label
+                // Sin el resaltado gris automático de Android (se veía una franja gris detrás de la píldora)
+                if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
                 addView(pillBg); addView(content)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(58)).apply { bottomMargin = a.dp(16) }
             }
@@ -174,8 +202,9 @@ object TvSidebar {
     // cierra animando su ancho con una curva suave, y los nombres aparecen con un fundido deslizando desde la izquierda
     private val widthAnim = java.util.WeakHashMap<LinearLayout, android.animation.ValueAnimator>()
     private fun expand(a: Activity, bar: LinearLayout, open: Boolean) {
-        val to = a.dp(if (open) EXPANDED else COLLAPSED)
-        val from = bar.width.takeIf { it > 0 } ?: a.dp(if (open) COLLAPSED else EXPANDED)
+        val openW = expandedW[bar] ?: a.dp(300)
+        val to = if (open) openW else a.dp(COLLAPSED)
+        val from = bar.width.takeIf { it > 0 } ?: if (open) a.dp(COLLAPSED) else openW
         if (open) for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.visibility = View.VISIBLE
         widthAnim.remove(bar)?.cancel()
         android.animation.ValueAnimator.ofInt(from, to).apply {
@@ -188,6 +217,20 @@ object TvSidebar {
             lbl.animate().cancel()
             if (open) { lbl.translationX = a.dp(-12).toFloat(); lbl.animate().alpha(1f).translationX(0f).setStartDelay(50).setDuration(240).start() }
             else lbl.animate().alpha(0f).translationX(a.dp(-8).toFloat()).setDuration(120).withEndAction { lbl.visibility = View.GONE }.start()
+        }
+    }
+
+    /** Cierra el menú al instante, sin animación (ancho, nombres y píldoras). Para cuando el foco sale del menú con la
+     *  pantalla ya tapada por otra: al volver se ve cerrado de una (04-12, el usuario: «vuelvo del Catálogo a la guía y
+     *  se ve como se cierra la navbar y ahí muestra la guía»). */
+    fun collapseNow(a: Activity, bar: View) {
+        val b = bar as? LinearLayout ?: return
+        widthAnim.remove(b)?.cancel()
+        b.layoutParams = b.layoutParams.apply { width = a.dp(COLLAPSED) }
+        for (i in 0 until b.childCount) {
+            val row = b.getChildAt(i) as? ViewGroup ?: continue
+            (row.tag as? TextView)?.let { it.animate().cancel(); it.alpha = 0f; it.visibility = View.GONE }
+            row.getChildAt(0)?.let { if (it.background != null && it !is ViewGroup) { it.animate().cancel(); it.alpha = 0f; it.visibility = View.GONE } }
         }
     }
 
