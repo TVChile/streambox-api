@@ -101,6 +101,7 @@ object OfflineBadge {
     }
 
     private val tick = Runnable { evaluate() }
+    internal fun recheck() = evaluate() // pruebas
 
     /** ¿Sin internet ahora? */
     internal fun offlineNow(): Boolean {

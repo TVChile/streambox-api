@@ -404,6 +404,46 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 1.9.354: «Sin internet · Reconectando» solo si la falta de internet dura 4 s; se va apenas vuelve.
+    // Un corte breve no lo muestra. Y la esquina sombreada del reloj sale sobre el video, no sobre la guía
+    @Test fun avisoSinInternet() {
+        val ch = Api.Channel(5, "Cinco", "Nacionales", "https://example.com/5.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 5).putString("lastCh", Api.channelJson(ch)).commit()
+        LiveClock.setOn(ctx, true); LiveClock.setShadow(ctx, 0)
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        fun badge() = act.findViewById<android.view.View>(dev.tvchile.app.R.id.offlineBadge)
+        val shade = act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveClockShade)
+        org.junit.Assert.assertEquals("sin la esquina sombreada", android.view.View.VISIBLE, shade.visibility)
+        org.junit.Assert.assertNotNull(shade.background)
+        try {
+            // Corte breve (2 s): nada
+            NetWatch.testOnline = false; OfflineBadge.recheck()
+            loop.idleFor(java.time.Duration.ofSeconds(2))
+            NetWatch.testOnline = true; OfflineBadge.recheck()
+            loop.idleFor(java.time.Duration.ofSeconds(5))
+            org.junit.Assert.assertTrue("salió por un corte breve", badge() == null || badge()!!.visibility != android.view.View.VISIBLE)
+            // Sin internet de verdad: a los 4 s
+            NetWatch.testOnline = false; OfflineBadge.recheck()
+            loop.idleFor(java.time.Duration.ofSeconds(3))
+            org.junit.Assert.assertTrue("salió antes de tiempo", badge() == null || badge()!!.visibility != android.view.View.VISIBLE)
+            loop.idleFor(java.time.Duration.ofSeconds(2))
+            org.junit.Assert.assertEquals("no salió", android.view.View.VISIBLE, badge()!!.visibility)
+            // Vuelve: se va al tiro (con su salida de 0,2 s)
+            NetWatch.testOnline = true; OfflineBadge.recheck()
+            loop.idleFor(java.time.Duration.ofMillis(400))
+            org.junit.Assert.assertEquals("no se fue al volver internet", android.view.View.GONE, badge()!!.visibility)
+        } finally { NetWatch.testOnline = null; OfflineBadge.recheck() }
+        // Con la guía abierta, sin esquina sombreada
+        LiveActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(act, true)
+        loop.idleFor(java.time.Duration.ofMillis(300))
+        org.junit.Assert.assertEquals(android.view.View.GONE, shade.visibility)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     // 1.9.183: el reloj sale como se eligió en Configuración (escondido, o más grande y transparente)
     @Test fun relojAGusto() {
         val ch = Api.Channel(5, "Cinco", "Nacionales", "https://example.com/5.m3u8", null)

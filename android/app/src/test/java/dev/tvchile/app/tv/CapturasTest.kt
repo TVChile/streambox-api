@@ -271,6 +271,32 @@ class CapturasTest {
         LiveClock.setSize(ctx, 1); LiveClock.setShadow(ctx, 0)
     }
 
+    // 1.9.354: reloj «esquina sombreada» y aviso «Sin internet · Reconectando», sobre una imagen clara
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoRelojYSinInternet() {
+        LiveClock.setSize(ctx, 1); LiveClock.setShadow(ctx, 0)
+        var a: Activity? = null
+        // Cada estilo (Configuración → Reloj → Estilo); el último que queda es el de fábrica
+        for (n in listOf("fino", "fecha", "pildora", "clasico", "esquina").zip(listOf(1, 2, 3, 4, 0))) {
+            LiveClock.setStyle(ctx, n.second)
+            val b = abrir(LiveActivity::class.java, seg = 3); a = b
+            val shade = b.findViewById<android.view.View>(dev.tvchile.app.R.id.liveClockShade)
+            val parent = shade.parent as android.view.ViewGroup
+            parent.addView(android.view.View(b).apply { background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF8FA6BF.toInt(), 0xFFF2F5F8.toInt())) },
+                parent.indexOfChild(shade), android.view.ViewGroup.LayoutParams(-1, -1))
+            esperar(1)
+            guardar(b, "tv-reloj-${n.first}")
+        }
+        val last = a!!
+        try {
+            NetWatch.testOnline = false
+            OfflineBadge.recheck()
+            esperar(6)
+            org.junit.Assert.assertEquals(android.view.View.VISIBLE, last.findViewById<android.view.View>(dev.tvchile.app.R.id.offlineBadge)?.visibility)
+            guardar(last, "tv-reloj-sin-internet")
+        } finally { NetWatch.testOnline = null; OfflineBadge.recheck() }
+    }
+
     // 1.9.183: monitor de recursos (modo prueba) en En vivo de la TV
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoMonitor() {

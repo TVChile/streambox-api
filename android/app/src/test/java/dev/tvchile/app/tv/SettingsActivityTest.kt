@@ -111,7 +111,7 @@ class SettingsActivityTest {
         val first = (opts.getChildAt(0) as android.view.ViewGroup).getChildAt(0) as android.widget.TextView
         assertEquals("Mostrar el reloj", first.text.toString())
         // Tamaño: tocar a la derecha sube, tocar «‹» (izquierda del valor) baja
-        val row = opts.getChildAt(1) as android.view.ViewGroup
+        val row = opts.getChildAt(2) as android.view.ViewGroup // 1.9.354: «Estilo» va antes
         val value = row.getChildAt(1)
         row.layout(0, 0, 1000, 100); value.layout(700, 0, 1000, 100)
         fun tap(x: Float) {

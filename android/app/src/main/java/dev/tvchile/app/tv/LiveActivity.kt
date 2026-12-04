@@ -1684,6 +1684,7 @@ class LiveActivity : FragmentActivity() {
         lowRes(show)
         guideLight(show)
         guide.visibility = if (show) View.VISIBLE else View.GONE
+        LiveClock.shade(findViewById(R.id.liveClock)) // la esquina sombreada del reloj, solo sobre el video (1.9.354)
         if (show) { startBlur(); guideTickOn() } else stopBlur()
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
@@ -1899,7 +1900,7 @@ class LiveActivity : FragmentActivity() {
         val z = findViewById<View>(R.id.zap)
         ui.removeCallbacks(hideZap)
         z.layoutParams = (z.layoutParams as android.widget.FrameLayout.LayoutParams).apply { gravity = Gravity.TOP; topMargin = dp(10); bottomMargin = 0 } // 10 dp del borde (código para la 1.9.59, pedido del usuario: más arriba, sin pegarla)
-        findViewById<View>(R.id.liveClock).visibility = View.GONE
+        LiveClock.show(findViewById(R.id.liveClock), false)
         buildRecents()
         showZap(null, cur, autoHide = false)
         // Entrada (1.9.42: más rápida, ~0,3 s, pedido del usuario): la franja baja desde arriba, la fila sube desde abajo y las sombras suaves aparecen con un fundido
@@ -2463,7 +2464,7 @@ class LiveActivity : FragmentActivity() {
         override fun run() {
             val c = java.util.Calendar.getInstance()
             val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
-            findViewById<TextView>(R.id.liveClock).text = StringBuilder(12).also { hm(it, h, m); it.append(' ').append(ampm(h)) }
+            findViewById<TextView>(R.id.liveClock).text = LiveClock.text(this@LiveActivity, StringBuilder(6).also { hm(it, h, m) }, ampm(h), c)
             // Cada minuto, con la guía abierta, el programa en curso cambia solo (sin navegar): refresca filas y hero
             if (Epg.ready) afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // programa nuevo: su imagen, lista antes de verla
             if (Epg.ready && guide.visibility == View.VISIBLE) {
