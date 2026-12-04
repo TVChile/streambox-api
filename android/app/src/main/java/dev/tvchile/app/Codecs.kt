@@ -30,8 +30,28 @@ object Codecs {
         }.joinToString(",") { it.second }
     }
 
+    /** Cuánto tardó en abrirse y cerrarse el primer decodificador de video del proceso (ms; -1 si no se hizo). */
+    @Volatile var openMs = -1L
+
+    // 04-12 (el usuario: «sigue muy lenta al abrir»): en los reportes del TV box, el decodificador del PRIMER canal de cada
+    // apertura en frío tardaba 2,1–2,2 s en encenderse (los siguientes, 0,2–0,3 s): es lo que cuesta, la primera vez en el
+    // proceso, cargar las piezas del chip de video. Se hace YA, de fondo y en paralelo con la lista de canales y el video que
+    // se baja: se abre un decodificador H.264 (y uno de audio AAC) y se cierra al instante, sin configurarlo ni mostrar nada.
+    // Cuando el canal lo pide, ya está cargado. Una vez por proceso. 0 peticiones
+    fun openDecoders() {
+        if (android.os.Build.FINGERPRINT == "robolectric" || openMs >= 0) return
+        openMs = 0
+        Thread({
+            val t = android.os.SystemClock.elapsedRealtime()
+            runCatching { android.media.MediaCodec.createDecoderByType("video/avc").release() }
+            openMs = android.os.SystemClock.elapsedRealtime() - t
+            runCatching { android.media.MediaCodec.createDecoderByType("audio/mp4a-latm").release() }
+        }, "deco-listo").start()
+    }
+
     /** Lo llama App.onCreate: se lee todo en un hilo de fondo, así el primer Reproducir ya lo tiene. */
     fun warm() {
+        openDecoders()
         Thread({ runCatching { regular; all; uhd } }, "codecs").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
     }
 }

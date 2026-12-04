@@ -191,11 +191,14 @@ class CatalogoTest {
     @Test fun tvLlegarDesdeElMenuCierraSuave() {
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
         val c = Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true).putExtra(TvSidebar.EXTRA_MENU, true))
-        val a = c.setup().get()
+        // Se mira antes de dibujar: al dibujar, Robolectric adelanta su reloj un cuadro por cada cuadro pedido (~0,5 s en el
+        // catálogo) y el cierre (que parte cuando la pantalla queda libre) ya habría corrido
+        val a = c.create().start().postCreate(null).resume().get()
         val content = a.findViewById<android.view.ViewGroup>(android.R.id.content)
         val bar = (0 until content.childCount).map { content.getChildAt(it) }.last { it.tag == FocusWall.TAG }
         val cerrado = (72 * a.resources.displayMetrics.density).toInt()
         assertTrue("no llegó abierto", bar.layoutParams.width > cerrado)
+        c.visible()
         loop.idleFor(java.time.Duration.ofMillis(1600))
         assertEquals("no se cerró", cerrado, bar.layoutParams.width)
         c.pause().stop().destroy(); loop.idle()

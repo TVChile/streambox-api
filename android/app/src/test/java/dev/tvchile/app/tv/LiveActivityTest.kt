@@ -1079,4 +1079,38 @@ class LiveActivityTest {
         java.io.File(ctx.filesDir, "live_cache.bin").delete()
         for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
     }
+
+    // 04-12 (el usuario: «al ir por el menú de otra sección a En vivo, primero abre el canal en pantalla completa y luego
+    // carga la guía encima»): con la guía abierta, la capa del video se esconde al irse y vuelve después de que la guía se
+    // dibujó; y si En vivo se rearma llegando desde el menú, abre con la guía
+    @Test fun alVolverLaGuiaAntesQueElVideo() {
+        val chs = (1..3).map { Api.Channel(60 + it, "Canal $it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+        BinCache.writeLive(java.io.File(ctx.filesDir, "live_cache.bin"), chs, "x|y")
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 61).putString("lastCh", Api.channelJson(chs[0])).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        for (i in 0 until 10) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20) }
+        LiveActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(act, true)
+        loop.idleFor(java.time.Duration.ofMillis(300))
+        val guide = act.findViewById<android.view.View>(dev.tvchile.app.R.id.guide)
+        val sv = act.findViewById<androidx.media3.ui.PlayerView>(dev.tvchile.app.R.id.liveVideo).videoSurfaceView!!
+        c.pause().stop(); loop.idleFor(java.time.Duration.ofSeconds(90))
+        org.junit.Assert.assertEquals("tapada, la capa del video debe quedar escondida", android.view.View.INVISIBLE, sv.visibility)
+        c.restart().start()
+        org.junit.Assert.assertEquals("la guía debe seguir abierta", android.view.View.VISIBLE, guide.visibility)
+        org.junit.Assert.assertEquals("el video no debe salir antes que la guía", android.view.View.INVISIBLE, sv.visibility)
+        c.resume(); loop.idleFor(java.time.Duration.ofMillis(200))
+        org.junit.Assert.assertEquals("el video debe volver tras dibujarse la guía", android.view.View.VISIBLE, sv.visibility)
+        c.pause().stop().destroy(); loop.idle()
+        // Rearmada desde el menú: con la guía
+        val c2 = Robolectric.buildActivity(LiveActivity::class.java, android.content.Intent().putExtra(TvSidebar.EXTRA_MENU, true)).setup()
+        loop.idleFor(java.time.Duration.ofMillis(300))
+        org.junit.Assert.assertEquals("desde el menú debe abrir con la guía", android.view.View.VISIBLE, c2.get().findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility)
+        c2.pause().stop().destroy(); loop.idle()
+        java.io.File(ctx.filesDir, "live_cache.bin").delete()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+    }
 }

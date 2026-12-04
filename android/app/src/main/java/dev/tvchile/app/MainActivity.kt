@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        StartupReport.launcher(this, savedInstanceState) // 04-12: comienzo de la apertura (en frío o tibia)
         if (Device.redirectIfNeeded(this)) return
         setContentView(R.layout.activity_main)
         StartupReport.first(this, "inicio-cel") // 22-11: medición del arranque (tras saber que esta pantalla se queda)

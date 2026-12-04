@@ -23,16 +23,20 @@ class App : Application() {
         StartupReport.appStart = android.os.SystemClock.elapsedRealtime() // 22-11: medición del arranque
         super.onCreate()
         MainWatch.watch(this, "arranque", 15_000) // 04-12: qué traba el hilo de la pantalla al abrir (solo anota)
+        // 04-12: ¿el proceso nació para abrir una pantalla (100) o por otra cosa (una actualización recién instalada)?
+        runCatching { StartupReport.importance = android.app.ActivityManager.RunningAppProcessInfo().also { android.app.ActivityManager.getMyMemoryState(it) }.importance }
         // 22-11 (optimización extrema): los ajustes guardados se empiezan a leer del disco YA, todos a la vez y de fondo
         // (Android lee cada archivo en su propio hilo al pedirlo por primera vez). Antes cada uno se leía recién cuando
         // una pantalla lo necesitaba, y esa pantalla esperaba al disco (en una TV box lenta, varios ms cada uno)
         for (n in PREFS) getSharedPreferences(n, MODE_PRIVATE)
+        StartupReport.appStep("ajustes")
         if (BuildConfig.DEBUG) android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder()
             .detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build()) // solo al desarrollar: avisa en el registro
         Codecs.warm() // 1.9.287: decodificadores del equipo leídos de fondo (antes al tocar Reproducir)
         TextSize.install(this) // 1.9.231: tamaño de letra de toda la app
         installDex()
         CrashLog.install(this) // 1.9.229: si la app se cierra por un error, la causa llega al registro al volver a abrirla
+        StartupReport.appStep("codecs-letra-cierres")
         Thread({ forgetAv1Failures() }, "av1-olvido").apply { priority = Thread.MIN_PRIORITY }.start() // 22-11: de fondo (leía el disco)
         dev.tvchile.app.tv.PosterMirror.init(this) // 22-11: pósters livianos del inicio desde Pages
         dev.tvchile.app.tv.ApiNet.init(this) // 22-11: HTTP/3 para la API (solo en modo prueba)
@@ -43,6 +47,7 @@ class App : Application() {
         Thread({ runCatching { Net.install(this) } }, "red-arranque").start()
         dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco
         Updater.init(this) // actualizaciones solo a mano (1.9.180): cancela la revisión diaria de las versiones anteriores
+        StartupReport.appStep("red-espejos")
         val mem = MemorySizeCalculator.Builder(this).setMemoryCacheScreens(4f).build()
         // 1.9.174 (pedido del usuario: «optimizar el uso de RAM»): con topes fijos. «4 pantallas» en una TV que dice ser
         // 4K eran ~130 MB; los logos de toda la guía caben de sobra en 24 MB (12 en equipos de poca RAM). Las imágenes
@@ -70,7 +75,12 @@ class App : Application() {
             // Imágenes con la mitad de memoria (1.9.152): RGB_565 en las que no tienen transparencia; Glide pasa solo a
             // ARGB_8888 en los logos con fondo transparente. Los fondos a pantalla completa piden ARGB (sin bandas)
             .setDefaultRequestOptions(com.bumptech.glide.request.RequestOptions().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565)))
-        runCatching { OkGlide.install(Glide.get(this)) } // 22-11: imágenes directo por OkHttp (sin la capa de HttpURLConnection)
+        StartupReport.appStep("glide")
+        // 22-11: imágenes directo por OkHttp (sin la capa de HttpURLConnection). 04-12: de fondo: cambiar el cargador obliga a
+        // Glide a armar ya su registro entero (todos los decodificadores), que en un TV box pesa cientos de ms en el hilo de la
+        // pantalla justo al abrir. Si una imagen se pide antes de que termine, Glide espera ese registro (lo arma una vez) y
+        // usa el cargador de siempre: misma imagen
+        Thread({ runCatching { OkGlide.install(Glide.get(this)) } }, "glide-ok").start()
         StartupReport.appDone = android.os.SystemClock.elapsedRealtime()
     }
 
@@ -102,13 +112,20 @@ class App : Application() {
     // 03-12: Samsung DeX. Al volver a una pantalla, y al entrar o salir de DeX con la app abierta (llega como cambio de
     // configuración, sin rearmar la pantalla), se pasa a la interfaz que corresponde (Device.enforce). 0 peticiones
     private var resumed: java.lang.ref.WeakReference<android.app.Activity>? = null
+    private var started = 0
     private fun installDex() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityResumed(a: android.app.Activity) { resumed = java.lang.ref.WeakReference(a); Device.enforce(a) }
             override fun onActivityPaused(a: android.app.Activity) { if (resumed?.get() === a) resumed = null }
             override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
-            override fun onActivityStarted(a: android.app.Activity) {}
-            override fun onActivityStopped(a: android.app.Activity) {}
+            override fun onActivityStarted(a: android.app.Activity) { started++ }
+            // 04-12: al dejar la app (ninguna pantalla a la vista) se manda lo que quedó juntado del reporte de tiempos. Antes
+            // solo salía cada 3 min o al salir del reproductor: lo anotado al abrir (canal, trabas) se perdía si se cerraba
+            // antes. Como mucho 1 petición por salida, y solo si hay algo (flush no hace nada con la cola vacía)
+            override fun onActivityStopped(a: android.app.Activity) {
+                started = (started - 1).coerceAtLeast(0)
+                if (started == 0 && !a.isChangingConfigurations) runCatching { TimingReport.flush(this@App) }
+            }
             override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
             override fun onActivityDestroyed(a: android.app.Activity) {}
         })

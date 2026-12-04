@@ -183,6 +183,7 @@ class LiveActivity : FragmentActivity() {
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
         list.setHasFixedSize(true); list.setItemViewCacheSize(16) // (1.9.54; 16 desde la 1.9.169) filas listas para volver sin rearmarlas
+        val fromMenu = intent?.getBooleanExtra(TvSidebar.EXTRA_MENU, false) == true // attach la borra
         sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE) { focusSelected(0) } // OK en «En vivo»: el foco vuelve al canal marcado
         // Celular en modo TV (táctil): tocar el video abre la guía
         // Tocar el video (guía cerrada) muestra los canales recientes; tocar de nuevo los cierra
@@ -193,6 +194,9 @@ class LiveActivity : FragmentActivity() {
         guide.visibility = View.GONE; sidebar.visibility = View.GONE
         guideLight(false)
         video.requestFocus()
+        // 04-12: si Android rearmó En vivo y se llega desde el menú de otra sección, se abre directo con la guía (antes salía
+        // el canal a pantalla completa y la guía no volvía)
+        if (fromMenu) showGuide(true)
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
             if (new == null || !isInside(new, list) || (old != null && isInside(old, list))) return@addOnGlobalFocusChangeListener
@@ -2290,6 +2294,7 @@ class LiveActivity : FragmentActivity() {
         if (SimChannel.isSim(cur?.url)) simShiftNext = if (simBehindAtStop > 5000) simBehindAtStop + away else 0L
         if (away > 60_000L) Epg.appOpened() // volver a la app = abrirla: la guía se revisa (1.9.301)
         startedAt = SystemClock.elapsedRealtime()
+        if (surfaceHidden) showSurfaceAfterDraw()
         // 04-12 (el usuario: «sigue glitcheando al ir de Catálogo a En vivo»): la pantalla de carga sale ya, pero el canal se
         // vuelve a abrir recién después del primer cuadro (antes, en el mismo momento en que la pantalla volvía a dibujarse)
         if (away > 60_000L && base != null && main != null) {
@@ -2307,6 +2312,17 @@ class LiveActivity : FragmentActivity() {
     // 04-12: al volver a En vivo desde otra sección, qué traba el hilo de la pantalla esos segundos (solo anota)
     override fun onRestart() { super.onRestart(); dev.tvchile.app.MainWatch.watch(this, "volver-envivo", 4000) }
     private var startedAt = 0L
+    private var surfaceHidden = false
+    // La capa del video vuelve 2 cuadros después de que la pantalla (con la guía) se dibujó
+    private fun showSurfaceAfterDraw() {
+        val ch = android.view.Choreographer.getInstance()
+        ch.postFrameCallback { ch.postFrameCallback {
+            if (!surfaceHidden || isFinishing || stoppedAt != 0L) return@postFrameCallback
+            surfaceHidden = false
+            video.videoSurfaceView?.visibility = View.VISIBLE
+            if (guide.visibility == View.VISIBLE) startBlur()
+        } }
+    }
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         if (::sidebar.isInitialized) TvSidebar.arriveFromMenu(this, sidebar, intent)
@@ -2321,6 +2337,11 @@ class LiveActivity : FragmentActivity() {
             focusSelected(0)
             list.post { TvSidebar.collapseNow(this, sidebar) }
         }
+        // 04-12 (el usuario: «al ir por el menú de otra sección a En vivo, primero abre el canal en pantalla completa y luego
+        // carga la guía encima»): el video va en su propia capa (SurfaceView) y al volver la TV la mostraba antes de terminar
+        // de dibujar la guía. Con la guía abierta, la capa del video se esconde al irse y vuelve recién cuando la guía ya se
+        // dibujó (onStart). Tapada, el video no se ve igual (la guía es negra entera). 0 peticiones
+        if (guide.visibility == View.VISIBLE) { surfaceHidden = true; video.videoSurfaceView?.visibility = View.INVISIBLE }
         LiveRewind.holding = false
         simBehindAtStop = tsState()?.takeIf { it.sim }?.behindMs ?: 0L
         stoppedAt = SystemClock.elapsedRealtime()

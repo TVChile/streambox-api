@@ -1,6 +1,7 @@
 package dev.tvchile.app
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
@@ -24,13 +25,37 @@ object StartupReport {
     private val marks = java.util.LinkedHashMap<String, Long>()
     @Volatile private var marksDone = false
     private fun launchAt(): Long = if (Build.VERSION.SDK_INT >= 24) Process.getStartElapsedRealtime() else appStart
-    fun mark(k: String) { if (!marksDone) synchronized(marks) { if (!marks.containsKey(k)) marks[k] = SystemClock.elapsedRealtime() - launchAt() } }
+    // 04-12 (el usuario: «sigue muy lenta al abrir»): el único reporte de la 1.9.352 mostró App.onCreate terminado al 1 s y la
+    // primera pantalla creada recién a los 12,6 s. Todos los reportes en frío eran el PRIMERO de cada versión: el proceso lo
+    // crea Android al terminar de instalar la actualización (aviso MY_PACKAGE_REPLACED → OptimizeReceiver) y la persona abre la
+    // app segundos después; ese rato se contaba como «arranque». Ahora: `desdeLanzador` (desde que se pidió abrir la app hasta
+    // la primera imagen, lo que de verdad se espera), `antesDeLanzador` (el proceso ya estaba esperando) y `previo` (> 2 s:
+    // nació por otra cosa). Y las aperturas con el proceso ya vivo (cerrar y volver a abrir) también se miden (`tibio`)
+    @Volatile private var warmAt = 0L
+    @Volatile var importance = 0 // importancia del proceso en App.onCreate (100 = se abrió para una pantalla)
+    private val appSteps = java.util.LinkedHashMap<String, Long>()
+    private fun base(): Long = if (warmAt > 0) warmAt else launchAt()
+    fun mark(k: String) { if (!marksDone) synchronized(marks) { if (!marks.containsKey(k)) marks[k] = SystemClock.elapsedRealtime() - base() } }
+    /** Pasos dentro de App.onCreate (ms desde que empezó), para saber qué pesa ahí. */
+    fun appStep(k: String) { if (appStart > 0) synchronized(appSteps) { appSteps[k] = SystemClock.elapsedRealtime() - appStart } }
+
+    /** La pantalla que abre el lanzador (ACTION_MAIN): marca el comienzo; con el proceso ya vivo, empieza una medición tibia. */
+    fun launcher(a: Activity, saved: android.os.Bundle?) {
+        if (saved != null || a.intent?.action != Intent.ACTION_MAIN) return
+        if (done) {
+            done = false; marksDone = false; warmAt = SystemClock.elapsedRealtime()
+            synchronized(marks) { marks.clear() }
+            MainWatch.watch(a, "abrir-tibio", 8_000)
+        } else MainWatch.watch(a, "abrir", 10_000) // alarga la vigilancia del arranque hasta 10 s después de la pantalla
+        mark("lanzador")
+    }
 
     fun first(a: Activity, pantalla: String) {
         if (done) return
         done = true
-        val launch = launchAt()
-        val frio = appStart > 0 && appStart - launch < 5_000 // el proceso nació para abrir esta pantalla
+        val launch = base()
+        val warm = warmAt > 0
+        val frio = !warm && appStart > 0 && appStart - launch < 5_000 // el proceso nació (para esta pantalla o poco antes)
         val root = a.window?.decorView ?: return
         val l = object : ViewTreeObserver.OnDrawListener {
             var sent = false
@@ -40,9 +65,21 @@ object StartupReport {
                 val now = SystemClock.elapsedRealtime()
                 root.post { runCatching { root.viewTreeObserver.removeOnDrawListener(this) } }
                 val ev = JSONObject().put("pantalla", pantalla).put("frio", frio).put("primerCuadro", now - launch).put("ms", now - launch)
-                if (appStart > 0) ev.put("proceso", appStart - launch)
-                if (appDone > 0 && appStart > 0) ev.put("app", appDone - appStart)
                 marksDone = true
+                val lz = synchronized(marks) { marks["lanzador"] }
+                if (warm) ev.put("tibio", true)
+                else {
+                    if (appStart > 0) ev.put("proceso", appStart - launch)
+                    if (appDone > 0 && appStart > 0) ev.put("app", appDone - appStart)
+                    if (importance > 0) ev.put("importancia", importance)
+                    if (Codecs.openMs >= 0) ev.put("decoListoMs", Codecs.openMs)
+                    synchronized(appSteps) { if (appSteps.isNotEmpty()) ev.put("appPasos", JSONObject().apply { appSteps.forEach { (k, v) -> put(k, v) } }) }
+                    if (lz != null && appDone > 0) {
+                        val before = lz - (appDone - launch)
+                        ev.put("antesDeLanzador", before).put("previo", before > 2_000)
+                    }
+                }
+                if (lz != null) ev.put("desdeLanzador", now - launch - lz)
                 synchronized(marks) { if (marks.isNotEmpty()) ev.put("pasos", JSONObject().apply { marks.forEach { (k, v) -> put(k, v) } }) }
                 // 03-12: si el código de la app ya está optimizado por Android (`compilada`) o sigue «interpretado»
                 // (`perfil` = código de la librería de perfiles: 1 compilada, 2 en espera, 3 compilada con otro perfil…).
