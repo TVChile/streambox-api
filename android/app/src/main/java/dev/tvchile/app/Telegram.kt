@@ -52,6 +52,13 @@ object Telegram {
     private const val TAG = "Telegram"
     private const val READY_WAIT_MS = 30_000L
     private const val DATA_WAIT_MS = 30_000L
+    // Equipos con poco espacio (04-12, reporte de «El Príncipe de Egipto», SDMC DECO ENTEL con 1,2 GB libres y un archivo
+    // de 5,8 GB): TDLib guarda TODO lo que baja, así que al avanzar llena el disco; Android le borra la caché y TDLib ya
+    // no puede crear su carpeta temporal → la bajada se cuelga para siempre. Cuando queda poco espacio se borra lo ya
+    // visto de la parte y se vuelve a bajar desde un poco antes de donde se lee (como el «diferido» de En vivo).
+    private const val LOW_FREE_BYTES = 500L * 1_000_000   // menos de ~500 MB libres: recuperar disco
+    private const val RECLAIM_BACK = 4L * 1024 * 1024     // se dejan 4 MB atrás por si el reproductor retrocede un poco
+    private const val RECLAIM_STEP = 192L * 1024 * 1024   // no recuperar más seguido que cada 192 MB vistos
 
     class NotFound(msg: String) : Exception(msg)
 
@@ -309,6 +316,10 @@ object Telegram {
     /** Pide a Telegram que baje desde [offset] (hasta el final). Si ya bajaba en otro punto, se mueve ahí. */
     private fun download(fileId: Int, offset: Long) {
         val c = client ?: throw Exception("Telegram se cerró")
+        // La carpeta de TDLib puede desaparecer si Android limpia la caché por falta de espacio: sin ella TDLib no puede
+        // crear su carpeta temporal («Creation of directory …/tdfiles/temp/ failed») y la bajada se cuelga para siempre
+        // (reporte de «El Príncipe de Egipto», 04-12). Se recrea antes de cada bajada para que siempre pueda escribir.
+        runCatching { File(app.cacheDir, "tdfiles").mkdirs() }
         note("bajar parte=$fileId desde=$offset")
         // 02-12 (reporte de «Mi pobre angelito»): el reproductor lee el índice al final del archivo (2.ª parte) y vuelve
         // al comienzo; TDLib seguía bajando la 2.ª parte ENTERA (1 GB) de fondo, peleándole el internet a la que se ve.
@@ -322,6 +333,19 @@ object Telegram {
     private fun prefix(fileId: Int, offset: Long): Long {
         val c = client ?: throw Exception("Telegram se cerró")
         return runBlocking(Dispatchers.IO) { c.getFileDownloadedPrefixSize(fileId, offset).ok().size }
+    }
+
+    /** ¿Queda poco espacio libre en el disco del equipo? */
+    private fun lowSpace(): Boolean =
+        runCatching { app.cacheDir.usableSpace }.getOrDefault(Long.MAX_VALUE) < LOW_FREE_BYTES
+
+    /** Borra lo ya bajado de [fileId] y lo vuelve a pedir desde [fromOffset]: recupera el disco de lo ya visto. */
+    private fun reclaim(fileId: Int, fromOffset: Long) {
+        val c = client ?: return
+        note("recupera disco: borra parte=$fileId, baja de nuevo desde=$fromOffset")
+        runCatching { runBlocking(Dispatchers.IO) { c.deleteFile(fileId) } }
+        local.remove(fileId)
+        download(fileId, fromOffset)
     }
 
     /** Al salir del reproductor (o pasar a otra fuente): se corta la bajada y se borra lo bajado (todas las partes). */
@@ -356,6 +380,7 @@ object Telegram {
         private var rafPath: String? = null
         private var avail = 0L // bytes seguidos ya bajados desde pos, dentro de la parte actual
         private var part = -1 // parte que se está bajando/leyendo
+        private var lastReclaim = 0L // posición en la que se recuperó disco por última vez
         private val starts = LongArray(f.parts.size).also { var a = 0L; for (i in f.parts.indices) { it[i] = a; a += f.parts[i].size } }
 
         private fun partAt(p: Long): Int { var i = f.parts.size - 1; while (i > 0 && starts[i] > p) i--; return i }
@@ -366,9 +391,21 @@ object Telegram {
             if (i != part) {
                 // Al pasar a la parte siguiente, la anterior se borra (equipos con poco espacio: cada parte pesa ~2 GB)
                 if (part >= 0 && i == part + 1) drop(f.parts[part].fileId)
-                part = i; avail = 0
+                part = i; avail = 0; lastReclaim = 0L
                 try { download(f.parts[i].fileId, pos - starts[i]) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
-            }
+            } else reclaimIfLow()
+        }
+
+        // Equipos con poco espacio y una parte más grande que el disco libre: TDLib guarda TODO lo bajado, así que al
+        // avanzar se llena el disco y la película se pega. Cada 192 MB vistos, si queda poco espacio, se borra lo ya
+        // visto de esta parte y se vuelve a bajar desde 16 MB antes de donde se lee (reabriendo el archivo).
+        private fun reclaimIfLow() {
+            val inPart = pos - starts[part]
+            if (inPart - lastReclaim < RECLAIM_STEP || !lowSpace()) return
+            lastReclaim = inPart
+            reclaim(f.parts[part].fileId, maxOf(0L, inPart - RECLAIM_BACK))
+            raf?.close(); raf = null; rafPath = null // el archivo se borró y se vuelve a crear: reabrir
+            avail = 0
         }
 
         override fun open(dataSpec: DataSpec): Long {
