@@ -393,6 +393,8 @@ class SearchActivity : FragmentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // Tope al final de las filas y del menú (1.9.225)
         if (FocusWall.blocks(this, event)) return true
+        // 04-12 (pedido del usuario): el botón GUÍA del control abre la guía de En vivo desde cualquier sección
+        if (event.keyCode == KeyEvent.KEYCODE_GUIDE) { if (event.action == KeyEvent.ACTION_UP) TvSidebar.openLiveGuide(this); return true }
         // Un teclado físico (o las letras/números del control) escribe directo; Borrar borra
         if (event.action == KeyEvent.ACTION_DOWN && !event.isCtrlPressed && !event.isAltPressed) {
             if (event.keyCode == KeyEvent.KEYCODE_DEL) { backspace(); return true }

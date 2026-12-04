@@ -162,6 +162,7 @@ class LiveActivity : FragmentActivity() {
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         fixHeroHeight()
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
+        list.setTag(R.id.focusWrap, true) // la guía da la vuelta con wrapList: FocusWall no bloquea su arriba/abajo (04-12)
         // El canal elegido queda al centro, salvo los primeros y los últimos, que quedan arriba o abajo sin espacio vacío
         // (1.9.161, pedido del usuario con foto: el espacio vacío sobre el canal 1 de la 1.9.155 «está mal»)
         video = findViewById(R.id.liveVideo); guide = findViewById(R.id.guide); heroLabel = findViewById(R.id.heroLabel)
@@ -412,6 +413,8 @@ class LiveActivity : FragmentActivity() {
     // Al volver a la app, el canal que suena queda enfocado y al centro (si la guía está abierta)
     override fun onResume() {
         super.onResume()
+        // 04-12 (pedido del usuario): el botón GUÍA en otra sección (Catálogo, Búsqueda, Config) abre la guía de En vivo
+        if (TvSidebar.openGuide) { TvSidebar.openGuide = false; if ((all.isNotEmpty() || playing != null) && guide.visibility != View.VISIBLE) showGuide(true) }
         if (list.adapter != null && guide.visibility == View.VISIBLE) { focusSelected(0); startBlur(); guideTickOn() }
     }
 
@@ -2166,7 +2169,11 @@ class LiveActivity : FragmentActivity() {
             if (e.action == KeyEvent.ACTION_UP) {
                 // 1.9.187 (pedido del usuario con foto): con la franja del canal a la vista, Atrás la cierra primero
                 val z = findViewById<View>(R.id.zap)
-                if (guide.visibility == View.VISIBLE && playing != null) showGuide(false)
+                val f = window.decorView.findFocus()
+                // 04-12 (pedido del usuario): con la guía abierta y el foco en el menú lateral, Atrás cierra el menú
+                // (vuelve el foco al canal, el menú se cierra solo al salir), no cierra la guía
+                if (guide.visibility == View.VISIBLE && f != null && isInside(f, sidebar)) focusSelected(0)
+                else if (guide.visibility == View.VISIBLE && playing != null) showGuide(false)
                 else if (z.visibility == View.VISIBLE && z.alpha > 0.05f) { ui.removeCallbacks(hideZap); hideZap.run() }
                 else backToExit()
             }

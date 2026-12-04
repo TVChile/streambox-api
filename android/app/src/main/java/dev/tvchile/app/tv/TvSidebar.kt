@@ -19,6 +19,13 @@ import dev.tvchile.app.phone.dp
 object TvSidebar {
     enum class Section { HOME, SEARCH, LIVE, SETTINGS, NONE }
 
+    // 04-12 (pedido del usuario): el botón GUÍA del control en otra sección abre la guía de En vivo. Se enciende esta
+    // bandera y se va a En vivo; LiveActivity.onResume la lee y abre la guía
+    @Volatile var openGuide = false
+
+    /** Abre En vivo con la guía (botón GUÍA del control desde Catálogo, Búsqueda o Configuración). */
+    fun openLiveGuide(a: Activity) { if (a is LiveActivity) return; openGuide = true; goLive(a) }
+
     private const val COLLAPSED = 72
     private const val EXPANDED = 400 // 04-12 (rediseño): navbar abierta ancha (pedido del usuario; 460→400: «un poco menor»)
     private const val ACTIVE = 0xFF3AA9F2.toInt() // celeste de la referencia del usuario (04-12; antes el azul #1E88E5)

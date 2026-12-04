@@ -1,6 +1,8 @@
 package dev.tvchile.app.tv
 
 import android.app.Activity
+import android.graphics.Rect
+import android.view.FocusFinder
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -9,11 +11,15 @@ import android.widget.LinearLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
-// Tope al final de una fila (1.9.224, pedido del usuario: «al ir más a la derecha del último capítulo no me frena,
-// se va arriba a las temporadas, cuando nunca apreté arriba; lo mismo en el menú si voy más abajo del último»).
-// Android, cuando no hay nada más en esa dirección, busca «lo más cercano» aunque esté en otra fila. Aquí, en TODAS las
-// pantallas de la TV: derecha sobre la última tarjeta de una fila horizontal y abajo sobre el último ícono del menú
-// lateral NO hacen nada (el foco se queda). Las filas que dan la vuelta (la guía de En vivo) no se tocan.
+// Tope en el borde en las 4 direcciones (1.9.224 y 04-12, pedido del usuario: «si voy a la izquierda, a la derecha,
+// arriba o abajo y llegué hasta el tope, hasta ahí nomás; que no salte a otra fila o columna»). Android, cuando no hay
+// nada en esa dirección, igual busca «lo más cercano» aunque esté en otra fila o columna (en la guía, derecha sin nada
+// a la derecha saltaba arriba). Aquí, en TODAS las pantallas de la TV, un movimiento se bloquea si el destino que
+// elegiría Android NO está de verdad en esa dirección (es un salto a otra fila/columna). Reglas:
+//  - Solo se bloquea cuando hay un destino PERO está mal ubicado; si no hay destino, no se bloquea (así la pantalla hace
+//    lo suyo: la vuelta de la guía, cambiar de nivel en la ficha…; Android por su cuenta tampoco mueve el foco).
+//  - Izquierda tiene además el salto DESEADO al menú lateral desde la primera tarjeta de una fila (toSidebar).
+//  - Arriba/abajo no se tocan dentro de una lista marcada con vuelta propia (la guía, R.id.focusWrap): ella los maneja.
 object FocusWall {
     const val TAG = "focusWall" // tag de un LinearLayout vertical cuyo último hijo es tope hacia abajo (menú lateral)
 
@@ -23,13 +29,25 @@ object FocusWall {
 
     private fun blocks(w: Window, e: KeyEvent): Boolean {
         if (e.action != KeyEvent.ACTION_DOWN) return false
-        val f = w.decorView.findFocus() ?: return false
-        return when (e.keyCode) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> toSidebar(w, f)
-            KeyEvent.KEYCODE_DPAD_RIGHT -> lastInHorizontalRow(f)
-            KeyEvent.KEYCODE_DPAD_DOWN -> lastInWall(f)
-            else -> false
+        val root = w.decorView as? ViewGroup ?: return false
+        val f = root.findFocus() ?: return false
+        // Izquierda: primero el salto deseado al menú lateral (desde la primera tarjeta de una fila junto al menú)
+        if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && toSidebar(w, f)) return true
+        val dir = when (e.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+            KeyEvent.KEYCODE_DPAD_RIGHT -> View.FOCUS_RIGHT
+            KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+            KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+            else -> return false
         }
+        // Arriba/abajo en una lista con vuelta propia (la guía): la maneja la pantalla, no se bloquea
+        if ((dir == View.FOCUS_UP || dir == View.FOCUS_DOWN) && insideWrapList(f)) return false
+        // Reglas precisas de las dos filas conocidas (más seguras que la geometría: Android a veces encuentra «lo más
+        // cercano» en otra fila que sí queda a la derecha/abajo): última tarjeta de una fila horizontal (derecha) y
+        // último ícono del menú lateral (abajo). Además, la geometría general para todo lo demás (p. ej. la guía)
+        if (dir == View.FOCUS_RIGHT && lastInHorizontalRow(f)) return true
+        if (dir == View.FOCUS_DOWN && lastInWall(f)) return true
+        return wrongWay(root, f, dir)
     }
 
     private fun lastInHorizontalRow(f: View): Boolean {
@@ -45,6 +63,43 @@ object FocusWall {
             }
             child = p; p = p.parent
         }
+        return false
+    }
+
+    private fun lastInWall(f: View): Boolean {
+        var child: View = f
+        var p = f.parent
+        while (p is ViewGroup) {
+            if (p is LinearLayout && p.tag == TAG) {
+                val last = (p.childCount - 1 downTo 0).map { p.getChildAt(it) }.firstOrNull { it.isFocusable && it.visibility == View.VISIBLE }
+                return last === child
+            }
+            child = p; p = p.parent
+        }
+        return false
+    }
+
+    // El destino que elegiría Android (FocusFinder) existe pero NO está de verdad en la dirección pedida: es un salto a
+    // otra fila/columna → se bloquea. Se compara por el centro de cada vista en la pantalla. Si no hay destino, o el
+    // destino es la misma vista, no se bloquea (Android tampoco movería el foco por su cuenta)
+    private fun wrongWay(root: ViewGroup, f: View, dir: Int): Boolean {
+        val next = FocusFinder.getInstance().findNextFocus(root, f, dir) ?: return false
+        if (next === f) return false
+        val fr = Rect().also { f.getGlobalVisibleRect(it) }
+        val cr = Rect().also { next.getGlobalVisibleRect(it) }
+        return when (dir) {
+            View.FOCUS_RIGHT -> cr.centerX() <= fr.centerX()
+            View.FOCUS_LEFT -> cr.centerX() >= fr.centerX()
+            View.FOCUS_DOWN -> cr.centerY() <= fr.centerY()
+            View.FOCUS_UP -> cr.centerY() >= fr.centerY()
+            else -> false
+        }
+    }
+
+    // ¿El foco está dentro de una lista marcada con vuelta propia (la guía de En vivo, R.id.focusWrap)?
+    private fun insideWrapList(f: View): Boolean {
+        var p: Any? = f
+        while (p is View) { if (p.getTag(dev.tvchile.app.R.id.focusWrap) != null) return true; p = p.parent }
         return false
     }
 
@@ -87,19 +142,6 @@ object FocusWall {
     private fun isInside(v: View, parent: View): Boolean {
         var p: Any? = v
         while (p is View) { if (p === parent) return true; p = p.parent }
-        return false
-    }
-
-    private fun lastInWall(f: View): Boolean {
-        var child: View = f
-        var p = f.parent
-        while (p is ViewGroup) {
-            if (p is LinearLayout && p.tag == TAG) {
-                val last = (p.childCount - 1 downTo 0).map { p.getChildAt(it) }.firstOrNull { it.isFocusable && it.visibility == View.VISIBLE }
-                return last === child
-            }
-            child = p; p = p.parent
-        }
         return false
     }
 }

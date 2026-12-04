@@ -732,6 +732,8 @@ class DetailActivity : FragmentActivity() {
     // una temporada al primer episodio (nunca "al que quede más cerca", que cambiaría la temporada sin querer)
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
+        // 04-12 (pedido del usuario): el botón GUÍA del control abre la guía de En vivo desde cualquier sección
+        if (event.keyCode == KeyEvent.KEYCODE_GUIDE) { if (event.action == KeyEvent.ACTION_UP) TvSidebar.openLiveGuide(this); return true }
         if (event.action == KeyEvent.ACTION_DOWN && hasPage2) {
             val f = window.decorView.findFocus()
             when (event.keyCode) {

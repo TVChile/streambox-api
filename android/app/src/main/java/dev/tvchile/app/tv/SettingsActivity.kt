@@ -344,7 +344,11 @@ class SettingsActivity : FragmentActivity() {
         private const val TERTIARY = 0xFFA8A8AE.toInt()
     }
 
-    // Tope al final de las filas y del menú (1.9.225)
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean = FocusWall.blocks(this, event) || super.dispatchKeyEvent(event)
+    // Tope al final de las filas y del menú (1.9.225); el botón GUÍA abre la guía de En vivo (04-12, pedido del usuario)
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (FocusWall.blocks(this, event)) return true
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_GUIDE) { if (event.action == android.view.KeyEvent.ACTION_UP) TvSidebar.openLiveGuide(this); return true }
+        return super.dispatchKeyEvent(event)
+    }
 
 }
