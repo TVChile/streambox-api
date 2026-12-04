@@ -144,48 +144,49 @@
     <!-- Oscurecido encima del blur para que se lea bien (la luz suave arriba a la derecha la pone LiveActivity.guideLight) -->
     <View android:id="@+id/guideScrim" android:layout_width="match_parent" android:layout_height="match_parent"/>
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:layout_marginStart="72dp" android:clipChildren="false" android:clipToPadding="false">
-        <!-- 04-12, demo «moderno y minimalista» (pedido del usuario): arriba como en el cine. La imagen del programa va de
-             fondo arriba a la derecha y se funde con el negro (a la izquierda y abajo); el texto va encima, a la izquierda.
-             El alto lo pone LiveActivity.fixHeroHeight (más bajo que antes: se ven más canales) -->
-        <FrameLayout android:id="@+id/heroRow" android:layout_width="match_parent" android:layout_height="wrap_content" android:clipChildren="false" android:clipToPadding="false">
-            <FrameLayout android:id="@+id/heroImgBox" android:layout_width="720dp" android:layout_height="match_parent" android:layout_gravity="end">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="16dp" android:paddingTop="16dp" android:clipChildren="false" android:clipToPadding="false">
+            <!-- 1.9.151 (pedido del usuario 15-11, «la imagen deja mucho espacio abajo»): la imagen llega hasta donde termina el
+                 texto de la derecha (alto de la fila; nunca menos de 169 dp) -->
+            <FrameLayout android:id="@+id/heroImgBox" android:layout_width="300dp" android:layout_height="match_parent" android:minHeight="169dp" android:background="@drawable/nv_himg" android:clipToOutline="true">
                 <ImageView android:id="@+id/heroArt" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:contentDescription="@null"/>
-                <ImageView android:id="@+id/heroLogo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:maxWidth="170dp" android:maxHeight="90dp" android:adjustViewBounds="true" android:alpha="0.5" android:contentDescription="@null"/>
-                <TextView android:id="@+id/heroIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="40sp" android:textStyle="bold" android:alpha="0.5"/>
-                <TextureView android:id="@+id/heroPreview" android:layout_width="match_parent" android:layout_height="match_parent" android:alpha="0" android:visibility="gone"/>
-                <!-- Fundido con el negro: hacia la izquierda (donde va el texto) y hacia abajo (donde empiezan las pestañas) -->
-                <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/nv_hero_fade_left"/>
-                <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/nv_hero_fade_bottom"/>
+                <ImageView android:id="@+id/heroLogo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:maxWidth="170dp" android:maxHeight="90dp" android:adjustViewBounds="true" android:contentDescription="@null"/>
+                <TextView android:id="@+id/heroIni" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:textColor="#FFFFFF" android:textSize="40sp" android:textStyle="bold"/>
+                <!-- Vista previa del canal marcado (pedido del usuario, 09-11): aparece sobre la imagen si el foco se queda
+                     1,5 s en un canal que no suena. Chica, sin sonido y en la calidad más baja -->
+                <TextureView android:id="@+id/heroPreview" android:layout_width="match_parent" android:layout_height="169dp" android:layout_gravity="center" android:alpha="0" android:visibility="gone"/>
             </FrameLayout>
-            <LinearLayout android:id="@+id/heroText" android:layout_width="620dp" android:layout_height="wrap_content" android:orientation="vertical"
-                android:paddingStart="18dp" android:paddingTop="22dp" android:clipChildren="false" android:clipToPadding="false">
-                <LinearLayout android:layout_width="wrap_content" android:layout_height="30dp" android:orientation="horizontal" android:gravity="center_vertical" android:clipChildren="false" android:clipToPadding="false">
-                    <ImageView android:id="@+id/heroWlogo" android:layout_width="wrap_content" android:layout_height="30dp" android:maxWidth="200dp" android:adjustViewBounds="true" android:scaleType="fitStart" android:layout_marginEnd="12dp" android:visibility="gone" android:contentDescription="@null"/>
-                    <TextView android:id="@+id/heroLabel" android:text="ESTÁS VIENDO" android:includeFontPadding="false" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#C8C8CC" android:textSize="16sp" android:letterSpacing="0.12"/>
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginStart="26dp" android:clipChildren="false" android:clipToPadding="false">
+                <!-- Solo la etiqueta y el nombre dejan libre el espacio de la hora; la descripción usa todo el ancho (1.9.55, pedido del usuario) -->
+                <!-- Logo blanco del canal (PNG subido en /tv, 1.9.100) a la izquierda de "ESTÁS VIENDO" / "EN VIVO"; sin logo, no aparece -->
+                <!-- 1.9.104: la línea tiene alto FIJO (34 dp): un logo más grande (tamaño por canal) sobresale arriba y abajo sin
+                     mover el título (pedido del usuario) -->
+                <LinearLayout android:layout_width="wrap_content" android:layout_height="34dp" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginEnd="160dp" android:clipChildren="false" android:clipToPadding="false">
+                    <ImageView android:id="@+id/heroWlogo" android:layout_width="wrap_content" android:layout_height="34dp" android:maxWidth="200dp" android:adjustViewBounds="true" android:scaleType="fitStart" android:layout_marginEnd="12dp" android:visibility="gone" android:contentDescription="@null"/>
+                    <TextView android:id="@+id/heroLabel" android:text="ESTÁS VIENDO" android:includeFontPadding="false" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="16sp" android:letterSpacing="0.02"/>
                 </LinearLayout>
-                <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="34sp" android:textStyle="bold" android:layout_marginTop="8dp" android:maxLines="2" android:ellipsize="end" android:lineSpacingMultiplier="1.0"
-                    android:shadowColor="#99000000" android:shadowRadius="10"/>
-                <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#C2C6D0" android:textSize="18sp" android:lineSpacingMultiplier="1.3" android:layout_marginTop="10dp" android:maxLines="2" android:ellipsize="end"
-                    android:shadowColor="#99000000" android:shadowRadius="8"/>
+                <!-- 1.9.151: el nombre usa todo el ancho (pedido del usuario: «el título termina mucho antes»); la hora queda más
+                     arriba, a la altura de la etiqueta, que es la única que le deja su espacio -->
+                <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="36sp" android:textStyle="bold" android:layout_marginTop="8dp" android:maxLines="2" android:ellipsize="end" android:lineSpacingMultiplier="1.05"/>
+                <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#AEAEAE" android:textSize="18sp" android:lineSpacingMultiplier="1.35" android:layout_marginTop="12dp" android:maxLines="3" android:ellipsize="end"/>
             </LinearLayout>
-        </FrameLayout>
+        </LinearLayout>
 
-        <!-- Grupos como pestañas: texto simple; el elegido en blanco con una raya fina debajo, los demás en gris -->
-        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:paddingStart="8dp" android:paddingTop="6dp" android:clipToPadding="false">
-            <LinearLayout android:id="@+id/chips" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingVertical="2dp"/>
+        <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:scrollbars="none" android:paddingStart="8dp" android:paddingTop="16dp" android:clipToPadding="false">
+            <LinearLayout android:id="@+id/chips" android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingVertical="3dp"/>
         </HorizontalScrollView>
 
-        <!-- Títulos de columna chicos, grises y con letras separadas -->
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="16dp" android:paddingTop="14dp" android:paddingBottom="6dp">
-            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="29"/>
-            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="40" android:text="AHORA" android:textColor="#A8A8AE" android:textSize="16sp" android:includeFontPadding="false" android:letterSpacing="0.14" android:paddingStart="14dp"/>
-            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="31" android:text="A CONTINUACIÓN" android:textColor="#A8A8AE" android:textSize="16sp" android:includeFontPadding="false" android:letterSpacing="0.14" android:paddingStart="14dp"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="16dp" android:paddingTop="14dp" android:paddingBottom="8dp">
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="29" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:paddingStart="12dp"/>
+            <View android:layout_width="10dp" android:layout_height="1dp"/>
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="40" android:text="AHORA" android:textColor="#FFFFFF" android:textSize="18sp" android:includeFontPadding="false" android:textStyle="bold" android:paddingStart="14dp"/>
+            <View android:layout_width="10dp" android:layout_height="1dp"/>
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="31" android:text="A CONTINUACIÓN" android:textColor="#FFFFFF" android:textSize="18sp" android:includeFontPadding="false" android:textStyle="bold" android:paddingStart="14dp"/>
         </LinearLayout>
         <!-- La lista, sin degradado bajo AHORA / A CONTINUACIÓN (1.9.48, el usuario lo quitó). Poco espacio libre al final
              de la lista: 6 dp (antes 24; el usuario vio que quedaba mucho espacio abajo) -->
         <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent">
             <androidx.recyclerview.widget.RecyclerView android:id="@+id/list" android:layout_width="match_parent" android:layout_height="match_parent"
-            android:clipToPadding="true" android:paddingStart="8dp" android:paddingEnd="16dp" android:paddingTop="0dp" android:paddingBottom="0dp" android:overScrollMode="never"/>
+            android:clipToPadding="false" android:paddingStart="8dp" android:paddingEnd="16dp" android:paddingTop="2dp" android:paddingBottom="6dp" android:overScrollMode="never"/>
         </FrameLayout>
     </LinearLayout>
 

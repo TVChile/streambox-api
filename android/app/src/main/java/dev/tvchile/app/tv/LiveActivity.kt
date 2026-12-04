@@ -181,16 +181,6 @@ class LiveActivity : FragmentActivity() {
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
         list.setHasFixedSize(true); list.setItemViewCacheSize(16) // (1.9.54; 16 desde la 1.9.169) filas listas para volver sin rearmarlas
-        // 04-12 (demo minimalista): nunca un canal cortado a la mitad arriba ni abajo. La lista muestra un número IMPAR de
-        // filas enteras (así la elegida queda al centro con las mismas arriba y abajo); lo que sobra queda abajo, vacío
-        list.addOnLayoutChangeListener { v, _, top, _, bottom, _, oldTop, _, oldBottom ->
-            if (bottom - top == oldBottom - oldTop && v.paddingBottom != 0) return@addOnLayoutChangeListener
-            val pitch = dp(76) + dp(4)
-            var n = (bottom - top) / pitch
-            if (n > 1 && n % 2 == 0) n--
-            val extra = (bottom - top - n * pitch).coerceAtLeast(0)
-            if (v.paddingTop != 0 || v.paddingBottom != extra) v.post { v.setPadding(v.paddingLeft, 0, v.paddingRight, extra) }
-        }
         sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE) { focusSelected(0) } // OK en «En vivo»: el foco vuelve al canal marcado
         // Celular en modo TV (táctil): tocar el video abre la guía
         // Tocar el video (guía cerrada) muestra los canales recientes; tocar de nuevo los cierra
@@ -304,37 +294,26 @@ class LiveActivity : FragmentActivity() {
         val cats = listOf("Todos") + all.map { it.category }.distinct()
         for (c in cats) {
             val chip = TextView(this).apply {
-                // 04-12 (demo minimalista): pestañas de texto (19 sp), sin píldoras
+                // Letra más grande (19 sp) sin agrandar el botón (pedido del usuario): misma altura fija de antes
+                // (35 dp) y sin el espacio extra de la fuente; un poco menos de margen a los lados
                 text = c; textSize = 19f; gravity = Gravity.CENTER; includeFontPadding = false
-                setPadding(dp(14), 0, dp(14), 0)
+                setPadding(dp(18), 0, dp(18), 0)
                 isClickable = true; isFocusable = true
                 setOnClickListener { filter = c; buildChips(); show() }
             }
             styleChip(chip, c == filter)
             chip.setOnFocusChangeListener { _, has -> styleChip(chip, c == filter, has) }
-            box.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(10) })
+            box.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(35)).apply { marginEnd = dp(8) })
         }
     }
 
     // Píldoras: la elegida en blanco, las demás gris muy oscuro; la enfocada lleva borde azul (se ve de lejos)
-    // 04-12 (demo minimalista): pestañas. La elegida en blanco con una raya fina debajo; las demás en gris; la enfocada,
-    // blanca con letra negra (como los botones: se ve de lejos)
     private fun styleChip(chip: TextView, on: Boolean, focused: Boolean = false) {
-        chip.background = when {
-            focused -> GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(0xFFFFFFFF.toInt()) }
-            on -> TabUnderline(dp(3).toFloat(), dp(14).toFloat())
-            else -> null
+        val bg = GradientDrawable().apply {
+            cornerRadius = dp(999).toFloat(); setColor(if (on) 0xFFFFFFFF.toInt() else 0xFF1A1A1A.toInt())
+            if (focused) setStroke(dp(3), 0xFF4FA8F7.toInt())
         }
-        chip.setTextColor(when { focused -> 0xFF000000.toInt(); on -> 0xFFFFFFFF.toInt(); else -> 0xFFA8A8AE.toInt() })
-        chip.setTypeface(null, if (on || focused) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-    }
-    // Raya fina blanca bajo la pestaña elegida (del ancho del texto)
-    private class TabUnderline(private val h: Float, private val inset: Float) : android.graphics.drawable.Drawable() {
-        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() }
-        override fun draw(c: android.graphics.Canvas) { val b = bounds; c.drawRoundRect(b.left + inset, b.bottom - h, b.right - inset, b.bottom.toFloat(), h / 2, h / 2, p) }
-        override fun setAlpha(a: Int) { p.alpha = a }
-        override fun setColorFilter(f: android.graphics.ColorFilter?) { p.colorFilter = f }
-        @Deprecated("") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        chip.background = bg; chip.setTextColor(if (on) 0xFF000000.toInt() else 0xFFEDEDED.toInt())
     }
 
     // Último canal que se abrió: se recuerda en el equipo (sin API) para que al volver o al entrar quede marcado
@@ -2446,21 +2425,20 @@ class LiveActivity : FragmentActivity() {
     // Recuadro de arriba con ALTO FIJO (1.9.154, pedido del usuario: «no debe cambiar todo el tiempo»): el de un nombre
     // de 2 líneas + 2 de descripción (o 1 línea de nombre + 3 de descripción, lo que sea mayor). La imagen ocupa ese alto
     // siempre; la descripción usa las líneas que dejan libres el nombre (3 con nombre de 1 línea, 2 con nombre de 2)
-    // 04-12 (demo minimalista): arriba más bajo (se ven más canales): nombre de 2 líneas + 1 de descripción, o 1 + 2
     private fun fixHeroHeight() {
-        val row = findViewById<View>(R.id.heroRow)
+        val row = heroName.parent.parent as View
         val nameLH = heroName.lineHeight; val descLH = heroDesc.lineHeight
-        val head = dp(30) + dp(8) + dp(10)
-        val text = maxOf(head + 2 * nameLH + descLH, head + nameLH + 2 * descLH)
+        val head = dp(34) + dp(8) + dp(12)
+        val text = maxOf(head + 2 * nameLH + 2 * descLH, head + nameLH + 3 * descLH)
         heroTextH = text
-        row.layoutParams = row.layoutParams.apply { height = dp(22) + text + dp(8) }
+        row.layoutParams = row.layoutParams.apply { height = row.paddingTop + maxOf(text, dp(169)) }
     }
     private var heroTextH = 0
     private fun descLinesFor(name: String): Int {
         val w = heroName.width - heroName.paddingLeft - heroName.paddingRight
         val nameLines = if (w > 0 && heroName.paint.measureText(name) > w) 2 else 1
-        val free = heroTextH - dp(30) - dp(8) - dp(10) - nameLines * heroName.lineHeight
-        return (free / heroDesc.lineHeight).coerceIn(1, 2)
+        val free = heroTextH - dp(34) - dp(8) - dp(12) - nameLines * heroName.lineHeight
+        return (free / heroDesc.lineHeight).coerceIn(1, 3)
     }
 
     // Mientras se navega rápido, el recuadro de arriba (imagen, nombre y descripción) se actualiza cuando el foco se
@@ -2533,7 +2511,7 @@ class LiveActivity : FragmentActivity() {
     private fun paintHero(ch: Api.Channel, idx: Int) {
         // Mega: si el canal queda marcado, su enlace se saca de una vez (al tocarlo ya está listo)
         if ((Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && ch !== playing) megaPrefetch(ch) else ui.removeCallbacks(megaPre)
-        heroArt.background = null // 04-12 (demo minimalista): sin imagen, negro (el logo tenue al centro)
+        heroArt.background = heroBgs.getOrPut(colorFor(ch)) { GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt())) }
         val hSlot = Epg.slotFor(ch)
         // Imagen: 1.º la del PROGRAMA en curso (EPG); si no carga, la de fondo del canal (/tv); si tampoco, el logo
         // (1.9.111, pedido del usuario: si la imagen del programa falla, no quedarse con el fondo de color)
@@ -2576,11 +2554,14 @@ class LiveActivity : FragmentActivity() {
             val name: TextView = v.findViewById(R.id.name); val time: TextView = v.findViewById(R.id.time)
             val track: View = v.findViewById(R.id.track); val bar: View = v.findViewById(R.id.bar)
             val nameNext: TextView = v.findViewById(R.id.nameNext); val timeNext: TextView = v.findViewById(R.id.timeNext)
-            val wlogo: ImageView = v.findViewById(R.id.wlogo)
             var ch: Api.Channel? = null
-            // 04-12 (demo minimalista): sin tarjetas; UN fondo suave para toda la fila del canal elegido, con borde azul
-            // (se ve de lejos). Creado una sola vez por fila: al moverse solo se cambia cuál fila lo lleva
-            val rowOn = GradientDrawable().apply { cornerRadius = dp(14).toFloat(); setColor(0xFF1E242D.toInt()); setStroke(dp(2), 0xCC1E88E5.toInt()) }
+            // Fondos creados una sola vez por fila (1.9.54, rendimiento): al moverse solo se les cambia el color
+            private val r = dp(14).toFloat() // bloques bien redondeados (pedido del usuario)
+            val chanBg = GradientDrawable().apply { cornerRadius = r }
+            val nextBg = GradientDrawable().apply { cornerRadius = r }
+            val nowOff = GradientDrawable().apply { cornerRadius = r }
+            // AHORA del canal elegido (1.9.55, pedido del usuario): mismo azul grisáceo de la fila y borde azul más sutil
+            val nowOn = GradientDrawable().apply { cornerRadius = r; setColor(0xFF222933.toInt()); setStroke(dp(2), 0xB31E88E5.toInt()) }
             var painted: Boolean? = null
         }
         fun indexOf(c: Api.Channel?): Int? = chans.indexOfFirst { it.id == c?.id }.takeIf { it >= 0 }
@@ -2593,36 +2574,18 @@ class LiveActivity : FragmentActivity() {
             // 1.9.169 (rendimiento): los textos solo se tocan si cambian (cambiar un texto vuelve a medir la fila) y la barra
             // de avance se dibuja con escala en vez de cambiarle el ancho: antes cada fila nueva al navegar dejaba pendiente
             // un cambio de ancho que obligaba a rearmar TODA la lista en el cuadro siguiente
-            // 04-12 (demo minimalista): sin repetir horarios: AHORA dice cuánto falta y A CONTINUACIÓN a qué hora empieza
             if (slot?.now != null) {
-                setIf(h.prog, slot.now.title); setIf(h.time, leftOf(slot.now.stop))
+                setIf(h.prog, slot.now.title); setIf(h.time, rangeOf(slot.now))
                 setIf(h.nameNext, slot.next?.title ?: "Programación")
-                setIf(h.timeNext, slot.next?.let { startOf(it.start) } ?: "")
+                setIf(h.timeNext, slot.next?.let { rangeOf(it) } ?: "")
                 h.bar.scaleX = slot.progress
             } else {
-                setIf(h.prog, "En directo"); setIf(h.time, leftOf("%02d:00".format((nowHour + 1) % 24)))
-                setIf(h.nameNext, "Programación"); setIf(h.timeNext, startOf("%02d:00".format((nowHour + 1) % 24)))
+                setIf(h.prog, "En directo"); setIf(h.time, slotNow)
+                setIf(h.nameNext, "Programación"); setIf(h.timeNext, slotNext)
                 h.bar.scaleX = nowMin / 60f
             }
         }
         private fun setIf(tv: TextView, t: String) { if (tv.text.toString() != t) tv.text = t }
-        // «Quedan 34 min» / «Quedan 1 h 20 min» hasta la hora en que termina (hora de Chile, como la guía)
-        private fun leftOf(stop: String): String {
-            val cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("America/Santiago"))
-            val now = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE)
-            val (sh, sm) = hmOf(stop)
-            val left = ((sh * 60 + sm - now) % 1440 + 1440) % 1440
-            return when {
-                left <= 1 -> "Termina ahora"
-                left < 60 -> "Quedan $left min"
-                left % 60 == 0 -> "Quedan ${left / 60} h"
-                else -> "Quedan ${left / 60} h ${left % 60} min"
-            }
-        }
-        // «9:00 a. m.»: solo la hora en que empieza
-        private fun startOf(start: String): String {
-            val (h, m) = hmOf(start); val sb = StringBuilder(12); hm(sb, h, m); return sb.append(' ').append(ampm(h)).toString()
-        }
         // Horario «10:00 – 11:00 p. m.» de cada programa, armado una sola vez
         private val ranges = HashMap<Epg.Prog, String>()
         private fun rangeOf(p: Epg.Prog) = ranges.getOrPut(p) { fmtRange(p.start, p.stop) }
@@ -2637,7 +2600,14 @@ class LiveActivity : FragmentActivity() {
         // Tamaños fijos puestos una sola vez (1.9.54): todas las filas miden lo mismo que la elegida (1.9.50, pedido del
         // usuario: 90 dp, letra y logo grandes). Así, al moverse por la guía no se vuelve a medir nada
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = VH(LayoutInflater.from(parent.context).inflate(R.layout.item_live_row2, parent, false)).also { h ->
-            // 04-12 (demo minimalista): tamaños en item_live_row2.xml (fila de 76 dp, letra 19–21 sp, número gris claro)
+            h.itemView.layoutParams = h.itemView.layoutParams.apply { height = dp(90) }
+            h.name.textSize = 21f; h.prog.textSize = 22f; h.time.textSize = 18f // 1.9.107: un poco más grandes (pedido del usuario)
+            // Número del canal en blanco, negrita y más grande en todas las filas (1.9.55, foto de referencia del usuario)
+            h.num.textSize = 22f; h.num.setTextColor(0xFFFFFFFF.toInt()); h.num.setTypeface(h.num.typeface, android.graphics.Typeface.BOLD)
+            h.num.layoutParams = h.num.layoutParams.apply { width = dp(38) }
+            h.nameNext.textSize = 22f; h.timeNext.textSize = 18f
+            h.logoBox.layoutParams = h.logoBox.layoutParams.apply { width = dp(66); height = width }
+            h.chanCell.background = h.chanBg; h.nextCell.background = h.nextBg; h.nowCell.background = h.nowOff
             h.bar.layoutParams = h.bar.layoutParams.apply { width = ViewGroup.LayoutParams.MATCH_PARENT }
             h.bar.pivotX = 0f; h.bar.scaleX = 0f
             // Escuchas creadas UNA vez por fila (1.9.169): antes se creaban de nuevo en cada fila que aparecía al navegar
@@ -2682,20 +2652,18 @@ class LiveActivity : FragmentActivity() {
             setIf(holder.name, ch.name)
             bindEpg(holder) // AHORA / A CONTINUACIÓN + barra (guía real si la hay; si no, bloque de 1 hora)
             if (!same) {
-                // 04-12 (demo minimalista): el logo BLANCO del canal, sin fondo; si no tiene, el normal; si tampoco, nada
-                // (el nombre está al lado). Sin cuadrados de color con iniciales
-                if (ch.whiteLogo != null) {
-                    Glide.with(holder.itemView).clear(holder.logo); holder.logo.setImageDrawable(null); holder.logo.visibility = View.GONE
-                    val s = ch.whiteLogoScale.coerceIn(60, 140)
-                    val hh = dp(30 * s / 100)
-                    if (holder.wlogo.layoutParams.height != hh) holder.wlogo.layoutParams = holder.wlogo.layoutParams.apply { height = hh }
-                    holder.wlogo.maxWidth = dp(96)
-                    holder.wlogo.visibility = View.VISIBLE; WhiteLogos.show(holder.wlogo, ch)
+                if (ch.logo != null) {
+                    holder.ini.text = ""; holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(0x00000000) // 1.9.84: sin fondo blanco (asomaba en las esquinas de logos ya redondeados)
+                    // "No redondear el logo" (/tv): el cuadro no recorta las esquinas y el logo va entero (sin estirarlo a
+                    // llenar el cuadro). Se pone en cada fila porque las filas se reusan entre canales.
+                    holder.logoBox.clipToOutline = !ch.logoFlat
+                    holder.logo.scaleType = if (ch.logoFlat) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+                    LiveImages.rowLogo(Glide.with(holder.itemView), holder.itemView.context, ch).into(holder.logo)
                 } else {
-                    WhiteLogos.clear(holder.wlogo); holder.wlogo.visibility = View.GONE
-                    holder.logo.visibility = View.VISIBLE
-                    if (ch.logo != null) LiveImages.rowLogo(Glide.with(holder.itemView), holder.itemView.context, ch).into(holder.logo)
-                    else { Glide.with(holder.itemView).clear(holder.logo); holder.logo.setImageDrawable(null) }
+                    Glide.with(holder.itemView).clear(holder.logo)
+                    holder.logoBox.clipToOutline = true
+                    holder.logo.setImageDrawable(null); holder.ini.text = initials(ch.name)
+                    holder.logoBox.backgroundTintList = android.content.res.ColorStateList.valueOf(colorFor(ch))
                 }
             }
             paint(holder, position == selected)
@@ -2725,12 +2693,15 @@ class LiveActivity : FragmentActivity() {
             if (holder.eq.visibility != eqVis) holder.eq.visibility = eqVis
             if (holder.painted == on) return // nada cambió: no se toca nada (1.9.54, rendimiento)
             holder.painted = on
-            // 04-12 (demo minimalista): un solo fondo suave para toda la fila elegida; las demás, sobre el negro
-            holder.itemView.background = if (on) holder.rowOn else null
-            holder.track.setBackgroundColor(if (on) 0xFF4A4F58.toInt() else 0xFF2E2E2E.toInt())
+            // Canal elegido: azul grisáceo de la foto de referencia del usuario (#222933, 1.9.55; antes gris #262626)
+            val bg = if (on) 0xFF222933.toInt() else 0xFF141414.toInt()
+            // Bloque del canal redondeado en sus cuatro esquinas, también al inicio (pedido del usuario, 1.9.33)
+            holder.chanBg.setColor(bg); holder.nextBg.setColor(bg); holder.nowOff.setColor(bg)
+            // AHORA del canal elegido: más claro que el resto de la fila, borde blanco y texto en negrita (opción 2 elegida)
+            holder.nowCell.background = if (on) holder.nowOn else holder.nowOff
+            // La línea de la barrita se aclara en la fila elegida para que se siga viendo sobre el fondo más claro
+            holder.track.setBackgroundColor(if (on) 0xFF5A5A5A.toInt() else 0xFF3A3A3A.toInt())
             holder.prog.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
-            holder.num.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFA8A8AE.toInt())
-            holder.name.setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFE6E6EA.toInt())
         }
         override fun getItemCount() = chans.size
     }

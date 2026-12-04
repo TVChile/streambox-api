@@ -236,27 +236,6 @@ class CapturasTest {
         guardar(a, "tv-envivo-guia")
     }
 
-    // 04-12: demo de la guía «moderna y minimalista» con canales reales (logos blancos y la programación del día,
-    // guardados en recursos/capturas/demo)
-    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
-    @Test fun tvEnVivoGuiaDemo() {
-        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Santiago")) // el reloj con la hora de Chile, como la guía
-        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
-        for (f in listOf("live_cache.bin", "live_cache.json", "epg_cache.bin", "epg_cache.json")) File(ctx.filesDir, f).delete()
-        for ((n, v) in listOf("chans" to emptyList<Any>(), "loadedAt" to 0L, "refreshing" to false, "forced" to false, "matchOf" to null))
-            runCatching { Epg::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Epg, v) }
-        val base = Api::class.java.getDeclaredField("base").apply { isAccessible = true }.get(Api) as String
-        val epg = javaClass.getResourceAsStream("/capturas/demo/epg.json")!!.bufferedReader().readText().replace("{API}", base)
-        File(ctx.filesDir, "epg_cache.json").writeText(epg)
-        server?.liveFile = "demo/live.json"
-        val a = abrir(LiveActivity::class.java, seg = 4)
-        fun tecla(k: Int) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k)); a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k)); esperar(1) }
-        tecla(android.view.KeyEvent.KEYCODE_MENU)
-        repeat(3) { tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
-        esperar(4)
-        guardar(a, "tv-envivo-guia-demo")
-    }
-
     // 1.9.184: el reloj en «Mediano» con cada sombra (para elegir)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoRelojSombras() {
