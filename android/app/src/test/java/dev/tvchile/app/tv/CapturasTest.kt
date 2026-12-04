@@ -323,6 +323,22 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tv-inicio") }
 
+    // 04-12 (rediseño de la navbar, pedido del usuario con imagen): el menú lateral abierto sobre el catálogo real.
+    // La sección activa (Catálogo) en celeste; el foco en «Búsqueda» (una sección NO activa) en píldora blanca
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvNavbar() {
+        fun find(v: android.view.View): android.widget.LinearLayout? {
+            if (v is android.widget.LinearLayout && v.tag == FocusWall.TAG) return v
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) find(v.getChildAt(i))?.let { return it }
+            return null
+        }
+        val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), 6) { act ->
+            find(act.window.decorView)?.getChildAt(0)?.requestFocus() // «Búsqueda» (no activa): se abre el menú
+        }
+        esperar(2)
+        guardar(a, "tv-navbar")
+    }
+
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvInicioSegundaFila() {
         val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), 6)

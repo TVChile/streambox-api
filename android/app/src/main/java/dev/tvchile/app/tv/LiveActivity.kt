@@ -663,7 +663,11 @@ class LiveActivity : FragmentActivity() {
         p.currentTimeline.getWindow(p.currentMediaItemIndex, holdWin)
         val behind = if (holdWin.defaultPositionMs == C.TIME_UNSET) 0L else (holdWin.defaultPositionMs - p.currentPosition).coerceAtLeast(0)
         LiveRewind.holdMs = behind
-        LiveRewind.holding = !p.playWhenReady || behind > 8_000L
+        // Reproduciendo y ya al día con el vivo: deja de contar como diferido voluntario (si retrocedió y dejó correr)
+        if (tsUser && p.playWhenReady && behind < 5_000L) tsUser = false
+        // Solo se conserva la ventana de diferido si el atraso es VOLUNTARIO (pausa, o retroceso con tsUser). Un atraso por
+        // buffering (tsUser=false, reproduciendo) ya no la conserva: así no queda «atrasado» solo (04-12, pedido del usuario)
+        LiveRewind.holding = !p.playWhenReady || (tsUser && behind > 8_000L)
     }
 
     private val freezeWatch: Runnable = object : Runnable {
@@ -929,7 +933,7 @@ class LiveActivity : FragmentActivity() {
     // mismo canal (reintento) sigue con el mismo enlace; si no, el respaldo que funcionó hace poco o el principal
     private fun play(base: Api.Channel, fresh: Boolean = false, altIdx: Int? = null) {
         val again = playing === base
-        if (!again) { simShiftNext = 0L; ts.reset() } // pausar y retroceder: otro canal parte en el vivo (1.9.300)
+        if (!again) { simShiftNext = 0L; ts.reset(); tsUser = false } // pausar y retroceder: otro canal parte en el vivo (1.9.300)
         val leaving = if (again) null else cur // el enlace que sonaba (para estacionarlo, 1.9.184)
         val leavingReady = everReady
         // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
@@ -2023,6 +2027,10 @@ class LiveActivity : FragmentActivity() {
     // ya bajó queda en el disco por LiveRewind). 1.9.306: 6 s (antes 10) para poder volver algo desde el principio
     private val TS_MARGIN = 6_000L
 
+    // El usuario entró a diferido A PROPÓSITO (pausó o retrocedió). Sin esto, un atraso por buffering NO cuenta como
+    // «atrasado»: no sale el aviso ni se conserva la ventana de diferido (04-12, pedido del usuario)
+    private var tsUser = false
+
     private fun tsState(): LiveTimeshift.State? {
         if (guide.visibility == View.VISIBLE || overlay) return null
         val b = main ?: return null; val p = b.p; val base = playing ?: return null; val c = cur ?: return null
@@ -2035,7 +2043,7 @@ class LiveActivity : FragmentActivity() {
             val pos = p.currentPosition.coerceAtLeast(0)
             val content = pl.contentStart + pl.items.take(idx).sumOf { x -> x.dur } + pos
             val behind = (SimChannel.now() - content).coerceAtLeast(0)
-            return LiveTimeshift.State("T${it.s}:E${it.e} · ${it.title}", paused, behind, true, pos, it.dur, Long.MAX_VALUE, true)
+            return LiveTimeshift.State("T${it.s}:E${it.e} · ${it.title}", paused, behind, true, pos, it.dur, Long.MAX_VALUE, true, tsUser)
         }
         if (!p.isCurrentMediaItemLive || !p.isCurrentMediaItemSeekable) return null
         val w = androidx.media3.common.Timeline.Window()
@@ -2051,7 +2059,7 @@ class LiveActivity : FragmentActivity() {
         val slot = Epg.slotFor(base)
         val elapsed = slot?.now?.let { progElapsed(it, slot.progress) }
         return LiveTimeshift.State(slot?.now?.title ?: base.name, paused, behind, false, pos, w.durationMs, rewind,
-            elapsed != null && elapsed <= rewind)
+            elapsed != null && elapsed <= rewind, tsUser)
     }
 
     // Cuánto lleva el programa de la guía (ms), de su horario y su avance
@@ -2068,9 +2076,10 @@ class LiveActivity : FragmentActivity() {
         play(base, fresh = true)
     }
 
-    private fun tsPause() { main?.p?.let { it.playWhenReady = !it.playWhenReady } }
+    private fun tsPause() { main?.p?.let { tsUser = true; it.playWhenReady = !it.playWhenReady } }
 
     private fun tsBack() {
+        tsUser = true
         val st = tsState() ?: return; val p = main?.p ?: return
         if (st.sim) {
             if (st.posMs >= TS_STEP) p.seekTo(p.currentMediaItemIndex, st.posMs - TS_STEP) else simReplan(st.behindMs + TS_STEP)
@@ -2086,6 +2095,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     private fun tsFromStart() {
+        tsUser = true
         val st = tsState() ?: return; val p = main?.p ?: return
         if (st.sim) p.seekTo(p.currentMediaItemIndex, 0)
         else {
@@ -2097,6 +2107,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     private fun tsLive() {
+        tsUser = false
         val p = main?.p ?: return
         if (SimChannel.isSim(cur?.url)) { if ((tsState()?.behindMs ?: 0) > 3000 || !p.playWhenReady) simReplan(0L) }
         else { p.seekToDefaultPosition(); p.playWhenReady = true }
@@ -2135,7 +2146,7 @@ class LiveActivity : FragmentActivity() {
                     KeyEvent.KEYCODE_MEDIA_REWIND -> tsBack()
                     KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> tsFwd()
                     KeyEvent.KEYCODE_MEDIA_PLAY -> main?.p?.playWhenReady = true
-                    KeyEvent.KEYCODE_MEDIA_PAUSE -> main?.p?.playWhenReady = false
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> { tsUser = true; main?.p?.playWhenReady = false }
                     else -> tsPause()
                 }
                 ts.open()

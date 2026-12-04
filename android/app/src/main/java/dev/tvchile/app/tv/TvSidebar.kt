@@ -20,8 +20,8 @@ object TvSidebar {
     enum class Section { HOME, SEARCH, LIVE, SETTINGS, NONE }
 
     private const val COLLAPSED = 72
-    private const val EXPANDED = 248
-    private const val ACTIVE = 0xFF1E88E5.toInt()
+    private const val EXPANDED = 340 // 04-12 (rediseño): más ancho para que la sección activa y el nombre quepan sobre lo negro
+    private const val ACTIVE = 0xFF3AA9F2.toInt() // celeste de la referencia del usuario (04-12; antes el azul #1E88E5)
     private const val IDLE = 0xFFE0E3E8.toInt()
 
     /**
@@ -35,10 +35,15 @@ object TvSidebar {
         val root = a.findViewById<FrameLayout>(android.R.id.content)
         val bar = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(a.getColor(R.color.nv_bg))
+            // 04-12 (rediseño, pedido del usuario con imagen): fondo que se desvanece de negro (izquierda) a transparente
+            // (derecha), así el contenido se ve por detrás; sin panel sólido. El tramo negro cubre los nombres
+            // Negro puro hasta el 75 % del ancho (cubre los nombres) y recién ahí se desvanece (04-12, pedido del usuario:
+            // «más negro detrás de los nombres»)
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(), 0xFF000000.toInt(), 0x00000000))
             setPadding(a.dp(10), 0, a.dp(10), 0); clipChildren = false
             layoutParams = FrameLayout.LayoutParams(a.dp(COLLAPSED), ViewGroup.LayoutParams.MATCH_PARENT)
-            elevation = a.dp(8).toFloat()
             tag = FocusWall.TAG // abajo en el último ícono: el foco se queda (no salta a otra parte)
         }
         data class Item(val icon: Int, val label: String, val sec: Section, val action: () -> Unit)
@@ -67,14 +72,15 @@ object TvSidebar {
                 layoutParams = LinearLayout.LayoutParams(a.dp(34), a.dp(34)) // más grandes (1.9.50, pedido del usuario)
             }
             val lbl = TextView(a).apply {
-                text = item.label; setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFDADDE2.toInt()); textSize = 18f
+                text = item.label; setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt()); textSize = 18f // activa en celeste (04-12)
                 setTypeface(typeface, Typeface.BOLD); visibility = View.GONE; setPadding(a.dp(18), 0, 0, 0)
             }
             row.addView(ic); row.addView(lbl)
             row.setOnFocusChangeListener { _, has ->
-                // Enfocado: píldora blanca con icono y nombre en negro (se ve bien de lejos)
-                if (has) { row.background = a.getDrawable(R.drawable.nv_btn_primary); ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt()) }
-                else { row.background = null; ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) 0xFFFFFFFF.toInt() else 0xFFDADDE2.toInt()) }
+                // 04-12 (rediseño): el foco en una sección NO activa va en píldora blanca (se ve de lejos); el foco en la
+                // sección activa se queda celeste (como la referencia del usuario: al abrir, la activa en celeste sin píldora)
+                if (has && !active) { row.background = a.getDrawable(R.drawable.nv_btn_primary); ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt()) }
+                else { row.background = null; ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt()) }
             }
             row.setOnClickListener { item.action() }
             row.tag = lbl
@@ -94,15 +100,14 @@ object TvSidebar {
         }
         bar.setTag(R.id.sidebarActive, activeRow) // izquierda desde la primera tarjeta va directo aquí (FocusWall, 1.9.276)
         root.addView(bar)
-        // Se abre al entrar al menú (llegando a la sección activa, como en Nuvio) y se cierra al salir
+        // Se abre al entrar al menú y se cierra al salir. 04-12 (pedido del usuario: «el foco como que viene de otro lado
+        // y ahí se enfoca la sección activa, se ve feo»): ya NO se re-enfoca la sección activa al entrar (eso hacía el
+        // salto feo); el foco entra directo donde toca (FocusWall.toSidebar lleva a la activa al entrar con la izquierda)
         root.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
             val inNew = new != null && isInside(new, bar)
             val inOld = old != null && isInside(old, bar)
-            if (inNew && !inOld) {
-                expand(a, bar, true)
-                val target = activeRow
-                if (target != null && new !== target && old != null) target.post { target.requestFocus() }
-            } else if (!inNew && inOld) expand(a, bar, false)
+            if (inNew && !inOld) expand(a, bar, true)
+            else if (!inNew && inOld) expand(a, bar, false)
         }
         return bar
     }

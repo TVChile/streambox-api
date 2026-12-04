@@ -25,8 +25,10 @@ import android.widget.TextView
  * 0 peticiones.
  */
 class LiveTimeshift(private val a: Activity, root: FrameLayout, under: View, private val cb: Callbacks) {
+    // `user`: el atraso es VOLUNTARIO (el usuario pausó o retrocedió). Un atraso por buffering (sin tocar nada) tiene
+    // user=false y NO muestra el aviso «Atrasado» (04-12, pedido del usuario: «jamás debe aparecer si no he retrocedido»)
     class State(val title: String, val paused: Boolean, val behindMs: Long, val sim: Boolean,
-                val posMs: Long, val durMs: Long, val rewindMs: Long, val canFromStart: Boolean)
+                val posMs: Long, val durMs: Long, val rewindMs: Long, val canFromStart: Boolean, val user: Boolean = false)
 
     interface Callbacks {
         fun state(): State?
@@ -94,7 +96,7 @@ class LiveTimeshift(private val a: Activity, root: FrameLayout, under: View, pri
             ui.removeCallbacks(this)
             val st = cb.state()
             paint(st)
-            if (shown || (st != null && (st.behindMs > 5000 || st.paused))) ui.postDelayed(this, 500)
+            if (shown || (st != null && (st.paused || (st.user && st.behindMs > 5000)))) ui.postDelayed(this, 500)
         }
     }
 
@@ -216,8 +218,9 @@ class LiveTimeshift(private val a: Activity, root: FrameLayout, under: View, pri
     private fun paint(st: State?) {
         if (st == null) { badge.visibility = View.GONE; if (shown) close(); return }
         val live = st.behindMs < 5000 && !st.paused
-        // Aviso grande mientras no se está en el vivo (con la barra a la vista ya lo dice ella)
-        badge.visibility = if (!shown && !live) View.VISIBLE else View.GONE
+        // Aviso mientras no se está en el vivo (con la barra a la vista ya lo dice ella). Solo si el atraso es voluntario
+        // (pausa o retroceso): un atraso por buffering no lo muestra (04-12, pedido del usuario)
+        badge.visibility = if (!shown && !live && (st.paused || st.user)) View.VISIBLE else View.GONE
         badge.text = if (st.paused) "En pausa" else "Atrasado ${human(st.behindMs)}"
         if (!shown) return
         title.text = st.title
