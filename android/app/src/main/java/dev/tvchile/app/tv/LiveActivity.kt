@@ -1684,7 +1684,6 @@ class LiveActivity : FragmentActivity() {
         lowRes(show)
         guideLight(show)
         guide.visibility = if (show) View.VISIBLE else View.GONE
-        LiveClock.shade(findViewById(R.id.liveClock)) // la esquina sombreada del reloj, solo sobre el video (1.9.354)
         if (show) { startBlur(); guideTickOn() } else stopBlur()
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
@@ -2464,7 +2463,7 @@ class LiveActivity : FragmentActivity() {
         override fun run() {
             val c = java.util.Calendar.getInstance()
             val h = c.get(java.util.Calendar.HOUR_OF_DAY); val m = c.get(java.util.Calendar.MINUTE)
-            findViewById<TextView>(R.id.liveClock).text = LiveClock.text(this@LiveActivity, StringBuilder(6).also { hm(it, h, m) }, ampm(h), c)
+            findViewById<TextView>(R.id.liveClock).text = LiveClock.text(this@LiveActivity, StringBuilder(6).also { hm(it, h, m) }, ampm(h))
             // Cada minuto, con la guía abierta, el programa en curso cambia solo (sin navegar): refresca filas y hero
             if (Epg.ready) afterStart("epg") { LiveImages.preloadArt(this@LiveActivity, all); prefetchHeroArt() } // programa nuevo: su imagen, lista antes de verla
             if (Epg.ready && guide.visibility == View.VISIBLE) {

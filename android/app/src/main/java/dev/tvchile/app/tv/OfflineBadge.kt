@@ -27,8 +27,9 @@ import java.lang.ref.WeakReference
 
 // Aviso «Sin internet · Reconectando» (1.9.354, pedido del usuario 04-12: «cuando realmente no haya internet, un mensaje
 // sutil arriba a la derecha y apenas vuelva algo que desaparezca»; eligió la demo «G · isla compacta»: píldora negra de
-// una línea con el ícono de wifi tachado en ámbar). Va en TODAS las pantallas (se agrega encima de cada una), debajo de
-// la hora de En vivo si está a la vista.
+// una línea con el ícono de wifi tachado en ámbar). Va en TODAS las pantallas (se agrega encima de cada una).
+// 1.9.355 (pedido del usuario: «un poquito más grande y que aparezca abajo centrado»): ~20 % más grande, abajo al centro
+// y entra subiendo (antes arriba a la derecha, bajo la hora).
 // - Sale solo si la falta de internet dura 4 s seguidos (un corte de un instante no lo muestra).
 // - Se va apenas vuelve: una red con internet, o cualquier respuesta que llegue por la red de la app.
 // - «Sin internet» = Android no ve NINGUNA red con internet, o (si este equipo alguna vez comprobó internet con
@@ -165,7 +166,7 @@ object OfflineBadge {
             if (v != null && v.visibility == View.VISIBLE && v.tag != "out") {
                 v.tag = "out"
                 v.animate().cancel()
-                v.animate().alpha(0f).translationX(dp(a, 24f)).setDuration(200).withLayer()
+                v.animate().alpha(0f).translationY(dp(a, 24f)).setDuration(200).withLayer()
                     .withEndAction { v.visibility = View.GONE; v.tag = null }.start()
             }
             return
@@ -177,26 +178,18 @@ object OfflineBadge {
         v.animate().cancel()
         v.visibility = View.VISIBLE
         v.alpha = 0f
-        v.translationX = dp(a, 28f)
-        v.animate().alpha(1f).translationX(0f).setDuration(280)
+        v.translationY = dp(a, 28f)
+        v.animate().alpha(1f).translationY(0f).setDuration(280)
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).withLayer().start()
     }
 
-    /** Arriba a la derecha; en En vivo, debajo de la hora si está a la vista. */
+    /** Abajo al centro (en el celular, sobre la barra del sistema). */
     private fun position(a: Activity, v: View) {
         val lp = v.layoutParams as FrameLayout.LayoutParams
-        val clock = a.findViewById<View>(R.id.liveClock)
-        var topPx = dp(a, 12f).toInt()
-        if (clock != null && clock.visibility == View.VISIBLE && clock.height > 0) {
-            val loc = IntArray(2); clock.getLocationInWindow(loc)
-            val rl = IntArray(2); (v.parent as View).getLocationInWindow(rl)
-            topPx = loc[1] - rl[1] + clock.height + dp(a, 2f).toInt()
-        } else {
-            // Celular: debajo de la barra del sistema
-            v.rootView?.rootWindowInsets?.let { @Suppress("DEPRECATION") topPx += it.systemWindowInsetTop }
-        }
-        lp.topMargin = topPx
-        lp.rightMargin = dp(a, 10f).toInt()
+        var bottom = dp(a, 28f).toInt()
+        v.rootView?.rootWindowInsets?.let { @Suppress("DEPRECATION") bottom += it.systemWindowInsetBottom }
+        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        lp.bottomMargin = bottom
         v.layoutParams = lp
     }
 
@@ -219,29 +212,29 @@ object OfflineBadge {
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, o: Outline) { o.setRoundRect(0, 0, view.width, view.height, view.height / 2f) }
             }
-            setPadding(dp(ctx, 6f).toInt(), dp(ctx, 6f).toInt(), dp(ctx, 16f).toInt(), dp(ctx, 6f).toInt())
+            setPadding(dp(ctx, 7f).toInt(), dp(ctx, 7f).toInt(), dp(ctx, 20f).toInt(), dp(ctx, 7f).toInt())
         }
         val circle = FrameLayout(ctx).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.argb(41, 255, 176, 32)) }
         }
         circle.addView(ImageView(ctx).apply { setImageResource(R.drawable.ic_wifi_off) },
-            FrameLayout.LayoutParams(dp(ctx, 18f).toInt(), dp(ctx, 18f).toInt(), Gravity.CENTER))
-        pill.addView(circle, LinearLayout.LayoutParams(dp(ctx, 32f).toInt(), dp(ctx, 32f).toInt()))
+            FrameLayout.LayoutParams(dp(ctx, 22f).toInt(), dp(ctx, 22f).toInt(), Gravity.CENTER))
+        pill.addView(circle, LinearLayout.LayoutParams(dp(ctx, 38f).toInt(), dp(ctx, 38f).toInt()))
         fun text(s: String, color: Int, bold: Boolean, left: Float) = TextView(ctx).apply {
             text = s
             setTextColor(color)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             if (bold) typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
             includeFontPadding = false
             maxLines = 1
             pill.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 .apply { leftMargin = dp(ctx, left).toInt() })
         }
-        text("Sin internet", Color.WHITE, true, 10f)
-        text("·", 0xFFA8A8AE.toInt(), false, 8f)
-        text("Reconectando", 0xFFA8A8AE.toInt(), false, 8f)
+        text("Sin internet", Color.WHITE, true, 12f)
+        text("·", 0xFFA8A8AE.toInt(), false, 10f)
+        text("Reconectando", 0xFFA8A8AE.toInt(), false, 10f)
         pill.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.END)
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
         return pill
     }
 }

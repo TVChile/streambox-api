@@ -192,10 +192,6 @@
 
     </FrameLayout>
 
-    <!-- 1.9.354 (reloj «4 · esquina sombreada», elegido por el usuario): la esquina se oscurece apenas detrás de la hora -->
-    <View android:id="@+id/liveClockShade" android:layout_width="450dp" android:layout_height="210dp" android:layout_gravity="top|end"
-        android:visibility="gone" android:importantForAccessibility="no"/>
-
     <!-- Hora siempre visible, en formato de 12 horas (pedido del usuario) -->
     <TextView android:id="@+id/liveClock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="top|end"
         android:layout_marginTop="6dp" android:layout_marginEnd="10dp" android:includeFontPadding="false" android:textColor="#FFFFFF" android:textSize="30sp"

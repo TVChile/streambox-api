@@ -405,7 +405,7 @@ class LiveActivityTest {
     }
 
     // 1.9.354: «Sin internet · Reconectando» solo si la falta de internet dura 4 s; se va apenas vuelve.
-    // Un corte breve no lo muestra. Y la esquina sombreada del reloj sale sobre el video, no sobre la guía
+    // Un corte breve no lo muestra
     @Test fun avisoSinInternet() {
         val ch = Api.Channel(5, "Cinco", "Nacionales", "https://example.com/5.m3u8", null)
         val ctx = ApplicationProvider.getApplicationContext<Context>()
@@ -416,9 +416,11 @@ class LiveActivityTest {
         val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
         loop.idleFor(java.time.Duration.ofSeconds(1))
         fun badge() = act.findViewById<android.view.View>(dev.tvchile.app.R.id.offlineBadge)
-        val shade = act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveClockShade)
-        org.junit.Assert.assertEquals("sin la esquina sombreada", android.view.View.VISIBLE, shade.visibility)
-        org.junit.Assert.assertNotNull(shade.background)
+        // El reloj de fábrica (1.9.355: «Cristal») con su tarjeta y el «a. m.» del mismo tamaño que la hora
+        val clock = act.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.liveClock)
+        org.junit.Assert.assertNotNull("el reloj sin su tarjeta", clock.background)
+        org.junit.Assert.assertTrue("el a. m. con otro tamaño", (clock.text as? android.text.Spanned)
+            ?.getSpans(0, clock.text.length, android.text.style.RelativeSizeSpan::class.java).isNullOrEmpty())
         try {
             // Corte breve (2 s): nada
             NetWatch.testOnline = false; OfflineBadge.recheck()
@@ -437,10 +439,6 @@ class LiveActivityTest {
             loop.idleFor(java.time.Duration.ofMillis(400))
             org.junit.Assert.assertEquals("no se fue al volver internet", android.view.View.GONE, badge()!!.visibility)
         } finally { NetWatch.testOnline = null; OfflineBadge.recheck() }
-        // Con la guía abierta, sin esquina sombreada
-        LiveActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(act, true)
-        loop.idleFor(java.time.Duration.ofMillis(300))
-        org.junit.Assert.assertEquals(android.view.View.GONE, shade.visibility)
         c.pause().stop().destroy(); loop.idle()
     }
 
@@ -450,6 +448,7 @@ class LiveActivityTest {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 5).putString("lastCh", Api.channelJson(ch)).commit()
         LiveClock.setOn(ctx, true); LiveClock.setSize(ctx, 4); LiveClock.setOpacity(ctx, 2); LiveClock.setShadow(ctx, 3)
+        LiveClock.setStyle(ctx, LiveClock.CLASSIC) // la sombra «Con fondo» es solo del clásico
         SinRed.aplicar()
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
         val clock = c.get().findViewById<android.widget.TextView>(dev.tvchile.app.R.id.liveClock)
@@ -463,6 +462,7 @@ class LiveActivityTest {
         c.pause().stop().restart().resume(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
         org.junit.Assert.assertEquals(android.view.View.GONE, clock.visibility)
         LiveClock.setOn(ctx, true); LiveClock.setSize(ctx, 1); LiveClock.setOpacity(ctx, 0); LiveClock.setShadow(ctx, 0)
+        LiveClock.setStyle(ctx, LiveClock.GLASS)
         c.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
     }
 
