@@ -20,7 +20,7 @@ object TvSidebar {
     enum class Section { HOME, SEARCH, LIVE, SETTINGS, NONE }
 
     private const val COLLAPSED = 72
-    private const val EXPANDED = 340 // 04-12 (rediseño): más ancho para que la sección activa y el nombre quepan sobre lo negro
+    private const val EXPANDED = 400 // 04-12 (rediseño): navbar abierta ancha (pedido del usuario; 460→400: «un poco menor»)
     private const val ACTIVE = 0xFF3AA9F2.toInt() // celeste de la referencia del usuario (04-12; antes el azul #1E88E5)
     private const val IDLE = 0xFFE0E3E8.toInt()
 
@@ -61,26 +61,45 @@ object TvSidebar {
         var activeRow: View? = null
         for (item in items) {
             val active = item.sec == section && section != Section.NONE
-            val row = LinearLayout(a).apply {
-                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                setPadding(a.dp(9), 0, a.dp(9), 0); isFocusable = true // 9 dp: el icono de 34 dp cabe entero en la columna cerrada (1.9.51); isClickable = true
-                contentDescription = item.label
-                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(52)).apply { bottomMargin = a.dp(24) } // más separados (1.9.57, pedido del usuario)
-            }
             val ic = ImageView(a).apply {
                 setImageResource(item.icon); setColorFilter(if (active) ACTIVE else IDLE)
                 layoutParams = LinearLayout.LayoutParams(a.dp(34), a.dp(34)) // más grandes (1.9.50, pedido del usuario)
             }
             val lbl = TextView(a).apply {
-                text = item.label; setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt()); textSize = 18f // activa en celeste (04-12)
-                setTypeface(typeface, Typeface.BOLD); visibility = View.GONE; setPadding(a.dp(18), 0, 0, 0)
+                text = item.label; setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt()); textSize = 20f // activa en celeste; letra un poco más grande (04-12, pedido del usuario)
+                setTypeface(typeface, Typeface.BOLD); visibility = View.GONE; alpha = 0f; setPadding(a.dp(16), 0, 0, 0)
             }
-            row.addView(ic); row.addView(lbl)
+            // 04-12 (pedido del usuario: «la píldora blanca queda fuera de la navbar»): el ícono y el nombre van en una
+            // «pastilla» del ancho justo del contenido (WRAP_CONTENT con relleno), así el fondo blanco del foco queda
+            // contenido y con margen negro alrededor. El foco la hace crecer y aparecer (fundido) para un efecto premium
+            val content = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(a.dp(15), a.dp(9), a.dp(24), a.dp(9)); addView(ic); addView(lbl)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            }
+            val pill = a.getDrawable(R.drawable.nv_btn_primary)!!.mutate() // fondo blanco de la pastilla (su alpha se anima)
+            val row = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true; clipChildren = false; contentDescription = item.label
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, a.dp(58)).apply { bottomMargin = a.dp(18) }
+                addView(content)
+            }
             row.setOnFocusChangeListener { _, has ->
-                // 04-12 (rediseño): el foco en una sección NO activa va en píldora blanca (se ve de lejos); el foco en la
-                // sección activa se queda celeste (como la referencia del usuario: al abrir, la activa en celeste sin píldora)
-                if (has && !active) { row.background = a.getDrawable(R.drawable.nv_btn_primary); ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt()) }
-                else { row.background = null; ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt()) }
+                // Enfocado: pastilla blanca con ícono y nombre en negro (se ve de lejos; pedido del usuario), que crece
+                // desde el ícono con un leve rebote y aparece con fundido. Sin foco: celeste si es la sección activa
+                content.animate().cancel(); content.pivotX = a.dp(26).toFloat()
+                if (has) {
+                    ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt())
+                    pill.alpha = 0; content.background = pill; content.scaleX = 0.93f; content.scaleY = 0.86f
+                    content.animate().scaleX(1f).scaleY(1f).setDuration(210)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(1.2f))
+                        .setUpdateListener { pill.alpha = (255 * minOf(1f, it.animatedFraction * 1.7f)).toInt() }.start()
+                } else {
+                    ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt())
+                    content.animate().scaleX(0.95f).scaleY(0.88f).setDuration(120)
+                        .setUpdateListener { pill.alpha = (255 * (1f - it.animatedFraction)).toInt() }
+                        .withEndAction { content.background = null; content.scaleX = 1f; content.scaleY = 1f }.start()
+                }
             }
             row.setOnClickListener { item.action() }
             row.tag = lbl
@@ -140,9 +159,25 @@ object TvSidebar {
         return false
     }
 
+    // 04-12 (pedido del usuario: «las animaciones de abrir, cerrar y moverse deben ser premium»): la navbar se abre y se
+    // cierra animando su ancho con una curva suave, y los nombres aparecen con un fundido deslizando desde la izquierda
+    private val widthAnim = java.util.WeakHashMap<LinearLayout, android.animation.ValueAnimator>()
     private fun expand(a: Activity, bar: LinearLayout, open: Boolean) {
-        bar.layoutParams = bar.layoutParams.apply { width = a.dp(if (open) EXPANDED else COLLAPSED) }
-        for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.visibility = if (open) View.VISIBLE else View.GONE
+        val to = a.dp(if (open) EXPANDED else COLLAPSED)
+        val from = bar.width.takeIf { it > 0 } ?: a.dp(if (open) COLLAPSED else EXPANDED)
+        if (open) for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.visibility = View.VISIBLE
+        widthAnim.remove(bar)?.cancel()
+        android.animation.ValueAnimator.ofInt(from, to).apply {
+            duration = if (open) 240L else 190L
+            interpolator = if (open) android.view.animation.DecelerateInterpolator(1.5f) else android.view.animation.AccelerateInterpolator(1.2f)
+            addUpdateListener { va -> bar.layoutParams = bar.layoutParams.apply { width = va.animatedValue as Int } }
+            widthAnim[bar] = this; start()
+        }
+        for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.let { lbl ->
+            lbl.animate().cancel()
+            if (open) { lbl.translationX = a.dp(-12).toFloat(); lbl.animate().alpha(1f).translationX(0f).setStartDelay(50).setDuration(240).start() }
+            else lbl.animate().alpha(0f).translationX(a.dp(-8).toFloat()).setDuration(120).withEndAction { lbl.visibility = View.GONE }.start()
+        }
     }
 
     // Sin animación al cambiar de sección (pedido del usuario): la pantalla nueva aparece al instante, como en Nuvio.
