@@ -125,12 +125,15 @@ async function translateBatch(c, items, context) {
   st.inTokens += r?.usage?.prompt_tokens || 0;
   st.outTokens += r?.usage?.completion_tokens || 0;
   const out = parseOut(r);
+  // Muestra de la última respuesta (para revisar en /v1/status si algo no calza)
+  st.lastRaw = JSON.stringify(r).slice(0, 600);
   if (!out) throw new Error('respuesta sin JSON');
   const res = {};
   items.forEach((it, i) => {
     const t = sane(it.src, out[`${it.kind}${i}`]);
     if (t) res[it.src] = t;
   });
+  st.lastBatch = { pedidos: items.length, claves: Object.keys(out).length, aceptadas: Object.keys(res).length };
   return res;
 }
 
