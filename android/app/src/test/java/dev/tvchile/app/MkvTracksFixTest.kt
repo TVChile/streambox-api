@@ -113,6 +113,47 @@ class MkvTracksFixTest {
         assertTrue(tracksEndAt(file) in 0..firstCluster(file).toLong())
     }
 
+    // 05-12 (Xiaomi TV: «Santa Cláusula» de Telegram nunca partía): el lector de MKV pide de a pocos bytes; lo guardado
+    // en memoria al abrir (comienzo / índice del final) sale de ahí, de a 64 KB, con los parches encima, sin pedirle nada
+    // a Telegram (aquí TDLib no está encendido: si el lector fuera a Telegram, fallaría)
+    @Test fun telegramLeeLoGuardadoEnMemoria() {
+        val file = res("pistas-al-final.mkv")
+        val patches = plan(file)!!
+        val f = Telegram.FileInfo(1, 1, listOf(Telegram.Part(7, file.size.toLong())), "video/x-matroska", "prueba.mkv")
+        f.fixTried = true; f.patches = patches; f.tail = file; f.tailAt = 0
+        var at = -1L
+        var input: DefaultExtractorInput? = null
+        val output = object : ExtractorOutput {
+            override fun track(id: Int, type: Int): TrackOutput = DiscardingTrackOutput()
+            override fun endTracks() { if (at < 0) at = input!!.position }
+            override fun seekMap(seekMap: SeekMap) {}
+        }
+        val ex = MatroskaExtractor(SubtitleParser.Factory.UNSUPPORTED, 0)
+        ex.init(output)
+        val holder = PositionHolder()
+        fun open(pos: Long): DefaultExtractorInput {
+            val ds = Telegram.DataSource(f)
+            val len = ds.open(DataSpec.Builder().setUri(Uri.parse("tg://1/1")).setPosition(pos).build())
+            return DefaultExtractorInput(ds, pos, pos + len)
+        }
+        input = open(0)
+        var ended = false
+        for (i in 0 until 100_000) {
+            when (ex.read(input!!, holder)) {
+                Extractor.RESULT_SEEK -> input = open(holder.position)
+                Extractor.RESULT_END_OF_INPUT -> { ended = true; break }
+            }
+        }
+        assertTrue(ended)
+        assertTrue("terminó en $at", at in 0..firstCluster(file).toLong())
+        // Y lo leído es lo mismo que el archivo con los parches
+        val ds = Telegram.DataSource(f)
+        ds.open(DataSpec.Builder().setUri(Uri.parse("tg://1/1")).setPosition(0).build())
+        val got = ByteArray(file.size); var p = 0
+        while (p < file.size) { val n = ds.read(got, p, minOf(3, file.size - p)); assertTrue(n > 0); p += n }
+        assertArrayEquals(file.copyOf().also { MkvTracksFix.apply(patches, 0, it, 0, it.size) }, got)
+    }
+
     @Test fun algoQueNoEsMkvNoSeToca() {
         val notMkv = ByteArray(5000) { (it % 7).toByte() }
         assertNull(MkvTracksFix.plan(notMkv, 5000) { _, _ -> null })

@@ -284,9 +284,9 @@ object Prep {
         if (stale(g)) { started.remove(item); return } // se abrió otra ficha: no se corre la carrera
         // Solo lo que se puede sacar sin cuenta y sin bajar video (nunca Nuve+ ni torrents). 1.9.203: videoapi.la sí
         val blocked = listOf("nuve", "peerflix", "lamovie", "tonplayer", "telegram")
-        // Mi fuente en Telegram (01-12): no se prepara otra fuente (va primero, REGLA 5); solo se enciende Telegram de
-        // fondo, así al tocar Reproducir ya está conectado
-        if (r.optJSONObject("telegram") != null) { Telegram.warm(ctx, req.getString("api"), req.optString("key")); started.remove(item); return }
+        // Mi fuente en Telegram (01-12): no se prepara otra fuente (va primero, REGLA 5). 05-12: además del encendido,
+        // se dejan listos el comienzo, el índice y los primeros MB del video (Telegram.prepare): parte al instante
+        r.optJSONObject("telegram")?.let { t -> Telegram.prepare(ctx, t, req.getString("api"), req.optString("key")); started.remove(item); return }
         if (blocked.any { r.optJSONObject(it) != null }) return
         val entries = ArrayList<JSONObject>()
         // videoapi.la elegida con enlaces atados: el teléfono la saca de su reproductor (como en la carrera)

@@ -1376,7 +1376,9 @@ class PlayerActivity : ComponentActivity() {
             // 1.9.249: RebufferLoadControl: tras trabarse junta lo normal (6 s) y, si se traba seguido, más (15 s → 30 s)
             .setLoadControl(RebufferLoadControl(50_000, 120_000,
                 if (l.hls && l.player != null) 3_000 /* 1.9.193: 3 s (antes 5): si se traba, salta al servidor más rápido */ else if (l.hls) 1_500 else if (torrent != null) 2_500 else 1_500, /* 1.9.189: HLS parte con 1,5 s (antes 2,5) */ if (l.hls && l.player != null) 6_000 else if (l.hls) 6_000 /* 1.9.193: tras trabarse espera 6 s (antes 12: «hay que esperar mucho»); si se repite baja la calidad o cambia de fuente */ else if (torrent != null) 10_000 else 5_000,
-                if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 32 * 1024 * 1024 else 48 * 1024 * 1024,
+                // 05-12: Telegram ya guarda en el disco lo que viene (TDLib baja varios minutos por delante), así que en
+                // memoria basta poco: 16 MB (menos RAM en TV box chinos; leer del disco es instantáneo)
+                if (l.telegram != null) 16 * 1024 * 1024 else if (dev.tvchile.app.tv.LiveLight.weakDevice(this)) 32 * 1024 * 1024 else 48 * 1024 * 1024,
                 // 1.9.202: se guardan los últimos 20 s ya vistos: atrasar 10 s es instantáneo (antes se volvía a bajar)
                 if (req.optBoolean("live")) 0 else BACK_MS.toInt()).also { loadCtl = it; applyRebufferGoal() })
             // Empieza en la mejor calidad (la estimación inicial es de 10 Mbps, no la baja por defecto) y, si
@@ -1412,8 +1414,18 @@ class PlayerActivity : ComponentActivity() {
                 override fun onRenderedFirstFrame() { tgFramed = true }
                 override fun onPlayerError(error: PlaybackException) { Telegram.note("error ${error.errorCodeName}: ${error.cause?.message?.take(80)}") }
             })
-            ui.postDelayed({
-                if (player === p && !tgFramed) {
+            // 05-12 (TV box lentos, internet lento): a los 20 s sin imagen se deja Telegram solo si está DETENIDO (nada
+            // leído en los últimos 8 s); si sigue avanzando se le da tiempo, revisando cada 5 s, hasta 60 s en total
+            val tgStart = android.os.SystemClock.elapsedRealtime()
+            lateinit var tgCheck: Runnable
+            tgCheck = Runnable {
+                if (player !== p || tgFramed) return@Runnable
+                val moving = System.currentTimeMillis() - Telegram.lastReadAt < 8_000
+                if (moving && android.os.SystemClock.elapsedRealtime() - tgStart < 60_000) {
+                    Telegram.note("sin imagen aún, pero sigue avanzando (${Telegram.readTotal / 1024} KB leídos): se espera")
+                    ui.postDelayed(tgCheck, 5_000); return@Runnable
+                }
+                run {
                     // Lo que sabe el reproductor: posición, cuánto cargó, si sigue cargando y qué pistas trae (formato y códec)
                     Telegram.playerInfo = runCatching {
                         val info = org.json.JSONObject().put("estado", p.playbackState).put("pos", p.currentPosition)
@@ -1426,12 +1438,13 @@ class PlayerActivity : ComponentActivity() {
                         }
                         info.put("pistas", tracks)
                     }.getOrNull()
-                    Telegram.report(this, "sin imagen a los 20 s (estado ${p.playbackState})", tf)
+                    Telegram.report(this, "sin imagen (${(android.os.SystemClock.elapsedRealtime() - tgStart) / 1000} s, estado ${p.playbackState})", tf)
                     // 04-12: además de avisar, se deja Telegram y se pasa a otra fuente (REGLA 6): el video ya no se
                     // queda congelado para siempre cuando Telegram no arranca (poco espacio, internet/servidor lento)
-                    videoNotShown(p, "Telegram sin imagen en 20 s")
+                    videoNotShown(p, if (moving) "Telegram sin imagen en 60 s" else "Telegram detenido sin imagen")
                 }
-            }, 20_000)
+            }
+            ui.postDelayed(tgCheck, 20_000)
         }
         // Protección (1.9.185): si con túnel el video suena pero no muestra imagen en 5 s, se sigue sin túnel
         if (dev.tvchile.app.tv.Tunnel.active(p)) p.addListener(object : Player.Listener {

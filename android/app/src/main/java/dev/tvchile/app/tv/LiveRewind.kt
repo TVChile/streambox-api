@@ -68,6 +68,18 @@ object LiveRewind {
         }
     }
 
+    /** 05-12 (Telegram en equipos con poco espacio): vacía lo guardado para retroceder (se vuelve a juntar solo al ver
+     *  En vivo). Si el guardado no se abrió en esta sesión, se borra su carpeta del disco. */
+    fun freeSpace(ctx: Context) {
+        val c = cache
+        if (c != null) { runCatching { c.keys.toList().forEach { k -> runCatching { c.removeResource(k) } } }; return }
+        synchronized(this) {
+            if (cache != null) return
+            val dir = File(ctx.applicationContext.cacheDir, "liverewind")
+            if (dir.exists()) runCatching { SimpleCache.delete(dir, StandaloneDatabaseProvider(ctx.applicationContext)) }
+        }
+    }
+
     // ---------- La lista con lo ya visto delante ----------
 
     /** Un trozo de la lista: su número (MEDIA-SEQUENCE), duración, dirección completa y sus etiquetas. */

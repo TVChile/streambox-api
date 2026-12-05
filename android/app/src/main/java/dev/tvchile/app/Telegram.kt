@@ -56,10 +56,21 @@ object Telegram {
     // de 5,8 GB): TDLib guarda TODO lo que baja, así que al avanzar llena el disco; Android le borra la caché y TDLib ya
     // no puede crear su carpeta temporal → la bajada se cuelga para siempre. Cuando queda poco espacio se borra lo ya
     // visto de la parte y se vuelve a bajar desde un poco antes de donde se lee (como el «diferido» de En vivo).
-    private const val LOW_FREE_BYTES = 500L * 1_000_000   // menos de ~500 MB libres: recuperar disco
     private const val RECLAIM_BACK = 4L * 1024 * 1024     // se dejan 4 MB atrás por si el reproductor retrocede un poco
-    private const val RECLAIM_STEP = 192L * 1024 * 1024   // no recuperar más seguido que cada 192 MB vistos
-    private const val AHEAD = 128L * 1024 * 1024          // cuánto se baja por delante de donde se ve (~2 min de video)
+    private const val RECLAIM_STEP = 64L * 1024 * 1024    // no recuperar más seguido que cada 64 MB vistos
+    private const val MB = 1024L * 1024
+    // 05-12 (pedido del usuario: «que Telegram funcione en TV box chinos: poco almacenamiento, poca CPU y RAM, internet
+    // muy lento»). Cuánto se baja por delante de donde se ve depende del espacio libre del equipo al abrir el video:
+    // un cuarto de lo libre (dejando 150 MB para el sistema), entre 16 MB y 512 MB. Con espacio, la ventana grande es
+    // la que salva al internet lento: mientras se ve (o en pausa) Telegram sigue bajando varios minutos por delante.
+    // Con poco espacio, ventana chica y se recupera disco antes de que se llene.
+    private const val AHEAD_MIN = 16L * MB
+    private const val AHEAD_MAX = 512L * MB
+    @Volatile private var AHEAD = 128L * MB
+    @Volatile private var lowFree = 500L * MB // con menos libre que esto se recupera disco (lo ya visto se borra)
+    // Si al abrir un video queda menos que esto libre, se vacían antes los otros guardados de la app (comienzos de
+    // películas y lo guardado de En vivo para retroceder), que se vuelven a armar solos después
+    private const val FREE_UP_BELOW = 1536L * MB
 
     class NotFound(msg: String) : Exception(msg)
 
@@ -73,6 +84,12 @@ object Telegram {
         // MKV con la lista de pistas al final (MkvTracksFix): lo que se muestra distinto al leer; se calcula una vez
         @Volatile var patches: List<MkvTracksFix.Patch> = emptyList()
         @Volatile var fixTried = false
+        // 05-12: el comienzo (64 KB) y el final con el índice (≤ 2 MB) se leen una vez al abrir y quedan en memoria: el
+        // reproductor los pide de nuevo (cabecera, índice al final) y salen al instante, sin ir al disco ni a Telegram,
+        // y sin cortar la bajada de la parte que se va a ver (antes, ir a leer el índice al final paraba la 1.ª parte)
+        @Volatile var head: ByteArray? = null
+        @Volatile var tail: ByteArray? = null
+        @Volatile var tailAt = -1L
     }
 
     @Volatile private var client: TdlClient? = null
@@ -98,6 +115,7 @@ object Telegram {
 
     /** Enciende TDLib y entra (si hace falta) de fondo; no espera. */
     fun warm(ctx: Context, apiBase: String, apiKey: String) {
+        idleJob?.cancel(); idleJob = null
         try { start(ctx, apiBase, apiKey) } catch (e: Throwable) { Log.w(TAG, "no se pudo encender: ${e.message}") }
     }
 
@@ -209,7 +227,11 @@ object Telegram {
 
     /** Ubica el video del mensaje ({ channel, chat, msg, msgs? } del play). Bloquea: llamar fuera del hilo principal. */
     fun open(ctx: Context, t: JSONObject, apiBase: String, apiKey: String): FileInfo {
+        idleJob?.cancel(); idleJob = null
         val c = awaitReady(ctx, apiBase, apiKey)
+        planSpace(ctx)
+        // Ya preparado al abrir la ficha (comienzo, índice y primeros MB bajados): se usa tal cual
+        preparedFor(t)?.let { f -> prepJob?.cancel(); prepJob = null; prepared = null; note("preparado al abrir la ficha"); return f }
         val channel = t.optString("channel").toLongOrNull() ?: throw NotFound("falta el canal")
         val msgs = t.optJSONArray("msgs")?.let { a -> (0 until a.length()).map { a.getLong(it) } } ?: listOf(t.optLong("msg"))
         return runBlocking(Dispatchers.IO) {
@@ -235,6 +257,47 @@ object Telegram {
                 FileInfo(chat, msgs[0], parts, mime, name)
             }
         }
+    }
+
+    // ---- Preparar al abrir la ficha (05-12, pedido del usuario: que Telegram parta rápido en TV box lentos) ----
+    // Al abrir la ficha de un título de Mi fuente en Telegram, de fondo: se enciende TDLib, se ubica el video, se lee el
+    // comienzo y el índice del final (quedan en memoria) y se bajan los primeros [PREP_BYTES] de la 1.ª parte. Al tocar
+    // Reproducir, el reproductor ya tiene todo lo del arranque: parte al instante aunque el internet o el equipo sean
+    // lentos. Solo uno preparado a la vez; si no se reproduce en 10 min, lo bajado se borra. Nunca mientras se ve un
+    // video de Telegram (no le quita internet a lo que se ve). Consumo: 0 a la API; ~16–18 MB de Telegram por ficha.
+    private const val PREP_BYTES = 16L * MB
+    @Volatile private var prepared: Pair<String, FileInfo>? = null
+    @Volatile private var prepJob: kotlinx.coroutines.Job? = null
+    private fun keyOf(t: JSONObject): String =
+        t.optString("channel") + ":" + (t.optJSONArray("msgs")?.toString() ?: t.optLong("msg").toString())
+    private fun preparedFor(t: JSONObject): FileInfo? = prepared?.takeIf { it.first == keyOf(t) }?.second
+
+    fun prepare(ctx: Context, t: JSONObject, apiBase: String, apiKey: String) {
+        idleJob?.cancel(); idleJob = null
+        // Se está viendo algo de Telegram (no lo preparado): solo conectar, para no quitarle internet a lo que se ve
+        val mine = prepared?.second?.parts?.map { it.fileId }.orEmpty()
+        if (current.any { it !in mine }) { warm(ctx, apiBase, apiKey); return }
+        val k = keyOf(t)
+        if (prepared?.first == k) return
+        dropPrepared()
+        prepJob = scope.launch {
+            try {
+                val f = open(ctx, t, apiBase, apiKey)
+                prepared = k to f
+                DataSource(f).warmStart()
+                kotlinx.coroutines.delay(10 * 60_000L)
+                if (prepared?.second === f) { Log.i(TAG, "preparado sin usar: se borra"); dropPrepared() }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Throwable) { Log.w(TAG, "no se pudo preparar: ${e.message}") }
+        }
+    }
+
+    private fun dropPrepared() {
+        val p = prepared ?: return
+        prepared = null
+        prepJob?.cancel(); prepJob = null
+        for (part in p.second.parts) drop(part.fileId)
+        scheduleIdleClose()
     }
 
     // ---- Reporte de un video de Telegram que no parte (02-12, el usuario: «Mi pobre angelito de Telegram no abre») ----
@@ -315,7 +378,7 @@ object Telegram {
     }
 
     /** Pide a Telegram que baje una ventana desde [offset] (por defecto [AHEAD] bytes). Si ya bajaba en otro punto, se mueve ahí. */
-    private fun download(fileId: Int, offset: Long, limit: Long = AHEAD) {
+    private fun download(fileId: Int, offset: Long, limit: Long = AHEAD, size: Long = 0) {
         val c = client ?: throw Exception("Telegram se cerró")
         // La carpeta de TDLib puede desaparecer si Android limpia la caché por falta de espacio: sin ella TDLib no puede
         // crear su carpeta temporal («Creation of directory …/tdfiles/temp/ failed») y la bajada se cuelga para siempre
@@ -331,7 +394,11 @@ object Telegram {
         // SOLO una ventana por delante (limit), no el archivo entero. Así en equipos con poco espacio el disco no se
         // llena, y en internet lento no se gasta bajando de más lo que quizá ni se llegue a ver. La ventana se desliza
         // hacia adelante a medida que se reproduce (TDLib conserva lo ya bajado: deslizar no re-baja nada).
-        runBlocking(Dispatchers.IO) { c.downloadFile(fileId, 32, offset, limit, false).ok() }.let { local[fileId] = it.local }
+        // 05-12 (reporte del Xiaomi TV con «Santa Cláusula»): con la ventana más allá del final de la parte (el índice del
+        // MKV está en los últimos 118 KB y se pedían 128 MB), TDLib bajaba lo que faltaba desde el COMIENZO de la parte
+        // (32 MB que nadie iba a leer, peleándole el internet lento al reproductor). La ventana termina en el final.
+        val lim = if (size > 0) maxOf(1L, minOf(limit, size - offset)) else limit
+        runBlocking(Dispatchers.IO) { c.downloadFile(fileId, 32, offset, lim, false).ok() }.let { local[fileId] = it.local }
     }
 
     /** Cuántos bytes seguidos hay ya bajados desde [offset]. */
@@ -340,22 +407,67 @@ object Telegram {
         return runBlocking(Dispatchers.IO) { c.getFileDownloadedPrefixSize(fileId, offset).ok().size }
     }
 
-    /** ¿Queda poco espacio libre en el disco del equipo? */
-    private fun lowSpace(): Boolean =
-        runCatching { app.cacheDir.usableSpace }.getOrDefault(Long.MAX_VALUE) < LOW_FREE_BYTES
+    /** ¿Queda poco espacio libre en el disco del equipo? (se mira como mucho cada 3 s: preguntarle al sistema en cada
+     *  lectura era caro en equipos lentos) */
+    @Volatile private var lowAt = 0L
+    @Volatile private var lowVal = false
+    private fun lowSpace(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - lowAt > 3000) { lowVal = runCatching { app.cacheDir.usableSpace }.getOrDefault(Long.MAX_VALUE) < lowFree; lowAt = now }
+        return lowVal
+    }
 
     /** Borra lo ya bajado de [fileId] y lo vuelve a pedir desde [fromOffset]: recupera el disco de lo ya visto. */
-    private fun reclaim(fileId: Int, fromOffset: Long) {
+    private fun reclaim(fileId: Int, fromOffset: Long, size: Long) {
         val c = client ?: return
         note("recupera disco: borra parte=$fileId, baja de nuevo desde=$fromOffset")
         runCatching { runBlocking(Dispatchers.IO) { c.deleteFile(fileId) } }
         local.remove(fileId)
-        download(fileId, fromOffset)
+        download(fileId, fromOffset, size = size)
+    }
+
+    /** Al abrir un video: con poco espacio se vacían antes los otros guardados de la app, y la ventana de bajada y el
+     *  punto en que se recupera disco se fijan según lo que quede libre. */
+    private fun planSpace(ctx: Context) {
+        val dir = ctx.applicationContext.cacheDir
+        var free = runCatching { dir.usableSpace }.getOrDefault(0L)
+        if (free < FREE_UP_BELOW) {
+            fun empty(c: androidx.media3.datasource.cache.Cache?) = runCatching { c?.keys?.toList()?.forEach { k -> runCatching { c.removeResource(k) } } }
+            empty(runCatching { VideoStart.cache(ctx) }.getOrNull())
+            runCatching { dev.tvchile.app.tv.LiveRewind.freeSpace(ctx) }
+            val after = runCatching { dir.usableSpace }.getOrDefault(free)
+            note("poco espacio: ${free / MB} MB libres → ${after / MB} MB tras vaciar lo guardado de la app")
+            free = after
+        }
+        AHEAD = ((free - 150 * MB) / 4).coerceIn(AHEAD_MIN, AHEAD_MAX)
+        lowFree = maxOf(2 * AHEAD, 150 * MB)
+        lowAt = 0L
+        note("libres ${free / MB} MB · ventana ${AHEAD / MB} MB")
+    }
+
+    // 05-12: en equipos con poca RAM, TDLib (~30–80 MB) se apaga 1 min después de dejar de usarlo (en los demás, a los
+    // 10 min); al próximo video vuelve a encender solo con la sesión guardada (~1–2 s, sin volver a entrar)
+    @Volatile private var idleJob: kotlinx.coroutines.Job? = null
+    private fun scheduleIdleClose() {
+        val c = client ?: return
+        val wait = if (runCatching { dev.tvchile.app.tv.LiveLight.weakDevice(app) }.getOrDefault(false)) 60_000L else 600_000L
+        idleJob?.cancel()
+        idleJob = scope.launch {
+            kotlinx.coroutines.delay(wait)
+            if (current.isEmpty() && client === c) {
+                Log.i(TAG, "sin uso: se apaga TDLib para liberar memoria")
+                ready = false
+                synchronized(this@Telegram) { if (client === c) client = null }
+                handled.clear(); approvedLink = null
+                runCatching { c.close() }
+            }
+        }
     }
 
     /** Al salir del reproductor (o pasar a otra fuente): se corta la bajada y se borra lo bajado (todas las partes). */
     fun release() {
-        if (current.isEmpty()) return
+        if (current.isEmpty()) { if (client != null) scheduleIdleClose(); return }
+        prepared = null; prepJob?.cancel(); prepJob = null // lo preparado se borra junto con lo demás
         val ids = current.toList()
         current.clear()
         val c = client ?: return
@@ -366,6 +478,7 @@ object Telegram {
                 local.remove(id)
             }
         }
+        scheduleIdleClose()
     }
 
     private fun drop(id: Int) {
@@ -387,6 +500,12 @@ object Telegram {
         private var part = -1 // parte que se está bajando/leyendo
         private var lastReclaim = 0L // posición en la que se recuperó disco por última vez
         private var windowFrom = -1L // desde dónde se le pidió a TDLib la ventana actual
+        // 05-12 (reporte del Xiaomi TV: «Santa Cláusula» de Telegram nunca arrancaba): el lector de MKV pide de a 1–8
+        // bytes al leer el índice del final (~118 KB) y cada pedido iba al disco y preguntaba el espacio libre: en ese TV
+        // leyó apenas 15–37 KB en 20 s y se daba por perdido. Ahora se lee del disco de a 64 KB y lo chico sale de memoria
+        private val buf = ByteArray(64 * 1024)
+        private var bufStart = 0L // posición (en el video entero) del primer byte de buf
+        private var bufLen = 0
         private val starts = LongArray(f.parts.size).also { var a = 0L; for (i in f.parts.indices) { it[i] = a; a += f.parts[i].size } }
 
         private fun partAt(p: Long): Int { var i = f.parts.size - 1; while (i > 0 && starts[i] > p) i--; return i }
@@ -398,7 +517,7 @@ object Telegram {
                 // Al pasar a la parte siguiente, la anterior se borra (equipos con poco espacio: cada parte pesa ~2 GB)
                 if (part >= 0 && i == part + 1) drop(f.parts[part].fileId)
                 part = i; avail = 0; lastReclaim = 0L; windowFrom = pos - starts[i]
-                try { download(f.parts[i].fileId, windowFrom) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
+                try { download(f.parts[i].fileId, windowFrom, size = f.parts[i].size) } catch (e: Exception) { throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED) }
             } else {
                 reclaimIfLow()
                 // Deslizar la ventana hacia adelante cuando ya se consumió la mitad: TDLib conserva lo ya bajado y solo
@@ -406,7 +525,7 @@ object Telegram {
                 val inPart = pos - starts[part]
                 if (windowFrom in 0 until inPart - AHEAD / 2) {
                     windowFrom = inPart
-                    runCatching { download(f.parts[part].fileId, inPart) }
+                    runCatching { download(f.parts[part].fileId, inPart, size = f.parts[part].size) }
                 }
             }
         }
@@ -420,9 +539,9 @@ object Telegram {
             if (inPart - lastReclaim < RECLAIM_STEP || !lowSpace()) return
             lastReclaim = inPart
             val from = maxOf(0L, inPart - RECLAIM_BACK)
-            reclaim(f.parts[part].fileId, from)
+            reclaim(f.parts[part].fileId, from, f.parts[part].size)
             windowFrom = from
-            raf?.close(); raf = null; rafPath = null // el archivo se borró y se vuelve a crear: reabrir
+            raf?.close(); raf = null; rafPath = null; bufLen = 0 // el archivo se borró y se vuelve a crear: reabrir
             avail = 0
         }
 
@@ -433,9 +552,14 @@ object Telegram {
             note("abrir pos=$pos largo=${dataSpec.length}")
             if (f.size > 0 && pos > f.size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
             remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else f.size - pos
-            avail = 0; part = -1
+            avail = 0; part = -1; bufLen = 0
             if (!f.fixTried) fixMkv()
-            if (remaining > 0) follow()
+            // El índice del final ya está en memoria: no se le pide nada a Telegram (así sigue bajando la parte que se va
+            // a ver). El comienzo sí arranca la bajada desde ahí (es lo que viene después)
+            if (remaining > 0) when (memAt(pos)) {
+                0 -> follow()
+                1 -> runCatching { follow() } // lo que sigue: si no se pudo pedir ahora, se pide al pasar al disco
+            }
             transferStarted(dataSpec)
             return remaining
         }
@@ -443,20 +567,58 @@ object Telegram {
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
             if (length == 0) return 0
             if (remaining <= 0) return C.RESULT_END_OF_INPUT
-            follow()
-            if (avail <= 0) waitData()
-            val p = f.parts[part]
-            val inPart = pos - starts[part]
-            val n = min(min(length.toLong(), remaining), min(avail, p.size - inPart)).toInt()
-            val file = fileAt(p.fileId) ?: throw DataSourceException(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
-            file.seek(inPart)
-            val got = file.read(buffer, offset, n)
-            if (got <= 0) { avail = 0; return 0 }
-            if (f.patches.isNotEmpty()) MkvTracksFix.apply(f.patches, pos, buffer, offset, got)
-            pos += got; remaining -= got; avail -= got
+            if ((pos < bufStart || pos >= bufStart + bufLen) && !fromMemory()) {
+                // Lo que hay en memoria ya se leyó: se trae el trozo siguiente del disco (lo ya bajado por TDLib)
+                follow()
+                if (avail <= 0) waitData()
+                val p = f.parts[part]
+                val inPart = pos - starts[part]
+                val n = min(min(buf.size.toLong(), remaining), min(avail, p.size - inPart)).toInt()
+                val file = fileAt(p.fileId) ?: throw DataSourceException(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND)
+                file.seek(inPart)
+                val got = file.read(buf, 0, n)
+                if (got <= 0) { avail = 0; bufLen = 0; return 0 }
+                if (f.patches.isNotEmpty()) MkvTracksFix.apply(f.patches, pos, buf, 0, got)
+                bufStart = pos; bufLen = got; avail -= got
+            }
+            val at = (pos - bufStart).toInt()
+            val got = min(min(length.toLong(), remaining), (bufLen - at).toLong()).toInt()
+            System.arraycopy(buf, at, buffer, offset, got)
+            pos += got; remaining -= got
             readPos = pos; readTotal += got; lastReadAt = System.currentTimeMillis()
             bytesTransferred(got)
             return got
+        }
+
+        /** Preparar: comienzo e índice a memoria y los primeros MB de la 1.ª parte bajados (sin esperar a que lleguen). */
+        fun warmStart() {
+            if (!f.fixTried) fixMkv()
+            val from = (f.head?.size ?: 0).toLong().coerceAtMost(f.parts[0].size)
+            download(f.parts[0].fileId, from, PREP_BYTES, f.parts[0].size)
+        }
+
+        /** ¿pos cae en lo guardado en memoria? 1 = comienzo, 2 = final (índice), 0 = no */
+        private fun memAt(p: Long): Int {
+            val h = f.head; val t = f.tail
+            if (h != null && p < h.size) return 1
+            if (t != null && f.tailAt >= 0 && p >= f.tailAt && p < f.tailAt + t.size) return 2
+            return 0
+        }
+
+        /** Llena buf con lo que está en memoria (comienzo o índice del final), si pos cae ahí. */
+        private fun fromMemory(): Boolean {
+            val which = memAt(pos)
+            if (which == 0) return false
+            val src = (if (which == 1) f.head else f.tail) ?: return false
+            val base = if (which == 1) 0L else f.tailAt
+            val at = (pos - base).toInt()
+            val n = min(min(buf.size.toLong(), remaining), (src.size - at).toLong()).toInt()
+            if (n <= 0) return false
+            System.arraycopy(src, at, buf, 0, n)
+            if (f.patches.isNotEmpty()) MkvTracksFix.apply(f.patches, pos, buf, 0, n)
+            bufStart = pos; bufLen = n
+            avail = 0 // lo seguido en el disco se vuelve a medir al pasar al disco
+            return true
         }
 
         // Espera hasta que haya algo bajado justo en pos (TDLib avisa cada avance de la bajada)
@@ -479,7 +641,7 @@ object Telegram {
                 // seguido quedó en 2 MB por 30 s); pedir de nuevo este punto lo pone primero
                 if (now - asked > 3000) {
                     windowFrom = inPart
-                    runCatching { download(id, inPart) }
+                    runCatching { download(id, inPart, size = f.parts[part].size) }
                     asked = now
                 }
                 synchronized(lock) { lock.wait(150) }
@@ -493,10 +655,12 @@ object Telegram {
             f.fixTried = true
             val patches = runCatching {
                 val head = readAbs(0, minOf(65_536L, f.size).toInt()) ?: return@runCatching null
+                f.head = head
                 // El final que se va a pedir (índice + lista de pistas) de UNA vez: queda bajado en TDLib y el reproductor
                 // lo lee al instante cuando va a buscar el índice
                 val tailAt = MkvTracksFix.tailStart(head)?.takeIf { f.size - it in 1..2_000_000 }
                 val tail = tailAt?.let { readAbs(it, (f.size - it).toInt()) }
+                if (tail != null && tailAt != null) { f.tailAt = tailAt; f.tail = tail }
                 MkvTracksFix.plan(head, f.size) { at, n ->
                     if (tail != null && tailAt != null && at >= tailAt && at + n <= f.size) tail.copyOfRange((at - tailAt).toInt(), (at - tailAt).toInt() + n)
                     else readAbs(at, n)
@@ -517,7 +681,7 @@ object Telegram {
                 val inPart = abs - starts[i]
                 val take = minOf((n - done).toLong(), p.size - inPart).toInt()
                 if (take <= 0) return null
-                download(p.fileId, inPart, maxOf(take.toLong(), 4L * 1024 * 1024)) // solo el trozo pedido (índice/cabecera MKV), no 128 MB
+                download(p.fileId, inPart, maxOf(take.toLong(), 4L * 1024 * 1024), p.size) // solo el trozo pedido (índice/cabecera MKV), no 128 MB
                 val until = System.currentTimeMillis() + DATA_WAIT_MS
                 while (prefix(p.fileId, inPart) < take) {
                     if (System.currentTimeMillis() > until) return null
