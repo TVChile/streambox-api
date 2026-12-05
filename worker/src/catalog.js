@@ -739,6 +739,7 @@ async function buildDetails(c, type, id) {
   const pick = await c.cache.get(`backpick:${type}:${id}`).catch(() => null);
   if (pick?.value) details.backPick = pick.value;
   details.lang = LANG_V;
+  details.real = 1; // 05-12: armada buscando lo latino real (tmdbFallback, tmdbSplitSeasons)
   // Lo pendiente que ya se tradujo antes se pone al tiro (1 lectura); lo que falta se traduce de fondo
   if (pending.length) {
     details.trPending = pending;
@@ -822,8 +823,9 @@ export function getDetails(c, type, id) {
     // las notas al volver a abrirla. Mismo costo que la renovación de siempre, una sola vez por serie
     const ep = d?.seasons?.[0]?.episodes?.[0];
     // 05-12: lo que quedó sin traducir (se acabó lo gratis del día, falló) se reintenta de fondo al volver a pedirla
-    if (d?.trPending?.length && d.lang === LANG_V && c.ctx?.waitUntil) c.ctx.waitUntil(translateDetails(c, type, id, `meta:es5:${type}:${id}`).catch(() => {}));
-    const old = (type === 'series' && ep && !('rating' in ep)) || (d && !isVideoapiId(id) && d.lang !== LANG_V);
+    if (d?.trPending?.length && d.lang === LANG_V && d.real && c.ctx?.waitUntil) c.ctx.waitUntil(translateDetails(c, type, id, `meta:es5:${type}:${id}`).catch(() => {}));
+    const old = (type === 'series' && ep && !('rating' in ep)) || (d && !isVideoapiId(id) && d.lang !== LANG_V) ||
+      (d?.trPending?.length && !d.real); // 05-12: con algo sin latino, se rearma una vez buscando lo real
     if (old && c.ctx?.waitUntil && !ratingBusy.has(id)) {
       ratingBusy.add(id);
       c.ctx.waitUntil(build().then(async (nd) => {
