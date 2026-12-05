@@ -393,6 +393,31 @@ async function tmdbFallback(c, type, meta) {
   return r;
 }
 
+// 05-12: nombre latino REAL de un título que TMDB no conoce: la etiqueta en español de Wikidata (primero la de
+// Latinoamérica, es-419), del elemento cuyo nombre en inglés es el de Cinemeta. Se guarda para siempre (kv `wdname:`,
+// también «no hay»): 1 subpetición a Wikidata una sola vez por título y 1 lectura al rearmar la ficha
+async function wikidataName(c, id, enName) {
+  if (!c.cfg.wikidataUrl || !/^tt\d+$/.test(id)) return null;
+  const key = `wdname:${id}`;
+  const saved = await c.cache.get(key).catch(() => null);
+  if (saved) return saved.value || null;
+  const q = `SELECT ?i ?es ?la ?en WHERE { ?i wdt:P345 "${id}". OPTIONAL{?i rdfs:label ?es FILTER(lang(?es)="es")} OPTIONAL{?i rdfs:label ?la FILTER(lang(?la)="es-419")} OPTIONAL{?i rdfs:label ?en FILTER(lang(?en)="en")} }`;
+  try {
+    const res = await fetch(`${c.cfg.wikidataUrl}?query=${encodeURIComponent(q)}`, {
+      headers: { Accept: 'application/sparql-results+json', 'User-Agent': 'StreamBoxSearchIndex/1.0 (nombre latino de una ficha)' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    const rows = ((await res.json())?.results?.bindings || []).map((b) => ({ es: b.la?.value || b.es?.value || '', en: b.en?.value || '' })).filter((r) => r.es);
+    const pick = rows.length === 1 ? rows[0] : rows.find((r) => normT(r.en) === normT(enName));
+    const name = pick?.es || '';
+    await c.cache.set(key, name, 100 * 365 * 24 * 3600 * 1000).catch(() => {});
+    return name || null;
+  } catch {
+    return null;
+  }
+}
+
 // 05-12: temporadas que TMDB tiene como OTRA serie («Monster»: cada temporada de IMDb es una serie aparte en TMDB, con
 // sus nombres y resúmenes latinos oficiales). Se ubica cada una por el número de TheTVDB de su primer capítulo
 // (Cinemeta lo trae): TMDB dice de qué serie y temporada es. La ubicación se guarda para siempre (kv `tmdbsplit:`) y
@@ -648,7 +673,15 @@ async function buildDetails(c, type, id) {
   // con su texto de origen (inglés si hay; si no, el de España) y translate.js lo traduce al latino de fondo
   const pending = [];
   const fromCine = extra?.description || src?.description || null;
-  if (!es && m.name) { pending.push(['title', m.name]); details.trTitle = true; }
+  if (!es && m.name) {
+    const real = await wikidataName(c, id, m.name);
+    if (real) {
+      details.title = real;
+      // A las filas también (1 escritura por clave primaria, solo si cambia)
+      if (c.ctx?.waitUntil) c.ctx.waitUntil(c.db.prepare('UPDATE titles SET title = ? WHERE type = ? AND id = ? AND title != ?').bind(real, type, id, real).run().catch(() => {}));
+    }
+    else { pending.push(['title', m.name]); details.trTitle = true; }
+  }
   if (details.overview && (!es?.overview || es._esOverview)) pending.push(['overview', fromCine || details.overview]);
   let tmdbRaw = null; // respuesta de TMDB de la ficha: de ahí salen las sugerencias (related.js)
   if (type === 'movie' && es?.id) {
