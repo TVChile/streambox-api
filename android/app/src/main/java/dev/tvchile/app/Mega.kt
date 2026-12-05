@@ -111,10 +111,15 @@ object Mega {
 
     // Saca el enlace en segundo plano (al abrir En vivo y cuando el canal de Mega queda marcado en la guía). Si ya hay
     // uno de hace menos de 2 min no hace nada; si es más viejo, saca uno nuevo (así al apretar OK está fresco).
+    // 05-12 (el usuario: «sigue habiendo mucho cuello de botella al inicio»): de fondo SOLO por el camino rápido (HTTP).
+    // Los reportes de trabas mostraban la ventana web escondida (respaldo) abriéndose sola ~1–7 s después de abrir la app:
+    // encender el motor de Chrome congela la pantalla 0,3–1,2 s en un celular (más en un TV box) y después la página
+    // entera de mega.cl corre de fondo hasta 35 s. La ventana queda solo para cuando de verdad se va a ver Mega
+    // (`resolve`), y ahí con la pantalla de carga delante
     fun prefetch(a: Activity, id: String) {
         val h = synchronized(this) { cache[id] }
         if (h != null && SystemClock.elapsedRealtime() - h.at < FRESH_MS) return
-        start(a, id)
+        startHttp(a, id)
     }
 
     // Último enlace entregado al reproductor por canal: si falla (fresh), no se vuelve a entregar ese
@@ -150,13 +155,15 @@ object Mega {
         if (age < FRESH_MS) { keep(id, old, age); return old }
         // Más viejo: se prueba (1 petición chica a la lista) A LA VEZ que se saca uno nuevo; gana el primero que
         // sirva. Si gana el viejo, el nuevo igual termina de fondo y queda listo por si el viejo vence a mitad.
-        val fresh0 = start(a, id)
+        // 05-12: el nuevo de fondo, solo por HTTP: si el viejo sirve, no se abre la ventana web por las dudas
+        val fresh0 = startHttp(a, id)
         val probe = scope.async(Dispatchers.IO) { if (probeOk(old)) old else null }
         while (true) {
             if (probe.isCompleted) probe.await()?.let { if (cached(id) == null) keep(id, it, age); return it }
             if (fresh0.isCompleted) {
                 fresh0.await()?.let { return it }
-                return probe.await()?.also { keep(id, it, age) } // el nuevo falló: queda el viejo si sirve
+                // el nuevo falló: queda el viejo si sirve; si tampoco, la ventana web
+                return probe.await()?.also { keep(id, it, age) } ?: startWeb(a, id).await()
             }
             delay(20)
         }
@@ -219,18 +226,37 @@ object Mega {
         }
     }
 
-    @Synchronized private fun start(a: Activity, id: String): Deferred<String?> {
+    // Para ver el canal: el camino rápido y, si falla, la ventana web (respaldo)
+    private fun start(a: Activity, id: String): Deferred<String?> {
+        val http = startHttp(a, id)
+        return scope.async { http.await() ?: startWeb(a, id).await() }
+    }
+
+    // 1) Camino rápido por HTTP (casi instantáneo, en otro hilo: no toca la pantalla)
+    @Synchronized private fun startHttp(a: Activity, id: String): Deferred<String?> {
         inflight[id]?.takeIf { it.isActive }?.let { return it }
         appCtx = a.applicationContext
         val d = scope.async {
-            // 1) Camino rápido por HTTP (casi instantáneo). 2) Si falla, la ventana web (respaldo)
             val u = withContext(Dispatchers.IO) { runCatching { resolveHttp(id) }.getOrNull() }
-                ?: runCatching { capture(a, id) }.getOrNull()
             if (u != null) { keep(id, u); persist(a, id, u) }
             synchronized(this@Mega) { inflight.remove(id) }
             u
         }
         inflight[id] = d
+        return d
+    }
+
+    // 2) Ventana web escondida (una a la vez por canal)
+    private val webInflight = HashMap<String, Deferred<String?>>()
+    @Synchronized private fun startWeb(a: Activity, id: String): Deferred<String?> {
+        webInflight[id]?.takeIf { it.isActive }?.let { return it }
+        val d = scope.async {
+            val u = runCatching { capture(a, id) }.getOrNull()
+            if (u != null) { keep(id, u); persist(a, id, u) }
+            synchronized(this@Mega) { webInflight.remove(id) }
+            u
+        }
+        webInflight[id] = d
         return d
     }
 
@@ -241,15 +267,24 @@ object Mega {
         // 1.º con la serverKey guardada (sin bajar la página); si no hay o la API la rechaza, una fresca de la página
         var token = savedKey(id)?.let { tokenFor(id, it) }
         if (token == null) {
-            val key = fetchServerKey(PAGES[id] ?: DEFAULT_PAGE)?.takeIf { it.isNotBlank() } ?: run { saveKey(id, null); return null }
+            val key = fetchServerKey(PAGES[id] ?: DEFAULT_PAGE)?.takeIf { it.isNotBlank() } ?: run { saveKey(id, null); httpFailed("llave"); return null }
             token = tokenFor(id, key)
             saveKey(id, if (token != null) key else null)
-            if (token == null) return null
+            if (token == null) { httpFailed("token"); return null }
         }
         // m3u8 maestro con el token (los mismos parámetros fijos que manda el reproductor de Mega). El CDN comprueba
         // el país aquí: desde Chile responde la lista; desde fuera, 403 GEO (ahí ExoPlayer falla y se avisa)
         return "https://mdstrm.com/live-stream-playlist/$id.m3u8?an=site-mega&at=web-app&av=v7.1.8" +
             "&ref=${enc("https://www.mega.cl/")}&without_cookies=false&dnt=true&access_token=${enc(token)}"
+    }
+
+    // 05-12: por qué falló el camino rápido (va al reporte de tiempos, una vez por apertura): si falla siempre, la app
+    // termina usando la ventana web, que es lo pesado
+    private val httpFailNoted = AtomicBoolean(false)
+    private fun httpFailed(paso: String) {
+        if (!httpFailNoted.compareAndSet(false, true)) return
+        val c = appCtx ?: return
+        runCatching { TimingReport.add(c, "mega-http", JSONObject().put("paso", paso)) }
     }
 
     // access_token de la API de mega.cl con esa serverKey, o null si la rechaza

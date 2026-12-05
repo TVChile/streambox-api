@@ -135,7 +135,7 @@ public final class Dav1dDecoder
         new Thread("ExoPlayer:Dav1dDecoder") {
           @Override
           public void run() {
-            dav1dSetLight(Libgav1VideoRenderer.light); // tvchile 1.9.263: equipos lentos
+            dav1dSetLight(Dav1dLight.light); // tvchile 1.9.263: equipos lentos
             // tvchile 1.9.264: prioridad alta de video para este hilo; los hilos de dav1d se crean desde aquí (en
             // dav1dInit) y la heredan: en un TV box lento ya no compiten de igual a igual con el resto del sistema
             try {

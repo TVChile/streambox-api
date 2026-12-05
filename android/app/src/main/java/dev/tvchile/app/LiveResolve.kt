@@ -69,9 +69,11 @@ object LiveResolve {
 
     // Si ya hay un m3u8 conocido (en memoria, en el equipo o el guardado en el servidor), no se saca nada por
     // adelantado: abrir la ventana escondida en cada arranque o al pasar por el canal hacía lenta la app
+    // 05-12: de fondo solo por el camino rápido (HTML): la ventana escondida congelaba la pantalla al volver a En vivo
+    // (reportes de trabas: 0,7 s en el TV box). Queda para cuando de verdad se va a ver el canal (`resolve`)
     fun prefetch(a: Activity, page: String) {
         if (cached(page) != null || diskGood(a, page) != null) return
-        start(a, page)
+        start(a, page, web = false)
     }
 
     // m3u8 que ya se sabe que sirve (el guardado en el servidor para todos): queda en memoria y en el equipo
@@ -95,16 +97,33 @@ object LiveResolve {
         return start(a, page).await()
     }
 
-    @Synchronized private fun start(a: Activity, page: String): Deferred<String?> {
+    private fun start(a: Activity, page: String, web: Boolean = true): Deferred<String?> {
+        val http = startHttp(a, page)
+        return if (!web) http else scope.async { http.await() ?: startWeb(a, page).await() }
+    }
+
+    @Synchronized private fun startHttp(a: Activity, page: String): Deferred<String?> {
         inflight[page]?.takeIf { it.isActive }?.let { return it }
         val d = scope.async {
             val u = withContext(Dispatchers.IO) { runCatching { fromHtml(page) }.getOrNull() }
-                ?: runCatching { capture(a, page) }.getOrNull()
             if (u != null) { keep(page, u); persist(a, page, u) }
             synchronized(this@LiveResolve) { inflight.remove(page) }
             u
         }
         inflight[page] = d
+        return d
+    }
+
+    private val webInflight = HashMap<String, Deferred<String?>>()
+    @Synchronized private fun startWeb(a: Activity, page: String): Deferred<String?> {
+        webInflight[page]?.takeIf { it.isActive }?.let { return it }
+        val d = scope.async {
+            val u = runCatching { capture(a, page) }.getOrNull()
+            if (u != null) { keep(page, u); persist(a, page, u) }
+            synchronized(this@LiveResolve) { webInflight.remove(page) }
+            u
+        }
+        webInflight[page] = d
         return d
     }
 

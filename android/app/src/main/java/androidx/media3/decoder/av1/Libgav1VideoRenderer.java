@@ -13,11 +13,7 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener;
  */
 @UnstableApi
 public final class Libgav1VideoRenderer extends Libdav1dVideoRenderer {
-  /**
-   * 1.9.263 (el usuario: «ahora sí reproduce Nuve+ pero se pega a full», SDMC DECO ENTEL): en equipos lentos se apagan
-   * los filtros caros de AV1 (CDEF y restauración). Lo fija App.onCreate.
-   */
-  public static volatile boolean light = false;
+  // El ajuste de equipos lentos está en Dav1dLight (05-12)
 
   public Libgav1VideoRenderer(
       long allowedJoiningTimeMs,

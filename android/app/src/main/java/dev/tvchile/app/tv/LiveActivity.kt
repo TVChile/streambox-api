@@ -183,7 +183,8 @@ class LiveActivity : FragmentActivity() {
         list.layoutManager = CenterLayoutManager(this)
         list.itemAnimator = null
         list.setHasFixedSize(true); list.setItemViewCacheSize(16) // (1.9.54; 16 desde la 1.9.169) filas listas para volver sin rearmarlas
-        val fromMenu = intent?.getBooleanExtra(TvSidebar.EXTRA_MENU, false) == true // attach la borra
+        val fromMenu = intent?.getBooleanExtra(TvSidebar.EXTRA_MENU, false) == true || intent?.getBooleanExtra(TvSidebar.EXTRA_VIA_MENU, false) == true // attach borra la 1.ª
+        intent?.removeExtra(TvSidebar.EXTRA_VIA_MENU)
         sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE) { focusSelected(0) } // OK en «En vivo»: el foco vuelve al canal marcado
         // Celular en modo TV (táctil): tocar el video abre la guía
         // Tocar el video (guía cerrada) muestra los canales recientes; tocar de nuevo los cierra

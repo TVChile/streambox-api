@@ -248,7 +248,7 @@ class PlayerActivity : ComponentActivity() {
                     .put("abi", android.os.Process.is64Bit().let { if (it) "64" else "32" } + " " + (android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: ""))
                     .put("nucleos", Runtime.getRuntime().availableProcessors())
                     .put("chip", (if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else android.os.Build.HARDWARE) ?: "")
-                    .put("liviano", androidx.media3.decoder.av1.Libgav1VideoRenderer.light))
+                    .put("liviano", androidx.media3.decoder.av1.Dav1dLight.light))
             }
         }
         window.decorView.postDelayed(decReport, 30_000)

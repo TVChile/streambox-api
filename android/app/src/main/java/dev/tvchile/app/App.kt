@@ -22,6 +22,7 @@ class App : Application() {
     override fun onCreate() {
         StartupReport.appStart = android.os.SystemClock.elapsedRealtime() // 22-11: medición del arranque
         super.onCreate()
+        Warmup.start() // 05-12: piezas grandes de En vivo cargadas en otro hilo mientras se arma la pantalla
         MainWatch.watch(this, "arranque", 15_000) // 04-12: qué traba el hilo de la pantalla al abrir (solo anota)
         // 04-12: ¿el proceso nació para abrir una pantalla (100) o por otra cosa (una actualización recién instalada)?
         runCatching { StartupReport.importance = android.app.ActivityManager.RunningAppProcessInfo().also { android.app.ActivityManager.getMyMemoryState(it) }.importance }
@@ -53,9 +54,11 @@ class App : Application() {
         // 4K eran ~130 MB; los logos de toda la guía caben de sobra en 24 MB (12 en equipos de poca RAM). Las imágenes
         // reusables (bitmap pool), como mucho 8 MB (4)
         val weak = dev.tvchile.app.tv.LiveLight.weakDevice(this)
-        if (weak) { dev.tvchile.app.tv.CatalogUi.BACK_W = 960; dev.tvchile.app.tv.CatalogUi.BACK_H = 540 } // 1.9.235
+        // 05-12: en un objeto chico (BackSize): tocar CatalogUi aquí cargaba toda esa clase y las corrutinas en el hilo de la
+        // pantalla al abrir (reportes de trabas: 0,77 s en el TV box)
+        if (weak) dev.tvchile.app.tv.BackSize.small() // 1.9.235
         // 1.9.263: AV1 por software más liviano en equipos de poca RAM o de 4 núcleos o menos (los TV box)
-        androidx.media3.decoder.av1.Libgav1VideoRenderer.light = weak || Runtime.getRuntime().availableProcessors() <= 4
+        androidx.media3.decoder.av1.Dav1dLight.light = weak || Runtime.getRuntime().availableProcessors() <= 4
         // 1.9.180 (pedido del usuario 17-11: «tiene que ser extremadamente lite»): 12 MB y 4 MB en todos los equipos (antes
         // 24 y 8; en poca RAM ya eran 12 y 4). Lo que no quepa se vuelve a leer del disco de Glide en milisegundos
         // 1.9.193: 16 MB (antes 12): los fondos ahora se leen a 1280x720 (~3,7 MB en vez de ~8), así caben varios y volver a

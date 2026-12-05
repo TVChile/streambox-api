@@ -136,16 +136,34 @@ object LiveImages {
     // Imágenes de la guía de la franja (TV; las del recuadro de arriba, EpgArt). Se llama al llegar la guía y cada minuto (cuando cambia
     // el programa); las ya pedidas no se repiten (Glide las tiene en disco).
     private val done = java.util.Collections.synchronizedSet(HashSet<String>())
-    fun preloadArt(c: Context, channels: List<Api.Channel>) {
-        val rm = Glide.with(c.applicationContext)
-        marksOf(c)
-        for (ch in channels) {
-            val u = artOf(ch) ?: continue
-            if (!done.add(u)) continue
-            val k = "a" + c.dp(196) + ":" + u
-            if (k in marked) continue // ya está en el disco (1.9.235)
-            // Solo al disco (son grandes: en memoria desplazarían a los logos); al mostrarlas salen del equipo, sin red
-            zapArt(rm, c, u).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).preload() // la del recuadro de arriba la tiene EpgArt (1.9.131)
+    // 05-12 (reportes de trabas al volver a En vivo: 0,6 s en el TV box): de a 6 canales por vuelta del hilo de la
+    // pantalla, no los ~86 de una. Mismas imágenes y misma receta; entre medio la pantalla sigue respondiendo
+    private val artQueue = ArrayDeque<Api.Channel>()
+    private var artCtx: Context? = null
+    private val artHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val artStep = object : Runnable {
+        override fun run() {
+            val c = artCtx ?: return
+            val rm = Glide.with(c.applicationContext)
+            var n = 0
+            while (n < 6) {
+                val ch = artQueue.removeFirstOrNull() ?: break
+                n++
+                val u = artOf(ch) ?: continue
+                if (!done.add(u)) continue
+                val k = "a" + c.dp(196) + ":" + u
+                if (k in marked) continue // ya está en el disco (1.9.235)
+                // Solo al disco (son grandes: en memoria desplazarían a los logos); al mostrarlas salen del equipo, sin red
+                zapArt(rm, c, u).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).preload() // la del recuadro de arriba la tiene EpgArt (1.9.131)
+            }
+            if (artQueue.isEmpty()) artCtx = null else artHandler.post(this)
         }
+    }
+
+    fun preloadArt(c: Context, channels: List<Api.Channel>) {
+        marksOf(c)
+        artCtx = c
+        artQueue.clear(); artQueue.addAll(channels)
+        artHandler.removeCallbacks(artStep); artHandler.post(artStep)
     }
 }

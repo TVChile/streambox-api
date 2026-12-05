@@ -69,13 +69,13 @@ object TvSidebar {
         val items = listOf(
             // 1.9.49 (pedido del usuario, con imagen de referencia): Búsqueda, En vivo, Catálogo (películas y series) y
             // Configuración, con sus iconos; En vivo es la sección que se abre siempre al entrar
-            Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section == Section.SEARCH) onHome?.invoke() else goSection(a, Intent(a, SearchActivity::class.java)) },
+            Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section == Section.SEARCH) onHome?.invoke() else goSection(a, Intent(a, SearchActivity::class.java), bar.hasFocus()) },
             // 02-12 (el usuario: «en En vivo con el menú abierto, OK en "En vivo" no cierra el menú»): OK en la sección en
             // la que ya se está cierra el menú y devuelve el foco a la pantalla (onHome); antes no hacía nada
-            Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section == Section.LIVE) onHome?.invoke() else goLive(a, menu = true) },
-            Item(R.drawable.ic_tv_catalog, "Catálogo", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goSection(a, catalogIntent(a)) },
+            Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section == Section.LIVE) onHome?.invoke() else goLive(a, menu = bar.hasFocus(), viaMenu = true) },
+            Item(R.drawable.ic_tv_catalog, "Catálogo", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goSection(a, catalogIntent(a), bar.hasFocus()) },
             // 1.9.182 (pedido del usuario): Configuración es una sección propia (antes, un cuadro de diálogo)
-            Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section == Section.SETTINGS) onHome?.invoke() else goSection(a, Intent(a, SettingsActivity::class.java)) },
+            Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section == Section.SETTINGS) onHome?.invoke() else goSection(a, Intent(a, SettingsActivity::class.java), bar.hasFocus()) },
         )
         // Ancho abierto según el nombre más largo, con la misma letra que los nombres (respeta «Tamaño de letra»)
         val measure = TextView(a).apply { textSize = 20f; setTypeface(typeface, Typeface.BOLD) }.paint
@@ -329,15 +329,21 @@ object TvSidebar {
     // En vivo siempre es la base (1.9.49): se vuelve a ella cerrando lo que haya encima
     private fun liveIntent(a: Activity) = Intent(a, LiveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
-    private fun goLive(a: Activity, menu: Boolean = false) {
-        a.startActivity(liveIntent(a).also { if (menu) it.putExtra(EXTRA_MENU, true) })
+    /** Se llegó a En vivo eligiéndolo en el menú (con o sin animación de cierre): si Android rearmó En vivo, abre con la guía. */
+    const val EXTRA_VIA_MENU = "viaMenu"
+
+    private fun goLive(a: Activity, menu: Boolean = false, viaMenu: Boolean = menu) {
+        a.startActivity(liveIntent(a).also { if (menu) it.putExtra(EXTRA_MENU, true); if (viaMenu) it.putExtra(EXTRA_VIA_MENU, true) })
         if (a !is LiveActivity) a.finish()
         noAnim(a)
     }
 
     // Búsqueda y Catálogo quedan siempre justo encima de En vivo (Atrás vuelve a En vivo, sin apilar pantallas)
-    private fun goSection(a: Activity, target: Intent) {
-        target.putExtra(EXTRA_MENU, true)
+    // 05-12 (el usuario: «la navbar se cierra siempre al cambiar de sección aunque no esté abierta»): la pantalla nueva
+    // llega con el menú abierto y lo cierra SOLO si el menú estaba abierto al elegir (con el control: el foco estaba en
+    // él). Tocando un ícono con el dedo el menú está cerrado: la pantalla nueva sale con el menú cerrado, sin animación
+    private fun goSection(a: Activity, target: Intent, menu: Boolean) {
+        if (menu) target.putExtra(EXTRA_MENU, true)
         if (a is LiveActivity) { a.startActivity(target); noAnim(a); return }
         a.startActivities(arrayOf(liveIntent(a), target))
         a.finish()

@@ -37,8 +37,8 @@ object CatalogUi {
     // Los fondos se leen a 1280x720 (el equipo los estira): ~3,7 MB cada uno en vez de ~8 MB a 1920x1080
     // 1.9.235 (TV box lentos): en equipos de poca memoria (LiveLight.weakDevice) a 960x540: ~2 MB y la mitad de trabajo
     // al leerlos y al hacer el fundido; detrás del degradado de la izquierda casi no se nota. Lo fija App.onCreate
-    @JvmStatic var BACK_W = 1280
-    @JvmStatic var BACK_H = 720
+    val BACK_W get() = BackSize.w
+    val BACK_H get() = BackSize.h
 
     // ---------- Fondo al instante (1.9.214, pedido del usuario: «que la imagen de background cargue al instante») ----
     // El último fondo que se vio en la portada del Catálogo queda a mano: al abrir esa ficha se pone en el mismo cuadro
@@ -84,7 +84,7 @@ object CatalogUi {
             listOfNotNull(d.logo, logoOf(d.id)).firstOrNull()?.let { u -> runCatching { Glide.with(app).downloadOnly().load(u).submit() } }
         }
     }
-    private val warmScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+    private val warmScope by lazy { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob()) }
 
     fun backdropOf(id: String): String? = if (isImdb(id)) "https://images.metahub.space/background/medium/$id/img" else null
 

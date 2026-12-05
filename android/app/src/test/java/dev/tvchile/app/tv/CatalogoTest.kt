@@ -204,6 +204,24 @@ class CatalogoTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 05-12 (el usuario: «la navbar se cierra siempre al cambiar de sección aunque no esté abierta»): tocando un ícono con
+    // el dedo (menú cerrado) la pantalla nueva no llega con el menú abierto; con el control (foco en el menú) sí
+    @Test fun tvMenuCerradoNoAnimaAlCambiarDeSeccion() {
+        val c = Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true))
+        val a = c.setup().get(); loop.idle()
+        val content = a.findViewById<android.view.ViewGroup>(android.R.id.content)
+        val bar = (0 until content.childCount).map { content.getChildAt(it) }.last { it.tag == FocusWall.TAG } as android.view.ViewGroup
+        val busqueda = (0 until bar.childCount).map { bar.getChildAt(it) }.first { it.contentDescription == "Búsqueda" }
+        fun llegadas(): List<Intent> { val l = ArrayList<Intent>(); while (true) l.add(org.robolectric.Shadows.shadowOf(a).nextStartedActivity ?: break); return l }
+        llegadas()
+        assertTrue(!bar.hasFocus())
+        busqueda.performClick()
+        val sinMenu = llegadas().firstOrNull { it.component?.className?.endsWith("SearchActivity") == true }
+        assertTrue("no abrió la búsqueda", sinMenu != null)
+        assertTrue("llegó con el menú abierto sin estar abierto", sinMenu!!.getBooleanExtra(TvSidebar.EXTRA_MENU, false).not())
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     @Test fun tvFichaSerie() = abrir(DetailActivity::class.java, ficha("series", "pp0903747"), control = true) { a ->
         assertEquals(View.VISIBLE, a.findViewById<View>(R.id.page2).visibility)
         // Abre en la temporada del episodio en que se quedó (T2, 13 episodios)
