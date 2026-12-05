@@ -16,7 +16,7 @@ class App : Application() {
     private companion object {
         // Los que se usan al abrir o al navegar (primero los de la pantalla de inicio)
         val PREFS = listOf("player", "tv", "live", "liveAlt", "srcmem", "plan", "lastgood", "net", "imgdisk", "logomirror",
-            "liveresolve", "mega", "edits", "search", "trackshow", "update", "netmirror", "nuvebad", "mylist", "backpick")
+            "liveresolve", "mega", "edits", "search", "trackshow", "update", "netmirror", "nuvebad", "mylist", "backpick", "liveproxy")
     }
 
     override fun onCreate() {
@@ -49,6 +49,7 @@ class App : Application() {
         // una TV box; así queda listo en paralelo para el primer pedido (video, imágenes y API usan el mismo cliente)
         Thread({ runCatching { Net.install(this) } }, "red-arranque").start()
         dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco
+        dev.tvchile.app.tv.LiveProxy.init(this) // 05-12: lista de proxies de respaldo para canales geo-bloqueados (DGO/dish)
         Updater.init(this) // actualizaciones solo a mano (1.9.180): cancela la revisión diaria de las versiones anteriores
         StartupReport.appStep("red-espejos")
         val mem = MemorySizeCalculator.Builder(this).setMemoryCacheScreens(4f).build()

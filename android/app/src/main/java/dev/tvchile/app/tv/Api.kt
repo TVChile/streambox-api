@@ -32,15 +32,25 @@ object Api {
         val backups: org.json.JSONArray? = null) {
         // El principal y sus respaldos, en orden: cada respaldo es el mismo canal con otro enlace, DRM y cabeceras
         fun variants(): List<Channel> {
-            val b = backups ?: return listOf(this)
-            val out = mutableListOf(this)
-            for (i in 0 until b.length()) {
-                val o = b.optJSONObject(i) ?: continue
-                val u = o.optString("url").trim()
-                if (u.isEmpty()) continue
-                // tvgId del respaldo (otra señal con otra programación, 09-11); sin él, la guía del canal
-                val tvg = o.optString("tvgId").trim().takeIf { it.isNotEmpty() } ?: tvgId
-                out += copy(url = u, drm = o.optJSONObject("drm"), headers = o.optJSONObject("headers"), resolved = null, resolvedAt = 0, tvgId = tvg)
+            val raw = mutableListOf(this)
+            backups?.let { b ->
+                for (i in 0 until b.length()) {
+                    val o = b.optJSONObject(i) ?: continue
+                    val u = o.optString("url").trim()
+                    if (u.isEmpty()) continue
+                    // tvgId del respaldo (otra señal con otra programación, 09-11); sin él, la guía del canal
+                    val tvg = o.optString("tvgId").trim().takeIf { it.isNotEmpty() } ?: tvgId
+                    raw += copy(url = u, drm = o.optJSONObject("drm"), headers = o.optJSONObject("headers"), resolved = null, resolvedAt = 0, tvgId = tvg)
+                }
+            }
+            // Proxies de respaldo para canales geo-bloqueados (DGO/dish, 05-12): cada URL se expande en una variante por
+            // proxy, así el sistema de respaldos prueba el 1.º y, si falla, sigue con el siguiente (LiveProxy). Un canal
+            // normal queda igual (la expansión devuelve su misma URL).
+            val out = mutableListOf<Channel>()
+            for (v in raw) {
+                val ex = LiveProxy.expand(v.url)
+                if (ex.size == 1 && ex[0] == v.url) out += v
+                else for (u in ex) out += v.copy(url = u, resolved = null, resolvedAt = 0)
             }
             return out
         }

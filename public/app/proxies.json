@@ -1,0 +1,9 @@
+{
+  "_nota": "Proxies de respaldo para canales geo-bloqueados (DGO/dish). La app prueba los proxies en orden: si uno falla, usa el siguiente. Para cambiar/agregar un proxy NO hace falta reimportar canales ni sacar APK: solo editar este archivo. Cada proxy debe terminar en / y reenviar la URL que se le pega detras (proxy + https://host/...). 'hosts' son los dominios geo-bloqueados a los que se les pone proxy.",
+  "proxies": [
+    "https://broad-pond-27fe.kartinadaren.workers.dev/"
+  ],
+  "hosts": [
+    "dish.akamaized.net"
+  ]
+}
