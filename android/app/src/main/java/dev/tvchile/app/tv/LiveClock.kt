@@ -40,11 +40,12 @@ object LiveClock {
     // que tengan a. m./p. m. chicos», «faltan estilos más premium»): eligió las demos A, C, G, I, J y K. En todos el
     // «a. m.» va del MISMO tamaño que la hora (no volver a achicarlo). Configuración → Reloj → Estilo
     // (`player`/`clockLook`; la clave vieja `clockStyle` ya no se usa). Lo normal es «Cristal».
-    // - Cristal: tarjeta oscura semitransparente con borde fino; hora blanca, «a. m.» gris claro.
+    // 1.9.356 (pedido del usuario: «sin dos colores»): la hora y el «a. m.» van siempre del MISMO color.
+    // - Cristal: tarjeta oscura semitransparente con borde fino.
     // - Píldora celeste: el degradado celeste → azul del ícono de la app, letra blanca.
     // - Contorno: cápsula con borde blanco y un fondo apenas oscuro.
     // - Píldora blanca: píldora blanca con letra negra.
-    // - Noche azul: píldora azul noche con borde celeste suave; «a. m.» celeste.
+    // - Noche azul: píldora azul noche con borde celeste suave.
     // - Isla con ícono: píldora negra con un círculo celeste con un reloj, como el aviso «Sin internet».
     // - Clásico: el de antes («8:26 a. m.» sin fondo; la opción «Sombra» solo vale para este).
     // La letra crece con «Tamaño» y todo se aclara con «Transparencia». 0 peticiones.
@@ -64,8 +65,6 @@ object LiveClock {
         val heavy = st != OUTLINE
         if (heavy) sb.setSpan(android.text.style.TypefaceSpan("sans-serif-medium"), 0, end, X)
         sb.append(' ').append(ampm)
-        val amColor = when (st) { GLASS -> 0xFFC8CCD4; WHITE -> 0xFF4A5260; NIGHT -> 0xFF8FD4FF; ISLAND -> 0xFFC2C6D0; else -> 0L }
-        if (amColor != 0L) sb.setSpan(android.text.style.ForegroundColorSpan(amColor.toInt()), end + 1, sb.length, X)
         if (heavy && st != GLASS) sb.setSpan(android.text.style.TypefaceSpan("sans-serif-medium"), end + 1, sb.length, X)
         return sb
     }
