@@ -772,7 +772,7 @@ async function buildDetails(c, type, id) {
   const pick = await c.cache.get(`backpick:${type}:${id}`).catch(() => null);
   if (pick?.value) details.backPick = pick.value;
   details.lang = LANG_V;
-  details.real = 1; // 05-12: armada buscando lo latino real (tmdbFallback, tmdbSplitSeasons)
+  details.real = REAL_V; // 05-12: armada buscando lo latino real (tmdbFallback, tmdbSplitSeasons, wikidataName)
   // Lo pendiente que ya se tradujo antes se pone al tiro (1 lectura); lo que falta se traduce de fondo
   if (pending.length) {
     details.trPending = pending;
@@ -783,6 +783,7 @@ async function buildDetails(c, type, id) {
 }
 // 01-12 (pedido del usuario: «todo en español por defecto»): versión de la ficha en español. Las fichas guardadas con una
 // versión anterior se rearman UNA vez de fondo al pedirlas (la app las ve en español al volver a abrirlas)
+const REAL_V = 2; // versión de la búsqueda de lo latino real (1: TMDB por moviedb_id/tvdb y temporadas aparte; 2: + Wikidata)
 const LANG_V = 4; // 3 (02-12): sin nombre, logo ni portada de España si allá se llama distinto; 4 (05-12): todo en latino (translate.js)
 
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
@@ -856,9 +857,9 @@ export function getDetails(c, type, id) {
     // las notas al volver a abrirla. Mismo costo que la renovación de siempre, una sola vez por serie
     const ep = d?.seasons?.[0]?.episodes?.[0];
     // 05-12: lo que quedó sin traducir (se acabó lo gratis del día, falló) se reintenta de fondo al volver a pedirla
-    if (d?.trPending?.length && d.lang === LANG_V && d.real && c.ctx?.waitUntil) c.ctx.waitUntil(translateDetails(c, type, id, `meta:es5:${type}:${id}`).catch(() => {}));
+    if (d?.trPending?.length && d.lang === LANG_V && d.real === REAL_V && c.ctx?.waitUntil) c.ctx.waitUntil(translateDetails(c, type, id, `meta:es5:${type}:${id}`).catch(() => {}));
     const old = (type === 'series' && ep && !('rating' in ep)) || (d && !isVideoapiId(id) && d.lang !== LANG_V) ||
-      (d && !d.real && (d.trPending?.length || d.lang === 4)); // 05-12: sin latino (o traducida hoy), se rearma una vez buscando lo real
+      (d && d.real !== REAL_V && (d.trPending?.length || d.lang === 4)); // 05-12: sin latino (o traducida hoy), se rearma una vez buscando lo real
     if (old && c.ctx?.waitUntil && !ratingBusy.has(id)) {
       ratingBusy.add(id);
       c.ctx.waitUntil(build().then(async (nd) => {
