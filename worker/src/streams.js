@@ -14,6 +14,7 @@ import { MOVIEDAYS_ID, moviedaysCandidates, moviedaysDevice } from './moviedays.
 import { MUBIPLEX_ID, mubiplexCandidates } from './mubiplex.js';
 import { FUEGOCINE_ID, fuegocineCandidates } from './fuegocine.js';
 import { ANIMEAV1_ID, animeav1Candidates } from './animeav1.js';
+import { VERCINE_ID, vercineCandidates } from './vercine.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
 import { NUVE_ID, nuveCandidate } from './nuve.js';
@@ -551,6 +552,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const fcPromise = round === 0 && !disabled?.has(FUEGOCINE_ID)
       ? (() => { const full = fuegocineCandidates(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1000))]); })()
       : null;
+    // VerCineCalidad (vercine.js, 05-12): UFOLoad, latino + inglés 1080p, películas y series. A la vez que lo demás;
+    // como mucho 1,5 s (lo que no alcance termina de fondo y queda guardado: la 2.ª vez es 1 subpetición)
+    const vcPromise = round === 0 && !disabled?.has(VERCINE_ID)
+      ? (() => { const full = vercineCandidates(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1500))]); })()
+      : null;
     // AnimeAV1 (animeav1.js, 02-12): anime en latino y japonés subtitulado. A la vez que lo demás; como mucho 1,5 s
     const avPromise = round === 0 && !disabled?.has(ANIMEAV1_ID)
       ? (() => { const full = animeav1Candidates(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1500))]); })()
@@ -593,13 +599,15 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const fcItems = fcPromise ? await timed('fuegocine', fcPromise) : [];
     await attachChecks(c, fcItems);
     await attachChecks(c, mbItems);
+    const vcItems = vcPromise ? await timed('vercine', vcPromise) : [];
+    await attachChecks(c, vcItems);
     const avItems = avPromise ? await timed('animeav1', avPromise) : [];
     await attachChecks(c, avItems);
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
     const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
     const ccItems = ccPromise ? await timed('cinecalidad', ccPromise) : [];
     const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id));
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...fcItems, ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...fcItems, ...vcItems, ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)

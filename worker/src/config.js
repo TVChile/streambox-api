@@ -141,6 +141,11 @@ export function getConfig(env) {
     moviedaysEnabled: on('moviedays', 'MOVIEDAYS_ENABLED'),
     mubiplexEnabled: on('mubiplex', 'MUBIPLEX_ENABLED'),
     fuegocineEnabled: on('fuegocine', 'FUEGOCINE_ENABLED'),
+    // VerCineCalidad (vercine.js, 05-12): UFOLoad, latino + inglés 1080p. Se apaga con «vercine» en FUENTES_APAGADAS
+    vercineEnabled: on('vercine', 'VERCINE_ENABLED'),
+    vercineUrl: String(env.VERCINE_URL || 'https://www.vercinecalidad.one').replace(/\/$/, ''),
+    // Índice nombre + año → página del sitio, en Pages (scripts/vercine-index.mjs)
+    vercineIndexUrl: String(env.VERCINE_INDEX_URL || 'https://tvchile.pages.dev/vercine').replace(/\/$/, ''),
     // AnimeAV1 (animeav1.js, 02-12): anime en latino y japonés subtitulado. "0" la apaga
     animeav1Enabled: on('animeav1', 'ANIMEAV1_ENABLED'),
     // Índice IMDb → AnimeAV1 en Pages (scripts/anime-index.mjs)

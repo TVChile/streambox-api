@@ -24,6 +24,7 @@ import { moviedaysAdmin, moviedaysStatus } from './moviedays.js';
 import { mubiplexStatus } from './mubiplex.js';
 import { fuegocineStatus, fuegocineStep, fuegocineDue } from './fuegocine.js';
 import { animeav1Status, animeav1Step, animeav1Due, animeav1Probe } from './animeav1.js';
+import { vercineStatus } from './vercine.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
@@ -232,6 +233,7 @@ async function route(req, c) {
     if (c.cfg.mubiplexEnabled) sources.push({ ...mubiplexStatus(c), savedLinks: 0 });
     if (c.cfg.fuegocineEnabled) sources.push({ ...(await fuegocineStatus(c)), savedLinks: 0 });
     if (c.cfg.animeav1Enabled) sources.push({ ...(await animeav1Status(c)), savedLinks: 0 });
+    if (c.cfg.vercineEnabled) sources.push({ ...vercineStatus(c), savedLinks: 0 });
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
     if (mine) sources.unshift({ ...mine, savedLinks: 0 });
