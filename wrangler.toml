@@ -21,6 +21,11 @@ database_name = "streambox"
 database_id = "1bba08f6-1b44-4eb9-99a7-14a8b42dc680"
 migrations_dir = "migrations"
 
+# Workers AI (05-12, translate.js): pasa al español latino lo que TMDB no tiene en latino (sinopsis, capítulos…).
+# Gratis hasta 10.000 neuronas al día; cada traducción se guarda para siempre
+[ai]
+binding = "AI"
+
 # Cada 5 min: índice por partes, buscador, descubrimiento y cosecha de enlaces fijos (estos dos se turnan).
 # Si no hay nada pendiente, cada vuelta termina tras una lectura. 288 invocaciones al día.
 [triggers]

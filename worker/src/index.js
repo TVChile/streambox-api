@@ -1,4 +1,5 @@
 import { getConfig } from './config.js';
+import { translateStatus } from './translate.js';
 import { createCache, etagOf, sameEtag } from './cache.js';
 import { getPools } from './accounts.js';
 import { arrangeDay, chileDay, dailyRows, isThemeCatalog, themeCatalogPage } from './daily.js';
@@ -241,7 +242,7 @@ async function route(req, c) {
     sources.push({ ...videoapiStatus(c), savedLinks: 0 });
     // Catálogo de Nuve+ guardado en D1 (nuvecat.js): cuánto lleva bajado
     const nuveCatalog = c.cfg.nuveCatalog ? await nuveCatalogStatus(c).catch(() => null) : null;
-    return json({ ok: true, index, nuveCatalog, fuentesSalud: await healthStatus(c).catch(() => ({})), sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
+    return json({ ok: true, index, nuveCatalog, traduccion: translateStatus(), fuentesSalud: await healthStatus(c).catch(() => ({})), sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
 
   // Mi fuente (mifuente.js): la página /mifuente administra los buckets propios. POST con cuerpo text/plain (sin

@@ -116,6 +116,8 @@ export async function editOf(c, type, id) {
 /** La ficha con los cambios encima (copia: la original vive en la caché). */
 export async function withEdit(c, d) {
   if (!d) return d;
+  // 05-12: lo pendiente de traducir (translate.js) no viaja a la app (son los textos de origen)
+  if (d.trPending || d.trTitle) { d = { ...d }; delete d.trPending; delete d.trTitle; }
   const e = await editOf(c, d.type, d.id);
   if (!e) return d;
   const out = { ...d, edited: true };

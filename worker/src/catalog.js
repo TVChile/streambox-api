@@ -5,6 +5,7 @@ import { computeRelated, refreshRelated, savedRelated } from './related.js';
 import { cleanTitle } from './text.js';
 import { isTrusted, TRUSTED, trust } from './verify.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
+import { latinGenres, savedTranslations, translateDetails } from './translate.js';
 
 const PAGE_SIZE = 100; // tamaño de página de los addons
 
@@ -365,7 +366,7 @@ async function tmdbFind(c, type, id) {
   if (r && c.cfg.tmdbLang !== 'es-ES' && (!r.overview || untranslated(r))) {
     const s = await find('es-ES');
     if (s) {
-      if (!r.overview) r.overview = s.overview || '';
+      if (!r.overview && s.overview) { r.overview = s.overview; r._esOverview = true; } // de España: se pasa al latino (translate.js)
       // 02-12 (el usuario con foto: «tiene que decir Moana, no Vaiana»): el NOMBRE de España nunca se usa. Que el
       // latino sea igual al original casi siempre es porque en Latinoamérica se dejó así (Moana, Coco…)
     }
@@ -488,9 +489,10 @@ async function tmdbSeries(c, tvId, seasons, latinName) {
       for (const e of es?.[`season/${n}`]?.episodes || []) {
         const k = `${n}:${e.episode_number}`;
         const cur = eps.get(k);
-        if (!cur) { eps.set(k, e); continue; }
-        if ((!cur.name || GENERIC_EPISODE.test(cur.name)) && e.name && !GENERIC_EPISODE.test(e.name)) cur.name = e.name;
-        if (!cur.overview && e.overview) cur.overview = e.overview;
+        // 05-12: lo de España queda marcado (_esName/_esOv): se pasa al latino con translate.js (pedido: «no España»)
+        if (!cur) { eps.set(k, { ...e, _esName: true, _esOv: true }); continue; }
+        if ((!cur.name || GENERIC_EPISODE.test(cur.name)) && e.name && !GENERIC_EPISODE.test(e.name)) { cur.name = e.name; cur._esName = true; }
+        if (!cur.overview && e.overview) { cur.overview = e.overview; cur._esOv = true; }
       }
     }
   }
@@ -580,7 +582,7 @@ async function buildDetails(c, type, id) {
     backdropRaw: m.background || null,
     logo: extra?.logo || null,
     overview: es?.overview || extra?.description || src?.description || null,
-    genres: esGenres.length ? esGenres : extra?.genres || extra?.genre || [],
+    genres: esGenres.length ? esGenres : latinGenres(extra?.genres || extra?.genre || []),
     rating: extra?.imdbRating ? Number(extra.imdbRating) : null,
     runtime: extra?.runtime || null,
     // 02-12: Cinemeta trae algunos nombres con códigos HTML («Laga&apos;aia»)
@@ -588,6 +590,12 @@ async function buildDetails(c, type, id) {
     directors: (extra?.director || []).map(unEntity),
     trailer: extra?.trailers?.[0]?.source ? `https://www.youtube.com/watch?v=${extra.trailers[0].source}` : null,
   };
+  // 05-12 (pedido del usuario: «siempre en español latino, no España… todo»): lo que no está en latino queda pendiente
+  // con su texto de origen (inglés si hay; si no, el de España) y translate.js lo traduce al latino de fondo
+  const pending = [];
+  const fromCine = extra?.description || src?.description || null;
+  if (!es && m.name) { pending.push(['title', m.name]); details.trTitle = true; }
+  if (details.overview && (!es?.overview || es._esOverview)) pending.push(['overview', fromCine || details.overview]);
   let tmdbRaw = null; // respuesta de TMDB de la ficha: de ahí salen las sugerencias (related.js)
   if (type === 'movie' && es?.id) {
     const more = await tmdbMovieExtras(c, es.id, details.title);
@@ -620,13 +628,20 @@ async function buildDetails(c, type, id) {
       const key = `${v.season}:${v.episode}`;
       const e = info.get(key) || {};
       const t = latin.get(key) || {};
-      const name = [t.name, v.title || v.name, e.name || e.title].find((x) => x && !GENERIC_EPISODE.test(x));
+      const okName = (x) => x && !GENERIC_EPISODE.test(x);
+      const latinEp = okName(t.name) && !t._esName ? t.name : null;
+      const enName = [v.title || v.name, e.name || e.title].find(okName) || null;
+      const name = latinEp || (okName(t.name) ? t.name : null) || enName;
+      const latinOv = t.overview && !t._esOv ? t.overview : null;
+      const enOv = e.overview || e.description || null;
+      if (!latinEp && name) pending.push([`e:${v.season}:${v.episode}:t`, enName || name]);
+      if (!latinOv && (t.overview || enOv)) pending.push([`e:${v.season}:${v.episode}:o`, enOv || t.overview]);
       if (!seasons.has(v.season)) seasons.set(v.season, []);
       seasons.get(v.season).push({
         season: v.season,
         episode: v.episode,
         title: name || `Episodio ${v.episode}`,
-        overview: t.overview || e.overview || e.description || null,
+        overview: latinOv || t.overview || enOv || null,
         thumbnail: e.thumbnail || v.thumbnail || (t.still_path ? `https://image.tmdb.org/t/p/w300${t.still_path}` : null),
         released: e.released || v.released || null,
         // 26-11 (pedido del usuario): nota de IMDb del capítulo, la trae Cinemeta en la misma respuesta (0 subpeticiones)
@@ -662,11 +677,17 @@ async function buildDetails(c, type, id) {
   const pick = await c.cache.get(`backpick:${type}:${id}`).catch(() => null);
   if (pick?.value) details.backPick = pick.value;
   details.lang = LANG_V;
+  // Lo pendiente que ya se tradujo antes se pone al tiro (1 lectura); lo que falta se traduce de fondo
+  if (pending.length) {
+    details.trPending = pending;
+    await savedTranslations(c, type, id, details);
+    if (details.trPending?.length && c.ctx?.waitUntil) c.ctx.waitUntil(translateDetails(c, type, id, `meta:es5:${type}:${id}`).catch(() => {}));
+  }
   return details;
 }
 // 01-12 (pedido del usuario: «todo en español por defecto»): versión de la ficha en español. Las fichas guardadas con una
 // versión anterior se rearman UNA vez de fondo al pedirlas (la app las ve en español al volver a abrirlas)
-const LANG_V = 3; // 3 (02-12): sin nombre, logo ni portada de España si allá se llama distinto
+const LANG_V = 4; // 3 (02-12): sin nombre, logo ni portada de España si allá se llama distinto; 4 (05-12): todo en latino (translate.js)
 
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
 
@@ -738,6 +759,8 @@ export function getDetails(c, type, id) {
     // de IMDb por capítulo se rearma UNA vez de fondo, sin esperar a que le toque renovarse (hasta 6 h). La app ve
     // las notas al volver a abrirla. Mismo costo que la renovación de siempre, una sola vez por serie
     const ep = d?.seasons?.[0]?.episodes?.[0];
+    // 05-12: lo que quedó sin traducir (se acabó lo gratis del día, falló) se reintenta de fondo al volver a pedirla
+    if (d?.trPending?.length && d.lang === LANG_V && c.ctx?.waitUntil) c.ctx.waitUntil(translateDetails(c, type, id, `meta:es5:${type}:${id}`).catch(() => {}));
     const old = (type === 'series' && ep && !('rating' in ep)) || (d && !isVideoapiId(id) && d.lang !== LANG_V);
     if (old && c.ctx?.waitUntil && !ratingBusy.has(id)) {
       ratingBusy.add(id);
