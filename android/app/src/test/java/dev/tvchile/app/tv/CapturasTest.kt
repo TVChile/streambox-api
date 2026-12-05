@@ -178,6 +178,24 @@ class CapturasTest {
         ctx.getSharedPreferences("mylist", Context.MODE_PRIVATE).edit().clear().commit()
     }
 
+    // 05-12 (pedido del usuario, demo «E»): mientras carga, el logo tenue se llena de blanco de izquierda a derecha
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorCargando() {
+        val hang = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1")) // el video no llega nunca
+        Thread { try { while (true) { val s = hang.accept(); Thread { try { s.getInputStream().read(ByteArray(4096)); Thread.sleep(60_000) } catch (_: Exception) {} }.start() } } catch (_: Exception) {} }.start()
+        try {
+            val req = JSONObject().put("directUrl", "http://127.0.0.1:${hang.localPort}/v.m3u8").put("title", "Breaking Bad")
+                .put("backdrop", "https://images.metahub.space/background/medium/tt0903747/img").put("logo", "https://images.metahub.space/logo/medium/tt0903747/img")
+            val intent = Intent(ctx, dev.tvchile.app.PlayerActivity::class.java).putExtra(dev.tvchile.app.PlayerActivity.EXTRA_REQUEST, req.toString())
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+            val a = Robolectric.buildActivity(dev.tvchile.app.PlayerActivity::class.java, intent).setup().get(); actual = a
+            esperar(4)
+            dev.tvchile.app.PlayerActivity::class.java.getDeclaredMethod("setFill", Float::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, 0.64f)
+            esperar(2)
+            guardar(a, "tv-reproductor-cargando")
+        } finally { hang.close() }
+    }
+
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvReproductorPausa() = capturaPausa("tv-reproductor-pausa")
 

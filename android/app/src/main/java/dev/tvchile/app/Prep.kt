@@ -113,6 +113,37 @@ object Prep {
 
     fun forget(ctx: Context, item: String) { goodPrefs(ctx).edit().remove(item).apply() }
 
+    // ---------- Mi fuente en Telegram: dónde está el video (05-12, pedido del usuario: «sigue buscando cómo hacer que
+    // reproduzca lo más rápido posible») ----------
+    // Los reportes: Mi fuente en Telegram siempre pasaba por la API al tocar Reproducir (1,2–3,6 s) aunque lo que entrega
+    // (canal y mensajes del video) no cambia. Se guarda al preparar la ficha o al verse, y la próxima vez el reproductor (y
+    // la preparación de la ficha) van DIRECTO a Telegram, sin la API. Si el video ya no está, falla y se pregunta a la API
+    // como siempre. 12 h (por si se cambia el video asignado en /mifuente), hasta 60 títulos. 0 peticiones (menos: 1 play
+    // menos a la API por vez)
+    private const val TG_MS = 12 * 3600_000L
+    private fun tgPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("tgwhere", Context.MODE_PRIVATE)
+
+    fun rememberTelegram(ctx: Context, item: String, t: JSONObject, source: String?, sourceId: String?) {
+        if (item.isEmpty()) return
+        val p = tgPrefs(ctx)
+        val e = p.edit().putString(item, JSONObject().put("t", System.currentTimeMillis()).put("tg", t)
+            .put("src", source ?: "").put("sid", sourceId ?: "").toString())
+        val all = p.all
+        if (all.size >= PLAN_MAX) all.entries.sortedBy { (it.value as? String)?.let { v -> runCatching { JSONObject(v).optLong("t") }.getOrNull() } ?: 0L }
+            .take(all.size - PLAN_MAX + 1).forEach { e.remove(it.key) }
+        e.apply()
+    }
+
+    /** Los datos de Telegram guardados de este título/episodio (canal y mensajes), con la fuente; null si no hay o vencieron. */
+    fun telegramFor(ctx: Context, item: String): Triple<JSONObject, String?, String?>? {
+        val j = tgPrefs(ctx).getString(item, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
+        if (System.currentTimeMillis() - j.optLong("t") !in 0..TG_MS) { forgetTelegram(ctx, item); return null }
+        val t = j.optJSONObject("tg") ?: return null
+        return Triple(t, j.optString("src").ifEmpty { null }, j.optString("sid").ifEmpty { null })
+    }
+
+    fun forgetTelegram(ctx: Context, item: String) { tgPrefs(ctx).edit().remove(item).apply() }
+
     // ---------- Plan de cada título (1.9.190, pedido del usuario 17-11: «sigue siendo insuficiente, optimiza al máximo»)
     // La API tardaba de 1 a 14 s en cada play (medido desde la sesión). Pero lo que entrega casi no cambia: qué fuentes
     // lo tienen y los datos para sacarlo desde el teléfono (NetMirror, GnulaHD, VidRift) o sus enlaces directos. Ese
@@ -258,6 +289,8 @@ object Prep {
 
     private fun run(ctx: Context, req: JSONObject, item: String, g: Int = gen.get()) {
         val since = System.currentTimeMillis()
+        // 05-12: Mi fuente en Telegram ya ubicada: se prepara directo (sin la API)
+        telegramFor(ctx, item)?.let { (t, _, _) -> Telegram.prepare(ctx, t, req.getString("api"), req.optString("key")); started.remove(item); return }
         // 1.9.190: con plan guardado, la carrera parte ya, sin preguntar a la API
         fromPlan(ctx, item, req.optString("path"))?.let { win ->
             keepReady(ctx, item, win, since)
@@ -286,7 +319,10 @@ object Prep {
         val blocked = listOf("nuve", "peerflix", "lamovie", "tonplayer", "telegram")
         // Mi fuente en Telegram (01-12): no se prepara otra fuente (va primero, REGLA 5). 05-12: además del encendido,
         // se dejan listos el comienzo, el índice y los primeros MB del video (Telegram.prepare): parte al instante
-        r.optJSONObject("telegram")?.let { t -> Telegram.prepare(ctx, t, req.getString("api"), req.optString("key")); started.remove(item); return }
+        r.optJSONObject("telegram")?.let { t ->
+            rememberTelegram(ctx, item, t, r.optString("source").ifEmpty { null }, r.optString("sourceId").ifEmpty { null })
+            Telegram.prepare(ctx, t, req.getString("api"), req.optString("key")); started.remove(item); return
+        }
         if (blocked.any { r.optJSONObject(it) != null }) return
         val entries = ArrayList<JSONObject>()
         // videoapi.la elegida con enlaces atados: el teléfono la saca de su reproductor (como en la carrera)

@@ -140,7 +140,6 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var bufLogoBack: ImageView
     private var logoReady = false // hay logo: la carga lo muestra (si no, el círculo)
     private var loaded = false // el video ya empezó una vez (el fondo ya no se muestra)
-    private var pulse: ValueAnimator? = null
     private lateinit var loading: View
     private lateinit var spinner: View
     private lateinit var status: TextView
@@ -569,6 +568,12 @@ class PlayerActivity : ComponentActivity() {
             }
             if (ready != null) {
                 preparedForRace = ready // se inyecta en la carrera como opción ya resuelta de su fuente (gana al instante si CineCalidad no lo tiene)
+            } else if (!tgGaveUp && Prep.telegramFor(this, itemKey()) != null) {
+                // 05-12: Mi fuente en Telegram ya ubicada: directo a Telegram, sin la API (1,2–3,6 s menos). Si falla, la API
+                val (t, src, sid) = Prep.telegramFor(this, itemKey())!!
+                fromPrep = true; tVia = "telegram guardado"
+                pendingSource = src; pendingSourceId = sid
+                return resolveTelegram(t) ?: run { Prep.forgetTelegram(this, itemKey()); null }
             } else if (!Prep.onlyNuve(itemKey())) {
                 // 1.9.190: el plan guardado de este título (qué fuentes lo tienen): la carrera parte ya, sin esperar a la API
                 Prep.fromPlan(this, itemKey(), showKey())?.let { p ->
@@ -636,6 +641,7 @@ class PlayerActivity : ComponentActivity() {
         else {
             val tA = SystemClock.elapsedRealtime()
             val (code, body) = try { httpGet(apiUrl("play") + q) } finally { tApiMs += SystemClock.elapsedRealtime() - tA }
+            fillStage(0.15f)
             if (!fromPrep) tVia = "api"
             val j = JSONObject(body)
             if (code != 200) throw ApiError(code, j.optJSONObject("error")?.optString("code"), j.optJSONObject("error")?.optString("message") ?: "Error $code")
@@ -998,6 +1004,7 @@ class PlayerActivity : ComponentActivity() {
 
     // Mi fuente en Telegram (01-12, Telegram.kt): se ubica el video del mensaje con la sesión propia de este equipo
     private fun resolveTelegram(t: JSONObject): Link? {
+        tgJson = t
         extractFailed = false
         // Ya se probó Telegram en este título y no mostró imagen: no se vuelve a intentar (se pasa a otra fuente)
         if (tgGaveUp) { playErrors.add("Telegram: descartado (no mostró imagen)"); unsure = true; return null }
@@ -1288,6 +1295,9 @@ class PlayerActivity : ComponentActivity() {
         link = l
         tLinks++
         armStartWatch(l)
+        fillBytes0 = ParallelHttpDataSource.received.get()
+        startNeedMs = if (l.hls && l.player != null) 3_000 else if (l.torrent != null) 2_500 else 1_500
+        if (!loaded) { fillBase = maxOf(fillBase, 0.35f); setFill(fillBase) }
         if (tLinkMs < 0) tLinkMs = TimingReport.since(tOpen)
         if (l.player != null) scoutVideoapi(l) // 1.9.193: mide sus otros servidores mientras se ve (sin hacer esperar)
         source = pendingSource
@@ -1494,6 +1504,7 @@ class PlayerActivity : ComponentActivity() {
         p.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
             override fun onLoadCompleted(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData) {
                 if (data.dataType == C.DATA_TYPE_MANIFEST && tListAt < 0 && !tDone) { tListAt = TimingReport.since(tOpen); tListMs = info.loadDurationMs }
+                if (data.dataType == C.DATA_TYPE_MANIFEST && player === p && !loaded) { fillBase = maxOf(fillBase, 0.45f); setFill(fillBase) }
                 if (data.dataType != C.DATA_TYPE_MEDIA) return
                 lastLoadAt = SystemClock.elapsedRealtime()
                 if (tChunkAt < 0 && !tDone) { tChunkAt = TimingReport.since(tOpen); tChunkKb = info.bytesLoaded / 1024; tChunkMs = info.loadDurationMs }
@@ -1540,6 +1551,8 @@ class PlayerActivity : ComponentActivity() {
                             // (nunca Nuve+, torrents, DRM ni En vivo; videoapi.la sí desde la 1.9.333, con su reproductor)
                             link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null && lk.telegram == null && lk.drm == null)
                                 Prep.remember(this@PlayerActivity, itemKey(), lk.url, lk.hls, lk.headers, lk.ua, source, sourceId, lk.latino, lk.player) }
+                            // 05-12: Mi fuente en Telegram: dónde está el video queda guardado (la próxima vez, sin la API)
+                            link?.let { lk -> if (keep && lk.telegram != null) tgJson?.let { Prep.rememberTelegram(this@PlayerActivity, itemKey(), it, source, sourceId) } }
                             // El plan solo se guarda si lo que se ve salió de él (no de Nuve+ ni de un torrent)
                             link?.let { lk -> if (keep && lk.nuve == null && lk.torrent == null && lk.telegram == null) planCandidate?.let { Prep.savePlan(this@PlayerActivity, itemKey(), it) } }
                             planCandidate = null
@@ -1924,6 +1937,7 @@ class PlayerActivity : ComponentActivity() {
     // muestra imagen (equipo con poco espacio, internet/servidor lento), se descarta por este título y no se vuelve a
     // probar en este play (REGLA 6: no quedarse colgado en una sola fuente). Se reinicia por título/episodio.
     @Volatile private var tgGaveUp = false
+    @Volatile private var tgJson: JSONObject? = null // los datos de Telegram del video que suena (se guardan al verse: Prep.rememberTelegram)
 
     /** El video trae imagen, pero este equipo no sabe mostrarla (Dolby Vision perfil 5, AV1 sin decodificador…). */
     private fun checkVideo(p: ExoPlayer, tracks: Tracks) {
@@ -1945,7 +1959,7 @@ class PlayerActivity : ComponentActivity() {
         // (antes se avisaba /dead y la API escondía «Hermanos de Sangre» para todos)
         unsure = true
         if (l.nuve != null) nuveDeviceFail = true
-        if (l.telegram != null) { tgGaveUp = true; Telegram.release() } // no reintentar Telegram en este título; soltar lo bajado
+        if (l.telegram != null) { tgGaveUp = true; Telegram.release(); Prep.forgetTelegram(this, itemKey()) } // no reintentar Telegram en este título; soltar lo bajado
         // Al registro siempre (aunque otra fuente lo arregle): así se sabe qué formatos no se ven en qué equipos
         dev.tvchile.app.tv.LiveSearch.diagPublic(this, "sin-imagen", "${itemKey()} ${source ?: ""} $host: $why · $fmt · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
         if (p.currentPosition > 0) position = p.currentPosition
@@ -2326,6 +2340,7 @@ class PlayerActivity : ComponentActivity() {
     private fun showBack(): Bitmap? = req.optString("showBackdrop").takeIf { it.isNotEmpty() && it != req.optString("backdrop") }?.let { cachedBitmap(it, 1280) }
 
     private fun showArt() {
+        resetFill() // el logo empieza tenue y se llena con el avance (05-12)
         val backdrop = req.optString("backdrop")
         val logo = req.optString("logo")
         openedAt = android.os.SystemClock.elapsedRealtime()
@@ -2346,23 +2361,80 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    // pulse de Stremio: 2 s, opacidad 0,4 → 1 → 0,4 y tamaño 1 → 1,05 → 1 (el logo tenue de atrás queda al 20 %)
-    private fun startPulse() {
-        if (pulse?.isRunning == true) return
-        pulse = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 2000
-            repeatCount = ValueAnimator.INFINITE
-            interpolator = android.view.animation.LinearInterpolator()
-            addUpdateListener {
-                val f = ((1 - kotlin.math.cos(2 * Math.PI * (it.animatedValue as Float))) / 2).toFloat()
-                bufLogo.alpha = 0.4f + 0.6f * f
-                val sc = 1f + 0.05f * f
-                buffering.scaleX = sc
-                buffering.scaleY = sc
-            }
+    // ---------- El logo se llena mientras carga (05-12, pedido del usuario: «la espera da miedo por la incertidumbre si va a
+    // cargar o no»; eligió la demo «E · el logo se llena de izquierda a derecha», como Stremio con los torrents) ----------
+    // El logo tenue (30 %) se va pintando en blanco de izquierda a derecha con el avance REAL: respondió la API (15 %),
+    // hay enlace (35 %), llegó la lista del video (45 %) y después lo que de verdad llegó: lo cargado en el reproductor
+    // frente a lo que necesita para partir, o los bytes que llegan frente a ~6 s de video (lo que sea mayor), hasta 97 %.
+    // Si no avanza nada, queda quieto (nunca se inventa avance). Al abrir nunca retrocede (aunque cambie de fuente). En
+    // una trabada a mitad de película parte de cero y se llena con lo que falta para seguir. Reemplaza al latido de
+    // Stremio de la 1.9.x. 0 peticiones; un recorte de la imagen por cuadro solo mientras se mueve
+    private var fillShown = 0f
+    private var fillTarget = 0f
+    private var fillAnim: ValueAnimator? = null
+    private var fillBase = 0f // piso de la etapa actual (antes del avance del video)
+    private var fillBytes0 = 0L // bytes recibidos cuando hubo enlace (para medir lo que llega de este video)
+    private var startNeedMs = 1_500L // lo que el reproductor junta antes de partir (según la fuente)
+
+    /** Una etapa del arranque llegó: el llenado sube al menos hasta ahí (nunca baja). Desde cualquier hilo. */
+    private fun fillStage(p: Float) = ui.post { if (!loaded) { fillBase = maxOf(fillBase, p); setFill(fillBase) } }
+
+    private fun setFill(target: Float) {
+        val t = target.coerceIn(0f, 1f)
+        if (t <= fillTarget + 0.002f) return
+        fillTarget = t
+        fillAnim?.cancel()
+        fillAnim = ValueAnimator.ofFloat(fillShown, t).apply {
+            duration = 450
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { fillShown = it.animatedValue as Float; applyFill() }
             start()
         }
     }
+
+    private fun applyFill() {
+        val w = bufLogo.width; val h = bufLogo.height // sin medir aún: recorte vacío (solo se ve el logo tenue)
+        bufLogo.clipBounds = android.graphics.Rect(0, 0, (w * fillShown).toInt(), h)
+    }
+
+    private fun resetFill() {
+        fillAnim?.cancel(); fillShown = 0f; fillTarget = 0f; fillBase = 0f; applyFill()
+    }
+
+    // Mira lo que va llegando 4 veces por segundo mientras se ve el logo
+    private val fillTick = object : Runnable {
+        override fun run() {
+            if (buffering.visibility != View.VISIBLE || isFinishing) return
+            val p = player
+            if (p != null && link != null) {
+                val ahead = p.totalBufferedDuration.coerceAtLeast(0)
+                if (!loaded) {
+                    val need = startNeedMs.coerceAtLeast(500)
+                    val bytes = (ParallelHttpDataSource.received.get() - fillBytes0).coerceAtLeast(0)
+                    val bps = (p.videoFormat?.bitrate?.takeIf { it > 0 } ?: START_BPS.toInt()).toDouble()
+                    val expect = (bps / 8 * 6).coerceAtLeast(400_000.0)
+                    val frac = maxOf(ahead.toFloat() / need, (bytes / expect).toFloat() * 0.9f).coerceIn(0f, 1f)
+                    setFill(fillBase + (0.97f - fillBase) * frac)
+                } else {
+                    val goal = maxOf(6_000L, (loadCtl?.rebufferGoalUs ?: 0L) / 1000)
+                    setFill((ahead.toFloat() / goal).coerceIn(0f, 0.97f))
+                }
+            }
+            ui.postDelayed(this, 250)
+        }
+    }
+
+    private fun startFill() {
+        bufLogoBack.alpha = 0.3f
+        bufLogo.alpha = 1f
+        buffering.scaleX = 1f; buffering.scaleY = 1f
+        if (loaded) resetFill() // trabada a mitad: parte de cero
+        else applyFill()
+        bufLogo.post { applyFill() } // el logo recién medido
+        ui.removeCallbacks(fillTick); ui.post(fillTick)
+    }
+
+    private fun stopFill() { ui.removeCallbacks(fillTick); fillAnim?.cancel() }
 
     // Empezó a reproducirse: el fondo se va (solo se muestra al abrir)
     // 1.9.289: deja ver la primera imagen (sin marcar el video como empezado: eso lo hace STATE_READY con hideArt)
@@ -2435,8 +2507,9 @@ class PlayerActivity : ComponentActivity() {
         }
         pendingStatus = null
         val withLogo = logo && logoReady && text != null
+        val wasShown = buffering.visibility == View.VISIBLE
         buffering.visibility = if (withLogo) View.VISIBLE else View.GONE
-        if (withLogo) startPulse() else pulse?.cancel()
+        if (withLogo) { if (!wasShown) startFill() } else stopFill()
         spinner.visibility = if (withLogo) View.GONE else View.VISIBLE
         (loading.layoutParams as FrameLayout.LayoutParams).apply {
             gravity = if (withLogo) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER

@@ -49,4 +49,21 @@ class LastGoodTest {
             assertNotNull(Prep.lastGood(ctx, "/movie/tt9")) // no es de Mi fuente: como siempre
         } finally { dev.tvchile.app.tv.Api.mineIds = null }
     }
+
+    // 05-12: Mi fuente en Telegram: dónde está el video queda guardado (la próxima vez, directo a Telegram, sin la API)
+    @Test fun telegramGuardado() {
+        val t = org.json.JSONObject().put("channel", "123").put("chat", "-100123").put("msg", 45)
+        assertNull(Prep.telegramFor(ctx, "/movie/tt55"))
+        Prep.rememberTelegram(ctx, "/movie/tt55", t, "Mi fuente", "mifuente")
+        val g = Prep.telegramFor(ctx, "/movie/tt55")
+        assertNotNull(g)
+        assertEquals(45, g!!.first.optInt("msg"))
+        assertEquals("mifuente", g.third)
+        Prep.forgetTelegram(ctx, "/movie/tt55")
+        assertNull(Prep.telegramFor(ctx, "/movie/tt55"))
+        // Vencido (más de 12 h): no se usa
+        ctx.getSharedPreferences("tgwhere", Context.MODE_PRIVATE).edit().putString("/movie/tt56",
+            org.json.JSONObject().put("t", System.currentTimeMillis() - 13 * 3600_000L).put("tg", t).toString()).commit()
+        assertNull(Prep.telegramFor(ctx, "/movie/tt56"))
+    }
 }
