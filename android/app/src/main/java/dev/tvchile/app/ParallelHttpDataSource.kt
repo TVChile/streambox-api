@@ -44,6 +44,24 @@ class ParallelHttpDataSource(
 
         private class Part(val bytes: ByteArray, val whole: Boolean)
 
+        /** 05-12: bytes de video que llegan por la red (todas las conexiones del reproductor, del adelanto y del comienzo
+         *  guardado). Lo mira el vigilante de arranque (PlayerActivity.startWatch) para distinguir una fuente LENTA (sigue
+         *  llegando algo: se espera) de una MUDA (no llega nada: se pasa a otra). 0 peticiones */
+        @JvmField val received = java.util.concurrent.atomic.AtomicLong()
+
+        /** Lee todo contando lo que llega (como readBytes, pero se ve el avance aunque el trozo tarde en completarse). */
+        internal fun readCounted(ins: java.io.InputStream): ByteArray {
+            val out = java.io.ByteArrayOutputStream(256 * 1024)
+            val buf = ByteArray(16 * 1024)
+            while (true) {
+                val r = ins.read(buf)
+                if (r < 0) break
+                out.write(buf, 0, r)
+                received.addAndGet(r.toLong())
+            }
+            return out.toByteArray()
+        }
+
         private fun fetchRetry(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): ByteArray = try {
             hedged(s, ua, headers, from, to).first.bytes // un corte o una parte colgada: se pide otra vez (hedged)
         } catch (e: RangeIgnored) {
@@ -121,7 +139,7 @@ class ParallelHttpDataSource(
                         throw HttpDataSource.InvalidResponseCodeException(code, conn.responseMessage, null, conn.headerFields, s, body)
                     }
                     val gz = conn.getHeaderField("Content-Encoding")?.contains("gzip", true) == true
-                    val bytes = (if (gz) java.util.zip.GZIPInputStream(conn.inputStream) else conn.inputStream).use { it.readBytes() }
+                    val bytes = (if (gz) java.util.zip.GZIPInputStream(conn.inputStream) else conn.inputStream).use { readCounted(it) }
                     if (code == 200) return Part(bytes, true) to bytes.size.toLong()
                     val cr = RANGE.find(conn.getHeaderField("Content-Range").orEmpty())?.groupValues
                     val total = cr?.get(3)?.toLongOrNull()
@@ -233,7 +251,7 @@ class ParallelHttpDataSource(
                     val body = runCatching { conn.errorStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
                     throw HttpDataSource.InvalidResponseCodeException(code, conn.responseMessage, null, conn.headerFields, s, body)
                 }
-                val bytes = conn.inputStream.use { it.readBytes() }
+                val bytes = conn.inputStream.use { readCounted(it) }
                 if (code == 200) {
                     // Sin pedidos por partes: vino el archivo entero
                     val skip = from.coerceAtMost(bytes.size.toLong()).toInt()

@@ -113,6 +113,11 @@ class PlayerActivity : ComponentActivity() {
         private const val MIN_EPISODE_MS = 5 * 60_000L // videos más cortos: sin aviso antes de terminar
         const val LONG_STALL_MS = 15_000L // 1.9.248: trabada que no vuelve en 15 s → se revisa si la fuente está muerta
         const val DEAD_SOURCE_MS = 30_000L // 1.9.250: muerta = 30 s sin llegar ni un trozo (solo ahí se cambia de fuente)
+        // 05-12 (el usuario: «VisionQuest: esperé y esperé y no pasó nada, tuve que salir y volver»): vigilante de arranque
+        const val START_QUIET_MS = 20_000L // sin imagen a los 20 s y sin llegar NADA de la red en los últimos 10 s → muda
+        const val START_QUIET_GAP_MS = 10_000L
+        const val START_MAX_MS = 45_000L // sin imagen a los 45 s aunque gotee algo → no sirve (lo normal: < 20 s)
+        private const val START_CHECK_MS = 2_500L
         const val START_BPS = 4_000_000L // 1.9.206: películas y series parten suponiendo 4 Mb/s (VideoStart guarda esa calidad)
         private const val NEXT_PREP_MS = 4 * 60_000L // a 4 min del final se deja listo el siguiente episodio (Prep, sin Nuve+)
         private val ES = Locale("es")
@@ -606,7 +611,8 @@ class PlayerActivity : ComponentActivity() {
         // Fuente elegida a mano (modo prueba): todas las demás conocidas quedan fuera de este play
         val forcedOff = forcedSource?.let { f -> knownSources.keys.filter { it != f } }.orEmpty()
         if (forcedSource != null) sessionPrefer = forcedSource
-        val dis = (req.optString("disabled").split(',') + (if (forcedSource != null) forcedOff else sessionSkip) + (if (freshPass) pass1Sources.toList() else emptyList()))
+        val deadPrep = prepDead?.takeIf { it.first == item && !freshPass && forcedSource == null }?.second
+        val dis = (req.optString("disabled").split(',') + (if (forcedSource != null) forcedOff else sessionSkip) + (if (freshPass) pass1Sources.toList() else emptyList()) + listOfNotNull(deadPrep))
             .map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (freshPass) q.append("&fresh=1")
         if (dis.isNotEmpty()) q.append("&disabled=").append(URLEncoder.encode(dis.joinToString(","), "UTF-8"))
@@ -1278,8 +1284,10 @@ class PlayerActivity : ComponentActivity() {
     // ---------- Reproducir ----------
 
     private fun play(l: Link) {
+        if (deadHost(l)) { playErrors.add("${runCatching { URL(l.url).host }.getOrNull()}: no partió antes, se salta"); link = l; next(); return }
         link = l
         tLinks++
+        armStartWatch(l)
         if (tLinkMs < 0) tLinkMs = TimingReport.since(tOpen)
         if (l.player != null) scoutVideoapi(l) // 1.9.193: mide sus otros servidores mientras se ve (sin hacer esperar)
         source = pendingSource
@@ -1410,7 +1418,7 @@ class PlayerActivity : ComponentActivity() {
         // 1.9.289 (pedido del usuario: «que la pantalla de carga no espere al primer trozo completo para mostrar imagen»):
         // en películas y series el fondo de carga se va apenas el video tiene su PRIMERA imagen (antes, recién cuando el
         // reproductor juntaba ~1,5 s de video). Mientras termina de juntar, la imagen queda quieta con la carga encima
-        if (!req.optBoolean("live")) p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { if (player === p) revealFrame() } })
+        if (!req.optBoolean("live")) p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { if (player === p) { startFramed = true; ui.removeCallbacks(startWatch); revealFrame() } } })
         // Telegram que no muestra imagen en 20 s: se manda el reporte (qué se pidió y qué bajó Telegram)
         l.telegram?.let { tf ->
             var tgFramed = false
@@ -1610,6 +1618,82 @@ class PlayerActivity : ComponentActivity() {
         p.playWhenReady = started
         video.player = p
         player = p
+    }
+
+    // ---------- Vigilante de arranque (05-12) ----------
+    // El usuario: «En mi celular intenté reproducir VisionQuest, esperé y esperé y no pasó nada, tuve que salir y volver».
+    // El reporte: el enlace preparado de GnulaHD (Vidara) entregó la lista a los 9,7 s y después NINGÚN trozo; el
+    // reproductor siguió esperando 105 s sin pasar a otra fuente. Las revisiones que cambian de fuente solo miraban un
+    // video YA empezado (longStallCheck) o uno que suena sin imagen; antes de la primera imagen nada se daba cuenta, y
+    // el reproductor reintenta el mismo trozo varias veces con esperas de hasta ~50 s cada una (se ve como «para siempre»).
+    // Ahora, mientras no hay imagen: lenta ≠ muda. Si a los 20 s no llegó nada de la red en los últimos 10 s (muda), o a
+    // los 45 s todavía no parte (lo normal es < 20 s; medido en los reportes: máx. 18 s), ese enlace se deja y se pasa a
+    // la siguiente fuente (la que ya dejó lista la carrera: al instante). Sin internet no cuenta (no es la fuente) y no se
+    // da el título por caído (una demora no prueba que no exista). No En vivo, torrents (esperan gente) ni Telegram
+    // (tiene su propia revisión). 0 peticiones
+    private var startAt = 0L
+    @Volatile private var startFramed = false
+    private var netSeen = 0L
+    private var netMovedAt = 0L
+    // Fuente del enlace PREPARADO que no partió: no se vuelve a probar en este título (la API aún no se consultó, así que
+    // sacarla no cambia el número de las demás opciones)
+    private var prepDead: Pair<String, String>? = null
+    // Servidores que no partieron en este título: no se vuelven a probar (p. ej. el «Vidara guardado» de la API apunta
+    // al MISMO video del mismo servidor que acaba de quedarse mudo)
+    private var deadHosts: Pair<String, MutableSet<String>>? = null
+
+    /** El enlace es de un servidor que ya no partió en este título (y el video aún no empezó): se salta. */
+    private fun deadHost(l: Link): Boolean {
+        if (loaded || l.torrent != null || l.telegram != null) return false
+        val h = runCatching { URL(l.url).authority }.getOrNull() ?: return false
+        return deadHosts?.takeIf { it.first == itemKey() }?.second?.contains(h) == true
+    }
+
+    private fun armStartWatch(l: Link) {
+        ui.removeCallbacks(startWatch)
+        startFramed = false
+        if (req.optBoolean("live") || l.torrent != null || l.telegram != null) return
+        startAt = SystemClock.elapsedRealtime()
+        netSeen = ParallelHttpDataSource.received.get()
+        netMovedAt = startAt
+        ui.postDelayed(startWatch, START_CHECK_MS)
+    }
+
+    private val startWatch: Runnable = object : Runnable {
+        override fun run() {
+            val p = player ?: return
+            val l = link ?: return
+            if (isFinishing || isDestroyed || startFramed || failed) return
+            // Ya tiene video listo (en pausa de fondo puede no dibujar la imagen): partió
+            if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED) return
+            val now = SystemClock.elapsedRealtime()
+            val got = ParallelHttpDataSource.received.get()
+            if (got != netSeen) { netSeen = got; netMovedAt = now }
+            // Sin internet no es culpa de la fuente: se espera (al volver se cuenta de nuevo)
+            if (!dev.tvchile.app.tv.NetWatch.online(this@PlayerActivity)) { startAt = now; netMovedAt = now; ui.postDelayed(this, START_CHECK_MS); return }
+            val waited = now - startAt
+            val quiet = now - netMovedAt
+            // Ya se veía (se reconecta a mitad): solo si está muda (lenta ≠ muerta, 1.9.250); al abrir, además el tope
+            if ((waited >= START_QUIET_MS && quiet >= START_QUIET_GAP_MS) || (!loaded && waited >= START_MAX_MS)) { startDead(p, l, waited, quiet); return }
+            ui.postDelayed(this, START_CHECK_MS)
+        }
+    }
+
+    private fun startDead(p: ExoPlayer, l: Link, waited: Long, quiet: Long) {
+        val host = runCatching { URL(l.url).host }.getOrNull() ?: "?"
+        val why = if (quiet >= START_QUIET_GAP_MS) "no llegó nada en ${quiet / 1000} s" else "sin imagen en ${waited / 1000} s"
+        playErrors.add("${source ?: host} ($host): no partió, $why")
+        // Una demora no prueba que el título no exista (puede ser la red de la casa): si nada reproduce, no se oculta
+        unsure = true
+        if (fromPrep) sourceId?.let { prepDead = itemKey() to it }
+        val item = itemKey()
+        if (deadHosts?.first != item) deadHosts = item to HashSet()
+        runCatching { URL(l.url).authority }.getOrNull()?.let { deadHosts!!.second.add(it) }
+        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "no-parte", "${itemKey()} ${source ?: ""} $host: $why · via $tVia · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        if (p.currentPosition > 0) position = p.currentPosition
+        p.stop() // que el enlace viejo no siga bajando ni avise errores (eso llamaría a next() otra vez)
+        showStatus(dbg("Probando otra fuente…"))
+        next()
     }
 
     // ---------- Reporte de trabadas (1.9.241, StallReport) ----------
@@ -2002,6 +2086,7 @@ class PlayerActivity : ComponentActivity() {
         if (fromPrep) {
             fromPrep = false
             Prep.forget(this, itemKey()) // ese enlace ya no sirve: no se vuelve a usar (1.9.189)
+            if (tVia == "plan") Prep.forgetPlan(this, itemKey()) // 05-12: el plan tampoco (si no, la próxima vez lo mismo)
             skip = 0
             attempt = 0
             reconnects = 0
@@ -3252,7 +3337,8 @@ class PlayerActivity : ComponentActivity() {
 
     // 4K solo en pantallas 4K (TV); si no, 1080p
     private fun maxQuality(): Int {
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.mode else @Suppress("DEPRECATION") windowManager.defaultDisplay.mode
+        // Algunos contextos no tienen pantalla asociada (lanza error): se supone 1080p
+        val mode = runCatching { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.mode else @Suppress("DEPRECATION") windowManager.defaultDisplay.mode }.getOrNull()
         val short = mode?.let { minOf(it.physicalHeight, it.physicalWidth) } ?: 1080
         return if (short >= 2160) 2160 else 1080
     }
