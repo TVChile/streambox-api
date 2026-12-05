@@ -66,6 +66,7 @@ object CineCalidad {
 
     fun resolve(a: Activity, info: JSONObject, onFound: (() -> Unit)? = null): Video {
         val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
+        warmEngine(a)
         val code = filemoonCode(base, info)
         onFound?.invoke() // la tiene: en la carrera, las de abajo le esperan
         return resolveCode(a, code, "$base/")
@@ -76,7 +77,7 @@ object CineCalidad {
         // Una sola ventana por video: si la carrera y el camino normal la piden a la vez, el 2.º espera al 1.º
         synchronized(locks.getOrPut(code) { Any() }) {
             kept[code]?.takeIf { SystemClock.elapsedRealtime() - it.at < REUSE_MS }?.let { return it.v }
-            val (url, headers) = runBlocking { capture(a, code, referer) } ?: throw IOException("Filemoon no entregó el video")
+            val (url, headers) = runBlocking { capture(a, code, referer) } ?: throw IOException("Filemoon no entregó el video (navegador del equipo ${webViewVersion(a)})")
             val latino = latinoName(url, headers)
             return Video(url, headers, latino, code).also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
         }
@@ -131,6 +132,26 @@ object CineCalidad {
         return ATTR_NAME.find(es)?.groupValues?.get(1)
     }
 
+    // 05-12 (Xiaomi TV con Android 9: CineCalidad no entregó el video en 14 s): encender el motor del navegador del equipo
+    // (Chromium) la primera vez tarda 1–3 s en un TV lento. Se enciende apenas se sabe que hay que probar CineCalidad, a
+    // la vez que se busca la película en el sitio (antes, recién al abrir la ventana, una cosa detrás de la otra)
+    @Volatile private var engineWarm = false
+    private fun warmEngine(a: Activity) {
+        if (engineWarm) return
+        engineWarm = true
+        Handler(Looper.getMainLooper()).post { runCatching { android.webkit.WebSettings.getDefaultUserAgent(a.applicationContext) } }
+    }
+
+    /** Versión del navegador del equipo (para el registro: si es muy vieja, Filemoon puede no funcionar). */
+    private fun webViewVersion(a: Activity): String = runCatching {
+        if (android.os.Build.VERSION.SDK_INT >= 26) WebView.getCurrentWebViewPackage()?.versionName ?: "?" else "?"
+    }.getOrDefault("?")
+
+    // 05-12: la ventana escondida mide 640x360 (antes toda la pantalla: 1920x1080 en un TV). Filemoon entrega igual el
+    // video (probado: 5,7 s a 640x360 y 5,5 s a 1920x1080) y en un TV lento hay mucho menos que dibujar
+    private const val WIN_W = 640
+    private const val WIN_H = 360
+
     // ---------- 3: el reproductor de Filemoon en una ventana escondida ----------
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun capture(a: Activity, code: String, referer: String): Pair<String, Map<String, String>>? = withContext(Dispatchers.Main) {
@@ -142,9 +163,9 @@ object CineCalidad {
         // Detrás de todo y tapada por un negro: no se ve ni toma el foco del control
         val box = FrameLayout(a).apply { isFocusable = false; descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
         val web = WebView(a).apply { isFocusable = false; isFocusableInTouchMode = false }
-        box.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        box.addView(View(a).apply { setBackgroundColor(Color.BLACK) }, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(box, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        box.addView(web, FrameLayout.LayoutParams(WIN_W, WIN_H))
+        box.addView(View(a).apply { setBackgroundColor(Color.BLACK) }, FrameLayout.LayoutParams(WIN_W, WIN_H))
+        root.addView(box, 0, FrameLayout.LayoutParams(WIN_W, WIN_H))
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true

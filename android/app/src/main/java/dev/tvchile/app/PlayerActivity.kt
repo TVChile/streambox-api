@@ -854,7 +854,11 @@ class PlayerActivity : ComponentActivity() {
     } catch (x: CineCalidad.NotFound) {
         ccError = "CineCalidad ${x.message}"; playErrors.add(ccError!!); SourceMemory.notHave(this, itemKey(), "cinecalidad"); null
     } catch (x: Exception) {
-        ccError = "CineCalidad falló: " + (x.message ?: x.javaClass.simpleName); playErrors.add(ccError!!); unsure = true; null
+        ccError = "CineCalidad falló: " + (x.message ?: x.javaClass.simpleName); playErrors.add(ccError!!); unsure = true
+        // 05-12: al registro en el momento (aunque otra fuente gane la carrera y no haya otro play que lo lleve): así se
+        // sabe en qué equipos Filemoon no entrega el video y con qué navegador. 1 aviso por falla
+        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "cinecalidad", "${itemKey()} ${ccError} · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}")
+        null
     }
 
     // ---------- REGLA 6 (02-12, pedido del usuario: «usar el link directo de los videos o el embed, si cae [el sitio]
@@ -2381,6 +2385,12 @@ class PlayerActivity : ComponentActivity() {
         if (tListAt >= 0) ev.put("lista", tListAt).put("listaMs", tListMs)
         if (tDecAt >= 0) ev.put("deco", tDecAt).put("decoMs", tDecMs)
         if (tDiskKb >= 0) ev.put("discoKb", tDiskKb)
+        // 05-12 (Nuve+ tardó 30 s en un Xiaomi TV): formato del video y decodificador usado, para saber si un equipo lento
+        // sufre por el procesador (decodificador por software, AV1, 10 bits) o por la red
+        runCatching { player?.videoFormat }.getOrNull()?.let { f ->
+            ev.put("video", "${f.sampleMimeType ?: "?"} ${f.codecs ?: ""} ${f.width}x${f.height} ${if (f.bitrate > 0) "${f.bitrate / 1000}kb" else ""}".replace(Regex(" +"), " ").trim())
+        }
+        videoDecoder?.let { ev.put("decoNombre", it) }
         tipo?.let { ev.put("tipo", it) }
         lk?.url?.let { u -> runCatching { android.net.Uri.parse(u).host }.getOrNull()?.let { ev.put("host", it) } }
         why?.let { ev.put("motivo", it) }

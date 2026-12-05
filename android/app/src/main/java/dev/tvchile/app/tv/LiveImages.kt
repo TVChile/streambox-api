@@ -115,22 +115,39 @@ object LiveImages {
     }
 
     // Logos de todos los canales, con las recetas de la TV o del celular
-    fun preloadLogos(c: Context, channels: List<Api.Channel>, tv: Boolean, recSize: Int = 0) {
-        val rm = Glide.with(c.applicationContext)
-        marksOf(c)
-        for (ch in channels) {
-            if (ch.logo == null) continue
-            // Los de la lista van a la memoria (se ven todos al recorrer la guía); los demás tamaños, listos en el
-            // disco ya achicados (sin ocupar memoria: se leen del equipo en milisegundos, sin red)
-            if (tv) {
-                // prioridad baja (1.9.152): lo que se está mostrando se carga primero. 1.9.180 («extremadamente lite»):
-                // solo el de la lista y el de la franja (antes también el del recuadro de arriba y el de los recientes:
-                // 4 tamaños × 86 canales al abrir); esos dos se sacan del disco de Glide al usarlos
-                rowLogo(rm, c, ch).priority(LOW).preload()
-                val k = "z" + c.dp(92) + ":" + LogoMirror.model(ch.logo!!) + (if (ch.logoFlat) "|f" else "")
-                if (k !in marked) zapLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).preload()
-            } else phoneLogo(rm, c, ch).priority(LOW).preload()
+    // 05-12 (reporte de trabas del Xiaomi TV: 0,6 s congelado al abrir En vivo armando los pedidos de los ~86 logos de
+    // una): de a 6 canales por vuelta del hilo de la pantalla, como las imágenes de la franja. Mismos logos y receta
+    private val logoQueue = ArrayDeque<Api.Channel>()
+    private var logoCtx: Context? = null
+    private var logoTv = true
+    private val logoStep = object : Runnable {
+        override fun run() {
+            val c = logoCtx ?: return
+            val rm = Glide.with(c.applicationContext)
+            var n = 0
+            while (n < 6) {
+                val ch = logoQueue.removeFirstOrNull() ?: break
+                if (ch.logo == null) continue
+                n++
+                // Los de la lista van a la memoria (se ven todos al recorrer la guía); los demás tamaños, listos en el
+                // disco ya achicados (sin ocupar memoria: se leen del equipo en milisegundos, sin red)
+                if (logoTv) {
+                    // prioridad baja (1.9.152): lo que se está mostrando se carga primero. 1.9.180 («extremadamente lite»):
+                    // solo el de la lista y el de la franja; los demás tamaños se sacan del disco de Glide al usarlos
+                    rowLogo(rm, c, ch).priority(LOW).preload()
+                    val k = "z" + c.dp(92) + ":" + LogoMirror.model(ch.logo!!) + (if (ch.logoFlat) "|f" else "")
+                    if (k !in marked) zapLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).preload()
+                } else phoneLogo(rm, c, ch).priority(LOW).preload()
+            }
+            if (logoQueue.isEmpty()) logoCtx = null else artHandler.post(this)
         }
+    }
+
+    fun preloadLogos(c: Context, channels: List<Api.Channel>, tv: Boolean, recSize: Int = 0) {
+        marksOf(c)
+        logoCtx = c; logoTv = tv
+        logoQueue.clear(); logoQueue.addAll(channels)
+        artHandler.removeCallbacks(logoStep); artHandler.post(logoStep)
     }
 
     // Imágenes de la guía de la franja (TV; las del recuadro de arriba, EpgArt). Se llama al llegar la guía y cada minuto (cuando cambia

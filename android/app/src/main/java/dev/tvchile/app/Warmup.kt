@@ -6,7 +6,7 @@ package dev.tvchile.app
 // e iniciarla) se pagaba en el hilo de la pantalla, una detrás de otra; los reportes de arranque del TV box mostraban ~1 s
 // entre que En vivo se crea y que el canal empieza a abrirse. Ahora eso corre en paralelo en otro núcleo: si la pantalla
 // llega a una pieza que el hilo está cargando, solo espera lo que falte (nunca más que antes). No cambia nada de lo que se
-// ve ni pide nada a internet. Solo piezas de librerías (sin código propio que pueda depender del hilo de la pantalla).
+// ve ni pide nada a internet. Las piezas de librerías se cargan e inician; las propias solo se leen (sin correr su código).
 object Warmup {
     @Volatile private var started = false
 
@@ -39,6 +39,21 @@ object Warmup {
                 androidx.recyclerview.widget.LinearLayoutManager::class.java,
             )
             for (c in classes) runCatching { Class.forName(c.name, true, loader) }
+            // 05-12 (reporte de trabas del Xiaomi TV: 0,47 s en el hilo de la pantalla al armar el reproductor del 1.er
+            // canal, leyendo clases): también las piezas DASH/DRM (Chilevisión y otros) y las propias que arma En vivo.
+            // Las propias solo se LEEN (sin iniciarlas: no corre nada de su código en este hilo)
+            val more = arrayOf(
+                "androidx.media3.exoplayer.dash.DashMediaSource", "androidx.media3.exoplayer.dash.manifest.DashManifestParser",
+                "androidx.media3.exoplayer.drm.DefaultDrmSessionManager", "androidx.media3.exoplayer.ExoPlayerImpl",
+                "androidx.media3.exoplayer.ExoPlayerImplInternal", "androidx.media3.extractor.ts.TsExtractor",
+                "androidx.media3.exoplayer.mediacodec.MediaCodecRenderer",
+                "dev.tvchile.app.OkDataSource", "dev.tvchile.app.tv.GatedLoadControl", "dev.tvchile.app.tv.LiveErrorPolicy",
+                "dev.tvchile.app.tv.LiveGain", "dev.tvchile.app.tv.LiveRenderersFactory", "dev.tvchile.app.tv.LiveRewind",
+                "dev.tvchile.app.tv.LiveRewind\$SourceFactory", "dev.tvchile.app.tv.LiveDrm", "dev.tvchile.app.tv.LiveKeyStart",
+                "dev.tvchile.app.tv.LiveMaster", "dev.tvchile.app.tv.SimMaster", "dev.tvchile.app.tv.LiveBandwidth",
+                "dev.tvchile.app.tv.LiveRedirect", "dev.tvchile.app.tv.Tunnel", "dev.tvchile.app.tv.LiveLight",
+            )
+            for (n in more) runCatching { Class.forName(n, n.startsWith("androidx."), loader) }
         }, "precalentar").start()
     }
 }
