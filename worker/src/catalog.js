@@ -374,6 +374,59 @@ async function tmdbFind(c, type, id) {
   return r;
 }
 
+// 05-12 (el usuario: «la idea es que sea el título y descripciones reales de latino»; «Monster» salía en inglés porque
+// TMDB no la encuentra por su id de IMDb): si /find no la trae, se usa el número de TMDB que trae Cinemeta
+// (`moviedb_id`) y, en series, el de TheTVDB (`tvdb_id`). 1–2 subpeticiones, solo cuando /find no encontró nada
+async function tmdbFallback(c, type, meta) {
+  if (!c.cfg.tmdbKey || !meta) return null;
+  const kind = type === 'movie' ? 'movie' : 'tv';
+  const shape = (x) => x && (x.title || x.name) ? { ...x, genre_ids: x.genre_ids || (x.genres || []).map((g) => g.id) } : null;
+  let r = null;
+  if (/^\d+$/.test(String(meta.moviedb_id || ''))) r = shape(await tmdbGet(c, `/${kind}/${meta.moviedb_id}`, { language: c.cfg.tmdbLang }));
+  if (!r && type === 'series' && /^\d+$/.test(String(meta.tvdb_id || ''))) {
+    r = shape((await tmdbGet(c, `/find/${meta.tvdb_id}`, { external_source: 'tvdb_id', language: c.cfg.tmdbLang }))?.tv_results?.[0]);
+  }
+  if (r && !r.overview && c.cfg.tmdbLang !== 'es-ES') {
+    const s = await tmdbGet(c, `/${kind}/${r.id}`, { language: 'es-ES' });
+    if (s?.overview) { r.overview = s.overview; r._esOverview = true; }
+  }
+  return r;
+}
+
+// 05-12: temporadas que TMDB tiene como OTRA serie («Monster»: cada temporada de IMDb es una serie aparte en TMDB, con
+// sus nombres y resúmenes latinos oficiales). Se ubica cada una por el número de TheTVDB de su primer capítulo
+// (Cinemeta lo trae): TMDB dice de qué serie y temporada es. La ubicación se guarda para siempre (kv `tmdbsplit:`) y
+// después cuesta 1 subpetición por temporada al rearmar la ficha. Hasta 6 temporadas por vez
+async function tmdbSplitSeasons(c, id, seasons, latin, mainShow, fetched) {
+  if (!c.cfg.tmdbKey || !seasons.length) return new Set();
+  const key = `tmdbsplit:${id}`;
+  const saved = (await c.cache.get(key).catch(() => null))?.value || {};
+  let changed = false;
+  const done = new Set();
+  await Promise.all(seasons.slice(0, 6).map(async ({ n, first }) => {
+    let at = saved[n];
+    if (at === undefined && first?.tvdb_id) {
+      const r = await tmdbGet(c, `/find/${first.tvdb_id}`, { external_source: 'tvdb_id' });
+      if (!r) return; // TMDB no respondió: se intenta en la próxima
+      const ep = r.tv_episode_results?.[0];
+      at = ep?.show_id ? [ep.show_id, ep.season_number, ep.episode_number - first.episode] : 0;
+      // Es la misma temporada de la misma serie y ya se pidió: no hay nada que buscar aparte (no se vuelve a pedir)
+      if (at && at[0] === mainShow && at[1] === n && at[2] === 0 && fetched.has(n)) at = 0;
+      saved[n] = at; changed = true;
+    }
+    if (!at) return;
+    const [show, sn, offset] = at;
+    const data = await tmdbGet(c, `/tv/${show}/season/${sn}`, { language: c.cfg.tmdbLang });
+    for (const e of data?.episodes || []) {
+      const k = `${n}:${e.episode_number - offset}`;
+      if (!latin.has(k) || !latin.get(k).name) latin.set(k, { ...e, _split: true });
+    }
+    if (data?.episodes?.length) done.add(n);
+  }));
+  if (changed) await c.cache.set(key, saved, 100 * 365 * 24 * 3600 * 1000).catch(() => {});
+  return done;
+}
+
 // Tráiler en latino: TMDB casi siempre tiene solo el de España (iso_3166_1 "ES"), que se descarta.
 // Sin latino se queda el original en inglés de Cinemeta.
 const SUBTITLED = /subtitulad|\bv\.?o\.?s\.?e?\b/i;
@@ -566,8 +619,9 @@ function seriesFacts(d) {
 }
 
 async function buildDetails(c, type, id) {
-  const [src, extra, es] = await Promise.all([sourceMeta(c, type, id), cinemeta(c, type, id), tmdbFind(c, type, id)]);
+  const [src, extra, found] = await Promise.all([sourceMeta(c, type, id), cinemeta(c, type, id), tmdbFind(c, type, id)]);
   if (!src && !extra) throw new Error('no encontrado'); // no se guarda en caché
+  const es = found || await tmdbFallback(c, type, extra);
   const m = { ...(extra || {}), ...(src || {}) };
   const esGenres = (es?.genre_ids || []).map((g) => TMDB_GENRES[g]).filter(Boolean);
   const details = {
@@ -616,6 +670,14 @@ async function buildDetails(c, type, id) {
     const tv = es?.id ? await tmdbSeries(c, es.id, numbers, details.title) : null;
     tmdbRaw = tv?.raw || null;
     const latin = tv?.eps || new Map();
+    // Temporadas que la serie de TMDB no tiene (o tiene con menos capítulos): se buscan en la serie de TMDB donde están
+    const lack = numbers.map((n) => {
+      const vs = videos.filter((v) => v.season === n);
+      const have = vs.filter((v) => latin.get(`${n}:${v.episode}`)?.name).length;
+      const first = (extra?.videos || []).filter((v) => v.season === n && v.tvdb_id).sort((a, b) => a.episode - b.episode)[0];
+      return have < vs.length && first ? { n, first } : null;
+    }).filter(Boolean);
+    const split = lack.length ? await tmdbSplitSeasons(c, id, lack, latin, es?.id, new Set(numbers.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 17)))) : new Set();
     if (tv?.trailer) details.trailer = tv.trailer;
     if (tv?.poster) { details.poster = tv.poster; details.posterEs = true; }
     if (tv?.logo) details.logo = tv.logo;
@@ -642,7 +704,7 @@ async function buildDetails(c, type, id) {
         episode: v.episode,
         title: name || `Episodio ${v.episode}`,
         overview: latinOv || t.overview || enOv || null,
-        thumbnail: e.thumbnail || v.thumbnail || (t.still_path ? `https://image.tmdb.org/t/p/w300${t.still_path}` : null),
+        thumbnail: (split.has(v.season) && t.still_path ? `https://image.tmdb.org/t/p/w780${t.still_path}` : null) || e.thumbnail || v.thumbnail || (t.still_path ? `https://image.tmdb.org/t/p/w300${t.still_path}` : null),
         released: e.released || v.released || null,
         // 26-11 (pedido del usuario): nota de IMDb del capítulo, la trae Cinemeta en la misma respuesta (0 subpeticiones)
         rating: epRating(e.rating ?? v.rating),
