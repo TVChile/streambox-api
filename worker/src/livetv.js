@@ -1,7 +1,7 @@
 // "En vivo" (pedido del usuario, 04-11): canales en directo por m3u8 que se agregan desde la página /tv, como
-// /mifuente pero para señales en vivo. REGLA 3: no son IPTV. Cada enlace pasa por isIptv() y se rechazan los de
-// tipo IPTV (paneles Xtream, servidores con "iptv", /live/play/…); se prueba que el m3u8 responda antes de
-// guardarlo (1 petición, como un enlace de Mi fuente). El Worker no guarda cuentas ni gasta reproducciones.
+// /mifuente pero para señales en vivo. Desde el 05-12 (pedido del usuario: «no debe ponerme limitación») se acepta
+// cualquier enlace, también los de tipo IPTV: la REGLA 3 sigue valiendo para películas y series, no para los canales
+// que el usuario agrega a mano en /tv. Se prueba que el m3u8 responda antes de guardarlo (1 petición, como un enlace de Mi fuente). El Worker no guarda cuentas ni gasta reproducciones.
 //
 // Consumo (REGLA 1): la lista vive en memoria 60 s (1 lectura de D1 por minuto por instancia, y solo si hay
 // canales). Agregar: 1 petición de prueba + 1 escritura. Importar un M3U: 1 petición (la lista) + 1 escritura en
@@ -10,7 +10,6 @@
 // canal que cambia de lugar, en lote. Imagen de fondo (1.9.30+): subirla es
 // 1 escritura en lote (live_images + image_ver); cada equipo la baja una vez (GET /v1/live/img/:id?v=…, 1 lectura,
 // guardada en caché un año: la versión cambia al subir otra) y el Worker la guarda en memoria.
-import { isIptv } from './health.js';
 import { etagOf } from './cache.js';
 
 const MEMO_MS = 60 * 1000;
@@ -238,7 +237,6 @@ function validUrl(url) {
   let u;
   try { u = new URL(url); } catch { throw new Error('Pega un enlace completo (https://…)'); }
   if (!/^https?:$/.test(u.protocol) || url.length > 2000) throw new Error('El enlace debe empezar con https:// o http://');
-  if (isIptv(url)) throw new Error('Ese enlace es de tipo IPTV y no se acepta (REGLA 3): muy inestable');
   return u;
 }
 
@@ -289,7 +287,7 @@ const mergeHeaders = (...hs) => { const o = Object.assign({}, ...hs.filter(Boole
 // Enlaces de respaldo de un canal (pedido del usuario, 09-11): hasta 4, en orden. Cada uno: { url, drm?, headers?, tvgId? }
 // (tvgId: la guía del respaldo, si es otra señal con otra programación; sin él, usa la del canal)
 // (url como el principal: m3u8, mpd, page:… o mega:…; drm y cabeceras en el mismo formato que los del canal). Solo se
-// valida el formato (IPTV rechazado, REGLA 3); no se prueban: se prueban al reproducir. Devuelve el JSON o null.
+// valida el formato; no se prueban: se prueban al reproducir. Devuelve el JSON o null.
 const MAX_BACKUPS = 4;
 function parseBackups(list, mainUrl) {
   if (!Array.isArray(list)) return null;
@@ -348,7 +346,7 @@ const actions = {
     const headers = mergeHeaders(piped.headers, parseHeaders(body.headers));
     const name = clean(body.name, 120);
     if (!name) throw new Error('Ponle un nombre al canal');
-    // No se prueba el enlace: solo se valida el formato (REGLA 3: IPTV rechazado en validUrl) y se guarda (pedido del
+    // No se prueba el enlace: solo se valida el formato (solo el formato, en validUrl) y se guarda (pedido del
     // usuario, 06-11: "que la web no pruebe y agregue, solo agregue"). Se verifica al reproducir en la app.
     const drm = parseDrm(body.drmType, body.drm);
     const backups = parseBackups(body.backups, url);
@@ -365,7 +363,7 @@ const actions = {
   },
 
   // Importar una lista M3U (muchos canales de una vez). No se prueba uno por uno (serían cientos de peticiones):
-  // se prueban al reproducir. Se filtran los de tipo IPTV. 1 petición (la lista) + 1 escritura en lote
+  // se prueban al reproducir. 1 petición (la lista) + 1 escritura en lote
   async importM3u(c, body) {
     const src = clean(body.url, 2000);
     validUrl(src);
@@ -387,8 +385,7 @@ const actions = {
         const piped = splitPipe(t);
         const u = piped.url;
         if (/^https?:\/\//i.test(u)) {
-          if (isIptv(u)) iptv++;
-          else if (!seenInList.has(u)) {
+          if (!seenInList.has(u)) {
             seenInList.add(u);
             const headers = mergeHeaders(...opts.map((o) => parseHeaders(o)), piped.headers);
             found.push({ name: meta?.name || u, category: meta?.category || 'General', url: u, logo: meta?.logo || null, tvgId: meta?.tvgId || null, headers });
@@ -397,7 +394,7 @@ const actions = {
         meta = null; opts = [];
       }
     }
-    if (!found.length) throw new Error('La lista no trae canales válidos (o todos eran de tipo IPTV)');
+    if (!found.length) throw new Error('La lista no trae canales válidos ');
     // Tope para no pasarse (REGLA 1): hasta 400 canales por importación
     const list = found.slice(0, 400);
     // Mismo canal varias veces en la lista (mismo nombre): el primero queda de principal y los demás de respaldo, en
@@ -438,7 +435,7 @@ const actions = {
     const url = clean(piped.url, 2000) || cur.url;
     let warning = null;
     if (url !== cur.url) {
-      validUrl(url); // solo formato (IPTV rechazado); no se prueba el enlace
+      validUrl(url); // solo formato; no se prueba el enlace
       if (url.startsWith('http:')) warning = 'Es http: la app lo reproduce directo, pero la web tiene que pasarlo por el proxy (gasta). Si hay versión https, mejor usa esa.';
     }
     // DRM: si el formulario lo manda, se reemplaza (vacío = sin DRM); si no lo manda, queda como estaba
@@ -568,7 +565,7 @@ const actions = {
   },
 
   // La app guarda el m3u8 actual de un canal page:<url> (ya comprobado que reproduce) para todos los usuarios.
-  // No es IPTV (REGLA 3) y debe ser http(s). 1 escritura, solo cuando cambia.
+  // Debe ser http(s). 1 escritura, solo cuando cambia.
   async resolved(c, body) {
     const id = Number(body.id);
     const url = clean(body.url, 2000);
@@ -577,7 +574,6 @@ const actions = {
     if (!/^page:/i.test(cur.url || '')) throw new Error('Ese canal no es de tipo page:');
     let u; try { u = new URL(url); } catch { throw new Error('Enlace no válido'); }
     if (!/^https?:$/.test(u.protocol)) throw new Error('El enlace debe ser http(s)');
-    if (isIptv(url)) throw new Error('Ese enlace es de tipo IPTV y no se acepta (REGLA 3)');
     // No escribir si no cambió (REGLA 6)
     if (cur.resolved_url === url) {
       await c.db.prepare('UPDATE live_channels SET resolved_at = ? WHERE id = ?').bind(Date.now(), id).run();

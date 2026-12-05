@@ -76,7 +76,7 @@
 <body>
 <main>
   <h1>En vivo · canales</h1>
-  <p class="lead">Agrega canales en directo por enlace <b>m3u8</b> (HLS) y edítalos (nombre, categoría, enlace, logo e imagen de fondo). Aparecen en la sección <b>En vivo</b> de la app. No se aceptan enlaces de tipo IPTV (paneles con usuario y clave en la dirección, servidores con "iptv", etc.): son muy inestables. Agrega solo señales que tengas derecho a ver. Para ver qué canales tienen guía de programación (EPG), abre <a href="/epg/" style="color:#6cb6f7">Guía de programación</a>.</p>
+  <p class="lead">Agrega canales en directo por enlace <b>m3u8</b> (HLS) y edítalos (nombre, categoría, enlace, logo e imagen de fondo). Aparecen en la sección <b>En vivo</b> de la app. Agrega solo señales que tengas derecho a ver. Para ver qué canales tienen guía de programación (EPG), abre <a href="/epg/" style="color:#6cb6f7">Guía de programación</a>.</p>
 
   <div id="app" hidden>
     <div class="msg" id="loadMsg"></div>
@@ -142,7 +142,7 @@
 
     <section class="card">
       <h2>Importar una lista M3U</h2>
-      <p class="muted">Si tienes una lista (archivo <code>.m3u</code> con muchos canales), pega su enlace y los agrego todos de una vez (con su nombre, logo y categoría si la lista los trae). Se saltan los de tipo IPTV y los repetidos. No se prueba canal por canal: se prueba al reproducir.</p>
+      <p class="muted">Si tienes una lista (archivo <code>.m3u</code> con muchos canales), pega su enlace y los agrego todos de una vez (con su nombre, logo y categoría si la lista los trae). Se saltan los repetidos. No se prueba canal por canal: se prueba al reproducir.</p>
       <label for="mUrl">Enlace de la lista M3U</label>
       <input id="mUrl" placeholder="https://…/lista.m3u" autocomplete="off">
       <div class="row" style="margin-top:12px"><button id="impBtn" class="ghost">Importar lista</button></div>
@@ -662,7 +662,7 @@ $('#impBtn').onclick = async () => {
   const btn = $('#impBtn'); btn.disabled = true; say($('#impMsg'), 'Leyendo la lista…');
   try {
     const r = await call('importM3u', { url: $('#mUrl').value });
-    say($('#impMsg'), `Agregué ${r.added} canal${r.added === 1 ? '' : 'es'}.` + (r.skipped ? ` ${r.skipped} ya estaban.` : '') + (r.iptv ? ` ${r.iptv} eran IPTV (no se agregan).` : '') + (r.joined ? ` ${r.joined} enlace${r.joined === 1 ? '' : 's'} repetido${r.joined === 1 ? '' : 's'} (mismo nombre) quedaron como respaldo.` : ''), true);
+    say($('#impMsg'), `Agregué ${r.added} canal${r.added === 1 ? '' : 'es'}.` + (r.skipped ? ` ${r.skipped} ya estaban.` : '') + (r.joined ? ` ${r.joined} enlace${r.joined === 1 ? '' : 's'} repetido${r.joined === 1 ? '' : 's'} (mismo nombre) quedaron como respaldo.` : ''), true);
     $('#mUrl').value = '';
     channels = (await call('state')).channels || []; render();
   } catch (e) { say($('#impMsg'), e.message, false); }
