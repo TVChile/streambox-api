@@ -12,12 +12,14 @@
 //   2. el código de UFOLoad: película → el de la sección «Audio Latino» de su página; capítulo → `<página>/<t>-temporada-
 //      <e>-episodio`, `playlist_lang.links.latino`. Guardado PARA SIEMPRE (kv `vcine:c:`): REGLA 6, si el sitio cae los
 //      videos se siguen viendo mientras UFOLoad viva (los pasos 1 y 2 ya no hacen falta).
-//   3. la lista HLS: la página del reproductor de UFOLoad (en memoria 1 h por instancia).
+//   3. la lista HLS: la página del reproductor de UFOLoad (en memoria 1 h por instancia y, desde el 05-12, guardada
+//      junto al código en kv: el play no espera a UFOLoad en una instancia nueva; se renueva de fondo pasada 1 h).
 // Cumple la REGLA 2: la verificación (verify.js) llega hasta la lista HLS, como FuegoCine. No agrega títulos nuevos al
 // catálogo (solo confirma los que ya están). Nunca se guarda su enlace (vence).
 //
 // Consumo: por título, la 1.ª vez 1–2 subpeticiones a Pages (índice, memoria 6 h) + 1 a la página del sitio + 1 a
-// UFOLoad; después solo 1 a UFOLoad cada hora por instancia. 1–2 lecturas de kv por play; 1–2 escrituras la 1.ª vez.
+// UFOLoad; después 1 a UFOLoad (de fondo) y 1 escritura como mucho cada hora por título visto. 1–2 lecturas de kv por
+// play; 1–2 escrituras la 1.ª vez.
 import { tmdbInfo } from './gnula.js';
 import { lightCheck } from './health.js';
 
@@ -122,11 +124,12 @@ export function episodeCode(html) {
   }
 }
 
-// Paso 2: el código de UFOLoad del título o capítulo (guardado para siempre: REGLA 6)
+// Paso 2: el código de UFOLoad del título o capítulo (guardado para siempre: REGLA 6). Devuelve lo guardado
+// ({ code, m, mt }: con la última lista HLS y cuándo se sacó, ver masterFor) o null
 async function codeOf(c, type, id) {
   const k = `vcine:c:${type}:${id}`;
   const saved = await c.cache.get(k).catch(() => null);
-  if (saved && (saved.value?.code || Date.now() < saved.fresh)) return saved.value?.code || null;
+  if (saved && (saved.value?.code || Date.now() < saved.fresh)) return saved.value?.code ? { ...saved.value, key: k } : null;
   const [titleId, season, episode] = id.split(':');
   const path = await pageOf(c, type, titleId);
   let code = null;
@@ -136,7 +139,7 @@ async function codeOf(c, type, id) {
   }
   // Un título que está en el índice pero sin ese capítulo: «no está» 2 días (puede subirse después)
   await c.cache.set(k, { code }, code ? KEEP : MISS, code ? KEEP : MISS).catch(() => {});
-  return code;
+  return code ? { code, key: k } : null;
 }
 
 /** La lista HLS dentro de la página del reproductor de UFOLoad (datos de Nuxt). */
@@ -145,29 +148,57 @@ export function masterOf(html) {
   return m ? m[1].replace(/\\u002F/g, '/') : null;
 }
 
-// Paso 3: la lista HLS (vence en ~6 h: en memoria 1 h)
-async function masterFor(c, code) {
-  const m = masters.get(code);
-  if (m && Date.now() - m.at < 3600000) return m.url;
+// Cuándo vence la lista: la dirección lo dice (`…/<firma>:AAAAMMDDHH/master.m3u8`, hora UTC; ~6 h después de sacarla)
+export function expiryOf(url) {
+  const m = /:(\d{4})(\d{2})(\d{2})(\d{2})\/master\.m3u8/.exec(url || '');
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4]) : 0;
+}
+
+async function fetchMaster(c, code) {
   const r = await fetch(`${UFO}/e/${code}`, { headers: { 'User-Agent': UA, Referer: `${c.cfg.vercineUrl}/` }, signal: AbortSignal.timeout(6000) });
   if (r.status === 404) return null;
   if (!r.ok) throw new Error(`UFOLoad HTTP ${r.status}`);
-  const url = masterOf(await r.text());
-  if (url) {
+  return masterOf(await r.text());
+}
+
+// Paso 3: la lista HLS (vence en ~6 h). En memoria 1 h por instancia y, desde el 05-12, también junto al código en kv
+// (pedido del usuario: «sigue buscando cómo hacer que reproduzca más rápido»): con pocas personas casi cada play cae en
+// una instancia nueva y esperaba a UFOLoad (~0,8–1 s, el paso más lento del play). La guardada se usa mientras le
+// queden más de 90 min (y como mucho 4 h); pasada 1 h se renueva de fondo. Consumo: 1 escritura por título visto cada
+// hora como mucho (antes 0), 1 subpetición a UFOLoad menos en la mayoría de los plays
+async function masterFor(c, e, store = true) {
+  const { code } = e;
+  const m = masters.get(code);
+  if (m && Date.now() - m.at < 3600000) return m.url;
+  const now = Date.now();
+  const save = async (url) => {
     if (masters.size > 300) masters.clear();
     masters.set(code, { at: Date.now(), url });
+    // Solo al reproducir (la verificación del cron no escribe: serían miles de escrituras al día)
+    if (store && e.key) await c.cache.set(e.key, { code, m: url, mt: Date.now() }, KEEP, KEEP).catch(() => {});
+  };
+  const exp = expiryOf(e.m);
+  if (e.m && now - (e.mt || 0) < 4 * 3600000 && (!exp || now < exp - 90 * 60000)) {
+    if (now - (e.mt || 0) > 3600000) {
+      c.ctx.waitUntil(fetchMaster(c, code).then((url) => url && save(url)).catch(() => {}));
+    } else {
+      masters.set(code, { at: e.mt, url: e.m });
+    }
+    return e.m;
   }
+  const url = await fetchMaster(c, code);
+  if (url) c.ctx.waitUntil(save(url));
   return url;
 }
 
 // ---------- Play (streams.js) ----------
-export async function vercineCandidates(c, type, id, { priority }) {
+export async function vercineCandidates(c, type, id, { priority, store = true }) {
   if (!c.cfg.vercineEnabled) return [];
   if (type === 'series' && id.split(':').length < 3) return [];
   try {
-    const code = await codeOf(c, type, id);
-    if (!code) return [];
-    const url = await masterFor(c, code);
+    const saved = await codeOf(c, type, id);
+    if (!saved?.code) return [];
+    const url = await masterFor(c, saved, store);
     if (!url) return [];
     lastOk = new Date().toISOString();
     return [{
@@ -190,7 +221,7 @@ export async function vercineCheck(c, type, id) {
   if (!c.cfg.vercineEnabled) return 0;
   let list;
   try {
-    list = await vercineCandidates(c, type, type === 'series' ? `${id}:1:1` : id, { priority: 0 });
+    list = await vercineCandidates(c, type, type === 'series' ? `${id}:1:1` : id, { priority: 0, store: false });
   } catch {
     return null;
   }

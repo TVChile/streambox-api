@@ -38,7 +38,7 @@ object VideoStart {
     private const val TARGET_SEC = 10.0
     private const val DIRECT_BYTES = 4L * 1024 * 1024 // archivo directo (MP4/MKV): el comienzo
     // El reproductor parte suponiendo 4 Mb/s × 0,7 (1.9.206, «calidad media»; antes 10 Mb/s): guarda la calidad ≤ 2,8 Mb/s
-    private val PICK_BPS = (PlayerActivity.START_BPS * 0.7).toLong()
+    // (la elige MasterTrim.plan, el mismo que ordena la lista que lee el reproductor)
 
     @Volatile private var cache: SimpleCache? = null
     // Listas m3u8 ya guardadas, para avisarle al adelantador de trozos del reproductor (HlsPrefetcher)
@@ -206,32 +206,14 @@ object VideoStart {
                     firstOf(url, master).map { fetch(it) }.let { join(*it.toTypedArray()) }
                     return@runCatching
                 }
-                val lines = master.lines()
-                data class V(val bw: Long, val h: Int, val uri: String, val audio: String?)
-                val vs = ArrayList<V>()
-                for ((i, l) in lines.withIndex()) {
-                    if (!l.startsWith("#EXT-X-STREAM-INF")) continue
-                    val u = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") } ?: continue
-                    val bw = Regex("""[:,]BANDWIDTH=(\d+)""").find(l)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-                    val h = Regex("""RESOLUTION=\d+x(\d+)""").find(l)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                    val au = Regex("""AUDIO="([^"]+)"""").find(l)?.groupValues?.get(1)
-                    vs += V(bw, h, URL(URL(url), u.trim()).toString(), au)
-                }
-                val fit = vs.filter { it.h <= maxq || it.h == 0 }
-                val v = fit.filter { it.bw <= PICK_BPS }.maxByOrNull { it.bw } ?: fit.minByOrNull { it.bw } ?: vs.minByOrNull { it.bw } ?: return@runCatching
-                val audio = v.audio?.let { g ->
-                    val rs = lines.filter { it.startsWith("#EXT-X-MEDIA") && it.contains("TYPE=AUDIO") && it.contains("GROUP-ID=\"$g\"") && it.contains("URI=") }
-                    fun attr(l: String, k: String) = Regex("""$k="([^"]*)"""").find(l)?.groupValues?.get(1)
-                    (rs.firstOrNull { latino != null && attr(it, "NAME") == latino }
-                        ?: rs.firstOrNull { attr(it, "LANGUAGE")?.lowercase()?.let { x -> x.startsWith("es") || x.startsWith("spa") } == true }
-                        ?: rs.firstOrNull { it.contains("DEFAULT=YES") })?.let { attr(it, "URI") }?.let { URL(URL(url), it).toString() }
-                }
-                // 2) Las listas del video y del audio, juntas
-                join(fetch(v.uri), audio?.let { fetch(it) })
-                val vText = read(v.uri)
-                val aText = audio?.let { read(it) }
-                // 3) Clave y primeros trozos del video y del audio, juntos
-                val firsts = (vText?.let { firstOf(v.uri, it) }.orEmpty()) + (if (audio != null && aText != null) firstOf(audio, aText) else emptyList())
+                // 05-12: la misma calidad y los mismos audios que bajará el reproductor al prepararse (MasterTrim)
+                val pl = MasterTrim.plan(master, url, latino, maxq)
+                val vUri = pl.variant ?: return@runCatching
+                // 2) Las listas del video y de los audios, juntas
+                join(fetch(vUri), *pl.audios.map { fetch(it) }.toTypedArray())
+                val vText = read(vUri)
+                // 3) Clave y comienzo del video y de los audios, juntos
+                val firsts = (vText?.let { firstOf(vUri, it) }.orEmpty()) + pl.audios.flatMap { a -> read(a)?.let { firstOf(a, it) }.orEmpty() }
                 join(*firsts.distinct().map { fetch(it) }.toTypedArray())
             }.onFailure { Log.w(TAG, "arranque: ${it.message}") }
         }
@@ -278,32 +260,16 @@ object VideoStart {
             val master = text(url)
             saved[url] = master
             if (!master.contains("#EXT-X-STREAM-INF")) { segments(url, master, startSec, ::write); return }
-            val lines = master.lines()
-            // Calidad que elegirá el reproductor: la más alta ≤ 2,8 Mb/s y ≤ la pantalla
-            data class V(val bw: Long, val h: Int, val uri: String, val audio: String?)
-            val vs = ArrayList<V>()
-            for ((i, l) in lines.withIndex()) {
-                if (!l.startsWith("#EXT-X-STREAM-INF")) continue
-                val u = lines.drop(i + 1).firstOrNull { it.isNotBlank() && !it.startsWith("#") } ?: continue
-                val bw = Regex("""[:,]BANDWIDTH=(\d+)""").find(l)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-                val h = Regex("""RESOLUTION=\d+x(\d+)""").find(l)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                val au = Regex("""AUDIO="([^"]+)"""").find(l)?.groupValues?.get(1)
-                vs += V(bw, h, URL(URL(url), u.trim()).toString(), au)
-            }
-            val fit = vs.filter { it.h <= maxq || it.h == 0 }
-            val v = fit.filter { it.bw <= PICK_BPS }.maxByOrNull { it.bw } ?: fit.minByOrNull { it.bw } ?: vs.minByOrNull { it.bw } ?: return
-            val vText = text(v.uri); saved[v.uri] = vText
-            // Audio en lista aparte (NetMirror): la latina (o la española, o la marcada por defecto)
-            val audio = v.audio?.let { g ->
-                val rs = lines.filter { it.startsWith("#EXT-X-MEDIA") && it.contains("TYPE=AUDIO") && it.contains("GROUP-ID=\"$g\"") && it.contains("URI=") }
-                fun attr(l: String, k: String) = Regex("""$k="([^"]*)"""").find(l)?.groupValues?.get(1)
-                (rs.firstOrNull { latino != null && attr(it, "NAME") == latino }
-                    ?: rs.firstOrNull { attr(it, "LANGUAGE")?.lowercase()?.let { x -> x.startsWith("es") || x.startsWith("spa") } == true }
-                    ?: rs.firstOrNull { it.contains("DEFAULT=YES") })?.let { attr(it, "URI") }?.let { URL(URL(url), it).toString() }
-            }
-            val aText = audio?.let { a -> text(a).also { saved[a] = it } }
-            segments(v.uri, vText, startSec, ::write)
-            if (audio != null && aText != null) segments(audio, aText, startSec, ::write)
+            // Calidad que elegirá el reproductor (la más alta ≤ 2,8 Mb/s y ≤ la pantalla) y los audios que bajará al
+            // prepararse: el latino y, si la lista no dice los CODECS (NetMirror), también el original (05-12, MasterTrim)
+            val pl = MasterTrim.plan(master, url, latino, maxq)
+            val vUri = pl.variant ?: return
+            val vText = text(vUri); saved[vUri] = vText
+            val aTexts = pl.audios.map { a -> a to text(a).also { saved[a] = it } }
+            segments(vUri, vText, startSec, ::write)
+            // El latino, ~10 s; los otros audios (el original) solo su 1.er trozo: el reproductor lo baja al prepararse y
+            // después lo deja (suena el latino)
+            for ((n, at) in aTexts.withIndex()) segments(at.first, at.second, startSec, ::write, if (n == 0) TARGET_SEC else 0.001)
         } catch (e: Exception) {
             Log.w(TAG, "no se pudo guardar el comienzo: ${e.message}")
         }
@@ -347,7 +313,7 @@ object VideoStart {
         ((b[o].toLong() and 0xFF) shl 24) or ((b[o + 1].toLong() and 0xFF) shl 16) or ((b[o + 2].toLong() and 0xFF) shl 8) or (b[o + 3].toLong() and 0xFF)
 
     // Los trozos desde startSec hasta juntar ~10 s (y la clave AES y el trozo de inicio, si los hay)
-    private fun segments(base: String, playlist: String, startSec: Double, write: (String, Long, Long) -> Long) {
+    private fun segments(base: String, playlist: String, startSec: Double, write: (String, Long, Long) -> Long, targetSec: Double = TARGET_SEC) {
         if (playlist.contains("#EXT-X-BYTERANGE")) return // trozos por rangos: el reproductor los pide distinto
         val unset = androidx.media3.common.C.LENGTH_UNSET.toLong()
         var t = 0.0
@@ -363,7 +329,7 @@ object VideoStart {
                     if (t + dur > startSec) {
                         if (write(URL(URL(base), line).toString(), 0, unset) <= 0) return
                         collected += dur
-                        if (collected >= TARGET_SEC) return
+                        if (collected >= targetSec) return
                     }
                     t += dur; dur = 0.0
                 }

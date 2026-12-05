@@ -73,10 +73,13 @@ mid.m3u8
         val port = server()
         val base = "http://127.0.0.1:$port/"
         VideoStart.precache(ctx, base + "master.m3u8", true, emptyMap(), "ua", 0.0, "Spanish", 1080)
-        // La calidad de partida (≤ 2,8 Mb/s o, si no hay, la más baja: mid), el audio latino (es) y 3 trozos de 4 s (≥ 10 s); nada de hi ni del inglés
+        // La calidad de partida (≤ 2,8 Mb/s o, si no hay, la más baja: mid), el audio latino (es) y 3 trozos de 4 s (≥ 10 s); nada de hi
         assertTrue(asked.toString(), asked.containsAll(listOf("master.m3u8", "mid.m3u8", "es.m3u8", "mid0.ts", "mid1.ts", "mid2.ts", "es0.ts", "es2.ts")))
-        assertFalse(asked.any { it.startsWith("hi") || it.startsWith("en") || it == "mid3.ts" })
-        assertEquals(3, VideoStart.playlists(base + "master.m3u8").size)
+        // 05-12 (MasterTrim): la lista no dice los CODECS, así que el reproductor baja al prepararse también la lista y el
+        // 1.er trozo del original (inglés): quedan en el disco, pero solo ese trozo
+        assertTrue(asked.toString(), asked.containsAll(listOf("en.m3u8", "en0.ts")))
+        assertFalse(asked.toString(), asked.any { it.startsWith("hi") || it == "en1.ts" || it == "mid3.ts" })
+        assertEquals(4, VideoStart.playlists(base + "master.m3u8").size)
         // El reproductor los lee del equipo aunque el servidor ya no responda
         val dead = DataSource.Factory { object : DataSource {
             override fun open(dataSpec: DataSpec): Long = throw IOException("sin red")
@@ -162,7 +165,8 @@ mid.m3u8
         delayMs = 0
         assertTrue("no quedaron las listas: $asked", VideoStart.fullyCached(ctx, base + "mid.m3u8") && VideoStart.fullyCached(ctx, base + "es.m3u8"))
         assertTrue("tardó $took ms (de a uno serían ≥ 1200)", took < 1150)
-        assertFalse("bajó trozos o lo que el reproductor no usa: $asked", asked.any { it.endsWith(".ts") || it.startsWith("hi") || it.startsWith("en") })
+        // (la lista del inglés sí: sin CODECS el reproductor la pide al prepararse, ver MasterTrim)
+        assertFalse("bajó trozos o lo que el reproductor no usa: $asked", asked.any { it.endsWith(".ts") || it.startsWith("hi") })
     }
 
     // 1.9.289 (pedido del usuario: «que la pantalla de carga no espere al primer trozo completo para mostrar imagen»):

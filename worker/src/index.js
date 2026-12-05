@@ -613,8 +613,11 @@ async function route(req, c) {
     if (type === 'movie' || (season === '1' && episode === '1')) {
       // 21-11: un título del catálogo de Nuve+ (de confianza) no se esconde por un aviso: el fallo puede ser del equipo
       // (ej. AV1 sin decodificador) y no del título. 1 lectura por aviso (pasa poco)
+      // 05-12 (app 1.9.364, «Los padrinos mágicos»: en el catálogo de Nuve+ pero Nuve+ y todas las demás dijeron «no lo
+      // tengo»): si el equipo avisa que Nuve+ RESPONDIÓ que no lo tiene (nv=miss: no es una falla del equipo), se oculta
+      // igual (REGLA 2). El catálogo de Nuve+ no lo vuelve a mostrar por 7 días (trust en verify.js)
       const row = await c.db.prepare('SELECT checked FROM titles WHERE type = ? AND id = ?').bind(type, titleId).first();
-      if (!(row && row.checked >= TRUSTED)) { await setPlayable(c, type, titleId, 0); homeMemo.clear(); }
+      if (!(row && row.checked >= TRUSTED) || q.get('nv') === 'miss') { await setPlayable(c, type, titleId, 0); homeMemo.clear(); }
     }
     return json({ ok: true });
   }

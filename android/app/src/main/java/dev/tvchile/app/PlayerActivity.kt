@@ -780,6 +780,7 @@ class PlayerActivity : ComponentActivity() {
             } catch (e: Nuve.NotFound) {
                 // Nuve+ no lo tiene: la cuenta de respaldo tampoco (es el mismo catálogo). Se salta sin pedírselo
                 playErrors.add("Nuve+: no lo tiene (${e.message?.take(60)})")
+                nuveSaidNo = true
                 skip = nv.optInt("next", 0)
                 return null
             } catch (e: Exception) {
@@ -1023,6 +1024,9 @@ class PlayerActivity : ComponentActivity() {
 
     // Nuve+ en la carrera: lo mismo que al pedirla sola (lista + redirección desde la casa, REGLA 4)
     @Volatile private var nuveMiss = false // Nuve+ no lo tiene: tampoco su cuenta de respaldo (mismo catálogo)
+    // 05-12: Nuve+ dijo «no lo tengo» en este título/episodio (no una falla del equipo): va en el aviso /dead para que la
+    // API oculte también un título del catálogo de Nuve+ que ninguna fuente puede reproducir (REGLA 2)
+    @Volatile private var nuveSaidNo = false
     @Volatile private var nuveLimited = false // la principal avisó límite o rechazo: entra la de respaldo
     private fun resolveNuve(nv: JSONObject): Link? {
         val base = nv.getString("base")
@@ -1035,7 +1039,7 @@ class PlayerActivity : ComponentActivity() {
                 has(MimeTypes.VIDEO_DOLBY_VISION), uhdCodecs().contains("h265")))
             Link(v.url, v.hls, v.headers, Nuve.UA, nuve = base)
         } catch (x: Nuve.NotFound) {
-            playErrors.add("Nuve+: no lo tiene (${x.message?.take(60)})"); nuveMiss = true; null
+            playErrors.add("Nuve+: no lo tiene (${x.message?.take(60)})"); nuveMiss = true; nuveSaidNo = true; null
         } catch (x: Exception) {
             playErrors.add("Nuve+: ${x.javaClass.simpleName} ${x.message?.take(60)}")
             if (x is Nuve.Limited || x is Nuve.Rejected) {
@@ -1382,7 +1386,10 @@ class PlayerActivity : ComponentActivity() {
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
                     l.hls && l.nuve == null -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
                     else -> http
-                }.let { up -> if (l.telegram != null) up else if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else dev.tvchile.app.tv.SimMaster.wrap(up) }, // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
+                }.let { up -> if (l.telegram != null) up else if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else dev.tvchile.app.tv.SimMaster.wrap(up) } // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
+                    // 05-12: la lista principal llega arreglada (solo audio latino + original, primero la calidad con que
+                    // parte): el reproductor ya no baja una lista y un trozo de cada uno de los ~10 audios de NetMirror
+                    .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) MasterTrim.wrap(up, l.url, l.latino ?: latinoHint, maxQuality()) else up },
             ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
@@ -2168,7 +2175,10 @@ class PlayerActivity : ComponentActivity() {
         reportBroken()
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
         // videoapi.la (red), no: el título puede estar bien
-        if (!extractFailed && !unsure) lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam()) } }
+        if (!extractFailed && !unsure) {
+            val nvNo = nuveSaidNo
+            lifecycleScope.launch(Dispatchers.IO) { runCatching { httpGet(apiUrl("dead") + keyParam().let { k -> if (nvNo) (if (k.isEmpty()) "?nv=miss" else "$k&nv=miss") else k }) } }
+        }
     }
 
     // ---------- Elegir la fuente a mano (modo prueba, 1.9.233) ----------
@@ -2556,6 +2566,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun timingReset() {
+        nuveSaidNo = false
         tOpen = SystemClock.elapsedRealtime(); tVia = "api"; tApiMs = 0; tRaceMs = 0; tLinkMs = -1; tLinks = 0; tDone = false
         tChunkAt = -1; tChunkKb = 0; tChunkMs = 0; tReadyAt = -1
         tListAt = -1; tListMs = 0; tDecAt = -1; tDecMs = 0; tDiskKb = -1; VideoStart.diskRead.set(0)

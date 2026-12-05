@@ -117,17 +117,20 @@ export const withPosters = (items, st) =>
 // los que cambian (los que ya estaban marcados, también los ya revisados con otras fuentes, no gastan escrituras).
 export async function trust(c, items) {
   if (!items.length) return;
-  await c.db.batch(
+  const res = await c.db.batch(
     items.map((i) =>
       c.db
-        .prepare('UPDATE titles SET ok = 1, checked = ? WHERE type = ? AND id = ? AND (ok != 1 OR checked < ?)')
-        .bind(TRUSTED, i.type, i.id, TRUSTED),
+        // 05-12: no vuelve a mostrar lo que un play ocultó hace menos de 7 días (Nuve+ dijo que no lo tiene: /dead nv=miss)
+        .prepare('UPDATE titles SET ok = 1, checked = ? WHERE type = ? AND id = ? AND (ok != 1 OR checked < ?) AND NOT (ok = 0 AND checked > ? AND checked < ?)')
+        .bind(TRUSTED, i.type, i.id, TRUSTED, Date.now() - 7 * 86400000, TRUSTED),
     ),
   );
-  for (const i of items) {
+  items.forEach((i, n) => {
+    // Lo que sigue oculto (no cambió en la base) no pasa a «se puede ver» en la memoria
+    if (!res?.[n]?.meta?.changes) return;
     const m = memo.get(keyOf(i));
     if (!(m?.ok === 1 && m.checked >= TRUSTED)) remember(keyOf(i), 1, TRUSTED);
-  }
+  });
 }
 
 export const isTrusted = (c, poolId) => c.cfg.quickCheckAddons.includes(poolId);
