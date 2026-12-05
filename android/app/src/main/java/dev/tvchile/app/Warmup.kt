@@ -17,6 +17,9 @@ object Warmup {
             val loader = Warmup::class.java.classLoader
             // Corrutinas: la primera vez arma el despachador principal y el de fondo (incluye buscar la fábrica de Android)
             runCatching { kotlinx.coroutines.Dispatchers.Main; kotlinx.coroutines.Dispatchers.IO }
+            // 05-12: la zona horaria de Chile (la guía calcula AHORA con ella): la 1.ª vez lee los datos de zonas horarias
+            // del sistema (0,3 s en el TV box, con la pantalla esperando al pintar la guía)
+            runCatching { java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("America/Santiago")).get(java.util.Calendar.DAY_OF_WEEK) }
             val classes = arrayOf<Class<*>>(
                 androidx.media3.common.MediaItem::class.java,
                 androidx.media3.exoplayer.ExoPlayer.Builder::class.java,

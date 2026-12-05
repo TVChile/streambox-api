@@ -29,7 +29,9 @@ class App : Application() {
         // 22-11 (optimización extrema): los ajustes guardados se empiezan a leer del disco YA, todos a la vez y de fondo
         // (Android lee cada archivo en su propio hilo al pedirlo por primera vez). Antes cada uno se leía recién cuando
         // una pantalla lo necesitaba, y esa pantalla esperaba al disco (en una TV box lenta, varios ms cada uno)
-        for (n in PREFS) getSharedPreferences(n, MODE_PRIVATE)
+        // 05-12: en un hilo aparte (cada uno crea su propio hilo de lectura y en el TV box crear 20 hilos costó 1,8 s en
+        // el hilo de la pantalla). Si una pantalla pide uno antes, Android lo lee igual en ese momento
+        Thread({ for (n in PREFS) runCatching { getSharedPreferences(n, MODE_PRIVATE) } }, "ajustes").start()
         StartupReport.appStep("ajustes")
         if (BuildConfig.DEBUG) android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder()
             .detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build()) // solo al desarrollar: avisa en el registro

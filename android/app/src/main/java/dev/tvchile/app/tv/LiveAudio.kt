@@ -165,11 +165,14 @@ class LiveRenderersFactory(ctx: Context, val gain: LiveGain = LiveGain()) : Defa
     }
     companion object {
         // AAC (casi todos), AC3/E-AC3 (Dolby, canales de cable) y MPEG capa 2 (algunos canales en TS). Se revisa una vez.
-        val platformAudioOk: Boolean by lazy {
-            runCatching {
-                val names = dev.tvchile.app.Codecs.all // 1.9.287: leído una vez, de fondo al abrir
-                listOf("audio/mp4a-latm", "audio/ac3", "audio/eac3", "audio/mpeg-l2").all { it in names }
-            }.getOrDefault(false)
+        // 05-12: NUNCA espera la lista de decodificadores (en el TV box la 1.ª lectura tardó 7,5 s con la pantalla
+        // congelada). Si todavía no está, se agrega la pieza de FFmpeg igual: va envuelta (FfmpegGate) y para los sonidos
+        // que el equipo sabe tocar responde «no» sin cargar su librería, así que el resultado es el mismo
+        private var known: Boolean? = null
+        val platformAudioOk: Boolean get() {
+            known?.let { return it }
+            val names = dev.tvchile.app.Codecs.allReady ?: return false
+            return listOf("audio/mp4a-latm", "audio/ac3", "audio/eac3", "audio/mpeg-l2").all { it in names }.also { known = it }
         }
     }
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =

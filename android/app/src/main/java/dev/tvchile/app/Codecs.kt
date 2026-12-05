@@ -10,7 +10,14 @@ object Codecs {
     /** Tipos (mime, en minúsculas) con decodificador «normal» (REGULAR_CODECS): los que usa el reproductor. */
     val regular: Set<String> by lazy { types(MediaCodecList.REGULAR_CODECS) }
     /** Tipos con cualquier decodificador (ALL_CODECS): para decidir si FFmpeg hace falta. */
-    val all: Set<String> by lazy { types(MediaCodecList.ALL_CODECS) }
+    val all: Set<String> by lazy { types(MediaCodecList.ALL_CODECS).also { allReady = it } }
+
+    // 05-12 (el usuario: «sigue bastante lento»): en el TV box, la PRIMERA lectura de la lista de decodificadores del
+    // sistema tardó 7,5 s, y En vivo la esperaba en el hilo de la pantalla al armar el reproductor (para decidir si
+    // cargar FFmpeg). Esto devuelve la lista solo si ya está leída, sin esperar nunca; si no está, quien pregunta
+    // decide sin ella (ver LiveRenderersFactory). Se lee de fondo como siempre (warm).
+    @Volatile var allReady: Set<String>? = null
+        private set
 
     private fun types(kind: Int): Set<String> = runCatching {
         MediaCodecList(kind).codecInfos.filter { !it.isEncoder }.flatMap { it.supportedTypes.toList() }.map { it.lowercase() }.toHashSet()
@@ -40,18 +47,28 @@ object Codecs {
     // Cuando el canal lo pide, ya está cargado. Una vez por proceso. 0 peticiones
     fun openDecoders() {
         if (android.os.Build.FINGERPRINT == "robolectric" || openMs >= 0) return
+        Thread({ openDecodersNow() }, "deco-listo").start()
+    }
+
+    private fun openDecodersNow() {
+        if (openMs >= 0) return
         openMs = 0
-        Thread({
-            val t = android.os.SystemClock.elapsedRealtime()
-            runCatching { android.media.MediaCodec.createDecoderByType("video/avc").release() }
-            openMs = android.os.SystemClock.elapsedRealtime() - t
-            runCatching { android.media.MediaCodec.createDecoderByType("audio/mp4a-latm").release() }
-        }, "deco-listo").start()
+        val t = android.os.SystemClock.elapsedRealtime()
+        runCatching { android.media.MediaCodec.createDecoderByType("video/avc").release() }
+        openMs = android.os.SystemClock.elapsedRealtime() - t
+        runCatching { android.media.MediaCodec.createDecoderByType("audio/mp4a-latm").release() }
     }
 
     /** Lo llama App.onCreate: se lee todo en un hilo de fondo, así el primer Reproducir ya lo tiene. */
     fun warm() {
-        openDecoders()
-        Thread({ runCatching { regular; all; uhd } }, "codecs").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
+        // 05-12: un solo hilo y en orden: primero la lista (la necesita el primer canal) y recién después se abren los
+        // decodificadores de prueba. Antes iban en dos hilos a la vez y peleaban el mismo servicio del sistema (y la lista,
+        // con prioridad mínima, quedaba al final: el TV box tardó 7,5 s)
+        if (android.os.Build.FINGERPRINT == "robolectric") return
+        Thread({
+            runCatching { all; regular }
+            openDecodersNow()
+            runCatching { uhd }
+        }, "codecs").apply { isDaemon = true }.start()
     }
 }
