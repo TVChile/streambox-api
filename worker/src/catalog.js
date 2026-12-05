@@ -825,7 +825,7 @@ export function getDetails(c, type, id) {
     // 05-12: lo que quedó sin traducir (se acabó lo gratis del día, falló) se reintenta de fondo al volver a pedirla
     if (d?.trPending?.length && d.lang === LANG_V && d.real && c.ctx?.waitUntil) c.ctx.waitUntil(translateDetails(c, type, id, `meta:es5:${type}:${id}`).catch(() => {}));
     const old = (type === 'series' && ep && !('rating' in ep)) || (d && !isVideoapiId(id) && d.lang !== LANG_V) ||
-      (d?.trPending?.length && !d.real); // 05-12: con algo sin latino, se rearma una vez buscando lo real
+      (d && !d.real && (d.trPending?.length || d.lang === 4)); // 05-12: sin latino (o traducida hoy), se rearma una vez buscando lo real
     if (old && c.ctx?.waitUntil && !ratingBusy.has(id)) {
       ratingBusy.add(id);
       c.ctx.waitUntil(build().then(async (nd) => {
