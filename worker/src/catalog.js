@@ -704,8 +704,8 @@ async function buildDetails(c, type, id) {
     tmdbRaw = tv?.raw || null;
     const latin = tv?.eps || new Map();
     // 05-12: temporadas más allá del tope de la 1.ª consulta (series largas: Los Simpson) también en latino real: de a 10
-    // por consulta, las más nuevas primero, hasta 20 (2 subpeticiones como mucho)
-    const capped = es?.id ? numbers.slice(Math.min(c.cfg.tmdbMaxSeasons, 17)).reverse().slice(0, 20) : [];
+    // por consulta, las más nuevas primero, hasta 30 (3 subpeticiones como mucho)
+    const capped = es?.id ? numbers.slice(Math.min(c.cfg.tmdbMaxSeasons, 17)).reverse().slice(0, 30) : [];
     for (let i = 0; i < capped.length; i += 10) {
       const part = capped.slice(i, i + 10);
       const more = await tmdbGet(c, `/tv/${es.id}`, { language: c.cfg.tmdbLang, append_to_response: part.map((n) => `season/${n}`).join(',') });
@@ -791,7 +791,7 @@ async function buildDetails(c, type, id) {
 }
 // 01-12 (pedido del usuario: «todo en español por defecto»): versión de la ficha en español. Las fichas guardadas con una
 // versión anterior se rearman UNA vez de fondo al pedirlas (la app las ve en español al volver a abrirlas)
-const REAL_V = 3; // versión de la búsqueda de lo latino real (1: TMDB por moviedb_id/tvdb y temporadas aparte; 2: + Wikidata; 3: + temporadas pasado el tope)
+const REAL_V = 4; // versión de la búsqueda de lo latino real (1: TMDB por moviedb_id/tvdb y temporadas aparte; 2: + Wikidata; 3: + temporadas pasado el tope)
 const LANG_V = 4; // 3 (02-12): sin nombre, logo ni portada de España si allá se llama distinto; 4 (05-12): todo en latino (translate.js)
 
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
