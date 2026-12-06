@@ -620,3 +620,8 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - APK 1.9.167 compilada.
 - Consumo: Worker 0 subpeticiones a LaMovie, 1 lectura TMDB solo la 1.ª vez (30 días caché). Teléfono: 2-4 pedidos a LaMovie por play (slug, player.php; en series + episodios). El magnet luego lo baja Peerflix.
 - **Falta verlo en la TV de la casa.** LaMovie responde sin protección a Cloudflare (lo comprobé el 15-11), pero el magnet y el torrent dependen de seeds.
+
+## 06-12 (tarde): búsqueda con anime y Filemoon rápido
+- **Nombre latino en el buscador** (`latinRowName` en `catalog.js`): al leer una ficha, si su nombre latino o el año son otros que los del catálogo, se cambian en `titles` y en `search_fts` (el nombre viejo queda para buscar). Arregló «frier» con dos Frieren (uno en inglés y sin año, del catálogo de Nuve+). Los demás títulos se corrigen a medida que se abren sus fichas.
+- **Ocultos que aparecen en un índice de anime** (`indexAddStep` en `animeav1.js`): quedan «sin verificar» (checked = 0), una vez por título (`seen3`); la búsqueda y el cron los verifican. One Piece (tt0388629) ya se ve.
+- **App 1.9.366 — código listo, APK SIN compilar** (el usuario cortó la compilación): `CineCalidad.direct` abre Filemoon con `/api/videos/<código>` + AES-GCM en el equipo (~0,5 s), la ventana escondida queda de respaldo. 319 pruebas en verde (`FilemoonRapidoTest`). Falta: `npm run build:apk` y publicar.
