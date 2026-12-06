@@ -117,6 +117,37 @@ class GnulaTest {
         assertTrue(seen["/sf/dl"]!!.contains("file_code=SF22"))
     }
 
+    // 06-12 (pedido del usuario: «agrega Filemoon como respaldo de GnulaHD»): si Vidara no da el video, Filemoon (byse.sx)
+    // por el camino rápido (dirección cifrada en /api/videos/<código>), antes que Savefiles (720p)
+    @Test fun siVidaraFallaUsaFilemoonAntesQueSavefiles() {
+        peliculaConServidores("Latino" to listOf("https://vidaraa.cc/e/LAT11", "https://savefiles.com/e/SF22", "https://byse.sx/e/fm33abc"))
+        routes["/sf/dl"] = """<script>sources:[{file:"https://s4.example/hls2/x/master.m3u8"}]</script>"""
+        val fm = "http://127.0.0.1:$port/fm"
+        routes["/fm/api/videos/fm33abc"] = JSONObject().put("playback", filemoonPlayback("$fm/hls/master.m3u8")).toString()
+        routes["/fm/hls/master.m3u8"] = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000\nv.m3u8\n"
+        CineCalidad.fastHosts = listOf(fm)
+        try {
+            val v = Gnula.resolve(info())
+            assertEquals("$fm/hls/master.m3u8", v.url)
+            assertEquals("$fm/", v.headers["Referer"])
+            assertTrue("no debe pedir Savefiles si Filemoon sirvió", seen["/sf/dl"] == null)
+            // los tres códigos se avisan a la API (REGLA 6), también el de Filemoon
+            assertTrue(v.servers.any { it.host == "filemoon" && it.code == "fm33abc" })
+            assertEquals(listOf("vidara", "filemoon", "savefiles"), v.servers.map { it.host })
+        } finally { CineCalidad.fastHosts = null }
+    }
+
+    private fun filemoonPlayback(url: String): JSONObject {
+        fun b64u(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        val rnd = java.security.SecureRandom()
+        val key = ByteArray(32).also(rnd::nextBytes); val iv = ByteArray(12).also(rnd::nextBytes)
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, iv))
+        val blob = c.doFinal("{\"sources\":[{\"url\":\"$url\"}]}".toByteArray())
+        return JSONObject().put("iv", b64u(iv)).put("payload", b64u(blob))
+            .put("key_parts", JSONArray().put(b64u(key.copyOfRange(0, 16))).put(b64u(key.copyOfRange(16, 32))))
+    }
+
     @Test(expected = Gnula.NotFound::class) fun sinLatinoEsNotFound() {
         peliculaConServidores("Subtitulado" to listOf("https://vidara.to/e/SUBXX"), "Castellano" to listOf("https://savefiles.com/e/ES33"))
         Gnula.resolve(info())
