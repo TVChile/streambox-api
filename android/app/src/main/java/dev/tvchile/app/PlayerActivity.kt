@@ -367,6 +367,8 @@ class PlayerActivity : ComponentActivity() {
     // player: el reproductor de videoapi.la del que salió (para pedir otro servidor si este se traba)
     // torrent: Peerflix (Torrent.kt): el video sale del archivo que va bajando el teléfono, no de una dirección
     // nuve: la cuenta de Nuve+ de la que salió (el video va por UNA conexión y, si falla, se vuelve a pedir)
+    private fun isVimeos(url: String) = runCatching { java.net.URL(url).host.lowercase() }.getOrNull()?.let { it == "vimeos.net" || it.endsWith(".vimeos.net") || it.contains(".vimeos.") } == true
+
     private data class Link(val url: String, val hls: Boolean, val headers: Map<String, String>, val ua: String = UA, val player: String? = null, val torrent: Torrent.Stream? = null, val nuve: String? = null, val drm: org.json.JSONObject? = null, val latino: String? = null, val telegram: Telegram.FileInfo? = null)
 
     // Una opción de la carrera sacándose de fondo (en su propio hilo: los pedidos no se pueden cortar a la mitad)
@@ -1273,7 +1275,13 @@ class PlayerActivity : ComponentActivity() {
         // 1.9.208: Nuve+ también, en modo tranquilo (3 min, una conexión, solo cuando el reproductor no baja: ReadAhead)
         val disk = !req.optBoolean("live") && l.torrent == null && l.drm == null && l.url.startsWith("http")
         val pf = prefetcher
-        readAhead = if (disk) ReadAhead(this, l.url, l.hls, l.headers, l.ua, gentle = l.nuve != null, busy = { pf.has(it) }).also { ra ->
+        // 06-12 (el usuario: «LaMovie anda súper lento y en la web me anda mejor»): Vimeos (videoapi.la, LaMovie, «Vimeos
+        // guardado») también va en modo TRANQUILO, como lo pide un navegador: el video por UNA conexión, sin partes en
+        // paralelo ni pedidos de respaldo, y el adelanto al disco de a uno solo cuando el reproductor no baja. Su
+        // servidor (con la credencial por video) se ponía lentísimo con varias conexiones a la vez: trozos de 130 KB en
+        // 20–36 s con 2–4 bajando; en la web (hls.js, de a un trozo) andaba mejor en la misma casa
+        val quiet = l.nuve != null || isVimeos(l.url)
+        readAhead = if (disk) ReadAhead(this, l.url, l.hls, l.headers, l.ua, gentle = quiet, busy = { pf.has(it) }).also { ra ->
             if (l.nuve == null) {
                 prefetcher.listener = { u, t -> ra.onPlaylist(u, t) }
                 // 1.9.248: lo que ya está entero en el disco no se vuelve a bajar en memoria
@@ -1330,7 +1338,7 @@ class PlayerActivity : ComponentActivity() {
                     torrent != null -> DataSource.Factory { Torrent.DataSource(torrent) }
                     l.telegram != null -> DataSource.Factory { Telegram.DataSource(l.telegram) }
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
-                    l.hls && l.nuve == null -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
+                    l.hls && !quiet -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
                     else -> http
                 }.let { up -> if (l.telegram != null) up else if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else dev.tvchile.app.tv.SimMaster.wrap(up) } // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
                     // 05-12: la lista principal llega arreglada (solo audio latino + original, primero la calidad con que

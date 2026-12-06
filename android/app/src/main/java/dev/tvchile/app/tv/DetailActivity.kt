@@ -349,7 +349,18 @@ class DetailActivity : FragmentActivity() {
         showPage2()
     }
 
+    // 06-12: cierre repetido en los reportes (1.9.263 → 1.9.358, «Observer … was not registered» al volver del
+    // reproductor): al cambiar la lista de episodios, el episodio enfocado desaparece, el foco cae en el botón de otra
+    // temporada y su escucha llamaba a showSeason DENTRO de showSeason; el adaptador viejo se soltaba dos veces y la app
+    // se cerraba. Ahora una llamada que llega mientras otra está a la mitad se hace en el cuadro siguiente.
+    private var inShowSeason = false
     private fun showSeason(s: Api.Season, reposition: Boolean) {
+        if (inShowSeason) { window.decorView.post { if (!isFinishing && !isDestroyed && season !== s) showSeason(s, reposition) }; return }
+        inShowSeason = true
+        try { showSeasonNow(s, reposition) } finally { inShowSeason = false }
+    }
+
+    private fun showSeasonNow(s: Api.Season, reposition: Boolean) {
         season = s
         for (c in chips) { val on = c.tag === s; c.isSelected = on; c.setTextColor(if (on) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()) }
         findViewById<TextView>(R.id.sectionTitle).text = if (detail.seasons.size > 1) "Episodios" else "Episodios  ·  ${s.episodes.size}"

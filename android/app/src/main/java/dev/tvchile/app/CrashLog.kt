@@ -47,6 +47,56 @@ object CrashLog {
         File(app.filesDir, "crash.txt").delete() // formato viejo (1.9.229)
         if (f.exists()) Thread { runCatching { if (send(app, f.readText(), 8000)) f.delete() } }
             .apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+        // 06-12 (el usuario: «estaba viendo Madagascar 2 y crasheó la app»; no llegó ningún reporte): los cierres que no
+        // son un error de Kotlin/Java no pasan por el manejador de arriba: un error en una librería NATIVA (video, AV1,
+        // torrents), la app CONGELADA (ANR) o Android matándola por MEMORIA. Desde Android 11 el sistema guarda por qué
+        // terminó el proceso: al abrir se lee y, si la app estaba a la vista, se manda una vez como «cierre».
+        if (Build.VERSION.SDK_INT >= 30 && Build.FINGERPRINT != "robolectric")
+            Thread { runCatching { exitReasons(app) } }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+    }
+
+    @android.annotation.TargetApi(30)
+    private fun exitReasons(app: Application) {
+        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val prefs = app.getSharedPreferences("crashlog", Context.MODE_PRIVATE)
+        val seen = prefs.getLong("exitAt", 0L)
+        // La primera vez (recién instalada esta versión) se mira lo de las últimas 24 h: así llega el cierre que hizo
+        // actualizar la app
+        val from = if (seen == 0L) System.currentTimeMillis() - 24 * 3600_000L else seen
+        val all = am.getHistoricalProcessExitReasons(app.packageName, 0, 8)
+        all.maxOfOrNull { it.timestamp }?.let { if (it > seen) prefs.edit().putLong("exitAt", it).apply() }
+        val list = all.filter { it.timestamp > from }
+        if (list.isEmpty()) return
+        for (x in list) {
+            val reason = when (x.reason) {
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "error en una librería nativa"
+                android.app.ApplicationExitInfo.REASON_ANR -> "la app se congeló (ANR)"
+                android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "Android la cerró por falta de memoria"
+                android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "Android la cerró por usar demasiados recursos"
+                android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "no pudo iniciar"
+                android.app.ApplicationExitInfo.REASON_SIGNALED -> "cerrada por el sistema (señal ${x.status})"
+                else -> null
+            } ?: continue
+            // Matarla por memoria con la app atrás es lo normal en Android: solo cuenta si estaba a la vista
+            val visible = x.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
+            if (!visible && x.reason != android.app.ApplicationExitInfo.REASON_CRASH_NATIVE && x.reason != android.app.ApplicationExitInfo.REASON_ANR) continue
+            val trace = runCatching { x.traceInputStream?.use { it.readBytes() } }.getOrNull()
+            val text = trace?.let { b ->
+                if (x.reason == android.app.ApplicationExitInfo.REASON_ANR) String(b).take(20_000)
+                // Nativo (Android 12+): viene en formato binario; se guardan los textos legibles (librería, función, señal)
+                else Regex("[\\x20-\\x7e]{6,}").findAll(String(b, Charsets.ISO_8859_1)).map { it.value }.distinct().joinToString("\n").take(15_000)
+            }
+            val hora = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", java.util.Locale.US).format(java.util.Date(x.timestamp))
+            val o = JSONObject()
+                .put("error", "[sistema] $reason · ${x.description ?: ""} · ${if (visible) "a la vista" else "atrás"}".take(600))
+                .put("version", BuildConfig.VERSION_NAME).put("versionCode", BuildConfig.VERSION_CODE)
+                .put("hora", hora)
+                .put("equipo", "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+                .put("memoria", "proceso: PSS ${x.pss shr 10} MB, RSS ${x.rss shr 10} MB")
+                .put("importancia", x.importance)
+                .apply { if (text != null) put("traza", text) }
+            send(app, o.toString(), 8000)
+        }
     }
 
     private fun mark(what: String, a: Activity) = synchronized(screens) {

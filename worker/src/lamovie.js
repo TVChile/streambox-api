@@ -7,7 +7,7 @@
 // No agrega títulos al catálogo (no se puede verificar un torrent con 1 byte desde el servidor: REGLA 2). Es una
 // opción más al reproducir, justo antes de Peerflix (otra fuente de torrents). Si no trae dual, la app pasa sola a
 // la siguiente. Nunca se guarda su enlace (los magnets llevan trackers que cambian).
-import { tmdbGet } from './catalog.js';
+import { tmdbGet, getDetails } from './catalog.js';
 import { hosterItem, reportEmbeds } from './hosters.js';
 
 export const LAMOVIE_ID = 'lamovie';
@@ -28,7 +28,7 @@ async function tmdbInfo(c, type, imdbId) {
     const r = d[field]?.[0];
     if (!r) return null;
     const date = r.release_date || r.first_air_date || '';
-    return { name: r.title || r.name || '', original: r.original_title || r.original_name || '', year: Number(date.slice(0, 4)) || null };
+    return { id: r.id, name: r.title || r.name || '', original: r.original_title || r.original_name || '', year: Number(date.slice(0, 4)) || null };
   }, 60 * DAY);
 }
 
@@ -74,7 +74,53 @@ export function pickPost(posts, type, t) {
   return ok.find((p) => yearOk(p) && (names.includes(norm(p.title)) || names.includes(norm(p.original_title)))) || null;
 }
 
-async function lamovieMagnet(c, type, t, season, episode) {
+// Un capítulo de LaMovie por temporada y número (hasta 3 páginas de 200: TMDB tiene temporadas de ~200 capítulos)
+async function lmEpisode(c, base, postId, season, episode) {
+  for (let page = 1; page <= 3; page++) {
+    const d = await lmGet(c, `${base}/wp-api/v1/single/episodes/list?_id=${postId}&season=${season}&page=${page}&postsPerPage=200`);
+    const list = d?.data?.posts || d?.data?.episodes || [];
+    const e = list.find((x) => Number(x.episode_number ?? x.episodeNumber) === Number(episode) && Number(x.season_number ?? season) === Number(season));
+    if (e) return e;
+    if (!(d?.data?.pagination?.last_page > page)) return null;
+  }
+  return null;
+}
+
+// Nuestro capítulo (temporada/episodio de la ficha) → el de TMDB que salió ese mismo día (±1 día por la zona horaria).
+// Consumo: la ficha casi siempre guardada (0); 1 consulta a TMDB por serie y 1 por temporada, guardadas 7 días
+const dayOf = (s) => Math.floor(Date.parse(String(s || '').slice(0, 10) + 'T00:00:00Z') / DAY);
+async function tmdbEpisodeFor(c, imdb, t, season, episode) {
+  const d = await getDetails(c, 'series', imdb);
+  const ours = d?.seasons?.find((x) => x.number === Number(season))?.episodes?.find((x) => Number(x.episode) === Number(episode));
+  const day = dayOf(ours?.released);
+  if (!Number.isFinite(day)) return null;
+  let id = t.id;
+  if (!id) id = (await tmdbGet(c, `/find/${imdb}`, { external_source: 'imdb_id' }))?.tv_results?.[0]?.id;
+  if (!id) return null;
+  const show = await c.cache.swr(`lamovie:tmdbshow:${id}`, 7 * DAY, async () => {
+    const r = await tmdbGet(c, `/tv/${id}`, {});
+    if (!r) throw new Error('TMDB no respondió');
+    return (r.seasons || []).filter((x) => x.season_number > 0 && x.air_date).map((x) => [x.season_number, x.air_date]);
+  }, 30 * DAY);
+  // La temporada de TMDB que empezó antes (o ese mismo día) de nuestro capítulo; si no está ahí, la anterior
+  const cands = (show || []).filter(([, a]) => dayOf(a) <= day + 1).sort((a, b) => dayOf(b[1]) - dayOf(a[1])).slice(0, 2);
+  for (const [n] of cands) {
+    const eps = await c.cache.swr(`lamovie:tmdbseason:${id}:${n}`, 7 * DAY, async () => {
+      const r = await tmdbGet(c, `/tv/${id}/season/${n}`, {});
+      if (!r) throw new Error('TMDB no respondió');
+      return (r.episodes || []).filter((x) => x.air_date).map((x) => [x.episode_number, x.air_date]);
+    }, 30 * DAY);
+    let best = null;
+    for (const [num, a] of eps || []) {
+      const gap = Math.abs(dayOf(a) - day);
+      if (gap <= 1 && (!best || gap < best.gap)) best = { gap, num };
+    }
+    if (best) return { season: n, episode: best.num };
+  }
+  return null;
+}
+
+async function lamovieMagnet(c, type, t, season, episode, imdb) {
   const base = c.cfg.lamovieUrl.replace(/\/$/, '');
   let post = null;
   for (const q of [...new Set([t.name, t.original].filter(Boolean))].slice(0, 2)) {
@@ -85,9 +131,15 @@ async function lamovieMagnet(c, type, t, season, episode) {
   if (!post) return { none: 'no lo tiene' };
   let playerId = post._id;
   if (type === 'series') {
-    const d = await lmGet(c, `${base}/wp-api/v1/single/episodes/list?_id=${post._id}&season=${season}&page=1&postsPerPage=200`);
-    const list = d?.data?.posts || d?.data?.episodes || [];
-    const e = list.find((x) => Number(x.episode_number ?? x.episodeNumber) === Number(episode) && Number(x.season_number ?? season) === Number(season));
+    let e = await lmEpisode(c, base, post._id, season, episode);
+    // 06-12 (el usuario: «no carga los capítulos de One Piece que están en LaMovie»): LaMovie copia las temporadas de
+    // TMDB, y en el anime largo TMDB numera los capítulos DE CORRIDO (One Piece: la temporada 22 empieza en el 1089),
+    // mientras nuestra ficha (Cinemeta/TheTVDB) tiene otras temporadas numeradas desde 1. Si no calza directo, se busca
+    // por la FECHA de emisión: la de nuestra ficha → el capítulo de TMDB de ese día → el mismo en LaMovie
+    if (!e && imdb) {
+      const m = await tmdbEpisodeFor(c, imdb, t, season, episode).catch(() => null);
+      if (m) e = await lmEpisode(c, base, post._id, m.season, m.episode);
+    }
     if (!(e?._id > 0)) return { none: 'no tiene ese episodio' };
     playerId = e._id;
   }
@@ -119,11 +171,13 @@ export async function lamovieCandidate(c, type, id, { lm, hs, priority, onlinePr
   // No hace esperar al play: como mucho 0,8 s; si no alcanzó, termina de fondo (queda para el próximo) y esta vez
   // lo busca el teléfono como antes
   // mag2 (06-12): guarda también los códigos de Vimeos (las de «mag:» no los tenían)
-  const job = c.cache.swr(`lamovie:mag3:${type}:${id}`, 12 * 3600000, () => lamovieMagnet(c, type, t, season, episode), 2 * DAY).catch(() => null);
+  const job = c.cache.swr(`lamovie:mag4:${type}:${id}`, 12 * 3600000, () => lamovieMagnet(c, type, t, season, episode, titleId), 2 * DAY).catch(() => null);
   // Los códigos de Vimeos quedan guardados en el título (REGLA 6), también si llegaron tarde para este play.
   // reportEmbeds no escribe si ya estaban (1 lectura)
   c.ctx.waitUntil(job.then((f) => (f?.vimeos?.length ? reportEmbeds(c, type, id, { found: f.vimeos.map((code) => ({ h: 'vimeos', c: code })) }) : null)).catch(() => {}));
-  const found = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), 800))]);
+  // Capítulos: hasta 2,5 s (la 1.ª vez puede tener que buscarlo por fecha en TMDB; el teléfono no sabe hacerlo). Las
+  // demás fuentes se buscan a la vez, así que solo se nota si LaMovie es lo único que lo tiene
+  const found = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), type === 'series' ? 2500 : 800))]);
   if (found?.none) return []; // la API ya vio que LaMovie no lo tiene: el teléfono no pregunta
   // En línea (Vimeos), solo para la app que sabe abrirlo (hs=1)
   // Con su propio id (06-12, el usuario: «no aparece como fuente», modo prueba): con el de Vimeos guardado se juntaba
