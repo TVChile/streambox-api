@@ -42,7 +42,9 @@ const MAGNET = /^magnet:\?xt=urn:btih:[0-9a-f]{40}/i;
 // guardados para siempre en el título (REGLA 6: si LaMovie cae, el video sigue mientras Vimeos viva)
 const VIMEOS = /vimeos\.[a-z]+\/(?:embed-|e\/)([A-Za-z0-9]+)/i;
 const LATINO = /latino/i;
-const NOT_LATINO = /castellano|espa[ñn]a|subtitulad|\bsub\b|vose|ingl[eé]s/i;
+const NOT_LATINO = /castellano|espa[ñn]a|subt[ií]tul|\bsub\b|vose|ingl[eé]s|japon/i;
+// Anime solo en japonés con subtítulos («Japonés - Subtítulos Latino»): opción al final, como AnimeNeon (no se guarda)
+const JA_SUB = /japon[eé]s.*subt[ií]tul|subt[ií]tul.*japon/i;
 const slugify = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .replace(/[^a-z0-9\s-]/g, ' ').trim().replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
 
@@ -52,42 +54,56 @@ async function lmGet(c, url) {
   return r.json();
 }
 
+// 06-12 (el usuario: «no me aparece LaMovie y tiene muchas series y películas, incluido One Piece»): antes se adivinaba
+// la dirección (slug) con el nombre y se pedía /single/series, que NO existe (LaMovie usa «tvshows» para series y
+// «animes» para anime): ninguna serie funcionó nunca, y las películas con nombre distinto en LaMovie («One Piece:
+// Estampida») tampoco. Ahora se usa su buscador (1 pedido, trae el tipo, el nombre latino, el original y el año) y se
+// elige el que calza por nombre y año ±1. La lista de capítulos viene en `data.posts` (antes se leía `episodes`).
+const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/\(\s*(19|20)\d\d\s*\)\s*$/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const TYPES = { movie: ['movies'], series: ['tvshows', 'animes'] };
+
+export function pickPost(posts, type, t) {
+  const names = [t.name, t.original].map(norm).filter(Boolean);
+  const ok = (posts || []).filter((p) => TYPES[type].includes(p?.type) && p?._id > 0);
+  const year = (p) => Number(String(p.release_date || '').slice(0, 4)) || Number(/\((\d{4})\)\s*$/.exec(p.title || '')?.[1]) || null;
+  const yearOk = (p) => !t.year || !year(p) || Math.abs(year(p) - t.year) <= 1;
+  return ok.find((p) => yearOk(p) && (names.includes(norm(p.title)) || names.includes(norm(p.original_title)))) || null;
+}
+
 async function lamovieMagnet(c, type, t, season, episode) {
   const base = c.cfg.lamovieUrl.replace(/\/$/, '');
-  const postType = type === 'series' ? 'series' : 'movies';
-  const slugs = [];
-  for (const q of [t.name, t.original].filter(Boolean)) {
-    const s = slugify(q);
-    if (t.year) slugs.push(`${s}-${t.year}`);
-    slugs.push(s);
+  let post = null;
+  for (const q of [...new Set([t.name, t.original].filter(Boolean))].slice(0, 2)) {
+    const d = await lmGet(c, `${base}/wp-api/v1/search?postType=any&q=${encodeURIComponent(q)}&postsPerPage=12`).catch(() => null);
+    post = pickPost(d?.data?.posts, type, t);
+    if (post) break;
   }
-  let postId = null;
-  for (const slug of [...new Set(slugs)].slice(0, 3)) {
-    const d = await lmGet(c, `${base}/wp-api/v1/single/${postType}?slug=${encodeURIComponent(slug)}&postType=${postType}`).catch(() => null);
-    if (d?.data?._id > 0) { postId = d.data._id; break; }
-  }
-  if (!postId) return { none: 'no lo tiene' };
-  let playerId = postId;
+  if (!post) return { none: 'no lo tiene' };
+  let playerId = post._id;
   if (type === 'series') {
-    const d = await lmGet(c, `${base}/wp-api/v1/single/episodes/list?_id=${postId}&season=${season}&page=1&postsPerPage=50`);
-    const e = (d?.data?.episodes || []).find((x) => Number(x.episodeNumber ?? x.episode_number) === Number(episode));
+    const d = await lmGet(c, `${base}/wp-api/v1/single/episodes/list?_id=${post._id}&season=${season}&page=1&postsPerPage=200`);
+    const list = d?.data?.posts || d?.data?.episodes || [];
+    const e = list.find((x) => Number(x.episode_number ?? x.episodeNumber) === Number(episode) && Number(x.season_number ?? season) === Number(season));
     if (!(e?._id > 0)) return { none: 'no tiene ese episodio' };
     playerId = e._id;
   }
   const p = await lmGet(c, `${base}/wp-api/v1/player?postId=${playerId}&demo=0`);
   const vimeos = [];
+  const jasub = [];
   for (const e of p?.data?.embeds || []) {
     const lang = `${e.language || ''} ${e.legacyLanguageLabel || ''} ${e.lang || ''}`;
     const code = VIMEOS.exec(String(e.url || ''))?.[1];
     if (code && LATINO.test(lang) && !NOT_LATINO.test(lang) && !vimeos.includes(code)) vimeos.push(code);
+    else if (code && JA_SUB.test(lang) && !jasub.includes(code)) jasub.push(code);
   }
-  const out = vimeos.length ? { vimeos: vimeos.slice(0, 3) } : {};
+  const out = { ...(vimeos.length ? { vimeos: vimeos.slice(0, 3) } : {}), ...(jasub.length ? { jasub: jasub.slice(0, 2) } : {}) };
   for (const d of p?.data?.downloads || []) {
     const lang = `${d.language || ''} ${d.legacyLanguageLabel || ''}`;
     const url = String(d.url || '').trim();
     if (DUAL.test(lang) && /utorrent/i.test(d.provider || '') && MAGNET.test(url)) return { ...out, magnet: url, title: `${d.quality || '1080p'} · ${lang.trim()}` };
   }
-  return vimeos.length ? out : { none: 'sin torrent dual latino ni servidor en línea' };
+  return vimeos.length || jasub.length ? out : { none: 'sin torrent dual latino ni servidor en línea' };
 }
 
 // ---------- Play (streams.js) ----------
@@ -100,7 +116,7 @@ export async function lamovieCandidate(c, type, id, { lm, hs, priority, onlinePr
   // No hace esperar al play: como mucho 0,8 s; si no alcanzó, termina de fondo (queda para el próximo) y esta vez
   // lo busca el teléfono como antes
   // mag2 (06-12): guarda también los códigos de Vimeos (las de «mag:» no los tenían)
-  const job = c.cache.swr(`lamovie:mag2:${type}:${id}`, 12 * 3600000, () => lamovieMagnet(c, type, t, season, episode), 2 * DAY).catch(() => null);
+  const job = c.cache.swr(`lamovie:mag3:${type}:${id}`, 12 * 3600000, () => lamovieMagnet(c, type, t, season, episode), 2 * DAY).catch(() => null);
   // Los códigos de Vimeos quedan guardados en el título (REGLA 6), también si llegaron tarde para este play.
   // reportEmbeds no escribe si ya estaban (1 lectura)
   c.ctx.waitUntil(job.then((f) => (f?.vimeos?.length ? reportEmbeds(c, type, id, { found: f.vimeos.map((code) => ({ h: 'vimeos', c: code })) }) : null)).catch(() => {}));
@@ -108,6 +124,12 @@ export async function lamovieCandidate(c, type, id, { lm, hs, priority, onlinePr
   if (found?.none) return []; // la API ya vio que LaMovie no lo tiene: el teléfono no pregunta
   // En línea (Vimeos), solo para la app que sabe abrirlo (hs=1)
   const online = hs ? (found?.vimeos || []).map((code) => hosterItem('vimeos', code, onlinePriority ?? priority, 'LaMovie en línea')).filter(Boolean) : [];
+  // Japonés con subtítulos: al final de todo (streams.js mueve los `subbed` al final) y la app llama a su audio
+  // «Japonés (idioma original)» por el nombre de la fuente. Nunca le gana a una opción en latino
+  if (hs) for (const code of found?.jasub || []) {
+    const it = hosterItem('vimeos', code, priority, 'LaMovie (japonés)');
+    if (it) online.push({ ...it, subbed: true, lmSub: true, info: { ...it.info, languages: ['ja'] }, pool: { ...it.pool, id: 'lamovie.ja' }, accountId: 'lamovie.ja', noSave: true });
+  }
   // Ya se sabe que no trae torrent dual (solo en línea): no se ofrece el torrent ni el teléfono lo busca
   if (found && !found.magnet) return online;
   const extract = {

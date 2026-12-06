@@ -1,5 +1,6 @@
 package dev.tvchile.app
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -33,8 +34,7 @@ object LaMovie {
         val name = info.optString("name")
         val original = info.optString("original")
         val year = info.optInt("year", 0).takeIf { it > 0 }
-        val postType = if (type == "series") "series" else "movies"
-        val postId = findPostId(base, postType, name, original, year) ?: throw NotFound("no lo tiene")
+        val postId = findPostId(base, type, name, original, year) ?: throw NotFound("no lo tiene")
         val playerPostId = if (type == "series") episodeId(base, postId, info.optInt("season"), info.optInt("episode")) ?: throw NotFound("no tiene ese episodio") else postId
         val player = apiGet("$base/wp-api/v1/player?postId=$playerPostId&demo=0", base)
         val data = JSONObject(player).optJSONObject("data") ?: throw NotFound("player sin datos")
@@ -52,32 +52,46 @@ object LaMovie {
         throw NotFound("sin torrent dual latino")
     }
 
-    // Busca el _id del post probando slugs derivados del nombre latino, luego del original (+/- año).
-    // 2-3 peticiones máximo: en el caso típico (nombre latino + año) la 1.ª ya acierta.
-    private fun findPostId(base: String, postType: String, name: String, original: String, year: Int?): String? {
-        val candidates = linkedSetOf<String>()
-        for (q in listOf(name, original).filter { it.isNotEmpty() }) {
-            val s = slugify(q)
-            if (year != null) candidates.add("$s-$year")
-            candidates.add(s)
+    // 06-12 (el usuario: «no me aparece LaMovie… incluido One Piece»): antes se adivinaba la dirección (slug) y se pedía
+    // /single/series, que NO existe (LaMovie usa «tvshows» y «animes»): ninguna serie funcionó nunca. Ahora su buscador
+    // (1 pedido: trae tipo, nombre latino, original y año) y se elige el que calza por nombre y año ±1 (igual que la API)
+    private val RX_YEAR_END = Regex("""\(\s*(?:19|20)\d\d\s*\)\s*$""")
+    private val RX_YEAR_IN = Regex("""\((\d{4})\)\s*$""")
+    private val RX_NON_ALNUM = Regex("[^a-z0-9]+")
+    internal fun norm(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(RX_ACC, "")
+        .replace(RX_YEAR_END, "").replace(RX_NON_ALNUM, " ").trim()
+
+    internal fun pickPost(posts: JSONArray, type: String, name: String, original: String, year: Int?): String? {
+        val types = if (type == "series") setOf("tvshows", "animes") else setOf("movies")
+        val names = listOf(name, original).map(::norm).filter { it.isNotEmpty() }.toSet()
+        for (i in 0 until posts.length()) {
+            val p = posts.optJSONObject(i) ?: continue
+            if (p.optString("type") !in types) continue
+            val id = p.optInt("_id", 0).takeIf { it > 0 } ?: continue
+            val py = p.optString("release_date").take(4).toIntOrNull() ?: RX_YEAR_IN.find(p.optString("title"))?.groupValues?.get(1)?.toIntOrNull()
+            if (year != null && py != null && Math.abs(py - year) > 1) continue
+            if (norm(p.optString("title")) in names || norm(p.optString("original_title")) in names) return id.toString()
         }
-        for (slug in candidates.take(3)) {
-            val url = "$base/wp-api/v1/single/$postType?slug=" + URLEncoder.encode(slug, "UTF-8") + "&postType=$postType"
-            val body = runCatching { apiGet(url, base) }.getOrNull() ?: continue
-            val d = runCatching { JSONObject(body).optJSONObject("data") }.getOrNull() ?: continue
-            val id = d.optInt("_id", 0).takeIf { it > 0 } ?: continue
-            return id.toString()
+        return null
+    }
+
+    private fun findPostId(base: String, type: String, name: String, original: String, year: Int?): String? {
+        for (q in listOf(name, original).filter { it.isNotEmpty() }.distinct().take(2)) {
+            val body = runCatching { apiGet("$base/wp-api/v1/search?postType=any&q=" + URLEncoder.encode(q, "UTF-8") + "&postsPerPage=12", base) }.getOrNull() ?: continue
+            val posts = runCatching { JSONObject(body).optJSONObject("data")?.optJSONArray("posts") }.getOrNull() ?: continue
+            pickPost(posts, type, name, original, year)?.let { return it }
         }
         return null
     }
 
     private fun episodeId(base: String, seriesId: String, season: Int, episode: Int): String? {
-        val url = "$base/wp-api/v1/single/episodes/list?_id=$seriesId&season=$season&page=1&postsPerPage=50"
+        val url = "$base/wp-api/v1/single/episodes/list?_id=$seriesId&season=$season&page=1&postsPerPage=200"
         val body = runCatching { apiGet(url, base) }.getOrNull() ?: return null
         val data = runCatching { JSONObject(body).optJSONObject("data") }.getOrNull() ?: return null
-        val list = data.optJSONArray("episodes") ?: return null
+        val list = data.optJSONArray("posts") ?: data.optJSONArray("episodes") ?: return null
         for (i in 0 until list.length()) {
             val e = list.optJSONObject(i) ?: continue
+            if (e.optInt("season_number", season) != season) continue
             if (e.optInt("episodeNumber", -1) == episode || e.optInt("episode_number", -1) == episode) {
                 return e.optInt("_id", 0).takeIf { it > 0 }?.toString()
             }

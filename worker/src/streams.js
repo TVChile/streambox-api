@@ -624,8 +624,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id));
     // 06-12: los servidores en línea de LaMovie (Vimeos) van con los videos guardados, no al final con los torrents;
     // sin repetir uno que ya estaba guardado en el título
-    const lmOnline = lmItems.filter((s) => s.hsExtract && !disabled?.has(s.pool.id) && !hsItems.some((h) => h.stream.url === s.stream.url));
-    lmItems = lmItems.filter((s) => !s.hsExtract);
+    const lmOnline = lmItems.filter((s) => s.hsExtract && !s.lmSub && !disabled?.has(s.pool.id) && !hsItems.some((h) => h.stream.url === s.stream.url));
+    lmItems = lmItems.filter((s) => !s.hsExtract || (s.lmSub && !disabled?.has(s.pool.id)));
     const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...fcItems, ...vcItems, ...laItems, ...anItems, ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de

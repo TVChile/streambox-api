@@ -57,9 +57,12 @@ class LaMovieTest {
         JSONObject().put("base", base).put("type", type).put("name", name).put("original", original).put("year", year)
             .also { if (type == "series") { it.put("season", season); it.put("episode", episode) } }
 
-    private fun post(slug: String, postType: String, id: Int) {
-        routes["/wp-api/v1/single/$postType?slug=$slug&postType=$postType"] =
-            JSONObject().put("data", JSONObject().put("_id", id).put("title", slug)).toString()
+    // 06-12: LaMovie se busca con su buscador (antes se adivinaba la dirección y /single/series no existe)
+    private fun post(query: String, title: String, postType: String, id: Int, year: Int, original: String = title) {
+        val posts = JSONArray().put(JSONObject().put("_id", id + 1).put("title", "$title: la otra ($year)").put("type", postType).put("release_date", "$year-01-01"))
+            .put(JSONObject().put("_id", id).put("title", "$title ($year)").put("original_title", original).put("type", postType).put("release_date", "$year-05-01"))
+        routes["/wp-api/v1/search?postType=any&q=" + java.net.URLEncoder.encode(query, "UTF-8") + "&postsPerPage=12"] =
+            JSONObject().put("data", JSONObject().put("posts", posts)).toString()
     }
 
     private fun player(id: Int, downloads: List<Triple<String, String, String>>) {
@@ -72,7 +75,7 @@ class LaMovieTest {
     }
 
     @Test fun peliculaDualLatinoVeinteMagnet() {
-        post("interestelar-2014", "movies", 16439)
+        post("Interestelar", "Interestelar", "movies", 16439, 2014, "Interstellar")
         player(16439, listOf(
             Triple("Latino", "online", "https://vimeos.net/embed-x.html"),
             Triple("Latino/Inglés Dual 1080p", "utorrent", "magnet:?xt=urn:btih:6ee09a4f522a1915be6d1a50361aa7ebeb5bcad3&dn=Interestelar.2014"),
@@ -84,7 +87,7 @@ class LaMovieTest {
     }
 
     @Test fun sinDualFallaYPasaASiguiente() {
-        post("joker-2019", "movies", 1000)
+        post("Joker", "Joker", "movies", 1000, 2019)
         player(1000, listOf(
             Triple("Latino", "online", "https://vimeos.net/x.html"),
             Triple("Spanish", "utorrent", "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
@@ -97,14 +100,24 @@ class LaMovieTest {
     }
 
     @Test fun serieEpisodioPorNumero() {
-        post("the-boys-2019", "series", 500)
-        routes["/wp-api/v1/single/episodes/list?_id=500&season=1&page=1&postsPerPage=50"] = JSONObject().put("data",
-            JSONObject().put("episodes", JSONArray()
-                .put(JSONObject().put("_id", 701).put("episodeNumber", 1))
-                .put(JSONObject().put("_id", 702).put("episodeNumber", 2)))).toString()
+        post("The Boys", "The Boys", "tvshows", 500, 2019)
+        routes["/wp-api/v1/single/episodes/list?_id=500&season=1&page=1&postsPerPage=200"] = JSONObject().put("data",
+            JSONObject().put("posts", JSONArray()
+                .put(JSONObject().put("_id", 701).put("season_number", 1).put("episode_number", 1))
+                .put(JSONObject().put("_id", 702).put("season_number", 1).put("episode_number", 2)))).toString()
         player(702, listOf(Triple("Latino/Inglés Dual 1080p", "utorrent", "magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678")))
         val m = LaMovie.resolve(info("The Boys", 2019, type = "series", season = 1, episode = 2))
         assertTrue(m.uri.contains("1234567890abcdef"))
+    }
+
+    // 06-12: el anime está como «animes» y con otro nombre que el original (One Piece)
+    @Test fun animePorElBuscador() {
+        post("One Piece", "One Piece", "animes", 101141, 1999, "ワンピース")
+        routes["/wp-api/v1/single/episodes/list?_id=101141&season=2&page=1&postsPerPage=200"] = JSONObject().put("data",
+            JSONObject().put("posts", JSONArray().put(JSONObject().put("_id", 4900).put("season_number", 2).put("episode_number", 3)))).toString()
+        player(4900, listOf(Triple("Latino/Inglés Dual 1080p", "utorrent", "magnet:?xt=urn:btih:abcdefabcdefabcdefabcdefabcdefabcdefabcd")))
+        val m = LaMovie.resolve(info("One Piece", 1999, type = "series", original = "ワンピース", season = 2, episode = 3))
+        assertTrue(m.uri.contains("abcdefabcdef"))
     }
 
     @Test fun slugifyQuitaAcentosYEspacios() {
