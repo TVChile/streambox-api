@@ -150,6 +150,11 @@ export function getConfig(env) {
     animeav1Enabled: on('animeav1', 'ANIMEAV1_ENABLED'),
     // Índice IMDb → AnimeAV1 en Pages (scripts/anime-index.mjs)
     animeIndexUrl: String(env.ANIME_INDEX_URL || 'https://tvchile.pages.dev/anime').replace(/\/$/, ''),
+    // LatAnime (latanime.js, 06-12): anime latino. El Worker resuelve y verifica Byse; el resto lo saca la app.
+    // Se apaga con «latanime» en FUENTES_APAGADAS.
+    latanimeEnabled: on('latanime', 'LATANIME_ENABLED'),
+    // Índice IMDb → LatAnime en Pages (scripts/latanime-index.mjs)
+    latanimeIndexUrl: String(env.LATANIME_INDEX_URL || 'https://tvchile.pages.dev/latanime').replace(/\/$/, ''),
     // «Omitir intro» (skip.js, 02-12): índice IMDb → MyAnimeList en Pages (scripts/skip-index.mjs) para AniSkip
     skipIndexUrl: String(env.SKIP_INDEX_URL || 'https://tvchile.pages.dev/skip/mal').replace(/\/$/, ''),
     // SkipMe.db: base pública de tiempos (intro/recap/créditos), la misma que usa el plugin de Jellyfin
