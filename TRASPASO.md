@@ -9,10 +9,10 @@
 - **Video**: de los servidores de cada capítulo solo sirve la familia Byse/**Filemoon** (`filemoon.sx`, `bysekoze`, `bysewihe`…; la misma `/api/videos/<código>` con AES-GCM). En el directorio, Filemoon aparece en ~3 de cada 4 capítulos. El Worker lo resuelve para **verificar** (REGLA 2) y para la web; **la app (hs=1) recibe solo el código** (`hoster: filemoon/<código>`) y lo abre ella desde la casa con la ventana de CineCalidad: la dirección del Worker trae `asn=` (la red de quien la pidió) y no se sabe si sirve desde otra red.
 - **LatAnime le responde 403 a Cloudflare** (lo vio la 1.ª publicación): el índice guarda el código de Filemoon de cada capítulo (leído en GitHub) y la API no le pide nada a LatAnime. Los ~19.000 capítulos se leen en 2 publicaciones (12.000 por vuelta): hasta la 2.ª, parte del anime sigue oculto.
 - **Ojo app:** la CDN de Filemoon a veces da 404 a la 1.ª lista y al rato la entrega; la verificación reintenta, pero la app (ventana de CineCalidad → reproductor) podría fallar al 1.er intento y pasar a otra fuente. Si el usuario lo ve, reintentar la lista en `resolveHoster` (APK).
-- **Pendiente 1 (comprobar al publicar):** `GET /v1/latanime?code=<código de Filemoon>` → `video.url` y bajar esa misma dirección desde la sesión (otra red que Cloudflare). Si responde 200, la dirección no va atada a la red y la app podría usarla directo (más rápido que la ventana escondida, ~6 s). Si da 403/404, queda como está.
-- **Pendiente 2:** que la app resuelva Filemoon sin ventana: el mismo `/api/videos` + AES-GCM en Kotlin (~0,5 s en vez de ~6 s). APK nueva.
-- **Pendiente 3:** MonosChinos (`monoschinos.st`, responde a servidor; falta ver la estructura de capítulos y servidores) como 2.ª fuente de anime (REGLA 6).
-- **Pendiente 4:** que el usuario lo vea en la TV (un anime en latino, p. ej. Frieren o My Hero Academia T6).
+- **Comprobado al publicar (06-12):** Filemoon SÍ le responde al Worker (verificación OK), pero su dirección NO sirve desde otra red: la lista principal da 200 y la del video 404 siempre. Por eso la web y las apps viejas no reciben LatAnime; solo la app (hs=1) con el código.
+- **Pendiente 1:** que la app resuelva Filemoon sin ventana: el mismo `/api/videos` + AES-GCM en Kotlin (~0,5 s en vez de ~6 s). APK nueva.
+- **Pendiente 2:** MonosChinos (`monoschinos.st`, responde a servidor; falta ver la estructura de capítulos y servidores) como 2.ª fuente de anime (REGLA 6).
+- **Pendiente 3:** que el usuario lo vea en la TV (un anime en latino, p. ej. Frieren o My Hero Academia T6).
 - Kawaii Animes: descartada (enlaces cifrados con su librería nativa; romperla = saltarse una protección). No volver a intentarlo sin algo nuevo.
 
 ## Último (02-12): «Omitir intro» / «Omitir resumen» (APK 1.9.331, versionCode 371)

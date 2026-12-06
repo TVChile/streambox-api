@@ -4,12 +4,13 @@
 // su servidor Filemoon/Byse. Sale en Pages: latanime/<2 últimos dígitos del id>.json =
 //   { "tt…": [[temporada, slug, desfase, capítulos, "t"|"m", "lat", [código por capítulo]]] }
 // Filemoon (filemoon.sx/api/videos/<código>) entrega el video cifrado AES-256-GCM con la clave en key_parts; al
-// descifrarlo sale un master.m3u8 1080p. El Worker lo hace para verificar (REGLA 2) y para la web; a la app (hs=1) se le
-// manda solo el código y lo abre ella desde la casa (la dirección lleva datos de la red de quien la pidió: asn=).
+// descifrarlo sale un master.m3u8 1080p. El Worker lo hace SOLO para verificar (REGLA 2): esa dirección no sirve desde
+// otra red (06-12: la lista del video da 404). A la app (hs=1) se le manda el código y lo abre ella desde la casa; la web
+// no recibe LatAnime.
 // Si LatAnime cae, sus videos siguen mientras Filemoon los tenga (REGLA 6).
 //
-// Consumo: play de la app 0 subpeticiones (índice en memoria; 1 a Pages por archivo cada 6 h por instancia); web y
-// verificación 1 a Filemoon. Nunca se guarda su dirección (token que vence): noSave.
+// Consumo: play de la app 0 subpeticiones (índice en memoria; 1 a Pages por archivo cada 6 h por instancia); web nada;
+// verificación 1 a Filemoon + hasta 3 a su CDN. Nunca se guarda su dirección (token que vence): noSave.
 import { getDetails } from './catalog.js';
 import { indexAddDue, indexAddStep, readAdd } from './animeav1.js';
 import { lightCheck } from './health.js';
@@ -134,7 +135,7 @@ const langCode = (lang) => (lang === 'sub' ? 'ja' : 'es');
 // escondida de CineCalidad). Se le manda el código y no la dirección que sacó el Worker: esa dirección lleva datos de la
 // red de quien la pidió (asn=) y puede no servir desde otra conexión. Así el play de la app no gasta la subpetición a
 // Filemoon. La web y las apps viejas reciben la dirección sacada por el Worker.
-export async function latanimeCandidates(c, type, id, { priority, hs = false }) {
+export async function latanimeCandidates(c, type, id, { priority, hs = false, verifyOnly = false }) {
   if (!c.cfg.latanimeEnabled) return [];
   const t = await latanimeTarget(c, type, id);
   // El código de Filemoon viene en el índice (LatAnime le responde 403 a Cloudflare: el Worker no lee sus páginas)
@@ -151,6 +152,9 @@ export async function latanimeCandidates(c, type, id, { priority, hs = false }) 
       check: { ok: true, checkedAt: Date.now(), finalUrl: `hoster:filemoon/${code}`, contentType: 'application/vnd.apple.mpegurl' },
     }];
   }
+  // Sin hs (la web y las apps viejas) no se ofrece: medido el 06-12, la dirección que saca el Worker trae la lista
+  // principal desde otra red pero la del video da 404 siempre (va atada a quien la pidió). Solo sirve para verificar
+  if (!verifyOnly) return [];
   const res = await resolveByse(`${FILEMOON}/e/${code}`, c.cfg.sourceTimeoutMs).catch((err) => { lastError = String(err.message || err).slice(0, 160); return null; });
   if (!res?.url) return [];
   return [{
@@ -172,7 +176,7 @@ export async function latanimeCheck(c, type, id) {
       const n = entry[6].findIndex(Boolean) + 1;
       id = entry[0] >= 0 ? `${id}:${entry[0]}:${entry[2] + n}` : `${id}:1:${n}`;
     }
-    list = await latanimeCandidates(c, type, id, { priority: 0 });
+    list = await latanimeCandidates(c, type, id, { priority: 0, verifyOnly: true });
   } catch {
     return null;
   }
