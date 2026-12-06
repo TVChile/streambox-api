@@ -185,12 +185,12 @@ async function writeAdd(c, key, v) {
 
 export async function indexAddDue(c, key) {
   const s = await readAdd(c, key);
-  return s.pending.length > 0 || Date.now() - s.listAt > DAY || !s.seen2;
+  return s.pending.length > 0 || Date.now() - s.listAt > DAY || !s.seen3;
 }
 
 export async function indexAddStep(c, key, indexUrl) {
   const st = structuredClone(await readAdd(c, key));
-  if (Date.now() - st.listAt > DAY || !st.seen2) {
+  if (Date.now() - st.listAt > DAY || !st.seen3) {
     const r = await fetch(`${indexUrl}/all.json`, { signal: AbortSignal.timeout(8000) });
     if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error(`índice HTTP ${r.status}`);
     const all = (await r.json()).filter((x) => /^tt\d+$/.test(x?.[0] || '')).map(([id, k]) => [id, k === 'm' ? 'movie' : 'series']);
@@ -208,8 +208,8 @@ export async function indexAddStep(c, key, indexUrl) {
     // 06-12 (el usuario: «One Piece el animé no aparece»): un título que YA estaba en el catálogo pero oculto (ninguna
     // fuente lo tenía al revisarlo antes) se vuelve a verificar al tiro apenas aparece en el índice, sin esperar sus 7
     // días: ahora esta fuente lo tiene. checked = 0 = «sin verificar»: lo verifica el cron y también la búsqueda al
-    // momento. Una sola vez por título (`seen2`); 1 escritura solo por los que estaban ocultos
-    const seen = new Set(st.seen2 || []);
+    // momento. Una sola vez por título (`seen3`); 1 escritura solo por los que estaban ocultos
+    const seen = new Set(st.seen3 || []);
     const fresh = all.filter(([id, type]) => have.has(`${type}:${id}`) && !seen.has(`${type}:${id}`));
     const upd = [];
     for (const type of ['movie', 'series']) {
@@ -220,7 +220,7 @@ export async function indexAddStep(c, key, indexUrl) {
       }
     }
     if (upd.length) await c.db.batch(upd);
-    st.seen2 = all.filter(([id, type]) => have.has(`${type}:${id}`)).map(([id, type]) => `${type}:${id}`);
+    st.seen3 = all.filter(([id, type]) => have.has(`${type}:${id}`)).map(([id, type]) => `${type}:${id}`);
     st.listAt = Date.now();
   }
   const todo = st.pending.slice(0, PER_RUN);
