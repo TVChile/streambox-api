@@ -116,11 +116,20 @@ object Net {
         }
     }
 
+    // 06-12: el video de Vimeos (videoapi.la, LaMovie, «Vimeos guardado») exige la cabecera X-XVS-Playback en cada pedido
+    // de su lista y sus trozos (Videoapi.credentialFor). Aquí la reciben todos: reproductor, adelanto, descargas
+    private val vimeosGuard = Interceptor { chain ->
+        val r = chain.request()
+        val c = Videoapi.credentialFor(r.url().toString())
+        if (c == null || r.header(Videoapi.GUARD_HEADER) != null) chain.proceed(r)
+        else chain.proceed(r.newBuilder().header(Videoapi.GUARD_HEADER, c).build())
+    }
+
     private val IPV4 = Regex("[0-9.]+")
     private fun isIp(h: String) = h.matches(IPV4) || h.contains(':')
 
     val client: OkHttpClient by lazy {
-        OkHttpClient.Builder().dns(dns).addInterceptor(unblock)
+        OkHttpClient.Builder().dns(dns).addInterceptor(vimeosGuard).addInterceptor(unblock)
             // 1.9.272 (optimización extrema): hasta 16 conexiones abiertas listas para reusar, 5 min (antes 5: entre el
             // video —varias partes a la vez—, el adelanto, las imágenes y la API se cerraban y se volvían a abrir, y
             // cada apertura segura cuesta 1–3 viajes de ida y vuelta; con servidores lejanos, 0,3–1 s)
@@ -132,6 +141,7 @@ object Net {
     /** Lo llama App.onCreate: todas las conexiones (URL.openConnection) pasan por OkHttp con este DNS. */
     fun install(ctx: Context) {
         prefs = ctx.getSharedPreferences("net", Context.MODE_PRIVATE)
+        runCatching { Videoapi.init(ctx) } // credenciales de Vimeos guardadas (antes de que se pida cualquier video)
         prefs?.getString("blockIps", null)?.split(',')?.filter { it.isNotBlank() }?.let { blockIps.addAll(it) }
         // Se aprende de fondo cuál es el servidor de bloqueo (1 consulta DNS normal y 1 cifrada, una vez por apertura)
         if (android.os.Build.FINGERPRINT != "robolectric") Thread({ runCatching { learnBlockIps() } }, "net-bloqueo").apply { isDaemon = true }.start()

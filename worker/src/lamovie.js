@@ -13,7 +13,9 @@ import { hosterItem, reportEmbeds } from './hosters.js';
 export const LAMOVIE_ID = 'lamovie';
 export const LAMOVIE_ONLINE_ID = 'lamovie.online';
 const DAY = 86400000;
-const POOL = { id: LAMOVIE_ID, name: 'LaMovie', available: true };
+// «LaMovie (torrent)» (06-12, el usuario: «aparecen 2»): el video en línea de Vimeos se llama «LaMovie» y antes el torrent
+// tenía el mismo nombre, así que en la lista de fuentes salían dos «LaMovie» iguales
+const POOL = { id: LAMOVIE_ID, name: 'LaMovie (torrent)', available: true };
 const SRC = { id: LAMOVIE_ID, available: true, limit() {}, recovered() {} };
 
 // Nombre en latino, nombre original y año de TMDB (misma caché que GnulaHD: 30 días; casi siempre ya cacheado)

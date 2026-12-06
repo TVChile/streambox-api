@@ -62,7 +62,28 @@ async function solveOnce(player) {
   await ensureVimeosOrigin();
   const res2 = await fetch(new URL(action, player).href, { method: 'POST', credentials: 'omit', cache: 'no-store', body });
   if (!res2.ok) throw new Error(`HTTP ${res2.status}`);
-  return m3u8In(await res2.text());
+  const html = await res2.text();
+  const url = m3u8In(html);
+  if (url) await setPlaybackGrant(url, html);
+  return url;
+}
+
+// 06-12 (2.º cambio de Vimeos): cada pedido del video (lista y trozos, `/hls2/pg/…?pg=<id>`) debe llevar la cabecera
+// `X-XVS-Playback` con la `credential` que trae la respuesta del POST; sin ella, 403. El reproductor de la web no puede
+// ponerla: la pone esta regla (id 3), solo para ese video (por su `pg`). Se reemplaza con cada video nuevo.
+async function setPlaybackGrant(url, html) {
+  const pg = url.match(/[?&]pg=([0-9a-f]{32})/)?.[1];
+  const cred = html.match(/"credential"\s*:\s*"([0-9a-f]{64})"/)?.[1];
+  if (!pg || !cred) return;
+  await chrome.declarativeNetRequest.updateDynamicRules({
+    removeRuleIds: [3],
+    addRules: [{
+      id: 3,
+      priority: 1,
+      action: { type: 'modifyHeaders', requestHeaders: [{ header: 'x-xvs-playback', operation: 'set', value: cred }] },
+      condition: { regexFilter: `^https://[a-z0-9.-]+/hls2/pg/[^?]*\\?(.*&)?pg=${pg}(&|$)`, resourceTypes: ['xmlhttprequest', 'media', 'other'] },
+    }],
+  });
 }
 
 async function extract(player) {

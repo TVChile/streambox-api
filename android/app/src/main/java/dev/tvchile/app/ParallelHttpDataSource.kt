@@ -127,6 +127,7 @@ class ParallelHttpDataSource(
                         setRequestProperty("User-Agent", ua)
                         headers.forEach { (k, v) -> setRequestProperty(k, v) }
                         s.httpRequestHeaders.forEach { (k, v) -> if (!k.equals("Range", true)) setRequestProperty(k, v) }
+                        Videoapi.credentialFor(s.uri.toString())?.let { setRequestProperty(Videoapi.GUARD_HEADER, it) } // Vimeos (06-12)
                         setRequestProperty("Accept-Encoding", enc)
                     }
                 } catch (e: IOException) {
@@ -233,6 +234,7 @@ class ParallelHttpDataSource(
                     setRequestProperty("User-Agent", ua)
                     headers.forEach { (k, v) -> setRequestProperty(k, v) }
                     s.httpRequestHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+                    Videoapi.credentialFor(s.uri.toString())?.let { setRequestProperty(Videoapi.GUARD_HEADER, it) } // Vimeos (06-12)
                     setRequestProperty("Range", "bytes=$from-$to")
                 }
             } catch (e: IOException) {

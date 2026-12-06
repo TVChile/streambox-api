@@ -35,6 +35,58 @@ object Videoapi {
     // Servidor de su CDN con el certificado vencido: si toca ese, se pide otro enlace
     private val BAD_HOST = Regex("^p3\\.vimeos\\.zip$", RegexOption.IGNORE_CASE)
 
+    // 06-12 (2.º cambio de Vimeos, el usuario: «LaMovie no funciona»): además del POST, CADA pedido del video (lista y
+    // trozos, `/hls2/pg/…?pg=<32 hex>&…`) debe llevar la cabecera `X-XVS-Playback: <credential>` (64 hex), que viene en la
+    // respuesta del POST (`XVSPlaybackGuard.create({url, credential})`). Sin ella, 403 (comprobado una vez desde la
+    // sesión: trozo con la cabecera 200 / 2,7 MB; sin ella 403; no hace falta Origin ni Referer). Se recuerda por el `pg`
+    // de la dirección (en memoria y en el equipo, 3 h = lo que dura el enlace) y la pone `Net.client` (`Net.vimeosGuard`)
+    // a todo pedido que la necesite: reproductor, adelanto al disco, comienzo guardado y descargas, sin tocar cada uno.
+    const val GUARD_HEADER = "X-XVS-Playback"
+    private val PG = Regex("[?&]pg=([0-9a-f]{32})")
+    private val GRANT = Regex("\"credential\"\\s*:\\s*\"([0-9a-f]{64})\"")
+    private const val GRANT_MS = 3 * 3600_000L
+    private const val GRANT_KEEP = 40
+    private val grants = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    @Volatile private var prefs: android.content.SharedPreferences? = null
+
+    /** Lo llama Net.install: lee las credenciales guardadas en el equipo (sobreviven a cerrar la app). */
+    fun init(ctx: android.content.Context) {
+        val p = ctx.getSharedPreferences("vimeos", android.content.Context.MODE_PRIVATE)
+        prefs = p
+        val now = System.currentTimeMillis()
+        p.all.forEach { (pg, v) ->
+            val (c, t) = (v as? String)?.split('|')?.let { it.getOrNull(0) to it.getOrNull(1)?.toLongOrNull() } ?: return@forEach
+            if (c != null && t != null && now - t < GRANT_MS) grants.putIfAbsent(pg, c to t)
+        }
+    }
+
+    /** La credencial para un pedido del video de Vimeos, o null si la dirección no la necesita o no se conoce. */
+    fun credentialFor(url: String): String? {
+        // Solo la RUTA (la consulta de Vimeos también trae «ps=/hls2/pg/…» y no debe contar en otros servidores)
+        if (!url.substringBefore('?').contains("/hls2/pg/")) return null
+        val pg = PG.find(url)?.groupValues?.get(1) ?: return null
+        val (c, t) = grants[pg] ?: return null
+        return c.takeIf { System.currentTimeMillis() - t < GRANT_MS }
+    }
+
+    /** Anota la credencial de la respuesta del POST para la lista que entregó. */
+    fun rememberGrant(m3u8: String, html: String) {
+        val pg = PG.find(m3u8)?.groupValues?.get(1) ?: return
+        val c = GRANT.find(html)?.groupValues?.get(1) ?: return
+        val now = System.currentTimeMillis()
+        grants[pg] = c to now
+        val p = prefs ?: return
+        runCatching {
+            val e = p.edit().putString(pg, "$c|$now")
+            // Como mucho GRANT_KEEP: se borran las vencidas y, si sobran, las más viejas
+            val old = p.all.mapNotNull { (k, v) -> (v as? String)?.substringAfter('|')?.toLongOrNull()?.let { k to it } }
+                .filter { it.first != pg }.sortedBy { it.second }
+            val over = old.size + 1 - GRANT_KEEP
+            old.forEachIndexed { i, (k, t) -> if (i < over || now - t >= GRANT_MS) { e.remove(k); grants.remove(k) } }
+            e.apply()
+        }
+    }
+
     class NotFound(msg: String) : Exception(msg)
     class Got(val url: String, val player: String)
 
@@ -75,7 +127,7 @@ object Videoapi {
         val url = URL(URL(player), action).toString()
         val (c2, html) = post(url, player, formBodyIn(page))
         if (c2 != 200) { if (c2 in 400..499) return null; throw IOException("videoapi.la: autorización HTTP $c2") }
-        return m3u8In(html)
+        return m3u8In(html)?.also { rememberGrant(it, html) }
     }
 
     private val CODE = Regex("^https://vimeos\\.net/embed-([\\w-]{4,64})\\.html")

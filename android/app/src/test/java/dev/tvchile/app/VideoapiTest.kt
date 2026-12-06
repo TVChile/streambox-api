@@ -57,4 +57,21 @@ class VideoapiTest {
         val e = runCatching { Videoapi.resolve(JSONObject()) }.exceptionOrNull()
         assertTrue(e is Videoapi.NotFound)
     }
+
+    // 06-12 (2.º cambio de Vimeos): la lista y los trozos llevan la cabecera X-XVS-Playback con la credencial del POST
+    @Test fun credencialDelVideoParaListaYTrozos() {
+        val pg = "5b78ec387faa190d7291f98e68e3fb96"
+        val cred = "f87e5adede0534472900273398c57135a40475f85d0df544edb15cf343227d30"
+        val q = "?pg=$pg&s=1796573863&e=10800&po=vimeos.net&ps=/hls2/pg/02/00007/abc_h/&pt=xyz"
+        val master = "https://s12.vimeos.net/hls2/pg/02/00007/abc_h/master.m3u8$q"
+        val html = """<script>window.xvsPlayback = XVSPlaybackGuard.create({"url":"${master.replace("/", "\\/")}","credential":"$cred"});</script>"""
+        assertEquals(master, Videoapi.m3u8In(html))
+        assertNull(Videoapi.credentialFor(master)) // antes de anotarla
+        Videoapi.rememberGrant(master, html)
+        assertEquals(cred, Videoapi.credentialFor(master))
+        assertEquals(cred, Videoapi.credentialFor("https://s12.vimeos.net/hls2/pg/02/00007/abc_h/seg-1-v1-a1.ts$q"))
+        // otro video u otra dirección: sin cabecera
+        assertNull(Videoapi.credentialFor(master.replace(pg, "0".repeat(32))))
+        assertNull(Videoapi.credentialFor("https://otro.cdn/hls/master.m3u8$q"))
+    }
 }
