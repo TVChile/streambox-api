@@ -143,6 +143,20 @@ class SettingsActivity : FragmentActivity() {
                 values = { listOf("Reserva", "Liviana (recomendada)") }, current = { if (LivePreheat.on(this)) 1 else 0 },
                 choose = { i -> LivePreheat.set(this, i == 1) }),
         )),
+        // 06-12 (pedido del usuario): opciones del reproductor de películas y series
+        Category("Películas y series", listOf(
+            // 06-12 (pedido del usuario): la imagen ya no se cambia en el reproductor sino aquí
+            Option("Imagen",
+                "Completa: se ve todo el cuadro (con franjas negras si la pantalla tiene otra forma). Estirada: llena la pantalla sin recortar. Recortada: llena la pantalla cortando los bordes.",
+                values = { dev.tvchile.app.PlayerOptions.FITS }, current = { dev.tvchile.app.PlayerOptions.fit(this) },
+                choose = { i -> dev.tvchile.app.PlayerOptions.setFit(this, i) }),
+        ) + (if (!dev.tvchile.app.PlayerOptions.pipSupported(this)) emptyList() else listOf(
+            Option("Al salir con Home",
+                "Seguir viendo en una ventana: al apretar Home la película o serie sigue en una ventanita encima de lo demás.",
+                values = { listOf("Cerrar el video", "Seguir viendo en una ventana") },
+                current = { if (dev.tvchile.app.PlayerOptions.pip(this)) 1 else 0 },
+                choose = { i -> dev.tvchile.app.PlayerOptions.setPip(this, i == 1) }),
+        ))),
         // Reloj de En vivo a gusto (1.9.183, pedido del usuario)
         Category("Reloj", listOf(
             Option("Mostrar el reloj", "La hora arriba a la derecha en En vivo.",

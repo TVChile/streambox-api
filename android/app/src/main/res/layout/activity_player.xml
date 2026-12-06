@@ -299,9 +299,10 @@
                     android:textStyle="bold"
                     android:visibility="gone" />
 
-                <!-- Llenar la pantalla (recorta los bordes) o ajustar (todo el cuadro, con franjas) -->
+                <!-- Velocidad (06-12, pedido del usuario): 0,5x a 1,5x para lo que se está viendo. La imagen
+                     (completa/estirada/recortada) pasó a Configuración -->
                 <TextView
-                    android:id="@+id/fitButton"
+                    android:id="@+id/speedButton"
                     android:layout_width="wrap_content"
                     android:layout_height="48dp"
                     android:layout_marginStart="12dp"
@@ -309,7 +310,7 @@
                     android:focusable="true"
                     android:gravity="center_vertical"
                     android:paddingHorizontal="14dp"
-                    android:text="Imagen: completa"
+                    android:text="Velocidad (1x)"
                     android:textColor="#FFFFFF"
                     android:textSize="15sp"
                     android:textStyle="bold" />

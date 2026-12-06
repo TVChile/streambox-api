@@ -59,19 +59,19 @@ class SettingsActivityTest {
         val a = c.get(); val loop = shadowOf(Looper.getMainLooper()); loop.idle()
         val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
         fun names() = (0 until cats.childCount).map { (cats.getChildAt(it) as android.widget.TextView).text.toString() }
-        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Reloj", "Actualizaciones"), names())
-        cats.getChildAt(3).requestFocus(); loop.idle()
+        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Películas y series", "Reloj", "Actualizaciones"), names())
+        cats.getChildAt(4).requestFocus(); loop.idle()
         val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
         repeat(7) { opts.getChildAt(0).performClick(); loop.idle() }
-        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Reloj", "Modo prueba", "Actualizaciones"), names())
-        cats.getChildAt(3).requestFocus(); loop.idle()
+        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Películas y series", "Reloj", "Modo prueba", "Actualizaciones"), names())
+        cats.getChildAt(4).requestFocus(); loop.idle()
         assertTrue("falta «Mostrar fuentes y servidores»", (0 until opts.childCount).any { i ->
             fun has(v: android.view.View): Boolean = (v is android.widget.TextView && v.text == "Mostrar fuentes y servidores") ||
                 (v is android.view.ViewGroup && (0 until v.childCount).any { has(v.getChildAt(it)) })
             has(opts.getChildAt(i)) })
-        cats.getChildAt(4).requestFocus(); loop.idle()
+        cats.getChildAt(5).requestFocus(); loop.idle()
         repeat(7) { opts.getChildAt(0).performClick(); loop.idle() }
-        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Reloj", "Actualizaciones"), names())
+        assertEquals(listOf("Dispositivo", "Imagen y reproductor", "Películas y series", "Reloj", "Actualizaciones"), names())
         c.pause().stop().destroy(); loop.idle()
     }
 
@@ -107,7 +107,7 @@ class SettingsActivityTest {
         val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
         val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
         a.window.decorView.findFocus()?.clearFocus(); loop.idle()
-        cats.getChildAt(2).performClick(); loop.idle() // «Reloj», tocado
+        cats.getChildAt(3).performClick(); loop.idle() // «Reloj», tocado
         val first = (opts.getChildAt(0) as android.view.ViewGroup).getChildAt(0) as android.widget.TextView
         assertEquals("Mostrar el reloj", first.text.toString())
         // Tamaño: tocar a la derecha sube, tocar «‹» (izquierda del valor) baja

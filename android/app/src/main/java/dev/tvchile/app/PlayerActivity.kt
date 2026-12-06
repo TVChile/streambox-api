@@ -2,7 +2,10 @@ package dev.tvchile.app
 
 import android.Manifest
 import android.animation.ValueAnimator
+import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.res.Configuration
+import android.util.Rational
 import android.content.pm.PackageManager
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
@@ -302,6 +305,7 @@ class PlayerActivity : ComponentActivity() {
     private var nextDismissed = false // se cerró el aviso del siguiente (quiere ver los créditos)
     private var countdown = 0
     private val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
+    private var speed = 1f // velocidad elegida en el reproductor (06-12)
     // 1.9.231 (pedido del usuario: «recordar el idioma por serie»): en una serie, el audio y los subtítulos elegidos a
     // mano se guardan SOLO para esa serie (prefs `trackshow`, «<id>.audioLang»…); una serie sin elección propia usa la
     // general (la de las películas y lo elegido antes de esta versión)
@@ -1596,6 +1600,7 @@ class PlayerActivity : ComponentActivity() {
         p.playWhenReady = started
         video.player = p
         player = p
+        if (speed != 1f) p.setPlaybackSpeed(speed) // la velocidad elegida sigue al reconectar o pasar de episodio
     }
 
     // ---------- Vigilante de arranque (05-12) ----------
@@ -2547,27 +2552,21 @@ class PlayerActivity : ComponentActivity() {
         nextButton.setOnClickListener { nextEp()?.let { playEpisode(it) } }
         nextUp.setOnClickListener { autoEpisodes = 0; nextEp()?.let { playEpisode(it) } }
         updateNextButton()
-        // Imagen: "Completa" (todo el cuadro; franjas si la pantalla tiene otra forma), "Estirada" (llena la pantalla
-        // sin recortar: se ensancha un poco) o "Recortada" (llena la pantalla recortando arriba/abajo o a los lados).
-        // El botón pasa de una a otra. Los subtítulos van en su propia capa: siempre se ven enteros
-        val fitButton = findViewById<TextView>(R.id.fitButton)
-        val modes = listOf(
-            AspectRatioFrameLayout.RESIZE_MODE_FIT to "Imagen: completa",
-            AspectRatioFrameLayout.RESIZE_MODE_FILL to "Imagen: estirada",
-            AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Imagen: recortada",
-        )
-        fun applyMode(i: Int) {
-            video.resizeMode = modes[i].first
-            fitButton.text = modes[i].second
-        }
-        // 1.9.188 (pedido del usuario): SIEMPRE parte en «estirada»; el botón la cambia solo para lo que se está viendo
-        // (no se recuerda: la próxima vez vuelve a abrir estirada)
-        var mode = 1
-        applyMode(mode)
-        fitButton.setOnClickListener {
-            mode = (mode + 1) % modes.size
-            applyMode(mode)
-            scheduleHide()
+        // Imagen (completa/estirada/recortada): desde el 06-12 se elige en Configuración (pedido del usuario), no aquí
+        video.resizeMode = PlayerOptions.resizeMode(this)
+        // Velocidad (06-12, pedido del usuario): vale para lo que se está viendo; en vivo no se muestra
+        val speedButton = findViewById<TextView>(R.id.speedButton)
+        speedButton.visibility = if (req.optBoolean("live")) View.GONE else View.VISIBLE
+        speedButton.text = "Velocidad (" + PlayerOptions.speedShort(speed) + ")"
+        speedButton.setOnClickListener {
+            ui.removeCallbacks(hideControls)
+            val list = PlayerOptions.SPEEDS
+            NvDialog.build(this, "Velocidad").options(list.map { PlayerOptions.speedName(it) }, list.indexOf(speed)) { i ->
+                speed = list[i]
+                player?.setPlaybackSpeed(speed)
+                speedButton.text = "Velocidad (" + PlayerOptions.speedShort(speed) + ")"
+                scheduleHide()
+            }.button("Cerrar") { scheduleHide() }.show()
         }
         findViewById<View>(R.id.panelClose).setOnClickListener { closePanel() }
         seek.keyProgressIncrement = (SKIP_MS / 1000).toInt()
@@ -2709,6 +2708,7 @@ class PlayerActivity : ComponentActivity() {
         ui.removeCallbacks(hideControls)
         // Mientras abre (fondo y logo) no aparecen los controles: recién cuando empieza el video (o si falla)
         if (show && !loaded && !failed) return
+        if (show && inPip) return // en la ventanita (PiP) nunca controles
         if (show) {
             if (controls.visibility != View.VISIBLE) {
                 controls.alpha = 0f
@@ -3350,6 +3350,41 @@ class PlayerActivity : ComponentActivity() {
         return if (short >= 2160) 2160 else 1080
     }
 
+    // ---------- Imagen sobre otras apps (PiP) ----------
+    // 06-12 (pedido del usuario): con Configuración → «Al salir con Home» en «Seguir viendo en una ventana», Home deja
+    // el video en una ventanita encima de las otras apps. Solo con el video ya andando. 0 peticiones.
+    private var inPip = false
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!PlayerOptions.pip(this) || inPip || isFinishing) return
+        val p = player ?: return
+        if (!loaded || failed || !p.playWhenReady || p.playbackState == Player.STATE_ENDED) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val vs = p.videoSize
+        val ratio = if (vs.width > 0 && vs.height > 0) {
+            // Android solo acepta entre 1:2,39 y 2,39:1
+            val r = vs.width * vs.pixelWidthHeightRatio / vs.height
+            Rational((r.coerceIn(0.42f, 2.38f) * 1000).toInt(), 1000)
+        } else Rational(16, 9)
+        runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(ratio).build()) }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        if (inPip) {
+            // En la ventanita solo el video: sin controles, paneles ni avisos encima
+            if (panel.visibility == View.VISIBLE) closePanel()
+            ui.removeCallbacks(hideControls)
+            controls.animate().cancel(); controls.visibility = View.GONE
+            nextCard.hide()
+            skipIntro?.controlsShown(false)
+        } else if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            finish() // se cerró la ventanita: se sale del reproductor (el punto ya quedó guardado en onPause)
+        }
+    }
+
     // Al salir del reproductor (atrás, terminar o pasar a otra app): el punto exacto donde quedó
     override fun onPause() {
         super.onPause()
@@ -3402,6 +3437,7 @@ class PlayerActivity : ComponentActivity() {
     // Al salir de la app se suelta el video (la conexión vencería mientras tanto) y se recuerda el punto
     override fun onStop() {
         super.onStop()
+        if (inPip) { inPip = false; player?.pause(); finish() } // se cerró la ventanita (PiP)
         started = false
         ui.removeCallbacks(ticker)
         // Fuera de la app no pasa solo al siguiente episodio: al volver, OK lo empieza

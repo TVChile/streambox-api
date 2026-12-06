@@ -1,6 +1,7 @@
 package dev.tvchile.app.phone
 
 import dev.tvchile.app.NvDialog
+import dev.tvchile.app.PlayerOptions
 import dev.tvchile.app.TextSize
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -64,6 +65,20 @@ class PhoneSettingsActivity : ComponentActivity() {
             Row("Tamaño de letra", "Agranda las letras de toda la app.", { TextSize.NAMES[TextSize.get(this)] }) {
                 choose("Tamaño de letra", TextSize.NAMES, TextSize.get(this)) { i ->
                     if (i != TextSize.get(this)) { TextSize.set(this, i); window.decorView.post { recreate() } }
+                }
+            },
+        )),
+        // 06-12 (pedido del usuario): la imagen ya no se cambia en el reproductor sino aquí; y la ventanita (PiP) con Home
+        Section("Reproductor", listOfNotNull(
+            Row("Imagen de películas y series", "Completa: todo el cuadro. Estirada: llena la pantalla. Recortada: llena cortando los bordes.",
+                { PlayerOptions.FITS[PlayerOptions.fit(this)] }) {
+                choose("Imagen de películas y series", PlayerOptions.FITS, PlayerOptions.fit(this)) { i -> PlayerOptions.setFit(this, i) }
+            },
+            if (!PlayerOptions.pipSupported(this)) null else
+            Row("Al salir con Home", "Seguir viendo la película o serie en una ventanita encima de las otras apps.",
+                { if (PlayerOptions.pip(this)) "Ventana" else "Cerrar" }) {
+                choose("Al salir con Home", listOf("Cerrar el video", "Seguir viendo en una ventana"), if (PlayerOptions.pip(this)) 1 else 0) { i ->
+                    PlayerOptions.setPip(this, i == 1)
                 }
             },
         )),
