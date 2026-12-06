@@ -9,7 +9,6 @@ import { buildAnimeIndex } from './anime-index.mjs';
 import { buildSkipIndex } from './skip-index.mjs';
 import { buildVercineIndex } from './vercine-index.mjs';
 import { buildLatanimeIndex } from './latanime-index.mjs';
-import { buildAnimeneonIndex } from './animeneon-index.mjs';
 
 // Regenera la guía de TV (EPG) en public/app/epg/ antes de copiar la web, para que cada publicación
 // lleve la guía fresca. Si la fuente no responde, build.js no lanza error y se mantiene lo que había.
@@ -90,11 +89,9 @@ if (animeOn && existsSync('.anime-copias/out/anime')) cpSync('.anime-copias/out/
 const latanimeOn = !/^LATANIME_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('latanime');
 if (latanimeOn) await buildLatanimeIndex('.anime-copias/out').catch((err) => console.warn('[latanime] índice no actualizado:', err.message));
 if (latanimeOn && existsSync('.anime-copias/out/latanime')) cpSync('.anime-copias/out/latanime', '.web-dist/latanime', { recursive: true });
-// Índice IMDb → AnimeNeon (scripts/animeneon-index.mjs, 06-12): lo lee la API (animeneon.js). Con tope de tiempo por
-// vuelta; si falla, se publica el de la vuelta anterior. Apagada: no se le pide nada al sitio
-const animeneonOn = !/^ANIMENEON_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('animeneon');
-if (animeneonOn) await buildAnimeneonIndex('.anime-copias/out').catch((err) => console.warn('[animeneon] índice no actualizado:', err.message));
-if (animeneonOn && existsSync('.anime-copias/out/animeneon')) cpSync('.anime-copias/out/animeneon', '.web-dist/animeneon', { recursive: true });
+// Índice IMDb → AnimeNeon (06-12): AnimeNeon le muestra a GitHub la revisión de Cloudflare (403), así que se arma
+// desde una sesión (node scripts/animeneon-index.mjs public/app scripts/animeneon-datos) y va en public/app/animeneon,
+// que se copia con el resto de la web.
 // Índice IMDb → MyAnimeList para «Omitir intro» en anime (scripts/skip-index.mjs, 02-12): lo lee la API (skip.js)
 await buildSkipIndex('.anime-copias/skip', '.web-dist').catch((err) => console.warn('[skip] índice no actualizado:', err.message));
 // Índice nombre + año → página de VerCineCalidad (scripts/vercine-index.mjs, 05-12): lo lee la API (vercine.js). Si
