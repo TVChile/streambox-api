@@ -127,6 +127,7 @@ async function hasCmd(cmd) {
 async function readChannel(ch) {
   const dir = mkdtempSync(join(tmpdir(), 'maraton-'));
   const reads = [];
+  const texts = []; // lo leído que no se entendió (para ver en el registro por qué falló)
   try {
     for (let i = 0; i < 3; i++) {
       const frame = join(dir, `f${i}.png`);
@@ -142,12 +143,16 @@ async function readChannel(ch) {
           const { stdout } = await run('tesseract', [img, 'stdout', '--psm', '6', '-l', 'spa'], { timeout: 30_000 });
           const r = ch.plain ? parsePlain(stdout, ch.maxRead || ch.total) : parseOverlay(stdout, ch.total);
           if (r) reads.push({ ...r, start: at - r.elapsed * 1000 });
+          else if (stdout.trim()) texts.push(stdout.replace(/\s+/g, ' ').trim().slice(0, 90));
         } catch { /* esa versión no se pudo leer */ }
       }
       if (i < 2) await new Promise((res) => setTimeout(res, 2000));
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }
-  if (!reads.length) return null;
+  if (!reads.length) {
+    if (texts.length) console.error(`[epg] Maratón ${ch.name}: texto leído sin entender: ${[...new Set(texts)].slice(0, 3).map((t) => JSON.stringify(t)).join(' | ')}`);
+    return null;
+  }
   const mode = (arr) => { const n = new Map(); for (const x of arr) if (x != null) n.set(x, (n.get(x) || 0) + 1); return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null; };
   const p = mode(reads.map((r) => r.p));
   const same = reads.filter((r) => r.p === p);
@@ -271,23 +276,142 @@ async function tvmazeEpisodes(ch, cache) {
 
 const seKey = (se) => { const m = /(\d+)\s*x\s*(\d+)/.exec(se || ''); return m ? `${Number(m[1])}x${Number(m[2])}` : null; };
 
+// ---------- Chavo: nombres de capítulo leídos vs. lista de TVMaze (06-12) ----------
+// «El canal del Chavo tiene mal la epg» (06-12): la lista del canal NO es la de TVMaze corrida en un número fijo:
+// salta capítulos de a poco (la diferencia va de 0 al principio a +28 al final) y mueve algunos («Vacaciones en
+// Acapulco» va en el 223–224 y en TVMaze en el 182–184). Antes se alineaba solo por la última lectura y solo hasta el
+// final de la vuelta: pasado el 273 → 1 casi todo salía «El Chavo del 8». Ahora se usan TODAS las lecturas guardadas
+// (una cada 3 h, ~34 por vuelta): cada una dice dónde cae ese número en TVMaze y los números de alrededor toman la
+// diferencia de la lectura más cercana.
+
+// Qué tanto se parecen dos nombres, de 0 a 1: iguales 1, uno contiene al otro 0,9, si no la parte de palabras en común
+// (de las del más largo). Los primeros capítulos son varios cuentos juntos: el canal escribe «El metichito-El
+// sarampión» y TVMaze «Las Monedas / El Metichito / Sarampión»: se compara cuento por cuento (2 iguales = 0,85)
+const words = (x) => x.split(' ').filter((w) => w.length > 2);
+function score1(a, b) {
+  const x = norm(a); const y = norm(b);
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  if (Math.min(x.length, y.length) >= 6 && (x.includes(y) || y.includes(x))) return 0.9;
+  const wx = new Set(words(x)); const wy = new Set(words(y));
+  if (!wx.size || !wy.size) return 0;
+  let both = 0; for (const w of wx) if (wy.has(w)) both++;
+  return 0.88 * both / Math.max(wx.size, wy.size); // nunca más que «uno contiene al otro»
+}
+const parts = (s) => String(s || '').split(/\s*(?:\/|\s-\s|-(?=\s*[A-ZÁÉÍÓÚÑ¿¡]))\s*/).map((x) => x.trim()).filter((x) => norm(x).length >= 4);
+export function matchScore(read, listed) {
+  const r = cleanRead(read) || String(read || '');
+  let best = score1(r, listed);
+  const a = parts(r); const b = parts(listed);
+  if (a.length >= 2 || b.length >= 2) {
+    const hit = a.map((x) => b.some((y) => score1(x, y) >= 0.9));
+    const hits = hit.filter(Boolean).length;
+    if (hits >= 2) best = Math.max(best, 0.85);
+    // El primer cuento leído completo (los demás pueden venir cortados por el borde de la imagen)
+    else if (hit[0] && words(norm(a[0])).length >= 2) best = Math.max(best, 0.8);
+  }
+  // «(3)»: la parte leída manda entre las partes de un mismo capítulo
+  const pr = /\((\d)\)$/.exec(r)?.[1]; const pl = /\((?:parte\s*)?(\d)\)/i.exec(listed)?.[1];
+  if (best && pr && pl) best += pr === pl ? 0.02 : -0.04;
+  return best;
+}
+export const sameEpisode = (read, listed) => matchScore(read, listed) >= 0.7;
+
+// Lo leído con basura de la lectura al final («Parte¡1», «ES (YN», «OS», «PR,») → limpio y con « / » entre cuentos
+export function cleanRead(t) {
+  const w = String(t || '').replace(/[¡!|;,.:]+/g, ' ').replace(/(\p{L})['’](\p{L})/gu, '$1 $2').split(/\s+/).filter(Boolean);
+  // Al final: siglas sueltas de la lectura («ES», «(YN», «OS», «PR») y signos
+  const junk = (x) => /^\(?[A-ZÁÉÍÓÚÑ]{1,3}\)?$/.test(x) || /^[^\p{L}\d]+$/u.test(x);
+  while (w.length > 1 && junk(w[w.length - 1])) w.pop();
+  let part = '';
+  if (w.length > 1 && /^\d$/.test(w[w.length - 1]) && /^parte$/i.test(w[w.length - 2])) { part = ` (${w.pop()})`; w.pop(); }
+  else if (w.length > 1 && /^parte$/i.test(w[w.length - 1])) w.pop();
+  while (w.length > 1 && /^\d+$/.test(w[w.length - 1])) w.pop();
+  const out = w.join(' ').replace(/-(?=\s*[A-ZÁÉÍÓÚÑ¿¡])/g, ' / ').replace(/\s*[-/]\s*(?=[a-záéíóúñ])/g, ' ').replace(/\s+/g, ' ').trim();
+  return out ? out + part : null;
+}
+
+// Número del canal → índice en la lista (0 = primero), con todas las lecturas. { p: índice } solo donde se sabe
+export function alignPlain(ch, titles, eps) {
+  const reads = Object.entries(titles || {}).map(([p, t]) => [Number(p), t]).filter(([p, t]) => p >= 1 && p <= ch.total && t).sort((a, b) => a[0] - b[0]);
+  // Por lectura, los capítulos que más se parecen (empate = casi el mismo puntaje)
+  const cands = [];
+  for (const [p, t] of reads) {
+    const sc = eps.map((e, i) => [i, e.t ? matchScore(t, e.t) : 0]).filter(([, v]) => v >= 0.7);
+    if (!sc.length) continue;
+    const top = Math.max(...sc.map(([, v]) => v));
+    cands.push({ p, strong: top >= 0.85, list: sc.filter(([, v]) => v >= top - 0.01).map(([i]) => i) });
+  }
+  // 1.ª pasada: las que calzan con un solo capítulo; 2.ª: entre varios, el de diferencia más parecida a la de las
+  // lecturas seguras más cercanas (y una parte 2 leída justo después de la 1 va al capítulo siguiente)
+  // «Movido»: hay otras lecturas cerca (a menos de 40 números) y ninguna dice una diferencia parecida
+  const notMoved = (list) => list.filter((a) => {
+    const near = list.filter((x) => x !== a && Math.abs(x.p - a.p) <= 40);
+    return !near.length || near.some((x) => Math.abs(x.off - a.off) <= 6);
+  });
+  const sure0 = cands.filter((c) => c.list.length === 1 && c.strong).map((c) => ({ p: c.p, off: c.list[0] - (c.p - 1) }));
+  const sure = notMoved(sure0);
+  const anchors = [];
+  for (const c of cands) {
+    // La diferencia esperada: la de la lectura segura más cercana
+    const want = sure.slice().sort((a, b) => Math.abs(a.p - c.p) - Math.abs(b.p - c.p))[0]?.off ?? 0;
+    const prev = anchors[anchors.length - 1];
+    const prevI = prev && prev.p === c.p - 1 ? prev.p - 1 + prev.off : null;
+    const opts = c.list.filter((i) => prevI == null || i !== prevI);
+    const off = (opts.length ? opts : c.list).map((i) => i - (c.p - 1)).sort((a, b) => Math.abs(a - want) - Math.abs(b - want))[0];
+    // Un nombre que calza a medias solo vale si cae donde dicen las lecturas vecinas
+    if (!c.strong && Math.abs(off - want) > 6) continue;
+    anchors.push({ p: c.p, off, strong: c.strong });
+  }
+  const out = {};
+  for (const a of anchors) out[a.p] = a.p - 1 + a.off;
+  // Para los números sin lectura solo sirven las lecturas con el nombre entero; un capítulo movido de lugar (diferencia
+  // muy distinta a la de sus dos vecinos) vale solo para su número
+  const strong = anchors.filter((a) => a.strong);
+  const usable = notMoved(strong);
+  // Los números sin lectura, entre dos lecturas: si las dos dicen la misma diferencia, esa; si difieren poco (el canal
+  // se saltó algún capítulo entremedio), la de la más cercana; si difieren mucho, no se sabe (sale «El Chavo del 8»).
+  // Antes de la primera o después de la última lectura, solo hasta 8 números. Sin cruzar la vuelta (273 → 1)
+  for (let p = 1; p <= ch.total; p++) {
+    if (out[p] != null) continue;
+    const prev = usable.filter((a) => a.p < p).pop(); const next = usable.find((a) => a.p > p);
+    let off = null;
+    if (prev && next) {
+      if (Math.abs(prev.off - next.off) <= 4) off = p - prev.p <= next.p - p ? prev.off : next.off;
+    } else if (prev || next) {
+      const a = prev || next;
+      if (Math.abs(a.p - p) <= 8) off = a.off;
+    }
+    if (off == null) continue;
+    // Si el de al lado (leído) ya es ese capítulo, se prueba con la diferencia de la otra lectura
+    let i = p - 1 + off;
+    if ((out[p - 1] === i || out[p + 1] === i) && prev && next) i = p - 1 + (off === prev.off ? next.off : prev.off);
+    if (out[p - 1] === i || out[p + 1] === i) continue;
+    if (i >= 0 && i < eps.length) out[p] = i;
+  }
+  return out;
+}
+
 // posición → { se, t, d, img }
-function metaFor(ch, st, eps) {
+export function metaFor(ch, st, eps) {
   const meta = {};
+  if (ch.plain) {
+    // Chavo: todas las lecturas; lo leído que no está en TVMaze sale con el nombre leído (limpio)
+    const idx = alignPlain(ch, st.titles, eps);
+    for (const [p, i] of Object.entries(idx)) if (eps[i]) meta[p] = { ...eps[i], se: null };
+    for (const [p, title] of Object.entries(st.titles || {})) {
+      if (meta[p] && sameEpisode(title, meta[p].t)) continue;
+      const t = cleanRead(title);
+      meta[p] = t ? { t } : {};
+    }
+    return meta;
+  }
   // Alineación con lo leído en el video: la posición de la última lectura con «temporada x capítulo» dice dónde cae
   // ese capítulo en la lista (si el canal salta o cambia la lista, la guía se corrige sola)
   let off = 0;
   const ref = st.anchor && st.se?.[st.anchor.p] ? st.anchor.p : Object.keys(st.se || {}).map(Number).pop();
   if (ref) { const i = eps.findIndex((e) => seKey(e.se) === seKey(st.se[ref])); if (i >= 0) off = i - (ref - 1); }
-  else if (ch.plain && st.anchor && st.titles?.[st.anchor.p]) {
-    // Sin «temporada x capítulo» (Chavo): se alinea por el nombre leído del capítulo de AHORA
-    const i = eps.findIndex((e) => similar(e.t, st.titles[st.anchor.p]));
-    if (i >= 0) off = i - (st.anchor.p - 1);
-  }
-  // Chavo: la diferencia con TVMaze vale cerca de lo leído; tras dar la vuelta (273 → 1) es otra, así que ahí solo
-  // sale el nombre si ya se leyó alguna vez (lo leído manda, abajo)
-  const from = ch.plain ? st.anchor?.p || 1 : 1;
-  if (ch.byPosition) for (let p = from; p <= ch.total; p++) { const e = eps[p - 1 + off]; if (e) meta[p] = e; }
+  if (ch.byPosition) for (let p = 1; p <= ch.total; p++) { const e = eps[p - 1 + off]; if (e) meta[p] = e; }
   // Lo leído en el video manda: si el nombre leído no calza con el de esa posición, se busca por nombre
   for (const [p, title] of Object.entries(st.titles || {})) {
     // Si el «temporada x capítulo» leído calza con la lista, manda la lista (el nombre leído puede venir con errores)
@@ -321,7 +445,7 @@ export function buildGrid(ch, st, meta, now = Date.now()) {
     const s = local(t); const e = local(t + dur(p));
     const m = meta[p] || {};
     const se = ch.plain ? null : st.se?.[p] || m.se;
-    const name = m.t || st.titles?.[p];
+    const name = m.t || (ch.plain ? null : st.titles?.[p]);
     const title = se && name ? `${se} · ${name}` : name || (se ? `${ch.name} ${se}` : ch.plain ? ch.name : `${ch.name} · capítulo ${p}`);
     (grid[s.day] ||= []).push({ start: s.hm, stop: e.hm, title, desc: m.d || null, image: m.img || null });
     t += dur(p); p = next(p);
