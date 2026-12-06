@@ -13,6 +13,8 @@
 //
 // Consumo: por episodio, 1 subpetición a su página + 1 a Byse la 1.ª vez (guardado), + 1 lectura de kv; índice, 1
 // subpetición a Pages por archivo cada 6 h por instancia. Nunca se guarda su enlace (token que vence): noSave.
+import { getDetails } from './catalog.js';
+import { indexAddDue, indexAddStep, readAdd } from './animeav1.js';
 import { lightCheck } from './health.js';
 
 export const LATANIME_ID = 'latanime';
@@ -90,8 +92,18 @@ export async function resolveByse(embedUrl, timeoutMs = 12000) {
   return null;
 }
 
-// Hosts que el Worker resuelve solo (byseraguci / bysewihe / bysedikamoum / … siempre con "/e/")
-const isByse = (url) => /^https?:\/\/[^/]*byse[a-z]*\.[a-z.]+\/e\//i.test(url);
+// Hosts que el Worker resuelve solo: la familia Byse/Filemoon (byseraguci / bysewihe / bysekoze / filemoon.sx …, siempre
+// con "/e/"; filemoon.sx responde la misma /api/videos, probado el 06-12). En LatAnime Filemoon es el servidor más común
+const isByse = (url) => /^https?:\/\/[^/]*(?:byse[a-z]*|filemoon)\.[a-z.]+\/e\//i.test(url);
+
+// El primero de la familia que dé video (como mucho 2 intentos: cada uno es 1 subpetición)
+async function resolveAny(embeds, timeoutMs) {
+  for (const u of embeds.filter(isByse).slice(0, 2)) {
+    const res = await resolveByse(u, timeoutMs).catch(() => null);
+    if (res?.url) return res;
+  }
+  return null;
+}
 
 // ---------- Índice (Pages) ----------
 async function shardFor(c, imdb) {
@@ -125,11 +137,23 @@ export async function latanimeTarget(c, type, id) {
   const season = Number.isFinite(Number(s)) ? Number(s) : 1;
   const ep = Number(e) || 1;
   const tv = list.filter((x) => x[4] !== 'm');
+  // El tramo de esta temporada que contiene el capítulo (temporadas partidas en dos y especiales tienen desfase)
   const inSeason = tv.filter((x) => x[0] === season).find((x) => ep > x[2] && (!x[3] || ep <= x[2] + x[3]));
   if (inSeason) return { slug: inSeason[1], ep: ep - inSeason[2], lang: inSeason[5] || 'lat' };
+  // Numeración seguida (One Piece, Naruto y toda página que junta temporadas): se cuentan los capítulos de las
+  // temporadas anteriores en nuestra ficha (guardada; 0 subpeticiones casi siempre). Si pasa de los que tiene la página,
+  // LatAnime no lo tiene (p. ej. una 2.ª temporada que aún no doblan)
   const abs = tv.find((x) => x[0] === -1);
-  if (abs && season >= 1) return { slug: abs[1], ep, lang: abs[5] || 'lat' };
-  return null;
+  if (!abs || season < 1) return null;
+  let n = ep;
+  if (season > 1) {
+    const d = await getDetails(c, 'series', imdb).catch(() => null);
+    const before = (d?.seasons || []).filter((x) => x.number > 0 && x.number < season).reduce((k, x) => k + (x.episodes?.length || 0), 0);
+    if (!before) return null;
+    n = before + ep;
+  }
+  if (abs[3] && n > abs[3]) return null;
+  return { slug: abs[1], ep: n, lang: abs[5] || 'lat' };
 }
 
 // Servidores de un episodio (embeds), guardados 7 días ("no existe" 1 día)
@@ -162,21 +186,35 @@ const langLabel = (lang) => (lang === 'cast' ? 'Castellano' : lang === 'sub' ? '
 const langCode = (lang) => (lang === 'sub' ? 'ja' : 'es');
 
 // ---------- Play (streams.js) ----------
-export async function latanimeCandidates(c, type, id, { priority }) {
+// hs: la app (1.9.333+, hs=1) abre los videos de Filemoon ella misma desde la casa («Filemoon guardado», con la ventana
+// escondida de CineCalidad). Se le manda el código y no la dirección que sacó el Worker: esa dirección lleva datos de la
+// red de quien la pidió (asn=) y puede no servir desde otra conexión. Así el play de la app no gasta la subpetición a
+// Filemoon. La web y las apps viejas reciben la dirección sacada por el Worker.
+export async function latanimeCandidates(c, type, id, { priority, hs = false }) {
   if (!c.cfg.latanimeEnabled) return [];
   const t = await latanimeTarget(c, type, id);
   if (!t) return [];
   const embeds = await episodeEmbeds(c, t.slug, t.ep);
   if (!embeds?.length) return [];
-  const byse = embeds.find(isByse);
-  if (!byse) return []; // sin host resoluble server-side (la app lo cubrirá en otra etapa)
-  const res = await resolveByse(byse, c.cfg.sourceTimeoutMs).catch(() => null);
+  const subbed = t.lang === 'sub'; // subtitulado al final (streams.js), como AnimeAV1
+  const info = { quality: 1080, codec: 'H264', hdr: 'SDR', languages: [langCode(t.lang)] };
+  if (hs) {
+    const code = embeds.filter(isByse).map((u) => /\/e\/([A-Za-z0-9]{4,64})/.exec(u)?.[1]).find(Boolean);
+    if (!code) return [];
+    return [{
+      stream: { url: `hoster:filemoon/${code}`, name: 'LatAnime (en el dispositivo)', title: langLabel(t.lang) },
+      info, accountId: LATANIME_ID, src: SRC, pool: POOL, priority, noSave: true, subbed,
+      hsExtract: { host: 'filemoon', code, origin: LATANIME_ID },
+      // Lo comprueba la verificación del catálogo (latanimeCheck); aquí no se gasta nada más
+      check: { ok: true, checkedAt: Date.now(), finalUrl: `hoster:filemoon/${code}`, contentType: 'application/vnd.apple.mpegurl' },
+    }];
+  }
+  // Sin servidor de la familia Byse/Filemoon no hay nada que el Worker pueda comprobar
+  const res = await resolveAny(embeds, c.cfg.sourceTimeoutMs);
   if (!res?.url) return [];
   return [{
     stream: { url: res.url, name: 'LatAnime', title: langLabel(t.lang), behaviorHints: { notWebReady: false }, headers: { Referer: res.referer, 'User-Agent': UA } },
-    info: { quality: 1080, codec: 'H264', hdr: 'SDR', languages: [langCode(t.lang)] },
-    accountId: LATANIME_ID, src: SRC, pool: POOL, priority, noSave: true,
-    subbed: t.lang === 'sub', // subtitulado al final (streams.js), como AnimeAV1
+    info, accountId: LATANIME_ID, src: SRC, pool: POOL, priority, noSave: true, subbed,
   }];
 }
 
@@ -185,13 +223,24 @@ export async function latanimeCheck(c, type, id) {
   if (!c.cfg.latanimeEnabled) return 0;
   let list;
   try {
+    // Una serie sin capítulo: el 1.º de la primera página que tenga en el índice (puede ser solo la temporada 3)
+    if (type === 'series' && !id.includes(':')) {
+      const entry = ((await shardFor(c, id))[id] || []).find((x) => x[4] !== 'm');
+      if (!entry) return 0;
+      id = entry[0] >= 0 ? `${id}:${entry[0]}:${entry[2] + 1}` : `${id}:1:1`;
+    }
     list = await latanimeCandidates(c, type, id, { priority: 0 });
   } catch {
     return null;
   }
   if (!list.length) return 0;
-  const check = await lightCheck(c, list[0].stream, { playlists: true }).catch(() => ({ ok: false, error: true }));
-  return check.ok ? 1 : check.error ? null : 0;
+  let check = await lightCheck(c, list[0].stream, { playlists: true }).catch(() => ({ ok: false, error: true }));
+  if (check.ok) return 1;
+  // Medido el 06-12: su CDN a veces responde 404 a la 1.ª lista y al rato la entrega. Un intento más con una dirección
+  // nueva; si tampoco, «no se sabe» (Filemoon ya dijo que el video existe: no se oculta el título por esto)
+  list = await latanimeCandidates(c, type, id, { priority: 0 }).catch(() => []);
+  if (list.length) check = await lightCheck(c, list[0].stream, { playlists: true }).catch(() => ({ ok: false, error: true }));
+  return check.ok ? 1 : null;
 }
 
 // ---------- Diagnóstico: GET /v1/latanime?type=series&id=tt…:1:3 ----------
@@ -204,8 +253,8 @@ export async function latanimeProbe(c, type, id) {
       const embeds = extractEmbeds(await r.text());
       out.page = { status: r.status };
       out.embeds = embeds;
-      const byse = embeds.find(isByse);
-      if (byse) out.byse = await resolveByse(byse, 10000).then((x) => (x ? { ok: true, url: x.url.slice(0, 120) } : { ok: false })).catch((e) => ({ error: String(e) }));
+      // La dirección entera: sirve para comprobar desde otra conexión que el video no va atado a la IP del Worker
+      if (embeds.some(isByse)) out.video = await resolveAny(embeds, 10000).then((x) => (x ? { ok: true, url: x.url, referer: x.referer } : { ok: false })).catch((e) => ({ error: String(e) }));
     }
   } catch (err) {
     out.error = String(err.message || err);
@@ -214,12 +263,30 @@ export async function latanimeProbe(c, type, id) {
   return out;
 }
 
+// ---------- Cron: sumar al catálogo los animes del índice que aún no tenemos (igual que AnimeAV1) ----------
+// Cada 24 h se lee latanime/all.json (1 subpetición) y se ve cuáles faltan en `titles` (~12 lecturas por índice, ~1.000
+// filas una vez al día); de a 8 por vuelta, nombre y póster latinos de TMDB y se agregan. Entran ocultos hasta que la
+// verificación (latanimeCheck) compruebe que dan video (REGLA 2). El trabajo va en /v1/internal/latanime.
+const ADD_KEY = 'latanime:add';
+export async function latanimeDue(c) {
+  return Boolean(c.cfg.latanimeEnabled) && indexAddDue(c, ADD_KEY);
+}
+export async function latanimeStep(c) {
+  if (!c.cfg.latanimeEnabled) return { skipped: 'apagada' };
+  try {
+    return await indexAddStep(c, ADD_KEY, c.cfg.latanimeIndexUrl);
+  } catch (err) {
+    lastError = String(err.message || err).slice(0, 160);
+    return { error: lastError };
+  }
+}
+
 // ---------- /v1/status ----------
 export async function latanimeStatus(c) {
   const on = Boolean(c.cfg.latanimeEnabled);
   return {
     id: LATANIME_ID,
-    name: 'LatAnime (anime latino; Byse resuelto en el Worker, resto en la app)',
+    name: 'LatAnime (anime latino; Filemoon/Byse resuelto en el Worker)',
     available: on,
     accounts: [{
       account: 'LatAnime (sin cuenta)',
@@ -229,5 +296,6 @@ export async function latanimeStatus(c) {
       available: on,
       lastError: on ? lastError : 'apagada (FUENTES_APAGADAS: latanime)',
     }],
+    catalog: on ? await readAdd(c, ADD_KEY).then((x) => ({ pending: x.pending.length, added: x.added, listAt: x.listAt ? new Date(x.listAt).toISOString() : null })).catch(() => null) : null,
   };
 }

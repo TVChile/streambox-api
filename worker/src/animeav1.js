@@ -167,67 +167,78 @@ export async function animeav1Check(c, type, id) {
 // lecturas por índice en un solo lote, ~3.000 filas una vez al día). Después, de a 8 por vuelta: nombre, año y póster en
 // latino de TMDB (1 subpetición cada uno) y se agregan (addTitles). Entran ocultos hasta que la verificación (verify.js,
 // animeav1Check) compruebe que tienen video (REGLA 2). El trabajo va en /v1/internal/animeav1 (su propio cupo).
-const ADD_KEY = 'animeav1:add';
+// Lo mismo sirve para otros índices de anime en Pages con el mismo all.json (LatAnime, 06-12): indexAddDue/indexAddStep
+// con su propia clave de estado.
 const PER_RUN = 8;
-let memAdd = null;
-async function readAdd(c) {
-  if (memAdd && Date.now() - memAdd.at < 10 * 60000) return memAdd.value;
-  const value = (await c.cache.get(ADD_KEY).catch(() => null))?.value || { listAt: 0, pending: [], added: 0 };
-  memAdd = { at: Date.now(), value };
+const memAdd = new Map(); // clave → { at, value }
+export async function readAdd(c, key) {
+  const m = memAdd.get(key);
+  if (m && Date.now() - m.at < 10 * 60000) return m.value;
+  const value = (await c.cache.get(key).catch(() => null))?.value || { listAt: 0, pending: [], added: 0 };
+  memAdd.set(key, { at: Date.now(), value });
   return value;
 }
-async function writeAdd(c, v) {
-  memAdd = { at: Date.now(), value: v };
-  await c.cache.set(ADD_KEY, v, 3650 * DAY).catch(() => {});
+async function writeAdd(c, key, v) {
+  memAdd.set(key, { at: Date.now(), value: v });
+  await c.cache.set(key, v, 3650 * DAY).catch(() => {});
 }
 
+export async function indexAddDue(c, key) {
+  const s = await readAdd(c, key);
+  return s.pending.length > 0 || Date.now() - s.listAt > DAY;
+}
+
+export async function indexAddStep(c, key, indexUrl) {
+  const st = structuredClone(await readAdd(c, key));
+  if (Date.now() - st.listAt > DAY) {
+    const r = await fetch(`${indexUrl}/all.json`, { signal: AbortSignal.timeout(8000) });
+    if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error(`índice HTTP ${r.status}`);
+    const all = (await r.json()).filter((x) => /^tt\d+$/.test(x?.[0] || '')).map(([id, k]) => [id, k === 'm' ? 'movie' : 'series']);
+    const have = new Set();
+    for (const type of ['movie', 'series']) {
+      const ids = all.filter((x) => x[1] === type).map((x) => x[0]);
+      const stmts = [];
+      for (let i = 0; i < ids.length; i += 90) {
+        const part = ids.slice(i, i + 90);
+        stmts.push(c.db.prepare(`SELECT id FROM titles WHERE type = ? AND id IN (${part.map(() => '?').join(',')})`).bind(type, ...part));
+      }
+      if (stmts.length) for (const res of await c.db.batch(stmts)) for (const row of res.results) have.add(`${type}:${row.id}`);
+    }
+    st.pending = all.filter(([id, type]) => !have.has(`${type}:${id}`));
+    st.listAt = Date.now();
+  }
+  const todo = st.pending.slice(0, PER_RUN);
+  const found = await Promise.all(todo.map(async ([id, type]) => {
+    try {
+      const d = await tmdbGet(c, `/find/${id}`, { external_source: 'imdb_id', language: c.cfg.tmdbLang });
+      if (!d) return { id, ok: false };
+      const r = (type === 'series' ? d.tv_results : d.movie_results)?.[0];
+      if (!r) return { id, ok: true };
+      const date = r.release_date || r.first_air_date || '';
+      return { id, ok: true, item: { type, id, title: r.title || r.name || '', year: Number(date.slice(0, 4)) || null, poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : null } };
+    } catch {
+      return { id, ok: false };
+    }
+  }));
+  const done = new Set(found.filter((f) => f.ok).map((f) => f.id));
+  st.pending = st.pending.filter(([id]) => !done.has(id));
+  const items = found.map((f) => f.item).filter((x) => x?.title);
+  const added = items.length ? await addTitles(c, items).catch(() => 0) : 0;
+  st.added += added;
+  await writeAdd(c, key, st);
+  return { pending: st.pending.length, read: found.length, added, total: st.added };
+}
+
+const ADD_KEY = 'animeav1:add';
 export async function animeav1Due(c) {
   if (!c.cfg.animeav1Enabled) return false;
-  const s = await readAdd(c);
-  return s.pending.length > 0 || Date.now() - s.listAt > DAY;
+  return indexAddDue(c, ADD_KEY);
 }
 
 export async function animeav1Step(c) {
   if (!c.cfg.animeav1Enabled) return { skipped: 'apagada' };
-  const st = structuredClone(await readAdd(c));
   try {
-    if (Date.now() - st.listAt > DAY) {
-      const r = await fetch(`${c.cfg.animeIndexUrl}/all.json`, { signal: AbortSignal.timeout(8000) });
-      if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error(`índice HTTP ${r.status}`);
-      const all = (await r.json()).filter((x) => /^tt\d+$/.test(x?.[0] || '')).map(([id, k]) => [id, k === 'm' ? 'movie' : 'series']);
-      const have = new Set();
-      for (const type of ['movie', 'series']) {
-        const ids = all.filter((x) => x[1] === type).map((x) => x[0]);
-        const stmts = [];
-        for (let i = 0; i < ids.length; i += 90) {
-          const part = ids.slice(i, i + 90);
-          stmts.push(c.db.prepare(`SELECT id FROM titles WHERE type = ? AND id IN (${part.map(() => '?').join(',')})`).bind(type, ...part));
-        }
-        if (stmts.length) for (const res of await c.db.batch(stmts)) for (const row of res.results) have.add(`${type}:${row.id}`);
-      }
-      st.pending = all.filter(([id, type]) => !have.has(`${type}:${id}`));
-      st.listAt = Date.now();
-    }
-    const todo = st.pending.slice(0, PER_RUN);
-    const found = await Promise.all(todo.map(async ([id, type]) => {
-      try {
-        const d = await tmdbGet(c, `/find/${id}`, { external_source: 'imdb_id', language: c.cfg.tmdbLang });
-        if (!d) return { id, ok: false };
-        const r = (type === 'series' ? d.tv_results : d.movie_results)?.[0];
-        if (!r) return { id, ok: true };
-        const date = r.release_date || r.first_air_date || '';
-        return { id, ok: true, item: { type, id, title: r.title || r.name || '', year: Number(date.slice(0, 4)) || null, poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : null } };
-      } catch {
-        return { id, ok: false };
-      }
-    }));
-    const done = new Set(found.filter((f) => f.ok).map((f) => f.id));
-    st.pending = st.pending.filter(([id]) => !done.has(id));
-    const items = found.map((f) => f.item).filter((x) => x?.title);
-    const added = items.length ? await addTitles(c, items).catch(() => 0) : 0;
-    st.added += added;
-    await writeAdd(c, st);
-    return { pending: st.pending.length, read: found.length, added, total: st.added };
+    return await indexAddStep(c, ADD_KEY, c.cfg.animeIndexUrl);
   } catch (err) {
     lastError = String(err.message || err).slice(0, 160);
     return { error: lastError };
@@ -262,7 +273,7 @@ export async function animeav1Status(c) {
     id: ANIMEAV1_ID,
     name: 'AnimeAV1 (anime: latino y japonés subtitulado, HLS directo)',
     available: on,
-    catalog: on ? await readAdd(c).then((x) => ({ pending: x.pending.length, added: x.added, listAt: x.listAt ? new Date(x.listAt).toISOString() : null })).catch(() => null) : null,
+    catalog: on ? await readAdd(c, ADD_KEY).then((x) => ({ pending: x.pending.length, added: x.added, listAt: x.listAt ? new Date(x.listAt).toISOString() : null })).catch(() => null) : null,
     accounts: [{
       account: 'AnimeAV1 (sin cuenta)',
       loaded: on,
