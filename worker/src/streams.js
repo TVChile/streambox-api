@@ -579,7 +579,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // REGLA 6 (02-12): los videos guardados en su servidor (Filemoon, Vidara, Savefiles), sin pasar por el sitio (hs=1)
     const hsPromise = round === 0 && hs ? hosterCandidates(c, type, id, { priority: pools.length }).catch(() => []) : null;
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
-    const [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
+    let [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
       timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled })),
       round === 0 && !disabled?.has(VIDEOAPI_POOL.id) ? (app && attempt === 0 ? lateVideoapi(c, type, id, timed, () => (vapiLate = true)) : timed('videoapi', videoapiCandidate(c, type, id))) : [],
       // NetMirror (netmirror.js): solo si trae audio latino. Después de las fuentes configuradas, antes de videoapi.la
@@ -593,7 +593,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       // GnulaHD (gnula.js): latino hasta 1080p, lo saca la app de Android (gn=1). 0 subpeticiones a GnulaHD
       round === 0 && gn && !disabled?.has(GNULA_ID) ? timed('gnula', gnulaCandidate(c, type, id, { gn, priority: pools.length })).catch(() => []) : [],
       // LaMovie (lamovie.js): torrents dual latino+inglés 1080p, lo saca la app (lm=1). 0 subpeticiones
-      round === 0 && lm && !disabled?.has(LAMOVIE_ID) ? lamovieCandidate(c, type, id, { lm, priority: pools.length + 1 }).catch(() => []) : [],
+      round === 0 && lm && !disabled?.has(LAMOVIE_ID) ? lamovieCandidate(c, type, id, { lm, hs, priority: pools.length + 1, onlinePriority: pools.length }).catch(() => []) : [],
     ]).then(([l, v, n, p, t, r, g, lmItems]) => ((nmUnknown ||= Boolean(n.unknown)), (nmExtract ||= n.extract || null), [l, v, n.items, p, t, r, g, lmItems]));
     // videoapi.la sin respuesta aún (app): espera hasta que lo demás esté listo, no más
     const vapiItems = typeof vapi === 'function' ? await vapi(!(live.length || nm.length || npItems.length || tpItems.length || vrItems.length || gnItems.length || lmItems.length || nmExtract)) : vapi;
@@ -622,7 +622,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
     const ccItems = ccPromise ? await timed('cinecalidad', ccPromise) : [];
     const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id));
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...fcItems, ...vcItems, ...laItems, ...anItems, ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    // 06-12: los servidores en línea de LaMovie (Vimeos) van con los videos guardados, no al final con los torrents;
+    // sin repetir uno que ya estaba guardado en el título
+    const lmOnline = lmItems.filter((s) => s.hsExtract && !disabled?.has(s.pool.id) && !hsItems.some((h) => h.stream.url === s.stream.url));
+    lmItems = lmItems.filter((s) => !s.hsExtract);
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...fcItems, ...vcItems, ...laItems, ...anItems, ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)

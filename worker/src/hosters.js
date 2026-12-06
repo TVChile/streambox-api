@@ -55,22 +55,26 @@ export async function reportEmbeds(c, type, id, { found = [], dead = [] }) {
   return true;
 }
 
+/** Una opción del play para un código de servidor (también la usa LaMovie: sus servidores en línea son Vimeos). */
+export function hosterItem(h, code, priority, name) {
+  const hh = HOSTS[h];
+  if (!hh || !CODE.test(code || '')) return null;
+  const pool = { id: `hoster.${h}`, name: name || hh.name, available: true };
+  return {
+    stream: { url: `hoster:${h}/${code}`, name: `${name || hh.name} (en el dispositivo)` },
+    info: { quality: hh.quality, codec: 'H264', hdr: 'SDR', languages: hh.languages },
+    accountId: pool.id,
+    src: { id: pool.id, available: true, limit() {}, recovered() {} },
+    pool,
+    priority,
+    hsExtract: { host: h, code, origin: hh.origin },
+    check: { ok: true, checkedAt: Date.now(), finalUrl: `hoster:${h}/${code}`, contentType: 'application/vnd.apple.mpegurl' },
+  };
+}
+
 /** Opciones para el play (solo la app que sabe abrirlas: hs=1). */
 export async function hosterCandidates(c, type, id, { priority }) {
   const list = (await c.cache.get(key(type, id)).catch(() => null))?.value;
   if (!Array.isArray(list) || !list.length) return [];
-  return list.filter((e) => HOSTS[e?.h] && CODE.test(e?.c || '')).map((e) => {
-    const h = HOSTS[e.h];
-    const pool = { id: `hoster.${e.h}`, name: h.name, available: true };
-    return {
-      stream: { url: `hoster:${e.h}/${e.c}`, name: `${h.name} (en el dispositivo)` },
-      info: { quality: h.quality, codec: 'H264', hdr: 'SDR', languages: h.languages },
-      accountId: pool.id,
-      src: { id: pool.id, available: true, limit() {}, recovered() {} },
-      pool,
-      priority,
-      hsExtract: { host: e.h, code: e.c, origin: h.origin },
-      check: { ok: true, checkedAt: Date.now(), finalUrl: `hoster:${e.h}/${e.c}`, contentType: 'application/vnd.apple.mpegurl' },
-    };
-  });
+  return list.map((e) => hosterItem(e?.h, e?.c, priority)).filter(Boolean);
 }

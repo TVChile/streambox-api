@@ -8,6 +8,7 @@
 // opción más al reproducir, justo antes de Peerflix (otra fuente de torrents). Si no trae dual, la app pasa sola a
 // la siguiente. Nunca se guarda su enlace (los magnets llevan trackers que cambian).
 import { tmdbGet } from './catalog.js';
+import { hosterItem, reportEmbeds } from './hosters.js';
 
 export const LAMOVIE_ID = 'lamovie';
 const DAY = 86400000;
@@ -35,6 +36,13 @@ async function tmdbInfo(c, type, imdbId) {
 // como antes. Consumo: 2-4 subpeticiones la 1.ª vez por título/episodio cada 12 h; 1 lectura de D1 por play.
 const DUAL = /dual|latino\s*\/\s*ingl[eé]s/i;
 const MAGNET = /^magnet:\?xt=urn:btih:[0-9a-f]{40}/i;
+// 06-12 (pedido del usuario: «sí, hazlo»): LaMovie trae además servidores EN LÍNEA en latino («embeds»). Son Vimeos
+// (el servidor de videoapi.la: vimeos.net/embed-<código>.html), que la app ya sabe abrir solo con su código
+// («Vimeos guardado», hosters.js). Se usan esos códigos: opción para ver al instante en vez de torrent, y quedan
+// guardados para siempre en el título (REGLA 6: si LaMovie cae, el video sigue mientras Vimeos viva)
+const VIMEOS = /vimeos\.[a-z]+\/(?:embed-|e\/)([A-Za-z0-9]+)/i;
+const LATINO = /latino/i;
+const NOT_LATINO = /castellano|espa[ñn]a|subtitulad|\bsub\b|vose|ingl[eé]s/i;
 const slugify = (s) => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   .replace(/[^a-z0-9\s-]/g, ' ').trim().replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
 
@@ -67,27 +75,41 @@ async function lamovieMagnet(c, type, t, season, episode) {
     playerId = e._id;
   }
   const p = await lmGet(c, `${base}/wp-api/v1/player?postId=${playerId}&demo=0`);
+  const vimeos = [];
+  for (const e of p?.data?.embeds || []) {
+    const lang = `${e.language || ''} ${e.legacyLanguageLabel || ''} ${e.lang || ''}`;
+    const code = VIMEOS.exec(String(e.url || ''))?.[1];
+    if (code && LATINO.test(lang) && !NOT_LATINO.test(lang) && !vimeos.includes(code)) vimeos.push(code);
+  }
+  const out = vimeos.length ? { vimeos: vimeos.slice(0, 3) } : {};
   for (const d of p?.data?.downloads || []) {
     const lang = `${d.language || ''} ${d.legacyLanguageLabel || ''}`;
     const url = String(d.url || '').trim();
-    if (DUAL.test(lang) && /utorrent/i.test(d.provider || '') && MAGNET.test(url)) return { magnet: url, title: `${d.quality || '1080p'} · ${lang.trim()}` };
+    if (DUAL.test(lang) && /utorrent/i.test(d.provider || '') && MAGNET.test(url)) return { ...out, magnet: url, title: `${d.quality || '1080p'} · ${lang.trim()}` };
   }
-  return { none: 'sin torrent dual latino' };
+  return vimeos.length ? out : { none: 'sin torrent dual latino ni servidor en línea' };
 }
 
 // ---------- Play (streams.js) ----------
 // Solo para la app que sabe sacarlo (lm=1). TMDB casi siempre de la caché; el magnet lo busca la API (arriba)
-export async function lamovieCandidate(c, type, id, { lm, priority }) {
+export async function lamovieCandidate(c, type, id, { lm, hs, priority, onlinePriority }) {
   if (!c.cfg.lamovieEnabled || !lm) return [];
   const [titleId, season, episode] = id.split(':');
   const t = await tmdbInfo(c, type, titleId).catch(() => null);
   if (!t?.name) return [];
   // No hace esperar al play: como mucho 0,8 s; si no alcanzó, termina de fondo (queda para el próximo) y esta vez
   // lo busca el teléfono como antes
-  const job = c.cache.swr(`lamovie:mag:${type}:${id}`, 12 * 3600000, () => lamovieMagnet(c, type, t, season, episode), 2 * DAY).catch(() => null);
-  c.ctx.waitUntil(job);
+  // mag2 (06-12): guarda también los códigos de Vimeos (las de «mag:» no los tenían)
+  const job = c.cache.swr(`lamovie:mag2:${type}:${id}`, 12 * 3600000, () => lamovieMagnet(c, type, t, season, episode), 2 * DAY).catch(() => null);
+  // Los códigos de Vimeos quedan guardados en el título (REGLA 6), también si llegaron tarde para este play.
+  // reportEmbeds no escribe si ya estaban (1 lectura)
+  c.ctx.waitUntil(job.then((f) => (f?.vimeos?.length ? reportEmbeds(c, type, id, { found: f.vimeos.map((code) => ({ h: 'vimeos', c: code })) }) : null)).catch(() => {}));
   const found = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), 800))]);
   if (found?.none) return []; // la API ya vio que LaMovie no lo tiene: el teléfono no pregunta
+  // En línea (Vimeos), solo para la app que sabe abrirlo (hs=1)
+  const online = hs ? (found?.vimeos || []).map((code) => hosterItem('vimeos', code, onlinePriority ?? priority, 'LaMovie en línea')).filter(Boolean) : [];
+  // Ya se sabe que no trae torrent dual (solo en línea): no se ofrece el torrent ni el teléfono lo busca
+  if (found && !found.magnet) return online;
   const extract = {
     base: c.cfg.lamovieUrl,
     type,
@@ -97,7 +119,7 @@ export async function lamovieCandidate(c, type, id, { lm, priority }) {
     ...(type === 'series' ? { season: Number(season), episode: Number(episode) } : {}),
     ...(found?.magnet ? { magnet: found.magnet, title: found.title } : {}),
   };
-  return [{
+  return [...online, {
     stream: { url: `${c.cfg.lamovieUrl}/`, name: 'LaMovie (torrent dual, en el dispositivo)' },
     info: { quality: 1080, codec: 'H264', hdr: 'SDR', languages: ['es', 'en'] },
     accountId: LAMOVIE_ID,
@@ -125,7 +147,7 @@ export async function lamovieStatus(c) {
   const errors = (await c.cache.get(ERR_KEY).catch(() => null))?.value || [];
   return {
     id: LAMOVIE_ID,
-    name: 'LaMovie (torrents dual latino+inglés 1080p, solo app de Android)',
+    name: 'LaMovie (torrents dual latino+inglés 1080p y en línea por Vimeos, solo app de Android)',
     available: on,
     accounts: [{
       account: 'LaMovie (sin cuenta)',
