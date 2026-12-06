@@ -216,7 +216,7 @@ export async function indexAddStep(c, key, indexUrl) {
       const ids = fresh.filter((x) => x[1] === type).map((x) => x[0]);
       for (let i = 0; i < ids.length; i += 90) {
         const part = ids.slice(i, i + 90);
-        upd.push(c.db.prepare(`UPDATE titles SET checked = 0 WHERE ok = 0 AND checked > 1 AND type = ? AND id IN (${part.map(() => '?').join(',')})`).bind(type, ...part));
+        upd.push(c.db.prepare(`UPDATE titles SET checked = 0 WHERE ok = 0 AND checked > 0 AND type = ? AND id IN (${part.map(() => '?').join(',')})`).bind(type, ...part));
       }
     }
     if (upd.length) await c.db.batch(upd);
