@@ -8,8 +8,10 @@
 // IMDb distintos, se descarta. El año entre paréntesis («(2026)») y el tipo (película/serie) desempatan.
 // Solo entra lo marcado «Latino» (el castellano es de España y lo que no dice idioma no se sabe si es japonés).
 // Sale en Pages (latanime/<2 últimos dígitos del id>.json):
-//   { "tt…": [[temporada, "slug", desfase, capítulos, "t"|"m", "lat"]] }  (temporada -1 = numeración seguida desde
-//   la 1.ª temporada; 0 = especiales)
+//   { "tt…": [[temporada, "slug", desfase, capítulos, "t"|"m", "lat", [código de Filemoon por capítulo]]] }
+//   (temporada -1 = numeración seguida desde la 1.ª temporada; 0 = especiales; código '' = ese capítulo no tiene Filemoon)
+// LatAnime le responde 403 a Cloudflare: por eso el código de cada capítulo se lee AQUÍ (cada capítulo una sola vez, hasta
+// 12.000 por vuelta; la 1.ª vez ~19.000 en 2 vueltas) y la API no le pide nada a LatAnime.
 // La API lee solo el archivo del título que se va a reproducir (latanime.js). 0 Worker/D1 aquí.
 // Corre en cada publicación de la web (scripts/deploy-web.mjs). Lo ya leído se guarda entre vueltas (.anime-copias,
 // actions/cache): la 1.ª vez lee el directorio entero (~117 listas + ~3.500 páginas, de a 6); después solo las 3 primeras
@@ -21,9 +23,22 @@ const SITE = 'https://latanime.org';
 const FRIBB = 'https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-full.json';
 const MANAMI = 'https://github.com/manami-project/anime-offline-database/releases/latest/download/anime-offline-database-minified.json';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
-const PARALLEL = 6;
+const PARALLEL = 8;
 const MAX_PAGES_PER_RUN = 4000;
 const FULL_MS = 7 * 86400000;
+const MAX_EPISODES_PER_RUN = Number(process.env.LA_MAX || 12000);
+
+// El código del 1.er servidor de la familia Byse/Filemoon de una página de capítulo ('' si no tiene). Los códigos sirven
+// en cualquier dominio de la familia (probado el 06-12: el mismo video en filemoon.sx, bysekoze y bysewihe)
+export function filemoonCode(html) {
+  for (const m of html.matchAll(/data-player="([^"]+)"/g)) {
+    let url = '';
+    try { url = Buffer.from(m[1], 'base64').toString('utf8'); } catch { continue; }
+    const c = /^https?:\/\/[^/]*(?:byse[a-z]*|filemoon)\.[a-z.]+\/e\/([A-Za-z0-9]{4,64})/i.exec(url);
+    if (c) return c[1];
+  }
+  return '';
+}
 
 async function getText(url, tries = 3) {
   for (let t = 0; ; t++) {
@@ -273,6 +288,36 @@ export async function buildLatanimeIndex(outDir, keepDir = '.anime-copias') {
   const manamiAll = await getJsonFile(MANAMI, join(keepDir, 'manami.json'), 'base de nombres de anime');
   if (!fribb || !manamiAll) return;
   const { shards, links, skipped } = buildIndex(state.pages, manamiAll.data || manamiAll, fribb);
+
+  // 4) El código de Filemoon de cada capítulo de lo unido (06-12): LatAnime le responde 403 a Cloudflare, así que el
+  // Worker no puede leer las páginas de capítulo; se leen aquí (GitHub sí llega) y van dentro del índice. Además, si
+  // LatAnime cae, sus videos se siguen viendo desde Filemoon (REGLA 6). Cada capítulo se lee una sola vez; los de lo que
+  // sigue en emisión, a medida que aparecen. Tope por vuelta: lo que falte queda para la siguiente
+  state.eps ||= {};
+  const want = [];
+  for (const body of Object.values(shards)) for (const list of Object.values(body)) for (const e of list) {
+    const codes = (state.eps[e[1]] ||= []);
+    for (let n = 1; n <= (e[3] || 0); n++) if (codes[n - 1] == null) want.push([e[1], n]);
+  }
+  const epTodo = want.slice(0, MAX_EPISODES_PER_RUN);
+  let epRead = 0;
+  let epFailed = 0;
+  await pool(epTodo, async ([slug, n]) => {
+    try {
+      const h = await getText(`${SITE}/ver/${encodeURIComponent(slug)}-episodio-${n}`);
+      state.eps[slug][n - 1] = h ? filemoonCode(h) : '';
+      epRead++;
+    } catch {
+      epFailed++;
+    }
+  });
+  writeFileSync(stateFile, JSON.stringify(state));
+  console.log(`[latanime] capítulos: ${epRead} leídos, ${epFailed} fallaron, ${want.length - epRead} pendientes`);
+  // [temporada, slug, desfase, capítulos, tipo, idioma, [código de Filemoon por capítulo ('' = no tiene)]]
+  for (const body of Object.values(shards)) for (const list of Object.values(body)) for (const e of list) {
+    const codes = state.eps[e[1]] || [];
+    e.push(Array.from({ length: e[3] || 0 }, (_, i) => codes[i] || ''));
+  }
   mkdirSync(join(outDir, 'latanime'), { recursive: true });
   for (let i = 0; i < 100; i++) {
     const k = String(i).padStart(2, '0');

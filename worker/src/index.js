@@ -210,7 +210,7 @@ async function route(req, c) {
   // LatAnime: diagnóstico de un título (1–3 subpeticiones; devuelve la dirección del video entera para probarla desde
   // otra conexión). /v1/latanime?type=series&id=tt…:1:3
   if (path === '/v1/latanime') {
-    return json(await latanimeProbe(c, url.searchParams.get('type') === 'movie' ? 'movie' : 'series', String(url.searchParams.get('id') || '')));
+    return json(await latanimeProbe(c, url.searchParams.get('type') === 'movie' ? 'movie' : 'series', String(url.searchParams.get('id') || ''), String(url.searchParams.get('code') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 64)));
   }
 
   // Estado guardado de UN título (22-11, para saber por qué aparece): ok, cuándo se revisó y si es «de confianza» (catálogo
