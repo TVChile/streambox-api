@@ -248,7 +248,7 @@ export async function buildAnimeneonIndex(outDir, keepDir = '.anime-copias') {
   await pool(want, async ([key, n]) => {
     try {
       state.eps[key][n - 1] = await episodeCode(key, n);
-      epRead++;
+      if (++epRead % 300 === 0) { save(); console.log(`[animeneon] capítulos: ${epRead} de ${want.length}`); }
     } catch {
       epFailed++;
     }
