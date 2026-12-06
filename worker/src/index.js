@@ -6,7 +6,7 @@ import { arrangeDay, chileDay, dailyRows, isThemeCatalog, themeCatalogPage } fro
 import { catalogList, getCatalogPage, getHome, getDetails, saveBackPick, crawlStep, readState, indexStatus } from './catalog.js';
 import { search } from './search.js';
 import { hasStrongMatch, liveSearch, LIVE_MIN_RESULTS, rankByTitle } from './live.js';
-import { enrichStep } from './enrich.js';
+import { enrichStep, vocabStep } from './enrich.js';
 import { harvestStep } from './harvest.js';
 import { discoverStep } from './discover.js';
 import { posterShapeStep, posterStep } from './posters.js';
@@ -806,7 +806,7 @@ export default {
     if (result.added || state.enrich) {
       const enriched = await enrichStep(c, state).catch((err) => ({ error: err.message }));
       console.log('[búsqueda]', JSON.stringify(enriched));
-    }
+    } else if (await vocabStep(c, state).catch(() => false)) console.log('[búsqueda] vocabulario rearmado');
     // Descubrimiento y cosecha se turnan entre vueltas y no corren mientras se indexa el catálogo:
     // así una vuelta del cron nunca se acerca a las 50 subpeticiones
     // Verificación (verify.js): lo nunca verificado o vencido, en paralelo. Mientras tenga trabajo, va sola en

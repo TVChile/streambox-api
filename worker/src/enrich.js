@@ -42,6 +42,26 @@ const VOCAB_SQL = `INSERT OR REPLACE INTO state (key, value) SELECT 'vocab',
   (SELECT group_concat(term, ' ') FROM (SELECT term FROM vocab ORDER BY term)) || char(10) ||
   (SELECT group_concat(k, ' ') FROM (SELECT ph || '!' || term AS k FROM vocab ORDER BY k))`;
 
+// 06-12: rearmar el vocabulario lee la tabla `vocab` entera DOS veces (~100.000 filas). Se rearmaba cada vez que la
+// cola quedaba vacía y, con las fuentes de anime sumando títulos de a pocos, eso pasó 70 veces en un día (7,1 millones
+// de filas leídas: se pasó el límite diario de D1 y la API quedó caída). Ahora como mucho cada 12 h: si toca antes,
+// queda pendiente (`vocab_dirty`) y lo hace `vocabStep` en una vuelta posterior. Las palabras nuevas tardan hasta
+// 12 h en servir para corregir lo escrito (la búsqueda normal las encuentra al tiro). Consumo: ≤ 2 rearmados al día.
+const VOCAB_EVERY_MS = 12 * 60 * 60 * 1000;
+const vocabDue = (state) => Date.now() - Number(state.vocab_at || 0) > VOCAB_EVERY_MS;
+const vocabStmts = (db) => [
+  db.prepare(VOCAB_SQL),
+  db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('vocab_at', ?)").bind(String(Date.now())),
+  db.prepare("DELETE FROM state WHERE key = 'vocab_dirty'"),
+];
+
+// Vocabulario pendiente (la cola se vació hace poco): se rearma cuando pasaron 12 h desde el anterior. 0 lecturas si no
+export async function vocabStep(c, state) {
+  if (!state.vocab_dirty || !vocabDue(state)) return false;
+  await c.db.batch(vocabStmts(c.db));
+  return true;
+}
+
 // Palabras de relleno en las etiquetas de género/saga ("película de terror" → "terror")
 const GENERIC = new Set(
   'film films pelicula peliculas cine cinematografica cinematografico serie series television televisiva televisivo tv program programa genre genero obra de del la el los las y and of the in en'.split(' '),
@@ -191,8 +211,8 @@ export async function enrichStep(c, state) {
       : [
           // Cola vacía: se copia el vocabulario a una fila que el buscador carga de una vez:
           // palabras ordenadas + "clave!palabra" ordenadas por clave fonética. Lo ordena D1, sin
-          // gastar CPU del Worker; como mucho una vez al día.
-          db.prepare(VOCAB_SQL),
+          // gastar CPU del Worker; como mucho cada 12 h (si no, queda pendiente para vocabStep).
+          ...(vocabDue(state) ? vocabStmts(db) : [db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('vocab_dirty', '1')")]),
           db.prepare("DELETE FROM state WHERE key = 'enrich'"),
         ]),
     db.prepare("DELETE FROM state WHERE key = 'enrich_fail'"),
