@@ -12,9 +12,11 @@
 // AnimeNeon cae, los videos siguen mientras Filemoon los tenga (REGLA 6).
 // Sale en Pages (animeneon/<2 últimos dígitos del id>.json), mismo formato que LatAnime:
 //   { "tt…": [[temporada, "slug.id", desfase, capítulos, "t"|"m", "lat"|"sub", [código de Filemoon por capítulo]]] }
-// Corre en cada publicación de la web (scripts/deploy-web.mjs) con un tope de tiempo (AN_BUDGET_MS, 7 min): lo que no
-// alcance sigue en la vuelta siguiente (lo leído se guarda en .anime-copias, actions/cache). Primero todo el latino,
-// después el subtitulado. 0 Worker/D1 aquí. No se lee el robots.txt (regla 18b).
+// AnimeNeon le muestra a GitHub la revisión de Cloudflare (06-12: 403 «challenge»), así que NO corre al publicar: se
+// arma desde una sesión y se guarda en el repositorio:
+//   AN_LANGS=lat AN_BUDGET_MS=14400000 node scripts/animeneon-index.mjs public/app scripts/animeneon-datos
+// (lo leído queda en scripts/animeneon-datos: la próxima vez solo lee lo nuevo). Tope de tiempo AN_BUDGET_MS; idiomas
+// AN_LANGS (lat, sub). 0 Worker/D1 aquí. No se lee el robots.txt (regla 18b).
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -25,7 +27,8 @@ const PARALLEL = 6;
 const FULL_MS = 7 * 86400000;
 const BUDGET_MS = Number(process.env.AN_BUDGET_MS || 7 * 60000);
 // Las dos listas por idioma (la del castellano no se lee)
-const LISTS = [['lat', '/anime-latino'], ['sub', '/anime-sub-espanol']];
+const LANGS = String(process.env.AN_LANGS || 'lat,sub').split(',');
+const LISTS = [['lat', '/anime-latino'], ['sub', '/anime-sub-espanol']].filter(([l]) => LANGS.includes(l));
 
 async function get(url, { json = false, tries = 3, referer, body } = {}) {
   for (let t = 0; ; t++) {
@@ -224,6 +227,8 @@ export async function buildAnimeneonIndex(outDir, keepDir = '.anime-copias') {
   save();
   console.log(`[animeneon] ${Object.keys(state.animes).length} animes conocidos (${found.size} listados, ${read} leídos)`);
   if (listErr) console.warn('[animeneon] lista:', listErr);
+  // Sin ninguna lista (p. ej. la revisión de Cloudflare): no se toca el índice publicado
+  if (!found.size) { console.warn('[animeneon] no se pudo leer ninguna lista: el índice queda como estaba'); return; }
 
   // 3) Unir con IMDb
   const fribb = await getFribb(join(keepDir, 'fribb.json'));
@@ -243,7 +248,7 @@ export async function buildAnimeneonIndex(outDir, keepDir = '.anime-copias') {
   await pool(want, async ([key, n]) => {
     try {
       state.eps[key][n - 1] = await episodeCode(key, n);
-      epRead++;
+      if (++epRead % 300 === 0) { save(); console.log(`[animeneon] capítulos: ${epRead} de ${want.length}`); }
     } catch {
       epFailed++;
     }

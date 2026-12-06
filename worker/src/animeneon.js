@@ -91,7 +91,7 @@ export async function animeneonCandidates(c, type, id, { priority, hs = false, v
 
 // ---------- Verificación (verify.js): 1 = da video, 0 = no lo tiene, null = no se supo ----------
 export async function animeneonCheck(c, type, id) {
-  if (!c.cfg.animeneonEnabled) return 0;
+  if (!c.cfg.animeneonEnabled || !c.cfg.animeneonCatalog) return 0;
   let list;
   try {
     // Una serie sin capítulo: el 1.º capítulo con Filemoon de la primera página que tenga (latino primero)
@@ -134,10 +134,10 @@ export async function animeneonProbe(c, type, id) {
 // ---------- Cron: sumar al catálogo los animes del índice que aún no tenemos (igual que LatAnime) ----------
 const ADD_KEY = 'animeneon:add';
 export async function animeneonDue(c) {
-  return Boolean(c.cfg.animeneonEnabled) && indexAddDue(c, ADD_KEY);
+  return Boolean(c.cfg.animeneonEnabled && c.cfg.animeneonCatalog) && indexAddDue(c, ADD_KEY);
 }
 export async function animeneonStep(c) {
-  if (!c.cfg.animeneonEnabled) return { skipped: 'apagada' };
+  if (!c.cfg.animeneonEnabled || !c.cfg.animeneonCatalog) return { skipped: 'sin catálogo' };
   try {
     return await indexAddStep(c, ADD_KEY, c.cfg.animeneonIndexUrl);
   } catch (err) {
@@ -161,6 +161,7 @@ export async function animeneonStatus(c) {
       available: on,
       lastError: on ? lastError : 'apagada (FUENTES_APAGADAS: animeneon)',
     }],
-    catalog: on ? await readAdd(c, ADD_KEY).then((x) => ({ pending: x.pending.length, added: x.added, listAt: x.listAt ? new Date(x.listAt).toISOString() : null })).catch(() => null) : null,
+    videoOnly: !c.cfg.animeneonCatalog,
+    catalog: on && c.cfg.animeneonCatalog ? await readAdd(c, ADD_KEY).then((x) => ({ pending: x.pending.length, added: x.added, listAt: x.listAt ? new Date(x.listAt).toISOString() : null })).catch(() => null) : null,
   };
 }

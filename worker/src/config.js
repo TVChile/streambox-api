@@ -158,6 +158,9 @@ export function getConfig(env) {
     // AnimeNeon (animeneon.js, 06-12): anime latino y japonés subtitulado, Filemoon por código (índice en Pages,
     // scripts/animeneon-index.mjs). Se apaga con «animeneon» en FUENTES_APAGADAS
     animeneonEnabled: on('animeneon', 'ANIMENEON_ENABLED'),
+    // Por ahora solo video, sin aportar catálogo (pedido del usuario 06-12): no suma títulos ni cuenta en la verificación.
+    // ANIMENEON_CATALOG = "1" lo enciende
+    animeneonCatalog: env.ANIMENEON_CATALOG === '1',
     animeneonIndexUrl: String(env.ANIMENEON_INDEX_URL || 'https://tvchile.pages.dev/animeneon').replace(/\/$/, ''),
     // «Omitir intro» (skip.js, 02-12): índice IMDb → MyAnimeList en Pages (scripts/skip-index.mjs) para AniSkip
     skipIndexUrl: String(env.SKIP_INDEX_URL || 'https://tvchile.pages.dev/skip/mal').replace(/\/$/, ''),
