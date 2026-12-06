@@ -106,7 +106,7 @@ class PhoneLiveActivity : ComponentActivity() {
         findViewById<View>(R.id.full).setOnClickListener { setFull(!isFull) }
         fsInit()
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() { if (isFull) setFull(false) else finish() }
+            override fun handleOnBackPressed() { if (fsGuideOpen) fsGuide(false) else if (isFull) setFull(false) else finish() }
         })
         // 03-12 (pedido del usuario): la barra de abajo también en En vivo; tocar «En vivo» otra vez sube la guía
         PhoneNav.attach(this, PhoneNav.Tab.LIVE) { findViewById<android.widget.ScrollView>(R.id.liveList).smoothScrollTo(0, 0) }
@@ -606,7 +606,8 @@ class PhoneLiveActivity : ComponentActivity() {
         val exit = View.OnClickListener { setFull(false) }
         findViewById<View>(R.id.fsBack).setOnClickListener(exit)
         findViewById<View>(R.id.fsExit).setOnClickListener(exit)
-        findViewById<View>(R.id.fsGuide).setOnClickListener(exit) // la guía es la lista de abajo de la vista normal
+        findViewById<View>(R.id.fsGuide).setOnClickListener { fsGuide(true) } // guía sin salir de pantalla completa
+        findViewById<View>(R.id.fsGuidePanel).setOnClickListener { fsGuide(false) } // tocar fuera la cierra
         findViewById<View>(R.id.fsPrev).setOnClickListener { fsSwitch(-1) }
         findViewById<View>(R.id.fsNext).setOnClickListener { fsSwitch(+1) }
         val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
@@ -707,6 +708,76 @@ class PhoneLiveActivity : ComponentActivity() {
         if (all.size < 2) return null
         val i = all.indexOfFirst { it.id == playing?.id }.coerceAtLeast(0)
         return all[((i + step) % all.size + all.size) % all.size]
+    }
+
+    // ===== Guía en pantalla completa (06-12, pedido del usuario: «el botón de guía debería funcionar en pantalla completa»):
+    // panel a la derecha con todos los canales (número, logo, nombre y lo que dan ahora); tocar uno lo pone a sonar con
+    // su pantalla de carga y cierra el panel; tocar fuera o Atrás lo cierra. 0 peticiones (lista, guía y logos ya están).
+    private var fsGuideOpen = false
+    private fun fsGuide(on: Boolean) {
+        val p = findViewById<View>(R.id.fsGuidePanel)
+        val box = findViewById<View>(R.id.fsGuideBox)
+        fsGuideOpen = on
+        p.animate().cancel(); box.animate().cancel()
+        if (on) {
+            fsShow(false)
+            val w = (resources.displayMetrics.widthPixels * 0.5f).toInt().coerceIn(dp(280).toInt(), dp(380).toInt())
+            if (box.layoutParams.width != w) box.layoutParams = box.layoutParams.apply { width = w }
+            val list = findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.fsGuideList)
+            if (list.layoutManager == null) list.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
+            list.adapter = FsGuideAdapter(all)
+            val cur = all.indexOfFirst { it.id == playing?.id }
+            if (cur >= 0) (list.layoutManager as androidx.recyclerview.widget.LinearLayoutManager).scrollToPositionWithOffset(cur, dp(120).toInt())
+            p.alpha = 0f; p.visibility = View.VISIBLE
+            box.translationX = w.toFloat()
+            p.animate().alpha(1f).setDuration(180).start()
+            box.animate().translationX(0f).setDuration(220).start()
+        } else if (p.visibility == View.VISIBLE) {
+            p.animate().alpha(0f).setDuration(180).withEndAction { if (!fsGuideOpen) p.visibility = View.GONE }.start()
+            box.animate().translationX(box.width.toFloat()).setDuration(200).start()
+        }
+    }
+
+    private inner class FsGuideAdapter(val items: List<Api.Channel>) : androidx.recyclerview.widget.RecyclerView.Adapter<FsGuideAdapter.VH>() {
+        inner class VH(val row: android.widget.LinearLayout, val num: TextView, val logo: ImageView, val name: TextView, val now: TextView) : androidx.recyclerview.widget.RecyclerView.ViewHolder(row)
+        override fun getItemCount() = items.size
+        override fun onCreateViewHolder(parent: android.view.ViewGroup, viewType: Int): VH {
+            val row = android.widget.LinearLayout(parent.context).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+                layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(-1, dp(64).toInt())
+                setPadding(dp(14).toInt(), 0, dp(14).toInt(), 0)
+                isClickable = true; isFocusable = true
+            }
+            val num = TextView(parent.context).apply { setTextColor(0xFFFFFFFF.toInt()); textSize = 16f; setTypeface(typeface, android.graphics.Typeface.BOLD); minWidth = dp(34).toInt() }
+            val logo = ImageView(parent.context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+            row.addView(num); row.addView(logo, android.widget.LinearLayout.LayoutParams(dp(56).toInt(), dp(40).toInt()).apply { marginEnd = dp(12).toInt() })
+            val texts = android.widget.LinearLayout(parent.context).apply { orientation = android.widget.LinearLayout.VERTICAL }
+            val name = TextView(parent.context).apply { setTextColor(0xFFFFFFFF.toInt()); textSize = 16f; setTypeface(typeface, android.graphics.Typeface.BOLD); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+            val now = TextView(parent.context).apply { setTextColor(0xFFC2C6D0.toInt()); textSize = 14f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+            texts.addView(name); texts.addView(now)
+            row.addView(texts, android.widget.LinearLayout.LayoutParams(0, -2, 1f))
+            return VH(row, num, logo, name, now)
+        }
+        override fun onBindViewHolder(h: VH, pos: Int) {
+            val ch = items[pos]
+            val on = ch.id == playing?.id
+            h.row.setBackgroundColor(if (on) 0xFF222933.toInt() else 0)
+            h.num.text = (pos + 1).toString()
+            h.name.text = ch.name
+            val s = dev.tvchile.app.tv.Epg.slotFor(ch)
+            h.now.text = s?.now?.title ?: ch.category
+            if (ch.logo != null) { h.logo.visibility = View.VISIBLE; dev.tvchile.app.tv.LiveImages.phoneLogo(Glide.with(h.logo), h.logo.context, ch).into(h.logo) }
+            else { Glide.with(h.logo).clear(h.logo); h.logo.visibility = View.INVISIBLE }
+            h.row.setOnClickListener {
+                fsGuide(false)
+                if (ch.id == playing?.id) return@setOnClickListener
+                val w = video.width.toFloat().takeIf { it > 0 } ?: return@setOnClickListener
+                fsPeekBind(ch)
+                val peek = findViewById<View>(R.id.fsPeek)
+                peek.visibility = View.VISIBLE; peek.alpha = 1f; peek.translationX = w
+                fsCommit(ch, -w)
+            }
+        }
     }
 
     // Pantalla de carga del canal que entra: su imagen (la del programa o la del canal) oscurecida y desenfocada
@@ -812,6 +883,7 @@ class PhoneLiveActivity : ComponentActivity() {
             }
         } else {
             fsShow(false, anim = false)
+            fsGuideOpen = false; findViewById<View>(R.id.fsGuidePanel).visibility = View.GONE
             hint.visibility = View.GONE
             layerX(0f)
             peekHold = 0L; ui.removeCallbacks(peekWatch); fsBusy = false

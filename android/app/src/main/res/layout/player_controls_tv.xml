@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Controles del reproductor en la TV (06-12, diseño «A2» elegido por el usuario): abajo, todo junto, el logo del
+     título con el capítulo al lado, la barra azul con el tiempo que queda y debajo los botones redondos (con el foco,
+     círculo blanco con el ícono negro): pausa, -10, +10 | episodios, siguiente, audio y subtítulos, velocidad -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/controls"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="300dp"
+        android:layout_gravity="bottom"
+        android:background="@drawable/player_scrim_bottom" />
+
+    <!-- No se ve en la TV (Atrás del control); queda para el código común -->
+    <ImageButton
+        android:id="@+id/back"
+        android:layout_width="1dp"
+        android:layout_height="1dp"
+        android:focusable="false"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:paddingHorizontal="56dp"
+        android:paddingBottom="28dp">
+
+        <!-- Logo (o el nombre, si no hay) y el capítulo -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:gravity="bottom"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/ctlLogo"
+                android:layout_width="wrap_content"
+                android:layout_height="70dp"
+                android:adjustViewBounds="true"
+                android:importantForAccessibility="no"
+                android:maxWidth="240dp"
+                android:scaleType="fitStart"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:shadowColor="#000000"
+                android:shadowDy="2"
+                android:shadowRadius="10"
+                android:textColor="#FFFFFF"
+                android:textSize="34sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/ctlEp"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="18dp"
+                android:layout_marginBottom="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:shadowColor="#000000"
+                android:shadowDy="2"
+                android:shadowRadius="8"
+                android:textColor="#FFFFFF"
+                android:textSize="24sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <SeekBar
+                android:id="@+id/seek"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_weight="1"
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:progressDrawable="@drawable/player_seek"
+                android:splitTrack="false"
+                android:thumb="@drawable/player_thumb"
+                android:thumbOffset="0dp" />
+
+            <TextView
+                android:id="@+id/remaining"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="20dp"
+                android:fontFeatureSettings="tnum"
+                android:shadowColor="#000000"
+                android:shadowRadius="6"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton android:id="@+id/playPause" style="@style/PlayerTvIcon" android:layout_marginStart="0dp" android:contentDescription="Reproducir o pausar" android:src="@drawable/ic_pause" />
+            <ImageButton android:id="@+id/rewind" style="@style/PlayerTvIcon" android:contentDescription="Retroceder 10 segundos" android:src="@drawable/ic_replay10" />
+            <ImageButton android:id="@+id/forward" style="@style/PlayerTvIcon" android:contentDescription="Adelantar 10 segundos" android:src="@drawable/ic_forward10" />
+
+            <!-- Modo prueba: descargar y elegir la fuente -->
+            <TextView android:id="@+id/downloadButton" style="@style/PlayerTvPill" android:text="Descargar" android:visibility="gone" />
+            <TextView android:id="@+id/sourceButton" style="@style/PlayerTvPill" android:text="Fuente" android:visibility="gone" />
+
+            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+
+            <ImageButton android:id="@+id/epsButton" style="@style/PlayerTvIcon" android:contentDescription="Episodios" android:src="@drawable/ic_episodes" android:visibility="gone" />
+            <ImageButton android:id="@+id/nextButton" style="@style/PlayerTvIcon" android:contentDescription="Siguiente episodio" android:src="@drawable/ic_skip_next" android:visibility="gone" />
+            <ImageButton android:id="@+id/tracksButton" style="@style/PlayerTvIcon" android:contentDescription="Audio y subtítulos" android:src="@drawable/ic_subtitles" />
+            <ImageButton android:id="@+id/speedButton" style="@style/PlayerTvIcon" android:contentDescription="Velocidad" android:src="@drawable/ic_speed" />
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

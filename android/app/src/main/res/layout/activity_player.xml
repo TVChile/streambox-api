@@ -105,218 +105,59 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
-    <!-- Controles -->
-    <FrameLayout
-        android:id="@+id/controls"
+    <!-- Controles (06-12): en la TV el diseño «A2» (player_controls_tv) y en el celular el de Netflix
+         (player_controls_phone); se elige al abrir -->
+    <ViewStub
+        android:id="@+id/controlsStub"
         android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        android:layout_height="match_parent"
+        android:inflatedId="@+id/controls" />
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="150dp"
-            android:layout_gravity="top"
-            android:background="@drawable/shade_top" />
+    <!-- Celular: pantalla bloqueada (06-12, como Netflix). Un toque muestra el candado; tocar el candado pide un 2.º
+         toque para desbloquear -->
+    <LinearLayout
+        android:id="@+id/lockOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="24dp"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:visibility="gone">
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="220dp"
-            android:layout_gravity="bottom"
-            android:background="@drawable/shade_bottom" />
+        <ImageButton
+            android:id="@+id/lockIcon"
+            android:layout_width="58dp"
+            android:layout_height="58dp"
+            android:background="@drawable/player_lock_ring"
+            android:contentDescription="Desbloquear la pantalla"
+            android:padding="14dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_lock" />
 
-        <!-- Arriba: volver y título -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="20dp"
-            android:paddingTop="18dp">
-
-            <ImageButton
-                android:id="@+id/back"
-                android:layout_width="52dp"
-                android:layout_height="52dp"
-                android:background="@drawable/btn_bg"
-                android:contentDescription="Volver"
-                android:padding="12dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_back" />
-
-            <TextView
-                android:id="@+id/title"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="12dp"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:textColor="#FFFFFF"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Centro: -10 s, reproducir/pausa, +10 s -->
-        <LinearLayout
+        <TextView
+            android:id="@+id/lockTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:gravity="center"
-            android:orientation="horizontal">
+            android:layout_marginTop="10dp"
+            android:shadowColor="#000000"
+            android:shadowRadius="6"
+            android:text="Pantalla bloqueada"
+            android:textColor="#FFFFFF"
+            android:textSize="16sp"
+            android:textStyle="bold" />
 
-            <ImageButton
-                android:id="@+id/rewind"
-                android:layout_width="72dp"
-                android:layout_height="72dp"
-                android:background="@drawable/btn_bg"
-                android:contentDescription="Retroceder 10 segundos"
-                android:padding="14dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_replay10" />
-
-            <ImageButton
-                android:id="@+id/playPause"
-                android:layout_width="96dp"
-                android:layout_height="96dp"
-                android:layout_marginHorizontal="48dp"
-                android:background="@drawable/btn_bg"
-                android:contentDescription="Reproducir o pausar"
-                android:padding="14dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_pause" />
-
-            <ImageButton
-                android:id="@+id/forward"
-                android:layout_width="72dp"
-                android:layout_height="72dp"
-                android:background="@drawable/btn_bg"
-                android:contentDescription="Adelantar 10 segundos"
-                android:padding="14dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_forward10" />
-        </LinearLayout>
-
-        <!-- Abajo: barra de progreso, tiempo restante y "Audio y subtítulos" -->
-        <LinearLayout
-            android:layout_width="match_parent"
+        <TextView
+            android:id="@+id/lockHint"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:orientation="vertical"
-            android:paddingHorizontal="24dp"
-            android:paddingBottom="18dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <SeekBar
-                    android:id="@+id/seek"
-                    android:layout_width="0dp"
-                    android:layout_height="40dp"
-                    android:layout_weight="1"
-                    android:progressBackgroundTint="#66FFFFFF"
-                    android:progressTint="#1E88E5"
-                    android:secondaryProgressTint="#99FFFFFF"
-                    android:thumbTint="#1E88E5" />
-
-                <TextView
-                    android:id="@+id/remaining"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
-                    android:fontFeatureSettings="tnum"
-                    android:textColor="#FFFFFF"
-                    android:textSize="15sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:id="@+id/tracksButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="48dp"
-                    android:background="@drawable/pill_bg"
-                    android:drawableStart="@drawable/ic_subtitles"
-                    android:drawablePadding="10dp"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:paddingHorizontal="12dp"
-                    android:text="Audio y subtítulos"
-                    android:textColor="#FFFFFF"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <!-- Descargar el video entero (teléfono y/o bucket) -->
-                <TextView
-                    android:id="@+id/downloadButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="12dp"
-                    android:background="@drawable/pill_bg"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:paddingHorizontal="14dp"
-                    android:text="Descargar"
-                    android:textColor="#FFFFFF"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <!-- Modo prueba (1.9.233): elegir la fuente del video (Mi fuente, Nuve+…) -->
-                <TextView
-                    android:id="@+id/sourceButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="12dp"
-                    android:background="@drawable/pill_bg"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:paddingHorizontal="14dp"
-                    android:text="Fuente"
-                    android:textColor="#FFFFFF"
-                    android:textSize="15sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-
-                <!-- Series: pasa al episodio siguiente (solo si hay uno) -->
-                <TextView
-                    android:id="@+id/nextButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="48dp"
-                    android:layout_marginEnd="12dp"
-                    android:background="@drawable/pill_bg"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:paddingHorizontal="14dp"
-                    android:text="Siguiente episodio ›"
-                    android:textColor="#FFFFFF"
-                    android:textSize="15sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-
-                <!-- Velocidad (06-12, pedido del usuario): 0,5x a 1,5x para lo que se está viendo. La imagen
-                     (completa/estirada/recortada) pasó a Configuración -->
-                <TextView
-                    android:id="@+id/speedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="12dp"
-                    android:background="@drawable/pill_bg"
-                    android:focusable="true"
-                    android:gravity="center_vertical"
-                    android:paddingHorizontal="14dp"
-                    android:text="Velocidad (1x)"
-                    android:textColor="#FFFFFF"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
-    </FrameLayout>
+            android:layout_marginTop="4dp"
+            android:shadowColor="#000000"
+            android:shadowRadius="6"
+            android:text="Toca el candado para desbloquear"
+            android:textColor="#E6E6EA"
+            android:textSize="14sp" />
+    </LinearLayout>
 
     <!-- Series: aviso "Siguiente episodio" al final (créditos) y cuenta atrás al terminar. OK lo empieza ya -->
     <TextView
@@ -423,5 +264,67 @@
             android:padding="12dp"
             android:scaleType="fitCenter"
             android:src="@drawable/ic_close" />
+    </FrameLayout>
+
+    <!-- Episodios sin salir del video (06-12, como Netflix): a la derecha, los capítulos desde el que suena -->
+    <FrameLayout
+        android:id="@+id/epsPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#B3000000"
+        android:clickable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/epsSheet"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="end"
+            android:background="#141414"
+            android:clickable="true"
+            android:orientation="vertical"
+            android:paddingHorizontal="20dp"
+            android:paddingTop="18dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/epsTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Episodios"
+                    android:textColor="#FFFFFF"
+                    android:textSize="20sp"
+                    android:textStyle="bold" />
+
+                <ImageButton
+                    android:id="@+id/epsClose"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="@drawable/btn_bg"
+                    android:contentDescription="Cerrar"
+                    android:padding="12dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_close" />
+            </LinearLayout>
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="match_parent">
+
+                <LinearLayout
+                    android:id="@+id/epsList"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingBottom="16dp" />
+            </ScrollView>
+        </LinearLayout>
     </FrameLayout>
 </FrameLayout>

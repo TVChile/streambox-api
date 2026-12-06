@@ -2,7 +2,7 @@
 <!-- Portada del celular (06-12, demo «B · Tarjetas que se asoman» elegida por el usuario): luz de fondo con los colores
      del póster, el póster grande al centro con los vecinos asomándose a los lados, y debajo el logo, los datos y los
      botones del título del centro -->
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<dev.tvchile.app.phone.HeroSwipeLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="wrap_content">
     <ImageView android:id="@+id/heroAmbient" android:layout_width="match_parent" android:layout_height="match_parent"
         android:scaleType="centerCrop" android:contentDescription="@null"/>
@@ -45,4 +45,4 @@
         <LinearLayout android:id="@+id/heroDots" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal" android:layout_marginTop="16dp" android:gravity="center_vertical" android:orientation="horizontal"/>
     </LinearLayout>
-</FrameLayout>
+</dev.tvchile.app.phone.HeroSwipeLayout>

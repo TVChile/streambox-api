@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Oscurecido de abajo del reproductor de la TV (06-12): el logo, la barra y los íconos se leen sobre cualquier imagen -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:angle="270" android:startColor="#00000000" android:centerColor="#CC000000" android:endColor="#F2000000" android:centerY="0.55" />
+</shape>

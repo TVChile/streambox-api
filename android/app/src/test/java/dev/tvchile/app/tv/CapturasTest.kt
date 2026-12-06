@@ -196,6 +196,79 @@ class CapturasTest {
         } finally { hang.close() }
     }
 
+    // 06-12 (pedido del usuario): controles nuevos. TV: diseño «A2» (logo con el capítulo, barra azul y botones redondos);
+    // celular: como Netflix (título arriba, ±10 y pausa al medio, botones con nombre, bloquear y episodios)
+    private fun capturaControles(name: String, tv: Boolean, paso: (Activity) -> Unit = {}) {
+        ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().putString("uiMode", if (tv) "tv" else "phone").commit()
+        val hang = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1")) // el video no llega nunca
+        Thread { try { while (true) { val s = hang.accept(); Thread { try { s.getInputStream().read(ByteArray(4096)); Thread.sleep(60_000) } catch (_: Exception) {} }.start() } } catch (_: Exception) {} }.start()
+        try {
+            val eps = org.json.JSONArray()
+            listOf("Piloto", "El gato está en la bolsa…", "…Y la bolsa está en el río", "Paciente con cáncer", "Materia gris").forEachIndexed { i, t ->
+                eps.put(org.json.JSONArray().put(1).put(i + 1).put(t).put("Walter White, un profesor de química, toma un giro inesperado.").put("https://episodes.metahub.space/tt0903747/1/${i + 1}/w780.jpg"))
+            }
+            val req = JSONObject().put("directUrl", "http://127.0.0.1:${hang.localPort}/v.m3u8").put("title", "Breaking Bad · T1:E1 Piloto")
+                .put("show", "Breaking Bad").put("season", 1).put("episode", 1).put("path", "series/tt0903747:1:1").put("episodes", eps)
+                .put("backdrop", "https://images.metahub.space/background/medium/tt0903747/img").put("logo", "https://images.metahub.space/logo/medium/tt0903747/img")
+            val intent = Intent(ctx, dev.tvchile.app.PlayerActivity::class.java).putExtra(dev.tvchile.app.PlayerActivity.EXTRA_REQUEST, req.toString())
+            androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(!tv)
+            val a = Robolectric.buildActivity(dev.tvchile.app.PlayerActivity::class.java, intent).setup().get(); actual = a
+            esperar(4)
+            val k = dev.tvchile.app.PlayerActivity::class.java
+            fun field(n: String) = k.getDeclaredField(n).apply { isAccessible = true }
+            // Como si el video ya estuviera andando: el fondo del título hace de imagen
+            field("loaded").setBoolean(a, true)
+            a.findViewById<android.view.View>(dev.tvchile.app.R.id.loading).visibility = android.view.View.GONE
+            a.findViewById<android.view.View>(dev.tvchile.app.R.id.buffering).visibility = android.view.View.GONE
+            a.findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.artBg).alpha = 1f
+            k.getDeclaredMethod("setControls", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true)
+            // El reproductor no tiene video (no sabe la duración): se suelta para que no borre la barra de ejemplo
+            (field("player").get(a) as? androidx.media3.common.Player)?.release(); field("player").set(a, null)
+            a.findViewById<android.view.View>(dev.tvchile.app.R.id.epsButton).visibility = android.view.View.VISIBLE
+            a.findViewById<android.view.View>(dev.tvchile.app.R.id.nextButton).visibility = android.view.View.VISIBLE
+            val seek = a.findViewById<android.widget.SeekBar>(dev.tvchile.app.R.id.seek)
+            seek.isEnabled = true; seek.max = 3480; seek.progress = 1306; seek.secondaryProgress = 1800
+            a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.remaining).text = "36:14"
+            esperar(3)
+            paso(a)
+            esperar(1)
+            if (a.findViewById<android.view.View>(dev.tvchile.app.R.id.lockButton)?.let { field("locked").getBoolean(a) } == true)
+                k.getDeclaredMethod("showLockOverlay").apply { isAccessible = true }.invoke(a)
+            guardar(a, name)
+        } finally { hang.close() }
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorControles() = capturaControles("tv-reproductor-controles", true)
+    // Celular en modo TV (pantalla baja y ancha): los controles se achican en proporción
+    @Config(sdk = [35], qualifiers = "w769dp-h346dp-land-xxhdpi")
+    @Test fun celTvReproductorControles() = capturaControles("celtv-reproductor-controles", true)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorEpisodios() = capturaControles("tv-reproductor-episodios", true) {
+        it.findViewById<android.view.View>(dev.tvchile.app.R.id.epsButton).performClick()
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
+    @Test fun celReproductorControles() = capturaControles("cel-reproductor-controles", false)
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
+    @Test fun celReproductorOmitirIntro() = capturaControles("cel-reproductor-omitir-intro", false) { omitirIntro(it) }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorOmitirIntro() = capturaControles("tv-reproductor-omitir-intro", true) { omitirIntro(it) }
+    // «Omitir intro» a la vista con los controles abiertos (en el celular, a media altura junto a pausa)
+    private fun omitirIntro(a: Activity) {
+        val root = a.findViewById<android.view.ViewGroup>(dev.tvchile.app.R.id.root)
+        val s = dev.tvchile.app.SkipIntro(a, root, dev.tvchile.app.SkipPrint.Tap(), "", "", "tt0903747", 1, 1) {}
+        s.button.text = "Omitir intro"; s.button.visibility = android.view.View.VISIBLE
+        esperar(1)
+        s.controlsShown(true)
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
+    @Test fun celReproductorBloqueado() = capturaControles("cel-reproductor-bloqueado", false) {
+        it.findViewById<android.view.View>(dev.tvchile.app.R.id.lockButton).performClick()
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
+    @Test fun celReproductorEpisodios() = capturaControles("cel-reproductor-episodios", false) {
+        it.findViewById<android.view.View>(dev.tvchile.app.R.id.epsButton).performClick()
+    }
+
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvReproductorPausa() = capturaPausa("tv-reproductor-pausa")
 
@@ -519,6 +592,16 @@ class CapturasTest {
         m.invoke(a, -0.42f * a.findViewById<android.view.View>(dev.tvchile.app.R.id.liveVideo).width)
         esperar(2)
         guardar(a, "cel-envivo-deslizando")
+    }
+
+    // Guía en pantalla completa (06-12): el panel de canales a la derecha, sin salir de pantalla completa
+    @Config(sdk = [35], qualifiers = "w891dp-h411dp-land-xxhdpi")
+    @Test fun celEnVivoGuiaCompleta() {
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("fsHint", 2).commit()
+        val a = abrir(dev.tvchile.app.phone.PhoneLiveActivity::class.java, seg = 1)
+        a.javaClass.getDeclaredMethod("fsGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true)
+        esperar(2)
+        guardar(a, "cel-envivo-guia-completa")
     }
 
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
