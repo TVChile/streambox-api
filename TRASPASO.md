@@ -1,5 +1,45 @@
 # Traspaso (19-10-2026)
 
+## Último (06-12): anime latino — LatAnime EN CURSO (Kawaii Animes descartada)
+
+**Estado:** a medio hacer, NADA publicado. Commit `9616249` en la rama de trabajo `ccr-e5975c62-38ncre` (el push quedó bloqueado por permisos; pedirle al usuario que lo autorice o lo haga). `main` no se tocó a propósito: publica solo en Cloudflare y el módulo aún no está cableado.
+
+**Pedido del usuario (en orden):** 1) integrar la app «Kawaii Animes» como fuente; 2) tras descartarla, «buscar buenas fuentes» de anime latino; 3) «solo fuente de video [LatAnime/MonosChinos] pero busca una fuente que sí pueda aportar catálogo».
+
+### Kawaii Animes: descartada (no volver a intentarlo sin algo nuevo)
+- APK `com.darkdeveloper.kawaiianimes` (Kotlin Multiplatform). Trae una base SQLite con 2.397 animes, 37.326 episodios y 163.032 enlaces (idioma 0 sub, 1 latino, 2 castellano), pero los enlaces son tokens `kp2:…` y los servidores `kce1.catalog-staging-2026-09…`: se descifran solo con la librería nativa `libprotection.so` (AES; `resolveTokenV30`, `preparePlaybackV30`, `confirmRuntimeV30` antimanipulación, llaves de catálogo que rotan). Episodios bloqueados con anuncios/puntos/premium. API: `apiv2.kawaiianimes.app/api` (cuenta, puntos, premium; no entrega videos).
+- Único repo público que lo resuelve: `PedroSG08/anilinux` (Python): su decodificador `kp2` es una permutación de la versión VIEJA (V28/V29). Probado el 06-12 contra el catálogo V30: todos los ids dan `{"error":"video record missing"}` en `byseraguci.com/api/videos/…` (One Piece, Naruto, Bleach, DBZ). Ningún repo tiene `resolveTokenV30`. Romper la librería nativa = saltarse una protección (mismo criterio que AnimeAV1): **no se hace**. El usuario lo aceptó.
+- Dato útil que salió de ahí: `biseraguci.com` es un dominio SEÑUELO; el real es `byseraguci.com`.
+
+### LatAnime (latanime.org) — elegida, funciona desde servidor
+- Responde 200 a IP de centro de datos. Directorio `/animes?p=N` (30 por página), anime `/anime/<slug>` (JSON-LD con `name`, `alternateName` en inglés/romaji, `datePublished`, `numberOfEpisodes`; SIN id de MAL/AniList/TMDB), episodio `/ver/<slug>-episodio-N`. El idioma va en el slug: `-latino`, `-castellano`, sin marca = latino o sub (revisar).
+- **El buscador `/buscar?q=` da 403 a IP de servidor**; `/animes?buscar=` responde 200 pero NO filtra (devuelve lo último). No usar su buscador: hay que prearmar el índice desde el directorio.
+- Cada episodio trae los servidores como `data-player="<base64 de la URL>"`. Visto: playmogo, hexload, savefiles, mega.nz, mixdrop, voe.sx (DDoS-Guard 403 a servidor: solo app), **bysewihe.com (Byse)**.
+- **Byse se resuelve entero en el Worker:** `GET <origen>/api/videos/<code>` (Referer/Origin del embed) → `playback {algorithm:"AES-256-GCM", iv, payload, key_parts[30], version}`; clave = `key_parts[v-1] + key_parts[30-v]` (o todas concatenadas), tag = últimos 16 bytes del payload, IV de 12 bytes → JSON `sources[0].url` = `master.m3u8` 1080p (token `e=10800`, vence: nunca guardar). Probado 06-12: «Rompiendo el hielo» ep 24 → HTTP 200 `#EXTM3U`.
+
+### MonosChinos — 2.ª fuente pendiente
+- Dominio real `monoschinos.st` (monoschinos2.com redirige). Responde 200 a servidor. Falta ver la estructura de episodio y servidores (`/anime/one-piece-sub-latino` dio 404: el patrón de slug es otro). Usa StreamWish/VOE/Filemoon según otros repos.
+
+### Catálogo: la fuente es ani.zip + Fribb (no un sitio)
+- Ningún sitio latino expone ids (ni SpanishPack, que busca por título partiendo de un id de AniList). Emparejar títulos a ciegas dio 8/22 en una muestra (con límite de AniList de por medio).
+- `api.ani.zip/mappings?anilist_id=<id>` (gratis, sin clave, responde a servidor): `imdb_id`, `mal_id`, `themoviedb_id`, `thetvdb_id` + cada episodio con temporada/episodio/numeración absoluta.
+- Fribb `anime-list-full.json` (ya lo usa `scripts/anime-index.mjs`): 8.285 animes con `imdb_id` (6.464 series/ONA/OVA, 1.772 películas). SIN títulos (solo ids cruzados).
+- Plan acordado: el catálogo sale de Fribb/ani.zip (por id), se enriquece con TMDB como `animeav1Step`, y cada título se muestra solo si LatAnime/MonosChinos lo reproduce (verificación, REGLA 2). Techo: un anime sin id de IMDb no puede entrar (nuestro catálogo es IMDb).
+
+### Hecho
+- `worker/src/latanime.js`: `extractEmbeds`, `resolveByse` (crypto.subtle), `latanimeTarget` (índice en Pages, mismo formato que AnimeAV1 + idioma: `[temporada, slug, desfase, capítulos, "t"|"m", "lat"|"cast"|"sub"]`), `latanimeCandidates`, `latanimeCheck`, `latanimeProbe`, `latanimeStatus`. Solo Byse por ahora (los demás servidores, app).
+- `worker/src/config.js`: `latanimeEnabled` (se apaga con `latanime` en `FUENTES_APAGADAS`), `latanimeIndexUrl` (`tvchile.pages.dev/latanime`).
+- Probado importando el módulo en Node contra el episodio real (sin cablear). `node --check` OK.
+
+### Pendiente (en este orden)
+1. **`scripts/latanime-index.mjs`** (y llamarlo en `scripts/deploy-web.mjs`, guardado entre vueltas con actions/cache como `.anime-copias`): recorrer `/animes?p=N`, leer el JSON-LD de cada anime, unir slug → AniList (búsqueda por `alternateName` limpio: sacar «Audio Latino/Castellano», tomar lo de `[…]`, quitar «Season/Temporada N»; GraphQL `graphql.anilist.co`, ir lento y reintentar ante 429) → `idMal` → Fribb (temporada TVDB y desfase) → IMDb. Preferir NO unir antes que unir mal (umbral alto + año). Salida `latanime/NN.json`, `all.json`, `info.json`.
+2. **Cablear:** `streams.js` (autoPlay de anime, prioridad normal; subtitulado al final como AnimeAV1), `verify.js` (`latanimeCheck` junto a `animeav1Check`), `index.js` (`/v1/status`, `/v1/latanime` de diagnóstico), cron de catálogo desde Fribb (como `animeav1Step`, en `/v1/internal/…`). Revisar que `lightCheck` acepte las cabeceras del stream (Referer de Byse).
+3. **MonosChinos** (módulo análogo).
+4. **App:** resolver los servidores que el Worker no puede (VOE, Mixdrop, Hexload, Playmogo; Savefiles y Mega ya existen) para episodios sin Byse.
+5. Documentar en `CLAUDE.md`/`AGENTS.md` al publicar (consumo y REGLA 6: si LatAnime cae, sus títulos siguen por MonosChinos; los códigos de Byse se pueden guardar en `hosters.js`).
+
+Pruebas útiles: `node --input-type=module -e 'import {extractEmbeds,resolveByse} from "./worker/src/latanime.js"; …'` contra `https://latanime.org/ver/rompiendo-el-hielo-episodio-24`.
+
 ## Último (02-12): «Omitir intro» / «Omitir resumen» (APK 1.9.331, versionCode 371)
 
 Ver CLAUDE.md (sección App Android, «Omitir intro»). API `worker/src/skip.js` (`/v1/skip`), índice de anime `scripts/skip-index.mjs`, app `SkipPrint.kt` + `SkipIntro.kt`. Pendiente: verlo en el equipo real (que el botón calce con la intro en una serie de las bases, p. ej. Breaking Bad, y en una novela tras ver 2 capítulos seguidos).
