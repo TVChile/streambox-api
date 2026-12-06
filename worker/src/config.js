@@ -155,6 +155,10 @@ export function getConfig(env) {
     latanimeEnabled: on('latanime', 'LATANIME_ENABLED'),
     // Índice IMDb → LatAnime en Pages (scripts/latanime-index.mjs)
     latanimeIndexUrl: String(env.LATANIME_INDEX_URL || 'https://tvchile.pages.dev/latanime').replace(/\/$/, ''),
+    // AnimeNeon (animeneon.js, 06-12): anime latino y japonés subtitulado, Filemoon por código (índice en Pages,
+    // scripts/animeneon-index.mjs). Se apaga con «animeneon» en FUENTES_APAGADAS
+    animeneonEnabled: on('animeneon', 'ANIMENEON_ENABLED'),
+    animeneonIndexUrl: String(env.ANIMENEON_INDEX_URL || 'https://tvchile.pages.dev/animeneon').replace(/\/$/, ''),
     // «Omitir intro» (skip.js, 02-12): índice IMDb → MyAnimeList en Pages (scripts/skip-index.mjs) para AniSkip
     skipIndexUrl: String(env.SKIP_INDEX_URL || 'https://tvchile.pages.dev/skip/mal').replace(/\/$/, ''),
     // SkipMe.db: base pública de tiempos (intro/recap/créditos), la misma que usa el plugin de Jellyfin

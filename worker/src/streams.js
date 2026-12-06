@@ -15,6 +15,7 @@ import { MUBIPLEX_ID, mubiplexCandidates } from './mubiplex.js';
 import { FUEGOCINE_ID, fuegocineCandidates } from './fuegocine.js';
 import { ANIMEAV1_ID, animeav1Candidates } from './animeav1.js';
 import { LATANIME_ID, latanimeCandidates } from './latanime.js';
+import { ANIMENEON_ID, animeneonCandidates } from './animeneon.js';
 import { VERCINE_ID, vercineCandidates } from './vercine.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
@@ -567,6 +568,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const laPromise = round === 0 && !disabled?.has(LATANIME_ID)
       ? (() => { const full = latanimeCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1500))]); })()
       : null;
+    // AnimeNeon (animeneon.js, 06-12): anime latino (y japonés subtitulado al final), Filemoon por código; solo la app
+    // (hs=1). 0 subpeticiones (índice en memoria; 1 a Pages por archivo cada 6 h)
+    const anPromise = round === 0 && hs && !disabled?.has(ANIMENEON_ID)
+      ? Promise.race([animeneonCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1500))])
+      : null;
     // Peerflix se pide a la vez que lo demás (no suma espera al play)
     // CineCalidad (cinecalidad.js, 02-12): solo películas, lo saca la app (cc=1). 0 subpeticiones (TMDB de la caché)
     const ccPromise = round === 0 && cc && type === 'movie' && !disabled?.has(CINECALIDAD_ID) ? cinecalidadCandidate(c, type, id, { priority: pools.length }).catch(() => []) : null;
@@ -611,11 +617,12 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     await attachChecks(c, avItems);
     const laItems = laPromise ? await timed('latanime', laPromise) : [];
     await attachChecks(c, laItems);
+    const anItems = anPromise ? await timed('animeneon', anPromise) : [];
     // Nuve+ (nuve.js): lo resuelve la app de la casa (nv=1); el Worker no le pide nada. Siempre primero
     const nvItems = round === 0 && nv && !disabled?.has(NUVE_ID) ? await nuveCandidate(c, type, id).catch(() => []) : [];
     const ccItems = ccPromise ? await timed('cinecalidad', ccPromise) : [];
     const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id));
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...fcItems, ...vcItems, ...laItems, ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...fcItems, ...vcItems, ...laItems, ...anItems, ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)

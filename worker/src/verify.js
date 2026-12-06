@@ -28,6 +28,7 @@ import { fuegocineCheck } from './fuegocine.js';
 import { vercineCheck } from './vercine.js';
 import { animeav1Check } from './animeav1.js';
 import { latanimeCheck } from './latanime.js';
+import { animeneonCheck } from './animeneon.js';
 
 export const BATCH = 4; // títulos por llamada (≈ 4 × 10 subpeticiones en el peor caso, bajo el tope de 50)
 export const FANOUT = 25; // llamadas a sí mismo por invocación (Cloudflare permite hasta 32)
@@ -265,7 +266,9 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   const laTask = off('latanime') ? Promise.resolve(0) : latanimeCheck(c, type, id).then((ok) => (ok === 1 && why.push('latanime: SÍ'), ok)).catch(() => null);
   // VerCineCalidad (05-12): si el índice lo tiene, su lista HLS de UFOLoad (1 subpetición; 2–4 la 1.ª vez)
   const vcTask = off('vercine') ? Promise.resolve(0) : vercineCheck(c, type, id).then((ok) => (ok === 1 && why.push('vercine: SÍ'), ok)).catch(() => null);
-  const all = [...tasks, vapiTask, mineTask, fcTask, vcTask, avTask, laTask];
+  // AnimeNeon (06-12): igual que LatAnime (Filemoon hasta su lista HLS; 0 si no es anime de su índice)
+  const anTask = off('animeneon') ? Promise.resolve(0) : animeneonCheck(c, type, id).then((ok) => (ok === 1 && why.push('animeneon: SÍ'), ok)).catch(() => null);
+  const all = [...tasks, vapiTask, mineTask, fcTask, vcTask, avTask, laTask, anTask];
   const { index, checks } = await firstOk(all.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
   if (index >= 0) return 1;
   // NetMirror (solo con audio latino) solo si ninguna otra lo confirmó: así no gasta subpeticiones en lo que ya

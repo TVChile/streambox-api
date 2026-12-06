@@ -97,9 +97,15 @@ async function shardFor(c, imdb) {
 // Qué slug y qué capítulo de LatAnime corresponden a este título (null si LatAnime no lo tiene). Mismo criterio de
 // temporada/desfase/numeración absoluta que AnimeAV1. Entrada del índice: [temporada, slug, desfase, capítulos, tipo, idioma].
 export async function latanimeTarget(c, type, id) {
-  const [imdb, s, e] = id.split(':');
+  const imdb = id.split(':')[0];
   if (!/^tt\d+$/.test(imdb)) return null;
-  const list = (await shardFor(c, imdb))[imdb];
+  return indexTarget(c, (await shardFor(c, imdb))[imdb], type, id);
+}
+
+// La entrada (y el capítulo dentro de ella) de una lista del índice para este título/episodio. La usan LatAnime y
+// AnimeNeon (mismo formato: [temporada, slug, desfase, capítulos, tipo, idioma, [códigos]])
+export async function indexTarget(c, list, type, id) {
+  const [imdb, s, e] = id.split(':');
   if (!list?.length) return null;
   if (type === 'movie') {
     const m = list.find((x) => x[4] === 'm') || (list.length === 1 ? list[0] : null);

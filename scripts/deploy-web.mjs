@@ -9,6 +9,7 @@ import { buildAnimeIndex } from './anime-index.mjs';
 import { buildSkipIndex } from './skip-index.mjs';
 import { buildVercineIndex } from './vercine-index.mjs';
 import { buildLatanimeIndex } from './latanime-index.mjs';
+import { buildAnimeneonIndex } from './animeneon-index.mjs';
 
 // Regenera la guía de TV (EPG) en public/app/epg/ antes de copiar la web, para que cada publicación
 // lleve la guía fresca. Si la fuente no responde, build.js no lanza error y se mantiene lo que había.
@@ -89,6 +90,11 @@ if (animeOn && existsSync('.anime-copias/out/anime')) cpSync('.anime-copias/out/
 const latanimeOn = !/^LATANIME_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('latanime');
 if (latanimeOn) await buildLatanimeIndex('.anime-copias/out').catch((err) => console.warn('[latanime] índice no actualizado:', err.message));
 if (latanimeOn && existsSync('.anime-copias/out/latanime')) cpSync('.anime-copias/out/latanime', '.web-dist/latanime', { recursive: true });
+// Índice IMDb → AnimeNeon (scripts/animeneon-index.mjs, 06-12): lo lee la API (animeneon.js). Con tope de tiempo por
+// vuelta; si falla, se publica el de la vuelta anterior. Apagada: no se le pide nada al sitio
+const animeneonOn = !/^ANIMENEON_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('animeneon');
+if (animeneonOn) await buildAnimeneonIndex('.anime-copias/out').catch((err) => console.warn('[animeneon] índice no actualizado:', err.message));
+if (animeneonOn && existsSync('.anime-copias/out/animeneon')) cpSync('.anime-copias/out/animeneon', '.web-dist/animeneon', { recursive: true });
 // Índice IMDb → MyAnimeList para «Omitir intro» en anime (scripts/skip-index.mjs, 02-12): lo lee la API (skip.js)
 await buildSkipIndex('.anime-copias/skip', '.web-dist').catch((err) => console.warn('[skip] índice no actualizado:', err.message));
 // Índice nombre + año → página de VerCineCalidad (scripts/vercine-index.mjs, 05-12): lo lee la API (vercine.js). Si
@@ -98,7 +104,7 @@ if (vercineOn) await buildVercineIndex('.vercine-copias').catch((err) => console
 if (vercineOn && existsSync('.vercine-copias/vercine')) cpSync('.vercine-copias/vercine', '.web-dist/vercine', { recursive: true });
 // Caché larga para los archivos del motor con versión en el nombre (cambian de nombre si cambian)
 // La guía (EPG) se refresca al publicar: caché corta (1 h) y CORS abierto para que la app/web la lean.
-writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/subir/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n/home/*\n  Cache-Control: public, max-age=3600\n/home/p/*.webp\n  Cache-Control: public, max-age=604800\n/anime/*\n  Cache-Control: public, max-age=3600\n/latanime/*\n  Cache-Control: public, max-age=3600\n/skip/*\n  Cache-Control: public, max-age=3600\n/vercine/*\n  Cache-Control: public, max-age=3600\n');
+writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/subir/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n/home/*\n  Cache-Control: public, max-age=3600\n/home/p/*.webp\n  Cache-Control: public, max-age=604800\n/anime/*\n  Cache-Control: public, max-age=3600\n/latanime/*\n  Cache-Control: public, max-age=3600\n/animeneon/*\n  Cache-Control: public, max-age=3600\n/skip/*\n  Cache-Control: public, max-age=3600\n/vercine/*\n  Cache-Control: public, max-age=3600\n');
 
 // APK de más de 25 MB (01-12, 1.9.311 con Telegram: 37 MB): Pages no acepta archivos tan grandes (el repositorio es
 // privado: tampoco sirve desde GitHub). Se parte en trozos de 20 MB (/apk/app.apk.0, .1…) con su lista
