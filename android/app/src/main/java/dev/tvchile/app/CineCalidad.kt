@@ -36,7 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 // `cinecalidad` = { base, name, original, year } (no le pide nada al sitio). Desde aquí, la casa:
 //   1. Buscador del sitio (/?s=nombre; si no, el original) → la película con el mismo año (±1) y el mismo nombre
 //   2. Su página → el código de Filemoon (service=OnlineFilemoon data=<código>)
-//   3. Filemoon entrega la dirección del video CIFRADA y solo tras comprobar el navegador, así que se abre su
+//   3. (06-12) Primero directo: /api/videos/<código> + descifrar AES-GCM aquí (~0,5 s, `direct`). Si no sirve:
+//      Filemoon entrega la dirección del video CIFRADA y solo tras comprobar el navegador, así que se abre su
 //      reproductor en una ventana web ESCONDIDA (detrás de la pantalla de carga), se toca al centro como una persona y
 //      se atrapa el pedido del master.m3u8 con sus cabeceras (Referer del reproductor). Probado el 02-12: ~6 s.
 //   4. Se lee el master una vez (comprueba que responde) y se elige el audio «Español» (el inglés viene marcado por
@@ -77,6 +78,9 @@ object CineCalidad {
         // Una sola ventana por video: si la carrera y el camino normal la piden a la vez, el 2.º espera al 1.º
         synchronized(locks.getOrPut(code) { Any() }) {
             kept[code]?.takeIf { SystemClock.elapsedRealtime() - it.at < REUSE_MS }?.let { return it.v }
+            // 06-12: primero el camino rápido (~0,5 s, sin ventana); si no sirve, la ventana escondida de siempre
+            val fast = try { direct(code) } catch (e: NotFound) { throw e } catch (_: Exception) { null }
+            if (fast != null) return fast.also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
             val (url, headers) = runBlocking { capture(a, code, referer) } ?: throw IOException("Filemoon no entregó el video (navegador del equipo ${webViewVersion(a)})")
             val latino = latinoName(url, headers)
             return Video(url, headers, latino, code).also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
@@ -115,6 +119,60 @@ object CineCalidad {
 
     internal fun norm(s: String) = Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD)
         .replace(RX_MARKS, "").replace(RX_NON_ALNUM, " ").trim()
+
+    // ---------- 3 rápido (06-12, pedido del usuario: «que Filemoon abra más rápido»): sin ventana ----------
+    // El reproductor de Filemoon («Byse») pide /api/videos/<código>: la dirección del video viene cifrada con AES-GCM y
+    // la clave viene en el mismo JSON (`key_parts`). Se pide desde la casa (la dirección va atada a la red que la pide)
+    // y se descifra aquí: ~0,5 s contra ~6 s de la ventana escondida. El mismo código sirve en todos sus dominios.
+    // Si Filemoon cambia algo, devuelve null y se usa la ventana de siempre.
+    internal var fastHosts: List<String>? = null // se cambia en las pruebas
+    private fun hosts() = fastHosts ?: listOf(filemoonBase, "https://filemoon.sx", "https://bysewihe.com", "https://bysekoze.com").distinct()
+    internal var masterRetryMs = 1000L
+
+    internal fun direct(code: String): Video? {
+        for (host in hosts()) {
+            val (st, body) = runCatching { http("$host/api/videos/$code", mapOf("Accept" to "application/json",
+                "Referer" to "$host/e/$code", "Origin" to host)) }.getOrNull() ?: continue
+            if (st != 200) continue
+            val url = runCatching { decrypt(JSONObject(body).getJSONObject("playback")) }.getOrNull() ?: continue
+            val headers = mapOf("Referer" to "$host/", "Origin" to host)
+            // Su CDN a veces responde 404 al primer pedido del master y al rato lo entrega
+            repeat(3) { i ->
+                val (mc, master) = runCatching { http(url, headers) }.getOrDefault(0 to "")
+                if (mc == 200 && master.startsWith("#EXTM3U")) return Video(url, headers, latinoAudio(master), code)
+                if (i < 2) Thread.sleep(masterRetryMs)
+            }
+            return null
+        }
+        return null
+    }
+
+    private fun b64u(s: String): ByteArray = android.util.Base64.decode(s.trim(),
+        android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+
+    /** Descifra `playback` → la dirección del master (sources[0].url), o null. */
+    internal fun decrypt(pb: JSONObject): String? {
+        val iv = b64u(pb.getString("iv"))
+        val blob = b64u(pb.getString("payload"))
+        val arr = pb.getJSONArray("key_parts")
+        val parts = (0 until arr.length()).map { arr.getString(it) }
+        val v = pb.optString("version").toIntOrNull()
+        val cands = mutableListOf<List<String>>()
+        if (v != null && v in 1..20 && parts.size > v - 1 && parts.size > 30 - v) cands += listOf(parts[v - 1], parts[30 - v])
+        cands += parts
+        for (sel in cands) {
+            val key = runCatching { sel.map(::b64u).fold(ByteArray(0)) { a, b -> a + b } }.getOrNull() ?: continue
+            if (key.size != 16 && key.size != 24 && key.size != 32) continue
+            val url = runCatching {
+                val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(key, "AES"), javax.crypto.spec.GCMParameterSpec(128, iv))
+                val txt = String(c.doFinal(blob), Charsets.UTF_8).removePrefix("\uFEFF")
+                JSONObject(txt).getJSONArray("sources").getJSONObject(0).getString("url")
+            }.getOrNull()
+            if (!url.isNullOrEmpty()) return url
+        }
+        return null
+    }
 
     // ---------- 4: el master responde y trae español ----------
     private fun latinoName(url: String, headers: Map<String, String>): String? {

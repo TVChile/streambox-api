@@ -2,7 +2,7 @@ import { getPools } from './accounts.js';
 import { searchRow } from './enrich.js';
 import { LOGO_V, pickLogo, savedLogo } from './logotone.js';
 import { computeRelated, refreshRelated, savedRelated } from './related.js';
-import { cleanTitle } from './text.js';
+import { cleanTitle, normalize } from './text.js';
 import { isTrusted, TRUSTED, trust } from './verify.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
 import { latinGenres, savedTranslations, translateDetails } from './translate.js';
@@ -851,6 +851,12 @@ export function getDetails(c, type, id) {
   // armaba de nuevo mientras la app esperaba 1–10 s); se renueva de fondo cada 6 h al pedirla y el cron (warm.js)
   // deja armadas de antemano las de todo el catálogo
   return c.cache.swr(`meta:es5:${type}:${id}`, c.cfg.metaTtl, build, FICHA_KEEP).then((d) => {
+    // 06-12: el nombre latino (y el año) de la ficha pasa a las filas y al buscador, una vez por título e instancia
+    if (d?.title && !isVideoapiId(id) && c.ctx?.waitUntil && !rowNameDone.has(`${type}:${id}`)) {
+      rowNameDone.add(`${type}:${id}`);
+      if (rowNameDone.size > 20000) rowNameDone.clear();
+      c.ctx.waitUntil(latinRowName(c, type, id, d).catch(() => {}));
+    }
     // Las fichas guardadas antes del 21-11: el logo se revisa una vez, de fondo (no esperan a rearmarse en 6 h)
     if (d && d.logo && d.logoPicked !== LOGO_V && c.ctx?.waitUntil && !logoBusy.has(id)) {
       logoBusy.add(id);
@@ -888,6 +894,35 @@ async function spanishRowPoster(c, type, id, d) {
     return;
   }
   await c.db.prepare('UPDATE titles SET poster = ?, lp = 1 WHERE type = ? AND id = ? AND (poster IS NULL OR poster != ?)').bind(d.poster, type, id, d.poster).run();
+}
+// 06-12 (el usuario con foto: «frier» traía dos Frieren, «Beyond Journey's End» y «Más allá del final del viaje»): el
+// título entró al catálogo con su nombre en inglés y sin año (catálogo de Nuve+), así la app no lo reconocía como el
+// mismo que trae una fuente en latino. Al leer la ficha, si su nombre (latino) es otro, se cambia en `titles` y en la
+// fila del buscador (el nombre viejo queda también para buscar). Costo: 1 lectura por título e instancia; 2 escrituras
+// solo si cambia (una vez en la vida del título).
+const rowNameDone = new Set();
+async function latinRowName(c, type, id, d) {
+  const row = await c.db.prepare('SELECT title, year FROM titles WHERE type = ? AND id = ?').bind(type, id).first();
+  if (!row) return;
+  const title = String(d.title).trim();
+  const year = row.year || Number(d.year) || null;
+  if (!title || (row.title === title && row.year === year)) return;
+  if (normalize(title).length < 2) return;
+  const stmts = [c.db.prepare('UPDATE titles SET title = ?, year = ? WHERE type = ? AND id = ?').bind(title, year, type, id)];
+  const old = normalize(row.title || '');
+  if (old) {
+    const fts = await c.db
+      .prepare('SELECT rowid, names FROM search_fts WHERE search_fts MATCH ? AND id = ? AND type = ? LIMIT 1')
+      .bind(`names:"${old}"`, id, type)
+      .first()
+      .catch(() => null);
+    if (fts) {
+      const n = normalize(title);
+      const names = fts.names.split(' | ').includes(n) ? fts.names : `${n} | ${fts.names}`;
+      stmts.push(c.db.prepare('UPDATE search_fts SET title = ?, year = ?, names = ? WHERE rowid = ?').bind(title, year, names, fts.rowid));
+    }
+  }
+  await c.db.batch(stmts);
 }
 const logoBusy = new Set();
 const ratingBusy = new Set();
