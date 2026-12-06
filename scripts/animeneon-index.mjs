@@ -43,7 +43,7 @@ async function get(url, { json = false, tries = 3, referer, body } = {}) {
         signal: AbortSignal.timeout(20000),
       });
       if (r.status === 404) return null;
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status} ${r.headers.get('server') || ''} ${r.headers.get('cf-mitigated') || ''}`.trim());
       return json ? await r.json() : await r.text();
     } catch (err) {
       if (t + 1 >= tries) throw err;
@@ -185,9 +185,10 @@ export async function buildAnimeneonIndex(outDir, keepDir = '.anime-copias') {
 
   // 1) Qué páginas hay: cada lista entera cada 7 días; si no, sus 3 primeras páginas (lo nuevo)
   const found = new Map(); // key → idioma
+  let listErr = '';
   for (const [lang, path] of LISTS) {
     const page = async (p) => {
-      const j = await get(`${SITE}${path}/__data.json?page=${p}`, { json: true }).catch(() => null);
+      const j = await get(`${SITE}${path}/__data.json?page=${p}`, { json: true }).catch((err) => { if (!listErr) listErr = `${path} p${p}: ${err.message}`; return null; });
       const d = hydrate(j);
       for (const a of d?.animes || []) { const k = keyOf(a?.href); if (k && !found.has(k)) found.set(k, lang); }
       return Number(d?.totalPages) || 1;
@@ -222,6 +223,7 @@ export async function buildAnimeneonIndex(outDir, keepDir = '.anime-copias') {
   state.airing = [...airing];
   save();
   console.log(`[animeneon] ${Object.keys(state.animes).length} animes conocidos (${found.size} listados, ${read} leídos)`);
+  if (listErr) console.warn('[animeneon] lista:', listErr);
 
   // 3) Unir con IMDb
   const fribb = await getFribb(join(keepDir, 'fribb.json'));
