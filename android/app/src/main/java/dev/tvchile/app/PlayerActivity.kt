@@ -753,7 +753,7 @@ class PlayerActivity : ComponentActivity() {
                 unsure = true
                 return null
             }
-            return Link(v.url, true, v.headers, v.ua)
+            return Link(v.url, true, v.headers, v.ua, latino = v.latino)
         }
         // CineCalidad (02-12): su Filemoon se abre aquí, en una ventana escondida (CineCalidad.kt)
         r.optJSONObject("cinecalidad")?.let { cc ->
@@ -945,7 +945,7 @@ class PlayerActivity : ComponentActivity() {
                 val v = Gnula.resolve(gn).also { g -> g.servers.forEach { noteEmb(it.host, it.code) } }
                 // Su servidor a veces da 404 o tarda mucho: se comprueba antes de darlo por bueno (1.9.173)
                 val ok = probe(v.url, v.headers, v.ua) ?: run { gnError = "GnulaHD: el video no respondió"; return null }
-                Link(ok, true, v.headers, v.ua)
+                Link(ok, true, v.headers, v.ua, latino = v.latino)
             } catch (x: Gnula.NotFound) {
                 gnError = "GnulaHD ${x.message}"; SourceMemory.notHave(this, item, "gnula"); null
             } catch (x: Exception) {

@@ -389,7 +389,7 @@ object Prep {
             dev.tvchile.app.tv.LiveSearch.rememberGnula(ctx, gn.optString("base")) // la búsqueda en vivo usa el mismo dominio
             return try {
                 val v = Gnula.resolve(gn)
-                probe(v.url, v.headers, v.ua)?.let { Ready(it, true, v.headers, v.ua, source, sourceId, null) }
+                probe(v.url, v.headers, v.ua)?.let { Ready(it, true, v.headers, v.ua, source, sourceId, v.latino) }
             } catch (_: Gnula.NotFound) { SourceMemory.notHave(ctx, item, "gnula"); null }
         }
         e.optJSONObject("nasriplay")?.let { np ->

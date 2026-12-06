@@ -28,10 +28,13 @@ object Gnula {
     private val CARD_YEAR = Regex("""<div class="gnrd-card-metaline">[\s\S]*?<span>((?:19|20)\d\d)</span>""")
     private val EPC = Regex("""class="gnrd-epc"[^>]*>""")
     private val VIDARA = Regex("""//(?:www\.)?vidara+\.[a-z]+/(?:e/)?([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+    // 06-12 (pedido del usuario: «agrega Filemoon como respaldo de GnulaHD»): su servidor «Byse»/Filemoon (byse.sx,
+    // filemoon.sx, bysekoze…). El mismo código sirve en todos sus dominios
+    private val FILEMOON = Regex("""//(?:www\.)?(?:byse[a-z0-9]*|filemoon)\.[a-z]+/(?:e|d)/([A-Za-z0-9]+)""", RegexOption.IGNORE_CASE)
     private val SAVEFILES = Regex("""//(?:www\.)?savefiles\.[a-z]+/(?:e/)?([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
 
     class NotFound(message: String) : Exception(message)
-    class Video(val url: String, val headers: Map<String, String>, val ua: String, val servers: List<Server> = emptyList())
+    class Video(val url: String, val headers: Map<String, String>, val ua: String, val servers: List<Server> = emptyList(), val latino: String? = null)
     data class Card(val url: String, val title: String, val year: Int?)
     data class Server(val host: String, val code: String)
 
@@ -45,7 +48,7 @@ object Gnula {
         if (p.isEmpty()) throw NotFound("no trae servidores")
         val servers = latinServers(unpack(p))
         if (servers.isEmpty()) throw NotFound("no lo tiene en latino")
-        return pickVideo(servers).let { Video(it.url, it.headers, it.ua, servers) } // REGLA 6: sus códigos se guardan en la API
+        return pickVideo(servers).let { Video(it.url, it.headers, it.ua, servers, it.latino) } // REGLA 6: sus códigos se guardan en la API
     }
 
     // La película o el episodio: (id, token, dirección de la ficha)
@@ -130,18 +133,21 @@ object Gnula {
             for (j in 0 until servers.length()) {
                 val src = servers.optJSONObject(j)?.optString("src") ?: continue
                 VIDARA.find(src)?.let { out.add(Server("vidara", it.groupValues[1])) }
+                    ?: FILEMOON.find(src)?.let { out.add(Server("filemoon", it.groupValues[1])) }
                     ?: SAVEFILES.find(src)?.let { out.add(Server("savefiles", it.groupValues[1])) }
             }
         }
-        return out.sortedBy { if (it.host == "vidara") 0 else 1 }
+        // Vidara primero (1080p); si no da el video, Filemoon (1080p, otro servidor); al final Savefiles (720p)
+        return out.sortedBy { when (it.host) { "vidara" -> 0; "filemoon" -> 1; else -> 2 } }
     }
 
     private fun pickVideo(servers: List<Server>): Video {
         var lastError: Exception? = null
         for (s in servers) {
             try {
-                val v = if (s.host == "vidara") vidara(s.code) else savefiles(s.code)
+                val v = byCode(s.host, s.code)
                 if (v != null) return v
+            } catch (e: CineCalidad.NotFound) { /* Filemoon sin audio latino: el siguiente */
             } catch (e: IOException) {
                 lastError = e
             } catch (e: NotFound) { /* ese servidor ya no lo tiene: el siguiente */ }
@@ -151,7 +157,16 @@ object Gnula {
     }
 
     /** REGLA 6 (02-12): el video de un servidor con SOLO su código (guardado en la API), sin pasar por GnulaHD. */
-    fun byCode(host: String, code: String): Video? = if (host == "vidara") vidara(code) else savefiles(code)
+    fun byCode(host: String, code: String): Video? = when (host) {
+        "vidara" -> vidara(code)
+        "filemoon" -> filemoon(code)
+        else -> savefiles(code)
+    }
+
+    // Filemoon por el camino rápido de CineCalidad (pide /api/videos/<código> desde la casa y descifra la dirección,
+    // ~0,5 s; comprueba que el master responde). Sin ventana escondida: si no sirve, el siguiente servidor
+    private fun filemoon(code: String): Video? =
+        CineCalidad.direct(code)?.let { Video(it.url, it.headers, CineCalidad.UA, latino = it.latino) }
 
     private fun vidara(code: String): Video? {
         val page = "$vidaraBase/e/$code"
