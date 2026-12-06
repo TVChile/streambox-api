@@ -27,6 +27,7 @@ import { fuegocineStatus, fuegocineStep, fuegocineDue } from './fuegocine.js';
 import { animeav1Status, animeav1Step, animeav1Due, animeav1Probe } from './animeav1.js';
 import { latanimeStatus, latanimeStep, latanimeDue, latanimeProbe } from './latanime.js';
 import { animeneonStatus, animeneonStep, animeneonDue, animeneonProbe } from './animeneon.js';
+import { animeSitesStatus, animeSitesStep, animeSitesDue, animeSitesProbe } from './animesitios.js';
 import { vercineStatus } from './vercine.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
@@ -194,6 +195,11 @@ async function route(req, c) {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     return json(await animeneonStep(c));
   }
+  // JKAnime y MonosChinos (animesitios.js): lo mismo con sus índices (de a un sitio por vuelta)
+  if (path === '/v1/internal/animesitios') {
+    if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    return json(await animeSitesStep(c));
+  }
   // Un paso del índice a pedido (el mismo del cron): recorre catálogos y marca lo de Nuve+ (verify.js)
   if (path === '/v1/internal/crawl') {
     if (!c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
@@ -218,6 +224,10 @@ async function route(req, c) {
   // AnimeNeon: diagnóstico de un título (0–4 subpeticiones). /v1/animeneon?type=series&id=tt…:1:3
   if (path === '/v1/animeneon') {
     return json(await animeneonProbe(c, url.searchParams.get('type') === 'movie' ? 'movie' : 'series', String(url.searchParams.get('id') || '')));
+  }
+  // JKAnime y MonosChinos: qué tiene cada sitio para un título (0–4 subpeticiones). /v1/animesitios?type=series&id=tt…:1:3
+  if (path === '/v1/animesitios') {
+    return json(await animeSitesProbe(c, url.searchParams.get('type') === 'movie' ? 'movie' : 'series', String(url.searchParams.get('id') || '')));
   }
   if (path === '/v1/latanime') {
     return json(await latanimeProbe(c, url.searchParams.get('type') === 'movie' ? 'movie' : 'series', String(url.searchParams.get('id') || ''), String(url.searchParams.get('code') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 64)));
@@ -259,6 +269,7 @@ async function route(req, c) {
     if (c.cfg.latanimeEnabled) sources.push({ ...(await latanimeStatus(c)), savedLinks: 0 });
     if (c.cfg.animeneonEnabled) sources.push({ ...(await animeneonStatus(c)), savedLinks: 0 });
     if (c.cfg.vercineEnabled) sources.push({ ...vercineStatus(c), savedLinks: 0 });
+    sources.push(...(await animeSitesStatus(c)).filter((s) => s.available));
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
     if (mine) sources.unshift({ ...mine, savedLinks: 0 });
@@ -782,6 +793,12 @@ export default {
       const an = await c.env.SELF.fetch('https://self/v1/internal/animeneon', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
         .then((r) => r.json()).catch((err) => ({ error: err.message }));
       console.log('[animeneon]', JSON.stringify(an));
+    }
+    // JKAnime y MonosChinos (06-12): lo mismo con sus índices (de a 8 por vuelta; 1 lectura por sitio si no hay nada)
+    if (c.env.SELF && env.INTERNAL_KEY && (await animeSitesDue(c).catch(() => false))) {
+      const as = await c.env.SELF.fetch('https://self/v1/internal/animesitios', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
+        .then((r) => r.json()).catch((err) => ({ error: err.message }));
+      console.log('[animesitios]', JSON.stringify(as));
     }
     const state = await readState(env.DB);
     const result = await crawlStep(c, state).catch((err) => ({ error: err.message }));

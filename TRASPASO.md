@@ -11,7 +11,7 @@
 - **Ojo app:** la CDN de Filemoon a veces da 404 a la 1.ª lista y al rato la entrega; la verificación reintenta, pero la app (ventana de CineCalidad → reproductor) podría fallar al 1.er intento y pasar a otra fuente. Si el usuario lo ve, reintentar la lista en `resolveHoster` (APK).
 - **Comprobado al publicar (06-12):** Filemoon SÍ le responde al Worker (verificación OK), pero su dirección NO sirve desde otra red: la lista principal da 200 y la del video 404 siempre. Por eso la web y las apps viejas no reciben LatAnime; solo la app (hs=1) con el código.
 - **Pendiente 1:** que la app resuelva Filemoon sin ventana: el mismo `/api/videos` + AES-GCM en Kotlin (~0,5 s en vez de ~6 s). APK nueva.
-- **Pendiente 2:** MonosChinos (`monoschinos.st`, responde a servidor; falta ver la estructura de capítulos y servidores) como 2.ª fuente de anime (REGLA 6).
+- **Hecho (06-12):** MonosChinos y JKAnime como fuentes de anime (ver CLAUDE.md, `animesitios.js`). Siguiente paso posible: abrir Voe y Streamwish en la app para sumar TioAnime y más servidores.
 - **Pendiente 3:** que el usuario lo vea en la TV (un anime en latino, p. ej. Frieren o My Hero Academia T6).
 - Kawaii Animes: descartada (enlaces cifrados con su librería nativa; romperla = saltarse una protección). No volver a intentarlo sin algo nuevo.
 

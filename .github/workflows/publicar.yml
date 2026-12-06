@@ -59,7 +59,7 @@ jobs:
           grep -qE '^(worker/|scripts/deploy-api\.mjs|wrangler\.toml$|package(-lock)?\.json$)' <<<"$files" && echo "api=1" >> "$GITHUB_OUTPUT"
           grep -q '^migrations/' <<<"$files" && echo "db=1" >> "$GITHUB_OUTPUT"
           # 01-12: también las funciones de Pages (pages/) y los scripts de publicación de la web
-          grep -qE '^(public/app|epg|pages)/|^scripts/(deploy-web|home-snapshot|anime-index|skip-index|vercine-index|latanime-index)\.mjs$' <<<"$files" && echo "web=1" >> "$GITHUB_OUTPUT"
+          grep -qE '^(public/app|epg|pages)/|^scripts/(deploy-web|home-snapshot|anime-index|skip-index|vercine-index|latanime-index|anime-sitios-index)\.mjs$|^scripts/anime-sitios-datos/' <<<"$files" && echo "web=1" >> "$GITHUB_OUTPUT"
           true
 
       - name: Secretos
