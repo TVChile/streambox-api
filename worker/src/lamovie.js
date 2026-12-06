@@ -74,16 +74,24 @@ export function pickPost(posts, type, t) {
   return ok.find((p) => yearOk(p) && (names.includes(norm(p.title)) || names.includes(norm(p.original_title)))) || null;
 }
 
-// Un capítulo de LaMovie por temporada y número (hasta 3 páginas de 200: TMDB tiene temporadas de ~200 capítulos)
+// Un capítulo de LaMovie por temporada y número. La lista de cada temporada (capítulo → id, hasta 3 páginas de 200:
+// TMDB tiene temporadas de ~200 capítulos) se guarda 1 día (06-12: la 1.ª vez de cada capítulo tardaba más de lo que
+// espera el play y la app se quedaba solo con el torrent). Así un capítulo nuevo de la misma temporada solo pide su
+// reproductor
 async function lmEpisode(c, base, postId, season, episode) {
-  for (let page = 1; page <= 3; page++) {
-    const d = await lmGet(c, `${base}/wp-api/v1/single/episodes/list?_id=${postId}&season=${season}&page=${page}&postsPerPage=200`);
-    const list = d?.data?.posts || d?.data?.episodes || [];
-    const e = list.find((x) => Number(x.episode_number ?? x.episodeNumber) === Number(episode) && Number(x.season_number ?? season) === Number(season));
-    if (e) return e;
-    if (!(d?.data?.pagination?.last_page > page)) return null;
-  }
-  return null;
+  const map = await c.cache.swr(`lamovie:eps:${postId}:${season}`, DAY, async () => {
+    const out = {};
+    for (let page = 1; page <= 3; page++) {
+      const d = await lmGet(c, `${base}/wp-api/v1/single/episodes/list?_id=${postId}&season=${season}&page=${page}&postsPerPage=200`);
+      for (const x of d?.data?.posts || d?.data?.episodes || []) {
+        if (Number(x.season_number ?? season) === Number(season) && x._id > 0) out[Number(x.episode_number ?? x.episodeNumber)] = x._id;
+      }
+      if (!(d?.data?.pagination?.last_page > page)) break;
+    }
+    return out;
+  }, 7 * DAY);
+  const id = map?.[Number(episode)];
+  return id ? { _id: id } : null;
 }
 
 // Nuestro capítulo (temporada/episodio de la ficha) → el de TMDB que salió ese mismo día (±1 día por la zona horaria).
@@ -122,13 +130,18 @@ async function tmdbEpisodeFor(c, imdb, t, season, episode) {
 
 async function lamovieMagnet(c, type, t, season, episode, imdb) {
   const base = c.cfg.lamovieUrl.replace(/\/$/, '');
-  let post = null;
-  for (const q of [...new Set([t.name, t.original].filter(Boolean))].slice(0, 2)) {
-    const d = await lmGet(c, `${base}/wp-api/v1/search?postType=any&q=${encodeURIComponent(q)}&postsPerPage=12`).catch(() => null);
-    post = pickPost(d?.data?.posts, type, t);
-    if (post) break;
-  }
-  if (!post) return { none: 'no lo tiene' };
+  // El título en LaMovie (su id) se guarda 7 días: los capítulos de una serie no repiten la búsqueda
+  const post = await c.cache.swr(`lamovie:post:${type}:${imdb || t.name}`, 7 * DAY, async () => {
+    let failed = false;
+    for (const q of [...new Set([t.name, t.original].filter(Boolean))].slice(0, 2)) {
+      const d = await lmGet(c, `${base}/wp-api/v1/search?postType=any&q=${encodeURIComponent(q)}&postsPerPage=12`).catch(() => { failed = true; return null; });
+      const p = pickPost(d?.data?.posts, type, t);
+      if (p) return { _id: p._id };
+    }
+    if (failed) throw new Error('LaMovie no respondió'); // una caída no se guarda como «no lo tiene»
+    return { none: true };
+  }, 30 * DAY);
+  if (!post || post.none) return { none: 'no lo tiene' };
   let playerId = post._id;
   if (type === 'series') {
     let e = await lmEpisode(c, base, post._id, season, episode);
