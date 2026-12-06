@@ -126,7 +126,7 @@ Este proyecto corre en planes **gratuitos** (Cloudflare Workers + D1) y usa **cu
 16. **No probar contra las fuentes reales en bucle.** Para probar lógica (rotación, señuelos, límites) usar fuentes simuladas locales. Contra las reales: una prueba puntual, nunca scripts repetitivos, ni benchmarks, ni recargas automáticas.
 17. Desarrollar con `npm run dev` (simula Workers y D1 en local, sin gastar los límites de Cloudflare).
 18. No añadir sondeos periódicos (*polling*) desde las apps: preferir una petición que espere o reintentos con espera creciente y tope.
-18b. **No leer el archivo `robots.txt` de ningún sitio** (pedido del usuario, 06-12). Ni desde la sesión (`curl`, scripts, navegador, herramienta para leer páginas), ni desde el código (API, app, scripts de índices). Al analizar o usar un sitio se piden solo las páginas que hacen falta. Esto no permite saltarse protecciones: si el sitio responde con un desafío, «captcha» o enlaces cifrados, no se intenta romperlos y se le cuenta al usuario.
+18b. **No leer el archivo `robots.txt` de ningún sitio** (pedido del usuario, 06-12). Ni desde la sesión (`curl`, scripts, navegador, herramienta para leer páginas), ni desde el código (API, app, scripts de índices). Al analizar o usar un sitio se piden solo las páginas que hacen falta.
 
 ### Al proponer un cambio
 19. Indicar en la descripción del cambio (commit/PR) cómo afecta al consumo: peticiones, lecturas y escrituras de D1, subpeticiones y reproducciones. Si sube, explicar por qué es inevitable.
