@@ -1,0 +1,37 @@
+# Consumo de D1 por consulta (06-12, tras llegar al límite diario de lecturas): le pregunta a Cloudflare (GraphQL de
+# análisis) qué consultas leyeron más filas en las últimas N horas, para encontrar la que gasta de más.
+# Se lanza a mano: Actions → Consumo D1 → Run workflow. Consumo: 0 en la API y en D1 (solo lee estadísticas).
+name: Consumo D1
+
+on:
+  workflow_dispatch:
+    inputs:
+      horas:
+        description: Cuántas horas hacia atrás (máx. 24)
+        default: '24'
+
+jobs:
+  consumo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || '209bcb569fd9d0b6a576ccc725e67fef' }}
+      DB: 1bba08f6-1b44-4eb9-99a7-14a8b42dc680
+      HORAS: ${{ inputs.horas }}
+    steps:
+      - name: Consultas que más leen
+        run: |
+          h=$(( ${HORAS:-24} > 24 ? 24 : ${HORAS:-24} ))
+          desde=$(date -u -d "-${h} hours" +%Y-%m-%dT%H:%M:%SZ)
+          hasta=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          q='query($a:String!,$d:String!,$f:Time!,$t:Time!){viewer{accounts(filter:{accountTag:$a}){
+            total:d1AnalyticsAdaptiveGroups(limit:10000,filter:{databaseId:$d,datetimeHour_geq:$f,datetimeHour_leq:$t}){sum{rowsRead rowsWritten readQueries writeQueries} dimensions{datetimeHour}}
+            top:d1QueriesAdaptiveGroups(limit:40,filter:{databaseId:$d,datetime_geq:$f,datetime_leq:$t},orderBy:[sum_rowsRead_DESC]){sum{rowsRead rowsWritten} count dimensions{query}}}}}'
+          body=$(jq -n --arg q "$q" --arg a "$ACCOUNT" --arg d "$DB" --arg f "$desde" --arg t "$hasta" '{query:$q,variables:{a:$a,d:$d,f:$f,t:$t}}')
+          curl -s https://api.cloudflare.com/client/v4/graphql -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' -d "$body" > r.json
+          jq '.errors' r.json
+          echo "== Por hora (lecturas, escrituras)"
+          jq -r '.data.viewer.accounts[0].total | sort_by(.dimensions.datetimeHour)[] | "\(.dimensions.datetimeHour)  \(.sum.rowsRead)  \(.sum.rowsWritten)"' r.json
+          echo "== Consultas que más leen (filas leídas, veces, filas escritas, consulta)"
+          jq -r '.data.viewer.accounts[0].top[] | "\(.sum.rowsRead)\t\(.count)\t\(.sum.rowsWritten)\t\(.dimensions.query[0:400] | gsub("\\s+";" "))"' r.json
