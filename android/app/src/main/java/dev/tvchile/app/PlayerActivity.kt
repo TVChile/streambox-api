@@ -108,6 +108,7 @@ class PlayerActivity : ComponentActivity() {
         private const val NUVE_RACE_DELAY_MS = 1_500L // Nuve+ (si no es la 1.ª opción) parte a 1,5 s si nada está listo
         private const val TORRENT_RACE_DELAY_MS = 2_500L // los torrents, a 2,5 s si nada está listo
         private const val HIDE_MS = 4_000L
+        private const val LOCK_SHOW_MS = 3_000L // candado de la pantalla bloqueada (06-12)
         private const val NEXT_SHOW_MS = 40_000L // el aviso "Siguiente episodio" aparece en los últimos 40 s (créditos)
         private const val NEXT_COUNTDOWN = 5 // al terminar, segundos antes de empezar el siguiente solo
         private const val NEXT_FILL_MS = 15_000L // 1.9.231: el botón «Siguiente episodio» se llena en los últimos 15 s
@@ -150,15 +151,15 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var playPause: ImageButton
     private lateinit var seek: SeekBar
     private lateinit var timeLeft: TextView
-    private lateinit var tracksButton: TextView
+    private lateinit var tracksButton: View
     private lateinit var panel: View
     private lateinit var audioList: LinearLayout
     private lateinit var subsList: LinearLayout
     private lateinit var titleView: TextView
-    private lateinit var nextButton: TextView
-    private lateinit var downloadButton: TextView
+    private lateinit var nextButton: View
+    private lateinit var downloadButton: View
     // 1.9.233 (modo prueba, pedido del usuario: «poder cambiar de Mi fuente a Nuve+ y viceversa»): elegir la fuente
-    private lateinit var sourceButton: TextView
+    private lateinit var sourceButton: View
     private val knownSources = LinkedHashMap<String, String>() // fuentes de este título/episodio: id → nombre
     private var forcedSource: String? = null // la elegida a mano: el play se pide solo con ella
     private lateinit var nextUp: TextView
@@ -306,6 +307,7 @@ class PlayerActivity : ComponentActivity() {
     private var countdown = 0
     private val prefs by lazy { getSharedPreferences("player", MODE_PRIVATE) }
     private var speed = 1f // velocidad elegida en el reproductor (06-12)
+    private val tvUi by lazy { PlayerOptions.tvUi(this) } // 06-12: controles de la TV (A2) o del celular (Netflix)
     // 1.9.231 (pedido del usuario: «recordar el idioma por serie»): en una serie, el audio y los subtítulos elegidos a
     // mano se guardan SOLO para esa serie (prefs `trackshow`, «<id>.audioLang»…); una serie sin elección propia usa la
     // general (la de las películas y lo elegido antes de esta versión)
@@ -429,6 +431,10 @@ class PlayerActivity : ComponentActivity() {
         spinner = findViewById(R.id.spinner)
         status = findViewById(R.id.status)
         seekHint = findViewById(R.id.seekHint)
+        // 06-12: controles de la TV (diseño A2) o del celular (como Netflix)
+        findViewById<android.view.ViewStub>(R.id.controlsStub).apply {
+            layoutResource = if (tvUi) R.layout.player_controls_tv else R.layout.player_controls_phone
+        }.inflate()
         controls = findViewById(R.id.controls)
         playPause = findViewById(R.id.playPause)
         seek = findViewById(R.id.seek)
@@ -446,13 +452,15 @@ class PlayerActivity : ComponentActivity() {
         nextUp = nextCard.play
         nextCard.credits.setOnClickListener { dismissNext() }
 
-        titleView.text = req.optString("title")
+        showTitle()
         setupControls()
         controls.visibility = View.GONE // hasta que cargue
         showArt()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    locked -> showLockOverlay() // bloqueada: Atrás no saca del video (como Netflix)
+                    findViewById<View>(R.id.epsPanel).visibility == View.VISIBLE -> closeEpisodes()
                     panel.visibility == View.VISIBLE -> closePanel()
                     // Atrás con el aviso del siguiente: se queda viendo los créditos (si ya terminó, sale)
                     nextCard.shown -> {
@@ -2555,16 +2563,23 @@ class PlayerActivity : ComponentActivity() {
         // Imagen (completa/estirada/recortada): desde el 06-12 se elige en Configuración (pedido del usuario), no aquí
         video.resizeMode = PlayerOptions.resizeMode(this)
         // Velocidad (06-12, pedido del usuario): vale para lo que se está viendo; en vivo no se muestra
-        val speedButton = findViewById<TextView>(R.id.speedButton)
+        val speedButton = findViewById<View>(R.id.speedButton)
+        // Episodios sin salir del video y bloquear la pantalla (celular), 06-12
+        findViewById<View>(R.id.epsButton).setOnClickListener { openEpisodes() }
+        findViewById<View>(R.id.epsClose).setOnClickListener { closeEpisodes() }
+        findViewById<View>(R.id.epsPanel).setOnClickListener { closeEpisodes() }
+        findViewById<View?>(R.id.lockButton)?.setOnClickListener { lockScreen() }
+        findViewById<View>(R.id.lockIcon).setOnClickListener { lockIconTapped() }
         speedButton.visibility = if (req.optBoolean("live")) View.GONE else View.VISIBLE
-        speedButton.text = "Velocidad (" + PlayerOptions.speedShort(speed) + ")"
+        fun speedLabel() { (speedButton as? TextView)?.text = "Velocidad (" + PlayerOptions.speedShort(speed) + ")" }
+        speedLabel()
         speedButton.setOnClickListener {
             ui.removeCallbacks(hideControls)
             val list = PlayerOptions.SPEEDS
             NvDialog.build(this, "Velocidad").options(list.map { PlayerOptions.speedName(it) }, list.indexOf(speed)) { i ->
                 speed = list[i]
                 player?.setPlaybackSpeed(speed)
-                speedButton.text = "Velocidad (" + PlayerOptions.speedShort(speed) + ")"
+                speedLabel()
                 scheduleHide()
             }.button("Cerrar") { scheduleHide() }.show()
         }
@@ -2575,7 +2590,7 @@ class PlayerActivity : ComponentActivity() {
                 if (!fromUser) return
                 val p = player ?: return
                 if (!loaded) { updateProgress(); return }
-                timeLeft.text = "-" + clock(p.duration - progress * 1000L)
+                timeLeft.text = clock(p.duration - progress * 1000L)
                 if (!dragging) { // control de la TV: cada flecha mueve 10 s (las seguidas se juntan en un salto)
                     ui.removeCallbacks(tapSeek)
                     val t = progress * 1000L
@@ -2617,6 +2632,8 @@ class PlayerActivity : ComponentActivity() {
         })
         findViewById<View>(R.id.root).setOnTouchListener { _, e ->
             autoEpisodes = 0
+            // Pantalla bloqueada (06-12): ningún toque hace nada; solo muestra el candado
+            if (locked) { if (e.action == MotionEvent.ACTION_UP) showLockOverlay(); return@setOnTouchListener true }
             // Pantalla de pausa (1.9.211): un toque la quita y muestra los controles
             if (e.action == android.view.MotionEvent.ACTION_DOWN && hidePauseScreen()) { setControls(true); armPauseScreen(); return@setOnTouchListener true }
             gestures.onTouchEvent(e)
@@ -2645,7 +2662,7 @@ class PlayerActivity : ComponentActivity() {
         showHint(if (tapTarget == null) (if (ms < 0) "« ${ms / -1000} s" else "${ms / 1000} s »")
             else (if (total < 0) "« ${clock(target)}" else "${clock(target)} »"))
         updateProgress()
-        if (tapTarget != null && p.duration > 0) { seek.progress = (target / 1000).toInt(); timeLeft.text = "-" + clock(p.duration - target) }
+        if (tapTarget != null && p.duration > 0) { seek.progress = (target / 1000).toInt(); timeLeft.text = clock(p.duration - target) }
         if (controls.visibility == View.VISIBLE) scheduleHide()
     }
 
@@ -2668,7 +2685,7 @@ class PlayerActivity : ComponentActivity() {
         showHint((if (forward) "» " else "« ") + clock(target), 1500)
         if (p.duration > 0) {
             seek.progress = (target / 1000).toInt()
-            timeLeft.text = "-" + clock(p.duration - target)
+            timeLeft.text = clock(p.duration - target)
         }
     }
 
@@ -2709,6 +2726,8 @@ class PlayerActivity : ComponentActivity() {
         // Mientras abre (fondo y logo) no aparecen los controles: recién cuando empieza el video (o si falla)
         if (show && !loaded && !failed) return
         if (show && inPip) return // en la ventanita (PiP) nunca controles
+        if (show && locked && !failed) { showLockOverlay(); return } // pantalla bloqueada (celular): solo el candado
+        if (show && locked) unlockScreen(false)
         if (show) {
             if (controls.visibility != View.VISIBLE) {
                 controls.alpha = 0f
@@ -2781,7 +2800,7 @@ class PlayerActivity : ComponentActivity() {
             seek.progress = (p.currentPosition / 1000).toInt()
             // 1.9.207: la 2.ª barra muestra también lo ya bajado al disco (ReadAhead), como YouTube
             seek.secondaryProgress = (maxOf(p.bufferedPosition, readAhead?.readyMs ?: 0L).coerceAtMost(duration) / 1000).toInt()
-            timeLeft.text = "-" + clock(duration - p.currentPosition)
+            timeLeft.text = clock(duration - p.currentPosition)
         }
     }
 
@@ -2807,6 +2826,7 @@ class PlayerActivity : ComponentActivity() {
         if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_MUTE)
             return super.dispatchKeyEvent(event)
         autoEpisodes = 0 // hay alguien mirando
+        if (findViewById<View>(R.id.epsPanel).visibility == View.VISIBLE) return super.dispatchKeyEvent(event)
         // Pantalla de pausa (1.9.211): cualquier tecla la quita. Play/pausa, Play u OK siguen el video; Atrás y las
         // demás muestran los controles (y si sigue en pausa, a los 5 s vuelve a aparecer)
         if (event.action == KeyEvent.ACTION_DOWN && hidePauseScreen()) {
@@ -2862,6 +2882,152 @@ class PlayerActivity : ComponentActivity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    // ---------- Título de los controles (06-12) ----------
+    // TV (diseño A2): el logo del título (o su nombre, si no hay) y al lado «T1:E1 · Nombre». Celular (como Netflix):
+    // arriba al centro «Serie: T1:E1 «Nombre»» o el nombre de la película. 0 peticiones: el logo ya lo bajó la carga
+    private var ctlLogoUrl: String? = null
+    private fun showTitle() {
+        val title = req.optString("title")
+        val series = req.has("season") && !req.optBoolean("live")
+        val show = req.optString("show").ifEmpty { title.substringBefore(" · ") }
+        val s = req.optInt("season"); val e = req.optInt("episode")
+        val epName = episodes.firstOrNull { it.season == s && it.episode == e }?.title?.takeIf { it.isNotBlank() }
+            ?: title.substringAfter(" · ", "").substringAfter(" ", "").trim()
+        if (!tvUi) {
+            titleView.text = if (series) "$show: T$s:E$e" + (if (epName.isNotEmpty()) " «$epName»" else "") else title
+            return
+        }
+        val ep = findViewById<TextView>(R.id.ctlEp)
+        if (series) { ep.text = "T$s:E$e" + if (epName.isNotEmpty()) " · $epName" else ""; ep.visibility = View.VISIBLE }
+        else ep.visibility = View.GONE
+        titleView.text = if (series) show else title
+        val logo = req.optString("logo").takeIf { it.isNotEmpty() && !req.optBoolean("live") }
+        val iv = findViewById<ImageView>(R.id.ctlLogo)
+        if (logo == null) { iv.visibility = View.GONE; titleView.visibility = View.VISIBLE; return }
+        if (logo == ctlLogoUrl && iv.visibility == View.VISIBLE) return
+        ctlLogoUrl = logo
+        lifecycleScope.launch {
+            val b = withContext(Dispatchers.IO) { cachedBitmap(logo, 600)?.let(::toneLogo)?.let(::trimLogo) }
+            if (b != null && !isFinishing) { iv.setImageBitmap(b); iv.visibility = View.VISIBLE; titleView.visibility = View.GONE }
+        }
+    }
+
+    // Sin el borde transparente del logo (si no, el capítulo quedaba lejos del logo)
+    private fun trimLogo(b: Bitmap): Bitmap {
+        val w = b.width; val h = b.height
+        val px = IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) }
+        var l = w; var t = h; var r = -1; var bt = -1
+        for (y in 0 until h) for (x in 0 until w) if ((px[y * w + x] ushr 24) > 16) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > bt) bt = y }
+        if (r < l || bt < t || (l == 0 && t == 0 && r == w - 1 && bt == h - 1)) return b
+        return Bitmap.createBitmap(b, l, t, r - l + 1, bt - t + 1)
+    }
+
+    // ---------- Episodios sin salir del video (06-12, como Netflix) ----------
+    // Lista de los capítulos que trae el play (desde el que suena): imagen, número, nombre y resumen. 0 peticiones
+    // (las imágenes son las de la ficha)
+    private fun openEpisodes() {
+        if (episodes.size < 2) return
+        ui.removeCallbacks(hideControls)
+        val panelV = findViewById<View>(R.id.epsPanel)
+        val sheet = findViewById<View>(R.id.epsSheet)
+        val list = findViewById<LinearLayout>(R.id.epsList)
+        val dm = resources.displayMetrics
+        sheet.layoutParams = (sheet.layoutParams as FrameLayout.LayoutParams).apply { width = (dm.widthPixels * (if (tvUi) 0.46f else 0.58f)).toInt() }
+        list.removeAllViews()
+        fun dp(v: Int) = (v * dm.density).toInt()
+        val curS = req.optInt("season"); val curE = req.optInt("episode")
+        findViewById<TextView>(R.id.epsTitle).text = "Temporada $curS"
+        var current: View? = null
+        for (ep in episodes) {
+            val isCur = ep.season == curS && ep.episode == curE
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(8), dp(8), dp(8)); isFocusable = true; isClickable = true
+                background = android.graphics.drawable.StateListDrawable().apply {
+                    fun shape(c: Int, stroke: Int = 0) = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(c); if (stroke != 0) setStroke(dp(3), stroke) }
+                    addState(intArrayOf(android.R.attr.state_focused), shape(if (isCur) 0xFF2A2F37.toInt() else 0xFF22262C.toInt(), 0xFFFFFFFF.toInt()))
+                    addState(intArrayOf(android.R.attr.state_pressed), shape(0xFF2A2F37.toInt()))
+                    addState(intArrayOf(), shape(if (isCur) 0xFF2A2F37.toInt() else 0x00000000))
+                }
+                setOnClickListener { closeEpisodes(); if (!isCur) { autoEpisodes = 0; playEpisode(ep) } }
+            }
+            val img = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF22262C.toInt())
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(6).toFloat()) }
+                }; clipToOutline = true
+            }
+            val thumb = ep.thumb.ifEmpty { req.optString("showBackdrop").ifEmpty { req.optString("backdrop") } }
+            if (thumb.isNotEmpty()) com.bumptech.glide.Glide.with(this).load(thumb).override(dp(256), dp(144)).into(img)
+            row.addView(img, LinearLayout.LayoutParams(dp(128), dp(72)))
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
+            texts.addView(TextView(this).apply {
+                text = "${ep.episode}. " + ep.title.ifBlank { "Episodio ${ep.episode}" }
+                setTextColor(0xFFFFFFFF.toInt()); textSize = 16f; setTypeface(typeface, android.graphics.Typeface.BOLD); maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            val sub = (if (ep.season != curS) "Temporada ${ep.season} · " else "") + (if (isCur) "Viendo ahora" else ep.overview)
+            if (sub.isNotBlank()) texts.addView(TextView(this).apply {
+                text = sub; setTextColor(0xFFC2C6D0.toInt()); textSize = 14f; maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(3), 0, 0)
+            })
+            row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            if (isCur) current = row
+        }
+        setControls(false)
+        panelV.visibility = View.VISIBLE
+        (current ?: list.getChildAt(0))?.let { it.requestFocus(); it.post { (it.parent?.parent as? android.widget.ScrollView)?.smoothScrollTo(0, it.top - dp(8)) } }
+    }
+
+    private fun closeEpisodes() {
+        findViewById<View>(R.id.epsPanel).visibility = View.GONE
+        setControls(true)
+    }
+
+    // ---------- Bloquear la pantalla (celular, 06-12, como Netflix) ----------
+    // Bloqueada, los toques y Atrás no hacen nada: solo muestran el candado unos segundos. Tocar el candado pide un 2.º
+    // toque para desbloquear (así no se desbloquea sin querer). El video sigue como siempre
+    private var locked = false
+    private val hideLock = Runnable { if (locked) fadeLock() }
+    private fun lockScreen() {
+        locked = true
+        controls.animate().cancel(); controls.visibility = View.GONE
+        skipIntro?.controlsShown(false)
+        showLockOverlay()
+    }
+    private fun showLockOverlay() {
+        val o = findViewById<View>(R.id.lockOverlay)
+        findViewById<View>(R.id.lockIcon).isSelected = false
+        findViewById<ImageView>(R.id.lockIcon).setImageResource(R.drawable.ic_lock)
+        findViewById<ImageView>(R.id.lockIcon).imageTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
+        findViewById<TextView>(R.id.lockTitle).text = "Pantalla bloqueada"
+        findViewById<TextView>(R.id.lockHint).text = "Toca el candado para desbloquear"
+        o.animate().cancel(); o.alpha = 1f; o.visibility = View.VISIBLE
+        ui.removeCallbacks(hideLock); ui.postDelayed(hideLock, LOCK_SHOW_MS)
+    }
+    private fun lockIconTapped() {
+        val icon = findViewById<ImageView>(R.id.lockIcon)
+        if (!icon.isSelected) {
+            icon.isSelected = true
+            icon.setImageResource(R.drawable.ic_lock_open)
+            icon.imageTintList = android.content.res.ColorStateList.valueOf(0xFF000000.toInt())
+            findViewById<TextView>(R.id.lockTitle).text = "¿Desbloquear la pantalla?"
+            findViewById<TextView>(R.id.lockHint).text = "Toca otra vez para desbloquear"
+            ui.removeCallbacks(hideLock); ui.postDelayed(hideLock, LOCK_SHOW_MS)
+        } else unlockScreen(true)
+    }
+    private fun unlockScreen(showControls: Boolean) {
+        locked = false
+        ui.removeCallbacks(hideLock)
+        findViewById<View>(R.id.lockOverlay).visibility = View.GONE
+        if (showControls) setControls(true)
+    }
+    private fun fadeLock() {
+        val o = findViewById<View>(R.id.lockOverlay)
+        o.animate().alpha(0f).setDuration(200).withEndAction { o.visibility = View.GONE; o.alpha = 1f }.start()
     }
 
     // ---------- Series: el episodio siguiente ----------
@@ -2932,6 +3098,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun updateNextButton() {
         nextButton.visibility = if (nextEp() != null) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.epsButton).visibility = if (req.has("season") && episodes.size > 1) View.VISIBLE else View.GONE
     }
 
     private fun showNext(text: String) {
@@ -2993,7 +3160,7 @@ class PlayerActivity : ComponentActivity() {
         nextDismissed = false
         nextCard.hide()
         req.put("season", ep.season).put("episode", ep.episode).put("title", episodeLabel(ep))
-        titleView.text = req.optString("title")
+        showTitle()
         updateNextButton()
         player?.release()
         player = null

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Barra del reproductor (06-12): fina, lo visto en azul y lo ya bajado en blanco tenue -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background" android:gravity="center_vertical|fill_horizontal" android:height="4dp">
+        <shape><corners android:radius="2dp" /><solid android:color="#40FFFFFF" /></shape>
+    </item>
+    <item android:id="@android:id/secondaryProgress" android:gravity="center_vertical|fill_horizontal" android:height="4dp">
+        <scale android:scaleWidth="100%"><shape><corners android:radius="2dp" /><solid android:color="#80FFFFFF" /></shape></scale>
+    </item>
+    <item android:id="@android:id/progress" android:gravity="center_vertical|fill_horizontal" android:height="4dp">
+        <scale android:scaleWidth="100%"><shape><corners android:radius="2dp" /><solid android:color="#1E88E5" /></shape></scale>
+    </item>
+</layer-list>

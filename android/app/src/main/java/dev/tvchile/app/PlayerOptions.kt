@@ -29,7 +29,7 @@ object PlayerOptions {
         c.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     fun pip(c: Context) = prefs(c).getBoolean("pip", !tvUi(c)) && pipSupported(c)
     // ¿Interfaz de TV? La elegida en Configuración (en DeX, TV salvo que se cambie) o, sin elegir, lo que dice el equipo
-    private fun tvUi(c: Context) = Device.mode(c)?.let { it == "tv" }
+    fun tvUi(c: Context) = Device.mode(c)?.let { it == "tv" }
         ?: ((c.getSystemService(Context.UI_MODE_SERVICE) as? android.app.UiModeManager)?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION)
     fun setPip(c: Context, on: Boolean) = prefs(c).edit().putBoolean("pip", on).apply()
 

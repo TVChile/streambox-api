@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Candado de la pantalla bloqueada (celular): anillo blanco; para confirmar, círculo blanco -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_selected="true"><shape android:shape="oval"><solid android:color="#FFFFFF" /></shape></item>
+    <item><shape android:shape="oval"><solid android:color="#33000000" /><stroke android:width="2dp" android:color="#FFFFFF" /></shape></item>
+</selector>
