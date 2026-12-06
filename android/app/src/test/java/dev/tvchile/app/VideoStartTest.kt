@@ -206,4 +206,30 @@ mid.m3u8
         assertEquals((2 shl 20) - 16 * 1024L, total)
         assertTrue("los primeros datos tardaron $first ms (con 1 MB serían ~1000)", first < 600)
     }
+
+    // 06-12 (el usuario: «GnulaHD se pega mucho»; reportes: «disco 0, bajando 0»): la lista de trozos que dejó en el disco
+    // el arranque en paralelo, al leerla el reproductor DEL DISCO, también se avisa al adelanto (antes solo se avisaba al
+    // bajarla de internet y el adelanto quedaba sin nada que bajar: de a un trozo por una conexión)
+    @Test fun listaDelDiscoSeAvisaAlAdelanto() {
+        val port = server()
+        val url = "http://127.0.0.1:$port/master.m3u8"
+        VideoStart.kickstart(ctx, url, emptyMap(), "ua", 0.0, "Spanish", 1080)
+        val base = "http://127.0.0.1:$port/"
+        val until = System.currentTimeMillis() + 6000
+        while (!VideoStart.fullyCached(ctx, base + "mid.m3u8") && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue("no quedó la lista en el disco", VideoStart.fullyCached(ctx, base + "mid.m3u8"))
+        Thread.sleep(300)
+        asked.clear()
+        val pf = HlsPrefetcher()
+        val got = Collections.synchronizedList(mutableListOf<String>())
+        pf.listener = { u, _ -> got.add(u) }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        val chain = PlaylistTap.wrap(VideoStart.wrap(ctx, DataSource.Factory { ParallelHttpDataSource("ua", emptyMap(), pool, pf, OkDataSource.Factory().createDataSource()) })) { u, t -> pf.onPlaylist(u, t) }
+        val text = DataSourceInputStream(chain.createDataSource(), DataSpec(Uri.parse(base + "mid.m3u8"))).use { it.readBytes() }.toString(Charsets.UTF_8)
+        assertTrue(text.contains("#EXTINF"))
+        assertFalse("la volvió a pedir a internet: $asked", asked.any { it.startsWith("mid.m3u8") })
+        assertEquals(listOf(base + "mid.m3u8"), got.toList())
+        // un trozo de video no es lista: no se avisa
+        assertEquals(1, got.size)
+    }
 }

@@ -1389,7 +1389,11 @@ class PlayerActivity : ComponentActivity() {
                 }.let { up -> if (l.telegram != null) up else if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else dev.tvchile.app.tv.SimMaster.wrap(up) } // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
                     // 05-12: la lista principal llega arreglada (solo audio latino + original, primero la calidad con que
                     // parte): el reproductor ya no baja una lista y un trozo de cada uno de los ~10 audios de NetMirror
-                    .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) MasterTrim.wrap(up, l.url, l.latino ?: latinoHint, maxQuality()) else up },
+                    .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) MasterTrim.wrap(up, l.url, l.latino ?: latinoHint, maxQuality()) else up }
+                    // 06-12 (GnulaHD se pegaba): las listas que el reproductor lee del DISCO (las dejó ahí el arranque en
+                    // paralelo) también se avisan al adelanto (HlsPrefetcher → ReadAhead); antes solo las de internet y el
+                    // adelanto quedaba sin nada que bajar. Nuve+ no (su adelanto usa la lista del reproductor: REGLA 4)
+                    .let { up -> if ((vod || disk) && l.hls && l.nuve == null && !req.optBoolean("live")) PlaylistTap.wrap(up) { u, t -> pf.onPlaylist(u, t) } else up },
             ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
