@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Puntito de la portada del celular: el del título del centro se estira a una rayita (06-12) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FFFFFF"/><corners android:radius="3dp"/>
+</shape>

@@ -1,40 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Una página de la portada: luz de fondo con los colores del póster, y el póster grande en una tarjeta con los botones -->
+<!-- Una tarjeta de la portada: el póster grande (sin botones: van debajo, del título del centro) -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="wrap_content">
-    <ImageView android:id="@+id/heroAmbient" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:id="@+id/heroCard" android:layout_width="224dp" android:layout_height="336dp"
+    android:background="@drawable/pm_hero_card" android:elevation="10dp"
+    android:clickable="true" android:focusable="true">
+    <TextView android:id="@+id/heroTitle" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:gravity="center" android:padding="20dp" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold"/>
+    <ImageView android:id="@+id/heroArt" android:layout_width="match_parent" android:layout_height="match_parent"
         android:scaleType="centerCrop" android:contentDescription="@null"/>
-    <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pm_hero_ambient_shade"/>
-    <FrameLayout android:id="@+id/heroCard" android:layout_width="300dp" android:layout_height="450dp"
-        android:layout_gravity="center_horizontal" android:layout_marginTop="26dp" android:layout_marginBottom="34dp"
-        android:background="@drawable/pm_hero_card" android:clipToOutline="true" android:elevation="10dp"
-        android:clickable="true" android:focusable="true">
-        <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="match_parent"
-            android:gravity="center" android:padding="24dp" android:textColor="#FFFFFF" android:textSize="26sp" android:textStyle="bold"/>
-        <ImageView android:id="@+id/heroArt" android:layout_width="match_parent" android:layout_height="match_parent"
-            android:scaleType="centerCrop" android:contentDescription="@null"/>
-        <View android:layout_width="match_parent" android:layout_height="210dp" android:layout_gravity="bottom" android:background="@drawable/pm_hero_card_shade"/>
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"
-            android:orientation="vertical" android:padding="14dp">
-            <TextView android:id="@+id/heroKind" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:gravity="center" android:textColor="#FFFFFF" android:textSize="15sp" android:textStyle="bold" android:letterSpacing="0.03"
-                android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="12dp">
-                <LinearLayout android:id="@+id/heroPlay" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1"
-                    android:background="@drawable/pm_btn_white" android:gravity="center" android:orientation="horizontal"
-                    android:clickable="true" android:focusable="true" android:contentDescription="Reproducir">
-                    <ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_play" android:tint="#000000" android:contentDescription="@null"/>
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp"
-                        android:text="Reproducir" android:textColor="#000000" android:textSize="16sp" android:textStyle="bold"/>
-                </LinearLayout>
-                <LinearLayout android:id="@+id/heroMore" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:layout_marginStart="10dp"
-                    android:background="@drawable/pm_btn_glass" android:gravity="center" android:orientation="horizontal"
-                    android:clickable="true" android:focusable="true" android:contentDescription="Información">
-                    <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_info" android:contentDescription="@null"/>
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp"
-                        android:text="Información" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"/>
-                </LinearLayout>
-            </LinearLayout>
-        </LinearLayout>
-    </FrameLayout>
 </FrameLayout>

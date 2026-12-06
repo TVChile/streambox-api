@@ -104,6 +104,7 @@ class PhoneLiveActivity : ComponentActivity() {
         // Ahora la pantalla completa es este mismo video agrandado: gira a horizontal y esconde la guía y las barras
         // del sistema; el canal sigue sonando sin cortarse. Atrás o el botón vuelven a la vista normal
         findViewById<View>(R.id.full).setOnClickListener { setFull(!isFull) }
+        fsInit()
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() { if (isFull) setFull(false) else finish() }
         })
@@ -180,6 +181,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).setMinVideoSize(854, 480).build() // nunca bajo 480p
                 p.addListener(object : Player.Listener {
+                    override fun onRenderedFirstFrame() { fsPeekDone() } // pantalla completa: se va la carga del canal nuevo
                     override fun onPlaybackStateChanged(state: Int) {
                         findViewById<View>(R.id.videoLoading).visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
                         // Canal simulado 24/7 (29-11): se acabó la lista → se calcula qué va ahora
@@ -286,6 +288,7 @@ class PhoneLiveActivity : ComponentActivity() {
             findViewById<TextView>(R.id.videoName).visibility = View.VISIBLE
         }
         setHero(ch)
+        if (isFull && fsVisible) fsBind()
         val p = ensurePlayer()
         megaJob?.cancel(); megaJob = null
         pagePost = null
@@ -464,6 +467,7 @@ class PhoneLiveActivity : ComponentActivity() {
             if (dev.tvchile.app.tv.Epg.ready) {
                 for ((c, v) in rows) bindRowEpg(c, v)
                 playing?.let { setHero(it) }
+                if (fsVisible) fsBind()
             }
             // Guía nueva cada 1 h aunque la pantalla quede abierta (1.9.109); si no pasó la hora, no hace nada
             lifecycleScope.launch {
@@ -562,6 +566,7 @@ class PhoneLiveActivity : ComponentActivity() {
             }
             if (lock != Lock.NONE && tilt.canDetectOrientation()) tilt.enable()
         }
+        fsEnter(on)
         fitVideo()
     }
 
@@ -584,6 +589,237 @@ class PhoneLiveActivity : ComponentActivity() {
         fitVideo()
     }
 
+
+    // ===== Pantalla completa (06-12, demo «A · Estilo TV, arriba y abajo» elegida por el usuario) =====
+    // Lo normal es ver solo el canal. Un toque muestra arriba volver, número, logo, EN VIVO y hora, y abajo el programa
+    // con su avance, lo que sigue, la guía y salir; se esconden solos a los 4 s. Deslizar a los lados cambia de canal
+    // (pedido del usuario: «deslizar hacia los lados»): a la izquierda el siguiente, a la derecha el anterior; el canal
+    // sale con el dedo y entra el otro con su imagen y su logo, que quedan de pantalla de carga hasta la primera imagen.
+    // Consumo: 0 peticiones (los datos salen de la lista, la guía guardada y las imágenes que ya usa la guía).
+    private var fsVisible = false
+    private val fsHide = Runnable { fsShow(false) }
+    private var fsTarget: Api.Channel? = null
+    private var fsPeekAt = 0L
+    private var fsBusy = false
+
+    private fun fsInit() {
+        val exit = View.OnClickListener { setFull(false) }
+        findViewById<View>(R.id.fsBack).setOnClickListener(exit)
+        findViewById<View>(R.id.fsExit).setOnClickListener(exit)
+        findViewById<View>(R.id.fsGuide).setOnClickListener(exit) // la guía es la lista de abajo de la vista normal
+        findViewById<View>(R.id.fsPrev).setOnClickListener { fsSwitch(-1) }
+        findViewById<View>(R.id.fsNext).setOnClickListener { fsSwitch(+1) }
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var x0 = 0f; var y0 = 0f; var dragging = false
+        var vt: android.view.VelocityTracker? = null
+        findViewById<View>(R.id.fsTouch).setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    x0 = e.rawX; y0 = e.rawY; dragging = false
+                    vt?.recycle(); vt = android.view.VelocityTracker.obtain(); vt?.addMovement(e)
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    vt?.addMovement(e)
+                    val dx = e.rawX - x0
+                    if (!dragging && !fsBusy && kotlin.math.abs(dx) > slop * 2 && kotlin.math.abs(dx) > kotlin.math.abs(e.rawY - y0) * 1.5f) {
+                        dragging = true; fsShow(false); v.parent.requestDisallowInterceptTouchEvent(true)
+                    }
+                    if (dragging) fsDrag(dx)
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    vt?.addMovement(e); vt?.computeCurrentVelocity(1000)
+                    val vx = vt?.xVelocity ?: 0f
+                    vt?.recycle(); vt = null
+                    if (dragging) fsRelease(e.rawX - x0, vx)
+                    else if (!fsBusy) { if (fsVisible) fsShow(false) else fsShow(true) }
+                    dragging = false
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> { vt?.recycle(); vt = null; if (dragging) fsRelease(0f, 0f); dragging = false }
+            }
+            true
+        }
+    }
+
+    private fun fsShow(on: Boolean, anim: Boolean = true) {
+        val o = findViewById<View>(R.id.fsOverlay)
+        ui.removeCallbacks(fsHide)
+        if (on) { fsBind(); ui.postDelayed(fsHide, FS_HIDE_MS) }
+        fsVisible = on
+        o.animate().cancel()
+        if (on) {
+            if (o.visibility != View.VISIBLE) { o.alpha = 0f; o.visibility = View.VISIBLE }
+            if (anim) o.animate().alpha(1f).setDuration(180).withLayer().start() else o.alpha = 1f
+        } else if (o.visibility == View.VISIBLE) {
+            if (anim) o.animate().alpha(0f).setDuration(220).withLayer().withEndAction { if (!fsVisible) o.visibility = View.GONE }.start()
+            else o.visibility = View.GONE
+        }
+    }
+
+    // Datos del canal que suena: número, logo blanco (o el nombre), hora, programa con su avance y lo que sigue
+    private fun fsBind() {
+        val ch = playing ?: return
+        val n = all.indexOfFirst { it.id == ch.id } + 1
+        findViewById<TextView>(R.id.fsNum).apply { text = if (n > 0) n.toString() else ""; visibility = if (n > 0) View.VISIBLE else View.GONE }
+        val wl = findViewById<ImageView>(R.id.fsLogo); val nm = findViewById<TextView>(R.id.fsName)
+        nm.text = ch.name
+        if (ch.whiteLogo != null) {
+            val d = resources.displayMetrics.density
+            val h = (30 * ch.whiteLogoScale / 100f * d).toInt()
+            if (wl.layoutParams.height != h) wl.layoutParams = wl.layoutParams.apply { height = h }
+            wl.maxWidth = (170 * ch.whiteLogoScale / 100f * d).toInt()
+            wl.visibility = View.VISIBLE; nm.visibility = View.GONE
+            dev.tvchile.app.tv.WhiteLogos.show(wl, ch)
+        } else { dev.tvchile.app.tv.WhiteLogos.clear(wl); wl.visibility = View.GONE; nm.visibility = View.VISIBLE }
+        val c = java.util.Calendar.getInstance()
+        val hh = c.get(java.util.Calendar.HOUR_OF_DAY)
+        findViewById<TextView>(R.id.fsClock).text = "${h12(hh)}:${mm(c.get(java.util.Calendar.MINUTE))} ${ampm(hh)}"
+        val s = dev.tvchile.app.tv.Epg.slotFor(ch)
+        val bar = findViewById<View>(R.id.fsBar); bar.pivotX = 0f
+        if (s?.now != null) {
+            findViewById<TextView>(R.id.fsNowLabel).text = "AHORA"
+            findViewById<TextView>(R.id.fsProg).text = s.now.title
+            findViewById<TextView>(R.id.fsStart).text = clock(s.now.start)
+            findViewById<TextView>(R.id.fsEnd).text = clock(s.now.stop)
+            findViewById<View>(R.id.fsTimeRow).visibility = View.VISIBLE
+            bar.scaleX = s.progress.coerceIn(0f, 1f)
+            findViewById<TextView>(R.id.fsUpNext).text = s.next?.let { nx ->
+                val t = android.text.SpannableStringBuilder("A continuación:  ")
+                val a = t.length; t.append(nx.title)
+                t.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), a, t.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                t.setSpan(android.text.style.ForegroundColorSpan(0xFFFFFFFF.toInt()), a, t.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                t.append("  ·  ${clock(nx.start)}")
+            } ?: ""
+        } else {
+            // Sin guía: el nombre del canal y su categoría
+            findViewById<TextView>(R.id.fsNowLabel).text = "EN DIRECTO"
+            findViewById<TextView>(R.id.fsProg).text = ch.name
+            findViewById<View>(R.id.fsTimeRow).visibility = View.GONE
+            findViewById<TextView>(R.id.fsUpNext).text = ch.category
+        }
+        val more = all.size > 1
+        findViewById<View>(R.id.fsPrev).visibility = if (more) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.fsNext).visibility = if (more) View.VISIBLE else View.GONE
+    }
+    private fun clock(hm: String): String { val (h, m) = hmOf(hm); return "${h12(h)}:${mm(m)} ${ampm(h)}" }
+
+    // El canal de al lado en el orden de la lista (el mismo número que en la guía), dando la vuelta en los extremos
+    private fun neighbor(step: Int): Api.Channel? {
+        if (all.size < 2) return null
+        val i = all.indexOfFirst { it.id == playing?.id }.coerceAtLeast(0)
+        return all[((i + step) % all.size + all.size) % all.size]
+    }
+
+    // Pantalla de carga del canal que entra: su imagen (la del programa o la del canal) oscurecida y desenfocada
+    // (leída muy chica y estirada), el logo blanco y «número · nombre»
+    private fun fsPeekBind(ch: Api.Channel) {
+        if (fsTarget?.id == ch.id) return
+        fsTarget = ch
+        val art = findViewById<ImageView>(R.id.fsPeekArt)
+        val u = dev.tvchile.app.tv.LiveImages.artOf(ch)
+        if (u != null) Glide.with(art).load(u).override(48, 27).centerCrop().into(art) else Glide.with(art).clear(art)
+        val lg = findViewById<ImageView>(R.id.fsPeekLogo)
+        if (ch.whiteLogo != null) { lg.visibility = View.VISIBLE; dev.tvchile.app.tv.WhiteLogos.show(lg, ch) }
+        else { dev.tvchile.app.tv.WhiteLogos.clear(lg); lg.visibility = View.GONE }
+        val n = all.indexOfFirst { it.id == ch.id } + 1
+        findViewById<TextView>(R.id.fsPeekName).text = if (n > 0) "$n · ${ch.name}" else ch.name
+    }
+
+    // El canal que sale: el video con su aviso y su ruedita
+    private val layer by lazy { listOf(video, findViewById<View>(R.id.videoMsg), findViewById<View>(R.id.videoLoading)) }
+    private fun layerX(x: Float) { for (v in layer) { v.animate().cancel(); v.translationX = x } }
+    private fun layerAnim(x: Float, ms: Long) { for (v in layer) v.animate().translationX(x).setDuration(ms).start() }
+
+    private fun fsDrag(dx: Float) {
+        val w = video.width.toFloat().takeIf { it > 0 } ?: return
+        val t = neighbor(if (dx < 0) +1 else -1) ?: return
+        fsPeekBind(t)
+        val peek = findViewById<View>(R.id.fsPeek)
+        peek.visibility = View.VISIBLE; peek.alpha = 1f
+        val x = dx.coerceIn(-w, w)
+        layerX(x)
+        peek.translationX = if (x < 0) w + x else -w + x
+    }
+
+    private fun fsRelease(dx: Float, vx: Float) {
+        val w = video.width.toFloat().takeIf { it > 0 } ?: return
+        val t = fsTarget
+        val fling = kotlin.math.abs(vx) > dp(900) && (vx < 0) == (dx < 0)
+        if (t != null && dx != 0f && (kotlin.math.abs(dx) > w * 0.3f || fling)) fsCommit(t, if (dx < 0) -w else w)
+        else {
+            val peek = findViewById<View>(R.id.fsPeek)
+            layerAnim(0f, 200)
+            peek.animate().translationX(if (dx < 0) w else -w).setDuration(200).withEndAction { if (!fsBusy && peekHold == 0L) { peek.visibility = View.GONE; fsTarget = null } }.start()
+        }
+    }
+
+    // Botones ◀ ▶ (o deslizar hasta pasar la mitad): el canal sale hacia un lado y entra el otro
+    private fun fsSwitch(step: Int) {
+        val t = neighbor(step) ?: return
+        val w = video.width.toFloat().takeIf { it > 0 } ?: return
+        fsPeekBind(t)
+        val peek = findViewById<View>(R.id.fsPeek)
+        peek.visibility = View.VISIBLE; peek.alpha = 1f; peek.translationX = if (step > 0) w else -w
+        fsShow(false)
+        fsCommit(t, if (step > 0) -w else w)
+    }
+
+    private var peekHold = 0L
+    private fun fsCommit(t: Api.Channel, out: Float) {
+        if (fsBusy) return
+        fsBusy = true
+        val peek = findViewById<View>(R.id.fsPeek)
+        layerAnim(out, 220)
+        peek.animate().translationX(0f).setDuration(220).withEndAction {
+            fsBusy = false
+            layerX(0f)
+            peekHold = SystemClock.elapsedRealtime()
+            play(t)
+            fsShow(true)
+            ui.removeCallbacks(peekWatch); ui.postDelayed(peekWatch, 400)
+        }.start()
+    }
+
+    // La pantalla de carga se va con la primera imagen del canal nuevo; si falla (aviso) o tarda más de 15 s, también
+    private val peekWatch = object : Runnable {
+        override fun run() {
+            if (peekHold == 0L) return
+            val el = SystemClock.elapsedRealtime() - peekHold
+            // canales sin imagen (solo sonido): listos y 1,5 s sin primera imagen
+            val gone = findViewById<View>(R.id.videoMsg).visibility == View.VISIBLE || el > 15_000L || (el > 1500L && player?.playbackState == Player.STATE_READY && player?.videoFormat == null)
+            if (gone) fsPeekDone() else ui.postDelayed(this, 400)
+        }
+    }
+    private fun fsPeekDone() {
+        if (peekHold == 0L) return
+        peekHold = 0L; ui.removeCallbacks(peekWatch)
+        val peek = findViewById<View>(R.id.fsPeek)
+        peek.animate().cancel()
+        peek.animate().alpha(0f).setDuration(250).withLayer().withEndAction { if (peekHold == 0L && !fsBusy) { peek.visibility = View.GONE; peek.alpha = 1f; fsTarget = null } }.start()
+    }
+
+    // Al entrar a pantalla completa: los controles un momento y, las 2 primeras veces, la pista de cómo usarla
+    private fun fsEnter(on: Boolean) {
+        findViewById<View>(R.id.fsTouch).visibility = if (on) View.VISIBLE else View.GONE
+        for (id in intArrayOf(R.id.back, R.id.smallInfo, R.id.smallScrim, R.id.full)) findViewById<View>(id).visibility = if (on) View.GONE else View.VISIBLE
+        val hint = findViewById<View>(R.id.fsHint)
+        if (on) {
+            fsShow(true, anim = false)
+            val seen = prefs.getInt("fsHint", 0)
+            if (seen < 2) {
+                prefs.edit().putInt("fsHint", seen + 1).apply()
+                hint.postDelayed({ if (isFull) { hint.alpha = 0f; hint.visibility = View.VISIBLE; hint.animate().alpha(1f).setDuration(200).start()
+                    hint.postDelayed({ hint.animate().alpha(0f).setDuration(300).withEndAction { hint.visibility = View.GONE }.start() }, 3000) } }, FS_HIDE_MS + 300)
+            }
+        } else {
+            fsShow(false, anim = false)
+            hint.visibility = View.GONE
+            layerX(0f)
+            peekHold = 0L; ui.removeCallbacks(peekWatch); fsBusy = false
+            findViewById<View>(R.id.fsPeek).apply { animate().cancel(); visibility = View.GONE }
+            fsTarget = null
+        }
+    }
+
     private var stoppedAt = 0L
     private var simStartedAt = 0L
     private var waitingNet = false
@@ -599,6 +835,7 @@ class PhoneLiveActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val FS_HIDE_MS = 4000L
         private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"
     }
 }

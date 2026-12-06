@@ -116,13 +116,22 @@ class HomeAdapter(
 
     fun submit(list: List<RowModel>) { rows = list; notifyDataSetChanged() }
 
-    // ---------- Portada: un título destacado por página, se desliza con el dedo y avanza sola cada 8 s ----------
+    // ---------- Portada (06-12, demo «B · Tarjetas que se asoman» elegida por el usuario) ----------
+    // El póster del centro grande y los vecinos asomándose a los lados (más chicos y apagados), la luz de fondo con los
+    // colores del póster del centro, y debajo SU logo, datos y botones. Se desliza con el dedo y avanza sola cada 8 s.
+    // Consumo: 0 peticiones a la API (los datos de la ficha solo si ya están en memoria; el logo es una imagen de Cinemeta).
     inner class HeroVH(v: View) : RecyclerView.ViewHolder(v) {
         val pager: RecyclerView = v.findViewById(R.id.heroPager)
         val dots: LinearLayout = v.findViewById(R.id.heroDots)
+        private val ambient: ImageView = v.findViewById(R.id.heroAmbient)
+        private val info: View = v.findViewById(R.id.heroInfo)
+        private val logo: ImageView = v.findViewById(R.id.heroLogo)
+        private val name: TextView = v.findViewById(R.id.heroName)
+        private val meta: TextView = v.findViewById(R.id.heroMeta)
         private val ui = Handler(Looper.getMainLooper())
+        private val snap = PagerSnapHelper()
         private var count = 0
-        private var page = 0
+        private var page = -1
         private val next = object : Runnable {
             override fun run() {
                 if (count > 1) { pager.smoothScrollToPosition((page + 1) % count); ui.postDelayed(this, HERO_EVERY_MS) }
@@ -130,29 +139,78 @@ class HomeAdapter(
         }
 
         init {
-            pager.layoutManager = LinearLayoutManager(v.context, LinearLayoutManager.HORIZONTAL, false)
-            PagerSnapHelper().attachToRecyclerView(pager)
+            val ctx = v.context
+            pager.layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
+            snap.attachToRecyclerView(pager)
             pager.isNestedScrollingEnabled = false
+            // Relleno a los lados: la tarjeta del centro queda centrada y se asoman las de al lado
+            val side = (ctx.resources.displayMetrics.widthPixels - heroCardW(ctx)) / 2 - ctx.dp(HERO_GAP_DP)
+            pager.setPadding(side, ctx.dp(6), side, ctx.dp(14))
             pager.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) { shape() }
                 override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
                     if (state == RecyclerView.SCROLL_STATE_DRAGGING) { ui.removeCallbacks(next); return } // con el dedo encima no avanza sola
                     if (state != RecyclerView.SCROLL_STATE_IDLE) return
-                    val p = (rv.layoutManager as LinearLayoutManager).findFirstCompletelyVisibleItemPosition()
-                    if (p >= 0) { page = p; paintDots() }
+                    val p = snap.findSnapView(rv.layoutManager)?.let { rv.getChildAdapterPosition(it) } ?: -1
+                    if (p >= 0) show(p)
                     start(); prepSoon()
                 }
             })
+            pager.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> shape() }
+            info.findViewById<View>(R.id.heroPlay).setOnClickListener { heroes.getOrNull(page)?.let(onHeroPlay) }
+            info.findViewById<View>(R.id.heroMore).setOnClickListener { heroes.getOrNull(page)?.let(onHeroInfo) }
         }
 
         fun bind(heroes: List<Card>) {
-            count = heroes.size; page = 0; this.heroes = heroes; prepSoon()
-            pager.adapter = HeroPagesAdapter(heroes, onHeroPlay, onHeroInfo)
+            count = heroes.size; this.heroes = heroes; page = -1
+            pager.adapter = HeroPagesAdapter(heroes) { pos, c -> if (pos == page) onHeroInfo(c) else pager.smoothScrollToPosition(pos) }
             dots.removeAllViews()
             if (count > 1) repeat(count) {
-                dots.addView(View(dots.context).apply { setBackgroundResource(R.drawable.pm_dot) },
-                    LinearLayout.LayoutParams(dots.context.dp(8), dots.context.dp(8)).apply { marginStart = dots.context.dp(4); marginEnd = dots.context.dp(4) })
+                dots.addView(View(dots.context).apply { setBackgroundResource(R.drawable.pm_hero_dot) },
+                    LinearLayout.LayoutParams(dots.context.dp(6), dots.context.dp(6)).apply { marginStart = dots.context.dp(3); marginEnd = dots.context.dp(3) })
             }
-            paintDots(); start()
+            show(0, animate = false); prepSoon(); start()
+        }
+
+        // Vecinos más chicos y apagados según qué tan lejos están del centro (se calcula en cada cuadro del deslizamiento)
+        private fun shape() {
+            val mid = pager.width / 2f
+            if (mid <= 0f) return
+            val span = heroCardW(pager.context) + pager.context.dp(HERO_GAP_DP * 2).toFloat()
+            for (i in 0 until pager.childCount) {
+                val c = pager.getChildAt(i)
+                val f = (kotlin.math.abs((c.left + c.right) / 2f - mid) / span).coerceIn(0f, 1f)
+                val sc = 1f - 0.14f * f
+                c.scaleX = sc; c.scaleY = sc; c.alpha = 1f - 0.45f * f
+            }
+        }
+
+        // Datos del título del centro: logo (o el nombre mientras no hay), «2023 · +12 · Serie · [IMDb] 7.1», puntitos y luz
+        private fun show(p: Int, animate: Boolean = true) {
+            if (p == page) return
+            page = p
+            val c = heroes.getOrNull(p) ?: return
+            val ctx = pager.context
+            for (i in 0 until dots.childCount) dots.getChildAt(i).apply {
+                alpha = if (i == p) 1f else 0.35f
+                layoutParams = layoutParams.apply { width = ctx.dp(if (i == p) 22 else 6) }
+            }
+            if (c.image != null) Glide.with(ambient).load(c.image).override(24, 36).centerCrop()
+                .transition(DrawableTransitionOptions.withCrossFade(350)).into(ambient)
+            else Glide.with(ambient).clear(ambient)
+            val d = dev.tvchile.app.tv.Api.detailsCached(c.type, c.id)
+            val m = android.text.SpannableStringBuilder()
+            fun add(t: CharSequence) { if (m.isNotEmpty()) m.append("  ·  "); m.append(t) }
+            (d?.year ?: c.year)?.let { add(it.toString()) }
+            d?.age?.let { add(it) }
+            add(CatalogUi.kind(c.type))
+            CatalogUi.imdb(d?.rating)?.let { add(it) }
+            meta.text = m
+            name.text = c.title
+            val urls = listOfNotNull(d?.logo, CatalogUi.logoOf(c.id))
+            logo.visibility = View.GONE; name.visibility = View.VISIBLE
+            CatalogUi.titleArt(logo, name, urls, dark = d?.logoDark == true) { page == p }
+            if (animate) { info.alpha = 0f; info.animate().alpha(1f).setDuration(220).start() }
         }
 
         // Destacado que queda 3 s en pantalla: se deja listo su enlace (1.9.175, pedido del usuario), para que
@@ -161,7 +219,6 @@ class HomeAdapter(
         private val prep = Runnable { heroes.getOrNull(page)?.let { onHeroShown(it) } }
         private fun prepSoon() { ui.removeCallbacks(prep); ui.postDelayed(prep, 3000) }
 
-        private fun paintDots() { for (i in 0 until dots.childCount) dots.getChildAt(i).alpha = if (i == page) 1f else 0.35f }
         fun start() { ui.removeCallbacks(next); if (count > 1) ui.postDelayed(next, HERO_EVERY_MS) }
         fun stop() { ui.removeCallbacks(next); ui.removeCallbacks(prep) }
     }
@@ -199,43 +256,41 @@ class HomeAdapter(
 
     override fun getItemCount() = rows.size
 
-    companion object { const val HERO_EVERY_MS = 8000L }
+    companion object {
+        const val HERO_EVERY_MS = 8000L
+        const val HERO_GAP_DP = 8
+        /** Ancho del póster del centro: 58 % del ancho de la pantalla (tope 300 dp en tablets o apaisado) */
+        fun heroCardW(ctx: Context) = minOf((ctx.resources.displayMetrics.widthPixels * 0.58f).toInt(), ctx.dp(300))
+    }
 }
 
-// Páginas de la portada del celular: el póster grande del título en una tarjeta redondeada, con su luz de fondo
-// (el mismo póster muy achicado y estirado: queda como un desenfoque suave, sin gastar nada) y los botones.
-class HeroPagesAdapter(private val heroes: List<Card>, private val onPlay: (Card) -> Unit, private val onInfo: (Card) -> Unit) : RecyclerView.Adapter<HeroPagesAdapter.VH>() {
+// Tarjetas de la portada del celular: solo el póster grande (los botones van debajo, del título del centro).
+// Tocar la del centro abre la ficha; tocar una de las que se asoman la trae al centro.
+class HeroPagesAdapter(private val heroes: List<Card>, private val onTap: (Int, Card) -> Unit) : RecyclerView.Adapter<HeroPagesAdapter.VH>() {
     inner class VH(v: View) : RecyclerView.ViewHolder(v) {
-        val ambient: ImageView = v.findViewById(R.id.heroAmbient); val card: View = v.findViewById(R.id.heroCard)
-        val art: ImageView = v.findViewById(R.id.heroArt); val name: TextView = v.findViewById(R.id.heroName)
-        val kind: TextView = v.findViewById(R.id.heroKind)
-        val play: View = v.findViewById(R.id.heroPlay); val more: View = v.findViewById(R.id.heroMore)
+        val art: ImageView = v.findViewById(R.id.heroArt); val title: TextView = v.findViewById(R.id.heroTitle)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
-        val v = LayoutInflater.from(parent.context).inflate(R.layout.item_hero_page, parent, false)
-        val vh = VH(v)
-        vh.card.clipToOutline = true // el del XML solo vale desde Android 12
-        // La tarjeta: casi todo el ancho en un celular (tope 360 dp en tablets o apaisado), póster 2:3
         val ctx = parent.context
-        val w = minOf(ctx.resources.displayMetrics.widthPixels - ctx.dp(56), ctx.dp(360))
-        vh.card.layoutParams = vh.card.layoutParams.apply { width = w; height = w * 3 / 2 }
+        val v = LayoutInflater.from(ctx).inflate(R.layout.item_hero_page, parent, false)
+        v.clipToOutline = true // el del XML solo vale desde Android 12
+        val w = HomeAdapter.heroCardW(ctx); val gap = ctx.dp(HomeAdapter.HERO_GAP_DP)
+        v.layoutParams = RecyclerView.LayoutParams(w, w * 3 / 2).apply { marginStart = gap; marginEnd = gap }
+        val vh = VH(v)
+        v.setOnClickListener { val p = vh.bindingAdapterPosition; if (p >= 0) onTap(p, heroes[p]) }
         return vh
     }
 
     override fun onBindViewHolder(h: VH, position: Int) {
         val c = heroes[position]
-        h.name.text = c.title
-        h.kind.text = listOfNotNull(CatalogUi.kind(c.type), c.year?.toString()).joinToString("  ·  ")
+        h.title.text = c.title
+        h.itemView.contentDescription = c.title
         if (c.image != null) {
             Glide.with(h.art).load(CatalogUi.bigPoster(c.image)).centerCrop()
                 .thumbnail(Glide.with(h.art).load(c.image).centerCrop()) // mientras llega el grande, el chico que ya está en caché
                 .transition(DrawableTransitionOptions.withCrossFade(200)).into(h.art)
-            Glide.with(h.ambient).load(c.image).override(24, 36).centerCrop().into(h.ambient)
-        } else { Glide.with(h.art).clear(h.art); Glide.with(h.ambient).clear(h.ambient) }
-        h.play.setOnClickListener { onPlay(c) }
-        h.more.setOnClickListener { onInfo(c) }
-        h.card.setOnClickListener { onInfo(c) }
+        } else Glide.with(h.art).clear(h.art)
     }
 
     override fun getItemCount() = heroes.size

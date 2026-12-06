@@ -505,6 +505,22 @@ class CapturasTest {
     @Test fun tvAngostoFichaSerie() { guardar(abrir(DetailActivity::class.java, ficha("series", "tt0903747")), "tvmovil-ficha-serie") }
 
     // ---------- Celular ----------
+    // En vivo del celular a pantalla completa (06-12, demo «A» elegida por el usuario): controles a la vista y deslizando
+    @Config(sdk = [35], qualifiers = "w891dp-h411dp-land-xxhdpi")
+    @Test fun celEnVivoPantallaCompleta() {
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("fsHint", 2).commit()
+        val a = abrir(dev.tvchile.app.phone.PhoneLiveActivity::class.java, seg = 1)
+        // Los controles se esconden solos a los 4 s (aquí el tiempo corre más rápido): se muestran de nuevo, como un toque
+        a.javaClass.getDeclaredMethod("fsShow", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true, false)
+        esperar(1)
+        guardar(a, "cel-envivo-completa")
+        val m = a.javaClass.getDeclaredMethod("fsDrag", Float::class.javaPrimitiveType).apply { isAccessible = true }
+        a.javaClass.getDeclaredMethod("fsShow", Boolean::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, false, false)
+        m.invoke(a, -0.42f * a.findViewById<android.view.View>(dev.tvchile.app.R.id.liveVideo).width)
+        esperar(2)
+        guardar(a, "cel-envivo-deslizando")
+    }
+
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celInicio() { guardar(abrir(MainActivity::class.java), "cel-inicio") }
 
