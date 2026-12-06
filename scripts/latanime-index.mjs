@@ -122,7 +122,7 @@ export function namesOf(name, alt) {
  * Une las páginas con IMDb. pages: { slug: [nombre, alternativo, capítulos] }. manami: data de anime-offline-database.
  * fribb: anime-list-full.json. Devuelve { shards, links, skipped }.
  */
-export function buildIndex(pages, manami, fribb) {
+export function buildIndex(pages, manami, fribb, opts = {}) {
   // MyAnimeList → datos de manami (tipo, capítulos, año) y nombre normalizado → MyAnimeList
   const byName = new Map();
   const malInfo = new Map();
@@ -158,8 +158,9 @@ export function buildIndex(pages, manami, fribb) {
   let links = 0;
   const skipped = { lang: 0, noMatch: 0, ambiguous: 0, season: 0 };
   for (const [slug, [name, alt, eps]] of Object.entries(pages)) {
-    const lang = langOf(name) || langOf(alt);
-    if (lang !== 'lat') { skipped.lang++; continue; }
+    // opts.langFor (anime-sitios-index.mjs): el idioma lo dice el sitio, no el nombre (null = no entra)
+    const lang = opts.langFor ? opts.langFor(slug, name, alt) : langOf(name) || langOf(alt);
+    if (opts.langFor ? !lang : lang !== 'lat') { skipped.lang++; continue; }
     const { names, season, year } = namesOf(name, alt);
     const movieHint = /pel[ií]cula|movie|the movie|gekijouban/i.test(`${name} ${alt}`) && eps <= 1;
     // Candidatos: los animes (con IMDb) cuyo nombre coincide entero con alguno de los nombres de la página
@@ -206,6 +207,8 @@ export function buildIndex(pages, manami, fribb) {
           continue;
         }
         s = season;
+        // «2nd Season Part 2»: si el anime que calzó es de esa temporada y trae desfase, se usa (06-12)
+        if (matched.length === 1 && matched[0].season === season) offset = matched[0].offset;
       } else if (matched.length === 1) {
         s = matched[0].season;
         offset = matched[0].offset;
@@ -224,7 +227,7 @@ export function buildIndex(pages, manami, fribb) {
     const k = imdb.slice(-2);
     const list = ((shards[k] ||= {})[imdb] ||= []);
     // Una sola página por temporada (la primera que llegó: el directorio va de lo más nuevo a lo más viejo)
-    if (list.some((x) => x[1] === slug || (x[4] === entry[4] && x[0] === entry[0] && x[2] === entry[2]))) continue;
+    if (list.some((x) => x[1] === slug || (x[4] === entry[4] && x[0] === entry[0] && x[2] === entry[2] && x[5] === entry[5]))) continue;
     list.push(entry);
     links++;
   }
