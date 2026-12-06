@@ -11,6 +11,7 @@ import { tmdbGet } from './catalog.js';
 import { hosterItem, reportEmbeds } from './hosters.js';
 
 export const LAMOVIE_ID = 'lamovie';
+export const LAMOVIE_ONLINE_ID = 'lamovie.online';
 const DAY = 86400000;
 const POOL = { id: LAMOVIE_ID, name: 'LaMovie', available: true };
 const SRC = { id: LAMOVIE_ID, available: true, limit() {}, recovered() {} };
@@ -123,7 +124,10 @@ export async function lamovieCandidate(c, type, id, { lm, hs, priority, onlinePr
   const found = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), 800))]);
   if (found?.none) return []; // la API ya vio que LaMovie no lo tiene: el teléfono no pregunta
   // En línea (Vimeos), solo para la app que sabe abrirlo (hs=1)
-  const online = hs ? (found?.vimeos || []).map((code) => hosterItem('vimeos', code, onlinePriority ?? priority, 'LaMovie en línea')).filter(Boolean) : [];
+  // Con su propio id (06-12, el usuario: «no aparece como fuente», modo prueba): con el de Vimeos guardado se juntaba
+  // con el mismo video guardado de videoapi.la y en la lista de fuentes LaMovie no salía
+  const online = hs ? (found?.vimeos || []).map((code) => hosterItem('vimeos', code, onlinePriority ?? priority, 'LaMovie'))
+    .filter(Boolean).map((it) => ({ ...it, pool: { ...it.pool, id: LAMOVIE_ONLINE_ID }, accountId: LAMOVIE_ONLINE_ID, src: { ...it.src, id: LAMOVIE_ONLINE_ID } })) : [];
   // Japonés con subtítulos: al final de todo (streams.js mueve los `subbed` al final) y la app llama a su audio
   // «Japonés (idioma original)» por el nombre de la fuente. Nunca le gana a una opción en latino
   if (hs) for (const code of found?.jasub || []) {
