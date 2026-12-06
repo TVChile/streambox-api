@@ -1225,62 +1225,9 @@ class PlayerActivity : ComponentActivity() {
         return null
     }
 
-    // ---------- videoapi.la: el servidor más rápido, sin hacer esperar (1.9.193, pedido del usuario: «videoapi.la anda
-    // pegado… que no se espere tanto en reproducir») ----------
-    // La película parte al tiro con el servidor que tocó. Mientras se ve, de fondo y una vez por título, se piden otros
-    // servidores a su página (4 a la vez) y se mide cuánto tarda cada uno en bajar el primer trozo de video (512 KB).
-    // A la PRIMERA trabada se salta al más rápido medido, en el mismo minuto (antes: tras 2 trabadas, a uno al azar).
-    // Consumo: 4 pedidos a su página + 1 trozo por servidor, una vez por título; 0 a la API.
-    private val vaAlts = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Long>>() // (dirección, bytes/s), el más rápido primero
-    @Volatile private var vaScouted: String? = null
-
-    private fun scoutVideoapi(l: Link) {
-        val player = l.player ?: return
-        if (vaScouted == player) return
-        vaScouted = player
-        vaAlts.clear()
-        val current = runCatching { URL(l.url).host }.getOrNull()
-        Thread {
-            val urls = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
-            // 06-12: el m3u8 ya no viene en el GET; se saca con GET→POST (Videoapi.extract). Cada intento puede dar
-            // un servidor distinto, así que 4 en paralelo juntan varios para medir el más rápido.
-            (1..4).map { Thread { runCatching {
-                Videoapi.extract(player)?.let { u ->
-                    val h = URL(u).host
-                    if (!h.equals(current, true) && !h.equals("p3.vimeos.zip", true) && urls.none { URL(it).host == h }) urls.add(u)
-                }
-            } }.also { it.start() } }.forEach { it.join(12000) }
-            val measured = java.util.Collections.synchronizedList(ArrayList<Pair<String, Long>>())
-            urls.toList().map { u -> Thread { vaSpeed(u)?.let { measured.add(u to it) } }.also { it.start() } }.forEach { it.join(12000) }
-            if (vaScouted == player) { vaAlts.clear(); vaAlts.addAll(measured.sortedByDescending { it.second }) }
-        }.apply { priority = Thread.MIN_PRIORITY }.start()
-    }
-
-    /** Velocidad de un servidor de videoapi.la (bytes/s) bajando 512 KB de su primer trozo, o null si no sirve. */
-    private fun vaSpeed(url: String): Long? = runCatching {
-        fun text(u: String) = (URL(u).openConnection() as HttpURLConnection).run {
-            connectTimeout = 5000; readTimeout = 6000; setRequestProperty("User-Agent", DESKTOP_UA)
-            if (responseCode != 200) null else inputStream.bufferedReader().use { it.readText() }
-        }
-        var u = url
-        var list = text(u) ?: return null
-        if (list.contains("#EXT-X-STREAM-INF")) {
-            val v = list.lines().firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim() ?: return null
-            u = URL(URL(u), v).toString(); list = text(u) ?: return null
-        }
-        val seg = list.lines().firstOrNull { it.isNotBlank() && !it.startsWith("#") }?.trim() ?: return null
-        val c = URL(URL(u), seg).openConnection() as HttpURLConnection
-        c.connectTimeout = 5000; c.readTimeout = 6000
-        // 1.9.252: sin «Range» (se leen 512 KB y se corta): hay servidores cuya caché guarda la primera respuesta sin mirar el
-        // rango y después entregan esa parte para todo (ParallelHttpDataSource.RangeIgnored)
-        c.setRequestProperty("User-Agent", DESKTOP_UA)
-        val t0 = SystemClock.elapsedRealtime()
-        if (c.responseCode !in 200..299) return null
-        var n = 0L
-        try { c.inputStream.use { inp -> val buf = ByteArray(32 * 1024); while (n < 524288) { val r = inp.read(buf); if (r < 0) break; n += r } } } finally { c.disconnect() }
-        val ms = (SystemClock.elapsedRealtime() - t0).coerceAtLeast(1)
-        if (n < 64 * 1024) null else n * 1000 / ms
-    }.getOrNull()
+    // 06-12 (2.º cambio de Vimeos): ya no se miden otros servidores de videoapi.la (scoutVideoapi, 1.9.193) ni se salta
+    // a otro cuando se muere (videoapiOtherServer): ahora cada video vive en UN servidor fijo (comprobado: 3 intentos,
+    // siempre el mismo; el mismo video en otro servidor da 403). Solo pedían credenciales de más.
 
     private fun extractVideoapi(playerUrl: String): String? = runCatching { Videoapi.extract(playerUrl) }.getOrNull()
 
@@ -1303,7 +1250,6 @@ class PlayerActivity : ComponentActivity() {
         startNeedMs = if (l.hls && l.player != null) 3_000 else if (l.torrent != null) 2_500 else 1_500
         if (!loaded) { fillBase = maxOf(fillBase, 0.35f); setFill(fillBase) }
         if (tLinkMs < 0) tLinkMs = TimingReport.since(tOpen)
-        if (l.player != null) scoutVideoapi(l) // 1.9.193: mide sus otros servidores mientras se ve (sin hacer esperar)
         source = pendingSource
         pendingSource = null
         sourceId = pendingSourceId
@@ -1793,7 +1739,7 @@ class PlayerActivity : ComponentActivity() {
             // 1.9.250: lenta no es muerta. Si siguen llegando trozos, se espera (el búfer se va juntando); solo si en 30 s
             // no llegó NADA la fuente está muerta y, como última opción, se cambia
             if (SystemClock.elapsedRealtime() - lastLoadAt < DEAD_SOURCE_MS) { ui.postDelayed(this, 10_000); return }
-            if (l.player != null) videoapiOtherServer(l) else switchToReadyAlt(p)
+            switchToReadyAlt(p) // videoapi.la incluida: su servidor es fijo por video (06-12)
         }
     }
 
@@ -1859,41 +1805,6 @@ class PlayerActivity : ComponentActivity() {
         // fuente ni de servidor (eso recargaba el video y casi nunca era mejor). Con 2 trabadas seguidas se baja la calidad
         // si el video trae varias (stallFix); cambiar queda solo para una fuente MUERTA (deadCheck: 30 s sin llegar nada)
         stallFix(l)
-    }
-
-    // videoapi.la muerta (30 s sin llegar nada): el servidor más rápido ya medido o, si no hay, otro de sus servidores
-    private fun videoapiOtherServer(l: Link) {
-        if (!loaded || serverSwitches >= 3 || l.player == null) return
-        vaAlts.firstOrNull()?.let { (fast, _) ->
-            vaAlts.removeAt(0)
-            val p = player ?: return
-            serverSwitches++
-            if (p.currentPosition > 0) position = p.currentPosition
-            showStatus(dbg("Cambiando a un servidor más rápido…"))
-            play(Link(fast, true, emptyMap(), DESKTOP_UA, l.player))
-            return
-        }
-        serverSwitches++
-        val host = runCatching { URL(l.url).host }.getOrNull()
-        val vaPlayer = l.player ?: return
-        lifecycleScope.launch {
-            val other = withContext(Dispatchers.IO) {
-                var found: String? = null
-                repeat(5) {
-                    if (found != null) return@repeat
-                    // 06-12: el m3u8 se saca con GET→POST (Videoapi.extract); cada intento puede dar otro servidor
-                    val u = runCatching { Videoapi.extract(vaPlayer) }.getOrNull() ?: return@repeat
-                    val h = runCatching { URL(u).host }.getOrNull()
-                    if (h != null && h != host && !h.equals("p3.vimeos.zip", true)) found = u
-                }
-                found
-            }
-            val p = player
-            if (other == null || isFinishing || link !== l || p == null) return@launch
-            if (p.currentPosition > 0) position = p.currentPosition
-            showStatus(dbg("Cambiando de servidor…"))
-            play(Link(other, true, emptyMap(), DESKTOP_UA, l.player))
-        }
     }
 
     // Trabadas seguidas en cualquier fuente: con 2 trabadas en 90 s se baja la calidad (si el video trae varias), así el
