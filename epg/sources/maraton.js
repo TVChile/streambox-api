@@ -1,5 +1,6 @@
 // Fuente EPG: canales «maratón» 24/7 que muestran ARRIBA DEL VIDEO qué capítulo va (pedido del usuario 09-11):
-// Los Simpson y Futurama (de vaughnsoft.net) y, desde el 29-11, El Chavo del 8 (ver CHANNELS). El video dice, p. ej., «[92/360] 5x11 Homero detective
+// Los Simpson y Futurama (de vaughnsoft.net) y, desde el 29-11, El Chavo del 8 (ver CHANNELS; desde el 05-12 escribe
+// «EL.CHAVO.01x18.El.peluquero.y.el.bolero»: ver parseDotted y buildGridSe). El video dice, p. ej., «[92/360] 5x11 Homero detective
 // 00:16:58/00:21:56»: posición en la lista (que va EN ORDEN y sin pausas entre capítulos: comprobado el 09-11 con
 // dos lecturas, el 93 empezó justo cuando terminaba el 92), temporada x capítulo, nombre, cuánto lleva y cuánto dura.
 //
@@ -95,6 +96,31 @@ export function parsePlain(text, total = 999) {
   return { p, se: null, title: title.length >= 3 ? title : null, elapsed, dur };
 }
 
+// Formato nuevo del Chavo (desde el 05-12 en la tarde; visto el 06-12): el canal escribe el nombre del archivo,
+// «EL.CHAVO.01x18.El.peluquero.y.el.bolero 00:03:17/00:25:31» → { p: null, se: '1x18', title, elapsed, dur, bad }
+// (bad = signos raros en lo leído: entre lecturas del mismo capítulo gana la más limpia)
+export function parseDotted(text) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  const mt = /(\d{2})\s*:\s*(\d{2})\s*\/\s*\d{2}\s*:\s*(\d{2})\s*:\s*(\d{2})/.exec(t);
+  if (!mt) return null;
+  const head = t.slice(0, mt.index).replace(/[\d:\s]+$/, ''); // sin la hora del «00:03:17» que queda antes
+  const ms = /(\d{1,2})\s*[xX×]\s*(\d{1,3})(?!\d)/.exec(head);
+  if (!ms) return null;
+  const sn = Number(ms[1]); const en = Number(ms[2]);
+  const elapsed = Number(mt[1]) * 60 + Number(mt[2]);
+  const dur = Number(mt[3]) * 60 + Number(mt[4]);
+  if (!(sn >= 1 && sn <= 20 && en >= 1 && en <= 300) || !(dur >= 10 * 60 && dur <= 45 * 60) || !(elapsed >= 0 && elapsed <= dur)) return null;
+  const raw = head.slice(ms.index + ms[0].length);
+  const bad = (raw.match(/[^\p{L}\d. ]/gu) || []).length;
+  const words = raw.replace(/([a-záéíóúñ])[A-ZÁÉÍÓÚÑ]\s*$/u, '$1')
+    .replace(/[.'"“”‘’:;,_|¿?!¡~=<>{}\[\]()*+^`´]+/g, ' ').split(' ').filter(Boolean);
+  while (words.length && !/[A-Za-zÁÉÍÓÚÑáéíóúñ]{2}/.test(words[words.length - 1])) words.pop();
+  while (words.length && !/[A-Za-zÁÉÍÓÚÑáéíóúñ]{2}/.test(words[0])) words.shift();
+  let title = words.join(' ').trim();
+  if (title) title = title[0].toUpperCase() + title.slice(1);
+  return { p: null, se: `${sn}x${String(en).padStart(2, '0')}`, title: title.length >= 3 ? title : null, elapsed, dur, bad };
+}
+
 // Texto leído → { p, se, title, elapsed, dur } o null
 export function parseOverlay(text, total) {
   const t = String(text || '').replace(/\s+/g, ' ');
@@ -141,7 +167,7 @@ async function readChannel(ch) {
         try {
           await run('ffmpeg', ['-loglevel', 'error', '-y', '-i', frame, '-vf', vf, img], { timeout: 20_000 });
           const { stdout } = await run('tesseract', [img, 'stdout', '--psm', '6', '-l', 'spa'], { timeout: 30_000 });
-          const r = ch.plain ? parsePlain(stdout, ch.maxRead || ch.total) : parseOverlay(stdout, ch.total);
+          const r = ch.plain ? parseDotted(stdout) || parsePlain(stdout, ch.maxRead || ch.total) : parseOverlay(stdout, ch.total);
           if (r) reads.push({ ...r, start: at - r.elapsed * 1000 });
           else if (stdout.trim()) texts.push(stdout.replace(/\s+/g, ' ').trim().slice(0, 90));
         } catch { /* esa versión no se pudo leer */ }
@@ -154,16 +180,20 @@ async function readChannel(ch) {
     return null;
   }
   const mode = (arr) => { const n = new Map(); for (const x of arr) if (x != null) n.set(x, (n.get(x) || 0) + 1); return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null; };
-  const p = mode(reads.map((r) => r.p));
-  const same = reads.filter((r) => r.p === p);
+  // Se agrupa por posición o, en el formato nuevo del Chavo (sin posición), por temporada x capítulo
+  const key = (r) => (r.p != null ? `p${r.p}` : `s${r.se}`);
+  const k = mode(reads.map(key));
+  const same = reads.filter((r) => key(r) === k);
+  const p = same[0].p;
   const starts = same.map((r) => r.start).sort((a, b) => a - b);
   const start = starts[Math.floor(starts.length / 2)];
   const dur = mode(same.map((r) => r.dur));
   const se = mode(same.map((r) => r.se));
-  // El nombre: el que más se parece a los demás (los errores de lectura no se repiten igual)
-  const titles = same.map((r) => r.title).filter(Boolean);
-  const title = titles.map((t) => [t, titles.filter((u) => similar(t, u)).length]).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length)[0]?.[0] || null;
-  console.log(`[epg] Maratón ${ch.name}: [${p}/${ch.total}] ${se || '?'} ${title || '?'} (lecturas que calzan: ${same.length} de ${reads.length})`);
+  // El nombre: el que más se parece a los demás (los errores de lectura no se repiten igual) y, entre esos, el más limpio
+  const titled = same.filter((r) => r.title);
+  const title = titled.map((r) => [r.title, titled.filter((u) => similar(r.title, u.title)).length, r.bad || 0])
+    .sort((a, b) => b[1] - a[1] || a[2] - b[2] || b[0].length - a[0].length)[0]?.[0] || null;
+  console.log(`[epg] Maratón ${ch.name}: [${p ?? '-'}/${ch.total}] ${se || '?'} ${title || '?'} (lecturas que calzan: ${same.length} de ${reads.length})`);
   return { p, start, dur, se, title, at: Date.now() };
 }
 
@@ -453,6 +483,50 @@ export function buildGrid(ch, st, meta, now = Date.now()) {
   return grid;
 }
 
+// Chavo, formato nuevo (sin posición en la lista): se sigue por temporada x capítulo. Lo que el canal escribe se
+// aprende (nombre y duración de cada capítulo; cuántos capítulos tiene cada temporada, al ver pasar de una a otra) y
+// los capítulos todavía no leídos salen «El Chavo del 8 1x19». Descripción e imagen: del capítulo de TVMaze/TMDB con
+// el mismo nombre (si calza de verdad)
+const seParts = (se) => { const m = /(\d+)x(\d+)/.exec(se || ''); return m ? [Number(m[1]), Number(m[2])] : null; };
+const seOf = (a, b) => `${a}x${String(b).padStart(2, '0')}`;
+export function buildGridSe(ch, v2, eps, now = Date.now()) {
+  if (!v2?.anchor) return null;
+  if (now - v2.anchor.start > 3 * 86400000) return null;
+  const known = Object.values(v2.durs || {}).sort((a, b) => a - b);
+  const typical = known.length ? known[Math.floor(known.length / 2)] : 25 * 60;
+  const dur = (se) => (v2.durs?.[se] || typical) * 1000;
+  const next = (se) => { const [a, b] = seParts(se); return v2.ends?.[a] && b >= v2.ends[a] ? seOf(a + 1, 1) : seOf(a, b + 1); };
+  const info = (se) => {
+    const t = v2.titles?.[se];
+    if (!t) return {};
+    let best = null; let bs = 0;
+    for (const e of eps || []) { const v = e.t ? matchScore(t, e.t) : 0; if (v > bs) { bs = v; best = e; } }
+    return bs >= 0.85 ? { t, d: best.d, img: best.img } : { t };
+  };
+  let se = v2.anchor.se; let t = v2.anchor.start;
+  while (t + dur(se) <= now) { t += dur(se); se = next(se); }
+  const grid = {};
+  const end = now + HOURS * 3600000;
+  for (let n = 0; t < end && n < 200; n++) {
+    const s = local(t); const e = local(t + dur(se));
+    const m = info(se);
+    (grid[s.day] ||= []).push({ start: s.hm, stop: e.hm, title: m.t ? `${se} · ${m.t}` : `${ch.name} ${se}`, desc: m.d || null, image: m.img || null });
+    t += dur(se); se = next(se);
+  }
+  return grid;
+}
+
+// Al leer un capítulo de otra temporada: cuántos capítulos tenía la anterior (por el tiempo que pasó)
+export function learnSeasonEnd(v2, prev, cur) {
+  const a = seParts(prev?.se); const b = seParts(cur?.se);
+  if (!a || !b || b[0] !== a[0] + 1 || cur.start - prev.start > 2 * 86400000 || cur.start <= prev.start) return;
+  const known = Object.values(v2.durs || {}).sort((x, y) => x - y);
+  const typical = (known.length ? known[Math.floor(known.length / 2)] : 25 * 60) * 1000;
+  const n = Math.round((cur.start - prev.start) / typical); // capítulos que pasaron
+  const endsAt = n - b[1] + a[1];
+  if (endsAt >= a[1] && endsAt <= 300) (v2.ends ||= {})[a[0]] = endsAt;
+}
+
 // ---------- Estado aprendido (se publica con la web y se relee en la vuelta siguiente) ----------
 async function loadState() {
   const local = join(outDir, STATE_FILE);
@@ -473,7 +547,15 @@ export async function fetchSource() {
     if (tools) {
       try {
         const r = await readChannel(ch);
-        if (r) {
+        if (r && r.p == null && r.se && ch.plain) {
+          // Formato nuevo del Chavo: otra numeración (la vieja no sirve para esto)
+          const v2 = (st.v2 ||= { titles: {}, durs: {}, ends: {} });
+          const cur = { se: r.se, start: r.start, at: r.at };
+          learnSeasonEnd(v2, v2.anchor, cur);
+          v2.anchor = cur;
+          v2.durs[r.se] = r.dur;
+          if (r.title) v2.titles[r.se] = r.title;
+        } else if (r) {
           st.anchor = { p: r.p, start: r.start, at: r.at };
           st.durs[r.p] = r.dur;
           if (r.se) st.se[r.p] = r.se;
@@ -486,7 +568,9 @@ export async function fetchSource() {
     const tm = ch.tmdb ? await tmdbEpisodes(ch, cache) : ch.tvmaze ? await tvmazeEpisodes(ch, cache) : null;
     if (tm && tm !== cache?.list) ((state._tmdb ||= {})[ch.id] = { at: Date.now(), list: tm });
     const meta = ch.imdb || tm ? metaFor(ch, st, tm || await episodes(cfg, ch.imdb)) : {};
-    const grid = buildGrid(ch, st, meta);
+    // Chavo: si la lectura más nueva es del formato nuevo (temporada x capítulo), manda esa
+    const grid = ch.plain && st.v2?.anchor && (!st.anchor || st.v2.anchor.at > st.anchor.at)
+      ? buildGridSe(ch, st.v2, tm || []) : buildGrid(ch, st, meta);
     if (!grid) { console.error(`[epg] Maratón ${ch.name}: sin lectura reciente, sin guía`); continue; }
     out.push({ id: ch.id, name: ch.name, tz: TZ, source: id, grid, tvgId: [ch.id] });
   }
