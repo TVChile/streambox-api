@@ -131,21 +131,22 @@ class HomeAdapter(
         private val ui = Handler(Looper.getMainLooper())
         private val snap = PagerSnapHelper()
         private var count = 0
-        private var page = -1
+        private var page = -1 // título del centro (0..count-1)
+        private var raw = -1  // su lugar en el carrusel en bucle (06-12, pedido del usuario: siempre se asoman 3)
         private val next = object : Runnable {
             override fun run() {
-                if (count > 1) { pager.smoothScrollToPosition((page + 1) % count); ui.postDelayed(this, HERO_EVERY_MS) }
+                if (count > 1) { pager.smoothScrollToPosition(raw + 1); ui.postDelayed(this, HERO_EVERY_MS) }
             }
         }
 
         init {
             val ctx = v.context
+            (v as? HeroSwipeLayout)?.target = pager // deslizar en todo el encabezado mueve el carrusel
             pager.layoutManager = LinearLayoutManager(ctx, LinearLayoutManager.HORIZONTAL, false)
             snap.attachToRecyclerView(pager)
             pager.isNestedScrollingEnabled = false
             // Relleno a los lados: la tarjeta del centro queda centrada y se asoman las de al lado
-            val side = (ctx.resources.displayMetrics.widthPixels - heroCardW(ctx)) / 2 - ctx.dp(HERO_GAP_DP)
-            pager.setPadding(side, ctx.dp(6), side, ctx.dp(14))
+            fit()
             pager.addOnScrollListener(object : RecyclerView.OnScrollListener() {
                 override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) { shape() }
                 override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
@@ -156,20 +157,41 @@ class HomeAdapter(
                     start(); prepSoon()
                 }
             })
-            pager.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> shape() }
+            // Al girar el celular (06-12, el usuario: «al voltear en horizontal y después a vertical las carátulas colapsan»):
+            // la pantalla no se rearma (configChanges), así que con otro ancho se recalculan el relleno y el tamaño de las
+            // tarjetas y se vuelve a centrar la del medio
+            pager.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or, _ ->
+                if (r - l != or - ol && or - ol > 0) pager.post { fit(); pager.adapter?.notifyDataSetChanged(); recenter() }
+                shape()
+            }
             info.findViewById<View>(R.id.heroPlay).setOnClickListener { heroes.getOrNull(page)?.let(onHeroPlay) }
             info.findViewById<View>(R.id.heroMore).setOnClickListener { heroes.getOrNull(page)?.let(onHeroInfo) }
         }
 
         fun bind(heroes: List<Card>) {
-            count = heroes.size; this.heroes = heroes; page = -1
-            pager.adapter = HeroPagesAdapter(heroes) { pos, c -> if (pos == page) onHeroInfo(c) else pager.smoothScrollToPosition(pos) }
+            count = heroes.size; this.heroes = heroes; page = -1; raw = -1
+            pager.adapter = HeroPagesAdapter(heroes) { pos, c -> if (pos == raw) onHeroInfo(c) else pager.smoothScrollToPosition(pos) }
             dots.removeAllViews()
             if (count > 1) repeat(count) {
                 dots.addView(View(dots.context).apply { setBackgroundResource(R.drawable.pm_hero_dot) },
                     LinearLayout.LayoutParams(dots.context.dp(6), dots.context.dp(6)).apply { marginStart = dots.context.dp(3); marginEnd = dots.context.dp(3) })
             }
-            show(0, animate = false); prepSoon(); start()
+            // En bucle: se parte en el medio de una lista muy larga (al primer título), así hay vecinos a los dos lados
+            val first = HeroPagesAdapter.startOf(count)
+            (pager.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(first, 0)
+            show(first, animate = false); prepSoon(); start()
+        }
+
+        private fun fit() {
+            val ctx = pager.context
+            val side = (ctx.resources.displayMetrics.widthPixels - heroCardW(ctx)) / 2 - ctx.dp(HERO_GAP_DP)
+            pager.setPadding(side, ctx.dp(6), side, ctx.dp(14))
+        }
+
+        private fun recenter() {
+            val p = raw.takeIf { it >= 0 } ?: HeroPagesAdapter.startOf(count)
+            (pager.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(p, 0)
+            pager.post { shape() }
         }
 
         // Vecinos más chicos y apagados según qué tan lejos están del centro (se calcula en cada cuadro del deslizamiento)
@@ -186,8 +208,10 @@ class HomeAdapter(
         }
 
         // Datos del título del centro: logo (o el nombre mientras no hay), «2023 · +12 · Serie · [IMDb] 7.1», puntitos y luz
-        private fun show(p: Int, animate: Boolean = true) {
-            if (p == page) return
+        private fun show(r: Int, animate: Boolean = true) {
+            if (r == raw || count == 0) return
+            raw = r
+            val p = r % count
             page = p
             val c = heroes.getOrNull(p) ?: return
             val ctx = pager.context
@@ -267,6 +291,12 @@ class HomeAdapter(
 // Tarjetas de la portada del celular: solo el póster grande (los botones van debajo, del título del centro).
 // Tocar la del centro abre la ficha; tocar una de las que se asoman la trae al centro.
 class HeroPagesAdapter(private val heroes: List<Card>, private val onTap: (Int, Card) -> Unit) : RecyclerView.Adapter<HeroPagesAdapter.VH>() {
+    companion object {
+        // En bucle (06-12, pedido del usuario): con 2 o más títulos, una lista larguísima que repite los mismos; se
+        // parte en el medio, alineado al primero
+        private const val LOOP = 100_000
+        fun startOf(n: Int) = if (n > 1) LOOP / 2 - (LOOP / 2) % n else 0
+    }
     inner class VH(v: View) : RecyclerView.ViewHolder(v) {
         val art: ImageView = v.findViewById(R.id.heroArt); val title: TextView = v.findViewById(R.id.heroTitle)
     }
@@ -278,12 +308,15 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onTap: (Int, 
         val w = HomeAdapter.heroCardW(ctx); val gap = ctx.dp(HomeAdapter.HERO_GAP_DP)
         v.layoutParams = RecyclerView.LayoutParams(w, w * 3 / 2).apply { marginStart = gap; marginEnd = gap }
         val vh = VH(v)
-        v.setOnClickListener { val p = vh.bindingAdapterPosition; if (p >= 0) onTap(p, heroes[p]) }
+        v.setOnClickListener { val p = vh.bindingAdapterPosition; if (p >= 0) onTap(p, heroes[p % heroes.size]) }
         return vh
     }
 
     override fun onBindViewHolder(h: VH, position: Int) {
-        val c = heroes[position]
+        // El tamaño se vuelve a medir en cada uso: al girar el celular cambia el ancho de la pantalla
+        val w = HomeAdapter.heroCardW(h.itemView.context)
+        (h.itemView.layoutParams as? RecyclerView.LayoutParams)?.let { lp -> if (lp.width != w) { lp.width = w; lp.height = w * 3 / 2; h.itemView.layoutParams = lp } }
+        val c = heroes[position % heroes.size]
         h.title.text = c.title
         h.itemView.contentDescription = c.title
         if (c.image != null) {
@@ -293,5 +326,74 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onTap: (Int, 
         } else Glide.with(h.art).clear(h.art)
     }
 
-    override fun getItemCount() = heroes.size
+    override fun getItemCount() = if (heroes.size > 1) LOOP else heroes.size
+}
+
+// Encabezado del celular (06-12, pedido del usuario: «que el carrusel funcione en todo el header, no solo en las
+// carátulas»): un arrastre de lado en cualquier parte (logo, datos, botones, luz de fondo) se le pasa al carrusel, que
+// se mueve y se acomoda igual que si se arrastrara una carátula. Un toque sigue siendo un toque (botones)
+class HeroSwipeLayout @JvmOverloads constructor(ctx: Context, attrs: android.util.AttributeSet? = null) : android.widget.FrameLayout(ctx, attrs) {
+    var target: View? = null
+    private val slop = android.view.ViewConfiguration.get(ctx).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var down: android.view.MotionEvent? = null
+    private var dragging = false
+
+    private fun over(t: View, e: android.view.MotionEvent): Boolean {
+        val r = android.graphics.Rect(0, 0, t.width, t.height)
+        offsetDescendantRectToMyCoords(t, r)
+        return r.contains(e.x.toInt(), e.y.toInt())
+    }
+
+    private fun forward(e: android.view.MotionEvent) {
+        val t = target ?: return
+        val r = android.graphics.Rect(0, 0, t.width, t.height)
+        offsetDescendantRectToMyCoords(t, r)
+        val c = android.view.MotionEvent.obtain(e)
+        c.offsetLocation(-r.left.toFloat(), -r.top.toFloat())
+        t.dispatchTouchEvent(c)
+        c.recycle()
+    }
+
+    private fun begin(e: android.view.MotionEvent) {
+        downX = e.x; downY = e.y; dragging = false
+        down?.recycle(); down = android.view.MotionEvent.obtain(e)
+    }
+
+    // ¿Empezó un arrastre de lado? Entonces el carrusel recibe todo desde el toque inicial
+    private fun startDrag(e: android.view.MotionEvent): Boolean {
+        val dx = kotlin.math.abs(e.x - downX); val dy = kotlin.math.abs(e.y - downY)
+        if (dx <= slop || dx <= dy) return false
+        dragging = true
+        parent?.requestDisallowInterceptTouchEvent(true)
+        down?.let { forward(it) }
+        return true
+    }
+
+    override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean {
+        val t = target ?: return false
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { begin(e); if (over(t, e)) down = null.also { down?.recycle() } }
+            android.view.MotionEvent.ACTION_MOVE -> if (down != null && !dragging && startDrag(e)) { forward(e); return true }
+        }
+        return false
+    }
+
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (target == null) return super.onTouchEvent(e)
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> { begin(e); return true } // zona sin botones: se sigue el dedo
+            android.view.MotionEvent.ACTION_MOVE -> {
+                if (!dragging) { if (down == null || !startDrag(e)) return true }
+                forward(e)
+            }
+            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                if (dragging) forward(e)
+                dragging = false; down?.recycle(); down = null
+            }
+            else -> if (dragging) forward(e)
+        }
+        return true
+    }
 }

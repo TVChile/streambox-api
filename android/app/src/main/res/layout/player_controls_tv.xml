@@ -43,7 +43,7 @@
                 android:layout_height="70dp"
                 android:adjustViewBounds="true"
                 android:importantForAccessibility="no"
-                android:maxWidth="300dp"
+                android:maxWidth="240dp"
                 android:scaleType="fitStart"
                 android:visibility="gone" />
 

@@ -32,7 +32,7 @@ import java.net.URLEncoder
  */
 class SkipIntro(
     private val a: Activity,
-    root: ViewGroup,
+    private val root: ViewGroup,
     val tap: SkipPrint.Tap,
     private val api: String,
     private val key: String,
@@ -138,7 +138,16 @@ class SkipIntro(
 
     /** Los controles a la vista: el botón sube para no taparlos. */
     fun controlsShown(visible: Boolean) {
-        button.animate().translationY(if (visible) -dp(150).toFloat() else 0f).setDuration(150).start()
+        button.animate().translationY(if (visible) shownY() else 0f).setDuration(150).start()
+    }
+
+    // Con los controles a la vista: en el celular el botón queda a media altura, al lado de pausa y ±10 (06-12, pedido
+    // del usuario: «Omitir intro debe quedar centrada al estar el overlay»); en la TV sube sobre la fila de íconos
+    private fun shownY(): Float {
+        if (dev.tvchile.app.PlayerOptions.tvUi(a)) return -dp(150).toFloat()
+        val h = root.height.takeIf { it > 0 } ?: return -dp(150).toFloat()
+        val bh = button.height.takeIf { it > 0 } ?: dp(48)
+        return -(h / 2f - dp(40) - bh / 2f)
     }
 
     /** Quita el botón (otro capítulo o salir). */
@@ -226,7 +235,12 @@ class SkipIntro(
         }
     }
 
+    /** Con el panel de episodios abierto el botón no se muestra (06-12, pedido del usuario: no debe quedar encima). */
+    var suspended = false
+        set(v) { field = v; if (v) hide() }
+
     private fun updateButton(posMs: Long) {
+        if (suspended) { hide(); return }
         val intro = printIntro ?: dbIntro
         val (label, end) = when {
             intro != null && intro.e != null && posMs >= intro.s - 300 && posMs < intro.e - HIDE_BEFORE_END_MS -> "Omitir intro" to intro.e

@@ -239,12 +239,27 @@ class CapturasTest {
     }
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvReproductorControles() = capturaControles("tv-reproductor-controles", true)
+    // Celular en modo TV (pantalla baja y ancha): los controles se achican en proporción
+    @Config(sdk = [35], qualifiers = "w769dp-h346dp-land-xxhdpi")
+    @Test fun celTvReproductorControles() = capturaControles("celtv-reproductor-controles", true)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvReproductorEpisodios() = capturaControles("tv-reproductor-episodios", true) {
         it.findViewById<android.view.View>(dev.tvchile.app.R.id.epsButton).performClick()
     }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
     @Test fun celReproductorControles() = capturaControles("cel-reproductor-controles", false)
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
+    @Test fun celReproductorOmitirIntro() = capturaControles("cel-reproductor-omitir-intro", false) { omitirIntro(it) }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorOmitirIntro() = capturaControles("tv-reproductor-omitir-intro", true) { omitirIntro(it) }
+    // «Omitir intro» a la vista con los controles abiertos (en el celular, a media altura junto a pausa)
+    private fun omitirIntro(a: Activity) {
+        val root = a.findViewById<android.view.ViewGroup>(dev.tvchile.app.R.id.root)
+        val s = dev.tvchile.app.SkipIntro(a, root, dev.tvchile.app.SkipPrint.Tap(), "", "", "tt0903747", 1, 1) {}
+        s.button.text = "Omitir intro"; s.button.visibility = android.view.View.VISIBLE
+        esperar(1)
+        s.controlsShown(true)
+    }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
     @Test fun celReproductorBloqueado() = capturaControles("cel-reproductor-bloqueado", false) {
         it.findViewById<android.view.View>(dev.tvchile.app.R.id.lockButton).performClick()
@@ -577,6 +592,16 @@ class CapturasTest {
         m.invoke(a, -0.42f * a.findViewById<android.view.View>(dev.tvchile.app.R.id.liveVideo).width)
         esperar(2)
         guardar(a, "cel-envivo-deslizando")
+    }
+
+    // Guía en pantalla completa (06-12): el panel de canales a la derecha, sin salir de pantalla completa
+    @Config(sdk = [35], qualifiers = "w891dp-h411dp-land-xxhdpi")
+    @Test fun celEnVivoGuiaCompleta() {
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("fsHint", 2).commit()
+        val a = abrir(dev.tvchile.app.phone.PhoneLiveActivity::class.java, seg = 1)
+        a.javaClass.getDeclaredMethod("fsGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, true)
+        esperar(2)
+        guardar(a, "cel-envivo-guia-completa")
     }
 
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")

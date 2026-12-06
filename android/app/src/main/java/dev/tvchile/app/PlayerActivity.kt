@@ -397,6 +397,7 @@ class PlayerActivity : ComponentActivity() {
         episodes = req.optJSONArray("episodes")?.let { a ->
             (0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { e -> Ep(e.optInt(0), e.optInt(1), e.optString(2), e.optString(3), e.optString(4), e.optDouble(5, 0.0)) } }
         }.orEmpty()
+        loadAllEpisodes()
         // Android cerró la app mientras estaba en otra: se sigue donde quedó, con el mismo servidor
         savedInstanceState?.let {
             position = it.getLong("position", position)
@@ -436,6 +437,9 @@ class PlayerActivity : ComponentActivity() {
             layoutResource = if (tvUi) R.layout.player_controls_tv else R.layout.player_controls_phone
         }.inflate()
         controls = findViewById(R.id.controls)
+        if (tvUi) (controls.parent as View).addOnLayoutChangeListener { v, l, t, r, b, ol, ot, or, ob ->
+            if (r - l != or - ol || b - t != ob - ot) v.post { fitTvControls(r - l, b - t) }
+        }
         playPause = findViewById(R.id.playPause)
         seek = findViewById(R.id.seek)
         timeLeft = findViewById(R.id.remaining)
@@ -2735,6 +2739,7 @@ class PlayerActivity : ComponentActivity() {
                 controls.animate().alpha(1f).setDuration(150).withLayer().start()
                 playPause.requestFocus()
                 skipIntro?.controlsShown(true)
+                warmThumbs()
             }
             updateProgress()
             scheduleHide()
@@ -2927,20 +2932,134 @@ class PlayerActivity : ComponentActivity() {
     // ---------- Episodios sin salir del video (06-12, como Netflix) ----------
     // Lista de los capítulos que trae el play (desde el que suena): imagen, número, nombre y resumen. 0 peticiones
     // (las imágenes son las de la ficha)
+    // Controles de la TV en pantallas más bajas (06-12, el usuario con foto de un celular en modo TV: «se debe adaptar
+    // mejor a las pantallas»): el diseño es de 540 dp de alto (TvScale); en una pantalla más baja todo (logo, letras,
+    // barra, botones y márgenes) se achica en la misma proporción, como se ve en la TV, sin cortar nada
+    private fun fitTvControls(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        val hDp = h / resources.displayMetrics.density
+        val f = (hDp / 540f).coerceIn(0.5f, 1f)
+        val lp = controls.layoutParams
+        val want = if (f < 1f) (w / f).toInt() to (h / f).toInt() else -1 to -1
+        if (lp.width != want.first || lp.height != want.second) { lp.width = want.first; lp.height = want.second; controls.layoutParams = lp }
+        controls.pivotX = 0f; controls.pivotY = 0f
+        controls.scaleX = f; controls.scaleY = f
+    }
+
+    // Panel de episodios (06-12, pedidos del usuario: «no deben aparecer todos los episodios, sino por temporada con un
+    // selector de temporadas arriba», «debe cargar rápido las imágenes» y «Omitir intro no debe estar sobre el panel»).
+    // Los capítulos salen de la ficha de la serie ya guardada en el equipo (todas las temporadas, también los anteriores
+    // al actual; 0 peticiones a la API); si no está, de la lista que trajo el play. Las imágenes van en w300 (~15 KB en
+    // vez de ~80 KB) y las de la temporada actual se bajan de antemano al mostrar los controles.
+    private var allEps: List<Ep> = emptyList()
+    private var thumbsWarmed = -1
+    private var epsSeason = 0
+
+    private fun loadAllEpisodes() {
+        val id = SkipIntro.seriesId(req.optString("path")) ?: return
+        if (allEps.isNotEmpty()) return
+        lifecycleScope.launch {
+            val d = runCatching { dev.tvchile.app.tv.Api.detailsLocal("series", id) }.getOrNull() ?: return@launch
+            allEps = d.seasons.flatMap { s -> s.episodes.map { e ->
+                Ep(e.season, e.episode, e.title, e.overview.orEmpty(), e.thumbnail.orEmpty().replace("/t/p/w300/", "/t/p/w780/"), e.rating ?: 0.0)
+            } }.sortedWith(compareBy({ it.season }, { it.episode }))
+            updateNextButton()
+        }
+    }
+
+    // Lo que se muestra en el panel: la ficha completa si está; si no, lo que trajo el play
+    private fun panelEps(): List<Ep> = allEps.ifEmpty { episodes }
+
+    private fun thumbOf(ep: Ep): String =
+        ep.thumb.ifEmpty { req.optString("showBackdrop").ifEmpty { req.optString("backdrop") } }.replace("/t/p/w780/", "/t/p/w300/")
+
+    private fun thumbW() = (128 * resources.displayMetrics.density).toInt()
+    private fun thumbH() = (72 * resources.displayMetrics.density).toInt()
+
+    // Las imágenes de la temporada que se ve quedan bajadas (disco + memoria de Glide) antes de abrir el panel
+    private fun warmThumbs() {
+        val s = req.optInt("season")
+        if (thumbsWarmed == s || !req.has("season") || isFinishing || isDestroyed) return
+        val list = panelEps().filter { it.season == s }
+        if (list.size < 2) return
+        thumbsWarmed = s
+        for (ep in list) runCatching {
+            com.bumptech.glide.Glide.with(this).load(thumbOf(ep))
+                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).preload(thumbW(), thumbH())
+        }
+    }
+
     private fun openEpisodes() {
-        if (episodes.size < 2) return
+        val all = panelEps()
+        if (all.size < 2) return
         ui.removeCallbacks(hideControls)
+        skipIntro?.suspended = true
         val panelV = findViewById<View>(R.id.epsPanel)
-        val sheet = findViewById<View>(R.id.epsSheet)
-        val list = findViewById<LinearLayout>(R.id.epsList)
+        val sheet = findViewById<LinearLayout>(R.id.epsSheet)
         val dm = resources.displayMetrics
         sheet.layoutParams = (sheet.layoutParams as FrameLayout.LayoutParams).apply { width = (dm.widthPixels * (if (tvUi) 0.46f else 0.58f)).toInt() }
-        list.removeAllViews()
+        epsSeason = req.optInt("season")
+        findViewById<TextView>(R.id.epsTitle).text = "Episodios"
+        buildSeasonChips(sheet, all)
+        setControls(false)
+        panelV.visibility = View.VISIBLE
+        showSeasonEps(all, epsSeason, focusCurrent = true)
+    }
+
+    // Selector de temporadas: píldoras arriba (la elegida blanca con letra negra). Solo si hay más de una
+    private fun buildSeasonChips(sheet: LinearLayout, all: List<Ep>) {
+        fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+        sheet.findViewWithTag<View>("epsSeasons")?.let { sheet.removeView(it) }
+        val seasons = all.map { it.season }.distinct()
+        if (seasons.size < 2) return
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, dp(12)) }
+        val scroll = android.widget.HorizontalScrollView(this).apply { tag = "epsSeasons"; isHorizontalScrollBarEnabled = false; addView(row) }
+        for (s in seasons) {
+            row.addView(TextView(this).apply {
+                tag = s
+                text = if (s == 0) "Especiales" else "Temporada $s"
+                textSize = 15f; setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER
+                setPadding(dp(16), 0, dp(16), 0); isFocusable = true; isClickable = true
+                if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+                setOnClickListener { pickSeason(row, all, s) }
+            }, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(8) })
+        }
+        sheet.addView(scroll, 1, LinearLayout.LayoutParams(-1, -2))
+        paintChips(row)
+        scroll.post { row.findViewWithTag<View>(epsSeason)?.let { scroll.scrollTo((it.left - dp(40)).coerceAtLeast(0), 0) } }
+    }
+
+    private fun paintChips(row: LinearLayout) {
+        fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+        for (i in 0 until row.childCount) {
+            val c = row.getChildAt(i) as TextView
+            val on = c.tag == epsSeason
+            c.setTextColor(if (on) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
+            c.background = android.graphics.drawable.StateListDrawable().apply {
+                fun shape(fill: Int, stroke: Int = 0) = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(19).toFloat(); setColor(fill); if (stroke != 0) setStroke(dp(3), stroke)
+                }
+                addState(intArrayOf(android.R.attr.state_focused), shape(if (on) 0xFFFFFFFF.toInt() else 0xFF2A2F37.toInt(), 0xFF1E88E5.toInt()))
+                addState(intArrayOf(), shape(if (on) 0xFFFFFFFF.toInt() else 0xFF2A2F37.toInt()))
+            }
+        }
+    }
+
+    private fun pickSeason(row: LinearLayout, all: List<Ep>, s: Int) {
+        if (s == epsSeason) return
+        epsSeason = s
+        paintChips(row)
+        showSeasonEps(all, s, focusCurrent = false)
+    }
+
+    private fun showSeasonEps(all: List<Ep>, season: Int, focusCurrent: Boolean) {
+        val list = findViewById<LinearLayout>(R.id.epsList)
+        val dm = resources.displayMetrics
         fun dp(v: Int) = (v * dm.density).toInt()
+        list.removeAllViews()
         val curS = req.optInt("season"); val curE = req.optInt("episode")
-        findViewById<TextView>(R.id.epsTitle).text = "Temporada $curS"
         var current: View? = null
-        for (ep in episodes) {
+        for (ep in all.filter { it.season == season }) {
             val isCur = ep.season == curS && ep.episode == curE
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -2951,7 +3070,15 @@ class PlayerActivity : ComponentActivity() {
                     addState(intArrayOf(android.R.attr.state_pressed), shape(0xFF2A2F37.toInt()))
                     addState(intArrayOf(), shape(if (isCur) 0xFF2A2F37.toInt() else 0x00000000))
                 }
-                setOnClickListener { closeEpisodes(); if (!isCur) { autoEpisodes = 0; playEpisode(ep) } }
+                setOnClickListener {
+                    closeEpisodes()
+                    if (!isCur) {
+                        autoEpisodes = 0
+                        // Elegido de la ficha completa (también uno anterior): la lista de «siguiente» pasa a ser la ficha
+                        if (allEps.isNotEmpty()) episodes = allEps
+                        playEpisode(ep)
+                    }
+                }
             }
             val img = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF22262C.toInt())
@@ -2959,8 +3086,9 @@ class PlayerActivity : ComponentActivity() {
                     override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(6).toFloat()) }
                 }; clipToOutline = true
             }
-            val thumb = ep.thumb.ifEmpty { req.optString("showBackdrop").ifEmpty { req.optString("backdrop") } }
-            if (thumb.isNotEmpty()) com.bumptech.glide.Glide.with(this).load(thumb).override(dp(256), dp(144)).into(img)
+            val thumb = thumbOf(ep)
+            if (thumb.isNotEmpty()) com.bumptech.glide.Glide.with(this).load(thumb)
+                .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).override(thumbW(), thumbH()).into(img)
             row.addView(img, LinearLayout.LayoutParams(dp(128), dp(72)))
             val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
             texts.addView(TextView(this).apply {
@@ -2968,7 +3096,7 @@ class PlayerActivity : ComponentActivity() {
                 setTextColor(0xFFFFFFFF.toInt()); textSize = 16f; setTypeface(typeface, android.graphics.Typeface.BOLD); maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
             })
-            val sub = (if (ep.season != curS) "Temporada ${ep.season} · " else "") + (if (isCur) "Viendo ahora" else ep.overview)
+            val sub = if (isCur) "Viendo ahora" else ep.overview
             if (sub.isNotBlank()) texts.addView(TextView(this).apply {
                 text = sub; setTextColor(0xFFC2C6D0.toInt()); textSize = 14f; maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(3), 0, 0)
@@ -2977,13 +3105,14 @@ class PlayerActivity : ComponentActivity() {
             list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
             if (isCur) current = row
         }
-        setControls(false)
-        panelV.visibility = View.VISIBLE
-        (current ?: list.getChildAt(0))?.let { it.requestFocus(); it.post { (it.parent?.parent as? android.widget.ScrollView)?.smoothScrollTo(0, it.top - dp(8)) } }
+        val sv = list.parent as? android.widget.ScrollView
+        if (focusCurrent) (current ?: list.getChildAt(0))?.let { v -> v.requestFocus(); v.post { sv?.scrollTo(0, (v.top - dp(8)).coerceAtLeast(0)) } }
+        else sv?.scrollTo(0, 0)
     }
 
     private fun closeEpisodes() {
         findViewById<View>(R.id.epsPanel).visibility = View.GONE
+        skipIntro?.suspended = false
         setControls(true)
     }
 
@@ -3098,7 +3227,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun updateNextButton() {
         nextButton.visibility = if (nextEp() != null) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.epsButton).visibility = if (req.has("season") && episodes.size > 1) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.epsButton).visibility = if (req.has("season") && panelEps().size > 1) View.VISIBLE else View.GONE
     }
 
     private fun showNext(text: String) {
