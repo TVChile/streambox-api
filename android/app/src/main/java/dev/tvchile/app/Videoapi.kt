@@ -4,21 +4,36 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 // videoapi.la desde el teléfono, para la CARRERA (1.9.203, pedido del usuario 18-11: «tarda una barbaridad en reproducir
 // un título, sobre todo los de videoapi.la»). Antes videoapi.la iba sola y al final: primero se probaban las demás
 // fuentes y los torrents (hasta 50 s cada uno sin gente compartiendo) y recién ahí se pedía otra vez a la API. Ahora el
 // play trae sus datos en la carrera y el teléfono saca el m3u8 A LA VEZ que las demás (~1 s): si las de arriba fallan,
-// ya está listo. Sin cuenta ni límite. Por título: 1 pedido a su página de embed (si no vino el reproductor) + 1 a su
-// reproductor (hasta 4 si toca un servidor con el certificado vencido). 0 a la API.
+// ya está listo. Sin cuenta ni límite.
+//
+// 06-12 (el usuario: «Vimeos cambió su página y ahora pide un paso extra con una clave»): antes el reproductor de Vimeos
+// (vimeos.net/embed-<código>.html) traía el m3u8 escrito en el HTML; ahora la página es un FORMULARIO que se reenvía
+// por POST con un token de desafío (pg_challenge/pg_credential/pg_retry_ticket…) y la respuesta trae el m3u8. El POST
+// solo lo acepta con la cabecera `Origin: https://vimeos.net` (comprobado: con Origin basta; sin Origin, lo rechaza).
+// El enlace que sale queda atado a la IP que hizo el POST: por eso lo saca el teléfono (o la extensión, en la web),
+// desde la casa, y lo reproduce con la misma conexión. Ya no hay enlaces «libres/atados» (i=0.0/i=0.3): todos se sacan
+// con GET→POST. Por título: 1 pedido a su página de embed (si no vino el reproductor) + 1 GET + 1 POST a su reproductor.
 object Videoapi {
-    // Sus enlaces «atados» (i=0.3) solo responden al mismo agente con que se abrió el reproductor
+    // El agente de PC con que se abre el reproductor (el enlace se saca y se reproduce con el mismo)
     const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"
     private val PLAYER = Regex("^https://vimeos\\.net/embed-[\\w-]+\\.html")
     private val PLAYER_IN_EMBED = Regex("src=\"(https://vimeos\\.net/embed-[^\"]+)\"")
     private val M3U8 = Regex("https?://[^\\s\"']+\\.m3u8[^\\s\"']*")
     private const val PLAYER_REFERER = "https://videoapp.zip/"
+    private const val ORIGIN = "https://vimeos.net" // el POST del desafío solo se acepta con este Origin
     private const val TRIES = 4
+
+    // Formulario de desafío (06-12): <form action="…"> con <input type="hidden" name=".." value="..">
+    private val FORM_ACTION = Regex("<form[^>]*\\baction=\"([^\"]+)\"", RegexOption.IGNORE_CASE)
+    private val INPUT_TAG = Regex("<input\\b[^>]*>", RegexOption.IGNORE_CASE)
+    // Servidor de su CDN con el certificado vencido: si toca ese, se pide otro enlace
+    private val BAD_HOST = Regex("^p3\\.vimeos\\.zip$", RegexOption.IGNORE_CASE)
 
     class NotFound(msg: String) : Exception(msg)
     class Got(val url: String, val player: String)
@@ -43,13 +58,24 @@ object Videoapi {
         if (!PLAYER.containsMatchIn(player)) return null
         var last: String? = null
         repeat(TRIES) {
-            val (code, html) = get(player, PLAYER_REFERER)
-            if (code != 200) { if (code in 400..499) return last; throw IOException("videoapi.la: reproductor HTTP $code") }
-            val url = m3u8In(html) ?: return last // sin enlace: aún se procesa («El video se está procesando») o no está
-            if (!URL(url).host.equals("p3.vimeos.zip", true)) return url // p3: tuvo el certificado vencido
-            last = url
+            val url = solveOnce(player) ?: return last
+            if (!BAD_HOST.containsMatchIn(runCatching { URL(url).host }.getOrNull() ?: "")) return url
+            last = url // p3 (certificado vencido): se pide otro servidor
         }
         return last
+    }
+
+    // Un intento: GET el reproductor → (m3u8 directo, formato viejo | formulario de desafío → POST con Origin) → m3u8.
+    // null = no lo tiene / «se está procesando» (ni m3u8 ni formulario).
+    private fun solveOnce(player: String): String? {
+        val (code, page) = get(player, PLAYER_REFERER)
+        if (code != 200) { if (code in 400..499) return null; throw IOException("videoapi.la: reproductor HTTP $code") }
+        m3u8In(page)?.let { return it } // por si vuelve el formato viejo (m3u8 en el HTML)
+        val action = formActionIn(page) ?: return null
+        val url = URL(URL(player), action).toString()
+        val (c2, html) = post(url, player, formBodyIn(page))
+        if (c2 != 200) { if (c2 in 400..499) return null; throw IOException("videoapi.la: autorización HTTP $c2") }
+        return m3u8In(html)
     }
 
     private val CODE = Regex("^https://vimeos\\.net/embed-([\\w-]{4,64})\\.html")
@@ -62,6 +88,21 @@ object Videoapi {
     /** El m3u8 dentro de la página de su reproductor (viene con las barras escapadas). */
     fun m3u8In(html: String): String? = M3U8.find(html.replace("\\/", "/"))?.value
 
+    /** La dirección a la que se reenvía el formulario de desafío (06-12), o null si la página no es un formulario. */
+    fun formActionIn(html: String): String? = FORM_ACTION.find(html)?.groupValues?.get(1)
+
+    /** Los campos ocultos del formulario de desafío, como cuerpo `x-www-form-urlencoded`. */
+    fun formBodyIn(html: String): String = INPUT_TAG.findAll(html).mapNotNull { m ->
+        val tag = m.value
+        val name = attr(tag, "name") ?: return@mapNotNull null
+        "${enc(name)}=${enc(attr(tag, "value") ?: "")}"
+    }.joinToString("&")
+
+    private fun attr(tag: String, name: String): String? =
+        Regex("\\b$name=\"([^\"]*)\"", RegexOption.IGNORE_CASE).find(tag)?.groupValues?.get(1)
+
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+
     private fun get(url: String, referer: String): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 5000
@@ -69,6 +110,25 @@ object Videoapi {
         c.setRequestProperty("User-Agent", UA)
         c.setRequestProperty("Referer", referer)
         return try {
+            val code = c.responseCode
+            code to (if (code in 200..299) c.inputStream.bufferedReader().use { it.readText() } else "")
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun post(url: String, referer: String, body: String): Pair<Int, String> {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.connectTimeout = 5000
+        c.readTimeout = 8000
+        c.doOutput = true
+        c.setRequestProperty("User-Agent", UA)
+        c.setRequestProperty("Referer", referer)
+        c.setRequestProperty("Origin", ORIGIN) // imprescindible: sin esto, Vimeos rechaza el POST del desafío
+        c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        return try {
+            c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             val code = c.responseCode
             code to (if (code in 200..299) c.inputStream.bufferedReader().use { it.readText() } else "")
         } finally {

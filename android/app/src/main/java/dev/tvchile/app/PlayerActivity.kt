@@ -91,7 +91,6 @@ class PlayerActivity : ComponentActivity() {
         @Volatile var pendingProgress: String? = null
         private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"
         private const val DESKTOP_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36"
-        private val M3U8 = Regex("https?://[^\\s\"']+\\.m3u8[^\\s\"']*")
         private const val RECONNECTS = 3 // reintentos del mismo enlace si se corta a mitad de la película
         private const val NET_RETRIES = 6 // sin internet: reintentos con espera creciente (1, 2, 4, 8, 15, 15 s)
         private const val SKIP_MS = 10_000L
@@ -1243,13 +1242,14 @@ class PlayerActivity : ComponentActivity() {
         val current = runCatching { URL(l.url).host }.getOrNull()
         Thread {
             val urls = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+            // 06-12: el m3u8 ya no viene en el GET; se saca con GET→POST (Videoapi.extract). Cada intento puede dar
+            // un servidor distinto, así que 4 en paralelo juntan varios para medir el más rápido.
             (1..4).map { Thread { runCatching {
-                val (code, html) = httpGet(player, desktop = true)
-                if (code == 200) M3U8.find(html.replace("\\/", "/"))?.value?.let { u ->
+                Videoapi.extract(player)?.let { u ->
                     val h = URL(u).host
                     if (!h.equals(current, true) && !h.equals("p3.vimeos.zip", true) && urls.none { URL(it).host == h }) urls.add(u)
                 }
-            } }.also { it.start() } }.forEach { it.join(8000) }
+            } }.also { it.start() } }.forEach { it.join(12000) }
             val measured = java.util.Collections.synchronizedList(ArrayList<Pair<String, Long>>())
             urls.toList().map { u -> Thread { vaSpeed(u)?.let { measured.add(u to it) } }.also { it.start() } }.forEach { it.join(12000) }
             if (vaScouted == player) { vaAlts.clear(); vaAlts.addAll(measured.sortedByDescending { it.second }) }
@@ -1875,14 +1875,14 @@ class PlayerActivity : ComponentActivity() {
         }
         serverSwitches++
         val host = runCatching { URL(l.url).host }.getOrNull()
+        val vaPlayer = l.player ?: return
         lifecycleScope.launch {
             val other = withContext(Dispatchers.IO) {
                 var found: String? = null
                 repeat(5) {
                     if (found != null) return@repeat
-                    val (code, html) = runCatching { httpGet(l.player, desktop = true) }.getOrNull() ?: return@repeat
-                    if (code != 200) return@repeat
-                    val u = M3U8.find(html.replace("\\/", "/"))?.value ?: return@repeat
+                    // 06-12: el m3u8 se saca con GET→POST (Videoapi.extract); cada intento puede dar otro servidor
+                    val u = runCatching { Videoapi.extract(vaPlayer) }.getOrNull() ?: return@repeat
                     val h = runCatching { URL(u).host }.getOrNull()
                     if (h != null && h != host && !h.equals("p3.vimeos.zip", true)) found = u
                 }

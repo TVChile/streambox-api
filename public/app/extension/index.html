@@ -46,9 +46,9 @@
   // Si la extensión está instalada, avisa al cargar (content.js)
   window.addEventListener('message', (e) => {
     if (e.source !== window || e.data?.source !== 'tvchile-ext' || e.data.type !== 'ready') return;
-    // 1.1.0: pone las cabeceras de NetMirror
+    // 1.2.0: saca Vimeos con el paso nuevo (GET→POST + Origin). La 1.1.0 ya no sirve para videoapi.la
     const [a, b] = String(e.data.version || '').split('.').map(Number);
-    document.getElementById(a > 1 || (a === 1 && b >= 1) ? 'ok' : 'old').style.display = 'block';
+    document.getElementById(a > 1 || (a === 1 && b >= 2) ? 'ok' : 'old').style.display = 'block';
   });
   window.postMessage({ source: 'tvchile', type: 'ping' }, location.origin);
 </script>

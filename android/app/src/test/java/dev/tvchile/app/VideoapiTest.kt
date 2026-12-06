@@ -20,6 +20,28 @@ class VideoapiTest {
         assertEquals("https://s8.vimeos.net/hls2/02/00003/uog0l1cy08dd_,n,h,.urlset/master.m3u8?t=rR1&s=1&e=43200&i=0.0", Videoapi.m3u8In(html))
     }
 
+    // 06-12: la página del reproductor ahora es un formulario que se reenvía por POST con un token de desafío.
+    @Test fun leeElFormularioDeDesafio() {
+        val html = """<form id="playback" action="/embed-abc.html?cf=xyz" method="post">""" +
+            """<input type="hidden" name="op" value="embed">""" +
+            """<input type="hidden" name="file_code" value="abc">""" +
+            """<input type="hidden" name="pg_challenge" value="pg1.a/b=c">""" +
+            """<noscript><button type="submit">Continue</button></noscript>""" +
+            """<input type="hidden" name="pg_retry_ticket" value="r1.0"></form>"""
+        assertEquals("/embed-abc.html?cf=xyz", Videoapi.formActionIn(html))
+        val body = Videoapi.formBodyIn(html)
+        assertTrue(body.contains("op=embed"))
+        assertTrue(body.contains("file_code=abc"))
+        assertTrue(body.contains("pg_retry_ticket=r1.0"))
+        // los valores con caracteres especiales van url-encoded (/ → %2F, = → %3D)
+        assertTrue(body.contains("pg_challenge=pg1.a%2Fb%3Dc"))
+    }
+
+    @Test fun paginaSinFormularioNiM3u8() {
+        assertNull(Videoapi.formActionIn("<html><body>cargando…</body></html>"))
+        assertNull(Videoapi.m3u8In("<html><body>cargando…</body></html>"))
+    }
+
     @Test fun videoQueSeEstaProcesandoNoTieneEnlace() {
         val html = """<div id="over_player_msg">El video se está procesando.<br>Etapa de conversión: <span id='enc_pp'>...</span></div>"""
         assertNull(Videoapi.m3u8In(html))

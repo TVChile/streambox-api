@@ -22,18 +22,58 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
 const BAD_HOSTS = /^p3\.vimeos\.zip$/;
 const TRIES = 4;
 
+// 06-12: Vimeos cambió su página. Antes el m3u8 venía en el HTML; ahora la página del reproductor es un FORMULARIO que
+// se reenvía por POST con un token de desafío (pg_challenge…) y la respuesta trae el m3u8. El POST solo se acepta con la
+// cabecera `Origin: https://vimeos.net`, que fetch no deja poner (cabecera prohibida): se pone con una regla
+// declarativeNetRequest (id 2). El enlace que sale queda atado a la IP del navegador, así que la web lo reproduce con
+// la misma conexión. Ya no hay enlaces «libres/atados» (i=0.0/i=0.3): todos se sacan con GET→POST.
+let originRuleReady = null;
+function ensureVimeosOrigin() {
+  if (!originRuleReady) {
+    originRuleReady = chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: [2],
+      addRules: [{
+        id: 2,
+        priority: 1,
+        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'origin', operation: 'set', value: 'https://vimeos.net' }] },
+        condition: { regexFilter: '^https://vimeos\\.net/embed-', requestMethods: ['post'], resourceTypes: ['xmlhttprequest', 'other'] },
+      }],
+    });
+  }
+  return originRuleReady;
+}
+
+const m3u8In = (html) => html.replace(/\\\//g, '/').match(/https?:\/\/[^\s"']+\.m3u8[^\s"']*/)?.[0] || null;
+
+// Un intento: GET el reproductor → (m3u8 directo, formato viejo | formulario de desafío → POST con Origin) → m3u8
+async function solveOnce(player) {
+  const res = await fetch(player, { credentials: 'omit', cache: 'no-store' });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const page = (await res.text()).replace(/\\\//g, '/');
+  const direct = m3u8In(page);
+  if (direct) return direct; // por si vuelve el formato viejo
+  const action = page.match(/<form[^>]*\baction="([^"]+)"/i)?.[1];
+  if (!action) return null; // ni m3u8 ni formulario: «se está procesando» o no está
+  const body = new URLSearchParams();
+  for (const tag of page.match(/<input\b[^>]*>/gi) || []) {
+    const name = tag.match(/\bname="([^"]*)"/i)?.[1];
+    if (name) body.set(name, tag.match(/\bvalue="([^"]*)"/i)?.[1] || '');
+  }
+  await ensureVimeosOrigin();
+  const res2 = await fetch(new URL(action, player).href, { method: 'POST', credentials: 'omit', cache: 'no-store', body });
+  if (!res2.ok) throw new Error(`HTTP ${res2.status}`);
+  return m3u8In(await res2.text());
+}
+
 async function extract(player) {
   let last = null;
   for (let i = 0; i < TRIES; i++) {
-    const res = await fetch(player, { credentials: 'omit', cache: 'no-store' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const html = (await res.text()).replace(/\\\//g, '/');
-    const url = html.match(/https?:\/\/[^\s"']+\.m3u8[^\s"']*/)?.[0];
-    if (!url) return null;
+    const url = await solveOnce(player);
+    if (!url) return last;
     if (!BAD_HOSTS.test(new URL(url).host)) return url;
-    last = url;
+    last = url; // p3 (certificado vencido): se pide otro servidor
   }
-  return last; // solo ese servidor: se intenta igual
+  return last;
 }
 
 // NetMirror: su servidor de video exige un Referer (y hd=on para el 1080p) que una página no puede poner. La API

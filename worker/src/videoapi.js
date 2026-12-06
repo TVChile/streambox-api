@@ -1,9 +1,9 @@
 // videoapi.la: fuente de video gratuita con embed (no es un addon Stremio). Usa ids de TMDB.
 //   - Catálogo y búsqueda en vivo (su API pública), con ids de IMDb cuando existen (o "va-<tipo>-<tmdb>").
-//   - Play: el enlace DIRECTO (m3u8) sacado de su reproductor, para el reproductor de la web (nunca iframe).
-//     Su reproductor entrega a veces enlaces atados al agente (User-Agent) con que se abrió (i=0.3: con otro, 403 en el
-//     navegador) y a veces libres (i=0.0: funcionan desde cualquier red). Se pide de nuevo hasta tener uno libre.
-//     Su CDN responde 403 a Cloudflare: el Worker no puede verificar el video; lo prueba el navegador.
+//   - Play: la dirección de su reproductor de Vimeos (vimeos.net/embed-<código>.html). Desde el 06-12 el m3u8 ya no
+//     está en el HTML: Vimeos cambió su página y ahora pide un POST con un token de desafío y la cabecera Origin, y el
+//     enlace que sale queda atado a la IP que lo saca. Por eso lo saca el navegador del usuario: la extensión de la web
+//     (extension/) o la app (Videoapi.kt). Su CDN responde 403 a Cloudflare: el Worker no verifica el video.
 // Nunca gasta reproducciones de ninguna cuenta.
 
 import { latinTrailer, tmdbGet } from './catalog.js';
@@ -62,7 +62,6 @@ export function videoapiStatus(c) {
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130 Safari/537.36';
 const EMBED_BASE = 'https://videoapp.zip';
 const EMBED_REFERER = 'https://videoapi.la/';
-const PLAYER_REFERER = 'https://videoapp.zip/';
 
 // IMDb → TMDB id (cacheado en kv, 30 días: el mapeo no cambia). Devuelve { tmdb, kind }: kind es la ruta del
 // embed ("movie", "tv" o "anime": el anime no funciona por /e/tv/). El catálogo en vivo (fetchKind) lo deja
@@ -294,28 +293,10 @@ export async function videoapiDetails(c, type, id) {
   return details;
 }
 
-// ---------- Play: el enlace directo (m3u8) para el reproductor de la web ----------
+// ---------- Play: el reproductor de videoapi.la (lo abre la extensión del navegador, o la app) ----------
 const ALT_KINDS = { movie: ['wwe'], series: ['anime', 'novel'] };
 const embedPathOf = (type, { tmdb, kind }, season, episode) =>
   type === 'movie' ? `/e/${kind === 'wwe' ? 'wwe' : 'movie'}/${tmdb}` : `/e/${kind}/${tmdb}/${season}/${episode}`;
-// Servidores de su CDN con el certificado vencido: el navegador los rechaza (Cloudflare: 526)
-const BAD_HOSTS = /^p3\.vimeos\.zip$/;
-const PLAYER_TRIES = 4; // pedidos a su reproductor hasta tener un enlace libre (i=0.0) en un servidor sano
-const FREE_LINK = /[?&]i=0\.0(&|$)/;
-
-// Desempaca el JS ofuscado (eval/function packer), por si el reproductor vuelve a venir así
-function unpack(html) {
-  const m = html.match(
-    /eval\(function\(p,a,c,k,e,d\)\{while\(c--\)if\(k\[c\]\)p=p\.replace\(new RegExp\('\\b'\+c\.toString\(a\)\+'\\b','g'\),k\[c\]\);return p\}\('((?:[^'\\]|\\.)*)'\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'((?:[^'\\]|\\.)*)'/s,
-  );
-  if (!m) return null;
-  const [, p, aStr, cStr, kStr] = m;
-  const a = parseInt(aStr);
-  const words = kStr.split('|');
-  let code = p;
-  for (let i = parseInt(cStr) - 1; i >= 0; i--) if (words[i]) code = code.replace(new RegExp('\\b' + i.toString(a) + '\\b', 'g'), words[i]);
-  return code;
-}
 
 // Página del embed (1 subpetición): la dirección de su reproductor, o null si no lo tiene
 async function playerUrl(path) {
@@ -370,21 +351,12 @@ export async function videoapiEmbed(c, type, id, target) {
   return player ? { player, tmdb } : null;
 }
 
-// Play: el enlace directo. Se pide su reproductor hasta PLAYER_TRIES veces hasta que entregue uno libre (i=0.0)
-// en un servidor con certificado válido. Hasta 1 + 4 subpeticiones; nunca se guarda (se pide nuevo en cada play).
-// Si solo entrega enlaces atados (muchos títulos: siempre i=0.3), devuelve { player }: la extensión de la web lo
-// abre desde el navegador del usuario (con su IP) y saca ahí el enlace (extension/).
+// Play: devuelve { player } (la dirección de su reproductor de Vimeos). Desde el 06-12 el Worker ya NO saca el m3u8:
+// Vimeos cambió su página (pide un POST con un token de desafío y la cabecera Origin) y el enlace que sale queda atado
+// a la IP que lo saca; además su CDN responde 403 a Cloudflare. Por eso lo saca el navegador del usuario: la extensión
+// de la web (extension/) o la app (Videoapi.kt), que hacen el GET→POST desde la casa y reproducen con la misma conexión.
 export async function videoapiStream(c, type, id, target) {
   const found = await videoapiEmbed(c, type, id, target);
   if (!found) return null;
-  for (let i = 0; i < PLAYER_TRIES; i++) {
-    const res = await fetch(found.player, { headers: { 'User-Agent': UA, Referer: PLAYER_REFERER }, signal: AbortSignal.timeout(6000) }).catch(() => null);
-    if (!res?.ok) continue;
-    const html = await res.text();
-    const code = unpack(html) || html.replace(/\\\//g, '/');
-    const url = code.match(/https?:\/\/[^\s"']+\.m3u8[^\s"']*/)?.[0];
-    if (!url) return null;
-    if (FREE_LINK.test(url) && !BAD_HOSTS.test(new URL(url).host)) return { url, player: found.player };
-  }
-  return { player: found.player }; // solo enlaces atados: los saca la extensión desde el navegador
+  return { player: found.player };
 }
