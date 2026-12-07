@@ -787,7 +787,7 @@ class PhoneLiveActivity : ComponentActivity() {
         fsTarget = ch
         val art = findViewById<ImageView>(R.id.fsPeekArt)
         val u = dev.tvchile.app.tv.LiveImages.artOf(ch)
-        if (u != null) Glide.with(art).load(u).override(48, 27).centerCrop().into(art) else Glide.with(art).clear(art)
+        if (u != null) Glide.with(art).load(u).override(150, 84).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).transform(com.bumptech.glide.load.resource.bitmap.CenterCrop(), SoftBlur()).into(art) else Glide.with(art).clear(art)
         val lg = findViewById<ImageView>(R.id.fsPeekLogo)
         if (ch.whiteLogo != null) { lg.visibility = View.VISIBLE; dev.tvchile.app.tv.WhiteLogos.show(lg, ch) }
         else { dev.tvchile.app.tv.WhiteLogos.clear(lg); lg.visibility = View.GONE }
