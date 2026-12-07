@@ -314,16 +314,21 @@ class TvActivity : FragmentActivity() {
     private fun fitHero(h: Int) {
         if (h <= 0) return
         val d = resources.displayMetrics.density
-        val room = (h - (info.layoutParams as android.view.ViewGroup.MarginLayoutParams).bottomMargin) / d - 22f // dp libres arriba de las filas
-        val fixed = 64f // las 2 líneas de datos con sus márgenes
-        val line = 21.5f // una línea de sinopsis (17 sp × 1,25)
+        // 07-12 (el usuario con foto de un celular acostado: «no arreglaste el hero en pantallas distintas»): las alturas se
+        // miden de las vistas de verdad (con el tamaño de letra elegido en Configuración), no estimadas; arriba quedan 28 dp
+        val room = (h - (info.layoutParams as android.view.ViewGroup.MarginLayoutParams).bottomMargin) / d - 28f // dp libres arriba de las filas
+        fun mt(v: View) = (v.layoutParams as android.view.ViewGroup.MarginLayoutParams).topMargin / d
+        fun lh(v: android.widget.TextView) = v.paint.fontMetricsInt.let { it.descent - it.ascent } / d
+        val fixed = lh(meta) * 1.2f + mt(meta) + lh(tags) + mt(tags) + 4f // las 2 líneas de datos (la 1.ª crece con la etiqueta IMDb)
+        val line = overview.lineHeight / d // una línea de sinopsis (con su interlineado)
+        val ovTop = mt(overview)
         overviewLines = when {
-            room - fixed - (10 + 3 * line) >= 96 -> 3 // TV grande: como siempre
-            room - fixed - (10 + 2 * line) >= 72 -> 2
-            room - fixed - (10 + line) >= 48 -> 1
+            room - fixed - (ovTop + 3 * line) >= 96 -> 3 // TV grande: como siempre
+            room - fixed - (ovTop + 2 * line) >= 72 -> 2
+            room - fixed - (ovTop + line) >= 48 -> 1
             else -> 0
         }
-        val logoH = (room - fixed - (if (overviewLines > 0) 10 + overviewLines * line else 0f)).coerceIn(48f, 96f)
+        val logoH = (room - fixed - (if (overviewLines > 0) ovTop + overviewLines * line else 0f)).coerceIn(40f, 96f)
         logo.maxHeight = (logoH * d).toInt(); logo.maxWidth = (logoH * 380f / 96f * d).toInt()
         title.maxLines = if (logoH >= 80) 2 else 1
         title.textSize = if (logoH >= 80) 40f else maxOf(28f, logoH * 0.55f)
