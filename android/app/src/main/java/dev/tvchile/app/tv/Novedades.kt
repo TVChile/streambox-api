@@ -63,9 +63,24 @@ object Novedades {
     fun merge(home: List<Api.Row>, nov: List<Api.Row>): List<Api.Row> {
         if (nov.isEmpty()) return home
         val base = home.filter { !it.id.startsWith("novedades~") }
+        // 07-12 (el usuario con foto: «Películas nuevas» con solo 4): la portada de GnulaHD trae pocas que se puedan
+        // identificar. Se completan con lo más nuevo del mismo tipo que ya vino en el inicio (primero «Nuevos
+        // lanzamientos» y las demás filas, primero los del año en curso —lo lee del reloj: en 2027, los de 2027— y después los del anterior); si igual quedan menos de 12, la fila
+        // no se muestra (como las filas cortas de la API). 0 peticiones.
+        val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val fresh = base.sortedBy { if (it.id.startsWith("nuevos~")) 0 else 1 }.flatMap { r -> r.items }
+            .filter { (it.year ?: 0) >= year - 1 }.sortedByDescending { it.year ?: 0 } // primero el año en curso (2026, en 2027 los de 2027…)
+        val full = nov.mapNotNull { r ->
+            val seen = r.items.mapTo(HashSet()) { it.id }
+            val extra = fresh.filter { it.type == r.type && seen.add(it.id) }
+            val items = (r.items + extra).take(PER_ROW + 10)
+            if (items.size >= MIN_ROW) r.copy(items = items) else null
+        }
+        if (full.isEmpty()) return base
         val at = if (base.firstOrNull()?.title == "Destacados") 1 else 0
-        return base.take(at) + nov + base.drop(at)
+        return base.take(at) + full + base.drop(at)
     }
+    private const val MIN_ROW = 12
 
     private fun parse(a: JSONArray?): List<Api.Row> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
         val o = a!!.optJSONObject(i) ?: return@mapNotNull null
