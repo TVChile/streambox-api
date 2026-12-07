@@ -42,6 +42,7 @@ import { editImage, editsIndex, editsVersion, withEdit, withEdits } from './edit
 import { relatedFor, savedRelated } from './related.js';
 import { warmOne, warmStep } from './warm.js';
 import { skipGet, skipPost } from './skip.js';
+import { spapickGet, spapickPost } from './spapick.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -567,6 +568,19 @@ async function route(req, c) {
     }
     const r = await skipGet(c, q);
     return r.error ? fail(400, 'bad_request', 'Falta el id de IMDb') : json(r);
+  }
+
+  // ¿Cuál «Spanish» de NetMirror es la latina? (spapick.js, 07-12): GET lo ya decidido; POST con ~1 min de audio de
+  // cada pista (una vez en la vida por título, lo transcribe Workers AI y se guarda para todos)
+  if (path === '/v1/spapick') {
+    if (req.method === 'POST') {
+      const text = await req.text().catch(() => '');
+      let body = null;
+      try { body = text.length <= 7_000_000 ? JSON.parse(text) : null; } catch { body = null; }
+      return json(body ? await spapickPost(c, body) : { ok: false });
+    }
+    const r = await spapickGet(c, q);
+    return r.error ? fail(400, 'bad_request', 'Falta la clave') : json(r);
   }
 
   // Cambios hechos en /mifuente (21-11): qué títulos y cuándo. La app lo consulta al abrir una ficha, el catálogo o la
