@@ -6,7 +6,7 @@
 // la tabla chica, sin imágenes). Un título sin cambios: 0 lecturas. Guardar: 1–2 escrituras. Las imágenes subidas se
 // entregan con versión (?v=) y caché de un año: cada equipo las baja una vez.
 
-import { getDetails, tmdbGet } from './catalog.js';
+import { getDetails, tmdbGet, tmdbPng } from './catalog.js';
 
 const TTL_MS = 5 * 60 * 1000;
 const KINDS = ['poster', 'background', 'logo'];
@@ -118,6 +118,8 @@ export async function withEdit(c, d) {
   if (!d) return d;
   // 05-12: lo pendiente de traducir (translate.js) no viaja a la app (son los textos de origen)
   if (d.trPending || d.trTitle) { d = { ...d }; delete d.trPending; delete d.trTitle; }
+  // 07-12: logo de TMDB guardado como SVG → el mismo como PNG (también en las fichas por adelantado, /v1/details)
+  if (d.logo && tmdbPng(d.logo) !== d.logo) d = { ...d, logo: tmdbPng(d.logo) };
   const e = await editOf(c, d.type, d.id);
   if (!e) return d;
   const out = { ...d, edited: true };
