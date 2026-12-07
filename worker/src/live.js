@@ -11,7 +11,7 @@
 import { fetchJson, getPools } from './accounts.js';
 import { addTitles, cinemetaPage, searchCatalogs, tmdbGet, toItem } from './catalog.js';
 import { normalize, STOP } from './text.js';
-import { isTrusted, playable, QUICK_CHECK_MS, statuses, trust, verifyMany } from './verify.js';
+import { isTrusted, playable, unreleased, QUICK_CHECK_MS, statuses, trust, verifyMany } from './verify.js';
 
 export const LIVE_MIN_RESULTS = 8; // con menos resultados locales, se busca en vivo
 const LIVE_MIN_CHARS = 3; // no se busca en vivo por cada letra que se escribe
@@ -85,7 +85,7 @@ export async function liveSearch(c, q, type) {
   const accept = async (list) => {
     const fresh = list.filter((i) => {
       const k = `${i.type}:${i.id}`;
-      if (seen.has(k) || !i.id || !i.title) return false;
+      if (seen.has(k) || !i.id || !i.title || unreleased(i)) return false;
       seen.add(k);
       return true;
     });

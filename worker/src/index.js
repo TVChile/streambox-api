@@ -45,7 +45,7 @@ import { skipGet, skipPost } from './skip.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
-import { onlyTrusted, playable, probeTitle, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
+import { onlyTrusted, unreleased, playable, probeTitle, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
@@ -462,7 +462,7 @@ async function route(req, c) {
       // REGLA 2: lo que un play dio por caído desde entonces no sale (misma lectura de estados que una búsqueda normal;
       // lo de videoapi.la no está en titles y va como vino)
       const st = c.cfg.onlyPlayable ? await statuses(c, memoHit.results.filter((r) => !String(r.id).startsWith('va'))) : null;
-      const alive = st ? memoHit.results.filter((r) => String(r.id).startsWith('va') || st.get(`${r.type}:${r.id}`)?.ok === 1) : memoHit.results;
+      const alive = st ? memoHit.results.filter((r) => String(r.id).startsWith('va') || st.get(`${r.type}:${r.id}`)?.ok === 1 && !unreleased(r)) : memoHit.results;
       const results = await editedResults(c, alive);
       if (q.get('stream') === '1') {
         return new Response(`${JSON.stringify({ query, corrected: memoHit.corrected, results, more: false })}\n`, {
@@ -488,7 +488,7 @@ async function route(req, c) {
     found.results = withPosters(found.results, st);
     const only = c.cfg.onlyPlayable;
     const trustedDisabled = disabled?.size && c.cfg.quickCheckAddons.every((id) => disabled.has(id));
-    const okAndVisible = (r) => { const s = st.get(k(r)); return s?.ok === 1 && !(trustedDisabled && onlyTrusted(s.checked)); };
+    const okAndVisible = (r) => { const s = st.get(k(r)); return s?.ok === 1 && !unreleased(r) && !(trustedDisabled && onlyTrusted(s.checked)); };
     const local = { ...found, results: only ? found.results.filter(okAndVisible) : found.results };
     const pending = only ? found.results.filter((r) => !st.get(k(r))?.checked).slice(0, 20) : [];
     // Poco en el índice, o solo coincidencias flojas: se busca en vivo en Cinemeta, TMDB y las fuentes (como
