@@ -40,6 +40,8 @@ def main():
             try:
                 open(png, 'wb').write(get(f"{base}{c['whiteLogo']}&key={urllib.parse.quote(key)}"))
                 subprocess.run([sys.executable, '-I', os.path.join(HERE, 'wlogo-svg.py'), png, svg], check=True, capture_output=True, timeout=300)
+            except subprocess.CalledProcessError as e:
+                print(f"  {c['id']} {c['name']}: no se pudo calcar ({(e.stderr or b'').decode(errors='replace').strip().splitlines()[-1:]})"); continue
             except Exception as e:
                 print(f"  {c['id']} {c['name']}: no se pudo calcar ({e})"); continue
             r = call('setWhiteLogoSvg', id=c['id'], ver=ver, svg=open(svg).read())
