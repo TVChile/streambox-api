@@ -366,6 +366,9 @@ async function pick(c, candidates, titleKey) {
 const RACE_MAX = 6;
 const DIRECT_MEDIA = /\.(m3u8|mpd|mp4|mkv|ts|webm|mov|avi)(\?|#|$)/i;
 // va: la app sabe sacar videoapi.la en la carrera (1.9.203+, va=1); las versiones viejas la darían por probada
+// NoTorrent (SOURCES_PUBLIC): fuente de muy baja prioridad (07-12)
+const isNoTorrent = (s) => Boolean(s.pool?.accounts?.some((a) => /notorrent/i.test(a.baseUrl || '')));
+
 function raceEntries(usable, attempt, va = false) {
   const out = [];
   for (let i = attempt + 1; i < usable.length; i++) {
@@ -673,7 +676,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // compartiendo hacía esperar hasta 50 s cada uno antes de pasar a lo siguiente. Quedan de último respaldo
     // Mubiplex: baja prioridad (pedido del usuario 02-12): al final, después de todo lo demás salvo los torrents
     // Videro de FuegoCine (02-12, el usuario: «se pega mucho»: entrega 10–450 KB/s): también al final
-    const low = (s) => s.mubiplex || s.slowSource;
+    // NoTorrent (07-12, pedido del usuario: «prioridad muy baja, debajo de GnulaHD, de Videoapi…»): también al final
+    const low = (s) => s.mubiplex || s.slowSource || isNoTorrent(s);
     if (usable.some(low)) usable.splice(0, usable.length, ...usable.filter((s) => !low(s)), ...usable.filter(low));
     // AnimeAV1 en japonés con subtítulos (02-12, pedido del usuario: «idealmente latino, si no en su idioma original»):
     // detrás de todo lo latino (antes solo de los torrents)
@@ -687,7 +691,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // La fuente que ya funcionó en este título en el equipo (prefer=<id>, app 1.9.172) va primera: se va directo a ella
     if (prefer) {
       // Lo lento (Videro de FuegoCine) no se adelanta por recordado, salvo elegido a mano
-      const isPref = (x) => (x.pool?.id === prefer || x.accountId === prefer) && (pin || !x.slowSource);
+      const isPref = (x) => (x.pool?.id === prefer || x.accountId === prefer) && (pin || !(x.slowSource || isNoTorrent(x)));
       const pref = usable.filter(isPref);
       // …pero nunca delante de Mi fuente (regla de arriba) ni de NetMirror (02-12, pedido del usuario: «NetMirror alta
       // prioridad, no más que Mi fuente»): con NETMIRROR_FIRST queda justo después de Mi fuente aunque el equipo (o otro
