@@ -614,6 +614,8 @@ class DetailActivity : FragmentActivity() {
                     // 1.9.246: y su ficha entera (datos, fondo elegido, logo)
                     strip.removeCallbacks(null); strip.postDelayed({ if (!isFinishing) CatalogUi.warm(this@DetailActivity, c.type, c.id) }, 500)
                 }, onClick = { c ->
+                    // 07-12: el fondo de la sugerencia en memoria en el clic (sale en el mismo cuadro)
+                    Api.detailsCached(c.type, c.id)?.let { d -> BackPick.known(this@DetailActivity, d)?.let { CatalogUi.preloadBackUrl(this@DetailActivity, it) } } ?: CatalogUi.warm(this@DetailActivity, c.type, c.id)
                     startActivity(android.content.Intent(this@DetailActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id)
                         .putExtra(TvSidebar.EXTRA_FROM, intent.getStringExtra(TvSidebar.EXTRA_FROM)))
                 }, tall = if (roomy) 276 else 232) // carátulas un poco más grandes (pedido del usuario)

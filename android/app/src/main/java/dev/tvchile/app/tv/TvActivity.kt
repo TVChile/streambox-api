@@ -374,7 +374,9 @@ class TvActivity : FragmentActivity() {
 
     // 22-11: la ficha se empieza a pedir en el mismo clic (la pantalla nueva tarda en armarse); la ficha se une a ese pedido
     private fun openDetail(type: String, id: String) {
-        if (Api.detailsCached(type, id) == null) CatalogUi.warm(this, type, id)
+        // 07-12 («sigue optimizando las fichas»): con la ficha ya guardada, el clic igual deja el fondo elegido en memoria
+        // (con la receta de la ficha): sale en el mismo cuadro, sin fundido ni espera
+        Api.detailsCached(type, id)?.let { d -> BackPick.known(this, d)?.let { CatalogUi.preloadBackUrl(this, it) } } ?: CatalogUi.warm(this, type, id)
         PlayLauncher.prepareQuick(this, type, id) // 22-11: el video se empieza a preparar en el clic (Prep no repite lo que ya va)
         startActivity(Intent(this, DetailActivity::class.java).putExtra("type", type).putExtra("id", id).putExtra(TvSidebar.EXTRA_FROM, "home"))
     }

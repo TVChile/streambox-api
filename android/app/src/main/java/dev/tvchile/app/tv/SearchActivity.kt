@@ -232,8 +232,11 @@ class SearchActivity : FragmentActivity() {
             val real = LiveSearch.open(Api.Item(c.id, c.type, c.title, c.year, c.image))
             if (real == null) android.widget.Toast.makeText(this@SearchActivity, "No se pudo abrir este título", android.widget.Toast.LENGTH_LONG).show()
             else startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", real.type).putExtra("id", real.id).putExtra(TvSidebar.EXTRA_FROM, "search"))
-        } else
+        } else {
+            // 07-12: el fondo de la ficha queda en memoria en el clic (sale en el mismo cuadro al abrirla)
+            Api.detailsCached(c.type, c.id)?.let { d -> BackPick.known(this, d)?.let { CatalogUi.preloadBackUrl(this, it) } } ?: CatalogUi.warm(this, c.type, c.id)
             startActivity(Intent(this@SearchActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id).putExtra(TvSidebar.EXTRA_FROM, "search"))
+        }
     }
 
     private fun cardsAdapter(cards: List<Card>) = TvCardsAdapter(cards, onFocus = { c ->
