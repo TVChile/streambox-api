@@ -189,11 +189,10 @@ class DetailActivity : FragmentActivity() {
         Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
             .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL) // queda ya achicado en el disco: la próxima vez sale al instante
             .apply { if (handed) placeholder(iv.drawable) else transition(DrawableTransitionOptions.withCrossFade(180)) }
-            // Mientras llega la grande, la MISMA foto en chico (22-11, el usuario: «la ficha queda mucho tiempo en negro»):
-            // antes la provisoria era la misma dirección grande (~300 KB: llegaba casi junto con la grande); ahora la
-            // versión pequeña (w300 de TMDB / «small» de Cinemeta, ~15 KB), que casi siempre ya está en el disco porque
-            // BackPick la bajó para elegir el fondo. Misma foto: no es un fondo y después otro, solo se pone nítida
-            .thumbnail(Glide.with(this).load(BackPick.thumb(url)).override(480, 270).centerCrop())
+            // 07-12 (el usuario: «no me gusta que la ficha primero muestra un background de muy baja calidad y después
+            // cambia»): sin la versión chica provisoria (la del 22-11). El fondo sale UNA vez, ya nítido: de la memoria al
+            // instante (el foco quieto 0,5 s y el clic lo dejan bajado y achicado con esta misma receta: CatalogUi.warm /
+            // preloadBackUrl) y si no, con un fundido corto desde el negro. De paso, una imagen menos que leer por ficha
             .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
                 override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, isFirstResource: Boolean): Boolean {
                     backFailed = true

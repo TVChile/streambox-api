@@ -99,6 +99,7 @@ class TvActivity : FragmentActivity() {
             if (bottom - top == oldBottom - oldTop && heroOffset != 0f) return@addOnLayoutChangeListener
             heroOffset = (bottom - top - dp(TvRowsAdapter.ROW_HEIGHT + HERO_PEEK) - rows.paddingTop).toFloat().coerceAtLeast(0f)
             if (!heroAway) { rows.animate().cancel(); rows.translationY = heroOffset }
+            fitHero(bottom - top)
         }
         // Con el dedo (celular en modo TV, sin foco): la portada se va al deslizar las filas hacia arriba y vuelve arriba del todo
         rows.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -297,8 +298,56 @@ class TvActivity : FragmentActivity() {
         title.text = c.title; title.visibility = View.VISIBLE
         meta.text = CatalogUi.meta(c.type, c.year, null)
         tags.text = CatalogUi.tags(c.type, null)
-        overview.text = ""
+        setOverview("")
         showInfo(c.id)
+    }
+
+    // ---------- Portada en pantallas bajas (07-12, el usuario con foto de un celular en modo TV: «el diseño del header en
+    // pantallas chicas no se ve bien, en TV grandes sí, debe verse bien en todas») ----------
+    // La interfaz de TV mide al menos 1200 dp de ancho (TvScale): en una TV 16:9 quedan ~675 dp de alto, pero en un
+    // celular acostado (2000x900) solo ~540, y el bloque de datos (logo de 96 dp + 2 líneas + sinopsis) no cabía entre
+    // el borde de arriba y las filas: el logo quedaba pegado arriba y la sinopsis terminaba en «…». Ahora el bloque se
+    // acomoda al alto que queda: en una TV grande, igual que siempre; si falta, el logo se achica (hasta 48 dp) y la
+    // sinopsis pasa a 1 línea (o no va). La sinopsis se corta siempre en un fin de frase, nunca con «…».
+    private var overviewLines = 2
+    private var fullOverview = ""
+    private fun fitHero(h: Int) {
+        if (h <= 0) return
+        val d = resources.displayMetrics.density
+        val room = (h - (info.layoutParams as android.view.ViewGroup.MarginLayoutParams).bottomMargin) / d - 22f // dp libres arriba de las filas
+        val fixed = 64f // las 2 líneas de datos con sus márgenes
+        val line = 21.5f // una línea de sinopsis (17 sp × 1,25)
+        overviewLines = when {
+            room - fixed - (10 + 3 * line) >= 96 -> 3 // TV grande: como siempre
+            room - fixed - (10 + 2 * line) >= 72 -> 2
+            room - fixed - (10 + line) >= 48 -> 1
+            else -> 0
+        }
+        val logoH = (room - fixed - (if (overviewLines > 0) 10 + overviewLines * line else 0f)).coerceIn(48f, 96f)
+        logo.maxHeight = (logoH * d).toInt(); logo.maxWidth = (logoH * 380f / 96f * d).toInt()
+        title.maxLines = if (logoH >= 80) 2 else 1
+        title.textSize = if (logoH >= 80) 40f else maxOf(28f, logoH * 0.55f)
+        setOverview(fullOverview)
+    }
+
+    private fun setOverview(full: String) {
+        fullOverview = full
+        val tv = overview
+        if (full.isEmpty() || overviewLines == 0) { tv.text = ""; tv.visibility = if (full.isEmpty()) View.VISIBLE else View.GONE; return }
+        tv.visibility = View.VISIBLE
+        tv.maxLines = overviewLines; tv.ellipsize = android.text.TextUtils.TruncateAt.END; tv.text = full
+        tv.post {
+            if (tv.text.toString() != full) return@post
+            val l = tv.layout ?: return@post
+            if (l.lineCount == 0) return@post
+            val ln = minOf(overviewLines, l.lineCount) - 1
+            val ell = l.getEllipsisCount(ln)
+            if (ell == 0 && l.lineCount <= overviewLines) return@post // entra entera
+            val end = if (ell > 0) l.getLineStart(ln) + l.getEllipsisStart(ln) else l.getLineEnd(ln)
+            // En 1 línea solo una frase entera (un corte natural ahí deja la idea a medias); en 2, también un corte natural
+            val cut = SentenceFit.cut(full, end) ?: if (overviewLines >= 2) dev.tvchile.app.PauseScreen.shorten(full, end) else null
+            if (cut == null) tv.visibility = View.GONE else tv.text = cut
+        }
     }
 
     // known = la ficha ya estaba en memoria: el logo sale casi seguro al instante, así que no se muestra antes el nombre
@@ -306,7 +355,7 @@ class TvActivity : FragmentActivity() {
         if (gone()) return
         meta.text = CatalogUi.meta(c.type, c.year, d)
         tags.text = CatalogUi.tags(c.type, d)
-        overview.text = d.overview ?: ""
+        setOverview(d.overview ?: "")
         BackPick.pick(this, d) { u -> if (focusedId == c.id) fade.show(u) } // 1.9.224: el elegido (o el que eligió otro equipo) se ve ya en la portada
         title.text = d.title.ifEmpty { c.title }
         // El nombre como imagen (logo del título): el de la ficha (en latino) o, si no hay, el de Cinemeta

@@ -458,6 +458,9 @@ class CapturasTest {
     // ---------- TV 16:9 (1920x1080) ----------
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tv-inicio") }
+    // 07-12: celular acostado en modo TV (2000x900): la portada se acomoda al alto que queda
+    @Config(sdk = [35], qualifiers = "w889dp-h400dp-land-xxhdpi")
+    @Test fun celTvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "celtv-inicio") }
 
     // 04-12 (rediseño de la navbar, pedido del usuario con imagen): el menú lateral abierto sobre el catálogo real.
     // La sección activa (Catálogo) en celeste; el foco en «Búsqueda» (una sección NO activa) en píldora blanca
