@@ -15,11 +15,15 @@ const busy = new Map();
 let lastError = null;
 export const audiolangLastError = () => lastError;
 
-// Clave del video: la dirección sin la consulta (el token cambia en cada pedido, el video no)
+// Clave del video: la dirección sin los parámetros de token (cambian en cada pedido, el video no). Los demás
+// parámetros se quedan: en algunas fuentes el video va en la consulta (?id=…)
+const TOKEN_RE = /^(hdnts|hdntl|token|tok|exp|expires|e|st|sig|signature|hash|h|t|ts|time|key|auth|md5|validfrom|validto|ip)$/i;
 export function videoKey(url) {
   try {
     const u = new URL(url);
-    return `alang:${u.host}${u.pathname}`.slice(0, 300);
+    const keep = [...u.searchParams].filter(([k]) => !TOKEN_RE.test(k)).sort(([a], [b]) => (a < b ? -1 : 1));
+    const q = keep.length ? `?${keep.map(([k, v]) => `${k}=${v}`).join('&')}` : '';
+    return `alang:${u.host}${u.pathname}${q}`.slice(0, 300);
   } catch {
     return null;
   }
@@ -123,6 +127,7 @@ function pickLang(r) {
 
 async function detect(c, url, headers, raw) {
   let { text, url: base } = await getText(url, headers);
+  if (!/^\s*#EXTM3U/.test(text)) return raw ? { why: 'no es HLS' } : null; // MP4/MKV directo: no se revisa
   if (/#EXT-X-STREAM-INF/.test(text)) {
     // Maestra: la calidad más baja (el audio es el mismo)
     const lines = text.split('\n');
@@ -172,7 +177,7 @@ export async function audiolangDiag(c, url, probe) {
 // Revisa (y guarda) el idioma de un video. Devuelve 'es', otro código, o null si no se pudo saber
 export async function checkLang(c, url, headers) {
   const key = videoKey(url);
-  if (!key || !c.env.AI || !/\.m3u8(\?|$)/i.test(url)) return null;
+  if (!key || !c.env.AI || !/^https?:/i.test(url)) return null;
   const prev = await c.cache.get(key).catch(() => null);
   if (prev) return prev.value?.lang ?? null;
   if (busy.has(key)) return busy.get(key);
@@ -199,7 +204,7 @@ export async function langFilter(c, list) {
   const known = await knownLangs(c, doubt.map((s) => s.stream.url));
   let queued = 0;
   for (const s of doubt) {
-    if (known.get(s.stream.url) == null && queued < 2 && /\.m3u8(\?|$)/i.test(s.stream.url)) {
+    if (known.get(s.stream.url) == null && queued < 2 && !/\.(mp4|mkv|avi|webm)(\?|$)/i.test(s.stream.url)) {
       queued++;
       c.ctx.waitUntil(checkLang(c, s.stream.url, s.stream.behaviorHints?.proxyHeaders?.request).catch(() => {}));
     }

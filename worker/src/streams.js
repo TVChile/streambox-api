@@ -150,6 +150,14 @@ async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
 
 // Opcional para los clientes: deja pedida la lista de enlaces (no cuenta como reproducción). El play
 // funciona igual sin esto: resuelve todo en la misma petición.
+// Diagnóstico de audiolang (07-12): los enlaces de fuentes «+latino» tal como vienen de la fuente
+export async function latinoLinks(c, type, id) {
+  const { videoKey, knownLangs } = await import('./audiolang.js');
+  const list = (await listStreams(c, type, id)).filter((s) => s.pool?.latinoOnly);
+  const known = await knownLangs(c, list.map((s) => s.stream.url));
+  return list.map((s) => ({ url: s.stream.url.replace(/(hdnts|hdntl|token|sig)=[^&]+/g, '$1=…').slice(0, 200), key: videoKey(s.stream.url), lang: known.get(s.stream.url) ?? null }));
+}
+
 export async function prepareLinks(c, type, id, { disabled } = {}) {
   const list = await listStreams(c, type, id, { disabled });
   return { ready: list.some((s) => s.src.available), links: list.length };

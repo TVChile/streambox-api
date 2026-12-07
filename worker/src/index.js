@@ -574,6 +574,10 @@ async function route(req, c) {
   // Idioma real del audio de un enlace de NoTorrent (audiolang.js, 07-12): diagnóstico
   if (path === '/v1/audiolang') {
     const url = q.get('url');
+    if (!url && q.get('id')) {
+      const { latinoLinks } = await import('./streams.js');
+      return json({ links: await latinoLinks(c, q.get('type') || 'movie', q.get('id')).catch((e) => String(e?.message || e)), lastError: audiolangLastError() });
+    }
     if (!url) return json({ lastError: audiolangLastError() });
     return json({ ...(await audiolangDiag(c, url, q.get('probar') === '1')), lastError: audiolangLastError() });
   }
