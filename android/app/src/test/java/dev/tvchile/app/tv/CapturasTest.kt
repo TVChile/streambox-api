@@ -359,6 +359,30 @@ class CapturasTest {
         guardar(a, "tv-envivo-guia-sin-grupos")
     }
 
+    // DEMO (no definido): sin grupos y con el recuadro de arriba un poco más grande (+15 % y +25 %)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoGuiaSinGruposHeroGrande() {
+        for (k in listOf(1.15f, 1.25f)) {
+            ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+            val a = abrir(LiveActivity::class.java, seg = 3)
+            fun tecla(c: Int) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, c)); a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, c)); esperar(1) }
+            tecla(android.view.KeyEvent.KEYCODE_MENU)
+            (a.findViewById<android.view.View>(dev.tvchile.app.R.id.chips).parent as android.view.View).visibility = android.view.View.GONE
+            val box = a.findViewById<android.view.View>(dev.tvchile.app.R.id.heroImgBox)
+            val row = box.parent as android.view.View
+            box.layoutParams = box.layoutParams.apply { width = (width * k).toInt() }
+            row.layoutParams = row.layoutParams.apply { height = row.paddingTop + ((height - row.paddingTop) * k).toInt() }
+            val name = a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroName)
+            val desc = a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroDesc)
+            val f = 1f + (k - 1f) / 2
+            name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, name.textSize * f)
+            desc.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, desc.textSize * f)
+            repeat(7) { tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+            esperar(2)
+            guardar(a, "tv-envivo-guia-sin-grupos-hero-" + (k * 100).toInt())
+        }
+    }
+
     // 1.9.184: el reloj en «Mediano» con cada sombra (para elegir)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoRelojSombras() {
