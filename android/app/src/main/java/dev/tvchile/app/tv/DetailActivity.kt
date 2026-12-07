@@ -132,9 +132,17 @@ class DetailActivity : FragmentActivity() {
     }
 
     // Al volver del reproductor: el botón ("Continuar…") y el avance de los episodios pueden haber cambiado
+    // 07-12 (pedido del usuario: «haz liviana las fichas, sin cambiar su diseño»): solo si cambió lo visto o «Mi lista»;
+    // antes, al abrir la ficha, bind() armaba botones y episodios y onResume los volvía a armar enseguida (doble trabajo,
+    // con todas las imágenes de los episodios pedidas de nuevo), y también al volver de cualquier otra pantalla
+    private var resumeKey: String? = null
+    private fun stateKey() = (cw()?.let { "${it.optInt("season")}:${it.optInt("episode")}:${it.optDouble("pos", 0.0)}:${it.optDouble("dur", 0.0)}" } ?: "-") + "|" + MyList.has(this, detail.id)
     override fun onResume() {
         super.onResume()
         if (!::detail.isInitialized) return
+        val k = stateKey()
+        if (k == resumeKey) return
+        resumeKey = k
         buildButtons(false)
         season?.let { showSeason(it, false) }
     }
@@ -244,6 +252,7 @@ class DetailActivity : FragmentActivity() {
         // Sin la línea «Dirección: …» bajo los botones (pedido del usuario): esos datos están en la pestaña DETALLES
         side.visibility = View.GONE
 
+        resumeKey = stateKey()
         buildButtons(true)
         buildTabs()
         disneySizes()
@@ -384,6 +393,7 @@ class DetailActivity : FragmentActivity() {
     // 1.9.213: un 25 % más grande que la foto (el usuario: «todo es como muy chico»)
     private fun u(px: Float) = px * resources.displayMetrics.heightPixels / resources.displayMetrics.density / 600f
     private fun sp(px: Float, min: Float) = maxOf(u(px), min)
+    private var stripListener = false
     private fun disneySizes() {
         val wDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
         // El bloque (logo → botones) centrado de arriba a abajo en el espacio sobre las pestañas (pedido del usuario)
@@ -394,7 +404,7 @@ class DetailActivity : FragmentActivity() {
         (page2.getChildAt(0)).let { it.setPadding(left, it.paddingTop, it.paddingRight, it.paddingBottom) }
         findViewById<View>(R.id.detailsPanel).let { it.setPadding(left, it.paddingTop, it.paddingRight, it.paddingBottom) }
         // Las tarjetas empiezan donde empieza la línea (pedido del usuario): relleno = borde − (aire de 8 dp + margen de la tarjeta)
-        strip.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+        if (!stripListener) { stripListener = true; strip.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             val rv = v as androidx.recyclerview.widget.RecyclerView
             val first = rv.getChildAt(0) ?: return@addOnLayoutChangeListener
             val lp = first.layoutParams as ViewGroup.MarginLayoutParams
@@ -408,7 +418,7 @@ class DetailActivity : FragmentActivity() {
                 rv.setPadding(want, rv.paddingTop, wantR, rv.paddingBottom)
                 if (keep >= 0) (rv.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(keep, 0)
             }
-        }
+        } }
         findViewById<ImageView>(R.id.logo).apply { maxHeight = dp(u(135f).toInt()); maxWidth = dp(u(300f).toInt()) }
         findViewById<TextView>(R.id.title).textSize = sp(44f, 22f)
         findViewById<TextView>(R.id.meta).apply { textSize = sp(17f, 13f); (layoutParams as ViewGroup.MarginLayoutParams).topMargin = dp(u(22f).toInt()) }
@@ -786,7 +796,26 @@ class DetailActivity : FragmentActivity() {
             val w = dp(if (roomy) 400 else 330) // un poco más grandes (pedido del usuario)
             v.layoutParams = v.layoutParams.apply { width = w }
             v.findViewById<View>(R.id.epFrame).apply { layoutParams = layoutParams.apply { height = w * 9 / 16 }; clipToOutline = true } // el del XML solo vale desde Android 12
-            return VH(v)
+            val h = VH(v)
+            // 07-12: las escuchas se arman UNA vez por tarjeta (antes, dos nuevas cada vez que un episodio aparecía al
+            // deslizar); leen el episodio que muestra ahora (guardado en la vista)
+            v.setOnFocusChangeListener { _, has ->
+                val e = v.getTag(R.id.epTitle) as? Api.Episode ?: return@setOnFocusChangeListener
+                val on = e.episode == current
+                // 1.9.189: el foco quieto 0,9 s sobre un episodio lo deja preparado (si se elige, parte al instante)
+                v.removeCallbacks(v.getTag(R.id.prepTag) as? Runnable)
+                if (has) Runnable { if (v.hasFocus() && !isFinishing) PlayLauncher.prepareEpisode(this@DetailActivity, detail, e.season, e.episode, if (on) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0) }
+                    .also { v.setTag(R.id.prepTag, it); v.postDelayed(it, 900) }
+                h.frame.foreground = if (has) TvCardsAdapter.focusRing(h.frame.context) else null
+                v.animate().scaleX(if (has) 1.05f else 1f).scaleY(if (has) 1.05f else 1f).setDuration(120).withLayer().start()
+            }
+            v.setOnClickListener {
+                val e = v.getTag(R.id.epTitle) as? Api.Episode ?: return@setOnClickListener
+                if (level == 0) { go(1); return@setOnClickListener } // con el dedo sobre lo que se asoma: primero se abre
+                val resume = if (e.episode == current) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0
+                PlayLauncher.playEpisode(this@DetailActivity, detail, e.season, e.episode, resume)
+            }
+            return h
         }
 
         override fun onBindViewHolder(h: VH, position: Int) {
@@ -799,23 +828,13 @@ class DetailActivity : FragmentActivity() {
             val on = e.episode == current
             h.track.visibility = if (on) View.VISIBLE else View.GONE
             if (on) { h.bar.pivotX = 0f; h.bar.scaleX = progress.coerceIn(0.03f, 1f) }
-            val v = h.itemView
-            v.setOnFocusChangeListener { _, has ->
-                // 1.9.189: el foco quieto 0,9 s sobre un episodio lo deja preparado (si se elige, parte al instante)
-                v.removeCallbacks(v.getTag(R.id.prepTag) as? Runnable)
-                if (has) Runnable { if (v.hasFocus() && !isFinishing) PlayLauncher.prepareEpisode(this@DetailActivity, detail, e.season, e.episode, if (on) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0) }
-                    .also { v.setTag(R.id.prepTag, it); v.postDelayed(it, 900) }
-                h.frame.foreground = if (has) TvCardsAdapter.focusRing(h.frame.context) else null
-                v.animate().scaleX(if (has) 1.05f else 1f).scaleY(if (has) 1.05f else 1f).setDuration(120).start()
-            }
-            v.setOnClickListener {
-                if (level == 0) { go(1); return@setOnClickListener } // con el dedo sobre lo que se asoma: primero se abre
-                val resume = if (on) cw()?.optDouble("pos", 0.0) ?: 0.0 else 0.0
-                PlayLauncher.playEpisode(this@DetailActivity, detail, e.season, e.episode, resume)
-            }
+            h.itemView.setTag(R.id.epTitle, e) // el episodio que muestra ahora (lo leen las escuchas de onCreateViewHolder)
         }
 
-        override fun onViewRecycled(h: VH) { h.itemView.animate().cancel(); h.itemView.scaleX = 1f; h.itemView.scaleY = 1f; h.frame.foreground = null }
+        override fun onViewRecycled(h: VH) {
+            h.itemView.animate().cancel(); h.itemView.scaleX = 1f; h.itemView.scaleY = 1f; h.frame.foreground = null
+            h.itemView.removeCallbacks(h.itemView.getTag(R.id.prepTag) as? Runnable) // 07-12: un episodio que ya no está no se prepara
+        }
 
         override fun getItemCount() = list.size
     }

@@ -86,7 +86,7 @@ class TvCardsAdapter(
             }
             // Las anchas («Continuar viendo») crecen menos: con 12 % se montaban sobre la de al lado
             val sc = if (c.wide && focusScale > FOCUS_SCALE) 1.06f else focusScale
-            v.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
+            v.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).withLayer().start()
             v.foreground = if (has) focusRing(ctx) else null
             v.elevation = if (has) lift else 0f
             if (has) onFocus(c)
