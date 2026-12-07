@@ -133,7 +133,7 @@ class TvCardsAdapter(
         if (expand) (r.layoutManager as? AnchorLayoutManager)?.manual = true
     }
     override fun onDetachedFromRecyclerView(r: RecyclerView) {
-        anim?.cancel(); rv = null
+        anim?.cancel(); r.removeCallbacks(preloadRun); rv = null
         if (expand) (r.layoutManager as? AnchorLayoutManager)?.manual = false
     }
 
@@ -155,7 +155,8 @@ class TvCardsAdapter(
         val now = SystemClock.uptimeMillis(); val rapid = now - lastOpen < 150; lastOpen = now
         val lp = vh.itemView.layoutParams as ViewGroup.MarginLayoutParams
         val from = lm.getDecoratedLeft(vh.itemView) - lp.leftMargin - list.paddingLeft
-        showWide(vh, c, true, if (rapid) 220 else 120)
+        showWide(vh, c, true, if (rapid) 220 else 0)
+        list.removeCallbacks(preloadRun); list.postDelayed(preloadRun, 300)
         old?.let { showWide(it, null, false, 0) }
         if (rapid || (from == 0 && old == null && lp.width == wideW)) {
             setWidth(vh.itemView, wideW); old?.let { setWidth(it.itemView, posterW) }
@@ -202,49 +203,103 @@ class TvCardsAdapter(
                 if (!CatalogUi.gone(img)) { com.bumptech.glide.Glide.with(img).clear(img); com.bumptech.glide.Glide.with(logo).clear(logo) }
                 img.setImageDrawable(null); logo.setImageDrawable(null); box.visibility = View.GONE
             }
+            vh.img.visibility = View.VISIBLE
             return
         }
-        box.visibility = View.VISIBLE; box.alpha = 0f; name.visibility = View.GONE
+        // Al abrirse, el póster (recortado a lo ancho) no se ve nunca: queda la caja oscura hasta que la imagen ancha y
+        // el logo están listos, y aparecen JUNTOS (antes asomaba el póster y después llegaba el fondo con el logo).
+        vh.img.visibility = View.INVISIBLE
+        box.visibility = View.VISIBLE; box.alpha = 1f; box.setBackgroundColor(0xFF15181C.toInt())
+        img.animate().cancel(); logo.animate().cancel()
+        img.setImageDrawable(null); logo.setImageDrawable(null); img.alpha = 0f; logo.alpha = 0f; name.visibility = View.GONE
         val run = Runnable { if (openId == c.id && v.getTag(R.id.poster) === c) loadWide(vh, c) }
         v.setTag(R.id.wideBox, run)
         if (delay <= 0) run.run() else v.postDelayed(run, delay)
     }
 
     private fun loadWide(vh: Poster, c: Card) {
-        val box = vh.wideBox ?: return; val img = vh.wideImg ?: return; val logo = vh.wideLogo ?: return; val name = vh.wideName ?: return
+        val img = vh.wideImg ?: return; val logo = vh.wideLogo ?: return; val name = vh.wideName ?: return
         if (CatalogUi.gone(img)) return
         val ctx = img.context
         val d = Api.detailsCached(c.type, c.id)
+        val h = vh.itemView.height.takeIf { it > 0 } ?: ctx.dp(tall)
         val url = wideArt(ctx, c, d)
-        val g = com.bumptech.glide.Glide.with(img)
-        val reveal = { box.animate().alpha(1f).setDuration(140).start() }
-        if (url == null) { img.setImageDrawable(null); box.setBackgroundColor(0xFF15181C.toInt()); box.post { reveal() } }
-        else {
-            box.background = null
-            g.load(url).override(wideW, vh.itemView.height.takeIf { it > 0 } ?: ctx.dp(tall)).centerCrop()
-                .format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+        val logoUrl = d?.logo ?: CatalogUi.logoOf(c.id)
+        // Se muestran cuando están los dos (o a los 0,7 s lo que haya); de la memoria, al instante y sin fundido
+        var imgOk = url == null; var logoOk = logoUrl == null; var instant = true; var shown = false
+        val v = vh.itemView
+        fun reveal() {
+            if (shown || openId != c.id || v.getTag(R.id.poster) !== c) return
+            shown = true
+            if (instant) { img.alpha = 1f; logo.alpha = 1f }
+            else { img.animate().alpha(1f).setDuration(140).start(); logo.animate().alpha(1f).setDuration(140).start() }
+        }
+        val late = Runnable { instant = false; reveal() }
+        v.postDelayed(late, 700)
+        fun ready(fromMemory: Boolean) {
+            if (!fromMemory) instant = false
+            if (imgOk && logoOk) { v.removeCallbacks(late); reveal() }
+            else if (shown) { logo.animate().alpha(1f).setDuration(140).start(); img.animate().alpha(1f).setDuration(140).start() }
+        }
+        if (logoUrl == null) { name.text = c.title; name.visibility = View.VISIBLE }
+        if (url != null) {
+            wideRequest(com.bumptech.glide.Glide.with(img), url, h)
                 .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
                     override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, isFirstResource: Boolean): Boolean {
-                        box.post { if (openId == c.id) { box.setBackgroundColor(0xFF15181C.toInt()); reveal() } }; return false
+                        img.post { if (openId == c.id) { imgOk = true; ready(false) } }; return false
                     }
                     override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
-                        box.post { if (openId == c.id) reveal() }; return false
+                        val mem = dataSource == com.bumptech.glide.load.DataSource.MEMORY_CACHE
+                        // Desde la memoria llega en el mismo paso: se marca listo ya (el post llegaría un cuadro tarde)
+                        if (mem) { imgOk = true; ready(true) } else img.post { if (openId == c.id) { imgOk = true; ready(false) } }
+                        return false
                     }
                 }).into(img)
         }
+        if (logoUrl == null) { if (url == null) ready(true); return }
         // El logo: el de la ficha (en latino) si ya está en memoria y si no el de Cinemeta (el mismo que usa la portada:
         // queda en el disco una sola vez); sin logo, el nombre escrito
-        val logoUrl = d?.logo ?: CatalogUi.logoOf(c.id)
-        if (logoUrl == null) { name.text = c.title; name.visibility = View.VISIBLE; return }
-        val steps = if (d?.logoDark == true && d.logo != null) arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent(), WhitenLogo())
-            else arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent())
-        com.bumptech.glide.Glide.with(logo).load(logoUrl).override(logo.maxWidth, logo.maxHeight).transform(*steps)
+        logoRequest(com.bumptech.glide.Glide.with(logo), logoUrl, d, logo)
             .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
                 override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, isFirstResource: Boolean): Boolean {
-                    name.post { if (openId == c.id) { name.text = c.title; name.visibility = View.VISIBLE } }; return false
+                    name.post { if (openId == c.id) { name.text = c.title; name.visibility = View.VISIBLE; logoOk = true; ready(false) } }; return false
                 }
-                override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean) = false
+                override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
+                    val mem = dataSource == com.bumptech.glide.load.DataSource.MEMORY_CACHE
+                    if (mem) { logoOk = true; ready(true) } else logo.post { if (openId == c.id) { logoOk = true; ready(false) } }
+                    return false
+                }
             }).into(logo)
+    }
+
+    /** Misma receta para mostrar y para precargar (si cambia algo, la precarga no serviría: otra clave en la memoria). */
+    private fun wideRequest(g: com.bumptech.glide.RequestManager, url: String, h: Int) =
+        g.load(url).override(wideW, h).centerCrop()
+            .format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+
+    private fun logoRequest(g: com.bumptech.glide.RequestManager, url: String, d: Api.Details?, logo: ImageView): com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> {
+        val steps = if (d?.logoDark == true && d.logo != null) arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent(), WhitenLogo())
+            else arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent())
+        return g.load(url).override(logo.maxWidth, logo.maxHeight).transform(*steps)
+    }
+
+    /** Con el foco quieto, las tarjetas de al lado dejan su imagen ancha y su logo en memoria: al llegar se abren ya
+     *  completas, sin espera. Solo vecinas (−1, +1, +2), ~25 KB cada una la primera vez (después del disco). */
+    private val preloadRun = Runnable {
+        val list = rv ?: return@Runnable
+        val pos = cards.indexOfFirst { it.id == openId }.takeIf { it >= 0 } ?: return@Runnable
+        if (CatalogUi.gone(list)) return@Runnable
+        val ref = (list.findViewHolderForAdapterPosition(pos) as? Poster) ?: return@Runnable
+        val logoView = ref.wideLogo ?: return@Runnable
+        val h = ref.itemView.height.takeIf { it > 0 } ?: list.context.dp(tall)
+        val g = com.bumptech.glide.Glide.with(list)
+        for (i in intArrayOf(pos + 1, pos - 1, pos + 2)) {
+            val c = cards.getOrNull(i) ?: continue
+            if (c.wide) continue
+            val d = Api.detailsCached(c.type, c.id)
+            wideArt(list.context, c, d)?.let { wideRequest(g, it, h).preload() }
+            (d?.logo ?: CatalogUi.logoOf(c.id))?.let { logoRequest(g, it, d, logoView).preload() }
+        }
     }
 
     companion object {
