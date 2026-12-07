@@ -92,7 +92,7 @@ async function tmdbChoices(c, type, id) {
     backdrops: (img?.backdrops || []).filter((x) => x.file_path && (x.aspect_ratio || 1.78) > 1.6)
       .sort((a, b) => (a.iso_639_1 ? 1 : 0) - (b.iso_639_1 ? 1 : 0) || (b.vote_average || 0) - (a.vote_average || 0))
       .slice(0, 16).map((x) => `https://image.tmdb.org/t/p/w1280${x.file_path}`),
-    logos: pick(img?.logos, 12).map((x) => `https://image.tmdb.org/t/p/w500${x.file_path}`),
+    logos: pick(img?.logos, 12).map((x) => tmdbPng(`https://image.tmdb.org/t/p/w500${x.file_path}`)), // 07-12: los SVG como PNG
   };
   if (choiceMemo.size > 50) choiceMemo.delete(choiceMemo.keys().next().value);
   choiceMemo.set(k, { at: Date.now(), v });
@@ -126,7 +126,7 @@ export async function withEdit(c, d) {
   if (e.name) out.title = e.name;
   if (e.overview) out.overview = e.overview;
   if (e.poster) out.poster = e.poster;
-  if (e.logo) { out.logo = e.logo; out.logos = []; delete out.logoDark; } // el puesto a mano manda (tal cual)
+  if (e.logo) { out.logo = tmdbPng(e.logo); out.logos = []; delete out.logoDark; } // el puesto a mano manda (un SVG de TMDB, como PNG: 07-12)
   // El fondo elegido a mano manda sobre todo: backPick (la app lo usa y no elige otro) y sin otros candidatos
   if (e.background) { out.backdrop = e.background; out.backPick = e.background; out.backdrops = []; }
   return out;
