@@ -346,6 +346,19 @@ class CapturasTest {
         guardar(a, "tv-envivo-guia")
     }
 
+    // DEMO (no definido): la guía sin la fila de grupos de arriba
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoGuiaSinGrupos() {
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val a = abrir(LiveActivity::class.java, seg = 3)
+        fun tecla(k: Int) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k)); a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k)); esperar(1) }
+        tecla(android.view.KeyEvent.KEYCODE_MENU)
+        (a.findViewById<android.view.View>(dev.tvchile.app.R.id.chips).parent as android.view.View).visibility = android.view.View.GONE
+        repeat(7) { tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+        esperar(2)
+        guardar(a, "tv-envivo-guia-sin-grupos")
+    }
+
     // 1.9.184: el reloj en «Mediano» con cada sombra (para elegir)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoRelojSombras() {
