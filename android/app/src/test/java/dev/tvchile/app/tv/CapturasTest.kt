@@ -229,6 +229,7 @@ class CapturasTest {
             val seek = a.findViewById<android.widget.SeekBar>(dev.tvchile.app.R.id.seek)
             seek.isEnabled = true; seek.max = 3480; seek.progress = 1306; seek.secondaryProgress = 1800
             a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.remaining).text = "36:14"
+            a.findViewById<android.widget.TextView?>(dev.tvchile.app.R.id.elapsed)?.text = "21:46"
             esperar(3)
             paso(a)
             esperar(1)

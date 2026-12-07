@@ -151,6 +151,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var playPause: ImageButton
     private lateinit var seek: SeekBar
     private lateinit var timeLeft: TextView
+    private var timeElapsed: TextView? = null // 07-12: solo en la TV (lo visto, a la izquierda de la barra)
     private lateinit var tracksButton: View
     private lateinit var panel: View
     private lateinit var audioList: LinearLayout
@@ -445,6 +446,7 @@ class PlayerActivity : ComponentActivity() {
         playPause = findViewById(R.id.playPause)
         seek = findViewById(R.id.seek)
         timeLeft = findViewById(R.id.remaining)
+        timeElapsed = findViewById(R.id.elapsed)
         tracksButton = findViewById(R.id.tracksButton)
         panel = findViewById(R.id.panel)
         audioList = findViewById(R.id.audioList)
@@ -2608,7 +2610,7 @@ class PlayerActivity : ComponentActivity() {
                 if (!fromUser) return
                 val p = player ?: return
                 if (!loaded) { updateProgress(); return }
-                timeLeft.text = clock(p.duration - progress * 1000L)
+                showTimes(progress * 1000L, p.duration)
                 if (!dragging) { // control de la TV: cada flecha mueve 10 s (las seguidas se juntan en un salto)
                     ui.removeCallbacks(tapSeek)
                     val t = progress * 1000L
@@ -2680,7 +2682,7 @@ class PlayerActivity : ComponentActivity() {
         showHint(if (tapTarget == null) (if (ms < 0) "« ${ms / -1000} s" else "${ms / 1000} s »")
             else (if (total < 0) "« ${clock(target)}" else "${clock(target)} »"))
         updateProgress()
-        if (tapTarget != null && p.duration > 0) { seek.progress = (target / 1000).toInt(); timeLeft.text = clock(p.duration - target) }
+        if (tapTarget != null && p.duration > 0) { seek.progress = (target / 1000).toInt(); showTimes(target, p.duration) }
         if (controls.visibility == View.VISIBLE) scheduleHide()
     }
 
@@ -2703,7 +2705,7 @@ class PlayerActivity : ComponentActivity() {
         showHint((if (forward) "» " else "« ") + clock(target), 1500)
         if (p.duration > 0) {
             seek.progress = (target / 1000).toInt()
-            timeLeft.text = clock(p.duration - target)
+            showTimes(target, p.duration)
         }
     }
 
@@ -2795,6 +2797,7 @@ class PlayerActivity : ComponentActivity() {
             seek.isEnabled = false
             // «EN VIVO» solo en un canal en vivo (1.9.188: en una película cuyo video no dice su duración salía «EN VIVO»)
             timeLeft.text = if (req.optBoolean("live")) "EN VIVO" else ""
+            timeElapsed?.text = ""
             return
         }
         seek.isEnabled = true
@@ -2819,8 +2822,15 @@ class PlayerActivity : ComponentActivity() {
             seek.progress = (p.currentPosition / 1000).toInt()
             // 1.9.207: la 2.ª barra muestra también lo ya bajado al disco (ReadAhead), como YouTube
             seek.secondaryProgress = (maxOf(p.bufferedPosition, readAhead?.readyMs ?: 0L).coerceAtMost(duration) / 1000).toInt()
-            timeLeft.text = clock(duration - p.currentPosition)
+            showTimes(p.currentPosition, duration)
         }
+    }
+
+    // Lo visto (TV) y lo que queda; el texto solo se toca si cambia (corre varias veces por segundo)
+    private fun showTimes(pos: Long, dur: Long) {
+        val left = clock(dur - pos)
+        if (timeLeft.text != left) timeLeft.text = left
+        timeElapsed?.let { val e = clock(pos); if (it.text != e) it.text = e }
     }
 
     private fun clock(ms: Long): String {

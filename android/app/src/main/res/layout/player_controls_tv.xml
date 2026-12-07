@@ -83,6 +83,19 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
+            <!-- 07-12 (pedido del usuario: «no indica el minutaje»): lo visto a la izquierda, lo que queda a la derecha -->
+            <TextView
+                android:id="@+id/elapsed"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="20dp"
+                android:fontFeatureSettings="tnum"
+                android:shadowColor="#000000"
+                android:shadowRadius="6"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
             <SeekBar
                 android:id="@+id/seek"
                 android:layout_width="0dp"
