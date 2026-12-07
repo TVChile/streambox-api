@@ -53,6 +53,16 @@ const memo = new Map(); // "tipo:id" -> { ok, checked, at } (memoria de la insta
 
 const keyOf = (i) => `${i.type}:${i.id}`;
 
+// 07-12 (el usuario: «es tonto que esté Cómo entrenar a tu dragón 2 (2027) si aún no estamos en 2027»): lo que aún
+// no se estrena no existe para la API (REGLA 2), aunque una fuente entregue un video (será otro, un tráiler o falso).
+// Año de Chile (UTC−3): el 1 de enero aparece lo del año nuevo. Las consultas que marcan ok = 1 llevan `NOT_FUTURE`.
+export const yearNow = () => new Date(Date.now() - 3 * 3600 * 1000).getUTCFullYear();
+const unreleased = (i) => {
+  const y = parseInt(String(i?.year ?? i?.releaseInfo ?? ''), 10);
+  return y > yearNow();
+};
+const NOT_FUTURE = '(year IS NULL OR year <= ?)';
+
 // poster: el guardado en titles (en latino cuando posters.js ya lo cambió); undefined = no se leyó, se conserva
 function remember(key, ok, checked, poster) {
   if (memo.size >= MEMO_MAX && !memo.has(key)) memo.delete(memo.keys().next().value);
@@ -98,7 +108,7 @@ export async function playable(c, items, disabled) {
   return withPosters(
     items.filter((i) => {
       const s = st.get(keyOf(i));
-      if (!s || s.ok !== 1) return false;
+      if (!s || s.ok !== 1 || unreleased(i)) return false;
       if (trustedDisabled && onlyTrusted(s.checked)) return false;
       return true;
     }),
@@ -124,8 +134,8 @@ export async function trust(c, items) {
     items.map((i) =>
       c.db
         // 05-12: no vuelve a mostrar lo que un play ocultó hace menos de 7 días (Nuve+ dijo que no lo tiene: /dead nv=miss)
-        .prepare('UPDATE titles SET ok = 1, checked = ? WHERE type = ? AND id = ? AND (ok != 1 OR checked < ?) AND NOT (ok = 0 AND checked > ? AND checked < ?)')
-        .bind(TRUSTED, i.type, i.id, TRUSTED, Date.now() - 7 * 86400000, TRUSTED),
+        .prepare(`UPDATE titles SET ok = 1, checked = ? WHERE type = ? AND id = ? AND (ok != 1 OR checked < ?) AND NOT (ok = 0 AND checked > ? AND checked < ?) AND ${NOT_FUTURE}`)
+        .bind(TRUSTED, i.type, i.id, TRUSTED, Date.now() - 7 * 86400000, TRUSTED, yearNow()),
     ),
   );
   items.forEach((i, n) => {
@@ -143,7 +153,10 @@ export const isTrusted = (c, poolId) => c.cfg.quickCheckAddons.includes(poolId);
 export async function setPlayable(c, type, id, ok, viaOther = false) {
   const key = `${type}:${id}`;
   const now = Date.now();
-  const r = await c.db.prepare('UPDATE titles SET ok = ?, checked = ? WHERE type = ? AND id = ? AND ok != ?').bind(ok, now, type, id, ok).run();
+  const r = await c.db
+    .prepare(`UPDATE titles SET ok = ?, checked = ? WHERE type = ? AND id = ? AND ok != ?${ok === 1 ? ` AND ${NOT_FUTURE}` : ''}`)
+    .bind(ok, now, type, id, ok, ...(ok === 1 ? [yearNow()] : []))
+    .run();
   if (r.meta.changes > 0) {
     remember(key, ok, now);
     return true;
@@ -178,12 +191,15 @@ async function saveResults(c, results) {
         c.db
           .prepare('UPDATE titles SET ok = 0, checked = ? WHERE type = ? AND id = ? AND ok = 1 AND checked < ?')
           .bind(now, item.type, item.id, now - RECHECK_MS - NULL_DEGRADE_MS)
-      : c.db.prepare('UPDATE titles SET ok = ?, checked = ? WHERE type = ? AND id = ?').bind(ok, now, item.type, item.id),
+      : // Lo que aún no se estrena queda oculto aunque una fuente diga tenerlo; se vuelve a revisar en RECHECK_MS
+        c.db
+          .prepare('UPDATE titles SET ok = CASE WHEN year > ? THEN 0 ELSE ? END, checked = ? WHERE type = ? AND id = ?')
+          .bind(yearNow(), ok, now, item.type, item.id),
   );
   if (stmts.length) await c.db.batch(stmts);
   for (const { item, ok } of results) {
     if (item.trusted) remember(keyOf(item), 1, ok === 1 ? TRUSTED_ALSO : ok === 0 ? TRUSTED_ONLY : TRUSTED_RETRY);
-    else if (ok !== null) remember(keyOf(item), ok, now);
+    else if (ok !== null) remember(keyOf(item), unreleased(item) ? 0 : ok, now);
   }
 }
 
@@ -343,7 +359,7 @@ export async function verifyStep(c) {
   const due = Date.now() - RECHECK_MS;
   const cap = BATCH * STEP_CALLS;
   const { results } = await c.db
-    .prepare('SELECT type, id FROM titles WHERE checked < ? ORDER BY checked LIMIT ?')
+    .prepare('SELECT type, id, year FROM titles WHERE checked < ? ORDER BY checked LIMIT ?')
     .bind(due, cap)
     .all();
   // Lo que sobra del cupo: los de confianza aún no revisados con otras fuentes (una vez cada uno, por índice).
@@ -351,7 +367,7 @@ export async function verifyStep(c) {
   if (results.length < cap) {
     const retry = new Date().getUTCMinutes() < 5;
     const { results: t } = await c.db
-      .prepare(`SELECT type, id FROM titles WHERE checked ${retry ? 'IN (?, ?)' : '= ?'} ORDER BY checked LIMIT ?`)
+      .prepare(`SELECT type, id, year FROM titles WHERE checked ${retry ? 'IN (?, ?)' : '= ?'} ORDER BY checked LIMIT ?`)
       .bind(...(retry ? [TRUSTED, TRUSTED_RETRY] : [TRUSTED]), cap - results.length)
       .all();
     results.push(...t.map((r) => ({ ...r, trusted: true })));
