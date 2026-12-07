@@ -20,7 +20,7 @@ import java.net.URL
  * Además prepara el video con la PRIMERA calidad de la lista (`InitializationTrackSelection`) y, si después elige otra
  * (parte en calidad media, 1.9.206), bota ese trozo y pide otro (`HlsSampleStreamWrapper.selectTracks`).
  *
- * Aquí la lista queda con: el audio latino y el idioma original (los demás fuera; el latino marcado por defecto), los
+ * (07-12: NetMirror ya no pierde audios: ver `nm` en `plan`.) Aquí la lista queda con: el audio latino y el idioma original (los demás fuera; el latino marcado por defecto), los
  * subtítulos en español e inglés, y primero la calidad con que va a partir el reproductor (la misma que deja en el disco
  * `VideoStart`). Lo que se ve y se oye no cambia: solo desaparecen idiomas que la app nunca elige. Si algo no calza
  * (no se encuentra el latino, a un grupo no le quedaría nada), esa parte se deja tal cual. 0 peticiones: todo en memoria.
@@ -44,6 +44,9 @@ object MasterTrim {
     private val HEIGHT = Regex("""[:,]RESOLUTION=\d+x(\d+)""")
     private val AUDIO_GROUP = Regex("""[:,]AUDIO="([^"]*)"""")
     private val CODECS = Regex("""[:,]CODECS="([^"]*)"""")
+    // NetMirror: audios en <cdn>/files/<id>/a/<n>/<n>.m3u8; video H.264 Main y audio HE-AAC (revisado el 07-12)
+    private val NM_AUDIO = Regex("""(^|/)files/[^/]+/a/\d+/""")
+    private const val NM_CODECS = "avc1.4d401f,mp4a.40.5"
 
     /** La lista ya arreglada, la calidad con que parte el reproductor y las listas de audio que bajará al prepararse
      *  (la latina primero). `variant` y `audios` son direcciones completas (para que VideoStart las deje en el disco). */
@@ -87,7 +90,22 @@ object MasterTrim {
         val lat = aud.firstOrNull { latino != null && name(it) == latino }
             ?: aud.firstOrNull { "${name(it)} ${lang(it)}".let { s -> LATINO.containsMatchIn(s) && !SPAIN.containsMatchIn(s) } }
         val latName = lat?.let { name(it) }
-        if (latName != null && aud.size > 2) {
+        // 07-12 (el usuario: «NetMirror debe mostrar todas sus pistas, da igual si son de otros idiomas, lo importante es
+        // que tengan latino»): en NetMirror quedan TODOS los audios (y subtítulos), con el latino por defecto. Para que no
+        // vuelva la demora de antes (sin CODECS el reproductor prepara cada audio), se le dice el formato que NetMirror
+        // usa siempre (video H.264 en .ts y audio AAC, revisado el 07-12): así prepara solo el audio elegido
+        val nm = vs.none { it.codecs != null } && aud.size > 1 && aud.all { attr(it, URI_)?.let { u -> NM_AUDIO.containsMatchIn(u) } == true }
+        if (nm) {
+            for (x in vs) edit[x.tag] = lines[x.tag] + ",CODECS=\"$NM_CODECS\""
+            if (latName != null) for (i in aud) {
+                var l = lines[i]
+                if (name(i) == latName) {
+                    l = if (DEFAULT_NO.containsMatchIn(l)) l.replace(DEFAULT_NO, "$1DEFAULT=YES") else if (!DEFAULT_YES.containsMatchIn(l)) "$l,DEFAULT=YES" else l
+                    l = if (AUTOSELECT_NO.containsMatchIn(l)) l.replace(AUTOSELECT_NO, "$1AUTOSELECT=YES") else l
+                } else l = l.replace(DEFAULT_YES, "$1DEFAULT=NO")
+                if (l != lines[i]) edit[i] = l
+            }
+        } else if (latName != null && aud.size > 2) {
             val orig = aud.firstOrNull { name(it) != latName && !spanish(it) && DEFAULT_YES.containsMatchIn(lines[it]) }
                 ?: aud.firstOrNull { name(it) != latName && ENGLISH.matches(lang(it)) }
             val origName = orig?.let { name(it) }
@@ -111,7 +129,7 @@ object MasterTrim {
             }
         }
         // Subtítulos: español, inglés y los sin idioma (empiezan apagados; si se encienden, son los que se eligen)
-        if (subs.size > 4) {
+        if (!nm && subs.size > 4) {
             fun useful(i: Int) = lang(i).let { it.isEmpty() || it.startsWith("es") || it.startsWith("spa") || ENGLISH.matches(it) }
             for ((_, g) in subs.groupBy { attr(it, GROUP) }) if (g.any(::useful)) drop += g.filterNot(::useful)
         }
@@ -121,7 +139,7 @@ object MasterTrim {
         val gAud = aud.filter { it !in drop && attr(it, GROUP) == v.audio }
         val first = gAud.firstOrNull { latName != null && name(it) == latName }
             ?: gAud.firstOrNull { spanish(it) } ?: gAud.firstOrNull { DEFAULT_YES.containsMatchIn(lines[it]) }
-        val chunkless = v.codecs?.split(',')?.count { AUDIO_CODEC.containsMatchIn(it.trim()) } == 1
+        val chunkless = nm || v.codecs?.split(',')?.count { AUDIO_CODEC.containsMatchIn(it.trim()) } == 1
         val names = gAud.map { name(it) }.distinct()
         val prep = if (first == null) emptyList()
             else if (chunkless || names.size > 2) listOf(first)
@@ -135,7 +153,7 @@ object MasterTrim {
         var i = 0
         while (i < lines.size) {
             // La calidad con que parte, primero (con su dirección)
-            if (i == first0.tag && v !== first0) for (k in v.tag..v.uri) out += lines[k]
+            if (i == first0.tag && v !== first0) for (k in v.tag..v.uri) out += edit[k] ?: lines[k]
             if (v !== first0 && i == v.tag) { i = v.uri + 1; continue }
             if (i !in drop) out += edit[i] ?: lines[i]
             i++

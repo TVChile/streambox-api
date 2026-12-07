@@ -30,13 +30,13 @@ import java.util.Collections
 @Config(sdk = [35])
 class MasterTrimTest {
     // Como la de NetMirror: sin CODECS, 6 audios con nombres numerados, muchos subtítulos y la mejor calidad primero
-    private fun netmirror(base: String = "") = buildString {
+    private fun netmirror(base: String = "", real: Boolean = false) = buildString {
         append("#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-INDEPENDENT-SEGMENTS\n")
         for ((lang, name) in listOf("en" to "English", "es" to "Spanish", "es" to "European Spanish", "fr" to "French", "de" to "German", "ja" to "Japanese", "ko" to "Korean"))
             append("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"$name\",LANGUAGE=\"$lang\",AUTOSELECT=YES,URI=\"${base}s-${name.replace(' ', '_')}.m3u8\"\n")
         val audios = listOf("eng" to "1. English", "spa" to "2. Spanish", "spa" to "3. European Spanish", "fra" to "4. French", "deu" to "5. German", "por" to "6. Portuguese")
         for ((i, a) in audios.withIndex())
-            append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"${a.first}\",NAME=\"${a.second}\",DEFAULT=${if (i == 0) "YES" else "NO"},URI=\"${base}a${i + 1}.m3u8\"\n")
+            append("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"${a.first}\",NAME=\"${a.second}\",DEFAULT=${if (i == 0) "YES" else "NO"},URI=\"${base}${if (real) "files/9/a/${i + 1}/${i + 1}.m3u8" else "a${i + 1}.m3u8"}\"\n")
         append("#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,AUDIO=\"aac\",SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE\n${base}v1080.m3u8\n")
         append("#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,AUDIO=\"aac\",SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE\n${base}v720.m3u8\n")
         append("#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=854x480,AUDIO=\"aac\",SUBTITLES=\"subs\",CLOSED-CAPTIONS=NONE\n${base}v480.m3u8\n")
@@ -89,7 +89,7 @@ class MasterTrimTest {
     }
 
     // Con un reproductor de verdad: cuántas listas pide antes de quedar listo
-    private fun run(trim: Boolean): Pair<List<String>, String> {
+    private fun run(trim: Boolean, real: Boolean = false): Pair<List<String>, String> {
         val res = { n: String -> javaClass.classLoader!!.getResourceAsStream("trim/$n")!!.readBytes() }
         val vSegs = (0..2).map { res("v$it.ts") }
         val aSegs = (0..2).map { res("a$it.ts") }
@@ -103,12 +103,13 @@ class MasterTrimTest {
                     val path = s.getInputStream().bufferedReader().readLine().orEmpty().split(' ')[1]
                     paths += path
                     val (type, body) = when {
-                        path == "/master.m3u8" -> "application/vnd.apple.mpegurl" to netmirror().toByteArray()
+                        path == "/master.m3u8" -> "application/vnd.apple.mpegurl" to netmirror(real = real).toByteArray()
+                        path.startsWith("/files/") && path.endsWith(".m3u8") -> "application/vnd.apple.mpegurl" to list("a").toByteArray()
                         path.startsWith("/v") && path.endsWith(".m3u8") -> "application/vnd.apple.mpegurl" to list("v").toByteArray()
                         path.startsWith("/a") && path.endsWith(".m3u8") -> "application/vnd.apple.mpegurl" to list("a").toByteArray()
                         path.startsWith("/s-") -> "application/vnd.apple.mpegurl" to "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\nx.vtt\n#EXT-X-ENDLIST\n".toByteArray()
                         path.startsWith("/v") -> "video/mp2t" to vSegs[path.removePrefix("/v").removeSuffix(".ts").toInt()]
-                        else -> "video/mp2t" to aSegs[path.removePrefix("/a").removeSuffix(".ts").toInt()]
+                        else -> "video/mp2t" to aSegs[path.substringAfterLast("/a").removeSuffix(".ts").toInt()]
                     }
                     s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
             }
@@ -153,5 +154,29 @@ class MasterTrimTest {
         // (en las pruebas no hay decodificador de audio: se comprueba que queden 2 y el latino marcado por defecto)
         assertEquals("1. English/en/def=false, 2. Spanish/es/def=true", audio)
         assertTrue("pidió más cosas que antes · antes=${antes.size} ahora=${ahora.size}", ahora.size < antes.size)
+    }
+
+    // 07-12 (el usuario: «NetMirror debe mostrar todas sus pistas, lo importante es que tengan latino»): con las
+    // direcciones reales de NetMirror quedan TODOS los audios y subtítulos, el latino por defecto, y con CODECS
+    @Test fun netmirrorDejaTodasLasPistas() {
+        val p = MasterTrim.plan(netmirror("https://cdn.x/", real = true), "https://cdn.x/m.m3u8", "2. Spanish", 1080)
+        val audio = p.text.lines().filter { it.contains("TYPE=AUDIO") }
+        assertEquals(p.text, 6, audio.size)
+        assertTrue(audio.any { it.contains("NAME=\"2. Spanish\"") && it.contains("DEFAULT=YES") })
+        assertEquals(1, audio.count { it.contains("DEFAULT=YES") })
+        assertEquals(7, p.text.lines().count { it.contains("TYPE=SUBTITLES") })
+        assertTrue(p.text.lines().filter { it.startsWith("#EXT-X-STREAM-INF") }.all { it.contains("CODECS=") })
+        assertEquals(listOf("https://cdn.x/files/9/a/2/2.m3u8"), p.audios)
+    }
+
+    // Con un reproductor de verdad: están las 6 pistas pero solo baja la lista del audio latino (sin la demora de antes)
+    @Test fun netmirrorConTodasLasPistasNoSePoneLento() {
+        val (ahora, audio) = run(trim = true, real = true)
+        val audios = ahora.filter { it.startsWith("/files/") && it.endsWith(".m3u8") }.toSet()
+        // (sin decodificador de audio en las pruebas el reproductor toca otro; en el equipo, pickAudio deja el latino)
+        assertTrue("pidió demasiados audios · $ahora", audios.size <= 1)
+        assertFalse("preparó con 1080p · $ahora", "/v1080.m3u8" in ahora)
+        assertEquals(audio, 6, audio.split(", ").size)
+        assertTrue(audio, audio.contains("2. Spanish/es/def=true"))
     }
 }

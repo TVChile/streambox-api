@@ -83,6 +83,7 @@ object NetMirror {
 
     fun init(ctx: Context) {
         if (prefs == null) prefs = ctx.applicationContext.getSharedPreferences("netmirror", Context.MODE_PRIVATE)
+        SpaPick.init(ctx)
     }
 
     // Solo para pruebas: olvidar el pase y la URL de la API guardados, para empezar limpio cada vez
@@ -251,16 +252,25 @@ object NetMirror {
         // Red de seguridad: si el m3u8 también apunta al placeholder (no debería, pero por si acaso), lo rechazamos
         if (PLACEHOLDER.containsMatchIn(m3u8)) throw NotFound("NetMirror: m3u8 con placeholder")
         // La primera pista "spa" que no diga España: en Netflix "Spanish" es la latina ("European Spanish" la de
-        // España); en Prime vienen dos "Spanish" y la primera es la latina
-        val latino = AUDIO.findAll(m3u8).map { line ->
+        // España). 07-12: cuando vienen DOS o más «Spanish» sin decir cuál es cuál, el orden NO es fijo (Shrek Tercero:
+        // la 1.ª es de España; Shrek 2: la 1.ª es la latina): se escuchan una vez por título (SpaPick) y, mientras no
+        // se sepa, va la primera (el reproductor cambia solo a la buena al saberse)
+        val cands = AUDIO.findAll(m3u8).map { line ->
             val lang = Regex("LANGUAGE=\"([^\"]*)\"").find(line.value)?.groupValues?.get(1).orEmpty()
             val name = Regex("NAME=\"([^\"]*)\"").find(line.value)?.groupValues?.get(1).orEmpty()
-            lang to name
-        }.firstOrNull { (lang, name) ->
+            val uri = Regex("URI=\"([^\"]*)\"").find(line.value)?.groupValues?.get(1).orEmpty()
+            Triple(lang, name, uri)
+        }.filter { (lang, name, _) ->
             lang.matches(Regex("spa|es-419|es-mx|es-la", RegexOption.IGNORE_CASE)) && !SPAIN.containsMatchIn(name)
-        } ?: throw NotFound("NetMirror: sin audio latino")
+        }.toList()
+        if (cands.isEmpty()) throw NotFound("NetMirror: sin audio latino")
+        val picked = if (cands.size < 2) null else runCatching {
+            SpaPick.choose(ott, url, cands.map { SpaPick.Cand(it.second, runCatching { URL(URL(url), it.third).toString() }.getOrDefault(it.third)) },
+                headers + ("User-Agent" to NEWTV_UA))
+        }.getOrNull()
+        val latino = picked ?: cands.first().second
         MasterMemo.put(url, m3u8) // 1.9.206: el reproductor no la vuelve a pedir
-        return Video(url, headers, latino.second.ifEmpty { null }, m3u8)
+        return Video(url, headers, latino.ifEmpty { null }, m3u8)
     }
 
     private fun lookup(apiBase: String, ott: String, type: String, imdb: String, name: String, year: Int): JSONObject? {

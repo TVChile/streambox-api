@@ -286,6 +286,8 @@ class PlayerActivity : ComponentActivity() {
     private var audioPicked = false // ya se eligió el audio de este enlace
     // Nombre de la pista latina que indicó la fuente (NetMirror/Prime trae dos "Spanish": la 1.ª es la latina)
     private var latinoHint: String? = null
+    // 07-12: la latina de NetMirror ya escuchada (SpaPick) le gana a la que se supuso al sacar el enlace
+    private fun latHint(): String? = SpaPick.known(link?.url) ?: latinoHint
     private var userAudio: Format? = null // audio elegido a mano: se mantiene al reconectar o cambiar de servidor
     private val stalls = ArrayDeque<Long>() // trabadas recientes (no las de un salto)
     private var lastSeekAt = 0L
@@ -1308,8 +1310,20 @@ class PlayerActivity : ComponentActivity() {
         if (vod) VideoStart.playlists(l.url).forEach { (u, t) -> prefetcher.onPlaylist(u, t) }
         // 22-11 (pedidos en paralelo): listas, clave y primer trozo se piden juntos apenas hay enlace (VideoStart.kickstart);
         // el reproductor espera lo que ya viene en camino y lo lee del disco. Nunca Nuve+, torrents, DRM ni En vivo
+        // 07-12: NetMirror con dos «Spanish» que todavía se están escuchando (SpaPick): al saberse cuál es la latina,
+        // se cambia sola a esa (salvo que se haya elegido otra a mano). 0 peticiones aquí: solo espera
+        if (SpaPick.isPending(l.url)) {
+            val u = l.url
+            lifecycleScope.launch {
+                val name = withContext(Dispatchers.IO) { SpaPick.await(u, 120_000) } ?: return@launch
+                if (link?.url != u || userAudio != null || isFinishing) return@launch
+                latinoHint = name
+                audioPicked = false
+                player?.let { pickAudio(it.currentTracks) }
+            }
+        }
         if (vod && l.hls && l.drm == null && l.url.startsWith("http"))
-            VideoStart.kickstart(this, l.url, l.headers, l.ua, position / 1000.0, l.latino ?: latinoHint, maxQuality())
+            VideoStart.kickstart(this, l.url, l.headers, l.ua, position / 1000.0, SpaPick.known(l.url) ?: l.latino ?: latinoHint, maxQuality())
         // Se pasó a otra fuente: el torrent anterior se borra (no sigue bajando de fondo)
         if (l.torrent == null) Thread { Torrent.release() }.start()
         if (l.telegram == null) Telegram.release() // otra fuente: lo bajado de Telegram se borra
@@ -1359,7 +1373,7 @@ class PlayerActivity : ComponentActivity() {
                 }.let { up -> if (l.telegram != null) up else if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else dev.tvchile.app.tv.SimMaster.wrap(up) } // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
                     // 05-12: la lista principal llega arreglada (solo audio latino + original, primero la calidad con que
                     // parte): el reproductor ya no baja una lista y un trozo de cada uno de los ~10 audios de NetMirror
-                    .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) MasterTrim.wrap(up, l.url, l.latino ?: latinoHint, maxQuality()) else up }
+                    .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) MasterTrim.wrap(up, l.url, SpaPick.known(l.url) ?: l.latino ?: latinoHint, maxQuality()) else up }
                     // 06-12 (GnulaHD se pegaba): las listas que el reproductor lee del DISCO (las dejó ahí el arranque en
                     // paralelo) también se avisan al adelanto (HlsPrefetcher → ReadAhead); antes solo las de internet y el
                     // adelanto quedaba sin nada que bajar. Nuve+ no (su adelanto usa la lista del reproductor: REGLA 4)
@@ -3442,7 +3456,7 @@ class PlayerActivity : ComponentActivity() {
             ?.replaceFirstChar { it.titlecase(ES) } ?: return null
         val code = "$lang $label"
         // NetMirror dijo cuál es la latina: esa es Latinoamérica y la otra "Spanish" sin más datos, España
-        val hint = latinoHint
+        val hint = latHint()
         val region = when {
             iso == "es" && hint != null && (f.label == hint || f.label?.endsWith(hint) == true) -> "Latinoamérica"
             iso == "es" && hint != null && !LATINO.containsMatchIn(code) -> "España"
@@ -3480,7 +3494,7 @@ class PlayerActivity : ComponentActivity() {
             val f = g.getTrackFormat(i)
             val mine = userAudio?.let { u -> u.language == f.language && u.label == f.label } == true
             // La pista que la fuente dijo que es la latina (NetMirror): le gana a lo recordado, no a lo elegido aquí
-            val hinted = latinoHint?.let { h -> f.label == h || f.label?.endsWith(h) == true } == true
+            val hinted = latHint()?.let { h -> f.label == h || f.label?.endsWith(h) == true } == true
             // El elegido en este video; si no, el que se eligió antes en el equipo; si no, el español latino
             val score = if (mine) 1000 else if (hinted) 500 else savedScore(f, "audio") * 10 + spanishScore(f)
             if (score > bestScore) { bestScore = score; best = g to i }
