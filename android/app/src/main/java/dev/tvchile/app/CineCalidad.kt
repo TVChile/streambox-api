@@ -135,11 +135,12 @@ object CineCalidad {
                 "Referer" to "$host/e/$code", "Origin" to host)) }.getOrNull() ?: continue
             if (st != 200) continue
             val url = runCatching { decrypt(JSONObject(body).getJSONObject("playback")) }.getOrNull() ?: continue
+            val title = runCatching { JSONObject(body).optString("title") }.getOrDefault("")
             val headers = mapOf("Referer" to "$host/", "Origin" to host)
             // Su CDN a veces responde 404 al primer pedido del master y al rato lo entrega
             repeat(3) { i ->
                 val (mc, master) = runCatching { http(url, headers) }.getOrDefault(0 to "")
-                if (mc == 200 && master.startsWith("#EXTM3U")) return Video(url, headers, latinoAudio(master), code)
+                if (mc == 200 && master.startsWith("#EXTM3U")) return Video(url, headers, latinoAudio(master, title), code)
                 if (i < 2) Thread.sleep(masterRetryMs)
             }
             return null
@@ -181,9 +182,17 @@ object CineCalidad {
         return latinoAudio(body)
     }
 
-    internal fun latinoAudio(master: String): String? {
+    // 07-12 (el usuario: «El lobo de Wall Street de CineCalidad está en inglés»): el archivo subido a Filemoon era
+    // «The wolf of wall street 2013 1080p-dual-lat» (inglés + latino), pero la versión para ver en línea de Filemoon
+    // deja SOLO el primer audio del archivo (el inglés). Un archivo «dual» con una sola pista no es latino
+    private val RX_DUAL = Regex("""(^|[^a-z])dual([^a-z]|$)""", RegexOption.IGNORE_CASE)
+
+    internal fun latinoAudio(master: String, title: String = ""): String? {
         val tracks = AUDIO.findAll(master).map { it.value }.toList()
-        if (tracks.isEmpty()) return null // una sola pista (sin lista de audios): la del video
+        if (tracks.isEmpty()) { // una sola pista (sin lista de audios): la del video
+            if (RX_DUAL.containsMatchIn(title)) throw NotFound("archivo dual con un solo audio (el original, no latino)")
+            return null
+        }
         val es = tracks.firstOrNull { t -> ATTR_LANG.find(t)?.groupValues?.get(1)?.startsWith("es", true) == true ||
             ATTR_NAME.find(t)?.groupValues?.get(1)?.let { n -> n.contains("espa", true) || n.contains("latino", true) } == true }
             ?: throw NotFound("sin audio latino")

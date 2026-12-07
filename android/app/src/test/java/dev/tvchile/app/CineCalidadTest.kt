@@ -35,6 +35,10 @@ class CineCalidadTest {
     @Test fun audioEnEspanol() {
         assertEquals("Español", CineCalidad.latinoAudio(res("master.m3u8")))
         assertNull(CineCalidad.latinoAudio("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n")) // una sola pista
+        // 07-12: archivo «dual» con una sola pista en línea = solo el primer audio (inglés): no sirve como latino
+        val una = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n"
+        assertTrue(runCatching { CineCalidad.latinoAudio(una, "The wolf of wall street 2013 1080p-dual-lat") }.exceptionOrNull() is CineCalidad.NotFound)
+        assertNull(CineCalidad.latinoAudio(una, "El lobo de Wall Street 1080p latino"))
         val soloIngles = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English\",LANGUAGE=\"en\",URI=\"a.m3u8\"\n"
         assertTrue(runCatching { CineCalidad.latinoAudio(soloIngles) }.exceptionOrNull() is CineCalidad.NotFound)
     }

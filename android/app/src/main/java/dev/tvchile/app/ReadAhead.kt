@@ -195,6 +195,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
 
     // Cuánto rinde UNA conexión (bytes por ms, promedio que se va moviendo) y cuántas abrir a la vez para ir con margen
     @Volatile private var connRate = 0.0
+    private val shy = ParallelHttpDataSource.isCrowdShy(headers)
     private fun noteRate(r: Double) { connRate = if (connRate <= 0) r else connRate * 0.7 + r * 0.3 }
     private fun parallel(): Int {
         val need = maxOf(hlsBytesPerMs(), knownBps) // bytes de video (y audio) por ms de película (medido o del manifiesto)
@@ -231,7 +232,9 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         // necesita ya; con margen (≥ LOW_BUFFER_MS), varios a la vez como siempre. No es el freno quitado en la 1.9.274
         // (ahí no bajaba NADA): uno sigue bajando siempre
         val low = bufferedMs - positionMs < LOW_BUFFER_MS
-        val max = if (gentle) 1 else if (!firstFrame) 2 else if (low) lowParallel() else parallel()
+        // 07-12: servidor que castiga muchas conexiones a la vez (Vidara): el adelanto va de a UN trozo, en orden (de a
+        // uno rinde más que 8 a la vez; ver ParallelHttpDataSource.isCrowdShy)
+        val max = if (gentle || shy) 1 else if (!firstFrame) 2 else if (low) lowParallel() else parallel()
         // Poco cargado y más descargas en camino que las que hacen falta: se cortan las más lejanas y quedan las más
         // cercanas. Lo que alcanzaron a bajar queda en el disco y se retoma desde ahí
         if (low && firstFrame && !gentle && inflight.size > max) {

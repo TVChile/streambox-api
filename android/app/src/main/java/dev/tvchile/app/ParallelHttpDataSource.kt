@@ -95,10 +95,36 @@ class ParallelHttpDataSource(
 
         // El trozo entero de un pedido; el mismo trozo pedido a la vez por varias partes se baja una sola vez
         private val wholeMemo = LinkedHashMap<String, FutureTask<ByteArray>>()
+        // ---------- Servidores que castigan muchas conexiones a la vez (07-12, el usuario: «El lobo de Wall Street de
+        // GnulaHD se pega y se demora en avanzar y retroceder») ----------
+        // Medido desde la sesión con Vidara (m1-s1001604.97bf1.com, 1080p de 3 Mb/s): de a UN trozo baja a 4–11 Mb/s;
+        // 2 a la vez ~8 Mb/s en total; 3 a la vez ~6 Mb/s con trozos de 11 s; 8 a la vez ~1 Mb/s con trozos de 25 y 74 s.
+        // La app medía cada conexión lenta y abría MÁS (adelanto hasta 8 + los 2 del reproductor + pedidos de respaldo):
+        // círculo vicioso, y al adelantar el trozo pedido quedaba en la fila detrás de todos. Con estos servidores: como
+        // mucho 2 conexiones a la vez en toda la app (en orden de llegada) y sin pedidos de respaldo (serían otra conexión)
+        private const val SHY_CONNS = 2
+        private val shyGates = ConcurrentHashMap<String, java.util.concurrent.Semaphore>()
+        internal fun isCrowdShy(headers: Map<String, String>) =
+            headers.entries.any { (k, v) -> k.equals("Referer", true) && v.contains("vidara", true) }
+        private fun <T> shyGate(s: DataSpec, job: () -> T): T {
+            val g = shyGates.getOrPut(domainOf(s)) { java.util.concurrent.Semaphore(SHY_CONNS, true) }
+            try { g.acquire() } catch (e: InterruptedException) { Thread.currentThread().interrupt(); throw InterruptedIOException() }
+            try { return job() } finally { g.release() }
+        }
+
         private fun wholeShared(s: DataSpec, ua: String, headers: Map<String, String>): ByteArray {
             val key = s.uri.toString()
+            val shy = isCrowdShy(headers)
             val task = synchronized(wholeMemo) {
-                wholeMemo.getOrPut(key) { FutureTask(Callable { hedgedJob(s) { onConn -> fetchWhole(s, ua, headers, onConn) }.first.bytes }) }
+                wholeMemo.getOrPut(key) { FutureTask(Callable {
+                    if (shy) shyGate(s) {
+                        // Un solo intento más si se corta (sin respaldo en paralelo)
+                        runCatching { fetchWhole(s, ua, headers) {}.first.bytes }.getOrElse { e ->
+                            if (e is HttpDataSource.InvalidResponseCodeException || e is InterruptedIOException) throw e
+                            fetchWhole(s, ua, headers) {}.first.bytes
+                        }
+                    } else hedgedJob(s) { onConn -> fetchWhole(s, ua, headers, onConn) }.first.bytes
+                }) }
                     .also { while (wholeMemo.size > 2) wholeMemo.remove(wholeMemo.keys.first()) }
             }
             task.run() // si otro ya lo está bajando, no hace nada y se espera abajo
