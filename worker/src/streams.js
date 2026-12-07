@@ -617,7 +617,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // videoapi.la sin respuesta aún (app): espera hasta que lo demás esté listo, no más
     const vapiItems = typeof vapi === 'function' ? await vapi(!(live.length || nm.length || npItems.length || tpItems.length || vrItems.length || gnItems.length || lmItems.length || nmExtract)) : vapi;
     await timed('verificadas', attachChecks(c, live));
-    const saved = await savedLinks(c, titleKey, live, disabled);
+    // 07-12: los guardados de fuentes «+latino» también pasan por el idioma real del audio (audiolang.js)
+    const saved = await langFilter(c, await savedLinks(c, titleKey, live, disabled));
     await attachChecks(c, saved);
     // Mi fuente (mifuente.js): videos propios en buckets R2/B2. Sin buckets, ni una lectura
     const mine = round === 0 && !disabled?.has(MIFUENTE_ID) ? await mifuenteCandidates(c, type, id, { tg }).catch(() => []) : [];
