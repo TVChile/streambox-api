@@ -383,6 +383,69 @@ class CapturasTest {
         }
     }
 
+    // DEMO (no definido): formas de integrar el reloj en la guía (sin grupos, recuadro de arriba +15 %)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoGuiaRelojIntegrado() {
+        for (v in listOf("a", "b", "c", "d")) {
+            ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+            val a = abrir(LiveActivity::class.java, seg = 3)
+            fun tecla(c: Int) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, c)); a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, c)); esperar(1) }
+            fun dp(x: Float) = x * a.resources.displayMetrics.density
+            tecla(android.view.KeyEvent.KEYCODE_MENU)
+            (a.findViewById<android.view.View>(dev.tvchile.app.R.id.chips).parent as android.view.View).visibility = android.view.View.GONE
+            val k = 1.15f
+            val box = a.findViewById<android.view.View>(dev.tvchile.app.R.id.heroImgBox)
+            val row = box.parent as android.view.View
+            box.layoutParams = box.layoutParams.apply { width = (width * k).toInt() }
+            row.layoutParams = row.layoutParams.apply { height = row.paddingTop + ((height - row.paddingTop) * k).toInt() }
+            val name = a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroName)
+            val desc = a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroDesc)
+            name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, name.textSize * 1.075f)
+            desc.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, desc.textSize * 1.075f)
+            repeat(7) { tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+            esperar(1)
+            val clock = a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.liveClock)
+            val time = clock.text.toString().replace("a. m.", "a. m.").trim()
+            clock.visibility = android.view.View.GONE
+            val root = clock.parent as android.widget.FrameLayout
+            val label = a.findViewById<android.view.View>(dev.tvchile.app.R.id.heroLabel)
+            val lp = IntArray(2); label.getLocationInWindow(lp)
+            val ip = IntArray(2); box.getLocationInWindow(ip)
+            val labelMid = lp[1] + label.height / 2f
+            val endMargin = dp(16f).toInt()
+            fun add(t: android.widget.TextView, top: Float) {
+                t.includeFontPadding = false
+                root.addView(t, android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.TOP or android.view.Gravity.END).apply { marginEnd = endMargin })
+                t.measure(0, 0)
+                t.translationY = top
+            }
+            val fecha = java.text.SimpleDateFormat("EEEE d 'de' MMMM", java.util.Locale("es", "CL")).format(java.util.Date()).replaceFirstChar { it.uppercase() }
+            when (v) {
+                // a: sin tarjeta, blanca, a la altura de «EN VIVO» y alineada con el borde derecho de la lista
+                "a" -> { val t = android.widget.TextView(a).apply { text = time; setTextColor(android.graphics.Color.WHITE); textSize = 28f }
+                    t.measure(0, 0); add(t, labelMid - t.measuredHeight / 2f) }
+                // b: como la etiqueta: chica y gris claro, misma línea que «EN VIVO»
+                "b" -> { val t = android.widget.TextView(a).apply { text = time.uppercase(); setTextColor(0xFFE6E6E6.toInt()); textSize = 18f; letterSpacing = 0.04f }
+                    t.measure(0, 0); add(t, labelMid - t.measuredHeight / 2f) }
+                // c: grande y fina, arriba alineada con la imagen
+                "c" -> { val t = android.widget.TextView(a).apply { text = time; setTextColor(android.graphics.Color.WHITE); textSize = 40f
+                        typeface = android.graphics.Typeface.create("sans-serif-light", android.graphics.Typeface.NORMAL) }
+                    add(t, ip[1].toFloat() - dp(2f)) }
+                // d: hora fina + fecha debajo, a la derecha, alineada arriba con la imagen
+                else -> { val t = android.widget.TextView(a).apply {
+                        val sb = android.text.SpannableStringBuilder(time)
+                        sb.setSpan(android.text.style.TypefaceSpan("sans-serif-light"), 0, sb.length, 0)
+                        val st = sb.length; sb.append("\n").append(fecha)
+                        sb.setSpan(android.text.style.AbsoluteSizeSpan(17, true), st, sb.length, 0)
+                        sb.setSpan(android.text.style.ForegroundColorSpan(0xFFA8A8AE.toInt()), st, sb.length, 0)
+                        text = sb; setTextColor(android.graphics.Color.WHITE); textSize = 36f; gravity = android.view.Gravity.END; setLineSpacing(dp(2f), 1f) }
+                    add(t, ip[1].toFloat() - dp(2f)) }
+            }
+            esperar(1)
+            guardar(a, "tv-envivo-guia-reloj-$v")
+        }
+    }
+
     // 1.9.184: el reloj en «Mediano» con cada sombra (para elegir)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoRelojSombras() {
