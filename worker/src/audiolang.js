@@ -4,9 +4,10 @@
 //
 // Cómo: la lista HLS → 2 trozos (al 35 % y al 65 %) → el audio AAC sacado del .ts (ADTS, sin recomprimir) → Workers AI
 // (whisper, el mismo de spapick.js) SIN fijar idioma, que dice qué idioma oyó. Se guarda para siempre por video
-// (dirección sin el token, kv `alang:`): un video no cambia de idioma.
+// (dirección sin el token y también la final tras la redirección, kv `alang:`): un video no cambia de idioma.
 // Consumo: por video, una vez en la vida: 2–3 subpeticiones a su CDN (~1 MB) + 1 llamada a Workers AI (~20 s de audio,
-// ~10–15 neuronas de 10.000 diarias) + 1 escritura. Después, 1 lectura (todas las del play juntas, 1 consulta).
+// ~10–15 neuronas de 10.000 diarias) + 1–2 escrituras. Si el enlace de la fuente cambia y el video ya se escuchó: 1
+// subpetición (la redirección) + 1 escritura, sin Workers AI. Después, 1 lectura (todas las del play juntas, 1 consulta).
 
 const MODEL = '@cf/openai/whisper-large-v3-turbo';
 const UNSURE_MS = 3 * 24 * 3600 * 1000;
@@ -125,8 +126,8 @@ function pickLang(r) {
   return null;
 }
 
-async function detect(c, url, headers, raw) {
-  let { text, url: base } = await getText(url, headers);
+async function detect(c, url, headers, raw, first) {
+  let { text, url: base } = first || (await getText(url, headers));
   if (!/^\s*#EXTM3U/.test(text)) return raw ? { why: 'no es HLS' } : null; // MP4/MKV directo: no se revisa
   if (/#EXT-X-STREAM-INF/.test(text)) {
     // Maestra: la calidad más baja (el audio es el mismo)
@@ -183,13 +184,26 @@ export async function checkLang(c, url, headers) {
   if (busy.has(key)) return busy.get(key);
   const p = (async () => {
     let lang = null;
+    let finalKey = null;
     try {
-      lang = await detect(c, url, headers || undefined);
+      // El enlace de la fuente puede ser una redirección con código que cambia (NoTorrent: /redirect?p=…): se
+      // guarda también por la dirección final del video; si esa ya se escuchó, no se vuelve a escuchar
+      const first = await getText(url, headers || undefined);
+      finalKey = videoKey(first.url);
+      const known = finalKey && finalKey !== key ? await c.cache.get(finalKey).catch(() => null) : null;
+      if (known) {
+        lang = known.value?.lang ?? null;
+        await c.cache.set(key, { lang, at: Date.now() }, lang ? FOREVER : UNSURE_MS).catch(() => {});
+        return lang;
+      }
+      lang = await detect(c, url, headers || undefined, false, first);
     } catch (e) {
       lastError = `${String(e?.message || e).slice(0, 160)} · ${key}`;
       return null; // falla de red: no se guarda nada, se reintenta en otro play
     }
-    await c.cache.set(key, { lang, at: Date.now() }, lang ? FOREVER : UNSURE_MS).catch(() => {});
+    const ttl = lang ? FOREVER : UNSURE_MS;
+    await c.cache.set(key, { lang, at: Date.now() }, ttl).catch(() => {});
+    if (finalKey && finalKey !== key) await c.cache.set(finalKey, { lang, at: Date.now() }, ttl).catch(() => {});
     return lang;
   })().finally(() => busy.delete(key));
   busy.set(key, p);
