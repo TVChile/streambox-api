@@ -43,6 +43,7 @@ import { relatedFor, savedRelated } from './related.js';
 import { warmOne, warmStep } from './warm.js';
 import { skipGet, skipPost } from './skip.js';
 import { spapickGet, spapickPost } from './spapick.js';
+import { audiolangDiag, audiolangLastError } from './audiolang.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -568,6 +569,13 @@ async function route(req, c) {
     }
     const r = await skipGet(c, q);
     return r.error ? fail(400, 'bad_request', 'Falta el id de IMDb') : json(r);
+  }
+
+  // Idioma real del audio de un enlace de NoTorrent (audiolang.js, 07-12): diagnóstico
+  if (path === '/v1/audiolang') {
+    const url = q.get('url');
+    if (!url) return json({ lastError: audiolangLastError() });
+    return json({ ...(await audiolangDiag(c, url, q.get('probar') === '1')), lastError: audiolangLastError() });
   }
 
   // ¿Cuál «Spanish» de NetMirror es la latina? (spapick.js, 07-12): GET lo ya decidido; POST con ~1 min de audio de

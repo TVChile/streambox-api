@@ -12,6 +12,8 @@ const MODEL = '@cf/openai/whisper-large-v3-turbo';
 const UNSURE_MS = 3 * 24 * 3600 * 1000;
 const FOREVER = 10 * 365 * 24 * 3600 * 1000;
 const busy = new Map();
+let lastError = null;
+export const audiolangLastError = () => lastError;
 
 // Clave del video: la dirección sin la consulta (el token cambia en cada pedido, el video no)
 export function videoKey(url) {
@@ -119,7 +121,7 @@ function pickLang(r) {
   return null;
 }
 
-async function detect(c, url, headers) {
+async function detect(c, url, headers, raw) {
   let { text, url: base } = await getText(url, headers);
   if (/#EXT-X-STREAM-INF/.test(text)) {
     // Maestra: la calidad más baja (el audio es el mismo)
@@ -132,12 +134,12 @@ async function detect(c, url, headers) {
         if (!best || bw < best.bw) best = { bw, uri: lines[i + 1].trim() };
       }
     }
-    if (/#EXT-X-MEDIA:TYPE=AUDIO[^\n]*URI=/.test(text)) return null; // audio aparte: no se revisa aquí
-    if (!best) return null;
+    if (/#EXT-X-MEDIA:TYPE=AUDIO[^\n]*URI=/.test(text)) return raw ? { why: 'audio aparte' } : null; // no se revisa aquí
+    if (!best) return raw ? { why: 'maestra sin calidades' } : null;
     ({ text, url: base } = await getText(new URL(best.uri, base).toString(), headers));
   }
   const segs = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-  if (segs.length < 4 || /#EXT-X-KEY:METHOD=(AES|SAMPLE)/.test(text)) return null;
+  if (segs.length < 4 || /#EXT-X-KEY:METHOD=(AES|SAMPLE)/.test(text)) return raw ? { why: `trozos ${segs.length} o cifrado` } : null;
   const picks = [Math.floor(segs.length * 0.35), Math.floor(segs.length * 0.65)];
   const audio = [];
   for (const n of picks) {
@@ -146,12 +148,25 @@ async function detect(c, url, headers) {
     const a = tsToAdts(await r.arrayBuffer());
     if (a.length > 2000) audio.push(a);
   }
-  if (!audio.length) return null;
+  if (!audio.length) return raw ? { why: 'sin audio AAC' } : null;
   const all = new Uint8Array(audio.reduce((n, a) => n + a.length, 0));
   let o = 0;
   for (const a of audio) { all.set(a, o); o += a.length; }
   const r = await c.env.AI.run(MODEL, { audio: toB64(all), task: 'transcribe', vad_filter: true });
+  if (raw) return { lang: pickLang(r), info: r?.transcription_info || null, text: String(r?.text || '').slice(0, 400), kb: Math.round(all.length / 1024) };
   return pickLang(r);
+}
+
+// Diagnóstico (GET /v1/audiolang?url=…): lo guardado y, con probar=1, lo que oye ahora (sin guardar)
+export async function audiolangDiag(c, url, probe) {
+  const key = videoKey(url);
+  if (!key) return { error: 'url' };
+  const prev = await c.cache.get(key).catch(() => null);
+  const out = { key, saved: prev?.value ?? null };
+  if (probe && c.env.AI) {
+    try { out.now = await detect(c, url, undefined, true); } catch (e) { out.now = { error: String(e?.message || e).slice(0, 200) }; }
+  }
+  return out;
 }
 
 // Revisa (y guarda) el idioma de un video. Devuelve 'es', otro código, o null si no se pudo saber
@@ -165,7 +180,8 @@ export async function checkLang(c, url, headers) {
     let lang = null;
     try {
       lang = await detect(c, url, headers || undefined);
-    } catch {
+    } catch (e) {
+      lastError = `${String(e?.message || e).slice(0, 160)} · ${key}`;
       return null; // falla de red: no se guarda nada, se reintenta en otro play
     }
     await c.cache.set(key, { lang, at: Date.now() }, lang ? FOREVER : UNSURE_MS).catch(() => {});
