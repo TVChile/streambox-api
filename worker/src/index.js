@@ -324,6 +324,9 @@ async function route(req, c) {
   // Logo blanco de un canal en vivo (PNG subido desde /tv; va al lado de "ESTÁS VIENDO"). Igual que la imagen de fondo
   const liveWlogo = /^\/v1\/live\/wlogo\/(\d+)$/.exec(path);
   if (liveWlogo) return liveImage(c, Number(liveWlogo[1]), Number(url.searchParams.get('v')) || 0, 'wlogo');
+  // El mismo logo blanco en vector (SVG, 07-12)
+  const liveWsvg = /^\/v1\/live\/wsvg\/(\d+)$/.exec(path);
+  if (liveWsvg) return liveImage(c, Number(liveWsvg[1]), Number(url.searchParams.get('v')) || 0, 'wsvg');
   // Logo normal SUBIDO de un canal en vivo (desde /tv, 09-11; le gana al logo por dirección). Igual que la imagen de fondo
   const liveLogo = /^\/v1\/live\/logo\/(\d+)$/.exec(path);
   if (liveLogo) return liveImage(c, Number(liveLogo[1]), Number(url.searchParams.get('v')) || 0, 'logo');

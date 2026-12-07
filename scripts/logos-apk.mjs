@@ -2,6 +2,7 @@
 // vez, recién instalada la app). Corre antes de compilar (npm run build:apk): lee la lista de canales de la API y deja
 // en android/app/src/main/assets/logos/:
 //   w/<id>_<versión>.png  el logo blanco (el mismo nombre que usa WhiteLogos en el equipo)
+//   w/<id>_<versión>.svg  el mismo en vector, si lo tiene (07-12)
 //   l/<huella>            el logo normal (huella = SHA-1 de su dirección, 16 letras, como LogoMirror.hash); de la copia
 //                         liviana de Pages si existe, si no de la dirección original
 // La app los usa solo si el equipo todavía no tiene ese logo; lo puesto en /tv sigue mandando: un logo cambiado tiene
@@ -68,6 +69,15 @@ async function main() {
           const u = new URL(ch.whiteLogo, base); u.searchParams.set('key', key);
           const b = await get(u.toString());
           if (b) { writeFileSync(join(wDir, name), b); shrink(join(wDir, name), 0); made++; } else { keepW.delete(name); failed++; }
+        }
+      }
+      if (ch.whiteLogoSvg) {
+        const name = `${ch.id}_${ver(ch.whiteLogoSvg)}.svg`;
+        keepW.add(name);
+        if (!existsSync(join(wDir, name))) {
+          const u = new URL(ch.whiteLogoSvg, base); u.searchParams.set('key', key);
+          const b = await get(u.toString());
+          if (b) { writeFileSync(join(wDir, name), b); made++; } else { keepW.delete(name); failed++; }
         }
       }
       if (ch.logo && /^https?:\/\//.test(ch.logo)) {

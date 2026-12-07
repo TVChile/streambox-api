@@ -125,10 +125,10 @@
         <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Elegir imagen<input id="cImg" type="file" accept="image/*" hidden></label>
         <button class="danger" id="cImgClear" style="padding:8px 14px" hidden>Quitar imagen</button>
       </div>
-      <label>Logo blanco (opcional: PNG todo blanco con fondo transparente; en la app va al lado de «ESTÁS VIENDO» / «EN VIVO»)</label>
+      <label>Logo blanco (opcional: PNG o SVG todo blanco con fondo transparente; en la app va al lado de «ESTÁS VIENDO» / «EN VIVO»)</label>
       <div class="wl" id="cWlPrev">Sin logo</div>
       <div class="row" style="margin-top:8px">
-        <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Elegir PNG<input id="cWl" type="file" accept="image/png" hidden></label>
+        <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Elegir PNG o SVG<input id="cWl" type="file" accept="image/png,image/svg+xml,.svg" hidden></label>
         <button class="danger" id="cWlClear" style="padding:8px 14px" hidden>Quitar logo blanco</button>
       </div>
       <div id="cWlScaleBox">
@@ -277,8 +277,29 @@ function wireScale(root, initial, getSrc) {
 }
 
 // El PNG se achica aquí a 160 px de alto como máximo (en la app se ve a ~28 dp de alto), sin perder la transparencia
-async function shrinkPng(file) {
-  if (!/png/i.test(file.type)) throw new Error('El logo debe ser PNG (con fondo transparente)');
+// Logo blanco elegido (07-12): PNG o SVG. Del SVG se guarda el vector tal cual (la app nueva lo dibuja nítido a
+// cualquier tamaño) y además un PNG dibujado aquí (para las versiones viejas de la app). Un PNG queda en vector solo:
+// GitHub lo calca en la vuelta siguiente (cada 3 h, scripts/wlogo-svg-sync.py)
+async function whiteLogoData(file) {
+  if (!/svg/i.test(file.type) && !/\.svg$/i.test(file.name)) return { data: await shrinkPng(file) };
+  const svg = await file.text();
+  if (!/<svg[\s>]/i.test(svg)) throw new Error('El archivo no es un SVG');
+  const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    await new Promise((ok, ko) => { img.onload = ok; img.onerror = () => ko(new Error('No pude leer el SVG')); img.src = url; });
+    let w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+    if (!w || !h) { w = 1280; h = 640; }
+    const k = 1280 / Math.max(w, h);
+    const cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    const blob = await new Promise((ok) => cv.toBlob(ok, 'image/png'));
+    return { data: await shrinkPng(new File([blob], 'logo.png', { type: 'image/png' })), svg };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+async function shrinkPng(file, maxH = 320) {
+  if (!/png/i.test(file.type)) throw new Error('El logo debe ser PNG o SVG (con fondo transparente)');
   const bmp = await createImageBitmap(file);
   // Sin el borde transparente (1.9.104): así el logo empieza justo donde empieza el título en la app
   const full = document.createElement('canvas'); full.width = bmp.width; full.height = bmp.height;
@@ -290,11 +311,15 @@ async function shrinkPng(file) {
   }
   if (r < 0) throw new Error('El PNG está vacío (todo transparente)');
   const cw = r - l + 1, ch = b - t + 1;
-  const s = Math.min(1, 160 / ch, 640 / cw);
+  // 320 px de alto (07-12, antes 160): más detalle para calcarlo a vector; si pesa mucho, 160
+  const s = Math.min(1, maxH / ch, (maxH * 4) / cw);
   const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(cw * s)); cv.height = Math.max(1, Math.round(ch * s));
   cv.getContext('2d').drawImage(full, l, t, cw, ch, 0, 0, cv.width, cv.height);
   const data = cv.toDataURL('image/png');
-  if (data.length > 210000) throw new Error('El logo es muy grande; prueba con uno más simple o más chico');
+  if (data.length > 210000) {
+    if (maxH > 160) return shrinkPng(file, 160);
+    throw new Error('El logo es muy grande; prueba con uno más simple o más chico');
+  }
   return data;
 }
 
@@ -475,10 +500,10 @@ function editor(c) {
       <label class="ghost" style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Subir imagen<input type="file" accept="image/*" hidden></label>
       <button class="danger" data-act="noimg" style="padding:8px 14px" ${c.image ? '' : 'hidden'}>Quitar imagen</button>
     </div>
-    <label>Logo blanco (PNG todo blanco con fondo transparente; en la app va al lado de «ESTÁS VIENDO» / «EN VIVO»)</label>
+    <label>Logo blanco (PNG o SVG todo blanco con fondo transparente; en la app va al lado de «ESTÁS VIENDO» / «EN VIVO»)</label>
     <div class="wl" data-wl>${c.whiteLogo ? '' : 'Sin logo'}</div>
     <div class="row" style="margin-top:8px">
-      <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">${c.whiteLogo ? 'Cambiar logo blanco' : 'Subir logo blanco'}<input type="file" accept="image/png" data-wlfile hidden></label>
+      <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">${c.whiteLogo ? 'Cambiar logo blanco' : 'Subir logo blanco'}<input type="file" accept="image/png,image/svg+xml,.svg" data-wlfile hidden></label>
       <button class="danger" data-act="nowl" style="padding:8px 14px" ${c.whiteLogo ? '' : 'hidden'}>Quitar logo blanco</button>
     </div>
     <label>Tamaño del logo blanco en la app: <b data-wlpct>100 %</b> <span style="color:var(--muted)">(cada logo es distinto: ajústalo hasta que se vea bien al lado de «ESTÁS VIENDO»)</span></label>
@@ -531,8 +556,8 @@ function editor(c) {
     const f = e.target.files[0]; if (!f) return;
     say(msg, 'Subiendo el logo blanco…');
     try {
-      const data = await shrinkPng(f);
-      const r = await call('setWhiteLogo', { id: c.id, data });
+      const { data, svg } = await whiteLogoData(f);
+      const r = await call('setWhiteLogo', { id: c.id, data, svg });
       c.whiteLogo = r.whiteLogo; wlPrev.style.backgroundImage = `url('${data}')`; wlPrev.textContent = ''; noWl.hidden = false;
       wlSrc = data; scale.paint();
       say(msg, 'Listo: logo blanco guardado.', true);
@@ -613,18 +638,18 @@ $('#cImg').onchange = async (e) => {
 $('#cImgClear').onclick = clearNewImg;
 
 // Logo blanco elegido al agregar: se achica al elegirlo y se sube apenas se crea el canal
-let newWl = null;
+let newWl = null, newWlSvg = null;
 const newScale = wireScale($('#cWlScaleBox'), 100, () => newWl);
 const newVol = wireVol($('#cVolBox'), 100);
 const newBk = wireBackups($('#cBkBox'), [], {
   get: () => ({ url: $('#cUrl').value.trim(), drm: $('#cDrm').value, headers: $('#cHdr').value, tvgId: $('#cTvg').value.trim() }),
   set: (v) => { $('#cUrl').value = v.url; $('#cDrm').value = v.drm; $('#cHdr').value = v.headers; $('#cTvg').value = v.tvgId; },
 });
-function clearNewWl() { newWl = null; $('#cWlPrev').style.backgroundImage = ''; $('#cWlPrev').textContent = 'Sin logo'; $('#cWlClear').hidden = true; newScale.paint(); }
+function clearNewWl() { newWl = null; newWlSvg = null; $('#cWlPrev').style.backgroundImage = ''; $('#cWlPrev').textContent = 'Sin logo'; $('#cWlClear').hidden = true; newScale.paint(); }
 $('#cWl').onchange = async (e) => {
   const f = e.target.files[0]; if (!f) return;
   try {
-    newWl = await shrinkPng(f);
+    ({ data: newWl, svg: newWlSvg } = await whiteLogoData(f));
     $('#cWlPrev').style.backgroundImage = `url('${newWl}')`; $('#cWlPrev').textContent = ''; $('#cWlClear').hidden = false;
     newScale.paint();
   } catch (err) { say($('#addMsg'), err.message, false); }
@@ -646,7 +671,7 @@ $('#addBtn').onclick = async () => {
       catch (err) { imgNote += `\nEl canal quedó, pero la imagen no se pudo guardar: ${err.message}. Súbela desde "Editar".`; }
     }
     if (newWl && r.id) {
-      try { await call('setWhiteLogo', { id: r.id, data: newWl }); imgNote += ' Con logo blanco.'; }
+      try { await call('setWhiteLogo', { id: r.id, data: newWl, svg: newWlSvg }); imgNote += ' Con logo blanco.'; }
       catch (err) { imgNote += `\nEl canal quedó, pero el logo blanco no se pudo guardar: ${err.message}. Súbelo desde "Editar".`; }
     }
     say($('#addMsg'), `Listo: canal agregado.${imgNote}${r.warning ? `\n${r.warning}` : ''}`, true);

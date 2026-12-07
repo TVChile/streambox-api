@@ -29,7 +29,9 @@ object Api {
         // Volumen del canal en % (25 a 300; 100 = normal), elegido en /tv para nivelar canales que suenan distinto (09-11)
         val volume: Int = 100,
         // Enlaces de respaldo, en orden ([{url, drm?, headers?}], puestos en /tv): si el principal falla, se sigue con estos (09-11)
-        val backups: org.json.JSONArray? = null) {
+        val backups: org.json.JSONArray? = null,
+        // El mismo logo blanco en vector (SVG, 07-12): se dibuja al tamaño exacto, nítido en la pantalla de carga
+        val whiteLogoSvg: String? = null) {
         // El principal y sus respaldos, en orden: cada respaldo es el mismo canal con otro enlace, DRM y cabeceras
         fun variants(): List<Channel> {
             val raw = mutableListOf(this)
@@ -65,13 +67,14 @@ object Api {
         c.resolved?.let { put("resolved", it) }; put("resolvedAt", c.resolvedAt); c.drm?.let { put("drm", it) }
         c.tvgId?.let { put("tvgId", it) }; put("logoFlat", c.logoFlat); c.whiteLogo?.let { put("whiteLogo", it) }
         put("whiteLogoScale", c.whiteLogoScale); c.headers?.let { put("headers", it) }; put("volume", c.volume); c.backups?.let { put("backups", it) }
+        c.whiteLogoSvg?.let { put("whiteLogoSvg", it) }
     }.toString()
     fun channelFrom(s: String?): Channel? = runCatching {
         val o = JSONObject(s ?: return null)
         fun str(k: String) = o.optString(k).takeIf { o.has(k) && it.isNotEmpty() }
         Channel(o.getInt("id"), o.getString("name"), o.optString("category", "General"), o.getString("url").ifEmpty { return null },
             str("logo"), str("image"), str("description"), str("resolved"), o.optLong("resolvedAt"), o.optJSONObject("drm"),
-            str("tvgId"), o.optBoolean("logoFlat"), str("whiteLogo"), o.optInt("whiteLogoScale", 100), o.optJSONObject("headers"), o.optInt("volume", 100).coerceIn(25, 300), o.optJSONArray("backups"))
+            str("tvgId"), o.optBoolean("logoFlat"), str("whiteLogo"), o.optInt("whiteLogoScale", 100), o.optJSONObject("headers"), o.optInt("volume", 100).coerceIn(25, 300), o.optJSONArray("backups"), str("whiteLogoSvg"))
     }.getOrNull()
     // ¿Es el mismo canal para el reproductor? (misma dirección y DRM: no hace falta volver a empezarlo)
     fun samePlayback(a: Channel, b: Channel) = a.id == b.id && a.url == b.url && a.drm?.toString() == b.drm?.toString() &&
@@ -419,7 +422,9 @@ object Api {
                 // volumen del canal en % (25 a 300; se elige por canal en /tv)
                 o.optInt("volume", 100).coerceIn(25, 300),
                 // enlaces de respaldo (si el principal falla, la app sigue con estos, en orden)
-                o.optJSONArray("backups")?.takeIf { it.length() > 0 })
+                o.optJSONArray("backups")?.takeIf { it.length() > 0 },
+                // el logo blanco en vector (SVG, 07-12; dirección de la API con la versión del PNG del que salió)
+                o.optString("whiteLogoSvg").takeIf { it.isNotEmpty() && it != "null" }?.let { url(it) })
         }
     }
 

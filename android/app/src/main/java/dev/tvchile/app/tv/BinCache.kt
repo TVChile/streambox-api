@@ -17,7 +17,7 @@ import java.io.FileOutputStream
 internal object BinCache {
     private const val HOME_MAGIC = 0x484F4D31 // "HOM1"
     private const val DET_MAGIC = 0x46494332 // "FIC2" (1.9.293: con la nota de cada capítulo; las «FIC1» se vuelven a pedir)
-    private const val LIVE_MAGIC = 0x4C495631 // "LIV1"
+    private const val LIVE_MAGIC = 0x4C495632 // "LIV2" (07-12: + el logo blanco en SVG; la «LIV1» se vuelve a pedir una vez)
     private const val ITEMS_MAGIC = 0x49544D31 // "ITM1"
 
     private fun DataOutputStream.s(v: String?) {
@@ -103,7 +103,7 @@ internal object BinCache {
         for (c in list) {
             writeInt(c.id); s(c.name); s(c.category); s(c.url); s(c.logo); s(c.image); s(c.description); s(c.resolved); writeLong(c.resolvedAt)
             s(c.drm?.toString()); s(c.tvgId); writeBoolean(c.logoFlat); s(c.whiteLogo); writeInt(c.whiteLogoScale); s(c.headers?.toString())
-            writeInt(c.volume); s(c.backups?.toString())
+            writeInt(c.volume); s(c.backups?.toString()); s(c.whiteLogoSvg)
         }
     }
     fun readLive(f: File): Pair<String?, List<Api.Channel>>? = read(f) {
@@ -113,7 +113,7 @@ internal object BinCache {
         if (n !in 0..100_000) return@read null
         etag to List(n) {
             Api.Channel(readInt(), s() ?: "", s() ?: "General", s() ?: "", s(), s(), s(), s(), readLong(), s()?.let { org.json.JSONObject(it) },
-                s(), readBoolean(), s(), readInt(), s()?.let { org.json.JSONObject(it) }, readInt(), s()?.let { org.json.JSONArray(it) })
+                s(), readBoolean(), s(), readInt(), s()?.let { org.json.JSONObject(it) }, readInt(), s()?.let { org.json.JSONArray(it) }, s())
         }
     }
 

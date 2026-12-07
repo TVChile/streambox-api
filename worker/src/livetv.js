@@ -17,7 +17,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups, hidden FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, wsvg_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups, hidden FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -54,6 +54,8 @@ export async function liveList(c, origin = '') {
       logo: logoUrl(c, r, origin), tvgId: r.tvg_id || null, image: imagePath(r), description: r.description || null,
       // Logo blanco (PNG con transparencia, subido en /tv): va arriba de la guía, al lado de "ESTÁS VIENDO"
       ...(r.wlogo_ver ? { whiteLogo: wlogoPath(r) } : {}),
+      // El mismo logo blanco en vector (07-12): la app nueva lo dibuja al tamaño exacto (nítido en la pantalla de carga)
+      ...(wsvgPath(r) ? { whiteLogoSvg: wsvgPath(r) } : {}),
       // Tamaño del logo blanco en % del normal (se elige por canal en /tv); solo si no es el normal
       ...(r.wlogo_ver && r.wlogo_scale && r.wlogo_scale !== 100 ? { whiteLogoScale: r.wlogo_scale } : {}),
       // Logo sin las esquinas redondeadas (la app las redondea por defecto; se elige por canal en /tv)
@@ -77,6 +79,8 @@ export async function liveList(c, origin = '') {
 const imagePath = (r) => (r.image_ver ? `/v1/live/img/${r.id}?v=${r.image_ver}` : null);
 // Lo mismo para el logo blanco del canal (PNG)
 const wlogoPath = (r) => (r.wlogo_ver ? `/v1/live/wlogo/${r.id}?v=${r.wlogo_ver}` : null);
+// Y su vector (SVG), solo si salió de ESE PNG (misma versión)
+const wsvgPath = (r) => (r.wlogo_ver && r.wsvg_ver === r.wlogo_ver ? `/v1/live/wsvg/${r.id}?v=${r.wlogo_ver}` : null);
 // Logo SUBIDO del canal (09-11): le gana al logo por dirección. En /v1/live va como dirección COMPLETA (con la clave
 // pública de la web, la misma de config.js), así la app lo carga como cualquier logo por dirección, sin versión nueva
 const logoPath = (r) => (r.logo_ver ? `/v1/live/logo/${r.id}?v=${r.logo_ver}` : null);
@@ -98,7 +102,7 @@ export async function liveImage(c, id, ver = 0, kind = 'img') {
   const key = `${kind}:${id}`;
   let img = imgMemo.get(key);
   if (!img || (ver && img.updated !== ver)) {
-    const table = kind === 'wlogo' ? 'live_wlogos' : kind === 'logo' ? 'live_logos' : 'live_images';
+    const table = kind === 'wsvg' ? 'live_wsvgs' : kind === 'wlogo' ? 'live_wlogos' : kind === 'logo' ? 'live_logos' : 'live_images';
     const row = await c.db.prepare(`SELECT type, data, updated FROM ${table} WHERE id = ?`).bind(id).first();
     if (!row) { imgMemo.delete(key); return new Response('Sin imagen', { status: 404, headers: { 'Cache-Control': 'no-store' } }); }
     const bin = Uint8Array.from(atob(row.data), (ch) => ch.charCodeAt(0));
@@ -108,7 +112,22 @@ export async function liveImage(c, id, ver = 0, kind = 'img') {
     imgMemo.set(key, img);
   }
   const exact = ver && img.updated === ver;
-  return new Response(img.bin, { headers: { 'Content-Type': img.type, 'Cache-Control': exact ? 'public, max-age=31536000, immutable' : 'no-cache', 'Access-Control-Allow-Origin': '*' } });
+  // Un SVG abierto en el navegador no puede correr nada (además se revisa al guardarlo)
+  const svg = img.type === 'image/svg+xml' ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Content-Type-Options': 'nosniff' } : {};
+  return new Response(img.bin, { headers: { 'Content-Type': img.type, 'Cache-Control': exact ? 'public, max-age=31536000, immutable' : 'no-cache', 'Access-Control-Allow-Origin': '*', ...svg } });
+}
+
+// SVG de un logo blanco (07-12): solo dibujo. Sin scripts, eventos, enlaces de afuera ni HTML adentro; hasta ~200 KB.
+// Se guarda en base64 (como los PNG) para entregarlo con liveImage
+function cleanSvg(v) {
+  const s = String(v || '').replace(/^\uFEFF/, '').replace(/<\?xml[^>]*\?>/i, '').replace(/<!--[\s\S]*?-->/g, '').trim();
+  if (!/^<svg[\s>]/i.test(s) || !/<\/svg>\s*$/i.test(s)) throw new Error('El archivo no es un SVG');
+  if (s.length > 200_000) throw new Error('El SVG es muy grande (máximo ~200 KB)');
+  if (/<(script|foreignObject|iframe|object|embed|image|use|a|!DOCTYPE|!ENTITY)[\s>]/i.test(s) || /\son\w+\s*=|javascript:|url\(\s*['"]?(?!#)/i.test(s))
+    throw new Error('El SVG trae cosas que no son dibujo (scripts, imágenes o enlaces): guárdalo solo con las formas');
+  const bytes = new TextEncoder().encode(s);
+  let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
 }
 
 // Tamaño del logo blanco: porcentaje entero de 25 a 200 (25 desde la 1.9.132: los logos muy anchos necesitan menos de 50) (100 = normal)
@@ -335,7 +354,7 @@ const actions = {
   },
 
   async state(c) {
-    return { channels: (await channels(c, true)).map((r) => ({ ...r, drm: r.drm ? safeJson(r.drm) : null, image: imagePath(r), whiteLogo: wlogoPath(r), upLogo: logoPath(r), headers: r.headers ? safeJson(r.headers) : null, backups: r.backups ? safeJson(r.backups) || [] : [] })) };
+    return { channels: (await channels(c, true)).map((r) => ({ ...r, drm: r.drm ? safeJson(r.drm) : null, image: imagePath(r), whiteLogo: wlogoPath(r), whiteLogoSvg: wsvgPath(r), upLogo: logoPath(r), headers: r.headers ? safeJson(r.headers) : null, backups: r.backups ? safeJson(r.backups) || [] : [] })) };
   },
 
   // Agregar un canal (se prueba que responda como video). 1 petición + 1 escritura
@@ -530,23 +549,45 @@ const actions = {
     if (!m) throw new Error('El logo debe ser PNG (con fondo transparente)');
     if (m[1].length > 210_000) throw new Error('El logo es muy grande (máximo ~150 KB)');
     if (!(await channels(c, true)).some((r) => r.id === id)) throw new Error('Ese canal ya no existe');
+    // Subido como SVG (07-12): el navegador manda además el PNG (para las versiones viejas de la app)
+    const svg = body.svg ? cleanSvg(body.svg) : null;
     const now = Date.now();
     await c.db.batch([
       c.db.prepare('INSERT OR REPLACE INTO live_wlogos (id, type, data, updated) VALUES (?, ?, ?, ?)').bind(id, 'image/png', m[1], now),
-      c.db.prepare('UPDATE live_channels SET wlogo_ver = ? WHERE id = ?').bind(now, id),
+      c.db.prepare('UPDATE live_channels SET wlogo_ver = ?, wsvg_ver = ? WHERE id = ?').bind(now, svg ? now : null, id),
+      ...(svg ? [c.db.prepare('INSERT OR REPLACE INTO live_wsvgs (id, type, data, updated) VALUES (?, ?, ?, ?)').bind(id, 'image/svg+xml', svg, now)] : []),
     ]);
-    imgMemo.delete(`wlogo:${id}`);
+    imgMemo.delete(`wlogo:${id}`); imgMemo.delete(`wsvg:${id}`);
     memo.at = 0;
     return { ok: true, whiteLogo: `/v1/live/wlogo/${id}?v=${now}` };
+  },
+
+  // El vector de un logo blanco ya subido como PNG (07-12): lo calca scripts/wlogo-svg.py (en GitHub, en cada vuelta
+  // del cron, solo los que falten). ver = la versión del PNG calcado: si mientras tanto se subió otro, no se guarda.
+  // 1 escritura en lote por logo, una sola vez.
+  async setWhiteLogoSvg(c, body) {
+    const id = Number(body.id), ver = Number(body.ver);
+    const svg = cleanSvg(body.svg);
+    const row = (await channels(c, true)).find((r) => r.id === id);
+    if (!row) throw new Error('Ese canal ya no existe');
+    if (!ver || row.wlogo_ver !== ver) throw new Error('El logo blanco cambió: hay que calcar el nuevo');
+    await c.db.batch([
+      c.db.prepare('INSERT OR REPLACE INTO live_wsvgs (id, type, data, updated) VALUES (?, ?, ?, ?)').bind(id, 'image/svg+xml', svg, ver),
+      c.db.prepare('UPDATE live_channels SET wsvg_ver = ? WHERE id = ?').bind(ver, id),
+    ]);
+    imgMemo.delete(`wsvg:${id}`);
+    memo.at = 0;
+    return { ok: true, whiteLogoSvg: `/v1/live/wsvg/${id}?v=${ver}` };
   },
 
   async removeWhiteLogo(c, body) {
     const id = Number(body.id);
     await c.db.batch([
       c.db.prepare('DELETE FROM live_wlogos WHERE id = ?').bind(id),
-      c.db.prepare('UPDATE live_channels SET wlogo_ver = NULL WHERE id = ?').bind(id),
+      c.db.prepare('DELETE FROM live_wsvgs WHERE id = ?').bind(id),
+      c.db.prepare('UPDATE live_channels SET wlogo_ver = NULL, wsvg_ver = NULL WHERE id = ?').bind(id),
     ]);
-    imgMemo.delete(`wlogo:${id}`);
+    imgMemo.delete(`wlogo:${id}`); imgMemo.delete(`wsvg:${id}`);
     memo.at = 0;
     return { ok: true };
   },
@@ -557,9 +598,10 @@ const actions = {
       c.db.prepare('DELETE FROM live_channels WHERE id = ?').bind(id),
       c.db.prepare('DELETE FROM live_images WHERE id = ?').bind(id),
       c.db.prepare('DELETE FROM live_wlogos WHERE id = ?').bind(id),
+      c.db.prepare('DELETE FROM live_wsvgs WHERE id = ?').bind(id),
       c.db.prepare('DELETE FROM live_logos WHERE id = ?').bind(id),
     ]);
-    imgMemo.delete(`img:${id}`); imgMemo.delete(`wlogo:${id}`); imgMemo.delete(`logo:${id}`);
+    imgMemo.delete(`img:${id}`); imgMemo.delete(`wlogo:${id}`); imgMemo.delete(`logo:${id}`); imgMemo.delete(`wsvg:${id}`);
     memo.at = 0;
     return { ok: true };
   },
@@ -602,7 +644,7 @@ const actions = {
   },
 
   async clear(c) {
-    await c.db.batch([c.db.prepare('DELETE FROM live_channels'), c.db.prepare('DELETE FROM live_images'), c.db.prepare('DELETE FROM live_wlogos'), c.db.prepare('DELETE FROM live_logos')]);
+    await c.db.batch([c.db.prepare('DELETE FROM live_channels'), c.db.prepare('DELETE FROM live_images'), c.db.prepare('DELETE FROM live_wlogos'), c.db.prepare('DELETE FROM live_wsvgs'), c.db.prepare('DELETE FROM live_logos')]);
     imgMemo.clear();
     memo.at = 0;
     return { ok: true };

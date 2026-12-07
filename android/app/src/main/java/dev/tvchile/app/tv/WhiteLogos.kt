@@ -16,6 +16,10 @@ import java.util.concurrent.Executors
 // /tv (cambia la versión ?v= de la dirección); el viejo se borra. Al abrir En vivo se cargan en memoria los guardados
 // (y se bajan los que falten, de a uno), así el logo del hero sale al instante, sin esperar a Glide ni a la red.
 // Consumo: 1 petición por logo y por versión, una sola vez en la vida de la app (antes, cada vez que Glide lo perdía).
+// 07-12 (pedido del usuario: «se ven borrosos»): si el canal trae el mismo logo en vector (whiteLogoSvg, calcado del PNG
+// por scripts/wlogo-svg-sync.py o subido como SVG en /tv), se usa ese: se baja una vez (filesDir/wlogo/<id>_<v>.svg)
+// y se dibuja al tamaño exacto en que se ve (la pantalla de carga lo muestra a ~290 px o más y el PNG mide 160).
+// Mientras el SVG no está, el PNG de siempre. 1 petición más por logo, una sola vez en la vida de la app.
 object WhiteLogos {
     // 1.9.234 (pedido del usuario: «se pega al iniciar»): antes al abrir En vivo se leían y quedaban en memoria los logos
     // de TODOS los canales (86 PNG ≈ 16 MB, leídos justo mientras arranca el canal). Ahora en memoria solo los últimos
@@ -31,6 +35,70 @@ object WhiteLogos {
     private val VER = Regex("[?&]v=([^&]+)") // armada una vez (1.9.277): se usa cada vez que se muestra un logo
     private fun ver(url: String) = VER.find(url)?.groupValues?.get(1)?.filter { it.isLetterOrDigit() } ?: "0"
     private fun name(ch: Api.Channel) = "${ch.id}_${ver(ch.whiteLogo ?: "")}.png"
+    private fun svgName(ch: Api.Channel) = "${ch.id}_${ver(ch.whiteLogoSvg ?: "")}.svg"
+
+    // ---------- Vector (07-12) ----------
+    // Los SVG ya leídos (son chicos: unos KB de caminos). Se dibujan de a uno (AndroidSVG no se usa en dos hilos a la vez)
+    private val svgMem = object : android.util.LruCache<String, com.caverock.androidsvg.SVG>(32) {}
+    private val svgMissing = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    private fun parseSvg(text: String): com.caverock.androidsvg.SVG? = runCatching {
+        val svg = com.caverock.androidsvg.SVG.getFromString(text)
+        val vb = svg.documentViewBox
+        val w = vb?.width() ?: svg.documentWidth; val h = vb?.height() ?: svg.documentHeight
+        if (w <= 0f || h <= 0f) return null
+        if (vb == null) svg.setDocumentViewBox(0f, 0f, w, h)
+        svg.setDocumentWidth("100%"); svg.setDocumentHeight("100%")
+        svg
+    }.getOrNull()
+
+    // En memoria, del equipo o de la APK (assets/logos/w/<id>_<v>.svg). null si aún no se bajó (o el canal no tiene)
+    private fun svgCached(ctx: Context, ch: Api.Channel): com.caverock.androidsvg.SVG? {
+        if (ch.whiteLogoSvg == null) return null
+        val n = svgName(ch)
+        svgMem.get(n)?.let { return it }
+        val f = File(dir(ctx), n)
+        val text = (if (f.exists()) runCatching { f.readText() }.getOrNull()
+            else runCatching { ctx.assets.open("logos/w/$n").use { it.readBytes() }.toString(Charsets.UTF_8) }.getOrNull()?.also { t ->
+                io.execute { runCatching { File(dir(ctx), "$n.tmp").apply { writeText(t) }.renameTo(f) } } }) ?: return null
+        return parseSvg(text)?.also { svgMem.put(n, it) }
+    }
+
+    // Lo baja (una vez) y lo guarda; borra versiones viejas del mismo canal. En el hilo de fondo
+    private fun fetchSvg(ctx: Context, ch: Api.Channel): com.caverock.androidsvg.SVG? {
+        svgCached(ctx, ch)?.let { return it }
+        val url = ch.whiteLogoSvg ?: return null
+        val n = svgName(ch)
+        if (n in svgMissing) return null
+        return try {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 10000; c.readTimeout = 15000
+            val text = try { if (c.responseCode != 200) { if (c.responseCode == 404) svgMissing += n; return null }; c.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8) } finally { c.disconnect() }
+            val svg = parseSvg(text) ?: run { svgMissing += n; return null }
+            val d = dir(ctx)
+            File(d, "$n.tmp").apply { writeText(text) }.renameTo(File(d, n))
+            d.listFiles()?.forEach { if (it.name.startsWith("${ch.id}_") && it.name.endsWith(".svg") && it.name != n) { forget(it.name); it.delete() } }
+            svgMem.put(n, svg)
+            svg
+        } catch (e: Exception) { null }
+    }
+
+    // Dibujado a la medida: lo más grande que quepa en maxW x maxH con la forma del dibujo
+    private fun renderSvg(ch: Api.Channel, svg: com.caverock.androidsvg.SVG, maxW: Int, maxH: Int): Bitmap? {
+        val key = "${svgName(ch)}@${maxW}x$maxH"
+        mem.get(key)?.let { return it }
+        val h0 = if (maxH > 0) maxH else 160
+        return runCatching {
+            synchronized(svg) {
+                val vb = svg.documentViewBox
+                val k = minOf(h0 / vb.height(), if (maxW in 1 until Int.MAX_VALUE) maxW / vb.width() else Float.MAX_VALUE)
+                val bw = (vb.width() * k).toInt().coerceIn(1, 4096); val bh = (vb.height() * k).toInt().coerceIn(1, 4096)
+                val b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                svg.renderToCanvas(android.graphics.Canvas(b), android.graphics.RectF(0f, 0f, bw.toFloat(), bh.toFloat()))
+                b
+            }
+        }.getOrNull()?.also { mem.put(key, it) }
+    }
 
     // En memoria o, si no, del archivo guardado (es chico: ≤ 160 px de alto). null si todavía no se bajó.
     fun cached(ctx: Context, ch: Api.Channel): Bitmap? {
@@ -89,6 +157,8 @@ object WhiteLogos {
             d.listFiles()?.forEach { f -> if (without.any { f.name.startsWith(it) }) { forget(f.name); f.delete() } }
             // Solo se bajan los que faltan; los ya guardados no se leen (se leen al mostrarlos)
             channels.filter { it.whiteLogo != null && !File(d, name(it)).exists() }.forEach { fetch(app, it) }
+            // Y su vector (07-12), los que falten; el PNG queda de respaldo
+            channels.filter { it.whiteLogoSvg != null && !File(d, svgName(it)).exists() }.forEach { fetchSvg(app, it) }
             done?.let { main.post(it) }
         }
     }
@@ -100,20 +170,26 @@ object WhiteLogos {
     fun show(iv: ImageView, ch: Api.Channel) {
         iv.tag = ch.whiteLogo
         val maxH = iv.layoutParams?.height ?: 0; val maxW = iv.maxWidth
-        val b = cached(iv.context, ch)
-        if (b != null) { iv.setImageBitmap(sized(ch, b, maxW, maxH)); return }
-        iv.setImageDrawable(null)
         val app = iv.context.applicationContext
+        // El vector, si ya está (dibujado a la medida); si no, el PNG mientras se baja
+        svgCached(app, ch)?.let { svg -> renderSvg(ch, svg, maxW, maxH)?.let { iv.setImageBitmap(it); return } }
+        val b = cached(iv.context, ch)
+        if (b != null) iv.setImageBitmap(sized(ch, b, maxW, maxH)) else iv.setImageDrawable(null)
+        val wantSvg = ch.whiteLogoSvg != null
+        if (b != null && !wantSvg) return
         io.execute {
-            val got = fetch(app, ch) ?: return@execute
-            val fit = sized(ch, got, maxW, maxH)
-            main.post { if (iv.tag == ch.whiteLogo) iv.setImageBitmap(fit) }
+            val fit = (if (wantSvg) fetchSvg(app, ch)?.let { renderSvg(ch, it, maxW, maxH) } else null)
+                ?: if (b == null) fetch(app, ch)?.let { sized(ch, it, maxW, maxH) } else null
+            if (fit != null) main.post { if (iv.tag == ch.whiteLogo) iv.setImageBitmap(fit) }
         }
     }
 
     // Deja listo (en segundo plano) el logo ya guardado al tamaño de una vista que aún no existe: al mostrarlo sale sin
     // calcular nada (pantalla de carga al hacer zapping)
-    fun prepare(ctx: Context, ch: Api.Channel, maxW: Int, maxH: Int) { if (mem.get("${name(ch)}@${maxW}x$maxH") == null) cached(ctx, ch)?.let { sized(ch, it, maxW, maxH) } }
+    fun prepare(ctx: Context, ch: Api.Channel, maxW: Int, maxH: Int) {
+        svgCached(ctx, ch)?.let { renderSvg(ch, it, maxW, maxH); return }
+        if (mem.get("${name(ch)}@${maxW}x$maxH") == null) cached(ctx, ch)?.let { sized(ch, it, maxW, maxH) }
+    }
 
     // Lo mismo de fondo (vecinos del canal que suena: a donde se hace zapping)
     fun prepareAsync(ctx: Context, jobs: List<Triple<Api.Channel, Int, Int>>) {
@@ -130,10 +206,10 @@ object WhiteLogos {
     }
 
     // Quita de la memoria el logo y sus versiones achicadas
-    private fun forget(n: String) { mem.snapshot().keys.filter { it == n || it.startsWith("$n@") }.forEach { mem.remove(it) } }
+    private fun forget(n: String) { svgMem.remove(n); mem.snapshot().keys.filter { it == n || it.startsWith("$n@") }.forEach { mem.remove(it) } }
 
     fun clear(iv: ImageView) { iv.tag = null; iv.setImageDrawable(null) }
 
     // Android pide memoria o la app quedó atrás (1.9.174): se sueltan todos (se vuelven a leer del equipo al mostrarlos)
-    fun trim() { mem.evictAll() }
+    fun trim() { mem.evictAll(); svgMem.evictAll() }
 }

@@ -117,7 +117,15 @@ jobs:
         # trabajo, así que se cancelaba todo y la web/guía no se publicaba. Si se pasa, se sigue sin ffmpeg (la guía
         # usa la última lectura guardada y no revisa imágenes de relleno en esa vuelta)
         timeout-minutes: 4
-        run: sudo apt-get update -qq -o Acquire::Retries=2 -o Acquire::http::Timeout=20 && sudo apt-get install -y -qq --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-spa
+        run: sudo apt-get update -qq -o Acquire::Retries=2 -o Acquire::http::Timeout=20 && sudo apt-get install -y -qq --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-spa potrace librsvg2-bin python3-numpy python3-pil
+
+      # Logos blancos de En vivo a vector (07-12): calca los que se subieron como PNG en /tv y aún no tienen su SVG
+      # (scripts/wlogo-svg-sync.py; solo los que falten). Si falla, la app sigue con el PNG
+      - name: Logos blancos a vector
+        if: steps.cambios.outputs.web
+        continue-on-error: true
+        timeout-minutes: 8
+        run: /usr/bin/python3 scripts/wlogo-svg-sync.py
 
       # Copias de las imágenes de la guía y de los logos (epg/mirror.js) y los estados de la guía: se guardan entre
       # vueltas para no volver a bajar ni revisar lo que ya se hizo (gratis; ~100–150 MB)
