@@ -229,7 +229,15 @@ export function arrangeDay({ mine, base, themes, v2 }, size, day = chileDay()) {
   const mix = (r) => ({ ...r, items: dailyMix(r.items, `${day}|${r.id}`, size) });
   const long = (r) => r.items.length >= MIN_ROW;
   const tops = base.filter((r) => /^cinemeta~(movie|series)\.top$/.test(r.id));
-  const top10 = tops.map((r) => ({ id: `top10~${r.type}`, type: r.type, title: r.type === 'movie' ? 'Top 10 películas hoy' : 'Top 10 series hoy', items: r.items.slice(0, 10) }));
+  // Un solo «Top 10 hoy» con películas y series juntas (pedido del usuario 07-12: «es tonto hacer 2»): se intercalan
+  // por puesto (1.ª película, 1.ª serie, 2.ª película…), sin repetir
+  const top10 = [];
+  {
+    const lists = tops.map((r) => r.items), seen = new Set(), items = [];
+    for (let k = 0; items.length < 10 && lists.some((l) => k < l.length); k++)
+      for (const l of lists) if (l[k] && items.length < 10 && !seen.has(l[k].id)) { seen.add(l[k].id); items.push(l[k]); }
+    if (items.length >= 5) top10.push({ id: 'top10~hoy', type: '', title: 'Top 10 hoy', items });
+  }
   const rest = pick(base.filter((r) => !tops.includes(r)), base.length, `orden${day}`);
   // Las filas de una plataforma (Netflix, Disney+…) juntas: la app las une en «Series para maratonear» (por eso no se
   // descartan las cortas: juntas hacen una fila larga)
@@ -243,12 +251,11 @@ export function arrangeDay({ mine, base, themes, v2 }, size, day = chileDay()) {
     if (f.length) out.push({ id: 'destacados~hoy', type: '', title: 'Destacados', items: f });
   } else out.push(...mine.map(mix));
   if (th[0]?.id === 'tema~navidad') out.push(mix(th.shift()));
-  if (top10[0]?.items.length >= 5) out.push(top10[0]);
+  if (top10[0]) out.push(top10[0]);
   if (fresh && long(fresh)) out.push(mix(fresh));
   // Bloques ya listos; después de cada bloque, un tema del día (las de plataformas van juntas en un solo bloque)
   const blocks = [
     ...tops.filter(long).map((r) => [mix(r)]),
-    ...(top10[1]?.items.length >= 5 ? [[top10[1]]] : []),
     ...(platforms.length ? [platforms.map(mix)] : []),
     ...others.map((r) => [mix(r)]),
   ];
