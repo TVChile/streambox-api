@@ -38,6 +38,7 @@ object OkGlide {
     /** Lo llama App.onCreate, después de Glide.init */
     fun install(glide: com.bumptech.glide.Glide) {
         glide.registry.replace(GlideUrl::class.java, InputStream::class.java, Factory())
+        runCatching { SvgDecoder.install(glide, glide.context.resources) } // 07-12: logos en SVG
     }
 
     class Factory : ModelLoaderFactory<GlideUrl, InputStream> {

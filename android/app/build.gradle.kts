@@ -17,8 +17,8 @@ android {
         applicationId = "tv.chile" // 1.9.168+: nombre interno nuevo (pedido del usuario 16-11; antes cl.tvchile desde la 1.9.29): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 416
-        versionName = "1.9.376"
+        versionCode = 417
+        versionName = "1.9.377"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         // Solo ARM (1.9.152): TV, cajas y celulares son ARM; las piezas x86 (emuladores de PC) solo agrandaban la APK
@@ -93,6 +93,7 @@ dependencies {
     implementation("dev.g000sha256:tdl-coroutines-android:18.0.0")
     // App nativa de TV (tv/): Leanback (máximo rendimiento en TV, también en equipos baratos) + Glide para las imágenes
     implementation("com.github.bumptech.glide:glide:4.16.0")
+    implementation("com.caverock:androidsvg-aar:1.4") // 07-12: logos en SVG (SvgDecoder)
     // Interfaz nativa del celular (phone/): listas con RecyclerView
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     // Perfil de arranque (1.9.152): al instalar, Android deja compilado de antemano lo que se usa al abrir (la app y las

@@ -648,7 +648,7 @@ object Api {
         return Details(
             o.optString("id"), o.optString("type").ifEmpty { type }, o.optString("title"),
             o.optInt("year").takeIf { it > 0 }, text(o, "poster"),
-            text(o, "backdrop"), text(o, "logo"),
+            text(o, "backdrop"), text(o, "logo")?.let(::pngLogo),
             text(o, "overview"),
             list("genres"),
             o.optDouble("rating").takeIf { !it.isNaN() && it > 0 },
@@ -665,6 +665,9 @@ object Api {
 
     // Texto de un campo; vacío o "null" (JSON null leído como texto) = no hay
     private fun text(o: JSONObject, k: String): String? = if (o.isNull(k)) null else o.optString(k).takeIf { it.isNotBlank() && it != "null" }
+    // 07-12: TMDB guarda algunos logos solo como SVG (Glide no los dibuja); pedido con .png lo entrega convertido
+    private val SVG_TMDB = Regex("""^(https://image\.tmdb\.org/.*)\.svg$""", RegexOption.IGNORE_CASE)
+    fun pngLogo(u: String): String = SVG_TMDB.matchEntire(u)?.let { it.groupValues[1] + ".png" } ?: u
 
     // 1.9.193 (pedido del usuario: «hay títulos que tienen portadas raras»): algunos pósters llegaban chicos (TMDB w185,
     // Cinemeta «small») y se veían borrosos en la TV: siempre el tamaño de las tarjetas (w342 / medium)

@@ -476,7 +476,13 @@ export function spanishPoster(images, esOk = true) {
   const score = (p) => (p.iso_639_1 !== 'es' ? 0 : p.iso_3166_1 === 'ES' ? (esOk ? 1 : 0) : 2);
   const best = (images?.posters || []).filter((p) => p.file_path && score(p) > 0 && (!p.aspect_ratio || p.aspect_ratio < 0.8))
     .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))[0];
-  return best ? `https://image.tmdb.org/t/p/w500${best.file_path}` : null;
+  return best ? tmdbPng(`https://image.tmdb.org/t/p/w500${best.file_path}`) : null;
+}
+
+// 07-12 (el usuario con foto de Breaking Bad: «¿por qué no carga el logo?»): TMDB guarda algunos logos solo como SVG,
+// que la app no sabe dibujar (salía el nombre escrito). La misma imagen pedida con .png la entrega TMDB ya convertida.
+export function tmdbPng(u) {
+  return typeof u === 'string' && /^https:\/\/image\.tmdb\.org\/.*\.svg$/i.test(u) ? u.replace(/\.svg$/i, '.png') : u;
 }
 
 const ENT = { amp: '&', apos: "'", quot: '"', lt: '<', gt: '>', nbsp: ' ' };
@@ -523,7 +529,7 @@ export function latinLogo(images, esOk = true) {
   const best = (images?.logos || [])
     .filter((l) => l.file_path && score(l) > 0)
     .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))[0];
-  return best ? `https://image.tmdb.org/t/p/w500${best.file_path}` : null;
+  return best ? tmdbPng(`https://image.tmdb.org/t/p/w500${best.file_path}`) : null;
 }
 
 // Varios logos para elegir (21-11, pedido del usuario con foto de «El club del pie izquierdo»: el logo era negro y no
@@ -534,10 +540,10 @@ export function logoChoices(images, esOk = true) {
   const score = (l) =>
     l.iso_639_1 === 'es' ? (l.iso_3166_1 === 'ES' ? (esOk ? 3 : 0) : l.iso_3166_1 ? 5 : 4) : l.iso_639_1 === 'en' ? 2 : !l.iso_639_1 ? 1 : 0;
   return (images?.logos || [])
-    .filter((l) => l.file_path && score(l) > 0 && !/\.svg$/i.test(l.file_path))
+    .filter((l) => l.file_path && score(l) > 0)
     .sort((a, b) => score(b) - score(a) || (b.vote_average || 0) - (a.vote_average || 0))
     .slice(0, 6)
-    .map((l) => `https://image.tmdb.org/t/p/w500${l.file_path}`);
+    .map((l) => tmdbPng(`https://image.tmdb.org/t/p/w500${l.file_path}`));
 }
 
 // Capítulos, tráiler y logo de la serie en latino: hasta tmdbMaxSeasons temporadas, los videos y las imágenes
@@ -857,8 +863,11 @@ export function getDetails(c, type, id) {
       if (rowNameDone.size > 20000) rowNameDone.clear();
       c.ctx.waitUntil(latinRowName(c, type, id, d).catch(() => {}));
     }
+    // 07-12: un logo guardado como SVG (la app no lo dibuja) se entrega como PNG y se vuelve a elegir de fondo
+    let svg = false;
+    if (d?.logo && tmdbPng(d.logo) !== d.logo) { d.logo = tmdbPng(d.logo); svg = true; }
     // Las fichas guardadas antes del 21-11: el logo se revisa una vez, de fondo (no esperan a rearmarse en 6 h)
-    if (d && d.logo && d.logoPicked !== LOGO_V && c.ctx?.waitUntil && !logoBusy.has(id)) {
+    if (d && d.logo && (d.logoPicked !== LOGO_V || svg) && c.ctx?.waitUntil && !logoBusy.has(id)) {
       logoBusy.add(id);
       const cands = d.logos?.length ? d.logos : [d.logo];
       c.ctx.waitUntil((async () => {
