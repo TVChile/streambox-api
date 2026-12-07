@@ -9,6 +9,16 @@
     <FrameLayout android:id="@+id/videoBox" android:layout_width="match_parent" android:layout_height="wrap_content" android:background="#000000">
         <androidx.media3.ui.PlayerView android:id="@+id/liveVideo" android:layout_width="match_parent" android:layout_height="220dp"
             app:use_controller="false" app:resize_mode="fill" app:shutter_background_color="#000000"/>
+        <!-- Canal caído (07-12, como en la TV): la imagen del programa nítida y oscura, el logo blanco tenue y el aviso -->
+        <FrameLayout android:id="@+id/downCard" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000" android:visibility="gone">
+            <ImageView android:id="@+id/downArt" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:alpha="0.3" android:contentDescription="@null"/>
+            <LinearLayout android:id="@+id/downBox" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="center" android:orientation="vertical" android:gravity="center_horizontal" android:paddingHorizontal="24dp">
+                <ImageView android:id="@+id/downLogo" android:layout_width="wrap_content" android:layout_height="40dp" android:maxWidth="160dp" android:adjustViewBounds="true" android:scaleType="fitCenter" android:alpha="0.55" android:contentDescription="@null"/>
+                <TextView android:id="@+id/downName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#99FFFFFF" android:textSize="18sp" android:textStyle="bold" android:visibility="gone"/>
+                <TextView android:id="@+id/downTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:textColor="#FFFFFF" android:textSize="19sp" android:textStyle="bold" android:gravity="center" android:shadowColor="#CC000000" android:shadowRadius="6"/>
+                <TextView android:id="@+id/downText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:textColor="#E6E6EA" android:textSize="14sp" android:gravity="center" android:shadowColor="#CC000000" android:shadowRadius="6"/>
+            </LinearLayout>
+        </FrameLayout>
         <View android:id="@+id/smallScrim" android:layout_width="match_parent" android:layout_height="64dp" android:layout_gravity="bottom" android:background="@drawable/nv_phone_live_scrim"/>
         <ImageButton android:id="@+id/back" android:layout_width="40dp" android:layout_height="40dp" android:layout_margin="8dp" android:background="@null" android:padding="9dp" android:src="@drawable/ic_back" android:scaleType="fitCenter" android:contentDescription="Volver"/>
         <LinearLayout android:id="@+id/smallInfo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="bottom|start" android:layout_margin="12dp" android:orientation="horizontal" android:gravity="center_vertical">
@@ -26,7 +36,7 @@
         <View android:id="@+id/fsTouch" android:layout_width="match_parent" android:layout_height="match_parent" android:visibility="gone"/>
         <!-- El canal que entra al deslizar: su imagen oscurecida y desenfocada, el logo blanco y el número -->
         <FrameLayout android:id="@+id/fsPeek" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000" android:visibility="gone">
-            <ImageView android:id="@+id/fsPeekArt" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:alpha="0.38" android:contentDescription="@null"/>
+            <ImageView android:id="@+id/fsPeekArt" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="centerCrop" android:alpha="0.32" android:contentDescription="@null"/>
             <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="center" android:orientation="vertical" android:gravity="center_horizontal">
                 <ImageView android:id="@+id/fsPeekLogo" android:layout_width="wrap_content" android:layout_height="64dp" android:maxWidth="190dp" android:adjustViewBounds="true" android:scaleType="fitCenter" android:alpha="0.92" android:contentDescription="@null"/>
                 <TextView android:id="@+id/fsPeekName" android:layout_width="wrap_content" android:layout_height="wrap_content" android:visibility="gone" android:textColor="#FFFFFF" android:textSize="20sp" android:textStyle="bold"/>

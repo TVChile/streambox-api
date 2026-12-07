@@ -191,7 +191,7 @@ class PhoneLiveActivity : ComponentActivity() {
                             ui.postDelayed({ if (playing === b0 && !isFinishing && player?.playbackState == Player.STATE_ENDED) play(b0, fresh = true) }, wait)
                         }
                         if (state == Player.STATE_READY) {
-                            findViewById<View>(R.id.videoMsg).visibility = View.GONE
+                            hideDown()
                             // Enlaces de respaldo: este funcionó (si es un respaldo, se recuerda 3 h)
                             if (!everReady) { everReady = true; val b0 = playing; val c0 = cur; if (b0 != null && c0 != null) dev.tvchile.app.tv.LiveFallback.worked(this@PhoneLiveActivity, b0, alt, c0.url) }
                             pagePost?.let { (id, m) -> pagePost = null; lifecycleScope.launch { Api.saveResolved(id, m) } }
@@ -202,7 +202,7 @@ class PhoneLiveActivity : ComponentActivity() {
                         if (!dev.tvchile.app.tv.NetWatch.online(this@PhoneLiveActivity)) {
                             waitingNet = true; p.stop()
                             findViewById<View>(R.id.videoLoading).visibility = View.GONE
-                            findViewById<TextView>(R.id.videoMsg).apply { text = "Sin conexión a internet.\n${playing?.name ?: "El canal"} vuelve solo apenas regrese la conexión."; visibility = View.VISIBLE }
+                            showDown(playing, offline = true)
                             return
                         }
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
@@ -225,7 +225,7 @@ class PhoneLiveActivity : ComponentActivity() {
                         if (failover()) return
                         base?.let { dev.tvchile.app.tv.LiveFallback.forget(this@PhoneLiveActivity, it) }
                         findViewById<View>(R.id.videoLoading).visibility = View.GONE
-                        findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo reproducir ${playing?.name ?: "este canal"}.\nElige otro."; visibility = View.VISIBLE }
+                        showDown(playing)
                     }
                 })
                 video.player = p
@@ -271,7 +271,7 @@ class PhoneLiveActivity : ComponentActivity() {
         everReady = false
         gain.setChannel(ch.volume) // volumen del canal (el de /tv)
         prefs.edit().putInt("lastId", ch.id).putString("lastCh", Api.channelJson(base)).apply()
-        findViewById<View>(R.id.videoMsg).visibility = View.GONE
+        hideDown()
         findViewById<TextView>(R.id.videoName).text = ch.name
         // Logo blanco del canal (subido en /tv): al lado de "EN VIVO", en vez del nombre; sin logo, el nombre como antes
         val wl = findViewById<ImageView>(R.id.videoWlogo)
@@ -323,7 +323,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 if (pl == null) {
                     if (failover()) return@launch
                     findViewById<View>(R.id.videoLoading).visibility = View.GONE
-                    findViewById<TextView>(R.id.videoMsg).apply { text = "No se pudo abrir ${ch.name}."; visibility = View.VISIBLE }
+                    showDown(playing ?: ch)
                     return@launch
                 }
                 http?.setUserAgent(pl.ua ?: UA)?.setDefaultRequestProperties(pl.headers)
@@ -344,8 +344,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 if (u == null) {
                     if (failover()) return@launch // no se pudo sacar el enlace: se sigue con el respaldo
                     findViewById<View>(R.id.videoLoading).visibility = View.GONE
-                    val msg = if (Mega.isMega(ch.url)) "No se pudo abrir ${ch.name}\n(solo se ve desde Chile)." else "No se pudo abrir ${ch.name}."
-                    findViewById<TextView>(R.id.videoMsg).apply { text = msg; visibility = View.VISIBLE }
+                    showDown(playing ?: ch)
                     return@launch
                 }
                 val ua = if (Mega.isMega(ch.url)) Mega.UA else LiveResolve.UA
@@ -512,7 +511,7 @@ class PhoneLiveActivity : ComponentActivity() {
         // Vuelve internet (1.9.197): si el canal quedó sin conexión, con aviso o con error, se vuelve a abrir solo
         stopNetWatch?.invoke(); stopNetWatch = dev.tvchile.app.tv.NetWatch.listen(this) {
             val b = playing; val p = player
-            if (stoppedAt == 0L && !isFinishing && b != null && (waitingNet || findViewById<View>(R.id.videoMsg).visibility == View.VISIBLE || p == null || p.playerError != null || p.playbackState == androidx.media3.common.Player.STATE_IDLE)) {
+            if (stoppedAt == 0L && !isFinishing && b != null && (waitingNet || downShown() || p == null || p.playerError != null || p.playbackState == androidx.media3.common.Player.STATE_IDLE)) {
                 waitingNet = false
                 ui.postDelayed({ if (stoppedAt == 0L && !isFinishing && playing === b) play(b, fresh = true) }, 1500)
             }
@@ -782,12 +781,54 @@ class PhoneLiveActivity : ComponentActivity() {
 
     // Pantalla de carga del canal que entra: su imagen (la del programa o la del canal) oscurecida y desenfocada
     // (leída muy chica y estirada), el logo blanco y «número · nombre»
+    // Canal caído (07-12, como en la TV): imagen del programa nítida y oscura, logo blanco tenue y un aviso claro.
+    // Sirve en la vista chica y en pantalla completa (el tamaño sigue al alto del video)
+    private var downCh: Api.Channel? = null
+    private var downOff = false
+    private var downSized = 0
+    private val downResize = View.OnLayoutChangeListener { _, _, t, _, bt, _, ot, _, ob ->
+        // Al entrar o salir de pantalla completa con el aviso a la vista, se vuelve a medir
+        if (bt - t != ob - ot && bt - t != downSized && findViewById<View>(R.id.downCard).visibility == View.VISIBLE) video.post { showDown(downCh, downOff) }
+    }
+    private fun showDown(ch: Api.Channel?, offline: Boolean = false) {
+        downCh = ch; downOff = offline
+        video.removeOnLayoutChangeListener(downResize); video.addOnLayoutChangeListener(downResize)
+        findViewById<View>(R.id.videoLoading).visibility = View.GONE
+        findViewById<View>(R.id.videoMsg).visibility = View.GONE
+        val card = findViewById<View>(R.id.downCard)
+        val c = ch ?: run { card.visibility = View.GONE; return }
+        val art = findViewById<ImageView>(R.id.downArt)
+        val u = dev.tvchile.app.tv.LiveImages.artOf(c)
+        if (u != null) Glide.with(art).load(u).override(960, 540).centerCrop().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).into(art) else Glide.with(art).clear(art)
+        val logo = findViewById<ImageView>(R.id.downLogo); val name = findViewById<TextView>(R.id.downName)
+        if (c.whiteLogo != null) { logo.visibility = View.VISIBLE; name.visibility = View.GONE; dev.tvchile.app.tv.WhiteLogos.show(logo, c) }
+        else { dev.tvchile.app.tv.WhiteLogos.clear(logo); logo.visibility = View.GONE; name.text = c.name; name.visibility = View.VISIBLE }
+        findViewById<TextView>(R.id.downTitle).text = if (offline) "Sin conexión a internet" else "Señal temporalmente caída"
+        findViewById<TextView>(R.id.downText).text = if (offline) "${c.name} vuelve solo apenas regrese la conexión."
+            else "${c.name} no está funcionando en este momento.\nPrueba con otro canal o vuelve más tarde."
+        // Más grande en pantalla completa: escala según el alto del video (vista chica = 220 dp)
+        val d = resources.displayMetrics.density
+        downSized = video.height
+        val s = ((video.height.takeIf { it > 0 } ?: (220 * d).toInt()) / (220 * d)).coerceIn(1f, 1.8f)
+        logo.layoutParams = logo.layoutParams.apply { height = (40 * d * s).toInt() }
+        logo.maxWidth = (160 * d * s).toInt()
+        name.textSize = 18f * s
+        findViewById<TextView>(R.id.downTitle).textSize = 19f * s
+        findViewById<TextView>(R.id.downText).textSize = 14f * s
+        card.animate().cancel(); card.translationX = 0f; card.alpha = 1f; card.visibility = View.VISIBLE
+    }
+    private fun hideDown() {
+        findViewById<View>(R.id.videoMsg).visibility = View.GONE
+        findViewById<View>(R.id.downCard).visibility = View.GONE
+    }
+    private fun downShown() = findViewById<View>(R.id.downCard).visibility == View.VISIBLE || findViewById<View>(R.id.videoMsg).visibility == View.VISIBLE
+
     private fun fsPeekBind(ch: Api.Channel) {
         if (fsTarget?.id == ch.id) return
         fsTarget = ch
         val art = findViewById<ImageView>(R.id.fsPeekArt)
         val u = dev.tvchile.app.tv.LiveImages.artOf(ch)
-        if (u != null) Glide.with(art).load(u).override(150, 84).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).transform(com.bumptech.glide.load.resource.bitmap.CenterCrop(), SoftBlur()).into(art) else Glide.with(art).clear(art)
+        if (u != null) Glide.with(art).load(u).override(960, 540).centerCrop().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).into(art) else Glide.with(art).clear(art) // nítida (oscura por la transparencia)
         val lg = findViewById<ImageView>(R.id.fsPeekLogo)
         if (ch.whiteLogo != null) { lg.visibility = View.VISIBLE; dev.tvchile.app.tv.WhiteLogos.show(lg, ch) }
         else { dev.tvchile.app.tv.WhiteLogos.clear(lg); lg.visibility = View.GONE }
@@ -796,7 +837,7 @@ class PhoneLiveActivity : ComponentActivity() {
     }
 
     // El canal que sale: el video con su aviso y su ruedita
-    private val layer by lazy { listOf(video, findViewById<View>(R.id.videoMsg), findViewById<View>(R.id.videoLoading)) }
+    private val layer by lazy { listOf(video, findViewById<View>(R.id.downCard), findViewById<View>(R.id.videoLoading)) }
     private fun layerX(x: Float) { for (v in layer) { v.animate().cancel(); v.translationX = x } }
     private fun layerAnim(x: Float, ms: Long) { for (v in layer) v.animate().translationX(x).setDuration(ms).start() }
 
@@ -856,7 +897,7 @@ class PhoneLiveActivity : ComponentActivity() {
             if (peekHold == 0L) return
             val el = SystemClock.elapsedRealtime() - peekHold
             // canales sin imagen (solo sonido): listos y 1,5 s sin primera imagen
-            val gone = findViewById<View>(R.id.videoMsg).visibility == View.VISIBLE || el > 15_000L || (el > 1500L && player?.playbackState == Player.STATE_READY && player?.videoFormat == null)
+            val gone = downShown() || el > 15_000L || (el > 1500L && player?.playbackState == Player.STATE_READY && player?.videoFormat == null)
             if (gone) fsPeekDone() else ui.postDelayed(this, 400)
         }
     }
