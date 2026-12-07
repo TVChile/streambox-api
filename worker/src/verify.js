@@ -57,7 +57,7 @@ const keyOf = (i) => `${i.type}:${i.id}`;
 // no se estrena no existe para la API (REGLA 2), aunque una fuente entregue un video (será otro, un tráiler o falso).
 // Año de Chile (UTC−3): el 1 de enero aparece lo del año nuevo. Las consultas que marcan ok = 1 llevan `NOT_FUTURE`.
 export const yearNow = () => new Date(Date.now() - 3 * 3600 * 1000).getUTCFullYear();
-const unreleased = (i) => {
+export const unreleased = (i) => {
   const y = parseInt(String(i?.year ?? i?.releaseInfo ?? ''), 10);
   return y > yearNow();
 };
@@ -310,6 +310,8 @@ export async function verifyLocal(c, items, checkMs) {
   const results = await Promise.all(
     items.slice(0, BATCH).map(async (item) => {
       const why = [];
+      // Sin estrenar: ni se prueba (0 subpeticiones); queda oculto hasta su año
+      if (unreleased(item) && !item.trusted) return { item, why: ['aún no se estrena'], ok: 0 };
       return { item, why, ok: await checkOne(c, pools, item, checkMs, why).catch((err) => (why.push(err.message), null)) };
     }),
   );
