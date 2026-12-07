@@ -19,6 +19,7 @@ import { suspendedIds } from './srchealth.js';
 import { fetchJson, getPools } from './accounts.js';
 import { addTitles } from './catalog.js';
 import { streamAllowed, lightCheck } from './health.js';
+import { knownLangs, checkLang, okLang } from './audiolang.js';
 import { describe, permanentUrl, saveLink } from './streams.js';
 import { videoapiHas } from './videoapi.js';
 import { netmirrorCheck } from './netmirror.js';
@@ -251,12 +252,27 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
     // luego la mejor calidad. Los CANDIDATES a la vez; basta con el primero que funcione
     const own = new URL(account.baseUrl).host;
     const direct = (s) => (/^https:/.test(s.stream.url) && new URL(s.stream.url).host !== own ? 1 : 0);
-    const best = streams
+    let best = streams
       .filter((s) => !s.behaviorHints?.proxyHeaders && streamAllowed(pool, s)) // IPTV excluidos (health.js)
       .map((stream) => ({ stream, info: describe(stream) }))
-      .sort((a, b) => direct(b) - direct(a) || b.info.quality - a.info.quality)
-      .slice(0, CANDIDATES);
-    const { index, checks } = await firstOk(best.map((s) => lightCheck(quick, s.stream, { playlists: true })));
+      .sort((a, b) => direct(b) - direct(a) || b.info.quality - a.info.quality);
+    // 07-12: fuentes «+latino» (NoTorrent): la etiqueta no basta, el audio tiene que ser español (audiolang.js)
+    if (pool.latinoOnly && best.length) {
+      const known = await knownLangs(c, best.map((s) => s.stream.url)).catch(() => new Map());
+      best = best.filter((s) => okLang(known.get(s.stream.url)));
+    }
+    best = best.slice(0, CANDIDATES);
+    let { index, checks } = await firstOk(best.map((s) => lightCheck(quick, s.stream, { playlists: true })));
+    if (index >= 0 && pool.latinoOnly) {
+      const lang = await checkLang(c, best[index].stream.url).catch(() => null);
+      if (!okLang(lang)) {
+        why.push(`${pool.id}: audio en «${lang}», no latino`);
+        best = best.filter((_, i) => i !== index);
+        ({ index, checks } = best.length ? await firstOk(best.map((s) => lightCheck(quick, s.stream, { playlists: true }))) : { index: -1, checks: [] });
+        // El que quede también se escucha (si no se pudo saber, cuenta como antes)
+        if (index >= 0 && !okLang(await checkLang(c, best[index].stream.url).catch(() => null))) return 0;
+      }
+    }
     if (index >= 0) {
       if (!checks[index].playlist && permanentUrl(checks[index].finalUrl, account.baseUrl)) await saveLink(c, `${type}:${streamId}`, checks[index].finalUrl, pool.id, best[index]).catch(() => {});
       why.push(`${pool.id}: SÍ (${(best[index].stream.name || '').replace(/\s+/g, ' ').slice(0, 40)} · ${String(checks[index].finalUrl || '').slice(0, 60)})`);

@@ -1,5 +1,6 @@
 import { getPools } from './accounts.js';
 import { checkStream, isDecoyFp, isIptv, isForeignAccount, streamAllowed } from './health.js';
+import { langFilter } from './audiolang.js';
 import { setPlayable } from './verify.js';
 import { isVideoapiId, videoapiStream, videoapiTarget } from './videoapi.js';
 import { NETMIRROR_ID, netmirrorCandidate } from './netmirror.js';
@@ -132,7 +133,8 @@ async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
       // Si los enlaces de una fuente son de una cuenta en pausa y esa fuente tiene otra libre,
       // se piden de nuevo (con la libre): no se baja a una fuente peor teniendo cuentas de la mejor
       const stale = list.some((s) => !s.src.available && s.pool.available && !list.some((o) => o.pool === s.pool && o.src.available));
-      if (list.length && !stale) return list;
+      // 07-12: lo de fuentes «+latino» cuyo audio resultó no ser español no se ofrece (audiolang.js)
+      if (list.length && !stale) return langFilter(c, list);
     }
   }
   const fresh = await fetchList(c, type, id, {
@@ -143,7 +145,7 @@ async function listStreams(c, type, id, { refresh = false, disabled } = {}) {
   await c.cache.set(key, fresh, fresh.length ? c.cfg.streamCacheTtl : 30000);
   let result = await hydrate(c, fresh);
   if (disabled?.size) result = result.filter((s) => !disabled.has(s.pool.id));
-  return result;
+  return langFilter(c, result);
 }
 
 // Opcional para los clientes: deja pedida la lista de enlaces (no cuenta como reproducción). El play
