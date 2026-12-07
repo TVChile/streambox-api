@@ -118,6 +118,8 @@ class App : Application() {
     // 03-12: Samsung DeX. Al volver a una pantalla, y al entrar o salir de DeX con la app abierta (llega como cambio de
     // configuración, sin rearmar la pantalla), se pasa a la interfaz que corresponde (Device.enforce). 0 peticiones
     private var resumed: java.lang.ref.WeakReference<android.app.Activity>? = null
+    /** La pantalla a la vista (o null): la usa el actualizador para ofrecer «Instalar» donde se esté. */
+    internal fun front(): android.app.Activity? = resumed?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
     private var started = 0
     private fun installDex() {
         dev.tvchile.app.tv.OfflineBadge.install(this) // aviso «Sin internet» arriba a la derecha (1.9.354)

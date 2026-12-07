@@ -47,6 +47,8 @@ object Updater {
         // 1.9.287: todo de fondo (antes la llamada al sistema y el borrado de ajustes iban en el hilo de la pantalla al abrir)
         Thread({
             runCatching { (a.getSystemService(Context.JOB_SCHEDULER_SERVICE) as JobScheduler).cancel(JOB_ID) }
+            // sesiones de instalación preparadas por una vez anterior que no se confirmaron: se sueltan
+            runCatching { a.packageManager.packageInstaller.mySessions.forEach { runCatching { a.packageManager.packageInstaller.abandonSession(it.sessionId) } } }
             runCatching { a.getSharedPreferences("update", Context.MODE_PRIVATE).let { p -> if (p.all.isNotEmpty()) p.edit().clear().apply() } }
             runCatching { dir().listFiles()?.forEach { f ->
             val code = Regex("""app-(\d+)\.apk""").find(f.name)?.groupValues?.get(1)?.toIntOrNull()
@@ -54,8 +56,8 @@ object Updater {
         } } }, "actualizar-limpiar").apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
-    // Baja la APK de la versión publicada (si no está ya bajada y comprobada) y la devuelve
-    private fun download(code: Int, size: Long, sha: String): File {
+    // Baja la APK de la versión publicada (si no está ya bajada y comprobada) y la devuelve. `progress` recibe el % bajado
+    private fun download(code: Int, size: Long, sha: String, progress: (Int) -> Unit = {}): File {
         val file = File(dir(), "app-$code.apk")
         if (file.exists() && file.length() == size && sha256(file) == sha) return file
         val part = File(dir(), "app-$code.part")
@@ -72,7 +74,17 @@ object Updater {
                     val rc = c.responseCode
                     if (rc != 200 && rc != 206) throw IllegalStateException("HTTP $rc al bajar la APK")
                     val append = rc == 206 && have > 0
-                    c.inputStream.use { inp -> java.io.FileOutputStream(part, append).use { inp.copyTo(it, 64 * 1024) } }
+                    var done = if (append) have else 0L
+                    var shown = -1
+                    c.inputStream.use { inp -> java.io.FileOutputStream(part, append).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = inp.read(buf); if (n < 0) break
+                            out.write(buf, 0, n); done += n
+                            val pct = if (size > 0) (done * 100 / size).toInt().coerceIn(0, 100) else 0
+                            if (pct != shown) { shown = pct; progress(pct) }
+                        }
+                    } }
                 } finally { c.disconnect() }
                 if (part.length() >= size) { last = null; break }
             } catch (e: Exception) { last = e; Thread.sleep(2000L * (i + 1)) }
@@ -85,31 +97,50 @@ object Updater {
         return file
     }
 
+    // 07-12 (1.9.387; el usuario: «al actualizar baja la app y si me salgo después sale un mensaje de se está buscando,
+    // pero cuando baja después no cambia para instalar, tengo que cerrar de nuevo y de nuevo buscar» y «al apretar
+    // instalar se demora demasiado en abrir para instalar»):
+    // 1) La búsqueda tiene UN estado compartido (`state`) y el cuadro que esté abierto lo muestra: si se cierra y se vuelve
+    //    a «Buscar actualizaciones», el cuadro nuevo sigue la misma bajada (con su porcentaje) y al terminar cambia solo a
+    //    «Instalar». Si al terminar no hay ningún cuadro abierto, el aviso con «Instalar» sale en la pantalla que esté a la
+    //    vista (nunca sobre una película). Si la versión nueva ya estaba bajada, «Instalar» sale al instante.
+    // 2) Antes, «Instalar» recién armaba la instalación: copiar la APK (37 MB) a Android, guardarla en disco y armar el
+    //    perfil (.dm) tardaba varios segundos en una TV box antes de que saliera el aviso de Android. Ahora todo eso se hace
+    //    apenas termina la bajada (`stage`, la sesión queda lista sin confirmar) y «Instalar» solo la confirma: el aviso de
+    //    Android sale casi al instante. 0 peticiones nuevas.
+    private class State(val text: String, val name: String? = null, val file: File? = null, val error: Boolean = false)
+    @Volatile private var state: State? = null
+    @Volatile private var sink: Pair<java.lang.ref.WeakReference<Activity>, NvDialog>? = null // el cuadro abierto
+    @Volatile private var staged: Pair<File, Int>? = null // APK y sesión de Android ya preparada (sin confirmar)
+    private val stageLock = Any()
+
     // Configuración → «Buscar actualizaciones» (1.9.172): revisa al momento. Si hay una versión nueva la baja (comprobada)
     // y ofrece «Instalar» (aviso de Android); si no, dice que ya está al día. Consumo: 1 consulta a Pages (+ la APK si hay nueva)
     fun checkNow(a: Activity) {
         if (!::app.isInitialized) app = a.application
         asker = java.lang.ref.WeakReference(a)
-        // 1.9.209: con el diseño de la app (NvDialog, demo «A» elegida por el usuario)
         val dlg = NvDialog.build(a, "Actualizaciones").message("Buscando actualizaciones…").button("Cerrar").show()
-        fun say(msg: String, installBtn: (() -> Unit)? = null) = main.post {
-            if (a.isFinishing || a.isDestroyed) return@post
-            dlg.message(msg)
-            if (installBtn != null) dlg.setButtons("Más tarde" to null, "Instalar" to installBtn)
-        }
-        if (working) { say("Ya se está buscando. Espera un momento."); return }
+        sink = java.lang.ref.WeakReference(a) to dlg
+        val cur = state
+        if (working && cur != null) { paint(a, dlg, cur); return } // ya se está buscando o bajando: este cuadro lo sigue
+        if (working) return
         working = true
+        state = State("Buscando actualizaciones…")
         Thread({
             try {
                 val info = JSONObject(get(versionUrl()).toString(Charsets.UTF_8))
                 val code = info.optInt("code")
                 val name = info.optString("name").ifEmpty { code.toString() }
                 if (code <= BuildConfig.VERSION_CODE) {
-                    say("Ya tienes la última versión (${BuildConfig.VERSION_NAME}).")
+                    publish(State("Ya tienes la última versión (${BuildConfig.VERSION_NAME})."))
                 } else {
-                    say("Hay una versión nueva: $name.\nBajándola…")
-                    val f = download(code, info.optLong("size"), info.optString("sha256").lowercase())
-                    say("Hay una versión nueva: $name (tienes la ${BuildConfig.VERSION_NAME}).") { install(f) }
+                    publish(State("Hay una versión nueva: $name.\nBajándola…"))
+                    val f = download(code, info.optLong("size"), info.optString("sha256").lowercase()) { pct ->
+                        publish(State("Hay una versión nueva: $name.\nBajándola… $pct %"))
+                    }
+                    publish(State("Hay una versión nueva: $name.\nPreparando la instalación…"))
+                    stage(f)
+                    publish(State("Hay una versión nueva: $name (tienes la ${BuildConfig.VERSION_NAME}).", name, f), offer = true)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "buscar a mano: ${e.message}")
@@ -117,17 +148,38 @@ object Updater {
                 runCatching { dev.tvchile.app.tv.LiveSearch.diagPublic(a, "actualizar", "${e.javaClass.simpleName}: ${e.message} · libre ${dir().usableSpace / 1_048_576} MB") }
                 val test = a.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("testMode", false)
                 val why = if (test) "\n\n(${e.javaClass.simpleName}: ${e.message})" else ""
-                if (e is IllegalStateException && e.message?.startsWith("APK") == true) say("La versión nueva se está publicando. Prueba de nuevo en un minuto.$why")
-                // Si no se pudo, se ofrece bajarla desde la página (el navegador del equipo)
-                else main.post {
-                    if (a.isFinishing || a.isDestroyed) return@post
-                    dlg.message("No se pudo bajar la versión nueva desde aquí. Puedes bajarla desde la página de descarga.$why")
-                    dlg.setButtons("Cerrar" to null, "Abrir la página" to {
-                        runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(BuildConfig.WEB_URL + "apk"))) }
-                    })
-                }
+                if (e is IllegalStateException && e.message?.startsWith("APK") == true) publish(State("La versión nueva se está publicando. Prueba de nuevo en un minuto.$why"))
+                else publish(State("No se pudo bajar la versión nueva desde aquí. Puedes bajarla desde la página de descarga.$why", error = true))
             } finally { working = false }
         }, "buscar-actualizacion").start()
+    }
+
+    // Muestra el estado en el cuadro abierto; si ya no hay ninguno y `offer`, abre uno nuevo en la pantalla a la vista
+    private fun publish(st: State, offer: Boolean = false) {
+        state = st
+        main.post {
+            val a = sink?.first?.get()
+            val dlg = sink?.second
+            if (a == null) sink = null
+            if (a != null && dlg != null && dlg.isShowing && !a.isFinishing && !a.isDestroyed) { paint(a, dlg, st); return@post }
+            if (!offer) return@post
+            val front = (app as? App)?.front() ?: return@post
+            if (front is PlayerActivity) return@post // nunca sobre una película: queda listo para la próxima vez que busque
+            val d = NvDialog.build(front, "Actualizaciones").message(st.text).button("Cerrar").show()
+            sink = java.lang.ref.WeakReference(front) to d
+            paint(front, d, st)
+        }
+    }
+
+    private fun paint(a: Activity, dlg: NvDialog, st: State) {
+        dlg.message(st.text)
+        val f = st.file
+        when {
+            f != null -> dlg.setButtons("Más tarde" to null, "Instalar" to { asker = java.lang.ref.WeakReference(a); install(f) })
+            st.error -> dlg.setButtons("Cerrar" to null, "Abrir la página" to {
+                runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(BuildConfig.WEB_URL + "apk"))) }
+            })
+        }
     }
 
     private fun open(url: String): HttpURLConnection {
@@ -146,7 +198,33 @@ object Updater {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private fun install(f: File) { Thread({ commit(f, withProfile = true) }, "instalar").start() }
+    private fun install(f: File) {
+        Thread({
+            val id = synchronized(stageLock) { staged?.takeIf { it.first == f }?.second.also { staged = null } }
+            if (id == null || !confirm(id)) commit(f, withProfile = true)
+        }, "instalar").start()
+    }
+
+    // Prepara la instalación sin confirmarla (APK + perfil ya copiados a Android): «Instalar» después solo confirma
+    private fun stage(f: File) {
+        synchronized(stageLock) {
+            if (staged?.first == f) return
+            staged?.second?.let { id -> runCatching { app.packageManager.packageInstaller.abandonSession(id) } }
+            staged = null
+            val id = runCatching { write(f, withProfile = true, self = false) }.onFailure { Log.w(TAG, "preparar: ${it.message}") }.getOrNull()
+            if (id != null) staged = f to id
+        }
+    }
+
+    private fun confirm(id: Int): Boolean = try {
+        app.packageManager.packageInstaller.openSession(id).use { s ->
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
+            val intent = Intent(app, UpdateReceiver::class.java).setAction(ACTION_STATUS)
+            s.commit(PendingIntent.getBroadcast(app, id, intent, flags).intentSender)
+        }
+        true
+    } catch (e: Exception) { Log.w(TAG, "confirmar: ${e.message}"); runCatching { app.packageManager.packageInstaller.abandonSession(id) }; false }
 
     // 03-12 (el usuario: «en TV box al iniciar es muy lenta y luego anda mejor»): los reportes de arranque del M96Plus
     // mostraron 6,8–7,3 s en la 1.ª apertura de cada versión nueva (1–3 s las demás). Al instalar una APK suelta, Android
@@ -160,30 +238,35 @@ object Updater {
     @Volatile private var lastHadProfile = false
 
     private fun commit(f: File, withProfile: Boolean, self: Boolean = false) {
-            try {
-                val dm = if (withProfile) runCatching { dexMetadata(f, outDir = dir()) }.onFailure { Log.w(TAG, "perfil: ${it.message}") }.getOrNull() else null
-                lastApk = f; lastHadProfile = dm != null && !self // reinstalarse sin perfil no sirve de nada
-                if (self && dm == null) return
-                val pi = app.packageManager.packageInstaller
-                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-                params.setAppPackageName(app.packageName)
-                params.setSize(f.length() + (dm?.length() ?: 0))
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(
-                    // optimizar: sin preguntar donde Android lo permite (si no, pregunta igual)
-                    if (self) PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
-                val id = pi.createSession(params)
-                pi.openSession(id).use { s ->
-                    s.openWrite("app.apk", 0, f.length()).use { out -> f.inputStream().use { it.copyTo(out, 64 * 1024) }; s.fsync(out) }
-                    if (dm != null) s.openWrite("app.dm", 0, dm.length()).use { out -> dm.inputStream().use { it.copyTo(out) }; s.fsync(out) }
-                    val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
-                    val intent = Intent(app, UpdateReceiver::class.java).setAction(ACTION_STATUS)
-                    s.commit(PendingIntent.getBroadcast(app, id, intent, flags).intentSender)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "no se pudo instalar: ${e.message}")
-                if (withProfile && !self) commit(f, withProfile = false) // con el perfil falló: como antes, sin él
+        try {
+            val id = write(f, withProfile, self) ?: return
+            confirm(id)
+        } catch (e: Exception) {
+            Log.w(TAG, "no se pudo instalar: ${e.message}")
+            if (withProfile && !self) commit(f, withProfile = false) // con el perfil falló: como antes, sin él
+        }
+    }
+
+    // Arma la sesión de instalación de Android con la APK (y su perfil .dm) y devuelve su número, sin confirmarla
+    private fun write(f: File, withProfile: Boolean, self: Boolean): Int? {
+        val dm = if (withProfile) runCatching { dexMetadata(f, outDir = dir()) }.onFailure { Log.w(TAG, "perfil: ${it.message}") }.getOrNull() else null
+        lastApk = f; lastHadProfile = dm != null && !self // reinstalarse sin perfil no sirve de nada
+        if (self && dm == null) return null
+        val pi = app.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setAppPackageName(app.packageName)
+        params.setSize(f.length() + (dm?.length() ?: 0))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(
+            // optimizar: sin preguntar donde Android lo permite (si no, pregunta igual)
+            if (self) PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        val id = pi.createSession(params)
+        try {
+            pi.openSession(id).use { s ->
+                s.openWrite("app.apk", 0, f.length()).use { out -> f.inputStream().use { it.copyTo(out, 64 * 1024) }; s.fsync(out) }
+                if (dm != null) s.openWrite("app.dm", 0, dm.length()).use { out -> dm.inputStream().use { it.copyTo(out) }; s.fsync(out) }
             }
+        } catch (e: Exception) { runCatching { pi.abandonSession(id) }; throw e }
+        return id
     }
 
     /** El perfil de arranque de la APK nueva, en el formato de este equipo, empaquetado como .dm (zip con «primary.prof»).
