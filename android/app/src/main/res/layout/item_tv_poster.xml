@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tarjeta del Catálogo de la TV (07-12, demo «I» elegida por el usuario: «la enfocada se abre», como Netflix):
+     sin foco es el póster; con foco se abre a lo ancho (16:9) y muestra la imagen del título con su logo abajo a la
+     izquierda (TvCardsAdapter, expand). La imagen ancha es chica (~25 KB) y se pide solo con el foco quieto un momento. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="143dp" android:layout_height="214dp"
+    android:background="@drawable/nv_card" android:clickable="true" android:focusable="true">
+    <TextView android:id="@+id/posterName" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:gravity="center" android:padding="10dp" android:maxLines="4" android:ellipsize="end"
+        android:textColor="@color/nv_muted" android:textSize="16sp" android:textStyle="bold"/>
+    <dev.tvchile.app.tv.FixedImageView android:id="@+id/poster" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="centerCrop" android:contentDescription="@null"/>
+    <FrameLayout android:id="@+id/wideBox" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:visibility="gone">
+        <ImageView android:id="@+id/wideImg" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="centerCrop" android:contentDescription="@null"/>
+        <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/tv_card_wide_shade"/>
+        <ImageView android:id="@+id/wideLogo" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start" android:layout_marginStart="16dp" android:layout_marginBottom="14dp"
+            android:maxWidth="190dp" android:maxHeight="52dp" android:adjustViewBounds="true" android:scaleType="fitStart"
+            android:contentDescription="@null"/>
+        <TextView android:id="@+id/wideName" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start" android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:layout_marginBottom="12dp"
+            android:textColor="#FFFFFF" android:textSize="20sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end"
+            android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1" android:visibility="gone"/>
+    </FrameLayout>
+</FrameLayout>
