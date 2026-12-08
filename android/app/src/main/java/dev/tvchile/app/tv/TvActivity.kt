@@ -92,12 +92,12 @@ class TvActivity : FragmentActivity() {
         // Portada que se va al bajar (1.9.237): con la portada a la vista, las filas se corren hacia abajo para quedar en
         // los 300 dp de abajo, como siempre
         hero = findViewById(R.id.tvHero)
-        // Los datos del título, justo encima de la 1.ª fila (que mide TvRowsAdapter.ROW_HEIGHT)
-        info.layoutParams = (info.layoutParams as android.widget.FrameLayout.LayoutParams).apply { bottomMargin = dp(TvRowsAdapter.ROW_HEIGHT + HERO_PEEK + 4) }
+        // Los datos del título, justo encima de la 1.ª fila (que mide TvRowsAdapter.rowHeight)
+        info.layoutParams = (info.layoutParams as android.widget.FrameLayout.LayoutParams).apply { bottomMargin = dp(TvRowsAdapter.rowHeight + HERO_PEEK + 4) }
         val root = findViewById<View>(R.id.tvRoot)
         root.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if (bottom - top == oldBottom - oldTop && heroOffset != 0f) return@addOnLayoutChangeListener
-            heroOffset = (bottom - top - dp(TvRowsAdapter.ROW_HEIGHT + HERO_PEEK) - rows.paddingTop).toFloat().coerceAtLeast(0f)
+            heroOffset = (bottom - top - dp(TvRowsAdapter.rowHeight + HERO_PEEK) - rows.paddingTop).toFloat().coerceAtLeast(0f)
             if (!heroAway) { rows.animate().cancel(); rows.translationY = heroOffset }
             fitHero(bottom - top)
         }
@@ -106,7 +106,7 @@ class TvActivity : FragmentActivity() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 if (!rv.isInTouchMode) return
                 val first = (rv.layoutManager as LinearLayoutManager).findFirstCompletelyVisibleItemPosition()
-                if (first != RecyclerView.NO_POSITION) setHeroAway(first > 0)
+                if (first != RecyclerView.NO_POSITION) setHeroAway(first > 0 && TvRowsAdapter.look != "A")
             }
         })
         TvSidebar.attach(this, TvSidebar.Section.HOME) { spotCard = ""; rows.scrollToPosition(0); focusFirst() }
@@ -154,7 +154,7 @@ class TvActivity : FragmentActivity() {
         val inner = (rows.findViewHolderForAdapterPosition(row) as? TvRowsAdapter.VH)?.list
         val card = inner?.findContainingViewHolder(v)?.bindingAdapterPosition ?: -1
         spotRow = adapter.titleAt(row) ?: ""; spotRowPos = row
-        spotCard = c.id; if (card >= 0) spotCardPos = card
+        spotCard = c.id; if (card >= 0) { spotCardPos = card; adapter.setSpot(row, card) }
     }
 
     // Vuelve a la tarjeta recordada (la misma fila por su título y la misma tarjeta por su id; si ya no están, la misma
@@ -166,8 +166,8 @@ class TvActivity : FragmentActivity() {
         val n = adapter.cardCount(row)
         if (n == 0) return false
         val card = adapter.cardIndex(row, spotCard).takeIf { it >= 0 } ?: spotCardPos.coerceIn(0, n - 1)
-        setHeroAway(row > 0)
-        rows.scrollToPosition(row)
+        setHeroAway(row > 0 && TvRowsAdapter.look != "A")
+        (rows.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(row, 0)
         rows.post {
             val vh = rows.findViewHolderForAdapterPosition(row) as? TvRowsAdapter.VH ?: return@post focusFirst()
             vh.list.scrollToPosition(card)
@@ -181,9 +181,47 @@ class TvActivity : FragmentActivity() {
         if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
         // 04-12 (pedido del usuario): el botón GUÍA del control abre la guía de En vivo desde cualquier sección
         if (event.keyCode == android.view.KeyEvent.KEYCODE_GUIDE) { if (event.action == android.view.KeyEvent.ACTION_UP) TvSidebar.openLiveGuide(this); return true }
+        // 08-12 (el usuario: «si bajo rápido enfoca cualquier portada, no siempre de la misma línea»): arriba/abajo entre
+        // filas van siempre a la tarjeta en que quedó esa fila (la que está al inicio), nunca a «la más cercana» que elegía
+        // Android mientras la lista aún se movía
+        if (::rows.isInitialized && (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN || event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP)) {
+            val f = window.decorView.findFocus()
+            val row = f?.let { rows.findContainingViewHolder(it)?.bindingAdapterPosition }?.takeIf { it >= 0 }
+            if (row != null || pendingRow >= 0) {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                    val base = if (pendingRow >= 0) pendingRow else row!!
+                    val to = base + if (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+                    if (to in 0 until adapter.itemCount) moveToRow(to)
+                }
+                return true
+            }
+        }
         if (event.action == android.view.KeyEvent.ACTION_DOWN && ::rows.isInitialized && window.decorView.findFocus() == null &&
             event.keyCode in android.view.KeyEvent.KEYCODE_DPAD_UP..android.view.KeyEvent.KEYCODE_DPAD_CENTER) { if (!focusSpot()) focusFirst(); return true }
         return super.dispatchKeyEvent(event)
+    }
+
+    // Fila a la que se va (con la tecla mantenida pueden llegar varios pasos antes de que la fila nueva esté dibujada)
+    private var pendingRow = -1
+    private fun moveToRow(to: Int) {
+        pendingRow = to
+        if (TvRowsAdapter.look != "A") setHeroAway(to > 0)
+        (rows.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(to, 0)
+        focusRow(to, 0)
+    }
+    private fun focusRow(to: Int, tries: Int) {
+        if (pendingRow != to || gone()) return
+        val vh = rows.findViewHolderForAdapterPosition(to) as? TvRowsAdapter.VH
+        val lm = vh?.list?.layoutManager as? LinearLayoutManager
+        val card = lm?.let { adapter.spotOf(to) ?: it.findFirstCompletelyVisibleItemPosition().takeIf { p -> p >= 0 } ?: it.findFirstVisibleItemPosition() }
+        val target = if (card != null && card >= 0) lm.findViewByPosition(card) else null
+        if (target != null && !rows.isLayoutRequested && vh?.list?.isLayoutRequested != true) {
+            pendingRow = -1
+            if (!target.requestFocus()) vh?.list?.getChildAt(0)?.requestFocus()
+            return
+        }
+        if (card != null && card >= 0 && target == null) lm.scrollToPositionWithOffset(card, 0)
+        if (tries < 30) rows.postDelayed({ focusRow(to, tries + 1) }, 16) else pendingRow = -1 // al cuadro siguiente (la fila ya dibujada)
     }
 
     override fun onResume() {
@@ -206,7 +244,7 @@ class TvActivity : FragmentActivity() {
         rememberSpot(v, c)
         prefetchRows()
         val row = v?.let { rows.findContainingViewHolder(it)?.bindingAdapterPosition } ?: 0
-        if (row > 0) {
+        if (row > 0 && TvRowsAdapter.look != "A") {
             setHeroAway(true)
             ui.removeCallbacksAndMessages(TOKEN)
             if (c.id.isNotEmpty()) {

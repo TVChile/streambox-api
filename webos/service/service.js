@@ -456,17 +456,60 @@ if (Service) {
     });
   }, function (message) { delete subs[message.uniqueToken]; });
 
-  // Renovar el modo desarrollador (1.1.1, pedido del usuario 08-12: «que la app no se desinstale al pasar el tiempo»).
-  // Hace lo mismo que el comando oficial de LG `ares-launch com.palmdts.devmode -p extend=true`: abre la app
-  // «Developer Mode» con la orden de extender. Como esa app queda delante (y la nuestra en pausa), a los 6 s el servicio
-  // (que no se pausa) vuelve a abrir TV Chile. Sin probar en una LG de verdad: si webOS no lo deja, solo responde false.
-  service.register('extendDev', function (message) {
-    service.call('luna://com.webos.applicationManager/launch', { id: 'com.palmdts.devmode', params: { extend: true } }, function (r) {
+  // Renovar el modo desarrollador EN SILENCIO (1.4.1, pedido del usuario 08-12: «abrir la app Developer Mode es muy
+  // invasivo, lo van a ocupar adultos mayores; que sea todo en segundo plano»). Ya NO se abre ninguna app en pantalla.
+  //  1) El servicio oficial de la app Developer Mode (`com.palmdts.devmode.service/resetSession`): manda el código de
+  //     sesión de la TV a LG y responde `recreated` si quedó renovado (así lo usa el proyecto lg-devmode-forever).
+  //  2) Si webOS no nos deja llamarlo: se lee el código de sesión de la TV (`/var/luna/preferences/devmode_enabled`,
+  //     64 letras) y se le pide a LG lo mismo que hace el botón «Extend» (`ResetDevModeSession.dev`), y después cuánto
+  //     queda (`CheckDevModeSession.dev`, responde «H:M:S»).
+  // Sin probar en una LG de verdad. Consumo: 1–2 pedidos a developer.lge.com como mucho 1 vez al día. 0 Worker/D1.
+  var LGDEV = 'https://developer.lge.com/secure/';
+  function devToken() {
+    try {
+      var t = String(require('fs').readFileSync('/var/luna/preferences/devmode_enabled', 'utf8')).trim();
+      return /^[\x21-\x7e]{64}$/.test(t) ? t : '';
+    } catch (e) { return ''; }
+  }
+  // «999h:12m» (servicio oficial) o «999:12:00» (LG) → minutos
+  function minutesOf(s) {
+    var m = /^(\d{1,4})h?:(\d{1,2})m?/.exec(String(s || '').trim());
+    return m ? parseInt(m[1], 10) * 60 + parseInt(m[2], 10) : -1;
+  }
+  function lgCall(path, token, cb) {
+    request(LGDEV + path + '?sessionToken=' + enc(token), { timeout: 15000 }, function (err, res) {
+      if (err) return cb({ ok: false, errorText: String(err.code || err.message || err) });
+      readAll(res, function (e2, b) {
+        var j = {}; try { j = JSON.parse(String(b || '')); } catch (x) {}
+        cb({ ok: j.result === 'success' && String(j.errorCode) === '200', msg: String(j.errorMsg || ''), errorText: j.result ? String(j.errorMsg || j.result) : 'HTTP ' + res.statusCode });
+      });
+    });
+  }
+  function officialRemain(cb) {
+    service.call('luna://com.palmdts.devmode.service/devSessionTimeStatus', {}, function (r) {
       var pl = (r && r.payload) || {};
-      message.respond({ returnValue: !!pl.returnValue, errorText: pl.errorText || '' });
-      if (pl.returnValue) setTimeout(function () {
-        service.call('luna://com.webos.applicationManager/launch', { id: 'tv.chile', params: { devExtended: true } }, function () {});
-      }, 6000);
+      cb(pl.returnValue === false ? -1 : minutesOf(pl.remainSession));
+    });
+  }
+  function lgRemain(cb) {
+    var t = devToken(); if (!t) return cb(-1);
+    lgCall('CheckDevModeSession.dev', t, function (r) { cb(r.ok ? minutesOf(r.msg) : -1); });
+  }
+  function remain(cb) { officialRemain(function (m) { if (m >= 0) return cb(m); lgRemain(cb); }); }
+
+  service.register('devStatus', function (message) {
+    remain(function (m) { message.respond({ returnValue: m >= 0, remainMin: m }); });
+  });
+  service.register('devRenew', function (message) {
+    var answer = function (ok, how, errorText) {
+      remain(function (m) { message.respond({ returnValue: ok, how: how, remainMin: m, errorText: errorText || '' }); });
+    };
+    service.call('luna://com.palmdts.devmode.service/resetSession', {}, function (r) {
+      var pl = (r && r.payload) || {};
+      if (pl.statusCode === 'recreated' || (pl.response && pl.response.statusCode === 'recreated')) return answer(true, 'oficial');
+      var t = devToken();
+      if (!t) return answer(false, '', pl.errorText || 'sin código de sesión');
+      lgCall('ResetDevModeSession.dev', t, function (x) { answer(x.ok, 'lg', x.ok ? '' : x.errorText); });
     });
   });
 } else {

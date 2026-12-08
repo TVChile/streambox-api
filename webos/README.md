@@ -24,13 +24,16 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
   1000 h en las TV al día, antes 50 h, y al acabarse se borran las apps) o Homebrew Channel en una TV rooteada (no vence).
 - **Canal caído y sin internet igual que Android (1.1.3, pedido del usuario 08-12: «tiene que ser 100 % igual a la apk»):** `js/net.js` = `NetWatch.kt` + `OfflineBadge.kt`: si hay internet lo dice el sistema de la TV (`luna://com.palm.connectionmanager/getStatus`, suscrito; en el PC `navigator.onLine`), 0 peticiones. Si un canal falla sin internet no se reintenta ni se da por caído: «Sin conexión a internet» / «<canal> vuelve solo apenas regrese la conexión.» y, cuando el sistema avisa que volvió la conexión, el canal se reabre solo al vivo a los 1,5 s (también si quedó el aviso de caído o con error). Píldora «Sin internet · Reconectando» abajo al centro tras 4 s sin internet (mismas medidas, colores e ícono). Canal caído con internet: «Señal temporalmente caída» + el texto en dos líneas y el audio `media/canal_caido.mp3` a los 20 s y después cada vez el doble desde que termina (hasta 5 min); se corta al cambiar de canal o dejar la app. Probado en Chromium (sin red al abrir, vuelta de la red, canal con 404).
 - **Canales FLV en vivo (1.1.2, pedido del usuario 08-12: «no reproduce los canales de Los Simpson ni Futurama, que son .flv»):** el reproductor de la TV no abre FLV en vivo. Ahora `js/player.js` los lee con **mpegts.js** 1.8.2 (`lib/mpegts.js`, licencia Apache 2.0): baja el FLV (H.264 + AAC), lo convierte y se lo pasa al `<video>` por MSE (sin worker, atraso máximo 8 s, alcanza el vivo si se queda atrás). Sirve para Los Simpson, Futurama y El Chavo (`vaughnsoft.net`, CORS abierto; solo responde a agentes de navegador, como el de la TV). Si la TV no tiene MSE, se prueba directo como antes. Probado en Chromium (imagen y avance). 0 Worker/D1.
-- **Renovación automática del modo desarrollador (1.1.1, pedido del usuario 08-12):** `js/devmode.js` + método
-  `extendDev` del servicio. Una vez cada 7 días, 20 s después de abrir la app, hace lo mismo que el comando oficial
-  `ares-launch com.palmdts.devmode -p extend=true`: abre la app Developer Mode con la orden de extender y a los 6 s el
-  servicio vuelve a abrir TV Chile (aviso «Se renovó el modo desarrollador de la TV»). Si falla, reintenta al día
-  siguiente (`devExtendErr` en localStorage guarda el motivo). Investigado (08-12): sin root no hay forma de dejar una
-  .ipk para siempre; el método viejo del código de sesión (`/var/luna/preferences/devmode_enabled` →
-  `ResetDevModeSession.dev`) según varios reportes ya no extiende, por eso no se usa. **Sin probar en una LG.** Probar en el PC: abrir `webos/index.html` en Chromium (las teclas
+- **Renovación del modo desarrollador, en silencio (1.4.1, pedido del usuario 08-12: «abrir la app Developer Mode es
+  muy invasivo, lo van a ocupar adultos mayores»; reemplaza a la de la 1.1.1, que abría esa app en pantalla):**
+  `js/devmode.js` + métodos `devRenew`/`devStatus` del servicio. Como mucho 1 vez al día, 20 s después de abrir la app,
+  el servicio pide la renovación por dentro, sin mostrar nada: primero al servicio oficial de la app Developer Mode
+  (`luna://com.palmdts.devmode.service/resetSession`, responde `recreated`) y, si webOS no lo deja, lee el código de
+  sesión de la TV (`/var/luna/preferences/devmode_enabled`) y le pide a LG lo mismo que el botón «Extend»
+  (`developer.lge.com/secure/ResetDevModeSession.dev?sessionToken=…`); cuánto queda, con `devSessionTimeStatus` o
+  `CheckDevModeSession.dev`. Nunca sale un aviso solo: en Configuración → Actualizaciones → «Modo desarrollador» se ve
+  «Quedan N días» y OK lo renueva al momento (también en silencio). Así lo hacen lg-devmode-forever y
+  gabe565/webos-dev-mode. Sin root no hay forma de dejar la .ipk para siempre. **Sin probar en una LG.** Probar en el PC: abrir `webos/index.html` en Chromium (las teclas
   Enter = OK, Esc = Atrás, G = Guía).
 - Nombre interno `tv.chile` (el mismo `applicationId` de Android) y nombre visible «TV Chile» (la misma excepción de la
   marca blanca que la app de Android).
@@ -184,7 +187,7 @@ seguidas sobre «Versión instalada». Todo se guarda en `localStorage` con los 
 | Películas y series | Imagen: Completa / Estirada / Recortada (`fit`, de fábrica Estirada; `object-fit` del video) |
 | Reloj | Mostrar, Estilo (Cristal, Píldora celeste, Contorno, Píldora blanca, Noche azul, Isla con ícono, Clásico), Tamaño (22–46), Transparencia, Sombra (solo Clásico) |
 | Modo prueba | Probar VidRift primero (`vrfirst=1` en el play), Mostrar fuentes y servidores (aviso «Fuente: …» al partir) |
-| Actualizaciones | Versión instalada, Buscar actualizaciones (lee `lg/version.json` de Pages; la LG no instala sola: avisa que hay que instalarla desde el computador), **Renovar modo desarrollador** (solo LG: `DevMode.run(true)`) |
+| Actualizaciones | Versión instalada, Buscar actualizaciones (lee `lg/version.json` de Pages; la LG no instala sola: avisa que hay que instalarla desde el computador), **Modo desarrollador** (solo LG: «Quedan N días», OK lo renueva en silencio, `DevMode.renew`) |
 
 No están en LG (no aplican a webOS): «¿En qué dispositivo estás?» (siempre TV), modo liviano, modo túnel, precarga
 del zapping, «Al salir con Home», y del modo prueba Descargar, elegir fuente, HTTP/3 y el monitor de recursos.

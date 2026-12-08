@@ -329,12 +329,16 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     private var rows: List<RowModel> = emptyList()
     private val pool = RecyclerView.RecycledViewPool()
     private val scrolls = HashMap<String, Parcelable?>()
-    fun submit(list: List<RowModel>) { rows = list; scrolls.clear(); notifyDataSetChanged() }
+    fun submit(list: List<RowModel>) { rows = list; scrolls.clear(); spots.clear(); notifyDataSetChanged() }
     fun titleAt(pos: Int): String? = rows.getOrNull(pos)?.title
     fun indexOf(title: String): Int = rows.indexOfFirst { it.title == title }
     fun cardIndex(row: Int, id: String): Int = rows.getOrNull(row)?.cards?.indexOfFirst { it.id == id } ?: -1
     fun cardCount(row: Int): Int = rows.getOrNull(row)?.cards?.size ?: 0
     fun cardsAt(row: Int): List<Card> = rows.getOrNull(row)?.cards ?: emptyList()
+    // 08-12: la tarjeta en que quedó cada fila (por su título): al volver a esa fila con arriba/abajo se va a esa
+    private val spots = HashMap<String, Int>()
+    fun setSpot(row: Int, card: Int) { rows.getOrNull(row)?.let { spots[it.title] = card } }
+    fun spotOf(row: Int): Int? = rows.getOrNull(row)?.let { spots[it.title] }?.takeIf { it < cardCount(row) }
 
     inner class VH(v: View) : RecyclerView.ViewHolder(v) {
         val title: TextView = v.findViewById(R.id.rowTitle); val list: RecyclerView = v.findViewById(R.id.rowList)
@@ -367,7 +371,10 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         holder.title.text = r.title
         holder.title.visibility = if (r.title.isEmpty()) View.INVISIBLE else View.VISIBLE
         holder.key = r.title
-        holder.list.adapter = TvCardsAdapter(r.cards, onFocus, onClick, tall = CARD_TALL, gapH = 11, focusScale = 1.06f, lift = 0, expand = true)
+        // 08-12 (el usuario: «no resulta bien eso de que abra en horizontal»): pósters fijos, la enfocada crece un poco con el
+        // anillo blanco (sin sombras: TV box lentas)
+        holder.list.adapter = if (look.isEmpty()) TvCardsAdapter(r.cards, onFocus, onClick, tall = cardTall, gapH = 11, focusScale = 1.06f, lift = 0, expand = true)
+            else TvCardsAdapter(r.cards, onFocus, onClick, tall = cardTall, gapH = 8, focusScale = 1.08f, lift = 0)
         scrolls[r.title]?.let { holder.list.layoutManager?.onRestoreInstanceState(it) }
     }
 
@@ -381,12 +388,16 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         // 1.9.237 (pedido del usuario: «se nota muy poco cuando está enfocado», «está todo muy chico y apilado», «hazlo
         // como Disney+»): tarjetas 13 % más grandes (214 dp de alto), más aire entre tarjetas (14 dp) y entre filas,
         // títulos de fila de 22 sp y la enfocada crece 12 % (antes 8 %) y se despega con más sombra
-        const val CARD_TALL = 214
+        /** 08-12: diseño del Catálogo de la TV. «A» = portada fija arriba con los datos del título enfocado (en todas
+         *  las filas); «B» = la portada se va al bajar y quedan varias filas a la vista; "" = el de la 1.9.378 (tarjeta que
+         *  se abre a lo ancho), el que se usa mientras el usuario elige (A y B solo en las capturas de demo). */
+        @JvmStatic var look = ""
+        val cardTall get() = when (look) { "A" -> 150; "B" -> 165; else -> 214 }
         const val ROW_TOP = 22
         const val TITLE_GAP = 8
         const val LIST_TOP = 16
         const val LIST_BOTTOM = 20
         /** Alto de una fila de pósters en dp: aire de arriba + título (22 sp ≈ 26 dp) + lista. */
-        const val ROW_HEIGHT = ROW_TOP + 26 + TITLE_GAP + LIST_TOP + CARD_TALL + LIST_BOTTOM
+        val rowHeight get() = ROW_TOP + 26 + TITLE_GAP + LIST_TOP + cardTall + LIST_BOTTOM
     }
 }

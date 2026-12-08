@@ -13,7 +13,7 @@ var Settings = (function () {
   function set(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
   function num(k, d) { var v = parseFloat(get(k, '')); return isNaN(v) ? d : v; }
   function bool(k, d) { var v = get(k, null); return v === null ? d : v === '1'; }
-  var VERSION = '1.4.0';
+  var VERSION = '1.4.1';
 
   // ---------- Tamaño de letra (TextSize.kt: Normal / Grande ×1,12 / Muy grande ×1,25) ----------
   var TEXT_NAMES = ['Normal', 'Grande', 'Muy grande'], TEXT_F = [1, 1.12, 1.25];
@@ -125,9 +125,11 @@ var Settings = (function () {
         value: function () { return VERSION + (testMode() ? '  ·  modo prueba' : ''); }, action: versionTapped }),
       opt('Buscar actualizaciones', 'Revisa si hay una versión nueva de la app para LG.', {
         value: function () { return 'Buscar ahora ›'; }, action: checkUpdate }),
-      // Solo en la LG: la app instalada en modo desarrollador se borra si se acaba su sesión
-      opt('Renovar modo desarrollador', 'Alarga la sesión del modo desarrollador de la TV para que la app no se borre. Se hace sola una vez por semana; aquí, al momento.', {
-        value: function () { return 'Renovar ahora ›'; }, action: function () { if (window.DevMode) DevMode.run(true); else App.toast('No disponible en este equipo', 2500); } })
+      // Solo en la LG: la app instalada en modo desarrollador se borra si se acaba su sesión. Se renueva sola y en
+      // silencio 1 vez al día (devmode.js); aquí se ve cuánto queda y se puede renovar a mano, también en silencio.
+      opt('Modo desarrollador', 'La TV mantiene la app instalada mientras dure el modo desarrollador. Se renueva sola cada día sin mostrar nada; OK lo renueva ahora.', {
+        value: function () { var t = window.DevMode ? DevMode.remainText() : ''; return (t ? t + '  ·  ' : '') + 'Renovar ›'; },
+        action: renewDev })
     ] });
     return cats;
   }
@@ -144,6 +146,15 @@ var Settings = (function () {
     cats = buildCategories();
     catIdx = indexOfCat('Actualizaciones'); zone = 'opts'; optIdx = 0;
     rebuildView();
+  }
+
+  function renewDev() {
+    if (!window.DevMode || !DevMode.onTv) return App.toast('Solo funciona en la TV LG', 2500);
+    App.toast('Renovando…', 4000);
+    DevMode.renew(function (r) {
+      App.toast(r.ok ? 'Listo: ' + (DevMode.remainText() || 'renovado') : 'No se pudo renovar ahora. Prueba más tarde.', 3500);
+      if (root && App.section() === 'settings') paint();
+    });
   }
 
   // Buscar actualizaciones: version.json del .ipk publicado (Pages). La LG no instala sola: se avisa cómo hacerlo.
