@@ -533,6 +533,8 @@ class LiveActivity : FragmentActivity() {
     private fun failover(): Boolean {
         val base = playing ?: return false
         LiveFallback.next(base, alt) ?: return false
+        // 08-12: reporte de por qué se dejó este enlace (los canales de GTD caían a respaldos que también fallaban)
+        main?.let { m -> if (!everReady) reportStart(base, m, "paso a respaldo" + (lastErr?.let { ": " + it.errorCodeName } ?: "")) }
         dropStandby(); ui.removeCallbacks(zapPreRun)
         play(base, altIdx = alt + 1)
         return true
@@ -1379,8 +1381,10 @@ class LiveActivity : FragmentActivity() {
     private var startProgress = 0L
     private var startBuf = -1L
     private var soundSince = 0L
+    private var armedFirst = 0L // cuándo se abrió este enlace (no lo reinicia el «listo/cargando»)
+    private val START_FIRM_MS = 9_000L
     private fun armStartWatch() {
-        soundSince = 0L
+        soundSince = 0L; armedFirst = SystemClock.elapsedRealtime()
         startProgress = SystemClock.elapsedRealtime(); startBuf = -1L; armAt = startProgress
         ui.removeCallbacks(startWatch); ui.postDelayed(startWatch, 1000)
     }
@@ -1400,14 +1404,20 @@ class LiveActivity : FragmentActivity() {
         val soundNoPic = m.p.playbackState == Player.STATE_READY && m.p.isPlaying &&
             m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO) // trae video (aunque haya quedado apagado): debería verse
         if (soundNoPic) { if (soundSince == 0L) soundSince = now } else soundSince = 0L
-        if (m.p.playbackState == Player.STATE_READY && m.p.isPlaying &&
+        val firmNow = (m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO) || m.dec != null) && armedFirst > 0 && now - armedFirst >= START_FIRM_MS
+        if (m.p.playbackState == Player.STATE_READY && m.p.isPlaying && !firmNow &&
             !(soundNoPic && now - soundSince >= START_RESCUE_MS)) { startProgress = now; armAt = now; return }
         val buf = m.p.totalBufferedDuration // lo cargado por delante (la posición del vivo se corre sola con cada lista)
         if (buf != startBuf) { startBuf = buf; startProgress = now }
         if (m.rx.at > startProgress) startProgress = m.rx.at
         // Con la app atrás, sin internet o en pausa no cuenta (no es el canal)
-        if (stoppedAt > 0 || !NetWatch.online(this@LiveActivity)) { startProgress = now; armAt = now; return }
-        val noPic = soundSince > 0 && now - soundSince >= START_RESCUE_MS
+        if (stoppedAt > 0 || !NetWatch.online(this@LiveActivity)) { startProgress = now; armAt = now; armedFirst = now; return }
+        // 08-12, 3.ª vuelta (GTD: AXN, AMC, El Gourmet…): el canal saltaba entre «listo» y «cargando» y cada salto
+        // reiniciaba los relojes de arriba: nunca se rescataba. Con reloj fijo desde que se abrió el enlace: si trae video
+        // (pista o decodificador abierto) y en 9 s no mostró ninguna imagen, se rescata pase lo que pase
+        val hasVideo = m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO) || m.dec != null
+        val firm = hasVideo && armedFirst > 0 && now - armedFirst >= START_FIRM_MS
+        val noPic = firm || (soundSince > 0 && now - soundSince >= START_RESCUE_MS)
         val quiet = !noPic && now - startProgress >= START_QUIET_MS
         val slow = noPic || now - armAt >= START_RESCUE_MS
         if ((!quiet && !slow) || startReconnects >= START_MAX_RECONNECTS) return
@@ -1418,7 +1428,7 @@ class LiveActivity : FragmentActivity() {
         lastRescueAt = now
         LiveMonitor.bump("reconecto")
         // Reporte: en qué estado estaba (para encontrar la causa real)
-        playing?.let { reportStart(it, m, if (noPic) "rescate: suena sin imagen" else if (quiet) "rescate: sin video ${now - startProgress} ms" else "rescate: sin imagen ${now - armAt} ms") }
+        playing?.let { reportStart(it, m, if (firm) "rescate: sin imagen en ${now - armedFirst} ms (fijo)" else if (noPic) "rescate: suena sin imagen" else if (quiet) "rescate: sin video ${now - startProgress} ms" else "rescate: sin imagen ${now - armAt} ms") }
         ui.removeCallbacks(this)
         // 08-12 (el usuario: «al abrir un canal se queda en loading y al salir y volver carga altiro»): al volver, el canal
         // se abría en OTRO reproductor y con conexiones nuevas. El rescate hace eso mismo: suelta este reproductor, arma
