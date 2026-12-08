@@ -2523,7 +2523,7 @@ class LiveActivity : FragmentActivity() {
         if (heroDesc.paddingRight != pad) heroDesc.setPadding(0, 0, pad, 0)
         SentenceFit.set(heroDesc, text) // corta en el último punto que cabe
     }
-    private val HERO_DESC_NARROW = 0.72f
+    private val HERO_DESC_NARROW = 0.90f
     private fun descLinesFor(name: String): Int {
         val w = heroName.width - heroName.paddingLeft - heroName.paddingRight
         val nameLines = if (w > 0 && heroName.paint.measureText(name) > w) 2 else 1
