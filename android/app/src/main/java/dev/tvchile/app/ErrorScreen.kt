@@ -24,6 +24,8 @@ object ErrorScreen {
         GENERIC("No pudimos reproducir este título", "Puede ser un problema momentáneo. Vuelve a intentarlo en un rato o elige otro título.", "R-01"),
         OFFLINE("Sin conexión a internet", "Revisa tu conexión y vuelve a intentarlo.", "R-02"),
         BUSY("No pudimos reproducir este título", "Hay mucha demanda en este momento. Vuelve a intentarlo en unos minutos.", "R-03"),
+        // 1.9.407: la hora del equipo corrida (ExtraTrust): así ningún video abre
+        CLOCK("La fecha y hora del equipo están mal", "Así no se puede abrir ningún video. Corrígela en la configuración del equipo (Fecha y hora) y vuelve a intentarlo.", "R-04"),
     }
 
     fun show(a: Activity, root: ViewGroup, kind: Kind, backdrop: Bitmap?, logo: Bitmap?,

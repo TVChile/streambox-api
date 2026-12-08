@@ -803,9 +803,13 @@ class PhoneLiveActivity : ComponentActivity() {
         val logo = findViewById<ImageView>(R.id.downLogo); val name = findViewById<TextView>(R.id.downName)
         if (c.whiteLogo != null) { logo.visibility = View.VISIBLE; name.visibility = View.GONE; dev.tvchile.app.tv.WhiteLogos.show(logo, c) }
         else { dev.tvchile.app.tv.WhiteLogos.clear(logo); logo.visibility = View.GONE; name.text = c.name; name.visibility = View.VISIBLE }
-        findViewById<TextView>(R.id.downTitle).text = if (offline) "Sin conexión a internet" else "Señal temporalmente caída"
-        findViewById<TextView>(R.id.downText).text = if (offline) "${c.name} vuelve solo apenas regrese la conexión."
-            else "${c.name} no está funcionando en este momento.\nPrueba con otro canal o vuelve más tarde."
+        val clock = !offline && dev.tvchile.app.ExtraTrust.clockWrong // 1.9.407: hora del equipo corrida
+        findViewById<TextView>(R.id.downTitle).text = when { offline -> "Sin conexión a internet"; clock -> "La fecha y hora del equipo están mal"; else -> "Señal temporalmente caída" }
+        findViewById<TextView>(R.id.downText).text = when {
+            offline -> "${c.name} vuelve solo apenas regrese la conexión."
+            clock -> "Así los canales no pueden abrir.\nCorrígela en la configuración del equipo (Fecha y hora)."
+            else -> "${c.name} no está funcionando en este momento.\nPrueba con otro canal o vuelve más tarde."
+        }
         // Más grande en pantalla completa: escala según el alto del video (vista chica = 220 dp)
         val d = resources.displayMetrics.density
         downSized = video.height
