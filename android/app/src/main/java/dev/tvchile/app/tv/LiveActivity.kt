@@ -1366,9 +1366,30 @@ class LiveActivity : FragmentActivity() {
     }
 
     private var simStartedAt = 0L
+    private var startedSrcAt = 0L // cuándo se preparó en el principal el enlace que está cargando (1.9.403)
+    private var startLogUrl: String? = null; private var startLogAt = 0L
+    private val startCalls = ArrayDeque<String>() // quién pidió cada arranque del principal (reporte «llamadas», 1.9.403)
     // Enlaces que al partir dieron 404 en un trozo anunciado: se abren ~24 s detrás del vivo (08-12, ESPN Premium/Claro)
     private val behindEdge = HashSet<String>()
     private fun start(b: Built, src: Src, play: Boolean = true) {
+        if (play && b === main) {
+            // 1.9.403 (reportes de la 1.9.402, History Channel de GTD: la lista en 0,4 s, ni un byte de video y el arranque
+            // «armado» 32 veces en 20 s): algo de la interfaz de TV volvía a preparar el MISMO enlace mientras todavía
+            // cargaba, y cada vez el reproductor tiraba lo pedido y empezaba de cero: nunca alcanzaba a bajar el primer
+            // trozo. El celular lo abre una sola vez. Ahora, si el principal ya está cargando ese mismo enlace (sin error,
+            // sin haberse visto), no se vuelve a preparar: sigue cargando. Los reintentos tras un error (reproductor
+            // detenido) y los rescates (reproductor nuevo) siguen igual. Se anota quién lo pidió (reporte «llamadas»)
+            val now = SystemClock.elapsedRealtime()
+            val who = Throwable().stackTrace.drop(1).filter { !it.methodName.startsWith("start") }.take(2)
+                .joinToString("<") { it.methodName.substringBefore('$') + ":" + it.lineNumber }
+            val same = b.src?.url == src.url && src.sim == null && !b.framed && b.p.playerError == null &&
+                b.p.playbackState == Player.STATE_BUFFERING && b.p.currentMediaItem != null && now - startedSrcAt < 20_000
+            if (src.url != startLogUrl) { startLogUrl = src.url; startLogAt = now; startCalls.clear() }
+            startCalls.addLast("${now - startLogAt}ms ${if (same) "repetido " else ""}$who")
+            while (startCalls.size > 10) startCalls.removeFirst()
+            if (same) { LiveMonitor.bump("arranqueRepetido"); b.p.playWhenReady = stoppedAt == 0L; return }
+            startedSrcAt = now
+        }
         if (b === main) LiveMonitor.mark("enlace") // 1.9.278: el enlace listo (en Mega/page:, después de sacar el que tiene permiso)
         b.http.setUserAgent(src.ua).setDefaultRequestProperties(src.hdr)
         b.policy.failFast = src.token // solo Mega se rinde al instante ante un 403 (token vencido)
@@ -1526,6 +1547,7 @@ class LiveActivity : FragmentActivity() {
             .put("quiereSonar", m.p.playWhenReady).put("enPantalla", stoppedAt == 0L)
             .put("vigilando", armAt > 0).put("haceArmadoMs", if (armAt > 0) now - armAt else -1)
             .put("abiertoMs", if (armedFirst > 0) now - armedFirst else -1).put("armados", arms).put("sinContar", offTicks)
+        if (startCalls.isNotEmpty()) ev.put("llamadas", startCalls.joinToString(" | ").take(600))
         m.p.playerError?.let { ev.put("errorRepro", it.errorCodeName) }
         return ev
     }

@@ -1070,6 +1070,38 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
+    // 1.9.403 (reportes de la 1.9.402, History Channel de GTD: el arranque «armado» 32 veces en 20 s y ni un byte de
+    // video): pedir el MISMO canal mientras todavía carga no vuelve a preparar el reproductor (seguía de cero cada vez)
+    @Test fun mismoEnlaceCargandoNoSeVuelveAPreparar() {
+        val pedidosTrozo = java.util.concurrent.atomic.AtomicInteger()
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    if (!req.contains(".m3u8")) { pedidosTrozo.incrementAndGet(); Thread.sleep(120_000); return@use }
+                    val body = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:2.000,\ns1.ts\n#EXTINF:2.000,\ns2.ts\n".toByteArray()
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val ch = Api.Channel(27, "Cargando", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 27).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        for (i in 0 until 10) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(30) }
+        val play = LiveActivity::class.java.getDeclaredMethod("play", Api.Channel::class.java, Boolean::class.javaPrimitiveType, Int::class.javaObjectType).apply { isAccessible = true }
+        val playing = LiveActivity::class.java.getDeclaredField("playing").apply { isAccessible = true }
+        val antes = pedidosTrozo.get()
+        repeat(6) { play.invoke(act, playing.get(act), true, null); loop.idleFor(java.time.Duration.ofMillis(150)); Thread.sleep(40) }
+        val calls = (LiveActivity::class.java.getDeclaredField("startCalls").apply { isAccessible = true }.get(act) as Collection<*>).joinToString(" | ")
+        org.junit.Assert.assertTrue("no se frenó: $calls", calls.split("repetido").size - 1 >= 6)
+        org.junit.Assert.assertTrue("volvió a pedir el trozo ${pedidosTrozo.get() - antes} veces", pedidosTrozo.get() - antes <= 1)
+        c.pause().stop().destroy(); loop.idle(); srv.close()
+    }
+
     // 1.9.398 (reportes de la 1.9.397: Discovery Turbo y History 2 de GTD 20 s sin nada y CERO rescates, con el reloj del
     // vigilante recién reiniciado): aunque el arranque se vuelva a armar una y otra vez para el MISMO enlace, el canal
     // que no recibe video se rescata a los ~7 s de abierto
