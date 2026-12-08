@@ -25,8 +25,10 @@ var DevMode = (function () {
     var last = get('devExtendAt'), tried = get('devExtendTry'), now = Date.now();
     return now - last > EVERY_MS && now - tried > RETRY_MS;
   }
-  function run() {
-    if (document.hidden || !due()) return;
+  // force: desde Configuración → «Renovar modo desarrollador» (al momento)
+  function run(force) {
+    if (document.hidden || (!force && !due())) return;
+    if (force && typeof PalmServiceBridge === 'undefined') { note('Solo funciona en la TV LG'); return; }
     set('devExtendTry', Date.now());
     var ok = function (r) {
       if (r && r.returnValue) { set('devExtendAt', Date.now()); set('devExtendNote', 1); }

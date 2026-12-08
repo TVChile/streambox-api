@@ -186,11 +186,26 @@ img { border: 0; }
 .sItem.active .sIcon, .sItem.active .sLabel { color: #3AA9F2; }
 .sItem.focus .sIcon, .sItem.focus .sLabel { color: #000; }
 
-/* ---------- Reloj (estilo Cristal) ---------- */
-#liveClock { position: absolute; top: 6px; right: 10px; font-size: 28px; line-height: 1.15; padding: 5px 13px; border-radius: 10px;
-  background: rgba(12,14,18,.68); border: .75px solid rgba(255,255,255,.14); white-space: nowrap; transition: opacity .2s; }
+/* ---------- Reloj (LiveClock.kt): estilo, tamaño (--k) y transparencia (--clkA) de Configuración → Reloj ---------- */
+#liveClock { position: absolute; top: 6px; right: 10px; font-size: 28px; line-height: 1.15; white-space: nowrap; color: #fff;
+  opacity: var(--clkA, 1); transition: opacity .2s; display: flex; align-items: center; --k: 1;
+  padding: calc(4px * var(--k)) calc(15px * var(--k)); border-radius: calc(100px * var(--k)); font-weight: 500; }
+#liveClock.clk0 { padding: calc(5px * var(--k)) calc(13px * var(--k)); border-radius: calc(10px * var(--k)); font-weight: 400;
+  background: rgba(12,14,18,.68); border: .75px solid rgba(255,255,255,.14); }
+#liveClock.clk0 .clkT { font-weight: 400; }
+#liveClock.clk1 { background: linear-gradient(135deg, #64C4FA, #086EE1); text-shadow: 0 1px 3px rgba(0,42,110,.35); box-shadow: 0 3px 10px rgba(8,110,225,.35); }
+#liveClock.clk2 { background: rgba(0,0,0,.38); border: 1.25px solid rgba(255,255,255,.9); font-weight: 400; text-shadow: 0 1px 5px rgba(0,0,0,.4); }
+#liveClock.clk3 { background: rgba(255,255,255,.96); color: #0B0D10; }
+#liveClock.clk4 { background: linear-gradient(135deg, rgba(14,32,64,.92), rgba(6,14,30,.92)); border: 1px solid rgba(100,196,250,.55); box-shadow: 0 3px 10px rgba(100,196,250,.2); }
+#liveClock.clk5 { background: rgba(8,8,10,.92); border: .75px solid rgba(255,255,255,.08); padding: calc(4px * var(--k)) calc(15px * var(--k)) calc(4px * var(--k)) calc(5px * var(--k)); }
+#liveClock .clkIco { width: calc(31px * var(--k)); height: calc(31px * var(--k)); margin-right: calc(10px * var(--k)); border-radius: 50%;
+  background: linear-gradient(135deg, #64C4FA, #086EE1); display: flex; align-items: center; justify-content: center; flex: none; }
+#liveClock .clkIco svg { width: 62%; height: 62%; }
+#liveClock.clk6 { padding: 0; border-radius: 0; font-weight: 400; background: none; }
+#liveClock.clk6.clkBox { padding: 5px 12px; border-radius: 10px; background: rgba(0,0,0,.6); }
+#liveClock.clkHide { display: none; }
 #liveClock.off { opacity: 0; }
-#liveClock.plain { background: none; border-color: transparent; } /* con la guía abierta: sin fondo ni contorno (08-12) */
+#liveClock.plain { background: none; border-color: transparent; box-shadow: none; text-shadow: none; color: #fff; } /* con la guía abierta: sin fondo ni contorno (08-12) */
 
 /* «Sin internet · Reconectando» (OfflineBadge.kt 1.9.355): píldora negra abajo al centro (28 dp del borde), entra
    subiendo 28 dp en 280 ms y sale bajando 24 dp en 200 ms */
@@ -536,3 +551,21 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .veBtn.focus { background: #fff; color: #000; }
 .veIc { width: 20px; height: 20px; margin-right: 10px; }
 .veCode { margin-top: 26px; font-size: 15px; color: #8A8F98; }
+
+/* ---------- Configuración (tv/SettingsActivity.kt) ---------- */
+#setCol { position: absolute; left: 0; top: 0; right: 0; bottom: 0; padding: 40px 48px 24px 120px; display: flex; flex-direction: column; }
+#setTitle { font-size: 30px; font-weight: 700; color: #fff; margin-bottom: 26px; }
+#setBody { flex: 1; display: flex; min-height: 0; }
+#setCats { width: 290px; flex: none; }
+#setOpts { flex: 1; margin-left: 28px; min-width: 0; }
+.setCat { height: 54px; margin-bottom: 10px; padding: 0 16px 0 20px; border-radius: 12px; display: flex; align-items: center;
+  font-size: 19px; background: #1A202B; color: #DADDE2; }
+.setCat.sel { background: #2A3445; color: #fff; font-weight: 700; }
+.setCat.focus { background: #fff; color: #000; font-weight: 700; }
+.setOpt { height: 58px; margin-bottom: 10px; padding: 0 22px; border-radius: 12px; display: flex; align-items: center;
+  font-size: 19px; background: #1A202B; }
+.setOpt .soL { flex: 1; color: #DADDE2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setOpt .soV { margin-left: 16px; color: #fff; white-space: nowrap; white-space: pre; }
+.setOpt.focus { background: #fff; }
+.setOpt.focus .soL, .setOpt.focus .soV { color: #000; font-weight: 700; }
+#setHelp { margin-left: 318px; font-size: 18px; line-height: 1.15; color: #C8C8CC; min-height: 42px; }

@@ -156,7 +156,7 @@ var Vod = (function () {
 
   // ---------- pedir el video a la API ----------
   function apiQuery(attempt) {
-    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=1';
+    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=1' + (window.Settings && Settings.vrFirst() ? '&vrfirst=1' : '');
   }
   function loadPlay(attempt) {
     var me = my;
@@ -277,6 +277,8 @@ var Vod = (function () {
       setFill(1);
       setTimeout(function () { showLoad(false); art(false); }, 120);
       reportSeen();
+      // Modo prueba → «Mostrar fuentes y servidores»: de qué fuente sale el video
+      if (window.Settings && Settings.showSources() && cur.source) App.toast('Fuente: ' + cur.source, 3500);
       setControls(false);
     } else showLoad(false);
   }

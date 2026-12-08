@@ -47,7 +47,7 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
 | `Mega.kt`, `LiveResolve.kt`, `SimChannel.kt`, `NetMirror.byId` | `js/resolve.js` + servicio | Hecho (1.1.0, sin probar en una LG) |
 | `LiveRewind.kt`, `LiveTimeshift.kt`, `LivePreheat.kt`, `LiveGain` | `service/service.js` + `js/player.js` + `js/live.js` | Hecho (1.1.0, sin probar en una LG) |
 | `LiveDrm.kt` (ClearKey con claves, Widevine/PlayReady por servidor) | `js/player.js` con Shaka Player | Hecho (sin probar en una LG) |
-| `TvSidebar.kt` (menú lateral) | `js/sidebar.js` + `js/app.js` | Hecho; Configuración avisa «próxima versión» |
+| `TvSidebar.kt` (menú lateral) | `js/sidebar.js` + `js/app.js` | Hecho |
 | `LiveClock.kt` (reloj, estilo Cristal) | `#liveClock` | Hecho (solo el estilo de fábrica) |
 | `TvActivity` (Catálogo), `TvAdapters.kt` | `js/catalog.js` | Hecho (1.2.0) |
 | `DetailActivity` (ficha en dos niveles) | `js/detail.js` | Hecho (1.2.0) |
@@ -55,7 +55,7 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
 | `Api.kt` (inicio, fichas, `arrange`), `CatalogUi.kt`, `MyList.kt`, `Because.kt`, `ContinueWatching.kt` | `js/catalog-data.js` | Hecho (1.2.0) |
 | `PlayerActivity` (películas y series), `ErrorScreen`, `PauseScreen`, `NextCard` | `js/vod.js` | Hecho (1.3.0, ver abajo) |
 | `NetMirror.kt`, `Gnula.kt`, `VidRift.kt`, `Videoapi.kt`, `CineCalidad.direct`, `MovieDays.kt` | `js/resolve.js` (NetMirror) + `js/sources.js` | Hecho (1.3.0, por el servicio) |
-| `SettingsActivity` (Configuración) | — | Pendiente |
+| `SettingsActivity` (Configuración) + `LiveClock.kt`, `TextSize.kt`, `PlayerOptions.kt` | `js/settings.js` | Hecho (1.4.0) |
 
 ### En vivo: lo que ya está igual que en Android
 
@@ -105,9 +105,7 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 
 - `page:` cuyo m3u8 solo aparece al reproducir con JavaScript (Android abre una ventana escondida): en LG no.
 - **Proxies** de `proxies.json` (`LiveProxy.kt`, canales geobloqueados como Discovery de dish): pendiente.
-- «Canal detrás de la guía» (Configuración, de fábrica apagado, 08-12): ya respeta la opción (`localStorage`
-  `guideChannel`), pero falta la pantalla de Configuración para encenderla.
-- Reserva/vista previa del recuadro, tipos de reloj, modo liviano, aviso sin internet, logos en SVG dentro de la app:
+- Reserva/vista previa del recuadro, modo liviano, aviso sin internet, logos en SVG dentro de la app:
   pendientes. Pausar y retroceder en canales DASH (`.mpd`, Shaka): no (solo HLS por el servicio y simulados).
 
 ### Catálogo, ficha y búsqueda (1.2.0, 08-12)
@@ -171,6 +169,27 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 - Vidara ata el enlace a la IP que lo pidió: desde la sesión (varias IP de salida) su lista da 404; en una casa (una
   sola IP) es como en Android. **Sin probar en una LG de verdad.**
 
+### Configuración (1.4.0, 08-12)
+
+`js/settings.js`, copia de `tv/SettingsActivity.kt`: sección propia con fondo negro y el menú lateral con
+Configuración marcada; categorías a la izquierda (54 dp, 290 de ancho), opciones a la derecha (58 dp) con
+«‹ valor ›» (← → u OK) o «… ›» (acciones), la explicación de la opción enfocada abajo, foco blanco con letra negra.
+Atrás desde una opción vuelve a las categorías y desde las categorías a En vivo. Modo prueba escondido: OK 7 veces
+seguidas sobre «Versión instalada». Todo se guarda en `localStorage` con los mismos nombres que `player` de Android.
+
+| Categoría | Opciones en LG |
+|---|---|
+| Dispositivo | Tamaño de letra (Normal / Grande ×1,12 / Muy grande ×1,25): agranda toda letra de las hojas de estilo y lo que la ficha pone por código (`window.TEXT_SCALE`) |
+| Imagen y reproductor | Canal detrás de la guía (`guideChannel`, de fábrica No) |
+| Películas y series | Imagen: Completa / Estirada / Recortada (`fit`, de fábrica Estirada; `object-fit` del video) |
+| Reloj | Mostrar, Estilo (Cristal, Píldora celeste, Contorno, Píldora blanca, Noche azul, Isla con ícono, Clásico), Tamaño (22–46), Transparencia, Sombra (solo Clásico) |
+| Modo prueba | Probar VidRift primero (`vrfirst=1` en el play), Mostrar fuentes y servidores (aviso «Fuente: …» al partir) |
+| Actualizaciones | Versión instalada, Buscar actualizaciones (lee `lg/version.json` de Pages; la LG no instala sola: avisa que hay que instalarla desde el computador), **Renovar modo desarrollador** (solo LG: `DevMode.run(true)`) |
+
+No están en LG (no aplican a webOS): «¿En qué dispositivo estás?» (siempre TV), modo liviano, modo túnel, precarga
+del zapping, «Al salir con Home», y del modo prueba Descargar, elegir fuente, HTTP/3 y el monitor de recursos.
+Consumo: 0 peticiones salvo «Buscar actualizaciones» (1 a Pages).
+
 ## Etapas siguientes (toda la app, mismo diseño)
 
 1. **En vivo** — hecho (1.0–1.1.3). Probar en la TV de verdad y ajustar.
@@ -179,7 +198,7 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 3. **Reproductor de películas y series** — hecho (1.3.0): muchas fuentes se sacan «desde la casa» (NetMirror, GnulaHD, VidRift,
    CineCalidad, Nuve+ — REGLA 4: solo al tocar Reproducir) y piden cabeceras: van por el **servicio de la app** (ya
    existe desde la 1.1.0: `/f` para pedidos con cabeceras y `/v` para el video). Telegram (TDLib) y torrents probablemente no se puedan en LG.
-4. **Configuración** y el resto.
+4. **Configuración** — hecho (1.4.0). Queda: probar todo en una LG de verdad y lo que falte de cada etapa (ver «diferencias»).
 
 ## Permiso de la API para la app de LG
 

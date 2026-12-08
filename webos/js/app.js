@@ -1,5 +1,5 @@
 // Secciones de la app (como las pantallas de Android TV): En vivo (live.js), Catálogo (catalog.js), Búsqueda (search.js)
-// y la ficha (detail.js). En vivo es la base: las demás se ponen encima (fondo negro entero) y el canal queda en pausa
+// la ficha (detail.js), el reproductor (vod.js) y Configuración (settings.js). En vivo es la base: las demás se ponen encima (fondo negro entero) y el canal queda en pausa
 // (como LiveActivity.onStop); al volver, si pasó más de 1 min, el canal se vuelve a abrir al vivo (1.9.160).
 // - El menú lateral es uno solo para todas (TvSidebar.kt): Búsqueda, En vivo, Catálogo y Configuración. En el Catálogo y
 //   la Búsqueda se ve siempre (cerrado, solo íconos); la ficha va sin menú (1.9.221); En vivo, solo con la guía abierta.
@@ -41,7 +41,6 @@ var App = (function () {
 
   // El menú lateral es de todas las secciones
   Sidebar.onAction(function (id) {
-    if (id === 'settings') { toast('Configuración llega en la próxima versión para LG', 2500); screens[section] && screens[section].sideBack && screens[section].sideBack(); return; }
     if (id === section) { screens[id] && screens[id].home ? screens[id].home() : (screens[id] && screens[id].sideBack && screens[id].sideBack()); return; }
     go(id, { fromMenu: true });
   });

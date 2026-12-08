@@ -55,10 +55,13 @@
     el.textContent = text;
   }
 
-  // ---------- reloj (12 h, estilo Cristal) ----------
+  // ---------- reloj (12 h; estilo, tamaño y transparencia en Configuración → Reloj) ----------
   function clock() {
     var d = new Date();
-    $('liveClock').textContent = h12(d.getHours()) + ':' + two(d.getMinutes()) + ' ' + ampm(d.getHours());
+    // La hora va en su propio <span>: el estilo «Isla con ícono» pone un ícono antes (settings.js)
+    var el = $('liveClock'), t = el.querySelector('.clkT');
+    if (!t) { t = document.createElement('span'); t.className = 'clkT'; el.appendChild(t); }
+    t.textContent = h12(d.getHours()) + ':' + two(d.getMinutes()) + ' ' + ampm(d.getHours());
   }
   clock(); setInterval(clock, 5000);
 

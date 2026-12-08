@@ -17,7 +17,7 @@ var Detail = (function () {
   var zone = 'actions', aIdx = 0, tIdx = 0, cIdx = 0, sIdx = 0; // zona del foco: actions | tabs | chips | strip | panel
   var H = 675, W = 1200, LEFT = 113;
   function u(px) { return px * H / 600; }
-  function sp(px, min) { return Math.max(u(px), min); }
+  function sp(px, min) { return Math.max(u(px), min) * (window.TEXT_SCALE || 1); } // crece con «Tamaño de letra»
   var TAB_LABEL = { EPISODES: 'EPISODIOS', MORE: 'SUGERENCIAS', DETAILS: 'DETALLES' };
   var ICON = {
     play: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M8,5v14l11,-7z"/></svg>',
