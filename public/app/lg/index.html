@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>App para TV LG</title>
+<style>
+  body { margin: 0; background: #000; color: #fff; font: 17px/1.5 system-ui, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 20px; }
+  h1 { font-size: 28px; margin: 0 0 8px; } h2 { font-size: 20px; margin: 28px 0 8px; }
+  a.btn { display: inline-block; background: #1e88e5; color: #fff; text-decoration: none; padding: 14px 24px; border-radius: 999px; font-weight: 700; margin: 12px 0; }
+  p, li { color: #C8C8CC; } code { background: #15181c; padding: 2px 6px; border-radius: 6px; color: #fff; }
+  .muted { color: #A8A8AE; font-size: 15px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>App para TV LG (webOS)</h1>
+  <p>Primera versión: <b>En vivo</b> (guía de canales, franja, recientes y números del control), con el mismo diseño de la app de Android TV.</p>
+  <a class="btn" href="tvchile.ipk" download>Bajar la app (.ipk)</a>
+  <p class="muted" id="ver"></p>
+
+  <h2>Cómo instalarla</h2>
+  <p>LG no deja instalar archivos .ipk sueltos como Android. Hay dos formas:</p>
+  <ol>
+    <li><b>Modo desarrollador (sin modificar la TV):</b> en la TV, instala desde la tienda de LG la app <b>Developer Mode</b>, entra con una cuenta de LG (gratis, se crea en lgdeveloper.com), activa «Dev Mode Status» y reinicia. En un computador instala <b>webOS TV CLI</b> o la extensión de VS Code «webOS Studio», agrega la TV (<code>ares-setup-device</code>) e instala con <code>ares-install tvchile.ipk</code>. El modo desarrollador dura 50 horas: hay que volver a abrir la app Developer Mode y renovarlo (si vence, las apps instaladas así se borran).</li>
+    <li><b>Homebrew Channel (TV «rooteada»):</b> si la TV tiene instalado el Homebrew Channel (webosbrew.org), se instala la .ipk desde ahí y no vence.</li>
+  </ol>
+  <p class="muted">Control: arriba/abajo cambian de canal, OK muestra los recientes, el botón GUÍA (o el rojo) abre la guía, los números van directo al canal y Atrás dos veces sale.</p>
+</main>
+<script>
+fetch('version.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (v) {
+  document.getElementById('ver').textContent = 'Versión ' + v.version + ' · ' + Math.round(v.size / 1024) + ' KB';
+}).catch(function () {});
+</script>
+</body>
+</html>

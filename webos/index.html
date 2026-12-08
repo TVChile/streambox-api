@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<!-- App de LG (webOS). Copia de la app de Android TV (android/app/.../tv/), con el MISMO diseño.
+     Medidas en «dp de TV»: el escenario mide 1200 de ancho como mínimo y 540 de alto como mínimo (como TvScale.kt)
+     y se escala a la pantalla (js/scale.js). Ver webos/README.md. -->
+<title>TV Chile</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<!-- El canal en vivo, de fondo y a pantalla completa, SIEMPRE estirado (como LiveActivity: resize_mode="fill") -->
+<video id="liveVideo" autoplay playsinline></video>
+
+<div id="stage">
+  <!-- Pantalla de carga al cambiar de canal: imagen del programa oscurecida + logo blanco que «respira» -->
+  <div id="loadCard" class="hidden">
+    <div id="loadArt"></div>
+    <div id="loadPulse"><img id="loadLogo" alt=""><div id="loadName" class="hidden"></div></div>
+    <div id="loadErr" class="hidden">
+      <img id="errLogo" alt=""><div id="errName" class="hidden"></div>
+      <div id="errTitle">Señal temporalmente caída</div>
+      <div id="errText"></div>
+    </div>
+    <div id="loadNum" class="hidden"></div>
+  </div>
+
+  <div id="ovTopShade" class="hidden"></div>
+  <div id="ovBottomShade" class="hidden"></div>
+
+  <!-- Franja del canal (abajo al cambiar de canal; arriba con los recientes) -->
+  <div id="zap" class="hidden">
+    <div class="zapBlock zapLeft">
+      <div id="zapNum"></div>
+      <div class="zapChan">
+        <div id="zapLogoBox"><img id="zapLogo" alt=""><div id="zapIni"></div></div>
+        <div id="zapChName"></div>
+      </div>
+    </div>
+    <div class="zapBlock zapRight">
+      <img id="zapImage" class="hidden" alt="">
+      <div class="zapCol zapNow">
+        <div class="zapTagLine"><span class="tag tagNow">AHORA</span><span id="zapTime" class="zapT"></span></div>
+        <div id="zapNameBox" class="zapNameBox"><div id="zapName"></div><div id="zapTimeBelow" class="zapT hidden"></div></div>
+        <div class="zapBarLine"><div id="zapTrack"><div id="zapBar"></div></div></div>
+      </div>
+      <div class="zapDiv"></div>
+      <div class="zapCol zapNext">
+        <div class="zapTagLine"><span class="tag tagNext">A CONTINUACIÓN</span></div>
+        <div id="zapNextBox" class="zapNameBox"><div id="zapNextName"></div><div id="zapNextTimeBelow" class="zapT2 hidden"></div></div>
+        <div id="zapNextTime" class="zapT2"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="liveStatus" class="hidden"></div>
+
+  <!-- Canales vistos hace poco (OK con el canal a pantalla completa) -->
+  <div id="recentsScroll" class="hidden"><div id="recents"></div></div>
+
+  <!-- La guía, encima del video -->
+  <div id="guide" class="hidden">
+    <canvas id="guideBlur" width="192" height="108"></canvas>
+    <div id="guideScrim"></div>
+    <div id="guideCol">
+      <div id="heroRow">
+        <div id="heroImgBox">
+          <img id="heroArt" alt=""><img id="heroLogo" alt=""><div id="heroIni"></div>
+        </div>
+        <div id="heroText">
+          <div id="heroLabelLine"><img id="heroWlogo" class="hidden" alt=""><span id="heroLabel">ESTÁS VIENDO</span></div>
+          <div id="heroName"></div>
+          <div id="heroDesc"></div>
+        </div>
+      </div>
+      <div id="chipsScroll"><div id="chips"></div></div>
+      <div id="heads"><div class="hCh"></div><div class="gap"></div><div class="hNow">AHORA</div><div class="gap"></div><div class="hNext">A CONTINUACIÓN</div></div>
+      <div id="listBox"><div id="list"></div></div>
+      <div id="empty" class="hidden"></div>
+    </div>
+  </div>
+
+  <!-- Menú lateral (igual que TvSidebar.kt), solo con la guía abierta -->
+  <div id="sidebar" class="hidden"><div id="sideBg"></div><div id="sideItems"></div></div>
+
+  <!-- Hora siempre visible, 12 horas, estilo «Cristal» (el de fábrica de LiveClock.kt) -->
+  <div id="liveClock"></div>
+  <div id="toast" class="hidden"></div>
+</div>
+
+<script src="lib/shaka-player.compiled.js"></script>
+<script src="js/scale.js"></script>
+<script src="js/api.js"></script>
+<script src="js/epg.js"></script>
+<script src="js/player.js"></script>
+<script src="js/sidebar.js"></script>
+<script src="js/live.js"></script>
+</body>
+</html>
