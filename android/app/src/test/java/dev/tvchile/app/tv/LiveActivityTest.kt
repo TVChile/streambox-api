@@ -1064,10 +1064,42 @@ class LiveActivityTest {
         }
         var simulado = 0L
         for (i in 0 until 120) { loop.idleFor(java.time.Duration.ofMillis(100)); simulado += 100; Thread.sleep(100); if (player()?.isPlaying == true) break }
-        val veces = LiveActivity::class.java.getDeclaredField("startReconnects").apply { isAccessible = true }.getInt(act)
+        // 1.9.398: el pedido trabado se deja a los 5 s (antes 20) y el reintento va por otra conexión; si no, el rescate
         org.junit.Assert.assertTrue("el canal no partió", player()?.isPlaying == true)
-        org.junit.Assert.assertTrue("no se reconectó solo", veces >= 1)
         org.junit.Assert.assertTrue("tardó $simulado ms", simulado <= 10_000)
+        c.pause().stop().destroy(); loop.idle(); srv.close()
+    }
+
+    // 1.9.398 (reportes de la 1.9.397: Discovery Turbo y History 2 de GTD 20 s sin nada y CERO rescates, con el reloj del
+    // vigilante recién reiniciado): aunque el arranque se vuelva a armar una y otra vez para el MISMO enlace, el canal
+    // que no recibe video se rescata a los ~7 s de abierto
+    @Test fun relojDelArranqueNoSeReinicia() {
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    if (!req.contains(".m3u8")) { Thread.sleep(120_000); return@use } // ningún trozo llega nunca
+                    val body = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:2.000,\ns1.ts\n#EXTINF:2.000,\ns2.ts\n".toByteArray()
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val ch = Api.Channel(26, "Mudo", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 26).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        val arm = LiveActivity::class.java.getDeclaredMethod("armStartWatch").apply { isAccessible = true }
+        val veces = LiveActivity::class.java.getDeclaredField("startReconnects").apply { isAccessible = true }
+        var n = 0
+        for (i in 0 until 100) {
+            loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20)
+            if (i % 8 == 0) arm.invoke(act) // como en los reportes: algo vuelve a armar el vigilante cada ~0,8 s
+            n = veces.getInt(act); if (n >= 1) break
+        }
+        org.junit.Assert.assertTrue("no se rescató (el reloj se reinició)", n >= 1)
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 

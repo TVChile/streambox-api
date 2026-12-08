@@ -1,7 +1,6 @@
 package dev.tvchile.app.tv
 
 import android.content.Context
-import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 
@@ -69,14 +68,17 @@ object LivePreheat {
 
     /** Texto de [u] y la dirección final (tras redirecciones). */
     private fun get(u: String, ua: String, headers: Map<String, String>): Pair<String, String> {
-        val c = URL(u).openConnection() as HttpURLConnection
-        c.connectTimeout = 8000; c.readTimeout = 8000
-        c.setRequestProperty("User-Agent", ua)
-        for ((k, v) in headers) c.setRequestProperty(k, v)
-        // sin disconnect: la conexión queda abierta para reusarla
-        val text = c.inputStream.use { it.readBytes().decodeToString() }
-        if (c.responseCode !in 200..299) throw java.io.IOException("HTTP ${c.responseCode}")
-        return text to c.url.toString()
+        // 08-12: por las mismas conexiones de En vivo (HTTP/1.1, Net.liveClient) que después usa el reproductor
+        val rb = okhttp3.Request.Builder().url(u).header("User-Agent", ua)
+        for ((k, v) in headers) rb.header(k, v)
+        quick.newCall(rb.build()).execute().use { r ->
+            if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code()}")
+            return (r.body()?.string() ?: "") to r.request().url().toString()
+        }
+    }
+    private val quick by lazy {
+        dev.tvchile.app.Net.liveClient.newBuilder().connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS).build()
     }
 
     /** La variante de más BANDWIDTH de una lista maestra, como dirección completa (o null si no es maestra). */

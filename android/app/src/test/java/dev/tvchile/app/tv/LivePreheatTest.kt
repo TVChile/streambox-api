@@ -10,6 +10,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 // 1.9.183: precarga liviana del zapping (prueba). Elige la lista de mejor calidad y mantiene caliente el canal
 // siguiente pidiendo la lista principal y esa lista; al parar, deja de pedir.
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [35])
 class LivePreheatTest {
     @Test fun eligeLaVarianteDeMasCalidad() {
         val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nbajo/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION=1920x1080\nalto/index.m3u8\n"

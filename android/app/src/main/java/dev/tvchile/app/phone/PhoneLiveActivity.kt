@@ -156,7 +156,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private val gain = LiveGain() // volumen del canal (09-11)
     private var warmFor: Int? = null // canal que empezó con una sesión precargada (LiveWarm)
     private fun ensurePlayer(): ExoPlayer = player ?: run {
-        val http = OkDataSource.Factory().setUserAgent(UA).setAllowCrossProtocolRedirects(true).setTransferListener(dev.tvchile.app.tv.LiveRedirect.listener)
+        val http = OkDataSource.Factory().setLive().setUserAgent(UA).setAllowCrossProtocolRedirects(true).setTransferListener(dev.tvchile.app.tv.LiveRedirect.listener)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))

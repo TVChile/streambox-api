@@ -798,14 +798,18 @@ class LiveActivity : FragmentActivity() {
             }
             override fun onTransferEnd(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean) { rx.media.remove(s); red.onTransferEnd(s, d, n) }
         }
-        val http = OkDataSource.Factory().setTransferListener(tl)
+        val policy = LiveErrorPolicy()
+        // 08-12 (causa de fondo de los canales que se quedaban cargando): HTTP/1.1 con conexiones propias de En vivo
+        // (Net.liveClient) y, mientras el canal aún no se ve, un pedido que pasa 5 s sin recibir nada se deja (antes
+        // 20 s) y el reintento va por una conexión nueva
+        val http = OkDataSource.Factory().setTransferListener(tl).setLive()
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
+            .setQuickReadMs(5000) { policy.startup }
         // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
         // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26).
         // En reserva se frena a ~4 s (gate); al pasar a principal vuelve al búfer grande de siempre
         val gate = GatedLoadControl(50000, 50000, 1000, 2000)
-        val policy = LiveErrorPolicy()
         val gain = LiveGain() // volumen del canal (09-11)
         val p = ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
             .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer
@@ -1065,7 +1069,7 @@ class LiveActivity : FragmentActivity() {
             if (m0 != null && p0 != null && !everReady && !m0.framed && m0.src != null && armAt > 0 && SystemClock.elapsedRealtime() - armAt > 3000)
                 reportStart(p0, m0, "dejado cargando")
             // El vigilante del canal anterior se apaga aquí (08-12: seguía corriendo y rescataba el canal nuevo por error)
-            ui.removeCallbacks(startWatch); armAt = 0L }
+            ui.removeCallbacks(startWatch); startWatchOn = false; armAt = 0L }
         val leavingReady = everReady
         // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
         if (!again || altIdx != null) { ui.removeCallbacks(deadWatch); startReconnects = 0 }
@@ -1361,7 +1365,6 @@ class LiveActivity : FragmentActivity() {
     // nueva), hasta 2 veces por canal. Lento pero llegando ≠ trabado: no se toca. Sin internet o con la app atrás, no
     // cuenta. El reporte «canal» trae `reconecto` (cuántas veces) para confirmarlo. 0 peticiones nuevas a la API; al
     // servidor del canal, los mismos pedidos que se hacían a mano.
-    private val START_QUIET_MS = 5_000L
     private val START_MAX_RECONNECTS = 2
     private var drmRescued: Int? = null // enlace (canal*8+respaldo) ya reabierto por un error de cifrado
     private var drmTries = 0
@@ -1378,49 +1381,56 @@ class LiveActivity : FragmentActivity() {
         }
         return null
     }
-    private var startProgress = 0L
-    private var startBuf = -1L
     private var soundSince = 0L
     private var armedFirst = 0L // cuándo se abrió este enlace (no lo reinicia el «listo/cargando»)
     private val START_FIRM_MS = 9_000L
+    // 08-12, 4.ª vuelta (los reportes de la 1.9.397: Discovery Turbo y History 2 de GTD 20 s sin nada y CERO rescates,
+    // con el reloj del vigilante reiniciado hacía 0,2–0,3 s): el reloj se volvía a armar con cada start() del mismo
+    // enlace. Ahora el reloj de un enlace (`armedFirst`) solo se arma si es otro enlace o pasaron más de 30 s; los
+    // reintentos del mismo enlace no lo mueven. Cada rescate da 7 s nuevos (`lastRescueAt`)
+    private var armedUrl: String? = null
+    private var arms = 0 // cuántas veces se armó el vigilante para este enlace (reporte)
     private fun armStartWatch() {
-        soundSince = 0L; armedFirst = SystemClock.elapsedRealtime()
-        startProgress = SystemClock.elapsedRealtime(); startBuf = -1L; armAt = startProgress
-        ui.removeCallbacks(startWatch); ui.postDelayed(startWatch, 1000)
+        val now = SystemClock.elapsedRealtime()
+        val u = main?.src?.url
+        if (u != armedUrl || armedFirst <= 0 || now - armedFirst > 30_000) { armedFirst = now; armedUrl = u; arms = 0; offTicks = 0 }
+        arms++
+        soundSince = 0L
+        armAt = now
+        // Si ya está revisando, no se posterga (antes: armarlo de nuevo antes de 1 s lo postergaba para siempre)
+        if (!startWatchOn) { startWatchOn = true; ui.postDelayed(startWatch, 1000) }
     }
+    private var startWatchOn = false
     private val START_RESCUE_MS = 7_000L // sin imagen en este tiempo (y sin estar sonando): se rescata como «salir y volver»
     private var armAt = 0L
     private var lastRescueAt = 0L
+    private var offTicks = 0 // segundos que el vigilante no contó (app atrás o sin internet), para el reporte
     private val startWatch: Runnable = object : Runnable { override fun run() {
+        startWatchOn = false
         val m = main ?: return
-        if (isFinishing || isDestroyed || m.framed || armAt <= 0) return // ya partió (o no hay arranque que vigilar)
+        if (isFinishing || isDestroyed || m.framed || armAt <= 0 || armedFirst <= 0) return // ya partió (o no hay arranque que vigilar)
         val now = SystemClock.elapsedRealtime()
-        if (now - armAt > 30_000) return // un canal solo de audio nunca muestra imagen: se deja de mirar
-        ui.postDelayed(this, 1000)
-        // Suena (un canal solo de audio, o el túnel lo vigila aparte): no se rescata, pero se sigue mirando (08-12: antes el
-        // vigilante se apagaba para siempre y, si después se trababa, nadie lo rescataba)
-        // 08-12, 2.ª vuelta (El Gourmet: sonaba sin imagen 20 s y se dio por caído): si suena, trae pista de video y en
-        // 7 s no mostró ninguna imagen, se rescata igual (reproductor nuevo y ese enlace sin túnel)
-        val soundNoPic = m.p.playbackState == Player.STATE_READY && m.p.isPlaying &&
-            m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO) // trae video (aunque haya quedado apagado): debería verse
+        val since = now - maxOf(armedFirst, lastRescueAt) // desde que se abrió el enlace o desde el último rescate
+        if (since > 40_000) return
+        ui.postDelayed(this, 1000); startWatchOn = true
+        // Con la app atrás o sin internet no cuenta (no es el canal): el reloj se corre lo que duró
+        if (stoppedAt > 0 || !NetWatch.online(this@LiveActivity)) { armedFirst += 1000; offTicks++; return }
+        val playingNow = m.p.playbackState == Player.STATE_READY && m.p.isPlaying
+        // Suena sin pista de video (radio): está bien, no se rescata
+        if (playingNow && !m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO) && !m.p.currentTracks.isEmpty) { soundSince = 0L; return }
+        val soundNoPic = playingNow && m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO)
         if (soundNoPic) { if (soundSince == 0L) soundSince = now } else soundSince = 0L
-        val firmNow = (m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO) || m.dec != null) && armedFirst > 0 && now - armedFirst >= START_FIRM_MS
-        if (m.p.playbackState == Player.STATE_READY && m.p.isPlaying && !firmNow &&
-            !(soundNoPic && now - soundSince >= START_RESCUE_MS)) { startProgress = now; armAt = now; return }
-        val buf = m.p.totalBufferedDuration // lo cargado por delante (la posición del vivo se corre sola con cada lista)
-        if (buf != startBuf) { startBuf = buf; startProgress = now }
-        if (m.rx.at > startProgress) startProgress = m.rx.at
-        // Con la app atrás, sin internet o en pausa no cuenta (no es el canal)
-        if (stoppedAt > 0 || !NetWatch.online(this@LiveActivity)) { startProgress = now; armAt = now; armedFirst = now; return }
-        // 08-12, 3.ª vuelta (GTD: AXN, AMC, El Gourmet…): el canal saltaba entre «listo» y «cargando» y cada salto
-        // reiniciaba los relojes de arriba: nunca se rescataba. Con reloj fijo desde que se abrió el enlace: si trae video
-        // (pista o decodificador abierto) y en 9 s no mostró ninguna imagen, se rescata pase lo que pase
-        val hasVideo = m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO) || m.dec != null
-        val firm = hasVideo && armedFirst > 0 && now - armedFirst >= START_FIRM_MS
+        if (since < START_RESCUE_MS) return
+        // Por qué se rescata (cualquiera de las tres, 7 s después de abrir el enlace o del último rescate):
+        //  - no llega NADA de video desde hace 4 s (o nunca llegó): un pedido trabado;
+        //  - suena con pista de video pero sin ninguna imagen en 7 s;
+        //  - en 9 s desde que se abrió no mostró ninguna imagen (aunque salte entre «listo» y «cargando» o llegue a gotas)
+        val noData = m.rx.at <= maxOf(armedFirst, lastRescueAt) - 500 || now - m.rx.at >= 4_000
+        val firm = since >= START_FIRM_MS // 9 s sin ninguna imagen (llegue o no algo a gotas): se rescata igual
         val noPic = firm || (soundSince > 0 && now - soundSince >= START_RESCUE_MS)
-        val quiet = !noPic && now - startProgress >= START_QUIET_MS
-        val slow = noPic || now - armAt >= START_RESCUE_MS
-        if ((!quiet && !slow) || startReconnects >= START_MAX_RECONNECTS) return
+        if (!noData && !noPic) return
+        if (startReconnects >= START_MAX_RECONNECTS) return
+        val quiet = noData
         val src = m.src ?: return
         if (noPic && Tunnel.active(m.p)) Tunnel.failed(this@LiveActivity, src.url)
         soundSince = 0L
@@ -1428,13 +1438,13 @@ class LiveActivity : FragmentActivity() {
         lastRescueAt = now
         LiveMonitor.bump("reconecto")
         // Reporte: en qué estado estaba (para encontrar la causa real)
-        playing?.let { reportStart(it, m, if (firm) "rescate: sin imagen en ${now - armedFirst} ms (fijo)" else if (noPic) "rescate: suena sin imagen" else if (quiet) "rescate: sin video ${now - startProgress} ms" else "rescate: sin imagen ${now - armAt} ms") }
-        ui.removeCallbacks(this)
+        playing?.let { reportStart(it, m, if (quiet) "rescate: sin video (${since} ms abierto)" else if (firm) "rescate: sin imagen en ${since} ms" else "rescate: suena sin imagen") }
+        ui.removeCallbacks(this); startWatchOn = false
         // 08-12 (el usuario: «al abrir un canal se queda en loading y al salir y volver carga altiro»): al volver, el canal
         // se abría en OTRO reproductor y con conexiones nuevas. El rescate hace eso mismo: suelta este reproductor, arma
         // uno nuevo y suelta las conexiones guardadas sin uso (fuera del hilo de la pantalla). Sin pantalla de carga nueva
         Thread {
-            runCatching { dev.tvchile.app.Net.client.connectionPool().evictAll() }
+            dev.tvchile.app.Net.liveFresh()
             ui.post {
                 if (main !== m || m.src !== src || everReady || m.framed || isFinishing) return@post
                 val nb = buildPlayer()
@@ -1464,6 +1474,7 @@ class LiveActivity : FragmentActivity() {
             .put("deco", m.dec ?: "").put("rescates", startReconnects)
             .put("quiereSonar", m.p.playWhenReady).put("enPantalla", stoppedAt == 0L)
             .put("vigilando", armAt > 0).put("haceArmadoMs", if (armAt > 0) now - armAt else -1)
+            .put("abiertoMs", if (armedFirst > 0) now - armedFirst else -1).put("armados", arms).put("sinContar", offTicks)
         m.p.playerError?.let { ev.put("errorRepro", it.errorCodeName) }
         return ev
     }
@@ -1799,7 +1810,7 @@ class LiveActivity : FragmentActivity() {
     private fun showDown(ch: Api.Channel?, offline: Boolean = false) {
         if (!offline) ch?.let { reportDown(it) }
         ui.removeCallbacks(deadWatch)
-        ui.removeCallbacks(startWatch)
+        ui.removeCallbacks(startWatch); startWatchOn = false
         stopDownSound()
         findViewById<TextView>(R.id.liveStatus).visibility = View.GONE
         val c = ch ?: return

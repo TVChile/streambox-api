@@ -47,6 +47,15 @@ class OkDataSource private constructor(
         private var readMs = 8000L
         private var listener: TransferListener? = null
         @Volatile private var built: OkHttpClient? = null
+        @Volatile private var quick: OkHttpClient? = null
+        private var live = false
+        private var quickReadMs = 0L
+        /** En vivo (08-12): HTTP/1.1 con su propio guardado de conexiones (Net.liveClient). */
+        fun setLive() = apply { live = true; built = null; quick = null }
+        /** Mientras [useQuick] diga que sí (el canal aún no se ve), los pedidos nuevos esperan como mucho [ms] sin
+         *  recibir nada: una conexión trabada se deja enseguida y el reintento va por otra. */
+        @Volatile var useQuick: () -> Boolean = { false }
+        fun setQuickReadMs(ms: Int, cond: () -> Boolean) = apply { quickReadMs = ms.toLong(); useQuick = cond; quick = null }
 
         fun setUserAgent(ua: String?) = apply { this.ua = ua }
         fun setConnectTimeoutMs(ms: Int) = apply { connectMs = ms.toLong(); built = null }
@@ -57,9 +66,15 @@ class OkDataSource private constructor(
         override fun setDefaultRequestProperties(props: Map<String, String>) = apply { defaults.clearAndSet(props) }
 
         // newBuilder comparte las conexiones guardadas y el DNS del cliente de la app: solo cambian los tiempos
-        private fun client(): OkHttpClient = built ?: Net.client.newBuilder()
-            .connectTimeout(connectMs, TimeUnit.MILLISECONDS).readTimeout(readMs, TimeUnit.MILLISECONDS)
-            .build().also { built = it }
+        private fun base(): OkHttpClient = if (live) Net.liveClient else Net.client
+        private fun client(): OkHttpClient {
+            if (quickReadMs > 0 && useQuick()) return quick ?: base().newBuilder()
+                .connectTimeout(minOf(connectMs, quickReadMs + 2000), TimeUnit.MILLISECONDS).readTimeout(quickReadMs, TimeUnit.MILLISECONDS)
+                .build().also { quick = it }
+            return built ?: base().newBuilder()
+                .connectTimeout(connectMs, TimeUnit.MILLISECONDS).readTimeout(readMs, TimeUnit.MILLISECONDS)
+                .build().also { built = it }
+        }
 
         override fun createDataSource(): OkDataSource =
             OkDataSource(client(), ua, defaults).also { ds -> listener?.let { ds.addTransferListener(it) } }

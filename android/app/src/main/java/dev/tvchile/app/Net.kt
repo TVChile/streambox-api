@@ -138,6 +138,21 @@ object Net {
             .retryOnConnectionFailure(true).build()
     }
 
+    // 08-12 (causa de fondo de «el canal se queda cargando y al cambiar y volver parte al instante»): con HTTP/2 OkHttp
+    // manda TODO lo de un servidor (el canal que suena, el estacionado, la reserva y la precarga: en GTD son decenas de
+    // canales en tv-mgmt.gtd.cl) por UNA sola conexión, y si esa conexión se traba en silencio (el filtro del servidor o
+    // el módem la cortan sin avisar) OkHttp 3.12 la sigue usando: un «tiempo agotado» en HTTP/2 no la descarta
+    // (StreamAllocation.streamFailed solo la descarta si no es multiplexada) y, como siempre tiene pedidos abiertos, nunca
+    // queda libre para que el guardado la suelte. Cada pedido nuevo del canal esperaba ahí hasta rendirse. En vivo va
+    // ahora en HTTP/1.1 con su propio guardado de conexiones: cada pedido usa su conexión y una que se traba se cierra
+    // al agotarse el tiempo (no se vuelve a usar). Mismo DNS e interceptores; ~1 apertura segura más por pedido paralelo.
+    val liveClient: OkHttpClient by lazy {
+        client.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+            .connectionPool(okhttp3.ConnectionPool(12, 2, TimeUnit.MINUTES)).build()
+    }
+    /** Suelta las conexiones guardadas de En vivo (rescate de un canal que no parte: como abrir la app de nuevo). */
+    fun liveFresh() { runCatching { liveClient.connectionPool().evictAll() } }
+
     /** Lo llama App.onCreate: todas las conexiones (URL.openConnection) pasan por OkHttp con este DNS. */
     fun install(ctx: Context) {
         prefs = ctx.getSharedPreferences("net", Context.MODE_PRIVATE)
