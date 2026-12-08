@@ -499,6 +499,109 @@ class CapturasTest {
         ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("testMode").remove("monitor").commit()
     }
 
+    // DEMO (no definido): guía de En vivo con Navidad cristiana (evangélica): estrella de Belén, pesebre y versículos (RV1960)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoGuiaNavidadCristiana() {
+        val versos = mapOf(
+            "a" to ("«¡Gloria a Dios en las alturas, y en la tierra paz!»" to "Lucas 2:14"),
+            "b" to ("«Porque un niño nos es nacido, hijo nos es dado»" to "Isaías 9:6"),
+            "c" to ("«Os ha nacido hoy un Salvador, que es Cristo el Señor»" to "Lucas 2:11"))
+        for (v in listOf("a", "b", "c")) {
+            ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+            val a = abrir(LiveActivity::class.java, seg = 3)
+            fun tecla(k: Int) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k)); a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k)); esperar(1) }
+            tecla(android.view.KeyEvent.KEYCODE_MENU)
+            repeat(7) { tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
+            esperar(2)
+            val d = a.resources.displayMetrics.density
+            val gold = 0xFFE8C877.toInt()
+            if (v == "c") {
+                // Fila elegida: el borde azul pasa a dorado
+                val list = a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list)
+                for (i in 0 until list.childCount) {
+                    val row = list.getChildAt(i)
+                    val bg = row.findViewById<android.view.View>(dev.tvchile.app.R.id.chanCell).background as? android.graphics.drawable.GradientDrawable ?: continue
+                    if (bg.color?.defaultColor != 0xFF222933.toInt()) continue
+                    row.findViewById<android.view.View>(dev.tvchile.app.R.id.nowCell).background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = 14 * d; setColor(0xFF222933.toInt()); setStroke((2 * d).toInt(), 0xCCE8C877.toInt()) }
+                }
+            }
+            // Versículo bajo la descripción del canal
+            val desc = a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroDesc)
+            val loc = IntArray(2); desc.getLocationInWindow(loc)
+            val root = a.window.decorView as android.widget.FrameLayout
+            val (txt, cita) = versos.getValue(v)
+            root.addView(android.widget.TextView(a).apply {
+                text = android.text.SpannableStringBuilder(txt).apply {
+                    append("  "); val st = length; append(cita)
+                    setSpan(android.text.style.ForegroundColorSpan(0xFFB8A070.toInt()), st, length, 0)
+                    setSpan(android.text.style.RelativeSizeSpan(0.85f), st, length, 0)
+                }
+                setTextColor(gold); textSize = 19f; setTypeface(android.graphics.Typeface.SERIF, android.graphics.Typeface.ITALIC)
+            }, android.widget.FrameLayout.LayoutParams(-2, -2).apply { leftMargin = loc[0]; topMargin = loc[1] + desc.height + (22 * d).toInt() })
+            root.addView(NavidadCristiana(a, v), android.widget.FrameLayout.LayoutParams(-1, -1))
+            esperar(1)
+            guardar(a, "tv-envivo-guia-navidad-cristiana-$v")
+        }
+    }
+
+    /** a: estrella de Belén dorada con su luz. b: pesebre en línea dorada (techo, cuna y el niño) bajo la estrella.
+     *  c: estrella más chica + el borde dorado en la fila elegida (lo pone la prueba). */
+    class NavidadCristiana(ctx: Context, private val v: String) : android.view.View(ctx) {
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private fun star(c: android.graphics.Canvas, x: Float, y: Float, r: Float, d: Float) {
+            // luz
+            p.style = android.graphics.Paint.Style.FILL
+            p.shader = android.graphics.RadialGradient(x, y, r * 4.2f, intArrayOf(0x66F3D98A, 0x22F3D98A, 0x00F3D98A), floatArrayOf(0f, 0.4f, 1f), android.graphics.Shader.TileMode.CLAMP)
+            c.drawCircle(x, y, r * 4.2f, p); p.shader = null
+            // rayo largo hacia abajo (la estrella que guía)
+            p.shader = android.graphics.LinearGradient(x, y, x, y + r * 5.5f, 0xCCF3D98A.toInt(), 0x00F3D98A, android.graphics.Shader.TileMode.CLAMP)
+            val ray = android.graphics.Path().apply { moveTo(x - r * 0.13f, y); lineTo(x + r * 0.13f, y); lineTo(x, y + r * 5.5f); close() }
+            c.drawPath(ray, p); p.shader = null
+            // estrella de 4 puntas grandes y 4 chicas
+            val path = android.graphics.Path()
+            for (k in 0 until 16) {
+                val ang = Math.toRadians(k * 22.5 - 90)
+                val rr = when { k % 4 == 0 -> r; k % 2 == 0 -> r * 0.5f; else -> r * 0.17f }
+                val px = x + (Math.cos(ang) * rr).toFloat(); val py = y + (Math.sin(ang) * rr).toFloat()
+                if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            path.close()
+            p.shader = android.graphics.RadialGradient(x, y, r, 0xFFFFFFFF.toInt(), 0xFFF3D98A.toInt(), android.graphics.Shader.TileMode.CLAMP)
+            c.drawPath(path, p); p.shader = null
+        }
+        override fun onDraw(c: android.graphics.Canvas) {
+            val d = resources.displayMetrics.density
+            val w = width.toFloat()
+            when (v) {
+                "a" -> star(c, w - 210 * d, 110 * d, 26 * d, d)
+                "c" -> star(c, w - 190 * d, 105 * d, 17 * d, d)
+                "b" -> {
+                    val cx = w - 150 * d; val base = 200 * d
+                    c.save(); c.scale(0.8f, 0.8f, cx, base)
+                    star(c, cx, 62 * d, 15 * d, d)
+                    p.style = android.graphics.Paint.Style.STROKE; p.strokeCap = android.graphics.Paint.Cap.ROUND; p.strokeJoin = android.graphics.Paint.Join.ROUND
+                    p.strokeWidth = 2.2f * d; p.color = 0xD9E8C877.toInt()
+                    // establo: techo y postes
+                    val roof = android.graphics.Path().apply { moveTo(cx - 92 * d, base - 62 * d); lineTo(cx, base - 112 * d); lineTo(cx + 92 * d, base - 62 * d) }
+                    c.drawPath(roof, p)
+                    c.drawLine(cx - 78 * d, base - 70 * d, cx - 78 * d, base, p); c.drawLine(cx + 78 * d, base - 70 * d, cx + 78 * d, base, p)
+                    c.drawLine(cx - 105 * d, base, cx + 105 * d, base, p)
+                    // cuna (pesebre) con patas en X
+                    c.drawLine(cx - 34 * d, base - 30 * d, cx + 34 * d, base - 30 * d, p)
+                    c.drawLine(cx - 26 * d, base - 30 * d, cx + 14 * d, base, p); c.drawLine(cx + 26 * d, base - 30 * d, cx - 14 * d, base, p)
+                    // pajas
+                    for (k in -3..3) c.drawLine(cx + k * 8 * d, base - 30 * d, cx + k * 9 * d, base - 37 * d, p)
+                    // el niño envuelto
+                    p.style = android.graphics.Paint.Style.FILL; p.color = 0xE6F3E2B0.toInt()
+                    c.drawOval(cx - 22 * d, base - 46 * d, cx + 14 * d, base - 32 * d, p)
+                    c.drawCircle(cx + 19 * d, base - 40 * d, 7 * d, p)
+                    c.restore()
+                }
+            }
+        }
+    }
+
     // DEMO (no definido): pantalla de carga de En vivo con tema navideño (dibujado encima solo para la captura)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoCargaNavidad() {
