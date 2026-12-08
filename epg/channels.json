@@ -17,8 +17,8 @@
     "zapping",
     "sim"
   ],
-  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario: Meganoticias (08-11) y La Red (09-11) con Zapping primero; (Mega 2 con mega.cl primero se probó el 09-11 y se deshizo: esa madrugada el canal iba atrasado respecto de TODAS las guías); Mega Tiempo (09-11) con Zapping primero. Mega (29-11, pedido del usuario con foto: pantallazo traía mal el domingo —«Detrás del Muro» 17:00 cuando mega.cl decía «Mega Humor» 17:45—): mega.cl primero; la madrugada de cada columna ya pasa al día siguiente (mega.js), lo que la había bajado de primera el 08-11.",
-  "_doc_descriptions": "Descripciones fijas (pedido del usuario): a todo programa de cualquier canal cuyo título CONTENGA 'title' (sin importar mayúsculas ni tildes) se le pone siempre esta descripción, aunque una fuente traiga otra. Desde el 29-11 una regla puede llevar 'image' (imagen fija) y 'channel' (solo en ese canal de la guía): MasterChef de TVN usa la foto de los jueces de EPGCL (pedido del usuario; Movistar traía solo el logo). El Chavo del Ocho de Las Estrellas (08-12, pedido del usuario: «mejora la imagen»): la fuente traía una de 112x84; ahora la foto ancha de TMDB con Ñoño, el Chavo y Don Ramón (elegida por el usuario).",
+  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario: Meganoticias (08-11) y La Red (09-11) con Zapping primero; (Mega 2 con mega.cl primero se probó el 09-11 y se deshizo: esa madrugada el canal iba atrasado respecto de TODAS las guías); Mega Tiempo (09-11) con Zapping primero. Mega (29-11, pedido del usuario con foto: pantallazo traía mal el domingo —«Detrás del Muro» 17:00 cuando mega.cl decía «Mega Humor» 17:45—): mega.cl primero; la madrugada de cada columna ya pasa al día siguiente (mega.js), lo que la había bajado de primera el 08-11. Las Estrellas (08-12, el usuario: «está mal la epg»): mi.tv primero; epgshare (su «Las Estrellas (Chile)») iba 2 h atrasada respecto de la señal (`unify`: el canal-de-las-estrellas de mi.tv pasa a las-estrellas).",
+  "_doc_descriptions": "Descripciones fijas (pedido del usuario): a todo programa de cualquier canal cuyo título CONTENGA 'title' (sin importar mayúsculas ni tildes) se le pone siempre esta descripción, aunque una fuente traiga otra. Desde el 29-11 una regla puede llevar 'image' (imagen fija) y 'channel' (solo en ese canal de la guía): MasterChef de TVN usa la foto de los jueces de EPGCL (pedido del usuario; Movistar traía solo el logo). El Chavo de Las Estrellas (mi.tv lo llama «El Chavo») (08-12, pedido del usuario: «mejora la imagen»): la fuente traía una de 112x84; ahora la foto ancha de TMDB con Ñoño, el Chavo y Don Ramón (elegida por el usuario).",
   "descriptions": [
     {
       "title": "Lugares que hablan",
@@ -30,12 +30,7 @@
       "image": "https://raw.githubusercontent.com/Puticastillo/EPGCL/main/zoidberg/masterchefchile.jpg"
     },
     {
-      "title": "El Chavo del Ocho",
-      "channel": "las-estrellas",
-      "image": "https://image.tmdb.org/t/p/w1280/6zzyWTu3p2Diztotbnb0kf128uo.jpg"
-    },
-    {
-      "title": "El Chavo del 8",
+      "title": "El Chavo",
       "channel": "las-estrellas",
       "image": "https://image.tmdb.org/t/p/w1280/6zzyWTu3p2Diztotbnb0kf128uo.jpg"
     }
@@ -44,12 +39,14 @@
     "meganoticias": "zapping",
     "la-red": "zapping",
     "megatiempo": "zapping",
-    "mega": "mega"
+    "mega": "mega",
+    "las-estrellas": "mitv"
   },
   "_doc_unify": "Ids distintos del MISMO canal en distintas fuentes: el de la izquierda pasa a ser el de la derecha (build.js), así las fuentes se complementan en un solo canal. El id viejo queda como tvg-id.",
   "unify": {
     "rec": "rec-tv",
-    "13-rec": "rec-tv"
+    "13-rec": "rec-tv",
+    "canal-de-las-estrellas": "las-estrellas"
   },
   "match": {
     "adn": {
