@@ -235,6 +235,7 @@
       closeOverlay(); hideZapNow();
       mode = 'guide'; zone = 'list';
       $('guide').classList.remove('hidden'); Sidebar.show(true); guideLight();
+      $('liveClock').classList.add('plain');
       if (playing) { filter(); renderList(); }
       paintChips(); centerList();
       captureBlur(); clearInterval(blurTimer); blurTimer = setInterval(captureBlur, 1500);
@@ -242,6 +243,7 @@
     } else {
       mode = 'full';
       $('guide').classList.add('hidden'); Sidebar.show(false); clearInterval(blurTimer);
+      $('liveClock').classList.remove('plain');
       if (playing && firstShown) showZap();
     }
   }

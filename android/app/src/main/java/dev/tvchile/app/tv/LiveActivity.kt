@@ -1692,6 +1692,7 @@ class LiveActivity : FragmentActivity() {
         guideLight(show)
         guide.visibility = if (show) View.VISIBLE else View.GONE
         if (show) { startBlur(); guideTickOn() } else stopBlur()
+        LiveClock.style(findViewById(R.id.liveClock), inGuide = show) // en la guía, sin fondo ni contorno (08-12)
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
         if (show) {
             ui.removeCallbacks(hideZap); findViewById<View>(R.id.zap).apply { animate().cancel(); visibility = View.GONE }
@@ -2291,7 +2292,7 @@ class LiveActivity : FragmentActivity() {
         setupMonitor() // monitor de recursos (modo prueba), como se eligió en Configuración
         ui.removeCallbacks(freezeWatch); ui.postDelayed(freezeWatch, 1000) // imagen pegada (1.9.185)
         // Reloj como se eligió en Configuración (1.9.183): al volver de ahí se aplica al momento
-        findViewById<TextView>(R.id.liveClock).let { LiveClock.style(it); LiveClock.show(it, !overlay) }
+        findViewById<TextView>(R.id.liveClock).let { LiveClock.style(it, inGuide = guide.visibility == View.VISIBLE); LiveClock.show(it, !overlay) }
         // Fuera de la app más de 1 min (1.9.160, pedido del usuario): el canal se vuelve a cargar al vivo, con la pantalla
         // de carga, en vez de seguir desde donde quedó pausado
         val away = if (stoppedAt > 0) SystemClock.elapsedRealtime() - stoppedAt else 0L

@@ -190,6 +190,7 @@ img { border: 0; }
 #liveClock { position: absolute; top: 6px; right: 10px; font-size: 28px; line-height: 1.15; padding: 5px 13px; border-radius: 10px;
   background: rgba(12,14,18,.68); border: .75px solid rgba(255,255,255,.14); white-space: nowrap; transition: opacity .2s; }
 #liveClock.off { opacity: 0; }
+#liveClock.plain { background: none; border-color: transparent; } /* con la guía abierta: sin fondo ni contorno (08-12) */
 
 #toast { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: rgba(14,14,14,.95); border-radius: 14px;
   padding: 14px 24px; font-size: 19px; white-space: nowrap; }

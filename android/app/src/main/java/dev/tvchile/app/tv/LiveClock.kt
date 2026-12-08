@@ -79,8 +79,19 @@ object LiveClock {
             .apply { setBounds(0, 0, px, px) }
     }
 
-    /** Aplica estilo, tamaño y transparencia al reloj. */
-    fun style(v: TextView) {
+    /**
+     * Aplica estilo, tamaño y transparencia al reloj. [inGuide]: con la guía abierta el reloj va sin fondo ni contorno
+     * (solo la hora en blanco, sin sombra), sea cual sea el estilo (08-12, pedido del usuario).
+     */
+    fun style(v: TextView, inGuide: Boolean = false) {
+        style0(v)
+        if (!inGuide) return
+        v.background = null; v.elevation = 0f
+        v.setShadowLayer(0f, 0f, 0f, 0)
+        v.setTextColor(android.graphics.Color.WHITE)
+    }
+
+    private fun style0(v: TextView) {
         val c = v.context
         val d = c.resources.displayMetrics.density
         val sp = SIZES[size(c)].second
