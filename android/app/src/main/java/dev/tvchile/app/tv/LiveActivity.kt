@@ -2512,6 +2512,7 @@ class LiveActivity : FragmentActivity() {
     // sus líneas con un ancho más corto (72 %), se usa ese ancho (no llega hasta el borde); si no cabe, usa todo el ancho
     // y se corta en el último punto que cabe (SentenceFit)
     private fun setHeroDesc(text: String) {
+        heroDescText = text
         val full = (heroDesc.width.takeIf { it > 0 } ?: heroName.width)
         var pad = 0
         if (full > 0 && text.isNotEmpty()) {
@@ -2623,6 +2624,7 @@ class LiveActivity : FragmentActivity() {
         // Con guía: en grande el NOMBRE DEL PROGRAMA y debajo el horario (+ la descripción del canal si tiene).
         // Sin guía: el nombre del canal y su descripción (o el texto genérico), como antes.
         heroDesc.maxLines = descLinesFor(if (hSlot?.now != null) hSlot.now.title else ch.name)
+        heroDesc.visibility = View.VISIBLE
         if (hSlot?.now != null) {
             heroName.text = hSlot.now.title
             // Solo la descripción del programa (si no tiene, la del canal de /tv); sin la línea del horario (1.9.105,
@@ -2632,7 +2634,31 @@ class LiveActivity : FragmentActivity() {
             heroName.text = ch.name
             setHeroDesc(ch.description ?: "Canal en directo · ${ch.category} · $slotNow")
         }
+        heroDescCheck()
     }
+
+    // La descripción nunca se ve con una línea cortada por la mitad (08-12, pedido del usuario con foto en un celular
+    // en modo TV): el cálculo de líneas usa el alto teórico de cada línea, pero con la letra Inter y su relleno el
+    // nombre puede ocupar más. Ya dibujado, se mide cuántas líneas de la descripción caben de verdad dentro del
+    // recuadro y, si son menos, se deja en esas (y se vuelve a cortar en el último punto que cabe).
+    private fun heroDescCheck(retry: Boolean = true) {
+        heroDesc.post {
+            val l = heroDesc.layout
+            val row = heroName.parent.parent as? android.view.ViewGroup
+            if (l == null || row == null || row.height == 0 || !heroDesc.isLaidOut) { if (retry) heroDescCheck(false); return@post }
+            val r = android.graphics.Rect(); heroDesc.getDrawingRect(r); row.offsetDescendantRectToMyCoords(heroDesc, r)
+            val avail = row.height - row.paddingBottom - r.top - heroDesc.paddingTop
+            var fit = 0
+            while (fit < minOf(l.lineCount, heroDesc.maxLines) && l.getLineBottom(fit) <= avail) fit++
+            if (fit < minOf(l.lineCount, heroDesc.maxLines)) {
+                heroDesc.maxLines = fit.coerceAtLeast(1)
+                heroDesc.visibility = if (fit == 0) View.INVISIBLE else View.VISIBLE
+                val t = heroDescText
+                setHeroDesc(t)
+            } else if (heroDesc.visibility != View.VISIBLE && fit > 0) heroDesc.visibility = View.VISIBLE
+        }
+    }
+    private var heroDescText = ""
 
     // ---------- Lista (dos tarjetas: AHORA / A CONTINUACIÓN, bloques de 1 hora) ----------
     inner class LiveAdapter(private val chans: List<Api.Channel>, private val onFocus: (Api.Channel, Int) -> Unit, private val onClick: (Api.Channel) -> Unit) : RecyclerView.Adapter<LiveAdapter.VH>() {
