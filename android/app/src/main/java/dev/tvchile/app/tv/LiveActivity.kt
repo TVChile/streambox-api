@@ -465,7 +465,21 @@ class LiveActivity : FragmentActivity() {
     // otro canal, al cerrar la guía sin elegirlo o a los 60 s. Sin reserva (o si falló), todo es como antes.
     // Consumo (REGLA 1): 0 en el Worker/D1/cuentas. En la red de la casa, ~4 s de video por canal en que el foco se
     // detiene (las listas; a lo más un trozo si el canal no dice sus códecs en la lista). Mega: el mismo token que ya se sacaba al marcarlo.
-    private class Built(val p: ExoPlayer, val http: OkDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl, val policy: LiveErrorPolicy, val gain: LiveGain) {
+    /** Cuándo llegó lo último de la red a este reproductor (respuesta o bytes): vigilante de arranque (08-12). */
+    private class Rx {
+        @Volatile var at = 0L
+        val media: MutableSet<androidx.media3.datasource.DataSource> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+        companion object {
+            /** ¿Es una lista (m3u8/mpd) y no video? Por la dirección o por el tipo que dijo el servidor. */
+            fun isList(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec): Boolean {
+                val path = (d.uri.path ?: "").lowercase()
+                if (path.endsWith(".m3u8") || path.endsWith(".m3u") || path.endsWith(".mpd")) return true
+                val ct = runCatching { s.responseHeaders.entries.firstOrNull { it.key.equals("Content-Type", true) }?.value?.firstOrNull() }.getOrNull()?.lowercase() ?: return false
+                return "mpegurl" in ct || "dash+xml" in ct
+            }
+        }
+    }
+    private class Built(val p: ExoPlayer, val http: OkDataSource.Factory, val ks: LiveKeyStart, val gate: GatedLoadControl, val policy: LiveErrorPolicy, val gain: LiveGain, val rx: Rx) {
         var dec: String? = null    // decodificador de video abierto (LiveDecoder, 1.9.173)
         var hwTries = 0            // intentos de volver al de hardware en este canal
         var swCap = false          // ¿quedó en 720p/30 por no conseguir el de hardware? (solo mientras se ve este canal)
@@ -761,7 +775,23 @@ class LiveActivity : FragmentActivity() {
     }
 
     private fun buildPlayer(): Built {
-        val http = OkDataSource.Factory().setTransferListener(LiveRedirect.listener) // anota los saltos (1.9.163)
+        // Anota los saltos (1.9.163) y, desde el 08-12, cuándo llega VIDEO de la red (vigilante de arranque). Las listas
+        // (m3u8/mpd) no cuentan: en vivo se renuevan cada pocos segundos aunque el trozo de video esté trabado
+        val rx = Rx()
+        val red = LiveRedirect.listener
+        val tl = object : androidx.media3.datasource.TransferListener {
+            override fun onTransferInitializing(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean) = red.onTransferInitializing(s, d, n)
+            override fun onTransferStart(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean) {
+                if (!Rx.isList(s, d)) { rx.media.add(s); rx.at = SystemClock.elapsedRealtime() }
+                red.onTransferStart(s, d, n)
+            }
+            override fun onBytesTransferred(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean, b: Int) {
+                if (s in rx.media) rx.at = SystemClock.elapsedRealtime()
+                red.onBytesTransferred(s, d, n, b)
+            }
+            override fun onTransferEnd(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean) { rx.media.remove(s); red.onTransferEnd(s, d, n) }
+        }
+        val http = OkDataSource.Factory().setTransferListener(tl)
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
@@ -897,7 +927,7 @@ class LiveActivity : FragmentActivity() {
                 }
             }
         })
-        return Built(p, http, ks, gate, policy, gain)
+        return Built(p, http, ks, gate, policy, gain, rx)
     }
 
     private val player: ExoPlayer? get() = main?.p
@@ -978,7 +1008,7 @@ class LiveActivity : FragmentActivity() {
         val leaving = if (again) null else cur // el enlace que sonaba (para estacionarlo, 1.9.184)
         val leavingReady = everReady
         // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
-        if (!again || altIdx != null) ui.removeCallbacks(deadWatch)
+        if (!again || altIdx != null) { ui.removeCallbacks(deadWatch); startReconnects = 0 }
         playing = base
         if (!again && loadFor != base.id) showLoadCard(base) // pantalla de carga (no en los reintentos del mismo canal)
         if (!again || altIdx != null) megaRetries.clear()
@@ -1036,6 +1066,7 @@ class LiveActivity : FragmentActivity() {
             if (np.isCurrentMediaItemLive && !wasPreview) np.seekToDefaultPosition()
             sb.b.ks.arm()
             np.playWhenReady = true
+            armStartWatch() // si la reserva quedó trabada en una conexión muerta, se reconecta sola (08-12)
             warmFor = if (sb.src.warm) ch.id else null
             pagePost = if (alt == 0) sb.src.post?.let { ch.id to it } else null // un respaldo page: no pisa el guardado del principal
             zapPreloadLater(1500) // zapping: ya se carga el próximo (por si no llega el aviso de "listo")
@@ -1243,7 +1274,50 @@ class LiveActivity : FragmentActivity() {
             b.p.setMediaItem(LiveDrm.mediaItem(src.url, src.drm))
         }
         b.p.prepare(); b.p.playWhenReady = play && stoppedAt == 0L // con la pantalla atrás, no suena
+        if (play && b === main) armStartWatch()
     }
+
+    // ---------- Arranque trabado (08-12, el usuario: «varios canales tardan mucho en iniciar, pero al cambiar a otro y
+    // volver reproducen al instante») ----------
+    // La app guarda las conexiones abiertas 5 min para reusarlas (1.9.272). Si el módem o la compañía cortan una en
+    // silencio (sin avisar), el canal la reusa, manda el pedido y se queda esperando una respuesta que nunca llega:
+    // hasta 20 s (el tiempo de lectura). Cambiar de canal y volver la descartaba y abría una nueva: por eso partía al
+    // instante. Ahora la app hace eso sola: mientras el canal no se ve, si en 5 s no llegó NADA de la red ni creció lo
+    // cargado, se sueltan las conexiones guardadas sin uso y se vuelve a abrir el mismo enlace (sin pantalla de carga
+    // nueva), hasta 2 veces por canal. Lento pero llegando ≠ trabado: no se toca. Sin internet o con la app atrás, no
+    // cuenta. El reporte «canal» trae `reconecto` (cuántas veces) para confirmarlo. 0 peticiones nuevas a la API; al
+    // servidor del canal, los mismos pedidos que se hacían a mano.
+    private val START_QUIET_MS = 5_000L
+    private val START_MAX_RECONNECTS = 2
+    private var startReconnects = 0
+    private var startProgress = 0L
+    private var startBuf = -1L
+    private fun armStartWatch() {
+        startProgress = SystemClock.elapsedRealtime(); startBuf = -1L
+        ui.removeCallbacks(startWatch); ui.postDelayed(startWatch, 1000)
+    }
+    private val startWatch: Runnable = object : Runnable { override fun run() {
+        val m = main ?: return
+        if (isFinishing || isDestroyed || m.framed || everReady || m.p.playbackState == Player.STATE_READY) return // ya partió
+        val now = SystemClock.elapsedRealtime()
+        ui.postDelayed(this, 1000)
+        val buf = m.p.totalBufferedDuration // lo cargado por delante (la posición del vivo se corre sola con cada lista)
+        if (buf != startBuf) { startBuf = buf; startProgress = now }
+        if (m.rx.at > startProgress) startProgress = m.rx.at
+        // Con la app atrás, sin internet o en pausa no cuenta (no es el canal)
+        if (stoppedAt > 0 || !m.p.playWhenReady || !NetWatch.online(this@LiveActivity)) { startProgress = now; return }
+        if (now - startProgress < START_QUIET_MS || startReconnects >= START_MAX_RECONNECTS) return
+        val src = m.src ?: return
+        startReconnects++
+        LiveMonitor.bump("reconecto")
+        startProgress = now
+        ui.removeCallbacks(this)
+        // Cerrar conexiones toca la red: fuera del hilo de la pantalla; después se reabre el mismo enlace
+        Thread {
+            runCatching { dev.tvchile.app.Net.client.connectionPool().evictAll() }
+            ui.post { if (main === m && m.src === src && !everReady && !m.framed && !isFinishing) { m.p.stop(); start(m, src) } }
+        }.apply { priority = Thread.NORM_PRIORITY }.start()
+    } }
 
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
     private val megaPre = Runnable { megaPending?.let { ch ->
@@ -1545,6 +1619,7 @@ class LiveActivity : FragmentActivity() {
 
     private fun showDown(ch: Api.Channel?, offline: Boolean = false) {
         ui.removeCallbacks(deadWatch)
+        ui.removeCallbacks(startWatch)
         stopDownSound()
         findViewById<TextView>(R.id.liveStatus).visibility = View.GONE
         val c = ch ?: return

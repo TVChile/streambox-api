@@ -939,6 +939,50 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
+    // 08-12 (el usuario: «varios canales tardan mucho en iniciar, pero al cambiar a otro y volver reproducen al
+    // instante»): el primer trozo queda colgado (como una conexión guardada que el módem cortó en silencio). Antes se
+    // esperaban los 20 s de lectura (y el canal se daba por caído); ahora a los ~5 s sin llegar nada se reconecta solo
+    @Test fun arranqueTrabadoSeReconectaSolo() {
+        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+        val t0 = System.currentTimeMillis()
+        val colgado = java.util.concurrent.atomic.AtomicBoolean(true)
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val h = (((System.currentTimeMillis() - t0) / 2000).toInt() + 3).coerceAtMost(29)
+                    val body = if (req.contains(".m3u8")) {
+                        val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
+                        for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
+                        sb.toString().toByteArray()
+                    } else {
+                        if (colgado.getAndSet(false)) Thread.sleep(120_000) // el 1.er trozo nunca llega
+                        segs[Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()]
+                    }
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val ch = Api.Channel(25, "Trabado", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 25).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        fun player(): androidx.media3.exoplayer.ExoPlayer? {
+            val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: return null
+            return m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m) as androidx.media3.exoplayer.ExoPlayer
+        }
+        var simulado = 0L
+        for (i in 0 until 120) { loop.idleFor(java.time.Duration.ofMillis(100)); simulado += 100; Thread.sleep(100); if (player()?.isPlaying == true) break }
+        val veces = LiveActivity::class.java.getDeclaredField("startReconnects").apply { isAccessible = true }.getInt(act)
+        org.junit.Assert.assertTrue("el canal no partió", player()?.isPlaying == true)
+        org.junit.Assert.assertTrue("no se reconectó solo", veces >= 1)
+        org.junit.Assert.assertTrue("tardó $simulado ms", simulado <= 10_000)
+        c.pause().stop().destroy(); loop.idle(); srv.close()
+    }
+
     // 1.9.309 (el usuario: «el canal se actualiza sin que se haya pegado, todo el tiempo»): un canal que anda bien, con la
     // ventana del servidor que avanza sola (sin guardar para retroceder, como pasa al llenarse lo guardado), no se reabre
     @Test fun canalQueAndaNoSeReabre() {
