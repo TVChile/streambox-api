@@ -164,7 +164,7 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 - **Nuve+ no** (REGLA 4: cuidar la cuenta; además su acceso gratuito está en pausa desde el 02-12). Tampoco torrents
   (LaMovie, Peerflix), Mi fuente en **Telegram** (TDLib) ni la ventana escondida de Filemoon (si el camino rápido no
   sirve, se pasa a la siguiente fuente).
-- Sin «Omitir intro», sin comienzo guardado ni adelanto al disco (`VideoStart`, `ReadAhead`), sin descargas ni
+- Sin comienzo guardado ni adelanto al disco (`VideoStart`, `ReadAhead`), sin descargas ni
   «Fuente» de modo prueba. Subtítulos que vienen DENTRO del archivo (MKV/MP4 de Mi fuente): no (solo los de la lista
   HLS y los del play).
 - Sin el servicio (fuera de la TV) solo se ven los enlaces directos https sin cabeceras.
@@ -190,6 +190,18 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
   guardado de otra fuente; 3) a 4 min del final se prepara el siguiente episodio. Consumo: 1 play por ficha abierta
   (máx. 1 por título cada 10 min, el mismo que se haría al tocar Reproducir), 0 al volver a ver algo en 3 h.
 - De paso: al cerrar un panel (audio, velocidad) los controles no volvían a aparecer; arreglado.
+
+### «Omitir intro» (1.6.0, 08-12, pedido del usuario: «sigue»)
+
+- Como `SkipIntro.kt`: en los capítulos de series (con id de IMDb) se consulta UNA vez `/v1/skip?id=&s=&e=&dur=`
+  (bases públicas y lo que aprendieron las apps de Android escuchando). Mientras pasa la intro o el resumen sale abajo a
+  la derecha el botón blanco «Omitir intro» / «Omitir resumen» (48 de alto, letra negra 17 en negrita, 32 del borde
+  derecho y 40 del de abajo; con los controles a la vista sube 150); con el botón a la vista y los controles cerrados,
+  OK salta al final de la intro. **Nunca salta solo.** Se va 1,5 s antes del final del tramo, con un panel abierto o en
+  la pantalla de pausa. Si se sabe dónde empiezan los créditos (2.ª mitad del capítulo), la tarjeta «Siguiente
+  episodio» sale ahí (como Android). Diferencia: la LG no escucha el sonido (la huella de `SkipPrint.kt` necesita el
+  audio decodificado), así que no aprende ni reconoce la intro en el momento: solo usa los tiempos de la API. Consumo:
+  1 consulta a la API por capítulo; nada a las fuentes.
 
 ### Configuración (1.4.0, 08-12)
 
