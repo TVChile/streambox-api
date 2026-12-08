@@ -1,0 +1,188 @@
+/* App de LG (webOS): En vivo, con el MISMO diseño que la app de Android TV.
+   Todas las medidas están en «dp de TV» (1 px de este CSS = 1 dp de Android): js/scale.js agranda el escenario
+   para que quepan 540 dp de alto y 1200 dp de ancho (como TvScale.kt). Los colores y medidas salen de
+   activity_tv_live.xml, item_live_row2.xml, LiveActivity.kt, TvSidebar.kt y LiveClock.kt (ver README.md). */
+
+@font-face { font-family: Roboto; font-weight: 400; src: url(../fonts/roboto-latin-400-normal.woff) format('woff'); }
+@font-face { font-family: Roboto; font-weight: 500; src: url(../fonts/roboto-latin-500-normal.woff) format('woff'); }
+@font-face { font-family: Roboto; font-weight: 700; src: url(../fonts/roboto-latin-700-normal.woff) format('woff'); }
+
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+body { font-family: Roboto, 'LG Smart UI', sans-serif; color: #fff; -webkit-font-smoothing: antialiased; cursor: none; }
+* { box-sizing: border-box; }
+.hidden { display: none !important; }
+img { border: 0; }
+
+/* Video a pantalla completa, imagen estirada */
+#liveVideo { position: fixed; left: 0; top: 0; width: 100%; height: 100%; object-fit: fill; background: #000; }
+
+#stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; }
+
+/* ---------- Pantalla de carga ---------- */
+#loadCard { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: #000; transition: opacity .25s; }
+#loadArt { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background-size: cover; background-position: center; }
+/* Oscurecido en degradado suave: 76 % al centro → 88 % en las esquinas (1.9.134) */
+#loadArt::after { content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+  background: radial-gradient(ellipse at center, rgba(0,0,0,.76) 0%, rgba(0,0,0,.88) 100%); }
+#loadArt.blur { -webkit-filter: blur(6px); filter: blur(6px); transform: scale(1.06); }
+#loadPulse { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; }
+#loadLogo { height: 143px; max-width: 700px; display: block; opacity: .6; -webkit-animation: breathe 2.6s ease-in-out infinite; animation: breathe 2.6s ease-in-out infinite; }
+#loadName { font-size: 34px; font-weight: 700; -webkit-animation: breathe 2.6s ease-in-out infinite; animation: breathe 2.6s ease-in-out infinite; }
+@-webkit-keyframes breathe { 0%,100% { -webkit-transform: scale(1); opacity: .6; } 50% { -webkit-transform: scale(1.035); opacity: .85; } }
+@keyframes breathe { 0%,100% { transform: scale(1); opacity: .6; } 50% { transform: scale(1.035); opacity: .85; } }
+#loadErr { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); text-align: center; width: 1000px; }
+#errLogo { height: 125px; max-width: 560px; opacity: .55; }
+#errName { font-size: 40px; font-weight: 700; opacity: .55; }
+#errTitle { margin-top: 30px; font-size: 46px; font-weight: 700; text-shadow: 0 0 16px rgba(0,0,0,.8); }
+#errText { margin: 16px auto 0; max-width: 900px; font-size: 26px; line-height: 1.15; color: #E6E6EA; text-shadow: 0 0 12px rgba(0,0,0,.8); }
+#loadNum, .digitBox { position: absolute; left: 48px; top: 24px; padding: 10px 20px; background: rgba(0,0,0,.69); border-radius: 14px;
+  font-size: 44px; font-weight: 700; text-shadow: 0 0 18px rgba(0,0,0,.8); }
+
+/* ---------- Sombras de la franja de arriba y de los recientes ---------- */
+#ovTopShade { position: absolute; left: 0; right: 0; top: 0; height: 225px; background: linear-gradient(to bottom, rgba(0,0,0,.4), rgba(0,0,0,.18), rgba(0,0,0,0)); }
+#ovBottomShade { position: absolute; left: 0; right: 0; bottom: 0; height: 315px; background: linear-gradient(to top, rgba(0,0,0,.42), rgba(0,0,0,.18), rgba(0,0,0,0)); }
+
+/* ---------- Franja del canal ---------- */
+#zap { position: absolute; left: 48px; right: 48px; bottom: 10px; height: 140px; display: flex; flex-direction: row; }
+#zap.top { bottom: auto; top: 10px; }
+#zap.enter { opacity: 0; transform: translateY(28px) scale(.985); }
+#zap.show { opacity: 1; transform: none; transition: opacity .38s cubic-bezier(.1,.7,.2,1), transform .38s cubic-bezier(.1,.7,.2,1); }
+.zapBlock { background: #0E0E0E; border-radius: 14px; height: 100%; display: flex; flex-direction: row; align-items: center; }
+.zapLeft { padding: 0 14px 0 16px; flex: none; }
+#zapNum { font-size: 46px; font-weight: 700; line-height: 1; }
+.zapChan { margin-left: 12px; display: flex; flex-direction: column; align-items: center; }
+#zapLogoBox { width: 92px; height: 74px; position: relative; }
+#zapLogo { width: 100%; height: 100%; object-fit: contain; }
+#zapIni { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 30px; font-weight: 700; }
+#zapChName { margin-top: 6px; color: #E6E6E6; font-size: 17px; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.zapRight { flex: 1; min-width: 0; margin-left: 8px; padding: 0 26px 0 14px; }
+#zapImage { width: 196px; height: 110px; margin-right: 10px; object-fit: cover; border-radius: 10px; background: #1A1A1A; flex: none; }
+.zapCol { min-width: 0; display: flex; flex-direction: column; }
+.zapNow { flex: 3; margin-left: 12px; }
+.zapNext { flex: 2; }
+.zapTagLine { height: 26px; display: flex; align-items: center; white-space: nowrap; }
+.tag { font-size: 15px; font-weight: 700; letter-spacing: .06em; padding: 1px 8px; border-radius: 6px; border: 2px solid #1E88E5; line-height: 1.2; }
+.tagNext { color: #C4C4C4; border-color: #5A5A5A; }
+.zapT { color: #C4C4C4; font-size: 17px; white-space: nowrap; }
+#zapTime { margin-left: 12px; }
+.zapT2 { color: #A8A8AE; font-size: 17px; white-space: nowrap; }
+.zapNameBox { height: 70px; margin-top: 6px; display: flex; flex-direction: column; overflow: hidden; }
+.zapNameBox.auto { height: auto; }
+#zapTimeBelow, #zapNextTimeBelow { margin-top: 6px; line-height: 1; }
+#zapName { font-size: 28px; font-weight: 500; line-height: 1.17; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#zapNextName { font-size: 26px; color: #E6E6E6; line-height: 1.17; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.zapBarLine { height: 22px; margin-top: 6px; display: flex; align-items: center; }
+#zapTrack { width: 100%; height: 4px; background: #3A3A3A; position: relative; }
+#zapBar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #fff; }
+#zapNextTime { height: 22px; margin-top: 6px; line-height: 22px; }
+#zapNextTime.invisible { visibility: hidden; }
+.zapDiv { width: 2px; height: 90px; margin: 0 22px; background: #2A2A2A; flex: none; }
+
+#liveStatus { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 20px; background: #0E0E0E; border-radius: 14px; padding: 20px; }
+
+/* ---------- Recientes ---------- */
+#recentsScroll { position: absolute; left: 0; right: 0; bottom: 4px; overflow: hidden; }
+#recents { display: flex; flex-direction: row; align-items: center; padding: 4px 0 4px 48px; white-space: nowrap; }
+.rec { flex: none; width: 172px; height: 158px; margin-right: 3.5px; border-radius: 18px; background: rgba(25,25,25,.94);
+  display: flex; flex-direction: column; align-items: center; padding-top: 9px; }
+.rec.on { width: 184px; height: 168px; background: rgba(48,48,48,.98); }
+.rec.guideTile { padding-top: 41px; }
+.recLogo { width: 100px; height: 100px; border-radius: 17px; overflow: hidden; position: relative; flex: none; }
+.recLogo img { width: 100%; height: 100%; object-fit: contain; }
+.recLogo .ini { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 34px; font-weight: 700; }
+.recIcon { width: 66px; height: 55px; margin-bottom: 23px; flex: none; }
+.recName { width: 100%; padding: 5px 9px 0; font-size: 20px; color: #F4F4F4; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guideTile .recName { padding-top: 0; }
+
+/* ---------- Guía ---------- */
+#guide { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: #000; }
+#guideBlur { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#guideScrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+#guideCol { position: absolute; left: 72px; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; }
+#heroRow { display: flex; flex-direction: row; padding: 16px 16px 0 8px; flex: none; }
+#heroImgBox { width: 300px; height: 199px; border-radius: 14px; background: #111418; overflow: hidden; position: relative; flex: none; }
+#heroArt { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+#heroLogo { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 170px; max-height: 90px; }
+#heroIni { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 700; }
+#heroText { flex: 1; min-width: 0; margin-left: 26px; height: 199px; } /* alto fijo: nombre 2 + descripción 2, o 1 + 3 (1.9.154) */
+#heroLabelLine { height: 34px; margin-right: 160px; display: flex; flex-direction: row; align-items: center; }
+#heroWlogo { height: 34px; max-width: 200px; margin-right: 12px; object-fit: contain; object-position: left center; }
+#heroLabel { color: #E6E6E6; font-size: 16px; letter-spacing: .02em; line-height: 1; }
+#heroName { margin-top: 8px; font-size: 36px; font-weight: 700; line-height: 1.23; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#heroDesc { margin-top: 12px; font-size: 18px; line-height: 1.58; color: #AEAEAE; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#heroDesc.l2 { -webkit-line-clamp: 2; }
+
+#chipsScroll { padding: 16px 0 0 8px; overflow: hidden; flex: none; }
+#chips { display: flex; flex-direction: row; padding: 3px 0; white-space: nowrap; transition: none; }
+.chip { flex: none; height: 35px; padding: 0 18px; margin-right: 8px; border-radius: 999px; background: #1A1A1A; color: #EDEDED;
+  font-size: 19px; line-height: 35px; border: 3px solid transparent; display: flex; align-items: center; }
+.chip.on { background: #fff; color: #000; }
+.chip.focus { border-color: #4FA8F7; }
+
+#heads { display: flex; flex-direction: row; padding: 14px 16px 8px 8px; flex: none; font-size: 18px; font-weight: 700; line-height: 1; }
+#heads .hCh { flex: 29; } #heads .hNow { flex: 40; padding-left: 14px; } #heads .hNext { flex: 31; padding-left: 14px; }
+#heads .gap, .row .gap { width: 10px; flex: none; }
+
+#listBox { flex: 1; position: relative; overflow: hidden; padding: 2px 16px 6px 8px; }
+#list { position: relative; }
+.row { height: 90px; margin-bottom: 6px; display: flex; flex-direction: row; }
+.cell { border-radius: 14px; background: #141414; height: 100%; min-width: 0; }
+.row.on .cell { background: #222933; }
+.chanCell { flex: 29; display: flex; flex-direction: row; align-items: center; padding: 0 12px 0 4px; }
+.num { width: 38px; text-align: center; font-size: 22px; font-weight: 700; flex: none; }
+.logoBox { width: 66px; height: 66px; margin-left: 18px; border-radius: 16px; overflow: hidden; position: relative; flex: none; }
+.logoBox img { width: 100%; height: 100%; object-fit: cover; }
+.logoBox.flat { border-radius: 0; }
+.logoBox.flat img { object-fit: contain; }
+.logoBox .ini { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 700; }
+.name { flex: 1; min-width: 0; margin-left: 12px; font-size: 21px; font-weight: 700; line-height: 1.23;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nowCell { flex: 40; display: flex; flex-direction: row; align-items: center; padding: 0 14px; border: 2px solid transparent; }
+.row.on .nowCell { border-color: rgba(30,136,229,.7); }
+.nowInfo, .nextCell { min-width: 0; }
+.nowInfo { flex: 1; }
+.prog, .nameNext { font-size: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; }
+.row.on .prog { font-weight: 700; }
+.timeLine { display: flex; flex-direction: row; align-items: center; margin-top: 4px; }
+.time { font-size: 18px; color: #C4C4C4; white-space: nowrap; }
+.track { flex: 1; height: 3px; margin-left: 12px; background: #3A3A3A; position: relative; overflow: hidden; }
+.row.on .nowCell .track { background: #5A5A5A; }
+.bar { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: #fff; transform-origin: 0 0; transform: scaleX(0); }
+.nextCell { flex: 31; display: flex; flex-direction: column; justify-content: center; padding: 0 14px; }
+/* Barritas azules del canal que suena */
+.eq { width: 20px; height: 20px; margin-left: 12px; flex: none; display: flex; flex-direction: row; align-items: flex-end; justify-content: space-between; }
+.eq i { display: block; width: 5px; border-radius: 3px; background: #1E88E5; height: 30%; }
+.eq i:nth-child(1) { -webkit-animation: eqA .9s ease-in-out infinite; animation: eqA .9s ease-in-out infinite; }
+.eq i:nth-child(2) { -webkit-animation: eqB .7s ease-in-out infinite; animation: eqB .7s ease-in-out infinite; }
+.eq i:nth-child(3) { -webkit-animation: eqA .8s ease-in-out .2s infinite; animation: eqA .8s ease-in-out .2s infinite; }
+@-webkit-keyframes eqA { 0%,100% { height: 30%; } 50% { height: 90%; } }
+@keyframes eqA { 0%,100% { height: 30%; } 50% { height: 90%; } }
+@-webkit-keyframes eqB { 0%,100% { height: 85%; } 50% { height: 35%; } }
+@keyframes eqB { 0%,100% { height: 85%; } 50% { height: 35%; } }
+#empty { position: absolute; left: 0; right: 0; top: 50%; text-align: center; color: #A8A8AE; font-size: 16px; padding: 24px; }
+
+/* ---------- Menú lateral ---------- */
+#sidebar { position: absolute; left: 0; top: 0; bottom: 0; width: 72px; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+#sidebar.open { width: var(--openW, 300px); }
+#sideBg { position: absolute; left: 0; top: 0; bottom: 0; right: 0; background: linear-gradient(to right, #000 75%, rgba(0,0,0,0) 100%); }
+#sidebar.open #sideBg { background: linear-gradient(to right, #000 calc(100% - 60px), rgba(0,0,0,0) 100%); }
+#sideItems { position: relative; }
+.sItem { height: 58px; margin-bottom: 16px; position: relative; white-space: nowrap; }
+.sPill { position: absolute; left: 14px; top: 5px; bottom: 5px; right: var(--pillRight, 74px); border-radius: 999px; background: #fff; display: none; }
+.sItem.focus .sPill { display: block; }
+.sContent { position: relative; height: 100%; display: flex; flex-direction: row; align-items: center; padding-left: 25px; }
+.sIcon { width: 36px; height: 36px; flex: none; }
+.sIcon svg { width: 36px; height: 36px; display: block; }
+.sLabel { padding-left: 16px; font-size: 20px; font-weight: 700; color: #DADDE2; opacity: 0; transform: translateX(-12px); transition: opacity .24s .05s, transform .24s .05s; }
+#sidebar.open .sLabel { opacity: 1; transform: none; }
+.sItem .sIcon { color: #E0E3E8; }
+.sItem.active .sIcon, .sItem.active .sLabel { color: #3AA9F2; }
+.sItem.focus .sIcon, .sItem.focus .sLabel { color: #000; }
+
+/* ---------- Reloj (estilo Cristal) ---------- */
+#liveClock { position: absolute; top: 6px; right: 10px; font-size: 28px; line-height: 1.15; padding: 5px 13px; border-radius: 10px;
+  background: rgba(12,14,18,.68); border: .75px solid rgba(255,255,255,.14); white-space: nowrap; transition: opacity .2s; }
+#liveClock.off { opacity: 0; }
+
+#toast { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: rgba(14,14,14,.95); border-radius: 14px;
+  padding: 14px 24px; font-size: 19px; white-space: nowrap; }
