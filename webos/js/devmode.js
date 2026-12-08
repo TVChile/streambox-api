@@ -1,49 +1,50 @@
-// Renovar solo el modo desarrollador de la TV (1.1.1, pedido del usuario 08-12: «que la app no se desinstale al pasar
-// el tiempo»). Las apps instaladas en modo desarrollador se borran cuando se acaba su sesión (hoy hasta 1000 h, antes
-// 50 h). Una vez cada 7 días, 20 s después de abrir la app, se pide lo mismo que el comando oficial de LG
-// `ares-launch com.palmdts.devmode -p extend=true`: la app «Developer Mode» aparece unos segundos y TV Chile vuelve
-// sola (lo hace el servicio, que no se pausa). Si webOS no lo permite, no pasa nada y se vuelve a probar en 1 día.
-// Sin probar todavía en una LG. Consumo (REGLA 1): 0 Worker/D1; lo único es lo que haga la app de LG con su servidor.
+// Mantener vivo el modo desarrollador de la TV, TODO EN SEGUNDO PLANO (1.4.1, pedido del usuario 08-12: «abrir la app
+// Developer Mode es muy invasivo, lo van a ocupar adultos mayores»). Las apps instaladas en modo desarrollador se
+// borran cuando se acaba su sesión (hasta 1000 h). Antes (1.1.1) se abría la app Developer Mode en pantalla: ya no.
+// Ahora el servicio de la app (`devRenew`) le pide la renovación a LG por dentro, sin mostrar nada; se intenta como
+// mucho 1 vez al día, 20 s después de abrir la app. Nunca sale un aviso solo: lo que quede se ve en Configuración →
+// Actualizaciones → «Modo desarrollador» (ahí también se puede renovar a mano).
+// Sin probar en una LG de verdad. Consumo: 0 Worker/D1; 1–2 pedidos a developer.lge.com al día como mucho.
 var DevMode = (function () {
-  var EVERY_MS = 7 * 24 * 3600 * 1000, RETRY_MS = 24 * 3600 * 1000, WAIT_MS = 20000;
+  var DAY_MS = 24 * 3600 * 1000, WAIT_MS = 20000, busy = false;
   function get(k) { return parseInt(localStorage.getItem(k) || '0', 10); }
   function set(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
-  function note(t) {
-    var el = document.getElementById('toast'); if (!el) return;
-    el.textContent = t; el.classList.remove('hidden'); clearTimeout(el._t);
-    el._t = setTimeout(function () { el.classList.add('hidden'); }, 4000);
-  }
+  var onTv = typeof PalmServiceBridge !== 'undefined';
   function luna(uri, params, cb) {
     try {
       var b = new PalmServiceBridge(), done = false;
       b.onservicecallback = function (msg) { if (done) return; done = true; var r = {}; try { r = JSON.parse(msg); } catch (e) {} cb(r); };
       b.call(uri, JSON.stringify(params || {}));
-      setTimeout(function () { if (!done) { done = true; cb({ returnValue: false, errorText: 'sin respuesta' }); } }, 10000);
+      setTimeout(function () { if (!done) { done = true; cb({ returnValue: false, errorText: 'sin respuesta' }); } }, 40000);
     } catch (e) { cb({ returnValue: false, errorText: String(e && e.message) }); }
   }
-  function due() {
-    var last = get('devExtendAt'), tried = get('devExtendTry'), now = Date.now();
-    return now - last > EVERY_MS && now - tried > RETRY_MS;
-  }
-  // force: desde Configuración → «Renovar modo desarrollador» (al momento)
-  function run(force) {
-    if (document.hidden || (!force && !due())) return;
-    if (force && typeof PalmServiceBridge === 'undefined') { note('Solo funciona en la TV LG'); return; }
+  function keep(r) { if (r && r.remainMin >= 0) { set('devRemainMin', r.remainMin); set('devRemainAt', Date.now()); } }
+
+  // Renueva en silencio. cb({ ok, remainMin, errorText })
+  function renew(cb) {
+    if (!onTv) { cb && cb({ ok: false, errorText: 'Solo funciona en la TV LG' }); return; }
+    if (busy) return; busy = true;
     set('devExtendTry', Date.now());
-    var ok = function (r) {
-      if (r && r.returnValue) { set('devExtendAt', Date.now()); set('devExtendNote', 1); }
-      else set('devExtendErr', (r && r.errorText) || 'error');
-    };
-    // Primero por el servicio (vuelve a abrir TV Chile solo); si no está, directo desde la página
-    luna('luna://tv.chile.service/extendDev', {}, function (r) {
-      if (r && r.returnValue) return ok(r);
-      luna('luna://com.webos.applicationManager/launch', { id: 'com.palmdts.devmode', params: { extend: true } }, ok);
+    luna('luna://tv.chile.service/devRenew', {}, function (r) {
+      busy = false;
+      keep(r);
+      if (r && r.returnValue) set('devExtendAt', Date.now()); else set('devExtendErr', (r && r.errorText) || 'error');
+      cb && cb({ ok: !!(r && r.returnValue), remainMin: r && r.remainMin, errorText: r && r.errorText });
     });
   }
-  // Al volver a TV Chile después de renovar: aviso corto
-  document.addEventListener('visibilitychange', function () {
-    if (!document.hidden && get('devExtendNote')) { set('devExtendNote', 0); note('Se renovó el modo desarrollador de la TV'); }
-  });
-  if (typeof PalmServiceBridge !== 'undefined') setTimeout(run, WAIT_MS);
-  return { run: run };
+
+  // Lo que queda, como texto: «Quedan 41 días» (lo último que se supo, menos lo que pasó desde entonces)
+  function remainText() {
+    var m = get('devRemainMin'), at = get('devRemainAt');
+    if (!at || m <= 0) return '';
+    var left = m - Math.floor((Date.now() - at) / 60000);
+    if (left <= 0) return 'Vencido';
+    var d = Math.floor(left / 1440);
+    return d >= 1 ? 'Quedan ' + d + (d === 1 ? ' día' : ' días') : 'Quedan ' + Math.max(1, Math.floor(left / 60)) + ' h';
+  }
+
+  // Al abrir la app: como mucho 1 intento al día, sin avisos
+  function auto() { if (!document.hidden && Date.now() - get('devExtendTry') > DAY_MS) renew(null); }
+  if (onTv) setTimeout(auto, WAIT_MS);
+  return { renew: renew, remainText: remainText, onTv: onTv };
 })();
