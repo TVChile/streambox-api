@@ -162,6 +162,12 @@ class LiveActivity : FragmentActivity() {
         findViewById<View>(R.id.heroImgBox).clipToOutline = true; findViewById<View>(R.id.zapImage).clipToOutline = true
         heroArt = findViewById(R.id.heroArt); heroLogo = findViewById(R.id.heroLogo); heroIni = findViewById(R.id.heroIni)
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
+        // 08-12 (demo «B» elegida por el usuario): el recuadro de arriba con la letra Inter (en res/font)
+        // y los títulos AHORA / A CONTINUACIÓN de la guía con la misma letra que el nombre del programa (08-12)
+        androidx.core.content.res.ResourcesCompat.getFont(this, R.font.inter_bold)?.let {
+            heroName.typeface = it; findViewById<TextView>(R.id.headNow).typeface = it; findViewById<TextView>(R.id.headNext).typeface = it
+        }
+        androidx.core.content.res.ResourcesCompat.getFont(this, R.font.inter_regular)?.let { heroDesc.typeface = it; findViewById<TextView>(R.id.heroLabel).typeface = it }
         fixHeroHeight()
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
         list.setTag(R.id.focusWrap, true) // la guía da la vuelta con wrapList: FocusWall no bloquea su arriba/abajo (04-12)
@@ -2491,7 +2497,7 @@ class LiveActivity : FragmentActivity() {
     private fun fixHeroHeight() {
         val row = heroName.parent.parent as View
         val nameLH = heroName.lineHeight; val descLH = heroDesc.lineHeight
-        val head = dp(34) + dp(8) + dp(12)
+        val head = dp(34) + dp(10) + dp(14)
         val text = maxOf(head + 2 * nameLH + 2 * descLH, head + nameLH + 3 * descLH)
         heroTextH = text
         row.layoutParams = row.layoutParams.apply { height = row.paddingTop + maxOf(text, dp(169)) }
@@ -2500,7 +2506,7 @@ class LiveActivity : FragmentActivity() {
     private fun descLinesFor(name: String): Int {
         val w = heroName.width - heroName.paddingLeft - heroName.paddingRight
         val nameLines = if (w > 0 && heroName.paint.measureText(name) > w) 2 else 1
-        val free = heroTextH - dp(34) - dp(8) - dp(12) - nameLines * heroName.lineHeight
+        val free = heroTextH - dp(34) - dp(10) - dp(14) - nameLines * heroName.lineHeight
         return (free / heroDesc.lineHeight).coerceIn(1, 3)
     }
 
@@ -2583,15 +2589,16 @@ class LiveActivity : FragmentActivity() {
         showHeroArt(ch, arts)
         heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "EN VIVO"
         // Logo blanco del canal (subido en /tv) a la izquierda de la etiqueta; sin logo, no aparece
-        val wl = findViewById<ImageView>(R.id.heroWlogo)
+        val wl = findViewById<ImageView>(R.id.heroWlogo); val badge = findViewById<View>(R.id.heroBadge)
         if (ch.whiteLogo != null) {
-            // Tamaño elegido por canal en /tv (100 % = 34 dp de alto, hasta 200 dp de ancho)
-            val h = dp(34 * ch.whiteLogoScale / 100); val w = dp(200 * ch.whiteLogoScale / 100)
+            // 08-12 (demo «B»): en negro dentro del sello blanco. Tamaño elegido por canal en /tv (100 % = 20 dp de alto,
+            // entre 12 y 24 para que quepa en el sello de 30 dp; hasta 130 dp de ancho)
+            val h = dp(20 * ch.whiteLogoScale / 100).coerceIn(dp(12), dp(24)); val w = dp(130 * ch.whiteLogoScale / 100)
             if (wl.layoutParams.height != h) wl.layoutParams = wl.layoutParams.apply { height = h }
             wl.maxWidth = w
-            wl.visibility = View.VISIBLE; WhiteLogos.show(wl, ch) // guardado en el equipo (sale al instante), ya sin el borde transparente
+            badge.visibility = View.VISIBLE; WhiteLogos.show(wl, ch) // guardado en el equipo (sale al instante), ya sin el borde transparente
         }
-        else { WhiteLogos.clear(wl); wl.visibility = View.GONE }
+        else { WhiteLogos.clear(wl); badge.visibility = View.GONE }
         // Con guía: en grande el NOMBRE DEL PROGRAMA y debajo el horario (+ la descripción del canal si tiene).
         // Sin guía: el nombre del canal y su descripción (o el texto genérico), como antes.
         heroDesc.maxLines = descLinesFor(if (hSlot?.now != null) hSlot.now.title else ch.name)

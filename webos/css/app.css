@@ -5,6 +5,8 @@
 
 @font-face { font-family: Roboto; font-weight: 400; src: url(../fonts/roboto-latin-400-normal.woff) format('woff'); }
 @font-face { font-family: Roboto; font-weight: 500; src: url(../fonts/roboto-latin-500-normal.woff) format('woff'); }
+@font-face { font-family: Inter; font-weight: 400; src: url(../fonts/inter-latin-400-normal.woff) format('woff'); }
+@font-face { font-family: Inter; font-weight: 700; src: url(../fonts/inter-latin-700-normal.woff) format('woff'); }
 @font-face { font-family: Roboto; font-weight: 700; src: url(../fonts/roboto-latin-700-normal.woff) format('woff'); }
 
 html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
@@ -106,10 +108,14 @@ img { border: 0; }
 #heroIni { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 40px; font-weight: 700; }
 #heroText { flex: 1; min-width: 0; margin-left: 26px; height: 199px; } /* alto fijo: nombre 2 + descripción 2, o 1 + 3 (1.9.154) */
 #heroLabelLine { height: 34px; margin-right: 160px; display: flex; flex-direction: row; align-items: center; }
-#heroWlogo { height: 34px; max-width: 200px; margin-right: 12px; object-fit: contain; object-position: left center; }
-#heroLabel { color: #E6E6E6; font-size: 16px; letter-spacing: .02em; line-height: 1; }
-#heroName { margin-top: 8px; font-size: 36px; font-weight: 700; line-height: 1.23; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-#heroDesc { margin-top: 12px; font-size: 18px; line-height: 1.58; color: #AEAEAE; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* 08-12 (demo «B» elegida por el usuario): letra Inter, logo en negro dentro de un sello blanco, etiqueta y
+   descripción del mismo gris claro, nombre más compacto, líneas de la descripción más juntas */
+#heroText { font-family: Inter, Roboto, sans-serif; }
+#heroBadge { display: flex; align-items: center; height: 30px; min-width: 30px; padding: 0 6px; margin-right: 14px; background: #fff; border-radius: 7px; }
+#heroWlogo { height: 20px; max-width: 130px; object-fit: contain; -webkit-filter: brightness(0); filter: brightness(0); }
+#heroLabel { color: #D6D6DA; font-size: 17px; letter-spacing: .01em; line-height: 1; }
+#heroName { margin-top: 10px; font-size: 36px; font-weight: 700; line-height: 1.23; letter-spacing: -.025em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#heroDesc { margin-top: 14px; font-size: 19px; line-height: 1.3; color: #D6D6DA; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 #heroDesc.l2 { -webkit-line-clamp: 2; }
 
 #chipsScroll { padding: 16px 0 0 8px; overflow: hidden; flex: none; }
@@ -120,6 +126,7 @@ img { border: 0; }
 .chip.focus { border-color: #4FA8F7; }
 
 #heads { display: flex; flex-direction: row; padding: 14px 16px 8px 8px; flex: none; font-size: 18px; font-weight: 700; line-height: 1; }
+#heads .hNow, #heads .hNext { font-family: Inter, Roboto, sans-serif; } /* misma letra que el nombre del programa (08-12) */
 #heads .hCh { flex: 29; } #heads .hNow { flex: 40; padding-left: 14px; } #heads .hNext { flex: 31; padding-left: 14px; }
 #heads .gap, .row .gap { width: 10px; flex: none; }
 

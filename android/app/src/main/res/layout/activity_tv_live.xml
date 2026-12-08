@@ -161,13 +161,19 @@
                 <!-- 1.9.104: la línea tiene alto FIJO (34 dp): un logo más grande (tamaño por canal) sobresale arriba y abajo sin
                      mover el título (pedido del usuario) -->
                 <LinearLayout android:layout_width="wrap_content" android:layout_height="34dp" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginEnd="160dp" android:clipChildren="false" android:clipToPadding="false">
-                    <ImageView android:id="@+id/heroWlogo" android:layout_width="wrap_content" android:layout_height="34dp" android:maxWidth="200dp" android:adjustViewBounds="true" android:scaleType="fitStart" android:layout_marginEnd="12dp" android:visibility="gone" android:contentDescription="@null"/>
-                    <TextView android:id="@+id/heroLabel" android:text="ESTÁS VIENDO" android:includeFontPadding="false" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#E6E6E6" android:textSize="16sp" android:letterSpacing="0.02"/>
+                    <!-- 08-12 (pedido del usuario con imagen de referencia, demo «B»): el logo blanco va en negro dentro de un
+                         recuadro blanco redondeado, como un sello -->
+                    <FrameLayout android:id="@+id/heroBadge" android:layout_width="wrap_content" android:layout_height="30dp" android:minWidth="30dp"
+                        android:paddingHorizontal="6dp" android:layout_marginEnd="14dp" android:background="@drawable/nv_wbadge" android:visibility="gone">
+                        <ImageView android:id="@+id/heroWlogo" android:layout_width="wrap_content" android:layout_height="20dp" android:layout_gravity="center"
+                            android:maxWidth="130dp" android:adjustViewBounds="true" android:scaleType="fitCenter" android:tint="#000000" android:contentDescription="@null"/>
+                    </FrameLayout>
+                    <TextView android:id="@+id/heroLabel" android:text="ESTÁS VIENDO" android:includeFontPadding="false" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#D6D6DA" android:textSize="17sp" android:letterSpacing="0.01"/>
                 </LinearLayout>
                 <!-- 1.9.151: el nombre usa todo el ancho (pedido del usuario: «el título termina mucho antes»); la hora queda más
                      arriba, a la altura de la etiqueta, que es la única que le deja su espacio -->
-                <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="36sp" android:textStyle="bold" android:layout_marginTop="8dp" android:maxLines="2" android:ellipsize="end" android:lineSpacingMultiplier="1.05"/>
-                <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#AEAEAE" android:textSize="18sp" android:lineSpacingMultiplier="1.35" android:layout_marginTop="12dp" android:maxLines="3" android:ellipsize="end"/>
+                <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="36sp" android:textStyle="bold" android:layout_marginTop="10dp" android:maxLines="2" android:ellipsize="end" android:lineSpacingMultiplier="1.05" android:letterSpacing="-0.025"/>
+                <TextView android:id="@+id/heroDesc" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#D6D6DA" android:textSize="19sp" android:lineSpacingMultiplier="1.07" android:layout_marginTop="14dp" android:maxLines="3" android:ellipsize="end"/>
             </LinearLayout>
         </LinearLayout>
 
@@ -178,9 +184,9 @@
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingStart="8dp" android:paddingEnd="16dp" android:paddingTop="14dp" android:paddingBottom="8dp">
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="29" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold" android:paddingStart="12dp"/>
             <View android:layout_width="10dp" android:layout_height="1dp"/>
-            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="40" android:text="AHORA" android:textColor="#FFFFFF" android:textSize="18sp" android:includeFontPadding="false" android:textStyle="bold" android:paddingStart="14dp"/>
+            <TextView android:id="@+id/headNow" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="40" android:text="AHORA" android:textColor="#FFFFFF" android:textSize="18sp" android:includeFontPadding="false" android:textStyle="bold" android:paddingStart="14dp"/>
             <View android:layout_width="10dp" android:layout_height="1dp"/>
-            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="31" android:text="A CONTINUACIÓN" android:textColor="#FFFFFF" android:textSize="18sp" android:includeFontPadding="false" android:textStyle="bold" android:paddingStart="14dp"/>
+            <TextView android:id="@+id/headNext" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="31" android:text="A CONTINUACIÓN" android:textColor="#FFFFFF" android:textSize="18sp" android:includeFontPadding="false" android:textStyle="bold" android:paddingStart="14dp"/>
         </LinearLayout>
         <!-- La lista, sin degradado bajo AHORA / A CONTINUACIÓN (1.9.48, el usuario lo quitó). Poco espacio libre al final
              de la lista: 6 dp (antes 24; el usuario vio que quedaba mucho espacio abajo) -->

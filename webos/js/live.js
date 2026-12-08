@@ -329,9 +329,11 @@
     if (art) { a.style.visibility = 'hidden'; a.onload = function () { a.style.visibility = ''; }; a.onerror = function () { if (ch.image && a.src !== ch.image) a.src = ch.image; else noArt(); }; a.src = art; }
     else noArt();
     $('heroLabel').textContent = playing && ch.id === playing.id ? 'ESTÁS VIENDO' : 'EN VIVO';
-    var wl = $('heroWlogo'), wsrc = ch.whiteLogoSvg || ch.whiteLogo;
-    if (wsrc) { wl.classList.remove('hidden'); wl.style.height = (34 * ch.whiteLogoScale / 100) + 'px'; wl.style.maxWidth = (200 * ch.whiteLogoScale / 100) + 'px'; logoImg(wl, wsrc); }
-    else wl.classList.add('hidden');
+    var wl = $('heroWlogo'), badge = $('heroBadge'), wsrc = ch.whiteLogoSvg || ch.whiteLogo;
+    if (wsrc) { // en negro dentro del sello blanco (08-12); 100 % = 20 de alto, entre 12 y 24
+      badge.classList.remove('hidden'); wl.style.height = Math.max(12, Math.min(24, 20 * ch.whiteLogoScale / 100)) + 'px';
+      wl.style.maxWidth = (130 * ch.whiteLogoScale / 100) + 'px'; logoImg(wl, wsrc);
+    } else badge.classList.add('hidden');
     var name = slot && slot.now ? slot.now.title : ch.name;
     $('heroName').textContent = name;
     var desc = $('heroDesc');

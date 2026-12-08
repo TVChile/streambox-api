@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sello blanco del logo del canal en el recuadro de arriba de la guía (08-12, demo «B» elegida por el usuario) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FFFFFF"/>
+    <corners android:radius="7dp"/>
+</shape>
