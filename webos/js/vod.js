@@ -8,6 +8,8 @@
 // - Controles A2, ±10 s (toques seguidos se juntan), pausa con «pantalla de pausa» a los 5 s, audio (todas las pistas
 //   de la lista: elegir otra vuelve a abrir la lista con esa, en el mismo punto), velocidad, episodios por temporada,
 //   tarjeta «Siguiente episodio» en los créditos (se llena en los últimos 15 s) y «¿Sigues viendo?» tras 3 seguidos.
+// - Subtítulos (LG 1.5.0, subs.js): los de la lista y los del play, dibujados por la app; empiezan desactivados.
+// - Arranque más rápido (LG 1.5.0, prep.js): último enlace bueno (3 h) y lo preparado al abrir la ficha.
 // - Continuar viendo en el equipo (localStorage `continueWatching`, mismo formato que la app de Android).
 // - Error como Netflix (ErrorScreen.kt): nunca nombra fuentes.
 // Consumo (REGLA 1): 1 play a la API por título (más 1 por cada vuelta si fallan todas), 1 aviso /seen por título visto
@@ -34,10 +36,10 @@ var Vod = (function () {
   function esc(t) { return Cat.esc(t == null ? '' : String(t)); }
 
   var root, ui, video, req, d, eps = [], my = 0;
-  var opts = [], tried = {}, total = 0, failures = [], unsure = false, cur = null, seenSent = null;
+  var opts = [], tried = {}, total = 0, failures = [], unsure = false, cur = null, seenSent = null, subsExtra = null;
   var loaded = false, failed = false, started = false, fill = 0, fillShown = 0, startAt = 0, lastNet = 0, lastTime = -1, lastMove = 0;
   var zone = 'hidden', bIdx = 0, buttons = [], hideTimer = 0, tapTarget = null, tapTimer = 0, seekTarget = null;
-  var pauseTimer = 0, pauseShown = false, speed = 1, autoEpisodes = 0, nextDismissed = false, nextShown = false;
+  var nextPrepped = false, pauseTimer = 0, pauseShown = false, speed = 1, autoEpisodes = 0, nextDismissed = false, nextShown = false;
   var panel = null; // { kind: 'tracks'|'speed'|'eps', ... }
 
   // ---------- armar la pantalla (una vez) ----------
@@ -58,6 +60,7 @@ var Vod = (function () {
             '<div class="vBtns" id="vBtns"></div>' +
           '</div>' +
         '</div>' +
+        '<div id="vSubsHolder"></div>' +
         '<div id="vNext" class="hidden">' +
           '<div class="vNextThumb"><img id="vNextImg" alt=""></div>' +
           '<div id="vNextLabel">SIGUIENTE EPISODIO</div><div id="vNextTitle"></div>' +
@@ -87,13 +90,43 @@ var Vod = (function () {
     my++;
     d = o.d; req = o;
     eps = []; (d.seasons || []).forEach(function (s) { s.episodes.forEach(function (e) { eps.push(e); }); });
-    speed = 1; nextDismissed = false; nextShown = false; seenSent = null;
+    speed = 1; nextDismissed = false; nextShown = false; seenSent = null; nextPrepped = false;
     root.classList.remove('hidden');
     fitUi();
     resetSession();
     showArt();
     setControls(false); hidePanel(); hideErr(); hideNext(); hidePause();
-    loadPlay(0);
+    begin();
+  }
+
+  // Arranque (Prep.kt): el último enlace bueno de este título (3 h) → lo preparado al abrir la ficha → la API
+  function begin() {
+    var me = my, g = Prep.good(d, req.season, req.episode);
+    if (!g) return fromPrep(me);
+    Prep.check(g).then(function (l) {
+      if (me !== my) return;
+      if (!l) { Prep.forget(d, req.season, req.episode); return fromPrep(me); }
+      l.good = true; stage(0.35); subsExtra = l.subsExtra || null;
+      play(l, req.start || 0);
+    });
+  }
+  function fromPrep(me) {
+    var r = Prep.take(d, req.season, req.episode);
+    if (!r) return loadPlay(0);
+    (r.pending ? r.promise : Promise.resolve(r)).then(function (r) {
+      if (me !== my) return;
+      if (r.failed || (!r.opts.length && !r.total)) return loadPlay(0);
+      total = r.total; tried = r.tried; opts = r.opts; unsure = r.unsure;
+      if (r.subs) subsExtra = r.subs;
+      stage(0.15); pickNext(me);
+    });
+  }
+  // El enlace guardado no sirvió: se olvida y se pregunta a la API desde cero (no cuenta como falla de una fuente)
+  function goodFailed() {
+    Prep.forget(d, req.season, req.episode);
+    var at = loaded ? video.currentTime : (req.start || 0);
+    cur = null; stopVideo(); loaded = false; showLoad(true); art(true);
+    req.start = at; loadPlay(0);
   }
 
   // La caja de 540 de alto (los dp de la TV en Android) al alto del escenario
@@ -103,6 +136,7 @@ var Vod = (function () {
   }
 
   function isSeries() { return d.type === 'series' && req.season; }
+  function showKey() { return d.type === 'series' ? d.id : null; } // subtítulos recordados por serie (1.9.231)
   function itemKey() { return d.type + ':' + d.id + (isSeries() ? ':' + req.season + ':' + req.episode : ''); }
   function curEp() { for (var i = 0; i < eps.length; i++) if (eps[i].season === req.season && eps[i].episode === req.episode) return eps[i]; return null; }
   function nextEp() { for (var i = 0; i < eps.length; i++) if (eps[i].season === req.season && eps[i].episode === req.episode) return eps[i + 1] || null; return null; }
@@ -111,7 +145,8 @@ var Vod = (function () {
 
   function resetSession() {
     stopVideo();
-    opts = []; tried = {}; total = 0; failures = []; unsure = false; cur = null;
+    try { Subs.stop(); } catch (e) {}
+    opts = []; tried = {}; total = 0; failures = []; unsure = false; cur = null; subsExtra = null;
     loaded = false; failed = false; started = false; fill = 0; fillShown = 0; lastNet = Date.now(); lastTime = -1; lastMove = 0;
     startAt = Date.now();
     clearTimeout(watchTimer); watchTimer = setTimeout(watch, 2500);
@@ -163,6 +198,7 @@ var Vod = (function () {
     Api.get(Api.url(playPath() + '/play' + epPath() + apiQuery(attempt)), 30000).then(function (t) {
       if (me !== my) return;
       var r = JSON.parse(t); stage(0.15);
+      if (r.subtitles && r.subtitles.length && !subsExtra) subsExtra = r.subtitles;
       total = Math.max(total, (r.attempt != null ? r.attempt : attempt) + (r.remaining || 0) + 1);
       var list = [r].concat(r.race || []);
       list.forEach(function (o) {
@@ -200,7 +236,7 @@ var Vod = (function () {
         return pickNext(me);
       }
       stage(0.35);
-      play({ url: v.url, headers: v.headers || null, latino: v.latino || null, master: v.master || null, contentType: v.contentType || x.o.contentType || null,
+      play({ url: v.url, headers: v.headers || null, latino: v.latino || null, master: v.master || null, masterUrl: v.masterUrl || null, contentType: v.contentType || x.o.contentType || null,
         sourceId: x.o.sourceId || null, source: x.o.source || null, x: x }, req.start || 0);
     });
   }
@@ -223,6 +259,12 @@ var Vod = (function () {
       if (me !== my) return;
       var tracks = hls ? Src.audios(l.master) : [];
       cur.tracks = tracks;
+      // Subtítulos: los de la lista y los del play; al abrir, solo si se dejaron activados (empiezan desactivados)
+      if (!cur.subsPicked) {
+        cur.subsPicked = true;
+        cur.subs = Subs.list(hls ? l.master : '', l.masterUrl || l.url, l.headers, subsExtra);
+        Subs.show(Subs.auto(cur.subs, showKey()), video, $('vSubsHolder'));
+      }
       if (!cur.audio) cur.audio = pickAudio(tracks, l.latino);
       if (!cur.latinoName) cur.latinoName = cur.audio;
       var needProxy = !!(l.headers || (hls && tracks.length > 1) || /^http:/.test(l.url));
@@ -237,7 +279,7 @@ var Vod = (function () {
     // La lista principal (una vez): sus pistas de audio, para empezar en latino y para el menú de audio
     if (hls && !l.master && (l.headers || Local.available())) {
       Local.text(l.url, l.headers || {}, { timeout: 10000 }).then(function (r) {
-        if (r.status === 200 && r.text.indexOf('#EXTM3U') === 0) l.master = r.text;
+        if (r.status === 200 && r.text.indexOf('#EXTM3U') === 0) { l.master = r.text; l.masterUrl = r.url; }
         stage(0.45); go();
       }, go);
     } else go();
@@ -277,6 +319,8 @@ var Vod = (function () {
       setFill(1);
       setTimeout(function () { showLoad(false); art(false); }, 120);
       reportSeen();
+      cur.subsExtra = subsExtra; // los subtítulos de los addons van con el enlace guardado
+      Prep.remember(d, req.season, req.episode, cur); // salir y volver a entrar parte al instante (3 h)
       // Modo prueba → «Mostrar fuentes y servidores»: de qué fuente sale el video
       if (window.Settings && Settings.showSources() && cur.source) App.toast('Fuente: ' + cur.source, 3500);
       setControls(false);
@@ -305,6 +349,7 @@ var Vod = (function () {
   }
   function linkDead() {
     if (!Net.online()) return showErr('offline');
+    if (cur && cur.good) return goodFailed();
     var at = loaded ? video.currentTime : (req.start || 0);
     unsure = true; failures.push({ src: cur && cur.sourceId, nf: false });
     cur = null; stopVideo(); loaded = false; showLoad(true); art(true);
@@ -314,6 +359,7 @@ var Vod = (function () {
   function onVideoError() {
     if (!cur || App.section() !== 'vod') return;
     if (!Net.online()) return showErr('offline');
+    if (cur.good && !loaded) return goodFailed();
     // Un enlace que el reproductor de la TV no puede abrir: la siguiente opción (no es «no lo tiene»: no cuenta para /dead)
     if (!loaded) { unsure = true; failures.push({ src: cur.sourceId, nf: false }); cur = null; stopVideo(); return pickNext(my); }
     // A mitad: se vuelve a abrir una vez en el mismo punto; si vuelve a fallar, la siguiente opción
@@ -385,14 +431,16 @@ var Vod = (function () {
     if (show && (!loaded || failed)) return;
     var c = $('vCtl');
     if (show) {
-      if (c.classList.contains('hidden')) {
+      // (al cerrar un panel los controles quedan sin «hidden» pero apagados: también hay que volver a mostrarlos)
+      if (c.classList.contains('hidden') || !c.classList.contains('on')) {
         buildButtons(); showTitle();
         c.classList.remove('hidden'); zone = 'btns'; bIdx = 0;
         void c.offsetWidth; c.classList.add('on');
       }
+      Subs.lift(true);
       updateProgress(); paint(); scheduleHide();
     } else if (!c.classList.contains('hidden')) {
-      c.classList.remove('on'); zone = 'hidden';
+      c.classList.remove('on'); zone = 'hidden'; Subs.lift(false);
       setTimeout(function () { if (zone === 'hidden') c.classList.add('hidden'); }, 200);
     }
   }
@@ -466,6 +514,8 @@ var Vod = (function () {
     if (!isSeries() || !loaded) return;
     var dur = video.duration, n = nextEp(); if (!n || !dur || dur < MIN_EP) return;
     var left = dur - video.currentTime;
+    // A 4 min del final se deja listo el siguiente (Prep, como NEXT_PREP_MS de Android)
+    if (left <= 240 && !nextPrepped) { nextPrepped = true; Prep.prepare(d, n.season, n.episode); }
     if (left <= NEXT_SHOW && !nextDismissed && !panel) {
       if (!nextShown) showNext(n);
       var f = Math.max(0, Math.min(1, (NEXT_FILL - left) / NEXT_FILL));
@@ -502,8 +552,8 @@ var Vod = (function () {
     saveProgress();
     hideNext(); hidePanel(); setControls(false);
     req = { d: d, season: e.season, episode: e.episode, start: 0 };
-    nextDismissed = false; seenSent = null;
-    resetSession(); showArt(); loadPlay(0);
+    nextDismissed = false; seenSent = null; nextPrepped = false;
+    resetSession(); showArt(); begin();
   }
 
   // ---------- paneles: audio y subtítulos, velocidad, episodios ----------
@@ -526,9 +576,38 @@ var Vod = (function () {
     p.className = 'vTracks';
     p.innerHTML = '<div class="vtCol"><div class="vtHead">Audio</div><div class="vtList" id="vtA"></div></div>' +
       '<div class="vtCol"><div class="vtHead">Subtítulos</div><div class="vtList" id="vtS"></div></div>';
-    panel = { kind: 'tracks', cols: [rows($('vtA'), audio), rows($('vtS'), [{ label: 'Desactivados', sel: true, fn: function () {} }])], c: 0, i: 0 };
+    var on = Subs.active(), list = (cur && cur.subs) || [], names = list.map(subName), subs = [{ label: 'Desactivados', sel: !on, fn: function () { pickSubs(null); } }];
+    list.forEach(function (t, i) {
+      var label = names[i], twice = names.filter(function (n) { return n === label; }).length > 1;
+      if (twice && t.name && t.name !== label) label += ' (' + t.name.replace(/^\d+\.\s*/, '') + ')';
+      subs.push({ label: label, sel: !!on && on.url === t.url, fn: function () { pickSubs(t); } });
+    });
+    panel = { kind: 'tracks', cols: [rows($('vtA'), audio), rows($('vtS'), subs)], c: 0, i: 0 };
     panel.cols.forEach(function (col, ci) { col.forEach(function (r, ri) { if (r.sel && ci === 0) panel.i = ri; }); });
     showPanel();
+  }
+  // Nombre de una pista de subtítulos
+  function subName(t) {
+    var sc = Subs.spanishScore(t);
+    if (sc === 3) return 'Español (Latinoamérica)';
+    if (sc === 1) return 'Español (España)';
+    if (sc === 2) return 'Español';
+    var l = String(t.lang || '').toLowerCase().split('-')[0];
+    if (/english|ingl/i.test(t.name)) return 'Inglés';
+    return LANGS[l] || String(t.name || '').replace(/^\d+\.\s*/, '') || (t.lang ? t.lang.toUpperCase() : 'Subtítulos');
+  }
+  // Elegir a mano (t = null: desactivar): se recuerda (en una serie, solo para esa serie)
+  function pickSubs(t) {
+    Subs.remember(t, showKey());
+    Subs.show(t, video, $('vSubsHolder'), function (ok) { if (t && !ok) hint('No se pudieron cargar los subtítulos'); });
+  }
+  // Tecla de subtítulos del control (CC, como toggleSubs): activa los recordados o en español, o los quita
+  function toggleSubs() {
+    if (!loaded) return;
+    if (Subs.active()) { pickSubs(null); hint('Subtítulos: no'); return; }
+    var t = Subs.best((cur && cur.subs) || [], showKey(), true);
+    if (!t) { hint('Sin subtítulos'); return; }
+    pickSubs(t); hint('Subtítulos: ' + subName(t));
   }
   function rows(box, list) {
     return list.map(function (r) {
@@ -656,7 +735,7 @@ var Vod = (function () {
   function retry() { hideErr(); resetSession(); showArt(); loadPlay(0); }
 
   // ---------- teclas ----------
-  var K = { PLAY: 415, PAUSE: 19, PLAYPAUSE: 10252, STOP: 413, RW: 412, FF: 417, SPACE: 32 };
+  var K = { PLAY: 415, PAUSE: 19, PLAYPAUSE: 10252, STOP: 413, RW: 412, FF: 417, SPACE: 32, SUBS: 460 };
   function key(e) {
     var k = keyName(e), c = e.keyCode;
     autoEpisodes = 0;
@@ -680,6 +759,7 @@ var Vod = (function () {
     if (c === K.FF) { skip(SKIP); return true; }
     if (c === K.RW) { skip(-SKIP); return true; }
     if (c === K.STOP) { exit(); return true; }
+    if (c === K.SUBS) { toggleSubs(); return true; }
     if (k === 'back') {
       if (zone !== 'hidden' && loaded && !failed) { setControls(false); return true; }
       exit(); return true;
@@ -715,7 +795,7 @@ var Vod = (function () {
   function leave() {
     saveProgress();
     my++; clearTimeout(watchTimer); clearTimeout(hideTimer); clearTimeout(pauseTimer); clearTimeout(tapTimer);
-    stopVideo(); cur = null;
+    stopVideo(); cur = null; Subs.reset();
     hidePanel(); hideNext(); hidePause(); hideErr(); setControls(false);
     if (root) root.classList.add('hidden');
   }

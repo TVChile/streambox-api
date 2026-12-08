@@ -147,6 +147,9 @@ var Detail = (function () {
       var rem = Cat.remaining(pos, dur); $('dResText').textContent = rem ? rem.replace(/^Quedan /, '') + ' restantes' : '';
     }
     actions.style.marginTop = u(on ? 26 : 22) + 'px';
+    // El video del botón principal queda preparado de fondo (Prep.kt, 1.9.175): al tocar Reproducir parte antes
+    if (d.type === 'series') { var tgt = cw || first; if (tgt) Prep.prepare(d, tgt.season, tgt.episode); }
+    else Prep.prepare(d, 0, 0);
   }
   function pill(text, icon, fn, desc) {
     var el = document.createElement('div'), iconOnly = !text;
