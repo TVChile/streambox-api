@@ -167,7 +167,7 @@
     showDown(ch, true);
   }
   function netBack() {
-    if (document.hidden || !playing) return;
+    if (document.hidden || !playing || App.section() !== 'live') return;
     var base = playing;
     var stuck = waitingNet || !$('loadErr').classList.contains('hidden') || LivePlayer.failed();
     if (!stuck) return;
@@ -596,6 +596,7 @@
   // ---------- teclas ----------
   var K = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461, BACK2: 8, ESC: 27, CHUP: 33, CHDOWN: 34, RED: 403, GUIDE: 458, INFO: 457 };
   document.addEventListener('keydown', function (e) {
+    if (App.section() !== 'live') return; // las demás secciones tienen sus teclas (app.js)
     var k = e.keyCode, handled = true;
     if ((k >= 48 && k <= 57) || (k >= 96 && k <= 105)) { digit(String(k >= 96 ? k - 96 : k - 48)); e.preventDefault(); return; }
     var back = k === K.BACK || k === K.ESC || k === K.BACK2;
@@ -652,9 +653,26 @@
     if (handled) e.preventDefault();
   });
 
-  Sidebar.onAction(function (id) {
-    if (id === 'live') { zone = 'list'; return; } // OK en la sección en que se está: vuelve al canal (1.9.316)
-    toast('Esta sección llega en la próxima versión para LG', 2500);
+  // En vivo es la base: el Catálogo, la Búsqueda y la ficha van encima (app.js). Al irse, el canal queda en pausa (como
+  // LiveActivity.onStop); al volver, si pasó más de 1 min se vuelve a abrir al vivo (1.9.160) y si no, sigue.
+  var leftAt = 0;
+  App.register('live', {
+    leave: function () {
+      leftAt = Date.now();
+      LivePlayer.pause(); stopDownSound(); clearTimeout(preheatTimer);
+      if (mode === 'guide') zone = 'list';
+      Sidebar.leave();
+    },
+    enter: function (opts) {
+      Sidebar.setActive('live'); Sidebar.leave();
+      zone = 'list';
+      if (opts && opts.guide && mode !== 'guide') showGuide(true);
+      Sidebar.show(mode === 'guide');
+      if (playing) { if (Date.now() - leftAt > 60000) tune(playing); else try { LivePlayer.el().play(); } catch (e) {} }
+    },
+    // OK en «En vivo» estando en En vivo: vuelve al canal marcado de la guía (1.9.316)
+    home: function () { zone = 'list'; },
+    sideBack: function () { zone = 'list'; }
   });
 
   function closeApp() {
@@ -667,7 +685,7 @@
   var hiddenAt = 0;
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { hiddenAt = Date.now(); LivePlayer.pause(); stopDownSound(); }
-    else if (playing) { if (Date.now() - hiddenAt > 60000) tune(playing); else try { LivePlayer.el().play(); } catch (e) {} }
+    else if (playing && App.section() === 'live') { if (Date.now() - hiddenAt > 60000) tune(playing); else try { LivePlayer.el().play(); } catch (e) {} }
   });
 
   // Cada minuto: guía nueva si toca (1 h) y textos de AHORA / A CONTINUACIÓN al día

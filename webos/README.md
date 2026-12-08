@@ -47,9 +47,12 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
 | `Mega.kt`, `LiveResolve.kt`, `SimChannel.kt`, `NetMirror.byId` | `js/resolve.js` + servicio | Hecho (1.1.0, sin probar en una LG) |
 | `LiveRewind.kt`, `LiveTimeshift.kt`, `LivePreheat.kt`, `LiveGain` | `service/service.js` + `js/player.js` + `js/live.js` | Hecho (1.1.0, sin probar en una LG) |
 | `LiveDrm.kt` (ClearKey con claves, Widevine/PlayReady por servidor) | `js/player.js` con Shaka Player | Hecho (sin probar en una LG) |
-| `TvSidebar.kt` (menú lateral) | `js/sidebar.js` | Hecho; Búsqueda, Catálogo y Configuración avisan «próxima versión» |
+| `TvSidebar.kt` (menú lateral) | `js/sidebar.js` + `js/app.js` | Hecho; Configuración avisa «próxima versión» |
 | `LiveClock.kt` (reloj, estilo Cristal) | `#liveClock` | Hecho (solo el estilo de fábrica) |
-| `TvActivity` (Catálogo), `DetailActivity` (ficha), `SearchActivity` (búsqueda) | — | Pendiente (2.ª etapa) |
+| `TvActivity` (Catálogo), `TvAdapters.kt` | `js/catalog.js` | Hecho (1.2.0) |
+| `DetailActivity` (ficha en dos niveles) | `js/detail.js` | Hecho (1.2.0) |
+| `SearchActivity` + `SearchKit.kt` (teclado propio) | `js/search.js` | Hecho (1.2.0) |
+| `Api.kt` (inicio, fichas, `arrange`), `CatalogUi.kt`, `MyList.kt`, `Because.kt`, `ContinueWatching.kt` | `js/catalog-data.js` | Hecho (1.2.0) |
 | `PlayerActivity` (películas y series, carrera de fuentes, Prep, VideoStart…) | — | Pendiente (3.ª etapa) |
 | `SettingsActivity` (Configuración) | — | Pendiente |
 
@@ -106,10 +109,37 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 - Reserva/vista previa del recuadro, tipos de reloj, modo liviano, aviso sin internet, logos en SVG dentro de la app:
   pendientes. Pausar y retroceder en canales DASH (`.mpd`, Shaka): no (solo HLS por el servicio y simulados).
 
+### Catálogo, ficha y búsqueda (1.2.0, 08-12)
+
+- **Secciones** (`js/app.js`): En vivo es la base y las demás van encima (fondo negro). Al salir de En vivo el canal
+  queda en pausa y, si se vuelve después de más de 1 min, se abre de nuevo al vivo (como `LiveActivity.onStop`/1.9.160).
+  El botón GUÍA (o ROJO) abre la guía desde cualquier sección. Atrás: ficha → de donde se abrió; Catálogo → 1.ª fila y
+  después En vivo; Búsqueda → En vivo. Tocar en el menú la sección en la que ya se está vuelve a su comienzo.
+- **Catálogo** (`js/catalog.js`): mismas filas y nombres que `Api.arrange` (Destacados, Top 10, temas del día…), más
+  «Continuar viendo», «Mi lista» y «Porque viste…» del equipo. Portada con fondo a pantalla completa, logo, datos e
+  IMDb; se va al bajar a la 2.ª fila (1.9.237). La tarjeta enfocada se abre a lo ancho con imagen y logo juntos
+  (1.9.378/380); la fila queda anclada y se desliza por debajo; sin animación con la flecha mantenida. Inicio guardado
+  en el equipo con huella (304), fichas pedidas de a 12 con el foco quieto (`/v1/details?ids=`).
+- **Ficha** (`js/detail.js`): medidas de `disneySizes` (`u(px) = px · alto/600`), fondo desde el 28 % con el degradado
+  coseno hasta el 95 %, línea de etiquetas (año, edad, duración/temporadas, IMDb), géneros, sinopsis cortada en una
+  frase (nunca «…»), botones REPRODUCIR/CONTINUAR, REINICIAR, TRÁILER (YouTube de la TV) y Mi lista; pestañas
+  EPISODIOS · SUGERENCIAS · DETALLES con lo de la pestaña asomándose; nivel 2 con temporadas y episodios o sugerencias.
+- **Búsqueda** (`js/search.js`): teclado propio (Ñ, 123, Espacio, Borrar), búsquedas recientes y sugerencias para
+  completar bajo el teclado, categorías y «Sugerencias para ti» sin escribir, resultados en 5 columnas todos juntos una
+  sola vez, aviso «Mostrando resultados para…» si la API corrigió lo escrito.
+
+**Diferencias con Android que quedan:**
+- **Reproducir** películas y series llega en la 3.ª etapa (hoy avisa «próxima versión»); por eso «Continuar viendo»
+  queda vacío en la LG por ahora.
+- La búsqueda pregunta solo a la API (Android además les pregunta a GnulaHD y NetMirror desde el equipo); sin las filas
+  «Películas/Series nuevas» de GnulaHD (`Novedades.kt`).
+- El fondo de la ficha usa el elegido por la API (`backPick`), si no el de Cinemeta: la LG no analiza imágenes (`BackPick.kt`).
+- «Voz»: usar el botón del micrófono del control de LG (escribe en el campo). Configuración: pendiente.
+
 ## Etapas siguientes (toda la app, mismo diseño)
 
-1. **En vivo** — primera versión (esta). Probar en la TV de verdad y ajustar.
-2. **Catálogo, ficha y búsqueda** (`TvActivity`, `DetailActivity`, `SearchActivity`, `CatalogUi.kt`, `TvAdapters.kt`):
+1. **En vivo** — hecho (1.0–1.1.3). Probar en la TV de verdad y ajustar.
+2. **Catálogo, ficha y búsqueda** — hecho (1.2.0) (`TvActivity`, `DetailActivity`, `SearchActivity`, `CatalogUi.kt`, `TvAdapters.kt`):
    mismas filas (`Api.arrange`), portada, tarjeta que se abre a lo ancho, ficha en dos niveles, teclado propio.
 3. **Reproductor de películas y series**: muchas fuentes se sacan «desde la casa» (NetMirror, GnulaHD, VidRift,
    CineCalidad, Nuve+ — REGLA 4: solo al tocar Reproducir) y piden cabeceras: van por el **servicio de la app** (ya

@@ -1,0 +1,339 @@
+// Datos del Catálogo, la ficha y la búsqueda (como tv/Api.kt, tv/CatalogUi.kt, tv/MyList.kt, tv/ContinueWatching.kt,
+// tv/Because.kt, tv/SearchKit.kt y phone/searchCard de Android).
+// Consumo (REGLA 1), igual que la app de Android:
+// - Inicio: se muestra al instante el guardado en el equipo y se vuelve a pedir solo si el de memoria tiene más de 5 min
+//   (1 petición a /v1/home por apertura del Catálogo; la API responde 304 si no cambió).
+// - Fichas: 30 min en memoria y guardadas en el equipo (las últimas 40); la guardada sale al instante y se renueva de
+//   fondo si tiene más de 30 min. Con el foco quieto 0,3 s en una fila se piden JUNTAS las de esa fila (/v1/details?ids=,
+//   1 petición por cada 10).
+// - Pósters: la copia liviana de Pages (home/p/list.json, revisada cada 6 h) o la de TMDB que manda la API.
+var Cat = (function () {
+  var HOME_FRESH_MS = 5 * 60000, DETAIL_FRESH_MS = 30 * 60000, DETAIL_KEEP = 40;
+  var homeMem = null, homeAt = 0, homeEtag = localStorage.getItem('home_etag') || null;
+  var details = {}; // 'movie:tt…' → { d, at }
+  var mineIds = {};
+
+  // ---------- utilidades ----------
+  function isImdb(id) { return /^tt\d+$/.test(id || ''); }
+  function backdropOf(id) { return isImdb(id) ? 'https://images.metahub.space/background/medium/' + id + '/img' : null; }
+  function logoOf(id) { return isImdb(id) ? 'https://images.metahub.space/logo/medium/' + id + '/img' : null; }
+  function sized(u) { return u ? u.replace('/t/p/original/', '/t/p/w1280/') : u; }
+  function posterOf(u) {
+    return u ? u.replace('/t/p/w185/', '/t/p/w342/').replace('/t/p/w92/', '/t/p/w342/').replace('/t/p/w154/', '/t/p/w342/')
+      .replace('metahub.space/poster/small/', 'metahub.space/poster/medium/') : u;
+  }
+  // Los logos SVG de TMDB se piden como PNG (Api.pngLogo, 1.9.377)
+  function pngLogo(u) { return u && /image\.tmdb\.org\/.*\.svg$/i.test(u) ? u.replace(/\.svg$/i, '.png') : u; }
+  function norm(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ñ/g, 'n')
+      .replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+  function kind(type) { return type === 'series' ? 'Serie' : 'Película'; }
+  function runtime(min) { return min >= 60 ? Math.floor(min / 60) + ' h' + (min % 60 > 0 ? ' ' + (min % 60) + ' min' : '') : min + ' min'; }
+  function remaining(pos, dur) {
+    if (!(dur > 0) || !(pos > 0)) return null;
+    var m = Math.round((dur - pos) / 60);
+    return m < 1 ? null : 'Quedan ' + runtime(m);
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function fixed1(n) { return (Math.round(n * 10) / 10).toFixed(1); }
+  // Etiqueta amarilla «IMDb» + la nota en blanco y negrita (ImdbBadgeSpan)
+  function imdbHtml(r) { return r == null ? '' : '<span class="imdb">IMDb</span><b class="imdbN">  ' + fixed1(r) + '</b>'; }
+
+  // ---------- red ----------
+  function getJson(path, ms) { return Api.ready.then(function () { return Api.get(Api.url(path), ms || 15000); }).then(JSON.parse); }
+
+  // ---------- inicio ----------
+  var ROW_NAMES = {
+    'cinemeta~movie.top': 'Películas populares', 'cinemeta~series.top': 'Series populares',
+    'cinemeta~movie.imdbRating': 'Películas aclamadas', 'cinemeta~series.imdbRating': 'Series aclamadas',
+    'videoapi~movie': 'Películas para esta noche', 'videoapi~tv': 'Series para descubrir', 'videoapi~anime': 'Anime',
+    'videoapi~novel': 'Telenovelas', 'videoapi~wwe': 'Lucha libre'
+  };
+  var PLATFORM = /netflix|disney|prime|amazon|apple|hbo|max|paramount|hulu|peacock|star|crunchyroll/i;
+  var RX_ROW_SRC = /\s*\((?:[^()]*)\)\s*$/;
+
+  function items(arr) {
+    var out = [];
+    (arr || []).forEach(function (o) {
+      if (!o || !o.id) return;
+      out.push({ id: o.id, type: o.type || 'movie', title: o.title || '', year: o.year || null, poster: posterOf(o.poster || null), posterEdited: !!o.posterEdited });
+    });
+    return out;
+  }
+  function parseHomeRaw(text) {
+    var d = JSON.parse(text), rows = [];
+    (d.rows || []).forEach(function (r) {
+      var its = items(r.items).map(function (it) { if (!it.type && r.type) it.type = r.type; return it; });
+      if (its.length) rows.push({ title: String(r.title || '').replace(RX_ROW_SRC, ''), id: r.id || '', type: r.type || '', items: its });
+    });
+    return rows;
+  }
+  // El inicio no nombra fuentes (Api.arrange, 1.9.142 / 1.9.314)
+  function arrange(rows) {
+    mineIds = {};
+    rows.filter(function (r) { return r.id.indexOf('mifuente~') === 0; }).forEach(function (r) {
+      r.items.forEach(function (it) { mineIds[(it.type || r.type) + ':' + it.id] = true; });
+    });
+    var featured = rows.some(function (r) { return r.id === 'destacados~hoy'; });
+    var out = [], mineAt = -1, seriesAt = -1, moviesAt = -1, mine = [], series = [], movies = [];
+    rows.forEach(function (r) {
+      var known = ROW_NAMES[r.id];
+      if (r.id.indexOf('mifuente~') === 0) { if (!featured) { if (mineAt < 0) { mineAt = out.length; out.push(r); } mine = mine.concat(r.items); } }
+      else if (/^(destacados|top10|nuevos|tema)~/.test(r.id)) out.push(r);
+      else if (known) out.push({ title: known, id: r.id, type: r.type, items: r.items });
+      else if (r.id.indexOf('cinemeta~') !== 0 && r.id.indexOf('videoapi~') !== 0 && PLATFORM.test(r.title)) {
+        if (r.type === 'movie') { if (moviesAt < 0) { moviesAt = out.length; out.push(r); } movies = movies.concat(r.items); }
+        else { if (seriesAt < 0) { seriesAt = out.length; out.push(r); } series = series.concat(r.items); }
+      } else out.push(r);
+    });
+    function mix(at, list, title, type) {
+      if (at < 0) return;
+      var seen = {}, u = list.filter(function (i) { if (seen[i.id]) return false; seen[i.id] = 1; return true; });
+      out[at] = { title: title, items: u, type: type, id: out[at].id };
+    }
+    mix(mineAt, mine, 'Destacados', ''); mix(seriesAt, series, 'Series para maratonear', 'series'); mix(moviesAt, movies, 'Películas de estreno', 'movie');
+    return out;
+  }
+  function homeCached() {
+    if (homeMem) return homeMem;
+    try { var t = localStorage.getItem('home_cache'); if (t) homeMem = arrange(parseHomeRaw(t)); } catch (e) {}
+    return homeMem;
+  }
+  function homeFresh() { return homeMem && Date.now() - homeAt < HOME_FRESH_MS; }
+  function home() {
+    return Api.ready.then(function () {
+      return new Promise(function (ok, fail) {
+        var x = new XMLHttpRequest();
+        x.open('GET', Api.url('/v1/home?limit=30&v=2'), true);
+        x.timeout = 15000;
+        if (homeEtag && homeMem) x.setRequestHeader('If-None-Match', homeEtag);
+        x.onload = function () {
+          if (x.status === 304 && homeMem) { homeAt = Date.now(); ok(homeMem); return; }
+          if (x.status < 200 || x.status >= 300) { fail(new Error('HTTP ' + x.status)); return; }
+          try {
+            var rows = arrange(parseHomeRaw(x.responseText));
+            homeMem = rows; homeAt = Date.now();
+            homeEtag = x.getResponseHeader('ETag');
+            try { localStorage.setItem('home_cache', x.responseText); if (homeEtag) localStorage.setItem('home_etag', homeEtag); } catch (e) {}
+            ok(rows);
+          } catch (e) { fail(e); }
+        };
+        x.onerror = x.ontimeout = function () { fail(new Error('red')); };
+        x.send();
+      });
+    });
+  }
+  function isMine(type, id) { homeCached(); return !!mineIds[type + ':' + id]; }
+
+  // ---------- fichas ----------
+  function k(type, id) { return type + ':' + id; }
+  function detailsCached(type, id) {
+    var m = details[k(type, id)];
+    if (m) return m.d;
+    try {
+      var t = localStorage.getItem('f:' + k(type, id));
+      if (t) { var o = JSON.parse(t); details[k(type, id)] = { d: o.d, at: o.at }; return o.d; }
+    } catch (e) {}
+    return null;
+  }
+  function saveDetail(type, id, d) {
+    var key = k(type, id), now = Date.now();
+    details[key] = { d: d, at: now };
+    try {
+      var idx = JSON.parse(localStorage.getItem('f_idx') || '[]').filter(function (x) { return x !== key; });
+      idx.unshift(key);
+      while (idx.length > DETAIL_KEEP) localStorage.removeItem('f:' + idx.pop());
+      localStorage.setItem('f_idx', JSON.stringify(idx));
+      localStorage.setItem('f:' + key, JSON.stringify({ at: now, d: d }));
+    } catch (e) {}
+  }
+  function parseDetail(o) {
+    var seasons = (o.seasons || []).map(function (s) {
+      return { number: s.number, episodes: (s.episodes || []).map(function (e) {
+        return { season: e.season != null ? e.season : s.number, episode: e.episode, title: e.title || ('Episodio ' + e.episode), overview: e.overview || null,
+          thumbnail: e.thumbnail ? String(e.thumbnail).replace('/t/p/w300/', '/t/p/w780/') : null, rating: e.rating != null ? e.rating : null };
+      }) };
+    }).filter(function (s) { return s.episodes.length; });
+    return {
+      id: o.id, type: o.type || 'movie', title: o.title || '', year: o.year || null, poster: o.poster || null,
+      backdrop: o.backdrop || null, logo: pngLogo(o.logo || null), logoDark: !!o.logoDark, overview: o.overview || null,
+      genres: o.genres || [], rating: typeof o.rating === 'number' ? o.rating : (o.rating ? parseFloat(o.rating) : null),
+      runtime: o.runtime ? parseInt(o.runtime, 10) || null : null, cast: o.cast || [], trailer: o.trailer || null,
+      seasons: seasons, directors: o.directors || [], age: o.age || null, studio: o.studio || [], countries: o.countries || [],
+      language: o.language || null, originalTitle: o.originalTitle || null, released: o.released || null,
+      creators: o.creators || [], status: o.status || null, episodes: o.episodes || null, backPick: o.backPick || null,
+      related: items(o.related && o.related.items ? o.related.items : o.related)
+    };
+  }
+  var inflight = {};
+  function fetchDetail(type, id) {
+    var key = k(type, id);
+    if (inflight[key]) return inflight[key];
+    var p = getJson('/v1/' + (type === 'series' ? 'series' : 'movies') + '/' + encodeURIComponent(id), 15000).then(function (o) {
+      var d = parseDetail(o); saveDetail(type, id, d); delete inflight[key]; return d;
+    }, function (e) { delete inflight[key]; throw e; });
+    inflight[key] = p;
+    return p;
+  }
+  // La guardada al instante; si tiene más de 30 min, se renueva de fondo
+  function getDetail(type, id) {
+    var c = detailsCached(type, id), m = details[k(type, id)];
+    if (c) { if (!m || Date.now() - m.at > DETAIL_FRESH_MS) fetchDetail(type, id).catch(function () {}); return Promise.resolve(c); }
+    return fetchDetail(type, id);
+  }
+  // Fichas por adelantado (Api.prefetchDetails, 1.9.285): las que faltan, de a 12 en una petición
+  var asked = {};
+  function prefetch(list) {
+    var want = list.filter(function (it) { var kk = k(it.type, it.id); return it.id && !asked[kk] && !detailsCached(it.type, it.id); }).slice(0, 12);
+    if (!want.length) return;
+    want.forEach(function (it) { asked[k(it.type, it.id)] = 1; });
+    getJson('/v1/details?ids=' + want.map(function (it) { return (it.type === 'series' ? 'series' : 'movie') + ':' + it.id; }).join(','), 15000)
+      .then(function (o) { var m = o.items || {}; Object.keys(m).forEach(function (kk) { var x = m[kk]; if (x && x.id) saveDetail(x.type || (kk.indexOf('series:') === 0 ? 'series' : 'movie'), x.id, parseDetail(x)); }); })
+      .catch(function () {});
+  }
+  // Fondo del título (BackPick.known): el compartido por los equipos, o el de Cinemeta, o el de la ficha
+  function backOf(d) { return sized(d.backPick || backdropOf(d.id) || d.backdrop); }
+
+  // ---------- pósters (phone/searchCard + PosterMirror) ----------
+  var mirror = null;
+  (function loadMirror() {
+    try { var o = JSON.parse(localStorage.getItem('pmirror') || 'null'); if (o) mirror = o; } catch (e) {}
+    if (mirror && Date.now() - mirror.at < 6 * 3600000) return;
+    Api.get(Api.web + '/home/p/list.json', 10000).then(function (t) {
+      var ids = {}; (JSON.parse(t).ids || []).forEach(function (i) { ids[i] = 1; });
+      mirror = { at: Date.now(), ids: ids };
+      try { localStorage.setItem('pmirror', JSON.stringify(mirror)); } catch (e) {}
+    }).catch(function () {});
+  })();
+  function card(it) {
+    var official = !it.posterEdited && isImdb(it.id) ? 'https://images.metahub.space/poster/medium/' + it.id + '/img' : null;
+    var light = official && mirror && mirror.ids[it.id] ? Api.web + '/home/p/' + it.id + '.webp' : null;
+    var tmdb = it.poster && it.poster.indexOf('image.tmdb.org/') >= 0 ? it.poster : null;
+    var img, alt;
+    if (light) { img = light; alt = tmdb || official; }
+    else if (tmdb) { img = tmdb; alt = official; }
+    else { img = official || it.poster; alt = official ? it.poster : null; }
+    return { id: it.id, type: it.type, title: it.title, year: it.year, image: img, alt: alt, wide: false };
+  }
+
+  // ---------- Continuar viendo / Mi lista / Porque viste (en el equipo, 0 peticiones) ----------
+  function cwLoad() { try { return JSON.parse(localStorage.getItem('continueWatching') || '[]'); } catch (e) { return []; } }
+  function cwOf(id) { return cwLoad().filter(function (o) { return o.id === id; })[0] || null; }
+  function cwCards() {
+    return cwLoad().map(function (o) {
+      var dur = o.dur || 0, pos = o.pos || 0;
+      return { id: o.id, type: o.type || 'movie', title: o.title || '', image: o.backdrop || o.poster || null, alt: o.showBackdrop || backdropOf(o.id),
+        wide: true, progress: dur > 0 ? pos / dur : 0,
+        subtitle: o.type === 'series' && o.season ? 'T' + o.season + ':E' + o.episode + (remaining(pos, dur) ? ' · ' + remaining(pos, dur) : '') : remaining(pos, dur) };
+    });
+  }
+  function myList() { try { return JSON.parse(localStorage.getItem('mylist') || '[]'); } catch (e) { return []; } }
+  function inMyList(id) { return myList().some(function (i) { return i.id === id; }); }
+  function toggleMyList(it) {
+    var now = myList(), has = now.some(function (i) { return i.id === it.id; });
+    var next = has ? now.filter(function (i) { return i.id !== it.id; }) : [{ id: it.id, type: it.type, title: it.title, year: it.year || 0, poster: it.poster || '' }].concat(now);
+    try { localStorage.setItem('mylist', JSON.stringify(next.slice(0, 200))); } catch (e) {}
+    return !has;
+  }
+  function because() {
+    var seen = cwLoad().slice(0, 4).map(function (o) { return [o.type || 'movie', o.id]; }).concat(myList().slice(0, 2).map(function (i) { return [i.type, i.id]; }));
+    for (var i = 0; i < seen.length; i++) {
+      if (!seen[i][1]) continue;
+      var d = detailsCached(seen[i][0], seen[i][1]);
+      if (!d) continue;
+      var its = (d.related || []).filter(function (x) { return x.poster; });
+      if (its.length >= 8) return { title: 'Porque viste ' + d.title, items: its, type: '', id: 'porque~' + d.id };
+    }
+    return null;
+  }
+
+  // ---------- textos de la ficha y la portada (CatalogUi) ----------
+  // Portada del Catálogo: «2026   ·   2 h 37 min   ·   [IMDb] 6.9»
+  function metaHtml(type, year, d) {
+    var parts = [], y = (d && d.year) || year;
+    if (y) parts.push(esc(y));
+    if (d) {
+      if (type === 'series') { var n = d.seasons.length; if (n > 0) parts.push(n === 1 ? '1 temporada' : n + ' temporadas'); }
+      else if (d.runtime) parts.push(runtime(d.runtime));
+      if (d.rating != null) parts.push(imdbHtml(d.rating));
+    }
+    return parts.join('<span class="sep">   ·   </span>');
+  }
+  function tagsText(type, d) { return [kind(type)].concat(d ? d.genres.slice(0, 3) : []).join('   •   '); }
+  // Ficha: año  [+13]  2 h 25 min  [IMDb] 8.0 (separados por un espacio largo)
+  function badgesHtml(d) {
+    var p = [];
+    if (d.year) p.push(esc(d.year));
+    if (d.age) p.push('<span class="ageBox">' + esc(d.age) + '</span>');
+    if (d.type === 'series') { var n = d.seasons.length; if (n > 0) p.push(n === 1 ? '1 temporada' : n + ' temporadas'); }
+    else if (d.runtime) p.push(runtime(d.runtime));
+    if (d.rating != null) p.push(imdbHtml(d.rating));
+    return p.join(' ');
+  }
+  function factsHtml(d) {
+    var s = esc(d.genres.slice(0, 3).join(' • '));
+    if (d.type === 'series' && d.studio[0]) s += (s ? ' • ' : '') + '<b>' + esc(d.studio[0]) + '</b>';
+    return s;
+  }
+  function ageText(a) { if (!a) return null; if (a === 'TE') return 'Apto para todo público'; var n = String(a).replace(/\D/g, ''); return n ? 'Para mayores de ' + n + ' años' : null; }
+  function date(iso) {
+    var m = /(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); if (!m) return null;
+    var meses = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    return parseInt(m[3], 10) + ' de ' + meses[parseInt(m[2], 10) - 1] + ' de ' + m[1];
+  }
+
+  // ---------- cortes de sinopsis (SentenceFit / PauseScreen.shorten) ----------
+  var ABBR = ['sr', 'sra', 'srta', 'sres', 'sras', 'dr', 'dra', 'dres', 'lic', 'ing', 'prof', 'profa', 'gral', 'cap', 'cnel', 'tte', 'sgto', 'sto', 'sta', 'st',
+    'mr', 'mrs', 'ms', 'jr', 'vs', 'nro', 'num', 'pag', 'aprox', 'av', 'avda', 'dpto', 'depto', 'uu', 'ee', 'fig', 'vol', 'cia', 'hnos', 'ud', 'uds', 'vd', 'vds', 'dna', 'mons', 'pbro'];
+  var WEAK_END = ['de', 'del', 'a', 'al', 'la', 'el', 'los', 'las', 'lo', 'un', 'una', 'unos', 'unas', 'en', 'por', 'con', 'sin', 'para', 'que', 'y', 'e', 'o', 'u', 'ni',
+    'se', 'su', 'sus', 'mi', 'tu', 'le', 'les', 'como', 'muy', 'más', 'entre', 'sobre', 'hacia', 'desde'];
+  function sentenceEnds(full) {
+    var re = /[.!?…](?=\s|$)/g, m, out = [];
+    while ((m = re.exec(full))) {
+      var i = m.index;
+      if (m[0] === '…' || (i > 0 && full[i - 1] === '.') || full[i + 1] === '.') continue;
+      var after = full.slice(i + 1).replace(/^\s+/, '');
+      if (after) { var c = after[0]; if (!(c !== c.toLowerCase() || /[0-9¿¡«"“'(—-]/.test(c))) continue; }
+      if (m[0] === '.') {
+        var w = /[A-Za-zÁÉÍÓÚÑáéíóúñÜü]*$/.exec(full.slice(0, i))[0];
+        if (ABBR.indexOf(norm(w)) >= 0) continue;
+        if (w.length === 1 && w !== w.toLowerCase()) continue;
+      }
+      out.push(i);
+    }
+    return out;
+  }
+  function cutSentence(full, visibleEnd) {
+    if (visibleEnd >= full.length) return null;
+    var last = sentenceEnds(full).filter(function (i) { return i < visibleEnd; }).pop();
+    return last != null && last + 1 >= 25 ? full.slice(0, last + 1) : null;
+  }
+  function shorten(s, visibleEnd) {
+    var re = /,|\s(?=(?:mientras|cuando|pero|aunque|porque|donde|hasta|tras|para|con|y|e|o)\s)/gi, m, cuts = [];
+    while ((m = re.exec(s))) if (m.index >= 20 && m.index < visibleEnd) cuts.push(m.index);
+    for (var i = cuts.length - 1; i >= 0; i--) {
+      var head = s.slice(0, cuts[i]).replace(/[ ,;:]+$/, ''), last = head.slice(head.lastIndexOf(' ') + 1).toLowerCase();
+      if (WEAK_END.indexOf(last) < 0) return head + '.';
+    }
+    return null;
+  }
+  // Cuántas letras de [text] caben en [lines] líneas del elemento (medido de verdad, como el Layout de Android)
+  function visibleEnd(el, text, lines) {
+    var lh = parseFloat(getComputedStyle(el).lineHeight), max = lh * lines + 1;
+    el.textContent = text;
+    if (el.scrollHeight <= max) return text.length;
+    var lo = 0, hi = text.length;
+    while (lo < hi) { var mid = (lo + hi + 1) >> 1; el.textContent = text.slice(0, mid) + '…'; if (el.scrollHeight <= max) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
+
+  return {
+    isImdb: isImdb, backdropOf: backdropOf, logoOf: logoOf, sized: sized, posterOf: posterOf, norm: norm, kind: kind, runtime: runtime,
+    remaining: remaining, esc: esc, imdbHtml: imdbHtml, items: items, homeCached: homeCached, homeFresh: homeFresh, home: home, isMine: isMine,
+    detailsCached: detailsCached, getDetail: getDetail, fetchDetail: fetchDetail, prefetch: prefetch, backOf: backOf, card: card,
+    cwLoad: cwLoad, cwOf: cwOf, cwCards: cwCards, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
+    metaHtml: metaHtml, tagsText: tagsText, badgesHtml: badgesHtml, factsHtml: factsHtml, ageText: ageText, date: date,
+    cutSentence: cutSentence, shorten: shorten, visibleEnd: visibleEnd, getJson: getJson
+  };
+})();

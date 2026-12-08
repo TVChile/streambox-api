@@ -1,7 +1,7 @@
 // Menú lateral (como tv/TvSidebar.kt): Búsqueda, En vivo, Catálogo y Configuración, con los mismos íconos.
 // Cerrado mide 72 dp (solo íconos); al entrar con la izquierda se abre con los nombres y la píldora blanca en la
 // sección enfocada (sin animación de la píldora, pedido del usuario 04-12). La activa va en celeste #3AA9F2.
-// En esta primera versión de LG solo existe En vivo: las demás secciones avisan que vienen en la próxima.
+// La sección activa la marca app.js (setActive) al cambiar de sección.
 var Sidebar = (function () {
   var ICONS = {
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M10.5,4 a6.5,6.5 0 1,0 0.001,0 Z"/><path d="M15.4,15.4 L20,20"/></svg>',
@@ -46,5 +46,7 @@ var Sidebar = (function () {
     if (k === 'ok') { var it = ITEMS[focusIdx]; leave(); onAction && onAction(it.id); return 'leave'; }
   }
 
-  return { enter: enter, leave: leave, has: has, key: key, show: function (v) { bar.classList.toggle('hidden', !v); if (!v) leave(); }, onAction: function (f) { onAction = f; } };
+  function setActive(id) { active = id; ITEMS.forEach(function (it) { it.el.classList.toggle('active', it.id === id); }); }
+
+  return { enter: enter, leave: leave, has: has, key: key, setActive: setActive, show: function (v) { bar.classList.toggle('hidden', !v); if (!v) leave(); }, onAction: function (f) { onAction = f; } };
 })();

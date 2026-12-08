@@ -88,8 +88,53 @@
     </div>
   </div>
 
-  <!-- Menú lateral (igual que TvSidebar.kt), solo con la guía abierta -->
+  <!-- Catálogo (tv/TvActivity.kt): portada del título enfocado + filas -->
+  <div id="catalog" class="screen hidden">
+    <div id="catHero">
+      <img id="catBd1" class="catBd" alt=""><img id="catBd2" class="catBd" alt="">
+      <div id="catScrimL"></div><div id="catScrimB"></div>
+      <div id="catInfo"><img id="catLogo" class="hidden" alt=""><div id="catTitle"></div><div id="catMeta"></div><div id="catTags"></div><div id="catOverview"></div></div>
+    </div>
+    <div id="catRows"><div id="catRowsIn"></div></div>
+  </div>
+
+  <!-- Búsqueda (tv/SearchActivity.kt): teclado propio a la izquierda, categorías o resultados a la derecha -->
+  <div id="search" class="screen hidden">
+    <div id="sLeft">
+      <div id="sField"><span class="sFIcon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M10.5,4 a6.5,6.5 0 1,0 0.001,0 Z"/><path d="M15.4,15.4 L20,20"/></svg></span>
+        <div id="sQueryBox"><span id="sQuery" class="hint">Buscar película o serie</span><span id="sCaret" class="hidden"></span></div></div>
+      <div id="sKeys"></div>
+      <div id="sListTitle" class="hidden"></div>
+      <div id="sList"></div>
+    </div>
+    <div id="sRight">
+      <div id="sHint" class="hidden"></div><div id="sFix" class="hidden"></div>
+      <div id="sResultsBox"><div id="sResults"></div></div>
+    </div>
+  </div>
+
+  <!-- Menú lateral (igual que TvSidebar.kt): En vivo, solo con la guía abierta; Catálogo y Búsqueda, siempre -->
   <div id="sidebar" class="hidden"><div id="sideBg"></div><div id="sideItems"></div></div>
+
+  <!-- Ficha (tv/DetailActivity.kt): dos niveles, sin menú lateral -->
+  <div id="detail" class="screen hidden">
+    <img id="dBd" alt=""><div id="dScrimL"></div><div id="dScrimB"></div>
+    <div id="dDim"></div>
+    <div id="dPage1">
+      <div class="dSpacer"></div>
+      <img id="dLogo" alt=""><div id="dTitle" class="hidden"></div>
+      <div id="dMeta"></div><div id="dTags"></div><div id="dOverview"></div>
+      <div id="dResume" class="hidden"><div class="dResTrack"><div id="dResBar"></div></div><div id="dResText"></div></div>
+      <div id="dActions"></div>
+      <div class="dSpacer"></div>
+      <div id="dTabs"></div><div id="dTabsLine"></div>
+    </div>
+    <div id="dPage2">
+      <div id="dHead"><div id="dSection"></div><div id="dSeasonsBox"><div id="dSeasons"></div></div></div>
+      <div id="dStripBox"><div id="dStrip"></div></div>
+      <div id="dPanel" class="hidden"></div>
+    </div>
+  </div>
 
   <!-- Hora siempre visible, 12 horas, estilo «Cristal» (el de fábrica de LiveClock.kt) -->
   <div id="liveClock"></div>
@@ -107,7 +152,12 @@
 <script src="js/epg.js"></script>
 <script src="js/player.js"></script>
 <script src="js/sidebar.js"></script>
+<script src="js/app.js"></script>
+<script src="js/catalog-data.js"></script>
 <script src="js/live.js"></script>
+<script src="js/catalog.js"></script>
+<script src="js/search.js"></script>
+<script src="js/detail.js"></script>
 <script src="js/devmode.js"></script>
 </body>
 </html>

@@ -1,0 +1,402 @@
+// Ficha de la TV (como tv/DetailActivity.kt), con el mismo diseño, estilo Disney+ (1.9.213 → 1.9.226):
+// - Sin menú lateral, a pantalla completa (1.9.221). El fondo empieza al 28 % del ancho (a la izquierda, negro) y el
+//   degradado de la izquierda es una curva suave hasta el 95 % (SoftScrim, 1.9.226); abajo, otro degradado.
+// - Nivel 1 (portada): el bloque (logo → botones) centrado de arriba a abajo sobre las pestañas, a ~9,4 % del borde:
+//   logo, [año] [edad] [duración/temporadas] [IMDb], géneros (series: + canal en negrita), la sinopsis (2 o 3 líneas,
+//   cortada en un fin de frase, nunca «…»), lo que queda («1 h 33 min restantes»), los botones en MAYÚSCULAS (el enfocado
+//   blanco; sin foco en ellos, el principal) y abajo las pestañas EPISODIOS · SUGERENCIAS · DETALLES con una raya fina.
+//   Bajo las pestañas se asoma lo de la pestaña marcada.
+// - Nivel 2 (abajo u OK en una pestaña): la portada se va y quedan las temporadas y los episodios, las sugerencias o los
+//   detalles, centrados en el alto. Arriba o Atrás vuelven a la portada.
+// - Medidas de las fotos de Disney+ escaladas al alto (u = alto/600, «un 25 % más grande», disneySizes).
+// Consumo: la ficha (1 petición; 0 si ya estaba guardada); las sugerencias vienen dentro de la ficha (0).
+var Detail = (function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var root = $('detail'), page1 = $('dPage1'), page2 = $('dPage2'), actions = $('dActions'), strip = $('dStrip');
+  var d = null, level = 0, tab = 'EPISODES', tabs = [], season = null, cur = null, token = 0;
+  var zone = 'actions', aIdx = 0, tIdx = 0, cIdx = 0, sIdx = 0; // zona del foco: actions | tabs | chips | strip | panel
+  var H = 675, W = 1200, LEFT = 113;
+  function u(px) { return px * H / 600; }
+  function sp(px, min) { return Math.max(u(px), min); }
+  var TAB_LABEL = { EPISODES: 'EPISODIOS', MORE: 'SUGERENCIAS', DETAILS: 'DETALLES' };
+  var ICON = {
+    play: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M8,5v14l11,-7z"/></svg>',
+    trailer: '<svg viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M3.5,5h17a1.5,1.5 0,0 1,1.5 1.5v11a1.5,1.5 0,0 1,-1.5 1.5h-17a1.5,1.5 0,0 1,-1.5 -1.5v-11a1.5,1.5 0,0 1,1.5 -1.5z M3.4,6.6h1.2v2h-1.2z M3.4,9.6h1.2v2h-1.2z M3.4,12.4h1.2v2h-1.2z M3.4,15.4h1.2v2h-1.2z M19.4,6.6h1.2v2h-1.2z M19.4,9.6h1.2v2h-1.2z M19.4,12.4h1.2v2h-1.2z M19.4,15.4h1.2v2h-1.2z M10,8.4v7.2l5.8,-3.6z"/></svg>',
+    add: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M10.8,4h2.4v6.8H20v2.4h-6.8V20h-2.4v-6.8H4v-2.4h6.8z"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z"/></svg>'
+  };
+
+  // Degradado de la izquierda sin corte visible (SoftScrim: coseno, k = 1,3, 32 pasos)
+  (function softScrim() {
+    var stops = [];
+    for (var i = 0; i <= 32; i++) { var t = i / 32, a = 0.5 * (1 + Math.cos(Math.PI * Math.pow(t, 1.3))); stops.push('rgba(0,0,0,' + a.toFixed(4) + ') ' + (t * 100).toFixed(2) + '%'); }
+    $('dScrimL').style.background = 'linear-gradient(to right, ' + stops.join(', ') + ')';
+  })();
+
+  function measure() {
+    var st = document.getElementById('stage');
+    H = parseFloat(st.style.height) || 675; W = parseFloat(st.style.width) || 1200; LEFT = Math.round(W * 0.094);
+    var start = Math.round(W * 0.28);
+    $('dBd').style.left = start + 'px';
+    $('dBd').style.width = (W - start) + 'px';
+    // El degradado empieza 2 dp antes que la imagen: sin la raya fina del borde
+    $('dScrimL').style.left = (start - 2) + 'px'; $('dScrimL').style.width = Math.round(0.95 * W - start + 2) + 'px';
+  }
+
+  // ---------- abrir ----------
+  function open(type, id) {
+    var my = ++token;
+    d = null; level = 0; zone = 'actions'; aIdx = 0;
+    page1.style.visibility = 'hidden'; page2.style.visibility = 'hidden';
+    page1.style.transform = ''; page1.style.opacity = ''; $('dDim').style.opacity = '0';
+    $('dBd').classList.remove('on'); $('dBd').removeAttribute('src');
+    var c = Cat.detailsCached(type, id);
+    if (c) { d = c; bind(); }
+    Cat.getDetail(type, id).then(function (x) { if (my !== token) return; if (!d) { d = x; bind(); } }, function () {
+      if (my !== token || d) return;
+      App.toast('No se pudo abrir. Revisa tu internet.', 3500); App.back();
+    });
+  }
+
+  function bind() {
+    measure();
+    page1.style.visibility = '';
+    // Un solo fondo, ya el definitivo (BackPick.known); si falla, el de la ficha
+    var bd = $('dBd'), url = Cat.backOf(d);
+    bd.onload = function () { bd.classList.add('on'); };
+    bd.onerror = function () { var f = Cat.sized(d.backdrop || d.poster); if (f && bd.src !== f) bd.src = f; };
+    if (url) bd.src = url;
+    // El logo (el de la ficha, en latino, o el de Cinemeta); si hay logo, mientras llega no se muestra el nombre
+    var logo = $('dLogo'), title = $('dTitle'), urls = [d.logo, Cat.logoOf(d.id)].filter(Boolean);
+    title.textContent = d.title;
+    if (urls.length) { title.classList.add('hidden'); logo.classList.remove('hidden'); logo.style.visibility = 'hidden'; }
+    else { title.classList.remove('hidden'); logo.classList.add('hidden'); }
+    (function tryLogo(i) {
+      if (i >= urls.length) { title.classList.remove('hidden'); logo.classList.add('hidden'); return; }
+      logo.onload = function () { logo.style.visibility = ''; };
+      logo.onerror = function () { tryLogo(i + 1); };
+      logo.src = urls[i];
+    })(0);
+    $('dMeta').innerHTML = Cat.badgesHtml(d);
+    $('dTags').innerHTML = Cat.factsHtml(d);
+    sizes();
+    fitOverview(d.overview || '');
+    buildButtons();
+    buildTabs();
+    if (isSeries()) buildSeasons();
+    fillTab(tab);
+    showPage2();
+    paint();
+  }
+
+  function isSeries() { return d.type === 'series' && d.seasons.length > 0; }
+
+  // Medidas (disneySizes)
+  function sizes() {
+    page1.style.padding = u(24) + 'px 48px ' + (u(18) + u(24)) + 'px ' + LEFT + 'px';
+    var logo = $('dLogo'); logo.style.maxHeight = u(135) + 'px'; logo.style.maxWidth = u(300) + 'px';
+    $('dTitle').style.fontSize = sp(44, 22) + 'px';
+    var meta = $('dMeta'); meta.style.fontSize = sp(17, 13) + 'px'; meta.style.marginTop = u(22) + 'px';
+    var tags = $('dTags'); tags.style.fontSize = sp(15, 13) + 'px'; tags.style.marginTop = u(7) + 'px';
+    var ov = $('dOverview'); ov.style.fontSize = sp(19, 15) + 'px'; ov.style.width = Math.min(u(560), W * 0.5) + 'px'; ov.style.marginTop = u(20) + 'px';
+    $('dResume').style.marginTop = u(30) + 'px'; $('dResText').style.fontSize = sp(15, 13) + 'px';
+    $('dHead').style.paddingLeft = LEFT + 'px'; $('dPanel').style.paddingLeft = LEFT + 'px';
+  }
+
+  // Sinopsis (fitOverview, 1.9.219): entera en 2 → una frase entera en 2 → entera en 3 → una frase en 3 → un corte
+  // natural en 3; si nada, no se muestra (está entera en DETALLES). Nunca «…»
+  function fitOverview(full) {
+    var el = $('dOverview');
+    el.classList.toggle('hidden', !full);
+    if (!full) return;
+    var e2 = Cat.visibleEnd(el, full, 2), e3 = Cat.visibleEnd(el, full, 3);
+    var pick = null;
+    if (e2 >= full.length) pick = full;
+    else if (Cat.cutSentence(full, e2)) pick = Cat.cutSentence(full, e2);
+    else if (e3 >= full.length) pick = full;
+    else pick = Cat.cutSentence(full, e3) || Cat.shorten(full, e3);
+    if (!pick) { el.classList.add('hidden'); return; }
+    el.textContent = pick;
+  }
+
+  // ---------- botones ----------
+  var btns = [];
+  function buildButtons() {
+    btns = []; actions.innerHTML = '';
+    var cw = Cat.cwOf(d.id), pos = cw ? cw.pos || 0 : 0, dur = cw ? cw.dur || 0 : 0;
+    if (d.type === 'series') {
+      var first = d.seasons[0] && d.seasons[0].episodes[0];
+      if (cw) {
+        pill('Continuar T' + cw.season + ':E' + cw.episode, 'play', function () { play(cw.season, cw.episode, pos); });
+        pill('Reiniciar', null, function () { play(cw.season, cw.episode, 0); });
+      } else if (first) pill('Ver ahora', 'play', function () { play(first.season, first.episode, 0); });
+    } else {
+      if (cw) pill('Continuar', 'play', function () { play(0, 0, pos); });
+      pill(cw ? 'Reiniciar' : 'Ver ahora', cw ? null : 'play', function () { play(0, 0, 0); });
+    }
+    if (d.trailer) { var small = btns.length >= 2; pill(small ? '' : 'Tráiler', small ? 'trailer' : null, trailer, 'Tráiler'); }
+    pill('', Cat.inMyList(d.id) ? 'check' : 'add', function () {
+      var on = Cat.toggleMyList({ id: d.id, type: d.type, title: d.title, year: d.year, poster: d.poster });
+      var b = btns[btns.length - 1]; b.el.querySelector('.dIcon').innerHTML = on ? ICON.check : ICON.add;
+      App.toast(on ? 'Agregado a Mi lista' : 'Quitado de Mi lista');
+    }, 'Mi lista');
+    var on = !!(cw && dur > 0);
+    $('dResume').classList.toggle('hidden', !on);
+    if (on) {
+      $('dResBar').style.transform = 'scaleX(' + Math.max(0.03, Math.min(1, pos / dur)) + ')';
+      var rem = Cat.remaining(pos, dur); $('dResText').textContent = rem ? rem.replace(/^Quedan /, '') + ' restantes' : '';
+    }
+    actions.style.marginTop = u(on ? 26 : 22) + 'px';
+  }
+  function pill(text, icon, fn, desc) {
+    var el = document.createElement('div'), iconOnly = !text;
+    el.className = 'dBtn' + (iconOnly ? ' iconOnly' : '');
+    var h = u(47);
+    el.style.height = h + 'px'; el.style.marginRight = u(16) + 'px';
+    if (iconOnly) { el.style.width = h + 'px'; el.innerHTML = '<span class="dIcon" style="width:' + u(24) + 'px;height:' + u(24) + 'px">' + ICON[icon] + '</span>'; }
+    else {
+      el.style.padding = '0 ' + u(24) + 'px 0 ' + u(22) + 'px';
+      el.innerHTML = (icon ? '<span class="dIcon" style="width:' + u(31) + 'px;height:' + u(31) + 'px;margin-right:' + u(9) + 'px">' + ICON[icon] + '</span>' : '') +
+        '<span class="dLabel" style="font-size:' + sp(16.5, 14) + 'px">' + Cat.esc(text.toUpperCase()) + '</span>';
+    }
+    actions.appendChild(el);
+    btns.push({ el: el, fn: fn, iconOnly: iconOnly, desc: desc || text });
+  }
+
+  // Reproducir películas y series llega en la etapa 3 del paso a LG (el reproductor)
+  function play() { App.toast('Ver películas y series llega en la próxima versión para LG', 3000); }
+
+  // Tráiler: la app de YouTube de la TV (como abrir el enlace en Android)
+  function trailer() {
+    var m = /(?:v=|youtu\.be\/|embed\/)([\w-]{6,})/.exec(d.trailer || '');
+    if (typeof PalmServiceBridge === 'undefined' || !m) { App.toast('No hay una app para ver el tráiler.', 3000); return; }
+    try {
+      var b = new PalmServiceBridge();
+      b.onservicecallback = function (msg) { var r = {}; try { r = JSON.parse(msg); } catch (e) {} if (r.returnValue === false) App.toast('No hay una app para ver el tráiler.', 3000); };
+      b.call('luna://com.webos.applicationManager/launch', JSON.stringify({ id: 'youtube.leanback.v4', params: { contentTarget: 'https://www.youtube.com/tv?v=' + m[1] } }));
+      window.__trailerBridge = b;
+    } catch (e) { App.toast('No hay una app para ver el tráiler.', 3000); }
+  }
+
+  // ---------- pestañas ----------
+  function buildTabs() {
+    var box = $('dTabs'); box.innerHTML = ''; tabs = [];
+    (isSeries() ? ['EPISODES'] : []).concat(['MORE', 'DETAILS']).forEach(function (t) {
+      var el = document.createElement('div'); el.className = 'dTab'; el.textContent = TAB_LABEL[t];
+      el.style.fontSize = sp(15, 13) + 'px'; el.style.paddingBottom = u(16) + 'px'; el.style.marginRight = u(40) + 'px';
+      box.appendChild(el); tabs.push({ t: t, el: el });
+    });
+    tab = tabs[0].t;
+  }
+
+  // ---------- temporadas y episodios ----------
+  var chips = [];
+  function buildSeasons() {
+    var bar = $('dSeasons'); bar.innerHTML = ''; chips = [];
+    d.seasons.forEach(function (s) {
+      var el = document.createElement('div'); el.className = 'dChip'; el.textContent = 'Temporada ' + s.number;
+      bar.appendChild(el); chips.push({ s: s, el: el });
+    });
+    var cw = Cat.cwOf(d.id), at = cw && cw.season;
+    season = d.seasons.filter(function (s) { return s.number === at; })[0] || d.seasons[0];
+    cIdx = d.seasons.indexOf(season);
+  }
+
+  var items = [], itemKind = 'ep';
+  function showSeason(s, reposition) {
+    season = s; cIdx = d.seasons.indexOf(s);
+    chips.forEach(function (c) { c.el.classList.toggle('sel', c.s === s); });
+    $('dSection').textContent = d.seasons.length > 1 ? 'Episodios' : 'Episodios  ·  ' + s.episodes.length;
+    var cw = Cat.cwOf(d.id), cur0 = cw && cw.season === s.number ? cw.episode : -1;
+    var prog = cw && cw.season === s.number && cw.dur > 0 ? cw.pos / cw.dur : 0;
+    var fb = Cat.sized(d.backPick || Cat.backdropOf(d.id) || d.backdrop);
+    itemKind = 'ep'; items = [];
+    strip.innerHTML = '';
+    s.episodes.forEach(function (e) {
+      var el = document.createElement('div'); el.className = 'dEp';
+      el.innerHTML = '<div class="dEpFrame"><img alt=""><div class="dEpNum">' + e.episode + '</div>' +
+        (e.episode === cur0 ? '<div class="dEpTrack"><div class="dEpBar" style="transform:scaleX(' + Math.max(0.03, Math.min(1, prog)) + ')"></div></div>' : '') + '</div>' +
+        '<div class="dEpTitle">' + Cat.esc(e.title) + '</div><div class="dEpOv">' + (e.rating != null ? Cat.imdbHtml(e.rating) + '   ' : '') + Cat.esc(e.overview || '') + '</div>';
+      var img = el.querySelector('img');
+      img.onerror = function () { if (fb && img.src !== fb) img.src = fb; else img.style.visibility = 'hidden'; };
+      img.src = e.thumbnail || fb || '';
+      strip.appendChild(el); items.push({ el: el, e: e, current: e.episode === cur0 });
+    });
+    var at = cur0 > 0 ? s.episodes.map(function (e) { return e.episode; }).indexOf(cur0) : 0;
+    if (reposition) sIdx = Math.max(0, at);
+    else sIdx = Math.min(sIdx, items.length - 1);
+    placeStrip(true);
+  }
+
+  function showMore() {
+    $('dSection').textContent = 'También te puede gustar';
+    itemKind = 'card'; items = []; strip.innerHTML = '';
+    (d.related || []).slice(0, 18).forEach(function (it) {
+      var c = Cat.card(it), el = document.createElement('div'); el.className = 'dCard';
+      el.innerHTML = '<div class="cpName">' + Cat.esc(c.title) + '</div><img alt="">';
+      var img = el.querySelector('img');
+      img.onerror = function () { if (c.alt && img.src !== c.alt) img.src = c.alt; else img.style.visibility = 'hidden'; };
+      img.src = c.image || c.alt || '';
+      strip.appendChild(el); items.push({ el: el, c: c });
+    });
+    sIdx = 0;
+    $('dStripBox').classList.toggle('hidden', !items.length);
+    placeStrip(true);
+  }
+
+  function buildPanel() {
+    var p = $('dPanel'), left = '', rowsH = '';
+    left += '<div class="dpTitle">' + Cat.esc(d.title) + '</div>';
+    if (d.overview) left += '<div class="dpOv">' + Cat.esc(d.overview) + '</div>';
+    if (d.age) left += '<div class="dpAge"><span class="ageFill">' + Cat.esc(d.age) + '</span>  ' + Cat.esc(Cat.ageText(d.age) || '') + '</div>';
+    var series = d.type === 'series', who = series ? d.creators : d.directors, rows = [];
+    if (who.length) rows.push([series ? 'Creación' : 'Dirección', who.slice(0, 3).join(', ')]);
+    if (d.cast.length) rows.push(['Reparto', d.cast.slice(0, 4).join(', ')]);
+    if (d.studio.length) rows.push([series ? 'Canal' : 'Estudio', d.studio.join(', ')]);
+    if (Cat.date(d.released)) rows.push(['Estreno', Cat.date(d.released)]);
+    if (series) { var n = d.seasons.length; if (n > 0) rows.push(['Temporadas', String(n) + (d.episodes ? ' · ' + d.episodes + ' episodios' : '')]); }
+    else if (d.runtime) rows.push(['Duración', Cat.runtime(d.runtime)]);
+    if (d.status) rows.push(['Estado', d.status]);
+    if (d.countries.length) rows.push(['País', d.countries.join(', ')]);
+    if (d.language) rows.push(['Idioma original', d.language + (d.originalTitle && d.originalTitle !== d.title ? ' · ' + d.originalTitle : '')]);
+    rows.push(['Audio', 'Español (Latinoamérica)']);
+    rows.forEach(function (r) { rowsH += '<div class="dpRow"><div class="dpK">' + Cat.esc(r[0]) + '</div><div class="dpV">' + Cat.esc(r[1]) + '</div></div>'; });
+    p.innerHTML = '<div class="dpLeft">' + left + '</div><div class="dpGrid">' + rowsH + '</div>';
+  }
+
+  // Pone en el nivel 2 lo de la pestaña (en la portada se asoma abajo)
+  function fillTab(t) {
+    tab = t;
+    var seasons = $('dSeasonsBox'), panel = $('dPanel'), sb = $('dStripBox');
+    if (t === 'EPISODES') {
+      seasons.style.visibility = d.seasons.length > 1 ? '' : 'hidden'; sb.classList.remove('hidden'); panel.classList.add('hidden');
+      showSeason(season, true);
+    } else if (t === 'MORE') {
+      seasons.style.visibility = 'hidden'; panel.classList.add('hidden'); sb.classList.remove('hidden');
+      showMore();
+    } else {
+      $('dSection').textContent = 'Detalles'; seasons.style.visibility = 'hidden'; sb.classList.add('hidden');
+      buildPanel(); panel.classList.remove('hidden');
+    }
+  }
+
+  // La tarjeta enfocada queda al comienzo (donde empieza la línea), sin pasar del final
+  function placeStrip(instant) {
+    var gap = itemKind === 'ep' ? 34 : 24, w = itemKind === 'ep' ? 400 : 184, x = sIdx * (w + gap);
+    var total = items.length * (w + gap) - gap, view = W - LEFT - 48;
+    x = Math.max(0, Math.min(x, total - view));
+    strip.classList.toggle('instant', !!instant);
+    strip.style.transform = 'translateX(' + (LEFT - x) + 'px)';
+  }
+
+  // ---------- niveles ----------
+  function peekY() {
+    var head = 44, first = tab === 'DETAILS' ? head + 14 : head + 30;
+    return H - u(18) - first;
+  }
+  function showPage2() {
+    page2.style.visibility = '';
+    page2.classList.add('instant');
+    page2.style.transform = 'translateY(' + peekY() + 'px)';
+    $('dHead').style.opacity = '0';
+    page2.classList.add('peek');
+  }
+  function go(to) {
+    level = to;
+    page1.classList.remove('instant'); page2.classList.remove('instant');
+    page1.style.transform = to === 1 ? 'translateY(' + (-H * 0.22) + 'px)' : 'translateY(0)';
+    page1.style.opacity = to === 1 ? '0' : '1';
+    $('dDim').style.opacity = to === 1 ? '0.78' : '0';
+    page2.classList.toggle('peek', to === 0);
+    $('dHead').style.opacity = to === 1 ? '1' : '0';
+    var h = page2.scrollHeight;
+    page2.style.transform = 'translateY(' + (to === 1 ? Math.max(24, (H - h) / 2) : peekY()) + 'px)';
+    if (to === 1) { zone = tab === 'DETAILS' ? 'panel' : 'strip'; }
+    else { zone = 'tabs'; }
+    paint();
+  }
+  function openTab(t) { fillTab(t); go(1); }
+
+  // ---------- foco ----------
+  function paint() {
+    btns.forEach(function (b, i) {
+      var white = zone === 'actions' ? i === aIdx : i === 0;
+      b.el.classList.toggle('white', white);
+    });
+    tabs.forEach(function (o, i) {
+      var focusedTab = zone === 'tabs';
+      var on = focusedTab ? i === tIdx : o.t === tab;
+      o.el.classList.toggle('on', on);
+      o.el.classList.toggle('line', on && (focusedTab || level !== 0));
+    });
+    chips.forEach(function (c, i) { c.el.classList.toggle('focus', zone === 'chips' && i === cIdx); });
+    items.forEach(function (it, i) { it.el.classList.toggle('focus', zone === 'strip' && i === sIdx); });
+    $('dPanel').classList.toggle('focus', zone === 'panel');
+  }
+
+  function key(e) {
+    var k = keyName(e);
+    if (!d) { if (k === 'back') App.back(); return true; }
+    if (k === 'back') { if (level === 1) go(0); else App.back(); return true; }
+    if (zone === 'actions') {
+      if (k === 'left') { if (aIdx > 0) aIdx--; }
+      else if (k === 'right') { if (aIdx < btns.length - 1) aIdx++; }
+      else if (k === 'down') { zone = 'tabs'; tIdx = Math.max(0, tabs.map(function (o) { return o.t; }).indexOf(tab)); }
+      else if (k === 'ok') { btns[aIdx] && btns[aIdx].fn(); }
+      else if (k !== 'up') return false;
+    } else if (zone === 'tabs') {
+      if (k === 'left') { if (tIdx > 0) tIdx--; }
+      else if (k === 'right') { if (tIdx < tabs.length - 1) tIdx++; }
+      else if (k === 'up') { zone = 'actions'; aIdx = 0; }
+      else if (k === 'down' || k === 'ok') { openTab(tabs[tIdx].t); return true; }
+      else return false;
+    } else if (zone === 'chips') {
+      if (k === 'left') { if (cIdx > 0) { cIdx--; showSeason(chips[cIdx].s, true); } }
+      else if (k === 'right') { if (cIdx < chips.length - 1) { cIdx++; showSeason(chips[cIdx].s, true); } }
+      else if (k === 'down') zone = 'strip';
+      else if (k === 'up') { go(0); return true; }
+      else if (k !== 'ok') return false;
+    } else if (zone === 'strip') {
+      if (k === 'left') { if (sIdx > 0) { sIdx--; placeStrip(); } }
+      else if (k === 'right') { if (sIdx < items.length - 1) { sIdx++; placeStrip(); } }
+      else if (k === 'up') {
+        if (tab === 'EPISODES' && chips.length > 1) { zone = 'chips'; cIdx = d.seasons.indexOf(season); }
+        else { go(0); return true; }
+      } else if (k === 'ok') {
+        var it = items[sIdx]; if (!it) return true;
+        if (itemKind === 'ep') play(it.e.season, it.e.episode, it.current ? (Cat.cwOf(d.id) || {}).pos || 0 : 0);
+        else App.go('detail', { type: it.c.type, id: it.c.id });
+      } else if (k !== 'down') return false;
+    } else if (zone === 'panel') {
+      if (k === 'up') { go(0); return true; }
+      if (k !== 'down') return false;
+    }
+    paint();
+    return true;
+  }
+
+  // ---------- sección ----------
+  var history = [];
+  App.register('detail', {
+    enter: function (opts, from) {
+      if (from === 'detail' && cur) history.push(cur);
+      cur = { type: opts.type, id: opts.id };
+      root.classList.remove('hidden');
+      Sidebar.show(false);
+      measure();
+      open(opts.type, opts.id);
+    },
+    leave: function (to) {
+      if (to === 'detail') return; // otra ficha encima, o se vuelve a la anterior (resume)
+      history = []; cur = null;
+      root.classList.add('hidden'); token++;
+    },
+    resume: function () {
+      // Volver de una sugerencia a la ficha anterior
+      cur = history.pop();
+      if (cur) { root.classList.remove('hidden'); open(cur.type, cur.id); }
+    },
+    key: key
+  });
+  return {};
+})();
