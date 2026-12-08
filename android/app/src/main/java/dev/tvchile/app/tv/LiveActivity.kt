@@ -1055,6 +1055,9 @@ class LiveActivity : FragmentActivity() {
     }
     /** El servidor rechazó la conexión, la cortó, no respondió o dijo 403/429/503 (no «no existe»). */
     private fun refused(e: PlaybackException): Boolean {
+        // 1.9.406: un certificado que el equipo no reconoce no es «servidor ocupado» (era la raíz nueva de Sectigo de GTD:
+        // ver ExtraTrust); no se aprende como servidor de una transmisión
+        if (generateSequence(e as Throwable) { it.cause }.take(8).any { it is java.security.cert.CertPathValidatorException }) return false
         if (e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
             e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) return true
         var t: Throwable? = e.cause; var n = 0
@@ -1567,6 +1570,7 @@ class LiveActivity : FragmentActivity() {
             .put("abiertoMs", if (armedFirst > 0) now - armedFirst else -1).put("armados", arms).put("sinContar", offTicks)
         if (startCalls.isNotEmpty()) ev.put("llamadas", startCalls.joinToString(" | ").take(1200))
         m.p.playerError?.let { ev.put("errorRepro", it.errorCodeName) }
+        dev.tvchile.app.ExtraTrust.note().takeIf { it.isNotEmpty() }?.let { ev.put("cert", it.take(800)) } // 1.9.405
         return ev
     }
 

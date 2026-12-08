@@ -36,6 +36,8 @@ object TimingReport {
         // 22-11: qué ciudad de Cloudflare atendió a la API y a la web (cabecera cf-ray, Api.noteColo): ¿Santiago u otra?
         ev.put("colo", dev.tvchile.app.tv.Api.apiColo).put("coloWeb", dev.tvchile.app.tv.Api.webColo)
             .put("h3", dev.tvchile.app.tv.ApiNet.used) // HTTP/3 para la API (modo prueba)
+        // 1.9.406: conexiones seguras salvadas con la raíz nueva de Sectigo (GTD) o rechazadas de verdad (ExtraTrust)
+        if (!ev.has("cert")) ExtraTrust.note().takeIf { it.isNotEmpty() }?.let { ev.put("cert", it.take(300)) }
         queue.add(ev)
         while (queue.size > MAX_QUEUE) queue.removeAt(0)
         if (queue.size >= BATCH || System.currentTimeMillis() - lastSent >= MIN_GAP_MS) flush(ctx)

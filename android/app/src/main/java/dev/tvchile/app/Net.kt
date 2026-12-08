@@ -144,7 +144,11 @@ object Net {
             // cada apertura segura cuesta 1–3 viajes de ida y vuelta; con servidores lejanos, 0,3–1 s)
             .connectionPool(okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
             .connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true).build()
+            .retryOnConnectionFailure(true)
+            // 1.9.406: la raíz nueva de Sectigo que Android 13 y las TV box no traen (GTD: ver ExtraTrust). Solo entra si
+            // Android rechaza el certificado; si algo falla al armarla, queda la conexión segura de siempre
+            .apply { ExtraTrust.socketFactory()?.let { (f, tm) -> sslSocketFactory(f, tm) } }
+            .build()
     }
 
     // 08-12 (causa de fondo de «el canal se queda cargando y al cambiar y volver parte al instante»): con HTTP/2 OkHttp
