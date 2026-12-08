@@ -8,7 +8,7 @@ import os, re, subprocess, sys, tempfile
 import numpy as np
 from PIL import Image
 
-UP = 8  # cuánto se agranda antes de calcar
+UP = int(os.environ.get('WL_UP', '8'))  # cuánto se agranda antes de calcar (2 si ya viene grande: logo oficial)
 SMOOTH = float(os.environ.get('WL_SMOOTH', '0.7'))  # desenfoque, en píxeles del PNG original
 
 

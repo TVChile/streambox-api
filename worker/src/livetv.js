@@ -17,7 +17,7 @@ let memo = { at: 0, rows: null };
 
 async function channels(c, fresh = false) {
   if (!fresh && memo.rows && Date.now() - memo.at < MEMO_MS) return memo.rows;
-  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, wsvg_ver, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups, hidden FROM live_channels ORDER BY pos, id').all();
+  const { results } = await c.db.prepare('SELECT id, name, category, url, logo, logo_ver, tvg_id, image_ver, wlogo_ver, wsvg_ver, wsvg_src, description, resolved_url, resolved_at, drm, logo_flat, wlogo_scale, headers, volume, backups, hidden FROM live_channels ORDER BY pos, id').all();
   memo = { at: Date.now(), rows: results };
   return results;
 }
@@ -80,7 +80,7 @@ const imagePath = (r) => (r.image_ver ? `/v1/live/img/${r.id}?v=${r.image_ver}` 
 // Lo mismo para el logo blanco del canal (PNG)
 const wlogoPath = (r) => (r.wlogo_ver ? `/v1/live/wlogo/${r.id}?v=${r.wlogo_ver}` : null);
 // Y su vector (SVG), solo si salió de ESE PNG (misma versión)
-const wsvgPath = (r) => (r.wlogo_ver && r.wsvg_ver === r.wlogo_ver ? `/v1/live/wsvg/${r.id}?v=${r.wlogo_ver}` : null);
+const wsvgPath = (r) => (r.wlogo_ver && r.wsvg_ver && r.wsvg_src === r.wlogo_ver ? `/v1/live/wsvg/${r.id}?v=${r.wsvg_ver}` : null);
 // Logo SUBIDO del canal (09-11): le gana al logo por dirección. En /v1/live va como dirección COMPLETA (con la clave
 // pública de la web, la misma de config.js), así la app lo carga como cualquier logo por dirección, sin versión nueva
 const logoPath = (r) => (r.logo_ver ? `/v1/live/logo/${r.id}?v=${r.logo_ver}` : null);
@@ -554,7 +554,7 @@ const actions = {
     const now = Date.now();
     await c.db.batch([
       c.db.prepare('INSERT OR REPLACE INTO live_wlogos (id, type, data, updated) VALUES (?, ?, ?, ?)').bind(id, 'image/png', m[1], now),
-      c.db.prepare('UPDATE live_channels SET wlogo_ver = ?, wsvg_ver = ? WHERE id = ?').bind(now, svg ? now : null, id),
+      c.db.prepare('UPDATE live_channels SET wlogo_ver = ?, wsvg_ver = ?, wsvg_src = ? WHERE id = ?').bind(now, svg ? now : null, svg ? now : null, id),
       ...(svg ? [c.db.prepare('INSERT OR REPLACE INTO live_wsvgs (id, type, data, updated) VALUES (?, ?, ?, ?)').bind(id, 'image/svg+xml', svg, now)] : []),
     ]);
     imgMemo.delete(`wlogo:${id}`); imgMemo.delete(`wsvg:${id}`);
@@ -571,13 +571,15 @@ const actions = {
     const row = (await channels(c, true)).find((r) => r.id === id);
     if (!row) throw new Error('Ese canal ya no existe');
     if (!ver || row.wlogo_ver !== ver) throw new Error('El logo blanco cambió: hay que calcar el nuevo');
+    // Versión propia del SVG (07-12): si se cambia (p. ej. por el oficial) los equipos lo vuelven a bajar
+    const now = Math.max(Date.now(), (row.wsvg_ver || 0) + 1);
     await c.db.batch([
-      c.db.prepare('INSERT OR REPLACE INTO live_wsvgs (id, type, data, updated) VALUES (?, ?, ?, ?)').bind(id, 'image/svg+xml', svg, ver),
-      c.db.prepare('UPDATE live_channels SET wsvg_ver = ? WHERE id = ?').bind(ver, id),
+      c.db.prepare('INSERT OR REPLACE INTO live_wsvgs (id, type, data, updated) VALUES (?, ?, ?, ?)').bind(id, 'image/svg+xml', svg, now),
+      c.db.prepare('UPDATE live_channels SET wsvg_ver = ?, wsvg_src = ? WHERE id = ?').bind(now, ver, id),
     ]);
     imgMemo.delete(`wsvg:${id}`);
     memo.at = 0;
-    return { ok: true, whiteLogoSvg: `/v1/live/wsvg/${id}?v=${ver}` };
+    return { ok: true, whiteLogoSvg: `/v1/live/wsvg/${id}?v=${now}` };
   },
 
   async removeWhiteLogo(c, body) {
@@ -585,7 +587,7 @@ const actions = {
     await c.db.batch([
       c.db.prepare('DELETE FROM live_wlogos WHERE id = ?').bind(id),
       c.db.prepare('DELETE FROM live_wsvgs WHERE id = ?').bind(id),
-      c.db.prepare('UPDATE live_channels SET wlogo_ver = NULL, wsvg_ver = NULL WHERE id = ?').bind(id),
+      c.db.prepare('UPDATE live_channels SET wlogo_ver = NULL, wsvg_ver = NULL, wsvg_src = NULL WHERE id = ?').bind(id),
     ]);
     imgMemo.delete(`wlogo:${id}`); imgMemo.delete(`wsvg:${id}`);
     memo.at = 0;
