@@ -30,14 +30,16 @@ class LiveErrorPolicy : DefaultLoadErrorHandlingPolicy() {
             // video con 404/403 al partir casi siempre es pasajero (la lista anuncia un trozo que el servidor cercano
             // todavía no tiene): se reintenta cada 0,5 s. La lista principal con 4xx o un servidor que no existe siguen
             // sin reintento aquí (la pantalla lo reabre una vez antes de avisar)
-            if (info.mediaLoadData.dataType == C.DATA_TYPE_MEDIA && e !is java.net.UnknownHostException) return 500L
+            // 08-12 (2.ª vuelta, ESPN Premium de Claro): con 3 reintentos de 0,5 s no alcanzaba; ahora 5 de 1 s (el
+            // servidor cercano suele tener el trozo a los pocos segundos)
+            if (info.mediaLoadData.dataType == C.DATA_TYPE_MEDIA && e !is java.net.UnknownHostException) return 1000L
             return C.TIME_UNSET
         }
         return super.getRetryDelayMsFor(info)
     }
 
     override fun getMinimumLoadableRetryCount(dataType: Int): Int =
-        if (startup) (if (dataType == C.DATA_TYPE_MEDIA) 3 else 1) else super.getMinimumLoadableRetryCount(dataType)
+        if (startup) (if (dataType == C.DATA_TYPE_MEDIA) 5 else 1) else super.getMinimumLoadableRetryCount(dataType)
 
     companion object {
         // Errores que no se arreglan reintentando al momento: el servidor dice que no (4xx) o no existe
