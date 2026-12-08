@@ -1,0 +1,111 @@
+// Arranque más rápido de películas y series (LG 1.5.0, 08-12), como Prep.kt de la app de Android:
+// 1) PREPARADO AL ABRIR LA FICHA (1.9.175): se pide de fondo el play del botón principal (Continuar o el comienzo) y
+//    se sacan todas sus opciones A LA VEZ (lo mismo que hace el reproductor), y de la mejor se lee ya la lista
+//    principal. Al tocar Reproducir, el reproductor parte con eso sin esperar a la API ni a las fuentes. Vale 10 min;
+//    solo la ficha más nueva (lo de una ficha anterior se tira). En la LG nunca hay Nuve+ (no la sabe abrir).
+// 2) ÚLTIMO ENLACE BUENO (1.9.189): el enlace que se vio bien se guarda 3 h por título/episodio; salir y volver a entrar
+//    parte al instante con él (si es una lista HLS se comprueba con 1 pedido chico, que además deja la lista lista).
+//    Si falla, se olvida y se pregunta a la API como siempre. REGLA 5: en un título de Mi fuente no se usa lo guardado
+//    de otra fuente.
+// Consumo (REGLA 1): 1 play a la API por ficha abierta (como mucho 1 por título cada 10 min; el mismo que se haría al
+// tocar Reproducir, antes) + a las fuentes, lo mismo que al reproducir. Al volver a ver algo en 3 h, 0 a la API.
+var Prep = (function () {
+  var PREP_MS = 10 * 60000, GOOD_MS = 3 * 3600000, GOOD_MAX = 30;
+  var ready = null; // { key, at, total, tried, opts, unsure }
+
+  function itemKey(d, s, e) { return d.type + ':' + d.id + (d.type === 'series' && s ? ':' + s + ':' + e : ''); }
+  function playPath(d) { return '/v1/' + (d.type === 'series' ? 'series' : 'movies') + '/' + d.id; }
+  function epPath(d, s, e) { return d.type === 'series' && s ? '/' + s + '/' + e : ''; }
+  function query(attempt) {
+    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=1' +
+      (window.Settings && Settings.vrFirst() ? '&vrfirst=1' : '');
+  }
+  function isHls(l) { return /mpegurl/i.test(l.contentType || '') || /\.m3u8(\?|$)/i.test(l.url || '') || !!l.master; }
+
+  // Una vuelta del play: { total, tried, opts: [{a, o, p}], unsure }. Las opciones ya empiezan a sacarse
+  function round(d, s, e, attempt, into) {
+    var st = into || { total: 0, tried: {}, opts: [], unsure: false };
+    return Api.get(Api.url(playPath(d) + '/play' + epPath(d, s, e) + query(attempt)), 30000).then(function (t) {
+      var r = JSON.parse(t);
+      if (r.subtitles && r.subtitles.length && !st.subs) st.subs = r.subtitles; // los del título (addons), para el panel
+      st.total = Math.max(st.total, (r.attempt != null ? r.attempt : attempt) + (r.remaining || 0) + 1);
+      [r].concat(r.race || []).forEach(function (o) {
+        var a = o.attempt != null ? o.attempt : attempt; if (st.tried[a]) return; st.tried[a] = 1;
+        if (Src.supported(o)) {
+          var x = { a: a, o: o, p: null };
+          x.p = Src.resolve(o).then(function (v) { return v; }, function (err) { x.err = err; return null; });
+          st.opts.push(x);
+        } else st.unsure = true; // Nuve+, torrents, Telegram: la LG no los abre (no se sabe si lo tiene)
+      });
+      st.opts.sort(function (x, y) { return x.a - y.a; });
+      return st;
+    });
+  }
+
+  // De la mejor que salga, la lista principal ya leída (un viaje menos al tocar Reproducir)
+  function warmMaster(st) {
+    var i = 0;
+    (function next() {
+      var x = st.opts[i++]; if (!x) return;
+      x.p.then(function (v) {
+        if (!v) return next();
+        if (isHls(v) && !v.master && Local.available()) {
+          Local.text(v.url, v.headers || {}, { timeout: 10000 }).then(function (r) {
+            if (r.status === 200 && r.text.indexOf('#EXTM3U') === 0) { v.master = r.text; v.masterUrl = r.url; }
+          }, function () {});
+        }
+      });
+    })();
+  }
+
+  // Al abrir la ficha: lo que hará el botón principal
+  function prepare(d, s, e) {
+    if (!d || !Local.available()) return;
+    var key = itemKey(d, s, e);
+    if (ready && ready.key === key && Date.now() - ready.at < PREP_MS) return;
+    if (good(d, s, e)) return; // ya hay un enlace bueno guardado: no hace falta
+    var me = ready = { key: key, at: Date.now(), total: 0, tried: {}, opts: [], unsure: false, pending: true };
+    me.promise = round(d, s, e, 0, me).then(function () { me.pending = false; if (ready === me) warmMaster(me); return me; },
+      function () { me.pending = false; me.failed = true; if (ready === me) ready = null; return me; });
+  }
+  // Lo preparado para este título/episodio (una sola vez: al usarlo se suelta). Si sigue pidiéndose, el reproductor
+  // espera esa misma respuesta (`promise`) en vez de pedir otra
+  function take(d, s, e) {
+    var key = itemKey(d, s, e), r = ready;
+    if (!r || r.key !== key || Date.now() - r.at > PREP_MS) return null;
+    ready = null;
+    return r;
+  }
+
+  // ---------- último enlace bueno ----------
+  function goods() { try { return JSON.parse(localStorage.getItem('lastgood') || '{}'); } catch (e) { return {}; } }
+  function good(d, s, e) {
+    var g = goods()[itemKey(d, s, e)];
+    if (!g || Date.now() - g.at > GOOD_MS) return null;
+    if (window.Cat && Cat.isMine(d.type, d.id) && g.sourceId !== 'mifuente') return null; // REGLA 5
+    return g;
+  }
+  function remember(d, s, e, l) {
+    if (!l || !l.url) return;
+    var all = goods(), key = itemKey(d, s, e);
+    all[key] = { url: l.url, headers: l.headers || null, latino: l.latino || null, contentType: l.contentType || null,
+      sourceId: l.sourceId || null, source: l.source || null, subsExtra: l.subsExtra || null, at: Date.now() };
+    var keys = Object.keys(all).sort(function (a, b) { return all[b].at - all[a].at; });
+    keys.slice(GOOD_MAX).forEach(function (k) { delete all[k]; });
+    try { localStorage.setItem('lastgood', JSON.stringify(all)); } catch (x) {}
+  }
+  function forget(d, s, e) {
+    var all = goods(), key = itemKey(d, s, e); if (!all[key]) return;
+    delete all[key]; try { localStorage.setItem('lastgood', JSON.stringify(all)); } catch (x) {}
+  }
+  // Comprobar el guardado antes de usarlo: una lista HLS con 1 pedido (y queda leída); un archivo, tal cual
+  function check(g) {
+    if (!isHls(g)) return Promise.resolve(g);
+    return Local.text(g.url, g.headers || {}, { timeout: 5000 }).then(function (r) {
+      if (r.status !== 200 || r.text.indexOf('#EXTM3U') !== 0) return null;
+      var l = {}; for (var k in g) l[k] = g[k]; l.master = r.text; l.masterUrl = r.url; return l;
+    }, function () { return null; });
+  }
+
+  return { round: round, prepare: prepare, take: take, good: good, remember: remember, forget: forget, check: check, itemKey: itemKey };
+})();
