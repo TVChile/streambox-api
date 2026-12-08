@@ -222,7 +222,7 @@ object LiveRewind {
         }
     }
 
-    private class ListSource(private val f: DataSource.Factory, private val c: SimpleCache) : DataSource {
+    private class ListSource(private val f: DataSource.Factory, private val c: SimpleCache, private val direct: () -> Boolean) : DataSource {
         private val up: DataSource = f.createDataSource()
         private var mem: ByteArray? = null
         private var pos = 0
@@ -230,7 +230,8 @@ object LiveRewind {
         override fun addTransferListener(l: TransferListener) = up.addTransferListener(l)
         override fun open(spec: DataSpec): Long {
             uri = spec.uri
-            if (spec.position != 0L) { mem = null; return up.open(spec) }
+            // Al partir (08-12), la lista pasa tal cual, sin mirar el disco (como en el celular)
+            if (spec.position != 0L || direct()) { mem = null; return up.open(spec) }
             up.open(spec)
             val out = ByteArrayOutputStream()
             val buf = ByteArray(16 * 1024)
@@ -260,13 +261,20 @@ object LiveRewind {
     }
 
     /** Para HLS: las listas pasan por ListSource; los trozos, claves e inicios quedan en el disco al bajarse. */
-    fun hlsFactory(ctx: Context, up: DataSource.Factory): HlsMediaSource.Factory? {
+    // 08-12 (el usuario: «en celular no pasa»; en la TV los canales se quedaban cargando y al cambiar y volver partían):
+    // el disco de retroceder es lo que tiene la TV y no el celular. Todo pasa por una sola caché (SimpleCache) con un
+    // candado único y su base de datos, que en una TV lenta, llena y con varios reproductores escribiendo a la vez
+    // (el canal, el estacionado y la reserva) podía dejar esperando al canal que parte. Mientras el canal todavía no se
+    // ve ([direct]), sus listas y trozos van directo, como en el celular; ya visto, se guardan como siempre (se puede
+    // retroceder desde ese momento: unos segundos menos que antes)
+    fun hlsFactory(ctx: Context, up: DataSource.Factory, direct: () -> Boolean = { false }): HlsMediaSource.Factory? {
         val c = cache(ctx) ?: return null
         return HlsMediaSource.Factory { type ->
             when (type) {
-                C.DATA_TYPE_MANIFEST -> ListSource(up, c)
+                C.DATA_TYPE_MANIFEST -> ListSource(up, c, direct)
                 C.DATA_TYPE_MEDIA, C.DATA_TYPE_MEDIA_INITIALIZATION, C.DATA_TYPE_DRM ->
-                    CacheDataSource(c, up.createDataSource(), CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                    if (direct()) up.createDataSource()
+                    else CacheDataSource(c, up.createDataSource(), CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 else -> up.createDataSource()
             }
         }

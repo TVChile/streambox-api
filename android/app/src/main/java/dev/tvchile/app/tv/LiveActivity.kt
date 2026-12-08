@@ -816,7 +816,7 @@ class LiveActivity : FragmentActivity() {
             // Retroceder lo ya visto en cualquier canal HLS (1.9.305): los HLS van por LiveRewind (lista con lo ya visto delante y
             // trozos guardados en el disco); lo demás como siempre
             .setMediaSourceFactory(SimMaster.wrap(LiveMaster.wrap(http)).let { up ->
-                LiveRewind.SourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(up), LiveRewind.hlsFactory(this, up))
+                LiveRewind.SourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(up), LiveRewind.hlsFactory(this, up) { policy.startup })
                     .setLoadErrorHandlingPolicy(policy).setDrmSessionManagerProvider(LiveDrm.provider(http))
             })
             .setLoadControl(gate)
@@ -1440,6 +1440,9 @@ class LiveActivity : FragmentActivity() {
         // Reporte: en qué estado estaba (para encontrar la causa real)
         playing?.let { reportStart(it, m, if (quiet) "rescate: sin video (${since} ms abierto)" else if (firm) "rescate: sin imagen en ${since} ms" else "rescate: suena sin imagen") }
         ui.removeCallbacks(this); startWatchOn = false
+        // Lo que solo tiene la TV (el celular no) se suelta: el canal anterior estacionado, la reserva y la precarga
+        // liviana; el canal que parte queda solo con la red y el equipo (08-12: «en celular no pasa»)
+        dropPrev(); dropStandby(); ui.removeCallbacks(zapPreRun); LivePreheat.stop()
         // 08-12 (el usuario: «al abrir un canal se queda en loading y al salir y volver carga altiro»): al volver, el canal
         // se abría en OTRO reproductor y con conexiones nuevas. El rescate hace eso mismo: suelta este reproductor, arma
         // uno nuevo y suelta las conexiones guardadas sin uso (fuera del hilo de la pantalla). Sin pantalla de carga nueva

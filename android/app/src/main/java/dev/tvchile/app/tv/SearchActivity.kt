@@ -81,31 +81,20 @@ class SearchActivity : FragmentActivity() {
         results.layoutManager = glm
         buildKeyboard()
         query.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) { search(s?.toString().orEmpty()); caret.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE }
+            override fun afterTextChanged(s: Editable?) { search(s?.toString().orEmpty()) }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         voice = dev.tvchile.app.VoiceSearch(this, query)
         firstKey?.requestFocus()
         keys.post { firstKey?.requestFocus() } // al abrir, el foco en la «A» (antes de dibujarse Android lo ponía en la 1.ª tecla)
-        blink()
+        // 08-12 (pedido del usuario con foto: «no me gusta esa barra azul»): sin la rayita azul que parpadeaba
+        caret.visibility = View.GONE
         lifecycleScope.launch { Api.ensureConfig(this@SearchActivity); LiveSearch.preconnect(this@SearchActivity); if (query.text.isNullOrBlank()) suggest() }
     }
     private lateinit var voice: dev.tvchile.app.VoiceSearch
     private val prepUi = android.os.Handler(android.os.Looper.getMainLooper())
     private val blinker = android.os.Handler(android.os.Looper.getMainLooper())
-
-    // La rayita azul al final de lo escrito parpadea (como un cursor), solo con algo escrito
-    private fun blink() {
-        blinker.removeCallbacksAndMessages(null)
-        blinker.postDelayed(object : Runnable {
-            override fun run() {
-                if (isFinishing) return
-                if (!query.text.isNullOrEmpty()) caret.alpha = if (caret.alpha > 0.5f) 0f else 1f
-                blinker.postDelayed(this, 530)
-            }
-        }, 530)
-    }
 
     override fun onDestroy() { blinker.removeCallbacksAndMessages(null); prepUi.removeCallbacksAndMessages(null); super.onDestroy() }
 
@@ -116,6 +105,23 @@ class SearchActivity : FragmentActivity() {
         if (s == " " && (t.isEmpty() || t.endsWith(" "))) return
         if (t.length >= 60) return
         query.setText(t + s); caret.alpha = 1f
+    }
+
+    // Un texto entero (pegado o mandado desde otra app): los saltos de línea pasan a espacio y se deja lo que se
+    // puede escribir con el teclado propio, hasta 60 letras
+    private fun typeText(raw: CharSequence) {
+        val clean = raw.toString().replace(Regex("\\s+"), " ").lowercase()
+            .filter { it == ' ' || it.isLetterOrDigit() || it.toString() in PUNCT }
+        val t = (query.text.toString() + clean).replace(Regex(" {2,}"), " ").trimStart().take(60)
+        if (t != query.text.toString()) { query.setText(t); caret.alpha = 1f }
+    }
+
+    private fun pasteClipboard() {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+        val clip = try { cm.primaryClip } catch (_: Exception) { null } ?: return
+        if (clip.itemCount == 0) return
+        val text = clip.getItemAt(0).coerceToText(this) ?: return
+        typeText(text)
     }
 
     private fun backspace() { val t = query.text.toString(); if (t.isNotEmpty()) { query.setText(t.dropLast(1)); caret.alpha = 1f } }
@@ -399,6 +405,16 @@ class SearchActivity : FragmentActivity() {
         // 04-12 (pedido del usuario): el botón GUÍA del control abre la guía de En vivo desde cualquier sección
         if (event.keyCode == KeyEvent.KEYCODE_GUIDE) { if (event.action == KeyEvent.ACTION_UP) TvSidebar.openLiveGuide(this); return true }
         // Un teclado físico (o las letras/números del control) escribe directo; Borrar borra
+        // 08-12 (pedido del usuario: «me conecto por atvTools y no puedo pegar un texto»): pegar desde el
+        // portapapeles (tecla PEGAR o Ctrl+V) y textos que llegan de una vez (ACTION_MULTIPLE) se escriben enteros
+        if (event.keyCode == KeyEvent.KEYCODE_PASTE || (event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_V)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) pasteClipboard()
+            return true
+        }
+        @Suppress("DEPRECATION")
+        if (event.action == KeyEvent.ACTION_MULTIPLE && event.keyCode == KeyEvent.KEYCODE_UNKNOWN && !event.characters.isNullOrEmpty()) {
+            typeText(event.characters); return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && !event.isCtrlPressed && !event.isAltPressed) {
             if (event.keyCode == KeyEvent.KEYCODE_DEL) { backspace(); return true }
             val ch = event.unicodeChar

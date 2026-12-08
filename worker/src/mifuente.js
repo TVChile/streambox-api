@@ -167,9 +167,12 @@ export async function mifuenteCandidates(c, type, id, { tg = false } = {}) {
 
 // 1 = algún video propio responde, 0 = no hay o ninguno responde, null = no se supo (red)
 export async function mifuenteCheck(c, type, id) {
-  const list = await active(c);
-  if (!list || !memo.keys.has(`${type}:${id}`)) return 0; // no es de Mi fuente: 0 lecturas
+  // 08-12 (Mr. Bean quedó oculto aunque estaba en Mi fuente): la lista en memoria puede tener hasta 5 min. Si dice
+  // que no, igual se mira la tabla por índice (1 lectura, solo en la verificación): una copia de la API que aún no
+  // supo de un video recién asignado lo ocultaba.
+  const list = usable(await buckets(c));
   const rows = await videosOf(c, `${type}:${id}`, type === 'series');
+  if (rows.length && !memo.keys.has(`${type}:${id}`)) memo.at = 0; // estaba atrasada: se vuelve a leer en el próximo pedido
   let unknown = false;
   for (const r of rows) {
     const v = await urlOf(list, r).catch(() => null);
