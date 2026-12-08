@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex">
   <title>Mi fuente</title>
   <style>
-    :root { color-scheme: dark; --bg: #000; --card: #16161d; --line: #2a2a35; --text: #f2f2f5; --muted: #a3a3b2; --accent: #1e88e5; --ok: #3fb950; --bad: #f85149; }
+    :root { color-scheme: dark; --bg: #000; --card: var(--card); --line: var(--line); --text: #f2f2f5; --muted: #a3a3b2; --accent: #1e88e5; --ok: #3fb950; --bad: #f85149; }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
     main { max-width: 860px; margin: 0 auto; padding: 28px 16px 64px; }
@@ -17,10 +17,10 @@
     .muted { font-size: .92rem; }
     .card { background: var(--card); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
     label { display: block; font-size: .9rem; color: var(--muted); margin: 10px 0 4px; }
-    input, select { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
+    input, select { width: 100%; background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
     button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
-    button.ghost { background: #23232d; }
-    button.danger { background: #3a1d1d; color: #ffb4ae; }
+    button.ghost { background: var(--chip); }
+    button.danger { background: var(--bad-bg); color: var(--bad); }
     button:disabled { opacity: .5; cursor: default; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
@@ -37,11 +37,11 @@
     .assign.movie { grid-template-columns: 130px 1fr auto; }
     @media (max-width: 600px) { .assign, .assign.movie { grid-template-columns: 1fr 1fr; } }
     .results { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 2px; }
-    .result { flex: 0 0 96px; background: #0d0d12; border: 2px solid transparent; border-radius: 10px; padding: 4px; cursor: pointer; text-align: center; font-size: .8rem; }
+    .result { flex: 0 0 96px; background: var(--field); border: 2px solid transparent; border-radius: 10px; padding: 4px; cursor: pointer; text-align: center; font-size: .8rem; }
     .result.sel { border-color: var(--accent); }
-    .result img { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; background: #23232d; display: block; }
-    code { background: #23232d; padding: 2px 6px; border-radius: 6px; word-break: break-all; }
-    details { margin-top: 10px; } summary { cursor: pointer; color: #6cb6f7; }
+    .result img { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 6px; background: var(--chip); display: block; }
+    code { background: var(--chip); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+    details { margin-top: 10px; } summary { cursor: pointer; color: var(--link); }
     ol { padding-left: 1.3em; } li { margin: 4px 0; }
     .season { margin-top: 14px; }
     .season > summary { font-weight: 700; color: var(--text); }
@@ -49,27 +49,29 @@
     .ep-title { font-size: .95rem; }
     .ep .row input { flex: 1; min-width: 180px; }
     .ep-link { color: var(--ok); font-size: .88rem; word-break: break-all; }
-    .meter { height: 10px; background: #23232d; border-radius: 6px; overflow: hidden; margin: 8px 0 4px; }
+    .meter { height: 10px; background: var(--chip); border-radius: 6px; overflow: hidden; margin: 8px 0 4px; }
     .meter > div { height: 100%; background: var(--accent); width: 0; transition: width .3s; }
     .meter.full > div { background: var(--bad); }
     .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 18px; text-align: center; color: var(--muted); cursor: pointer; }
     .drop.over { border-color: var(--accent); color: var(--text); }
     .up { border-top: 1px solid var(--line); padding: 10px 0; }
     .up .meter { height: 8px; }
-    .sub { background: #0d0d12; border-radius: 12px; padding: 14px; margin: 12px 0; }
+    .sub { background: var(--field); border-radius: 12px; padding: 14px; margin: 12px 0; }
     .edit-img { display: grid; grid-template-columns: 120px 1fr; gap: 12px; align-items: start; margin-top: 6px; }
-    .edit-img .prev { width: 120px; border-radius: 8px; background: #0d0d12 center/contain no-repeat; border: 1px solid var(--line); }
+    .edit-img .prev { width: 120px; border-radius: 8px; background: var(--field) center/contain no-repeat; border: 1px solid var(--line); }
     .edit-img .prev.poster { aspect-ratio: 2/3; } .edit-img .prev.background { aspect-ratio: 16/9; background-size: cover; } .edit-img .prev.logo { aspect-ratio: 2/1; }
     @media (max-width: 600px) { .edit-img { grid-template-columns: 90px 1fr; } .edit-img .prev { width: 90px; } }
     .choices { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; }
-    .choices img { flex: 0 0 120px; width: 120px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; border: 2px solid transparent; cursor: pointer; background: #23232d; }
+    .choices img { flex: 0 0 120px; width: 120px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; border: 2px solid transparent; cursor: pointer; background: var(--chip); }
     .choices img.sel { border-color: var(--accent); }
     .choices.poster img { flex: 0 0 84px; width: 84px; aspect-ratio: 2/3; }
     .choices.logo img { flex: 0 0 140px; width: 140px; aspect-ratio: 2/1; object-fit: contain; background: #2f2f3a; padding: 6px; }
-    textarea { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 90px; resize: vertical; }
-    .tag { display: inline-block; font-size: .78rem; background: #23232d; color: var(--muted); border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
+    textarea { width: 100%; background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 90px; resize: vertical; }
+    .tag { display: inline-block; font-size: .78rem; background: var(--chip); color: var(--muted); border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
     [hidden] { display: none !important; }
   </style>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js"></script>
 </head>
 <body>
 <main>

@@ -35,7 +35,7 @@ import kotlin.math.abs
 // «AAA Certificate Services», que sí traen). El filtro de Radware de GTD a veces lo manda y a veces no: por eso el mismo
 // canal fallaba unos segundos y después partía, y por eso el «salir y volver» parecía arreglarlo.
 //
-// 1.9.407 (el usuario: «¿qué podemos hacer si vuelve a pasar, si cambian de certificado, quizá no GTD sino otro
+// 1.9.408 (el usuario: «¿qué podemos hacer si vuelve a pasar, si cambian de certificado, quizá no GTD sino otro
 // servidor?» → «haz lo mejor y lo que consuma menos recursos»): lo mismo, pero para CUALQUIER servidor. SOLO si Android
 // rechaza un certificado (lo que Android acepta no pasa por aquí: 0 trabajo extra), en este orden:
 //  1) las raíces de la app: las ACTUALES de Mozilla que le faltan a algún Android 7–14 (assets/raices_extra.pem, las arma

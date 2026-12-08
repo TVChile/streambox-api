@@ -1917,7 +1917,7 @@ class LiveActivity : FragmentActivity() {
         val logo = findViewById<ImageView>(R.id.errLogo); val name = findViewById<TextView>(R.id.errName)
         if (c.whiteLogo != null) { logo.visibility = View.VISIBLE; name.visibility = View.GONE; WhiteLogos.show(logo, c) }
         else { WhiteLogos.clear(logo); logo.visibility = View.GONE; name.text = c.name; name.visibility = View.VISIBLE }
-        // 1.9.407: con la hora del equipo corrida ningún certificado sirve (ExtraTrust la mide al fallar uno por fecha)
+        // 1.9.408: con la hora del equipo corrida ningún certificado sirve (ExtraTrust la mide al fallar uno por fecha)
         val clock = !offline && dev.tvchile.app.ExtraTrust.clockWrong
         findViewById<TextView>(R.id.errTitle).text = when { offline -> "Sin conexión a internet"; clock -> "La fecha y hora del equipo están mal"; else -> "Señal temporalmente caída" }
         findViewById<TextView>(R.id.errText).text = when {

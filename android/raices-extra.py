@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Arma app/src/main/assets/raices_extra.pem (1.9.407): las raíces de confianza ACTUALES (la lista de Mozilla que publica
+# Arma app/src/main/assets/raices_extra.pem (1.9.408): las raíces de confianza ACTUALES (la lista de Mozilla que publica
 # curl.se) que le faltan a alguna versión de Android de las TV y celulares que usan la app (7.0 a 14). La app las usa
 # SOLO si Android rechaza un certificado (ExtraTrust.kt). Volver a correrlo de vez en cuando (o si un reporte
 # «certificado» de /v1/diag muestra una raíz nueva):  python3 android/raices-extra.py

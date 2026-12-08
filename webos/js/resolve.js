@@ -247,7 +247,32 @@ var NetMirror = (function () {
       throw e;
     });
   }
-  return { byId: byId, video: video, UA: UA };
+  // Buscar con audio latino (NetMirror.searchLatino): Netflix y Prime a la vez, los 3 primeros de cada uno con su ficha
+  // (solo los que traen pista «spa»; «European Spanish» no cuenta). Lo mismo que una persona buscando
+  var OTTS = ['nf', 'pv'], SPA = /'s':\s*'(spa|es|es-419)'/i;
+  function search(q, max) {
+    max = max || 3;
+    if (Date.now() < (+localStorage.getItem('nm_blocked') || 0)) return Promise.resolve([]);
+    return apiBase().then(function (base) {
+      return Promise.all(OTTS.map(function (ott) {
+        return Local.text(base + '/newtv/search.php?s=' + encodeURIComponent(q), hdr(null, ott), { timeout: 8000 }).then(json).then(function (o) {
+          var ids = (o.searchResult || []).slice(0, max).map(function (x) { return x && x.id; }).filter(Boolean);
+          return Promise.all(ids.map(function (id) {
+            return Local.text(base + '/newtv/post.php?id=' + encodeURIComponent(id), hdr({ Lastep: '', Usertoken: '' }, ott), { timeout: 6000 }).then(json).then(function (p) {
+              var langs = p.lang, lat = Array.isArray(langs) ? langs.some(function (x) { return x && /^(spa|es|es-419)$/i.test(x.s || ''); }) : SPA.test(String(langs || '').replace(/"/g, "'"));
+              if (!lat || !p.title) return null;
+              return { name: p.title, year: parseInt(p.year, 10) || null, type: p.type === 't' ? 'series' : 'movie', img: null };
+            }, function () { return null; });
+          }));
+        }, function () { return []; });
+      }));
+    }).then(function (all) {
+      var out = [], seen = {};
+      all.forEach(function (l) { l.forEach(function (f) { var k = f && f.name.toLowerCase() + f.year; if (f && !seen[k]) { seen[k] = 1; out.push(f); } }); });
+      return out;
+    }, function () { return []; });
+  }
+  return { byId: byId, video: video, search: search, UA: UA };
 })();
 
 // ---------- canales simulados sim:<nombre> (Heidi, Mundo Natural), como SimChannel.kt ----------

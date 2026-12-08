@@ -23,7 +23,7 @@ import java.security.cert.X509Certificate
 // su certificado (*.gtd.cl, Sectigo) sale de la raíz nueva «Sectigo R46», que esos Android no traen, y a veces el
 // servidor no manda el «puente» hacia la raíz vieja «AAA Certificate Services» (que sí traen). Aquí el «sistema» es un
 // revisor que conoce solo AAA (como Android 13) y la hoja es la de verdad de tv-mgmt.gtd.cl.
-// 1.9.407: lo mismo para cualquier servidor: las raíces de Mozilla que faltan, el eslabón que falta bajado de la
+// 1.9.408: lo mismo para cualquier servidor: las raíces de Mozilla que faltan, el eslabón que falta bajado de la
 // dirección que trae el certificado (aquí, los archivos reales de crt.sectigo.com, sin internet) y la hora del equipo.
 @RunWith(RobolectricTestRunner::class)
 class ExtraTrustTest {

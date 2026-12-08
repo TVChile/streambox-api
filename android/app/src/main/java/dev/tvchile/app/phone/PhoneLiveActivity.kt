@@ -803,7 +803,7 @@ class PhoneLiveActivity : ComponentActivity() {
         val logo = findViewById<ImageView>(R.id.downLogo); val name = findViewById<TextView>(R.id.downName)
         if (c.whiteLogo != null) { logo.visibility = View.VISIBLE; name.visibility = View.GONE; dev.tvchile.app.tv.WhiteLogos.show(logo, c) }
         else { dev.tvchile.app.tv.WhiteLogos.clear(logo); logo.visibility = View.GONE; name.text = c.name; name.visibility = View.VISIBLE }
-        val clock = !offline && dev.tvchile.app.ExtraTrust.clockWrong // 1.9.407: hora del equipo corrida
+        val clock = !offline && dev.tvchile.app.ExtraTrust.clockWrong // 1.9.408: hora del equipo corrida
         findViewById<TextView>(R.id.downTitle).text = when { offline -> "Sin conexión a internet"; clock -> "La fecha y hora del equipo están mal"; else -> "Señal temporalmente caída" }
         findViewById<TextView>(R.id.downText).text = when {
             offline -> "${c.name} vuelve solo apenas regrese la conexión."

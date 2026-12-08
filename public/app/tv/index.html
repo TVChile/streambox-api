@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex">
   <title>En vivo · canales</title>
   <style>
-    :root { color-scheme: dark; --bg: #000; --card: #16161d; --line: #2a2a35; --text: #f2f2f5; --muted: #a3a3b2; --accent: #1e88e5; --ok: #3fb950; --bad: #f85149; }
+    :root { color-scheme: dark; --bg: #000; --card: var(--card); --line: var(--line); --text: #f2f2f5; --muted: #a3a3b2; --accent: #1e88e5; --ok: #3fb950; --bad: #f85149; }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
     main { max-width: 860px; margin: 0 auto; padding: 28px 16px 64px; }
@@ -17,10 +17,10 @@
     .muted { font-size: .92rem; }
     .card { background: var(--card); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
     label { display: block; font-size: .9rem; color: var(--muted); margin: 10px 0 4px; }
-    input, select, textarea { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
+    input, select, textarea { width: 100%; background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
     button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
-    button.ghost { background: #23232d; }
-    button.danger { background: #3a1d1d; color: #ffb4ae; }
+    button.ghost { background: var(--chip); }
+    button.danger { background: var(--bad-bg); color: var(--bad); }
     button:disabled { opacity: .5; cursor: default; }
     .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
@@ -29,18 +29,18 @@
     .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
     .ch { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); }
     .ch:first-child { border-top: 0; }
-    .ch .logo { width: 44px; height: 44px; border-radius: 9px; object-fit: cover; background: #23232d; flex: 0 0 auto; display: grid; place-items: center; font-weight: 700; color: #fff; font-size: 14px; overflow: hidden; }
+    .ch .logo { width: 44px; height: 44px; border-radius: 9px; object-fit: cover; background: var(--chip); flex: 0 0 auto; display: grid; place-items: center; font-weight: 700; color: #fff; font-size: 14px; overflow: hidden; }
     .ch .info { flex: 1; min-width: 0; }
     .ch .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ch .u { color: var(--muted); font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cat { margin-top: 14px; font-weight: 700; color: var(--text); }
     /* Orden de los canales (pedido del usuario, 09-11): mismo orden y número que en la app */
     .ch .grip { flex: 0 0 auto; width: 26px; height: 44px; display: grid; place-items: center; color: var(--muted); cursor: grab; touch-action: none; user-select: none; font-size: 20px; }
-    .ch .num { flex: 0 0 auto; min-width: 34px; padding: 4px 6px; border-radius: 8px; background: #23232d; color: #fff; font-weight: 700; text-align: center; cursor: pointer; }
-    .ch .num:hover { background: #2f2f3b; }
+    .ch .num { flex: 0 0 auto; min-width: 34px; padding: 4px 6px; border-radius: 8px; background: var(--chip); color: var(--text); font-weight: 700; text-align: center; cursor: pointer; }
+    .ch .num:hover { background: var(--chip2); }
     /* Canal oculto (15-11): no sale en la app; se ve tenue aquí y sin número */
     .ch.oculto { opacity: .5; }
-    .ch.oculto .num { background: #1a1a20; color: #9a9aa6; }
+    .ch.oculto .num { background: var(--card2); color: #9a9aa6; }
     .bk { border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin-top: 8px; }
     .bk .bkh { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-weight: 600; }
     .bk .bkh span { flex: 1; }
@@ -48,35 +48,37 @@
     .bk textarea { font-family: ui-monospace, monospace; font-size: 14px; min-height: 44px; margin-top: 6px; }
     .ch .tag { display: inline-block; font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin-left: 6px; font-weight: 400; }
     .ch .arrows { display: flex; flex-direction: column; gap: 2px; flex: 0 0 auto; }
-    .ch .arrows button { padding: 0 9px; line-height: 20px; font-size: 12px; background: #23232d; }
-    .ch.dragging { opacity: .55; background: #1b1b24; border-radius: 10px; }
+    .ch .arrows button { padding: 0 9px; line-height: 20px; font-size: 12px; background: var(--chip); }
+    .ch.dragging { opacity: .55; background: var(--card2); border-radius: 10px; }
     #orderMsg { margin: 0 0 6px; }
     /* Celular: nombre a la vista; flechas y botones bajan a una 2.ª línea, a la derecha, y más grandes para el dedo */
     @media (max-width: 600px) {
       .ch { flex-wrap: wrap; row-gap: 8px; }
-      .lg { width: 72px; height: 72px; border-radius: 12px; flex: 0 0 auto; background: #2b2f3a center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .8rem; text-align: center; }
+      .lg { width: 72px; height: 72px; border-radius: 12px; flex: 0 0 auto; background: var(--chip) center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .8rem; text-align: center; }
     .ch .thumb { display: none; }
       .ch .info { flex: 1 1 0; min-width: 130px; }
       .ch .arrows { flex-direction: row; gap: 6px; margin-left: auto; }
       .ch .arrows button { line-height: 34px; padding: 0 14px; font-size: 14px; }
     }
-    details { margin-top: 10px; } summary { cursor: pointer; color: #6cb6f7; }
-    code { background: #23232d; padding: 2px 6px; border-radius: 6px; word-break: break-all; }
+    details { margin-top: 10px; } summary { cursor: pointer; color: var(--link); }
+    code { background: var(--chip); padding: 2px 6px; border-radius: 6px; word-break: break-all; }
     textarea { resize: vertical; min-height: 64px; }
-    .edit { background: #0d0d12; border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 14px; margin: 0 0 10px; }
-    .bgimg { width: 100%; max-width: 384px; aspect-ratio: 16/9; border-radius: 10px; background: #23232d center/cover no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .9rem; margin-top: 4px; }
+    .edit { background: var(--field); border: 1px solid var(--line); border-radius: 12px; padding: 4px 14px 14px; margin: 0 0 10px; }
+    .bgimg { width: 100%; max-width: 384px; aspect-ratio: 16/9; border-radius: 10px; background: var(--chip) center/cover no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .9rem; margin-top: 4px; }
     .wlhero { display: flex; align-items: center; gap: 17px; background: #000; border-radius: 10px; padding: 14px 18px; margin-top: 8px; min-height: 70px; overflow: hidden; }
     .wlhero img { display: block; object-fit: contain; object-position: left center; }
     .wlhero span { color: #E6E6E6; font-size: 22px; letter-spacing: .02em; white-space: nowrap; }
-    .wl { width: 220px; max-width: 100%; height: 64px; margin-top: 4px; border-radius: 8px; flex: 0 0 auto; background: #2b2f3a center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .85rem; }
-    .ch .thumb { width: 64px; height: 36px; border-radius: 6px; background: #23232d center/cover no-repeat; flex: 0 0 auto; }
+    .wl { width: 220px; max-width: 100%; height: 64px; margin-top: 4px; border-radius: 8px; flex: 0 0 auto; background: var(--chip) center/contain no-repeat; display: grid; place-items: center; color: var(--muted); font-size: .85rem; }
+    .ch .thumb { width: 64px; height: 36px; border-radius: 6px; background: var(--chip) center/cover no-repeat; flex: 0 0 auto; }
     [hidden] { display: none !important; }
   </style>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js"></script>
 </head>
 <body>
 <main>
   <h1>En vivo · canales</h1>
-  <p class="lead">Agrega canales en directo por enlace <b>m3u8</b> (HLS) y edítalos (nombre, categoría, enlace, logo e imagen de fondo). Aparecen en la sección <b>En vivo</b> de la app. Agrega solo señales que tengas derecho a ver. Para ver qué canales tienen guía de programación (EPG), abre <a href="/epg/" style="color:#6cb6f7">Guía de programación</a>.</p>
+  <p class="lead">Agrega canales en directo por enlace <b>m3u8</b> (HLS) y edítalos (nombre, categoría, enlace, logo e imagen de fondo). Aparecen en la sección <b>En vivo</b> de la app. Agrega solo señales que tengas derecho a ver. Para ver qué canales tienen guía de programación (EPG), abre <a href="/epg/" style="color:var(--link)">Guía de programación</a>.</p>
 
   <div id="app" hidden>
     <div class="msg" id="loadMsg"></div>
@@ -95,7 +97,7 @@
       <label for="cLogo">Logo (opcional): súbelo desde tu equipo o pega su dirección</label>
       <div class="row" style="align-items:center">
         <div class="lg" id="cLogoPrev">Sin logo</div>
-        <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Subir logo<input id="cLogoFile" type="file" accept="image/*" hidden></label>
+        <label style="margin:0;display:inline-block;background:var(--chip);color:var(--text);border-radius:999px;padding:10px 16px;cursor:pointer;font-weight:600">Subir logo<input id="cLogoFile" type="file" accept="image/*" hidden></label>
         <button class="danger" id="cLogoClear" style="padding:8px 14px" hidden>Quitar logo subido</button>
       </div>
       <input id="cLogo" placeholder="o pega la dirección: https://…/logo.png" autocomplete="off" style="margin-top:8px">
@@ -122,13 +124,13 @@
       <label>Imagen de fondo (opcional: se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
       <div class="bgimg" id="cImgPrev">Sin imagen</div>
       <div class="row" style="margin-top:8px">
-        <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Elegir imagen<input id="cImg" type="file" accept="image/*" hidden></label>
+        <label style="margin:0;display:inline-block;background:var(--chip);color:var(--text);border-radius:999px;padding:10px 16px;cursor:pointer;font-weight:600">Elegir imagen<input id="cImg" type="file" accept="image/*" hidden></label>
         <button class="danger" id="cImgClear" style="padding:8px 14px" hidden>Quitar imagen</button>
       </div>
       <label>Logo blanco (opcional: PNG o SVG todo blanco con fondo transparente; en la app va al lado de «ESTÁS VIENDO» / «EN VIVO»)</label>
       <div class="wl" id="cWlPrev">Sin logo</div>
       <div class="row" style="margin-top:8px">
-        <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Elegir PNG o SVG<input id="cWl" type="file" accept="image/png,image/svg+xml,.svg" hidden></label>
+        <label style="margin:0;display:inline-block;background:var(--chip);color:var(--text);border-radius:999px;padding:10px 16px;cursor:pointer;font-weight:600">Elegir PNG o SVG<input id="cWl" type="file" accept="image/png,image/svg+xml,.svg" hidden></label>
         <button class="danger" id="cWlClear" style="padding:8px 14px" hidden>Quitar logo blanco</button>
       </div>
       <div id="cWlScaleBox">
@@ -477,7 +479,7 @@ function editor(c) {
     <label>Logo (opcional): súbelo desde tu equipo o pega su dirección (el subido le gana a la dirección)</label>
     <div class="row" style="align-items:center">
       <div class="lg" data-lg>${c.upLogo || c.logo ? '' : 'Sin logo'}</div>
-      <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">${c.upLogo ? 'Cambiar logo' : 'Subir logo'}<input type="file" accept="image/*" data-lgfile hidden></label>
+      <label style="margin:0;display:inline-block;background:var(--chip);color:var(--text);border-radius:999px;padding:10px 16px;cursor:pointer;font-weight:600">${c.upLogo ? 'Cambiar logo' : 'Subir logo'}<input type="file" accept="image/*" data-lgfile hidden></label>
       <button class="danger" data-act="nolg" style="padding:8px 14px" ${c.upLogo ? '' : 'hidden'}>Quitar logo subido</button>
     </div>
     <input data-f="logo" value="${esc(c.logo || '')}" placeholder="o pega la dirección: https://…/logo.png" autocomplete="off" style="margin-top:8px">
@@ -497,13 +499,13 @@ function editor(c) {
     <label>Imagen de fondo (se muestra arriba en la guía de la TV cuando no hay imagen del programa)</label>
     <div class="bgimg">${c.image ? '' : 'Sin imagen'}</div>
     <div class="row" style="margin-top:8px">
-      <label class="ghost" style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">Subir imagen<input type="file" accept="image/*" hidden></label>
+      <label class="ghost" style="margin:0;display:inline-block;background:var(--chip);color:var(--text);border-radius:999px;padding:10px 16px;cursor:pointer;font-weight:600">Subir imagen<input type="file" accept="image/*" hidden></label>
       <button class="danger" data-act="noimg" style="padding:8px 14px" ${c.image ? '' : 'hidden'}>Quitar imagen</button>
     </div>
     <label>Logo blanco (PNG o SVG todo blanco con fondo transparente; en la app va al lado de «ESTÁS VIENDO» / «EN VIVO»)</label>
     <div class="wl" data-wl>${c.whiteLogo ? '' : 'Sin logo'}</div>
     <div class="row" style="margin-top:8px">
-      <label style="margin:0;display:inline-block;background:#23232d;color:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600">${c.whiteLogo ? 'Cambiar logo blanco' : 'Subir logo blanco'}<input type="file" accept="image/png,image/svg+xml,.svg" data-wlfile hidden></label>
+      <label style="margin:0;display:inline-block;background:var(--chip);color:var(--text);border-radius:999px;padding:10px 16px;cursor:pointer;font-weight:600">${c.whiteLogo ? 'Cambiar logo blanco' : 'Subir logo blanco'}<input type="file" accept="image/png,image/svg+xml,.svg" data-wlfile hidden></label>
       <button class="danger" data-act="nowl" style="padding:8px 14px" ${c.whiteLogo ? '' : 'hidden'}>Quitar logo blanco</button>
     </div>
     <label>Tamaño del logo blanco en la app: <b data-wlpct>100 %</b> <span style="color:var(--muted)">(cada logo es distinto: ajústalo hasta que se vea bien al lado de «ESTÁS VIENDO»)</span></label>

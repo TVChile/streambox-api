@@ -61,6 +61,7 @@ var Vod = (function () {
           '</div>' +
         '</div>' +
         '<div id="vSubsHolder"></div>' +
+        '<div id="vSkip" class="hidden"></div>' +
         '<div id="vNext" class="hidden">' +
           '<div class="vNextThumb"><img id="vNextImg" alt=""></div>' +
           '<div id="vNextLabel">SIGUIENTE EPISODIO</div><div id="vNextTitle"></div>' +
@@ -147,6 +148,7 @@ var Vod = (function () {
     stopVideo();
     try { Subs.stop(); } catch (e) {}
     opts = []; tried = {}; total = 0; failures = []; unsure = false; cur = null; subsExtra = null;
+    skipInfo = null; skipAsked = false; hideSkip();
     loaded = false; failed = false; started = false; fill = 0; fillShown = 0; lastNet = Date.now(); lastTime = -1; lastMove = 0;
     startAt = Date.now();
     clearTimeout(watchTimer); watchTimer = setTimeout(watch, 2500);
@@ -332,6 +334,7 @@ var Vod = (function () {
     if (t !== lastTime) { lastTime = t; lastMove = Date.now(); lastNet = Date.now(); }
     if (loaded) { showLoad(false); }
     updateProgress();
+    checkSkip();
     checkNext();
     if (Date.now() - (saveAt || 0) > 30000) saveProgress();
   }
@@ -437,10 +440,10 @@ var Vod = (function () {
         c.classList.remove('hidden'); zone = 'btns'; bIdx = 0;
         void c.offsetWidth; c.classList.add('on');
       }
-      Subs.lift(true);
+      Subs.lift(true); $('vSkip').classList.add('up');
       updateProgress(); paint(); scheduleHide();
     } else if (!c.classList.contains('hidden')) {
-      c.classList.remove('on'); zone = 'hidden'; Subs.lift(false);
+      c.classList.remove('on'); zone = 'hidden'; Subs.lift(false); $('vSkip').classList.remove('up');
       setTimeout(function () { if (zone === 'hidden') c.classList.add('hidden'); }, 200);
     }
   }
@@ -509,6 +512,55 @@ var Vod = (function () {
     return t.length <= 220 ? t : null;
   }
 
+  // ---------- «Omitir intro» / «Omitir resumen» (SkipIntro.kt) ----------
+  // Los tiempos de /v1/skip (bases públicas y lo aprendido por las apps de Android). La huella del sonido no se puede
+  // sacar en la LG: solo los tiempos de la API. Nunca salta solo: OK lo aprieta. 1 consulta por capítulo.
+  var skipInfo = null, skipAsked = false, skipTarget = null, skipShown = false;
+  function span(o) {
+    if (!o || typeof o.s !== 'number' || o.s < 0) return null;
+    var e = typeof o.e === 'number' && o.e > o.s ? o.e : null;
+    return { s: o.s, e: e };
+  }
+  function askSkip() {
+    skipAsked = true;
+    if (!isSeries() || !/^tt\d+$/.test(d.id || '')) return;
+    var me = my, dur = Math.round(video.duration || 0);
+    Api.ready.then(function () {
+      return Api.get(Api.url('/v1/skip?id=' + d.id + '&s=' + req.season + '&e=' + req.episode + '&dur=' + dur), 12000);
+    }).then(JSON.parse).then(function (o) {
+      if (me !== my) return;
+      skipInfo = { intro: span(o.intro), recap: span(o.recap), credits: span(o.credits) };
+    }).catch(function () {});
+  }
+  function checkSkip() {
+    if (!loaded || !cur) return;
+    if (!skipAsked && video.duration && isFinite(video.duration)) askSkip();
+    var ms = video.currentTime * 1000, i = skipInfo && skipInfo.intro, r = skipInfo && skipInfo.recap, label = null, end = null;
+    if (i && i.e != null && ms >= i.s - 300 && ms < i.e - 1500) { label = 'Omitir intro'; end = i.e; }
+    else if (r && r.e != null && ms >= r.s - 300 && ms < r.e - 1500) { label = 'Omitir resumen'; end = r.e; }
+    if (!label || panel || pauseShown || failed) { hideSkip(); return; }
+    skipTarget = end;
+    var b = $('vSkip'); if (b.textContent !== label) b.textContent = label;
+    if (!skipShown) { skipShown = true; b.classList.remove('hidden'); void b.offsetWidth; b.classList.add('on'); }
+    b.classList.toggle('up', zone !== 'hidden');
+  }
+  function hideSkip() {
+    skipTarget = null; if (!skipShown) return; skipShown = false;
+    var b = $('vSkip'); if (b) { b.classList.remove('on'); b.classList.add('hidden'); }
+  }
+  function pressSkip() {
+    var t = skipTarget; if (t == null) return;
+    hideSkip();
+    try { video.currentTime = Math.min(t / 1000, (video.duration || t / 1000) - 1); } catch (e) {}
+    updateProgress();
+  }
+  // Dónde empiezan los créditos (para adelantar «Siguiente episodio»), si se sabe y es creíble
+  function creditsStart() {
+    var c = skipInfo && skipInfo.credits, dur = video.duration; if (!c || !dur) return null;
+    var s = c.s / 1000;
+    return s >= dur / 2 && s < dur - 5 ? s : null;
+  }
+
   // ---------- siguiente episodio (NextCard.kt) ----------
   function checkNext() {
     if (!isSeries() || !loaded) return;
@@ -516,11 +568,12 @@ var Vod = (function () {
     var left = dur - video.currentTime;
     // A 4 min del final se deja listo el siguiente (Prep, como NEXT_PREP_MS de Android)
     if (left <= 240 && !nextPrepped) { nextPrepped = true; Prep.prepare(d, n.season, n.episode); }
-    if (left <= NEXT_SHOW && !nextDismissed && !panel) {
+    var ca = creditsStart(), near = left <= NEXT_SHOW || (ca != null && video.currentTime >= ca);
+    if (near && !nextDismissed && !panel) {
       if (!nextShown) showNext(n);
       var f = Math.max(0, Math.min(1, (NEXT_FILL - left) / NEXT_FILL));
       if (autoEpisodes < 2) $('vNextFill').style.width = (f * 100) + '%';
-    } else if (nextShown && left > NEXT_SHOW + 2) hideNext();
+    } else if (nextShown && !near && left > NEXT_SHOW + 2) hideNext();
   }
   function showNext(n) {
     nextShown = true; nextFocus = 0;
@@ -770,6 +823,7 @@ var Vod = (function () {
         skip(k === 'right' ? SKIP : -SKIP); return true;
       }
       if (k === 'ok') {
+        if (skipShown && !nextShown) { pressSkip(); return true; }
         if (nextShown) { if (nextFocus === 1) { nextDismissed = true; hideNext(); } else playEpisode(nextEp(), true); return true; }
         togglePlay(); return true;
       }
@@ -795,7 +849,7 @@ var Vod = (function () {
   function leave() {
     saveProgress();
     my++; clearTimeout(watchTimer); clearTimeout(hideTimer); clearTimeout(pauseTimer); clearTimeout(tapTimer);
-    stopVideo(); cur = null; Subs.reset();
+    stopVideo(); cur = null; Subs.reset(); hideSkip();
     hidePanel(); hideNext(); hidePause(); hideErr(); setControls(false);
     if (root) root.classList.add('hidden');
   }

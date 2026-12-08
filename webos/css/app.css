@@ -578,3 +578,7 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 #vSubs.up { bottom: 192px; }
 #vSubs span { display: inline; font-size: 28.8px; line-height: 1.32; color: #fff; background: #000; padding: 0 7px;
   -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+/* «Omitir intro» (SkipIntro.kt): blanco, letra negra 17 en negrita, 48 de alto, abajo a la derecha; con los controles sube 150 */
+#vSkip { position: absolute; right: 32px; bottom: 40px; height: 48px; line-height: 48px; padding: 0 24px; border-radius: 24px; background: #fff; color: #000; font-size: 17px; font-weight: 700; opacity: 0; transition: opacity .2s, transform .15s; }
+#vSkip.on { opacity: 1; }
+#vSkip.up { transform: translateY(-150px); }

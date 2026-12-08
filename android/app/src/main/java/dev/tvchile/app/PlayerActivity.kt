@@ -2544,7 +2544,7 @@ class PlayerActivity : ComponentActivity() {
         player?.playWhenReady = false
         val kind = when {
             message.startsWith("Sin conexión") -> ErrorScreen.Kind.OFFLINE
-            ExtraTrust.clockWrong -> ErrorScreen.Kind.CLOCK // 1.9.407: hora del equipo corrida
+            ExtraTrust.clockWrong -> ErrorScreen.Kind.CLOCK // 1.9.408: hora del equipo corrida
             message.contains("saturados") -> ErrorScreen.Kind.BUSY
             else -> ErrorScreen.Kind.GENERIC
         }

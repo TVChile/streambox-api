@@ -47,7 +47,7 @@ class App : Application() {
         // 1.9.196: sitios bloqueados por el proveedor de internet → DNS cifrado. 1.9.287: de fondo, apenas abre la app: armar
         // el cliente (conexión segura con los certificados del sistema) costaba decenas de ms en el hilo de la pantalla en
         // una TV box; así queda listo en paralelo para el primer pedido (video, imágenes y API usan el mismo cliente)
-        ExtraTrust.init(this) // 1.9.407: raíces de la app y eslabones aprendidos (se leen recién si un certificado falla)
+        ExtraTrust.init(this) // 1.9.408: raíces de la app y eslabones aprendidos (se leen recién si un certificado falla)
         Thread({ runCatching { Net.install(this) } }, "red-arranque").start()
         dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco
         dev.tvchile.app.tv.LiveProxy.init(this) // 05-12: lista de proxies de respaldo para canales geo-bloqueados (DGO/dish)

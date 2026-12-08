@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex">
   <title>Guía de programación</title>
   <style>
-    :root { color-scheme: dark; --bg: #000; --card: #16161d; --line: #2a2a35; --text: #f2f2f5; --muted: #a8a8ae; --accent: #1e88e5; --ok: #3fb950; --warn: #e3b341; --bad: #f85149; }
+    :root { color-scheme: dark; --bg: #000; --card: var(--card); --line: var(--line); --text: #f2f2f5; --muted: #a8a8ae; --accent: #1e88e5; --ok: #3fb950; --warn: #e3b341; --bad: #f85149; }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
     main { max-width: 900px; margin: 0 auto; padding: 28px 16px 64px; }
@@ -15,21 +15,21 @@
     p.lead, .muted { color: var(--muted); }
     p.lead { margin: 0 0 20px; }
     .muted { font-size: .95rem; }
-    a { color: #6cb6f7; }
+    a { color: var(--link); }
     .card { background: var(--card); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
     .sum { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
     .sum div { background: var(--card); border-radius: 12px; padding: 10px 16px; font-weight: 600; }
     .sum b { font-size: 1.4rem; margin-right: 6px; }
     .ch { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
     .ch:first-of-type { border-top: 0; }
-    .logo { width: 48px; height: 48px; border-radius: 10px; background: #23232d; flex: 0 0 auto; display: grid; place-items: center; font-weight: 700; font-size: 14px; overflow: hidden; }
+    .logo { width: 48px; height: 48px; border-radius: 10px; background: var(--chip); flex: 0 0 auto; display: grid; place-items: center; font-weight: 700; font-size: 14px; overflow: hidden; }
     .logo img { width: 100%; height: 100%; object-fit: contain; }
     .info { flex: 1; min-width: 0; }
     .nm { font-weight: 600; }
     .st { font-size: .95rem; }
     .st.ok { color: var(--ok); } .st.warn { color: var(--warn); } .st.no { color: var(--muted); }
     .now { color: #c2c6d0; font-size: .95rem; }
-    code { background: #23232d; padding: 1px 6px; border-radius: 6px; word-break: break-all; font-size: .9rem; }
+    code { background: var(--chip); padding: 1px 6px; border-radius: 6px; word-break: break-all; font-size: .9rem; }
     button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; flex: 0 0 auto; }
     button:disabled { opacity: .5; cursor: default; }
     .msg { margin: 6px 0 0; font-size: .95rem; } .msg.bad { color: var(--bad); }
@@ -37,6 +37,8 @@
     @media (max-width: 600px) { .ch { flex-wrap: wrap; } .ch button { margin-left: 60px; } }
     [hidden] { display: none !important; }
   </style>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js"></script>
 </head>
 <body>
 <main>
@@ -54,7 +56,7 @@
   <section class="card" id="guide" hidden>
     <h2>Canales que tienen guía</h2>
     <p class="muted" id="guideInfo"></p>
-    <input id="q" type="search" placeholder="Buscar un canal (nombre o tvg-id)…" autocomplete="off" style="width:100%;background:#0d0d12;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;margin:4px 0 6px">
+    <input id="q" type="search" placeholder="Buscar un canal (nombre o tvg-id)…" autocomplete="off" style="width:100%;background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;margin:4px 0 6px">
     <p class="muted" id="qInfo" style="margin:0 0 4px"></p>
     <div id="guideList"></div>
   </section>
@@ -195,7 +197,7 @@ function renderGuide(rows = mine.map((c) => ({ c, m: matchFor(c, guide) }))) {
       <div class="muted">tvg-id: <code>${esc(g.id)}</code>${g.urlHas.length ? ` · o dirección con ${g.urlHas.map((u) => `<code>${esc(u)}</code>`).join(' ')}` : ''}</div>
       <div>${(g.sources || [g.source]).map((s) => `<span class="tag">${esc(SRC[s] || s)}</span>`).join('')}${d ? `<span class="tag">${days(d)} día${days(d) === 1 ? '' : 's'} de guía</span>` : ''}</div>
       ${d ? progLine(nowNext(d)) : ''}
-      <div class="st ${used.length ? 'ok' : 'no'}">${used.length ? `Lo usa: ${esc(used.join(', '))}` : 'Ninguno de tus canales lo usa'}</div></div>${d ? '' : '<button class="ghost" style="background:#23232d">Ver ahora</button>'}`;
+      <div class="st ${used.length ? 'ok' : 'no'}">${used.length ? `Lo usa: ${esc(used.join(', '))}` : 'Ninguno de tus canales lo usa'}</div></div>${d ? '' : '<button class="ghost" style="background:var(--chip)">Ver ahora</button>'}`;
     const btn = el.querySelector('button');
     if (btn) btn.onclick = async () => { btn.disabled = true; await loadGrids([g]); renderGuide(); };
     gb.append(el);
