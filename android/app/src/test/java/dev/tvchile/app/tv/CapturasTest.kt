@@ -1064,6 +1064,8 @@ class CapturasTest {
         a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
         a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
     }
+    // Juegos solo se ve con el modo prueba y «Mostrar «Juegos»» (08-12)
+    private fun juegosOn() { ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("testMode", true).putBoolean("showGames", true).commit() }
     private fun derecha(a: TriviaActivity): Int {
         val round = TriviaActivity::class.java.getDeclaredField("round").apply { isAccessible = true }.get(a) as List<*>
         val qi = TriviaActivity::class.java.getDeclaredField("qi").apply { isAccessible = true }.getInt(a)
@@ -1071,9 +1073,10 @@ class CapturasTest {
         return q.javaClass.getDeclaredField("right").apply { isAccessible = true }.getInt(q)
     }
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
-    @Test fun tvJuegos() { guardar(abrir(GamesActivity::class.java, seg = 2), "tv-juegos") }
+    @Test fun tvJuegos() { juegosOn(); guardar(abrir(GamesActivity::class.java, seg = 2), "tv-juegos") }
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvTrivia() {
+        juegosOn()
         val a = abrir(TriviaActivity::class.java, seg = 2)
         fun campo(n: String) = TriviaActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.get(a)
         tecla(a, android.view.KeyEvent.KEYCODE_DPAD_RIGHT); esperar(1)

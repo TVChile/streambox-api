@@ -1,6 +1,7 @@
 package dev.tvchile.app.tv
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.view.Gravity
@@ -50,6 +51,12 @@ object TvSidebar {
      * [sub] = una pantalla que está DENTRO de una sección (la ficha): marca esa sección en el menú, igual que su
      * pantalla principal (1.9.143, pedido del usuario: dentro de una ficha el menú no decía en qué sección estaba).
      */
+    /** 08-12 (pedido del usuario): la sección Juegos solo aparece con Modo prueba → «Mostrar «Juegos»» (apagado de fábrica). */
+    fun gamesOn(c: Context): Boolean {
+        val p = c.getSharedPreferences("player", Context.MODE_PRIVATE)
+        return p.getBoolean("testMode", false) && p.getBoolean("showGames", false)
+    }
+
     fun attach(a: Activity, section: Section, sub: Boolean = false, onHome: (() -> Unit)? = null): LinearLayout {
         if (section != Section.NONE && !sub) noAnimSelf(a)
         fullscreen(a)
@@ -78,7 +85,7 @@ object TvSidebar {
             Item(R.drawable.ic_tv_games, "Juegos", Section.GAMES) { if (section == Section.GAMES) onHome?.invoke() else goSection(a, Intent(a, GamesActivity::class.java), bar.hasFocus()) },
             // 1.9.182 (pedido del usuario): Configuración es una sección propia (antes, un cuadro de diálogo)
             Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section == Section.SETTINGS) onHome?.invoke() else goSection(a, Intent(a, SettingsActivity::class.java), bar.hasFocus()) },
-        )
+        ).filter { it.sec != Section.GAMES || gamesOn(a) } // 08-12 (pedido del usuario): Juegos solo con el modo prueba
         // Ancho abierto según el nombre más largo, con la misma letra que los nombres (respeta «Tamaño de letra»)
         val measure = TextView(a).apply { textSize = 20f; setTypeface(typeface, Typeface.BOLD) }.paint
         val longest = items.maxOf { measure.measureText(it.label) }.toInt()

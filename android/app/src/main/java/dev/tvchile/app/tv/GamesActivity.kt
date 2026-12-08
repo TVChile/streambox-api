@@ -29,6 +29,7 @@ class GamesActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!TvSidebar.gamesOn(this)) { finish(); return } // Juegos solo con el modo prueba (08-12)
         window.setBackgroundDrawable(null)
         setContentView(buildLayout())
         TvSidebar.attach(this, TvSidebar.Section.GAMES) { triviaCard.requestFocus() }

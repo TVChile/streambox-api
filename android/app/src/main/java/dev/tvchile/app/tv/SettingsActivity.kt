@@ -198,6 +198,11 @@ class SettingsActivity : FragmentActivity() {
                 values = { listOf("No", "Sí") },
                 current = { if (player.getBoolean("showDownload", false)) 1 else 0 },
                 choose = { i -> player.edit().putBoolean("showDownload", i == 1).apply() }),
+            // 08-12 (pedido del usuario): la sección Juegos solo se ve con esto encendido
+            Option("Mostrar «Juegos»",
+                "Muestra la sección Juegos (la trivia) en el menú lateral.",
+                values = { listOf("No", "Sí") }, current = { if (player.getBoolean("showGames", false)) 1 else 0 },
+                choose = { i -> player.edit().putBoolean("showGames", i == 1).apply() }),
             // 1.9.233 (pedido del usuario: «cambiar de Mi fuente a Nuve+ y viceversa» dentro del reproductor)
             Option("Elegir fuente en el reproductor",
                 "Muestra el botón «Fuente» en el reproductor de películas y series: lista las fuentes que tiene ese título (Mi fuente, Nuve+…) y cambia a la elegida en el mismo minuto.",

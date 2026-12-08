@@ -134,6 +134,7 @@ class TriviaActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!TvSidebar.gamesOn(this)) { finish(); return } // Juegos solo con el modo prueba (08-12)
         TvSidebar.fullscreen(this)
         window.setBackgroundDrawable(null)
         baloo = ResourcesCompat.getFont(this, R.font.baloo2_extrabold) ?: Typeface.DEFAULT_BOLD

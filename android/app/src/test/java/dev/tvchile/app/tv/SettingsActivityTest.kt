@@ -51,6 +51,35 @@ class SettingsActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 08-12 (pedido del usuario): la sección Juegos solo aparece en el menú con el modo prueba y «Mostrar «Juegos»»
+    @Test fun juegosSoloEnModoPrueba() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = ctx.getSharedPreferences("player", Context.MODE_PRIVATE)
+        fun menu(): List<String> {
+            val c = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+            val loop = shadowOf(Looper.getMainLooper()); loop.idle()
+            val out = mutableListOf<String>()
+            fun walk(v: android.view.View) {
+                if (v is android.widget.TextView) out += v.text.toString()
+                if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+            walk(c.get().window.decorView)
+            c.pause().stop().destroy(); loop.idle()
+            return out
+        }
+        prefs.edit().clear().commit()
+        assertFalse("Juegos no debe verse de fábrica", "Juegos" in menu())
+        prefs.edit().putBoolean("showGames", true).commit()
+        assertFalse("sin modo prueba no debe verse", "Juegos" in menu())
+        prefs.edit().putBoolean("testMode", true).commit()
+        assertTrue("con modo prueba y la opción encendida debe verse", "Juegos" in menu())
+        // Abrir Juegos sin el permiso la cierra
+        prefs.edit().clear().commit()
+        val g = Robolectric.buildActivity(GamesActivity::class.java).setup()
+        assertTrue(g.get().isFinishing)
+        prefs.edit().clear().commit()
+    }
+
     // «Fuentes» solo en modo prueba: escondido; OK 7 veces sobre «Versión instalada» lo activa (y otras 7 lo apagan)
     @Test fun fuentesSoloEnModoPrueba() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
