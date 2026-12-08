@@ -499,13 +499,11 @@ class CapturasTest {
         ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("testMode").remove("monitor").commit()
     }
 
-    // DEMO (no definido): guía de En vivo con Navidad cristiana (evangélica): estrella de Belén, pesebre y versículos (RV1960)
+    // DEMO (no definido): guía de En vivo con Navidad cristiana (evangélica), sin texto y con decoración:
+    // a: Belén de noche (estrella, pueblo, establo con la familia, magos en camello); b: guirnalda de pino con esferas
+    // y el pesebre; c: todo junto + detalles dorados en la guía
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoGuiaNavidadCristiana() {
-        val versos = mapOf(
-            "a" to ("«¡Gloria a Dios en las alturas, y en la tierra paz!»" to "Lucas 2:14"),
-            "b" to ("«Porque un niño nos es nacido, hijo nos es dado»" to "Isaías 9:6"),
-            "c" to ("«Os ha nacido hoy un Salvador, que es Cristo el Señor»" to "Lucas 2:11"))
         for (v in listOf("a", "b", "c")) {
             ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
             val a = abrir(LiveActivity::class.java, seg = 3)
@@ -514,51 +512,47 @@ class CapturasTest {
             repeat(7) { tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN) }
             esperar(2)
             val d = a.resources.displayMetrics.density
-            val gold = 0xFFE8C877.toInt()
+            val root = a.window.decorView as android.widget.FrameLayout
             if (v == "c") {
-                // Fila elegida: el borde azul pasa a dorado
                 val list = a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list)
                 for (i in 0 until list.childCount) {
                     val row = list.getChildAt(i)
                     val bg = row.findViewById<android.view.View>(dev.tvchile.app.R.id.chanCell).background as? android.graphics.drawable.GradientDrawable ?: continue
                     if (bg.color?.defaultColor != 0xFF222933.toInt()) continue
+                    val warm = 0xFF2A2418.toInt()
+                    bg.setColor(warm)
+                    (row.findViewById<android.view.View>(dev.tvchile.app.R.id.nextCell).background as? android.graphics.drawable.GradientDrawable)?.setColor(warm)
                     row.findViewById<android.view.View>(dev.tvchile.app.R.id.nowCell).background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = 14 * d; setColor(0xFF222933.toInt()); setStroke((2 * d).toInt(), 0xCCE8C877.toInt()) }
+                        cornerRadius = 14 * d; setColor(warm); setStroke((2 * d).toInt(), 0xE6E8C877.toInt()) }
                 }
+                fun walk(x: android.view.View) {
+                    if (x is android.widget.TextView && (x.text == "AHORA" || x.text == "A CONTINUACIÓN")) x.setTextColor(0xFFE8C877.toInt())
+                    if (x is android.view.ViewGroup) for (k in 0 until x.childCount) walk(x.getChildAt(k))
+                }
+                walk(root)
             }
-            // Versículo bajo la descripción del canal
-            val desc = a.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.heroDesc)
-            val loc = IntArray(2); desc.getLocationInWindow(loc)
-            val root = a.window.decorView as android.widget.FrameLayout
-            val (txt, cita) = versos.getValue(v)
-            root.addView(android.widget.TextView(a).apply {
-                text = android.text.SpannableStringBuilder(txt).apply {
-                    append("  "); val st = length; append(cita)
-                    setSpan(android.text.style.ForegroundColorSpan(0xFFB8A070.toInt()), st, length, 0)
-                    setSpan(android.text.style.RelativeSizeSpan(0.85f), st, length, 0)
-                }
-                setTextColor(gold); textSize = 19f; setTypeface(android.graphics.Typeface.SERIF, android.graphics.Typeface.ITALIC)
-            }, android.widget.FrameLayout.LayoutParams(-2, -2).apply { leftMargin = loc[0]; topMargin = loc[1] + desc.height + (22 * d).toInt() })
             root.addView(NavidadCristiana(a, v), android.widget.FrameLayout.LayoutParams(-1, -1))
             esperar(1)
             guardar(a, "tv-envivo-guia-navidad-cristiana-$v")
         }
     }
 
-    /** a: estrella de Belén dorada con su luz. b: pesebre en línea dorada (techo, cuna y el niño) bajo la estrella.
-     *  c: estrella más chica + el borde dorado en la fila elegida (lo pone la prueba). */
     class NavidadCristiana(ctx: Context, private val v: String) : android.view.View(ctx) {
         private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-        private fun star(c: android.graphics.Canvas, x: Float, y: Float, r: Float, d: Float) {
-            // luz
+        private var d = 1f
+        private val gold = 0xFFE8C877.toInt()
+        private val sil = 0xFFB8954A.toInt()      // siluetas doradas
+        private val dark = 0xFF3A2E16.toInt()     // cerros y casas
+
+        private fun fill(col: Int) { p.shader = null; p.style = android.graphics.Paint.Style.FILL; p.color = col }
+        private fun stroke(col: Int, w: Float) { p.shader = null; p.style = android.graphics.Paint.Style.STROKE; p.color = col; p.strokeWidth = w; p.strokeCap = android.graphics.Paint.Cap.ROUND; p.strokeJoin = android.graphics.Paint.Join.ROUND }
+
+        private fun star(c: android.graphics.Canvas, x: Float, y: Float, r: Float, ray: Float) {
             p.style = android.graphics.Paint.Style.FILL
-            p.shader = android.graphics.RadialGradient(x, y, r * 4.2f, intArrayOf(0x66F3D98A, 0x22F3D98A, 0x00F3D98A), floatArrayOf(0f, 0.4f, 1f), android.graphics.Shader.TileMode.CLAMP)
-            c.drawCircle(x, y, r * 4.2f, p); p.shader = null
-            // rayo largo hacia abajo (la estrella que guía)
-            p.shader = android.graphics.LinearGradient(x, y, x, y + r * 5.5f, 0xCCF3D98A.toInt(), 0x00F3D98A, android.graphics.Shader.TileMode.CLAMP)
-            val ray = android.graphics.Path().apply { moveTo(x - r * 0.13f, y); lineTo(x + r * 0.13f, y); lineTo(x, y + r * 5.5f); close() }
-            c.drawPath(ray, p); p.shader = null
-            // estrella de 4 puntas grandes y 4 chicas
+            p.shader = android.graphics.RadialGradient(x, y, r * 4.5f, intArrayOf(0x70F3D98A, 0x22F3D98A, 0x00F3D98A), floatArrayOf(0f, 0.4f, 1f), android.graphics.Shader.TileMode.CLAMP)
+            c.drawCircle(x, y, r * 4.5f, p)
+            p.shader = android.graphics.LinearGradient(x, y, x, y + ray, 0xBBF3D98A.toInt(), 0x00F3D98A, android.graphics.Shader.TileMode.CLAMP)
+            c.drawPath(android.graphics.Path().apply { moveTo(x - r * 0.12f, y); lineTo(x + r * 0.12f, y); lineTo(x, y + ray); close() }, p)
             val path = android.graphics.Path()
             for (k in 0 until 16) {
                 val ang = Math.toRadians(k * 22.5 - 90)
@@ -570,34 +564,134 @@ class CapturasTest {
             p.shader = android.graphics.RadialGradient(x, y, r, 0xFFFFFFFF.toInt(), 0xFFF3D98A.toInt(), android.graphics.Shader.TileMode.CLAMP)
             c.drawPath(path, p); p.shader = null
         }
+        private fun twinkle(c: android.graphics.Canvas, x: Float, y: Float, r: Float, a: Int) {
+            fill(android.graphics.Color.argb(a, 0xF3, 0xE2, 0xB0))
+            val path = android.graphics.Path()
+            for (k in 0 until 8) {
+                val ang = Math.toRadians(k * 45.0 - 90); val rr = if (k % 2 == 0) r else r * 0.28f
+                val px = x + (Math.cos(ang) * rr).toFloat(); val py = y + (Math.sin(ang) * rr).toFloat()
+                if (k == 0) path.moveTo(px, py) else path.lineTo(px, py)
+            }
+            path.close(); c.drawPath(path, p)
+        }
+        private fun camel(c: android.graphics.Canvas, x: Float, y: Float, s: Float) {
+            val u = s * d
+            stroke(sil, 2.2f * u)
+            for (lx in floatArrayOf(-8f, -5f, 5f, 8f)) c.drawLine(x + lx * u, y - 12 * u, x + lx * u + (if (lx < 0) -1 else 1) * u, y, p)
+            fill(sil)
+            c.drawOval(x - 11 * u, y - 20 * u, x + 11 * u, y - 10 * u, p)
+            c.drawOval(x - 6 * u, y - 26 * u, x + 5 * u, y - 15 * u, p)
+            stroke(sil, 3.2f * u)
+            c.drawPath(android.graphics.Path().apply { moveTo(x + 9 * u, y - 15 * u); quadTo(x + 16 * u, y - 18 * u, x + 15 * u, y - 27 * u) }, p)
+            fill(sil); c.drawOval(x + 13 * u, y - 31 * u, x + 21 * u, y - 26 * u, p)
+            // rey mago con su corona
+            c.drawPath(android.graphics.Path().apply { moveTo(x - 5 * u, y - 23 * u); lineTo(x + 3 * u, y - 23 * u); lineTo(x - 1 * u, y - 36 * u); close() }, p)
+            c.drawCircle(x - 1 * u, y - 38 * u, 2.6f * u, p)
+            fill(gold)
+            c.drawPath(android.graphics.Path().apply { moveTo(x - 3.4f * u, y - 40 * u); lineTo(x - 3 * u, y - 44 * u); lineTo(x - 1.8f * u, y - 41.5f * u); lineTo(x - 1 * u, y - 45 * u); lineTo(x - 0.2f * u, y - 41.5f * u); lineTo(x + 1 * u, y - 44 * u); lineTo(x + 1.4f * u, y - 40 * u); close() }, p)
+        }
+        private fun house(c: android.graphics.Canvas, x: Float, y: Float, wv: Float, hv: Float, dome: Boolean) {
+            fill(dark); c.drawRect(x, y - hv, x + wv, y, p)
+            if (dome) c.drawArc(x + wv * 0.15f, y - hv - wv * 0.35f, x + wv * 0.85f, y - hv + wv * 0.35f, 180f, 180f, true, p)
+            fill(0xCCF0C860.toInt()); c.drawRect(x + wv * 0.35f, y - hv * 0.55f, x + wv * 0.55f, y - hv * 0.3f, p)
+        }
+        /** Establo con la familia: José de pie con su cayado, María arrodillada y el niño en el pesebre */
+        private fun stable(c: android.graphics.Canvas, cx: Float, base: Float, s: Float) {
+            val u = s * d
+            stroke(gold, 2f * u)
+            c.drawPath(android.graphics.Path().apply { moveTo(cx - 46 * u, base - 32 * u); lineTo(cx, base - 58 * u); lineTo(cx + 46 * u, base - 32 * u) }, p)
+            c.drawLine(cx - 39 * u, base - 36 * u, cx - 39 * u, base, p); c.drawLine(cx + 39 * u, base - 36 * u, cx + 39 * u, base, p)
+            // pesebre
+            stroke(gold, 1.6f * u)
+            c.drawLine(cx - 12 * u, base - 12 * u, cx + 12 * u, base - 12 * u, p)
+            c.drawLine(cx - 9 * u, base - 12 * u, cx + 5 * u, base, p); c.drawLine(cx + 9 * u, base - 12 * u, cx - 5 * u, base, p)
+            fill(0xFFF3E2B0.toInt()); c.drawOval(cx - 8 * u, base - 18 * u, cx + 5 * u, base - 12 * u, p); c.drawCircle(cx + 7 * u, base - 15.5f * u, 2.8f * u, p)
+            // María (arrodillada, a la izquierda)
+            fill(sil)
+            c.drawPath(android.graphics.Path().apply { moveTo(cx - 32 * u, base); lineTo(cx - 17 * u, base); quadTo(cx - 19 * u, base - 14 * u, cx - 23 * u, base - 22 * u); quadTo(cx - 29 * u, base - 14 * u, cx - 32 * u, base); close() }, p)
+            c.drawCircle(cx - 22 * u, base - 24 * u, 3.6f * u, p)
+            // José (de pie, a la derecha) con cayado
+            c.drawPath(android.graphics.Path().apply { moveTo(cx + 17 * u, base); lineTo(cx + 31 * u, base); lineTo(cx + 27 * u, base - 30 * u); lineTo(cx + 21 * u, base - 30 * u); close() }, p)
+            c.drawCircle(cx + 24 * u, base - 33 * u, 3.8f * u, p)
+            stroke(sil, 1.5f * u)
+            c.drawLine(cx + 34 * u, base, cx + 34 * u, base - 40 * u, p)
+            c.drawArc(cx + 30 * u, base - 44 * u, cx + 36 * u, base - 36 * u, 180f, 180f, false, p)
+        }
+        private fun garland(c: android.graphics.Canvas, w: Float) {
+            val span = 150 * d; val top = 0f; val sag = 7 * d
+            val path = android.graphics.Path(); path.moveTo(0f, top)
+            var x = 0f
+            while (x < w) { path.quadTo(x + span / 2, top + sag * 2, x + span, top); x += span }
+            val pm = android.graphics.PathMeasure(path, false)
+            val pos = FloatArray(2); val rnd = java.util.Random(3)
+            var t = 0f
+            while (t < pm.length) {
+                pm.getPosTan(t, pos, null)
+                if (pos[0] > w - 240 * d) break
+                stroke(if (rnd.nextBoolean()) 0xFF1E5C34.toInt() else 0xFF2F7A47.toInt(), 1.4f * d)
+                repeat(3) {
+                    val ang = rnd.nextDouble() * Math.PI * 2; val len = (4 + rnd.nextFloat() * 5) * d
+                    c.drawLine(pos[0], pos[1], pos[0] + (Math.cos(ang) * len).toFloat(), pos[1] + (Math.sin(ang) * len * 0.7).toFloat(), p)
+                }
+                t += 2.2f * d
+            }
+            // esferas doradas y rojas colgando, y un moño rojo en cada punto de amarre
+            var i = 0; t = span / 4
+            while (t < pm.length) {
+                pm.getPosTan(t, pos, null)
+                if (pos[0] > w - 250 * d) break
+                val col = if (i % 2 == 0) 0xFFE0B34A.toInt() else 0xFFC0392B.toInt()
+                val by = pos[1] + 9 * d
+                stroke(0xFF8D7A4A.toInt(), 1f * d); c.drawLine(pos[0], pos[1], pos[0], by - 4.5f * d, p)
+                p.style = android.graphics.Paint.Style.FILL
+                p.shader = android.graphics.RadialGradient(pos[0] - 1.5f * d, by - 1.5f * d, 5 * d, 0xFFFFF4D6.toInt(), col, android.graphics.Shader.TileMode.CLAMP)
+                c.drawCircle(pos[0], by, 4.5f * d, p); p.shader = null
+                t += span / 2; i++
+            }
+            var k = 0f
+            while (k < w - 250 * d) {
+                fill(0xFFC0392B.toInt())
+                c.drawPath(android.graphics.Path().apply { moveTo(k, top + 3 * d); lineTo(k - 6 * d, top); lineTo(k - 6 * d, top + 6 * d); close() }, p)
+                c.drawPath(android.graphics.Path().apply { moveTo(k, top + 3 * d); lineTo(k + 6 * d, top); lineTo(k + 6 * d, top + 6 * d); close() }, p)
+                c.drawLine(k, top + 3 * d, k - 3 * d, top + 10 * d, p.apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 1.6f * d })
+                c.drawLine(k, top + 3 * d, k + 3 * d, top + 10 * d, p)
+                k += span
+            }
+        }
+        private fun bethlehem(c: android.graphics.Canvas, w: Float) {
+            val g = 168 * d                       // suelo de la escena
+            val x0 = w - 300 * d; val x1 = w - 10 * d
+            // cielo: estrellas chicas
+            val rnd = java.util.Random(5)
+            repeat(16) { twinkle(c, x0 + rnd.nextFloat() * (x1 - x0 - 120 * d), 50 * d + rnd.nextFloat() * 60 * d, (1.6f + rnd.nextFloat() * 2.4f) * d, 90 + rnd.nextInt(120)) }
+            // cerros
+            fill(0xFF241C0E.toInt())
+            c.drawPath(android.graphics.Path().apply { moveTo(x0, g); quadTo(x0 + 70 * d, g - 22 * d, x0 + 150 * d, g - 8 * d); quadTo(x0 + 220 * d, g - 20 * d, x1, g - 6 * d); lineTo(x1, g + 2 * d); lineTo(x0, g + 2 * d); close() }, p)
+            // pueblo
+            house(c, x0 + 108 * d, g - 10 * d, 14 * d, 14 * d, false)
+            house(c, x0 + 124 * d, g - 10 * d, 16 * d, 20 * d, true)
+            house(c, x0 + 142 * d, g - 10 * d, 12 * d, 12 * d, false)
+            // magos en camello
+            camel(c, x0 + 22 * d, g - 4 * d, 0.62f); camel(c, x0 + 50 * d, g - 8 * d, 0.62f); camel(c, x0 + 78 * d, g - 11 * d, 0.62f)
+            // establo y estrella
+            val sx = x1 - 62 * d
+            stable(c, sx, g - 6 * d, 0.95f)
+            star(c, sx, 62 * d, 13 * d, 34 * d)
+        }
         override fun onDraw(c: android.graphics.Canvas) {
-            val d = resources.displayMetrics.density
+            d = resources.displayMetrics.density
             val w = width.toFloat()
             when (v) {
-                "a" -> star(c, w - 210 * d, 110 * d, 26 * d, d)
-                "c" -> star(c, w - 190 * d, 105 * d, 17 * d, d)
+                "a" -> bethlehem(c, w)
                 "b" -> {
-                    val cx = w - 150 * d; val base = 200 * d
-                    c.save(); c.scale(0.8f, 0.8f, cx, base)
-                    star(c, cx, 62 * d, 15 * d, d)
-                    p.style = android.graphics.Paint.Style.STROKE; p.strokeCap = android.graphics.Paint.Cap.ROUND; p.strokeJoin = android.graphics.Paint.Join.ROUND
-                    p.strokeWidth = 2.2f * d; p.color = 0xD9E8C877.toInt()
-                    // establo: techo y postes
-                    val roof = android.graphics.Path().apply { moveTo(cx - 92 * d, base - 62 * d); lineTo(cx, base - 112 * d); lineTo(cx + 92 * d, base - 62 * d) }
-                    c.drawPath(roof, p)
-                    c.drawLine(cx - 78 * d, base - 70 * d, cx - 78 * d, base, p); c.drawLine(cx + 78 * d, base - 70 * d, cx + 78 * d, base, p)
-                    c.drawLine(cx - 105 * d, base, cx + 105 * d, base, p)
-                    // cuna (pesebre) con patas en X
-                    c.drawLine(cx - 34 * d, base - 30 * d, cx + 34 * d, base - 30 * d, p)
-                    c.drawLine(cx - 26 * d, base - 30 * d, cx + 14 * d, base, p); c.drawLine(cx + 26 * d, base - 30 * d, cx - 14 * d, base, p)
-                    // pajas
-                    for (k in -3..3) c.drawLine(cx + k * 8 * d, base - 30 * d, cx + k * 9 * d, base - 37 * d, p)
-                    // el niño envuelto
-                    p.style = android.graphics.Paint.Style.FILL; p.color = 0xE6F3E2B0.toInt()
-                    c.drawOval(cx - 22 * d, base - 46 * d, cx + 14 * d, base - 32 * d, p)
-                    c.drawCircle(cx + 19 * d, base - 40 * d, 7 * d, p)
-                    c.restore()
+                    garland(c, w)
+                    val sx = w - 140 * d; val base = 168 * d
+                    val rnd = java.util.Random(9)
+                    repeat(12) { twinkle(c, w - 300 * d + rnd.nextFloat() * 280 * d, 55 * d + rnd.nextFloat() * 50 * d, (1.6f + rnd.nextFloat() * 2.2f) * d, 90 + rnd.nextInt(120)) }
+                    stable(c, sx, base, 1.25f)
+                    star(c, sx, 62 * d, 14 * d, 30 * d)
                 }
+                "c" -> { garland(c, w); bethlehem(c, w) }
             }
         }
     }
