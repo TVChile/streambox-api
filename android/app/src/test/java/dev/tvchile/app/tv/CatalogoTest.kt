@@ -286,6 +286,16 @@ class CatalogoTest {
         assertEquals("br", q.text.toString())
         a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DEL))
         assertEquals("b", q.text.toString())
+        // 08-12: pegar desde el portapapeles (tecla PEGAR, p. ej. desde atvTools) y un texto que llega de una vez
+        (a.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+            .setPrimaryClip(android.content.ClipData.newPlainText("t", "reY León\n 2019"))
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_PASTE))
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_PASTE))
+        assertEquals("brey león 2019", q.text.toString())
+        q.setText("")
+        a.dispatchKeyEvent(android.view.KeyEvent(0L, "Shrek 2", 0, 0))
+        assertEquals("shrek 2", q.text.toString())
+        q.setText("b")
         // 123 cambia a números y ABC vuelve
         val last = keys.getChildAt(keys.childCount - 1) as android.view.ViewGroup
         last.getChildAt(last.childCount - 1).performClick()

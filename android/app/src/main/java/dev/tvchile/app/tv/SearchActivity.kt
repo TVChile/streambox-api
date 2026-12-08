@@ -118,6 +118,23 @@ class SearchActivity : FragmentActivity() {
         query.setText(t + s); caret.alpha = 1f
     }
 
+    // Un texto entero (pegado o mandado desde otra app): los saltos de línea pasan a espacio y se deja lo que se
+    // puede escribir con el teclado propio, hasta 60 letras
+    private fun typeText(raw: CharSequence) {
+        val clean = raw.toString().replace(Regex("\\s+"), " ").lowercase()
+            .filter { it == ' ' || it.isLetterOrDigit() || it.toString() in PUNCT }
+        val t = (query.text.toString() + clean).replace(Regex(" {2,}"), " ").trimStart().take(60)
+        if (t != query.text.toString()) { query.setText(t); caret.alpha = 1f }
+    }
+
+    private fun pasteClipboard() {
+        val cm = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+        val clip = try { cm.primaryClip } catch (_: Exception) { null } ?: return
+        if (clip.itemCount == 0) return
+        val text = clip.getItemAt(0).coerceToText(this) ?: return
+        typeText(text)
+    }
+
     private fun backspace() { val t = query.text.toString(); if (t.isNotEmpty()) { query.setText(t.dropLast(1)); caret.alpha = 1f } }
     private fun clearAll() { query.setText("") }
 
@@ -399,6 +416,16 @@ class SearchActivity : FragmentActivity() {
         // 04-12 (pedido del usuario): el botón GUÍA del control abre la guía de En vivo desde cualquier sección
         if (event.keyCode == KeyEvent.KEYCODE_GUIDE) { if (event.action == KeyEvent.ACTION_UP) TvSidebar.openLiveGuide(this); return true }
         // Un teclado físico (o las letras/números del control) escribe directo; Borrar borra
+        // 08-12 (pedido del usuario: «me conecto por atvTools y no puedo pegar un texto»): pegar desde el
+        // portapapeles (tecla PEGAR o Ctrl+V) y textos que llegan de una vez (ACTION_MULTIPLE) se escriben enteros
+        if (event.keyCode == KeyEvent.KEYCODE_PASTE || (event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_V)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) pasteClipboard()
+            return true
+        }
+        @Suppress("DEPRECATION")
+        if (event.action == KeyEvent.ACTION_MULTIPLE && event.keyCode == KeyEvent.KEYCODE_UNKNOWN && !event.characters.isNullOrEmpty()) {
+            typeText(event.characters); return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && !event.isCtrlPressed && !event.isAltPressed) {
             if (event.keyCode == KeyEvent.KEYCODE_DEL) { backspace(); return true }
             val ch = event.unicodeChar
