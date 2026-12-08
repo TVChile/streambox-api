@@ -24,7 +24,7 @@ var Catalog = (function () {
     var cw = Cat.cwCards(); if (cw.length) list.push({ title: 'Continuar viendo', cards: cw, wide: true });
     var my = Cat.myList(); if (my.length) list.push({ title: 'Mi lista', cards: my.map(Cat.card) });
     var bc = Cat.because(); if (bc) list.push({ title: bc.title, cards: bc.items.map(Cat.card) });
-    (home || []).forEach(function (r) { if (r.items.length) list.push({ title: r.title, cards: r.items.map(Cat.card) }); });
+    LiveSearch.novedades.merge(home || [], LiveSearch.novedades.cached()).forEach(function (r) { if (r.items.length) list.push({ title: r.title, cards: r.items.map(Cat.card) }); });
     var keepTitle = rows[rowIdx] && rows[rowIdx].title, keepId = rows[rowIdx] && rows[rowIdx].cards[rows[rowIdx].idx] && rows[rowIdx].cards[rows[rowIdx].idx].id;
     var old = {}; rows.forEach(function (r) { old[r.title] = r.idx; });
     rows = list.map(function (r) { r.idx = Math.min(old[r.title] || 0, r.cards.length - 1); r.openId = ''; return r; });
@@ -316,6 +316,8 @@ var Catalog = (function () {
       Cat.home().then(function (h) { if (h !== home) { home = h; if (App.section() === 'catalog') render(); else built = false; } })
         .catch(function () { if (!home) { App.toast('No se pudo cargar el catálogo. Revisa tu internet.', 3500); } });
     }
+    // Novedades del día (como mucho 1 vez por hora): al llegar se repinta
+    LiveSearch.novedades.refresh().then(function (rows) { if (rows && home) { if (App.section() === 'catalog') render(); else built = false; } });
   }
 
   // ---------- sección ----------

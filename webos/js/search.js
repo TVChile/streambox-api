@@ -188,10 +188,40 @@ var Search = (function () {
   }
   function updateCompletions(t) { fillList('Sugerencias', completions(lastItems, t), pick, null, 'search'); paint(); }
 
-  // La API por partes (stream=1): una línea JSON por parte; se muestra todo junto al final
+  // La API por partes (stream=1) y, a la vez, las fuentes desde la TV (LiveSearch, como LiveSearch.kt). Se muestra todo
+  // junto UNA vez: tope 2,5 s; si la API ya trajo buenos resultados (6+ y alguno que se parece), a las fuentes se les
+  // espera 0,35 s más; si trajo poco, hasta 5 s más. Lo que llegue después queda guardado para la próxima vez
+  var TOTAL_MS = 2500, GRACE_MS = 350, EXTRA_MS = 5000, WEAK_MIN = 6;
   function run(t) {
     var key0 = Cat.norm(t), c0 = cache[key0];
     if (c0 && Date.now() - c0.at < 600000) return Promise.resolve(c0.items);
+    var t0 = Date.now(), state = { api: [], src: [], apiDone: false, srcDone: false };
+    var apiP = apiRun(t).then(function (l) { state.api = l; state.apiDone = true; });
+    var srcP = LiveSearch.sources(t, state, function () {
+      var k = {}; state.api.forEach(function (i) { k[LiveSearch.norm(i.title) + (i.year || null)] = 1; }); return k;
+    }).then(function () { state.srcDone = true; }, function () { state.srcDone = true; });
+    function wait(p, ms) { return Promise.race([p, new Promise(function (ok) { setTimeout(ok, Math.max(0, ms)); })]); }
+    function merged() { return LiveSearch.merge(state.api, state.src, t); }
+    var all = Promise.all([apiP, srcP]);
+    return wait(apiP, TOTAL_MS).then(function () {
+      var m = merged();
+      var good = state.apiDone && m.length >= WEAK_MIN && m.some(function (i) { return LiveSearch.score(i.title, t) <= 1; });
+      if (good) return wait(all, GRACE_MS);
+      return wait(all, TOTAL_MS - (Date.now() - t0)).then(function () {
+        if (state.srcDone || !state.apiDone) return;
+        var so = merged();
+        if (so.length < WEAK_MIN || !so.some(function (i) { return LiveSearch.score(i.title, t) <= 1; })) return wait(all, EXTRA_MS);
+      });
+    }).then(function () {
+      var list = merged();
+      cache[key0] = { at: Date.now(), items: list };
+      // Lo que llega tarde no se suma a lo que se ve (21-11: «unos y después otros»): queda para la próxima vez
+      if (!(state.apiDone && state.srcDone)) all.then(function () { cache[key0] = { at: Date.now(), items: merged() }; });
+      return list;
+    });
+  }
+  function apiRun(t) {
+    var key0 = Cat.norm(t);
     return Api.ready.then(function () {
       return new Promise(function (ok) {
         var x = new XMLHttpRequest(), items = [];
@@ -207,9 +237,8 @@ var Search = (function () {
               if (o.results) items = items.concat(Cat.items(o.results));
             } catch (e) {}
           });
-          var seen = {}, u = items.filter(function (i) { if (seen[i.id]) return false; seen[i.id] = 1; return true; });
-          if (x.status >= 200 && x.status < 300) cache[key0] = { at: Date.now(), items: u };
-          ok(u);
+          var seen = {};
+          ok(items.filter(function (i) { if (seen[i.id]) return false; seen[i.id] = 1; return true; }));
         };
         x.onerror = x.ontimeout = function () { ok([]); };
         x.send();
@@ -217,7 +246,14 @@ var Search = (function () {
     });
   }
 
-  function openResult(c) { remember(q); App.go('detail', { type: c.type, id: c.id }); }
+  // Un resultado de las fuentes aún sin identificar («?…») se identifica al abrirlo
+  function openResult(c) {
+    remember(q);
+    if (c.id.charAt(0) !== '?') { App.go('detail', { type: c.type, id: c.id }); return; }
+    LiveSearch.open(c).then(function (it) {
+      if (it) App.go('detail', { type: it.type, id: it.id }); else App.toast('No se pudo abrir este título', 3000);
+    });
+  }
 
   // ---------- foco ----------
   // La cuadrícula se mueve solo lo justo para que la fila enfocada se vea entera (como el RecyclerView)
