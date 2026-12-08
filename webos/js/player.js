@@ -108,13 +108,14 @@ var LivePlayer = (function () {
     function first() { if (shown || my !== token) return; shown = true; clearTimeout(deadTimer); onFirst(); }
     function fail(why) {
       if (my !== token) return;
+      if (!Net.online()) { offline(); return; }
       if (shown) { if (curLost) curLost(why); return; }
       shown = true; clearTimeout(deadTimer); video.removeEventListener('timeupdate', onTime); onFail(why);
     }
     curFail = fail;
     deadTimer = setTimeout(function () { fail('no se vio en 20 s'); }, DEAD_MS);
     if (curTime) video.removeEventListener('timeupdate', curTime);
-    function onTime() { if (video.currentTime > 0) { video.removeEventListener('timeupdate', onTime); first(); } }
+    function onTime() { Net.gotResponse(); if (video.currentTime > 0) { video.removeEventListener('timeupdate', onTime); first(); } }
     curTime = onTime;
     video.addEventListener('timeupdate', onTime);
 
@@ -161,8 +162,9 @@ var LivePlayer = (function () {
   var curLost = null, lostAt = [];
   function lost(why) {
     if (!cur) return;
+    if (!Net.online()) { offline(); return; }
     var now = Date.now(); lostAt = lostAt.filter(function (t) { return now - t < 60000; });
-    if (lostAt.length >= 2) { var c0 = cur; stop(); c0.cb.onDown && c0.cb.onDown(why); return; }
+    if (lostAt.length >= 2) { var c0 = cur; stop(); failedNow = true; c0.cb.onDown && c0.cb.onDown(why); return; }
     lostAt.push(now);
     var ch = cur.ch, cb = cur.cb, a = cur.a;
     if (cur.sim) { play(ch, cb, { shift: behindMs() }); return; }
@@ -175,7 +177,7 @@ var LivePlayer = (function () {
   function play(ch, cb, opts) {
     opts = opts || {};
     var my = ++token;
-    stopAll();
+    stopAll(); failedNow = false;
     cur = { ch: ch, cb: cb, a: null, sim: null, lag: 0, pausedAt: 0, user: false, shownAt: 0 };
     curLost = lost;
     setVolume(ch);
@@ -188,7 +190,7 @@ var LivePlayer = (function () {
       var list = ordered(ch), i = 0;
       function nextVariant(why) {
         if (my !== token) return;
-        if (i >= list.length) { cb.onDown && cb.onDown(why || 'sin enlaces'); return; }
+        if (i >= list.length) { failedNow = true; cb.onDown && cb.onDown(why || 'sin enlaces'); return; }
         var v = list[i++];
         attempts(ch, v, !!opts.fresh).then(function (as) {
           if (my !== token) return;
@@ -362,11 +364,18 @@ var LivePlayer = (function () {
     Local.warm(u, h);
   }
 
+  // Sin internet (1.9.197): el canal no está caído; se para y se avisa (al volver la conexión lo reabre live.js)
+  var failedNow = false;
+  function offline() {
+    if (!cur) return;
+    var c0 = cur; token++; stopAll(); failedNow = true;
+    c0.cb.onOffline ? c0.cb.onOffline() : (c0.cb.onDown && c0.cb.onDown('sin internet'));
+  }
   function stop() { token++; stopAll(); cur = null; }
   function pause() { try { video.pause(); } catch (e) {} }
 
   return {
-    play: play, stop: stop, pause: pause, warm: warm,
+    play: play, stop: stop, pause: pause, warm: warm, failed: function () { return failedNow; },
     el: function () { return video; },
     state: state, pauseToggle: pauseToggle, back: back, toLive: toLive, pasts: pasts, pickPast: pickPast,
     playable: function (ch) { return variants(ch).length > 0; }

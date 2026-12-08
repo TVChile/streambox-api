@@ -95,7 +95,8 @@
         if (playing !== ch) return; firstShown = true; hideLoadCard(); if (zapPending && mode === 'full') { zapPending = false; showZap(); }
         preheat(ch);
       },
-      onDown: function () { if (playing === ch) { tsReset(); showDown(ch); } }
+      onDown: function () { if (playing === ch) { tsReset(); showDown(ch); } },
+      onOffline: function () { if (playing === ch) { tsReset(); waitOffline(ch); } }
     });
     repaintRows();
   }
@@ -123,6 +124,7 @@
 
   // ---------- pantalla de carga ----------
   function showLoadCard(ch) {
+    stopDownSound();
     var lc = $('loadCard'); lc.classList.remove('hidden'); lc.style.opacity = '1';
     $('loadErr').classList.add('hidden'); $('loadPulse').classList.remove('hidden');
     var slot = Epg.slotFor(ch), art = (slot && slot.now && slot.now.image) || ch.image;
@@ -136,17 +138,64 @@
     var n = numOf(ch); $('loadNum').textContent = n || ''; $('loadNum').classList.toggle('hidden', !n);
   }
   function hideLoadCard() {
+    stopDownSound();
     var lc = $('loadCard'); lc.style.opacity = '0';
     setTimeout(function () { if (lc.style.opacity === '0') lc.classList.add('hidden'); }, 260);
   }
   // Canal caído (1.9.180/1.9.181): mensaje claro sobre el fondo de la carga; la guía NO se abre sola
-  function showDown(ch) {
+  function showDown(ch, offline) {
     showLoadCard(ch);
+    $('errTitle').textContent = offline ? 'Sin conexión a internet' : 'Señal temporalmente caída';
     $('loadPulse').classList.add('hidden'); $('loadErr').classList.remove('hidden');
     var wl = ch.whiteLogoSvg || ch.whiteLogo, el = $('errLogo');
     if (wl) { el.classList.remove('hidden'); $('errName').classList.add('hidden'); logoImg(el, wl); }
     else { el.classList.add('hidden'); $('errName').classList.remove('hidden'); $('errName').textContent = ch.name; }
-    $('errText').textContent = ch.name + ' no está funcionando en este momento. Prueba con otro canal o vuelve más tarde.';
+    $('errText').textContent = offline ? ch.name + ' vuelve solo apenas regrese la conexión.'
+      : ch.name + ' no está funcionando en este momento.\nPrueba con otro canal o vuelve más tarde.';
+    if (!offline) { downWait = DOWN_SOUND_FIRST_MS; downSoundTimer = setTimeout(playDownSound, DOWN_SOUND_FIRST_MS); }
+  }
+
+  // ---------- canal caído y sin internet (LiveActivity: waitOffline / netBack 1.9.197, audio 1.9.295 / 1.9.307) ----------
+  // Sin internet un canal no está caído: «Sin conexión a internet» y, apenas el sistema dice que volvió la conexión, el
+  // canal se vuelve a abrir solo al vivo (también si quedó el aviso de canal caído o el reproductor con error).
+  var waitingNet = false, downAudio = null, downSoundTimer = null;
+  var DOWN_SOUND_FIRST_MS = 20000, DOWN_SOUND_MAX_MS = 300000, downWait = DOWN_SOUND_FIRST_MS;
+  function waitOffline(ch) {
+    if (playing !== ch) return;
+    waitingNet = true;
+    LivePlayer.stop();
+    showDown(ch, true);
+  }
+  function netBack() {
+    if (document.hidden || !playing) return;
+    var base = playing;
+    var stuck = waitingNet || !$('loadErr').classList.contains('hidden') || LivePlayer.failed();
+    if (!stuck) return;
+    waitingNet = false;
+    // Un momento para que la conexión quede firme (DNS, ruta) y se abre el canal de nuevo, al vivo
+    setTimeout(function () { if (!document.hidden && playing === base) tune(base); }, 1500);
+  }
+  Net.onBack(netBack);
+  // Audio del canal caído (canal_caido.mp3, 5 s): la 1.ª vez a los 20 s y después cada vez el doble desde que termina
+  // (40 s, 80 s… hasta 5 min). Sin internet no suena.
+  function playDownSound() {
+    if (document.hidden) return;
+    try {
+      if (!downAudio) {
+        downAudio = new Audio('media/canal_caido.mp3');
+        downAudio.onended = function () {
+          clearTimeout(downSoundTimer);
+          downWait = Math.min(downWait * 2, DOWN_SOUND_MAX_MS);
+          downSoundTimer = setTimeout(playDownSound, downWait);
+        };
+      }
+      downAudio.currentTime = 0;
+      var pr = downAudio.play(); if (pr && pr.catch) pr.catch(function () { stopDownSound(); });
+    } catch (e) { stopDownSound(); }
+  }
+  function stopDownSound() {
+    clearTimeout(downSoundTimer); downSoundTimer = null;
+    if (downAudio) { try { downAudio.onended = null; downAudio.pause(); } catch (e) {} downAudio = null; }
   }
 
   // ---------- franja del canal ----------
@@ -617,7 +666,7 @@
   // Volver a la app tras más de 1 min: el canal se vuelve a abrir al vivo (1.9.160); con la app atrás, nada suena
   var hiddenAt = 0;
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) { hiddenAt = Date.now(); LivePlayer.pause(); }
+    if (document.hidden) { hiddenAt = Date.now(); LivePlayer.pause(); stopDownSound(); }
     else if (playing) { if (Date.now() - hiddenAt > 60000) tune(playing); else try { LivePlayer.el().play(); } catch (e) {} }
   });
 

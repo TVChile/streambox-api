@@ -36,7 +36,7 @@ img { border: 0; }
 #errLogo { height: 125px; max-width: 560px; opacity: .55; }
 #errName { font-size: 40px; font-weight: 700; opacity: .55; }
 #errTitle { margin-top: 30px; font-size: 46px; font-weight: 700; text-shadow: 0 0 16px rgba(0,0,0,.8); }
-#errText { margin: 16px auto 0; max-width: 900px; font-size: 26px; line-height: 1.15; color: #E6E6EA; text-shadow: 0 0 12px rgba(0,0,0,.8); }
+#errText { white-space: pre-line; margin: 16px auto 0; max-width: 900px; font-size: 26px; line-height: 1.15; color: #E6E6EA; text-shadow: 0 0 12px rgba(0,0,0,.8); }
 #loadNum, .digitBox { position: absolute; left: 48px; top: 24px; padding: 10px 20px; background: rgba(0,0,0,.69); border-radius: 14px;
   font-size: 44px; font-weight: 700; text-shadow: 0 0 18px rgba(0,0,0,.8); }
 
@@ -192,6 +192,16 @@ img { border: 0; }
 #liveClock.off { opacity: 0; }
 #liveClock.plain { background: none; border-color: transparent; } /* con la guía abierta: sin fondo ni contorno (08-12) */
 
+/* «Sin internet · Reconectando» (OfflineBadge.kt 1.9.355): píldora negra abajo al centro (28 dp del borde), entra
+   subiendo 28 dp en 280 ms y sale bajando 24 dp en 200 ms */
+#offlineBadge { position: absolute; left: 50%; bottom: 28px; transform: translate(-50%, 24px); opacity: 0; pointer-events: none;
+  display: flex; align-items: center; background: rgba(8,8,10,.941); border: 1px solid rgba(255,255,255,.078); border-radius: 100px;
+  padding: 7px 20px 7px 7px; font-size: 19px; line-height: 1; white-space: nowrap; z-index: 50;
+  box-shadow: 0 4px 14px rgba(0,0,0,.45); transition: opacity .2s, transform .2s ease-in; }
+#offlineBadge.on { opacity: 1; transform: translate(-50%, 0); transition: opacity .28s cubic-bezier(.2,.8,.3,1), transform .28s cubic-bezier(.2,.8,.3,1); }
+#offlineBadge .obIcon { width: 38px; height: 38px; border-radius: 50%; background: rgba(255,176,32,.16); display: flex; align-items: center; justify-content: center; flex: none; }
+#offlineBadge .obMain { margin-left: 12px; color: #FFF; font-weight: 500; }
+#offlineBadge .obSub { margin-left: 10px; color: #A8A8AE; }
 #toast { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: rgba(14,14,14,.95); border-radius: 14px;
   padding: 14px 24px; font-size: 19px; white-space: nowrap; }
 
