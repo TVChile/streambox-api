@@ -67,8 +67,11 @@ class App : Application() {
         // 24 y 8; en poca RAM ya eran 12 y 4). Lo que no quepa se vuelve a leer del disco de Glide en milisegundos
         // 1.9.193: 16 MB (antes 12): los fondos ahora se leen a 1280x720 (~3,7 MB en vez de ~8), así caben varios y volver a
         // un título no lo vuelve a leer del disco; en total se usa menos memoria que antes
-        val memCap = 16L * 1024 * 1024
-        val poolCap = 4L * 1024 * 1024
+        // 08-12 (el usuario: «las imágenes, el logo y la portada tardan mucho en cargar»): con 16 MB, los fondos grandes de
+        // la portada dejaban poco para los pósters y al volver a una fila se leían otra vez del disco. 32 MB y 8 MB
+        // reusables en los equipos normales; en los de poca RAM sigue 16 y 4
+        val memCap = (if (weak) 16L else 32L) * 1024 * 1024
+        val poolCap = (if (weak) 4L else 8L) * 1024 * 1024
         Glide.init(this, GlideBuilder()
             .setDiskCache(DiskLruCacheFactory({ File(filesDir, "glide") }, 500L * 1024 * 1024))
             // 1.9.234 (pedido del usuario: «se pega al iniciar… carga de nuevo los logos»): al abrir la app la memoria de

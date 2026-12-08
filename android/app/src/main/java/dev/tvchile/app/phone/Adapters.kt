@@ -52,13 +52,23 @@ class RowModel(val title: String, val cards: List<Card>, val heroes: List<Card>?
 fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
 /** Carga una imagen con un fundido corto (aparece suave en vez de "saltar"); sin dirección, deja la tarjeta vacía. */
+/** Fundido de 180 ms solo para lo que llega por internet (de la memoria o del disco del equipo, sin fundido). */
+object NetFade : com.bumptech.glide.request.transition.TransitionFactory<android.graphics.drawable.Drawable> {
+    private val fade = com.bumptech.glide.request.transition.DrawableCrossFadeFactory.Builder(180).build()
+    override fun build(dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean) =
+        if (dataSource == com.bumptech.glide.load.DataSource.REMOTE) fade.build(dataSource, isFirstResource)
+        else com.bumptech.glide.request.transition.NoTransition.getFactory<android.graphics.drawable.Drawable>().build(dataSource, isFirstResource)
+}
+
 fun ImageView.loadFade(url0: String?, alt0: String? = null) {
     // 29-11 (pedido del usuario): sin imagen propia (p. ej. un capítulo sin foto) se usa directo la de respaldo
     val url = url0?.takeIf { it.isNotBlank() } ?: alt0?.takeIf { it.isNotBlank() }
     val alt = alt0?.takeIf { it.isNotBlank() && it != url }
     // 1.9.234: también el póster ya achicado queda en el disco (DiskCacheStrategy.ALL): al abrir la app (memoria vacía) se lee
     // el chico ya recortado en vez de volver a decodificar y recortar el original en cada tarjeta
-    if (url != null) Glide.with(context).load(url).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().transition(DrawableTransitionOptions.withCrossFade(180))
+    // 08-12: el fundido solo cuando la imagen llega por internet; desde el disco del equipo sale de una (antes también se
+    // fundía, y los pósters ya guardados parecían cargar lento)
+    if (url != null) Glide.with(context).load(url).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().transition(DrawableTransitionOptions.with(NetFade))
         .let { r -> if (alt != null) r.error(Glide.with(context).load(alt).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop()) else r }.into(this)
     else { Glide.with(context).clear(this); setImageDrawable(null) }
 }

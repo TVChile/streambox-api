@@ -107,23 +107,20 @@ class TvCardsAdapter(
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
         holder.itemView.animate().cancel(); holder.itemView.scaleX = 1f; holder.itemView.scaleY = 1f
         holder.itemView.foreground = null; holder.itemView.elevation = 0f
-        if (expand && holder is Poster) { if (anim?.isRunning == true && (holder === animOld || holder === animNew)) anim?.end(); showWide(holder, null, false, 0) }
+        if (expand && holder is Poster) showWide(holder, null, false, 0)
     }
 
     override fun getItemCount() = cards.size
 
     // ---------- Tarjeta que se abre (07-12, demo «I»: «la enfocada se abre», como Netflix) ----------
     // Sin foco, póster 2:3; con foco, 16:9 del mismo alto, con la imagen del título y su logo. La fila no se desliza aparte:
-    // la tarjeta que se cierra y la que se abre cambian de ancho a la vez y la nueva llega al inicio de la fila en el mismo
-    // movimiento (180 ms). Pensado para TV box lentas: sin sombras ni agrandar (solo el anillo blanco), una sola animación
+    // la que se cierra y la que se abre cambian de ancho en el mismo cuadro, sin animación (08-12), y la nueva queda al
+    // inicio de la fila. Pensado para TV box lentas: sin sombras ni agrandar (solo el anillo blanco), una sola animación
     // por paso (antes: escala + sombra de la tarjeta y el deslizamiento de la fila por separado), con la flecha mantenida
     // sin animación, y la imagen ancha (la chica de Cinemeta, ~25 KB, o la elegida de TMDB en w780) y el logo se piden
     // solo si el foco se queda 0,12 s (al pasar rápido no se baja nada). 0 peticiones a la API.
     private var rv: RecyclerView? = null
     private var openId = ""
-    private var anim: android.animation.ValueAnimator? = null
-    private var animOld: RecyclerView.ViewHolder? = null
-    private var animNew: RecyclerView.ViewHolder? = null
     private var lastOpen = 0L
     private var posterW = 0; private var wideW = 0
 
@@ -133,7 +130,7 @@ class TvCardsAdapter(
         if (expand) (r.layoutManager as? AnchorLayoutManager)?.manual = true
     }
     override fun onDetachedFromRecyclerView(r: RecyclerView) {
-        anim?.cancel(); r.removeCallbacks(preloadRun); rv = null
+        r.removeCallbacks(preloadRun); rv = null
         if (expand) (r.layoutManager as? AnchorLayoutManager)?.manual = false
     }
 
@@ -147,43 +144,23 @@ class TvCardsAdapter(
         val lm = list.layoutManager as? LinearLayoutManager ?: return
         val pos = vh.bindingAdapterPosition.takeIf { it >= 0 } ?: return
         val c = cards[pos]
-        anim?.end() // lo que se estaba moviendo queda en su lugar final
         val prevId = openId
         val prevPos = cards.indexOfFirst { it.id == prevId }.takeIf { prevId.isNotEmpty() && prevId != c.id } ?: -1
         val old = if (prevPos >= 0) list.findViewHolderForAdapterPosition(prevPos) as? Poster else null
         openId = c.id
         val now = SystemClock.uptimeMillis(); val rapid = now - lastOpen < 150; lastOpen = now
-        val lp = vh.itemView.layoutParams as ViewGroup.MarginLayoutParams
-        val from = lm.getDecoratedLeft(vh.itemView) - lp.leftMargin - list.paddingLeft
         showWide(vh, c, true, if (rapid) 220 else 0)
-        list.removeCallbacks(preloadRun); list.postDelayed(preloadRun, 300)
+        list.removeCallbacks(preloadRun); list.postDelayed(preloadRun, 150)
         old?.let { showWide(it, null, false, 0) }
-        if (rapid || (from == 0 && old == null && lp.width == wideW)) {
-            setWidth(vh.itemView, wideW); old?.let { setWidth(it.itemView, posterW) }
-            lm.scrollToPositionWithOffset(pos, 0)
-            return
-        }
-        val w0 = lp.width.takeIf { it > 0 } ?: posterW
-        val o0 = old?.itemView?.layoutParams?.width ?: posterW
-        animOld = old; animNew = vh
-        anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 180; interpolator = EASE
-            addUpdateListener { a ->
-                val t = a.animatedValue as Float
-                setWidth(vh.itemView, (w0 + (wideW - w0) * t).toInt())
-                old?.let { setWidth(it.itemView, (o0 + (posterW - o0) * t).toInt()) }
-                lm.scrollToPositionWithOffset(pos, (from * (1 - t)).toInt())
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(a: android.animation.Animator) { animOld = null; animNew = null }
-            })
-            start()
-        }
+        // 08-12 (pedido del usuario: «cada vez que cambio de foco hace una animación de ampliar la portada a horizontal y
+        // se ve fea; mejor que el foco siempre esté en horizontal»): sin animación. La enfocada ya está ancha en el
+        // mismo cuadro, siempre al inicio de la fila, y la fila se corre por debajo (como la guía de En vivo).
+        setWidth(vh.itemView, wideW); old?.let { setWidth(it.itemView, posterW) }
+        lm.scrollToPositionWithOffset(pos, 0)
     }
 
     /** El foco salió de la fila: la tarjeta abierta vuelve a ser póster, sin animación (la fila ya no es la del foco). */
     private fun closeNow() {
-        anim?.end()
         val list = rv; val id = openId; openId = ""
         val pos = cards.indexOfFirst { it.id == id }
         if (list == null || pos < 0) return
@@ -235,7 +212,7 @@ class TvCardsAdapter(
             else { img.animate().alpha(1f).setDuration(140).start(); logo.animate().alpha(1f).setDuration(140).start() }
         }
         val late = Runnable { instant = false; reveal() }
-        v.postDelayed(late, 700)
+        v.postDelayed(late, 400)
         fun ready(fromMemory: Boolean) {
             if (!fromMemory) instant = false
             if (imgOk && logoOk) { v.removeCallbacks(late); reveal() }
@@ -273,18 +250,22 @@ class TvCardsAdapter(
     }
 
     /** Misma receta para mostrar y para precargar (si cambia algo, la precarga no serviría: otra clave en la memoria). */
+    // 08-12 (el usuario: «la imagen horizontal, el logo y la portada tardan mucho en cargar»): la tarjeta enfocada pasa
+    // primera en la fila de Glide (antes esperaba detrás de todos los pósters de la pantalla) y el logo queda en el disco
+    // ya recortado (antes solo el original: había que bajarlo, achicarlo y recortarle el borde cada vez)
     private fun wideRequest(g: com.bumptech.glide.RequestManager, url: String, h: Int) =
-        g.load(url).override(wideW, h).centerCrop()
+        g.load(url).override(wideW, h).centerCrop().priority(com.bumptech.glide.Priority.IMMEDIATE)
             .format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
 
     private fun logoRequest(g: com.bumptech.glide.RequestManager, url: String, d: Api.Details?, logo: ImageView): com.bumptech.glide.RequestBuilder<android.graphics.drawable.Drawable> {
         val steps = if (d?.logoDark == true && d.logo != null) arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent(), WhitenLogo())
             else arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent())
-        return g.load(url).override(logo.maxWidth, logo.maxHeight).transform(*steps)
+        return g.load(url).override(logo.maxWidth, logo.maxHeight).transform(*steps).priority(com.bumptech.glide.Priority.IMMEDIATE)
+            .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
     }
 
     /** Con el foco quieto, las tarjetas de al lado dejan su imagen ancha y su logo en memoria: al llegar se abren ya
-     *  completas, sin espera. Solo vecinas (−1, +1, +2), ~25 KB cada una la primera vez (después del disco). */
+     *  completas, sin espera. Con el foco quieto 0,15 s, las vecinas (+1, +2, +3, −1), ~25 KB cada una la primera vez (después del disco). */
     private val preloadRun = Runnable {
         val list = rv ?: return@Runnable
         val pos = cards.indexOfFirst { it.id == openId }.takeIf { it >= 0 } ?: return@Runnable
@@ -293,7 +274,7 @@ class TvCardsAdapter(
         val logoView = ref.wideLogo ?: return@Runnable
         val h = ref.itemView.height.takeIf { it > 0 } ?: list.context.dp(tall)
         val g = com.bumptech.glide.Glide.with(list)
-        for (i in intArrayOf(pos + 1, pos - 1, pos + 2)) {
+        for (i in intArrayOf(pos + 1, pos + 2, pos - 1, pos + 3)) {
             val c = cards.getOrNull(i) ?: continue
             if (c.wide) continue
             val d = Api.detailsCached(c.type, c.id)

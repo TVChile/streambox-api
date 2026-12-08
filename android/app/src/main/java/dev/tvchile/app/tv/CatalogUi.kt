@@ -402,7 +402,9 @@ class Crossfade(private val a: ImageView, private val b: ImageView, private val 
         if (url == null) { front.animate().alpha(0f).setDuration(ms).start(); return }
         val back = if (front === a) b else a
         if (CatalogUi.gone(back)) return
+        // 08-12: la portada pasa primera en la fila de Glide (antes esperaba detrás de los pósters de las filas)
         Glide.with(back).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
+            .priority(com.bumptech.glide.Priority.IMMEDIATE)
             .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).listener(object : RequestListener<Drawable> {
             override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
                 if (current == url) { failed = true; front.post { front.animate().alpha(0f).setDuration(ms).start() } }
