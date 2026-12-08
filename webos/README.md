@@ -70,6 +70,8 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
   ponerlas; también van por el servicio JS. Hoy esos canales usan sus respaldos.
 - **Volumen por canal sobre 100 %**: el `<video>` no amplifica (sí baja); las barritas se mueven solas, no con el
   sonido (medir el sonido exige permisos del servidor del video).
+- «Canal detrás de la guía» (Configuración, de fábrica apagado, 08-12): ya respeta la opción (`localStorage`
+  `guideChannel`), pero falta la pantalla de Configuración para encenderla.
 - Reserva/vista previa/zapping precargado, pausar y retroceder, tipos de reloj, modo liviano, aviso sin internet, logos
   en SVG dentro de la app: pendientes.
 

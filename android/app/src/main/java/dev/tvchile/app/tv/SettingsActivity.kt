@@ -138,6 +138,11 @@ class SettingsActivity : FragmentActivity() {
                 values = { listOf("Apagado", "Encendido (recomendado)") },
                 current = { if (Tunnel.isOn(this)) 1 else 0 },
                 choose = { i -> Tunnel.set(this, i == 1) }),
+            // 08-12 (pedido del usuario): de fábrica apagado
+            Option("Canal detrás de la guía",
+                "Con la guía abierta, el canal que suena se asoma borroso arriba a la derecha. Apagado, la guía va sobre fondo negro (y la TV trabaja menos).",
+                values = { listOf("No", "Sí") }, current = { if (player.getBoolean("guideChannel", false)) 1 else 0 },
+                choose = { i -> player.edit().putBoolean("guideChannel", i == 1).apply() }),
             Option("Precarga del zapping",
                 "Reserva: un 2.º reproductor deja listo el canal siguiente. Liviana: sin 2.º reproductor, solo la conexión y las listas al día (mucha menos memoria). Viene en Liviana.",
                 values = { listOf("Reserva", "Liviana (recomendada)") }, current = { if (LivePreheat.on(this)) 1 else 0 },

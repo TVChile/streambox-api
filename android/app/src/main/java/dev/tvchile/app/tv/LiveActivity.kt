@@ -1594,7 +1594,11 @@ class LiveActivity : FragmentActivity() {
 
     // Con la guía abierta, el canal solo asoma como una luz suave arriba a la derecha (pedido del usuario: "más sutil"):
     // fondo negro con un degradado redondo que deja ver un poco del video en esa esquina (sin desenfoque desde la 1.9.53).
+    // 08-12 (pedido del usuario): ver el canal detrás de la guía (la luz borrosa arriba a la derecha) se elige en
+    // Configuración y viene APAGADO: sin él, la guía va sobre negro y no se copia el cuadro del video (menos trabajo)
+    private fun guideChannelOn() = getSharedPreferences("player", MODE_PRIVATE).getBoolean("guideChannel", false)
     private fun guideLight(show: Boolean) {
+        if (show && !guideChannelOn()) { findViewById<View>(R.id.guideScrim).background = null; return }
         if (show) {
             val scrim = findViewById<View>(R.id.guideScrim)
             scrim.post {
@@ -1622,7 +1626,7 @@ class LiveActivity : FragmentActivity() {
     // redibuja ~1/4 del tiempo. Una foto nueva por captura (~2 KB), sin copias extra.
     private var blurShown: android.graphics.drawable.Drawable? = null
     private val blurRun = Runnable { captureBlur() }
-    private fun startBlur() { if (Build.VERSION.SDK_INT >= 24) { ui.removeCallbacks(blurRun); ui.post(blurRun) } }
+    private fun startBlur() { if (Build.VERSION.SDK_INT >= 24 && guideChannelOn()) { ui.removeCallbacks(blurRun); ui.post(blurRun) } }
     private fun stopBlur() {
         ui.removeCallbacks(blurRun)
         findViewById<ImageView>(R.id.guideBlur).setImageDrawable(null)

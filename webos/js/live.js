@@ -221,7 +221,11 @@
   }
 
   // ---------- guía ----------
+  // Ver el canal detrás de la guía: se elige en Configuración y viene APAGADO (08-12, igual que Android:
+  // `player`/`guideChannel`). Apagado: fondo negro, sin copiar el cuadro del video
+  function guideChannelOn() { return localStorage.getItem('guideChannel') === '1'; }
   function guideLight() {
+    if (!guideChannelOn()) { $('guideScrim').style.background = 'none'; return; }
     var st = $('stage'), w = st.offsetWidth, h = st.offsetHeight, r = Math.max(w, h) * 0.4;
     $('guideScrim').style.background = 'radial-gradient(circle ' + r + 'px at 80% 20%, rgba(0,0,0,.8) 0%, rgba(0,0,0,.9) 25%, rgba(0,0,0,.95) 50%, rgba(0,0,0,.98) 75%, #000 100%)';
   }
@@ -238,7 +242,9 @@
       $('liveClock').classList.add('plain');
       if (playing) { filter(); renderList(); }
       paintChips(); centerList();
-      captureBlur(); clearInterval(blurTimer); blurTimer = setInterval(captureBlur, 1500);
+      clearInterval(blurTimer);
+      var cv = $('guideBlur'); cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
+      if (guideChannelOn()) { captureBlur(); blurTimer = setInterval(captureBlur, 1500); }
       paintHero();
     } else {
       mode = 'full';

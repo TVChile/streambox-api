@@ -272,6 +272,7 @@ Estado actual y trabajo pendiente: ver `TRASPASO.md`.
 - Primera versión (1.0.0): En vivo (guía, franja, recientes, números, menú lateral, reloj Cristal, carga y canal caído, respaldos, DASH/ClearKey con Shaka Player). Medidas en «dp de TV» (`js/scale.js` = `TvScale.kt`).
 - Armar: `npm run build:ipk` → `public/app/lg/tvchile.ipk` (script propio `scripts/build-ipk.mjs`, sin las herramientas de LG); se publica con la web en https://tvchile.pages.dev/lg. Subir `version` en `webos/appinfo.json` antes de cada versión. Probar en el PC abriendo `webos/index.html` en Chromium.
 - Cuando se cambie algo de En vivo (o de otra pantalla ya portada) en Android, hacer lo mismo en `webos/`.
+- **Guía de En vivo (08-12, pedidos del usuario; Android 1.9.389 y LG 1.0.1):** recuadro de arriba estilo «B» (letra Inter de `res/font`, logo en negro dentro de un sello blanco `nv_wbadge`, «ESTÁS VIENDO»/«EN VIVO» y descripción en `#D6D6DA`, nombre con letras más juntas, descripción con líneas más juntas); AHORA / A CONTINUACIÓN con la misma letra (Inter negrita); con la guía abierta el reloj va sin fondo ni contorno (`LiveClock.style(…, inGuide)`); **«Canal detrás de la guía»** (la luz borrosa del canal arriba a la derecha) es una opción de Configuración → Imagen y reproductor (`player`/`guideChannel`) y viene **apagada**: la guía va sobre negro y no se copia el cuadro del video.
 
 ## Despliegue (cuenta de Cloudflare apipelis404@gmail.com)
 
