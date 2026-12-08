@@ -9,7 +9,7 @@
 var LivePlayer = (function () {
   var video = document.getElementById('liveVideo');
   var DEAD_MS = 20000, ALT_KEEP = 3 * 3600 * 1000;
-  var shakaPlayer = null, usingShaka = false, token = 0, deadTimer = null, curFail = null, curTime = null;
+  var shakaPlayer = null, usingShaka = false, flvPlayer = null, token = 0, deadTimer = null, curFail = null, curTime = null;
   var hasNativeHls = !!video.canPlayType('application/vnd.apple.mpegurl') || !!video.canPlayType('application/x-mpegURL');
   var cur = null; // lo que suena: { ch, cb, a (intento), sim (plan), lag (atraso pedido, ms), pausedAt, user, shownAt }
 
@@ -72,15 +72,29 @@ var LivePlayer = (function () {
     if (/^sim:/i.test(u)) return Promise.resolve([]);
     if (isDash(v)) return Promise.resolve(shakaOk ? [{ src: u, drm: v.drm, shaka: true }] : []);
     if (/\.(flv|mp4|ts)(\?|$)/i.test(u) && !/\.m3u8/i.test(u)) {
-      // Archivo o flujo directo: por el servicio solo si pide cabeceras
-      if (hasH(v.headers)) { var l = Local.media(u, v.headers, null); return Promise.resolve(l ? [{ src: l, proxied: true }] : []); }
-      return Promise.resolve([{ src: u }]);
+      // Archivo o flujo directo: por el servicio solo si pide cabeceras.
+      // FLV en vivo (Los Simpson, Futurama, El Chavo): la TV no lo abre sola; lo lee mpegts.js y se lo pasa al
+      // reproductor de la TV ya convertido (MSE). Si la TV no tiene MSE, se prueba directo igual.
+      var flv = /\.flv(\?|$)/i.test(u) && flvOk();
+      if (hasH(v.headers)) { var l = Local.media(u, v.headers, null); return Promise.resolve(l ? [{ src: l, proxied: true, flv: flv }] : []); }
+      return Promise.resolve([{ src: u, flv: flv }]);
     }
     return Promise.resolve(hls(u, v.headers, ch));
   }
 
+  function flvOk() { return !!(window.mpegts && mpegts.isSupported && mpegts.isSupported()); }
+  function stopFlv() {
+    if (!flvPlayer) return;
+    var p = flvPlayer; flvPlayer = null;
+    try { p.pause(); } catch (e) {}
+    try { p.unload(); } catch (e) {}
+    try { p.detachMediaElement(); } catch (e) {}
+    try { p.destroy(); } catch (e) {}
+  }
+
   function stopAll() {
     clearTimeout(deadTimer);
+    stopFlv();
     video.onerror = null; video.onended = null; video.onloadedmetadata = null;
     if (shakaPlayer && usingShaka) { try { shakaPlayer.unload(); } catch (e) {} }
     if (!usingShaka) { try { video.removeAttribute('src'); video.load(); } catch (e) {} }
@@ -121,6 +135,19 @@ var LivePlayer = (function () {
         if (tracks[0]) shakaPlayer.selectVariantTrack(tracks[0], true);
         video.play().catch(function () {});
       }).catch(function (e) { fail('shaka ' + (e && e.code)); });
+    } else if (a.flv) {
+      usingShaka = false;
+      // Sin worker (más liviano en la TV), con atraso corto y alcanzando el vivo si se queda atrás
+      flvPlayer = mpegts.createPlayer({ type: 'flv', isLive: true, url: a.src, hasAudio: true, hasVideo: true }, {
+        enableWorker: false, enableStashBuffer: false, lazyLoad: false, liveBufferLatencyChasing: true,
+        liveBufferLatencyMaxLatency: 8, liveBufferLatencyMinRemain: 2, autoCleanupSourceBuffer: true
+      });
+      var me = flvPlayer;
+      flvPlayer.on(mpegts.Events.ERROR, function (type, detail) { if (me === flvPlayer) fail('flv ' + type + ' ' + detail); });
+      video.onerror = function () { if (me === flvPlayer) fail('video ' + (video.error && video.error.code)); };
+      flvPlayer.attachMediaElement(video);
+      flvPlayer.load();
+      var pr = flvPlayer.play(); if (pr && pr.catch) pr.catch(function () {});
     } else {
       usingShaka = false;
       video.onerror = function () { fail('video ' + (video.error && video.error.code)); };

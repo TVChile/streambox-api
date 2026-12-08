@@ -22,6 +22,7 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
   https://tvchile.pages.dev/lg (con instrucciones) y el archivo `/lg/tvchile.ipk`.
 - Instalar: modo desarrollador de LG (app «Developer Mode», cuenta gratis de LG, `ares-install`; la sesión dura hasta
   1000 h en las TV al día, antes 50 h, y al acabarse se borran las apps) o Homebrew Channel en una TV rooteada (no vence).
+- **Canales FLV en vivo (1.1.2, pedido del usuario 08-12: «no reproduce los canales de Los Simpson ni Futurama, que son .flv»):** el reproductor de la TV no abre FLV en vivo. Ahora `js/player.js` los lee con **mpegts.js** 1.8.2 (`lib/mpegts.js`, licencia Apache 2.0): baja el FLV (H.264 + AAC), lo convierte y se lo pasa al `<video>` por MSE (sin worker, atraso máximo 8 s, alcanza el vivo si se queda atrás). Sirve para Los Simpson, Futurama y El Chavo (`vaughnsoft.net`, CORS abierto; solo responde a agentes de navegador, como el de la TV). Si la TV no tiene MSE, se prueba directo como antes. Probado en Chromium (imagen y avance). 0 Worker/D1.
 - **Renovación automática del modo desarrollador (1.1.1, pedido del usuario 08-12):** `js/devmode.js` + método
   `extendDev` del servicio. Una vez cada 7 días, 20 s después de abrir la app, hace lo mismo que el comando oficial
   `ares-launch com.palmdts.devmode -p extend=true`: abre la app Developer Mode con la orden de extender y a los 6 s el
