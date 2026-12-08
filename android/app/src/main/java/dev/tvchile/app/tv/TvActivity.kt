@@ -50,6 +50,7 @@ class TvActivity : FragmentActivity() {
     private var focusedId = ""
     private var home: List<Api.Row> = emptyList()
     private var because: Api.Row? = null // 1.9.314: «Porque viste…» (Because.kt)
+    private var poolWarmed = false
     private var shownKey = ""     // lo que está dibujado (para no redibujar si nada cambió)
     // 22-11 (el usuario: «al salir de una ficha vuelve al inicio del catálogo, no donde estaba»): la fila y la tarjeta
     // enfocadas (título de la fila, id de la tarjeta y sus posiciones). Al volver de una ficha, si el catálogo se redibuja
@@ -206,7 +207,7 @@ class TvActivity : FragmentActivity() {
     private fun moveToRow(to: Int) {
         pendingRow = to
         if (TvRowsAdapter.look != "A") setHeroAway(to > 0)
-        (rows.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(to, 0)
+        (rows.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(to, 0) // (medido: correrla con scrollBy era más lento)
         focusRow(to, 0)
     }
     private fun focusRow(to: Int, tries: Int) {
@@ -472,6 +473,7 @@ class TvActivity : FragmentActivity() {
         shownKey = key
         focusedId = ""
         adapter.submit(list)
+        if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse
         // 22-11: al volver de una ficha (u otra pantalla) se queda donde estaba; solo la primera vez parte arriba
         if (focusSpot()) return
         rows.scrollToPosition(0); setHeroAway(false)

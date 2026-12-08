@@ -327,9 +327,31 @@ class TvCardsAdapter(
 // volver a ella (subiendo o bajando) sigue donde quedó.
 class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<TvRowsAdapter.VH>() {
     private var rows: List<RowModel> = emptyList()
-    private val pool = RecyclerView.RecycledViewPool()
+    // 08-12 (medido con los «usuarios» de UsuariosTest: bajar costaba 15–30 veces más que subir): el depósito compartido
+    // guardaba 5 tarjetas por tipo (lo normal de Android) y cada fila nueva usa ~10, así que al bajar se botaban tarjetas y
+    // se armaban otras desde cero (inflar el XML era el 55–60 % del trabajo). Con espacio para 3–4 filas se reusan.
+    private val pool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 36); setMaxRecycledViews(1, 12); setMaxRecycledViews(2, 36) }
     private val scrolls = HashMap<String, Parcelable?>()
     fun submit(list: List<RowModel>) { rows = list; scrolls.clear(); spots.clear(); notifyDataSetChanged() }
+    /** 08-12: deja tarjetas de póster armadas de antemano en el depósito, de a 2 y solo con la pantalla libre (sin
+     *  teclas ni dibujo pendiente): las filas de arriba no se desarman al bajar, así que el depósito empezaba vacío y cada
+     *  fila nueva inflaba ~10 tarjetas en el momento de bajar. 0 peticiones; ~24 vistas vacías en memoria. */
+    private var warmStarted = false
+    fun warmPool(parent: RecyclerView, total: Int = 24) {
+        val type = if (look.isEmpty()) 2 else 0
+        val maker = TvCardsAdapter(emptyList(), onFocus, onClick, tall = cardTall, gapH = if (look.isEmpty()) 11 else 8,
+            focusScale = if (look.isEmpty()) 1.06f else 1.08f, lift = 0, expand = look.isEmpty())
+        val host = RecyclerView(parent.context).apply { layoutManager = LinearLayoutManager(parent.context, LinearLayoutManager.HORIZONTAL, false) }
+        android.os.Looper.myQueue().addIdleHandler(object : android.os.MessageQueue.IdleHandler {
+            override fun queueIdle(): Boolean {
+                // Se queda mientras la pantalla viva: cada vez que queda libre, rellena lo que se usó al bajar
+                if (!parent.isAttachedToWindow && parent.windowToken == null && warmStarted) return false
+                if (parent.isAttachedToWindow) warmStarted = true
+                if (pool.getRecycledViewCount(type) < total) repeat(2) { pool.putRecycledView(maker.createViewHolder(host, type)) }
+                return true
+            }
+        })
+    }
     fun titleAt(pos: Int): String? = rows.getOrNull(pos)?.title
     fun indexOf(title: String): Int = rows.indexOfFirst { it.title == title }
     fun cardIndex(row: Int, id: String): Int = rows.getOrNull(row)?.cards?.indexOfFirst { it.id == id } ?: -1
@@ -362,6 +384,9 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         // 07-12: lo que queda a la izquierda de la fila (la tarjeta anterior) no se dibuja junto al menú lateral
         vh.list.addOnLayoutChangeListener { v, _, _, r, b, _, _, _, _ -> v.clipBounds = android.graphics.Rect(v.paddingLeft, 0, v.width.coerceAtLeast(r - v.left), b - v.top) }
         vh.list.isNestedScrollingEnabled = false
+        // 08-12: alto fijo (todas las tarjetas miden lo mismo): con «alto según el contenido» medir una fila obligaba a
+        // armar y acomodar sus tarjetas, y al bajar se medían todas las filas a la vista
+        vh.list.layoutParams = vh.list.layoutParams.apply { height = ctx.dp(LIST_TOP + cardTall + LIST_BOTTOM) }
         vh.list.itemAnimator = null
         return vh
     }
