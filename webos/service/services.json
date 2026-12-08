@@ -1,0 +1,7 @@
+{
+  "id": "tv.chile.service",
+  "description": "Intermediario local de En vivo (cabeceras, retroceder y precarga) de TV Chile",
+  "services": [
+    { "name": "tv.chile.service", "description": "Intermediario local de En vivo de TV Chile" }
+  ]
+}

@@ -17,11 +17,21 @@ const work = mkdtempSync(join(tmpdir(), 'ipk-'));
 const data = join(work, 'data'), ctl = join(work, 'control');
 const appDir = join(data, 'usr/palm/applications', id);
 mkdirSync(appDir, { recursive: true });
-// La app, sin la documentación
-for (const f of readdirSync(src)) if (f !== 'README.md') cpSync(join(src, f), join(appDir, f), { recursive: true });
+// La app, sin la documentación ni el servicio
+for (const f of readdirSync(src)) if (f !== 'README.md' && f !== 'service') cpSync(join(src, f), join(appDir, f), { recursive: true });
+// El servicio (Node, corre en la TV: cabeceras, retroceder y precarga de En vivo) va en usr/palm/services/<id del servicio>/
+const svcSrc = join(src, 'service');
+const services = [];
+try {
+  const svc = JSON.parse(readFileSync(join(svcSrc, 'services.json'), 'utf8'));
+  const svcDir = join(data, 'usr/palm/services', svc.id);
+  mkdirSync(svcDir, { recursive: true });
+  for (const f of readdirSync(svcSrc)) cpSync(join(svcSrc, f), join(svcDir, f), { recursive: true });
+  services.push(svc.id);
+} catch (e) { if (e.code !== 'ENOENT') throw e; }
 const pkgDir = join(data, 'usr/palm/packages', id);
 mkdirSync(pkgDir, { recursive: true });
-writeFileSync(join(pkgDir, 'packageinfo.json'), JSON.stringify({ app: id, id, loc_name: info.title, package_format_version: 2, vendor: info.vendor, version }, null, 2));
+writeFileSync(join(pkgDir, 'packageinfo.json'), JSON.stringify({ app: id, id, loc_name: info.title, package_format_version: 2, vendor: info.vendor, version, ...(services.length ? { services } : {}) }, null, 2));
 
 function du(p) { const s = statSync(p); return s.isDirectory() ? readdirSync(p).reduce((a, f) => a + du(join(p, f)), 0) : s.size; }
 mkdirSync(ctl);

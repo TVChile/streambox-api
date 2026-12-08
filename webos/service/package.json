@@ -1,0 +1,6 @@
+{
+  "name": "tv.chile.service",
+  "version": "1.0.0",
+  "description": "Intermediario local de En vivo de TV Chile (corre en la TV)",
+  "main": "service.js"
+}

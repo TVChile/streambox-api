@@ -1,0 +1,462 @@
+// Servicio de la app de LG (08-12). Corre EN LA TV (Node.js que trae webOS) y hace de intermediario local para En vivo,
+// porque la página de la app (como cualquier navegador) no puede poner las cabeceras «Referer», «Origin» ni
+// «User-Agent», ni guardar el video ya visto para volver atrás. Es lo que en Android hacen ExoPlayer y OkHttp:
+//   - /f   pedido de texto con cualquier cabecera (Mega: llave y token; `page:`: la página del canal; NetMirror).
+//   - /v   video y listas (HLS) pasando por aquí, con las cabeceras del canal (24 Horas, ESPN Premium, Mega, NetMirror).
+//          Las listas se reescriben para que cada trozo también pase por aquí.
+//   - Retroceder (como LiveRewind.kt): los trozos ya vistos del canal que suena quedan en memoria y a cada lista se le
+//     agregan delante los que el servidor ya sacó (hasta 1,5 min; en pausa, desde donde se pausó, y se siguen bajando
+//     los trozos nuevos mientras tanto, hasta llenar el tope de memoria).
+//   - /warm precarga (como LivePreheat.kt): deja la conexión abierta y la lista principal del canal siguiente 60 s.
+//   - Lista principal de NetMirror solo con el audio latino y la mejor calidad (SimMaster.kt), para «Mundo Natural».
+// Solo escucha en 127.0.0.1 (nada de afuera puede usarlo). Escrito en ES5: las TV viejas traen Node 0.12.
+// Consumo (REGLA 1): 0 Worker/D1. A los servidores de video, los mismos pedidos que haría el reproductor; en pausa se
+// bajan antes los trozos que se verían al seguir (una sola vez cada uno).
+'use strict';
+var http = require('http'), https = require('https'), urlm = require('url'), zlib = require('zlib');
+
+var PORT0 = 47811;
+var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+var BACK_MS = 90000;               // retroceder 1,5 min (como Android)
+var HOLD_MAX_MS = 30 * 60000;      // en pausa, como mucho 30 min
+var CACHE_MAX = 120 * 1024 * 1024; // tope de memoria para los trozos guardados
+var MASTER_MS = 60000;             // lista principal precargada: 60 s
+var IDLE_MS = 5 * 60000;           // sin pedidos 5 min: se suelta todo
+
+var port = 0, server = null, lastUse = Date.now();
+var agentHttp = new http.Agent({ keepAlive: true, maxSockets: 8 });
+var agentHttps = new https.Agent({ keepAlive: true, maxSockets: 8 });
+var agentHttpsLoose = new https.Agent({ keepAlive: true, maxSockets: 8, rejectUnauthorized: false });
+var loose = {}; // servidores con certificado que la TV vieja no reconoce (sus certificados raíz son antiguos)
+
+function buf(s, enc) { return typeof Buffer.alloc === 'function' ? Buffer.from(s, enc) : new Buffer(s, enc); }
+function now() { return Date.now(); }
+
+// ---------- pedidos a internet ----------
+function request(u, opts, cb, depth) {
+  depth = depth || 0;
+  var p = urlm.parse(u), secure = p.protocol === 'https:';
+  var h = {}, k;
+  for (k in (opts.headers || {})) h[k] = opts.headers[k];
+  var hasUa = false; for (k in h) if (k.toLowerCase() === 'user-agent') hasUa = true;
+  if (!hasUa) h['User-Agent'] = UA;
+  if (opts.range) h.Range = opts.range;
+  if (opts.gzip) h['Accept-Encoding'] = 'gzip, deflate';
+  var body = opts.body != null ? buf(opts.body, 'utf8') : null;
+  if (body) h['Content-Length'] = body.length;
+  var o = {
+    protocol: p.protocol, hostname: p.hostname, port: p.port, path: p.path, method: opts.method || 'GET', headers: h,
+    agent: secure ? (loose[p.host] ? agentHttpsLoose : agentHttps) : agentHttp
+  };
+  var done = false;
+  var req = (secure ? https : http).request(o, function (res) {
+    var loc = res.headers.location;
+    if (loc && [301, 302, 303, 307, 308].indexOf(res.statusCode) >= 0 && depth < 6) {
+      res.resume(); done = true;
+      var o2 = {}; for (k in opts) o2[k] = opts[k];
+      if (res.statusCode === 303) { o2.method = 'GET'; o2.body = null; }
+      return request(urlm.resolve(u, loc), o2, cb, depth + 1);
+    }
+    done = true; cb(null, res, u);
+  });
+  req.setTimeout(opts.timeout || 15000, function () { req.abort(); });
+  req.on('error', function (e) {
+    if (done) return;
+    var code = String((e && (e.code || e.message)) || '');
+    // Certificado no reconocido (TV con certificados raíz viejos): se repite una vez sin revisarlo, solo para ese servidor
+    if (secure && !loose[p.host] && /CERT|SELF_SIGNED|UNABLE_TO|certificate/i.test(code)) { loose[p.host] = true; return request(u, opts, cb, depth); }
+    done = true; cb(e);
+  });
+  if (body) req.write(body);
+  req.end();
+  return req;
+}
+
+function readAll(res, cb) {
+  var chunks = [], n = 0, stream = res, enc = String(res.headers['content-encoding'] || '').toLowerCase();
+  if (enc === 'gzip') stream = res.pipe(zlib.createGunzip());
+  else if (enc === 'deflate') stream = res.pipe(zlib.createInflate());
+  stream.on('data', function (c) { chunks.push(c); n += c.length; });
+  stream.on('end', function () { cb(null, Buffer.concat(chunks, n)); });
+  stream.on('error', function (e) { cb(e); });
+}
+
+// ---------- utilidades ----------
+function q(reqUrl) { return urlm.parse(reqUrl, true).query; }
+function headersOf(h) {
+  if (!h) return {};
+  try { return JSON.parse(buf(String(h).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')) || {}; } catch (e) { return {}; }
+}
+function cors(res, extra) {
+  var h = {
+    'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Range, Content-Type',
+    'Access-Control-Expose-Headers': 'X-Status, X-Final-Url, Content-Length, Content-Range, Accept-Ranges', 'Cache-Control': 'no-store'
+  };
+  for (var k in (extra || {})) h[k] = extra[k];
+  return h;
+}
+function enc(s) { return encodeURIComponent(s); }
+function proxied(abs, hq, c) {
+  return 'http://127.0.0.1:' + port + '/v?u=' + enc(abs) + (hq ? '&h=' + enc(hq) : '') + (c ? '&c=' + enc(c) : '');
+}
+
+// ---------- listas HLS ----------
+var URI_ATTR = /URI="([^"]*)"/g;
+function rewrite(text, base, hq, c) {
+  return text.split(/\r?\n/).map(function (l) {
+    if (!l) return l;
+    if (l.charAt(0) === '#') return l.indexOf('URI="') < 0 ? l : l.replace(URI_ATTR, function (m, u) { return 'URI="' + proxied(urlm.resolve(base, u), hq, c) + '"'; });
+    return proxied(urlm.resolve(base, l.trim()), hq, c);
+  }).join('\n');
+}
+
+// Solo el audio [latino] (por su nombre) y sin subtítulos, y solo la calidad más alta (SimMaster.kt)
+function onlyLatino(master, latino) {
+  var out = [], kept = false;
+  master.replace(/\r/g, '').split('\n').forEach(function (l) {
+    if (l.indexOf('#EXT-X-MEDIA:') === 0 && l.indexOf('TYPE=SUBTITLES') >= 0) return;
+    if (l.indexOf('#EXT-X-MEDIA:') === 0 && l.indexOf('TYPE=AUDIO') >= 0) {
+      var m = /NAME="([^"]*)"/.exec(l), name = m ? m[1] : null;
+      if (kept || !latino || name !== latino) return;
+      kept = true; l = l.replace('DEFAULT=NO', 'DEFAULT=YES'); if (l.indexOf('AUTOSELECT=') < 0) l += ',AUTOSELECT=YES';
+    }
+    if (l.indexOf('#EXT-X-STREAM-INF:') === 0) l = l.replace(/,SUBTITLES="[^"]*"/, '');
+    out.push(l);
+  });
+  return bestOnly(kept ? out.join('\n') : master);
+}
+function bestOnly(master) {
+  var lines = master.split('\n'), best = -1, bestPx = -1, bestBw = -1, i;
+  for (i = 0; i < lines.length - 1; i++) {
+    var l = lines[i]; if (l.indexOf('#EXT-X-STREAM-INF:') !== 0) continue;
+    var r = /RESOLUTION=(\d+)x(\d+)/.exec(l), px = r ? r[1] * r[2] : 0, b = /[^-]BANDWIDTH=(\d+)/.exec(l), bw = b ? +b[1] : 0;
+    if (px > bestPx || (px === bestPx && bw > bestBw)) { best = i; bestPx = px; bestBw = bw; }
+  }
+  if (best < 0) return master;
+  var out = [];
+  for (i = 0; i < lines.length; i++) { if (lines[i].indexOf('#EXT-X-STREAM-INF:') === 0 && i !== best) { i++; continue; } out.push(lines[i]); }
+  return out.join('\n');
+}
+
+// ---------- retroceder (LiveRewind.kt) ----------
+var LIST_TAGS = /^#(EXTM3U|EXT-X-VERSION|EXT-X-TARGETDURATION|EXT-X-MEDIA-SEQUENCE|EXT-X-DISCONTINUITY-SEQUENCE|EXT-X-PLAYLIST-TYPE|EXT-X-INDEPENDENT-SEGMENTS|EXT-X-START|EXT-X-ALLOW-CACHE|EXT-X-SERVER-CONTROL|EXT-X-PART-INF)\b/;
+function parseMedia(text, base) {
+  var lines = text.split(/\r?\n/), head = [], segs = [], seq0 = 0, key = null, map = null, pend = { tags: [] }, td = 6;
+  for (var i = 0; i < lines.length; i++) {
+    var l = lines[i].trim(); if (!l) continue;
+    if (l.indexOf('#EXT-X-ENDLIST') === 0 || l.indexOf('#EXT-X-PART:') === 0 || l.indexOf('#EXT-X-BYTERANGE') === 0) return null;
+    if (l.indexOf('#EXT-X-STREAM-INF') === 0) return null; // es la principal
+    if (l.indexOf('#EXT-X-MEDIA-SEQUENCE:') === 0) seq0 = parseInt(l.slice(22), 10) || 0;
+    if (l.indexOf('#EXT-X-TARGETDURATION:') === 0) td = parseFloat(l.slice(22)) || 6;
+    if (LIST_TAGS.test(l)) { head.push(l); continue; }
+    if (l.indexOf('#EXTINF:') === 0) { pend.dur = parseFloat(l.slice(8)) || 0; pend.inf = l; continue; }
+    if (l.indexOf('#EXT-X-KEY:') === 0) { key = l; continue; }
+    if (l.indexOf('#EXT-X-MAP:') === 0) { map = l; continue; }
+    if (l === '#EXT-X-DISCONTINUITY') { pend.disc = true; continue; }
+    if (l.charAt(0) === '#') { pend.tags.push(l); continue; }
+    segs.push({ seq: seq0 + segs.length, dur: pend.dur || td, inf: pend.inf || ('#EXTINF:' + td + ','), uri: urlm.resolve(base, l), key: key, map: map, disc: !!pend.disc, tags: pend.tags });
+    pend = { tags: [] };
+  }
+  return segs.length ? { head: head, segs: segs, td: td } : null;
+}
+
+var cache = {}, cacheOrder = [], cacheBytes = 0; // trozos guardados: dirección → {b, c}
+var states = {};   // canal|lista → estado
+var activeChan = null;
+
+function cachePut(u, b, c) {
+  if (cache[u] || b.length > 20 * 1024 * 1024) return;
+  cache[u] = { b: b, c: c }; cacheOrder.push(u); cacheBytes += b.length;
+  while (cacheBytes > CACHE_MAX && cacheOrder.length) { var old = cacheOrder.shift(), e = cache[old]; if (e) { cacheBytes -= e.b.length; delete cache[old]; } }
+}
+function cacheClear(keepChan) {
+  var keep = [];
+  cacheOrder.forEach(function (u) { var e = cache[u]; if (!e) return; if (keepChan && e.c === keepChan) keep.push(u); else { cacheBytes -= e.b.length; delete cache[u]; } });
+  cacheOrder = keep;
+}
+function useChan(c) {
+  if (!c || c === activeChan) return;
+  activeChan = c; cacheClear(c);
+  for (var d in chans) if (d !== c) delete chans[d];
+  for (var k in states) if (states[k].c !== c) { clearTimeout(states[k].timer); delete states[k]; }
+}
+
+// Diferido por canal: cuánto atrás se está (lo pide la app) y, si está en pausa, desde cuándo (el atraso crece solo)
+var chans = {}; // canal → { base (ms), pausedAt }
+function delayOf(c) { var d = chans[c]; return d ? d.base + (d.pausedAt ? now() - d.pausedAt : 0) : 0; }
+
+function merge(st, pl) {
+  st.td = pl.td; st.head = pl.head;
+  // Cuándo apareció cada trozo (para entregar el canal «atrasado»): los que ya estaban en la 1.ª lista se estiman
+  // hacia atrás desde ahora por su duración
+  var t = now(), known = st.segs[pl.segs[pl.segs.length - 1].seq];
+  for (var i = pl.segs.length - 1; i >= 0; i--) {
+    var sg = pl.segs[i], old = st.segs[sg.seq];
+    sg.seenAt = old ? old.seenAt : (known ? t : t - Math.round((pl.segs.length - 1 - i) * sg.dur * 1000));
+    st.segs[sg.seq] = sg;
+  }
+  st.first = pl.segs[0].seq; st.last = pl.segs[pl.segs.length - 1].seq;
+  // Se olvida lo que ya no puede usarse: más viejo que el atraso + 1,5 min + un margen
+  var keep = delayOf(st.c) + BACK_MS + 60000;
+  for (var k in st.segs) if (t - st.segs[k].seenAt > keep && +k < st.first) delete st.segs[k];
+}
+
+// Lista entregada: los trozos guardados anteriores (contiguos, sin cortes) + los del servidor, y si el canal va
+// atrasado, sin los que aparecieron después de «ahora − atraso» (el reproductor ve el vivo de hace N segundos)
+function extended(st, pl) {
+  var first = pl.segs[0], out = pl.segs.slice(), delay = delayOf(st.c), t = now();
+  if (!first.disc) {
+    var limit = BACK_MS + 10000 + 5 * st.td * 1000 + delay, total = 0, s = first.seq - 1;
+    while (st.segs[s] && cache[st.segs[s].uri] && !st.segs[s + 1].disc && !st.segs[s].disc) {
+      total += st.segs[s].dur * 1000; if (total > limit) break;
+      out.unshift(st.segs[s]); s--;
+    }
+  }
+  if (delay > 0) {
+    var cut = out.filter(function (sg) { return sg.seenAt <= t - delay; });
+    // Más atrás de lo guardado: se parte de lo más viejo que hay (3 trozos) y la ventana avanza con el tiempo
+    out = cut.length >= 3 ? cut : out.slice(0, Math.min(out.length, 3));
+  }
+  var lines = [], lastKey = null, lastMap = null, seqDone = false;
+  pl.head.forEach(function (l) {
+    if (l.indexOf('#EXT-X-MEDIA-SEQUENCE:') === 0) { lines.push('#EXT-X-MEDIA-SEQUENCE:' + out[0].seq); seqDone = true; } else lines.push(l);
+  });
+  if (!seqDone) lines.splice(1, 0, '#EXT-X-MEDIA-SEQUENCE:' + out[0].seq);
+  out.forEach(function (sg, i) {
+    if (sg.disc && i > 0) lines.push('#EXT-X-DISCONTINUITY');
+    if (sg.key !== lastKey) { lines.push(sg.key || '#EXT-X-KEY:METHOD=NONE'); lastKey = sg.key; }
+    if (sg.map && sg.map !== lastMap) { lines.push(sg.map); lastMap = sg.map; }
+    sg.tags.forEach(function (x) { lines.push(x); });
+    lines.push(sg.inf); lines.push(sg.uri);
+  });
+  return lines.join('\n') + '\n';
+}
+
+// En pausa o atrasado: se siguen bajando los trozos nuevos (de a uno, sin apuro), como LiveRewind.keepFetching, así al
+// seguir están aunque el servidor ya los haya sacado. Hasta 30 min o hasta llenar el tope de memoria
+function holding(c) { var d = chans[c]; return !!d && (d.pausedAt || d.base > 0); }
+function holdTick(st) {
+  clearTimeout(st.timer);
+  if (!holding(st.c) || states[st.key] !== st) return;
+  if (delayOf(st.c) > HOLD_MAX_MS || cacheBytes > CACHE_MAX * 0.95) return;
+  request(st.url, { headers: st.h, gzip: true }, function (err, res) {
+    if (err) { st.timer = setTimeout(function () { holdTick(st); }, 5000); return; }
+    readAll(res, function (e, b) {
+      var pl = !e && res.statusCode === 200 ? parseMedia(b.toString('utf8'), st.url) : null;
+      if (pl) merge(st, pl);
+      var todo = pl ? pl.segs.filter(function (x) { return !cache[x.uri]; }).map(function (x) { return x.uri; }) : [];
+      (function next() {
+        if (!todo.length || !holding(st.c)) { st.timer = setTimeout(function () { holdTick(st); }, Math.max(1000, st.td * 1000)); return; }
+        var u = todo.shift();
+        request(u, { headers: st.h }, function (er, r2) {
+          if (er) return next();
+          readAll(r2, function (e2, b2) { if (!e2 && r2.statusCode === 200) cachePut(u, b2, st.c); next(); });
+        });
+      })();
+    });
+  });
+}
+function holdAll(c) {
+  for (var k in states) {
+    var st = states[k]; if (st.c !== c) continue;
+    clearTimeout(st.timer);
+    if (holding(c)) st.timer = setTimeout(function (x) { return function () { holdTick(x); }; }(st), Math.min(3000, st.td * 1000));
+  }
+}
+
+// ---------- precarga (LivePreheat.kt / LiveMaster.kt) ----------
+var masters = {}; // dirección → {text, final, at}
+function warm(u, h) {
+  request(u, { headers: h, gzip: true, timeout: 10000 }, function (err, res, final) {
+    if (err) return;
+    readAll(res, function (e, b) {
+      if (e || res.statusCode !== 200) return;
+      var t = b.toString('utf8');
+      if (t.indexOf('#EXTM3U') !== 0) return;
+      if (t.indexOf('#EXT-X-STREAM-INF') >= 0) {
+        masters[u] = { text: t, final: final, at: now() };
+        // La calidad más alta también (deja abierta la conexión con su servidor)
+        var best = bestOnly(t).split('\n').filter(function (l) { return l && l.charAt(0) !== '#'; })[0];
+        if (best) request(urlm.resolve(final, best.trim()), { headers: h, timeout: 10000 }, function (er, r2) { if (!er) r2.resume(); });
+      }
+    });
+  });
+}
+
+// ---------- servidor ----------
+function serveBuffer(req, res, b, type, extra) {
+  var h = cors(res, extra); h['Content-Type'] = type || 'application/octet-stream'; h['Accept-Ranges'] = 'bytes';
+  var range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+  if (range && (range[1] || range[2])) {
+    var a = range[1] ? +range[1] : Math.max(0, b.length - +range[2]), z = range[1] && range[2] ? Math.min(+range[2], b.length - 1) : b.length - 1;
+    if (a >= b.length) { h['Content-Range'] = 'bytes */' + b.length; res.writeHead(416, h); return res.end(); }
+    h['Content-Range'] = 'bytes ' + a + '-' + z + '/' + b.length; h['Content-Length'] = z - a + 1;
+    res.writeHead(206, h); return res.end(b.slice(a, z + 1));
+  }
+  h['Content-Length'] = b.length; res.writeHead(200, h); res.end(b);
+}
+
+function handleV(req, res, p) {
+  var u = p.u, hq = p.h || '', h = headersOf(hq), c = p.c || '', al = p.al;
+  if (!u) { res.writeHead(400, cors(res)); return res.end(); }
+  if (c) useChan(c);
+  var hit = cache[u];
+  if (process.env.TVCHILE_DEBUG && !/m3u8/.test(u)) console.log('trozo', u.slice(-12), 'rango', req.headers.range || '-', hit ? 'GUARDADO' : 'afuera');
+  if (hit) return serveBuffer(req, res, hit.b, 'video/mp2t');
+  var m = masters[u];
+  if (m && now() - m.at < MASTER_MS && !al) { delete masters[u]; return sendList(res, m.text, m.final, hq, c, u, h); }
+  // «bytes=0-» es el archivo entero (así lo pide el reproductor de la TV): se pide sin rango y se puede guardar
+  var range = req.headers.range && !/^bytes=0-$/.test(req.headers.range) ? req.headers.range : null;
+  var preq = request(u, { headers: h, range: range, gzip: false }, function (err, up, final) {
+    if (err) { if (!res.headersSent) { res.writeHead(502, cors(res)); } return res.end(); }
+    var ct = String(up.headers['content-type'] || '');
+    var isList = /mpegurl/i.test(ct) || /\.m3u8?(\?|$)/i.test(urlm.parse(final).pathname || '');
+    var first = null, fullBody = !range && up.statusCode === 200 && c && !isList;
+    if (isList) {
+      readAll(up, function (e, b) {
+        if (e) { res.writeHead(502, cors(res)); return res.end(); }
+        var t = b.toString('utf8');
+        if (up.statusCode !== 200 || t.indexOf('#EXTM3U') !== 0) { var hh = cors(res); hh['Content-Type'] = ct || 'text/plain'; res.writeHead(up.statusCode === 200 ? 502 : up.statusCode, hh); return res.end(b); }
+        if (al) t = onlyLatino(t, al);
+        sendList(res, t, final, hq, c, u, h);
+      });
+      return;
+    }
+    // Trozo o archivo: se pasa tal cual (y, si es del canal que suena, se guarda para volver atrás)
+    up.once('data', function (chunk) {
+      first = chunk;
+      // Un m3u8 sin el tipo correcto: se reconoce por su comienzo
+      if (chunk.slice(0, 7).toString() === '#EXTM3U') {
+        var parts = [chunk];
+        up.on('data', function (x) { parts.push(x); });
+        up.on('end', function () {
+          var t = Buffer.concat(parts).toString('utf8'); if (al) t = onlyLatino(t, al);
+          sendList(res, t, final, hq, c, u, h);
+        });
+        return;
+      }
+      var hh = cors(res);
+      ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified'].forEach(function (k) { if (up.headers[k]) hh[k] = up.headers[k]; });
+      res.writeHead(up.statusCode, hh);
+      var keep = fullBody ? [chunk] : null;
+      res.write(chunk);
+      up.on('data', function (x) { if (keep) keep.push(x); res.write(x); });
+      up.on('end', function () { res.end(); if (keep) cachePut(u, Buffer.concat(keep), c); });
+    });
+    up.on('end', function () { if (!first && !res.headersSent) { var hh = cors(res); hh['Content-Length'] = 0; res.writeHead(up.statusCode, hh); res.end(); } });
+    up.on('error', function () { res.end(); });
+  });
+  // Si el reproductor corta (cambio de canal, salto), se corta también el pedido de afuera
+  res.on('close', function () { if (!res.finished) try { preq.abort(); } catch (e) {} });
+}
+
+function sendList(res, t, final, hq, c, u, h) {
+  var out = t;
+  if (c) {
+    var pl = parseMedia(t, final);
+    if (pl) {
+      var key = c + '|' + u, st = states[key];
+      if (!st) { st = states[key] = { key: key, c: c, url: u, h: h, segs: {}, td: pl.td, timer: null }; if (holding(c)) holdAll(c); }
+      st.url = u; st.h = h;
+      merge(st, pl);
+      out = extended(st, pl);
+      if (process.env.TVCHILE_DEBUG) console.log('lista', u.slice(-30), 'atraso', delayOf(c), 'servidor', pl.segs[0].seq + '-' + pl.segs[pl.segs.length - 1].seq, 'entrega', (out.match(/MEDIA-SEQUENCE:(\d+)/) || [])[1], (out.match(/#EXTINF/g) || []).length);
+    }
+  }
+  var hh = cors(res); hh['Content-Type'] = 'application/vnd.apple.mpegurl';
+  var b = buf(rewrite(out, final, hq, c), 'utf8'); hh['Content-Length'] = b.length;
+  res.writeHead(200, hh); res.end(b);
+}
+
+// /pause?c=&on=1|0 (pausa) y /delay?c=&ms=N (cuánto atrás: «Volver 30 s» suma, «En vivo» = 0)
+function handlePause(p, res) {
+  var c = p.c;
+  if (c) {
+    var d = chans[c] || (chans[c] = { base: 0, pausedAt: 0 });
+    if (p.on === '1') { if (!d.pausedAt) d.pausedAt = now(); }
+    else if (d.pausedAt) { d.base += now() - d.pausedAt; d.pausedAt = 0; }
+    holdAll(c);
+  }
+  res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); res.end(JSON.stringify({ delay: c ? delayOf(c) : 0 }));
+}
+function handleDelay(p, res) {
+  var c = p.c;
+  if (c) {
+    var d = chans[c] || (chans[c] = { base: 0, pausedAt: 0 });
+    d.base = Math.max(0, Math.min(HOLD_MAX_MS, +p.ms || 0)); d.pausedAt = 0;
+    holdAll(c);
+  }
+  res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); res.end(JSON.stringify({ delay: c ? delayOf(c) : 0 }));
+}
+
+function handleF(req, res, p) {
+  var h = headersOf(p.h), bodyQ = p.b != null ? buf(String(p.b).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8') : null;
+  var preq = request(p.u, { headers: h, method: p.m || (bodyQ != null ? 'POST' : 'GET'), body: bodyQ, gzip: true, timeout: +p.t || 15000 }, function (err, up, final) {
+    if (err) { res.writeHead(502, cors(res, { 'X-Status': '0' })); return res.end(String(err.code || err.message || 'error')); }
+    // Solo hasta encontrar algo (cortar a mitad la página, como Mega.fetchServerKey)
+    var stopRe = p.stop ? new RegExp(p.stop) : null;
+    if (stopRe) {
+      var acc = '', ended = false, s = up;
+      var e0 = String(up.headers['content-encoding'] || '').toLowerCase();
+      if (e0 === 'gzip') s = up.pipe(zlib.createGunzip()); else if (e0 === 'deflate') s = up.pipe(zlib.createInflate());
+      var fin = function () { if (ended) return; ended = true; try { preq.abort(); } catch (e) {} res.writeHead(200, cors(res, { 'X-Status': String(up.statusCode), 'X-Final-Url': final, 'Content-Type': 'text/plain; charset=utf-8' })); res.end(acc); };
+      s.on('data', function (x) { acc += x.toString('utf8'); if (stopRe.test(acc) || acc.length > 3e6) fin(); });
+      s.on('end', fin); s.on('error', fin);
+      return;
+    }
+    readAll(up, function (e, b) {
+      res.writeHead(200, cors(res, { 'X-Status': String(up.statusCode), 'X-Final-Url': final, 'Content-Type': 'text/plain; charset=utf-8' }));
+      res.end(b || '');
+    });
+  });
+}
+
+function onRequest(req, res) {
+  lastUse = now();
+  if (req.method === 'OPTIONS') { res.writeHead(204, cors(res)); return res.end(); }
+  var u = urlm.parse(req.url, true), p = u.query;
+  try {
+    if (u.pathname === '/v') return handleV(req, res, p);
+    if (u.pathname === '/f') return handleF(req, res, p);
+    if (u.pathname === '/warm') { if (p.u) warm(p.u, headersOf(p.h)); res.writeHead(204, cors(res)); return res.end(); }
+    if (u.pathname === '/pause') return handlePause(p, res);
+    if (u.pathname === '/delay') return handleDelay(p, res);
+    if (u.pathname === '/ping') { res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end(JSON.stringify({ ok: true, port: port, cache: cacheBytes })); }
+  } catch (e) { if (!res.headersSent) res.writeHead(500, cors(res)); return res.end(String(e && e.message)); }
+  res.writeHead(404, cors(res)); res.end();
+}
+
+// Sin uso 5 min: se suelta la memoria (la app sigue suscrita; si se cierra, webOS apaga el servicio)
+setInterval(function () {
+  if (now() - lastUse > IDLE_MS) { cacheClear(null); masters = {}; chans = {}; for (var k in states) { clearTimeout(states[k].timer); delete states[k]; } activeChan = null; }
+  for (var m in masters) if (now() - masters[m].at > MASTER_MS) delete masters[m];
+}, 60000);
+
+function listen(cb) {
+  if (server) return cb(port);
+  var tryPort = PORT0;
+  (function attempt() {
+    var s = http.createServer(onRequest);
+    s.on('error', function () { if (tryPort < PORT0 + 20) { tryPort++; attempt(); } else cb(0); });
+    s.listen(tryPort, '127.0.0.1', function () { server = s; port = tryPort; cb(port); });
+  })();
+}
+
+// ---------- webOS: método «start» (la app se suscribe: mientras siga suscrita, el servicio no se apaga) ----------
+var Service = null;
+try { Service = require('webos-service'); } catch (e) {}
+if (Service) {
+  var service = new Service('tv.chile.service');
+  var subs = {};
+  service.register('start', function (message) {
+    listen(function (pt) {
+      message.respond({ returnValue: !!pt, port: pt, subscribed: !!message.isSubscription });
+      if (message.isSubscription) subs[message.uniqueToken] = message;
+    });
+  }, function (message) { delete subs[message.uniqueToken]; });
+} else {
+  // Fuera de la TV (pruebas en el PC): node service.js
+  listen(function (pt) { console.log('Servicio de TV Chile en http://127.0.0.1:' + pt); });
+}
+
+module.exports = { parseMedia: parseMedia, extended: extended, onlyLatino: onlyLatino, bestOnly: bestOnly, rewrite: rewrite };

@@ -1,14 +1,17 @@
 // Reproductor de En vivo (como el ExoPlayer de LiveActivity + LiveFallback.kt).
-// - HLS (.m3u8): con el reproductor propio de la TV (<video src>), que no necesita permisos del servidor (CORS).
+// - HLS (.m3u8): con el reproductor propio de la TV (<video src>). Si el servicio de la app está (js/local.js), pasa por
+//   él: así lleva las cabeceras del canal (24 Horas, ESPN Premium, Mega) y se puede pausar y retroceder (LiveRewind).
 // - DASH (.mpd) y canales con DRM ClearKey: con Shaka Player (librería libre, en lib/).
+// - mega: y page: sacan su enlace al reproducir (js/resolve.js); sim: (Heidi, Mundo Natural) calcula el capítulo.
 // - Respaldos: si un enlace no llega a verse, pasa al siguiente; el que funcionó se recuerda 3 h (`liveAlt`).
 // - Un enlace que no muestra imagen en 20 s se da por caído (DEAD_MS, como 1.9.181).
-// Pendiente (ver README): canales `mega:` y `page:` sin enlace guardado, `sim:`, cabeceras (Referer) y volumen > 100 %.
+// - Volumen del canal sobre 100 %: con el sonido de la página (Web Audio), solo si la TV lo deja (si no, queda en 100 %).
 var LivePlayer = (function () {
   var video = document.getElementById('liveVideo');
   var DEAD_MS = 20000, ALT_KEEP = 3 * 3600 * 1000;
   var shakaPlayer = null, usingShaka = false, token = 0, deadTimer = null, curFail = null, curTime = null;
   var hasNativeHls = !!video.canPlayType('application/vnd.apple.mpegurl') || !!video.canPlayType('application/x-mpegURL');
+  var cur = null; // lo que suena: { ch, cb, a (intento), sim (plan), lag (atraso pedido, ms), pausedAt, user, shownAt }
 
   if (window.shaka) { try { shaka.polyfill.installAll(); } catch (e) {} }
   var shakaOk = !!(window.shaka && shaka.Player.isBrowserSupported());
@@ -20,17 +23,19 @@ var LivePlayer = (function () {
     return out;
   }
   function hexish(s) { return /^[0-9a-f]{32}$/i.test(s) ? s.toLowerCase() : b64urlToHex(s); }
+  function hasH(h) { for (var k in (h || {})) return true; return false; }
+  function isDash(v) { return /\.mpd(\?|$)/i.test(v.url) || !!v.drm; }
 
   // El principal y sus respaldos, en orden (Api.Channel.variants)
   function variants(ch) {
-    var list = [{ url: ch.url, drm: ch.drm, headers: ch.headers }];
+    var list = [{ url: ch.url, drm: ch.drm, headers: ch.headers, main: true }];
     (ch.backups || []).forEach(function (b) { if (b && b.url) list.push({ url: b.url, drm: b.drm || null, headers: b.headers || null }); });
-    // page: con el m3u8 que dejó guardado otra app; mega:/sim:/page: sin guardado aún no se pueden en LG
-    return list.map(function (v) {
-      if (/^page:/.test(v.url)) return ch.resolved && v.url === ch.url ? { url: ch.resolved, drm: null, headers: v.headers } : null;
-      if (/^(mega|sim):/.test(v.url)) return null;
-      return v;
-    }).filter(Boolean);
+    return list;
+  }
+  function ordered(ch) {
+    var list = variants(ch), alt = altGet(ch.id);
+    if (alt) list.sort(function (a, b) { return (b.url === alt) - (a.url === alt); });
+    return list;
   }
 
   function altGet(id) {
@@ -40,26 +45,57 @@ var LivePlayer = (function () {
     try { var m = JSON.parse(localStorage.getItem('liveAlt') || '{}'); m[id] = { url: url, at: Date.now() }; localStorage.setItem('liveAlt', JSON.stringify(m)); } catch (e) {}
   }
 
+  // Intentos para un HLS: por el servicio (con cabeceras y retroceder) y, si el servicio aún no mostró nada en esta
+  // apertura y el canal no pide cabeceras, también directo (por si el servicio no anda en esta TV)
+  function hls(url, headers, ch, extra) {
+    var out = [], c = 'ch' + ch.id;
+    var viaLocal = Local.available() ? Local.media(url, headers, c) : null;
+    if (viaLocal) out.push(mix({ src: viaLocal, proxied: true, c: c }, extra));
+    if (!hasH(headers) && (!viaLocal || !Local.proven())) out.push(mix({ src: url, proxied: false }, extra));
+    return out;
+  }
+  function mix(a, b) { for (var k in (b || {})) a[k] = b[k]; return a; }
+
+  // Lo que hay que probar para un enlace del canal (puede pedir cosas a internet: Mega, page:)
+  function attempts(ch, v, fresh) {
+    var u = v.url;
+    if (/^mega:/i.test(u)) {
+      var id = u.replace(/^mega:/i, '').trim();
+      return Mega.resolve(id, fresh).then(function (m) { return m ? hls(m, Mega.headers, ch, { mega: id }) : []; }, function () { return []; });
+    }
+    if (/^page:/i.test(u)) {
+      var page = u.replace(/^page:/i, '').trim();
+      return PageResolve.resolve(page, v.main ? ch.resolved : null, fresh).then(function (m) {
+        return m ? hls(m, PageResolve.headers(page), ch, { page: page }) : [];
+      }, function () { return []; });
+    }
+    if (/^sim:/i.test(u)) return Promise.resolve([]);
+    if (isDash(v)) return Promise.resolve(shakaOk ? [{ src: u, drm: v.drm, shaka: true }] : []);
+    if (/\.(flv|mp4|ts)(\?|$)/i.test(u) && !/\.m3u8/i.test(u)) {
+      // Archivo o flujo directo: por el servicio solo si pide cabeceras
+      if (hasH(v.headers)) { var l = Local.media(u, v.headers, null); return Promise.resolve(l ? [{ src: l, proxied: true }] : []); }
+      return Promise.resolve([{ src: u }]);
+    }
+    return Promise.resolve(hls(u, v.headers, ch));
+  }
+
   function stopAll() {
     clearTimeout(deadTimer);
-    video.onerror = null;
+    video.onerror = null; video.onended = null; video.onloadedmetadata = null;
     if (shakaPlayer && usingShaka) { try { shakaPlayer.unload(); } catch (e) {} }
     if (!usingShaka) { try { video.removeAttribute('src'); video.load(); } catch (e) {} }
   }
 
-  function useShaka(v) {
-    if (!shakaOk) return false;
-    if (/\.mpd(\?|$)/i.test(v.url) || v.drm) return true;
-    return !hasNativeHls; // navegador de PC (pruebas): sin HLS propio
-  }
+  function useShaka(a) { return shakaOk && (a.shaka || !hasNativeHls); }
 
-  function loadOne(v, my, onFirst, onFail) {
+  function loadOne(a, my, onFirst, onFail) {
+    prepareGain(a); // puede cambiar el <video> por uno nuevo: antes de escucharlo
     var shown = false;
-    function first() {
-      if (shown || my !== token) return; shown = true; clearTimeout(deadTimer); onFirst();
-    }
+    function first() { if (shown || my !== token) return; shown = true; clearTimeout(deadTimer); onFirst(); }
     function fail(why) {
-      if (shown || my !== token) return; shown = true; clearTimeout(deadTimer); video.removeEventListener('timeupdate', onTime); onFail(why);
+      if (my !== token) return;
+      if (shown) { if (curLost) curLost(why); return; }
+      shown = true; clearTimeout(deadTimer); video.removeEventListener('timeupdate', onTime); onFail(why);
     }
     curFail = fail;
     deadTimer = setTimeout(function () { fail('no se vio en 20 s'); }, DEAD_MS);
@@ -68,51 +104,244 @@ var LivePlayer = (function () {
     curTime = onTime;
     video.addEventListener('timeupdate', onTime);
 
-    if (useShaka(v)) {
+    if (useShaka(a)) {
       usingShaka = true;
       if (!shakaPlayer) {
         shakaPlayer = new shaka.Player(video);
         shakaPlayer.addEventListener('error', function (e) { if (usingShaka && curFail) curFail('shaka ' + (e.detail && e.detail.code)); });
       }
       var cfg = { drm: { clearKeys: {} }, streaming: { lowLatencyMode: false } };
-      if (v.drm && v.drm.type === 'clearkey' && v.drm.keys) v.drm.keys.forEach(function (k) { cfg.drm.clearKeys[hexish(k.kid)] = hexish(k.k); });
-      else if (v.drm && v.drm.license) cfg.drm.servers = v.drm.type === 'playready' ? { 'com.microsoft.playready': v.drm.license } : { 'com.widevine.alpha': v.drm.license };
+      if (a.drm && a.drm.type === 'clearkey' && a.drm.keys) a.drm.keys.forEach(function (k) { cfg.drm.clearKeys[hexish(k.kid)] = hexish(k.k); });
+      else if (a.drm && a.drm.license) cfg.drm.servers = a.drm.type === 'playready' ? { 'com.microsoft.playready': a.drm.license } : { 'com.widevine.alpha': a.drm.license };
       shakaPlayer.resetConfiguration(); shakaPlayer.configure(cfg);
       // Siempre la mejor calidad, fija (1.9.27): sin bajar de calidad por un titubeo
       shakaPlayer.configure({ abr: { enabled: false } });
-      shakaPlayer.load(v.url).then(function () {
-        var tracks = shakaPlayer.getVariantTracks().sort(function (a, b) { return (b.bandwidth || 0) - (a.bandwidth || 0); });
+      shakaPlayer.load(a.src, a.startAt || undefined).then(function () {
+        var tracks = shakaPlayer.getVariantTracks().sort(function (x, y) { return (y.bandwidth || 0) - (x.bandwidth || 0); });
         if (tracks[0]) shakaPlayer.selectVariantTrack(tracks[0], true);
         video.play().catch(function () {});
       }).catch(function (e) { fail('shaka ' + (e && e.code)); });
     } else {
       usingShaka = false;
       video.onerror = function () { fail('video ' + (video.error && video.error.code)); };
-      video.src = v.url;
+      if (a.startAt) video.onloadedmetadata = function () { video.onloadedmetadata = null; try { video.currentTime = a.startAt; } catch (e) {} };
+      video.src = a.src;
       video.play().catch(function () {});
     }
   }
 
-  // Reproduce el canal: prueba sus enlaces en orden (empezando por el que funcionó la última vez)
-  function play(ch, cb) {
-    var my = ++token;
-    stopAll();
-    var list = variants(ch), alt = altGet(ch.id);
-    if (alt) list.sort(function (a, b) { return (b.url === alt) - (a.url === alt); });
-    video.volume = Math.min(1, (ch.volume || 100) / 100);
-    var i = 0;
-    function next(why) {
-      if (my !== token) return;
-      if (i >= list.length) { cb.onDown && cb.onDown(why || 'sin enlaces'); return; }
-      var v = list[i++];
-      stopAll();
-      loadOne(v, my, function () { altSet(ch.id, v.url); cb.onFirstFrame && cb.onFirstFrame(); }, next);
-    }
-    next();
+  // Un canal que ya se veía y se corta: se vuelve a abrir (Mega/page con un enlace nuevo), como mucho 2 veces por minuto
+  var curLost = null, lostAt = [];
+  function lost(why) {
+    if (!cur) return;
+    var now = Date.now(); lostAt = lostAt.filter(function (t) { return now - t < 60000; });
+    if (lostAt.length >= 2) { var c0 = cur; stop(); c0.cb.onDown && c0.cb.onDown(why); return; }
+    lostAt.push(now);
+    var ch = cur.ch, cb = cur.cb, a = cur.a;
+    if (cur.sim) { play(ch, cb, { shift: behindMs() }); return; }
+    // Iba atrasado o en pausa: se vuelve a abrir en el mismo punto (el servicio lo entrega diferido), no en el vivo
+    if (a && a.proxied && a.c && (cur.lag > 0 || cur.pausedAt)) { setLag(behindMs()); return; }
+    play(ch, cb, { fresh: !!(a && (a.mega || a.page)) });
   }
 
-  function stop() { token++; stopAll(); }
+  // Reproduce el canal: prueba sus enlaces en orden (empezando por el que funcionó la última vez)
+  function play(ch, cb, opts) {
+    opts = opts || {};
+    var my = ++token;
+    stopAll();
+    cur = { ch: ch, cb: cb, a: null, sim: null, lag: 0, pausedAt: 0, user: false, shownAt: 0 };
+    curLost = lost;
+    setVolume(ch);
+    Local.ready().then(function () {
+      // Canal recién elegido: sin atraso (el servicio olvida el diferido de antes)
+      return Sim.isSim(ch.url) || !Local.available() ? null : Local.delay('ch' + ch.id, 0);
+    }).then(function () {
+      if (my !== token) return;
+      if (Sim.isSim(ch.url)) return playSim(ch, cb, my, opts.shift || 0);
+      var list = ordered(ch), i = 0;
+      function nextVariant(why) {
+        if (my !== token) return;
+        if (i >= list.length) { cb.onDown && cb.onDown(why || 'sin enlaces'); return; }
+        var v = list[i++];
+        attempts(ch, v, !!opts.fresh).then(function (as) {
+          if (my !== token) return;
+          var j = 0;
+          (function nextAttempt(w) {
+            if (my !== token) return;
+            if (j >= as.length) return nextVariant(w);
+            var a = as[j++];
+            stopAll();
+            cur.a = a;
+            loadOne(a, my, function () {
+              if (a.proxied) Local.markProven();
+              altSet(ch.id, v.url);
+              cur.shownAt = Date.now();
+              startGain(a);
+              cb.onFirstFrame && cb.onFirstFrame();
+            }, function (w2) {
+              if (a.page && !opts.fresh) PageResolve.forget(a.page); // el m3u8 guardado ya no sirve: la próxima vez, otro
+              nextAttempt(w2);
+            });
+          })();
+        });
+      }
+      nextVariant();
+    });
+  }
+
+  // ---------- canales simulados ----------
+  function playSim(ch, cb, my, shift) {
+    Sim.plan(ch.url, shift).then(function (p) {
+      if (my !== token) return;
+      var src = p.headers ? Local.media(p.url, p.headers, null, p.latino) : p.url;
+      if (!src) { cb.onDown && cb.onDown('sin servicio'); return; }
+      cur.sim = p; cur.user = shift > 5000;
+      var a = { src: src, startAt: p.startMs / 1000, proxied: !!p.headers };
+      cur.a = a;
+      loadOne(a, my, function () { cur.shownAt = Date.now(); startGain(a); cb.onFirstFrame && cb.onFirstFrame(); }, function (w) { cb.onDown && cb.onDown(w); });
+      // Al terminar el capítulo, el siguiente (igual de atrasado que se venía)
+      video.onended = function () { if (my === token) play(ch, cb, { shift: behindMs() }); };
+    }, function (e) { if (my === token) cb.onDown && cb.onDown(String(e && e.message)); });
+  }
+
+  // ---------- pausar y retroceder (LiveTimeshift) ----------
+  // Canales HLS por el servicio: el servicio entrega el canal «diferido» (lo de hace N segundos) y en pausa sigue
+  // guardando lo nuevo; así funciona con el reproductor propio de la TV, que en vivo no deja ir hacia atrás.
+  // Hasta 1,5 min atrás desde que se empezó a ver el canal (como Android) y, en pausa, hasta 30 min.
+  // Canales simulados: es video guardado, se salta dentro del capítulo o al anterior (shift).
+  var BACK_MAX = 90000;
+  function behindMs() {
+    if (!cur) return 0;
+    if (cur.sim) return Math.max(0, Date.now() - (cur.sim.contentStart + video.currentTime * 1000));
+    return cur.lag + (cur.pausedAt ? Date.now() - cur.pausedAt : 0);
+  }
+  function canShift() { return !!(cur && cur.a && (cur.sim || (cur.a.proxied && cur.a.c))); }
+  function state() {
+    if (!canShift() || !cur.shownAt) return null;
+    var b = behindMs();
+    if (b < 5000 && !video.paused) cur.user = false;
+    return { paused: video.paused, behindMs: b, sim: !!cur.sim, user: cur.user };
+  }
+  // Vuelve a abrir el mismo enlace (el servicio ya lo entrega con el atraso nuevo)
+  function reload() {
+    var my = ++token, a = cur.a, cb = cur.cb;
+    stopAll();
+    loadOne(a, my, function () { startGain(a); }, function (w) { if (cur) lost(w); });
+  }
+  function setLag(ms) {
+    cur.lag = Math.max(0, ms); cur.pausedAt = 0;
+    return Local.delay(cur.a.c, cur.lag).then(function () { if (cur) reload(); });
+  }
+  function pauseToggle() {
+    if (!canShift()) return;
+    if (video.paused) {
+      if (cur.pausedAt) { cur.lag += Date.now() - cur.pausedAt; cur.pausedAt = 0; }
+      if (!cur.sim) Local.pause(cur.a.c, false);
+      video.play().catch(function () {});
+    } else {
+      cur.pausedAt = Date.now(); cur.user = true;
+      if (!cur.sim) Local.pause(cur.a.c, true);
+      video.pause();
+    }
+  }
+  function back() {
+    if (!canShift()) return;
+    cur.user = true;
+    if (cur.sim) {
+      if (video.currentTime > 31) { video.currentTime -= 30; return; }
+      play(cur.ch, cur.cb, { shift: behindMs() + 30000 }); return;
+    }
+    var b = behindMs(), avail = Date.now() - cur.shownAt - 4000;
+    var want = Math.min(b + 30000, Math.max(b, Math.min(avail, b + BACK_MAX)));
+    if (want - b < 2000) return;
+    setLag(want);
+  }
+  function toLive() {
+    if (!canShift()) return;
+    cur.user = false;
+    if (cur.sim) { play(cur.ch, cur.cb, { shift: 0 }); return; }
+    if (behindMs() < 3000 && !video.paused) return;
+    setLag(0);
+  }
+  function pasts() { return cur && cur.sim ? Sim.history(cur.ch.url, Date.now() - behindMs(), 10) : null; }
+  function pickPast(p) { if (cur) { cur.user = true; play(cur.ch, cur.cb, { shift: Date.now() - p.startedAt }); } }
+
+  // ---------- volumen ----------
+  var actx = null, gainNode = null, analyser = null, graphOn = false, gainBroken = localStorage.getItem('gainBroken') === '1';
+  function setVolume(ch) {
+    var v = (ch.volume || 100) / 100;
+    video.volume = Math.min(1, v);
+    if (gainNode) gainNode.gain.value = Math.max(1, v);
+  }
+  function wantsGain(a) { return !gainBroken && cur && cur.ch.volume > 100 && a.proxied && (window.AudioContext || window.webkitAudioContext); }
+  // Con el sonido ya pasando por Web Audio, un video sin permiso del servidor sonaría mudo: se cambia el <video> por uno nuevo
+  function prepareGain(a) {
+    if (graphOn && !a.proxied) replaceVideo();
+    if (wantsGain(a) || graphOn) video.crossOrigin = 'anonymous'; else video.removeAttribute('crossorigin');
+  }
+  function startGain(a) {
+    if (!wantsGain(a)) return;
+    try {
+      if (!graphOn) {
+        actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+        var src = actx.createMediaElementSource(video);
+        gainNode = actx.createGain(); analyser = actx.createAnalyser(); analyser.fftSize = 256;
+        var comp = actx.createDynamicsCompressor(); comp.threshold.value = -2; comp.knee.value = 4; comp.ratio.value = 12;
+        src.connect(gainNode); gainNode.connect(comp); comp.connect(analyser); analyser.connect(actx.destination);
+        graphOn = true;
+      }
+      gainNode.gain.value = Math.max(1, cur.ch.volume / 100);
+      if (actx.resume) actx.resume();
+      checkSilence();
+    } catch (e) { markGainBroken(); }
+  }
+  // Si la TV no pasa el sonido por la página (lo manda directo a su chip), por ahí sale silencio: se deja en 100 %
+  function checkSilence() {
+    var buf = new Uint8Array(analyser.fftSize), loud = false, n = 0, my = token;
+    var t = setInterval(function () {
+      if (my !== token) { clearInterval(t); return; }
+      if (video.paused || video.muted) return;
+      analyser.getByteTimeDomainData(buf);
+      for (var i = 0; i < buf.length; i++) if (Math.abs(buf[i] - 128) > 2) { loud = true; break; }
+      if (loud) { clearInterval(t); return; }
+      if (++n >= 12) { clearInterval(t); markGainBroken(); if (cur) play(cur.ch, cur.cb); }
+    }, 250);
+  }
+  function markGainBroken() { gainBroken = true; try { localStorage.setItem('gainBroken', '1'); } catch (e) {} replaceVideo(); }
+  function replaceVideo() {
+    var nv = video.cloneNode(false);
+    nv.removeAttribute('src'); nv.removeAttribute('crossorigin');
+    try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
+    video.parentNode.replaceChild(nv, video);
+    video = nv; graphOn = false; gainNode = null; analyser = null;
+    if (shakaPlayer) { try { shakaPlayer.destroy(); } catch (e) {} shakaPlayer = null; }
+    usingShaka = false;
+  }
+
+  // ---------- precarga del canal siguiente (LivePreheat) ----------
+  // Solo con el servicio: deja abierta la conexión y la lista principal lista 60 s (0 pedidos a la API)
+  function warm(ch) {
+    if (!Local.available() || !ch || Sim.isSim(ch.url)) return;
+    var v = ordered(ch)[0], u = v.url, h = v.headers;
+    if (/^mega:/i.test(u)) {
+      var id = u.replace(/^mega:/i, '').trim(), m = null;
+      try { m = JSON.parse(localStorage.getItem('mega_' + id) || 'null'); } catch (e) {}
+      if (!m || Date.now() - m.at > 50 * 60000) return;
+      u = m.u; h = Mega.headers;
+    } else if (/^page:/i.test(u)) {
+      var page = u.replace(/^page:/i, '').trim(); u = PageResolve.known(page, v.main ? ch.resolved : null); h = PageResolve.headers(page);
+      if (!u) return;
+    } else if (isDash(v) || /\.(flv|mp4)(\?|$)/i.test(u)) return;
+    Local.warm(u, h);
+  }
+
+  function stop() { token++; stopAll(); cur = null; }
   function pause() { try { video.pause(); } catch (e) {} }
 
-  return { play: play, stop: stop, pause: pause, video: video, playable: function (ch) { return variants(ch).length > 0; } };
+  return {
+    play: play, stop: stop, pause: pause, warm: warm,
+    el: function () { return video; },
+    state: state, pauseToggle: pauseToggle, back: back, toLive: toLive, pasts: pasts, pickPast: pickPast,
+    playable: function (ch) { return variants(ch).length > 0; }
+  };
 })();

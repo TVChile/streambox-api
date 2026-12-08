@@ -35,6 +35,8 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
 | `Epg.kt` (guía semanal, emparejado por tvg-id / dirección, AHORA/A CONTINUACIÓN) | `js/epg.js` | Hecho (guardada en el equipo, cada 1 h) |
 | `LiveActivity.kt` + `activity_tv_live.xml` + `item_live_row2.xml` | `js/live.js` + `css/app.css` | Hecho (ver detalle abajo) |
 | `LiveFallback.kt` (respaldos, el que funcionó 3 h) | `js/player.js` | Hecho |
+| `Mega.kt`, `LiveResolve.kt`, `SimChannel.kt`, `NetMirror.byId` | `js/resolve.js` + servicio | Hecho (1.1.0, sin probar en una LG) |
+| `LiveRewind.kt`, `LiveTimeshift.kt`, `LivePreheat.kt`, `LiveGain` | `service/service.js` + `js/player.js` + `js/live.js` | Hecho (1.1.0, sin probar en una LG) |
 | `LiveDrm.kt` (ClearKey con claves, Widevine/PlayReady por servidor) | `js/player.js` con Shaka Player | Hecho (sin probar en una LG) |
 | `TvSidebar.kt` (menú lateral) | `js/sidebar.js` | Hecho; Búsqueda, Catálogo y Configuración avisan «próxima versión» |
 | `LiveClock.kt` (reloj, estilo Cristal) | `#liveClock` | Hecho (solo el estilo de fábrica) |
@@ -60,20 +62,40 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
 - Atrás: cierra la guía / recientes / franja; con nada abierto pide «Presiona Atrás otra vez para salir».
 - Volver a la app tras más de 1 min: el canal se vuelve a abrir al vivo.
 
+### El servicio de la app (`service/`, 1.1.0, 08-12)
+
+El navegador de la TV no deja poner las cabeceras «Referer», «Origin» ni «User-Agent», ni guardar el video ya visto.
+Por eso el `.ipk` trae un **servicio de webOS** (`service/service.js`, Node.js de la propia TV, escrito en ES5 porque las
+TV viejas traen Node 0.12) que hace de intermediario **solo en la misma TV** (escucha en `127.0.0.1:47811`). La app se
+suscribe a `luna://tv.chile.service/start` (`js/local.js`) y, mientras siga suscrita, webOS no lo apaga.
+`scripts/build-ipk.mjs` lo pone en `usr/palm/services/tv.chile.service/` y lo anota en `packageinfo.json`.
+
+| Qué | Cómo (servicio + app) | Android |
+|---|---|---|
+| Cabeceras por canal (24 Horas, ESPN Premium) | `/v`: el video y las listas pasan por el servicio con las cabeceras; las listas se reescriben para que cada trozo también pase | `headers` de `/v1/live` |
+| Mega 2, Meganoticias (`mega:`) | `js/resolve.js` `Mega`: llave de la página (`/f`, corta al encontrarla) → token de `api.mega.cl` (con `Origin`) → m3u8 de mdstrm con `Referer` (enlace 1 h, llave 20 min) | `Mega.kt` (camino rápido) |
+| `page:` sin enlace guardado | `PageResolve`: m3u8 escrito en la página o en hasta 2 reproductores (iframes); el que sirvió se guarda sin vencimiento | `LiveResolve.kt` (sin la ventana escondida) |
+| Heidi y Mundo Natural (`sim:`) | `Sim`: grilla de Pages, cada TV calcula el capítulo con su reloj; Mundo Natural saca cada capítulo de NetMirror por id (`NetMirror.byId`, pase público) y el servicio deja solo el audio latino y la mejor calidad (`&al=`) | `SimChannel.kt`, `SimMaster.kt` |
+| Pausar y retroceder | El reproductor de la TV no deja ir atrás en un canal en vivo, así que el servicio entrega el canal **diferido**: guarda los trozos vistos y, con `/delay` y `/pause`, entrega la lista «de hace N segundos»; en pausa o atrasado sigue bajando lo nuevo (tope 120 MB / 30 min). Barra «A · tres botones grandes» (Volver 30 s, Pausar/Seguir, En vivo y, en simulados, Capítulos) y aviso «En pausa / Atrasado» arriba a la izquierda. Teclas Play/Pausa, Retroceder y Adelantar del control | `LiveRewind.kt`, `LiveTimeshift.kt` |
+| Precarga del canal siguiente | Con el canal ya a la vista, cada 20 s el siguiente (en la dirección del zapping) y el anterior: conexión abierta y lista principal lista 60 s (`/warm`) | `LivePreheat.kt`, `LiveMaster.kt` |
+| Volumen del canal sobre 100 % | Sonido por la página (Web Audio, ganancia + compresor), solo para canales que pasan por el servicio. Si la TV no pasa el sonido por la página (silencio), se recuerda (`gainBroken`) y queda en 100 % | `LiveGain` |
+
+Sin el servicio (PC, o si la TV no lo arranca) todo sigue como en la 1.0: esos canales usan sus respaldos. Probar en
+el PC: `node webos/service/service.js` y abrir `index.html` en Chromium (el Chrome nuevo también reproduce HLS solo).
+Con `TVCHILE_DEBUG=1` el servicio anota cada lista y trozo que entrega.
+
+**Sin probar todavía en una LG de verdad** (08-12): el servicio (que webOS lo arranque y deje escuchar en 127.0.0.1),
+el reproductor de la TV con el canal diferido, y el volumen por Web Audio. Mega/Meganoticias y 24 Horas solo responden
+desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, los mismos pedidos (en pausa, antes).
+
 ### En vivo: diferencias que quedan (para la próxima)
 
-- **Canales `mega:`** (Mega 2, Meganoticias) y **`page:` sin enlace guardado**: Android saca el enlace con una ventana
-  web escondida; en LG falta (por ahora se usan sus respaldos, si tienen). Opción: un «servicio JS» de webOS dentro del
-  .ipk que haga esos pedidos.
-- **Canales simulados `sim:`** (Heidi, Mundo Natural): falta portar `SimChannel.kt`.
-- **Cabeceras por canal** (Referer/Origin: 24 Horas, ESPN Premium) y **proxies** de `proxies.json`: el `<video>` no deja
-  ponerlas; también van por el servicio JS. Hoy esos canales usan sus respaldos.
-- **Volumen por canal sobre 100 %**: el `<video>` no amplifica (sí baja); las barritas se mueven solas, no con el
-  sonido (medir el sonido exige permisos del servidor del video).
+- `page:` cuyo m3u8 solo aparece al reproducir con JavaScript (Android abre una ventana escondida): en LG no.
+- **Proxies** de `proxies.json` (`LiveProxy.kt`, canales geobloqueados como Discovery de dish): pendiente.
 - «Canal detrás de la guía» (Configuración, de fábrica apagado, 08-12): ya respeta la opción (`localStorage`
   `guideChannel`), pero falta la pantalla de Configuración para encenderla.
-- Reserva/vista previa/zapping precargado, pausar y retroceder, tipos de reloj, modo liviano, aviso sin internet, logos
-  en SVG dentro de la app: pendientes.
+- Reserva/vista previa del recuadro, tipos de reloj, modo liviano, aviso sin internet, logos en SVG dentro de la app:
+  pendientes. Pausar y retroceder en canales DASH (`.mpd`, Shaka): no (solo HLS por el servicio y simulados).
 
 ## Etapas siguientes (toda la app, mismo diseño)
 
@@ -81,8 +103,8 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
 2. **Catálogo, ficha y búsqueda** (`TvActivity`, `DetailActivity`, `SearchActivity`, `CatalogUi.kt`, `TvAdapters.kt`):
    mismas filas (`Api.arrange`), portada, tarjeta que se abre a lo ancho, ficha en dos niveles, teclado propio.
 3. **Reproductor de películas y series**: muchas fuentes se sacan «desde la casa» (NetMirror, GnulaHD, VidRift,
-   CineCalidad, Nuve+ — REGLA 4: solo al tocar Reproducir) y piden cabeceras: eso va en un **servicio JS de webOS**
-   (Node dentro del .ipk). Telegram (TDLib) y torrents probablemente no se puedan en LG.
+   CineCalidad, Nuve+ — REGLA 4: solo al tocar Reproducir) y piden cabeceras: van por el **servicio de la app** (ya
+   existe desde la 1.1.0: `/f` para pedidos con cabeceras y `/v` para el video). Telegram (TDLib) y torrents probablemente no se puedan en LG.
 4. **Configuración** y el resto.
 
 ## Permiso de la API para la app de LG

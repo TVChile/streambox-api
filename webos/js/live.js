@@ -89,16 +89,34 @@
     store('recent', JSON.stringify(rec));
     showLoadCard(ch);
     zapPending = true;
-    if (!LivePlayer.playable(ch)) { showDown(ch); return; }
+    tsReset();
     LivePlayer.play(ch, {
-      onFirstFrame: function () { if (playing !== ch) return; firstShown = true; hideLoadCard(); if (zapPending && mode === 'full') { zapPending = false; showZap(); } },
-      onDown: function () { if (playing === ch) showDown(ch); }
+      onFirstFrame: function () {
+        if (playing !== ch) return; firstShown = true; hideLoadCard(); if (zapPending && mode === 'full') { zapPending = false; showZap(); }
+        preheat(ch);
+      },
+      onDown: function () { if (playing === ch) { tsReset(); showDown(ch); } }
     });
     repaintRows();
   }
 
+  // Precarga liviana del zapping (LivePreheat.kt, de fábrica desde 1.9.185): el canal siguiente en la dirección en que
+  // se viene cambiando y el anterior quedan con la conexión abierta y su lista principal lista (cada 20 s, por el servicio)
+  var zapDir = 1, preheatTimer = null;
+  function preheat(ch) {
+    clearTimeout(preheatTimer);
+    preheatTimer = setTimeout(function run() {
+      if (playing !== ch || !all.length) return;
+      var i = numOf(ch) - 1, n = all.length;
+      LivePlayer.warm(all[((i + zapDir) % n + n) % n]);
+      if (n > 2) LivePlayer.warm(all[((i - zapDir) % n + n) % n]);
+      preheatTimer = setTimeout(run, 20000);
+    }, 800);
+  }
+
   function zapStep(d) {
     if (!all.length) return;
+    zapDir = d;
     var i = playing ? numOf(playing) - 1 : -1;
     tune(all[((i + d) % all.length + all.length) % all.length]);
   }
@@ -238,11 +256,11 @@
   // «Blur falso» del canal detrás de la guía (1.9.72): una foto chica del cuadro estirada, cada 1,5 s
   var blurTimer = null;
   function captureBlur() {
-    try { var c = $('guideBlur').getContext('2d'); c.drawImage(LivePlayer.video, 0, 0, 192, 108); } catch (e) {}
+    try { var c = $('guideBlur').getContext('2d'); c.drawImage(LivePlayer.el(), 0, 0, 192, 108); } catch (e) {}
   }
   function showGuide(show) {
     if (show) {
-      closeOverlay(); hideZapNow();
+      closeOverlay(); hideZapNow(); tsClose();
       mode = 'guide'; zone = 'list';
       $('guide').classList.remove('hidden'); Sidebar.show(true); guideLight();
       $('liveClock').classList.add('plain');
@@ -353,6 +371,157 @@
     heroDescFit(desc, slot && slot.now ? (slot.now.desc || ch.description || '') : (ch.description || 'Canal en directo · ' + ch.category + ' · ' + slotHour(new Date().getHours())));
   }
 
+  // ---------- pausar y retroceder (LiveTimeshift.kt, diseño «A · tres botones grandes») ----------
+  // Se abre con Play/Pausa, Retroceder o Adelantar del control. Con la barra a la vista: izquierda/derecha entre botones,
+  // OK, Atrás cierra (en la lista de capítulos vuelve a los botones), arriba/abajo cierran. Se esconde a los 10 s salvo
+  // en pausa. Arriba a la izquierda, aviso «En pausa» / «Atrasado 1 minuto» mientras no se está en el vivo.
+  var ts = { shown: false, sel: 0, acts: [], past: false, pasts: [] }, tsHideTimer = null, tsTick = null;
+  var IC = {
+    back: '<svg viewBox="0 0 24 24"><path class="ic" d="M7.2 5.7 A8.5 8.5 0 1 0 13.5 4.6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><path class="ic" fill="#fff" d="M13.5 1 L13.5 8.5 L8.5 4.75 Z"/><text class="ic" x="12" y="16" text-anchor="middle" font-size="7.5" font-weight="700" fill="#fff">30</text></svg>',
+    pause: '<svg viewBox="0 0 24 24"><rect class="ic" x="5" y="4" width="5" height="16" rx="1" fill="#fff"/><rect class="ic" x="14" y="4" width="5" height="16" rx="1" fill="#fff"/></svg>',
+    play: '<svg viewBox="0 0 24 24"><path class="ic" fill="#fff" d="M6 3.5 L20 12 L6 20.5 Z"/></svg>',
+    live: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5" fill="#E53935"/></svg>',
+    past: '<svg viewBox="0 0 24 24"><g class="ic" fill="#fff"><circle cx="4.5" cy="6" r="1.6"/><rect x="8.5" y="4.8" width="12.5" height="2.4" rx="1"/><circle cx="4.5" cy="12" r="1.6"/><rect x="8.5" y="10.8" width="12.5" height="2.4" rx="1"/><circle cx="4.5" cy="18" r="1.6"/><rect x="8.5" y="16.8" width="12.5" height="2.4" rx="1"/></g></svg>'
+  };
+  function tsHuman(ms) {
+    var t = Math.floor((Math.max(0, ms) + 5000) / 10000) * 10, m = Math.floor(t / 60), sec = t % 60;
+    if (m === 0) return t <= 10 ? 'unos segundos' : t + ' segundos';
+    var mm = m === 1 ? '1 minuto' : m + ' minutos';
+    return sec === 0 || m >= 5 ? mm : mm + ' y ' + sec + ' segundos';
+  }
+  function tsShort(ms) {
+    var t = Math.floor((Math.max(0, ms) + 5000) / 10000) * 10, m = Math.floor(t / 60), sec = t % 60;
+    return m === 0 ? Math.max(10, t) + ' S' : (sec === 0 || m >= 5 ? m + ' MIN' : m + ' MIN ' + sec + ' S');
+  }
+  function tsAgo(ms) { var m = Math.floor(ms / 60000); if (m < 60) return m + ' min'; var h = Math.floor(m / 60), r = m % 60; return r ? h + ' h ' + r + ' min' : h + ' h'; }
+  function tsWanted(st) { var a = ['back', 'pause', 'live']; if (st.sim) a.push('past'); return a; }
+  function tsLabel(x, st) {
+    if (x === 'back') return ['Volver', '30 segundos atrás'];
+    if (x === 'pause') return st.paused ? ['Seguir', 'Continuar viendo'] : ['Pausar', 'Detener la imagen'];
+    if (x === 'live') return ['En vivo', 'Volver a lo de ahora'];
+    return ['Capítulos', 'Ver los anteriores'];
+  }
+  function tsBuild(st) {
+    ts.acts = tsWanted(st); var box = $('tsButtons'); box.innerHTML = ''; box.classList.remove('past');
+    ts.acts.forEach(function (x) {
+      var b = document.createElement('div'); b.className = 'tsBtn';
+      b.innerHTML = '<span class="ico"></span><div class="col"><div class="t1"></div><div class="t2"></div></div>';
+      box.appendChild(b);
+    });
+    tsLabels(st); tsStyle();
+  }
+  function tsLabels(st) {
+    var kids = $('tsButtons').children;
+    ts.acts.forEach(function (x, i) {
+      var l = tsLabel(x, st), b = kids[i]; if (!b) return;
+      var ic = x === 'pause' ? (st.paused ? IC.play : IC.pause) : IC[x];
+      if (b._ic !== ic) { b.querySelector('.ico').innerHTML = ic; b._ic = ic; }
+      b.querySelector('.t1').textContent = l[0]; b.querySelector('.t2').textContent = l[1];
+    });
+  }
+  function tsStyle() {
+    var kids = $('tsButtons').children;
+    for (var i = 0; i < kids.length; i++) kids[i].classList.toggle('on', i === ts.sel);
+    if (ts.past) {
+      var on = kids[ts.sel], box = $('tsButtons');
+      if (on) box.scrollLeft = Math.max(0, on.offsetLeft - box.offsetLeft - 40);
+    }
+  }
+  function tsTitle() {
+    var slot = playing ? Epg.slotFor(playing) : null;
+    return slot && slot.now ? slot.now.title : (playing ? playing.name : '');
+  }
+  function tsPaint() {
+    clearTimeout(tsTick);
+    var st = LivePlayer.state();
+    if (!st) { $('tsBadge').classList.add('hidden'); if (ts.shown) tsClose(); return; }
+    var live = st.behindMs < 5000 && !st.paused;
+    var badge = !ts.shown && !live && (st.paused || st.user) && mode === 'full';
+    $('tsBadge').classList.toggle('hidden', !badge);
+    $('tsBadge').textContent = st.paused ? 'En pausa' : 'Atrasado ' + tsHuman(st.behindMs);
+    if (ts.shown) {
+      $('tsTitle').textContent = tsTitle();
+      var tag = $('tsTag');
+      tag.textContent = st.paused ? 'EN PAUSA' : live ? 'EN VIVO' : 'ATRASADO ' + tsShort(st.behindMs);
+      tag.className = live ? 'live' : 'late';
+      $('tsSentence').textContent = st.paused && st.behindMs >= 5000 ? 'Pausado. Vas ' + tsHuman(st.behindMs) + ' atrasado.' :
+        st.paused ? 'Pausado. Elige «Seguir» para continuar.' : live ? 'Estás viendo lo que pasa ahora.' : 'Estás viendo lo que pasó hace ' + tsHuman(st.behindMs) + '.';
+      if (!ts.past) { if (tsWanted(st).join() !== ts.acts.join()) { var c = ts.acts[ts.sel]; tsBuild(st); ts.sel = Math.max(0, ts.acts.indexOf(c)); tsStyle(); } else tsLabels(st); }
+    }
+    if (ts.shown || st.paused || (st.user && st.behindMs > 5000)) tsTick = setTimeout(tsPaint, 500);
+  }
+  function tsTouch() {
+    clearTimeout(tsHideTimer);
+    tsHideTimer = setTimeout(function again() { var st = LivePlayer.state(); if (st && st.paused) tsHideTimer = setTimeout(again, 10000); else tsClose(); }, 10000);
+  }
+  function tsOpen(focusPause) {
+    var st = LivePlayer.state(); if (!st || mode !== 'full') return;
+    if (ts.shown) {
+      if (ts.past) { ts.past = false; var c = ts.acts[ts.sel]; tsBuild(st); ts.sel = Math.max(0, ts.acts.indexOf(c)); tsStyle(); }
+      tsTouch(); tsPaint(); return;
+    }
+    hideZapNow();
+    ts.shown = true; ts.past = false; tsBuild(st);
+    ts.sel = focusPause ? Math.max(0, ts.acts.indexOf('pause')) : 0; tsStyle();
+    var p = $('tsPanel'); p.classList.add('off'); p.classList.remove('hidden'); void p.offsetWidth; p.classList.remove('off');
+    tsTouch(); tsPaint();
+  }
+  function tsClose() {
+    if (!ts.shown) return;
+    ts.shown = false; ts.past = false; clearTimeout(tsHideTimer);
+    var p = $('tsPanel'); p.classList.add('off');
+    setTimeout(function () { if (!ts.shown) p.classList.add('hidden'); }, 220);
+    tsPaint();
+  }
+  function tsReset() {
+    ts.shown = false; ts.past = false; clearTimeout(tsHideTimer); clearTimeout(tsTick);
+    $('tsPanel').classList.add('hidden'); $('tsBadge').classList.add('hidden');
+  }
+  function tsShowPasts() {
+    var list = LivePlayer.pasts(); if (!list || !list.length) return;
+    ts.pasts = list; ts.past = true;
+    var box = $('tsButtons'); box.innerHTML = ''; box.classList.add('past');
+    var now = Date.now();
+    list.forEach(function (p) {
+      var ago = now - p.startedAt, el = document.createElement('div'); el.className = 'tsPast';
+      el.textContent = 'E' + p.item.e + ' · ' + p.item.title + '  ·  ' + (ago < 60000 ? 'ahora' : 'hace ' + tsAgo(ago));
+      box.appendChild(el);
+    });
+    ts.sel = list.length - 1; tsStyle();
+  }
+  function tsBackToButtons() { ts.past = false; var st = LivePlayer.state(); if (st) tsBuild(st); ts.sel = Math.max(0, ts.acts.indexOf('past')); tsStyle(); }
+  function tsActivate() {
+    if (ts.past) { var p = ts.pasts[ts.sel]; if (p) LivePlayer.pickPast(p); tsBackToButtons(); tsPaint(); return; }
+    var x = ts.acts[ts.sel];
+    if (x === 'back') LivePlayer.back();
+    else if (x === 'pause') LivePlayer.pauseToggle();
+    else if (x === 'live') { LivePlayer.toLive(); tsClose(); }
+    else if (x === 'past') { tsShowPasts(); return; }
+    tsPaint();
+  }
+  function tsKey(k, back) {
+    tsTouch();
+    var n = $('tsButtons').children.length;
+    if (k === 37) { if (ts.sel > 0) { ts.sel--; tsStyle(); } }
+    else if (k === 39) { if (ts.sel < n - 1) { ts.sel++; tsStyle(); } }
+    else if (k === 13) tsActivate();
+    else if (back) { if (ts.past) tsBackToButtons(); else tsClose(); }
+    else if (k === 38 || k === 40) tsClose();
+    else return false;
+    return true;
+  }
+  // Teclas del control: Play 415, Pausa 19, Play/Pausa 463 (y espacio en el PC), Retroceder 412, Adelantar 417
+  function mediaKey(k) {
+    if (k === 415 || k === 19 || k === 463 || k === 32) {
+      var st = LivePlayer.state(); if (!st) return true;
+      if (k === 463 || k === 32 || (k === 19 && !st.paused) || (k === 415 && st.paused)) LivePlayer.pauseToggle();
+      tsOpen(true); return true;
+    }
+    if (k === 412) { if (LivePlayer.state()) { LivePlayer.back(); tsOpen(false); } return true; }
+    if (k === 417) { if (LivePlayer.state()) { LivePlayer.toLive(); tsOpen(false); } return true; }
+    return false;
+  }
+
   // ---------- números del control ----------
   function digit(dg) {
     typed = (typed + dg).slice(-4);
@@ -382,6 +551,10 @@
     if ((k >= 48 && k <= 57) || (k >= 96 && k <= 105)) { digit(String(k >= 96 ? k - 96 : k - 48)); e.preventDefault(); return; }
     var back = k === K.BACK || k === K.ESC || k === K.BACK2;
     var guideKey = k === K.GUIDE || k === K.RED || k === 71 /* G */;
+
+    if (mode === 'full' && ts.shown && tsKey(k, back)) { e.preventDefault(); return; }
+    if (mode !== 'guide' && [415, 19, 463, 412, 417].indexOf(k) >= 0) { closeOverlay(); if (mediaKey(k)) { e.preventDefault(); return; } }
+    if (mode === 'full' && k === 32 && mediaKey(k)) { e.preventDefault(); return; }
 
     if (mode === 'guide') {
       if (zone === 'side') {
@@ -445,7 +618,7 @@
   var hiddenAt = 0;
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { hiddenAt = Date.now(); LivePlayer.pause(); }
-    else if (playing) { if (Date.now() - hiddenAt > 60000) tune(playing); else try { LivePlayer.video.play(); } catch (e) {} }
+    else if (playing) { if (Date.now() - hiddenAt > 60000) tune(playing); else try { LivePlayer.el().play(); } catch (e) {} }
   });
 
   // Cada minuto: guía nueva si toca (1 h) y textos de AHORA / A CONTINUACIÓN al día

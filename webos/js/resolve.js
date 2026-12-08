@@ -1,0 +1,235 @@
+// Enlaces que se sacan en la TV al reproducir (como Mega.kt, LiveResolve.kt, SimChannel.kt y NetMirror.byId de
+// Android). Los pedidos con cabeceras van por el servicio de la app (js/local.js).
+
+// ---------- Mega (mega:<id>): llave de la página → token de api.mega.cl → m3u8 de mdstrm.com ----------
+// Consumo: 1 pedido a la API de Mega (la llave se guarda 20 min) y, si hace falta, 1 a la página. El enlace sirve 1 h.
+var Mega = (function () {
+  var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+  var PAGES = {
+    '631a1d95d3d77c082535e614': 'https://www.mega.cl/senal-en-vivo/senal-mega-2/',
+    '53d2c1a32640614e62a0e000': 'https://www.mega.cl/senal-en-vivo/',
+    '561430ae330428c223687e1e': 'https://www.meganoticias.cl/senal-en-vivo/meganoticias',
+    '56f97fc0b9bb39786b04a3b0': 'https://www.meganoticias.cl/senal-en-vivo/megatiempo'
+  };
+  var REUSE_MS = 3600000, KEY_MS = 20 * 60000;
+  function load(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+
+  function tokenFor(id, key) {
+    var api = 'https://api.mega.cl/api/v1/mdstrm?id=' + encodeURIComponent(id) + '&ua=' + encodeURIComponent(UA) +
+      '&type=live&process=access_token&key=' + encodeURIComponent(key);
+    return Local.text(api, { Referer: 'https://www.mega.cl/', Origin: 'https://www.mega.cl', 'User-Agent': UA }, { timeout: 9000 }).then(function (r) {
+      try { return r.status === 200 ? (JSON.parse(r.text).access_token || null) : null; } catch (e) { return null; }
+    }, function () { return null; });
+  }
+  function freshKey(id) {
+    return Local.text(PAGES[id] || PAGES['53d2c1a32640614e62a0e000'], { Referer: 'https://www.mega.cl/', 'User-Agent': UA },
+      { stop: "serverKey\\s*:\\s*'[^']*'", timeout: 9000 }).then(function (r) {
+      var m = /serverKey\s*:\s*'([^']*)'/.exec(r.text); return m && m[1] ? m[1] : null;
+    }, function () { return null; });
+  }
+  function keyAge(k) { var m = /(\d{10})$/.exec(k.k || ''); return Date.now() - (m ? +m[1] * 1000 : k.at); }
+
+  function resolve(id, fresh) {
+    var hit = load('mega_' + id);
+    if (!fresh && hit && Date.now() - hit.at < REUSE_MS) return Promise.resolve(hit.u);
+    var sk = load('megaKey_' + id);
+    var first = sk && keyAge(sk) < KEY_MS ? tokenFor(id, sk.k) : Promise.resolve(null);
+    return first.then(function (tok) {
+      if (tok) return tok;
+      return freshKey(id).then(function (k) {
+        if (!k) return null;
+        return tokenFor(id, k).then(function (t) { if (t) save('megaKey_' + id, { k: k, at: Date.now() }); return t; });
+      });
+    }).then(function (tok) {
+      if (!tok) return null;
+      var u = 'https://mdstrm.com/live-stream-playlist/' + id + '.m3u8?an=site-mega&at=web-app&av=v7.1.8' +
+        '&ref=' + encodeURIComponent('https://www.mega.cl/') + '&without_cookies=false&dnt=true&access_token=' + encodeURIComponent(tok);
+      save('mega_' + id, { u: u, at: Date.now() });
+      return u;
+    });
+  }
+  return { resolve: resolve, ua: UA, headers: { Referer: 'https://mdstrm.com/', 'User-Agent': UA } };
+})();
+
+// ---------- page:<url> — el m3u8 escrito en la página (o en sus reproductores), como LiveResolve.kt ----------
+// El que sirvió se guarda en el equipo sin vencimiento; solo si deja de reproducir se busca otro.
+var PageResolve = (function () {
+  var M3U8 = /https?:\\?\/\\?\/(?:[^"'\s<>()\\]|\\\/)+\.m3u8(?:[^"'\s<>()\\]|\\\/)*/i;
+  var IFRAME = /<iframe[^>]*\ssrc=["']([^"']+)["']/gi;
+  function find(s) { var m = M3U8.exec(s); return m ? m[0].replace(/\\\//g, '/').replace(/&amp;/g, '&') : null; }
+  function abs(base, src) {
+    if (/^https?:/i.test(src)) return src;
+    if (src.indexOf('//') === 0) return base.split(':')[0] + ':' + src;
+    try { return new URL(src, base).toString(); } catch (e) { return null; }
+  }
+  function dig(url, referer, depth) {
+    return Local.text(url, { Referer: referer, Accept: 'text/html,*/*' }, { timeout: 9000 }).then(function (r) {
+      if (r.status < 200 || r.status >= 300) return null;
+      var f = find(r.text); if (f) return f;
+      if (depth >= 2) return null;
+      var srcs = [], m; IFRAME.lastIndex = 0;
+      while ((m = IFRAME.exec(r.text)) && srcs.length < 3) { var a = abs(url, m[1].replace(/&amp;/g, '&')); if (a && a !== url) srcs.push(a); }
+      return srcs.reduce(function (p, s) { return p.then(function (got) { return got || dig(s, url, depth + 1); }); }, Promise.resolve(null));
+    }, function () { return null; });
+  }
+  function referer(page) { var m = /^(https?:\/\/[^\/]+)/i.exec(page); return m ? m[1] + '/' : page; }
+  function known(page, server) { return localStorage.getItem('page_' + page) || server || null; }
+  function resolve(page, server, fresh) {
+    var k = known(page, server);
+    if (!fresh && k) return Promise.resolve(k);
+    return dig(page, page, 0).then(function (u) { if (u) try { localStorage.setItem('page_' + page, u); } catch (e) {} return u; });
+  }
+  function forget(page) { try { localStorage.removeItem('page_' + page); } catch (e) {} }
+  return { resolve: resolve, known: known, forget: forget, headers: function (page) { return { Referer: referer(page) }; } };
+})();
+
+// ---------- NetMirror por id (capítulos de «Mundo Natural»), como NetMirror.byId ----------
+// Pase público (código 111111, autorizado por el usuario), player.php y la lista; la pista latina sale de la lista
+// (si hay dos «Spanish», la que ya decidió la API en /v1/spapick; si no se sabe, la primera). Necesita el servicio.
+var NetMirror = (function () {
+  var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0 /OS.GatuNewTV v1.0';
+  var DOMAINS = ['aHR0cHM6Ly9tb2JpbGVkZXRlY3RzLmNvbQ==', 'aHR0cHM6Ly9tb2JpbGVkZXRlY3QuYXBw', 'aHR0cHM6Ly9tb2JpZGV0ZWN0LmFydA==',
+    'aHR0cHM6Ly9tb2JpZGV0ZWN0LmNj', 'aHR0cHM6Ly9tb2JpZGV0ZWN0LmNsaWNr', 'aHR0cHM6Ly9tb2JpZGV0ZWN0Lmluaw==',
+    'aHR0cHM6Ly9tb2JpZGV0ZWN0LmxpdmU=', 'aHR0cHM6Ly9tb2JpZGV0ZWN0LnBybw==', 'aHR0cHM6Ly9tb2JpZGV0ZWN0LnNob3A=',
+    'aHR0cHM6Ly9tb2JpZGV0ZWN0LnNpdGU=', 'aHR0cHM6Ly9tb2JpZGV0ZWN0LnNwYWNl', 'aHR0cHM6Ly9tb2JpZGV0ZWN0LnN0b3Jl',
+    'aHR0cHM6Ly9tb2JpZGV0ZWN0LnZpcA==', 'aHR0cHM6Ly9tb2JpZGV0ZWN0Lndpa2k=', 'aHR0cHM6Ly9tb2JpZGV0ZWN0Lnh5eg==',
+    'aHR0cHM6Ly9tb2JpZGV0ZWN0cy5hcnQ=', 'aHR0cHM6Ly9tb2JpZGV0ZWN0cy5jYw==', 'aHR0cHM6Ly9tb2JpZGV0ZWN0cy5pbmZv',
+    'aHR0cHM6Ly9tb2JpZGV0ZWN0cy5pbms=', 'aHR0cHM6Ly9tb2JpZGV0ZWN0cy5saXZl', 'aHR0cHM6Ly9tb2JpZGV0ZWN0cy5wcm8=',
+    'aHR0cHM6Ly9tb2JpZGV0ZWN0cy5zdG9yZQ==', 'aHR0cHM6Ly9tb2JpZGV0ZWN0cy50b3A=', 'aHR0cHM6Ly9tb2JpZGV0ZWN0cy54eXo='];
+  var PLACEHOLDER = /\/files\/220884\/|in=unknown/, SPAIN = /european|castil|españa/i;
+  function load(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
+  function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  function hdr(extra, ott) {
+    var h = { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0', 'X-Requested-With': 'NetmirrorNewTV v1.0',
+      'User-Agent': UA, Accept: 'application/json, text/plain, */*', Ott: ott || 'nf' };
+    for (var k in (extra || {})) h[k] = extra[k];
+    return h;
+  }
+  function json(r) { if (r.status !== 200) throw new Error('NetMirror HTTP ' + r.status); return JSON.parse(r.text); }
+
+  function apiBase() {
+    var s = load('nm_base'); if (s && Date.now() - s.at < 6 * 3600000) return Promise.resolve(s.u);
+    var i = 0;
+    function next() {
+      if (i >= DOMAINS.length) return Promise.reject(new Error('NetMirror: sin API'));
+      var d = atob(DOMAINS[i++]).replace(/\/$/, '');
+      return Local.text(d + '/checknewtv.php', hdr(), { timeout: 8000 }).then(function (r) {
+        var t = json(r).token_hash; if (!t) return next();
+        var u = atob(t).replace(/\/$/, ''); save('nm_base', { u: u, at: Date.now() }); return u;
+      }).catch(next);
+    }
+    return next();
+  }
+  function token(base, force) {
+    var s = load('nm_tok'); if (!force && s && Date.now() - s.at < 18 * 3600000) return Promise.resolve(s.t);
+    return Local.text(base + '/newtv/otp.php', hdr({ otp: '111111' })).then(function (r) {
+      var o = json(r); if (o.status !== 'ok' || !o.usertoken) throw new Error('NetMirror: sin pase');
+      save('nm_tok', { t: o.usertoken, at: Date.now() }); return o.usertoken;
+    });
+  }
+  function player(base, id, ott, force) {
+    return token(base, force).then(function (tok) {
+      return Local.text(base + '/newtv/player.php?id=' + encodeURIComponent(id), hdr({ Usertoken: tok }, ott)).then(json);
+    });
+  }
+  // → { url, headers, latino }
+  function byId(id, ott) {
+    ott = ott || 'nf';
+    if (!Local.available()) return Promise.reject(new Error('sin servicio'));
+    return apiBase().then(function (base) {
+      return player(base, id, ott, false).then(function (p) {
+        if (p.status === 'otp' || PLACEHOLDER.test(p.video_link || '')) return player(base, id, ott, true);
+        return p;
+      });
+    }).then(function (p) {
+      var url = p.video_link; if (!url || PLACEHOLDER.test(url)) throw new Error('NetMirror: sin video');
+      var headers = { Referer: p.referer || 'https://net52.cc/', Cookie: 'hd=on', 'User-Agent': UA };
+      return Local.text(url, headers).then(function (r) {
+        if (r.status !== 200 || r.text.indexOf('#EXTM3U') !== 0 || PLACEHOLDER.test(r.text)) throw new Error('NetMirror: lista');
+        var cands = [], re = /#EXT-X-MEDIA:[^\n]*TYPE=AUDIO[^\n]*/g, m;
+        while ((m = re.exec(r.text))) {
+          var l = m[0], lang = (/LANGUAGE="([^"]*)"/.exec(l) || [])[1] || '', name = (/NAME="([^"]*)"/.exec(l) || [])[1] || '',
+            uri = (/URI="([^"]*)"/.exec(l) || [])[1] || '';
+          if (/^(spa|es-419|es-mx|es-la)$/i.test(lang) && !SPAIN.test(name)) cands.push({ name: name, num: (/\/a\/(\d+)\//.exec(uri) || [])[1] });
+        }
+        if (!cands.length) throw new Error('NetMirror: sin latino');
+        var fid = (/\/files\/([^\/]+)\//.exec(url) || [])[1];
+        if (cands.length < 2 || !fid) return { url: url, headers: headers, latino: cands[0].name };
+        var saved = localStorage.getItem('spa_' + fid);
+        var pick = function (num) { for (var i = 0; i < cands.length; i++) if (cands[i].num === num) return cands[i].name; return cands[0].name; };
+        if (saved) return { url: url, headers: headers, latino: pick(saved) };
+        return Api.get(Api.url('/v1/spapick?k=' + encodeURIComponent(ott + ':' + fid)), 5000).then(function (t) {
+          var lat = JSON.parse(t).lat; if (lat) try { localStorage.setItem('spa_' + fid, String(lat)); } catch (e) {}
+          return { url: url, headers: headers, latino: pick(lat ? String(lat) : null) };
+        }, function () { return { url: url, headers: headers, latino: cands[0].name }; });
+      });
+    });
+  }
+  return { byId: byId };
+})();
+
+// ---------- canales simulados sim:<nombre> (Heidi, Mundo Natural), como SimChannel.kt ----------
+// La grilla vive en Pages (/sim/<nombre>.json): cada equipo calcula con su reloj qué capítulo va y en qué segundo.
+// Consumo: la grilla 1 pedido a Pages cada 1 h (guardada en el equipo); los capítulos de un bucket (`play`), 1 pedido a
+// la API (12 h en memoria); los de NetMirror, 1–2 pedidos a su API + la lista (20 min en memoria).
+var Sim = (function () {
+  var REFRESH = 3600000, mem = {}, links = {}, nm = {};
+  function nameOf(url) { return url.replace(/^sim:/i, '').trim().toLowerCase().replace(/[^a-z0-9-]/g, ''); }
+  function parse(t, at) {
+    var o = JSON.parse(t), items = (o.items || []).map(function (x, i) {
+      return { s: x.s || 1, e: x.e || i + 1, title: x.t || '', dur: +x.dur || 0, url: x.url || null, play: x.play || null, nm: x.nm || null, ott: x.ott || 'nf', img: x.img || null };
+    }).filter(function (it) { return it.dur > 0 && (it.url || it.play || it.nm); });
+    if (!items.length) return null;
+    var total = 0; items.forEach(function (it) { total += it.dur; });
+    return { epoch: +o.epoch, items: items, total: total, at: at };
+  }
+  function sched(name) {
+    var m = mem[name]; if (m && Date.now() - m.at < REFRESH) return Promise.resolve(m);
+    var saved = null; try { var s = JSON.parse(localStorage.getItem('sim_' + name) || 'null'); if (s) saved = parse(s.t, s.at); } catch (e) {}
+    if (saved && Date.now() - saved.at < REFRESH) { mem[name] = saved; return Promise.resolve(saved); }
+    return Api.get(Api.web + '/sim/' + name + '.json', 10000).then(function (t) {
+      var p = parse(t, Date.now()); if (p) { mem[name] = p; try { localStorage.setItem('sim_' + name, JSON.stringify({ t: t, at: p.at })); } catch (e) {} }
+      return p || saved;
+    }, function () { if (saved) mem[name] = saved; return saved; });
+  }
+  function locate(s, now) {
+    var pos = ((now - s.epoch) % s.total + s.total) % s.total, i = 0;
+    while (i < s.items.length - 1 && pos >= s.items[i].dur) { pos -= s.items[i].dur; i++; }
+    return [i, pos];
+  }
+  // → { url, headers, latino } del capítulo
+  function urlOf(it) {
+    if (it.url) return Promise.resolve({ url: it.url });
+    if (it.nm) {
+      var c = nm[it.nm]; if (c && Date.now() - c.at < 20 * 60000) return Promise.resolve(c.v);
+      return NetMirror.byId(it.nm, it.ott).then(function (v) { nm[it.nm] = { v: v, at: Date.now() }; return v; });
+    }
+    var l = links[it.play]; if (l && Date.now() - l.at < 12 * 3600000) return Promise.resolve({ url: l.u });
+    return Api.get(Api.url(it.play), 15000).then(function (t) {
+      var u = JSON.parse(t).url; if (!/^http/.test(u || '')) throw new Error('sin enlace');
+      links[it.play] = { u: u, at: Date.now() }; return { url: u };
+    });
+  }
+  // Qué poner AHORA (o con [shift] ms de atraso): el capítulo, desde qué ms y a qué hora del canal empezó
+  function plan(url, shift) {
+    return sched(nameOf(url)).then(function (s) {
+      if (!s) throw new Error('sin grilla');
+      var now = Date.now() - Math.max(0, shift || 0), li = locate(s, now), i = li[0], pos = li[1], cs = now - pos;
+      // A menos de 3 s del final: se parte con el siguiente (no vale la pena abrir un video para 3 s)
+      if (s.items[i].dur - pos < 3000) { cs += s.items[i].dur; i = (i + 1) % s.items.length; pos = 0; }
+      var it = s.items[i];
+      return urlOf(it).then(function (v) { return { item: it, index: i, url: v.url, headers: v.headers || null, latino: v.latino || null, startMs: pos, contentStart: cs }; });
+    });
+  }
+  // Los n capítulos anteriores al que va a la hora [at] y ese mismo (el último), con cuándo empezó cada uno
+  function history(url, at, n) {
+    var s = mem[nameOf(url)]; if (!s) return null;
+    var li = locate(s, at), k = li[0], start = at - li[1], out = [{ item: s.items[k], startedAt: start }];
+    for (var j = 0; j < Math.min(n || 10, s.items.length - 1); j++) {
+      k = (k - 1 + s.items.length) % s.items.length; start -= s.items[k].dur; out.push({ item: s.items[k], startedAt: start });
+    }
+    return out.reverse();
+  }
+  return { plan: plan, history: history, isSim: function (u) { return /^sim:/i.test(u || ''); } };
+})();
