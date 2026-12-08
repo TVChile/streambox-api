@@ -81,31 +81,20 @@ class SearchActivity : FragmentActivity() {
         results.layoutManager = glm
         buildKeyboard()
         query.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) { search(s?.toString().orEmpty()); caret.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE }
+            override fun afterTextChanged(s: Editable?) { search(s?.toString().orEmpty()) }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
         voice = dev.tvchile.app.VoiceSearch(this, query)
         firstKey?.requestFocus()
         keys.post { firstKey?.requestFocus() } // al abrir, el foco en la «A» (antes de dibujarse Android lo ponía en la 1.ª tecla)
-        blink()
+        // 08-12 (pedido del usuario con foto: «no me gusta esa barra azul»): sin la rayita azul que parpadeaba
+        caret.visibility = View.GONE
         lifecycleScope.launch { Api.ensureConfig(this@SearchActivity); LiveSearch.preconnect(this@SearchActivity); if (query.text.isNullOrBlank()) suggest() }
     }
     private lateinit var voice: dev.tvchile.app.VoiceSearch
     private val prepUi = android.os.Handler(android.os.Looper.getMainLooper())
     private val blinker = android.os.Handler(android.os.Looper.getMainLooper())
-
-    // La rayita azul al final de lo escrito parpadea (como un cursor), solo con algo escrito
-    private fun blink() {
-        blinker.removeCallbacksAndMessages(null)
-        blinker.postDelayed(object : Runnable {
-            override fun run() {
-                if (isFinishing) return
-                if (!query.text.isNullOrEmpty()) caret.alpha = if (caret.alpha > 0.5f) 0f else 1f
-                blinker.postDelayed(this, 530)
-            }
-        }, 530)
-    }
 
     override fun onDestroy() { blinker.removeCallbacksAndMessages(null); prepUi.removeCallbacksAndMessages(null); super.onDestroy() }
 

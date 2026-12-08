@@ -244,6 +244,8 @@ async function route(req, c) {
     const kind = row.checked >= TRUSTED ? { [TRUSTED]: 'nuve', [TRUSTED + 1]: 'nuve+otra', [TRUSTED + 2]: 'solo-nuve', [TRUSTED + 3]: 'nuve-sin-saber' }[row.checked] || 'nuve(?)' : null;
     // ?probar=1: qué fuente dice «lo tengo» ahora mismo (sin guardar nada; 1 vez por título cada 10 min)
     const probe = q.get('probar') === '1' ? await probeTitle(c, type, row.id) : undefined;
+    // 08-12: &guardar=1 deja visible un título oculto si la prueba de ahora confirmó video (REGLA 2; 1 escritura)
+    if (probe?.ok === 1 && row.ok === 0 && q.get('guardar') === '1') { await setPlayable(c, type, row.id, 1); row.ok = 1; }
     return json({ found: true, ...row, origen: kind, revisado: row.checked && row.checked < TRUSTED ? new Date(row.checked).toISOString() : null, probe });
   }
 
