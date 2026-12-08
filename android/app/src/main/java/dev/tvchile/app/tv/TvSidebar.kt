@@ -17,7 +17,7 @@ import dev.tvchile.app.phone.dp
 // 72 dp que se abre con los nombres al enfocarla y se cierra al salir de ella. Se pone encima del contenido de la
 // pantalla (el contenido deja libres los 72 dp de la izquierda). No pide nada a la API.
 object TvSidebar {
-    enum class Section { HOME, SEARCH, LIVE, SETTINGS, NONE }
+    enum class Section { HOME, SEARCH, LIVE, GAMES, SETTINGS, NONE }
 
     // 04-12 (pedido del usuario): el botón GUÍA del control en otra sección abre la guía de En vivo. Se enciende esta
     // bandera y se va a En vivo; LiveActivity.onResume la lee y abre la guía
@@ -74,6 +74,8 @@ object TvSidebar {
             // la que ya se está cierra el menú y devuelve el foco a la pantalla (onHome); antes no hacía nada
             Item(R.drawable.ic_tv_live, "En vivo", Section.LIVE) { if (section == Section.LIVE) onHome?.invoke() else goLive(a, menu = bar.hasFocus(), viaMenu = true) },
             Item(R.drawable.ic_tv_catalog, "Catálogo", Section.HOME) { if (section == Section.HOME) onHome?.invoke() else goSection(a, catalogIntent(a), bar.hasFocus()) },
+            // 08-12 (pedido del usuario): sección Juegos (la trivia, con preguntas que se editan en /trivia)
+            Item(R.drawable.ic_tv_games, "Juegos", Section.GAMES) { if (section == Section.GAMES) onHome?.invoke() else goSection(a, Intent(a, GamesActivity::class.java), bar.hasFocus()) },
             // 1.9.182 (pedido del usuario): Configuración es una sección propia (antes, un cuadro de diálogo)
             Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section == Section.SETTINGS) onHome?.invoke() else goSection(a, Intent(a, SettingsActivity::class.java), bar.hasFocus()) },
         )

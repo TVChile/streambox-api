@@ -1058,4 +1058,54 @@ class CapturasTest {
     }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celBusqueda() { SearchKit.clearRecent(ctx); SearchKit.remember(ctx, "breaking bad"); SearchKit.remember(ctx, "la casa de papel"); guardar(abrir(PhoneSearchActivity::class.java), "cel-busqueda") }
+
+    // 08-12: sección Juegos y la trivia (preguntas de la copia de la APK)
+    private fun tecla(a: Activity, code: Int) {
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code))
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, code))
+    }
+    private fun derecha(a: TriviaActivity): Int {
+        val round = TriviaActivity::class.java.getDeclaredField("round").apply { isAccessible = true }.get(a) as List<*>
+        val qi = TriviaActivity::class.java.getDeclaredField("qi").apply { isAccessible = true }.getInt(a)
+        val q = round[qi]!!
+        return q.javaClass.getDeclaredField("right").apply { isAccessible = true }.getInt(q)
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvJuegos() { guardar(abrir(GamesActivity::class.java, seg = 2), "tv-juegos") }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvTrivia() {
+        val a = abrir(TriviaActivity::class.java, seg = 2)
+        fun campo(n: String) = TriviaActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.get(a)
+        tecla(a, android.view.KeyEvent.KEYCODE_DPAD_RIGHT); esperar(1)
+        guardar(a, "tv-trivia-1-portada")
+        fun poco() { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600)); a.window.decorView.viewTreeObserver.dispatchOnPreDraw() }
+        tecla(a, android.view.KeyEvent.KEYCODE_DPAD_LEFT); tecla(a, android.view.KeyEvent.KEYCODE_DPAD_CENTER); poco()
+        guardar(a, "tv-trivia-2-ronda1")
+        tecla(a, android.view.KeyEvent.KEYCODE_DPAD_CENTER); esperar(2)
+        guardar(a, "tv-trivia-3-pregunta")
+        // Dos aciertos seguidos (racha) y se ve el segundo
+        tecla(a, android.view.KeyEvent.KEYCODE_1 + derecha(a)); esperar(1); tecla(a, android.view.KeyEvent.KEYCODE_DPAD_CENTER); esperar(1)
+        tecla(a, android.view.KeyEvent.KEYCODE_1 + derecha(a)); esperar(1)
+        guardar(a, "tv-trivia-4-acierto")
+        tecla(a, android.view.KeyEvent.KEYCODE_DPAD_CENTER); esperar(1)
+        tecla(a, android.view.KeyEvent.KEYCODE_1 + (derecha(a) + 1) % 4); esperar(1)
+        guardar(a, "tv-trivia-5-error")
+        tecla(a, android.view.KeyEvent.KEYCODE_DPAD_CENTER); esperar(1)
+        tecla(a, android.view.KeyEvent.KEYCODE_DPAD_DOWN); tecla(a, android.view.KeyEvent.KEYCODE_DPAD_DOWN); tecla(a, android.view.KeyEvent.KEYCODE_DPAD_CENTER); esperar(1)
+        guardar(a, "tv-trivia-6-cincuenta")
+        // Hasta el final acertando; se guarda la pantalla de la ronda 2
+        var vista2 = false
+        repeat(40) {
+            if (campo("screen").toString() != "QUIZ") return@repeat
+            if (campo("inInterlude") as Boolean) {
+                if (!vista2) { esperar(1); guardar(a, "tv-trivia-7-ronda2"); vista2 = true }
+                tecla(a, android.view.KeyEvent.KEYCODE_DPAD_CENTER); esperar(1); return@repeat
+            }
+            tecla(a, android.view.KeyEvent.KEYCODE_1 + derecha(a)); esperar(1); tecla(a, android.view.KeyEvent.KEYCODE_DPAD_CENTER)
+            if (!vista2 && campo("inInterlude") as Boolean) { poco(); guardar(a, "tv-trivia-7-ronda2"); vista2 = true }
+            esperar(1)
+        }
+        esperar(2)
+        guardar(a, "tv-trivia-8-final")
+    }
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icono del menú lateral de TV: Juegos (08-12), un mando -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="@android:color/white" android:pathData="M7,7h10c2.5,0 4.5,1.8 4.9,4.3l0.8,4.9c0.3,1.9 -1.2,3.6 -3.1,3.6c-1,0 -1.9,-0.5 -2.5,-1.3L15.8,17H8.2l-1.3,1.5C6.3,19.3 5.4,19.8 4.4,19.8c-1.9,0 -3.4,-1.7 -3.1,-3.6l0.8,-4.9C2.5,8.8 4.5,7 7,7zM7,9C5.5,9 4.3,10.1 4.1,11.6l-0.8,4.9C3.2,17.1 3.7,17.8 4.4,17.8c0.4,0 0.7,-0.2 1,-0.5L7.3,15h9.4l1.9,2.3c0.3,0.3 0.6,0.5 1,0.5c0.7,0 1.2,-0.7 1.1,-1.3l-0.8,-4.9C19.7,10.1 18.5,9 17,9H7zM7.5,10.5h1.5v1.5h1.5v1.5H9V15H7.5v-1.5H6V12h1.5V10.5zM15.5,11a1,1 0 1,1 0,2a1,1 0 1,1 0,-2zM18,12.8a1,1 0 1,1 0,2a1,1 0 1,1 0,-2z"/>
+</vector>

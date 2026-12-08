@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Trivia · preguntas</title>
+  <style>
+    :root { color-scheme: dark; --bg: #000; --card: #16161d; --line: #2a2a35; --text: #f2f2f5; --muted: #a3a3b2; --accent: #1e88e5; --ok: #3fb950; --bad: #f85149; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+    main { max-width: 900px; margin: 0 auto; padding: 28px 16px 64px; }
+    h1 { font-size: 1.8rem; margin: 0 0 6px; }
+    h2 { font-size: 1.15rem; margin: 0 0 10px; }
+    p.lead, .muted { color: var(--muted); }
+    p.lead { margin: 0 0 20px; }
+    .muted { font-size: .92rem; }
+    .card { background: var(--card); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+    label { display: block; font-size: .9rem; color: var(--muted); margin: 10px 0 4px; }
+    input, select, textarea { width: 100%; background: #0d0d12; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
+    input[type=color] { padding: 2px; height: 44px; }
+    button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+    button.ghost { background: #23232d; }
+    button.danger { background: #3a1d1d; color: #ffb4ae; }
+    button:disabled { opacity: .5; cursor: default; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+    .grid3 { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0 12px; }
+    @media (max-width: 600px) { .grid, .grid3 { grid-template-columns: 1fr; } }
+    .msg { margin-top: 10px; font-size: .95rem; white-space: pre-wrap; }
+    .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+    .tab { display: flex; align-items: center; gap: 8px; background: #23232d; border-radius: 999px; padding: 8px 14px; cursor: pointer; font-weight: 600; border: 2px solid transparent; }
+    .tab.on { border-color: #fff; }
+    .tab .dot { width: 22px; height: 22px; border-radius: 7px; display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #fff; }
+    .tab .n { color: var(--muted); font-weight: 500; }
+    .tab.off { opacity: .5; }
+    .q { padding: 12px 0; border-top: 1px solid var(--line); }
+    .q:first-child { border-top: 0; }
+    .q .t { font-weight: 600; }
+    .q .ans { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .q .ans span { background: #23232d; border-radius: 8px; padding: 2px 10px; font-size: .9rem; color: var(--muted); }
+    .q .ans span.ok { background: #143321; color: #7ee2a0; }
+    .q.hid { opacity: .5; }
+    .q .acts { margin-top: 8px; }
+    .q .acts button { padding: 6px 12px; font-size: .9rem; }
+    .edit { margin-top: 10px; background: #101016; border-radius: 12px; padding: 12px; }
+    .tag { font-size: .78rem; background: #3a3320; color: #ffd875; border-radius: 6px; padding: 1px 7px; margin-left: 6px; }
+    .lv { font-size: .78rem; border-radius: 6px; padding: 1px 8px; margin-right: 8px; font-weight: 700; }
+    .lv1 { background: #143321; color: #7ee2a0; } .lv2 { background: #3a3320; color: #ffd875; } .lv3 { background: #3a1d1d; color: #ffb4ae; }
+    .counts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Trivia</h1>
+  <p class="lead">Las preguntas del juego de la sección «Juegos». Lo que cambies aquí llega a las TV la próxima vez que abran el juego, sin actualizar la app.</p>
+  <p id="loadMsg" class="msg"></p>
+  <div id="app" hidden>
+    <div class="tabs" id="tabs"></div>
+
+    <div class="card" id="catCard">
+      <h2 id="catTitle">Tema</h2>
+      <div class="grid3">
+        <div><label for="cName">Nombre</label><input id="cName" maxlength="30" placeholder="Chile"></div>
+        <div><label for="cIcon">Ícono (1 a 3 letras)</label><input id="cIcon" maxlength="3" placeholder="CL"></div>
+        <div><label for="cColor">Color</label><input id="cColor" type="color" value="#2D9CDB"></div>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button id="cSave">Guardar tema</button>
+        <button id="cHide" class="ghost">Ocultar tema</button>
+        <button id="cUp" class="ghost" title="Mover a la izquierda">◀</button>
+        <button id="cDown" class="ghost" title="Mover a la derecha">▶</button>
+        <button id="cDel" class="danger">Borrar tema</button>
+      </div>
+      <p id="cMsg" class="msg"></p>
+    </div>
+
+    <div class="card" id="addCard">
+      <h2>Agregar una pregunta</h2>
+      <label for="qQ">Pregunta</label><textarea id="qQ" rows="2" maxlength="220" placeholder="¿En qué año fue el plebiscito del «Sí» y el «No»?"></textarea>
+      <div class="grid">
+        <div><label for="qA">Respuesta correcta</label><input id="qA" maxlength="80" placeholder="1988"></div>
+        <div><label for="qW1">Incorrecta 1</label><input id="qW1" maxlength="80" placeholder="1986"></div>
+        <div><label for="qW2">Incorrecta 2</label><input id="qW2" maxlength="80" placeholder="1989"></div>
+        <div><label for="qW3">Incorrecta 3</label><input id="qW3" maxlength="80" placeholder="1990"></div>
+        <div><label for="qLv">Dificultad</label><select id="qLv"><option value="1">Fácil (ronda 1)</option><option value="2" selected>Media (ronda 2)</option><option value="3">Difícil (ronda 3)</option></select></div>
+      </div>
+      <p class="muted">En el juego las respuestas salen en otro orden cada vez. Cada partida tiene 3 rondas de 10 preguntas: primero las fáciles, después las medias y al final las difíciles.</p>
+      <div class="row"><button id="qAdd">Agregar</button></div>
+      <p id="qMsg" class="msg"></p>
+      <details style="margin-top:12px">
+        <summary class="muted" style="cursor:pointer">Pegar muchas de una vez</summary>
+        <p class="muted">Una pregunta por línea: <code>pregunta | correcta | incorrecta | incorrecta | incorrecta</code>. Van con la dificultad elegida arriba; para otra, agrega al final <code>| fácil</code>, <code>| media</code> o <code>| difícil</code>.</p>
+        <textarea id="impText" rows="6" placeholder="¿Cuántas regiones tiene Chile hoy? | 16 | 15 | 13 | 17"></textarea>
+        <div class="row" style="margin-top:8px"><button id="impBtn" class="ghost">Agregar todas</button></div>
+        <p id="impMsg" class="msg"></p>
+      </details>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><h2 id="listTitle" style="margin:0">Preguntas</h2><div class="row"><select id="fLv" style="max-width:170px"><option value="0">Todas</option><option value="1">Fáciles</option><option value="2">Medias</option><option value="3">Difíciles</option></select><input id="find" placeholder="Buscar…" style="max-width:220px"></div></div>
+      <div class="counts" id="counts"></div>
+      <div id="list" style="margin-top:8px"></div>
+    </div>
+  </div>
+</main>
+<script type="module">
+import { API_BASE, API_KEY } from '../config.js';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const KEY = API_KEY || new URLSearchParams(location.search).get('key') || (() => { try { return localStorage.getItem('apiKey') || ''; } catch { return ''; } })();
+
+async function call(action, data = {}) {
+  const res = await fetch(`${API_BASE}/v1/trivia${KEY ? `?key=${encodeURIComponent(KEY)}` : ''}`, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ ...data, action }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error?.message || `Error ${res.status}`);
+  return body;
+}
+function say(el, text, ok) { el.textContent = text || ''; el.className = `msg ${ok === true ? 'ok' : ok === false ? 'bad' : ''}`; }
+
+const LV = { 1: 'Fácil', 2: 'Media', 3: 'Difícil' };
+let cats = [], qs = [], cur = 0, editing = 0; // cur = id del tema; 0 = tema nuevo
+async function load(keep) {
+  try {
+    const r = await call('list');
+    cats = r.cats || []; qs = r.qs || [];
+    if (!keep || (cur && !cats.some((c) => c.id === cur))) cur = cats[0]?.id || 0;
+    $('#app').hidden = false; say($('#loadMsg'), '');
+    render();
+  } catch (e) { say($('#loadMsg'), e.message, false); }
+}
+
+function render() {
+  const tabs = $('#tabs'); tabs.innerHTML = '';
+  for (const c of cats) {
+    const n = qs.filter((q) => q.cat === c.id && !q.hidden).length;
+    const t = document.createElement('div');
+    t.className = `tab${c.id === cur ? ' on' : ''}${c.hidden ? ' off' : ''}`;
+    t.innerHTML = `<span class="dot" style="background:${esc(c.color || '#2D9CDB')}">${esc(c.icon || '')}</span>${esc(c.name)} <span class="n">${n}</span>`;
+    t.onclick = () => { cur = c.id; editing = 0; render(); };
+    tabs.appendChild(t);
+  }
+  const nw = document.createElement('div');
+  nw.className = `tab${cur === 0 ? ' on' : ''}`; nw.textContent = '+ Tema nuevo';
+  nw.onclick = () => { cur = 0; render(); }; tabs.appendChild(nw);
+
+  const c = cats.find((x) => x.id === cur);
+  $('#catTitle').textContent = c ? 'Tema' : 'Tema nuevo';
+  $('#cName').value = c?.name || ''; $('#cIcon').value = c?.icon || ''; $('#cColor').value = c?.color || '#2D9CDB';
+  for (const id of ['#cHide', '#cDel', '#cUp', '#cDown']) $(id).hidden = !c;
+  $('#cHide').textContent = c?.hidden ? 'Mostrar tema' : 'Ocultar tema';
+  $('#addCard').hidden = !c;
+  $('#list').parentElement.hidden = !c;
+  say($('#cMsg'), c?.hidden ? 'Este tema está oculto: no sale en el juego.' : '');
+  if (c) renderList();
+}
+
+function renderList() {
+  const f = $('#find').value.trim().toLowerCase();
+  const mine = qs.filter((q) => q.cat === cur);
+  const fl = Number($('#fLv').value);
+  const shown = mine.filter((q) => (!fl || (q.level || 2) === fl) && (!f || [q.q, q.a, q.w1, q.w2, q.w3].join(' ').toLowerCase().includes(f)));
+  $('#counts').innerHTML = [1, 2, 3].map((l) => { const n = mine.filter((q) => (q.level || 2) === l && !q.hidden).length;
+    return `<span class="lv lv${l}">${LV[l]}: ${n}${n < 10 ? ' (faltan ' + (10 - n) + ' para una ronda completa)' : ''}</span>`; }).join('');
+  $('#listTitle').textContent = `Preguntas (${mine.length})`;
+  const list = $('#list'); list.innerHTML = '';
+  if (!shown.length) list.innerHTML = `<p class="muted">${mine.length ? 'Nada coincide con la búsqueda.' : 'Este tema no tiene preguntas todavía. Un tema sin preguntas no sale en el juego.'}</p>`;
+  for (const q of shown.slice().reverse()) {
+    const d = document.createElement('div');
+    d.className = `q${q.hidden ? ' hid' : ''}`;
+    if (editing === q.id) {
+      d.innerHTML = `<div class="edit">
+        <label>Pregunta</label><textarea data-f="q" rows="2" maxlength="220">${esc(q.q)}</textarea>
+        <div class="grid">
+          <div><label>Respuesta correcta</label><input data-f="a" maxlength="80" value="${esc(q.a)}"></div>
+          <div><label>Incorrecta 1</label><input data-f="w1" maxlength="80" value="${esc(q.w1)}"></div>
+          <div><label>Incorrecta 2</label><input data-f="w2" maxlength="80" value="${esc(q.w2)}"></div>
+          <div><label>Incorrecta 3</label><input data-f="w3" maxlength="80" value="${esc(q.w3)}"></div>
+        </div>
+        <div class="grid"><div><label>Tema</label><select data-f="cat">${cats.map((c) => `<option value="${c.id}"${c.id === q.cat ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
+        <div><label>Dificultad</label><select data-f="level">${[1, 2, 3].map((l) => `<option value="${l}"${l === (q.level || 2) ? ' selected' : ''}>${LV[l]}</option>`).join('')}</select></div></div>
+        <div class="row" style="margin-top:10px"><button data-save>Guardar</button><button class="ghost" data-cancel>Cancelar</button></div>
+        <p class="msg" data-msg></p></div>`;
+      const v = (k) => d.querySelector(`[data-f="${k}"]`).value;
+      d.querySelector('[data-cancel]').onclick = () => { editing = 0; renderList(); };
+      d.querySelector('[data-save]').onclick = async (e) => {
+        e.target.disabled = true;
+        try { await call('saveQ', { id: q.id, cat: Number(v('cat')), level: Number(v('level')), q: v('q'), a: v('a'), w1: v('w1'), w2: v('w2'), w3: v('w3'), hidden: !!q.hidden }); editing = 0; await load(true); }
+        catch (err) { e.target.disabled = false; say(d.querySelector('[data-msg]'), err.message, false); }
+      };
+    } else {
+      d.innerHTML = `<div class="t"><span class="lv lv${q.level || 2}">${LV[q.level || 2]}</span>${esc(q.q)}${q.hidden ? '<span class="tag">Oculta</span>' : ''}</div>
+        <div class="ans"><span class="ok">✓ ${esc(q.a)}</span><span>${esc(q.w1)}</span><span>${esc(q.w2)}</span><span>${esc(q.w3)}</span></div>
+        <div class="row acts"><button class="ghost" data-edit>Editar</button><button class="ghost" data-hide>${q.hidden ? 'Mostrar' : 'Ocultar'}</button><button class="danger" data-del>Borrar</button></div>`;
+      d.querySelector('[data-edit]').onclick = () => { editing = q.id; renderList(); };
+      d.querySelector('[data-hide]').onclick = async () => { await call('saveQ', { ...q, hidden: !q.hidden }); await load(true); };
+      d.querySelector('[data-del]').onclick = async () => { if (!confirm('¿Borrar esta pregunta?')) return; await call('deleteQ', { id: q.id }); await load(true); };
+    }
+    list.appendChild(d);
+  }
+}
+
+$('#find').oninput = renderList;
+$('#fLv').onchange = renderList;
+$('#cSave').onclick = async () => {
+  const c = cats.find((x) => x.id === cur);
+  try {
+    await call('saveCat', { id: c?.id, name: $('#cName').value, icon: $('#cIcon').value, color: $('#cColor').value, hidden: !!c?.hidden });
+    const before = new Set(cats.map((x) => x.id));
+    await load(true);
+    if (!c) { const nw = cats.find((x) => !before.has(x.id)); if (nw) { cur = nw.id; render(); } }
+    say($('#cMsg'), 'Guardado.', true);
+  } catch (e) { say($('#cMsg'), e.message, false); }
+};
+$('#cHide').onclick = async () => {
+  const c = cats.find((x) => x.id === cur); if (!c) return;
+  await call('saveCat', { ...c, hidden: !c.hidden }); await load(true);
+};
+$('#cDel').onclick = async () => {
+  const c = cats.find((x) => x.id === cur); if (!c) return;
+  const n = qs.filter((q) => q.cat === c.id).length;
+  if (!confirm(`¿Borrar el tema «${c.name}» y sus ${n} preguntas? No se puede deshacer.`)) return;
+  await call('deleteCat', { id: c.id }); cur = 0; await load(false);
+};
+const move = async (d) => {
+  const ids = cats.map((c) => c.id), i = ids.indexOf(cur), j = i + d;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j], ids[i]];
+  await call('reorderCats', { ids }); await load(true);
+};
+$('#cUp').onclick = () => move(-1);
+$('#cDown').onclick = () => move(1);
+$('#qAdd').onclick = async () => {
+  try {
+    await call('saveQ', { cat: cur, level: Number($('#qLv').value), q: $('#qQ').value, a: $('#qA').value, w1: $('#qW1').value, w2: $('#qW2').value, w3: $('#qW3').value });
+    for (const id of ['#qQ', '#qA', '#qW1', '#qW2', '#qW3']) $(id).value = '';
+    await load(true); say($('#qMsg'), 'Pregunta agregada.', true); $('#qQ').focus();
+  } catch (e) { say($('#qMsg'), e.message, false); }
+};
+$('#impBtn').onclick = async () => {
+  try {
+    const r = await call('importQs', { cat: cur, level: Number($('#qLv').value), text: $('#impText').value });
+    $('#impText').value = ''; await load(true); say($('#impMsg'), `Se agregaron ${r.added}.`, true);
+  } catch (e) { say($('#impMsg'), e.message, false); }
+};
+load(false);
+</script>
+</body>
+</html>

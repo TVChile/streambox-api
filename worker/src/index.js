@@ -32,6 +32,7 @@ import { vercineStatus } from './vercine.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
+import { triviaAdmin, triviaText } from './trivia.js';
 import { drmCheck, adminToken } from './drmcheck.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
@@ -308,6 +309,15 @@ async function route(req, c) {
     return json(r.body, r.status);
   }
 
+  // Trivia (trivia.js, 08-12): la página /trivia edita las preguntas; /v1/trivia las entrega a la app con huella
+  if (path === '/v1/trivia') {
+    if (req.method === 'POST') {
+      const r = await triviaAdmin(c, await req.json().catch(() => null));
+      return json(r.body, r.status);
+    }
+    const { text, etag } = await triviaText(c);
+    return tagged(req, text, 300, etag);
+  }
   // En vivo (livetv.js): la página /tv agrega canales m3u8; /v1/live los lista para la app. No son IPTV (REGLA 3)
   if (path === '/v1/tv') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');

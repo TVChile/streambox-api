@@ -1,5 +1,9 @@
 # Traspaso (19-10-2026)
 
+## Último (08-12): Juegos + Trivia (APK 1.9.405, versionCode 445)
+
+Detalle en CLAUDE.md (punto «1.9.405»). Página /trivia para editar preguntas, API `/v1/trivia`, migración `0031`. Pendiente: que el usuario lo pruebe en la TV; después, la idea de «Juegos retro» (emulador con ROMs libres de derechos, mando del celular por QR).
+
 ## Último (06-12): anime latino — LatAnime conectado (API, sin APK nueva)
 
 **Estado:** publicado en `main` (API + índice en Pages). Detalle permanente en `CLAUDE.md` (punto «LatAnime») y `AGENTS.md`.

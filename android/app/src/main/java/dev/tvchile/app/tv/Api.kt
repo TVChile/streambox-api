@@ -135,6 +135,9 @@ object Api {
 
     fun base() = base
     fun key() = key
+    // Trivia (08-12): la sección Juegos pide sus preguntas a la API con huella (TriviaData)
+    internal fun apiUrl(path: String) = url(path)
+    internal fun apiGetCond(u: String, etag: String?): CondResult = getCond(u, etag, quick = true)
     @Volatile internal var webOverride: String? = null // solo pruebas (servidor local)
     fun webUrl() = webOverride ?: WEB_URL
 
