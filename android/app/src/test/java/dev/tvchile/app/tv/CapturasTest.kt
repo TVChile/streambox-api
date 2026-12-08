@@ -595,6 +595,31 @@ class CapturasTest {
         guardar(a, "tv-inicio-fila3")
     }
 
+    // 08-12 (el usuario: «el catálogo hay que mejorar su aspecto a full»): demos de los diseños A y B, arriba y tras
+    // bajar 2 filas con la flecha (y avanzar 2 tarjetas en la 1.ª)
+    private fun demoCatalogo(look: String) {
+        TvRowsAdapter.look = look
+        try {
+            val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), 6)
+            fun key(k: Int) {
+                if (!a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k)) && k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+                    a.window.decorView.findFocus()?.focusSearch(android.view.View.FOCUS_RIGHT)?.requestFocus(android.view.View.FOCUS_RIGHT) // Robolectric no mueve el foco solo
+                a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k)); esperar(1)
+            }
+            key(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            esperar(3)
+            guardar(a, "demo-catalogo-$look-1")
+            key(android.view.KeyEvent.KEYCODE_DPAD_RIGHT); key(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+            key(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+            esperar(6)
+            guardar(a, "demo-catalogo-$look-2")
+        } finally { TvRowsAdapter.look = "" }
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun demoCatalogoA() = demoCatalogo("A")
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun demoCatalogoB() = demoCatalogo("B")
+
     // 1.9.214: el esqueleto de carga de la ficha (la API de mentira no responde a esta ficha: queda cargando)
     @Config(sdk = [35], qualifiers = "w800dp-h360dp-land-xxhdpi")
     @Test fun tvAngostoFichaCargando() { guardar(abrir(DetailActivity::class.java, ficha("movie", "tt9999999"), seg = 4), "tvmovil-ficha-cargando") }
