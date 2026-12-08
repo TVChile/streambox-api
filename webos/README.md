@@ -20,8 +20,15 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
   `usr/palm/applications/tv.chile/`). Antes de armar una versión nueva, subir `version` en `appinfo.json`.
 - Se publica con la web (`npm run deploy:web` o el flujo de GitHub al cambiar `public/app/`): página
   https://tvchile.pages.dev/lg (con instrucciones) y el archivo `/lg/tvchile.ipk`.
-- Instalar: modo desarrollador de LG (app «Developer Mode», cuenta gratis de LG, `ares-install`, vence cada 50 h) o
-  Homebrew Channel en una TV rooteada (no vence). Probar en el PC: abrir `webos/index.html` en Chromium (las teclas
+- Instalar: modo desarrollador de LG (app «Developer Mode», cuenta gratis de LG, `ares-install`; la sesión dura hasta
+  1000 h en las TV al día, antes 50 h, y al acabarse se borran las apps) o Homebrew Channel en una TV rooteada (no vence).
+- **Renovación automática del modo desarrollador (1.1.1, pedido del usuario 08-12):** `js/devmode.js` + método
+  `extendDev` del servicio. Una vez cada 7 días, 20 s después de abrir la app, hace lo mismo que el comando oficial
+  `ares-launch com.palmdts.devmode -p extend=true`: abre la app Developer Mode con la orden de extender y a los 6 s el
+  servicio vuelve a abrir TV Chile (aviso «Se renovó el modo desarrollador de la TV»). Si falla, reintenta al día
+  siguiente (`devExtendErr` en localStorage guarda el motivo). Investigado (08-12): sin root no hay forma de dejar una
+  .ipk para siempre; el método viejo del código de sesión (`/var/luna/preferences/devmode_enabled` →
+  `ResetDevModeSession.dev`) según varios reportes ya no extiende, por eso no se usa. **Sin probar en una LG.** Probar en el PC: abrir `webos/index.html` en Chromium (las teclas
   Enter = OK, Esc = Atrás, G = Guía).
 - Nombre interno `tv.chile` (el mismo `applicationId` de Android) y nombre visible «TV Chile» (la misma excepción de la
   marca blanca que la app de Android).

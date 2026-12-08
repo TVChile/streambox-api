@@ -454,6 +454,20 @@ if (Service) {
       if (message.isSubscription) subs[message.uniqueToken] = message;
     });
   }, function (message) { delete subs[message.uniqueToken]; });
+
+  // Renovar el modo desarrollador (1.1.1, pedido del usuario 08-12: «que la app no se desinstale al pasar el tiempo»).
+  // Hace lo mismo que el comando oficial de LG `ares-launch com.palmdts.devmode -p extend=true`: abre la app
+  // «Developer Mode» con la orden de extender. Como esa app queda delante (y la nuestra en pausa), a los 6 s el servicio
+  // (que no se pausa) vuelve a abrir TV Chile. Sin probar en una LG de verdad: si webOS no lo deja, solo responde false.
+  service.register('extendDev', function (message) {
+    service.call('luna://com.webos.applicationManager/launch', { id: 'com.palmdts.devmode', params: { extend: true } }, function (r) {
+      var pl = (r && r.payload) || {};
+      message.respond({ returnValue: !!pl.returnValue, errorText: pl.errorText || '' });
+      if (pl.returnValue) setTimeout(function () {
+        service.call('luna://com.webos.applicationManager/launch', { id: 'tv.chile', params: { devExtended: true } }, function () {});
+      }, 6000);
+    });
+  });
 } else {
   // Fuera de la TV (pruebas en el PC): node service.js
   listen(function (pt) { console.log('Servicio de TV Chile en http://127.0.0.1:' + pt); });
