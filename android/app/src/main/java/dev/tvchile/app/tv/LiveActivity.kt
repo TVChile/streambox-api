@@ -2508,6 +2508,22 @@ class LiveActivity : FragmentActivity() {
         row.layoutParams = row.layoutParams.apply { height = row.paddingTop + maxOf(text, dp(169)) }
     }
     private var heroTextH = 0
+    // Descripción del recuadro de arriba (08-12, pedido del usuario con imagen de referencia): si el texto cabe entero en
+    // sus líneas con un ancho más corto (72 %), se usa ese ancho (no llega hasta el borde); si no cabe, usa todo el ancho
+    // y se corta en el último punto que cabe (SentenceFit)
+    private fun setHeroDesc(text: String) {
+        val full = (heroDesc.width.takeIf { it > 0 } ?: heroName.width)
+        var pad = 0
+        if (full > 0 && text.isNotEmpty()) {
+            val narrow = (full * HERO_DESC_NARROW).toInt()
+            val lay = android.text.StaticLayout.Builder.obtain(text, 0, text.length, heroDesc.paint, narrow)
+                .setIncludePad(heroDesc.includeFontPadding).build()
+            if (lay.lineCount <= heroDesc.maxLines) pad = full - narrow
+        }
+        if (heroDesc.paddingRight != pad) heroDesc.setPadding(0, 0, pad, 0)
+        SentenceFit.set(heroDesc, text) // corta en el último punto que cabe
+    }
+    private val HERO_DESC_NARROW = 0.72f
     private fun descLinesFor(name: String): Int {
         val w = heroName.width - heroName.paddingLeft - heroName.paddingRight
         val nameLines = if (w > 0 && heroName.paint.measureText(name) > w) 2 else 1
@@ -2594,16 +2610,16 @@ class LiveActivity : FragmentActivity() {
         showHeroArt(ch, arts)
         heroLabel.text = if (ch.id == playing?.id) "ESTÁS VIENDO" else "EN VIVO"
         // Logo blanco del canal (subido en /tv) a la izquierda de la etiqueta; sin logo, no aparece
-        val wl = findViewById<ImageView>(R.id.heroWlogo); val badge = findViewById<View>(R.id.heroBadge)
+        val wl = findViewById<ImageView>(R.id.heroWlogo)
         if (ch.whiteLogo != null) {
-            // 08-12 (demo «B»): en negro dentro del sello blanco. Tamaño elegido por canal en /tv (100 % = 20 dp de alto,
-            // entre 12 y 24 para que quepa en el sello de 30 dp; hasta 130 dp de ancho)
-            val h = dp(20 * ch.whiteLogoScale / 100).coerceIn(dp(12), dp(24)); val w = dp(130 * ch.whiteLogoScale / 100)
+            // Tamaño elegido por canal en /tv (100 % = 34 dp de alto, hasta 200 dp de ancho). Blanco y sin recuadro
+            // (08-12: el usuario probó el sello blanco de la demo «B» y lo quiso como antes)
+            val h = dp(34 * ch.whiteLogoScale / 100); val w = dp(200 * ch.whiteLogoScale / 100)
             if (wl.layoutParams.height != h) wl.layoutParams = wl.layoutParams.apply { height = h }
             wl.maxWidth = w
-            badge.visibility = View.VISIBLE; WhiteLogos.show(wl, ch) // guardado en el equipo (sale al instante), ya sin el borde transparente
+            wl.visibility = View.VISIBLE; WhiteLogos.show(wl, ch) // guardado en el equipo (sale al instante), ya sin el borde transparente
         }
-        else { WhiteLogos.clear(wl); badge.visibility = View.GONE }
+        else { WhiteLogos.clear(wl); wl.visibility = View.GONE }
         // Con guía: en grande el NOMBRE DEL PROGRAMA y debajo el horario (+ la descripción del canal si tiene).
         // Sin guía: el nombre del canal y su descripción (o el texto genérico), como antes.
         heroDesc.maxLines = descLinesFor(if (hSlot?.now != null) hSlot.now.title else ch.name)
@@ -2611,10 +2627,10 @@ class LiveActivity : FragmentActivity() {
             heroName.text = hSlot.now.title
             // Solo la descripción del programa (si no tiene, la del canal de /tv); sin la línea del horario (1.9.105,
             // pedido del usuario: el horario ya está en la fila AHORA)
-            SentenceFit.set(heroDesc, hSlot.now.desc ?: ch.description ?: "") // corta en el último punto que cabe
+            setHeroDesc(hSlot.now.desc ?: ch.description ?: "")
         } else {
             heroName.text = ch.name
-            SentenceFit.set(heroDesc, ch.description ?: "Canal en directo · ${ch.category} · $slotNow")
+            setHeroDesc(ch.description ?: "Canal en directo · ${ch.category} · $slotNow")
         }
     }
 

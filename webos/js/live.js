@@ -36,6 +36,12 @@
   function logoImg(img, src) { img.style.visibility = 'hidden'; img.onload = function () { img.style.visibility = ''; }; img.onerror = function () { img.style.visibility = 'hidden'; }; img.src = src; }
 
   // Corta la descripción en el último punto que cabe (como SentenceFit.kt); si no hay, queda el «…»
+  // Descripción: si cabe entera con 72 % del ancho, se usa ese ancho; si no, todo el ancho (08-12, como Android)
+  function heroDescFit(el, text) {
+    el.classList.add('narrow'); el.textContent = text;
+    if (el.scrollHeight > el.clientHeight + 1) el.classList.remove('narrow');
+    sentenceFit(el, text);
+  }
   function sentenceFit(el, text) {
     el.textContent = text;
     if (el.scrollHeight <= el.clientHeight + 1) return;
@@ -337,16 +343,14 @@
     if (art) { a.style.visibility = 'hidden'; a.onload = function () { a.style.visibility = ''; }; a.onerror = function () { if (ch.image && a.src !== ch.image) a.src = ch.image; else noArt(); }; a.src = art; }
     else noArt();
     $('heroLabel').textContent = playing && ch.id === playing.id ? 'ESTÁS VIENDO' : 'EN VIVO';
-    var wl = $('heroWlogo'), badge = $('heroBadge'), wsrc = ch.whiteLogoSvg || ch.whiteLogo;
-    if (wsrc) { // en negro dentro del sello blanco (08-12); 100 % = 20 de alto, entre 12 y 24
-      badge.classList.remove('hidden'); wl.style.height = Math.max(12, Math.min(24, 20 * ch.whiteLogoScale / 100)) + 'px';
-      wl.style.maxWidth = (130 * ch.whiteLogoScale / 100) + 'px'; logoImg(wl, wsrc);
-    } else badge.classList.add('hidden');
+    var wl = $('heroWlogo'), wsrc = ch.whiteLogoSvg || ch.whiteLogo;
+    if (wsrc) { wl.classList.remove('hidden'); wl.style.height = (34 * ch.whiteLogoScale / 100) + 'px'; wl.style.maxWidth = (200 * ch.whiteLogoScale / 100) + 'px'; logoImg(wl, wsrc); }
+    else wl.classList.add('hidden');
     var name = slot && slot.now ? slot.now.title : ch.name;
     $('heroName').textContent = name;
     var desc = $('heroDesc');
     desc.classList.toggle('l2', $('heroName').scrollHeight > 50); // nombre en 2 líneas → descripción en 2; si no, 3 (1.9.154)
-    sentenceFit(desc, slot && slot.now ? (slot.now.desc || ch.description || '') : (ch.description || 'Canal en directo · ' + ch.category + ' · ' + slotHour(new Date().getHours())));
+    heroDescFit(desc, slot && slot.now ? (slot.now.desc || ch.description || '') : (ch.description || 'Canal en directo · ' + ch.category + ' · ' + slotHour(new Date().getHours())));
   }
 
   // ---------- números del control ----------
