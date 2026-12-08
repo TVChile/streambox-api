@@ -35,8 +35,10 @@ crons = ["*/5 * * * *"]
 #   local: archivo .dev.vars    nube: npx wrangler secret put SOURCES
 # API_KEY es un secreto (npx wrangler secret put API_KEY); en local no hay clave.
 [vars]
-# Webs que pueden usar la API desde el navegador, separadas por coma (vacío = cualquiera)
-ALLOWED_ORIGINS = "https://tvchile.pages.dev"
+# Webs que pueden usar la API desde el navegador, separadas por coma (vacío = cualquiera).
+# «null» = la app de LG (webOS abre la app desde un archivo y el navegador de la TV manda Origin: null; 08-12, pedido
+# del usuario). La clave de la API ya es pública (viaja en config.js), así que no abre nada nuevo.
+ALLOWED_ORIGINS = "https://tvchile.pages.dev,null"
 # Fuentes sin cuenta ni token (públicas), después de SOURCES y SOURCES_EXTRA: "etiqueta=url", separadas por coma.
 # DeepFlix QUITADA el 02-12 (pedido del usuario con «Operación Cachorro»: aparecía y no reproducía): desde Cloudflare
 # su video responde, pero en la casa del usuario NUNCA funcionó (0 de todos los reportes; el proveedor de internet

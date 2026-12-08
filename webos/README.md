@@ -109,6 +109,6 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 
 ## Permiso de la API para la app de LG
 
-La app de LG abre desde un archivo local y el navegador de la TV pide la lista de canales con `Origin: null`. La API solo
-acepta las webs de `ALLOWED_ORIGINS` (`wrangler.toml`): si en la TV la lista de canales no carga («No se pudo cargar la
-lista de canales»), hay que agregar `null` a `ALLOWED_ORIGINS`. La guía (Pages) ya acepta cualquier origen.
+La app de LG abre desde un archivo local y el navegador de la TV pide la lista de canales con `Origin: null`. Desde el
+08-12 `ALLOWED_ORIGINS` (`wrangler.toml`) incluye `null` (pedido del usuario), así la API la acepta. La guía (Pages) ya
+aceptaba cualquier origen.
