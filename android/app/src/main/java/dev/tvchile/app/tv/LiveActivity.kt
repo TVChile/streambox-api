@@ -511,8 +511,9 @@ class LiveActivity : FragmentActivity() {
         // Recién rescatado (08-12): se le dan 6 s al reproductor nuevo antes de darlo por caído
         val sinceRescue = SystemClock.elapsedRealtime() - lastRescueAt
         if (sinceRescue < 6000) { ui.postDelayed(deadWatch, 6000 - sinceRescue); return@Runnable }
+        downSnap = main?.let { snapshot(it) } // el estado de verdad, antes de detenerlo (08-12)
         main?.p?.stop()
-        if (failover()) return@Runnable
+        if (failover()) { downSnap = null; return@Runnable }
         LiveFallback.forget(this, base)
         downWhy = "sin imagen en 20 s"
         showDown(base)
@@ -885,19 +886,44 @@ class LiveActivity : FragmentActivity() {
                 // y al cambiar y volver parte al instante. Se hace lo mismo solo, 1 vez por enlace: se sueltan la reserva y
                 // el canal estacionado (pueden tener tomada la sesión de cifrado o el decodificador), el canal queda sin
                 // túnel y se reabre en un reproductor nuevo, sin pantalla de carga nueva
+                // 08-12, 2.ª vuelta (Food Network: la reapertura inmediata volvió a fallar igual; a mano, cambiando y
+                // volviendo unos segundos después, partía): hasta 2 reaperturas por enlace, la 2.ª tras 2,5 s, y se
+                // suelta también el reproductor de repuesto (puede tener abierta otra sesión de cifrado)
                 val drmKey = base?.let { it.id * 8 + alt }
-                if (!everReady && error.errorCode in 6000..6999 && drmKey != null && drmRescued != drmKey) {
-                    drmRescued = drmKey
+                if (!everReady && error.errorCode in 6000..6999 && drmKey != null && (drmRescued != drmKey || drmTries < 2)) {
+                    if (drmRescued != drmKey) { drmRescued = drmKey; drmTries = 0 }
+                    drmTries++
+                    lastErr = error
                     val m = main!!; val src = m.src
                     LiveMonitor.bump("drmRescate")
                     dropStandby(); dropPrev(); ui.removeCallbacks(zapPreRun)
+                    spare?.p?.release(); spare = null
                     if (Tunnel.active(m.p)) src?.url?.let { Tunnel.failed(this@LiveActivity, it) }
-                    if (src == null) { play(base!!, fresh = true); return }
-                    val nb = buildPlayer()
-                    m.p.release()
-                    setMain(nb)
-                    start(nb, src)
+                    m.p.stop()
+                    lastRescueAt = SystemClock.elapsedRealtime() + (if (drmTries > 1) 2500L else 0L)
+                    val wait = if (drmTries > 1) 2500L else 0L
+                    val v = ch
+                    ui.postDelayed({
+                        if (cur !== v || main !== m || everReady || isFinishing) return@postDelayed
+                        if (src == null) { play(base!!, fresh = true); return@postDelayed }
+                        val nb = buildPlayer()
+                        m.p.release()
+                        setMain(nb)
+                        start(nb, src)
+                    }, wait)
                     return
+                }
+                // 08-12 (ESPN Premium de Claro): al partir, un trozo de video que el servidor dice que no tiene (404)
+                // aunque la lista lo anuncia: el canal se vuelve a abrir unos trozos más atrás del vivo (~24 s), donde el
+                // servidor ya los tiene. Se recuerda para ese enlace mientras la app siga abierta
+                if (!everReady && base != null && segment404(error) != null) main?.src?.url?.let { u ->
+                    if (behindEdge.add(u)) {
+                        LiveMonitor.bump("atrasVivo"); lastErr = error
+                        dropStandby(); ui.removeCallbacks(zapPreRun)
+                        val v = ch
+                        ui.postDelayed({ if (cur === v && !everReady && !isFinishing) play(base, fresh = true) }, 300)
+                        return
+                    }
                 }
                 // Enlaces de respaldo (09-11): si el enlace NO llegó a arrancar, se pasa enseguida al siguiente
                 val more = base != null && LiveFallback.next(base, alt) != null
@@ -1286,6 +1312,8 @@ class LiveActivity : FragmentActivity() {
     }
 
     private var simStartedAt = 0L
+    // Enlaces que al partir dieron 404 en un trozo anunciado: se abren ~24 s detrás del vivo (08-12, ESPN Premium/Claro)
+    private val behindEdge = HashSet<String>()
     private fun start(b: Built, src: Src, play: Boolean = true) {
         if (b === main) LiveMonitor.mark("enlace") // 1.9.278: el enlace listo (en Mega/page:, después de sacar el que tiene permiso)
         b.http.setUserAgent(src.ua).setDefaultRequestProperties(src.hdr)
@@ -1312,7 +1340,10 @@ class LiveActivity : FragmentActivity() {
             b.p.setMediaItems(sim.urls.map { androidx.media3.common.MediaItem.fromUri(it) }, 0, sim.startMs)
         } else {
             b.ks.arm()
-            b.p.setMediaItem(LiveDrm.mediaItem(src.url, src.drm))
+            var item = LiveDrm.mediaItem(src.url, src.drm)
+            if (src.url in behindEdge) item = item.buildUpon().setLiveConfiguration(
+                androidx.media3.common.MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(24_000L).build()).build()
+            b.p.setMediaItem(item)
         }
         b.p.prepare(); b.p.playWhenReady = play && stoppedAt == 0L // con la pantalla atrás, no suena
         if (play && b === main) armStartWatch()
@@ -1331,10 +1362,25 @@ class LiveActivity : FragmentActivity() {
     private val START_QUIET_MS = 5_000L
     private val START_MAX_RECONNECTS = 2
     private var drmRescued: Int? = null // enlace (canal*8+respaldo) ya reabierto por un error de cifrado
+    private var drmTries = 0
     private var startReconnects = 0
+    /** Error de un TROZO de video con 404 (no de la lista): la dirección del trozo, o null. */
+    private fun segment404(e: Throwable?): String? {
+        var t = e; var n = 0
+        while (t != null && n++ < 8) {
+            if (t is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException && t.responseCode == 404) {
+                val path = t.dataSpec.uri.path ?: return null
+                return if (path.endsWith(".m3u8", true) || path.endsWith(".m3u", true) || path.endsWith(".mpd", true)) null else path
+            }
+            t = t.cause
+        }
+        return null
+    }
     private var startProgress = 0L
     private var startBuf = -1L
+    private var soundSince = 0L
     private fun armStartWatch() {
+        soundSince = 0L
         startProgress = SystemClock.elapsedRealtime(); startBuf = -1L; armAt = startProgress
         ui.removeCallbacks(startWatch); ui.postDelayed(startWatch, 1000)
     }
@@ -1349,21 +1395,30 @@ class LiveActivity : FragmentActivity() {
         ui.postDelayed(this, 1000)
         // Suena (un canal solo de audio, o el túnel lo vigila aparte): no se rescata, pero se sigue mirando (08-12: antes el
         // vigilante se apagaba para siempre y, si después se trababa, nadie lo rescataba)
-        if (m.p.playbackState == Player.STATE_READY && m.p.isPlaying) { startProgress = now; armAt = now; return }
+        // 08-12, 2.ª vuelta (El Gourmet: sonaba sin imagen 20 s y se dio por caído): si suena, trae pista de video y en
+        // 7 s no mostró ninguna imagen, se rescata igual (reproductor nuevo y ese enlace sin túnel)
+        val soundNoPic = m.p.playbackState == Player.STATE_READY && m.p.isPlaying &&
+            m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO) // trae video (aunque haya quedado apagado): debería verse
+        if (soundNoPic) { if (soundSince == 0L) soundSince = now } else soundSince = 0L
+        if (m.p.playbackState == Player.STATE_READY && m.p.isPlaying &&
+            !(soundNoPic && now - soundSince >= START_RESCUE_MS)) { startProgress = now; armAt = now; return }
         val buf = m.p.totalBufferedDuration // lo cargado por delante (la posición del vivo se corre sola con cada lista)
         if (buf != startBuf) { startBuf = buf; startProgress = now }
         if (m.rx.at > startProgress) startProgress = m.rx.at
         // Con la app atrás, sin internet o en pausa no cuenta (no es el canal)
         if (stoppedAt > 0 || !NetWatch.online(this@LiveActivity)) { startProgress = now; armAt = now; return }
-        val quiet = now - startProgress >= START_QUIET_MS
-        val slow = now - armAt >= START_RESCUE_MS
+        val noPic = soundSince > 0 && now - soundSince >= START_RESCUE_MS
+        val quiet = !noPic && now - startProgress >= START_QUIET_MS
+        val slow = noPic || now - armAt >= START_RESCUE_MS
         if ((!quiet && !slow) || startReconnects >= START_MAX_RECONNECTS) return
         val src = m.src ?: return
+        if (noPic && Tunnel.active(m.p)) Tunnel.failed(this@LiveActivity, src.url)
+        soundSince = 0L
         startReconnects++
         lastRescueAt = now
         LiveMonitor.bump("reconecto")
         // Reporte: en qué estado estaba (para encontrar la causa real)
-        playing?.let { reportStart(it, m, if (quiet) "rescate: sin video ${now - startProgress} ms" else "rescate: sin imagen ${now - armAt} ms") }
+        playing?.let { reportStart(it, m, if (noPic) "rescate: suena sin imagen" else if (quiet) "rescate: sin video ${now - startProgress} ms" else "rescate: sin imagen ${now - armAt} ms") }
         ui.removeCallbacks(this)
         // 08-12 (el usuario: «al abrir un canal se queda en loading y al salir y volver carga altiro»): al volver, el canal
         // se abría en OTRO reproductor y con conexiones nuevas. El rescate hace eso mismo: suelta este reproductor, arma
@@ -1705,6 +1760,7 @@ class LiveActivity : FragmentActivity() {
     private var lastErr: PlaybackException? = null
     private var downWhy = ""
     /** Reporte «caido» (08-12): por qué se marcó un canal como caído, para encontrar los falsos. Solo si no es por internet. */
+    private var downSnap: org.json.JSONObject? = null
     private fun reportDown(c: Api.Channel) {
         val ev = org.json.JSONObject().put("canal", c.name.take(60)).put("por", downWhy.ifEmpty { "error" })
             .put("enlace", alt).put("enlaces", c.variants().size)
@@ -1716,9 +1772,15 @@ class LiveActivity : FragmentActivity() {
                 if (t is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) { ev.put("http", t.responseCode); ev.put("url", t.dataSpec.uri.toString().substringBefore('?').takeLast(80)); break }
                 t = t.cause
             }
-            if (!ev.has("http")) ev.put("causa", generateSequence(e as Throwable) { it.cause }.last().javaClass.simpleName)
+            if (!ev.has("http")) {
+                val root = generateSequence(e as Throwable) { it.cause }.last()
+                ev.put("causa", root.javaClass.simpleName)
+                root.message?.let { ev.put("causaMsg", it.take(160)) }
+                if (root is android.media.MediaCodec.CryptoException) ev.put("cifradoCodigo", root.errorCode)
+            }
         }
-        main?.let { m -> val sn = snapshot(m); sn.keys().forEach { k -> if (!ev.has(k)) ev.put(k, sn.get(k)) } }
+        (downSnap ?: main?.let { snapshot(it) })?.let { sn -> sn.keys().forEach { k -> if (!ev.has(k)) ev.put(k, sn.get(k)) } }
+        downSnap = null
         LiveMonitor.lastPhasesNow().forEach { (k, v) -> ev.put(k, v) }
         dev.tvchile.app.TimingReport.add(this, "caido", ev)
         downWhy = ""; lastErr = null
