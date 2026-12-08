@@ -341,6 +341,16 @@ object NetMirror {
     // ("spa"; en Netflix es el latino). Sin pase: no se pide video. ~3 pedidos por espejo, desde el equipo.
     data class Found(val name: String, val year: Int?, val type: String)
 
+    // NetMirror manda los idiomas como lista [{"l":"Spanish","s":"spa"}]; a veces como texto. Antes solo se leía
+    // el texto y la búsqueda en vivo nunca encontraba nada (08-12, «di maria»).
+    private val LANG_TEXT = Regex("['\"]s['\"]\\s*:\\s*['\"](spa|es|es-419)['\"]", RegexOption.IGNORE_CASE)
+    private val LANG_CODE = Regex("^(spa|es|es-419)$", RegexOption.IGNORE_CASE)
+    internal fun hasLatino(post: JSONObject): Boolean {
+        val arr = post.optJSONArray("lang")
+        if (arr != null) return (0 until arr.length()).any { LANG_CODE.matches(arr.optJSONObject(it)?.optString("s").orEmpty()) }
+        return LANG_TEXT.containsMatchIn(post.optString("lang"))
+    }
+
     fun searchLatino(q: String, max: Int = 3): List<Found> {
         if (System.currentTimeMillis() < (prefs?.getLong("blockedUntil", 0L) ?: 0L)) return emptyList()
         val apiBase = resolveApiUrl()
@@ -354,8 +364,7 @@ object NetMirror {
                         Thread {
                             runCatching {
                                 val post = JSONObject(apiCall(apiBase, "/newtv/post.php?id=$id", mapOf("Lastep" to "", "Usertoken" to ""), ott))
-                                val langs = post.optString("lang")
-                                if (!Regex("'s':\\s*'(spa|es|es-419)'", RegexOption.IGNORE_CASE).containsMatchIn(langs)) return@runCatching // «European Spanish» (eu_spa) no cuenta
+                                if (!hasLatino(post)) return@runCatching // «European Spanish» (eu_spa) no cuenta
                                 val name = post.optString("title").ifEmpty { return@runCatching }
                                 out.add(Found(name, post.optString("year").toIntOrNull(), if (post.optString("type") == "t") "series" else "movie"))
                             }

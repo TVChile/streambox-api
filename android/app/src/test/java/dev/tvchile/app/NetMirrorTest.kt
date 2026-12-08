@@ -98,6 +98,19 @@ class NetMirrorTest {
             .put("referer", "https://net52.cc").toString()
     }
 
+    @Test fun busquedaEnVivoConIdiomasEnLista() {
+        // post.php manda "lang" como lista: antes no se leía y la búsqueda no traía nada
+        search("nf", "81", "Di Maria"); post("nf", "81", "Di Maria", 2025, listOf("English", "Spanish"))
+        search("pv", "0P", "Di Maria"); post("pv", "0P", "Di Maria", 2025, listOf("English", "European Spanish"))
+        // dirección de la API guardada = el servidor local (sin salir a internet)
+        ApplicationProvider.getApplicationContext<android.content.Context>().getSharedPreferences("netmirror", 0).edit()
+            .putString("newTvBase", base).putLong("newTvBaseAt", System.currentTimeMillis()).commit()
+        val f = NetMirror.searchLatino("Di Maria")
+        assertEquals(listOf("Di Maria"), f.map { it.name })
+        assertTrue(NetMirror.hasLatino(JSONObject().put("lang", "[{'l':'Spanish','s':'spa'}]")))
+        assertFalse(NetMirror.hasLatino(JSONObject().put("lang", org.json.JSONArray().put(JSONObject().put("l", "European Spanish").put("s", "eu_spa")))))
+    }
+
     @Test fun primeSiNetflixNoTraeLatino() {
         // Netflix lo tiene solo con castellano ("European Spanish"); Prime con las dos "Spanish"
         search("nf", "81", "Gladiator"); post("nf", "81", "Gladiator", 2000, listOf("English", "European Spanish"))
