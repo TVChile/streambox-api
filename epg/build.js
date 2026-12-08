@@ -306,7 +306,12 @@ export async function buildEpg() {
   // 2) Un archivo por canal: la fuente principal + lo que completan las de respaldo
   const files = new Map(); // id → contenido de <id>.json
   for (const [id, entries] of byId) {
-    const ordered = applyPrimary(cfg.primary, id, dropFiller(entries));
+    // Fuentes quitadas de un canal (channels.json 'exclude', id → lista; 08-12, pedido del usuario: el
+    // «Las Estrellas (Chile)» de epgshare va 2 h atrasado y, donde mi.tv no llega, sus horarios se colaban)
+    const skip = cfg.exclude?.[id] || [];
+    const kept = skip.length ? entries.filter((e) => !skip.includes(e.src)) : entries;
+    if (!kept.length) continue;
+    const ordered = applyPrimary(cfg.primary, id, dropFiller(kept));
     const { ch, sources, filled } = mergeChannel(ordered, !!cfg.primary?.[id]);
     const grid = {};
     let programs = 0;

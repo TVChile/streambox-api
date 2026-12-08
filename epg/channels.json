@@ -42,6 +42,12 @@
     "mega": "mega",
     "las-estrellas": "mitv"
   },
+  "_doc_exclude": "Fuentes que NO se usan para un canal (id de la guía -> lista de fuentes). Las Estrellas (08-12, pedido del usuario: «está mal la epg»): epgshare va 2 h atrasada y, pasado mañana (mi.tv trae solo hoy y mañana), sus horarios se colaban.",
+  "exclude": {
+    "las-estrellas": [
+      "epgshare"
+    ]
+  },
   "_doc_unify": "Ids distintos del MISMO canal en distintas fuentes: el de la izquierda pasa a ser el de la derecha (build.js), así las fuentes se complementan en un solo canal. El id viejo queda como tvg-id.",
   "unify": {
     "rec": "rec-tv",
