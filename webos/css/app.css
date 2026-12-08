@@ -411,3 +411,128 @@ body:not([data-section="live"]) #liveClock { display: none; }
 .sGrid { display: -webkit-box; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; }
 .sCard { position: relative; margin: 6px 4px; -webkit-box-flex: 0; flex: none; border-radius: 12px; background: #15181c; overflow: hidden;
   -webkit-transition: -webkit-transform .13s; transition: transform .13s; }
+
+/* ---------- Reproductor de películas y series (vod.js, etapa 3): medidas de player_controls_tv.xml ----------
+   #vUi mide 960x540 (los dp de Android en una TV de 1080p) y se escala al escenario */
+#vodVideo { position: fixed; left: 0; top: 0; width: 100%; height: 100%; object-fit: fill; background: #000; visibility: hidden; }
+body[data-section="vod"] #vodVideo { visibility: visible; }
+body[data-section="vod"] #liveVideo { visibility: hidden; }
+body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { visibility: hidden !important; }
+#vod { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
+#vUi { position: absolute; left: 0; top: 0; width: 960px; height: 540px; transform-origin: 0 0; overflow: hidden; }
+#vUi .hidden, #vod.hidden { display: none !important; }
+.vIc { width: 30px; height: 30px; display: block; }
+
+/* Carga: el fondo del título al 60 % y el logo tenue que se llena de izquierda a derecha */
+#vArt { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .25s; }
+#vArt.on { opacity: .6; }
+#vLoad { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
+#vLogoBox { position: relative; }
+#vLogoBack, #vLogoFill { display: block; max-width: 240px; max-height: 240px; }
+#vLogoBack { opacity: .3; }
+#vLogoFill { position: absolute; left: 0; top: 0; transition: clip .3s linear; }
+#vSpinner { width: 56px; height: 56px; border-radius: 50%; border: 5px solid rgba(30,136,229,.25); border-top-color: #1E88E5; animation: vSpin 1s linear infinite; box-sizing: border-box; }
+@keyframes vSpin { to { transform: rotate(360deg); } }
+#vSeekHint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 12px; font-size: 22px; font-weight: bold; text-shadow: 0 0 8px #000; }
+
+/* Controles A2 */
+#vCtl { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .15s; }
+#vCtl.on { opacity: 1; }
+.vScrim { position: absolute; left: 0; right: 0; bottom: 0; height: 300px; background: linear-gradient(to bottom, rgba(0,0,0,0) 0%, rgba(0,0,0,.8) 55%, rgba(0,0,0,.95) 100%); }
+.vCol { position: absolute; left: 56px; right: 56px; bottom: 28px; }
+.vHead { display: flex; align-items: center; margin-bottom: 12px; min-height: 40px; }
+#vCtlLogo { max-height: 70px; max-width: 240px; display: block; }
+#vTitle { font-size: 34px; font-weight: bold; text-shadow: 0 2px 10px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#vEp { margin-left: 18px; font-size: 24px; font-weight: bold; text-shadow: 0 2px 8px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vBarRow { display: flex; align-items: center; height: 32px; }
+.vTime { font-size: 20px; font-weight: bold; text-shadow: 0 0 6px #000; font-feature-settings: 'tnum'; }
+#vElapsed { margin-right: 20px; } #vLeft { margin-left: 20px; }
+#vSeek { position: relative; flex: 1; height: 32px; }
+.vTrack { position: absolute; left: 0; right: 0; top: 14px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.25); overflow: hidden; }
+#vBuf { position: absolute; left: 0; top: 0; height: 100%; background: rgba(255,255,255,.5); }
+#vProg { position: absolute; left: 0; top: 0; height: 100%; background: #1E88E5; }
+#vThumb { position: absolute; top: 8px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: #1E88E5; box-sizing: border-box; }
+#vSeek.focus #vThumb { top: 4px; width: 24px; height: 24px; margin-left: -12px; border: 3px solid #fff; }
+.vBtns { display: flex; align-items: center; margin-top: 8px; }
+.vSpacer { flex: 1; }
+.vBtn { width: 58px; height: 58px; padding: 14px; margin-left: 10px; box-sizing: border-box; border-radius: 50%; color: #fff; }
+.vBtn:first-child { margin-left: 0; }
+.vBtn.focus { background: #fff; color: #000; }
+
+/* Pantalla de pausa (PauseScreen.kt, pantalla de 432 de alto en la demo → 540: ×1,25) */
+#vPause { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .6s; }
+#vPause.on { opacity: 1; }
+.vpShade { position: absolute; left: 0; top: 0; bottom: 0; width: 78%; background: linear-gradient(to right, rgba(0,0,0,.9), rgba(0,0,0,.55), rgba(0,0,0,0)); }
+.vpCol { position: absolute; left: 60px; top: 50%; width: 500px; transform: translateY(-50%); animation: vpIn .5s ease-out; }
+@keyframes vpIn { from { margin-left: -20px; } to { margin-left: 0; } }
+.vpLogo { display: block; max-height: 150px; max-width: 500px; margin-bottom: 27px; }
+.vpName { font-size: 32px; font-weight: 500; margin-bottom: 17px; text-shadow: 0 0 3px rgba(0,0,0,.55); }
+.vpEpNum { font-size: 16px; letter-spacing: .1em; color: #E6E6EA; font-weight: 500; margin-bottom: 7px; }
+.vpEpName { font-size: 34px; font-weight: bold; line-height: 1.2; margin-bottom: 12px; max-height: 2.4em; overflow: hidden; }
+.vpOv { font-size: 18px; line-height: 1.2; color: #D8D8DC; margin-bottom: 12px; max-height: 2.4em; overflow: hidden; }
+.vpMeta { font-size: 16px; color: #A8A8AE; }
+
+/* Siguiente episodio (NextCard.kt) */
+#vNext { position: absolute; right: 32px; bottom: 40px; padding: 14px; border-radius: 14px; background: rgba(16,18,22,.9); opacity: 0; transform: translateY(24px); transition: opacity .26s, transform .26s; }
+#vNext.on { opacity: 1; transform: none; }
+.vNextThumb { position: relative; width: 100%; min-width: 230px; height: 0; padding-top: 56.25%; border-radius: 8px; overflow: hidden; background: #22262C; }
+.vNextThumb img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+#vNextLabel { white-space: nowrap; margin-top: 12px; font-size: 13px; letter-spacing: .12em; color: #C8C8CC; font-weight: bold; }
+#vNextTitle { width: 0; min-width: 100%; margin-top: 2px; font-size: 18px; font-weight: bold; max-height: 2.4em; overflow: hidden; line-height: 1.2; }
+.vNextBtns { display: flex; margin-top: 14px; }
+#vNextPlay { position: relative; height: 46px; border-radius: 24px; background: rgba(255,255,255,.7); overflow: hidden; color: #000; padding: 0 20px 0 18px; display: flex; align-items: center; box-sizing: border-box; }
+#vNextFill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #fff; transition: width .3s linear; }
+#vNextPlay span { position: relative; display: flex; align-items: center; font-size: 16px; white-space: nowrap; }
+.vNextIc { width: 22px; height: 22px; margin-right: 8px; }
+#vNextPlay.focus { box-shadow: inset 0 0 0 3px #1E88E5; }
+#vNextCredits { margin-left: 10px; height: 46px; line-height: 46px; padding: 0 18px; border-radius: 24px; background: rgba(255,255,255,.2); font-size: 16px; font-weight: bold; white-space: nowrap; }
+#vNextCredits.focus { background: #fff; color: #000; }
+
+/* Paneles: audio y subtítulos (pantalla completa), velocidad (NvDialog), episodios (a la derecha) */
+#vPanel { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+#vPanel.vTracks { background: rgba(20,20,20,.95); display: flex; padding: 56px 48px 24px; box-sizing: border-box; }
+.vtCol { flex: 1; } .vtCol + .vtCol { margin-left: 32px; }
+.vtHead { font-size: 22px; font-weight: bold; margin-bottom: 12px; }
+.vRow { display: flex; align-items: center; padding: 12px 14px 12px 12px; border-radius: 6px; }
+.vRow.focus { background: rgba(255,255,255,.25); }
+.vRowCheck { width: 22px; height: 22px; margin-right: 12px; } .vRowCheck .vIc { width: 22px; height: 22px; }
+.vRowText { font-size: 17px; color: #C4C4C4; } .vRow.sel .vRowText { color: #fff; font-weight: bold; }
+#vPanel.vDialog { background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; }
+.vdCard { width: 380px; padding: 24px; border-radius: 18px; background: #15181C; }
+.vdTitle { font-size: 22px; font-weight: bold; margin-bottom: 16px; }
+.vdOpt { height: 54px; line-height: 50px; border-radius: 27px; background: #22262C; padding: 0 22px; margin-bottom: 8px; font-size: 18px; border: 2px solid transparent; box-sizing: border-box; }
+.vdOpt.sel { border-color: #1E88E5; color: #1E88E5; }
+.vdOpt.focus { background: #fff; color: #000; }
+.vdClose { display: inline-block; margin-top: 8px; padding: 10px 16px; border-radius: 10px; color: #1E88E5; font-size: 17px; font-weight: bold; }
+.vdClose.focus { background: rgba(30,136,229,.18); }
+#vPanel.vEps { background: rgba(0,0,0,.7); }
+.veSheet { position: absolute; right: 0; top: 0; bottom: 0; width: 46%; background: #141414; padding: 18px 20px 0; box-sizing: border-box; display: flex; flex-direction: column; }
+.veTitle { font-size: 20px; font-weight: bold; margin-bottom: 12px; }
+.veChips { display: flex; padding: 4px 0 12px; white-space: nowrap; overflow: hidden; }
+.veChip { height: 38px; line-height: 38px; padding: 0 16px; margin-right: 8px; border-radius: 19px; background: #2A2F37; font-size: 15px; font-weight: bold; box-sizing: border-box; }
+.veChip.sel { background: #fff; color: #000; }
+.veChip.focus { box-shadow: inset 0 0 0 3px #1E88E5; }
+.veList { flex: 1; overflow: hidden; position: relative; }
+.veRow { display: flex; align-items: center; padding: 8px; border-radius: 10px; margin-bottom: 6px; }
+.veRow.cur { background: #2A2F37; }
+.veRow.focus { background: #22262C; box-shadow: inset 0 0 0 3px #fff; } .veRow.cur.focus { background: #2A2F37; }
+.veImg { width: 128px; height: 72px; border-radius: 6px; overflow: hidden; background: #22262C; flex: none; }
+.veImg img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.veTexts { padding-left: 14px; min-width: 0; }
+.veName { font-size: 16px; font-weight: bold; max-height: 2.4em; overflow: hidden; line-height: 1.2; }
+.veSub { font-size: 14px; color: #C2C6D0; padding-top: 3px; max-height: 2.5em; overflow: hidden; line-height: 1.25; }
+
+/* Error (ErrorScreen.kt) */
+#vErr { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: #000; opacity: 0; transition: opacity .25s; }
+#vErr.on { opacity: 1; }
+.veBg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; filter: brightness(.33); }
+.veShade { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: linear-gradient(to right, rgba(0,0,0,.86), rgba(0,0,0,.51), rgba(0,0,0,.2)); }
+.veCol { position: absolute; left: 72px; top: 50%; width: 620px; transform: translateY(-50%); }
+.veLogo { display: block; height: 72px; max-width: 400px; object-fit: contain; object-position: left center; opacity: .92; margin-bottom: 30px; }
+.veT { font-size: 32px; font-weight: bold; margin-bottom: 12px; }
+.veX { font-size: 19px; color: #C8C8CC; line-height: 1.2; margin-bottom: 30px; }
+.veBtns { display: flex; }
+.veBtn { display: flex; align-items: center; min-height: 52px; padding: 0 26px 0 22px; margin-right: 14px; border-radius: 10px; background: rgba(255,255,255,.18); font-size: 18px; font-weight: bold; }
+.veBtn.focus { background: #fff; color: #000; }
+.veIc { width: 20px; height: 20px; margin-right: 10px; }
+.veCode { margin-top: 26px; font-size: 15px; color: #8A8F98; }

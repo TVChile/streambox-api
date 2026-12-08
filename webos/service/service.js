@@ -111,7 +111,7 @@ function rewrite(text, base, hq, c) {
 }
 
 // Solo el audio [latino] (por su nombre) y sin subtítulos, y solo la calidad más alta (SimMaster.kt)
-function onlyLatino(master, latino) {
+function onlyLatino(master, latino, allQ) {
   var out = [], kept = false;
   master.replace(/\r/g, '').split('\n').forEach(function (l) {
     if (l.indexOf('#EXT-X-MEDIA:') === 0 && l.indexOf('TYPE=SUBTITLES') >= 0) return;
@@ -123,7 +123,8 @@ function onlyLatino(master, latino) {
     if (l.indexOf('#EXT-X-STREAM-INF:') === 0) l = l.replace(/,SUBTITLES="[^"]*"/, '');
     out.push(l);
   });
-  return bestOnly(kept ? out.join('\n') : master);
+  var t = kept ? out.join('\n') : master;
+  return allQ ? t : bestOnly(t);
 }
 function bestOnly(master) {
   var lines = master.split('\n'), best = -1, bestPx = -1, bestBw = -1, i;
@@ -297,7 +298,7 @@ function serveBuffer(req, res, b, type, extra) {
 }
 
 function handleV(req, res, p) {
-  var u = p.u, hq = p.h || '', h = headersOf(hq), c = p.c || '', al = p.al;
+  var u = p.u, hq = p.h || '', h = headersOf(hq), c = p.c || '', al = p.al, aq = p.aq === '1';
   if (!u) { res.writeHead(400, cors(res)); return res.end(); }
   if (c) useChan(c);
   var hit = cache[u];
@@ -317,7 +318,7 @@ function handleV(req, res, p) {
         if (e) { res.writeHead(502, cors(res)); return res.end(); }
         var t = b.toString('utf8');
         if (up.statusCode !== 200 || t.indexOf('#EXTM3U') !== 0) { var hh = cors(res); hh['Content-Type'] = ct || 'text/plain'; res.writeHead(up.statusCode === 200 ? 502 : up.statusCode, hh); return res.end(b); }
-        if (al) t = onlyLatino(t, al);
+        if (al) t = onlyLatino(t, al, aq);
         sendList(res, t, final, hq, c, u, h);
       });
       return;
@@ -330,7 +331,7 @@ function handleV(req, res, p) {
         var parts = [chunk];
         up.on('data', function (x) { parts.push(x); });
         up.on('end', function () {
-          var t = Buffer.concat(parts).toString('utf8'); if (al) t = onlyLatino(t, al);
+          var t = Buffer.concat(parts).toString('utf8'); if (al) t = onlyLatino(t, al, aq);
           sendList(res, t, final, hq, c, u, h);
         });
         return;

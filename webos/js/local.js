@@ -39,13 +39,16 @@ var Local = (function () {
     var s = btoa(unescape(encodeURIComponent(JSON.stringify(o || {}))));
     return s.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
+  // Cuerpo de un POST (Vimeos, Vidara, Savefiles: el servicio lo manda tal cual)
+  function b64s(t) { return btoa(unescape(encodeURIComponent(String(t)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
   function hasHeaders(h) { for (var k in (h || {})) return true; return false; }
 
   // Dirección del video pasando por el servicio. c = canal (para retroceder); al = nombre de la pista latina
-  function media(url, headers, c, al) {
+  // aq: películas y series, se dejan todas las calidades (la TV elige según la red); En vivo, solo la mejor
+  function media(url, headers, c, al, aq) {
     if (!base) return null;
     return base + '/v?u=' + encodeURIComponent(url) + (hasHeaders(headers) ? '&h=' + b64(headers) : '') +
-      (c ? '&c=' + encodeURIComponent(c) : '') + (al ? '&al=' + encodeURIComponent(al) : '');
+      (c ? '&c=' + encodeURIComponent(c) : '') + (al ? '&al=' + encodeURIComponent(al) : '') + (aq ? '&aq=1' : '');
   }
 
   // Pedido de texto con cualquier cabecera. Sin servicio: pedido normal (sin las cabeceras que el navegador no deja)
@@ -55,8 +58,9 @@ var Local = (function () {
     return new Promise(function (ok, fail) {
       var x = new XMLHttpRequest(), viaLocal = !!base;
       var u = viaLocal ? base + '/f?u=' + encodeURIComponent(url) + (hasHeaders(headers) ? '&h=' + b64(headers) : '') +
-        (opts.stop ? '&stop=' + encodeURIComponent(opts.stop) : '') + (opts.timeout ? '&t=' + opts.timeout : '') : url;
-      x.open('GET', u, true);
+        (opts.stop ? '&stop=' + encodeURIComponent(opts.stop) : '') + (opts.timeout ? '&t=' + opts.timeout : '') +
+        (opts.body != null ? '&b=' + b64s(opts.body) : '') + (opts.method ? '&m=' + opts.method : '') : url;
+      x.open(viaLocal ? 'GET' : (opts.method || (opts.body != null ? 'POST' : 'GET')), u, true);
       x.timeout = (opts.timeout || 15000) + 3000;
       if (!viaLocal) for (var k in (headers || {})) if (!FORBIDDEN.test(k)) try { x.setRequestHeader(k, headers[k]); } catch (e) {}
       x.onload = function () {
@@ -65,7 +69,7 @@ var Local = (function () {
       };
       x.onerror = function () { fail(new Error('red')); };
       x.ontimeout = function () { fail(new Error('tiempo')); };
-      try { x.send(); } catch (e) { fail(e); }
+      try { x.send(viaLocal ? null : (opts.body != null ? opts.body : null)); } catch (e) { fail(e); }
     });
   }
 

@@ -133,17 +133,20 @@ var NetMirror = (function () {
       return Local.text(base + '/newtv/player.php?id=' + encodeURIComponent(id), hdr({ Usertoken: tok }, ott)).then(json);
     });
   }
-  // → { url, headers, latino }
+  // → { url, headers, latino, master, names }
   function byId(id, ott) {
     ott = ott || 'nf';
     if (!Local.available()) return Promise.reject(new Error('sin servicio'));
-    return apiBase().then(function (base) {
+    return apiBase().then(function (base) { return playId(base, id, ott); });
+  }
+  function playId(base, id, ott) {
+    return Promise.resolve().then(function () {
       return player(base, id, ott, false).then(function (p) {
         if (p.status === 'otp' || PLACEHOLDER.test(p.video_link || '')) return player(base, id, ott, true);
         return p;
       });
     }).then(function (p) {
-      var url = p.video_link; if (!url || PLACEHOLDER.test(url)) throw new Error('NetMirror: sin video');
+      var url = p.video_link; if (!url || PLACEHOLDER.test(url)) throw nf('NetMirror: sin video');
       var headers = { Referer: p.referer || 'https://net52.cc/', Cookie: 'hd=on', 'User-Agent': UA };
       return Local.text(url, headers).then(function (r) {
         if (r.status !== 200 || r.text.indexOf('#EXTM3U') !== 0 || PLACEHOLDER.test(r.text)) throw new Error('NetMirror: lista');
@@ -153,20 +156,98 @@ var NetMirror = (function () {
             uri = (/URI="([^"]*)"/.exec(l) || [])[1] || '';
           if (/^(spa|es-419|es-mx|es-la)$/i.test(lang) && !SPAIN.test(name)) cands.push({ name: name, num: (/\/a\/(\d+)\//.exec(uri) || [])[1] });
         }
-        if (!cands.length) throw new Error('NetMirror: sin latino');
+        if (!cands.length) throw nf('NetMirror: sin latino');
         var fid = (/\/files\/([^\/]+)\//.exec(url) || [])[1];
-        if (cands.length < 2 || !fid) return { url: url, headers: headers, latino: cands[0].name };
+        var done = function (lat) { return { url: url, headers: headers, latino: lat, master: r.text }; };
+        if (cands.length < 2 || !fid) return done(cands[0].name);
         var saved = localStorage.getItem('spa_' + fid);
         var pick = function (num) { for (var i = 0; i < cands.length; i++) if (cands[i].num === num) return cands[i].name; return cands[0].name; };
-        if (saved) return { url: url, headers: headers, latino: pick(saved) };
+        if (saved) return done(pick(saved));
         return Api.get(Api.url('/v1/spapick?k=' + encodeURIComponent(ott + ':' + fid)), 5000).then(function (t) {
           var lat = JSON.parse(t).lat; if (lat) try { localStorage.setItem('spa_' + fid, String(lat)); } catch (e) {}
-          return { url: url, headers: headers, latino: pick(lat ? String(lat) : null) };
-        }, function () { return { url: url, headers: headers, latino: cands[0].name }; });
+          return done(pick(lat ? String(lat) : null));
+        }, function () { return done(cands[0].name); });
       });
     });
   }
-  return { byId: byId };
+
+  // «No lo tiene» (la siguiente fuente; cuenta para /dead) frente a una falla de red (no cuenta)
+  function nf(msg) { var e = new Error(msg); e.notFound = true; return e; }
+  function norm(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’`´]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+  function call(base, path, extra, ott) {
+    return Local.text(base + path, hdr(extra, ott), { timeout: 15000 }).then(function (r) {
+      if (/too many requests|stop abuse|netmirror\.app/i.test(r.text)) throw new Error('NetMirror ocupado');
+      return json(r);
+    });
+  }
+  // El título en NetMirror (como NetMirror.lookup): buscador + la ficha de los 2 primeros; guardado 1 año
+  function lookup(base, ott, type, imdb, name, year) {
+    var key = ott === 'nf' ? 'nm_id:' + type + ':' + imdb : 'nm_id:' + ott + ':' + type + ':' + imdb, sv = load(key);
+    if (sv && Date.now() - sv.at < 365 * 86400000) return Promise.resolve(sv.show);
+    return call(base, '/newtv/search.php?s=' + encodeURIComponent(name), null, ott).then(function (d) {
+      var found = d.searchResult || [], n = norm(name), exact = [], rest = [];
+      found.forEach(function (r) { (norm(r.t) === n ? exact : rest).push(r); });
+      var cands = exact.concat(rest).slice(0, 2), i = 0;
+      function next() {
+        if (i >= cands.length) return null;
+        var r = cands[i++];
+        return call(base, '/newtv/post.php?id=' + r.id, { Lastep: '', Usertoken: '' }, ott).then(function (post) {
+          var eps = post.episodes || [], series = post.type === 't' || eps.some(function (x) { return x != null; });
+          if (series !== (type === 'series')) return next();
+          if (year > 0 && Math.abs((parseInt(post.year, 10) || 0) - year) > 1) return next();
+          var show = { id: post.main_id || r.id, title: post.title || name, seasons: (post.season || []).map(function (x) {
+            return { n: parseInt((/\d+/.exec(x.s || '') || ['0'])[0], 10), id: x.id };
+          }) };
+          var langs = post.lang || [];
+          if (langs.length && !langs.some(function (l) { return /^(spa|es)/i.test(l.s || '') || /spanish/i.test(l.l || ''); })) show.noSpanish = true;
+          return show;
+        });
+      }
+      return next();
+    }).then(function (show) { save(key, { at: Date.now(), show: show || null }); return show; });
+  }
+  function episodeId(base, ott, show, season, episode) {
+    var sid = null; (show.seasons || []).forEach(function (x) { if (x.n === season) sid = x.id; });
+    if (!sid) return Promise.resolve(null);
+    var page = 1;
+    function next() {
+      if (page > 5) return null;
+      return call(base, '/newtv/episodes.php?id=' + sid + '&page=' + page++, null, ott).then(function (d) {
+        var eps = d.episodes || [];
+        for (var i = 0; i < eps.length; i++) if (eps[i] && parseInt(String(eps[i].ep).replace(/\D/g, ''), 10) === episode) return eps[i].id;
+        return d.nextPageShow ? next() : null;
+      });
+    }
+    return next();
+  }
+  function find(info, base, ott) {
+    var type = info.type;
+    var show = ott === 'nf' && info.id ? Promise.resolve({ id: info.id, title: info.name, seasons: (info.seasons || []).map(function (x) { return { n: x.n != null ? x.n : x.season, id: x.id }; }) })
+      : lookup(base, ott, type, info.imdb, info.name || '', info.year || 0);
+    return show.then(function (sh) {
+      if (!sh) throw nf('NetMirror no lo tiene');
+      if (sh.noSpanish) throw nf('NetMirror: sin audio latino');
+      if (type !== 'series') return sh.id;
+      var direct = ott === 'nf' && info.episodeId ? Promise.resolve(info.episodeId) : episodeId(base, ott, sh, info.season, info.episode);
+      return direct.then(function (id) { if (!id) throw nf('NetMirror no tiene el episodio'); return id; });
+    }).then(function (id) { return playId(base, id, ott); });
+  }
+  // El `netmirror` del play (como NetMirror.video): primero Netflix y, si no lo tiene en latino, Prime
+  function video(info) {
+    if (!Local.available()) return Promise.reject(new Error('sin servicio'));
+    var b = load('nm_busy'); if (b && Date.now() < b) return Promise.reject(new Error('NetMirror en pausa'));
+    var b0 = info.newTvBase ? Promise.resolve(String(info.newTvBase).replace(/\/$/, '')) : apiBase();
+    return b0.then(function (base) {
+      return find(info, base, 'nf').catch(function (e) {
+        if (!e.notFound) throw e;
+        return find(info, base, 'pv');
+      });
+    }).catch(function (e) {
+      if (/ocupado/.test(e.message)) save('nm_busy', Date.now() + 600000);
+      throw e;
+    });
+  }
+  return { byId: byId, video: video, UA: UA };
 })();
 
 // ---------- canales simulados sim:<nombre> (Heidi, Mundo Natural), como SimChannel.kt ----------

@@ -21,7 +21,7 @@ var App = (function () {
     opts = opts || {};
     if (name === section && name !== 'detail') { screens[name] && screens[name].home && screens[name].home(); return; }
     var from = section;
-    if (name === 'detail') stack.push(from);
+    if (name === 'detail' || name === 'vod') stack.push(from);
     else stack = [];
     if (screens[from] && screens[from].leave) screens[from].leave(name);
     section = name;
@@ -29,13 +29,14 @@ var App = (function () {
     if (screens[name] && screens[name].enter) screens[name].enter(opts, from);
   }
 
-  // Cerrar la ficha: vuelve a donde se abrió (otra ficha, el Catálogo o la Búsqueda)
+  // Cerrar la ficha: vuelve a donde se abrió (otra ficha, el Catálogo o la Búsqueda).
+  // Cerrar el reproductor: vuelve a la ficha (from = 'vod')
   function back() {
-    var to = stack.pop() || 'catalog';
-    if (screens.detail && screens.detail.leave) screens.detail.leave(to);
+    var from = section, to = stack.pop() || 'catalog';
+    if (screens[from] && screens[from].leave) screens[from].leave(to);
     section = to;
     document.body.setAttribute('data-section', to);
-    if (screens[to] && screens[to].resume) screens[to].resume();
+    if (screens[to] && screens[to].resume) screens[to].resume(from);
   }
 
   // El menú lateral es de todas las secciones
@@ -49,7 +50,7 @@ var App = (function () {
   document.addEventListener('keydown', function (e) {
     if (section === 'live') return; // live.js tiene sus propias teclas
     var k = e.keyCode;
-    if (k === K.GUIDE || k === K.RED) { e.preventDefault(); go('live', { guide: true }); return; }
+    if ((k === K.GUIDE || k === K.RED) && section !== 'vod') { e.preventDefault(); go('live', { guide: true }); return; }
     var s = screens[section];
     if (s && s.key && s.key(e)) e.preventDefault();
   });

@@ -657,7 +657,7 @@
   // LiveActivity.onStop); al volver, si pasó más de 1 min se vuelve a abrir al vivo (1.9.160) y si no, sigue.
   var leftAt = 0;
   App.register('live', {
-    leave: function () {
+    leave: function (to) {
       leftAt = Date.now();
       LivePlayer.pause(); stopDownSound(); clearTimeout(preheatTimer);
       if (mode === 'guide') zone = 'list';
@@ -668,7 +668,8 @@
       zone = 'list';
       if (opts && opts.guide && mode !== 'guide') showGuide(true);
       Sidebar.show(mode === 'guide');
-      if (playing) { if (Date.now() - leftAt > 60000) tune(playing); else try { LivePlayer.el().play(); } catch (e) {} }
+      // Si se vio una película (el reproductor soltó el canal para dejarle el decodificador), se abre de nuevo
+      if (playing) { if (Date.now() - leftAt > 60000 || !LivePlayer.el().currentSrc) tune(playing); else try { LivePlayer.el().play(); } catch (e) {} }
     },
     // OK en «En vivo» estando en En vivo: vuelve al canal marcado de la guía (1.9.316)
     home: function () { zone = 'list'; },

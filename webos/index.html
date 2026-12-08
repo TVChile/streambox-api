@@ -11,6 +11,8 @@
 <body>
 <!-- El canal en vivo, de fondo y a pantalla completa, SIEMPRE estirado (como LiveActivity: resize_mode="fill") -->
 <video id="liveVideo" autoplay playsinline></video>
+<!-- Películas y series (vod.js): estirado de fábrica, como en Android (PlayerOptions: «Estirada») -->
+<video id="vodVideo" playsinline></video>
 
 <div id="stage">
   <!-- Pantalla de carga al cambiar de canal: imagen del programa oscurecida + logo blanco que «respira» -->
@@ -136,6 +138,9 @@
     </div>
   </div>
 
+  <!-- Reproductor de películas y series (vod.js): se arma por código -->
+  <div id="vod" class="hidden"></div>
+
   <!-- Hora siempre visible, 12 horas, estilo «Cristal» (el de fábrica de LiveClock.kt) -->
   <div id="liveClock"></div>
   <div id="toast" class="hidden"></div>
@@ -158,6 +163,8 @@
 <script src="js/catalog.js"></script>
 <script src="js/search.js"></script>
 <script src="js/detail.js"></script>
+<script src="js/sources.js"></script>
+<script src="js/vod.js"></script>
 <script src="js/devmode.js"></script>
 </body>
 </html>

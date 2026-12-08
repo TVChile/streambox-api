@@ -163,8 +163,11 @@ var Detail = (function () {
     btns.push({ el: el, fn: fn, iconOnly: iconOnly, desc: desc || text });
   }
 
-  // Reproducir películas y series llega en la etapa 3 del paso a LG (el reproductor)
-  function play() { App.toast('Ver películas y series llega en la próxima versión para LG', 3000); }
+  // Reproducir (etapa 3): el reproductor de películas y series (vod.js), encima de la ficha
+  function play(season, episode, start) {
+    if (!d) return;
+    App.go('vod', { d: d, season: d.type === 'series' ? season : 0, episode: d.type === 'series' ? episode : 0, start: start || 0 });
+  }
 
   // Tráiler: la app de YouTube de la TV (como abrir el enlace en Android)
   function trailer() {
@@ -387,11 +390,16 @@ var Detail = (function () {
       open(opts.type, opts.id);
     },
     leave: function (to) {
-      if (to === 'detail') return; // otra ficha encima, o se vuelve a la anterior (resume)
+      if (to === 'detail' || to === 'vod') return; // otra ficha o el reproductor encima: se vuelve aquí (resume)
       history = []; cur = null;
       root.classList.add('hidden'); token++;
     },
-    resume: function () {
+    resume: function (from) {
+      // Volver del reproductor: los botones y los episodios con dónde quedó (Continuar, la barra)
+      if (from === 'vod') {
+        if (d) { buildButtons(); if (isSeries() && level === 1 && tab === 'EPISODES' && season) showSeason(season, false); paint(); }
+        return;
+      }
       // Volver de una sugerencia a la ficha anterior
       cur = history.pop();
       if (cur) { root.classList.remove('hidden'); open(cur.type, cur.id); }

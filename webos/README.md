@@ -53,7 +53,8 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
 | `DetailActivity` (ficha en dos niveles) | `js/detail.js` | Hecho (1.2.0) |
 | `SearchActivity` + `SearchKit.kt` (teclado propio) | `js/search.js` | Hecho (1.2.0) |
 | `Api.kt` (inicio, fichas, `arrange`), `CatalogUi.kt`, `MyList.kt`, `Because.kt`, `ContinueWatching.kt` | `js/catalog-data.js` | Hecho (1.2.0) |
-| `PlayerActivity` (películas y series, carrera de fuentes, Prep, VideoStart…) | — | Pendiente (3.ª etapa) |
+| `PlayerActivity` (películas y series), `ErrorScreen`, `PauseScreen`, `NextCard` | `js/vod.js` | Hecho (1.3.0, ver abajo) |
+| `NetMirror.kt`, `Gnula.kt`, `VidRift.kt`, `Videoapi.kt`, `CineCalidad.direct`, `MovieDays.kt` | `js/resolve.js` (NetMirror) + `js/sources.js` | Hecho (1.3.0, por el servicio) |
 | `SettingsActivity` (Configuración) | — | Pendiente |
 
 ### En vivo: lo que ya está igual que en Android
@@ -136,12 +137,46 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 - El fondo de la ficha usa el elegido por la API (`backPick`), si no el de Cinemeta: la LG no analiza imágenes (`BackPick.kt`).
 - «Voz»: usar el botón del micrófono del control de LG (escribe en el campo). Configuración: pendiente.
 
+### Películas y series (1.3.0, 08-12)
+
+- **Reproductor** (`js/vod.js`): todo se dibuja en una caja de 960x540 (los dp de Android en una TV de 1080p) escalada
+  al escenario, así las medidas son las de `player_controls_tv.xml`. Pantalla de carga con el fondo al 60 % y el logo
+  que se llena de izquierda a derecha con el avance real (1.9.363); controles «A2» (logo + «T1:E1 · nombre», barra
+  azul con lo visto y lo que queda, botones redondos: pausa, −10, +10 | episodios, siguiente, audio y subtítulos,
+  velocidad); ±10 s con las flechas (los toques seguidos se juntan en un salto); pantalla de pausa a los 5 s
+  (`PauseScreen.kt`); panel de episodios por temporada a la derecha; tarjeta «Siguiente episodio» en los últimos 40 s
+  (se llena en los últimos 15 s) y «¿Sigues viendo?» tras 3 seguidos; error como Netflix (`ErrorScreen.kt`, nunca
+  nombra fuentes); «Continuar viendo» en el equipo con el mismo formato que Android (`continueWatching`).
+- **Fuentes**: el play se pide con `nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=1` y la elegida y las de la carrera se sacan A LA
+  VEZ en la TV (gana la de más arriba que esté lista; si fallan todas, la siguiente opción de la API). NetMirror
+  (`js/resolve.js`, Netflix y Prime), GnulaHD (Vidara, Filemoon, Savefiles), VidRift, videoapi.la / Vimeos (GET →
+  formulario → POST con `Origin` y la cabecera `X-XVS-Playback` en cada trozo), CineCalidad (solo el camino rápido de
+  Filemoon: `/api/videos` + AES-GCM con `crypto.subtle`), MovieDays, los videos guardados en su servidor (REGLA 6) y los
+  enlaces directos. Todo lo que pide cabeceras o un POST pasa por el **servicio** (`/f` acepta `b` = cuerpo y `m` =
+  método; `/v` con `aq=1` deja todas las calidades). Probado desde la sesión (08-12): GnulaHD, Vimeos y los directos
+  salen; con Vimeos la lista y los trozos llegan por el servicio (200).
+- **Audio**: la lista principal se lee una vez; se parte en el latino (el que dijo la fuente o el que se llama latino)
+  y el panel «Audio» muestra todas las pistas: elegir otra vuelve a abrir la lista con esa (`al`) en el mismo punto.
+- `/seen` una vez por título visto; `/dead` solo si TODAS las opciones dijeron «no lo tengo» (una que la LG no sabe
+  abrir —Nuve+, torrents, Telegram— o una falla de la TV nunca oculta el título).
+- Al abrir una película, En vivo suelta su video (muchas TV tienen un solo decodificador) y al volver se abre de nuevo.
+
+**Diferencias con Android que quedan:**
+- **Nuve+ no** (REGLA 4: cuidar la cuenta; además su acceso gratuito está en pausa desde el 02-12). Tampoco torrents
+  (LaMovie, Peerflix), Mi fuente en **Telegram** (TDLib) ni la ventana escondida de Filemoon (si el camino rápido no
+  sirve, se pasa a la siguiente fuente).
+- **Subtítulos**: el panel solo ofrece «Desactivados». Sin «Omitir intro», sin preparar el video al abrir la ficha
+  (`Prep`), sin comienzo guardado ni adelanto al disco (`VideoStart`, `ReadAhead`), sin descargas ni «Fuente» de modo prueba.
+- Sin el servicio (fuera de la TV) solo se ven los enlaces directos https sin cabeceras.
+- Vidara ata el enlace a la IP que lo pidió: desde la sesión (varias IP de salida) su lista da 404; en una casa (una
+  sola IP) es como en Android. **Sin probar en una LG de verdad.**
+
 ## Etapas siguientes (toda la app, mismo diseño)
 
 1. **En vivo** — hecho (1.0–1.1.3). Probar en la TV de verdad y ajustar.
 2. **Catálogo, ficha y búsqueda** — hecho (1.2.0) (`TvActivity`, `DetailActivity`, `SearchActivity`, `CatalogUi.kt`, `TvAdapters.kt`):
    mismas filas (`Api.arrange`), portada, tarjeta que se abre a lo ancho, ficha en dos niveles, teclado propio.
-3. **Reproductor de películas y series**: muchas fuentes se sacan «desde la casa» (NetMirror, GnulaHD, VidRift,
+3. **Reproductor de películas y series** — hecho (1.3.0): muchas fuentes se sacan «desde la casa» (NetMirror, GnulaHD, VidRift,
    CineCalidad, Nuve+ — REGLA 4: solo al tocar Reproducir) y piden cabeceras: van por el **servicio de la app** (ya
    existe desde la 1.1.0: `/f` para pedidos con cabeceras y `/v` para el video). Telegram (TDLib) y torrents probablemente no se puedan en LG.
 4. **Configuración** y el resto.
