@@ -939,6 +939,53 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
+    // 08-12 (El Gourmet en los reportes: lista al instante, pero nunca un trozo entero y sin rescate): el 1.er trozo llega
+    // a gotas (nunca termina). Antes nadie lo rescataba y a los 20 s salía «caído»; ahora a los 7 s se rescata y parte
+    @Test fun trozoAGotasSeRescata() {
+        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+        val t0 = System.currentTimeMillis()
+        val gotas = java.util.concurrent.atomic.AtomicBoolean(true)
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val h = (((System.currentTimeMillis() - t0) / 2000).toInt() + 3).coerceAtMost(29)
+                    val out = s.getOutputStream()
+                    if (req.contains(".m3u8")) {
+                        val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
+                        for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
+                        val body = sb.toString().toByteArray()
+                        out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body); return@use
+                    }
+                    val body = segs[Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()]
+                    out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                    if (gotas.getAndSet(false)) { for (b in body) { out.write(b.toInt()); out.flush(); Thread.sleep(300) } } // a gotas
+                    else out.write(body) } } }
+            }
+        }
+        val ch = Api.Channel(27, "Gotas", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 27).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        fun player(): androidx.media3.exoplayer.ExoPlayer? {
+            val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: return null
+            return m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m) as androidx.media3.exoplayer.ExoPlayer
+        }
+        val err = act.findViewById<android.view.View>(dev.tvchile.app.R.id.loadErr)
+        var simulado = 0L
+        for (i in 0 until 160) { loop.idleFor(java.time.Duration.ofMillis(100)); simulado += 100; Thread.sleep(100); if (player()?.isPlaying == true || err.visibility == android.view.View.VISIBLE) break }
+        val veces = LiveActivity::class.java.getDeclaredField("startReconnects").apply { isAccessible = true }.getInt(act)
+        org.junit.Assert.assertNotEquals("lo marcó como caído", android.view.View.VISIBLE, err.visibility)
+        org.junit.Assert.assertTrue("el canal no partió", player()?.isPlaying == true)
+        org.junit.Assert.assertTrue("no se rescató", veces >= 1)
+        org.junit.Assert.assertTrue("tardó $simulado ms", simulado <= 12_000)
+        c.pause().stop().destroy(); loop.idle(); srv.close()
+    }
+
     // 08-12 (el usuario: «marca canales temporalmente caídos, pero al cambiar y volver funcionan»): un trozo de video que
     // al partir responde 404 un par de veces (el servidor cercano todavía no lo tenía) no marca el canal como caído
     @Test fun trozoConError404PasajeroNoMarcaCaido() {

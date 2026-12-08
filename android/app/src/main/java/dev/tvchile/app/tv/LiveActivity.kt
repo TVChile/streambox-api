@@ -508,6 +508,9 @@ class LiveActivity : FragmentActivity() {
         if (stoppedAt > 0) { ui.postDelayed(deadWatch, DEAD_MS); return@Runnable }
         if (main?.p?.playbackState == Player.STATE_READY) return@Runnable
         if (!NetWatch.online(this)) { waitOffline(); return@Runnable } // sin internet no está caído (1.9.197)
+        // Recién rescatado (08-12): se le dan 6 s al reproductor nuevo antes de darlo por caído
+        val sinceRescue = SystemClock.elapsedRealtime() - lastRescueAt
+        if (sinceRescue < 6000) { ui.postDelayed(deadWatch, 6000 - sinceRescue); return@Runnable }
         main?.p?.stop()
         if (failover()) return@Runnable
         LiveFallback.forget(this, base)
@@ -1015,7 +1018,8 @@ class LiveActivity : FragmentActivity() {
         if (!again) { val m0 = main; val p0 = playing
             if (m0 != null && p0 != null && !everReady && !m0.framed && m0.src != null && armAt > 0 && SystemClock.elapsedRealtime() - armAt > 3000)
                 reportStart(p0, m0, "dejado cargando")
-            armAt = 0L }
+            // El vigilante del canal anterior se apaga aquí (08-12: seguía corriendo y rescataba el canal nuevo por error)
+            ui.removeCallbacks(startWatch); armAt = 0L }
         val leavingReady = everReady
         // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
         if (!again || altIdx != null) { ui.removeCallbacks(deadWatch); startReconnects = 0 }
@@ -1245,6 +1249,7 @@ class LiveActivity : FragmentActivity() {
         try {
             b.p.playWhenReady = false
             b.p.stop(); b.p.clearMediaItems(); b.p.clearVideoSurface()
+            b.src = null; b.framed = false
             b.p.volume = 0f
             b.p.trackSelectionParameters = paramsStandby(b.p)
             b.gate.limitUs = 2_000_000L; b.gate.limited = true
@@ -1270,6 +1275,12 @@ class LiveActivity : FragmentActivity() {
         b.policy.startup = true // hasta que se vea, un canal muerto no se reintenta una y otra vez (1.9.181)
         b.src = src
         b.framed = false
+        // 08-12 (canal que se quedaba cargando sin pedir video): el reproductor que va a sonar nunca puede quedar con la
+        // imagen o el sonido apagados ni frenado como reserva (un reproductor reusado podía arrastrarlo del canal anterior)
+        if (play && b === main) {
+            b.gate.limited = false
+            if (b.p.trackSelectionParameters.disabledTrackTypes.isNotEmpty()) b.p.trackSelectionParameters = paramsNormal(b.p)
+        }
         Tunnel.setFor(b.p, Tunnel.want(this, src.url)) // modo túnel (de fábrica en la TV), salvo en canales que fallaron con él
         // La calidad la maneja el reproductor solo (ABR, estimación inicial baja): arranca bajo y sube a la mejor
         // entre segmentos, sin pausa. No se fuerza ni se escalona a mano (eso hacía las micro pausas al subir)
@@ -1308,24 +1319,29 @@ class LiveActivity : FragmentActivity() {
         startProgress = SystemClock.elapsedRealtime(); startBuf = -1L; armAt = startProgress
         ui.removeCallbacks(startWatch); ui.postDelayed(startWatch, 1000)
     }
-    private val START_RESCUE_MS = 8_000L // sin imagen en este tiempo (y sin estar sonando): se rescata como «salir y volver»
+    private val START_RESCUE_MS = 7_000L // sin imagen en este tiempo (y sin estar sonando): se rescata como «salir y volver»
     private var armAt = 0L
+    private var lastRescueAt = 0L
     private val startWatch: Runnable = object : Runnable { override fun run() {
         val m = main ?: return
-        if (isFinishing || isDestroyed || m.framed || everReady) return // ya partió
-        if (m.p.playbackState == Player.STATE_READY && m.p.isPlaying) return // suena (un canal solo de audio, o el túnel lo vigila aparte)
+        if (isFinishing || isDestroyed || m.framed || armAt <= 0) return // ya partió (o no hay arranque que vigilar)
         val now = SystemClock.elapsedRealtime()
+        if (now - armAt > 30_000) return // un canal solo de audio nunca muestra imagen: se deja de mirar
         ui.postDelayed(this, 1000)
+        // Suena (un canal solo de audio, o el túnel lo vigila aparte): no se rescata, pero se sigue mirando (08-12: antes el
+        // vigilante se apagaba para siempre y, si después se trababa, nadie lo rescataba)
+        if (m.p.playbackState == Player.STATE_READY && m.p.isPlaying) { startProgress = now; armAt = now; return }
         val buf = m.p.totalBufferedDuration // lo cargado por delante (la posición del vivo se corre sola con cada lista)
         if (buf != startBuf) { startBuf = buf; startProgress = now }
         if (m.rx.at > startProgress) startProgress = m.rx.at
         // Con la app atrás, sin internet o en pausa no cuenta (no es el canal)
-        if (stoppedAt > 0 || !m.p.playWhenReady || !NetWatch.online(this@LiveActivity)) { startProgress = now; armAt = now; return }
+        if (stoppedAt > 0 || !NetWatch.online(this@LiveActivity)) { startProgress = now; armAt = now; return }
         val quiet = now - startProgress >= START_QUIET_MS
         val slow = now - armAt >= START_RESCUE_MS
         if ((!quiet && !slow) || startReconnects >= START_MAX_RECONNECTS) return
         val src = m.src ?: return
         startReconnects++
+        lastRescueAt = now
         LiveMonitor.bump("reconecto")
         // Reporte: en qué estado estaba (para encontrar la causa real)
         playing?.let { reportStart(it, m, if (quiet) "rescate: sin video ${now - startProgress} ms" else "rescate: sin imagen ${now - armAt} ms") }
@@ -1347,19 +1363,25 @@ class LiveActivity : FragmentActivity() {
 
     /** Reporte «arranque» (08-12): foto del reproductor de un canal que no partía (rescate) o que se dejó cargando. */
     private fun reportStart(c: Api.Channel, m: Built, por: String) {
+        val ev = snapshot(m).put("canal", c.name.take(60)).put("por", por).put("enlace", alt).put("como", LiveMonitor.currentKind())
+        m.src?.url?.let { u -> ev.put("host", runCatching { android.net.Uri.parse(u).host }.getOrNull() ?: u.take(40)) }
+        LiveMonitor.lastPhasesNow().forEach { (k, v) -> ev.put(k, v) }
+        dev.tvchile.app.TimingReport.add(this, "arranque-canal", ev)
+    }
+    /** Estado del reproductor (para los reportes de arranque y de canal caído). */
+    private fun snapshot(m: Built): org.json.JSONObject {
         val now = SystemClock.elapsedRealtime()
-        val ev = org.json.JSONObject().put("canal", c.name.take(60)).put("por", por)
+        val ev = org.json.JSONObject()
             .put("estado", when (m.p.playbackState) { Player.STATE_IDLE -> "idle"; Player.STATE_BUFFERING -> "cargando"; Player.STATE_READY -> "listo"; else -> "fin" })
             .put("suena", m.p.isPlaying).put("cargadoMs", m.p.totalBufferedDuration)
             .put("videoHaceMs", if (m.rx.at > 0) now - m.rx.at else -1).put("imagen", m.framed)
             .put("tunel", Tunnel.active(m.p)).put("frenado", m.gate.limited)
             .put("pistaVideo", m.p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO))
-            .put("deco", m.dec ?: "").put("enlace", alt).put("rescates", startReconnects)
-            .put("como", LiveMonitor.currentKind())
-        m.src?.url?.let { u -> ev.put("host", runCatching { android.net.Uri.parse(u).host }.getOrNull() ?: u.take(40)) }
-        m.p.playerError?.let { ev.put("error", it.errorCodeName) }
-        LiveMonitor.lastPhasesNow().forEach { (k, v) -> ev.put(k, v) }
-        dev.tvchile.app.TimingReport.add(this, "arranque-canal", ev)
+            .put("deco", m.dec ?: "").put("rescates", startReconnects)
+            .put("quiereSonar", m.p.playWhenReady).put("enPantalla", stoppedAt == 0L)
+            .put("vigilando", armAt > 0).put("haceArmadoMs", if (armAt > 0) now - armAt else -1)
+        m.p.playerError?.let { ev.put("errorRepro", it.errorCodeName) }
+        return ev
     }
 
     // Se saca tras 0,6 s marcado (pasar de largo por el canal no carga nada)
@@ -1677,6 +1699,7 @@ class LiveActivity : FragmentActivity() {
             }
             if (!ev.has("http")) ev.put("causa", generateSequence(e as Throwable) { it.cause }.last().javaClass.simpleName)
         }
+        main?.let { m -> val sn = snapshot(m); sn.keys().forEach { k -> if (!ev.has(k)) ev.put(k, sn.get(k)) } }
         LiveMonitor.lastPhasesNow().forEach { (k, v) -> ev.put(k, v) }
         dev.tvchile.app.TimingReport.add(this, "caido", ev)
         downWhy = ""; lastErr = null
