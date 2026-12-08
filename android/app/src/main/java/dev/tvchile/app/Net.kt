@@ -109,7 +109,10 @@ object Net {
         try {
             chain.proceed(chain.request()).also { dev.tvchile.app.tv.OfflineBadge.gotResponse() } // hay internet (aviso «Sin internet»)
         } catch (e: IOException) {
-            val looksBlocked = e is SSLPeerUnverifiedException || e is UnknownHostException || e is SSLHandshakeException
+            // 1.9.401: un certificado que el equipo no reconoce (CertPathValidatorException, «Trust anchor…») NO es un
+            // bloqueo del proveedor (ese muestra el certificado válido de otro sitio): lo dio el filtro de Radware de GTD
+            // al rechazar transmisiones de más, y la app mandaba a GTD por DNS cifrado para siempre
+            val looksBlocked = (e is SSLPeerUnverifiedException || e is UnknownHostException || e is SSLHandshakeException) && !untrusted(e)
             if (!looksBlocked || isBlocked(host) || isIp(host)) throw e
             markBlocked(host)
             chain.proceed(chain.request())
@@ -123,6 +126,12 @@ object Net {
         val c = Videoapi.credentialFor(r.url().toString())
         if (c == null || r.header(Videoapi.GUARD_HEADER) != null) chain.proceed(r)
         else chain.proceed(r.newBuilder().header(Videoapi.GUARD_HEADER, c).build())
+    }
+
+    private fun untrusted(e: Throwable): Boolean {
+        var t: Throwable? = e; var n = 0
+        while (t != null && n++ < 8) { if (t is java.security.cert.CertPathValidatorException) return true; t = t.cause }
+        return false
     }
 
     private val IPV4 = Regex("[0-9.]+")
@@ -164,6 +173,9 @@ object Net {
             val (h, t) = e.split('|').let { it.getOrNull(0) to it.getOrNull(1)?.toLongOrNull() }
             if (h != null && t != null && System.currentTimeMillis() - t < BLOCK_MS) blocked[h] = t
         }
+        // 1.9.401: GTD pudo quedar marcado por el certificado de su filtro (ver `unblock`): se olvida, una vez
+        if (blocked.keys.removeAll { it == "gtd.cl" || it.endsWith(".gtd.cl") })
+            prefs?.edit()?.putString("blocked", blocked.entries.joinToString(",") { "${it.key}|${it.value}" })?.apply()
         if (android.os.Build.FINGERPRINT == "robolectric") return // en las pruebas, sin tocar las conexiones de la JVM
         // Protección: primero se arma todo y se abre una conexión de prueba (sin conectarse). Si algo falla (una pieza
         // de OkHttp que no está), la app sigue con las conexiones de siempre en vez de cerrarse

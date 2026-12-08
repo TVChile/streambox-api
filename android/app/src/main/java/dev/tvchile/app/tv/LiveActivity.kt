@@ -153,6 +153,7 @@ class LiveActivity : FragmentActivity() {
         dev.tvchile.app.StartupReport.mark("envivo") // 04-12: pasos del arranque
         EpgArt.init(this) // imágenes del recuadro de arriba: las guardadas pasan a memoria desde ya
         LiveMaster.init(this) // 22-11: listas principales de Mega recordadas
+        LiveHosts.init(this) // 1.9.401: servidores de una transmisión a la vez (GTD)
         // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_tv_live)
@@ -931,6 +932,23 @@ class LiveActivity : FragmentActivity() {
                         return
                     }
                 }
+                // 1.9.401 (el usuario: «en celular arranca de inmediato, en TV no»): el servidor rechazó la conexión al
+                // partir (o respondió 403/429/503) mientras otra transmisión de la app estaba en ese mismo servidor: queda
+                // anotado como «de una transmisión a la vez» (LiveHosts), se suelta todo lo demás que tenga ahí y se
+                // reabre el MISMO enlace 1 vez, solo, como en el celular, antes de pasar al respaldo
+                val su = main?.src?.url ?: ch?.url
+                if (!everReady && base != null && ch != null && refused(error) && soloRetried != ch.id * 8 + alt) {
+                    val busy = auxOn(su)
+                    if (busy && LiveHosts.learn(su)) LiveMonitor.bump("soloAprendido")
+                    if (busy || LiveHosts.solo(su)) {
+                        soloRetried = ch.id * 8 + alt; lastErr = error
+                        LiveMonitor.bump("soloReintento")
+                        dropHost(su); dropStandby(); ui.removeCallbacks(zapPreRun)
+                        val v = ch
+                        ui.postDelayed({ if (cur === v && !everReady && !isFinishing) play(base, fresh = true) }, 1200)
+                        return
+                    }
+                }
                 // Enlaces de respaldo (09-11): si el enlace NO llegó a arrancar, se pasa enseguida al siguiente
                 val more = base != null && LiveFallback.next(base, alt) != null
                 val special = ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url))
@@ -1006,10 +1024,34 @@ class LiveActivity : FragmentActivity() {
         prev?.b?.let { recycle(it) }
         prev = null
     }
+    // ---------- Servidores de una transmisión a la vez (1.9.401, LiveHosts) ----------
+    private var soloRetried: Int? = null
+    /** ¿Hay otra transmisión de la app (estacionado, reserva, precarga) en el servidor de [url]? */
+    private fun auxOn(url: String?): Boolean =
+        LiveHosts.sameHost(prev?.src?.url, url) || LiveHosts.sameHost(standby?.src?.url, url) || LivePreheat.onHost(url)
+    /** Suelta todo lo de la app que no es el canal que suena y está en el servidor de [url]. */
+    private fun dropHost(url: String?) {
+        if (LiveHosts.sameHost(prev?.src?.url, url)) dropPrev()
+        if (LiveHosts.sameHost(standby?.src?.url, url) || LiveHosts.sameHost(standby?.ch?.url, url)) dropStandby()
+        LivePreheat.dropHost(url)
+    }
+    /** El servidor rechazó la conexión, la cortó, no respondió o dijo 403/429/503 (no «no existe»). */
+    private fun refused(e: PlaybackException): Boolean {
+        if (e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT) return true
+        var t: Throwable? = e.cause; var n = 0
+        while (t != null && n++ < 8) {
+            if (t is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) return t.responseCode in setOf(403, 429, 503)
+            t = t.cause
+        }
+        return false
+    }
+
     /** Estaciona [m] (el reproductor del canal [c] que se deja); false si no corresponde (no llegó a verse). */
     private fun park(m: Built, c: Api.Channel?, wasReady: Boolean): Boolean {
         val s = m.src ?: return false
         if (c == null || !wasReady || isFinishing || s.sim != null) return false // simulado: al volver se recalcula
+        if (LiveHosts.solo(s.url)) return false // 1.9.401: servidor de una transmisión a la vez (GTD): no se deja abierto
         dropPrev()
         try {
             m.p.playWhenReady = false; m.p.volume = 0f
@@ -1073,7 +1115,7 @@ class LiveActivity : FragmentActivity() {
         val leavingReady = everReady
         // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
         if (!again || altIdx != null) { ui.removeCallbacks(deadWatch); startReconnects = 0 }
-        if (!again) { lastErr = null; downWhy = ""; drmRescued = null }
+        if (!again) { lastErr = null; downWhy = ""; drmRescued = null; soloRetried = null }
         playing = base
         if (!again && loadFor != base.id) showLoadCard(base) // pantalla de carga (no en los reintentos del mismo canal)
         if (!again || altIdx != null) megaRetries.clear()
@@ -1081,6 +1123,9 @@ class LiveActivity : FragmentActivity() {
         val ch = base.variants().getOrElse(alt) { alt = 0; base } // el enlace que se va a reproducir (mismo id y nombre)
         cur = ch
         LiveFallback.setActive(base, ch, alt) // la guía sigue al enlace que suena
+        // 1.9.401: canal de un servidor de una transmisión a la vez (GTD): antes de abrirlo se suelta todo lo demás que
+        // esté en ese servidor (como el celular, que abre el canal con un solo reproductor)
+        if (LiveHosts.solo(ch.url)) dropHost(ch.url)
         everReady = false
         // 1.9.287: lo que se recuerda del canal va en UNA sola escritura del archivo de ajustes (antes 2–3 por cambio de canal)
         val ed = prefs.edit().putInt("lastId", base.id).putString("lastCh", Api.channelJson(base))
@@ -1227,6 +1272,7 @@ class LiveActivity : FragmentActivity() {
             Mega.isMega(ch.url) -> { if (primary) Mega.prefetch(this, Mega.idOf(ch.url)); null }
             LiveResolve.isPage(ch.url) -> { if (primary) ch.resolved?.let { LiveWarm.warm(it, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(ch.url))) }; null }
             SimChannel.isSim(ch.url) -> null
+            LiveHosts.solo(ch.url) || LiveHosts.solo(LiveRedirect.use(ch.url)) -> null // 1.9.401: GTD, una transmisión a la vez
             ch.drm == null -> LivePreheat.Spec(LiveRedirect.use(ch.url) ?: ch.url, ch.userAgent() ?: UA, ch.extraHeaders())
             else -> null
         }
@@ -1255,6 +1301,8 @@ class LiveActivity : FragmentActivity() {
         val ch = LiveFallback.pick(this, baseCh).second // el respaldo que funcionó hace poco, o el principal
         if (isFinishing || ch.id == playing?.id || !LiveDrm.canPreload(ch.drm)) return // DRM con licencia por servidor no (ClearKey con claves sí)
         if (SimChannel.isSim(ch.url)) return // canal simulado: lo cargado quedaría atrasado respecto del reloj; se abre al elegirlo
+        // 1.9.401: servidor de una transmisión a la vez (GTD): una 2.ª transmisión hacía que rechazara al canal que suena
+        if (LiveHosts.solo(ch.url) || LiveHosts.solo(LiveRedirect.use(ch.url))) return
         if (!zapping && guide.visibility != View.VISIBLE && !overlay) return
         if (standby?.ch?.let { Api.samePlayback(it, ch) } == true) return
         dropStandby()

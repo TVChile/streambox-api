@@ -46,6 +46,10 @@ object LivePreheat {
 
     fun stop() { targets.clear() }
     fun isWarm(url: String) = targets.containsKey(url)
+    /** 1.9.401: ¿hay algo calentándose en el servidor de [url]? (LiveHosts) */
+    fun onHost(url: String?) = targets.keys.any { LiveHosts.sameHost(it, url) }
+    /** 1.9.401: deja de calentar lo del servidor de [url] (va a sonar un canal de un servidor de una transmisión a la vez) */
+    fun dropHost(url: String?) { targets.keys.removeAll { LiveHosts.sameHost(it, url) } }
 
     private fun start(s: Spec) {
         Thread({ loop(s) }, "precarga").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
