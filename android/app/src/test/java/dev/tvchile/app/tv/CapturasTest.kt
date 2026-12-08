@@ -499,6 +499,108 @@ class CapturasTest {
         ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().remove("testMode").remove("monitor").commit()
     }
 
+    // DEMO (no definido): pantalla de carga de En vivo con tema navideño (dibujado encima solo para la captura)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoCargaNavidad() {
+        for (v in listOf("hoy", "a", "b", "c")) {
+            ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+            val a = abrir(LiveActivity::class.java, seg = 3)
+            val d = a.resources.displayMetrics.density
+            a.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility = android.view.View.GONE
+            val card = a.findViewById<android.widget.FrameLayout>(dev.tvchile.app.R.id.loadCard)
+            card.animate().cancel(); card.alpha = 1f; card.visibility = android.view.View.VISIBLE
+            for (id in intArrayOf(dev.tvchile.app.R.id.loadErr, dev.tvchile.app.R.id.loadName, dev.tvchile.app.R.id.loadLogoBack))
+                a.findViewById<android.view.View>(id).visibility = android.view.View.GONE
+            a.findViewById<android.view.View>(dev.tvchile.app.R.id.loadPulse).visibility = android.view.View.VISIBLE
+            System.getProperty("capturas")?.let { "$it/fondo.jpg" }?.let { f -> android.graphics.BitmapFactory.decodeFile(f)?.let { b ->
+                val tiny = android.graphics.Bitmap.createScaledBitmap(b, 240, 135, true).copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+                val dark = LiveActivity::class.java.getDeclaredMethod("blurDark", android.graphics.Bitmap::class.java).apply { isAccessible = true }.invoke(a, tiny) as android.graphics.Bitmap
+                a.findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.loadArt).setImageBitmap(dark) } }
+            System.getProperty("capturas")?.let { "$it/logo.png" }?.let { f -> android.graphics.BitmapFactory.decodeFile(f)?.let { b ->
+                a.findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.loadLogo).apply {
+                    layoutParams = layoutParams.apply { height = (143 * d).toInt() }; visibility = android.view.View.VISIBLE; alpha = 0.85f; setImageBitmap(b) } } }
+            if (v != "hoy") card.addView(NavidadCarga(a, v), 1, android.widget.FrameLayout.LayoutParams(-1, -1))
+            if (v == "c") {
+                val pulse = a.findViewById<android.view.View>(dev.tvchile.app.R.id.loadPulse)
+                card.addView(android.widget.TextView(a).apply {
+                    text = "Felices fiestas"; setTextColor(0xFFE8C877.toInt()); textSize = 22f; letterSpacing = 0.12f
+                    gravity = android.view.Gravity.CENTER
+                }, android.widget.FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER).apply { topMargin = (112 * d).toInt() })
+                pulse.translationY = -10 * d
+            }
+            esperar(1)
+            guardar(a, "tv-envivo-carga-navidad-$v")
+        }
+    }
+
+    /** a: copos de nieve de verdad, cayendo lentos, con un brillo dorado en las esquinas de abajo.
+     *  b: sin nieve; luces de árbol desenfocadas (rojo, dorado, verde) abajo, como a lo lejos.
+     *  c: nieve fina + brillo cálido + «Felices fiestas» bajo el logo. */
+    class NavidadCarga(ctx: Context, private val v: String) : android.view.View(ctx) {
+        private val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private fun glow(c: android.graphics.Canvas, x: Float, y: Float, r: Float, col: Int, a: Int) {
+            p.style = android.graphics.Paint.Style.FILL
+            p.shader = android.graphics.RadialGradient(x, y, r, intArrayOf((col and 0xFFFFFF) or (a shl 24), (col and 0xFFFFFF) or ((a / 3) shl 24), col and 0xFFFFFF),
+                floatArrayOf(0f, 0.45f, 1f), android.graphics.Shader.TileMode.CLAMP)
+            c.drawCircle(x, y, r, p); p.shader = null
+        }
+        private fun flake(c: android.graphics.Canvas, x: Float, y: Float, r: Float, a: Int) {
+            p.shader = null; p.style = android.graphics.Paint.Style.STROKE; p.strokeCap = android.graphics.Paint.Cap.ROUND
+            p.strokeWidth = maxOf(1f, r / 6); p.color = android.graphics.Color.argb(a, 255, 255, 255)
+            for (k in 0 until 6) {
+                val ang = Math.toRadians(k * 60.0 + 15)
+                val ex = x + (Math.cos(ang) * r).toFloat(); val ey = y + (Math.sin(ang) * r).toFloat()
+                c.drawLine(x, y, ex, ey, p)
+                val mx = x + (Math.cos(ang) * r * 0.55).toFloat(); val my = y + (Math.sin(ang) * r * 0.55).toFloat()
+                for (s in intArrayOf(-1, 1)) {
+                    val b = ang + s * Math.PI / 4
+                    c.drawLine(mx, my, mx + (Math.cos(b) * r * 0.3).toFloat(), my + (Math.sin(b) * r * 0.3).toFloat(), p)
+                }
+            }
+        }
+        override fun onDraw(c: android.graphics.Canvas) {
+            val d = resources.displayMetrics.density
+            val w = width.toFloat(); val h = height.toFloat()
+            val rnd = java.util.Random(11)
+            val gold = 0xFFE8B64C.toInt(); val red = 0xFFD84343.toInt(); val green = 0xFF3FA866.toInt()
+            if (v == "a" || v == "c") {
+                glow(c, 0f, h, 420 * d, gold, if (v == "a") 70 else 60)
+                glow(c, w, h, 420 * d, gold, if (v == "a") 70 else 60)
+            }
+            if (v == "a") {
+                repeat(34) {
+                    val x = rnd.nextFloat() * w; val y = rnd.nextFloat() * h
+                    // lejos del logo del centro
+                    if (Math.abs(x - w / 2) < 230 * d && Math.abs(y - h / 2) < 110 * d) return@repeat
+                    val r = (4 + rnd.nextFloat() * 9) * d
+                    flake(c, x, y, r, 70 + rnd.nextInt(90))
+                }
+            }
+            if (v == "b") {
+                val cols = intArrayOf(gold, red, gold, green, gold, red)
+                repeat(26) { i ->
+                    val x = rnd.nextFloat() * w
+                    val y = h - (rnd.nextFloat().let { it * it }) * 210 * d
+                    val r = (18 + rnd.nextFloat() * 42) * d
+                    glow(c, x, y, r, cols[i % cols.size], 55 + rnd.nextInt(60))
+                }
+                repeat(10) { i ->
+                    val x = rnd.nextFloat() * w; val y = rnd.nextFloat() * 120 * d
+                    glow(c, x, y, (14 + rnd.nextFloat() * 24) * d, cols[(i + 2) % cols.size], 30 + rnd.nextInt(35))
+                }
+            }
+            if (v == "c") {
+                repeat(130) {
+                    val x = rnd.nextFloat() * w; val y = rnd.nextFloat() * h
+                    if (Math.abs(x - w / 2) < 230 * d && Math.abs(y - h / 2) < 130 * d) return@repeat
+                    p.style = android.graphics.Paint.Style.FILL
+                    p.color = android.graphics.Color.argb(50 + rnd.nextInt(110), 255, 255, 255)
+                    c.drawCircle(x, y, (0.9f + rnd.nextFloat() * 2.2f) * d, p)
+                }
+            }
+        }
+    }
+
     // En vivo de la TV con un canal caído (1.9.180, demo «A»): el logo tenue y el mensaje sobre el fondo de la carga
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvEnVivoCaido() {
