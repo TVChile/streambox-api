@@ -881,6 +881,24 @@ class LiveActivity : FragmentActivity() {
                 if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(main!!, Src(wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url)), null, false, null)); return }
                 val base = playing
                 val ch = cur
+                // 08-12 (History 2, ClearKey de mundogo): la 1.ª vez falla con un error de cifrado (DRM/CryptoException)
+                // y al cambiar y volver parte al instante. Se hace lo mismo solo, 1 vez por enlace: se sueltan la reserva y
+                // el canal estacionado (pueden tener tomada la sesión de cifrado o el decodificador), el canal queda sin
+                // túnel y se reabre en un reproductor nuevo, sin pantalla de carga nueva
+                val drmKey = base?.let { it.id * 8 + alt }
+                if (!everReady && error.errorCode in 6000..6999 && drmKey != null && drmRescued != drmKey) {
+                    drmRescued = drmKey
+                    val m = main!!; val src = m.src
+                    LiveMonitor.bump("drmRescate")
+                    dropStandby(); dropPrev(); ui.removeCallbacks(zapPreRun)
+                    if (Tunnel.active(m.p)) src?.url?.let { Tunnel.failed(this@LiveActivity, it) }
+                    if (src == null) { play(base!!, fresh = true); return }
+                    val nb = buildPlayer()
+                    m.p.release()
+                    setMain(nb)
+                    start(nb, src)
+                    return
+                }
                 // Enlaces de respaldo (09-11): si el enlace NO llegó a arrancar, se pasa enseguida al siguiente
                 val more = base != null && LiveFallback.next(base, alt) != null
                 val special = ch != null && (Mega.isMega(ch.url) || LiveResolve.isPage(ch.url))
@@ -1023,7 +1041,7 @@ class LiveActivity : FragmentActivity() {
         val leavingReady = everReady
         // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
         if (!again || altIdx != null) { ui.removeCallbacks(deadWatch); startReconnects = 0 }
-        if (!again) { lastErr = null; downWhy = "" }
+        if (!again) { lastErr = null; downWhy = ""; drmRescued = null }
         playing = base
         if (!again && loadFor != base.id) showLoadCard(base) // pantalla de carga (no en los reintentos del mismo canal)
         if (!again || altIdx != null) megaRetries.clear()
@@ -1312,6 +1330,7 @@ class LiveActivity : FragmentActivity() {
     // servidor del canal, los mismos pedidos que se hacían a mano.
     private val START_QUIET_MS = 5_000L
     private val START_MAX_RECONNECTS = 2
+    private var drmRescued: Int? = null // enlace (canal*8+respaldo) ya reabierto por un error de cifrado
     private var startReconnects = 0
     private var startProgress = 0L
     private var startBuf = -1L
