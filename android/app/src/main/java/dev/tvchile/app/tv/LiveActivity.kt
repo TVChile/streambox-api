@@ -881,9 +881,13 @@ class LiveActivity : FragmentActivity() {
                 if (!NetWatch.online(this@LiveActivity)) { waitOffline(); return }
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
                 // Dirección final recordada (salto del redirector) que ya no sirve: se olvida y se abre la original (1.9.163)
-                cur?.let { c -> val base0 = playing; if (!everReady && base0 != null && LiveRedirect.has(c.url)) { LiveRedirect.forget(c.url); play(base0, fresh = true); return } }
+                // 1.9.404: 1 sola vez por enlace (los reportes de El Gourmet: el salto se volvía a aprender en cada intento y
+                // el canal se reabría cada ~1 s para siempre, sin llegar nunca al reintento normal, al respaldo ni al aviso)
+                noteErr(error)
+                val rk = playing?.let { it.id * 8 + alt }
+                cur?.let { c -> val base0 = playing; if (!everReady && base0 != null && rk != memoRetried && LiveRedirect.has(c.url)) { memoRetried = rk; LiveRedirect.forget(c.url); play(base0, fresh = true); return } }
                 // Lista principal recordada (22-11, LiveMaster) con la que el canal no arrancó: se olvida y se pide de nuevo
-                cur?.let { c -> val base0 = playing; if (!everReady && base0 != null && LiveMaster.has(c.url)) { LiveMaster.forget(c.url); play(base0, fresh = true); return } }
+                cur?.let { c -> val base0 = playing; if (!everReady && base0 != null && rk != memoRetried && LiveMaster.has(c.url)) { memoRetried = rk; LiveMaster.forget(c.url); play(base0, fresh = true); return } }
                 // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
                 val wc = cur
                 if (wc != null && warmFor == wc.id && wc.resolved != null) { warmFor = null; start(main!!, Src(wc.resolved, LiveResolve.UA, LiveResolve.headers(LiveResolve.pageOf(wc.url)), null, false, null)); return }
@@ -1026,6 +1030,20 @@ class LiveActivity : FragmentActivity() {
     }
     // ---------- Servidores de una transmisión a la vez (1.9.401, LiveHosts) ----------
     private var soloRetried: Int? = null
+    private var memoRetried: Int? = null // 1.9.404: enlace al que ya se le olvidó el salto o la lista recordada (1 vez)
+    /** 1.9.404: el error queda en el reporte «llamadas» (código, HTTP y servidor), para ver qué falló en cada intento. */
+    private fun noteErr(e: PlaybackException) {
+        if (startLogUrl == null) return
+        var t: Throwable? = e.cause; var n = 0; var http = ""
+        while (t != null && n++ < 8) {
+            if (t is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                http = " ${t.responseCode} ${runCatching { android.net.Uri.parse(t.dataSpec.uri.toString()).let { it.host + it.path?.takeLast(40) } }.getOrNull()}"; break
+            }
+            t = t.cause
+        }
+        startCalls.addLast("${SystemClock.elapsedRealtime() - startLogAt}ms error ${e.errorCodeName}$http ${(e.cause?.message ?: "").take(80)}")
+        while (startCalls.size > 12) startCalls.removeFirst()
+    }
     /** ¿Hay otra transmisión de la app (estacionado, reserva, precarga) en el servidor de [url]? */
     private fun auxOn(url: String?): Boolean =
         LiveHosts.sameHost(prev?.src?.url, url) || LiveHosts.sameHost(standby?.src?.url, url) || LivePreheat.onHost(url)
@@ -1115,7 +1133,7 @@ class LiveActivity : FragmentActivity() {
         val leavingReady = everReady
         // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
         if (!again || altIdx != null) { ui.removeCallbacks(deadWatch); startReconnects = 0 }
-        if (!again) { lastErr = null; downWhy = ""; drmRescued = null; soloRetried = null }
+        if (!again) { lastErr = null; downWhy = ""; drmRescued = null; soloRetried = null; memoRetried = null }
         playing = base
         if (!again && loadFor != base.id) showLoadCard(base) // pantalla de carga (no en los reintentos del mismo canal)
         if (!again || altIdx != null) megaRetries.clear()
@@ -1380,13 +1398,13 @@ class LiveActivity : FragmentActivity() {
             // sin haberse visto), no se vuelve a preparar: sigue cargando. Los reintentos tras un error (reproductor
             // detenido) y los rescates (reproductor nuevo) siguen igual. Se anota quién lo pidió (reporte «llamadas»)
             val now = SystemClock.elapsedRealtime()
-            val who = Throwable().stackTrace.drop(1).filter { !it.methodName.startsWith("start") }.take(2)
+            val who = Throwable().stackTrace.drop(1).filter { !it.methodName.startsWith("start") && !it.methodName.endsWith("\$default") }.take(3)
                 .joinToString("<") { it.methodName.substringBefore('$') + ":" + it.lineNumber }
             val same = b.src?.url == src.url && src.sim == null && !b.framed && b.p.playerError == null &&
                 b.p.playbackState == Player.STATE_BUFFERING && b.p.currentMediaItem != null && now - startedSrcAt < 20_000
             if (src.url != startLogUrl) { startLogUrl = src.url; startLogAt = now; startCalls.clear() }
             startCalls.addLast("${now - startLogAt}ms ${if (same) "repetido " else ""}$who")
-            while (startCalls.size > 10) startCalls.removeFirst()
+            while (startCalls.size > 12) startCalls.removeFirst()
             if (same) { LiveMonitor.bump("arranqueRepetido"); b.p.playWhenReady = stoppedAt == 0L; return }
             startedSrcAt = now
         }
@@ -1529,7 +1547,7 @@ class LiveActivity : FragmentActivity() {
 
     /** Reporte «arranque» (08-12): foto del reproductor de un canal que no partía (rescate) o que se dejó cargando. */
     private fun reportStart(c: Api.Channel, m: Built, por: String) {
-        val ev = snapshot(m).put("canal", c.name.take(60)).put("por", por).put("enlace", alt).put("como", LiveMonitor.currentKind())
+        val ev = snapshot(m).put("canal", c.name.take(60)).put("por", por).put("enlace", alt).put("respaldoN", alt).put("como", LiveMonitor.currentKind())
         m.src?.url?.let { u -> ev.put("host", runCatching { android.net.Uri.parse(u).host }.getOrNull() ?: u.take(40)) }
         LiveMonitor.lastPhasesNow().forEach { (k, v) -> ev.put(k, v) }
         dev.tvchile.app.TimingReport.add(this, "arranque-canal", ev)
@@ -1547,7 +1565,7 @@ class LiveActivity : FragmentActivity() {
             .put("quiereSonar", m.p.playWhenReady).put("enPantalla", stoppedAt == 0L)
             .put("vigilando", armAt > 0).put("haceArmadoMs", if (armAt > 0) now - armAt else -1)
             .put("abiertoMs", if (armedFirst > 0) now - armedFirst else -1).put("armados", arms).put("sinContar", offTicks)
-        if (startCalls.isNotEmpty()) ev.put("llamadas", startCalls.joinToString(" | ").take(600))
+        if (startCalls.isNotEmpty()) ev.put("llamadas", startCalls.joinToString(" | ").take(1200))
         m.p.playerError?.let { ev.put("errorRepro", it.errorCodeName) }
         return ev
     }

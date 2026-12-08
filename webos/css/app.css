@@ -569,3 +569,12 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .setOpt.focus { background: #fff; }
 .setOpt.focus .soL, .setOpt.focus .soV { color: #000; font-weight: 700; }
 #setHelp { margin-left: 318px; font-size: 18px; line-height: 1.15; color: #C8C8CC; min-height: 42px; }
+
+/* ---------- Subtítulos de películas y series (LG 1.5.0, subs.js) ----------
+   Como el estilo de subtítulos del sistema de Android por defecto: letra blanca sobre fondo negro, 5,33 % del alto
+   (caja de 540: 28,8 px), abajo al centro. Con los controles a la vista suben para no quedar debajo. */
+#vSubsHolder { position: absolute; left: 0; top: 0; right: 0; bottom: 0; pointer-events: none; }
+#vSubs { position: absolute; left: 6%; right: 6%; bottom: 43px; text-align: center; transition: bottom .2s; }
+#vSubs.up { bottom: 192px; }
+#vSubs span { display: inline; font-size: 28.8px; line-height: 1.32; color: #fff; background: #000; padding: 0 7px;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone; }

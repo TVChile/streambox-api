@@ -108,8 +108,8 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 
 - `page:` cuyo m3u8 solo aparece al reproducir con JavaScript (Android abre una ventana escondida): en LG no.
 - **Proxies** de `proxies.json` (`LiveProxy.kt`, canales geobloqueados como Discovery de dish): pendiente.
-- Reserva/vista previa del recuadro, modo liviano, aviso sin internet, logos en SVG dentro de la app:
-  pendientes. Pausar y retroceder en canales DASH (`.mpd`, Shaka): no (solo HLS por el servicio y simulados).
+- Reserva/vista previa del recuadro, modo liviano, logos en SVG dentro de la app: pendientes (el aviso sin
+  internet ya está desde la 1.1.3). Pausar y retroceder en canales DASH (`.mpd`, Shaka): no (solo HLS por el servicio y simulados).
 
 ### Catálogo, ficha y búsqueda (1.2.0, 08-12)
 
@@ -131,12 +131,10 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
   sola vez, aviso «Mostrando resultados para…» si la API corrigió lo escrito.
 
 **Diferencias con Android que quedan:**
-- **Reproducir** películas y series llega en la 3.ª etapa (hoy avisa «próxima versión»); por eso «Continuar viendo»
-  queda vacío en la LG por ahora.
 - La búsqueda pregunta solo a la API (Android además les pregunta a GnulaHD y NetMirror desde el equipo); sin las filas
   «Películas/Series nuevas» de GnulaHD (`Novedades.kt`).
 - El fondo de la ficha usa el elegido por la API (`backPick`), si no el de Cinemeta: la LG no analiza imágenes (`BackPick.kt`).
-- «Voz»: usar el botón del micrófono del control de LG (escribe en el campo). Configuración: pendiente.
+- «Voz»: usar el botón del micrófono del control de LG (escribe en el campo).
 
 ### Películas y series (1.3.0, 08-12)
 
@@ -166,11 +164,32 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 - **Nuve+ no** (REGLA 4: cuidar la cuenta; además su acceso gratuito está en pausa desde el 02-12). Tampoco torrents
   (LaMovie, Peerflix), Mi fuente en **Telegram** (TDLib) ni la ventana escondida de Filemoon (si el camino rápido no
   sirve, se pasa a la siguiente fuente).
-- **Subtítulos**: el panel solo ofrece «Desactivados». Sin «Omitir intro», sin preparar el video al abrir la ficha
-  (`Prep`), sin comienzo guardado ni adelanto al disco (`VideoStart`, `ReadAhead`), sin descargas ni «Fuente» de modo prueba.
+- Sin «Omitir intro», sin comienzo guardado ni adelanto al disco (`VideoStart`, `ReadAhead`), sin descargas ni
+  «Fuente» de modo prueba. Subtítulos que vienen DENTRO del archivo (MKV/MP4 de Mi fuente): no (solo los de la lista
+  HLS y los del play).
 - Sin el servicio (fuera de la TV) solo se ven los enlaces directos https sin cabeceras.
 - Vidara ata el enlace a la IP que lo pidió: desde la sesión (varias IP de salida) su lista da 404; en una casa (una
   sola IP) es como en Android. **Sin probar en una LG de verdad.**
+
+### Subtítulos y arranque más rápido (1.5.0, 08-12, pedido del usuario: «sigue» tras la lista de lo que falta)
+
+- **Subtítulos** (`js/subs.js`, como `PlayerActivity` 1.9.231): el servicio quita los subtítulos de la lista que recibe
+  el reproductor de la TV (con ellos algunas no parten), así que la app los lee aparte y los dibuja ella encima del
+  video (`#vSubs`). Pistas: las de la lista principal HLS (`TYPE=SUBTITLES`, sin las «forzadas») y las que trae el play
+  (`subtitles`, VTT o SRT). Se bajan una vez al elegirlas (los trozos VTT de a 4) y se dibujan cada 0,1 s. Empiezan
+  **desactivados**; lo elegido a mano se recuerda con las claves de Android (`subs`, `subsLang`, `subsName`) y en una
+  serie solo para esa serie (`trackshow:<id>.…`). Panel «Audio y subtítulos» con todas las pistas (Español
+  (Latinoamérica), Español (España), Inglés…); la tecla de subtítulos del control (460) los pone o quita (recordados o
+  en español). Estilo por defecto de Android: letra blanca sobre negro, 5,33 % del alto; suben con los controles a la
+  vista. Sin probar con NetMirror de verdad: si su lista trae `X-TIMESTAMP-MAP` corrido, podrían salir desfasados.
+- **Arranque más rápido** (`js/prep.js`, como `Prep.kt`): 1) al abrir la ficha se pide de fondo el play del botón
+  principal y se sacan todas sus opciones a la vez, y de la mejor se lee la lista principal: al tocar Reproducir se
+  parte con eso (10 min; si se toca mientras se prepara, se espera esa misma respuesta); 2) el último enlace que se vio
+  bien se guarda 3 h por título/episodio (`lastgood`) y salir y volver a entrar parte al instante (una lista HLS se
+  comprueba con 1 pedido); si falla, se olvida y se pregunta a la API; REGLA 5: en un título de Mi fuente no se usa lo
+  guardado de otra fuente; 3) a 4 min del final se prepara el siguiente episodio. Consumo: 1 play por ficha abierta
+  (máx. 1 por título cada 10 min, el mismo que se haría al tocar Reproducir), 0 al volver a ver algo en 3 h.
+- De paso: al cerrar un panel (audio, velocidad) los controles no volvían a aparecer; arreglado.
 
 ### Configuración (1.4.0, 08-12)
 

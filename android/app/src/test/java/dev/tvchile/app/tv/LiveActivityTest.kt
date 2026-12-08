@@ -1102,6 +1102,57 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
+    // 1.9.404 (CAUSA de El Gourmet y los demás de GTD: en la TV nunca partían, en el celular sí): el servidor manda la
+    // lista a otra dirección (redirección) y los trozos van con dirección relativa. La TV armaba las direcciones de los
+    // trozos con la dirección PEDIDA (no la final), pedía trozos que no existen y reabría el canal cada ~1 s sin fin
+    @Test fun listaRedirigidaConTrozosRelativos() {
+        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+        val t0 = System.currentTimeMillis()
+        val malos = java.util.concurrent.atomic.AtomicInteger()
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val out = s.getOutputStream()
+                    val h = (((System.currentTimeMillis() - t0) / 2000).toInt() + 3).coerceAtMost(29)
+                    when {
+                        req.contains("/bpk-tv/canal/index.m3u8") && !req.contains("/edge/") -> {
+                            out.write("HTTP/1.1 302 Found\r\nLocation: /edge/ses1/bpk-tv/canal/index.m3u8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        }
+                        req.contains("/edge/ses1/") && req.contains(".m3u8") -> {
+                            val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
+                            for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
+                            val body = sb.toString().toByteArray()
+                            out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body)
+                        }
+                        req.contains("/edge/ses1/") -> {
+                            val body = segs[Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()]
+                            out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body)
+                        }
+                        else -> { malos.incrementAndGet(); out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()) }
+                    }
+                } } }
+            }
+        }
+        val ch = Api.Channel(28, "Redirigido", "Cable", "http://127.0.0.1:${srv.localPort}/bpk-tv/canal/index.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 28).putString("lastCh", Api.channelJson(ch)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        fun player(): androidx.media3.exoplayer.ExoPlayer? {
+            val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: return null
+            return m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m) as androidx.media3.exoplayer.ExoPlayer
+        }
+        for (i in 0 until 60) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100); if (player()?.isPlaying == true) break }
+        val calls = (LiveActivity::class.java.getDeclaredField("startCalls").apply { isAccessible = true }.get(act) as Collection<*>).joinToString(" | ")
+        org.junit.Assert.assertTrue("el canal no partió (trozos pedidos mal: ${malos.get()}; $calls)", player()?.isPlaying == true)
+        org.junit.Assert.assertEquals("pidió trozos con la dirección pedida en vez de la final", 0, malos.get())
+        c.pause().stop().destroy(); loop.idle(); srv.close()
+    }
+
     // 1.9.398 (reportes de la 1.9.397: Discovery Turbo y History 2 de GTD 20 s sin nada y CERO rescates, con el reloj del
     // vigilante recién reiniciado): aunque el arranque se vuelva a armar una y otra vez para el MISMO enlace, el canal
     // que no recibe video se rescata a los ~7 s de abierto

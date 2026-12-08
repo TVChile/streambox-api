@@ -255,8 +255,12 @@ object LiveRewind {
             System.arraycopy(m, pos, buffer, offset, n); pos += n
             return n
         }
-        override fun getUri(): Uri? = uri
-        override fun getResponseHeaders(): Map<String, List<String>> = emptyMap()
+        // 1.9.404 (CAUSA de los canales de GTD que nunca partían en la TV y sí en el celular): al partir la lista pasa
+        // directo (mem = null) y aquí se devolvía la dirección PEDIDA, no la final. Si el servidor manda la lista a otra
+        // dirección (redirección), el reproductor armaba las direcciones de los trozos con la pedida: pedía trozos que
+        // no existen, fallaba y la app reabría el canal una y otra vez. Ahora, la final (como el celular, sin ListSource)
+        override fun getUri(): Uri? = if (mem == null) (up.uri ?: uri) else uri
+        override fun getResponseHeaders(): Map<String, List<String>> = if (mem == null) up.responseHeaders else emptyMap()
         override fun close() { if (mem != null) { mem = null; return }; up.close() }
     }
 
