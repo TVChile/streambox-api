@@ -225,6 +225,7 @@ class PhoneLiveActivity : ComponentActivity() {
                         if (failover()) return
                         base?.let { dev.tvchile.app.tv.LiveFallback.forget(this@PhoneLiveActivity, it) }
                         findViewById<View>(R.id.videoLoading).visibility = View.GONE
+                        lastErr = error
                         showDown(playing)
                     }
                 })
@@ -323,7 +324,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 if (pl == null) {
                     if (failover()) return@launch
                     findViewById<View>(R.id.videoLoading).visibility = View.GONE
-                    showDown(playing ?: ch)
+                    downWhy = "no se pudo armar el canal simulado"; showDown(playing ?: ch)
                     return@launch
                 }
                 http?.setUserAgent(pl.ua ?: UA)?.setDefaultRequestProperties(pl.headers)
@@ -344,7 +345,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 if (u == null) {
                     if (failover()) return@launch // no se pudo sacar el enlace: se sigue con el respaldo
                     findViewById<View>(R.id.videoLoading).visibility = View.GONE
-                    showDown(playing ?: ch)
+                    downWhy = "no se pudo sacar el enlace"; showDown(playing ?: ch)
                     return@launch
                 }
                 val ua = if (Mega.isMega(ch.url)) Mega.UA else LiveResolve.UA
@@ -790,7 +791,34 @@ class PhoneLiveActivity : ComponentActivity() {
         // Al entrar o salir de pantalla completa con el aviso a la vista, se vuelve a medir
         if (bt - t != ob - ot && bt - t != downSized && findViewById<View>(R.id.downCard).visibility == View.VISIBLE) video.post { showDown(downCh, downOff) }
     }
+    // Reporte «caido» también desde el celular (08-12, el usuario: «no llegan los reportes de señal caída»; antes solo
+    // lo mandaba la TV): por qué se marcó el canal como caído. Una vez por aviso (no al volver a medirlo al girar).
+    private var lastErr: PlaybackException? = null
+    private var downWhy = ""
+    private fun reportDown(c: Api.Channel) {
+        val ev = org.json.JSONObject().put("canal", c.name.take(60)).put("por", downWhy.ifEmpty { "error" })
+            .put("enlace", alt).put("enlaces", c.variants().size).put("ui", "celular")
+        cur?.url?.let { u -> ev.put("host", runCatching { android.net.Uri.parse(u).host }.getOrNull() ?: u.take(40)) }
+        lastErr?.let { e ->
+            ev.put("error", e.errorCodeName)
+            var t: Throwable? = e; var n = 0
+            while (t != null && n++ < 8) {
+                if (t is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) { ev.put("http", t.responseCode); ev.put("url", t.dataSpec.uri.toString().substringBefore('?').takeLast(80)); break }
+                t = t.cause
+            }
+            if (!ev.has("http")) {
+                val root = generateSequence(e as Throwable) { it.cause }.last()
+                ev.put("causa", root.javaClass.simpleName)
+                root.message?.let { ev.put("causaMsg", it.take(160)) }
+            }
+        }
+        player?.let { pl -> ev.put("estado", pl.playbackState).put("cargadoMs", pl.totalBufferedDuration) }
+        dev.tvchile.app.TimingReport.add(this, "caido", ev)
+        downWhy = ""; lastErr = null
+    }
+
     private fun showDown(ch: Api.Channel?, offline: Boolean = false) {
+        if (!offline && ch != null && !(downCh === ch && !downOff && findViewById<View>(R.id.downCard).visibility == View.VISIBLE)) reportDown(ch)
         downCh = ch; downOff = offline
         video.removeOnLayoutChangeListener(downResize); video.addOnLayoutChangeListener(downResize)
         findViewById<View>(R.id.videoLoading).visibility = View.GONE
@@ -803,13 +831,9 @@ class PhoneLiveActivity : ComponentActivity() {
         val logo = findViewById<ImageView>(R.id.downLogo); val name = findViewById<TextView>(R.id.downName)
         if (c.whiteLogo != null) { logo.visibility = View.VISIBLE; name.visibility = View.GONE; dev.tvchile.app.tv.WhiteLogos.show(logo, c) }
         else { dev.tvchile.app.tv.WhiteLogos.clear(logo); logo.visibility = View.GONE; name.text = c.name; name.visibility = View.VISIBLE }
-        val clock = !offline && dev.tvchile.app.ExtraTrust.clockWrong // 1.9.408: hora del equipo corrida
-        findViewById<TextView>(R.id.downTitle).text = when { offline -> "Sin conexión a internet"; clock -> "La fecha y hora del equipo están mal"; else -> "Señal temporalmente caída" }
-        findViewById<TextView>(R.id.downText).text = when {
-            offline -> "${c.name} vuelve solo apenas regrese la conexión."
-            clock -> "Así los canales no pueden abrir.\nCorrígela en la configuración del equipo (Fecha y hora)."
-            else -> "${c.name} no está funcionando en este momento.\nPrueba con otro canal o vuelve más tarde."
-        }
+        findViewById<TextView>(R.id.downTitle).text = if (offline) "Sin conexión a internet" else "Señal temporalmente caída"
+        findViewById<TextView>(R.id.downText).text = if (offline) "${c.name} vuelve solo apenas regrese la conexión."
+            else "${c.name} no está funcionando en este momento.\nPrueba con otro canal o vuelve más tarde."
         // Más grande en pantalla completa: escala según el alto del video (vista chica = 220 dp)
         val d = resources.displayMetrics.density
         downSized = video.height

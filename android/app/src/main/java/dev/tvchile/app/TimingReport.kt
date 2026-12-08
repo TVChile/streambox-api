@@ -40,7 +40,9 @@ object TimingReport {
         if (!ev.has("cert")) ExtraTrust.note().takeIf { it.isNotEmpty() }?.let { ev.put("cert", it.take(300)) }
         queue.add(ev)
         while (queue.size > MAX_QUEUE) queue.removeAt(0)
-        if (queue.size >= BATCH || System.currentTimeMillis() - lastSent >= MIN_GAP_MS) flush(ctx)
+        // Canal caído (08-12, el usuario: «creo que no llegan los reportes de señal caída»): sale al momento, sin esperar
+        // los 3 min (si la app se cerraba antes, se perdía). Es raro: ~1 petición por aviso.
+        if (kind == "caido" || queue.size >= BATCH || System.currentTimeMillis() - lastSent >= MIN_GAP_MS) flush(ctx)
     }
 
     /** Lo que quedó juntado se manda ya (al salir del reproductor o dejar la app). */
