@@ -25,12 +25,19 @@ class LiveErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val e = info.exception
         if (failFast && e is HttpDataSource.InvalidResponseCodeException && e.responseCode in setOf(401, 403, 410)) return C.TIME_UNSET
-        if (startup && definitive(e)) return C.TIME_UNSET
+        if (startup && definitive(e)) {
+            // 08-12 (el usuario: «marca canales temporalmente caídos, pero al cambiar y volver funcionan»): un TROZO de
+            // video con 404/403 al partir casi siempre es pasajero (la lista anuncia un trozo que el servidor cercano
+            // todavía no tiene): se reintenta cada 0,5 s. La lista principal con 4xx o un servidor que no existe siguen
+            // sin reintento aquí (la pantalla lo reabre una vez antes de avisar)
+            if (info.mediaLoadData.dataType == C.DATA_TYPE_MEDIA && e !is java.net.UnknownHostException) return 500L
+            return C.TIME_UNSET
+        }
         return super.getRetryDelayMsFor(info)
     }
 
     override fun getMinimumLoadableRetryCount(dataType: Int): Int =
-        if (startup) 1 else super.getMinimumLoadableRetryCount(dataType)
+        if (startup) (if (dataType == C.DATA_TYPE_MEDIA) 3 else 1) else super.getMinimumLoadableRetryCount(dataType)
 
     companion object {
         // Errores que no se arreglan reintentando al momento: el servidor dice que no (4xx) o no existe

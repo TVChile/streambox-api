@@ -37,6 +37,10 @@ object LiveMonitor {
     // su duración, y deco (decodificador de video encendido) y cuánto tardó en encenderse. Solo el primero de cada uno
     private val phases = java.util.concurrent.ConcurrentHashMap<String, Long>()
     @Volatile var lastPhases: Map<String, Long> = emptyMap(); private set
+    /** Cómo partió el canal que se está abriendo (reserva, precarga liviana, sin precarga). */
+    fun currentKind(): String = startKind
+    /** Los pasos del arranque que va (aunque no haya llegado la primera imagen), para el reporte de canal caído. */
+    fun lastPhasesNow(): Map<String, Long> = HashMap(phases).also { m -> if (startAt > 0) m["esperaMs"] = SystemClock.elapsedRealtime() - startAt }
     /** Suma 1 a un contador del arranque (p. ej. `reconecto`, 08-12). */
     fun bump(name: String) { if (startAt > 0) phases.merge(name, 1L) { x, y -> x + y } }
     fun mark(name: String, value: Long? = null) {
