@@ -93,7 +93,7 @@ async function artOne(c, it) {
   const title = String(it.title || '').slice(0, 120).trim();
   const desc = String(it.desc || '').slice(0, 600);
   if (!title) return null;
-  const key = `epgart2:${norm(title)}:${norm(desc).slice(0, 60)}`;
+  const key = `epgart3:${norm(title)}:${norm(desc).slice(0, 60)}`;
   const hit = await c.cache.get(key).catch(() => null);
   if (hit) return hit.value;
   const n0 = norm(title); const h0 = norm(title.split(/[:：]| - /)[0]);
@@ -110,13 +110,24 @@ async function artOne(c, it) {
     return best;
   };
   const q = { language: c.cfg.tmdbLang, include_adult: 'false' };
-  let best = pick((await tmdbGet(c, '/search/movie', { ...q, query: title }))?.results || []);
-  if (!best && h0 !== n0 && h0.length >= 6) best = pick((await tmdbGet(c, '/search/movie', { ...q, query: title.split(/[:：]| - /)[0].trim() }))?.results || []);
+  // Si TMDB no responde (o frena), no se guarda nada y se devuelve false: la guía vuelve a preguntar en la vuelta siguiente
+  const r1 = await tmdbGet(c, '/search/movie', { ...q, query: title });
+  if (!r1) return false;
+  let best = pick(r1.results || []);
+  if (!best && h0 !== n0 && h0.length >= 6) {
+    const r2 = await tmdbGet(c, '/search/movie', { ...q, query: title.split(/[:：]| - /)[0].trim() });
+    if (!r2) return false;
+    best = pick(r2.results || []);
+  }
   const out = best ? `https://image.tmdb.org/t/p/w780${best.backdrop_path}` : null;
   c.ctx.waitUntil(c.cache.set(key, out, out ? OK_MS : 7 * 24 * 3600 * 1000).catch(() => {}));
   return out;
 }
 export async function epgArt(c, items) {
   const list = (Array.isArray(items) ? items : []).slice(0, ART_MAX);
-  return { results: await Promise.all(list.map((it) => artOne(c, it).catch(() => null))) };
+  // De a 4 a la vez (TMDB frena si se le piden muchas búsquedas juntas)
+  const results = new Array(list.length).fill(false);
+  let i = 0;
+  await Promise.all([0, 1, 2, 3].map(async () => { while (i < list.length) { const j = i++; results[j] = await artOne(c, list[j]).catch(() => false); } }));
+  return { results };
 }

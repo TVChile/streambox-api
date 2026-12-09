@@ -2,7 +2,7 @@
 // películas salía con la imagen genérica del canal). Solo en los canales marcados con "movieArt": true en
 // channels.json (canales de películas: el nombre del programa es el de una película). A cada programa sin imagen se
 // le busca la foto en TMDB por la API (/v1/epgart: nombre + sinopsis, acepta solo si calza de verdad). Lo averiguado
-// se guarda en /epg/movieart-state.json (se publica con la web y se relee en la vuelta siguiente): cada título se
+// se guarda en /epg/movieart2-state.json (se publica con la web y se relee en la vuelta siguiente): cada título se
 // pregunta UNA vez (los no encontrados, de nuevo a los 7 días). Las fotos pasan después por mirror.js (copia en Pages).
 // Consumo (REGLA 1): corre en GitHub; por vuelta, 1 petición a la API por cada 12 títulos NUEVOS (casi siempre 0);
 // en la API 1–2 subpeticiones a TMDB por título nuevo. La app: 0.
@@ -10,7 +10,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-const STATE = 'movieart-state.json';
+const STATE = 'movieart2-state.json'; // 2: la 1.ª vuelta anotó como «no está» lo que TMDB no alcanzó a responder
 const WEB_URL = process.env.WEB_URL || 'https://tvchile.pages.dev';
 const MISS_MS = 7 * 24 * 3600 * 1000;
 const MAX_NEW = 96;
@@ -62,7 +62,7 @@ export async function fillMovieArt(chans, outDir) {
           });
           if (!r.ok) { console.error(`[epg] fotos de películas: HTTP ${r.status}`); break; }
           const res = (await r.json()).results || [];
-          part.forEach(([k], j) => { state[k] = { u: res[j] || null, at: now }; });
+          part.forEach(([k], j) => { if (res[j] !== false && res[j] !== undefined) state[k] = { u: res[j] || null, at: now }; });
         } catch (e) { console.error(`[epg] fotos de películas: ${e.message}`); break; }
       }
     }
