@@ -11,6 +11,39 @@
 // 1 escritura en lote (live_images + image_ver); cada equipo la baja una vez (GET /v1/live/img/:id?v=…, 1 lectura,
 // guardada en caché un año: la versión cambia al subir otra) y el Worker la guarda en memoria.
 import { etagOf } from './cache.js';
+import epgCfg from '../../epg/channels.json';
+
+// Guía de un canal sin tvg-id (09-12, el usuario: «eso no debería pasar», tras quedar Mega 2 sin guía al cambiarle el
+// enlace principal): la app empareja la guía por tvg-id o por un trozo de la dirección PRINCIPAL, así que al cambiar el
+// enlace un canal podía quedar sin guía. Si el canal no tiene tvg-id, la API lo deduce, en este orden: su dirección
+// principal (trozos de epg/channels.json → match), el tvg-id de un respaldo, la dirección de un respaldo y su nombre
+// («Mega 2» = «mega2»). Vale para todas las apps ya instaladas (TV, celular, LG). Consumo: 0 lecturas ni
+// subpeticiones; se calcula una vez por cada lectura de D1 (la lista ya armada queda en memoria).
+const EPG_MATCH = Object.entries(epgCfg.match || {}).map(([id, m]) => ({
+  tvg: (m.tvgId && m.tvgId[0]) || id,
+  urlHas: m.urlHas || [],
+  names: new Set([id, ...(m.tvgId || [])].map(normName)),
+}));
+function normName(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+function byUrl(u) {
+  if (!u) return null;
+  const e = EPG_MATCH.find((m) => m.urlHas.some((h) => h && u.includes(h)));
+  return e ? e.tvg : null;
+}
+function guessTvg(r) {
+  if (r.tvg_id) return r.tvg_id;
+  const main = byUrl(r.url);
+  if (main) return main;
+  const backups = r.backups ? (safeJson(r.backups) || []) : [];
+  const bt = backups.find((b) => b && b.tvgId);
+  if (bt) return bt.tvgId;
+  for (const b of backups) { const t = byUrl(b && b.url); if (t) return t; }
+  const n = normName(r.name);
+  const e = n && EPG_MATCH.find((m) => m.names.has(n));
+  return e ? e.tvg : null;
+}
 
 const MEMO_MS = 60 * 1000;
 let memo = { at: 0, rows: null };
@@ -45,13 +78,13 @@ export async function liveList(c, origin = '') {
   for (const r of rows) {
     const cat = r.category || 'General';
     if (!byCat.has(cat)) { byCat.set(cat, []); cats.push(cat); }
-    byCat.get(cat).push({ id: r.id, name: r.name, category: cat, url: r.url, logo: logoUrl(c, r, origin), tvgId: r.tvg_id || null });
+    byCat.get(cat).push({ id: r.id, name: r.name, category: cat, url: r.url, logo: logoUrl(c, r, origin), tvgId: guessTvg(r) });
   }
   return {
     categories: cats,
     channels: rows.map((r) => ({
       id: r.id, name: r.name, category: r.category || 'General', url: r.url,
-      logo: logoUrl(c, r, origin), tvgId: r.tvg_id || null, image: imagePath(r), description: r.description || null,
+      logo: logoUrl(c, r, origin), tvgId: guessTvg(r), image: imagePath(r), description: r.description || null,
       // Logo blanco (PNG con transparencia, subido en /tv): va arriba de la guía, al lado de "ESTÁS VIENDO"
       ...(r.wlogo_ver ? { whiteLogo: wlogoPath(r) } : {}),
       // El mismo logo blanco en vector (07-12): la app nueva lo dibuja al tamaño exacto (nítido en la pantalla de carga)
