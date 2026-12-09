@@ -93,7 +93,6 @@ async function artOne(c, it) {
   const title = String(it.title || '').slice(0, 120).trim();
   const desc = String(it.desc || '').slice(0, 600);
   if (!title) return null;
-  if (it.debug) { const r = (await tmdbGet(c, '/search/movie', { language: c.cfg.tmdbLang, include_adult: 'false', query: title }))?.results || []; return r.slice(0, 5).map((x) => ({ t: x.title, o: x.original_title, y: x.release_date, b: !!x.backdrop_path, ov: overlap(desc, x.overview), txt: (x.overview || '').slice(0, 120) })); }
   const key = `epgart2:${norm(title)}:${norm(desc).slice(0, 60)}`;
   const hit = await c.cache.get(key).catch(() => null);
   if (hit) return hit.value;
