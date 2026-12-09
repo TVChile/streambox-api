@@ -1,4 +1,5 @@
 import { getConfig } from './config.js';
+import { epgmanAdmin, epgmanList, epgmanFile, epgmanImage } from './epgman.js';
 import { translateStatus } from './translate.js';
 import { createCache, etagOf, sameEtag } from './cache.js';
 import { getPools } from './accounts.js';
@@ -213,6 +214,9 @@ async function route(req, c) {
   // Siembra del token admin para drmcheck (requiere API_KEY; una sola vez)
   if (path === '/v1/internal/admin-token') return adminToken(c, req);
 
+  // Fotos de la programación propia (epgman.js): públicas, llevan versión
+  if ((m = /^\/v1\/epgman\/img\/(\d+)$/.exec(path))) return epgmanImage(c, Number(m[1]), Number(q.get('v')) || 0);
+
   // Clave opcional: cabecera X-Api-Key o ?key=
   if (c.cfg.apiKey && req.headers.get('x-api-key') !== c.cfg.apiKey && q.get('key') !== c.cfg.apiKey) {
     return fail(401, 'unauthorized', 'API key inválida');
@@ -317,6 +321,19 @@ async function route(req, c) {
     }
     const { text, etag } = await triviaText(c);
     return tagged(req, text, 300, etag);
+  }
+  // Programación propia (epgman.js, 09-12): se edita en /epg; Pages la entrega a la app en /epg/m/<id>.json
+  if (path === '/v1/epgman') {
+    if (req.method === 'POST') {
+      const r = await epgmanAdmin(c, await req.json().catch(() => null));
+      return json(r.body, r.status);
+    }
+    return json(await epgmanList(c, q.get('full') === '1'));
+  }
+  if ((m = /^\/v1\/epgman\/([a-z0-9-]+)\.json$/.exec(path))) {
+    const f = await epgmanFile(c, m[1]);
+    if (!f) return fail(404, 'not_found', 'No existe esa guía');
+    return tagged(req, f.text, 60, f.etag);
   }
   // En vivo (livetv.js): la página /tv agrega canales m3u8; /v1/live los lista para la app. No son IPTV (REGLA 3)
   if (path === '/v1/tv') {

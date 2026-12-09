@@ -24,9 +24,12 @@ export async function onRequestGet({ request, env }) {
     const base = /API_BASE\s*=\s*"([^"]+)"/.exec(cfg)?.[1];
     const key = /API_KEY\s*=\s*"([^"]*)"/.exec(cfg)?.[1] || '';
     if (!base) throw new Error('sin API_BASE');
-    const liveRes = await fetch(`${base.replace(/\/$/, '')}/v1/live${key ? `?key=${encodeURIComponent(key)}` : ''}`);
+    const api = (p) => fetch(`${base.replace(/\/$/, '')}${p}${key ? `?key=${encodeURIComponent(key)}` : ''}`);
+    // Programación propia (09-12, editada en /epg): va PRIMERO (la app usa la primera guía que empareja)
+    const [liveRes, manRes] = await Promise.all([api('/v1/live'), api('/v1/epgman').catch(() => null)]);
     if (!liveRes.ok) throw new Error(`/v1/live ${liveRes.status}`);
     const live = (await liveRes.json()).channels || [];
+    const manual = manRes && manRes.ok ? ((await manRes.json()).channels || []) : [];
     const chans = all.channels || [];
     const used = new Set();
     // El canal y sus enlaces de respaldo (cada respaldo puede tener su propia guía: tvgId del respaldo, 09-11)
@@ -35,7 +38,13 @@ export async function onRequestGet({ request, env }) {
       const g = chans.find((c) => (tvg && (c.tvgId || []).some((t) => String(t).toLowerCase() === tvg)) || (c.urlHas || []).some((u) => String(l.url || '').includes(u)));
       if (g) used.add(g.id);
     }
-    const channels = chans.filter((c) => c.inApp || used.has(c.id)).map(({ inApp, ...c }) => c);
+    const own = manual.map((m) => {
+      const l = live.find((x) => x.id === m.liveId);
+      const tvg = [m.id, ...(l && l.tvgId ? [String(l.tvgId).toLowerCase()] : [])];
+      return { id: m.id, name: m.name, source: 'manual', sources: ['manual'], tz: 'America/Santiago', url: `m/${m.id}.json`, tvgId: [...new Set(tvg)], urlHas: l && l.url ? [l.url] : [] };
+    });
+    const ownIds = new Set(own.map((c) => c.id));
+    const channels = [...own, ...chans.filter((c) => !ownIds.has(c.id) && (c.inApp || used.has(c.id))).map(({ inApp, ...c }) => c)];
     memo = { at: Date.now(), body: JSON.stringify({ updated: all.updated, sources: all.sources, live: true, channels }) };
     return reply(memo.body);
   } catch {
