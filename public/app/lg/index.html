@@ -23,6 +23,14 @@
   <p class="muted" id="ver"></p>
   </section>
 
+  <section class="card" id="upd">
+  <h2>Actualizar las TV</h2>
+  <p>Cada versión nueva espera tu aprobación. Al aprobarla, cada TV la baja sola y muestra un aviso grande: «Hay una versión nueva · Actualizar ahora». Si se juntan <b>3 versiones seguidas sin aprobar</b>, la más nueva se manda sola igual.</p>
+  <p id="updNow" class="muted">Cargando…</p>
+  <div id="updList"></div>
+  <p class="muted">Funciona en las TV que ya tienen la versión 1.9.0 o más nueva (la 1.9.0 se instala a mano una vez).</p>
+  </section>
+
   <section class="card">
   <h2>Cómo instalarla</h2>
   <p>LG no deja instalar archivos .ipk sueltos como Android. Hay dos formas:</p>
@@ -37,6 +45,33 @@
 fetch('version.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (v) {
   document.getElementById('ver').textContent = 'Versión ' + v.version + ' · ' + Math.round(v.size / 1024) + ' KB';
 }).catch(function () {});
+</script>
+<script type="module">
+import { API_BASE, API_KEY } from '../config.js';
+const KEY = API_KEY || new URLSearchParams(location.search).get('key') || '';
+const api = (q, body) => fetch(`${API_BASE}/v1/lgupdate?full=1${KEY ? `&key=${encodeURIComponent(KEY)}` : ''}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}).then((r) => r.json());
+const fecha = (t) => t ? new Date(t).toLocaleString('es-CL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+function pinta(d) {
+  const now = document.getElementById('updNow'), list = document.getElementById('updList');
+  if (!d || !d.builds) { now.textContent = 'No se pudo leer el estado. Recarga la página.'; return; }
+  const off = d.offer ? d.offer.version : '—';
+  now.innerHTML = d.auto
+    ? `Las TV reciben la <b>${off}</b>: se mandó sola porque había ${d.pending.length} versiones sin aprobar.`
+    : `Las TV reciben la <b>${off}</b>` + (d.approvedAt ? ` (aprobada el ${fecha(d.approvedAt)}).` : '.');
+  list.innerHTML = '';
+  if (!d.pending.length) { list.innerHTML = '<p class="muted">No hay versiones nuevas esperando.</p>'; return; }
+  d.pending.slice().reverse().forEach((b) => {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:8px 0';
+    row.innerHTML = `<span><b>Versión ${b.version}</b> <span class="muted">${fecha(b.at)} · esperando aprobación</span></span>`;
+    const btn = document.createElement('button'); btn.textContent = 'Aprobar';
+    btn.onclick = async () => { btn.disabled = true; btn.textContent = 'Aprobando…'; pinta(await api(null, { action: 'approve', version: b.version }).catch(() => null)); };
+    row.appendChild(btn); list.appendChild(row);
+  });
+  const left = d.autoAfter - d.pending.length;
+  if (left > 0) list.insertAdjacentHTML('beforeend', `<p class="muted">Si no apruebas, con ${left} versión${left === 1 ? '' : 'es'} más se manda sola la más nueva.</p>`);
+}
+api().then(pinta).catch(() => pinta(null));
 </script>
 </body>
 </html>
