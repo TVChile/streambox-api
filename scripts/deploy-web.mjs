@@ -10,6 +10,7 @@ import { buildSkipIndex } from './skip-index.mjs';
 import { buildVercineIndex } from './vercine-index.mjs';
 import { buildLatanimeIndex } from './latanime-index.mjs';
 import { buildAnimeSitesIndex, SITES as ANIME_SITES } from './anime-sitios-index.mjs';
+import { buildDisneyIndex } from './disney-index.mjs';
 
 // Regenera la guía de TV (EPG) en public/app/epg/ antes de copiar la web, para que cada publicación
 // lleve la guía fresca. Si la fuente no responde, build.js no lanza error y se mantiene lo que había.
@@ -106,9 +107,13 @@ await buildSkipIndex('.anime-copias/skip', '.web-dist').catch((err) => console.w
 const vercineOn = !/^VERCINE_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('vercine');
 if (vercineOn) await buildVercineIndex('.vercine-copias').catch((err) => console.warn('[vercine] índice no actualizado:', err.message));
 if (vercineOn && existsSync('.vercine-copias/vercine')) cpSync('.vercine-copias/vercine', '.web-dist/vercine', { recursive: true });
+// Índice IMDb → fondo, logo y descripción de Disney+ (scripts/disney-index.mjs, 09-12): lo lee la API (disney.js). Lo
+// leído se guarda en .disney-copias (parte de scripts/disney-datos); si falla, se publica lo de la vuelta anterior
+await buildDisneyIndex('.disney-copias/out', '.disney-copias').catch((err) => console.warn('[disney] índice no actualizado:', err.message));
+if (existsSync('.disney-copias/out/disney')) cpSync('.disney-copias/out/disney', '.web-dist/disney', { recursive: true });
 // Caché larga para los archivos del motor con versión en el nombre (cambian de nombre si cambian)
 // La guía (EPG) se refresca al publicar: caché corta (1 h) y CORS abierto para que la app/web la lean.
-writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/subir/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n/lg/*.ipk\n  Cache-Control: no-cache\n  Content-Type: application/octet-stream\n  Content-Disposition: attachment; filename="tvchile.ipk"\n/lg/version.json\n  Cache-Control: no-cache\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n/home/*\n  Cache-Control: public, max-age=3600\n/home/p/*.webp\n  Cache-Control: public, max-age=604800\n/anime/*\n  Cache-Control: public, max-age=3600\n/latanime/*\n  Cache-Control: public, max-age=3600\n/animeneon/*\n  Cache-Control: public, max-age=3600\n/jkanime/*\n  Cache-Control: public, max-age=3600\n/monoschinos/*\n  Cache-Control: public, max-age=3600\n/skip/*\n  Cache-Control: public, max-age=3600\n/vercine/*\n  Cache-Control: public, max-age=3600\n');
+writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/subir/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n/lg/*.ipk\n  Cache-Control: no-cache\n  Content-Type: application/octet-stream\n  Content-Disposition: attachment; filename="tvchile.ipk"\n/lg/version.json\n  Cache-Control: no-cache\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n/home/*\n  Cache-Control: public, max-age=3600\n/home/p/*.webp\n  Cache-Control: public, max-age=604800\n/anime/*\n  Cache-Control: public, max-age=3600\n/latanime/*\n  Cache-Control: public, max-age=3600\n/animeneon/*\n  Cache-Control: public, max-age=3600\n/jkanime/*\n  Cache-Control: public, max-age=3600\n/monoschinos/*\n  Cache-Control: public, max-age=3600\n/skip/*\n  Cache-Control: public, max-age=3600\n/vercine/*\n  Cache-Control: public, max-age=3600\n/disney/*\n  Cache-Control: public, max-age=3600\n');
 
 // APK de más de 25 MB (01-12, 1.9.311 con Telegram: 37 MB): Pages no acepta archivos tan grandes (el repositorio es
 // privado: tampoco sirve desde GitHub). Se parte en trozos de 20 MB (/apk/app.apk.0, .1…) con su lista

@@ -7,6 +7,7 @@
 // entregan con versión (?v=) y caché de un año: cada equipo las baja una vez.
 
 import { getDetails, tmdbGet, tmdbPng } from './catalog.js';
+import { withDisney } from './disney.js';
 
 const TTL_MS = 5 * 60 * 1000;
 const KINDS = ['poster', 'background', 'logo'];
@@ -120,6 +121,8 @@ export async function withEdit(c, d) {
   if (d.trPending || d.trTitle) { d = { ...d }; delete d.trPending; delete d.trTitle; }
   // 07-12: logo de TMDB guardado como SVG → el mismo como PNG (también en las fichas por adelantado, /v1/details)
   if (d.logo && tmdbPng(d.logo) !== d.logo) d = { ...d, logo: tmdbPng(d.logo) };
+  // 09-12: fondo, logo y descripción de Disney+ si el título está ahí (disney.js); lo cambiado a mano manda igual
+  d = await withDisney(c, d);
   const e = await editOf(c, d.type, d.id);
   if (!e) return d;
   const out = { ...d, edited: true };
