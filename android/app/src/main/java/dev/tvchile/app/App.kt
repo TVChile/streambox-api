@@ -38,6 +38,7 @@ class App : Application() {
         Codecs.warm() // 1.9.287: decodificadores del equipo leídos de fondo (antes al tocar Reproducir)
         TextSize.install(this) // 1.9.231: tamaño de letra de toda la app
         installDex()
+        MemWatch.install(this) // 09-12: vigila la memoria, suelta lo que se pueda y avisa si se acerca al límite
         CrashLog.install(this) // 1.9.229: si la app se cierra por un error, la causa llega al registro al volver a abrirla
         StartupReport.appStep("codecs-letra-cierres")
         Thread({ forgetAv1Failures() }, "av1-olvido").apply { priority = Thread.MIN_PRIORITY }.start() // 22-11: de fondo (leía el disco)
@@ -131,12 +132,13 @@ class App : Application() {
             override fun onActivityResumed(a: android.app.Activity) { resumed = java.lang.ref.WeakReference(a); Device.enforce(a) }
             override fun onActivityPaused(a: android.app.Activity) { if (resumed?.get() === a) resumed = null }
             override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
-            override fun onActivityStarted(a: android.app.Activity) { started++ }
+            override fun onActivityStarted(a: android.app.Activity) { started++; MemWatch.started() }
             // 04-12: al dejar la app (ninguna pantalla a la vista) se manda lo que quedó juntado del reporte de tiempos. Antes
             // solo salía cada 3 min o al salir del reproductor: lo anotado al abrir (canal, trabas) se perdía si se cerraba
             // antes. Como mucho 1 petición por salida, y solo si hay algo (flush no hace nada con la cola vacía)
             override fun onActivityStopped(a: android.app.Activity) {
                 started = (started - 1).coerceAtLeast(0)
+                MemWatch.stopped()
                 if (started == 0 && !a.isChangingConfigurations) runCatching { TimingReport.flush(this@App) }
             }
             override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}

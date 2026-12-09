@@ -17,8 +17,8 @@ android {
         applicationId = "tv.chile" // 1.9.168+: nombre interno nuevo (pedido del usuario 16-11; antes cl.tvchile desde la 1.9.29): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 458
-        versionName = "1.9.418"
+        versionCode = 459
+        versionName = "1.9.419"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         // Solo ARM (1.9.152): TV, cajas y celulares son ARM; las piezas x86 (emuladores de PC) solo agrandaban la APK
@@ -113,4 +113,6 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("robolectric.offline", "true"); systemProperty("robolectric.dependency.dir", it) }
     // Capturas de las pantallas del Catálogo (CapturasTest): -Pcapturas=<carpeta donde dejar los PNG>. Sin esto, no corre.
     (project.findProperty("capturas") as String?)?.let { systemProperty("capturas", it); systemProperty("robolectric.pixelCopyRenderMode", "hardware"); maxHeapSize = "3g" }
+    // Diagnóstico de memoria en una película larga (MemoriaLargaTest): -Pmemoria=<segundos reales>. Sin esto, no corre.
+    (project.findProperty("memoria") as String?)?.let { systemProperty("memoria", it) }
 }

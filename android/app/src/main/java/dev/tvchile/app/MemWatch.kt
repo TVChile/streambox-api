@@ -1,0 +1,123 @@
+package dev.tvchile.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Vigilante de la memoria de la app (09-12, el usuario: «estaba viendo Cómo entrenar a tu dragón (2010) y se cerró y me
+ * llevó a los canales, me pasó 2 veces»). La TV box ya se había cerrado el 08-12 tres veces por falta de memoria
+ * (OutOfMemoryError con 255 de 256 MB usados) tras 20–25 min viendo En vivo o una serie; 8 min antes Android ya había
+ * cerrado las pantallas de atrás (búsqueda, ficha, En vivo) para recuperar memoria: por eso al cerrarse se caía en los
+ * canales. Una película larga simulada en las pruebas (MemoriaLargaTest) no acumula memoria, así que la causa está en el
+ * equipo real y no se pudo ver desde aquí. Esto:
+ *  1) cada 20 s mira cuánta memoria usa la app (solo con alguna pantalla a la vista); 0 peticiones;
+ *  2) desde el 75 % suelta lo que se puede volver a armar sin cortar lo que se ve (imágenes en memoria, el canal de En
+ *     vivo que quedó detrás de la película: [relief]), como mucho 1 vez por minuto;
+ *  3) al pasar el 70 % y el 85 % (1 vez cada uno por proceso) manda un reporte «memoria» con qué hay ocupado (hilos por
+ *     nombre, imágenes de Glide, memoria nativa, la pantalla y cuánto lleva abierta), para encontrar la causa;
+ *  4) deja anotada la última medición en el equipo: si Android mata la app sin que alcance a avisar, el reporte de
+ *     cierre del arranque siguiente la lleva ([last]).
+ * Consumo: 0 Worker/D1 salvo ≤ 2 reportes por apertura, y solo si la memoria de verdad se acerca al límite.
+ */
+object MemWatch {
+    private const val EVERY_MS = 20_000L
+    private const val RELIEF_PCT = 75
+    private val REPORT_PCT = intArrayOf(70, 85)
+    private val ui = Handler(Looper.getMainLooper())
+    private var app: Context? = null
+    @Volatile private var visible = 0
+    private var reported = 0 // cuántos umbrales de REPORT_PCT ya se avisaron en este proceso
+    private var lastRelief = 0L
+    private var lastSavedPct = -100
+    private var lastSavedAt = 0L
+    private val born = SystemClock.elapsedRealtime()
+    /** Pantallas que pueden soltar algo cuando falta memoria (En vivo detrás de la película). */
+    private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+
+    fun install(ctx: Context) { app = ctx.applicationContext }
+    fun listen(f: () -> Unit) { listeners += f }
+    fun unlisten(f: () -> Unit) { listeners -= f }
+
+    /** Una pantalla quedó a la vista / dejó de estarlo (App). */
+    fun started() { if (visible++ == 0) { ui.removeCallbacks(tick); ui.postDelayed(tick, EVERY_MS) } }
+    fun stopped() { visible = (visible - 1).coerceAtLeast(0); if (visible == 0) ui.removeCallbacks(tick) }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            runCatching { check() }
+            if (visible > 0) ui.postDelayed(this, EVERY_MS)
+        }
+    }
+
+    fun usedPct(): Int {
+        val rt = Runtime.getRuntime()
+        return (((rt.totalMemory() - rt.freeMemory()) * 100) / rt.maxMemory()).toInt()
+    }
+
+    private fun check() {
+        val ctx = app ?: return
+        var pct = usedPct()
+        val now = SystemClock.elapsedRealtime()
+        if (pct >= RELIEF_PCT && now - lastRelief > 60_000L) {
+            lastRelief = now
+            val before = pct
+            relief(ctx)
+            pct = usedPct()
+            report(ctx, before, pct, forced = false)
+        }
+        if (reported < REPORT_PCT.size && pct >= REPORT_PCT[reported]) {
+            while (reported < REPORT_PCT.size && pct >= REPORT_PCT[reported]) reported++
+            report(ctx, pct, pct, forced = true)
+        }
+        // La última medición, en el equipo: si cambió 5 puntos o más, o cada 2 min
+        if (kotlin.math.abs(pct - lastSavedPct) >= 5 || now - lastSavedAt > 120_000L) {
+            lastSavedPct = pct; lastSavedAt = now
+            val rt = Runtime.getRuntime()
+            val line = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) +
+                " · $pct % (${(rt.totalMemory() - rt.freeMemory()) shr 20} de ${rt.maxMemory() shr 20} MB) · ${CrashLog.lastScreen()}"
+            ctx.getSharedPreferences("crashlog", Context.MODE_PRIVATE).edit().putString("mem", line).apply()
+        }
+    }
+
+    /** Lo último que se midió (para el reporte de un cierre). */
+    fun last(ctx: Context): String = ctx.getSharedPreferences("crashlog", Context.MODE_PRIVATE).getString("mem", "").orEmpty()
+
+    /** Suelta lo que se vuelve a armar solo, sin cortar lo que se ve. */
+    private fun relief(ctx: Context) {
+        runCatching { com.bumptech.glide.Glide.get(ctx).clearMemory() }
+        runCatching { dev.tvchile.app.tv.EpgArt.trim(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) }
+        runCatching { dev.tvchile.app.tv.WhiteLogos.trim() }
+        for (f in listeners) runCatching { f() }
+        Runtime.getRuntime().gc()
+    }
+
+    private fun report(ctx: Context, before: Int, after: Int, forced: Boolean) {
+        val rt = Runtime.getRuntime()
+        val ev = JSONObject()
+            .put("pct", before).put("trasSoltar", after).put("aviso", if (forced) "umbral" else "soltó")
+            .put("usadaMb", (rt.totalMemory() - rt.freeMemory()) shr 20).put("maxMb", rt.maxMemory() shr 20)
+            .put("nativaMb", android.os.Debug.getNativeHeapAllocatedSize() shr 20)
+            .put("abiertaMin", (SystemClock.elapsedRealtime() - born) / 60_000)
+            .put("pantalla", CrashLog.lastScreen())
+            .put("pantallas", JSONArray(CrashLog.screensNow().takeLast(6)))
+        runCatching {
+            val mc = com.bumptech.glide.Glide.get(ctx)
+            val f = mc.javaClass.getDeclaredField("memoryCache").apply { isAccessible = true }.get(mc)
+            (f as? com.bumptech.glide.load.engine.cache.MemoryCache)?.let { ev.put("glideMb", it.currentSize shr 20) }
+        }
+        // Hilos por nombre (sin números): un hilo que se repite muchas veces delata un trabajo que no termina
+        runCatching {
+            val all = Thread.getAllStackTraces().keys
+            ev.put("hilos", all.size)
+            val groups = all.groupingBy { it.name.replace(Regex("[0-9]+"), "#") }.eachCount()
+                .entries.sortedByDescending { it.value }.take(10).joinToString(", ") { "${it.key}×${it.value}" }
+            ev.put("hilosTop", groups)
+        }
+        TimingReport.add(ctx, "memoria", ev)
+        TimingReport.flush(ctx)
+    }
+}

@@ -33,7 +33,14 @@ object CrashLog {
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching {
-                val report = build(app, t, e)
+                // 09-12: sin memoria (OutOfMemoryError) armar el reporte entero puede fallar: primero se suelta lo que se
+                // pueda y, si igual falla, se guarda uno mínimo (así llega al volver a abrir la app)
+                if (e is OutOfMemoryError) runCatching { com.bumptech.glide.Glide.get(app).clearMemory() }
+                val report = runCatching { build(app, t, e) }.getOrElse {
+                    JSONObject().put("error", "[${t.name}] ${e.javaClass.name}: ${e.message}".take(400))
+                        .put("version", BuildConfig.VERSION_NAME).put("versionCode", BuildConfig.VERSION_CODE)
+                        .put("memoriaAntes", MemWatch.last(app)).toString()
+                }
                 val f = File(app.filesDir, FILE)
                 f.writeText(report)
                 // Se intenta mandar ya (la app igual se va a cerrar); como mucho 3 s
@@ -94,10 +101,15 @@ object CrashLog {
                 .put("equipo", "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
                 .put("memoria", "proceso: PSS ${x.pss shr 10} MB, RSS ${x.rss shr 10} MB")
                 .put("importancia", x.importance)
+                .put("memoriaAntes", MemWatch.last(app)) // 09-12: la última medición antes de que Android la cerrara
                 .apply { if (text != null) put("traza", text) }
             send(app, o.toString(), 8000)
         }
     }
+
+    /** La última pantalla anotada y las últimas pantallas (para el reporte de memoria, MemWatch) */
+    fun lastScreen(): String = synchronized(screens) { screens.lastOrNull().orEmpty() }
+    fun screensNow(): List<String> = synchronized(screens) { screens.toList() }
 
     private fun mark(what: String, a: Activity) = synchronized(screens) {
         val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
@@ -116,6 +128,7 @@ object CrashLog {
             .put("interfaz", ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).getString("uiMode", "") ?: "")
             .put("memoria", "usada ${(rt.totalMemory() - rt.freeMemory()) shr 20} MB de ${rt.maxMemory() shr 20} MB")
             .put("pantallas", JSONArray(synchronized(screens) { screens.toList() }))
+            .put("memoriaAntes", MemWatch.last(ctx)) // 09-12: la última medición del vigilante de memoria
             .put("traza", android.util.Log.getStackTraceString(e).take(20_000))
             .put("registro", logcat().takeLast(25_000))
         return o.toString()

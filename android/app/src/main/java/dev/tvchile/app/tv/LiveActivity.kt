@@ -154,6 +154,7 @@ class LiveActivity : FragmentActivity() {
         EpgArt.init(this) // imágenes del recuadro de arriba: las guardadas pasan a memoria desde ya
         LiveMaster.init(this) // 22-11: listas principales de Mega recordadas
         LiveHosts.init(this) // 1.9.401: servidores de una transmisión a la vez (GTD)
+        dev.tvchile.app.MemWatch.listen(memFree) // 09-12: si falta memoria con En vivo tapado (película encima), se suelta el canal
         // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_tv_live)
@@ -2733,6 +2734,9 @@ class LiveActivity : FragmentActivity() {
     }
     // 1.9.174 (menos RAM): pasado 1 min atrás, al volver el canal se recarga igual (onStart), así que se suelta ya el
     // video guardado y el decodificador (queda el reproductor vacío, listo para volver a cargar)
+    // 09-12: memoria cerca del límite (MemWatch) con En vivo tapado: se suelta ya el video del canal, el de repuesto y las
+    // pantallas de carga (al volver se recarga al vivo, como tras 1 min atrás). A la vista no se toca nada
+    private val memFree: () -> Unit = { ui.post { if (stoppedAt > 0) { bgRelease.run(); spare?.p?.release(); spare = null; dropPrev() } } }
     private val bgRelease = Runnable { if (stoppedAt > 0) { player?.stop(); loadBlur.evictAll(); loadSig = ""; WhiteLogos.trim() } }
 
     // Android pide memoria (1.9.152): se suelta lo que se puede rearmar sin cortar lo que suena ni la reserva
@@ -2748,6 +2752,7 @@ class LiveActivity : FragmentActivity() {
     }
     override fun onDestroy() {
         super.onDestroy()
+        dev.tvchile.app.MemWatch.unlisten(memFree)
         stopDownSound()
         loadPulse?.cancel()
         ui.removeCallbacksAndMessages(null)
