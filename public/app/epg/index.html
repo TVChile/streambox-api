@@ -310,6 +310,16 @@ function open(g) {
 function drawDays() {
   $('#pgDays').innerHTML = DAYS.map((n, i) => `<button class="${i + 1 === day ? 'on' : ''}" data-day="${i + 1}">${n} (${ed.grid[i + 1].length})</button>`).join('');
 }
+// La foto de un programa vale para el mismo programa en todos los días (pedido del usuario 09-12:
+// «Recitales» con su foto todos los días que se da). Mismo nombre sin mayúsculas ni tildes.
+const normName = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+function setImg(p, url) {
+  p.i = url; dirty = true;
+  const key = normName(p.t); let n = 0;
+  if (key) for (let d = 1; d <= 7; d++) for (const q of ed.grid[d]) if (q !== p && normName(q.t) === key) { q.i = url; n++; }
+  $('#pgMsg').textContent = n ? `${url ? 'Foto puesta' : 'Foto quitada'} también en ${n} programa${n > 1 ? 's' : ''} «${String(p.t).trim()}» de la semana. Falta Guardar.` : '';
+  drawRows();
+}
 function sortDay() { ed.grid[day].sort((a, b) => String(a.s).localeCompare(String(b.s))); }
 function drawRows() {
   const list = ed.grid[day];
@@ -375,25 +385,30 @@ $('#pgRows').oninput = (e) => {
 };
 $('#pgRows').onchange = async (e) => {
   if (e.target.dataset.f === 's') { sortDay(); drawRows(); return; }
+  if (e.target.dataset.f === 't') { // nombre de un programa que ya tiene foto otro día: la toma sola
+    const p = ed.grid[day][Number(e.target.closest('.pg-row').dataset.i)]; const key = normName(p.t);
+    if (!p.i && key) for (let d = 1; d <= 7 && !p.i; d++) { const q = ed.grid[d].find((x) => x.i && normName(x.t) === key); if (q) { p.i = q.i; dirty = true; drawRows(); } }
+    return;
+  }
   const i = e.target.dataset.up; if (i === undefined || !e.target.files[0]) return;
   const box = e.target.closest('.pg-row').querySelector('.pg-img'); box.textContent = 'Subiendo…';
   try {
     const data = await shrink(e.target.files[0]);
     const r = await call('/v1/epgman', { action: 'image', id: ed.id || 'nueva', data });
-    ed.grid[day][Number(i)].i = r.url; dirty = true; drawRows();
+    setImg(ed.grid[day][Number(i)], r.url);
   } catch (err) { box.textContent = err.message; }
 };
 $('#pgRows').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
   const list = ed.grid[day];
   if (b.dataset.rm !== undefined) { list.splice(Number(b.dataset.rm), 1); dirty = true; drawDays(); drawRows(); }
-  else if (b.dataset.noimg !== undefined) { list[Number(b.dataset.noimg)].i = ''; dirty = true; drawRows(); }
+  else if (b.dataset.noimg !== undefined) { setImg(list[Number(b.dataset.noimg)], ''); }
   else if (b.dataset.url !== undefined) {
     const p = list[Number(b.dataset.url)];
     const u = prompt('Dirección de la imagen (https://…)', p.i && !p.i.startsWith('/') ? p.i : '');
     if (u === null) return;
     if (u && !/^https?:\/\//.test(u.trim())) { alert('La dirección debe empezar con https://'); return; }
-    p.i = u.trim(); dirty = true; drawRows();
+    setImg(p, u.trim());
   }
 };
 $('#pgSave').onclick = async () => {
