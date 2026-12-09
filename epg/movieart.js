@@ -32,9 +32,9 @@ async function loadState(outDir) {
   return {};
 }
 
-const keyOf = (p) => `${p.title}\u0001${String(p.desc || '').slice(0, 80)}`;
+const keyOf = (p, kind) => `${kind === 'tv' ? 'tv\u0001' : ''}${p.title}\u0001${String(p.desc || '').slice(0, 80)}`;
 
-// chans: [{ name, grid }]. Pone image a los programas sin imagen cuya película se encontró. Devuelve cuántos.
+// chans: [{ name, grid, kind? }] (kind "tv" = series y teleseries: se busca en las series de TMDB). Pone image a los programas sin imagen cuya película se encontró. Devuelve cuántos.
 export async function fillMovieArt(chans, outDir) {
   if (!chans.length) return 0;
   const state = await loadState(outDir);
@@ -44,9 +44,9 @@ export async function fillMovieArt(chans, outDir) {
     const chName = String(ch.name || '').toLowerCase();
     for (const day of Object.values(ch.grid || {})) for (const p of day) {
       if (p.image || !p.title || p.title.toLowerCase() === chName || String(p.desc || '').length < 40) continue;
-      const k = keyOf(p); const s = state[k];
+      const k = keyOf(p, ch.kind); const s = state[k];
       if (s && (s.u || now - s.at < MISS_MS)) continue;
-      if (!want.has(k)) want.set(k, { title: p.title, desc: p.desc });
+      if (!want.has(k)) want.set(k, { title: p.title, desc: p.desc, kind: ch.kind === 'tv' ? 'tv' : undefined });
     }
   }
   const todo = [...want].slice(0, MAX_NEW);
@@ -70,7 +70,7 @@ export async function fillMovieArt(chans, outDir) {
   let n = 0;
   for (const ch of chans) for (const day of Object.values(ch.grid || {})) for (const p of day) {
     if (p.image) continue;
-    const u = state[keyOf(p)]?.u;
+    const u = state[keyOf(p, ch.kind)]?.u;
     if (u) { p.image = u; n++; }
   }
   // Solo se guarda lo de los títulos que siguen en la guía o tienen menos de 60 días (no crece sin fin)

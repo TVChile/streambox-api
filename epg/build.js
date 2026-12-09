@@ -389,7 +389,9 @@ export async function buildEpg() {
   await preferWide(inApp.map((c) => ({ grid: files.get(c.id).grid, entries: byId.get(c.id) || [] })), outDir,
     { findMatch, sameTitle, skip: (u) => relleno[u] === 1 });
   // Canales de películas: foto de TMDB a lo que no trae imagen (09-12)
-  await fillMovieArt(inApp.filter((c) => cfg.match[c.id]?.movieArt).map((c) => ({ name: c.name, grid: files.get(c.id).grid })), outDir);
+  // movieArt: canales de películas; showArt: canales con teleseries/series (Canal 13: «Vale Todo» sin foto en ninguna fuente)
+  await fillMovieArt(inApp.filter((c) => cfg.match[c.id]?.movieArt || cfg.match[c.id]?.showArt)
+    .map((c) => ({ name: c.name, grid: files.get(c.id).grid, kind: cfg.match[c.id]?.movieArt ? undefined : 'tv' })), outDir);
   // Copias de las imágenes y de los logos en Pages (17-11): la guía apunta a las copias, no al servidor de origen
   await mirrorImages(inApp.map((c) => files.get(c.id).grid), logos, outDir);
   for (const [id, f] of files) writeFileSync(join(outDir, `${id}.json`), JSON.stringify(f));

@@ -90,10 +90,12 @@ function overlap(a, b) {
   return n / Math.min(A.size, B.size);
 }
 async function artOne(c, it) {
-  const title = String(it.title || '').slice(0, 120).trim();
+  // kind "tv": series y teleseries (canales con "showArt"); si no, película
+  const tv = it.kind === 'tv';
+  const title = String(it.title || '').replace(/\s*\((?:RR|R|REP|REPETICI[OÓ]N|ESTRENO)\)\s*$/i, '').slice(0, 120).trim();
   const desc = String(it.desc || '').slice(0, 600);
   if (!title) return null;
-  const key = `epgart3:${norm(title)}:${norm(desc).slice(0, 60)}`;
+  const key = `epgart3:${tv ? 'tv:' : ''}${norm(title)}:${norm(desc).slice(0, 60)}`;
   const hit = await c.cache.get(key).catch(() => null);
   if (hit) return hit.value;
   const n0 = norm(title); const h0 = norm(title.split(/[:：]| - /)[0]);
@@ -101,7 +103,7 @@ async function artOne(c, it) {
     let best = null; let bs = 0;
     for (const r of list) {
       if (!r.backdrop_path) continue;
-      const same = [r.title, r.original_title].some((t) => norm(t) === n0);
+      const same = [r.title, r.original_title, r.name, r.original_name].some((t) => t && norm(t) === n0);
       const ov = overlap(desc, r.overview);
       // Nombre igual y sinopsis que no contradice (o sin sinopsis); si no, la sinopsis tiene que parecerse harto
       const s = same ? (ov >= 0.12 || !r.overview || !desc ? 2 + ov : 0) : (ov >= 0.3 ? 1 + ov : 0);
@@ -111,11 +113,12 @@ async function artOne(c, it) {
   };
   const q = { language: c.cfg.tmdbLang, include_adult: 'false' };
   // Si TMDB no responde (o frena), no se guarda nada y se devuelve false: la guía vuelve a preguntar en la vuelta siguiente
-  const r1 = await tmdbGet(c, '/search/movie', { ...q, query: title });
+  const path = tv ? '/search/tv' : '/search/movie';
+  const r1 = await tmdbGet(c, path, { ...q, query: title });
   if (!r1) return false;
   let best = pick(r1.results || []);
   if (!best && h0 !== n0 && h0.length >= 6) {
-    const r2 = await tmdbGet(c, '/search/movie', { ...q, query: title.split(/[:：]| - /)[0].trim() });
+    const r2 = await tmdbGet(c, path, { ...q, query: title.split(/[:：]| - /)[0].trim() });
     if (!r2) return false;
     best = pick(r2.results || []);
   }
