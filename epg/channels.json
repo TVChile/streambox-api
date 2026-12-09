@@ -6,6 +6,7 @@
     "movistar",
     "mega",
     "epgshare",
+    "epgshareus",
     "tivify",
     "epgcl",
     "tuves",
@@ -328,6 +329,7 @@
         "diferencia.cl"
       ]
     },
-    "amc": { "tvgId": ["amc", "amc-feed-1"], "urlHas": ["/bpk-tv/AMC/"], "movieArt": true, "imagesFrom": ["amc-feed-2"] }
+    "amc": { "tvgId": ["amc", "amc-feed-1"], "urlHas": ["/bpk-tv/AMC/"], "movieArt": true, "imagesFrom": ["amc-feed-2"] },
+    "cine-sony": { "tvgId": ["cine-sony", "cinesony", "sony-cine", "Sony.Cine.us2"], "urlHas": ["klowdtv.com/live1/cine_"], "movieArt": true }
   }
 }
