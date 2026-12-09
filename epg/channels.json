@@ -56,6 +56,7 @@
     "canal-de-las-estrellas": "las-estrellas"
   },
   "match": {
+    "ucv-tv": { "tvgId": ["ucv-tv", "ucvtv", "ucv"], "urlHas": ["dps.live/ucvtv"] },
     "adn": {
       "tvgId": [
         "adn",
