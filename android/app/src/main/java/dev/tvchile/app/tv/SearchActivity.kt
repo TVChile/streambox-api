@@ -261,6 +261,9 @@ class SearchActivity : FragmentActivity() {
         val inGrid = f != null && generateSequence(f) { it.parent as? View }.any { it === results }
         val pos = if (inGrid) results.findContainingViewHolder(f!!)?.absoluteAdapterPosition ?: 0 else -1
         shownIds = ids; shownHeader = header
+        // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): las fichas de los primeros resultados se
+        // piden JUNTAS (1 pedido; solo las que no están en el equipo): al abrir una, sale al instante
+        if (!header) Api.prefetchDetails(cards.take(12).map { it.type to it.id })
         val grid = cardsAdapter(cards)
         results.adapter = if (header) ConcatAdapter(CategoriesAdapter(), grid) else grid
         if (focusResults && !header && cards.isNotEmpty()) {

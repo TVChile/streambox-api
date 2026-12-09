@@ -671,9 +671,15 @@ async function route(req, c) {
       items[k] = d;
     }));
     if (missing.length && c.ctx?.waitUntil) {
-      for (const k of missing.slice(0, 2)) {
+      // 09-12: las que faltan se arman ENTERAS (ficha + sugerencias, como el cron) en una llamada a sí mismo cada una
+      // (con su propio cupo de subpeticiones), hasta 3; sin SELF, solo la ficha como antes (hasta 2)
+      const self = c.env.SELF, secret = c.env.INTERNAL_KEY;
+      for (const k of missing.slice(0, self && secret ? 3 : 2)) {
         const [t, id] = k.split(':');
-        c.ctx.waitUntil(getDetails(c, t, id).catch(() => {}));
+        if (!/^tt\d+$/.test(id)) continue;
+        c.ctx.waitUntil(self && secret
+          ? self.fetch('https://self/v1/internal/warm', { method: 'POST', headers: { 'x-internal-key': secret, 'content-type': 'application/json' }, body: JSON.stringify({ type: t, id }) }).catch(() => {})
+          : getDetails(c, t, id).catch(() => {}));
       }
     }
     return json({ items }, 200, 300);

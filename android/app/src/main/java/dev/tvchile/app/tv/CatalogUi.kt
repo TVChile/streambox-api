@@ -269,7 +269,7 @@ object CatalogUi {
         val h = logo.maxHeight.takeIf { it in 1..4000 } ?: 300
         val steps = if (dark) arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent(), WhitenLogo())
             else arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent())
-        Glide.with(logo).load(list[0]).override(w, h).transform(*steps).listener(object : RequestListener<Drawable> {
+        Glide.with(logo).load(list[0]).override(w, h).transform(*steps).priority(com.bumptech.glide.Priority.IMMEDIATE) /* 09-12: el logo antes que las carátulas */.listener(object : RequestListener<Drawable> {
             override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
                 logo.post { if (current()) titleArt(logo, title, list.drop(1), reserve, onShown, false, current) } // el de respaldo (Cinemeta) no está marcado
                 return true

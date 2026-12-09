@@ -118,6 +118,8 @@ class PhoneSearchActivity : ComponentActivity() {
         val ids = cards.map { it.id }
         if (ids == shownIds) return
         shownIds = ids
+        // 09-12: las fichas de los primeros resultados se piden juntas (1 pedido): al abrir una, sale al instante
+        dev.tvchile.app.tv.Api.prefetchDetails(cards.take(12).map { it.type to it.id })
         results.adapter = CardsAdapter(cards, gridWidth) { c ->
             SearchKit.remember(this, queryField.text.toString()) // lo que de verdad se buscó queda en «Búsquedas recientes»
             // 1.9.195: un resultado de una fuente aún sin identificar se identifica al abrirlo

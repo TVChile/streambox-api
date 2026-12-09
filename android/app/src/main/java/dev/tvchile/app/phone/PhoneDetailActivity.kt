@@ -123,6 +123,9 @@ class PhoneDetailActivity : ComponentActivity() {
         shownBack = url
         // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
         Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
+            // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): el fondo salía 1–4 s después de los datos
+            // porque esperaba en la fila de Glide detrás de las imágenes de episodios y sugerencias; ahora va primero
+            .priority(com.bumptech.glide.Priority.IMMEDIATE)
             .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL) // 1.9.235: queda ya achicado en el disco
             .transition(DrawableTransitionOptions.withCrossFade(250))
             .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
@@ -183,6 +186,7 @@ class PhoneDetailActivity : ComponentActivity() {
             val items = Api.related(detail).take(16)
                 .ifEmpty { Api.relatedFallback(Api.homeCached(this@PhoneDetailActivity).orEmpty(), detail.id, detail.type, 16) }
             if (items.isEmpty() || isFinishing || isDestroyed) return@launch
+            Api.prefetchDetails(items.take(12).map { it.type to it.id }) // 09-12: abren al instante
             val more = header.findViewById<RecyclerView>(R.id.more)
             more.layoutManager = LinearLayoutManager(this@PhoneDetailActivity, LinearLayoutManager.HORIZONTAL, false)
             more.adapter = CardsAdapter(items.map { searchCard(it) }) { c ->

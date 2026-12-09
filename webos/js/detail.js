@@ -65,7 +65,9 @@ var Detail = (function () {
     var bd = $('dBd'), url = Cat.backOf(d);
     bd.onload = function () { bd.classList.add('on'); };
     bd.onerror = function () { var f = Cat.sized(d.backdrop || d.poster); if (f && bd.src !== f) bd.src = f; };
-    if (url) bd.src = url;
+    if (url) { try { bd.fetchPriority = 'high'; } catch (e) {} bd.src = url; } // 09-12: el fondo antes que las carátulas
+    // 09-12 (como Android 1.9.417): las fichas de las primeras sugerencias se piden juntas (1 pedido): abren al instante
+    Cat.prefetch((d.related || []).slice(0, 12));
     // El logo (el de la ficha, en latino, o el de Cinemeta); si hay logo, mientras llega no se muestra el nombre
     var logo = $('dLogo'), title = $('dTitle'), urls = [d.logo, Cat.logoOf(d.id)].filter(Boolean);
     title.textContent = d.title;

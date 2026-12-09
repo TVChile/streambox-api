@@ -46,7 +46,8 @@ export async function warmStep(c, state, perRun = PER_RUN) {
     st.home = [...new Set(home.flatMap((r) => (r.items || []).filter((i) => /^tt\d+$/.test(i.id)).map((i) => `${i.type}:${i.id}`)))];
     st.homeAt = Date.now();
   }
-  const look = st.home.splice(0, LOOK);
+  const look = st.home.splice(0, LOOK).map((k) => ({ k }));
+  const cur0 = st.cursor;
   if (look.length < LOOK) {
     // titles es WITHOUT ROWID: se recorre por su clave (type, id)
     const [ct, ci] = st.cursor ? st.cursor.split('|') : ['', ''];
@@ -55,13 +56,23 @@ export async function warmStep(c, state, perRun = PER_RUN) {
       .bind(ct, ci, LOOK - look.length)
       .all()
       .catch(() => ({ results: [] }));
-    for (const r of results) { st.cursor = `${r.type}|${r.id}`; if (/^tt\d+$/.test(r.id)) look.push(`${r.type}:${r.id}`); }
+    for (const r of results) { st.cursor = `${r.type}|${r.id}`; if (/^tt\d+$/.test(r.id)) look.push({ k: `${r.type}:${r.id}`, cur: st.cursor }); }
     if (!results.length) st.cursor = ''; // vuelta completa: empieza de nuevo (las nuevas del catálogo entran ahí)
   }
   const todo = [];
-  for (let i = 0; i < look.length && todo.length < perRun; i++) {
-    const [type, id] = look[i].split(':');
+  let i = 0;
+  for (; i < look.length && todo.length < perRun; i++) {
+    const [type, id] = look[i].k.split(':');
     if (await missing(c, type, id)) todo.push({ type, id });
+  }
+  // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): lo que no alcanzó a revisarse en esta vuelta
+  // (había más de perRun sin armar) ya NO se salta: vuelve a la fila o el recorrido sigue desde ahí. Antes se perdía y
+  // ~8 % de los títulos de la búsqueda quedaban sin ficha armada (la app esperaba 2–4 s a que la API la armara)
+  if (i < look.length) {
+    const rest = look.slice(i);
+    st.home.unshift(...rest.filter((x) => !x.cur).map((x) => x.k));
+    const lastDone = look.slice(0, i).reverse().find((x) => x.cur);
+    if (rest.some((x) => x.cur)) st.cursor = lastDone ? lastDone.cur : cur0;
   }
   const res = await Promise.all(todo.map(({ type, id }) => self.fetch('https://self/v1/internal/warm', {
     method: 'POST',

@@ -80,4 +80,20 @@ class FichaRapidaTest {
         assertEquals(0, api.pedidos.filterKeys { it.contains("pp0096697") }.values.sumOf { it.get() })
         org.junit.Assert.assertTrue(again.title.isNotEmpty())
     }
+
+    // 09-12: abrir una ficha justo después de pedirla por adelantado (resultados de búsqueda, sugerencias) espera ese
+    // mismo pedido: no hace otro aparte
+    @Test fun abrirMientrasVaElPedidoPorAdelantado() {
+        val api = ApiDeMentira(true).also { it.start() }
+        (Api::class.java.getDeclaredField("detailsMem").apply { isAccessible = true }.get(Api) as MutableMap<*, *>).clear()
+        java.io.File(ctx.filesDir, "fichas").deleteRecursively()
+        (Api::class.java.getDeclaredField("prefetched").apply { isAccessible = true }.get(Api) as MutableSet<*>).clear()
+        runBlocking { Api.ensureConfig(ctx) }
+        Api.prefetchDetails(listOf("series" to "pp0096697", "series" to "pp0096657"))
+        val d = runBlocking { Api.details("series", "pp0096657") } // sin esperar a que llegue el lote
+        api.stop()
+        org.junit.Assert.assertTrue(d.title.isNotEmpty())
+        assertEquals(1, api.pedidos["/v1/details"]?.get())
+        assertEquals(0, api.pedidos.filterKeys { it.contains("pp0096657") }.values.sumOf { it.get() })
+    }
 }

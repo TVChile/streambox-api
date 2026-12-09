@@ -542,23 +542,38 @@ object Api {
             .filter { k -> k !in prefetched && synchronized(detailsMem) { detailsMem[k] } == null }
             .toList()
         if (want.isEmpty()) return
-        prefetchScope.launch {
+        // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): si se abre una de estas fichas mientras el
+        // pedido va en camino, la ficha ESPERA esta respuesta (fetchShared) en vez de hacer otro pedido desde cero; si
+        // la ficha no vino (aún no armada en la API), la pide ella como siempre. Se anotan YA (antes de salir del hilo)
+        val waiting = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<Details>>()
+        for (k in want) { val c = kotlinx.coroutines.CompletableDeferred<Details>(); if (detailsInflight.putIfAbsent(k, c) == null) waiting[k] = c }
+        fun release(k: String) { waiting.remove(k)?.let { c -> detailsInflight.remove(k, c); c.completeExceptionally(NotInBatch()) } }
+        prefetchScope.launch { try {
             val all = want.filter { k -> val (t, id) = k.split(':', limit = 2); detailsFile(t, id)?.exists() != true }
+            want.filter { it !in all }.forEach(::release) // ya están en el equipo: no se espera nada
             if (all.isEmpty()) return@launch
             prefetched.addAll(all)
-            for (todo in all.chunked(12)) runCatching {
-                val r = getCond(url("/v1/details", "ids=" + todo.joinToString(",") { enc(it) }), null, quick = false)
-                val items = JSONObject(r.text).optJSONObject("items") ?: return@runCatching
-                for (k in items.keys()) {
-                    val (t, id) = k.split(':', limit = 2).takeIf { it.size == 2 } ?: continue
-                    val d = runCatching { parseDetails(items.getJSONObject(k), t) }.getOrNull() ?: continue
-                    if (!d.hasRelated) continue
-                    synchronized(detailsMem) { if (detailsMem[k] == null) detailsMem[k] = System.currentTimeMillis() to d }
-                    writeDisk(t, id, d, null)
-                }
-            }.onFailure { prefetched.removeAll(todo.toSet()) } // sin red: se vuelve a intentar la próxima vez
-        }
+            for (todo in all.chunked(12)) {
+                val mine = waiting
+                runCatching {
+                    val r = getCond(url("/v1/details", "ids=" + todo.joinToString(",") { enc(it) }), null, quick = false)
+                    val items = JSONObject(r.text).optJSONObject("items") ?: return@runCatching
+                    for (k in items.keys()) {
+                        val (t, id) = k.split(':', limit = 2).takeIf { it.size == 2 } ?: continue
+                        val d = runCatching { parseDetails(items.getJSONObject(k), t) }.getOrNull() ?: continue
+                        if (!d.hasRelated) continue
+                        synchronized(detailsMem) { if (detailsMem[k] == null) detailsMem[k] = System.currentTimeMillis() to d }
+                        mine.remove(k)?.let { c -> detailsInflight.remove(k, c); c.complete(d) }
+                        writeDisk(t, id, d, null)
+                    }
+                }.onFailure { prefetched.removeAll(todo.toSet()) } // sin red: se vuelve a intentar la próxima vez
+                todo.forEach(::release)
+            }
+        } finally { waiting.keys.toList().forEach(::release) } } // nunca deja a una ficha esperando
     }
+
+    /** La ficha no vino en el pedido por adelantado: quien la esperaba la pide sola. */
+    private class NotInBatch : Exception()
 
     // 22-11 (el usuario: «la ficha tarda mucho en abrir y queda mucho tiempo en negro»): si la ficha ya se está pidiendo
     // (foco quieto en la tarjeta, la portada del Catálogo, el clic), quien la pide de nuevo ESPERA esa misma respuesta en
@@ -567,8 +582,10 @@ object Api {
     private suspend fun fetchShared(type: String, id: String): Details {
         val key = "$type:$id"
         val mine = kotlinx.coroutines.CompletableDeferred<Details>()
-        val running = detailsInflight.putIfAbsent(key, mine)
-        if (running != null) return running.await()
+        while (true) {
+            val running = detailsInflight.putIfAbsent(key, mine) ?: break
+            try { return running.await() } catch (_: NotInBatch) {} // 09-12: no vino en el lote: se pide sola
+        }
         try {
             val d = fetchDetails(type, id)
             mine.complete(d)

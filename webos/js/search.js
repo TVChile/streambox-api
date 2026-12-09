@@ -123,6 +123,8 @@ var Search = (function () {
   // ---------- resultados ----------
   function show(cards, withHeader) {
     var box = $('sResults'); box.innerHTML = ''; results = []; chipEls = []; header = !!withHeader; scrollY = 0;
+    // 09-12 (como Android 1.9.417): las fichas de los primeros resultados se piden juntas (1 pedido): abren al instante
+    if (!withHeader) Cat.prefetch(cards.filter(function (c) { return c.id && c.id.charAt(0) !== '?'; }).slice(0, 12));
     if (withHeader) {
       var h = document.createElement('div'); h.className = 'sHead';
       h.innerHTML = '<div class="sHTitle">Explorar por categoría</div><div class="sChipsBox"><div class="sChips"></div></div><div class="sHTitle second">Sugerencias para ti</div>';

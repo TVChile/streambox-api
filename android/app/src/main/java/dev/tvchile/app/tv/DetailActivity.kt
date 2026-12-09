@@ -187,6 +187,9 @@ class DetailActivity : FragmentActivity() {
         val handed = iv.drawable != null
         // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
         Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
+            // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): el fondo salía 1–4 s después de los datos
+            // porque esperaba en la fila de Glide detrás de las imágenes de episodios y sugerencias; ahora va primero
+            .priority(com.bumptech.glide.Priority.IMMEDIATE)
             .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL) // queda ya achicado en el disco: la próxima vez sale al instante
             .apply { if (handed) placeholder(iv.drawable) else transition(DrawableTransitionOptions.withCrossFade(180)) }
             // 07-12 (el usuario: «no me gusta que la ficha primero muestra un background de muy baja calidad y después
@@ -632,6 +635,8 @@ class DetailActivity : FragmentActivity() {
         // 1.9.270 (el usuario: «esto lo debe tener ya listo la API, el esfuerzo de la app debe ser nulo»): vienen armadas
         // en la ficha, se ponen en el mismo cuadro; solo una ficha sin internet que no las trae usa el inicio guardado
         similar = Api.related(detail).take(18).ifEmpty { Api.relatedFallback(Api.homeInMemory().orEmpty(), detail.id, detail.type, 18) }
+        // 09-12: las fichas de las primeras sugerencias se piden juntas (1 pedido; las ya guardadas no): abren al instante
+        Api.prefetchDetails(similar.orEmpty().take(12).map { it.type to it.id })
         // Películas: las sugerencias se asoman abajo de las pestañas desde el principio
         if (tab == Tab.MORE) { fillTab(Tab.MORE); if (level == 0) showPage2() }
     }

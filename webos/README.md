@@ -277,6 +277,10 @@ el anillo blanco, la fila se desliza 190 ms (o salta con la flecha mantenida). S
 
 Como Android 1.9.416: `PageResolve` (`js/resolve.js`) prueba cada m3u8 de la página y usa el primero que de verdad empieza con `#EXTM3U` (TV+ traía primero `rudo.video/rudo.m3u8`, vacío). Probado con la página real de tvmas.tv.
 
+## Fichas más rápidas (1.11.4, 09-12, como Android 1.9.417)
+
+Al mostrar los resultados de la búsqueda y al abrir una ficha se piden juntas (`Cat.prefetch`, 1 pedido de `/v1/details?ids=`) las fichas de los primeros 12 resultados o sugerencias: al abrir una, sale al instante. El fondo de la ficha se pide con `fetchPriority = 'high'` (antes que las carátulas). Sin cambios en el diseño.
+
 ## Actualizar sin «No se pudo actualizar» (1.11.3, 09-12)
 
 El servicio de una app del modo desarrollador no tiene permiso para llamar al instalador (`com.webos.appInstallService/dev/install`) por su propio canal: la TV lo rechazaba y salía «No se pudo actualizar». Ahora `updInstall` (`service/service.js`) lo pide como Homebrew Channel sin root: con el comando del sistema `luna-send-pub -i` e id `testing`; si no existe, `luna-send` y por último el canal propio. Cada falla al bajar o instalar va a `/v1/diag?list=1` → `tiempos` (`k: "actualizar"`, `ui: "lg"`) con el error exacto. Probado con un `luna-send-pub` de mentira; **sin probar en una LG**. La 1.11.3 hay que instalarla a mano (las anteriores no pueden actualizarse solas).
