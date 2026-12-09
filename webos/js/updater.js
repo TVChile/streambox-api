@@ -28,6 +28,19 @@ var Updater = (function () {
     } catch (e) { cb({ returnValue: false, errorText: String(e && e.message) }); }
   }
 
+  // 09-12: cada falla al bajar o instalar va al registro (/v1/diag?list=1 → tiempos, k «actualizar», ui «lg»), con el
+  // error exacto de la TV. Consumo: 1 petición por falla.
+  function report(paso, err, v) {
+    try {
+      var x = new XMLHttpRequest();
+      x.open('POST', Api.url('/v1/diag?src=tiempos&v=' + encodeURIComponent('lg-' + Settings.version)), true);
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.timeout = 8000;
+      x.send(JSON.stringify({ events: [{ k: 'actualizar', t: Date.now(), ui: 'lg', red: 'lg', paso: paso, nueva: v || '',
+        error: String(err || '').slice(0, 600) }], device: 'LG webOS · ' + String(navigator.userAgent || '').slice(0, 80) }));
+    } catch (e) {}
+  }
+
   // Revisa y, si hay versión nueva, la baja. manual: desde Configuración (avisa todo y pregunta aunque haya dicho «Más tarde»)
   function check(manual) {
     if (busy) { if (manual) App.toast('Ya se está revisando…', 2500); return; }
@@ -41,7 +54,7 @@ var Updater = (function () {
       if (manual) App.toast('Bajando la versión ' + v.version + '…', 5000);
       luna('luna://tv.chile.service/updDownload', { url: v.url, size: v.size, sha256: v.sha256 }, function (r) {
         busy = false;
-        if (!r.returnValue) { if (manual) App.toast('No se pudo bajar. Prueba de nuevo en un rato.', 4000); return; }
+        if (!r.returnValue) { report('bajar', r.errorText, v.version); if (manual) App.toast('No se pudo bajar. Prueba de nuevo en un rato.', 4000); return; }
         ready = v;
         if (manual || num('updLaterAt') + LATER_MS < Date.now() || localStorage.getItem('updLaterV') !== v.version) offer();
       });
@@ -86,6 +99,7 @@ var Updater = (function () {
     state = 'work'; paint();
     luna('luna://tv.chile.service/updInstall', { size: ready.size, sha256: ready.sha256 }, function (r) {
       if (r.returnValue) return; // webOS cierra la app al terminar
+      report('instalar', r.errorText, ready && ready.version);
       state = 'fail'; focus = 0; paint();
     });
   }

@@ -842,18 +842,57 @@ if (Service) {
       });
     });
   });
+  // 09-12 (el usuario: «al actualizar dice "No se pudo actualizar"»): el servicio de una app del modo desarrollador NO
+  // tiene permiso para llamar al instalador por su propio canal (la TV lo rechaza). Homebrew Channel, sin root, lo pide
+  // con el comando del sistema `luna-send-pub -i` (canal público) y con id «testing»: se hace igual. Si ese comando no
+  // existe, se prueba `luna-send` y, por último, el canal propio. La respuesta trae el error exacto (se reporta).
+  function installVia(cmd, payload, cb) {
+    var cp, out = '', done = false;
+    var fin = function (r) { if (done) return; done = true; try { cp.kill(); } catch (e) {} cb(r); };
+    try {
+      cp = require('child_process').spawn(cmd, ['-i', 'luna://com.webos.appInstallService/dev/install', JSON.stringify(payload)]);
+    } catch (e) { return cb({ spawnFail: true, errorText: cmd + ': ' + (e.code || e.message) }); }
+    cp.on('error', function (e) { fin({ spawnFail: true, errorText: cmd + ': ' + (e.code || e.message) }); });
+    cp.stdout.on('data', function (d) {
+      out += String(d);
+      var i;
+      while ((i = out.indexOf('\n')) >= 0) {
+        var line = out.slice(0, i).trim(); out = out.slice(i + 1);
+        if (!line) continue;
+        var pl = {}; try { pl = JSON.parse(line); } catch (e) { continue; }
+        var det = pl.details || {};
+        if (pl.returnValue === false) return fin({ ok: false, errorText: cmd + ': ' + (pl.errorCode || '') + ' ' + (pl.errorText || 'falló') });
+        if (det.errorCode !== undefined) return fin({ ok: false, errorText: cmd + ': ' + det.errorCode + ' ' + (det.reason || '') });
+        if (pl.statusValue === 30 || det.state === 'installed') return fin({ ok: true });
+      }
+    });
+    cp.on('exit', function (code) { fin({ ok: false, errorText: cmd + ' terminó (' + code + ')' + (out ? ': ' + out.slice(0, 200) : '') }); });
+  }
+  function installOwn(payload, cb) {
+    var sub = service.subscribe('luna://com.webos.appInstallService/dev/install', payload), done = false;
+    var fin = function (r) { if (done) return; done = true; try { sub.cancel(); } catch (e) {} cb(r); };
+    sub.on('response', function (m) {
+      var pl = (m && m.payload) || {}, det = pl.details || {}, st = String(det.state || pl.state || '');
+      if (pl.returnValue === false || det.errorCode !== undefined || /fail|error/i.test(st)) return fin({ ok: false, errorText: 'propio: ' + (pl.errorCode || det.errorCode || '') + ' ' + (pl.errorText || det.reason || st || 'falló') });
+      if (st === 'installed' || pl.statusValue === 30) fin({ ok: true });
+    });
+  }
   service.register('updInstall', function (message) {
     var p = message.payload || {}, size = +p.size || 0, sha = String(p.sha256 || '').toLowerCase(), answered = false;
     var reply = function (r) { if (answered) return; answered = true; message.respond(r); };
     if (!fileOk(UPD_FILE, size, sha)) return reply({ returnValue: false, errorText: 'falta bajarla' });
-    var sub = service.subscribe('luna://com.webos.appInstallService/dev/install', { id: 'com.ares.defaultName', ipkUrl: UPD_FILE, subscribe: true });
-    sub.on('response', function (m) {
-      var pl = (m && m.payload) || {}, st = String((pl.details && pl.details.state) || pl.state || '');
-      if (pl.returnValue === false || /fail|error/i.test(st)) { try { sub.cancel(); } catch (e) {} return reply({ returnValue: false, errorText: String(pl.errorText || (pl.details && pl.details.reason) || st || 'falló') }); }
-      if (st === 'installed' || pl.statusValue === 30) { try { sub.cancel(); } catch (e) {} reply({ returnValue: true, state: 'installed' }); }
-    });
-    // La respuesta «instalando» sale al tiro: al terminar, webOS cierra la app y este servicio.
-    setTimeout(function () { reply({ returnValue: true, state: 'installing' }); }, 1500);
+    var payload = { id: 'testing', ipkUrl: UPD_FILE, subscribe: true }, errs = [];
+    var tries = [function (cb) { installVia('luna-send-pub', payload, cb); }, function (cb) { installVia('luna-send', payload, cb); },
+      function (cb) { installOwn(payload, cb); }];
+    (function next(i) {
+      if (i >= tries.length) return reply({ returnValue: false, errorText: errs.join(' | ').slice(0, 600) });
+      tries[i](function (r) {
+        if (r.ok) return reply({ returnValue: true, state: 'installed' });
+        errs.push(r.errorText);
+        next(i + 1);
+      });
+    })(0);
+    // Si va bien, webOS cierra la app y este servicio a mitad de la instalación: la pantalla queda en «Actualizando…».
   });
 } else {
   // Fuera de la TV (pruebas en el PC): node service.js
