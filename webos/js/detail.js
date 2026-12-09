@@ -148,8 +148,9 @@ var Detail = (function () {
     }
     actions.style.marginTop = u(on ? 26 : 22) + 'px';
     // El video del botón principal queda preparado de fondo (Prep.kt, 1.9.175): al tocar Reproducir parte antes
-    if (d.type === 'series') { var tgt = cw || first; if (tgt) Prep.prepare(d, tgt.season, tgt.episode); }
-    else Prep.prepare(d, 0, 0);
+    var startAt = cw && cw.pos > 30 ? Math.max(0, cw.pos - 5) : 0; // «Continuar»: el comienzo guardado desde donde quedó
+    if (d.type === 'series') { var tgt = cw || first; if (tgt) Prep.prepare(d, tgt.season, tgt.episode, cw ? startAt : 0); }
+    else Prep.prepare(d, 0, 0, startAt);
   }
   function pill(text, icon, fn, desc) {
     var el = document.createElement('div'), iconOnly = !text;

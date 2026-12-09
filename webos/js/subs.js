@@ -1,7 +1,7 @@
 // Subtítulos de películas y series (LG 1.5.0, 08-12), como los de PlayerActivity.kt.
 // El reproductor de la TV no recibe los subtítulos de la lista (el servicio los quita: con ellos algunas TV no parten),
 // así que la app los lee aparte y los dibuja ella encima del video:
-// - Pistas: las de la lista principal HLS (`#EXT-X-MEDIA:TYPE=SUBTITLES`, p. ej. NetMirror trae ~30) y las que traiga
+// - Pistas: las que vienen DENTRO del archivo (MKV/MP4: `kind: 'emb'`, las saca el servicio, LG 1.9.0), las de la lista principal HLS (`#EXT-X-MEDIA:TYPE=SUBTITLES`, p. ej. NetMirror trae ~30) y las que traiga
 //   el play (`subtitles` de los addons: VTT o SRT por dirección).
 // - Una pista se baja UNA vez al elegirla (su lista de trozos VTT, de a 4 a la vez, o el archivo entero) y queda en
 //   memoria mientras se ve el título. Se dibuja cada 0,1 s buscando la frase del momento (búsqueda binaria).
@@ -156,6 +156,22 @@ var Subs = (function () {
     if (holder && box.parentNode !== holder) holder.appendChild(box);
     box.innerHTML = '';
     if (!t) { cb && cb(true); return; }
+    // Subtítulos internos del archivo: llegan a medida que se baja el video (el servicio los saca al pasar); se
+    // preguntan al servicio de la TV cada 2 s (local: 0 internet) y solo cambia algo si hay frases nuevas
+    if (t.kind === 'emb') {
+      var ver = 0, first = true;
+      var poll = function () {
+        if (me !== my) return;
+        Local.embSubs(t.src, t.n, ver).then(function (r) {
+          if (me !== my || !r) return;
+          if (!r.same && r.cues) { ver = r.v; cues = r.cues; at = -1; tick(); }
+          if (first) { first = false; cb && cb(true); }
+        });
+      };
+      cues = []; poll();
+      timer = setInterval(function () { tick(); if (Date.now() - (t.last || 0) > 2000) { t.last = Date.now(); poll(); } }, 100);
+      return;
+    }
     load(t).then(function (c) {
       if (me !== my) return;
       cues = c; timer = setInterval(tick, 100); tick();

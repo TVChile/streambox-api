@@ -194,7 +194,7 @@ var Vod = (function () {
 
   // ---------- pedir el video a la API ----------
   function apiQuery(attempt) {
-    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=1' + (window.Settings && Settings.vrFirst() ? '&vrfirst=1' : '');
+    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=1&nv=1' + (window.Settings && Settings.vrFirst() ? '&vrfirst=1' : '');
   }
   function loadPlay(attempt) {
     var me = my;
@@ -203,16 +203,18 @@ var Vod = (function () {
       var r = JSON.parse(t); stage(0.15);
       if (r.subtitles && r.subtitles.length && !subsExtra) subsExtra = r.subtitles;
       total = Math.max(total, (r.attempt != null ? r.attempt : attempt) + (r.remaining || 0) + 1);
-      var list = [r].concat(r.race || []);
+      // standby: los datos de Nuve+ que siguen (sin pedirle nada a Nuve+: se usan solo si se llega a ellos)
+      var list = [r].concat(r.race || [], r.standby || []);
       list.forEach(function (o) {
         var a = o.attempt != null ? o.attempt : attempt; if (tried[a]) return; tried[a] = 1;
         if (Src.supported(o)) opts.push({ a: a, o: o, p: null });
-        // Una opción que la LG no sabe abrir (Nuve+, torrents, Telegram): no se sabe si lo tiene (nunca /dead)
+        // Una opción que la LG no sabe abrir: no se sabe si lo tiene (nunca /dead)
         else unsure = true;
       });
       opts.sort(function (x, y) { return x.a - y.a; });
       // Todas a la vez (como la carrera de Android); gana la de más arriba que esté lista
-      opts.forEach(function (x) { if (!x.p) x.p = Src.resolve(x.o).then(function (v) { return v; }, function (e) { x.err = e; return null; }); });
+      // Nuve+ NO (REGLA 4): solo cuando le toca (pickNext), así si otra fuente lo tiene no se le pide nada
+      opts.forEach(function (x) { if (!x.p && !x.o.nuve) x.p = Src.resolve(x.o).then(function (v) { return v; }, function (e) { x.err = e; return null; }); });
       pickNext(me);
     }, function (e) {
       if (me !== my) return;
@@ -231,6 +233,7 @@ var Vod = (function () {
     for (var i = 0; i < opts.length; i++) if (!opts[i].done) { x = opts[i]; break; }
     if (!x) return nextRound(me);
     x.done = true;
+    if (!x.p) x.p = Src.resolve(x.o).then(function (v) { return v; }, function (e) { x.err = e; return null; });
     x.p.then(function (v) {
       if (me !== my) return;
       if (!v) {
@@ -240,7 +243,7 @@ var Vod = (function () {
       }
       stage(0.35);
       play({ url: v.url, headers: v.headers || null, latino: v.latino || null, master: v.master || null, masterUrl: v.masterUrl || null, contentType: v.contentType || x.o.contentType || null,
-        sourceId: x.o.sourceId || null, source: x.o.source || null, x: x }, req.start || 0);
+        sourceId: x.o.sourceId || null, source: x.o.source || null, nuve: v.nuve || null, pre: !!v.pre, x: x }, req.start || 0);
     });
   }
 
@@ -271,8 +274,10 @@ var Vod = (function () {
       if (!cur.audio) cur.audio = pickAudio(tracks, l.latino);
       if (!cur.latinoName) cur.latinoName = cur.audio;
       // HLS por el servicio también para el adelanto (~90 s por delante), si el servicio ya mostró que anda en esta TV
-      var needProxy = !!(l.headers || (hls && tracks.length > 1) || /^http:/.test(l.url) || (hls && Local.available() && Local.proven()));
-      var src = needProxy ? Local.media(l.url, l.headers, null, hls && tracks.length > 1 ? cur.audio : null, true, hls) : l.url;
+      // Archivos (MKV/MP4) también por el servicio: así se sacan sus subtítulos internos (si falla, se abre directo)
+      var needProxy = !l.direct && !!((!hls && Local.available()) || l.headers || l.pre || (hls && tracks.length > 1) || /^http:/.test(l.url) || (hls && Local.available() && Local.proven()));
+      // Nuve+: sin adelanto (una sola conexión, como un reproductor normal: REGLA 4)
+      var src = needProxy ? Local.media(l.url, l.headers, null, hls && tracks.length > 1 ? cur.audio : null, true, hls && !l.nuve) : l.url;
       if (!src) { cur.x && (cur.x.err = new Error('sin servicio')); unsure = true; return pickNext(me); }
       video.playbackRate = speed;
       video.src = src;
@@ -324,7 +329,9 @@ var Vod = (function () {
       setTimeout(function () { showLoad(false); art(false); }, 120);
       reportSeen();
       cur.subsExtra = subsExtra; // los subtítulos de los addons van con el enlace guardado
-      Prep.remember(d, req.season, req.episode, cur); // salir y volver a entrar parte al instante (3 h)
+      if (!isHls(cur) && !cur.direct) embTracks(cur, my);
+      if (cur.nuve) Src.nuveRecovered(cur.nuve); // reprodujo: el próximo límite vuelve a empezar en 2 h
+      else Prep.remember(d, req.season, req.episode, cur); // salir y volver a entrar parte al instante (3 h; nunca Nuve+)
       // Modo prueba → «Mostrar fuentes y servidores»: de qué fuente sale el video
       if (window.Settings && Settings.showSources() && cur.source) App.toast('Fuente: ' + cur.source, 3500);
       setControls(false);
@@ -365,6 +372,18 @@ var Vod = (function () {
     if (!cur || App.section() !== 'vod') return;
     if (!Net.online()) return showErr('offline');
     if (cur.good && !loaded) return goodFailed();
+    // Un archivo que pasaba por el servicio solo por los subtítulos: se abre directo una vez antes de dejarlo
+    if (!loaded && !cur.direct && !cur.headers && !isHls(cur) && /^https:/.test(cur.url)) { var dl = cur; dl.direct = true; stopVideo(); play(dl, req.start || 0); return; }
+    // Nuve+ con un enlace que esta TV no sabe mostrar (formato): otro de la MISMA lista (Nuve.alternative)
+    if (!loaded && cur.nuve && cur.x && !cur.x.altTried) {
+      var nx = cur.x, mm = my; nx.altTried = true; stopVideo();
+      Src.nuveAlternative(nx.o.nuve).then(function (v) {
+        if (mm !== my) return;
+        if (!v) { unsure = true; failures.push({ src: nx.o.sourceId, nf: false }); cur = null; return pickNext(mm); }
+        play({ url: v.url, headers: v.headers, contentType: v.contentType, sourceId: nx.o.sourceId, source: nx.o.source, nuve: v.nuve, x: nx }, req.start || 0);
+      });
+      return;
+    }
     // Un enlace que el reproductor de la TV no puede abrir: la siguiente opción (no es «no lo tiene»: no cuenta para /dead)
     if (!loaded) { unsure = true; failures.push({ src: cur.sourceId, nf: false }); cur = null; stopVideo(); return pickNext(my); }
     // A mitad: se vuelve a abrir una vez en el mismo punto; si vuelve a fallar, la siguiente opción
@@ -372,6 +391,18 @@ var Vod = (function () {
     linkDead();
   }
 
+  // Las pistas de subtítulos que trae el archivo (las lee el servicio de su cabecera): se suman al panel
+  function embTracks(l, me, n) {
+    n = n || 0;
+    Local.embSubs(l.url).then(function (r) {
+      if (me !== my || l !== cur) return;
+      if (!r || !r.ready) { if (n < 8) setTimeout(function () { embTracks(l, me, n + 1); }, 1500); return; }
+      var add = (r.tracks || []).map(function (t) { return { name: t.name || '', lang: t.lang || '', url: 'emb:' + t.n + ':' + l.url, src: l.url, n: t.n, kind: 'emb' }; });
+      if (!add.length) return;
+      l.subs = add.concat(l.subs || []);
+      if (!Subs.active()) { var a = Subs.auto(l.subs, showKey()); if (a) Subs.show(a, video, $('vSubsHolder')); }
+    });
+  }
   function reportSeen() {
     var k = itemKey(); if (!cur || !cur.sourceId || seenSent === k) return;
     seenSent = k;

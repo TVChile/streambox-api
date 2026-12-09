@@ -2,7 +2,7 @@
 // 1) PREPARADO AL ABRIR LA FICHA (1.9.175): se pide de fondo el play del botón principal (Continuar o el comienzo) y
 //    se sacan todas sus opciones A LA VEZ (lo mismo que hace el reproductor), y de la mejor se lee ya la lista
 //    principal. Al tocar Reproducir, el reproductor parte con eso sin esperar a la API ni a las fuentes. Vale 10 min;
-//    solo la ficha más nueva (lo de una ficha anterior se tira). En la LG nunca hay Nuve+ (no la sabe abrir).
+//    solo la ficha más nueva (lo de una ficha anterior se tira). Nunca con Nuve+ (REGLA 4: solo al tocar Reproducir).
 // 2) ÚLTIMO ENLACE BUENO (1.9.189): el enlace que se vio bien se guarda 3 h por título/episodio; salir y volver a entrar
 //    parte al instante con él (si es una lista HLS se comprueba con 1 pedido chico, que además deja la lista lista).
 //    Si falla, se olvida y se pregunta a la API como siempre. REGLA 5: en un título de Mi fuente no se usa lo guardado
@@ -31,6 +31,7 @@ var Prep = (function () {
       st.total = Math.max(st.total, (r.attempt != null ? r.attempt : attempt) + (r.remaining || 0) + 1);
       [r].concat(r.race || []).forEach(function (o) {
         var a = o.attempt != null ? o.attempt : attempt; if (st.tried[a]) return; st.tried[a] = 1;
+        if (o.nuve) { st.unsure = true; return; } // Nuve+ nunca al preparar (REGLA 4: solo al tocar Reproducir)
         if (Src.supported(o)) {
           var x = { a: a, o: o, p: null };
           x.p = Src.resolve(o).then(function (v) { return v; }, function (err) { x.err = err; return null; });
@@ -42,29 +43,46 @@ var Prep = (function () {
     });
   }
 
-  // De la mejor que salga, la lista principal ya leída (un viaje menos al tocar Reproducir)
+  // De la mejor que salga, la lista principal ya leída (un viaje menos al tocar Reproducir) y su comienzo guardado
+  // en el servicio (VideoStart.kt, LG 1.9.0): ~10 s desde donde se va a empezar
+  function pickAudio(tracks, latino) {
+    var i; if (!tracks.length) return null;
+    if (latino) for (i = 0; i < tracks.length; i++) if (tracks[i].name === latino) return latino;
+    for (i = 0; i < tracks.length; i++) if (/latin|es-419|es-mx|es-la/i.test(tracks[i].name + ' ' + tracks[i].lang)) return tracks[i].name;
+    for (i = 0; i < tracks.length; i++) if (/^(spa|es)/i.test(tracks[i].lang) && !/españa|castil|european|spain/i.test(tracks[i].name)) return tracks[i].name;
+    return tracks[0].name;
+  }
   function warmMaster(st) {
     var i = 0;
     (function next() {
       var x = st.opts[i++]; if (!x) return;
       x.p.then(function (v) {
         if (!v) return next();
-        if (isHls(v) && !v.master && Local.available()) {
+        if (ready !== st) return;
+        var hls = isHls(v);
+        var startNow = function () {
+          if (ready !== st) return;
+          var tracks = hls && v.master ? Src.audios(v.master) : [];
+          v.pre = true; // el reproductor la abre por el servicio (ahí está el comienzo)
+          Local.pre(v.url, v.headers, hls, st.start || 0, tracks.length > 1 ? pickAudio(tracks, v.latino) : null);
+        };
+        if (hls && !v.master && Local.available()) {
           Local.text(v.url, v.headers || {}, { timeout: 10000 }).then(function (r) {
             if (r.status === 200 && r.text.indexOf('#EXTM3U') === 0) { v.master = r.text; v.masterUrl = r.url; }
+            startNow();
           }, function () {});
-        }
+        } else startNow();
       });
     })();
   }
 
   // Al abrir la ficha: lo que hará el botón principal
-  function prepare(d, s, e) {
+  function prepare(d, s, e, start) {
     if (!d || !Local.available()) return;
     var key = itemKey(d, s, e);
     if (ready && ready.key === key && Date.now() - ready.at < PREP_MS) return;
     if (good(d, s, e)) return; // ya hay un enlace bueno guardado: no hace falta
-    var me = ready = { key: key, at: Date.now(), total: 0, tried: {}, opts: [], unsure: false, pending: true };
+    var me = ready = { key: key, start: start || 0, at: Date.now(), total: 0, tried: {}, opts: [], unsure: false, pending: true };
     me.promise = round(d, s, e, 0, me).then(function () { me.pending = false; if (ready === me) warmMaster(me); return me; },
       function () { me.pending = false; me.failed = true; if (ready === me) ready = null; return me; });
   }
