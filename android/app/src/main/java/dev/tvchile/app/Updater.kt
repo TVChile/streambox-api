@@ -149,7 +149,7 @@ object Updater {
                 val test = a.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("testMode", false)
                 val why = if (test) "\n\n(${e.javaClass.simpleName}: ${e.message})" else ""
                 if (e is IllegalStateException && e.message?.startsWith("APK") == true) publish(State("La versión nueva se está publicando. Prueba de nuevo en un minuto.$why"))
-                else publish(State("No se pudo bajar la versión nueva desde aquí. Puedes bajarla desde la página de descarga.$why", error = true))
+                else publish(State("No se pudo bajar la versión nueva. Revisa la conexión y vuelve a intentarlo.$why", error = true))
             } finally { working = false }
         }, "buscar-actualizacion").start()
     }
@@ -176,9 +176,8 @@ object Updater {
         val f = st.file
         when {
             f != null -> dlg.setButtons("Más tarde" to null, "Instalar" to { asker = java.lang.ref.WeakReference(a); install(f) })
-            st.error -> dlg.setButtons("Cerrar" to null, "Abrir la página" to {
-                runCatching { a.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(BuildConfig.WEB_URL + "apk"))) }
-            })
+            // 09-12 (el usuario: «nunca acceda a la página»): todo dentro de la app, sin mandar a la página de descarga
+            st.error -> dlg.setButtons("Cerrar" to null, "Reintentar" to { checkNow(a) })
         }
     }
 
@@ -201,7 +200,7 @@ object Updater {
     // 09-12 (el usuario: «la app no actualiza en el TV box»; sin ningún reporte: el instalador de sesiones de Android
     // podía fallar o no mostrar su aviso sin que la app se enterara). Ahora cada paso que falla va al registro
     // (`/v1/diag`, «actualizar») y, si el aviso de Android no aparece en 8 s o la instalación falla, se abre el
-    // instalador CLÁSICO de Android con la misma APK (`classic`). Si tampoco, «Abrir la página».
+    // instalador CLÁSICO de Android con la misma APK (`classic`). Si tampoco, «Reintentar» (nunca manda a la página: pedido del usuario 09-12).
     @Volatile private var installing: File? = null
     @Volatile private var statusSeen = false
     @Volatile private var fellBack = false
@@ -235,7 +234,7 @@ object Updater {
                 if (a != null) a.startActivity(i) else app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (e: Exception) {
                 report("instalador clásico: ${e.javaClass.simpleName}: ${e.message}")
-                publish(State("No se pudo abrir el instalador de Android en este equipo. Puedes bajar la versión nueva desde la página de descarga.", error = true), offer = true)
+                publish(State("No se pudo abrir el instalador de Android en este equipo.", error = true), offer = true)
             }
         }
     }
