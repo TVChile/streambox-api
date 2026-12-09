@@ -31,7 +31,9 @@ jobs:
   publicar:
     runs-on: ubuntu-latest
     # 25 min (17-11): la primera vuelta con copias de imágenes hace ~2.800 copias; después solo las nuevas
-    timeout-minutes: 25
+    # 40 min (09-12): las vueltas con el recorrido semanal completo de LatAnime y VerCineCalidad pasaban de 25 y se
+    # cortaban sin guardar la caché (la vuelta siguiente repetía todo y volvía a cortarse)
+    timeout-minutes: 40
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || '209bcb569fd9d0b6a576ccc725e67fef' }}
