@@ -27,6 +27,7 @@ var Vod = (function () {
     next: '<path d="M5,5v14l10,-7z"/><path d="M16.5,5h2.6v14h-2.6z"/>',
     subs: '<path d="M20,4H4c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2zM4,12h4v2H4v-2zM14,18H4v-2h10v2zM20,18h-4v-2h4v2zM20,14H10v-2h10v2z"/>',
     speed: '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M4.5,17a8.5,8.5 0,1 1,15 0"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M12,13l4,-4"/><circle cx="12" cy="13" r="1.4"/>',
+    source: '<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M12,3l9,4.5 -9,4.5 -9,-4.5z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M3,12l9,4.5 9,-4.5M3,16.5l9,4.5 9,-4.5"/>',
     check: '<path d="M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z"/>',
     retry: '<path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M20,12a8,8 0,1 1,-2.3,-5.7M20,4v5h-5"/>',
     back: '<path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M15,5l-7,7 7,7"/>'
@@ -269,8 +270,9 @@ var Vod = (function () {
       }
       if (!cur.audio) cur.audio = pickAudio(tracks, l.latino);
       if (!cur.latinoName) cur.latinoName = cur.audio;
-      var needProxy = !!(l.headers || (hls && tracks.length > 1) || /^http:/.test(l.url));
-      var src = needProxy ? Local.media(l.url, l.headers, null, hls && tracks.length > 1 ? cur.audio : null, true) : l.url;
+      // HLS por el servicio también para el adelanto (~90 s por delante), si el servicio ya mostró que anda en esta TV
+      var needProxy = !!(l.headers || (hls && tracks.length > 1) || /^http:/.test(l.url) || (hls && Local.available() && Local.proven()));
+      var src = needProxy ? Local.media(l.url, l.headers, null, hls && tracks.length > 1 ? cur.audio : null, true, hls) : l.url;
       if (!src) { cur.x && (cur.x.err = new Error('sin servicio')); unsure = true; return pickNext(me); }
       video.playbackRate = speed;
       video.src = src;
@@ -418,6 +420,7 @@ var Vod = (function () {
     if (isSeries() && nextEp()) add('next', 'next', function () { playEpisode(nextEp(), true); }, true);
     add('tracks', 'subs', openTracks, true);
     add('speed', 'speed', openSpeed, true);
+    if (window.Settings && Settings.pickSource()) add('source', 'source', openSources, true);
     paintPlayBtn();
   }
   function paintPlayBtn() {
@@ -687,6 +690,38 @@ var Vod = (function () {
     list.push({ el: $('vdClose'), fn: function () {}, close: true });
     panel = { kind: 'speed', cols: [list], c: 0, i: SPEEDS.indexOf(speed) };
     showPanel();
+  }
+  // «Fuente» (modo prueba, como el botón de PlayerActivity 1.9.233): las fuentes que trajo el play de este título,
+  // marcada la que suena; elegir otra la abre en el mismo minuto (la LG ya las está sacando todas a la vez: 0 pedidos
+  // nuevos a la API). Si esa no salió, avisa y sigue la de antes.
+  function openSources() {
+    clearTimeout(hideTimer);
+    var p = $('vPanel'); p.className = 'vDialog';
+    p.innerHTML = '<div class="vdCard"><div class="vdTitle">Fuente</div><div id="vdList"></div><div class="vdClose" id="vdClose">Cerrar</div></div>';
+    var seen = {}, list = [], sel = 0;
+    opts.forEach(function (x) {
+      var name = x.o.source || x.o.sourceId || 'Opción ' + (x.a + 1);
+      if (seen[name]) return; seen[name] = 1;
+      var isCur = !!(cur && cur.x === x);
+      if (isCur) sel = list.length;
+      list.push({ label: name + (isCur ? '  ·  sonando' : ''), sel: isCur, fn: function () { if (!isCur) switchSource(x); } });
+    });
+    if (!list.length) list.push({ label: 'Solo hay una fuente', sel: true, fn: function () {} });
+    list.forEach(function (r) { var el = document.createElement('div'); el.className = 'vdOpt' + (r.sel ? ' sel' : ''); el.textContent = r.label; $('vdList').appendChild(el); r.el = el; });
+    list.push({ el: $('vdClose'), fn: function () {}, close: true });
+    panel = { kind: 'speed', cols: [list], c: 0, i: sel };
+    showPanel();
+  }
+  function switchSource(x) {
+    var me = my, at = loaded ? video.currentTime : (req.start || 0), name = x.o.source || x.o.sourceId || '';
+    App.toast('Cambiando a ' + name + '…', 2500);
+    x.p.then(function (v) {
+      if (me !== my) return;
+      if (!v) { App.toast(name + ' no tiene este título', 3500); return; }
+      showLoad(true);
+      play({ url: v.url, headers: v.headers || null, latino: v.latino || null, master: v.master || null, masterUrl: v.masterUrl || null, contentType: v.contentType || x.o.contentType || null,
+        sourceId: x.o.sourceId || null, source: x.o.source || null, x: x }, at);
+    });
   }
   function openEpisodes() {
     clearTimeout(hideTimer);

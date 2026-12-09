@@ -107,9 +107,19 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 ### En vivo: diferencias que quedan (para la próxima)
 
 - `page:` cuyo m3u8 solo aparece al reproducir con JavaScript (Android abre una ventana escondida): en LG no.
-- **Proxies** de `proxies.json` (`LiveProxy.kt`, canales geobloqueados como Discovery de dish): pendiente.
-- Reserva/vista previa del recuadro, modo liviano, logos en SVG dentro de la app: pendientes (el aviso sin
-  internet ya está desde la 1.1.3). Pausar y retroceder en canales DASH (`.mpd`, Shaka): no (solo HLS por el servicio y simulados).
+- Reserva/vista previa del recuadro (un 2.º video: muchas LG solo decodifican uno a la vez y podría cortar el canal) y
+  modo liviano: no. Los logos blancos ya salen en SVG cuando el canal lo tiene (`whiteLogoSvg`).
+
+### En vivo 1.8.0 (09-12, pedido del usuario: «sigue»)
+
+- **Canales bloqueados por país** (`js/liveproxy.js` = `LiveProxy.kt`): a un enlace de un dominio de `hosts` (hoy
+  dish.akamaized.net) se le saca el proxy que trajera y se arma una variante por cada proxy de `proxies.json` (Pages,
+  revisado cada 12 h y guardado en el equipo); el sistema de respaldos prueba el 1.º y, si no parte, el siguiente.
+  Cambiar o sumar un proxy es editar `public/app/proxies.json` (sirve para Android y LG). Sin probar en una LG: si el
+  proxy no deja leer al navegador (CORS), Shaka no podrá abrir el `.mpd`.
+- **Pausar y retroceder en canales DASH** (`.mpd`, Shaka): el propio manifiesto guarda una ventana hacia atrás
+  (`timeShiftBufferDepth`) y Shaka deja moverse dentro de ella (`dashRange` en `player.js`): pausa, «Volver» 30 s y
+  «En vivo» (`goToLive`), sin el servicio. Si la ventana del canal es muy corta (< 8 s), no hay pausa.
 
 ### Catálogo, ficha y búsqueda (1.2.0, 08-12)
 
@@ -163,12 +173,23 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 - **Nuve+ no** (REGLA 4: cuidar la cuenta; además su acceso gratuito está en pausa desde el 02-12). Tampoco torrents
   (LaMovie, Peerflix), Mi fuente en **Telegram** (TDLib) ni la ventana escondida de Filemoon (si el camino rápido no
   sirve, se pasa a la siguiente fuente).
-- Sin comienzo guardado ni adelanto al disco (`VideoStart`, `ReadAhead`), sin descargas ni
-  «Fuente» de modo prueba. Subtítulos que vienen DENTRO del archivo (MKV/MP4 de Mi fuente): no (solo los de la lista
+- Sin comienzo guardado al abrir la ficha (`VideoStart`) ni descargas. Subtítulos que vienen DENTRO del archivo (MKV/MP4 de Mi fuente): no (solo los de la lista
   HLS y los del play).
 - Sin el servicio (fuera de la TV) solo se ven los enlaces directos https sin cabeceras.
 - Vidara ata el enlace a la IP que lo pidió: desde la sesión (varias IP de salida) su lista da 404; en una casa (una
   sola IP) es como en Android. **Sin probar en una LG de verdad.**
+
+### Adelanto y «Fuente» (1.8.0, 09-12, pedido del usuario: «sigue»)
+
+- **Adelanto** (como `ReadAhead.kt`): las películas y series HLS que se pueden ver de punta a punta (`#EXT-X-ENDLIST`,
+  sin `BYTERANGE`) pasan por el servicio con `ra=1` (si el servicio ya mostró que anda en esta TV) y el servicio baja
+  de a UN trozo (una conexión: Vidara y Vimeos castigan muchas a la vez) hasta ~90 s por delante, en memoria (tope
+  48 MB); lo visto se suelta; si el reproductor pide un trozo que se está bajando, lo espera en vez de pedirlo otra vez;
+  al saltar sigue desde el punto nuevo. Probado con un servidor de mentira: tras 6 s había 16 trozos listos y el
+  reproductor los recibió en 4 ms. 0 pedidos nuevos (los mismos trozos, antes).
+- **«Fuente»** (modo prueba → «Elegir fuente en el reproductor»): botón en los controles con las fuentes que trajo el
+  play (la que suena marcada); elegir otra la abre en el mismo minuto. La LG ya las saca todas a la vez: 0 pedidos
+  nuevos a la API.
 
 ### Subtítulos y arranque más rápido (1.5.0, 08-12, pedido del usuario: «sigue» tras la lista de lo que falta)
 

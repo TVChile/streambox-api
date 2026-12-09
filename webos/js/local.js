@@ -45,10 +45,11 @@ var Local = (function () {
 
   // Dirección del video pasando por el servicio. c = canal (para retroceder); al = nombre de la pista latina
   // aq: películas y series, se dejan todas las calidades (la TV elige según la red); En vivo, solo la mejor
-  function media(url, headers, c, al, aq) {
+  // ra: películas y series HLS: el servicio baja ~90 s por delante (adelanto, como ReadAhead.kt)
+  function media(url, headers, c, al, aq, ra) {
     if (!base) return null;
     return base + '/v?u=' + encodeURIComponent(url) + (hasHeaders(headers) ? '&h=' + b64(headers) : '') +
-      (c ? '&c=' + encodeURIComponent(c) : '') + (al ? '&al=' + encodeURIComponent(al) : '') + (aq ? '&aq=1' : '');
+      (c ? '&c=' + encodeURIComponent(c) : '') + (al ? '&al=' + encodeURIComponent(al) : '') + (aq ? '&aq=1' : '') + (ra ? '&ra=1' : '');
   }
 
   // Pedido de texto con cualquier cabecera. Sin servicio: pedido normal (sin las cabeceras que el navegador no deja)

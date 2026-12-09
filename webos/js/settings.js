@@ -13,7 +13,7 @@ var Settings = (function () {
   function set(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
   function num(k, d) { var v = parseFloat(get(k, '')); return isNaN(v) ? d : v; }
   function bool(k, d) { var v = get(k, null); return v === null ? d : v === '1'; }
-  var VERSION = '1.7.0';
+  var VERSION = '1.8.0';
 
   // ---------- Tamaño de letra (TextSize.kt: Normal / Grande ×1,12 / Muy grande ×1,25) ----------
   var TEXT_NAMES = ['Normal', 'Grande', 'Muy grande'], TEXT_F = [1, 1.12, 1.25];
@@ -118,7 +118,8 @@ var Settings = (function () {
     ];
     if (testMode()) cats.push({ name: 'Modo prueba', options: [
       opt('Probar VidRift primero', 'Solo en este equipo: las películas y series se piden primero a VidRift (audio latino + inglés).', yesNo('vrFirst', false)),
-      opt('Mostrar fuentes y servidores', 'Al reproducir películas y series, muestra de qué fuente sale el video. Apagado, la pantalla de carga queda limpia.', yesNo('showSources', false))
+      opt('Mostrar fuentes y servidores', 'Al reproducir películas y series, muestra de qué fuente sale el video. Apagado, la pantalla de carga queda limpia.', yesNo('showSources', false)),
+      opt('Elegir fuente en el reproductor', 'Muestra el botón «Fuente» en los controles de películas y series para cambiar a otra fuente en el mismo minuto.', yesNo('pickSource', false))
     ] });
     cats.push({ name: 'Actualizaciones', options: [
       opt('Versión instalada', 'La versión de la app que tienes en esta TV.', {
@@ -285,5 +286,5 @@ var Settings = (function () {
 
   // Al abrir la app: lo guardado ya se aplica
   applyText(); applyClock(); applyFit();
-  return { applyClock: applyClock, vrFirst: function () { return bool('vrFirst', false); }, showSources: function () { return bool('showSources', false); } };
+  return { applyClock: applyClock, vrFirst: function () { return bool('vrFirst', false); }, showSources: function () { return bool('showSources', false); }, pickSource: function () { return bool('pickSource', false) && testMode(); } };
 })();

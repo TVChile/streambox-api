@@ -28,8 +28,13 @@ var LivePlayer = (function () {
 
   // El principal y sus respaldos, en orden (Api.Channel.variants)
   function variants(ch) {
-    var list = [{ url: ch.url, drm: ch.drm, headers: ch.headers, main: true }];
-    (ch.backups || []).forEach(function (b) { if (b && b.url) list.push({ url: b.url, drm: b.drm || null, headers: b.headers || null }); });
+    var raw = [{ url: ch.url, drm: ch.drm, headers: ch.headers, main: true }], list = [];
+    (ch.backups || []).forEach(function (b) { if (b && b.url) raw.push({ url: b.url, drm: b.drm || null, headers: b.headers || null }); });
+    // Canales bloqueados por país: una variante por proxy de la lista (LiveProxy, = Api.Channel.variants + LiveProxy.expand)
+    raw.forEach(function (v) {
+      var urls = typeof LiveProxy !== 'undefined' ? LiveProxy.expand(v.url) : [v.url];
+      urls.forEach(function (u, i) { list.push({ url: u, drm: v.drm, headers: v.headers, main: v.main && i === 0 }); });
+    });
     return list;
   }
   function ordered(ch) {
@@ -242,9 +247,21 @@ var LivePlayer = (function () {
   function behindMs() {
     if (!cur) return 0;
     if (cur.sim) return Math.max(0, Date.now() - (cur.sim.contentStart + video.currentTime * 1000));
+    var r = dashRange();
+    if (r) return Math.max(0, (r.end - video.currentTime) * 1000); // en pausa el borde avanza solo: no sumar la pausa
     return cur.lag + (cur.pausedAt ? Date.now() - cur.pausedAt : 0);
   }
-  function canShift() { return !!(cur && cur.a && (cur.sim || (cur.a.proxied && cur.a.c))); }
+  function canShift() { return !!(cur && cur.a && (cur.sim || (cur.a.proxied && cur.a.c) || dashRange())); }
+  // Canales DASH en vivo (Shaka): el propio manifiesto guarda una ventana hacia atrás (timeShiftBufferDepth) y Shaka
+  // deja moverse dentro de ella; no hace falta el servicio. null si no es DASH en vivo o la ventana es muy corta.
+  function dashRange() {
+    if (!usingShaka || !shakaPlayer || !cur || !cur.a || !cur.a.shaka) return null;
+    try {
+      if (!shakaPlayer.isLive()) return null;
+      var r = shakaPlayer.seekRange();
+      return r && r.end - r.start >= 8 ? r : null;
+    } catch (e) { return null; }
+  }
   function state() {
     if (!canShift() || !cur.shownAt) return null;
     var b = behindMs();
@@ -263,6 +280,11 @@ var LivePlayer = (function () {
   }
   function pauseToggle() {
     if (!canShift()) return;
+    if (dashRange()) {
+      if (video.paused) { cur.pausedAt = 0; video.play().catch(function () {}); }
+      else { cur.pausedAt = Date.now(); cur.user = true; video.pause(); }
+      return;
+    }
     if (video.paused) {
       if (cur.pausedAt) { cur.lag += Date.now() - cur.pausedAt; cur.pausedAt = 0; }
       if (!cur.sim) Local.pause(cur.a.c, false);
@@ -280,6 +302,8 @@ var LivePlayer = (function () {
       if (video.currentTime > 31) { video.currentTime -= 30; return; }
       play(cur.ch, cur.cb, { shift: behindMs() + 30000 }); return;
     }
+    var dr = dashRange();
+    if (dr) { video.currentTime = Math.max(dr.start + 2, video.currentTime - 30); return; }
     var b = behindMs(), avail = Date.now() - cur.shownAt - 4000;
     var want = Math.min(b + 30000, Math.max(b, Math.min(avail, b + BACK_MAX)));
     if (want - b < 2000) return;
@@ -289,6 +313,13 @@ var LivePlayer = (function () {
     if (!canShift()) return;
     cur.user = false;
     if (cur.sim) { play(cur.ch, cur.cb, { shift: 0 }); return; }
+    var dr = dashRange();
+    if (dr) {
+      cur.pausedAt = 0;
+      try { shakaPlayer.goToLive ? shakaPlayer.goToLive() : (video.currentTime = dr.end); } catch (e) { video.currentTime = dr.end; }
+      video.play().catch(function () {});
+      return;
+    }
     if (behindMs() < 3000 && !video.paused) return;
     setLag(0);
   }

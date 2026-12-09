@@ -96,17 +96,17 @@ function cors(res, extra) {
   return h;
 }
 function enc(s) { return encodeURIComponent(s); }
-function proxied(abs, hq, c) {
-  return 'http://127.0.0.1:' + port + '/v?u=' + enc(abs) + (hq ? '&h=' + enc(hq) : '') + (c ? '&c=' + enc(c) : '');
+function proxied(abs, hq, c, ra) {
+  return 'http://127.0.0.1:' + port + '/v?u=' + enc(abs) + (hq ? '&h=' + enc(hq) : '') + (c ? '&c=' + enc(c) : '') + (ra ? '&ra=1' : '');
 }
 
 // ---------- listas HLS ----------
 var URI_ATTR = /URI="([^"]*)"/g;
-function rewrite(text, base, hq, c) {
+function rewrite(text, base, hq, c, ra) {
   return text.split(/\r?\n/).map(function (l) {
     if (!l) return l;
-    if (l.charAt(0) === '#') return l.indexOf('URI="') < 0 ? l : l.replace(URI_ATTR, function (m, u) { return 'URI="' + proxied(urlm.resolve(base, u), hq, c) + '"'; });
-    return proxied(urlm.resolve(base, l.trim()), hq, c);
+    if (l.charAt(0) === '#') return l.indexOf('URI="') < 0 ? l : l.replace(URI_ATTR, function (m, u) { return 'URI="' + proxied(urlm.resolve(base, u), hq, c, ra) + '"'; });
+    return proxied(urlm.resolve(base, l.trim()), hq, c, ra);
   }).join('\n');
 }
 
@@ -165,9 +165,9 @@ var cache = {}, cacheOrder = [], cacheBytes = 0; // trozos guardados: dirección
 var states = {};   // canal|lista → estado
 var activeChan = null;
 
-function cachePut(u, b, c) {
+function cachePut(u, b, c, t) {
   if (cache[u] || b.length > 20 * 1024 * 1024) return;
-  cache[u] = { b: b, c: c }; cacheOrder.push(u); cacheBytes += b.length;
+  cache[u] = { b: b, c: c, t: t || null }; cacheOrder.push(u); cacheBytes += b.length;
   while (cacheBytes > CACHE_MAX && cacheOrder.length) { var old = cacheOrder.shift(), e = cache[old]; if (e) { cacheBytes -= e.b.length; delete cache[old]; } }
 }
 function cacheClear(keepChan) {
@@ -177,7 +177,7 @@ function cacheClear(keepChan) {
 }
 function useChan(c) {
   if (!c || c === activeChan) return;
-  activeChan = c; cacheClear(c);
+  activeChan = c; cacheClear(c); raLists = {}; raWhere = {};
   for (var d in chans) if (d !== c) delete chans[d];
   for (var k in states) if (states[k].c !== c) { clearTimeout(states[k].timer); delete states[k]; }
 }
@@ -297,29 +297,100 @@ function serveBuffer(req, res, b, type, extra) {
   h['Content-Length'] = b.length; res.writeHead(200, h); res.end(b);
 }
 
+// ---------- adelanto de películas y series (como ReadAhead.kt, versión TV LG) ----------
+// Con `ra=1` (películas y series HLS sin rangos, que se pueden ver de punta a punta: #EXT-X-ENDLIST) el servicio baja
+// de a UN trozo (una conexión: Vidara y Vimeos castigan muchas a la vez) hasta ~90 s por delante de lo que pide el
+// reproductor, en memoria (tope 48 MB); lo ya visto se suelta. Si el reproductor pide un trozo que se está bajando,
+// espera ese en vez de pedirlo otra vez. 0 pedidos nuevos: los mismos trozos que se verían, antes.
+var RA_AHEAD_S = 90, RA_MAX = 48 * 1024 * 1024;
+var raLists = {}, raWhere = {}, raBusy = false, inflight = {};
+function cacheDel(u) {
+  var e = cache[u]; if (!e) return;
+  cacheBytes -= e.b.length; delete cache[u];
+  var i = cacheOrder.indexOf(u); if (i >= 0) cacheOrder.splice(i, 1);
+}
+function raBytes() { var n = 0; for (var i = 0; i < cacheOrder.length; i++) { var e = cache[cacheOrder[i]]; if (e && e.c === 'ra') n += e.b.length; } return n; }
+function raRegister(listUrl, text, final, h) {
+  if (text.indexOf('#EXT-X-ENDLIST') < 0 || text.indexOf('#EXT-X-BYTERANGE') >= 0) return;
+  // Otra película: se suelta lo de la anterior
+  for (var k in raLists) if (now() - raLists[k].used > 30000) {
+    raLists[k].segs.forEach(function (sg) { delete raWhere[sg.u]; if (cache[sg.u] && cache[sg.u].c === 'ra') cacheDel(sg.u); });
+    delete raLists[k];
+  }
+  var segs = [], d = 0;
+  text.replace(/\r/g, '').split('\n').forEach(function (l) {
+    if (l.indexOf('#EXTINF:') === 0) d = parseFloat(l.slice(8)) || 0;
+    else if (l && l.charAt(0) !== '#') { segs.push({ u: urlm.resolve(final, l.trim()), d: d || 6 }); d = 0; }
+  });
+  if (!segs.length) return;
+  var L = raLists[listUrl] = { segs: segs, h: h, pos: -1, used: now() };
+  segs.forEach(function (sg, i) { raWhere[sg.u] = { L: L, i: i }; });
+}
+function raSeen(u) {
+  var w = raWhere[u]; if (!w) return;
+  var L = w.L; L.pos = w.i; L.used = now();
+  for (var i = 0; i < w.i - 1; i++) { var sg = L.segs[i]; if (cache[sg.u] && cache[sg.u].c === 'ra') cacheDel(sg.u); }
+  setTimeout(raPump, 0);
+}
+function raPump() {
+  if (raBusy || raBytes() > RA_MAX) return;
+  var best = null, bestAhead = 1e9, bestI = -1;
+  for (var k in raLists) {
+    var L = raLists[k]; if (L.pos < 0 || now() - L.used > 60000) continue;
+    var ahead = 0;
+    for (var i = L.pos + 1; i < L.segs.length; i++) {
+      var sg = L.segs[i];
+      if (cache[sg.u] || inflight[sg.u]) { ahead += sg.d; if (ahead >= RA_AHEAD_S) break; continue; }
+      if (ahead < bestAhead) { best = L; bestAhead = ahead; bestI = i; }
+      break;
+    }
+  }
+  if (!best) return;
+  var s = best.segs[bestI], tries = s.tries = (s.tries || 0) + 1;
+  if (tries > 2) return; // un trozo que falla 2 veces se deja (lo pedirá el reproductor)
+  raBusy = true; inflight[s.u] = [];
+  function done(b) {
+    raBusy = false;
+    if (b) cachePut(s.u, b, 'ra', s.t);
+    var w = inflight[s.u]; delete inflight[s.u];
+    (w || []).forEach(function (f) { f(); });
+    setTimeout(raPump, b ? 0 : 3000);
+  }
+  request(s.u, { headers: best.h, timeout: 30000 }, function (err, r) {
+    if (err) return done(null);
+    s.t = r.headers['content-type']; readAll(r, function (e, b) { done(!e && r.statusCode === 200 && b && b.length ? b : null); });
+  });
+}
+
 function handleV(req, res, p) {
-  var u = p.u, hq = p.h || '', h = headersOf(hq), c = p.c || '', al = p.al, aq = p.aq === '1';
+  var u = p.u, hq = p.h || '', h = headersOf(hq), c = p.c || '', al = p.al, aq = p.aq === '1', ra = p.ra === '1';
   if (!u) { res.writeHead(400, cors(res)); return res.end(); }
   if (c) useChan(c);
+  if (ra) raSeen(u);
+  // Ese trozo ya lo está bajando el adelanto: se espera (máx. 20 s) en vez de pedirlo otra vez
+  if (ra && inflight[u] && !cache[u]) {
+    var waited = false, again = function () { if (waited) return; waited = true; handleV(req, res, p); };
+    inflight[u].push(again); setTimeout(again, 20000); return;
+  }
   var hit = cache[u];
   if (process.env.TVCHILE_DEBUG && !/m3u8/.test(u)) console.log('trozo', u.slice(-12), 'rango', req.headers.range || '-', hit ? 'GUARDADO' : 'afuera');
-  if (hit) return serveBuffer(req, res, hit.b, 'video/mp2t');
+  if (hit) return serveBuffer(req, res, hit.b, hit.t || 'video/mp2t');
   var m = masters[u];
-  if (m && now() - m.at < MASTER_MS && !al) { delete masters[u]; return sendList(res, m.text, m.final, hq, c, u, h); }
+  if (m && now() - m.at < MASTER_MS && !al) { delete masters[u]; return sendList(res, m.text, m.final, hq, c, u, h, ra); }
   // «bytes=0-» es el archivo entero (así lo pide el reproductor de la TV): se pide sin rango y se puede guardar
   var range = req.headers.range && !/^bytes=0-$/.test(req.headers.range) ? req.headers.range : null;
   var preq = request(u, { headers: h, range: range, gzip: false }, function (err, up, final) {
     if (err) { if (!res.headersSent) { res.writeHead(502, cors(res)); } return res.end(); }
     var ct = String(up.headers['content-type'] || '');
     var isList = /mpegurl/i.test(ct) || /\.m3u8?(\?|$)/i.test(urlm.parse(final).pathname || '');
-    var first = null, fullBody = !range && up.statusCode === 200 && c && !isList;
+    var first = null, fullBody = !range && up.statusCode === 200 && (c || ra) && !isList;
     if (isList) {
       readAll(up, function (e, b) {
         if (e) { res.writeHead(502, cors(res)); return res.end(); }
         var t = b.toString('utf8');
         if (up.statusCode !== 200 || t.indexOf('#EXTM3U') !== 0) { var hh = cors(res); hh['Content-Type'] = ct || 'text/plain'; res.writeHead(up.statusCode === 200 ? 502 : up.statusCode, hh); return res.end(b); }
         if (al) t = onlyLatino(t, al, aq);
-        sendList(res, t, final, hq, c, u, h);
+        sendList(res, t, final, hq, c, u, h, ra);
       });
       return;
     }
@@ -332,7 +403,7 @@ function handleV(req, res, p) {
         up.on('data', function (x) { parts.push(x); });
         up.on('end', function () {
           var t = Buffer.concat(parts).toString('utf8'); if (al) t = onlyLatino(t, al, aq);
-          sendList(res, t, final, hq, c, u, h);
+          sendList(res, t, final, hq, c, u, h, ra);
         });
         return;
       }
@@ -342,7 +413,7 @@ function handleV(req, res, p) {
       var keep = fullBody ? [chunk] : null;
       res.write(chunk);
       up.on('data', function (x) { if (keep) keep.push(x); res.write(x); });
-      up.on('end', function () { res.end(); if (keep) cachePut(u, Buffer.concat(keep), c); });
+      up.on('end', function () { res.end(); if (keep) { cachePut(u, Buffer.concat(keep), c || 'ra', up.headers['content-type']); if (ra) setTimeout(raPump, 0); } });
     });
     up.on('end', function () { if (!first && !res.headersSent) { var hh = cors(res); hh['Content-Length'] = 0; res.writeHead(up.statusCode, hh); res.end(); } });
     up.on('error', function () { res.end(); });
@@ -351,7 +422,8 @@ function handleV(req, res, p) {
   res.on('close', function () { if (!res.finished) try { preq.abort(); } catch (e) {} });
 }
 
-function sendList(res, t, final, hq, c, u, h) {
+function sendList(res, t, final, hq, c, u, h, ra) {
+  if (ra) raRegister(u, t, final, h);
   var out = t;
   if (c) {
     var pl = parseMedia(t, final);
@@ -365,7 +437,7 @@ function sendList(res, t, final, hq, c, u, h) {
     }
   }
   var hh = cors(res); hh['Content-Type'] = 'application/vnd.apple.mpegurl';
-  var b = buf(rewrite(out, final, hq, c), 'utf8'); hh['Content-Length'] = b.length;
+  var b = buf(rewrite(out, final, hq, c, ra), 'utf8'); hh['Content-Length'] = b.length;
   res.writeHead(200, hh); res.end(b);
 }
 
@@ -429,7 +501,7 @@ function onRequest(req, res) {
 
 // Sin uso 5 min: se suelta la memoria (la app sigue suscrita; si se cierra, webOS apaga el servicio)
 setInterval(function () {
-  if (now() - lastUse > IDLE_MS) { cacheClear(null); masters = {}; chans = {}; for (var k in states) { clearTimeout(states[k].timer); delete states[k]; } activeChan = null; }
+  if (now() - lastUse > IDLE_MS) { cacheClear(null); raLists = {}; raWhere = {}; masters = {}; chans = {}; for (var k in states) { clearTimeout(states[k].timer); delete states[k]; } activeChan = null; }
   for (var m in masters) if (now() - masters[m].at > MASTER_MS) delete masters[m];
 }, 60000);
 
