@@ -361,6 +361,25 @@ export async function buildEpg() {
   // no le agrega descargas a la app. Un canal recién conectado entra en el próximo refresco (2 al día).
   const { used, logos } = await usedIds(channelsOut, indexPath);
   const inApp = channelsOut.filter((c) => cfg.match[c.id] || used.has(c.id));
+  // Fotos prestadas por título de otras guías del mismo canal (channels.json 'imagesFrom', 09-12: AMC y Studio
+  // Universal; sus otros «Feed» traen la foto de la misma película con otro horario). Solo la imagen, nunca horarios.
+  for (const c of inApp) {
+    const from = cfg.match[c.id]?.imagesFrom;
+    if (!from?.length) continue;
+    // Mismo nombre (sin lo que va tras « • »): «Navidad» no le presta su foto a «Navidad en Aspen»
+    const key = (t) => [...words(String(t).split(' \u2022 ')[0])].sort().join(' ');
+    const pool = new Map();
+    for (const o of from.flatMap((fid) => Object.values(files.get(fid)?.grid || {}).flat())) {
+      if (o.image && o.title && key(o.title) && !pool.has(key(o.title))) pool.set(key(o.title), o.image);
+    }
+    let n = 0;
+    for (const p of Object.values(files.get(c.id).grid).flat()) {
+      if (p.image || !p.title) continue;
+      const img = pool.get(key(p.title));
+      if (img) { p.image = img; n++; }
+    }
+    if (n) console.log(`[epg]   ${c.id}: ${n} foto(s) de ${from.join(', ')}`);
+  }
   // Sin imágenes de relleno (fondo oscuro con un logo, 11-11) en los canales que usa la app
   await dropPlaceholders(inApp.map((c) => files.get(c.id).grid), outDir);
   // Imágenes verticales (póster con franjas a los lados, 15-11): se cambian por una ancha del mismo programa de otra
