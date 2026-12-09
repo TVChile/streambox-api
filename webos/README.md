@@ -273,6 +273,10 @@ el anillo blanco, la fila se desliza 190 ms (o salta con la flecha mantenida). S
 `showWide`, `openCard`, `closeRow`, `preloadNeighbors` y sus estilos). Solo la fila enfocada lleva `will-change`
 (`.cTrack.live`). Los pósters se cargan con `loadNear()`: fila enfocada ±2 y hasta 10 tarjetas por delante.
 
+## Canales `page:` con m3u8 de adorno (1.11.2, 09-12)
+
+Como Android 1.9.416: `PageResolve` (`js/resolve.js`) prueba cada m3u8 de la página y usa el primero que de verdad empieza con `#EXTM3U` (TV+ traía primero `rudo.video/rudo.m3u8`, vacío). Probado con la página real de tvmas.tv.
+
 ## Al cambiar la app de Android (REGLA 7)
 
 Todo cambio de la APK se revisa para la LG en el mismo trabajo (ver AGENTS.md, REGLA 7). Lo que quede sin pasar se

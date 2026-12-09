@@ -57,7 +57,22 @@ var Mega = (function () {
 var PageResolve = (function () {
   var M3U8 = /https?:\\?\/\\?\/(?:[^"'\s<>()\\]|\\\/)+\.m3u8(?:[^"'\s<>()\\]|\\\/)*/i;
   var IFRAME = /<iframe[^>]*\ssrc=["']([^"']+)["']/gi;
-  function find(s) { var m = M3U8.exec(s); return m ? m[0].replace(/\\\//g, '/').replace(/&amp;/g, '&') : null; }
+  var M3U8G = new RegExp(M3U8.source, 'gi');
+  function findAll(s) {
+    var out = [], m; M3U8G.lastIndex = 0;
+    while ((m = M3U8G.exec(s)) && out.length < 4) { var u = m[0].replace(/\\\//g, '/').replace(/&amp;/g, '&'); if (out.indexOf(u) < 0) out.push(u); }
+    return out;
+  }
+  // 09-12 (TV+, rudo.video): la página trae un m3u8 de adorno que viene vacío antes del de verdad: gana el primero
+  // que de verdad es una lista (#EXTM3U), como LiveResolve.kt
+  function isList(u, referer) {
+    return Local.text(u, { Referer: referer }, { timeout: 6000 }).then(function (r) {
+      return r.status >= 200 && r.status < 300 && /^\s*(\uFEFF)?#EXTM3U/.test(r.text || '');
+    }, function () { return false; });
+  }
+  function firstList(list, referer) {
+    return list.reduce(function (p, u) { return p.then(function (got) { return got || isList(u, referer).then(function (ok) { return ok ? u : null; }); }); }, Promise.resolve(null));
+  }
   function abs(base, src) {
     if (/^https?:/i.test(src)) return src;
     if (src.indexOf('//') === 0) return base.split(':')[0] + ':' + src;
@@ -66,11 +81,13 @@ var PageResolve = (function () {
   function dig(url, referer, depth) {
     return Local.text(url, { Referer: referer, Accept: 'text/html,*/*' }, { timeout: 9000 }).then(function (r) {
       if (r.status < 200 || r.status >= 300) return null;
-      var f = find(r.text); if (f) return f;
+      return firstList(findAll(r.text), url).then(function (f) {
+      if (f) return f;
       if (depth >= 2) return null;
       var srcs = [], m; IFRAME.lastIndex = 0;
       while ((m = IFRAME.exec(r.text)) && srcs.length < 3) { var a = abs(url, m[1].replace(/&amp;/g, '&')); if (a && a !== url) srcs.push(a); }
       return srcs.reduce(function (p, s) { return p.then(function (got) { return got || dig(s, url, depth + 1); }); }, Promise.resolve(null));
+      });
     }, function () { return null; });
   }
   function referer(page) { var m = /^(https?:\/\/[^\/]+)/i.exec(page); return m ? m[1] + '/' : page; }

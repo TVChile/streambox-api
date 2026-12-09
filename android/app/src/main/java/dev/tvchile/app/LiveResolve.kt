@@ -138,7 +138,9 @@ object LiveResolve {
 
     private fun dig(url: String, referer: String, depth: Int): String? {
         val html = httpGet(url, referer) ?: return null
-        findM3u8(html)?.let { return it }
+        // 09-12 (TV+, rudo.video): la página puede traer un m3u8 de adorno que viene vacío (rudo.m3u8) antes del de
+        // verdad; se prueba cada uno y gana el primero que de verdad es una lista (#EXTM3U)
+        for (m in findAllM3u8(html)) if (isPlaylist(m, url)) return m
         if (depth >= 2) return null
         // seguir los iframes (reproductores): el primero que dé un m3u8 gana
         for (mt in IFRAME_RE.findAll(html).take(3)) {
@@ -150,9 +152,29 @@ object LiveResolve {
         return null
     }
 
-    internal fun findM3u8(s: String): String? {
-        val raw = M3U8_RE.find(s)?.value ?: return null
-        return raw.replace("\\/", "/").replace("&amp;", "&")
+    internal fun findM3u8(s: String): String? = findAllM3u8(s).firstOrNull()
+
+    // Todos los m3u8 distintos de la página, en orden (como mucho 4)
+    internal fun findAllM3u8(s: String): List<String> =
+        M3U8_RE.findAll(s).map { it.value.replace("\\/", "/").replace("&amp;", "&") }.distinct().take(4).toList()
+
+    // ¿Responde una lista HLS de verdad? Lee solo el comienzo (unos bytes)
+    internal fun isPlaylist(url: String, referer: String?): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 6000; readTimeout = 6000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", UA)
+                if (referer != null) setRequestProperty("Referer", referer)
+            }
+            if (conn.responseCode / 100 != 2) return false
+            val buf = ByteArray(64)
+            var n = 0
+            conn.inputStream.use { inp -> while (n < buf.size) { val r = inp.read(buf, n, buf.size - n); if (r <= 0) break; n += r } }
+            String(buf, 0, n, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\r', '\n', '\t').startsWith("#EXTM3U")
+        } catch (_: Exception) { false } finally { conn?.disconnect() }
     }
 
     private fun absUrl(base: String, src: String): String? = runCatching {
@@ -219,6 +241,8 @@ object LiveResolve {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val u = request?.url?.toString() ?: return null
                 if (u.contains(".m3u8", true)) {
+                    // se llama en un hilo de fondo: se puede comprobar aquí que no sea uno de adorno (vacío)
+                    if (!done.get() && !isPlaylist(u, page)) return empty()
                     if (done.compareAndSet(false, true)) got.complete(u)
                     return empty()
                 }
