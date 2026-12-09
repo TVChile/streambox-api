@@ -308,6 +308,16 @@
       "urlHas": [
         "sim:heidi"
       ]
+    },
+    "diferencia": {
+      "tvgId": [
+        "diferencia",
+        "diferencia-tv",
+        "diferenciatv"
+      ],
+      "urlHas": [
+        "diferencia.cl"
+      ]
     }
   }
 }
