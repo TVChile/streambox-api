@@ -86,6 +86,10 @@ if (animeOn) try {
   console.warn('[anime] índice no actualizado:', err.message);
 }
 if (animeOn && existsSync('.anime-copias/out/anime')) cpSync('.anime-copias/out/anime', '.web-dist/anime', { recursive: true });
+// Índice IMDb → fondo, logo y descripción de Disney+ (scripts/disney-index.mjs, 09-12): lo lee la API (disney.js). Lo
+// leído se guarda en .disney-copias (parte de scripts/disney-datos); si falla, se publica lo de la vuelta anterior
+await buildDisneyIndex('.disney-copias/out', '.disney-copias').catch((err) => console.warn('[disney] índice no actualizado:', err.message));
+if (existsSync('.disney-copias/out/disney')) cpSync('.disney-copias/out/disney', '.web-dist/disney', { recursive: true });
 // Índice IMDb → LatAnime (scripts/latanime-index.mjs, 06-12): lo lee la API (latanime.js). Si falla, se publica el de
 // la vuelta anterior (guardado en .anime-copias/out). Apagada: no se le pide nada al sitio
 const latanimeOn = !/^LATANIME_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('latanime');
@@ -107,10 +111,6 @@ await buildSkipIndex('.anime-copias/skip', '.web-dist').catch((err) => console.w
 const vercineOn = !/^VERCINE_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('vercine');
 if (vercineOn) await buildVercineIndex('.vercine-copias').catch((err) => console.warn('[vercine] índice no actualizado:', err.message));
 if (vercineOn && existsSync('.vercine-copias/vercine')) cpSync('.vercine-copias/vercine', '.web-dist/vercine', { recursive: true });
-// Índice IMDb → fondo, logo y descripción de Disney+ (scripts/disney-index.mjs, 09-12): lo lee la API (disney.js). Lo
-// leído se guarda en .disney-copias (parte de scripts/disney-datos); si falla, se publica lo de la vuelta anterior
-await buildDisneyIndex('.disney-copias/out', '.disney-copias').catch((err) => console.warn('[disney] índice no actualizado:', err.message));
-if (existsSync('.disney-copias/out/disney')) cpSync('.disney-copias/out/disney', '.web-dist/disney', { recursive: true });
 // Caché larga para los archivos del motor con versión en el nombre (cambian de nombre si cambian)
 // La guía (EPG) se refresca al publicar: caché corta (1 h) y CORS abierto para que la app/web la lean.
 writeFileSync('.web-dist/_headers', '/vendor/libav/libav-6.*\n  Cache-Control: public, max-age=31536000, immutable\n/apk/version.json\n  Cache-Control: no-cache\n/apk/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n  Content-Disposition: attachment; filename="app.apk"\n/subir/*.apk\n  Cache-Control: no-cache\n  Content-Type: application/vnd.android.package-archive\n/lg/*.ipk\n  Cache-Control: no-cache\n  Content-Type: application/octet-stream\n  Content-Disposition: attachment; filename="tvchile.ipk"\n/lg/version.json\n  Cache-Control: no-cache\n/epg/*\n  Cache-Control: public, max-age=3600\n  Access-Control-Allow-Origin: *\n/home/*\n  Cache-Control: public, max-age=3600\n/home/p/*.webp\n  Cache-Control: public, max-age=604800\n/anime/*\n  Cache-Control: public, max-age=3600\n/latanime/*\n  Cache-Control: public, max-age=3600\n/animeneon/*\n  Cache-Control: public, max-age=3600\n/jkanime/*\n  Cache-Control: public, max-age=3600\n/monoschinos/*\n  Cache-Control: public, max-age=3600\n/skip/*\n  Cache-Control: public, max-age=3600\n/vercine/*\n  Cache-Control: public, max-age=3600\n/disney/*\n  Cache-Control: public, max-age=3600\n');
