@@ -19,6 +19,7 @@ import { dirname, join } from 'node:path';
 import { dropPlaceholders } from './placeholders.js';
 import { preferWide } from './portrait.js';
 import { mirrorImages } from './mirror.js';
+import { fillMovieArt } from './movieart.js';
 import { createHash } from 'node:crypto';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -368,6 +369,8 @@ export async function buildEpg() {
   try { relleno = JSON.parse(readFileSync(join(outDir, 'placeholders-state.json'), 'utf8')); } catch { /* sin estado */ }
   await preferWide(inApp.map((c) => ({ grid: files.get(c.id).grid, entries: byId.get(c.id) || [] })), outDir,
     { findMatch, sameTitle, skip: (u) => relleno[u] === 1 });
+  // Canales de películas: foto de TMDB a lo que no trae imagen (09-12)
+  await fillMovieArt(inApp.filter((c) => cfg.match[c.id]?.movieArt).map((c) => ({ name: c.name, grid: files.get(c.id).grid })), outDir);
   // Copias de las imágenes y de los logos en Pages (17-11): la guía apunta a las copias, no al servidor de origen
   await mirrorImages(inApp.map((c) => files.get(c.id).grid), logos, outDir);
   for (const [id, f] of files) writeFileSync(join(outDir, `${id}.json`), JSON.stringify(f));

@@ -56,7 +56,8 @@
     "canal-de-las-estrellas": "las-estrellas"
   },
   "match": {
-    "cinemax": { "tvgId": ["cinemax"], "urlHas": ["/CINEMAXHD/"] },
+    "cinemax": { "tvgId": ["cinemax"], "urlHas": ["/CINEMAXHD/"], "movieArt": true },
+    "studio-universal-feed-1": { "tvgId": ["studio-universal-feed-1", "studiouniversalfeed1", "Studio Universal • Feed 1"], "movieArt": true },
     "ucv-tv": { "tvgId": ["ucv-tv", "ucvtv", "ucv"], "urlHas": ["dps.live/ucvtv"] },
     "adn": {
       "tvgId": [

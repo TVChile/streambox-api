@@ -74,3 +74,49 @@ export async function resolveItems(c, items) {
   const res = await Promise.all(list.map((it) => resolveOne(c, it).catch(() => null)));
   return { results: res };
 }
+
+// Foto de una película de la guía de En vivo (09-12, pedido del usuario con foto: Studio Universal mostraba la imagen
+// genérica del canal en «La casa navideña 2: la competición»). La guía de los canales de películas trae nombre y
+// sinopsis pero a veces no la foto: se busca en TMDB por el nombre (en latino) y se acepta solo si el nombre calza o
+// la sinopsis se parece de verdad (sin año, el nombre solo no basta: hay muchas películas «de Navidad» con el mismo
+// nombre). Devuelve el fondo ancho (w780). Lo pide la vuelta de la guía en GitHub (epg/movieart.js), que además guarda
+// lo ya averiguado. Consumo: por título nuevo 1–2 subpeticiones a TMDB y 1 escritura (90 días; no encontrados 7 días).
+const ART_MAX = 12;
+const words = (s) => new Set(norm(s).split(' ').filter((w) => w.length >= 4));
+function overlap(a, b) {
+  const A = words(a); const B = words(b);
+  if (A.size < 5 || B.size < 5) return 0;
+  let n = 0; for (const w of A) if (B.has(w)) n++;
+  return n / Math.min(A.size, B.size);
+}
+async function artOne(c, it) {
+  const title = String(it.title || '').slice(0, 120).trim();
+  const desc = String(it.desc || '').slice(0, 600);
+  if (!title) return null;
+  const key = `epgart1:${norm(title)}:${norm(desc).slice(0, 60)}`;
+  const hit = await c.cache.get(key).catch(() => null);
+  if (hit) return hit.value;
+  const n0 = norm(title); const h0 = norm(title.split(/[:：]| - /)[0]);
+  const pick = (list) => {
+    let best = null; let bs = 0;
+    for (const r of list) {
+      if (!r.backdrop_path) continue;
+      const same = [r.title, r.original_title].some((t) => norm(t) === n0);
+      const ov = overlap(desc, r.overview);
+      // Nombre igual y sinopsis que no contradice (o sin sinopsis); si no, la sinopsis tiene que parecerse harto
+      const s = same ? (ov >= 0.12 || !r.overview || !desc ? 2 + ov : 0) : (ov >= 0.3 ? 1 + ov : 0);
+      if (s > bs) { bs = s; best = r; }
+    }
+    return best;
+  };
+  const q = { language: c.cfg.tmdbLang, include_adult: 'false' };
+  let best = pick((await tmdbGet(c, '/search/movie', { ...q, query: title }))?.results || []);
+  if (!best && h0 !== n0 && h0.length >= 6) best = pick((await tmdbGet(c, '/search/movie', { ...q, query: title.split(/[:：]| - /)[0].trim() }))?.results || []);
+  const out = best ? `https://image.tmdb.org/t/p/w780${best.backdrop_path}` : null;
+  c.ctx.waitUntil(c.cache.set(key, out, out ? OK_MS : 7 * 24 * 3600 * 1000).catch(() => {}));
+  return out;
+}
+export async function epgArt(c, items) {
+  const list = (Array.isArray(items) ? items : []).slice(0, ART_MAX);
+  return { results: await Promise.all(list.map((it) => artOne(c, it).catch(() => null))) };
+}

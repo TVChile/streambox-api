@@ -13,7 +13,7 @@ import { discoverStep } from './discover.js';
 import { posterShapeStep, posterStep } from './posters.js';
 import { autoPlay, prepareLinks, reportSeen } from './streams.js';
 import { healthStatus, reportHealth, suspendedIds } from './srchealth.js';
-import { resolveItems } from './resolve.js';
+import { resolveItems, epgArt } from './resolve.js';
 import { nuveCatalogStep, nuveCatalogStatus } from './nuvecat.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiDown, videoapiHealthStep, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
@@ -419,6 +419,12 @@ async function route(req, c) {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
     const body = await req.json().catch(() => null);
     return json(await resolveItems(c, body?.items));
+  }
+  // Fotos de películas de la guía de En vivo que no traen imagen (09-12; lo pide epg/movieart.js)
+  if (path === '/v1/epgart') {
+    if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
+    const body = await req.json().catch(() => null);
+    return json(await epgArt(c, body?.items));
   }
 
   if (path === '/v1/mifuente') {
