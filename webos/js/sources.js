@@ -3,7 +3,7 @@
 // User-Agent) y los POST pasan por el servicio de la app (Local.text). NetMirror está en resolve.js.
 // Cada una devuelve { url, headers, latino?, master? } o falla: con e.notFound = «no lo tiene» (cuenta para /dead),
 // sin él = falla de red o del servidor (no se sabe: no oculta el título).
-// Desde la LG 1.9.0 también Nuve+ (REGLA 4: solo al tocar Reproducir). La ventana escondida de Filemoon no (una app web no ve los pedidos de otra página).
+// Desde la LG 1.9.0 también Nuve+ (REGLA 4: solo al tocar Reproducir) y los torrents (LaMovie, Peerflix; sin compartir). La ventana escondida de Filemoon no (una app web no ve los pedidos de otra página).
 // Consumo (REGLA 1): 0 Worker/D1; a cada fuente, los mismos pedidos que la app de Android, solo al tocar Reproducir.
 var Src = (function () {
   var CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -444,9 +444,97 @@ var Src = (function () {
   }
   function nuveForget() { nvCache = {}; }
 
+
+  // ---------- Torrents: LaMovie y Peerflix (Torrent.kt + LaMovie.kt; LG 1.9.0, 09-12) ----------
+  // Los baja el servicio de la TV (service/torrent.js) SIN COMPARTIR (nunca le sube nada a nadie) y entrega el archivo
+  // al reproductor mientras baja. Solo audio latino. Van al final (la API los pone últimos) y se abren solo cuando les
+  // toca (vod.js): si otra fuente lo tiene, no se conecta a nadie.
+  var LATINO = /\blat(ino|am)?\b|🇲🇽|es-419|\bmx\b/i, MAGNET = /^magnet:\?xt=urn:btih:([0-9a-fA-F]{40})/;
+  function fromMagnet(m) {
+    var x = MAGNET.exec(m || ''); if (!x) return null;
+    var tr = []; (m.match(/[?&]tr=([^&]+)/g) || []).forEach(function (p) { try { tr.push(decodeURIComponent(p.slice(4))); } catch (e) {} });
+    return { hash: x[1].toLowerCase(), fileIdx: -1, trackers: tr };
+  }
+  function lmNorm(t) { return norm(String(t || '').replace(/\(\s*(19|20)\d\d\s*\)\s*$/, '')); }
+  function lamovie(lm) {
+    var c = fromMagnet(lm.magnet); if (c) return Promise.resolve([c]);
+    var base = String(lm.base || '').replace(/\/+$/, ''); if (!base) return Promise.reject(nf('LaMovie: sin datos'));
+    var H = { 'User-Agent': CHROME, Referer: base + '/', Accept: 'application/json' };
+    var names = [lm.name, lm.original].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).slice(0, 2), want = names.map(lmNorm), year = lm.year || 0, i = 0;
+    var types = lm.type === 'series' ? ['tvshows', 'animes'] : ['movies'];
+    function findPost() {
+      if (i >= names.length) return Promise.reject(nf('LaMovie no lo tiene'));
+      return get(base + '/wp-api/v1/search?postType=any&q=' + encodeURIComponent(names[i++]) + '&postsPerPage=12', H).then(function (r) {
+        var posts = ((JSON.parse(r.text).data || {}).posts) || [];
+        for (var k = 0; k < posts.length; k++) {
+          var p = posts[k]; if (types.indexOf(p.type) < 0 || !p._id) continue;
+          var py = parseInt(String(p.release_date || '').slice(0, 4), 10) || parseInt((/\((\d{4})\)\s*$/.exec(p.title || '') || [])[1], 10) || 0;
+          if (year && py && Math.abs(py - year) > 1) continue;
+          if (want.indexOf(lmNorm(p.title)) >= 0 || want.indexOf(lmNorm(p.original_title)) >= 0) return p._id;
+        }
+        return findPost();
+      }, findPost);
+    }
+    return findPost().then(function (id) {
+      if (lm.type !== 'series') return id;
+      return get(base + '/wp-api/v1/single/episodes/list?_id=' + id + '&season=' + lm.season + '&page=1&postsPerPage=200', H).then(function (r) {
+        var d = JSON.parse(r.text).data || {}, list = d.posts || d.episodes || [];
+        for (var k = 0; k < list.length; k++) {
+          var e = list[k]; if ((e.season_number || lm.season) !== lm.season) continue;
+          if (e.episodeNumber === lm.episode || e.episode_number === lm.episode) return e._id;
+        }
+        throw nf('LaMovie no tiene ese episodio');
+      });
+    }).then(function (pid) {
+      return get(base + '/wp-api/v1/player?postId=' + pid + '&demo=0', H);
+    }).then(function (r) {
+      var dl = ((JSON.parse(r.text).data || {}).downloads) || [];
+      for (var k = 0; k < dl.length; k++) {
+        var lang = (dl[k].language || '') + ' ' + (dl[k].legacyLanguageLabel || '');
+        if (!/dual|latino\s*\/\s*ingl[eé]s/i.test(lang) || !/utorrent/i.test(dl[k].provider || '')) continue;
+        var c2 = fromMagnet(String(dl[k].url || '').trim()); if (c2) return [c2];
+      }
+      throw nf('LaMovie: sin torrent dual latino');
+    });
+  }
+  function peerflix(pf) {
+    var list = pf.streams ? Promise.resolve(pf.streams) : get(String(pf.base).replace(/\/+$/, '') + '/stream/' + pf.type + '/' + encodeURIComponent(pf.id).replace(/%3A/g, ':') + '.json', { 'User-Agent': CHROME }, 15000)
+      .then(function (r) { if (r.status !== 200) throw new Error('Peerflix HTTP ' + r.status); return JSON.parse(r.text).streams || []; });
+    var minutes = pf.type === 'series' ? 45 : 110;
+    return list.then(function (streams) {
+      var out = [];
+      streams.forEach(function (s) {
+        var hash = String(s.infoHash || '').toLowerCase(); if (!/^[0-9a-f]{40}$/.test(hash)) return;
+        var desc = String(s.description || ''), langs = s.languages || [];
+        if (!langs.some(function (l) { return /^es-(419|mx)$/i.test(l); }) && !LATINO.test(desc)) return;
+        var seeds = s.seed != null ? s.seed : 1; if (seeds <= 0) return;
+        var t = (s.quality || '') + ' ' + (s.name || ''), q = /4k|2160/i.test(t) ? 2160 : /1080/.test(t) ? 1080 : /720/.test(t) ? 720 : /480/.test(t) ? 480 : 0;
+        if (q > Math.max(DEV.maxq, 1080)) return;
+        if (/x265|hevc|h\.?265/i.test(desc) && !DEV.hevc) return;
+        if (/\bav1\b/i.test(desc) && !DEV.av1) return;
+        var size = s.sizebytes || 0, kbps = size > 0 ? size * 8 / (minutes * 60) / 1000 : 6000;
+        var score = Math.log(1 + seeds) * 10 + (q === 1080 ? 4 : q === 720 ? 2.5 : q === 2160 ? 2 : 0) - (kbps > 25000 ? 14 : kbps > 15000 ? 7 : kbps > 10000 ? 2 : 0) - (/\.avi\b/i.test(desc) ? 3 : 0);
+        out.push({ hash: hash, fileIdx: s.fileIdx != null ? s.fileIdx : -1, score: score,
+          trackers: (s.sources || []).filter(function (x) { return /^tracker:/.test(x); }).map(function (x) { return x.slice(8); }) });
+      });
+      if (!out.length) throw nf('Peerflix no lo tiene en latino');
+      return out.sort(function (a, b) { return b.score - a.score; }).slice(0, 6);
+    });
+  }
+  function torrent(o) {
+    if (!Local.available()) return Promise.reject(new Error('sin servicio'));
+    return (o.lamovie ? lamovie(o.lamovie) : peerflix(o.peerflix)).then(function (cands) {
+      return Local.torOpen(cands).then(function (r) {
+        if (!r || !r.ok) throw new Error('Torrent: ' + ((r && r.error) || 'no se pudo abrir'));
+        var type = /\.mp4$|\.m4v$/i.test(r.name) ? 'video/mp4' : 'video/x-matroska';
+        return { url: r.url, headers: null, contentType: type, torrent: true };
+      });
+    });
+  }
+
   // ¿Esta opción del play la sabe abrir la LG?
   function supported(o) {
-    return !!(o.netmirror || o.gnula || o.vidrift || o.cinecalidad || o.moviedays || o.videoapi || o.extract || o.videoapiPlayer ||
+    return !!(o.lamovie || o.peerflix || o.netmirror || o.gnula || o.vidrift || o.cinecalidad || o.moviedays || o.videoapi || o.extract || o.videoapiPlayer ||
       (o.hoster && /^(vidara|savefiles|filemoon|vimeos)$/.test(o.hoster.host)) ||
       !!o.nuve || (o.url && !o.telegram && !o.nuve && !o.lamovie && !o.peerflix && !o.nasriplay && !o.tonplayer && !o.needsExtension));
   }
@@ -455,6 +543,7 @@ var Src = (function () {
   function resolve(o) {
     if (!Local.available() && !(o.url && !o.headers && /^https:/.test(o.url) && !o.netmirror)) return Promise.reject(new Error('sin servicio'));
     if (o.nuve) return nuve(o.nuve);
+    if (o.lamovie || o.peerflix) return torrent(o);
     if (o.netmirror) return NetMirror.video(o.netmirror);
     if (o.gnula) return gnula(o.gnula);
     if (o.vidrift) return vidrift(o.vidrift);

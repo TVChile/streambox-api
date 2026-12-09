@@ -14,7 +14,7 @@
 // bajan antes los trozos que se verían al seguir (una sola vez cada uno).
 'use strict';
 var http = require('http'), https = require('https'), urlm = require('url'), zlib = require('zlib');
-var Emb = require('./embsubs.js');
+var Emb = require('./embsubs.js'), Tor = require('./torrent.js');
 
 var PORT0 = 47811;
 var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -659,6 +659,22 @@ function handleNoRedirect(res, p) {
   });
 }
 
+// Torrents (torrent.js): abrir los candidatos; responde cuando llegó el comienzo del archivo (o el error)
+function torOpen(p, res) {
+  var cands = headersOf(p.c); if (!Array.isArray(cands)) cands = [];
+  cands = cands.filter(function (c) { return c && /^[0-9a-f]{40}$/.test(c.hash); });
+  var answered = false;
+  res.on('close', function () { answered = true; });
+  if (!cands.length) { res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end('{"error":"sin torrents"}'); }
+  Tor.open(cands, request, function (err, t) {
+    if (answered) return; answered = true;
+    res.writeHead(200, cors(res, { 'Content-Type': 'application/json' }));
+    if (err) return res.end(JSON.stringify({ error: String(err.message) }));
+    res.end(JSON.stringify({ ok: true, hash: t.hash, name: t.file.path, size: t.file.length,
+      url: 'http://127.0.0.1:' + port + '/tor/s?h=' + t.hash + '&f=' + enc(t.file.path.split('/').pop()) }));
+  });
+}
+
 function onRequest(req, res) {
   lastUse = now();
   if (req.method === 'OPTIONS') { res.writeHead(204, cors(res)); return res.end(); }
@@ -667,6 +683,10 @@ function onRequest(req, res) {
     if (u.pathname === '/v') return handleV(req, res, p);
     if (u.pathname === '/f') return handleF(req, res, p);
     if (u.pathname === '/pre') return handlePre(p, res);
+    if (u.pathname === '/tor/open') return torOpen(p, res);
+    if (u.pathname === '/tor/s') { var tt = Tor.running[p.h]; if (!tt || !tt.file) { res.writeHead(404, cors(res)); return res.end(); } return Tor.serve(req, res, tt, function (x) { return cors(res, x); }); }
+    if (u.pathname === '/tor/stop') { Tor.stopAll(null); res.writeHead(204, cors(res)); return res.end(); }
+    if (u.pathname === '/tor/status') { var st0 = null; for (var hh0 in Tor.running) st0 = Tor.running[hh0].status(); res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end(JSON.stringify(st0 || {})); }
     if (u.pathname === '/subs') { res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end(JSON.stringify(Emb.info(p.u, p.n == null ? null : +p.n, p.v))); }
     if (u.pathname === '/warm') { if (p.u) warm(p.u, headersOf(p.h)); res.writeHead(204, cors(res)); return res.end(); }
     if (u.pathname === '/pause') return handlePause(p, res);
@@ -678,7 +698,7 @@ function onRequest(req, res) {
 
 // Sin uso 5 min: se suelta la memoria (la app sigue suscrita; si se cierra, webOS apaga el servicio)
 setInterval(function () {
-  if (now() - lastUse > IDLE_MS) { cacheClear(null); raLists = {}; raWhere = {}; masters = {}; chans = {}; for (var k in states) { clearTimeout(states[k].timer); delete states[k]; } activeChan = null; }
+  if (now() - lastUse > IDLE_MS) { Tor.stopAll(null); cacheClear(null); raLists = {}; raWhere = {}; masters = {}; chans = {}; for (var k in states) { clearTimeout(states[k].timer); delete states[k]; } activeChan = null; }
   for (var m in masters) if (now() - masters[m].at > MASTER_MS) delete masters[m];
 }, 60000);
 

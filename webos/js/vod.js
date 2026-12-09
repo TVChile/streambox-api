@@ -213,8 +213,8 @@ var Vod = (function () {
       });
       opts.sort(function (x, y) { return x.a - y.a; });
       // Todas a la vez (como la carrera de Android); gana la de más arriba que esté lista
-      // Nuve+ NO (REGLA 4): solo cuando le toca (pickNext), así si otra fuente lo tiene no se le pide nada
-      opts.forEach(function (x) { if (!x.p && !x.o.nuve) x.p = Src.resolve(x.o).then(function (v) { return v; }, function (e) { x.err = e; return null; }); });
+      // Nuve+ NO (REGLA 4) ni los torrents: solo cuando les toca (pickNext), así si otra fuente lo tiene no se les pide nada
+      opts.forEach(function (x) { if (!x.p && !x.o.nuve && !x.o.lamovie && !x.o.peerflix) x.p = Src.resolve(x.o).then(function (v) { return v; }, function (e) { x.err = e; return null; }); });
       pickNext(me);
     }, function (e) {
       if (me !== my) return;
@@ -243,7 +243,7 @@ var Vod = (function () {
       }
       stage(0.35);
       play({ url: v.url, headers: v.headers || null, latino: v.latino || null, master: v.master || null, masterUrl: v.masterUrl || null, contentType: v.contentType || x.o.contentType || null,
-        sourceId: x.o.sourceId || null, source: x.o.source || null, nuve: v.nuve || null, pre: !!v.pre, x: x }, req.start || 0);
+        sourceId: x.o.sourceId || null, source: x.o.source || null, nuve: v.nuve || null, pre: !!v.pre, torrent: !!v.torrent, x: x }, req.start || 0);
     });
   }
 
@@ -256,9 +256,12 @@ var Vod = (function () {
   }
 
   // ---------- reproducir un enlace ----------
+  var torOn = false;
   function isHls(l) { return /mpegurl/i.test(l.contentType || '') || /\.m3u8(\?|$)/i.test(l.url) || !!l.master; }
   function play(l, at) {
     var me = my;
+    // Al pasar de un torrent a otra opción, el torrent se suelta (se borra lo bajado y se desconecta)
+    if (l.torrent) torOn = true; else if (torOn) { torOn = false; Local.torStop(); }
     cur = l; loaded = false; started = false; lastNet = Date.now(); startAt = Date.now();
     var hls = isHls(l);
     var go = function () {
@@ -309,6 +312,15 @@ var Vod = (function () {
 
   function onMeta() {
     stage(0.45);
+    // Archivo con varios audios (MKV dual de LaMovie, Mi fuente): el español latino si la TV deja elegir (audioTracks)
+    if (cur && !isHls(cur) && video.audioTracks && video.audioTracks.length > 1) {
+      var at = video.audioTracks, best = -1, bs = 0;
+      for (var i = 0; i < at.length; i++) {
+        var t = at[i], txt = (t.language || '') + ' ' + (t.label || ''), sc = /latin|es-419|es-mx|lat\b/i.test(txt) ? 3 : /^(es|spa)/i.test(t.language || '') || /español|spanish/i.test(txt) ? (/españa|castell|spain|es-es/i.test(txt) ? 1 : 2) : 0;
+        if (sc > bs) { bs = sc; best = i; }
+      }
+      if (best >= 0) for (var j = 0; j < at.length; j++) at[j].enabled = j === best;
+    }
     if (cur && cur.startAt > 1 && video.duration && cur.startAt < video.duration - 5) { try { video.currentTime = cur.startAt; } catch (e) {} }
     if (cur) cur.startAt = 0;
   }
@@ -916,6 +928,7 @@ var Vod = (function () {
     saveProgress();
     my++; clearTimeout(watchTimer); clearTimeout(hideTimer); clearTimeout(pauseTimer); clearTimeout(tapTimer);
     stopVideo(); cur = null; Subs.reset(); hideSkip();
+    Local.torStop(); // se borra lo bajado de un torrent y se desconecta de todos
     hidePanel(); hideNext(); hidePause(); hideErr(); setControls(false);
     if (root) root.classList.add('hidden');
   }

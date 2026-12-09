@@ -31,7 +31,7 @@ var Prep = (function () {
       st.total = Math.max(st.total, (r.attempt != null ? r.attempt : attempt) + (r.remaining || 0) + 1);
       [r].concat(r.race || []).forEach(function (o) {
         var a = o.attempt != null ? o.attempt : attempt; if (st.tried[a]) return; st.tried[a] = 1;
-        if (o.nuve) { st.unsure = true; return; } // Nuve+ nunca al preparar (REGLA 4: solo al tocar Reproducir)
+        if (o.nuve || o.lamovie || o.peerflix) { st.unsure = true; return; } // Nuve+ (REGLA 4) y torrents nunca al preparar: solo al tocar Reproducir
         if (Src.supported(o)) {
           var x = { a: a, o: o, p: null };
           x.p = Src.resolve(o).then(function (v) { return v; }, function (err) { x.err = err; return null; });

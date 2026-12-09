@@ -85,6 +85,17 @@ var Local = (function () {
   }
   // Subtítulos internos del archivo (MKV/MP4, embsubs.js del servicio): pistas, y frases de una pista (v = versión)
   function embSubs(url, n, v) { return call('/subs?u=' + encodeURIComponent(url) + (n != null ? '&n=' + n + '&v=' + (v || 0) : '')); }
+  // Torrents (torrent.js del servicio): abrir los candidatos (responde cuando llegó el comienzo, máx. ~50 s) y soltar
+  function torOpen(cands) {
+    return new Promise(function (ok) {
+      if (!base) return ok(null);
+      var x = new XMLHttpRequest(); x.open('GET', base + '/tor/open?c=' + b64(cands), true); x.timeout = 55000;
+      x.onload = function () { try { ok(JSON.parse(x.responseText)); } catch (e) { ok(null); } };
+      x.onerror = x.ontimeout = function () { ok(null); };
+      try { x.send(); } catch (e) { ok(null); }
+    });
+  }
+  function torStop() { fire('/tor/stop'); }
   function warm(url, headers) { fire('/warm?u=' + encodeURIComponent(url) + (hasHeaders(headers) ? '&h=' + b64(headers) : '')); }
   function call(path) {
     return new Promise(function (ok) {
@@ -100,7 +111,7 @@ var Local = (function () {
   function delay(c, ms) { return call('/delay?c=' + encodeURIComponent(c) + '&ms=' + Math.round(ms)); }
 
   return {
-    ready: ready, media: media, text: text, warm: warm, pre: pre, embSubs: embSubs, pause: pause, delay: delay,
+    ready: ready, media: media, text: text, warm: warm, pre: pre, embSubs: embSubs, torOpen: torOpen, torStop: torStop, pause: pause, delay: delay,
     available: function () { return !!base; },
     proven: function () { return proven; }, markProven: function () { proven = true; }
   };
