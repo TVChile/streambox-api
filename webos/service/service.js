@@ -14,6 +14,7 @@
 // bajan antes los trozos que se verían al seguir (una sola vez cada uno).
 'use strict';
 var http = require('http'), https = require('https'), urlm = require('url'), zlib = require('zlib');
+var Emb = require('./embsubs.js'), Tor = require('./torrent.js'), Tg = null; // tg.js se carga solo si se usa Telegram
 
 var PORT0 = 47811;
 var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -51,7 +52,7 @@ function request(u, opts, cb, depth) {
   var done = false;
   var req = (secure ? https : http).request(o, function (res) {
     var loc = res.headers.location;
-    if (loc && [301, 302, 303, 307, 308].indexOf(res.statusCode) >= 0 && depth < 6) {
+    if (loc && !opts.noRedirect && [301, 302, 303, 307, 308].indexOf(res.statusCode) >= 0 && depth < 6) {
       res.resume(); done = true;
       var o2 = {}; for (k in opts) o2[k] = opts[k];
       if (res.statusCode === 303) { o2.method = 'GET'; o2.body = null; }
@@ -362,6 +363,160 @@ function raPump() {
   });
 }
 
+
+// ---------- Comienzo guardado (VideoStart.kt; LG 1.10.0, 09-12) ----------
+// Al abrir la ficha, la app (Prep) pide /pre con el enlace que dejó listo: se bajan ~10 s desde donde se va a empezar
+// (o desde donde quedó) y quedan en memoria; al tocar Reproducir el reproductor los recibe al instante.
+//  - HLS: la lista principal (con el audio latino y la calidad de partida PRIMERO: la más alta de ≤ 2,8 Mb/s, como
+//    MasterTrim.kt), la lista de esa calidad, la del audio latino si va aparte, la clave, el inicio (#EXT-X-MAP) y los
+//    trozos de esos ~10 s. Como mucho 25 MB.
+//  - Archivo directo (MP4/MKV): los primeros 4 MB y los últimos 2 MB (ahí suele estar el índice: moov del MP4, Cues
+//    del MKV), así el reproductor no espera ni el comienzo ni el viaje al final.
+// Uno a la vez (la ficha más nueva). Consumo: 0 Worker/D1; a la fuente, lo mismo que pediría el reproductor, antes.
+var PRE_MAX = 25 * 1024 * 1024, PRE_MS = 10 * 60000, PRE_SEC = 10;
+var preGen = 0, preLists = {}, preFiles = {};
+function preDrop() {
+  cacheOrder.slice().forEach(function (u) { if (cache[u] && cache[u].c === 'pre') cacheDel(u); });
+  preLists = {}; preFiles = {};
+}
+function startBw(l) { var b = /[^-]BANDWIDTH=(\d+)/.exec(l); return b ? +b[1] : 0; }
+// La calidad con que va a partir, primero (el reproductor de la TV parte con la primera de la lista)
+function startFirst(master) {
+  if (master.indexOf('#EXT-X-STREAM-INF:') < 0) return master;
+  var lines = master.replace(/\r/g, '').split('\n'), vars = [], rest = [], i;
+  for (i = 0; i < lines.length; i++) {
+    if (lines[i].indexOf('#EXT-X-STREAM-INF:') === 0 && i + 1 < lines.length) { vars.push([lines[i], lines[i + 1]]); i++; }
+    else rest.push(lines[i]);
+  }
+  var pick = -1, pbw = -1, low = -1, lbw = 1e12;
+  vars.forEach(function (v, j) {
+    var bw = startBw(v[0]), r = /RESOLUTION=\d+x(\d+)/.exec(v[0]), hgt = r ? +r[1] : 0;
+    if (bw <= 2800000 && hgt <= 1080 && bw > pbw) { pick = j; pbw = bw; }
+    if (bw < lbw) { low = j; lbw = bw; }
+  });
+  if (pick < 0) pick = low;
+  if (pick <= 0) return master;
+  var first = vars.splice(pick, 1)[0]; vars.unshift(first);
+  var out = [], placed = false;
+  rest.forEach(function (l) {
+    out.push(l);
+    if (!placed && (l.indexOf('#EXTM3U') === 0 || l.indexOf('#EXT-X-VERSION') === 0 || l.indexOf('#EXT-X-INDEPENDENT') === 0)) return;
+    if (!placed && l.indexOf('#EXT-X-MEDIA:') !== 0 && l.indexOf('#EXT-X-SESSION') !== 0) { placed = true; out.pop(); vars.forEach(function (v) { out.push(v[0], v[1]); }); out.push(l); }
+  });
+  if (!placed) vars.forEach(function (v) { out.push(v[0], v[1]); });
+  return out.join('\n');
+}
+function getText(u, h, cb) {
+  request(u, { headers: h, gzip: true, timeout: 12000 }, function (err, res, final) {
+    if (err) return cb(null);
+    readAll(res, function (e, b) { var t = b ? b.toString('utf8') : ''; cb(!e && res.statusCode === 200 && t.indexOf('#EXTM3U') === 0 ? t : null, final); });
+  });
+}
+function getBin(u, h, range, cb) {
+  request(u, { headers: h, range: range, timeout: 30000 }, function (err, res) {
+    if (err) return cb(null);
+    readAll(res, function (e, b) { cb(!e && (res.statusCode === 200 || res.statusCode === 206) && b && b.length ? b : null, res); });
+  });
+}
+function prePlaylist(gen, u, h, at, cb) {
+  getText(u, h, function (t, final) {
+    if (gen !== preGen || !t) return cb();
+    preLists[u] = { text: t, final: final, at: now() };
+    var lines = t.replace(/\r/g, '').split('\n'), want = [], pos = 0, d = 0, i, l;
+    for (i = 0; i < lines.length; i++) {
+      l = lines[i];
+      var key = /^#EXT-X-(KEY|MAP):.*URI="([^"]*)"/.exec(l);
+      if (key && want.indexOf(urlm.resolve(final, key[2])) < 0 && !/^(skd|data):/.test(key[2])) want.push(urlm.resolve(final, key[2]));
+      if (l.indexOf('#EXTINF:') === 0) d = parseFloat(l.slice(8)) || 0;
+      else if (l && l.charAt(0) !== '#') {
+        if (pos + d > at && pos < at + PRE_SEC) want.push(urlm.resolve(final, l.trim()));
+        pos += d; d = 0;
+        if (pos >= at + PRE_SEC) break;
+      }
+    }
+    (function next() {
+      if (gen !== preGen || !want.length) return cb();
+      var bytes = 0; for (var k in cache) if (cache[k].c === 'pre') bytes += cache[k].b.length;
+      if (bytes > PRE_MAX) return cb();
+      var s = want.shift(); if (cache[s]) return next();
+      getBin(s, h, null, function (b, r) { if (b && gen === preGen) cachePut(s, b, 'pre', r.headers['content-type'] || 'application/octet-stream'); next(); });
+    })();
+  });
+}
+function handlePre(p, res) {
+  res.writeHead(204, cors(res)); res.end();
+  var gen = ++preGen, u = p.u, h = headersOf(p.h), at = Math.max(0, +p.at || 0), al = p.al;
+  if (!u) return;
+  preDrop();
+  if (p.hls === '1') {
+    getText(u, h, function (t, final) {
+      if (gen !== preGen || !t) return;
+      if (t.indexOf('#EXT-X-STREAM-INF:') < 0) { preLists[u] = { text: t, final: final, at: now() }; return prePlaylist(gen, u, h, at, function () {}); }
+      var m = startFirst(al ? onlyLatino(t, al, true) : t);
+      var lines = m.split('\n'), vUrl = null, aUrl = null, group = null;
+      for (var i = 0; i < lines.length; i++) if (lines[i].indexOf('#EXT-X-STREAM-INF:') === 0) { vUrl = urlm.resolve(final, lines[i + 1].trim()); group = (/AUDIO="([^"]*)"/.exec(lines[i]) || [])[1]; break; }
+      lines.forEach(function (l) {
+        if (l.indexOf('#EXT-X-MEDIA:') !== 0 || l.indexOf('TYPE=AUDIO') < 0 || aUrl) return;
+        var gid = (/GROUP-ID="([^"]*)"/.exec(l) || [])[1], uri = (/URI="([^"]*)"/.exec(l) || [])[1];
+        if (uri && (!group || gid === group) && (/DEFAULT=YES/.test(l) || !al)) aUrl = urlm.resolve(final, uri);
+      });
+      if (!vUrl) return;
+      prePlaylist(gen, vUrl, h, at, function () { if (aUrl) prePlaylist(gen, aUrl, h, at, function () {}); });
+    });
+    return;
+  }
+  // Archivo directo: comienzo (4 MB) y final (2 MB)
+  getBin(u, h, 'bytes=0-4194303', function (b, r) {
+    if (gen !== preGen || !b || r.statusCode !== 206) return;
+    var total = parseInt(String(r.headers['content-range'] || '').split('/').pop(), 10);
+    if (!(total > 0)) return;
+    var f = preFiles[u] = { head: b, total: total, type: r.headers['content-type'] || 'video/mp4', at: now(), tail: null };
+    if (total <= b.length + 2097152) return;
+    var ts = total - 2097152;
+    getBin(u, h, 'bytes=' + ts + '-', function (t2, r2) { if (gen === preGen && t2 && r2.statusCode === 206 && t2.length === total - ts) f.tail = { start: ts, b: t2 }; });
+  });
+}
+// Un archivo con su comienzo/final guardados: se entrega de ahí y lo que falta se pide (desde donde termina lo guardado)
+function servePreFile(req, res, u, h, f) {
+  var m = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range || 'bytes=0-'); if (!m) return false;
+  var a = +m[1], z = m[2] ? Math.min(+m[2], f.total - 1) : f.total - 1, explicit = !!req.headers.range && req.headers.range !== 'bytes=0-';
+  var base = { 'Content-Type': f.type, 'Accept-Ranges': 'bytes' };
+  function send(code, slice, from, to) {
+    var hh = cors(res, base); hh['Content-Length'] = to - from + 1;
+    if (code === 206) hh['Content-Range'] = 'bytes ' + from + '-' + to + '/' + f.total;
+    res.writeHead(code, hh); return hh;
+  }
+  if (f.tail && a >= f.tail.start) { send(206, null, a, z); res.end(f.tail.b.slice(a - f.tail.start, z - f.tail.start + 1)); return true; }
+  if (a >= f.head.length) return false;
+  if (z < f.head.length) { send(206, null, a, z); res.end(f.head.slice(a, z + 1)); return true; }
+  var preq = request(u, { headers: h, range: 'bytes=' + f.head.length + '-' + z, timeout: 30000 }, function (err, up) {
+    if (err || up.statusCode !== 206) { if (up) up.resume(); if (!res.headersSent) { res.writeHead(502, cors(res)); } return res.end(); }
+    send(explicit ? 206 : 200, null, a, z);
+    var ef = embFeed(u, h, null); // desde `a`
+    if (ef) { ef = Emb.feed(u, a); ef.push(f.head.slice(a)); }
+    res.write(f.head.slice(a));
+    up.on('data', function (x) { res.write(x); if (ef) ef.push(x); });
+    up.on('end', function () { res.end(); });
+    up.on('error', function () { res.end(); });
+  });
+  res.on('close', function () { if (!res.finished) try { preq.abort(); } catch (e) {} });
+  return true;
+}
+
+
+// Subtítulos internos (embsubs.js): un lector para este pedido de un archivo de película o serie
+function embFeed(u, h, up) {
+  var get = function (range, cb) {
+    request(u, { headers: h, range: range, timeout: 20000 }, function (err, r) {
+      if (err) return cb(err);
+      readAll(r, function (e, b) { cb(e, !e && (r.statusCode === 206 || r.statusCode === 200) ? b : null); });
+    });
+  };
+  Emb.init(u, preFiles[u] ? preFiles[u].head : null, get);
+  var cr = /bytes (\d+)-/.exec(String((up && up.headers['content-range']) || '')), pos = cr ? +cr[1] : 0;
+  return Emb.feed(u, pos);
+}
+
 function handleV(req, res, p) {
   var u = p.u, hq = p.h || '', h = headersOf(hq), c = p.c || '', al = p.al, aq = p.aq === '1', ra = p.ra === '1';
   if (!u) { res.writeHead(400, cors(res)); return res.end(); }
@@ -375,6 +530,10 @@ function handleV(req, res, p) {
   var hit = cache[u];
   if (process.env.TVCHILE_DEBUG && !/m3u8/.test(u)) console.log('trozo', u.slice(-12), 'rango', req.headers.range || '-', hit ? 'GUARDADO' : 'afuera');
   if (hit) return serveBuffer(req, res, hit.b, hit.t || 'video/mp2t');
+  var pl0 = preLists[u];
+  if (pl0 && now() - pl0.at < PRE_MS && !c) { delete preLists[u]; return sendList(res, pl0.text, pl0.final, hq, c, u, h, ra); }
+  var pf = preFiles[u];
+  if (pf && now() - pf.at < PRE_MS && !c && servePreFile(req, res, u, h, pf)) return;
   var m = masters[u];
   if (m && now() - m.at < MASTER_MS && !al) { delete masters[u]; return sendList(res, m.text, m.final, hq, c, u, h, ra); }
   // «bytes=0-» es el archivo entero (así lo pide el reproductor de la TV): se pide sin rango y se puede guardar
@@ -390,6 +549,7 @@ function handleV(req, res, p) {
         var t = b.toString('utf8');
         if (up.statusCode !== 200 || t.indexOf('#EXTM3U') !== 0) { var hh = cors(res); hh['Content-Type'] = ct || 'text/plain'; res.writeHead(up.statusCode === 200 ? 502 : up.statusCode, hh); return res.end(b); }
         if (al) t = onlyLatino(t, al, aq);
+        if (aq) t = startFirst(t);
         sendList(res, t, final, hq, c, u, h, ra);
       });
       return;
@@ -402,7 +562,7 @@ function handleV(req, res, p) {
         var parts = [chunk];
         up.on('data', function (x) { parts.push(x); });
         up.on('end', function () {
-          var t = Buffer.concat(parts).toString('utf8'); if (al) t = onlyLatino(t, al, aq);
+          var t = Buffer.concat(parts).toString('utf8'); if (al) t = onlyLatino(t, al, aq); if (aq) t = startFirst(t);
           sendList(res, t, final, hq, c, u, h, ra);
         });
         return;
@@ -411,8 +571,10 @@ function handleV(req, res, p) {
       ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified'].forEach(function (k) { if (up.headers[k]) hh[k] = up.headers[k]; });
       res.writeHead(up.statusCode, hh);
       var keep = fullBody ? [chunk] : null;
-      res.write(chunk);
-      up.on('data', function (x) { if (keep) keep.push(x); res.write(x); });
+      // Película o serie en un archivo (no trozos HLS ni En vivo): sus subtítulos internos se sacan al pasar
+      var ef = aq && !c && up.statusCode < 300 ? embFeed(u, h, up) : null;
+      res.write(chunk); if (ef) ef.push(chunk);
+      up.on('data', function (x) { if (keep) keep.push(x); res.write(x); if (ef) ef.push(x); });
       up.on('end', function () { res.end(); if (keep) { cachePut(u, Buffer.concat(keep), c || 'ra', up.headers['content-type']); if (ra) setTimeout(raPump, 0); } });
     });
     up.on('end', function () { if (!first && !res.headersSent) { var hh = cors(res); hh['Content-Length'] = 0; res.writeHead(up.statusCode, hh); res.end(); } });
@@ -463,6 +625,7 @@ function handleDelay(p, res) {
 }
 
 function handleF(req, res, p) {
+  if (p.nr) return handleNoRedirect(res, p);
   var h = headersOf(p.h), bodyQ = p.b != null ? buf(String(p.b).replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8') : null;
   var preq = request(p.u, { headers: h, method: p.m || (bodyQ != null ? 'POST' : 'GET'), body: bodyQ, gzip: true, timeout: +p.t || 15000 }, function (err, up, final) {
     if (err) { res.writeHead(502, cors(res, { 'X-Status': '0' })); return res.end(String(err.code || err.message || 'error')); }
@@ -484,6 +647,60 @@ function handleF(req, res, p) {
   });
 }
 
+// Un pedido SIN seguir la redirección (Nuve+, como Nuve.kt: se mira cada salto para notar el límite o el aviso). No
+// se lee el cuerpo (se pide con Range 0-0): responde { status, location, headers }
+function handleNoRedirect(res, p) {
+  var h = headersOf(p.h);
+  var preq = request(p.u, { headers: h, noRedirect: true, timeout: +p.t || 15000 }, function (err, up) {
+    var out = err ? { status: 0, error: String(err.code || err.message || 'error') } : { status: up.statusCode, location: up.headers.location || null, headers: up.headers };
+    if (up) { try { up.resume(); preq.abort(); } catch (e) {} }
+    res.writeHead(200, cors(res, { 'X-Status': String(out.status), 'Content-Type': 'application/json' }));
+    res.end(JSON.stringify(out));
+  });
+}
+
+// Torrents (torrent.js): abrir los candidatos; responde cuando llegó el comienzo del archivo (o el error)
+function torOpen(p, res) {
+  var cands = headersOf(p.c); if (!Array.isArray(cands)) cands = [];
+  cands = cands.filter(function (c) { return c && /^[0-9a-f]{40}$/.test(c.hash); });
+  var answered = false;
+  res.on('close', function () { answered = true; });
+  if (!cands.length) { res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end('{"error":"sin torrents"}'); }
+  Tor.open(cands, request, function (err, t) {
+    if (answered) return; answered = true;
+    res.writeHead(200, cors(res, { 'Content-Type': 'application/json' }));
+    if (err) return res.end(JSON.stringify({ error: String(err.message) }));
+    res.end(JSON.stringify({ ok: true, hash: t.hash, name: t.file.path, size: t.file.length,
+      url: 'http://127.0.0.1:' + port + '/tor/s?h=' + t.hash + '&f=' + enc(t.file.path.split('/').pop()) }));
+  });
+}
+
+// Telegram (tg.js): entrar (si hace falta) y ubicar el video. o = { channel, msg, msgs, api, session }
+function tgOpen(p, res) {
+  var o = headersOf(p.o), answered = false;
+  res.on('close', function () { answered = true; });
+  function answer(x) { if (answered) return; answered = true; res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); res.end(JSON.stringify(x)); }
+  if (!o || !o.channel || !o.api) return answer({ error: 'sin datos' });
+  try { if (!Tg) Tg = require('./tg.js'); } catch (e) { return answer({ error: 'Telegram: ' + e.message }); }
+  // La API (aprobar el inicio de sesión y los datos de la cuenta): POST /v1/telegram
+  Tg.init(request, function (body, cb) {
+    var api = urlm.parse(o.api);
+    request(o.api, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, timeout: 20000 }, function (err, r) {
+      if (err) return cb(err);
+      readAll(r, function (e, b) { var j = null; try { j = JSON.parse(String(b)); } catch (x) {} cb(r.statusCode === 200 ? null : new Error('API ' + r.statusCode), j); });
+    });
+  });
+  var t = setTimeout(function () { answer({ error: 'Telegram no respondió a tiempo' }); }, 60000);
+  try {
+    Tg.open(o, o.session || null, function (err, v) {
+      clearTimeout(t);
+      if (err) return answer({ error: String(err.tg || err.message), notFound: !!err.notFound, session: Tg.session() });
+      answer({ ok: true, size: v.size, name: v.parts[0].name, session: Tg.session(),
+        url: 'http://127.0.0.1:' + port + '/tg/s?k=' + enc(v.key) + '&f=' + enc(v.parts[0].name || 'video.mkv') });
+    });
+  } catch (e2) { clearTimeout(t); answer({ error: String(e2.message) }); }
+}
+
 function onRequest(req, res) {
   lastUse = now();
   if (req.method === 'OPTIONS') { res.writeHead(204, cors(res)); return res.end(); }
@@ -491,6 +708,15 @@ function onRequest(req, res) {
   try {
     if (u.pathname === '/v') return handleV(req, res, p);
     if (u.pathname === '/f') return handleF(req, res, p);
+    if (u.pathname === '/pre') return handlePre(p, res);
+    if (u.pathname === '/tor/open') return torOpen(p, res);
+    if (u.pathname === '/tg/open') return tgOpen(p, res);
+    if (u.pathname === '/tg/s') { var tv = Tg && Tg.videos[p.k]; if (!tv) { res.writeHead(404, cors(res)); return res.end(); } return Tg.serve(req, res, tv, function (x) { return cors(res, x); }); }
+    if (u.pathname === '/tg/stop') { if (Tg) Tg.release(); res.writeHead(204, cors(res)); return res.end(); }
+    if (u.pathname === '/tor/s') { var tt = Tor.running[p.h]; if (!tt || !tt.file) { res.writeHead(404, cors(res)); return res.end(); } return Tor.serve(req, res, tt, function (x) { return cors(res, x); }); }
+    if (u.pathname === '/tor/stop') { Tor.stopAll(null); res.writeHead(204, cors(res)); return res.end(); }
+    if (u.pathname === '/tor/status') { var st0 = null; for (var hh0 in Tor.running) st0 = Tor.running[hh0].status(); res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end(JSON.stringify(st0 || {})); }
+    if (u.pathname === '/subs') { res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end(JSON.stringify(Emb.info(p.u, p.n == null ? null : +p.n, p.v))); }
     if (u.pathname === '/warm') { if (p.u) warm(p.u, headersOf(p.h)); res.writeHead(204, cors(res)); return res.end(); }
     if (u.pathname === '/pause') return handlePause(p, res);
     if (u.pathname === '/delay') return handleDelay(p, res);
@@ -501,7 +727,7 @@ function onRequest(req, res) {
 
 // Sin uso 5 min: se suelta la memoria (la app sigue suscrita; si se cierra, webOS apaga el servicio)
 setInterval(function () {
-  if (now() - lastUse > IDLE_MS) { cacheClear(null); raLists = {}; raWhere = {}; masters = {}; chans = {}; for (var k in states) { clearTimeout(states[k].timer); delete states[k]; } activeChan = null; }
+  if (now() - lastUse > IDLE_MS) { Tor.stopAll(null); if (Tg) Tg.release(); cacheClear(null); raLists = {}; raWhere = {}; masters = {}; chans = {}; for (var k in states) { clearTimeout(states[k].timer); delete states[k]; } activeChan = null; }
   for (var m in masters) if (now() - masters[m].at > MASTER_MS) delete masters[m];
 }, 60000);
 
@@ -634,4 +860,4 @@ if (Service) {
   listen(function (pt) { console.log('Servicio de TV Chile en http://127.0.0.1:' + pt); });
 }
 
-module.exports = { parseMedia: parseMedia, extended: extended, onlyLatino: onlyLatino, bestOnly: bestOnly, rewrite: rewrite };
+module.exports = { startFirst: startFirst, parseMedia: parseMedia, extended: extended, onlyLatino: onlyLatino, bestOnly: bestOnly, rewrite: rewrite };

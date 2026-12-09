@@ -60,7 +60,7 @@ var Local = (function () {
       var x = new XMLHttpRequest(), viaLocal = !!base;
       var u = viaLocal ? base + '/f?u=' + encodeURIComponent(url) + (hasHeaders(headers) ? '&h=' + b64(headers) : '') +
         (opts.stop ? '&stop=' + encodeURIComponent(opts.stop) : '') + (opts.timeout ? '&t=' + opts.timeout : '') +
-        (opts.body != null ? '&b=' + b64s(opts.body) : '') + (opts.method ? '&m=' + opts.method : '') : url;
+        (opts.body != null ? '&b=' + b64s(opts.body) : '') + (opts.method ? '&m=' + opts.method : '') + (opts.noRedirect ? '&nr=1' : '') : url;
       x.open(viaLocal ? 'GET' : (opts.method || (opts.body != null ? 'POST' : 'GET')), u, true);
       x.timeout = (opts.timeout || 15000) + 3000;
       if (!viaLocal) for (var k in (headers || {})) if (!FORBIDDEN.test(k)) try { x.setRequestHeader(k, headers[k]); } catch (e) {}
@@ -79,6 +79,33 @@ var Local = (function () {
     var x = new XMLHttpRequest(); x.open('GET', base + path, true); x.timeout = 5000;
     try { x.send(); } catch (e) {}
   }
+  // Comienzo guardado (VideoStart.kt): ~10 s desde `at` quedan listos en el servicio
+  function pre(url, headers, hls, at, al) {
+    fire('/pre?u=' + encodeURIComponent(url) + (hasHeaders(headers) ? '&h=' + b64(headers) : '') + (hls ? '&hls=1' : '') + '&at=' + Math.round(at || 0) + (al ? '&al=' + encodeURIComponent(al) : ''));
+  }
+  // Subtítulos internos del archivo (MKV/MP4, embsubs.js del servicio): pistas, y frases de una pista (v = versión)
+  function embSubs(url, n, v) { return call('/subs?u=' + encodeURIComponent(url) + (n != null ? '&n=' + n + '&v=' + (v || 0) : '')); }
+  // Torrents (torrent.js del servicio): abrir los candidatos (responde cuando llegó el comienzo, máx. ~50 s) y soltar
+  function torOpen(cands) {
+    return new Promise(function (ok) {
+      if (!base) return ok(null);
+      var x = new XMLHttpRequest(); x.open('GET', base + '/tor/open?c=' + b64(cands), true); x.timeout = 55000;
+      x.onload = function () { try { ok(JSON.parse(x.responseText)); } catch (e) { ok(null); } };
+      x.onerror = x.ontimeout = function () { ok(null); };
+      try { x.send(); } catch (e) { ok(null); }
+    });
+  }
+  function torStop() { fire('/tor/stop'); fire('/tg/stop'); }
+  // Telegram (tg.js del servicio): entra solo (la API aprueba) y ubica el video. La sesión de esta TV se guarda aquí
+  function tgOpen(o) {
+    return new Promise(function (ok) {
+      if (!base) return ok(null);
+      var x = new XMLHttpRequest(); x.open('GET', base + '/tg/open?o=' + b64(o), true); x.timeout = 65000;
+      x.onload = function () { try { ok(JSON.parse(x.responseText)); } catch (e) { ok(null); } };
+      x.onerror = x.ontimeout = function () { ok(null); };
+      try { x.send(); } catch (e) { ok(null); }
+    });
+  }
   function warm(url, headers) { fire('/warm?u=' + encodeURIComponent(url) + (hasHeaders(headers) ? '&h=' + b64(headers) : '')); }
   function call(path) {
     return new Promise(function (ok) {
@@ -94,7 +121,7 @@ var Local = (function () {
   function delay(c, ms) { return call('/delay?c=' + encodeURIComponent(c) + '&ms=' + Math.round(ms)); }
 
   return {
-    ready: ready, media: media, text: text, warm: warm, pause: pause, delay: delay,
+    ready: ready, media: media, text: text, warm: warm, pre: pre, embSubs: embSubs, torOpen: torOpen, torStop: torStop, tgOpen: tgOpen, pause: pause, delay: delay,
     available: function () { return !!base; },
     proven: function () { return proven; }, markProven: function () { proven = true; }
   };

@@ -60,6 +60,11 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
 | `PlayerActivity` (películas y series), `ErrorScreen`, `PauseScreen`, `NextCard` | `js/vod.js` | Hecho (1.3.0, ver abajo) |
 | `NetMirror.kt`, `Gnula.kt`, `VidRift.kt`, `Videoapi.kt`, `CineCalidad.direct`, `MovieDays.kt` | `js/resolve.js` (NetMirror) + `js/sources.js` | Hecho (1.3.0, por el servicio) |
 | `SettingsActivity` (Configuración) + `LiveClock.kt`, `TextSize.kt`, `PlayerOptions.kt` | `js/settings.js` | Hecho (1.4.0) |
+| `Nuve.kt` | `js/sources.js` + servicio (`/f` con `nr=1`) | Hecho (1.10.0, probado con un servidor de mentira) |
+| `VideoStart.kt` (comienzo guardado) | `js/prep.js` + servicio (`/pre`) | Hecho (1.10.0) |
+| Subtítulos internos de MKV/MP4 (ExoPlayer) | `service/embsubs.js` + `js/subs.js` | Hecho (1.10.0) |
+| `Torrent.kt` (libtorrent), `LaMovie.kt` | `service/torrent.js` + `js/sources.js` | Hecho (1.10.0, motor propio, sin compartir) |
+| `Telegram.kt` (TDLib) | `service/tg.js` (MTProto propio) + `js/sources.js` | Hecho (1.10.0, **sin probar contra Telegram**) |
 
 ### En vivo: lo que ya está igual que en Android
 
@@ -171,11 +176,9 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 - Al abrir una película, En vivo suelta su video (muchas TV tienen un solo decodificador) y al volver se abre de nuevo.
 
 **Diferencias con Android que quedan:**
-- **Nuve+ no** (REGLA 4: cuidar la cuenta; además su acceso gratuito está en pausa desde el 02-12). Tampoco torrents
-  (LaMovie, Peerflix), Mi fuente en **Telegram** (TDLib) ni la ventana escondida de Filemoon (si el camino rápido no
-  sirve, se pasa a la siguiente fuente).
-- Sin comienzo guardado al abrir la ficha (`VideoStart`) ni descargas. Subtítulos que vienen DENTRO del archivo (MKV/MP4 de Mi fuente): no (solo los de la lista
-  HLS y los del play).
+- Desde la 1.10.0 ya están Nuve+, torrents, Telegram, el comienzo guardado y los subtítulos internos (ver «Todo lo que
+  faltaba»). Sigue sin estar la ventana escondida de Filemoon (si el camino rápido no sirve, se pasa a la siguiente
+  fuente) ni las descargas.
 - Sin el servicio (fuera de la TV) solo se ven los enlaces directos https sin cabeceras.
 - Vidara ata el enlace a la IP que lo pidió: desde la sesión (varias IP de salida) su lista da 404; en una casa (una
   sola IP) es como en Android. **Sin probar en una LG de verdad.**
@@ -257,7 +260,7 @@ seguidas sobre «Versión instalada». Todo se guarda en `localStorage` con los 
 | Películas y series | Imagen: Completa / Estirada / Recortada (`fit`, de fábrica Estirada; `object-fit` del video) |
 | Reloj | Mostrar, Estilo (Cristal, Píldora celeste, Contorno, Píldora blanca, Noche azul, Isla con ícono, Clásico), Tamaño (22–46), Transparencia, Sombra (solo Clásico) |
 | Modo prueba | Probar VidRift primero (`vrfirst=1` en el play), Mostrar fuentes y servidores (aviso «Fuente: …» al partir) |
-| Actualizaciones | Versión instalada, Buscar actualizaciones (lee `lg/version.json` de Pages; la LG no instala sola: avisa que hay que instalarla desde el computador), **Modo desarrollador** (solo LG: «Quedan N días», OK lo renueva en silencio, `DevMode.renew`) |
+| Actualizaciones | Versión instalada, Buscar actualizaciones (la versión aprobada en /lg: la baja y ofrece instalarla, `js/updater.js`), **Modo desarrollador** (solo LG: «Quedan N días», OK lo renueva en silencio, `DevMode.renew`) |
 
 No están en LG (no aplican a webOS): «¿En qué dispositivo estás?» (siempre TV), modo liviano, modo túnel, precarga
 del zapping, «Al salir con Home», y del modo prueba Descargar, elegir fuente, HTTP/3 y el monitor de recursos.
@@ -271,6 +274,51 @@ anota aquí abajo y se avisa al usuario.
 ### Pendiente de pasar de Android
 - Juegos / Trivia (Android 1.9.405, solo en modo prueba).
 - Aprender solos otros servidores de «una transmisión a la vez» (`LiveHosts.kt` aprende; la LG solo trae GTD de fábrica).
+
+### Todo lo que faltaba (1.10.0, 09-12, pedido del usuario: «No dejes nada fuera, sigue»; la vista previa del canal en el recuadro, no)
+
+- **Nuve+** (`js/sources.js`, copia de `Nuve.kt`). REGLA 4 igual que Android: solo al tocar Reproducir y solo cuando le
+  toca en la lista (no parte junto con las demás: si otra fuente lo tiene, a Nuve+ no se le pide nada); nunca al preparar
+  la ficha. La lista y UNA redirección (el servicio tiene un modo que no sigue los saltos, `/f?nr=1`, para mirar cada
+  uno: límite, aviso, «acceso gratuito en pausa»); el video sacado se reusa 2 h; cuenta con límite descansa 2 h (doblando
+  hasta 24 h) y rechazada o en pausa 24 h, y se avisa a la API (`POST /v1/nuve report`); si la TV no puede mostrar el
+  enlace (formato), otro de la MISMA lista; sin adelanto (una conexión). Probado con un servidor de mentira (nunca contra
+  Nuve+): sigue el salto, reconoce pausa y límite, descansa y da la alternativa. 2 pedidos a Nuve+ por play.
+- **Comienzo guardado** (`/pre` del servicio, como `VideoStart.kt`): al abrir la ficha, con el enlace que dejó listo
+  Prep, se bajan ~10 s desde donde se va a empezar (o desde donde quedó): HLS con la calidad de partida primero (la más
+  alta ≤ 2,8 Mb/s, como `MasterTrim.kt`: el servicio la pone primera en la lista que recibe la TV), su lista, el audio
+  latino si va aparte, la clave, el inicio y los trozos (máx. 25 MB); archivo directo, los primeros 4 MB y los últimos
+  2 MB (índice). Probado: al reproducir, 0 pedidos afuera para lo guardado.
+- **Subtítulos que vienen DENTRO del archivo** (`service/embsubs.js`): los MKV (S_TEXT/UTF8, ASS/SSA, WEBVTT) y MP4
+  (tx3g) de Mi fuente y de los torrents pasan por el servicio y de lo que pasa hacia el reproductor se sacan las frases
+  (0 pedidos de más, salvo leer la cabecera una vez); salen en el panel «Audio y subtítulos» y se dibujan como los demás.
+  Los de imagen (PGS, VobSub) no se pueden dibujar como texto. Probado con un MKV y un MP4 de ffmpeg (también saltando a
+  la mitad). Un archivo que no abre por el servicio se prueba directo una vez.
+- **Torrents de LaMovie y Peerflix** (`service/torrent.js`, motor propio: la LG no puede usar libtorrent). Trackers UDP y
+  HTTP + DHT de solo lectura, la ficha por `ut_metadata`, el comienzo y el final del archivo primero, ventana de 24 MB
+  urgente (se pide a dos si se demora) y hasta 96 MB por delante, piezas en MEMORIA (160 MB; la app no tiene disco libre
+  en la TV); se prueban 2 a la vez y entran 2 más a los 20 s. **Sin compartir**: no escucha conexiones, nunca manda
+  «unchoke», «bitfield» ni «have», ignora los pedidos de piezas (probado con un sembrador local: la TV solo mandó saludo,
+  «interesado» y pedidos). Solo latino (como `Torrent.kt.candidates`); LaMovie con el magnet de la API o buscándolo
+  (`LaMovie.kt`). Van al final y se abren solo si les toca. En archivos con varios audios (dual) se elige el latino si
+  la TV deja (`video.audioTracks`). Al salir del reproductor se borra todo y se desconecta.
+- **Mi fuente en Telegram** (`service/tg.js`, MTProto propio por TCP: la LG no puede usar TDLib). Entra solo como
+  Android: crea su clave (RSA_PAD + Diffie-Hellman con OpenSSL), pide el inicio con QR y la API lo aprueba con la sesión
+  de la casa (`approve`); con verificación en dos pasos usa la contraseña que da la API (SRP). La sesión de cada TV
+  queda en el equipo (`tgsess`). Ubica el canal en sus chats (`messages.getDialogs`), el video del mensaje
+  (`channels.getMessages`) y lo baja de a 1 MB (`upload.getFile`, 2 por delante; en otro servidor exporta la sesión);
+  un video en varias partes (`msgs`) se ve como uno. **No se pudo probar contra Telegram desde la sesión** (el entorno
+  no deja conexiones directas ni WebSocket a sus servidores): sí se probaron la clave pública (huella d09d1d85de64fd85),
+  las potencias, la factorización, el AES-IGE (igual al de la API) y el armado/lectura con el esquema (capa 198,
+  `tl198.txt`). Pendiente: el MKV con las pistas al final (`MkvTracksFix.kt`) no se arregla en la LG (su reproductor
+  podría leerlo igual).
+
+**Lo único que no está, y por qué:**
+- Vista previa del canal en el recuadro de la guía: el usuario no la quiso (un 2.º video podría cortar el canal).
+- La ventana escondida de Filemoon (cuando su camino rápido falla): una app web no puede ver los pedidos de otra
+  página. Se pasa a la siguiente fuente.
+- «Descargar» (modo prueba de Android): la TV no tiene dónde guardar un video para el usuario.
+- Opciones de Configuración que son de Android (dispositivo, modo liviano, túnel, precarga del zapping, PiP).
 
 ## Etapas siguientes (toda la app, mismo diseño)
 

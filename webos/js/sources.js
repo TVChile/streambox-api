@@ -3,7 +3,7 @@
 // User-Agent) y los POST pasan por el servicio de la app (Local.text). NetMirror está en resolve.js.
 // Cada una devuelve { url, headers, latino?, master? } o falla: con e.notFound = «no lo tiene» (cuenta para /dead),
 // sin él = falla de red o del servidor (no se sabe: no oculta el título).
-// Nuve+ (REGLA 4), los torrents (LaMovie, Peerflix), Telegram y la ventana escondida de Filemoon NO están en la LG.
+// Desde la LG 1.10.0 también Nuve+ (REGLA 4: solo al tocar Reproducir) los torrents (LaMovie, Peerflix; sin compartir) y Mi fuente en Telegram. La ventana escondida de Filemoon no (una app web no ve los pedidos de otra página).
 // Consumo (REGLA 1): 0 Worker/D1; a cada fuente, los mismos pedidos que la app de Android, solo al tocar Reproducir.
 var Src = (function () {
   var CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -330,16 +330,235 @@ var Src = (function () {
     return next();
   }
 
+
+  // ---------- Nuve+ (Nuve.kt; LG 1.10.0, 09-12, pedido del usuario: «no dejes nada fuera») ----------
+  // REGLA 4: solo al tocar Reproducir (nunca al preparar la ficha) y desde esta TV (la IP de la casa). La lista y UNA
+  // redirección (2 pedidos por play); el video sacado se reusa 2 h; una cuenta con límite descansa 2 h (doblando hasta
+  // 24 h) y una rechazada o con el acceso gratuito en pausa, 24 h, y se avisa a la API (POST /v1/nuve report). El mismo
+  // agente para la lista, la redirección y el video, que va por UNA conexión (sin adelanto: `ra` apagado para Nuve+).
+  var NV_UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
+  var NV_LIMIT_H = /^x-(?!ratelimit)[\w-]*(limit|quota|blocked)/i;
+  var NV_DECOY = /\/(notice|notices|limit|limited|quota|blocked|banned|denied|error|errors|captcha|warning|aviso)(\/|\.|$)/i;
+  var NV_PAUSED_T = /acceso gratuito|gratuito en pausa|free access|access (is )?paused/i, NV_PAUSED_U = /supporter|free-?access|paused/i;
+  var NV_REUSE = 2 * 3600000, NV_LIMIT = 2 * 3600000, NV_MAX = 24 * 3600000;
+  var nvCache = {}, nvPicks = {};
+  function nvErr(msg, kind) { var e = new Error(msg); e[kind] = true; if (kind === 'notFound') e.notFound = true; return e; }
+  function nvKey(base) { var h = 0; for (var i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) | 0; return 'nuve:' + (h >>> 0).toString(16); }
+  function nvLs(k, v) { if (v === undefined) return parseInt(localStorage.getItem(k) || '0', 10) || 0; if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, String(v)); }
+  function nvPaused(base) { return nvLs(nvKey(base) + ':until') > Date.now(); }
+  function nvPause(base, rejected) {
+    var k = nvKey(base), last = nvLs(k + ':ms'), ms = rejected ? NV_MAX : (last <= 0 ? NV_LIMIT : Math.min(last * 2, NV_MAX));
+    nvLs(k + ':until', Date.now() + ms); nvLs(k + ':ms', ms);
+  }
+  function nvRecovered(base) { nvLs(nvKey(base) + ':ms', null); }
+  function nvReport(slot, state) {
+    try {
+      var x = new XMLHttpRequest(); x.open('POST', Api.url('/v1/nuve'), true); x.setRequestHeader('Content-Type', 'application/json');
+      x.send(JSON.stringify({ action: 'report', slot: slot || 0, state: state }));
+    } catch (e) {}
+  }
+  function nvBad(url) { var t = nvLs('nuvebad:' + url.length + ':' + url.slice(-60)); return t && Date.now() - t < 30 * 86400000; }
+  function nvQuality(t) {
+    return /2160p|\b4k\b|uhd/i.test(t) ? 2160 : /1440p|\b2k\b/i.test(t) ? 1440 : /1080p|full ?hd|fhd/i.test(t) ? 1080 : /720p|\bhd\b/i.test(t) ? 720 : /480p|\bsd\b/i.test(t) ? 480 : 0;
+  }
+  function canPlay(codec) { try { return !!(window.MediaSource && MediaSource.isTypeSupported('video/mp4; codecs="' + codec + '"')); } catch (e) { return false; } }
+  var DEV = { hevc: canPlay('hvc1.1.6.L120.90') || canPlay('hev1.1.6.L120.90'), av1: canPlay('av01.0.08M.08'), dv: canPlay('dvh1.05.06'),
+    maxq: screen.height >= 2000 ? 2160 : 1080 };
+  // Sigue los saltos a mano hasta salir del servidor de Nuve+ (1 byte: no baja video)
+  function nvResolve(start, headers) {
+    var host = new URL(start).host, url = start, n = 0;
+    function step() {
+      if (n++ >= 6) return Promise.resolve(url);
+      var h = { 'User-Agent': NV_UA, Range: 'bytes=0-0' }; for (var k in (headers || {})) h[k] = headers[k];
+      return Local.text(url, h, { noRedirect: true, timeout: 15000 }).then(function (r) {
+        var j = {}; try { j = JSON.parse(r.text); } catch (e) {}
+        var code = j.status || 0, hd = j.headers || {};
+        if (!code) throw new Error('Nuve+: sin respuesta (' + (j.error || 'red') + ')');
+        for (var name in hd) if (NV_LIMIT_H.test(name)) throw nvErr('Nuve+ avisa límite de reproducciones', 'limited');
+        if (code === 429) throw nvErr('Nuve+: demasiadas peticiones', 'limited');
+        if (code >= 300 && code < 400 && j.location) {
+          var next = new URL(j.location, url);
+          if (NV_PAUSED_U.test(next.href) || (next.host !== host && /nuvehub\.app$/i.test(next.host))) throw nvErr('Nuve+: acceso gratuito en pausa', 'rejected');
+          if (NV_DECOY.test(next.pathname)) throw nvErr('Nuve+ redirige a un aviso', 'limited');
+          if (next.host !== host) return next.href;
+          url = next.href; return step();
+        }
+        if (code === 401 || code === 403) throw nvErr('Nuve+ rechazó la cuenta (HTTP ' + code + ')', 'rejected');
+        if (code !== 200 && code !== 206) throw nvErr('Nuve+: el enlace no responde (HTTP ' + code + ')', 'notFound');
+        if (/nuvehub\.app$/i.test(new URL(url).host)) throw nvErr('Nuve+: acceso gratuito en pausa (aviso en vez del video)', 'rejected');
+        var total = parseInt(String(hd['content-range'] || '').split('/').pop(), 10), ct = String(hd['content-type'] || '');
+        if (total > 0 && total < 20000000 && !/mpegurl/i.test(ct) && url.indexOf('.m3u8') < 0) throw nvErr('Nuve+: el enlace es un aviso, no una película', 'rejected');
+        return url;
+      });
+    }
+    return step();
+  }
+  function nuve(nv) {
+    var base = String(nv.base).replace(/\/+$/, ''), ck = base + '|' + nv.type + '|' + nv.id;
+    if (nvPaused(base)) return Promise.reject(nvErr('Nuve+: la cuenta descansa', 'limited'));
+    var c = nvCache[ck]; if (c && Date.now() - c.at < NV_REUSE) return Promise.resolve(c.v);
+    var id = encodeURIComponent(nv.id).replace(/%3A/g, ':');
+    return Local.text(base + '/stream/' + nv.type + '/' + id + '.json', { 'User-Agent': NV_UA, Accept: 'application/json' }, { timeout: 20000 }).then(function (r) {
+      if (r.status === 401 || r.status === 403) throw nvErr('Nuve+ rechazó la cuenta (HTTP ' + r.status + ')', 'rejected');
+      if (r.status === 429) throw nvErr('Nuve+: demasiadas peticiones', 'limited');
+      if (r.status !== 200) throw new Error('Nuve+ HTTP ' + r.status);
+      var streams = (JSON.parse(r.text).streams) || [], cands = [], paused = 0;
+      streams.forEach(function (st) {
+        var u = st && st.url; if (!u || u.indexOf('http') !== 0) return;
+        var t = (st.name || '') + ' ' + (st.title || '') + ' ' + (st.description || '');
+        if (NV_PAUSED_T.test(t) || NV_PAUSED_U.test(u)) { paused++; return; }
+        var q = nvQuality(t), hevc = /\b(h\.?265|hevc|x265)\b/i.test(t), av1 = /\bav1\b/i.test(t), dv = /dolby ?vision|\bdv\b/i.test(t);
+        var plays = !(hevc && !DEV.hevc) && !(av1 && !DEV.av1) && !(dv && !DEV.dv);
+        var limit = q > 1080 && (!hevc || DEV.hevc) ? Math.max(DEV.maxq, 1080) : 1080;
+        var hh = (st.behaviorHints && st.behaviorHints.proxyHeaders && st.behaviorHints.proxyHeaders.request) || {};
+        cands.push({ url: u, headers: hh, score: (nvBad(u) ? -1e6 : 0) + (plays ? 1e5 : 0) + (q <= limit ? 1e4 : 0) + q });
+      });
+      if (!cands.length && paused) throw nvErr('Nuve+: acceso gratuito en pausa', 'rejected');
+      if (!cands.length) throw nvErr('Nuve+ no lo tiene', 'notFound');
+      cands.sort(function (a, b) { return b.score - a.score; });
+      nvPicks[ck] = { cands: cands, chosen: cands[0].url };
+      return nvResolve(cands[0].url, cands[0].headers).then(function (fin) {
+        var h = { 'User-Agent': NV_UA }; for (var k in cands[0].headers) h[k] = cands[0].headers[k];
+        var v = { url: fin, headers: h, contentType: cands[0].url.indexOf('.m3u8') >= 0 ? 'application/vnd.apple.mpegurl' : null, nuve: base };
+        nvCache[ck] = { v: v, at: Date.now() };
+        return v;
+      });
+    }).catch(function (e) {
+      if (e.limited || e.rejected) { nvPause(base, !!e.rejected); nvReport(nv.slot, e.rejected ? 'rejected' : 'limit'); }
+      throw e;
+    });
+  }
+  // El enlace elegido no se ve en esta TV (formato): otro de la MISMA lista (1 redirección más, sin pedir la lista)
+  function nuveAlternative(nv) {
+    var base = String(nv.base).replace(/\/+$/, ''), ck = base + '|' + nv.type + '|' + nv.id, p = nvPicks[ck];
+    if (!p) return Promise.resolve(null);
+    nvLs('nuvebad:' + p.chosen.length + ':' + p.chosen.slice(-60), Date.now()); delete nvCache[ck];
+    var next = p.cands.filter(function (c) { return c.url !== p.chosen && !nvBad(c.url); })[0];
+    if (!next) return Promise.resolve(null);
+    p.chosen = next.url;
+    return nvResolve(next.url, next.headers).then(function (fin) {
+      var h = { 'User-Agent': NV_UA }; for (var k in next.headers) h[k] = next.headers[k];
+      var v = { url: fin, headers: h, contentType: next.url.indexOf('.m3u8') >= 0 ? 'application/vnd.apple.mpegurl' : null, nuve: base };
+      nvCache[ck] = { v: v, at: Date.now() }; return v;
+    }, function () { return null; });
+  }
+  function nuveForget() { nvCache = {}; }
+
+
+  // ---------- Torrents: LaMovie y Peerflix (Torrent.kt + LaMovie.kt; LG 1.10.0, 09-12) ----------
+  // Los baja el servicio de la TV (service/torrent.js) SIN COMPARTIR (nunca le sube nada a nadie) y entrega el archivo
+  // al reproductor mientras baja. Solo audio latino. Van al final (la API los pone últimos) y se abren solo cuando les
+  // toca (vod.js): si otra fuente lo tiene, no se conecta a nadie.
+  var LATINO = /\blat(ino|am)?\b|🇲🇽|es-419|\bmx\b/i, MAGNET = /^magnet:\?xt=urn:btih:([0-9a-fA-F]{40})/;
+  function fromMagnet(m) {
+    var x = MAGNET.exec(m || ''); if (!x) return null;
+    var tr = []; (m.match(/[?&]tr=([^&]+)/g) || []).forEach(function (p) { try { tr.push(decodeURIComponent(p.slice(4))); } catch (e) {} });
+    return { hash: x[1].toLowerCase(), fileIdx: -1, trackers: tr };
+  }
+  function lmNorm(t) { return norm(String(t || '').replace(/\(\s*(19|20)\d\d\s*\)\s*$/, '')); }
+  function lamovie(lm) {
+    var c = fromMagnet(lm.magnet); if (c) return Promise.resolve([c]);
+    var base = String(lm.base || '').replace(/\/+$/, ''); if (!base) return Promise.reject(nf('LaMovie: sin datos'));
+    var H = { 'User-Agent': CHROME, Referer: base + '/', Accept: 'application/json' };
+    var names = [lm.name, lm.original].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).slice(0, 2), want = names.map(lmNorm), year = lm.year || 0, i = 0;
+    var types = lm.type === 'series' ? ['tvshows', 'animes'] : ['movies'];
+    function findPost() {
+      if (i >= names.length) return Promise.reject(nf('LaMovie no lo tiene'));
+      return get(base + '/wp-api/v1/search?postType=any&q=' + encodeURIComponent(names[i++]) + '&postsPerPage=12', H).then(function (r) {
+        var posts = ((JSON.parse(r.text).data || {}).posts) || [];
+        for (var k = 0; k < posts.length; k++) {
+          var p = posts[k]; if (types.indexOf(p.type) < 0 || !p._id) continue;
+          var py = parseInt(String(p.release_date || '').slice(0, 4), 10) || parseInt((/\((\d{4})\)\s*$/.exec(p.title || '') || [])[1], 10) || 0;
+          if (year && py && Math.abs(py - year) > 1) continue;
+          if (want.indexOf(lmNorm(p.title)) >= 0 || want.indexOf(lmNorm(p.original_title)) >= 0) return p._id;
+        }
+        return findPost();
+      }, findPost);
+    }
+    return findPost().then(function (id) {
+      if (lm.type !== 'series') return id;
+      return get(base + '/wp-api/v1/single/episodes/list?_id=' + id + '&season=' + lm.season + '&page=1&postsPerPage=200', H).then(function (r) {
+        var d = JSON.parse(r.text).data || {}, list = d.posts || d.episodes || [];
+        for (var k = 0; k < list.length; k++) {
+          var e = list[k]; if ((e.season_number || lm.season) !== lm.season) continue;
+          if (e.episodeNumber === lm.episode || e.episode_number === lm.episode) return e._id;
+        }
+        throw nf('LaMovie no tiene ese episodio');
+      });
+    }).then(function (pid) {
+      return get(base + '/wp-api/v1/player?postId=' + pid + '&demo=0', H);
+    }).then(function (r) {
+      var dl = ((JSON.parse(r.text).data || {}).downloads) || [];
+      for (var k = 0; k < dl.length; k++) {
+        var lang = (dl[k].language || '') + ' ' + (dl[k].legacyLanguageLabel || '');
+        if (!/dual|latino\s*\/\s*ingl[eé]s/i.test(lang) || !/utorrent/i.test(dl[k].provider || '')) continue;
+        var c2 = fromMagnet(String(dl[k].url || '').trim()); if (c2) return [c2];
+      }
+      throw nf('LaMovie: sin torrent dual latino');
+    });
+  }
+  function peerflix(pf) {
+    var list = pf.streams ? Promise.resolve(pf.streams) : get(String(pf.base).replace(/\/+$/, '') + '/stream/' + pf.type + '/' + encodeURIComponent(pf.id).replace(/%3A/g, ':') + '.json', { 'User-Agent': CHROME }, 15000)
+      .then(function (r) { if (r.status !== 200) throw new Error('Peerflix HTTP ' + r.status); return JSON.parse(r.text).streams || []; });
+    var minutes = pf.type === 'series' ? 45 : 110;
+    return list.then(function (streams) {
+      var out = [];
+      streams.forEach(function (s) {
+        var hash = String(s.infoHash || '').toLowerCase(); if (!/^[0-9a-f]{40}$/.test(hash)) return;
+        var desc = String(s.description || ''), langs = s.languages || [];
+        if (!langs.some(function (l) { return /^es-(419|mx)$/i.test(l); }) && !LATINO.test(desc)) return;
+        var seeds = s.seed != null ? s.seed : 1; if (seeds <= 0) return;
+        var t = (s.quality || '') + ' ' + (s.name || ''), q = /4k|2160/i.test(t) ? 2160 : /1080/.test(t) ? 1080 : /720/.test(t) ? 720 : /480/.test(t) ? 480 : 0;
+        if (q > Math.max(DEV.maxq, 1080)) return;
+        if (/x265|hevc|h\.?265/i.test(desc) && !DEV.hevc) return;
+        if (/\bav1\b/i.test(desc) && !DEV.av1) return;
+        var size = s.sizebytes || 0, kbps = size > 0 ? size * 8 / (minutes * 60) / 1000 : 6000;
+        var score = Math.log(1 + seeds) * 10 + (q === 1080 ? 4 : q === 720 ? 2.5 : q === 2160 ? 2 : 0) - (kbps > 25000 ? 14 : kbps > 15000 ? 7 : kbps > 10000 ? 2 : 0) - (/\.avi\b/i.test(desc) ? 3 : 0);
+        out.push({ hash: hash, fileIdx: s.fileIdx != null ? s.fileIdx : -1, score: score,
+          trackers: (s.sources || []).filter(function (x) { return /^tracker:/.test(x); }).map(function (x) { return x.slice(8); }) });
+      });
+      if (!out.length) throw nf('Peerflix no lo tiene en latino');
+      return out.sort(function (a, b) { return b.score - a.score; }).slice(0, 6);
+    });
+  }
+  function torrent(o) {
+    if (!Local.available()) return Promise.reject(new Error('sin servicio'));
+    return (o.lamovie ? lamovie(o.lamovie) : peerflix(o.peerflix)).then(function (cands) {
+      return Local.torOpen(cands).then(function (r) {
+        if (!r || !r.ok) throw new Error('Torrent: ' + ((r && r.error) || 'no se pudo abrir'));
+        var type = /\.mp4$|\.m4v$/i.test(r.name) ? 'video/mp4' : 'video/x-matroska';
+        return { url: r.url, headers: null, contentType: type, torrent: true };
+      });
+    });
+  }
+
+
+  // ---------- Mi fuente en Telegram (Telegram.kt; LG 1.10.0, 09-12) ----------
+  // El servicio de la TV entra solo a Telegram (la API aprueba el inicio, como en Android) y entrega el video al
+  // reproductor mientras lo baja de a 1 MB. La sesión de esta TV queda guardada en el equipo (`tgsess`).
+  function telegram(t) {
+    if (!Local.available()) return Promise.reject(new Error('sin servicio'));
+    var sess = null; try { sess = JSON.parse(localStorage.getItem('tgsess') || 'null'); } catch (e) {}
+    return Local.tgOpen({ channel: t.channel, msg: t.msg, msgs: t.msgs || null, api: Api.url('/v1/telegram'), session: sess }).then(function (r) {
+      if (r && r.session) try { localStorage.setItem('tgsess', JSON.stringify(r.session)); } catch (e) {}
+      if (!r || !r.ok) { var e2 = new Error('Telegram: ' + ((r && r.error) || 'no respondió')); if (r && r.notFound) e2.notFound = true; throw e2; }
+      return { url: r.url, headers: null, contentType: /\.mp4$|\.m4v$/i.test(r.name || '') ? 'video/mp4' : 'video/x-matroska', telegram: true };
+    });
+  }
+
   // ¿Esta opción del play la sabe abrir la LG?
   function supported(o) {
-    return !!(o.netmirror || o.gnula || o.vidrift || o.cinecalidad || o.moviedays || o.videoapi || o.extract || o.videoapiPlayer ||
+    return !!(o.telegram || o.lamovie || o.peerflix || o.netmirror || o.gnula || o.vidrift || o.cinecalidad || o.moviedays || o.videoapi || o.extract || o.videoapiPlayer ||
       (o.hoster && /^(vidara|savefiles|filemoon|vimeos)$/.test(o.hoster.host)) ||
-      (o.url && !o.telegram && !o.nuve && !o.lamovie && !o.peerflix && !o.nasriplay && !o.tonplayer && !o.needsExtension));
+      !!o.nuve || (o.url && !o.telegram && !o.nuve && !o.lamovie && !o.peerflix && !o.nasriplay && !o.tonplayer && !o.needsExtension));
   }
 
   // Una opción del play (la principal o una de la carrera) → { url, headers, latino?, master? }
   function resolve(o) {
     if (!Local.available() && !(o.url && !o.headers && /^https:/.test(o.url) && !o.netmirror)) return Promise.reject(new Error('sin servicio'));
+    if (o.telegram) return telegram(o.telegram);
+    if (o.nuve) return nuve(o.nuve);
+    if (o.lamovie || o.peerflix) return torrent(o);
     if (o.netmirror) return NetMirror.video(o.netmirror);
     if (o.gnula) return gnula(o.gnula);
     if (o.vidrift) return vidrift(o.vidrift);
@@ -353,5 +572,5 @@ var Src = (function () {
     return Promise.reject(nf('sin datos'));
   }
 
-  return { resolve: resolve, supported: supported, audios: audios };
+  return { resolve: resolve, supported: supported, audios: audios, nuveAlternative: nuveAlternative, nuveRecovered: nvRecovered, nuveForget: nuveForget };
 })();
