@@ -95,7 +95,17 @@ var Local = (function () {
       try { x.send(); } catch (e) { ok(null); }
     });
   }
-  function torStop() { fire('/tor/stop'); }
+  function torStop() { fire('/tor/stop'); fire('/tg/stop'); }
+  // Telegram (tg.js del servicio): entra solo (la API aprueba) y ubica el video. La sesión de esta TV se guarda aquí
+  function tgOpen(o) {
+    return new Promise(function (ok) {
+      if (!base) return ok(null);
+      var x = new XMLHttpRequest(); x.open('GET', base + '/tg/open?o=' + b64(o), true); x.timeout = 65000;
+      x.onload = function () { try { ok(JSON.parse(x.responseText)); } catch (e) { ok(null); } };
+      x.onerror = x.ontimeout = function () { ok(null); };
+      try { x.send(); } catch (e) { ok(null); }
+    });
+  }
   function warm(url, headers) { fire('/warm?u=' + encodeURIComponent(url) + (hasHeaders(headers) ? '&h=' + b64(headers) : '')); }
   function call(path) {
     return new Promise(function (ok) {
@@ -111,7 +121,7 @@ var Local = (function () {
   function delay(c, ms) { return call('/delay?c=' + encodeURIComponent(c) + '&ms=' + Math.round(ms)); }
 
   return {
-    ready: ready, media: media, text: text, warm: warm, pre: pre, embSubs: embSubs, torOpen: torOpen, torStop: torStop, pause: pause, delay: delay,
+    ready: ready, media: media, text: text, warm: warm, pre: pre, embSubs: embSubs, torOpen: torOpen, torStop: torStop, tgOpen: tgOpen, pause: pause, delay: delay,
     available: function () { return !!base; },
     proven: function () { return proven; }, markProven: function () { proven = true; }
   };

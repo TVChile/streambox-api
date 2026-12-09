@@ -3,7 +3,7 @@
 // User-Agent) y los POST pasan por el servicio de la app (Local.text). NetMirror está en resolve.js.
 // Cada una devuelve { url, headers, latino?, master? } o falla: con e.notFound = «no lo tiene» (cuenta para /dead),
 // sin él = falla de red o del servidor (no se sabe: no oculta el título).
-// Desde la LG 1.9.0 también Nuve+ (REGLA 4: solo al tocar Reproducir) y los torrents (LaMovie, Peerflix; sin compartir). La ventana escondida de Filemoon no (una app web no ve los pedidos de otra página).
+// Desde la LG 1.9.0 también Nuve+ (REGLA 4: solo al tocar Reproducir) los torrents (LaMovie, Peerflix; sin compartir) y Mi fuente en Telegram. La ventana escondida de Filemoon no (una app web no ve los pedidos de otra página).
 // Consumo (REGLA 1): 0 Worker/D1; a cada fuente, los mismos pedidos que la app de Android, solo al tocar Reproducir.
 var Src = (function () {
   var CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -532,9 +532,23 @@ var Src = (function () {
     });
   }
 
+
+  // ---------- Mi fuente en Telegram (Telegram.kt; LG 1.9.0, 09-12) ----------
+  // El servicio de la TV entra solo a Telegram (la API aprueba el inicio, como en Android) y entrega el video al
+  // reproductor mientras lo baja de a 1 MB. La sesión de esta TV queda guardada en el equipo (`tgsess`).
+  function telegram(t) {
+    if (!Local.available()) return Promise.reject(new Error('sin servicio'));
+    var sess = null; try { sess = JSON.parse(localStorage.getItem('tgsess') || 'null'); } catch (e) {}
+    return Local.tgOpen({ channel: t.channel, msg: t.msg, msgs: t.msgs || null, api: Api.url('/v1/telegram'), session: sess }).then(function (r) {
+      if (r && r.session) try { localStorage.setItem('tgsess', JSON.stringify(r.session)); } catch (e) {}
+      if (!r || !r.ok) { var e2 = new Error('Telegram: ' + ((r && r.error) || 'no respondió')); if (r && r.notFound) e2.notFound = true; throw e2; }
+      return { url: r.url, headers: null, contentType: /\.mp4$|\.m4v$/i.test(r.name || '') ? 'video/mp4' : 'video/x-matroska', telegram: true };
+    });
+  }
+
   // ¿Esta opción del play la sabe abrir la LG?
   function supported(o) {
-    return !!(o.lamovie || o.peerflix || o.netmirror || o.gnula || o.vidrift || o.cinecalidad || o.moviedays || o.videoapi || o.extract || o.videoapiPlayer ||
+    return !!(o.telegram || o.lamovie || o.peerflix || o.netmirror || o.gnula || o.vidrift || o.cinecalidad || o.moviedays || o.videoapi || o.extract || o.videoapiPlayer ||
       (o.hoster && /^(vidara|savefiles|filemoon|vimeos)$/.test(o.hoster.host)) ||
       !!o.nuve || (o.url && !o.telegram && !o.nuve && !o.lamovie && !o.peerflix && !o.nasriplay && !o.tonplayer && !o.needsExtension));
   }
@@ -542,6 +556,7 @@ var Src = (function () {
   // Una opción del play (la principal o una de la carrera) → { url, headers, latino?, master? }
   function resolve(o) {
     if (!Local.available() && !(o.url && !o.headers && /^https:/.test(o.url) && !o.netmirror)) return Promise.reject(new Error('sin servicio'));
+    if (o.telegram) return telegram(o.telegram);
     if (o.nuve) return nuve(o.nuve);
     if (o.lamovie || o.peerflix) return torrent(o);
     if (o.netmirror) return NetMirror.video(o.netmirror);

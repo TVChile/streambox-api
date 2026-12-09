@@ -14,7 +14,7 @@
 // bajan antes los trozos que se verían al seguir (una sola vez cada uno).
 'use strict';
 var http = require('http'), https = require('https'), urlm = require('url'), zlib = require('zlib');
-var Emb = require('./embsubs.js'), Tor = require('./torrent.js');
+var Emb = require('./embsubs.js'), Tor = require('./torrent.js'), Tg = null; // tg.js se carga solo si se usa Telegram
 
 var PORT0 = 47811;
 var UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -675,6 +675,32 @@ function torOpen(p, res) {
   });
 }
 
+// Telegram (tg.js): entrar (si hace falta) y ubicar el video. o = { channel, msg, msgs, api, session }
+function tgOpen(p, res) {
+  var o = headersOf(p.o), answered = false;
+  res.on('close', function () { answered = true; });
+  function answer(x) { if (answered) return; answered = true; res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); res.end(JSON.stringify(x)); }
+  if (!o || !o.channel || !o.api) return answer({ error: 'sin datos' });
+  try { if (!Tg) Tg = require('./tg.js'); } catch (e) { return answer({ error: 'Telegram: ' + e.message }); }
+  // La API (aprobar el inicio de sesión y los datos de la cuenta): POST /v1/telegram
+  Tg.init(request, function (body, cb) {
+    var api = urlm.parse(o.api);
+    request(o.api, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, timeout: 20000 }, function (err, r) {
+      if (err) return cb(err);
+      readAll(r, function (e, b) { var j = null; try { j = JSON.parse(String(b)); } catch (x) {} cb(r.statusCode === 200 ? null : new Error('API ' + r.statusCode), j); });
+    });
+  });
+  var t = setTimeout(function () { answer({ error: 'Telegram no respondió a tiempo' }); }, 60000);
+  try {
+    Tg.open(o, o.session || null, function (err, v) {
+      clearTimeout(t);
+      if (err) return answer({ error: String(err.tg || err.message), notFound: !!err.notFound, session: Tg.session() });
+      answer({ ok: true, size: v.size, name: v.parts[0].name, session: Tg.session(),
+        url: 'http://127.0.0.1:' + port + '/tg/s?k=' + enc(v.key) + '&f=' + enc(v.parts[0].name || 'video.mkv') });
+    });
+  } catch (e2) { clearTimeout(t); answer({ error: String(e2.message) }); }
+}
+
 function onRequest(req, res) {
   lastUse = now();
   if (req.method === 'OPTIONS') { res.writeHead(204, cors(res)); return res.end(); }
@@ -684,6 +710,9 @@ function onRequest(req, res) {
     if (u.pathname === '/f') return handleF(req, res, p);
     if (u.pathname === '/pre') return handlePre(p, res);
     if (u.pathname === '/tor/open') return torOpen(p, res);
+    if (u.pathname === '/tg/open') return tgOpen(p, res);
+    if (u.pathname === '/tg/s') { var tv = Tg && Tg.videos[p.k]; if (!tv) { res.writeHead(404, cors(res)); return res.end(); } return Tg.serve(req, res, tv, function (x) { return cors(res, x); }); }
+    if (u.pathname === '/tg/stop') { if (Tg) Tg.release(); res.writeHead(204, cors(res)); return res.end(); }
     if (u.pathname === '/tor/s') { var tt = Tor.running[p.h]; if (!tt || !tt.file) { res.writeHead(404, cors(res)); return res.end(); } return Tor.serve(req, res, tt, function (x) { return cors(res, x); }); }
     if (u.pathname === '/tor/stop') { Tor.stopAll(null); res.writeHead(204, cors(res)); return res.end(); }
     if (u.pathname === '/tor/status') { var st0 = null; for (var hh0 in Tor.running) st0 = Tor.running[hh0].status(); res.writeHead(200, cors(res, { 'Content-Type': 'application/json' })); return res.end(JSON.stringify(st0 || {})); }
@@ -698,7 +727,7 @@ function onRequest(req, res) {
 
 // Sin uso 5 min: se suelta la memoria (la app sigue suscrita; si se cierra, webOS apaga el servicio)
 setInterval(function () {
-  if (now() - lastUse > IDLE_MS) { Tor.stopAll(null); cacheClear(null); raLists = {}; raWhere = {}; masters = {}; chans = {}; for (var k in states) { clearTimeout(states[k].timer); delete states[k]; } activeChan = null; }
+  if (now() - lastUse > IDLE_MS) { Tor.stopAll(null); if (Tg) Tg.release(); cacheClear(null); raLists = {}; raWhere = {}; masters = {}; chans = {}; for (var k in states) { clearTimeout(states[k].timer); delete states[k]; } activeChan = null; }
   for (var m in masters) if (now() - masters[m].at > MASTER_MS) delete masters[m];
 }, 60000);
 

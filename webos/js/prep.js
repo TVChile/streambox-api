@@ -17,7 +17,7 @@ var Prep = (function () {
   function playPath(d) { return '/v1/' + (d.type === 'series' ? 'series' : 'movies') + '/' + d.id; }
   function epPath(d, s, e) { return d.type === 'series' && s ? '/' + s + '/' + e : ''; }
   function query(attempt) {
-    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=1' +
+    return '?attempt=' + attempt + '&maxq=' + (screen.height >= 2000 ? 2160 : 1080) + '&codecs=h264,h265&nm=1&gn=1&vr=1&cc=1&va=1&md=1&hs=1&tg=2' +
       (window.Settings && Settings.vrFirst() ? '&vrfirst=1' : '');
   }
   function isHls(l) { return /mpegurl/i.test(l.contentType || '') || /\.m3u8(\?|$)/i.test(l.url || '') || !!l.master; }
