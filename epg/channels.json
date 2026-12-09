@@ -66,6 +66,7 @@
     "amc-feed-1": "amc"
   },
   "match": {
+    "nickelodeon-feed-1": { "tvgId": ["nickelodeon-feed-1", "nickelodeonfeed1"], "urlHas": ["/bpk-tv/NICK/", "/nickhd/"], "imagesFrom": ["nickelodeon", "nickelodeon-feed-2"] },
     "cinemax-feed-4": { "tvgId": ["cinemax-feed-4", "cinemaxfeed4"], "urlHas": ["/CINEMAXHD/"], "movieArt": true, "imagesFrom": ["cinemax", "cinemax-feed-3", "cinemax-feed-2"] },
     "studio-universal-feed-1": { "tvgId": ["studio-universal-feed-1", "studiouniversalfeed1", "Studio Universal • Feed 1"], "movieArt": true, "imagesFrom": ["studio-universal-feed-2", "studio-universal-feed-3"] },
     "disney-channel-feed-1": { "tvgId": ["disney-channel-feed-1", "disneychannelfeed1"], "urlHas": ["/bpk-tv/DISNEY/", "/DISNEYHD/"], "imagesFrom": ["disney-hd", "disney"] },
