@@ -319,9 +319,8 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
      *  fila nueva inflaba ~10 tarjetas en el momento de bajar. 0 peticiones; ~24 vistas vacías en memoria. */
     private var warmStarted = false
     fun warmPool(parent: RecyclerView, total: Int = 24) {
-        val type = if (look.isEmpty()) 2 else 0
-        val maker = TvCardsAdapter(emptyList(), onFocus, onClick, tall = cardTall, gapH = if (look.isEmpty()) 11 else 8,
-            focusScale = if (look.isEmpty()) 1.06f else 1.08f, lift = 0, expand = look.isEmpty())
+        val type = 0
+        val maker = cardsAdapter(emptyList())
         val host = RecyclerView(parent.context).apply { layoutManager = LinearLayoutManager(parent.context, LinearLayoutManager.HORIZONTAL, false) }
         android.os.Looper.myQueue().addIdleHandler(object : android.os.MessageQueue.IdleHandler {
             override fun queueIdle(): Boolean {
@@ -363,7 +362,8 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         vh.list.setPaddingRelative(ctx.dp(22), ctx.dp(LIST_TOP), ctx.dp(28), ctx.dp(LIST_BOTTOM))
         vh.list.clipToPadding = false
         // 07-12: lo que queda a la izquierda de la fila (la tarjeta anterior) no se dibuja junto al menú lateral
-        vh.list.addOnLayoutChangeListener { v, _, _, r, b, _, _, _, _ -> v.clipBounds = android.graphics.Rect(v.paddingLeft, 0, v.width.coerceAtLeast(r - v.left), b - v.top) }
+        val grow = ctx.dp(8)
+        vh.list.addOnLayoutChangeListener { v, _, _, r, b, _, _, _, _ -> v.clipBounds = android.graphics.Rect(v.paddingLeft - grow, 0, v.width.coerceAtLeast(r - v.left), b - v.top) }
         vh.list.isNestedScrollingEnabled = false
         // 08-12: alto fijo (todas las tarjetas miden lo mismo): con «alto según el contenido» medir una fila obligaba a
         // armar y acomodar sus tarjetas, y al bajar se medían todas las filas a la vista
@@ -379,10 +379,17 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         holder.key = r.title
         // 08-12 (el usuario: «no resulta bien eso de que abra en horizontal»): pósters fijos, la enfocada crece un poco con el
         // anillo blanco (sin sombras: TV box lentas)
-        holder.list.adapter = if (look.isEmpty()) TvCardsAdapter(r.cards, onFocus, onClick, tall = cardTall, gapH = 11, focusScale = 1.06f, lift = 0, expand = true)
-            else TvCardsAdapter(r.cards, onFocus, onClick, tall = cardTall, gapH = 8, focusScale = 1.08f, lift = 0)
+        holder.list.adapter = cardsAdapter(r.cards)
         scrolls[r.title]?.let { holder.list.layoutManager?.onRestoreInstanceState(it) }
     }
+
+    // 09-12 (opción «A» elegida por el usuario con video: «lo de ampliar horizontalmente el título enfocado no queda bien
+    // y se siente pegado»): pósters fijos que NUNCA cambian de ancho; la enfocada crece 10 % con el anillo blanco (sin
+    // sombra: TV box lentas) y la fila se desliza suave por debajo (AnchorLayoutManager, 190 ms; con la flecha mantenida,
+    // sin animación). Cambiar el ancho de dos tarjetas en cada paso obligaba a rearmar la fila entera; ahora un paso es
+    // solo correr la fila y agrandar una tarjeta (lo dibuja la tarjeta gráfica). La tarjeta ancha (expand) queda sin usar.
+    private fun cardsAdapter(cards: List<Card>) =
+        TvCardsAdapter(cards, onFocus, onClick, tall = cardTall, gapH = 8, focusScale = if (look.isEmpty()) 1.1f else 1.08f, lift = 0)
 
     override fun onViewRecycled(holder: VH) {
         holder.key?.let { scrolls[it] = holder.list.layoutManager?.onSaveInstanceState() }

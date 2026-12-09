@@ -204,9 +204,21 @@ class TvActivity : FragmentActivity() {
 
     // Fila a la que se va (con la tecla mantenida pueden llegar varios pasos antes de que la fila nueva esté dibujada)
     private var pendingRow = -1
+    private var lastRowAt = 0L
     private fun moveToRow(to: Int) {
+        val now = SystemClock.uptimeMillis(); val rapid = now - lastRowAt < 150; lastRowAt = now
         pendingRow = to
         if (TvRowsAdapter.look != "A") setHeroAway(to > 0)
+        // 09-12 (opción A, pedido del usuario: «busca a full la fluidez»): un paso suelto a una fila que ya está dibujada
+        // la desliza suave (el foco va directo a su tarjeta y AnchorLayoutManager la corre en 190 ms) en vez del salto
+        // seco; con la tecla mantenida (o si la fila aún no está armada) sigue el salto inmediato de siempre
+        if (!rapid && !rows.isLayoutRequested) {
+            val vh = rows.findViewHolderForAdapterPosition(to) as? TvRowsAdapter.VH
+            val lm = vh?.list?.layoutManager as? LinearLayoutManager
+            val card = lm?.let { adapter.spotOf(to) ?: it.findFirstCompletelyVisibleItemPosition().takeIf { p -> p >= 0 } ?: it.findFirstVisibleItemPosition() }
+            val target = if (card != null && card >= 0) lm.findViewByPosition(card) else null
+            if (target != null && vh?.list?.isLayoutRequested != true && target.requestFocus()) { pendingRow = -1; return }
+        }
         (rows.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(to, 0) // (medido: correrla con scrollBy era más lento)
         focusRow(to, 0)
     }
@@ -495,6 +507,6 @@ class TvActivity : FragmentActivity() {
         const val HERO_PEEK = 54 // con la portada a la vista, se asoma entero el título de la 2.ª fila
         // 22-11 (optimización extrema): el video del título enfocado se prepara con el foco quieto 0,8 s (antes 1,2)
         const val PREP_FOCUS_MS = 800L
-        const val HERO_RAPID_MS = 160L // 1.9.287: pasos más seguidos que esto = flecha mantenida
+        const val HERO_RAPID_MS = 280L // 1.9.287: pasos más seguidos que esto = flecha mantenida (09-12: 280, antes 160: la portada no se arma mientras la fila todavía se desliza)
     }
 }

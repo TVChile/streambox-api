@@ -287,22 +287,19 @@ body:not([data-section="live"]) #liveClock { display: none; }
 .cRow { position: relative; height: 306px; }
 .cRowT { padding: 22px 28px 0; height: 48px; font-size: 22px; font-weight: 700; line-height: 26px; white-space: nowrap; }
 .cStrip { position: absolute; left: 22px; right: 0; top: 56px; height: 250px; padding-top: 16px; overflow: hidden; }
-.cTrack { display: -webkit-box; display: flex; -webkit-transition: -webkit-transform .18s cubic-bezier(.2,.8,.3,1); transition: transform .18s cubic-bezier(.2,.8,.3,1); }
-.card { position: relative; -webkit-box-flex: 0; flex: none; height: 214px; margin: 0 11px; border-radius: 12px; background: #15181c; overflow: hidden; }
-.card.poster { width: 143px; } /* 1.9.1: sin animar el ancho (Android 1.9.410) */
+.cTrack { display: -webkit-box; display: flex; -webkit-transition: -webkit-transform .19s cubic-bezier(.2,.8,.3,1); transition: transform .19s cubic-bezier(.2,.8,.3,1); }
+.cTrack.live { will-change: transform; } /* solo la fila enfocada en su propia capa */
+.card { position: relative; -webkit-box-flex: 0; flex: none; height: 214px; margin: 0 8px; border-radius: 12px; background: #15181c; overflow: hidden; }
+/* 09-12 (opción «A»): pósters de ancho fijo; la enfocada crece 10 % (transform: lo hace la tarjeta gráfica, la fila no se rearma) */
+.card.poster { width: 143px; -webkit-transition: -webkit-transform .16s cubic-bezier(.2,.8,.3,1); transition: transform .16s cubic-bezier(.2,.8,.3,1); }
+.card.poster.focus { -webkit-transform: scale(1.1); transform: scale(1.1); z-index: 3; }
 .card.cw { width: 380px; -webkit-transition: -webkit-transform .16s; transition: transform .16s; }
-.card.cw.focus { -webkit-transform: scale(1.06); transform: scale(1.06); }
+.card.cw.focus { -webkit-transform: scale(1.06); transform: scale(1.06); z-index: 3; }
 .card.focus::after, .dCard.focus::after, .sCard.focus::after, .dEp.focus .dEpFrame::after {
   content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; border: 4px solid #fff; border-radius: 12px; pointer-events: none; z-index: 5; }
 .cpName { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center;
   -webkit-box-pack: center; justify-content: center; padding: 10px; text-align: center; color: #C8C8CC; font-size: 16px; font-weight: 700; overflow: hidden; }
 .cpImg, .dCard img, .sCard img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; -webkit-transition: opacity .2s; transition: opacity .2s; }
-.cpWide { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: #15181C; }
-.cpWImg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
-.cpShade { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: linear-gradient(to top, rgba(0,0,0,.7) 0%, rgba(0,0,0,.15) 45%, rgba(0,0,0,0) 100%); }
-.cpLogo { position: absolute; left: 16px; bottom: 14px; max-width: 190px; max-height: 52px; }
-.cpWName { position: absolute; left: 16px; right: 16px; bottom: 12px; font-size: 20px; font-weight: 700; text-shadow: 0 1px 6px rgba(0,0,0,.8);
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* «Continuar viendo» (item_cw.xml) */
 .cwCover { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
 .cwScrim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: linear-gradient(to top, rgba(0,0,0,.85) 0%, rgba(0,0,0,.15) 45%, rgba(0,0,0,0) 100%); }

@@ -266,6 +266,13 @@ No están en LG (no aplican a webOS): «¿En qué dispositivo estás?» (siempre
 del zapping, «Al salir con Home», y del modo prueba Descargar, elegir fuente, HTTP/3 y el monitor de recursos.
 Consumo: 0 peticiones salvo «Buscar actualizaciones» (1 a Pages).
 
+## Catálogo opción «A» (1.11.0, 09-12)
+
+Igual que Android 1.9.414: pósters fijos de 143x214 con 16 dp entre ellos, la enfocada crece 10 % (`transform`) con
+el anillo blanco, la fila se desliza 190 ms (o salta con la flecha mantenida). Sin la tarjeta ancha (se quitaron
+`showWide`, `openCard`, `closeRow`, `preloadNeighbors` y sus estilos). Solo la fila enfocada lleva `will-change`
+(`.cTrack.live`). Los pósters se cargan con `loadNear()`: fila enfocada ±2 y hasta 10 tarjetas por delante.
+
 ## Al cambiar la app de Android (REGLA 7)
 
 Todo cambio de la APK se revisa para la LG en el mismo trabajo (ver AGENTS.md, REGLA 7). Lo que quede sin pasar se

@@ -5,14 +5,16 @@
 //   ficha, el bloque de datos se apaga (120 ms) y vuelve de UNA vez ya completo (220 ms; el logo espera hasta 1,5 s).
 // - Al bajar a la 2.ª fila la portada se va (sube 48 dp y se apaga en 220 ms) y las filas usan toda la pantalla
 //   (1.9.237); al volver a la 1.ª fila, vuelve.
-// - Filas de pósters de 143x214 con 22 dp entre tarjetas; la enfocada se abre a lo ancho (380x214) con la imagen del
-//   título y su logo abajo a la izquierda (07-12, demo «I»); «Continuar viendo» apaisada (crece 6 %). La fila y la
+// - Filas de pósters de 143x214 con 16 dp entre tarjetas (09-12, opción «A» elegida por el usuario: la tarjeta que se
+//   abría a lo ancho «no queda bien y se siente pegado»): ninguna tarjeta cambia de ancho, la enfocada crece 10 % con
+//   el anillo blanco y la fila se desliza suave por debajo; «Continuar viendo» apaisada (crece 6 %). Las imágenes se
+//   cargan solo cerca de lo que se ve (la fila enfocada ±2 y unas 10 tarjetas por delante). La fila y la
 //   tarjeta enfocadas quedan siempre en el mismo lugar y la lista se desliza por debajo (AnchorLayoutManager); con la
 //   flecha mantenida, sin animación. Cada fila recuerda dónde quedó.
 // - Izquierda en la 1.ª tarjeta abre el menú (FocusWall.toSidebar); Atrás: a la 1.ª fila y después a En vivo.
 var Catalog = (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var ROW_H = 306, HERO_PEEK = 54, TALL = 214, POSTER_W = 143, WIDE_W = 380, GAP = 22, STRIP_PAD = 22;
+  var ROW_H = 306, HERO_PEEK = 54, TALL = 214, POSTER_W = 143, WIDE_W = 380, GAP = 16, STRIP_PAD = 22;
   var root = $('catalog'), rowsBox = $('catRows'), rowsIn = $('catRowsIn'), hero = $('catHero'), info = $('catInfo');
   var rows = [], rowIdx = 0, zone = 'rows', heroAway = false, built = false, home = null;
   var focusedId = '', lastHeroAt = 0, lastStep = 0, heroTimer = null, revealTimer = null, prefetchTimer = null;
@@ -27,7 +29,7 @@ var Catalog = (function () {
     LiveSearch.novedades.merge(home || [], LiveSearch.novedades.cached()).forEach(function (r) { if (r.items.length) list.push({ title: r.title, cards: r.items.map(Cat.card) }); });
     var keepTitle = rows[rowIdx] && rows[rowIdx].title, keepId = rows[rowIdx] && rows[rowIdx].cards[rows[rowIdx].idx] && rows[rowIdx].cards[rows[rowIdx].idx].id;
     var old = {}; rows.forEach(function (r) { old[r.title] = r.idx; });
-    rows = list.map(function (r) { r.idx = Math.min(old[r.title] || 0, r.cards.length - 1); r.openId = ''; return r; });
+    rows = list.map(function (r) { r.idx = Math.min(old[r.title] || 0, r.cards.length - 1); r.loaded = 0; return r; });
     rowsIn.innerHTML = '';
     rows.forEach(function (r, i) {
       var el = document.createElement('div'); el.className = 'cRow';
@@ -53,11 +55,10 @@ var Catalog = (function () {
       el.innerHTML = '<img class="cwCover" alt=""><div class="cwScrim"></div><div class="cwPlay"><svg viewBox="0 0 24 24"><path fill="#fff" d="M8,5v14l11,-7z"/></svg></div>' +
         '<div class="cwText"><div class="cwTitle">' + Cat.esc(c.title) + '</div>' + (c.subtitle ? '<div class="cwBadge">' + Cat.esc(c.subtitle) + '</div>' : '') + '</div>' +
         '<div class="cwTrack"><div class="cwBar" style="transform:scaleX(' + Math.max(0.03, Math.min(1, c.progress || 0)) + ')"></div></div>';
-      loadImg(el.querySelector('.cwCover'), c.image, c.alt);
+      c.pending = true;
     } else {
-      el.innerHTML = '<div class="cpName">' + Cat.esc(c.title) + '</div><img class="cpImg" alt="">' +
-        '<div class="cpWide hidden"><img class="cpWImg" alt=""><div class="cpShade"></div><img class="cpLogo" alt=""><div class="cpWName hidden"></div></div>';
-      loadImg(el.querySelector('.cpImg'), c.image, c.alt);
+      el.innerHTML = '<div class="cpName">' + Cat.esc(c.title) + '</div><img class="cpImg" alt="">';
+      c.pending = true; // la imagen se pide cuando la tarjeta queda cerca de lo que se ve (loadNear)
     }
     c.el = el;
     return el;
@@ -73,17 +74,19 @@ var Catalog = (function () {
     img.src = u;
   }
 
-  // Ancho de la tarjeta j de la fila r (la abierta, 16:9)
-  function widthOf(r, c) { return c.wide ? WIDE_W : (c.id && c.id === r.openId ? WIDE_W : POSTER_W); }
-  // La tarjeta enfocada queda al comienzo de la fila (sin pasar del final)
+  function widthOf(r, c) { return c.wide ? WIDE_W : POSTER_W; }
+  // La tarjeta enfocada queda al comienzo de la fila (sin pasar del final); la fila se desliza (190 ms) o, con la
+  // flecha mantenida, salta
   function placeRow(r, instant) {
     var x = 0;
     for (var j = 0; j < r.idx; j++) x += widthOf(r, r.cards[j]) + GAP;
     var total = 0; r.cards.forEach(function (c) { total += widthOf(r, c) + GAP; });
     var view = 1200 - 84 - STRIP_PAD - 28;
     x = Math.max(0, Math.min(x, total - view));
+    if (r.x === x) return;
+    r.x = x;
     r.track.classList.toggle('instant', !!instant);
-    r.track.style.transform = 'translateX(' + (-x) + 'px)';
+    r.track.style.transform = 'translate3d(' + (-x) + 'px,0,0)';
   }
 
   function placeRows(instant) {
@@ -92,94 +95,43 @@ var Catalog = (function () {
     if (!heroAway) y = 0;
     else y = Math.max(0, Math.min(y, total - view + 20));
     rowsIn.classList.toggle('instant', !!instant);
-    rowsIn.style.transform = 'translateY(' + (-y) + 'px)';
+    rowsIn.style.transform = 'translate3d(0,' + (-y) + 'px,0)';
+  }
+
+  // Imágenes solo cerca de lo que se ve: la fila enfocada y 2 por arriba y por abajo, hasta 10 tarjetas más allá de la
+  // enfocada (antes se pedían los pósters de TODAS las filas al abrir el Catálogo: cientos de imágenes peleando la red
+  // y el decodificador de la TV mientras se navegaba)
+  function loadNear() {
+    for (var i = Math.max(0, rowIdx - 2); i <= Math.min(rows.length - 1, rowIdx + 2); i++) {
+      var r = rows[i], upto = Math.min(r.cards.length, r.idx + 11);
+      for (var j = r.loaded; j < upto; j++) {
+        var c = r.cards[j]; if (!c.pending) continue; c.pending = false;
+        loadImg(c.el.querySelector(c.wide ? '.cwCover' : '.cpImg'), c.image, c.alt);
+      }
+      if (upto > r.loaded) r.loaded = upto;
+    }
   }
 
   // ---------- foco ----------
   function curRow() { return rows[rowIdx]; }
   function curCard() { var r = curRow(); return r && r.cards[r.idx]; }
 
+  var focusedEl = null, liveTrack = null;
   function focusCard(first, instant) {
     var r = curRow(); if (!r) return;
     var now = Date.now(), rapid = !first && now - lastStep < 150; lastStep = now;
-    rows.forEach(function (o, i) { if (i !== rowIdx && o.openId) closeRow(o); });
     var c = r.cards[r.idx];
-    Array.prototype.forEach.call(rowsIn.querySelectorAll('.card.focus'), function (e) { e.classList.remove('focus'); });
+    if (focusedEl) focusedEl.classList.remove('focus');
+    focusedEl = null;
+    // Solo la fila enfocada va en su propia capa de la tarjeta gráfica (todas juntas no caben en la memoria de una TV)
+    if (liveTrack !== r.track) { if (liveTrack) liveTrack.classList.remove('live'); liveTrack = r.track; liveTrack.classList.add('live'); }
     if (!c) return;
-    if (zone === 'rows') c.el.classList.add('focus');
-    if (!c.wide) openCard(r, c, rapid || instant);
-    else placeRow(r, rapid || instant);
+    if (zone === 'rows') { c.el.classList.add('focus'); focusedEl = c.el; }
+    placeRow(r, rapid || instant);
     setHeroAway(rowIdx > 0, instant);
     placeRows(rapid || instant);
+    loadNear();
     onCardFocus(c, first);
-  }
-
-  // La enfocada se abre a lo ancho y la anterior vuelve a ser póster, EN EL MISMO CUADRO (1.9.1, como Android 1.9.410:
-  // «cada vez que cambio de foco hace una animación de ampliar… se ve fea»): sin animar el ancho ni correr la fila
-  function openCard(r, c, rapid) {
-    var prev = r.cards.filter(function (x) { return x.id === r.openId; })[0];
-    if (prev && prev !== c) showWide(prev, false);
-    r.openId = c.id;
-    r.track.classList.add('instant');
-    r.cards.forEach(function (x) { if (!x.wide) x.el.style.width = widthOf(r, x) + 'px'; });
-    placeRow(r, true);
-    showWide(c, true, rapid ? 220 : 0);
-    clearTimeout(r.preT); r.preT = setTimeout(function () { preloadNeighbors(r); }, 300);
-  }
-  function closeRow(r) {
-    var c = r.cards.filter(function (x) { return x.id === r.openId; })[0];
-    r.openId = '';
-    if (c) { showWide(c, false); c.el.style.width = POSTER_W + 'px'; }
-    r.track.classList.add('instant');
-    r.cards.forEach(function (x) { if (!x.wide) x.el.style.width = POSTER_W + 'px'; });
-    placeRow(r, true);
-  }
-
-  // Imagen ancha (TvCardsAdapter.wideArt): el fondo elegido en tamaño de tarjeta (TMDB w780, Cinemeta «small»)
-  function wideArt(c) {
-    var d = Cat.detailsCached(c.type, c.id);
-    var u = (d && d.backPick) || Cat.backdropOf(c.id) || (d && d.backdrop);
-    return u ? u.replace('/t/p/w1280/', '/t/p/w780/').replace('/t/p/original/', '/t/p/w780/').replace('metahub.space/background/medium/', 'metahub.space/background/small/') : null;
-  }
-  function logoOfCard(c) { var d = Cat.detailsCached(c.type, c.id); return (d && d.logo) || Cat.logoOf(c.id); }
-
-  // Al abrirse, el póster no se ve: queda la caja oscura hasta que la imagen ancha y el logo están, y salen JUNTOS
-  // (o a los 0,7 s lo que haya)
-  function showWide(c, on, delay) {
-    var el = c.el, box = el.querySelector('.cpWide'), img = el.querySelector('.cpWImg'), logo = el.querySelector('.cpLogo'), nm = el.querySelector('.cpWName');
-    if (!box) return;
-    clearTimeout(c.wideT); clearTimeout(c.lateT);
-    if (!on) { box.classList.add('hidden'); el.querySelector('.cpImg').style.visibility = ''; img.removeAttribute('src'); logo.removeAttribute('src'); return; }
-    el.querySelector('.cpImg').style.visibility = 'hidden';
-    box.classList.remove('hidden'); img.style.opacity = '0'; logo.style.opacity = '0'; nm.classList.add('hidden');
-    c.wideT = setTimeout(function () {
-      var url = wideArt(c), lu = logoOfCard(c), imgOk = !url, logoOk = !lu, shown = false;
-      function reveal(fade) {
-        if (shown) return; shown = true;
-        img.style.transition = logo.style.transition = fade ? 'opacity .14s' : 'none';
-        img.style.opacity = '1'; logo.style.opacity = '1';
-      }
-      function ready() { if (imgOk && logoOk) { clearTimeout(c.lateT); reveal(false); } else if (shown) { img.style.opacity = '1'; logo.style.opacity = '1'; } }
-      c.lateT = setTimeout(function () { reveal(true); }, 700);
-      if (!lu) { nm.textContent = c.title; nm.classList.remove('hidden'); }
-      if (url) { img.onload = function () { imgOk = true; ready(); }; img.onerror = function () { imgOk = true; ready(); }; img.src = url; }
-      if (lu) {
-        logo.onload = function () { logoOk = true; ready(); };
-        logo.onerror = function () { nm.textContent = c.title; nm.classList.remove('hidden'); logoOk = true; ready(); };
-        logo.src = lu;
-      }
-      if (!url && !lu) ready();
-    }, delay || 0);
-  }
-  // Con el foco quieto 0,3 s, las vecinas (−1, +1, +2) dejan su imagen ancha y su logo listos
-  function preloadNeighbors(r) {
-    if (App.section() !== 'catalog') return;
-    [r.idx + 1, r.idx - 1, r.idx + 2].forEach(function (i) {
-      var c = r.cards[i]; if (!c || c.wide) return;
-      var u = wideArt(c), l = logoOfCard(c);
-      if (u) new Image().src = u;
-      if (l) new Image().src = l;
-    });
   }
 
   function onCardFocus(c, first) {
@@ -217,8 +169,8 @@ var Catalog = (function () {
     focusedId = c.id;
     clearTimeout(heroTimer);
     var known = Cat.detailsCached(c.type, c.id);
-    var now = Date.now(), rapid = now - lastHeroAt < 160; lastHeroAt = now;
-    if (known && rapid) { heroTimer = setTimeout(function () { if (focusedId === c.id) fill(c, known, true); }, 160); return; }
+    var now = Date.now(), rapid = now - lastHeroAt < 280; lastHeroAt = now; // 09-12: 280 (antes 160): la portada no se arma mientras la fila se desliza
+    if (known && rapid) { heroTimer = setTimeout(function () { if (focusedId === c.id) fill(c, known, true); }, 280); return; }
     if (known) { fill(c, known, true); return; }
     hideInfo();
     heroTimer = setTimeout(function () {
