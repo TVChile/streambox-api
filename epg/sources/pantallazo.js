@@ -36,6 +36,7 @@ const CHANNELS = [
   { id: 'chvnoticias', path: 'chv-noticias', slug: 'chvnoticias', name: 'CHV Noticias' },
   { id: 'tvsenado', path: 'tv-senado', slug: 'tvsenado', name: 'TV Senado' },
   { id: 'cddtv', path: 'cdtv', slug: 'cddtv', name: 'Cámara de Diputados' },
+  { id: 'tvn-3', path: 'tvn-3', slug: 'tvn3', name: 'TVN3' }, // 09-12: EPGCL solo trae el día de hoy
   // Respaldo de mega.cl (fuente principal de Mega y Mega 2): completa descripción/imagen y, si mega.cl
   // falla, entra con su parrilla
   { id: 'mega', path: 'mega', slug: 'mega', name: 'Mega' },
