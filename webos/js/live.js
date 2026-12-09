@@ -98,7 +98,7 @@
         if (playing !== ch) return; firstShown = true; hideLoadCard(); if (zapPending && mode === 'full') { zapPending = false; showZap(); }
         preheat(ch);
       },
-      onDown: function () { if (playing === ch) { tsReset(); showDown(ch); } },
+      onDown: function (why) { if (playing === ch) { tsReset(); reportDown(ch, why); showDown(ch); } },
       onOffline: function () { if (playing === ch) { tsReset(); waitOffline(ch); } }
     });
     repaintRows();
@@ -146,6 +146,20 @@
     setTimeout(function () { if (lc.style.opacity === '0') lc.classList.add('hidden'); }, 260);
   }
   // Canal caído (1.9.180/1.9.181): mensaje claro sobre el fondo de la carga; la guía NO se abre sola
+  // Reporte de canal caído (como Android 1.9.409): sale al momento, 1 vez por aviso, a /v1/diag?src=tiempos (k «caido»,
+  // ui «lg»); se lee en /v1/diag?list=1 → tiempos. Consumo: 1 petición por aviso de canal caído (raro)
+  function reportDown(ch, why) {
+    try {
+      var u = String(ch.url || ''), m = /^https?:\/\/([^\/:?#]+)/i.exec(u);
+      var ev = { k: 'caido', t: Date.now(), red: 'lg', canal: String(ch.name || '').slice(0, 60), por: String(why || 'error').slice(0, 200),
+        host: m ? m[1] : u.slice(0, 40), enlaces: 1 + ((ch.backups && ch.backups.length) || 0), ui: 'lg' };
+      var x = new XMLHttpRequest();
+      x.open('POST', Api.url('/v1/diag?src=tiempos&v=' + encodeURIComponent('lg-' + Settings.version)), true);
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.timeout = 8000;
+      x.send(JSON.stringify({ events: [ev], device: 'LG webOS · ' + String(navigator.userAgent || '').slice(0, 60) }));
+    } catch (e) {}
+  }
   function showDown(ch, offline) {
     showLoadCard(ch);
     $('errTitle').textContent = offline ? 'Sin conexión a internet' : 'Señal temporalmente caída';

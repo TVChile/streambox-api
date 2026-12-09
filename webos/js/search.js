@@ -55,13 +55,12 @@ var Search = (function () {
   function setQ(t) {
     q = t;
     var el = $('sQuery'); el.textContent = q || 'Buscar película o serie'; el.classList.toggle('hint', !q);
-    $('sCaret').classList.toggle('hidden', !q);
+    // 1.9.1: sin la rayita azul que parpadea (como Android 1.9.399: el usuario no la quiso)
     $('sQuery').scrollLeft = 99999;
     onText();
   }
   function type(s) { if (s === ' ' && (!q || / $/.test(q))) return; if (q.length >= 60) return; setQ(q + s); }
   function backspace() { if (q) setQ(q.slice(0, -1)); }
-  setInterval(function () { if (App.section() === 'search' && q) $('sCaret').classList.toggle('off'); }, 530);
 
   // ---------- lista de abajo (recientes o para completar) ----------
   function recent() { try { return JSON.parse(localStorage.getItem('search_recent') || '[]'); } catch (e) { return []; } }

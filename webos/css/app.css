@@ -289,7 +289,7 @@ body:not([data-section="live"]) #liveClock { display: none; }
 .cStrip { position: absolute; left: 22px; right: 0; top: 56px; height: 250px; padding-top: 16px; overflow: hidden; }
 .cTrack { display: -webkit-box; display: flex; -webkit-transition: -webkit-transform .18s cubic-bezier(.2,.8,.3,1); transition: transform .18s cubic-bezier(.2,.8,.3,1); }
 .card { position: relative; -webkit-box-flex: 0; flex: none; height: 214px; margin: 0 11px; border-radius: 12px; background: #15181c; overflow: hidden; }
-.card.poster { width: 143px; -webkit-transition: width .18s cubic-bezier(.2,.8,.3,1); transition: width .18s cubic-bezier(.2,.8,.3,1); }
+.card.poster { width: 143px; } /* 1.9.1: sin animar el ancho (Android 1.9.410) */
 .card.cw { width: 380px; -webkit-transition: -webkit-transform .16s; transition: transform .16s; }
 .card.cw.focus { -webkit-transform: scale(1.06); transform: scale(1.06); }
 .card.focus::after, .dCard.focus::after, .sCard.focus::after, .dEp.focus .dEpFrame::after {

@@ -114,15 +114,16 @@ var Catalog = (function () {
     onCardFocus(c, first);
   }
 
-  // La enfocada se abre a lo ancho y la anterior vuelve a ser póster, en el mismo movimiento (180 ms)
-  function openCard(r, c, instant) {
+  // La enfocada se abre a lo ancho y la anterior vuelve a ser póster, EN EL MISMO CUADRO (1.9.1, como Android 1.9.410:
+  // «cada vez que cambio de foco hace una animación de ampliar… se ve fea»): sin animar el ancho ni correr la fila
+  function openCard(r, c, rapid) {
     var prev = r.cards.filter(function (x) { return x.id === r.openId; })[0];
     if (prev && prev !== c) showWide(prev, false);
     r.openId = c.id;
-    r.track.classList.toggle('instant', !!instant);
+    r.track.classList.add('instant');
     r.cards.forEach(function (x) { if (!x.wide) x.el.style.width = widthOf(r, x) + 'px'; });
-    placeRow(r, instant);
-    showWide(c, true, instant ? 220 : 0);
+    placeRow(r, true);
+    showWide(c, true, rapid ? 220 : 0);
     clearTimeout(r.preT); r.preT = setTimeout(function () { preloadNeighbors(r); }, 300);
   }
   function closeRow(r) {

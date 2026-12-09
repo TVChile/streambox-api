@@ -380,6 +380,15 @@ var LivePlayer = (function () {
 
   // ---------- precarga del canal siguiente (LivePreheat) ----------
   // Solo con el servicio: deja abierta la conexión y la lista principal lista 60 s (0 pedidos a la API)
+  // Servidores de UNA transmisión a la vez (como LiveHosts.kt, Android 1.9.401): casi 25 canales van por el mismo
+  // servidor de GTD y rechaza la conexión si desde la misma casa se le piden varios canales juntos. A los canales de
+  // esos servidores no se les hace precarga (el canal que suena es la única transmisión que se le pide)
+  var SOLO_HOSTS = ['tv-mgmt.gtd.cl'];
+  function soloHost(u) {
+    var m = /^https?:\/\/([^\/:?#]+)/i.exec(String(u || '')), h = m ? m[1].toLowerCase() : '';
+    for (var i = 0; i < SOLO_HOSTS.length; i++) if (h === SOLO_HOSTS[i]) return true;
+    return false;
+  }
   function warm(ch) {
     if (!Local.available() || !ch || Sim.isSim(ch.url)) return;
     var v = ordered(ch)[0], u = v.url, h = v.headers;
@@ -392,6 +401,7 @@ var LivePlayer = (function () {
       var page = u.replace(/^page:/i, '').trim(); u = PageResolve.known(page, v.main ? ch.resolved : null); h = PageResolve.headers(page);
       if (!u) return;
     } else if (isDash(v) || /\.(flv|mp4)(\?|$)/i.test(u)) return;
+    if (soloHost(u)) return;
     Local.warm(u, h);
   }
 

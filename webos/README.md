@@ -263,6 +263,15 @@ No están en LG (no aplican a webOS): «¿En qué dispositivo estás?» (siempre
 del zapping, «Al salir con Home», y del modo prueba Descargar, elegir fuente, HTTP/3 y el monitor de recursos.
 Consumo: 0 peticiones salvo «Buscar actualizaciones» (1 a Pages).
 
+## Al cambiar la app de Android (REGLA 7)
+
+Todo cambio de la APK se revisa para la LG en el mismo trabajo (ver AGENTS.md, REGLA 7). Lo que quede sin pasar se
+anota aquí abajo y se avisa al usuario.
+
+### Pendiente de pasar de Android
+- Juegos / Trivia (Android 1.9.405, solo en modo prueba).
+- Aprender solos otros servidores de «una transmisión a la vez» (`LiveHosts.kt` aprende; la LG solo trae GTD de fábrica).
+
 ## Etapas siguientes (toda la app, mismo diseño)
 
 1. **En vivo** — hecho (1.0–1.1.3). Probar en la TV de verdad y ajustar.
