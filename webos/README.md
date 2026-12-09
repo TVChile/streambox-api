@@ -355,4 +355,4 @@ La app de LG abre desde un archivo local y el navegador de la TV pide la lista d
 08-12 `ALLOWED_ORIGINS` (`wrangler.toml`) incluye `null` (pedido del usuario), así la API la acepta. La guía (Pages) ya
 aceptaba cualquier origen.
 
-- Pendiente de pasar de Android (1.9.418, 09-12): recordar el audio elegido a mano por serie (`trackshow`, como los subtítulos) para que al cambiar de capítulo no vuelva al latino.
+- **LG 1.11.5 (09-12, como Android 1.9.418):** el audio elegido a mano se recuerda (`audioLang`/`audioName`, por serie con `trackshow:<id>.`); si no es español (p. ej. inglés), manda en los capítulos siguientes sobre la latina que señala la fuente (`pickAudio`/`savedOther` en `js/vod.js`, también en archivos con varios audios).

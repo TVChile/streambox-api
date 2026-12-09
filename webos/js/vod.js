@@ -296,10 +296,48 @@ var Vod = (function () {
       }, go);
     } else go();
   }
-  // Audio por defecto: el latino que dijo la fuente; si no, uno que se llame latino; si no, español que no sea de España
+  // ---------- audio elegido a mano (09-12, como PlayerActivity 1.9.418) ----------
+  // Se recuerda con las mismas claves que Android (`audioLang`/`audioName`) y, en una serie, solo para esa serie
+  // (`trackshow:<id>.audioLang`…). Si lo elegido NO es español (p. ej. Dexter en inglés), manda también en los
+  // capítulos siguientes sobre la latina que señala la fuente; si es español, sigue mandando la latina señalada.
+  function audioPref(k) {
+    try {
+      var sk = showKey();
+      if (sk) { var v = localStorage.getItem('trackshow:' + sk + '.' + k); if (v != null) return v; }
+      return localStorage.getItem(k);
+    } catch (e) { return null; }
+  }
+  function saveAudioPref(lang, name) {
+    try {
+      var sk = showKey(), pre = sk ? 'trackshow:' + sk + '.' : '';
+      localStorage.setItem(pre + 'audioLang', lang || ''); localStorage.setItem(pre + 'audioName', name || '');
+    } catch (e) {}
+  }
+  function isSpanish(lang, name) {
+    lang = String(lang || '').toLowerCase();
+    if (lang && lang !== 'und') return /^(es|spa)/.test(lang);
+    return /espa|spanish|latin|castell/i.test(name || '');
+  }
+  // Puntaje de parecido con lo recordado (3 mismo nombre, 2 mismo idioma, 1 mismo idioma de otra región), solo si lo
+  // recordado no es español
+  function savedOther(lang, label) {
+    var sl = audioPref('audioLang'), sn = audioPref('audioName') || '';
+    if (sl == null || isSpanish(sl, sn)) return 0;
+    var fl = String(lang || '').toLowerCase(); sl = sl.toLowerCase();
+    var clean = function (x) { return String(x || '').replace(/^\d+\.\s*/, '').toLowerCase(); };
+    if (sn && clean(label) === clean(sn)) return 3;
+    if (sl && fl === sl) return 2;
+    if (sl && fl.split('-')[0] === sl.split('-')[0]) return 1;
+    if (!sl && sn && clean(label).indexOf(clean(sn)) >= 0) return 1;
+    return 0;
+  }
+  // Audio por defecto: lo elegido a mano si no es español; si no, el latino que dijo la fuente; si no, uno que se
+  // llame latino; si no, español que no sea de España
   function pickAudio(tracks, latino) {
     if (!tracks.length) return null;
-    var i;
+    var i, bi = -1, bs = 0;
+    for (i = 0; i < tracks.length; i++) { var sc = savedOther(tracks[i].lang, tracks[i].name); if (sc > bs) { bs = sc; bi = i; } }
+    if (bi >= 0) return tracks[bi].name;
     if (latino) for (i = 0; i < tracks.length; i++) if (tracks[i].name === latino) return latino;
     for (i = 0; i < tracks.length; i++) if (/latin|es-419|es-mx|es-la/i.test(tracks[i].name + ' ' + tracks[i].lang)) return tracks[i].name;
     for (i = 0; i < tracks.length; i++) if (/^(spa|es)/i.test(tracks[i].lang) && !/españa|castil|european|spain/i.test(tracks[i].name)) return tracks[i].name;
@@ -317,6 +355,7 @@ var Vod = (function () {
       var at = video.audioTracks, best = -1, bs = 0;
       for (var i = 0; i < at.length; i++) {
         var t = at[i], txt = (t.language || '') + ' ' + (t.label || ''), sc = /latin|es-419|es-mx|lat\b/i.test(txt) ? 3 : /^(es|spa)/i.test(t.language || '') || /español|spanish/i.test(txt) ? (/españa|castell|spain|es-es/i.test(txt) ? 1 : 2) : 0;
+        var so = savedOther(t.language, t.label); if (so) sc = 10 + so; // lo elegido a mano (no español) manda
         if (sc > bs) { bs = sc; best = i; }
       }
       if (best >= 0) for (var j = 0; j < at.length; j++) at[j].enabled = j === best;
@@ -669,7 +708,7 @@ var Vod = (function () {
   function openTracks() {
     clearTimeout(hideTimer);
     var tracks = (cur && cur.tracks) || [];
-    var audio = tracks.length ? tracks.map(function (t) { return { label: langName(t), sel: t.name === cur.audio, fn: function () { switchAudio(t.name); } }; })
+    var audio = tracks.length ? tracks.map(function (t) { return { label: langName(t), sel: t.name === cur.audio, fn: function () { saveAudioPref(t.lang, t.name); switchAudio(t.name); } }; })
       : [{ label: 'Español (Latinoamérica)', sel: true, fn: function () {} }];
     var p = $('vPanel');
     p.className = 'vTracks';
