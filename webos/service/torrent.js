@@ -1,4 +1,4 @@
-// Torrents en la LG (LaMovie y Peerflix; LG 1.9.0, 09-12, pedido del usuario: «no dejes nada fuera»). Es lo que en
+// Torrents en la LG (LaMovie y Peerflix; LG 1.10.0, 09-12, pedido del usuario: «no dejes nada fuera»). Es lo que en
 // Android hace libtorrent (Torrent.kt), escrito en JavaScript para el Node de la TV (ES5: las TV viejas traen Node 0.12).
 //
 // SIN COMPARTIR (pedido del usuario, igual que Android): la TV nunca le sube video a nadie. Cómo:
@@ -31,7 +31,7 @@ var VIDEO = /\.(mkv|mp4|m4v|avi|webm|mov|ts)$/i;
 function alloc(n) { return typeof Buffer.alloc === 'function' ? Buffer.alloc(n) : new Buffer(n); }
 function from(x, enc) { return typeof Buffer.from === 'function' && Buffer.from !== Uint8Array.from ? Buffer.from(x, enc) : new Buffer(x, enc); }
 function now() { return Date.now(); }
-var PEER_ID = from('-TC0190-' + crypto.randomBytes(6).toString('hex'), 'binary');
+var PEER_ID = from('-TC0110-' + crypto.randomBytes(6).toString('hex'), 'binary');
 
 // ---------- bencode ----------
 function bdecode(b) {

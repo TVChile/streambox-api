@@ -44,7 +44,7 @@ var Prep = (function () {
   }
 
   // De la mejor que salga, la lista principal ya leída (un viaje menos al tocar Reproducir) y su comienzo guardado
-  // en el servicio (VideoStart.kt, LG 1.9.0): ~10 s desde donde se va a empezar
+  // en el servicio (VideoStart.kt, LG 1.10.0): ~10 s desde donde se va a empezar
   function pickAudio(tracks, latino) {
     var i; if (!tracks.length) return null;
     if (latino) for (i = 0; i < tracks.length; i++) if (tracks[i].name === latino) return latino;

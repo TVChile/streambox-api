@@ -3,7 +3,7 @@
 // User-Agent) y los POST pasan por el servicio de la app (Local.text). NetMirror está en resolve.js.
 // Cada una devuelve { url, headers, latino?, master? } o falla: con e.notFound = «no lo tiene» (cuenta para /dead),
 // sin él = falla de red o del servidor (no se sabe: no oculta el título).
-// Desde la LG 1.9.0 también Nuve+ (REGLA 4: solo al tocar Reproducir) los torrents (LaMovie, Peerflix; sin compartir) y Mi fuente en Telegram. La ventana escondida de Filemoon no (una app web no ve los pedidos de otra página).
+// Desde la LG 1.10.0 también Nuve+ (REGLA 4: solo al tocar Reproducir) los torrents (LaMovie, Peerflix; sin compartir) y Mi fuente en Telegram. La ventana escondida de Filemoon no (una app web no ve los pedidos de otra página).
 // Consumo (REGLA 1): 0 Worker/D1; a cada fuente, los mismos pedidos que la app de Android, solo al tocar Reproducir.
 var Src = (function () {
   var CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
@@ -331,7 +331,7 @@ var Src = (function () {
   }
 
 
-  // ---------- Nuve+ (Nuve.kt; LG 1.9.0, 09-12, pedido del usuario: «no dejes nada fuera») ----------
+  // ---------- Nuve+ (Nuve.kt; LG 1.10.0, 09-12, pedido del usuario: «no dejes nada fuera») ----------
   // REGLA 4: solo al tocar Reproducir (nunca al preparar la ficha) y desde esta TV (la IP de la casa). La lista y UNA
   // redirección (2 pedidos por play); el video sacado se reusa 2 h; una cuenta con límite descansa 2 h (doblando hasta
   // 24 h) y una rechazada o con el acceso gratuito en pausa, 24 h, y se avisa a la API (POST /v1/nuve report). El mismo
@@ -445,7 +445,7 @@ var Src = (function () {
   function nuveForget() { nvCache = {}; }
 
 
-  // ---------- Torrents: LaMovie y Peerflix (Torrent.kt + LaMovie.kt; LG 1.9.0, 09-12) ----------
+  // ---------- Torrents: LaMovie y Peerflix (Torrent.kt + LaMovie.kt; LG 1.10.0, 09-12) ----------
   // Los baja el servicio de la TV (service/torrent.js) SIN COMPARTIR (nunca le sube nada a nadie) y entrega el archivo
   // al reproductor mientras baja. Solo audio latino. Van al final (la API los pone últimos) y se abren solo cuando les
   // toca (vod.js): si otra fuente lo tiene, no se conecta a nadie.
@@ -533,7 +533,7 @@ var Src = (function () {
   }
 
 
-  // ---------- Mi fuente en Telegram (Telegram.kt; LG 1.9.0, 09-12) ----------
+  // ---------- Mi fuente en Telegram (Telegram.kt; LG 1.10.0, 09-12) ----------
   // El servicio de la TV entra solo a Telegram (la API aprueba el inicio, como en Android) y entrega el video al
   // reproductor mientras lo baja de a 1 MB. La sesión de esta TV queda guardada en el equipo (`tgsess`).
   function telegram(t) {

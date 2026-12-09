@@ -35,6 +35,7 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
   «Quedan N días» y OK lo renueva al momento (también en silencio). Así lo hacen lg-devmode-forever y
   gabe565/webos-dev-mode. Sin root no hay forma de dejar la .ipk para siempre. **Sin probar en una LG.** Probar en el PC: abrir `webos/index.html` en Chromium (las teclas
   Enter = OK, Esc = Atrás, G = Guía).
+- **Se actualiza sola, con aprobación en /lg (1.9.0, pedidos del usuario 09-12: «que se baje automáticamente la ipk nueva y le aparezca el mensaje ya para actualizar», «súper simple para personas que no saben usar tecnología» y «quiero yo en el panel aprobar primero esa versión nueva; si no he aprobado ya 3 seguidas, que se envíe sola igual»):** `npm run build:ipk` deja además `lg/tvchile-<versión>.ipk` y `lg/versions.json` (las últimas 6). En https://tvchile.pages.dev/lg → «Actualizar las TV» se aprueba cada versión (`POST /v1/lgupdate`, `worker/src/lgupdate.js`, kv `lgupdate`). La TV (`js/updater.js`) pregunta `GET /v1/lgupdate` al abrir la app y al volver a ella (como mucho 1 vez cada 6 h): recibe la aprobada o, si hay 3 o más sin aprobar, la más nueva. Si es más nueva que la instalada, el servicio la baja a `/tmp` y comprueba tamaño y SHA-256 (`updDownload`); ya bajada sale un cuadro grande «Hay una versión nueva · Actualizar ahora / Más tarde» (nunca sobre una película: espera a que se cierre el reproductor; «Más tarde» vuelve a preguntar en ~20 h) y «Actualizar ahora» la instala con el instalador del modo desarrollador (`luna://com.webos.appInstallService/dev/install`, el de Homebrew Channel; `updInstall`): «Actualizando… no apagues la TV»; webOS cierra la app al terminar y hay que volver a abrirla. Configuración → «Buscar actualizaciones» hace lo mismo al momento. La 1.9.0 se instala a mano una vez. **Sin probar en una LG.** Consumo: 1 petición a la API cada 6 h por TV (0 lecturas de D1 casi siempre) y ~0,7 MB de Pages por versión.
 - Nombre interno `tv.chile` (el mismo `applicationId` de Android) y nombre visible «TV Chile» (la misma excepción de la
   marca blanca que la app de Android).
 
@@ -59,11 +60,11 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
 | `PlayerActivity` (películas y series), `ErrorScreen`, `PauseScreen`, `NextCard` | `js/vod.js` | Hecho (1.3.0, ver abajo) |
 | `NetMirror.kt`, `Gnula.kt`, `VidRift.kt`, `Videoapi.kt`, `CineCalidad.direct`, `MovieDays.kt` | `js/resolve.js` (NetMirror) + `js/sources.js` | Hecho (1.3.0, por el servicio) |
 | `SettingsActivity` (Configuración) + `LiveClock.kt`, `TextSize.kt`, `PlayerOptions.kt` | `js/settings.js` | Hecho (1.4.0) |
-| `Nuve.kt` | `js/sources.js` + servicio (`/f` con `nr=1`) | Hecho (1.9.0, probado con un servidor de mentira) |
-| `VideoStart.kt` (comienzo guardado) | `js/prep.js` + servicio (`/pre`) | Hecho (1.9.0) |
-| Subtítulos internos de MKV/MP4 (ExoPlayer) | `service/embsubs.js` + `js/subs.js` | Hecho (1.9.0) |
-| `Torrent.kt` (libtorrent), `LaMovie.kt` | `service/torrent.js` + `js/sources.js` | Hecho (1.9.0, motor propio, sin compartir) |
-| `Telegram.kt` (TDLib) | `service/tg.js` (MTProto propio) + `js/sources.js` | Hecho (1.9.0, **sin probar contra Telegram**) |
+| `Nuve.kt` | `js/sources.js` + servicio (`/f` con `nr=1`) | Hecho (1.10.0, probado con un servidor de mentira) |
+| `VideoStart.kt` (comienzo guardado) | `js/prep.js` + servicio (`/pre`) | Hecho (1.10.0) |
+| Subtítulos internos de MKV/MP4 (ExoPlayer) | `service/embsubs.js` + `js/subs.js` | Hecho (1.10.0) |
+| `Torrent.kt` (libtorrent), `LaMovie.kt` | `service/torrent.js` + `js/sources.js` | Hecho (1.10.0, motor propio, sin compartir) |
+| `Telegram.kt` (TDLib) | `service/tg.js` (MTProto propio) + `js/sources.js` | Hecho (1.10.0, **sin probar contra Telegram**) |
 
 ### En vivo: lo que ya está igual que en Android
 
@@ -175,7 +176,7 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 - Al abrir una película, En vivo suelta su video (muchas TV tienen un solo decodificador) y al volver se abre de nuevo.
 
 **Diferencias con Android que quedan:**
-- Desde la 1.9.0 ya están Nuve+, torrents, Telegram, el comienzo guardado y los subtítulos internos (ver «Todo lo que
+- Desde la 1.10.0 ya están Nuve+, torrents, Telegram, el comienzo guardado y los subtítulos internos (ver «Todo lo que
   faltaba»). Sigue sin estar la ventana escondida de Filemoon (si el camino rápido no sirve, se pasa a la siguiente
   fuente) ni las descargas.
 - Sin el servicio (fuera de la TV) solo se ven los enlaces directos https sin cabeceras.
@@ -265,7 +266,7 @@ No están en LG (no aplican a webOS): «¿En qué dispositivo estás?» (siempre
 del zapping, «Al salir con Home», y del modo prueba Descargar, elegir fuente, HTTP/3 y el monitor de recursos.
 Consumo: 0 peticiones salvo «Buscar actualizaciones» (1 a Pages).
 
-### Todo lo que faltaba (1.9.0, 09-12, pedido del usuario: «No dejes nada fuera, sigue»; la vista previa del canal en el recuadro, no)
+### Todo lo que faltaba (1.10.0, 09-12, pedido del usuario: «No dejes nada fuera, sigue»; la vista previa del canal en el recuadro, no)
 
 - **Nuve+** (`js/sources.js`, copia de `Nuve.kt`). REGLA 4 igual que Android: solo al tocar Reproducir y solo cuando le
   toca en la lista (no parte junto con las demás: si otra fuente lo tiene, a Nuve+ no se le pide nada); nunca al preparar

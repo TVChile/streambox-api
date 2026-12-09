@@ -1,4 +1,4 @@
-// Telegram en la LG (Mi fuente en Telegram; LG 1.9.0, 09-12, pedido del usuario: «no dejes nada fuera»). Es lo que en
+// Telegram en la LG (Mi fuente en Telegram; LG 1.10.0, 09-12, pedido del usuario: «no dejes nada fuera»). Es lo que en
 // Android hace TDLib (Telegram.kt), escrito en JavaScript para el Node de la TV (ES5: las TV viejas traen Node 0.12).
 //  - MTProto 2.0 por TCP (transporte «intermedio») a los servidores de Telegram. AES-IGE sobre el AES de Node, RSA y
 //    potencias grandes con `crypto.createDiffieHellman` (OpenSSL hace la cuenta: rápido aun en una TV lenta).
@@ -332,7 +332,7 @@ Conn.prototype.call = function (body, cb, again) {
   if (!this.initDone && !again) {
     this.initDone = true;
     body = build('invokeWithLayer', { layer: LAYER, query: build('initConnection', {
-      api_id: this.apiId || 0, device_model: 'LG webOS TV', system_version: 'webOS', app_version: '1.9.0',
+      api_id: this.apiId || 0, device_model: 'LG webOS TV', system_version: 'webOS', app_version: '1.10.0',
       system_lang_code: 'es', lang_pack: '', lang_code: 'es', query: body }).done() }).done();
   }
   var reqMid = this.msgId(), reqSeq = this.seq * 2 + 1; this.seq++;

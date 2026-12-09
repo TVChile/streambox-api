@@ -13,7 +13,7 @@ var Settings = (function () {
   function set(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
   function num(k, d) { var v = parseFloat(get(k, '')); return isNaN(v) ? d : v; }
   function bool(k, d) { var v = get(k, null); return v === null ? d : v === '1'; }
-  var VERSION = '1.9.0';
+  var VERSION = '1.10.0';
 
   // ---------- Tamaño de letra (TextSize.kt: Normal / Grande ×1,12 / Muy grande ×1,25) ----------
   var TEXT_NAMES = ['Normal', 'Grande', 'Muy grande'], TEXT_F = [1, 1.12, 1.25];
@@ -124,7 +124,7 @@ var Settings = (function () {
     cats.push({ name: 'Actualizaciones', options: [
       opt('Versión instalada', 'La versión de la app que tienes en esta TV.', {
         value: function () { return VERSION + (testMode() ? '  ·  modo prueba' : ''); }, action: versionTapped }),
-      opt('Buscar actualizaciones', 'Revisa si hay una versión nueva de la app para LG.', {
+      opt('Buscar actualizaciones', 'La app se actualiza sola: cuando hay una versión nueva, la baja y pregunta si instalarla. OK revisa ahora.', {
         value: function () { return 'Buscar ahora ›'; }, action: checkUpdate }),
       // Solo en la LG: la app instalada en modo desarrollador se borra si se acaba su sesión. Se renueva sola y en
       // silencio 1 vez al día (devmode.js); aquí se ve cuánto queda y se puede renovar a mano, también en silencio.
@@ -158,26 +158,9 @@ var Settings = (function () {
     });
   }
 
-  // Buscar actualizaciones: version.json del .ipk publicado (Pages). La LG no instala sola: se avisa cómo hacerlo.
-  function newer(a, b) {
-    var x = a.split('.'), y = b.split('.');
-    for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0); if (d) return d > 0; }
-    return false;
-  }
-  function checkUpdate() {
-    App.toast('Buscando actualizaciones…', 4000);
-    var xhr = new XMLHttpRequest();
-    xhr.open('GET', 'https://tvchile.pages.dev/lg/version.json?t=' + Date.now());
-    xhr.timeout = 10000;
-    xhr.onload = function () {
-      var v = null; try { v = JSON.parse(xhr.responseText).version; } catch (e) {}
-      if (!v) return App.toast('No se pudo revisar. Prueba de nuevo en un rato.', 3500);
-      if (newer(v, VERSION)) App.toast('Hay una versión nueva (' + v + '). Instálala desde el computador: tvchile.pages.dev/lg', 8000);
-      else App.toast('Ya tienes la última versión', 3500);
-    };
-    xhr.onerror = xhr.ontimeout = function () { App.toast('No se pudo revisar. Prueba de nuevo en un rato.', 3500); };
-    xhr.send();
-  }
+  // Buscar actualizaciones: la versión aprobada en /lg (updater.js), se baja y se instala desde la TV.
+  // 1.9.0: revisa, baja y ofrece instalar (updater.js)
+  function checkUpdate() { Updater.check(true); }
 
   // ---------- Pantalla ----------
   var root, catBox, optBox, help, cats = buildCategories(), catIdx = 0, optIdx = 0, zone = 'cats';
@@ -286,5 +269,5 @@ var Settings = (function () {
 
   // Al abrir la app: lo guardado ya se aplica
   applyText(); applyClock(); applyFit();
-  return { applyClock: applyClock, vrFirst: function () { return bool('vrFirst', false); }, showSources: function () { return bool('showSources', false); }, pickSource: function () { return bool('pickSource', false) && testMode(); } };
+  return { version: VERSION, applyClock: applyClock, vrFirst: function () { return bool('vrFirst', false); }, showSources: function () { return bool('showSources', false); }, pickSource: function () { return bool('pickSource', false) && testMode(); } };
 })();

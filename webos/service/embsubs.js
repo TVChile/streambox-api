@@ -1,4 +1,4 @@
-// Subtítulos que vienen DENTRO del archivo (MKV y MP4 de Mi fuente; LG 1.9.0, 09-12, pedido del usuario: «no dejes
+// Subtítulos que vienen DENTRO del archivo (MKV y MP4 de Mi fuente; LG 1.10.0, 09-12, pedido del usuario: «no dejes
 // nada fuera»). El reproductor de la TV no se los entrega a la app, así que el servicio los saca del MISMO video
 // mientras pasa hacia el reproductor (0 pedidos de más salvo leer la cabecera una vez):
 //  - MKV: se lee la cabecera (Info y Tracks; si Tracks está más adelante, se va a buscar con el SeekHead) y, en lo que

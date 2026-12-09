@@ -65,5 +65,18 @@ const dest = join(root, 'public/app/lg');
 mkdirSync(dest, { recursive: true });
 writeFileSync(join(dest, 'tvchile.ipk'), out);
 writeFileSync(join(dest, 'version.json'), JSON.stringify({ id, version, size: out.length, sha256: createHash('sha256').update(out).digest('hex') }) + '\n');
+// 09-12 (actualizar desde la TV, aprobado en /lg): cada versión queda también con su número y en versions.json, de la
+// más vieja a la más nueva. Se guardan las últimas KEEP (las más viejas se borran: nadie las va a pedir)
+const KEEP = 6, sha = createHash('sha256').update(out).digest('hex'), file = `tvchile-${version}.ipk`;
+writeFileSync(join(dest, file), out);
+let list = [];
+try { list = JSON.parse(readFileSync(join(dest, 'versions.json'), 'utf8')); } catch { list = []; }
+list = list.filter((b) => b.version !== version);
+list.push({ version, size: out.length, sha256: sha, file, at: Date.now() });
+const num = (v) => v.split('.').map((n) => parseInt(n, 10) || 0);
+list.sort((a, b) => { const x = num(a.version), y = num(b.version); for (let i = 0; i < 4; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); return 0; });
+for (const old of list.slice(0, Math.max(0, list.length - KEEP))) rmSync(join(dest, old.file), { force: true });
+list = list.slice(-KEEP);
+writeFileSync(join(dest, 'versions.json'), JSON.stringify(list) + '\n');
 rmSync(work, { recursive: true, force: true });
 console.log(`Listo: public/app/lg/tvchile.ipk (${id} ${version}, ${(out.length / 1024).toFixed(0)} KB)`);

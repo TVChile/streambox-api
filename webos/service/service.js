@@ -364,7 +364,7 @@ function raPump() {
 }
 
 
-// ---------- Comienzo guardado (VideoStart.kt; LG 1.9.0, 09-12) ----------
+// ---------- Comienzo guardado (VideoStart.kt; LG 1.10.0, 09-12) ----------
 // Al abrir la ficha, la app (Prep) pide /pre con el enlace que dejó listo: se bajan ~10 s desde donde se va a empezar
 // (o desde donde quedó) y quedan en memoria; al tocar Reproducir el reproductor los recibe al instante.
 //  - HLS: la lista principal (con el audio latino y la calidad de partida PRIMERO: la más alta de ≤ 2,8 Mb/s, como
@@ -809,6 +809,51 @@ if (Service) {
       if (!t) return answer(false, '', pl.errorText || 'sin código de sesión');
       lgCall('ResetDevModeSession.dev', t, function (x) { answer(x.ok, 'lg', x.ok ? '' : x.errorText); });
     });
+  });
+
+  // ---------- Actualizar la app sola (1.9.0, pedido del usuario 09-12: «que se baje automáticamente la ipk nueva y le
+  // aparezca el mensaje ya para actualizar», para personas que no saben usar tecnología) ----------
+  // updDownload: baja el .ipk de Pages a /tmp y comprueba tamaño y SHA-256 (el de version.json); si ya está bajado y
+  // calza, no baja nada. updInstall: lo instala con el instalador de apps del modo desarrollador
+  // (`com.webos.appInstallService/dev/install`, el mismo que usa Homebrew Channel). Al instalarse, webOS cierra la app
+  // (y este servicio). Sin probar en una LG de verdad. Consumo: 1 descarga de ~0,7 MB de Pages por versión nueva.
+  var fs = require('fs'), crypto = require('crypto');
+  var UPD_FILE = '/tmp/tvchile-update.ipk', updBusy = false;
+  function fileOk(path, size, sha) {
+    try {
+      var b = fs.readFileSync(path);
+      return b.length === size && crypto.createHash('sha256').update(b).digest('hex') === sha;
+    } catch (e) { return false; }
+  }
+  service.register('updDownload', function (message) {
+    var p = message.payload || {}, url = String(p.url || ''), size = +p.size || 0, sha = String(p.sha256 || '').toLowerCase();
+    if (!/^https:\/\/tvchile\.pages\.dev\//.test(url) || !size || !/^[0-9a-f]{64}$/.test(sha)) return message.respond({ returnValue: false, errorText: 'datos malos' });
+    if (fileOk(UPD_FILE, size, sha)) return message.respond({ returnValue: true, path: UPD_FILE, cached: true });
+    if (updBusy) return message.respond({ returnValue: false, errorText: 'ya se está bajando' });
+    updBusy = true;
+    request(url, { timeout: 60000 }, function (err, res) {
+      if (err || res.statusCode !== 200) { updBusy = false; return message.respond({ returnValue: false, errorText: String(err ? (err.code || err.message) : 'HTTP ' + res.statusCode) }); }
+      readAll(res, function (e2, b) {
+        updBusy = false;
+        if (e2 || !b) return message.respond({ returnValue: false, errorText: 'bajada cortada' });
+        if (b.length !== size || crypto.createHash('sha256').update(b).digest('hex') !== sha) return message.respond({ returnValue: false, errorText: 'no calza (se está publicando)' });
+        try { fs.writeFileSync(UPD_FILE, b); } catch (e3) { return message.respond({ returnValue: false, errorText: 'sin espacio: ' + e3.code }); }
+        message.respond({ returnValue: true, path: UPD_FILE });
+      });
+    });
+  });
+  service.register('updInstall', function (message) {
+    var p = message.payload || {}, size = +p.size || 0, sha = String(p.sha256 || '').toLowerCase(), answered = false;
+    var reply = function (r) { if (answered) return; answered = true; message.respond(r); };
+    if (!fileOk(UPD_FILE, size, sha)) return reply({ returnValue: false, errorText: 'falta bajarla' });
+    var sub = service.subscribe('luna://com.webos.appInstallService/dev/install', { id: 'com.ares.defaultName', ipkUrl: UPD_FILE, subscribe: true });
+    sub.on('response', function (m) {
+      var pl = (m && m.payload) || {}, st = String((pl.details && pl.details.state) || pl.state || '');
+      if (pl.returnValue === false || /fail|error/i.test(st)) { try { sub.cancel(); } catch (e) {} return reply({ returnValue: false, errorText: String(pl.errorText || (pl.details && pl.details.reason) || st || 'falló') }); }
+      if (st === 'installed' || pl.statusValue === 30) { try { sub.cancel(); } catch (e) {} reply({ returnValue: true, state: 'installed' }); }
+    });
+    // La respuesta «instalando» sale al tiro: al terminar, webOS cierra la app y este servicio.
+    setTimeout(function () { reply({ returnValue: true, state: 'installing' }); }, 1500);
   });
 } else {
   // Fuera de la TV (pruebas en el PC): node service.js

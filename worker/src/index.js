@@ -34,6 +34,7 @@ import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
 import { triviaAdmin, triviaText } from './trivia.js';
+import { lgUpdateGet, lgUpdateAdmin } from './lgupdate.js';
 import { drmCheck, adminToken } from './drmcheck.js';
 import { tonplayerStatus } from './tonplayer.js';
 import { vidriftReport, vidriftStatus } from './vidrift.js';
@@ -311,6 +312,15 @@ async function route(req, c) {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
     const r = await nuveAdmin(c, await req.json().catch(() => null));
     return json(r.body, r.status);
+  }
+
+  // Actualizaciones de la app de LG (lgupdate.js, 09-12): /lg aprueba; la TV pregunta qué versión instalar
+  if (path === '/v1/lgupdate') {
+    if (req.method === 'POST') {
+      const r = await lgUpdateAdmin(c, await req.json().catch(() => null));
+      return json(r.body, r.status);
+    }
+    return json(await lgUpdateGet(c, q.get('full') === '1'));
   }
 
   // Trivia (trivia.js, 08-12): la página /trivia edita las preguntas; /v1/trivia las entrega a la app con huella
