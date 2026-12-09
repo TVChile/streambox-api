@@ -199,7 +199,7 @@ var Detail = (function () {
   // ---------- temporadas y episodios ----------
   var chips = [];
   function buildSeasons() {
-    var bar = $('dSeasons'); bar.innerHTML = ''; chips = [];
+    var bar = $('dSeasons'); bar.innerHTML = ''; chips = []; bar._x = 0; bar.style.transform = '';
     d.seasons.forEach(function (s) {
       var el = document.createElement('div'); el.className = 'dChip'; el.textContent = 'Temporada ' + s.number;
       bar.appendChild(el); chips.push({ s: s, el: el });
@@ -337,8 +337,21 @@ var Detail = (function () {
       o.el.classList.toggle('line', on && (focusedTab || level !== 0));
     });
     chips.forEach(function (c, i) { c.el.classList.toggle('focus', zone === 'chips' && i === cIdx); });
+    placeChips();
     items.forEach(function (it, i) { it.el.classList.toggle('focus', zone === 'strip' && i === sIdx); });
     $('dPanel').classList.toggle('focus', zone === 'panel');
+  }
+
+  // 09-12 (el usuario: «Dexter tiene 8 temporadas pero en la TV solo se puede llegar hasta la 7»): la barra de
+  // temporadas no se deslizaba; la marcada fuera del ancho quedaba escondida. Ahora se corre para que siempre se vea
+  function placeChips() {
+    var c = chips[cIdx]; if (!c) return;
+    var box = $('dSeasonsBox'), bar = $('dSeasons'), w = box.clientWidth; if (!w) return;
+    var x = bar._x || 0, l = c.el.offsetLeft, r = l + c.el.offsetWidth;
+    if (r - x > w - 8) x = r - w + 8;
+    if (l - x < 0) x = l;
+    x = Math.max(0, x);
+    if (x !== bar._x) { bar._x = x; bar.style.transform = 'translateX(' + (-x) + 'px)'; }
   }
 
   function key(e) {

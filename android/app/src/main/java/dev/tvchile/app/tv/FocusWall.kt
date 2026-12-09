@@ -121,8 +121,11 @@ object FocusWall {
     private fun wrongWay(root: ViewGroup, f: View, dir: Int, strictRow: Boolean = false): Boolean {
         val next = FocusFinder.getInstance().findNextFocus(root, f, dir) ?: return false
         if (next === f) return false
-        val fr = Rect().also { f.getGlobalVisibleRect(it) }
-        val cr = Rect().also { next.getGlobalVisibleRect(it) }
+        // 09-12 (el usuario: «Dexter tiene 8 temporadas pero en la TV solo se puede llegar hasta la 7»): con la parte VISIBLE
+        // de cada vista, una que está fuera de la pantalla (la «Temporada 8», escondida a la derecha de la barra que se
+        // desliza) daba un rectángulo vacío en 0,0 y la derecha se bloqueaba. Se usa dónde está de verdad (con lo deslizado)
+        val fr = place(root, f)
+        val cr = place(root, next)
         if (strictRow && (cr.top >= fr.bottom || cr.bottom <= fr.top)) return true
         return when (dir) {
             View.FOCUS_RIGHT -> cr.centerX() <= fr.centerX()
@@ -131,6 +134,11 @@ object FocusWall {
             View.FOCUS_UP -> cr.centerY() >= fr.centerY()
             else -> false
         }
+    }
+
+    private fun place(root: ViewGroup, v: View): Rect {
+        val r = Rect(0, 0, v.width, v.height)
+        return runCatching { root.offsetDescendantRectToMyCoords(v, r); r }.getOrElse { Rect().also { v.getGlobalVisibleRect(it) } }
     }
 
     // ¿El foco está dentro de una lista marcada con vuelta propia (la guía de En vivo, R.id.focusWrap)?
