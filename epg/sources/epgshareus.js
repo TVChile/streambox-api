@@ -3,26 +3,31 @@
 // EE. UU. (lo transmite KlowdTV): ninguna guía de Chile lo trae. El archivo US2 de epgshare01.online (XMLTV, datos
 // de Gracenote) sí: horario exacto, sinopsis en español, año e imagen ancha de cada película.
 //
-// Solo se toman los canales de WANT (el archivo trae cientos de EE. UU.). Los títulos vienen en INGLÉS («Random
+// Solo se toman los canales de FILES (el archivo trae cientos de EE. UU.). Los títulos vienen en INGLÉS («Random
 // Hearts»): se pasan al nombre latino de TMDB por la API (/v1/resolve, nombre + año → «Juegos del destino»; guardado
 // 90 días en la API para todos). Si TMDB no lo conoce, queda el de la guía.
 //
-// Consumo (REGLA 1): corre en GitHub Actions; 1 descarga de ~6,5 MB por vuelta y 1 petición a la API por cada 6
+// Consumo (REGLA 1): corre en GitHub Actions; 1 descarga de ~6,5 MB (US2) + ~55 MB (US_LOCALS1) por vuelta y 1 petición a la API por cada 6
 // títulos (casi siempre ya guardados en la API: 1 lectura de D1 cada uno). 0 en la app.
 
-import { gunzipSync } from 'node:zlib';
+import { createGunzip } from 'node:zlib';
+import { Readable } from 'node:stream';
 
 export const id = 'epgshareus';
 export const name = 'EPGShare EE. UU.';
 
-const URL = 'https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz';
+const BASE = 'https://epgshare01.online/epgshare01/epg_ripper_';
 const WEB_URL = process.env.WEB_URL || 'https://tvchile.pages.dev';
 const TZ = 'America/Santiago';
 const DAYS_KEPT = 4;
 
-// id XMLTV → canal de la guía (movies: los títulos son películas y se pasan a latino)
-const WANT = {
-  'Sony.Cine.us2': { id: 'cine-sony', name: 'Cine Sony', movies: true },
+// Archivo de epgshare → (id XMLTV → canal de la guía; movies: los títulos son películas y se pasan a latino).
+// US_LOCALS1 (09-12, pedido del usuario: «busca para Telemundo Puerto Rico»): las estaciones locales de EE. UU.
+// y sus territorios; WKAQ es Telemundo Puerto Rico (horario, sinopsis e imagen de cada programa). Ese archivo pesa
+// ~55 MB comprimido y ~555 MB sin comprimir: por eso se lee en trozos (no cabe entero en un texto de Node).
+const FILES = {
+  US2: { 'Sony.Cine.us2': { id: 'cine-sony', name: 'Cine Sony', movies: true } },
+  US_LOCALS1: { 'WKAQ-DT.us_locals1': { id: 'telemundo-puerto-rico', name: 'Telemundo Puerto Rico' } },
 };
 
 const decode = (s) => String(s || '')
@@ -76,32 +81,57 @@ async function latinTitles(items) {
   return out;
 }
 
-export async function fetchSource() {
-  const res = await fetch(URL, { headers: { 'User-Agent': 'epg-build' } });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const xml = gunzipSync(Buffer.from(await res.arrayBuffer())).toString('utf8');
+// Lee un archivo .xml.gz de a trozos y entrega solo el texto de los <programme> de los canales pedidos
+async function programmes(file, ids, onProg) {
+  const res = await fetch(`${BASE}${file}.xml.gz`, { headers: { 'User-Agent': 'epg-build' } });
+  if (!res.ok) throw new Error(`${file}: HTTP ${res.status}`);
+  const gz = Readable.fromWeb(res.body).pipe(createGunzip());
+  gz.setEncoding('utf8');
+  const marks = [...ids].map((x) => `channel="${x}"`);
+  let rest = '';
+  for await (const chunk of gz) {
+    rest += chunk;
+    let end;
+    while ((end = rest.indexOf('</programme>')) >= 0) {
+      const piece = rest.slice(0, end);
+      rest = rest.slice(end + 12);
+      if (!marks.some((m) => piece.includes(m))) continue;
+      const st = piece.lastIndexOf('<programme');
+      if (st >= 0) onProg(piece.slice(st));
+    }
+    // Lo que queda sin cerrar no puede ser más que un programa: se recorta para no juntar megas
+    if (rest.length > 200000) rest = rest.slice(rest.lastIndexOf('<programme') >= 0 ? rest.lastIndexOf('<programme') : rest.length - 1000);
+  }
+}
 
-  const chans = new Map(Object.entries(WANT).map(([xid, c]) => [xid, { ...c, grid: {}, n: 0 }]));
+export async function fetchSource() {
+  const chans = new Map();
+  for (const want of Object.values(FILES)) for (const [xid, c] of Object.entries(want)) chans.set(xid, { ...c, grid: {}, n: 0 });
   const today = local(Date.now()).date;
   const to = Date.now() + DAYS_KEPT * 86400000;
-  // En este archivo el canal va ANTES que start/stop: se leen los atributos en cualquier orden
-  for (const m of xml.matchAll(/<programme\s([^>]*)>([\s\S]*?)<\/programme>/g)) {
+  const add = (text) => {
+    const m = /<programme\s([^>]*)>([\s\S]*)/.exec(text);
+    if (!m) return;
     const at = m[1];
     const ch = chans.get(/channel="([^"]+)"/.exec(at)?.[1]);
-    if (!ch) continue;
+    if (!ch) return;
     const s = toMs(/start="([^"]+)"/.exec(at)?.[1]); const e = toMs(/stop="([^"]+)"/.exec(at)?.[1]);
-    if (!(s < to) || !(e > s)) continue;
+    if (!(s < to) || !(e > s)) return;
     const b = local(s); const f = local(e);
-    if (b.date < today && (f.date < today || f.hm === '00:00')) continue;
+    if (b.date < today && (f.date < today || f.hm === '00:00')) return;
     const body = m[2];
     const title = decode(/<title[^>]*>([\s\S]*?)<\/title>/.exec(body)?.[1]);
-    if (!title) continue;
+    if (!title) return;
     const desc = decode(/<desc[^>]*>([\s\S]*?)<\/desc>/.exec(body)?.[1]) || null;
     const year = Number(/<date>(\d{4})/.exec(body)?.[1]) || null;
     // Las imágenes de Gracenote vienen por http; responden igual por https (la app no carga http)
     const img = decode(/<icon src="([^"]+)"/.exec(body)?.[1]).replace(/^http:\/\//, 'https://') || null;
     (ch.grid[b.day] ||= []).push({ start: b.hm, stop: f.hm, title, desc, image: img, _year: year });
     ch.n++;
+  };
+  // En estos archivos el canal va ANTES que start/stop: se leen los atributos en cualquier orden
+  for (const [file, want] of Object.entries(FILES)) {
+    try { await programmes(file, new Set(Object.keys(want)), add); } catch (e) { console.error(`[epg] EPGShare EE. UU.: ${e.message}`); }
   }
 
   // Nombres latinos de las películas (cada título + año una vez)
