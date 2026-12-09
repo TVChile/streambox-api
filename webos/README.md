@@ -354,3 +354,5 @@ anota aquí abajo y se avisa al usuario.
 La app de LG abre desde un archivo local y el navegador de la TV pide la lista de canales con `Origin: null`. Desde el
 08-12 `ALLOWED_ORIGINS` (`wrangler.toml`) incluye `null` (pedido del usuario), así la API la acepta. La guía (Pages) ya
 aceptaba cualquier origen.
+
+- Pendiente de pasar de Android (1.9.418, 09-12): recordar el audio elegido a mano por serie (`trackshow`, como los subtítulos) para que al cambiar de capítulo no vuelva al latino.

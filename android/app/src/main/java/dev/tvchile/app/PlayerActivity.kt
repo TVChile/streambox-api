@@ -3498,6 +3498,10 @@ class PlayerActivity : ComponentActivity() {
         val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
         if (audio.isEmpty()) return
         audioPicked = true
+        // 09-12 (el usuario: «veo Dexter en inglés y al cambiar de capítulo vuelve al latino»): si lo elegido a mano en
+        // la serie (o en general) NO es español, eso manda también sobre la latina que señaló la fuente (NetMirror /
+        // SpaPick); antes la pista «latina» sacaba 500 y le ganaba al inglés recordado (20–30)
+        val savedOther = savedNotSpanish()
         var best: Pair<Tracks.Group, Int>? = null
         var bestScore = 0
         for (g in audio) for (i in 0 until g.length) {
@@ -3507,7 +3511,8 @@ class PlayerActivity : ComponentActivity() {
             // La pista que la fuente dijo que es la latina (NetMirror): le gana a lo recordado, no a lo elegido aquí
             val hinted = latHint()?.let { h -> f.label == h || f.label?.endsWith(h) == true } == true
             // El elegido en este video; si no, el que se eligió antes en el equipo; si no, el español latino
-            val score = if (mine) 1000 else if (hinted) 500 else savedScore(f, "audio") * 10 + spanishScore(f)
+            val saved = savedScore(f, "audio")
+            val score = if (mine) 1000 else if (savedOther && saved > 0) 700 + saved else if (hinted) 500 else saved * 10 + spanishScore(f)
             if (score > bestScore) { bestScore = score; best = g to i }
         }
         val (g, i) = best ?: return
@@ -3518,6 +3523,14 @@ class PlayerActivity : ComponentActivity() {
 
     private fun saveAudio(f: Format) {
         saveTrackPrefs("audioLang" to f.language.orEmpty(), "audioName" to (trackName(f) ?: f.label.orEmpty()))
+    }
+
+    // El audio recordado es de otro idioma (inglés, japonés…): elegido a mano a propósito, manda sobre el latino
+    private fun savedNotSpanish(): Boolean {
+        val lang = trackPref("audioLang").orEmpty().lowercase(Locale.ROOT)
+        val name = trackPref("audioName", "").orEmpty()
+        if (lang.isEmpty() || lang == "und") return name.isNotEmpty() && !SPANISH.containsMatchIn(name.lowercase(Locale.ROOT))
+        return !(lang.startsWith("es") || lang.startsWith("spa"))
     }
 
     // Qué tanto se parece una pista a la recordada: 3 mismo nombre ("Español (Latinoamérica)"), 2 mismo código
