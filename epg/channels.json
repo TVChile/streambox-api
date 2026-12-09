@@ -11,6 +11,7 @@
     "epgcl",
     "tuves",
     "mitv",
+    "ontvtonight",
     "plex",
     "samsung",
     "maraton",
@@ -19,7 +20,7 @@
     "zapping",
     "sim"
   ],
-  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario: Meganoticias (08-11) y La Red (09-11) con Zapping primero; (Mega 2 con mega.cl primero se probó el 09-11 y se deshizo: esa madrugada el canal iba atrasado respecto de TODAS las guías); Mega Tiempo (09-11) con Zapping primero. Mega (29-11, pedido del usuario con foto: pantallazo traía mal el domingo —«Detrás del Muro» 17:00 cuando mega.cl decía «Mega Humor» 17:45—): mega.cl primero; la madrugada de cada columna ya pasa al día siguiente (mega.js), lo que la había bajado de primera el 08-11. Las Estrellas (08-12, el usuario: «está mal la epg»): mi.tv primero; epgshare (su «Las Estrellas (Chile)») iba 2 h atrasada respecto de la señal (`unify`: el canal-de-las-estrellas de mi.tv pasa a las-estrellas). AMC (09-12): EPGCL Feed 1 manda (coincide con mi.tv de Chile); fotos por título desde Feed 2 (`imagesFrom`) y TMDB (`movieArt`).",
+  "_doc_primary": "Prioridad por canal (id de la guía -> fuente, o lista): esa fuente MANDA los horarios de ese canal aunque en 'sources' vaya después; las demás rellenan huecos del día y completan imagen/descripción. Pedido del usuario: Meganoticias (08-11) y La Red (09-11) con Zapping primero; (Mega 2 con mega.cl primero se probó el 09-11 y se deshizo: esa madrugada el canal iba atrasado respecto de TODAS las guías); Mega Tiempo (09-11) con Zapping primero. Mega (29-11, pedido del usuario con foto: pantallazo traía mal el domingo —«Detrás del Muro» 17:00 cuando mega.cl decía «Mega Humor» 17:45—): mega.cl primero; la madrugada de cada columna ya pasa al día siguiente (mega.js), lo que la había bajado de primera el 08-11. Las Estrellas (08-12, el usuario: «está mal la epg»): mi.tv primero; epgshare (su «Las Estrellas (Chile)») iba 2 h atrasada respecto de la señal (`unify`: el canal-de-las-estrellas de mi.tv pasa a las-estrellas). AMC (09-12): EPGCL Feed 1 manda (coincide con mi.tv de Chile); fotos por título desde Feed 2 (`imagesFrom`) y TMDB (`movieArt`). TV Chile (09-12, el usuario lo comprobó en el canal: «El Medio Día» a la 1:55, pantallazo lo daba de 0:45 a 2:45): On TV Tonight manda.",
   "_doc_descriptions": "Descripciones fijas (pedido del usuario): a todo programa de cualquier canal cuyo título CONTENGA 'title' (sin importar mayúsculas ni tildes) se le pone siempre esta descripción, aunque una fuente traiga otra. Desde el 29-11 una regla puede llevar 'image' (imagen fija) y 'channel' (solo en ese canal de la guía): MasterChef de TVN usa la foto de los jueces de EPGCL (pedido del usuario; Movistar traía solo el logo). El Chavo de Las Estrellas (mi.tv lo llama «El Chavo») (08-12, pedido del usuario: «mejora la imagen»): la fuente traía una de 112x84; ahora la foto ancha de TMDB con Ñoño, el Chavo y Don Ramón (elegida por el usuario).",
   "descriptions": [
     {
@@ -43,7 +44,8 @@
     "megatiempo": "zapping",
     "mega": "mega",
     "las-estrellas": "mitv",
-    "amc": "epgcl"
+    "amc": "epgcl",
+    "tvchile": "ontvtonight"
   },
   "_doc_exclude": "Fuentes que NO se usan para un canal (id de la guía -> lista de fuentes). Las Estrellas (08-12, pedido del usuario: «está mal la epg»): epgshare va 2 h atrasada y, pasado mañana (mi.tv trae solo hoy y mañana), sus horarios se colaban. AMC (09-12, pedido del usuario): epgshare decía «Canal no disponible» todo el día.",
   "exclude": {
