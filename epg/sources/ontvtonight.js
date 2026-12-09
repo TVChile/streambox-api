@@ -1,8 +1,8 @@
 // Fuente EPG: On TV Tonight (ontvtonight.com, guía de EE. UU.; 09-12, pedido del usuario: «integra esta fuente para
 // TV Chile»). Trae la grilla de TV Chile (la señal internacional de TVN) día por día y, en la ficha de cada programa,
-// una foto ancha y una descripción corta en español. Para TV Chile MANDA los horarios (`primary` en channels.json:
-// el usuario lo comprobó en el canal; pantallazo iba ~45 min corrido de madrugada) y las demás guías completan lo que
-// falte (fotos y descripciones por el nombre del programa, build.js).
+// una foto ancha y una descripción corta en español. Para TV Chile es RESPALDO: sus horarios van corridos (~15 min;
+// el 09-12 a las 2:46 daban «Aquelarre» como decía pantallazo y On TV Tonight decía «El Medio Día» hasta las 3:00), así
+// que pantallazo manda y esta solo completa fotos y descripciones por el nombre del programa (build.js) y días que falten.
 //
 // De dónde:
 //   - Grilla: https://www.ontvtonight.com/guide/listings/channel/<id>/<slug>.html?dt=AAAA-MM-DD (1 página por día).
