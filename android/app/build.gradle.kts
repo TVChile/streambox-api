@@ -108,7 +108,9 @@ dependencies {
 
 // Pruebas con Robolectric sin internet (si su descargador no puede bajar Android): -ProboDir=<carpeta con el jar>
 tasks.withType<Test>().configureEach {
-    (project.findProperty("roboDir") as String?)?.let { systemProperty("robolectric.offline", "true"); systemProperty("robolectric.dependency.dir", it) }
+    // 09-12: sin -ProboDir usa android/.robo si existe (lo deja ahí scripts/preparar-android.sh)
+    ((project.findProperty("roboDir") as String?) ?: rootProject.file(".robo").takeIf { it.isDirectory }?.path)
+        ?.let { systemProperty("robolectric.offline", "true"); systemProperty("robolectric.dependency.dir", it) }
     // Capturas de las pantallas del Catálogo (CapturasTest): -Pcapturas=<carpeta donde dejar los PNG>. Sin esto, no corre.
     (project.findProperty("capturas") as String?)?.let { systemProperty("capturas", it); systemProperty("robolectric.pixelCopyRenderMode", "hardware"); maxHeapSize = "3g" }
 }
