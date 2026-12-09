@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 09-12: la APK de la actualización, para el instalador clásico de Android (Updater.classic) -->
+<paths>
+    <files-path name="update" path="update/" />
+</paths>

@@ -198,11 +198,46 @@ object Updater {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
+    // 09-12 (el usuario: «la app no actualiza en el TV box»; sin ningún reporte: el instalador de sesiones de Android
+    // podía fallar o no mostrar su aviso sin que la app se enterara). Ahora cada paso que falla va al registro
+    // (`/v1/diag`, «actualizar») y, si el aviso de Android no aparece en 8 s o la instalación falla, se abre el
+    // instalador CLÁSICO de Android con la misma APK (`classic`). Si tampoco, «Abrir la página».
+    @Volatile private var installing: File? = null
+    @Volatile private var statusSeen = false
+    @Volatile private var fellBack = false
+
     private fun install(f: File) {
+        installing = f; statusSeen = false; fellBack = false
         Thread({
             val id = synchronized(stageLock) { staged?.takeIf { it.first == f }?.second.also { staged = null } }
             if (id == null || !confirm(id)) commit(f, withProfile = true)
         }, "instalar").start()
+        main.postDelayed({
+            if (!statusSeen && installing == f) { report("sin respuesta de Android en 8 s"); classic(f) }
+        }, 8_000)
+    }
+
+    private fun report(what: String) {
+        Log.w(TAG, what)
+        runCatching { dev.tvchile.app.tv.LiveSearch.diagPublic(app, "actualizar", "instalar ${BuildConfig.VERSION_NAME}: $what · Android ${Build.VERSION.SDK_INT} · ${Build.MANUFACTURER} ${Build.MODEL}") }
+    }
+
+    // El instalador de siempre de Android (ACTION_VIEW con la APK): lo que hace abrir el archivo desde un explorador
+    private fun classic(f: File) {
+        if (fellBack) return
+        fellBack = true
+        main.post {
+            val a = asker?.get()?.takeIf { !it.isFinishing && !it.isDestroyed } ?: (app as? App)?.front()
+            try {
+                val uri = androidx.core.content.FileProvider.getUriForFile(app, app.packageName + ".update", f)
+                val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (a != null) a.startActivity(i) else app.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                report("instalador clásico: ${e.javaClass.simpleName}: ${e.message}")
+                publish(State("No se pudo abrir el instalador de Android en este equipo. Puedes bajar la versión nueva desde la página de descarga.", error = true), offer = true)
+            }
+        }
     }
 
     // Prepara la instalación sin confirmarla (APK + perfil ya copiados a Android): «Instalar» después solo confirma
@@ -224,7 +259,7 @@ object Updater {
             s.commit(PendingIntent.getBroadcast(app, id, intent, flags).intentSender)
         }
         true
-    } catch (e: Exception) { Log.w(TAG, "confirmar: ${e.message}"); runCatching { app.packageManager.packageInstaller.abandonSession(id) }; false }
+    } catch (e: Exception) { report("confirmar: ${e.javaClass.simpleName}: ${e.message}"); runCatching { app.packageManager.packageInstaller.abandonSession(id) }; false }
 
     // 03-12 (el usuario: «en TV box al iniciar es muy lenta y luego anda mejor»): los reportes de arranque del M96Plus
     // mostraron 6,8–7,3 s en la 1.ª apertura de cada versión nueva (1–3 s las demás). Al instalar una APK suelta, Android
@@ -242,8 +277,9 @@ object Updater {
             val id = write(f, withProfile, self) ?: return
             confirm(id)
         } catch (e: Exception) {
-            Log.w(TAG, "no se pudo instalar: ${e.message}")
+            if (!self) report("preparar (perfil=$withProfile): ${e.javaClass.simpleName}: ${e.message}")
             if (withProfile && !self) commit(f, withProfile = false) // con el perfil falló: como antes, sin él
+            else if (!self) classic(f)
         }
     }
 
@@ -328,20 +364,28 @@ object Updater {
     internal fun onStatus(ctx: Context, i: Intent) {
         when (i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                @Suppress("DEPRECATION") val confirm = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
+                statusSeen = true
+                @Suppress("DEPRECATION") val confirm = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: run { report("aviso de Android vacío"); installing?.let { classic(it) }; return }
                 val a = asker?.get()
                 try {
                     if (a != null && !a.isFinishing) a.startActivity(confirm)
                     else ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (e: Exception) { Log.w(TAG, "aviso: ${e.message}") }
+                } catch (e: Exception) { report("aviso: ${e.javaClass.simpleName}: ${e.message}"); installing?.let { classic(it) } }
             }
-            PackageInstaller.STATUS_SUCCESS -> {}
-            PackageInstaller.STATUS_FAILURE_ABORTED -> {} // la persona dijo que no
+            PackageInstaller.STATUS_SUCCESS -> { statusSeen = true }
+            PackageInstaller.STATUS_FAILURE_ABORTED -> { statusSeen = true } // la persona dijo que no
             else -> {
-                Log.w(TAG, "instalación: ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+                statusSeen = true
+                val code = i.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)
+                val msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                 // Si Android rechazó la instalación con el perfil, se repite sola sin él (como era antes)
                 val f = lastApk
-                if (lastHadProfile && f != null && f.exists()) { lastHadProfile = false; Thread({ commit(f, withProfile = false) }, "instalar").start() }
+                if (lastHadProfile && f != null && f.exists()) {
+                    report("falló con perfil ($code: $msg): sin perfil")
+                    lastHadProfile = false; statusSeen = false; Thread({ commit(f, withProfile = false) }, "instalar").start()
+                } else if (installing != null) {
+                    report("falló ($code: $msg)"); installing?.let { classic(it) }
+                }
             }
         }
     }

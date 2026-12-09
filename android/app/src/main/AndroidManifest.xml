@@ -110,6 +110,17 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- 09-12: la APK bajada, para el instalador clásico si el de sesiones no aparece (Updater.classic) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.update"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
+
         <!-- Respuesta de Android al instalar una actualización (Updater.kt) -->
         <receiver
             android:name=".UpdateReceiver"
