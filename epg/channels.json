@@ -64,6 +64,7 @@
   "match": {
     "cinemax": { "tvgId": ["cinemax"], "urlHas": ["/CINEMAXHD/"], "movieArt": true },
     "studio-universal-feed-1": { "tvgId": ["studio-universal-feed-1", "studiouniversalfeed1", "Studio Universal • Feed 1"], "movieArt": true, "imagesFrom": ["studio-universal-feed-2", "studio-universal-feed-3"] },
+    "dsports-chile": { "tvgId": ["dsports-chile", "dsportschile", "dsports"], "urlHas": ["/3gg2jnixjn/", "8e09c381a51f4366a19e979418112e8f"], "imagesFrom": ["dsports-basico", "dsports-premium"] },
     "ucv-tv": { "tvgId": ["ucv-tv", "ucvtv", "ucv"], "urlHas": ["dps.live/ucvtv"] },
     "adn": {
       "tvgId": [
