@@ -37,7 +37,7 @@ var Search = (function () {
       return { el: el, fn: fn };
     }
     var top = [key('Espacio', 3, function () { type(' '); }, { sp: 17 }), key('Borrar', 2, backspace, { icon: 'back' }),
-      key('Voz', 2, function () { App.toast('Usa el botón del micrófono del control de la TV', 3000); }, { icon: 'mic' })];
+      key('Voz', 2, voice, { icon: 'mic' })];
     var rowsK = [top];
     (numbers ? NUMBERS : LETTERS).forEach(function (line, r, all) {
       var row = line.split('').map(function (ch) { return key(ch.toUpperCase(), 1, function () { type(ch); }); });
@@ -49,6 +49,15 @@ var Search = (function () {
       row.forEach(function (k) { r.appendChild(k.el); }); box.appendChild(r);
     });
     keys = rowsK;
+  }
+  // Voz: en Samsung se abre el teclado de la TV para dictar (tizen.js); en LG, el micrófono del control
+  function voice() {
+    if (window.TVPLAT && TVPLAT.voice) {
+      App.toast('Habla con el micrófono del teclado de la TV y aprieta Listo', 4000);
+      TVPLAT.voice(q, function (t) { setQ(String(t || '').replace(/\s+/g, ' ').replace(/^ /, '').slice(0, 60)); });
+      return;
+    }
+    App.toast('Usa el botón del micrófono del control de la TV', 3000);
   }
   function toggleNumbers() { numbers = !numbers; buildKeyboard(); kr = keys.length - 1; kc = keys[kr].length - 1; paint(); }
 

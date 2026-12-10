@@ -13,7 +13,7 @@ var Settings = (function () {
   function set(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
   function num(k, d) { var v = parseFloat(get(k, '')); return isNaN(v) ? d : v; }
   function bool(k, d) { var v = get(k, null); return v === null ? d : v === '1'; }
-  var VERSION = '1.11.5';
+  var VERSION = '1.11.6';
 
   // ---------- Tamaño de letra (TextSize.kt: Normal / Grande ×1,12 / Muy grande ×1,25) ----------
   var TEXT_NAMES = ['Normal', 'Grande', 'Muy grande'], TEXT_F = [1, 1.12, 1.25];
@@ -57,9 +57,16 @@ var Settings = (function () {
     v.classList.toggle('clkHide', !clockOn());
     v.style.setProperty('--clkA', CLOCK_OPACITY[clockOpacity()][1]);
     v.style.setProperty('--k', k);
+    // 10-12: lo mismo sin var(--…), para las TV viejas (Samsung 2017)
+    v.style.opacity = CLOCK_OPACITY[clockOpacity()][1];
+    var pd = st === 0 ? [5, 13, 5, 13] : st === 5 ? [4, 15, 4, 5] : [4, 15, 4, 15];
+    v.style.padding = pd.map(function (x) { return (x * k) + 'px'; }).join(' ');
+    v.style.borderRadius = ((st === 0 ? 10 : 100) * k) + 'px';
     // La hora la escribe live.js en el <span> de texto; el ícono de la isla va antes
     var ico = v.querySelector('.clkIco');
     if (st === 5 && !ico) v.insertAdjacentHTML('afterbegin', ISLAND_ICON);
+    ico = v.querySelector('.clkIco');
+    if (ico) { ico.style.width = ico.style.height = (31 * k) + 'px'; ico.style.marginRight = (10 * k) + 'px'; }
     if (st !== 5 && ico) ico.parentNode.removeChild(ico);
     if (st === 6) {
       v.style.fontSize = sp + 'px';

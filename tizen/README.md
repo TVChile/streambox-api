@@ -20,3 +20,7 @@ Un cambio en `webos/` llega solo a Samsung al volver a armar el `.wgt`.
 - Probado en Chromium con un `tizen` simulado (servicio encendido y respondiendo, Atrás dos veces sale de la app).
   **Sin probar en una Samsung de verdad.** Dudas por confirmar en una TV: que el servicio Node arranque con un
   certificado de Samsung normal, y que la API acepte el origen de la app (se espera `null`, como LG).
+
+## 1.11.6 (10-12, el usuario con la Samsung UN55MU6300, Tizen 3.0)
+- **El menú lateral no se abría a lo ancho**: el navegador de las Samsung 2017 (Chromium 47) no entiende las variables de CSS (`var(--…)`). El ancho del menú, la píldora y el reloj ahora van también puestos directo desde el código (`sidebar.js`, `settings.js`). Regla: en `webos/` no usar solo `var(--…)`; ponerlo también en línea.
+- **Búsqueda por voz**: una app web de Samsung 2017 no recibe el micrófono directo. «Voz» abre el teclado de la TV sobre un campo de texto (`TVPLAT.voice` en `tizen.js`): se dicta con el micrófono del teclado/control (o se escribe) y lo dictado va a la búsqueda; Listo cierra, Atrás cancela.

@@ -40,6 +40,13 @@
   window.addEventListener('keydown', function (e) {
     if (e.__tv) return; // ya traducida
     var k = e.keyCode;
+    // Escribiendo con el teclado de Samsung (búsqueda por voz): las teclas son del teclado, no de la app
+    if (voiceInput && document.activeElement === voiceInput) {
+      e.stopImmediatePropagation();
+      if (k === 65376 || k === 13) { e.preventDefault(); voiceDone(true); }       // Listo
+      else if (k === 65385 || k === BACK) { e.preventDefault(); voiceDone(false); } // Cancelar / Atrás
+      return;
+    }
     if (k === EXIT) { e.preventDefault(); e.stopImmediatePropagation(); exit(); return; }
     var m = map(k);
     if (m === k) return;
@@ -50,6 +57,30 @@
     ev.keyCode = m; ev.which = m; ev.__tv = true;
     (document.activeElement || document.body).dispatchEvent(ev);
   }, true);
+
+  // Búsqueda por voz (10-12, el usuario: «la búsqueda por voz no funciona»). Una app web de Samsung 2017 no recibe el
+  // micrófono directo: se abre el teclado de la TV sobre un campo de texto y ahí se dicta con el micrófono (o se escribe).
+  // Lo que se va dictando pasa a la búsqueda; Listo cierra el teclado, Atrás/Cancelar lo cierra sin cambiar nada.
+  var voiceInput = null, voiceCb = null, voiceStart = '';
+  function voiceDone(ok) {
+    var el = voiceInput, cb = voiceCb; if (!el) return;
+    voiceInput = null; voiceCb = null;
+    var t = String(el.value || '').trim();
+    try { el.blur(); } catch (e) {}
+    if (el.parentNode) el.parentNode.removeChild(el);
+    if (cb) cb(ok ? t : voiceStart, true);
+  }
+  window.TVPLAT.voice = function (start, cb) {
+    if (voiceInput) voiceDone(false);
+    var el = document.createElement('input');
+    el.type = 'text'; el.value = start || ''; el.setAttribute('autocomplete', 'off');
+    el.style.cssText = 'position:absolute;left:120px;top:40px;width:600px;height:50px;font-size:26px;opacity:0.01;z-index:50;';
+    el.addEventListener('input', function () { if (voiceCb) voiceCb(String(el.value || ''), false); });
+    el.addEventListener('blur', function () { setTimeout(function () { if (voiceInput === el) voiceDone(true); }, 0); });
+    document.body.appendChild(el);
+    voiceInput = el; voiceCb = cb; voiceStart = start || '';
+    setTimeout(function () { try { el.focus(); } catch (e) {} }, 0);
+  };
 
   // Servicio de la app: se enciende y la app espera a que conteste en 127.0.0.1 (local.js)
   var SERVICE_ID = 'TvChileApp.Servicio';

@@ -30,12 +30,16 @@ var Sidebar = (function () {
     var pillEnd = (25 + 36 + 16) + longest + 24, openW = Math.ceil(pillEnd + 14 + 60);
     bar.style.setProperty('--openW', openW + 'px');
     bar.style.setProperty('--pillRight', (openW - pillEnd) + 'px');
+    // 10-12: las TV viejas (Samsung 2017, Chromium 47) no entienden var(--…): el ancho y la píldora van también directo
+    openWidth = openW;
+    ITEMS.forEach(function (it) { it.el.querySelector('.sPill').style.right = (openW - pillEnd) + 'px'; });
   }
+  var openWidth = 300;
   measure();
 
   function paint() { ITEMS.forEach(function (it, i) { it.el.classList.toggle('focus', i === focusIdx); }); }
-  function enter() { focusIdx = ITEMS.map(function (i) { return i.id; }).indexOf(active); bar.classList.add('open'); paint(); }
-  function leave() { focusIdx = -1; bar.classList.remove('open'); paint(); }
+  function enter() { focusIdx = ITEMS.map(function (i) { return i.id; }).indexOf(active); bar.classList.add('open'); bar.style.width = openWidth + 'px'; paint(); }
+  function leave() { focusIdx = -1; bar.classList.remove('open'); bar.style.width = ''; paint(); }
   function has() { return focusIdx >= 0; }
 
   // Teclas con el foco en el menú. Devuelve 'leave' si hay que volver al contenido.
