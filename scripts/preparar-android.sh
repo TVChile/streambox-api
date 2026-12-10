@@ -35,6 +35,10 @@ echo "[android] librerías de Gradle…"
 
 # Jar de Android para Robolectric: queda en android/.robo y build.gradle.kts lo usa solo (sin -ProboDir)
 jar="$(find "$HOME/.gradle/caches/modules-2" -name 'android-all-instrumented-*.jar' 2>/dev/null | head -1 || true)"
+# 10-12: compilar no lo baja (es solo de las pruebas al correr): si no está, lo baja Gradle y lo deja en android/.robo
+if [ -z "$jar" ] && ! ls android/.robo/android-all-instrumented-*.jar >/dev/null 2>&1; then
+  (cd android && ./gradlew -q :app:jarRobolectric >/dev/null 2>&1) || true
+fi
 if [ -n "$jar" ]; then mkdir -p android/.robo; cp -n "$jar" android/.robo/ 2>/dev/null || true; fi
 
 echo "[android] listo: npm run build:apk (APK) · cd android && ./gradlew testReleaseUnitTest (pruebas)"

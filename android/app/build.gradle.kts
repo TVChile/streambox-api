@@ -113,6 +113,15 @@ tasks.withType<Test>().configureEach {
         ?.let { systemProperty("robolectric.offline", "true"); systemProperty("robolectric.dependency.dir", it) }
     // Capturas de las pantallas del Catálogo (CapturasTest): -Pcapturas=<carpeta donde dejar los PNG>. Sin esto, no corre.
     (project.findProperty("capturas") as String?)?.let { systemProperty("capturas", it); systemProperty("robolectric.pixelCopyRenderMode", "hardware"); maxHeapSize = "3g" }
+    // 10-12: FugasTest deja un volcado de memoria de cada pantalla que no se libera (-PfugasDump=<carpeta>)
+    (project.findProperty("fugasDump") as String?)?.let { systemProperty("fugasDump", it) }
     // Diagnóstico de memoria en una película larga (MemoriaLargaTest): -Pmemoria=<segundos reales>. Sin esto, no corre.
     (project.findProperty("memoria") as String?)?.let { systemProperty("memoria", it) }
+}
+
+// 10-12: deja el jar de Android para Robolectric en android/.robo (lo usa scripts/preparar-android.sh: compilar no lo
+// baja y Maven Central a veces responde 429 a Robolectric; Gradle sí lo consigue)
+tasks.register<Copy>("jarRobolectric") {
+    from(configurations.named("releaseUnitTestRuntimeClasspath").map { c -> c.filter { it.name.startsWith("android-all-instrumented") } })
+    into(rootProject.file(".robo"))
 }

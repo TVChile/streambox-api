@@ -540,4 +540,242 @@ class UsuariosTest {
         cerrarPantalla(c)
         assertTrue(fallas.joinToString("\n"), fallas.isEmpty())
     }
+
+    // ======== 10-12: usuarios nuevos (pedido del usuario: «testing a full… como usuarios reales con mando, en
+    // dispositivos con poca memoria, rápidos, enojados, normales, muy lentos; busca cuellos de botella, fallos y cómo
+    // mejorar la UI/UX») ========
+
+    /** Lo que hace Android cuando falta memoria: avisos de «suelta lo que puedas» y la limpieza propia de la app. */
+    private fun apretarMemoria(a: Activity) {
+        try {
+            for (lv in intArrayOf(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW, android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,
+                    android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
+                a.application.onTrimMemory(lv); a.onTrimMemory(lv)
+            }
+            a.application.onLowMemory(); a.onLowMemory()
+            val mw = dev.tvchile.app.MemWatch
+            mw.javaClass.getDeclaredMethod("relief", Context::class.java).apply { isAccessible = true }.invoke(mw, a.applicationContext)
+            loop.idle()
+        } catch (e: Throwable) { fallas.add("[$quien] cierre al soltar memoria en ${a.javaClass.simpleName}: ${(e.cause ?: e).stackTraceToString().take(900)}") }
+    }
+
+    private fun equipoDePocaMemoria() {
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        shadowOf(am).setIsLowRamDevice(true)
+        shadowOf(am).setMemoryClass(96)
+    }
+
+    // Poca memoria: TV box de 1 GB. Android pide soltar memoria una y otra vez mientras navega Catálogo, ficha, guía y
+    // búsqueda; la app debe seguir respondiendo, con el foco donde estaba y sin cerrarse.
+    @Test fun pocaMemoria() {
+        quien = "poca memoria"
+        equipoDePocaMemoria()
+        val c = catalogo(); val a = c.get()
+        repeat(6) { i ->
+            tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 200); tecla(a, KeyEvent.KEYCODE_DPAD_RIGHT, pausa = 200)
+            val antes = tarjetaDelFoco(a)?.id
+            apretarMemoria(a); esperar(500)
+            revisarFoco(a, "Catálogo tras soltar memoria (vez ${i + 1})")
+            if (tarjetaDelFoco(a)?.id != antes) fallas.add("[$quien] soltar memoria movió el foco del Catálogo: «$antes» → «${tarjetaDelFoco(a)?.id}»")
+        }
+        mantener(a, KeyEvent.KEYCODE_DPAD_UP, 12); esperar(800)
+        if (filaDelFoco(a) != 0) fallas.add("[$quien] tras soltar memoria, subir no llegó a la 1.ª fila (${filaDelFoco(a)})")
+        cerrarPantalla(c)
+        val d = abrir(DetailActivity::class.java, Intent().putExtra("type", "series").putExtra("id", "tt0903747"), 4); val b = d.get()
+        tecla(b, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 400); tecla(b, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 600)
+        apretarMemoria(b); esperar(500)
+        mantener(b, KeyEvent.KEYCODE_DPAD_RIGHT, 10); esperar(600); revisarFoco(b, "ficha (episodios) tras soltar memoria")
+        // Sale a otra app con la ficha abierta (memoria crítica) y vuelve
+        d.pause().stop(); apretarMemoria(b); esperar(300); d.restart().start().resume(); esperar(1200)
+        revisarFoco(b, "ficha al volver tras soltar memoria")
+        cerrarPantalla(d)
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val l = abrir(LiveActivity::class.java, seg = 6); val la = l.get()
+        tecla(la, KeyEvent.KEYCODE_DPAD_CENTER, pausa = 1500)
+        tecla(la, KeyEvent.KEYCODE_MENU, pausa = 800)
+        repeat(4) { mantener(la, KeyEvent.KEYCODE_DPAD_DOWN, 5); apretarMemoria(la); esperar(300) }
+        revisarFoco(la, "guía tras soltar memoria")
+        // En vivo tapado por una película (onStop) cuando falta memoria: suelta el canal; al volver tiene que seguir sonando
+        l.pause().stop(); apretarMemoria(la); esperar(800); l.restart().start().resume(); esperar(2500)
+        if (la.isFinishing) fallas.add("[$quien] En vivo se cerró al volver tras soltar memoria")
+        tecla(la, KeyEvent.KEYCODE_BACK, pausa = 500)
+        tecla(la, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 1500)
+        cerrarPantalla(l)
+        assertTrue(fallas.joinToString("\n"), fallas.isEmpty())
+    }
+
+    // La guía a tope: categorías con el botón GUÍA y con arriba, elegir categoría con OK, ráfagas de TV lenta,
+    // números con la guía abierta, mantener hasta dar la vuelta varias veces. Siempre UN solo canal marcado y el foco visible.
+    @Test fun guiaATope() {
+        quien = "guía a tope"
+        val p = ctx.getSharedPreferences("live", Context.MODE_PRIVATE); p.edit().clear().commit()
+        val c = abrir(LiveActivity::class.java, seg = 6); val a = c.get()
+        tecla(a, KeyEvent.KEYCODE_DPAD_CENTER, pausa = 1500)
+        tecla(a, KeyEvent.KEYCODE_MENU, pausa = 800)
+        val chips = a.findViewById<android.widget.LinearLayout>(R.id.chips)
+        fun enChips() = foco(a)?.let { f -> var v: Any? = f; while (v is View) { if (v === chips) return@let true; v = v.parent }; false } == true
+        // GUÍA → categorías; derecha; OK elige la categoría
+        tecla(a, KeyEvent.KEYCODE_GUIDE, pausa = 400)
+        if (!enChips()) fallas.add("[$quien] GUÍA con la guía abierta no llevó a las categorías (foco: ${foco(a)?.javaClass?.simpleName})")
+        tecla(a, KeyEvent.KEYCODE_DPAD_RIGHT, pausa = 300)
+        val elegida = (foco(a) as? android.widget.TextView)?.text?.toString()
+        tecla(a, KeyEvent.KEYCODE_DPAD_CENTER, pausa = 600)
+        revisarFoco(a, "tras elegir la categoría «$elegida» con OK")
+        val lista = a.findViewById<RecyclerView>(R.id.list)
+        fun canalDelFoco(): String? = foco(a)?.let { f -> lista.findContainingViewHolder(f)?.bindingAdapterPosition }?.let { pos ->
+            @Suppress("UNCHECKED_CAST") (LiveActivity::class.java.getDeclaredField("shown").apply { isAccessible = true }.get(a) as List<Api.Channel>).getOrNull(pos)?.category }
+        if (canalDelFoco() != elegida) fallas.add("[$quien] tras elegir «$elegida» el foco no quedó en un canal de esa categoría (${canalDelFoco()})")
+        // Recorre todas las categorías: GUÍA (a la elegida), derecha, OK
+        repeat(6) {
+            tecla(a, KeyEvent.KEYCODE_GUIDE, pausa = 300)
+            if (!enChips()) fallas.add("[$quien] GUÍA no llevó a las categorías (vuelta ${it + 1})")
+            tecla(a, KeyEvent.KEYCODE_DPAD_RIGHT, pausa = 150)
+            val cat = (foco(a) as? android.widget.TextView)?.text?.toString()
+            tecla(a, KeyEvent.KEYCODE_DPAD_CENTER, pausa = 400); revisarFoco(a, "tras elegir «$cat»")
+            if (cat != null && cat != "Todos" && canalDelFoco() != cat) fallas.add("[$quien] tras elegir «$cat» el foco no quedó en un canal de esa categoría (${canalDelFoco()})")
+        }
+        tecla(a, KeyEvent.KEYCODE_GUIDE, pausa = 300)
+        mantener(a, KeyEvent.KEYCODE_DPAD_LEFT, 10); tecla(a, KeyEvent.KEYCODE_DPAD_CENTER, pausa = 500) // «Todos»
+        tecla(a, KeyEvent.KEYCODE_GUIDE, pausa = 300)
+        // Abajo desde las categorías: al canal
+        tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 500)
+        if (enChips() || foco(a) == null) fallas.add("[$quien] abajo desde las categorías no bajó a los canales")
+        // Ráfagas de TV lenta en la guía: 7 abajo sin dibujar, varias veces (da la vuelta)
+        val list = a.findViewById<RecyclerView>(R.id.list)
+        repeat(5) { repeat(7) { k -> tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, rep = k, soltar = false, dibujar = false) }; esperar(700); revisarFoco(a, "guía tras una ráfaga de 7 abajo") }
+        repeat(3) { repeat(9) { k -> tecla(a, KeyEvent.KEYCODE_DPAD_UP, rep = k, soltar = false, dibujar = false) }; esperar(700); revisarFoco(a, "guía tras una ráfaga de 9 arriba") }
+        // Foco centrado: la fila enfocada tiene que estar entera en pantalla
+        foco(a)?.let { f ->
+            val r = android.graphics.Rect(); val ok = f.getGlobalVisibleRect(r)
+            if (!ok || r.height() < f.height) fallas.add("[$quien] el canal enfocado quedó cortado o fuera de la pantalla ($r, alto ${f.height})")
+        }
+        // Números con la guía abierta: lleva el foco a ese canal sin cambiar lo que suena
+        val sonando = p.getInt("lastId", -1)
+        tecla(a, KeyEvent.KEYCODE_9); esperar(3500)
+        if (p.getInt("lastId", -1) != sonando) fallas.add("[$quien] marcar 9 con la guía abierta cambió el canal que suena (${sonando} → ${p.getInt("lastId", -1)})")
+        revisarFoco(a, "tras marcar 9 con la guía abierta")
+        tecla(a, KeyEvent.KEYCODE_DPAD_CENTER, pausa = 1500)
+        if (p.getInt("lastId", -1) != 9) fallas.add("[$quien] marcar 9 en la guía y OK dejó el canal ${p.getInt("lastId", -1)}")
+        // Mantener abajo 60 (varias vueltas) sin soltar
+        tecla(a, KeyEvent.KEYCODE_MENU, pausa = 800)
+        mantener(a, KeyEvent.KEYCODE_DPAD_DOWN, 60); esperar(800); revisarFoco(a, "guía tras mantener abajo 60")
+        // Siempre un solo canal marcado (pintado como elegido) entre las filas a la vista
+        val marcadas = (0 until list.childCount).count { i -> list.getChildAt(i).isSelected || list.getChildAt(i).isActivated }
+        if (marcadas > 1) fallas.add("[$quien] $marcadas canales marcados a la vez en la guía")
+        cerrarPantalla(c)
+        assertTrue(fallas.joinToString("\n"), fallas.isEmpty())
+    }
+
+    // TV muy lenta en la ficha y el teclado de la búsqueda: teclas en ráfaga sin dejar dibujar
+    @Test fun muyLentaEnFichaYTeclado() {
+        quien = "tv muy lenta · ficha y teclado"
+        val d = abrir(DetailActivity::class.java, Intent().putExtra("type", "series").putExtra("id", "tt0903747"), 4); val b = d.get()
+        repeat(3) { k -> tecla(b, KeyEvent.KEYCODE_DPAD_DOWN, rep = k, soltar = false, dibujar = false) }; esperar(900)
+        revisarFoco(b, "ficha tras una ráfaga de 3 abajo")
+        repeat(4) { repeat(12) { k -> tecla(b, KeyEvent.KEYCODE_DPAD_RIGHT, rep = k, soltar = false, dibujar = false) }; esperar(600); revisarFoco(b, "ficha tras 12 derecha en ráfaga") }
+        repeat(2) { repeat(6) { k -> tecla(b, KeyEvent.KEYCODE_DPAD_UP, rep = k, soltar = false, dibujar = false) }; esperar(600); revisarFoco(b, "ficha tras 6 arriba en ráfaga") }
+        repeat(2) { repeat(6) { k -> tecla(b, KeyEvent.KEYCODE_DPAD_DOWN, rep = k, soltar = false, dibujar = false) }; esperar(600); revisarFoco(b, "ficha tras 6 abajo en ráfaga") }
+        cerrarPantalla(d)
+        val s2 = abrir(SearchActivity::class.java, seg = 3); val s = s2.get()
+        val q = s.findViewById<android.widget.EditText>(R.id.query)
+        // Con el teclado de la pantalla: derecha 2 y OK (una letra), muchas veces en ráfaga
+        repeat(6) { repeat(2) { k -> tecla(s, KeyEvent.KEYCODE_DPAD_RIGHT, rep = k, dibujar = false) }; tecla(s, KeyEvent.KEYCODE_DPAD_CENTER, dibujar = false) }
+        esperar(1500)
+        if (q.text.length != 6) fallas.add("[$quien] 6 letras con el teclado de la pantalla en ráfaga dejaron «${q.text}» (${q.text.length} letras)")
+        revisarFoco(s, "búsqueda tras escribir en ráfaga")
+        repeat(10) { k -> tecla(s, KeyEvent.KEYCODE_DPAD_DOWN, rep = k, soltar = false, dibujar = false) }; esperar(600)
+        repeat(20) { k -> tecla(s, KeyEvent.KEYCODE_DPAD_RIGHT, rep = k, soltar = false, dibujar = false) }; esperar(1500)
+        revisarFoco(s, "búsqueda tras ráfagas hacia los resultados")
+        cerrarPantalla(s2)
+        assertTrue(fallas.joinToString("\n"), fallas.isEmpty())
+    }
+
+    // Teclas de video en En vivo: pausa, retroceder, adelantar y «En vivo» seguidas y mantenidas
+    @Test fun teclasDeVideoEnVivo() {
+        quien = "teclas de video · en vivo"
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val c = abrir(LiveActivity::class.java, seg = 6); val a = c.get()
+        tecla(a, KeyEvent.KEYCODE_DPAD_CENTER, pausa = 1500)
+        val ks = intArrayOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
+            KeyEvent.KEYCODE_TV, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_INFO)
+        repeat(200) { i ->
+            tecla(a, ks[rnd.nextInt(ks.size)], rep = if (rnd.nextInt(4) == 0) rnd.nextInt(10) else 0)
+            if (rnd.nextInt(3) == 0) esperar(rnd.nextInt(120).toLong())
+            if (a.isFinishing) { fallas.add("[$quien] En vivo se cerró tras ${i + 1} teclas"); return@repeat }
+        }
+        esperar(1500)
+        cerrarPantalla(c)
+        assertTrue(fallas.joinToString("\n"), fallas.isEmpty())
+    }
+
+    // Android mata la app con la pantalla atrás (TV box con poca memoria) y la vuelve a armar desde lo guardado
+    @Test fun androidMataLaApp() {
+        quien = "android mata la app"
+        equipoDePocaMemoria()
+        for ((cls, intent) in listOf(TvActivity::class.java to Intent().putExtra(TvSidebar.EXTRA_CATALOG, true),
+                DetailActivity::class.java to Intent().putExtra("type", "series").putExtra("id", "tt0903747"),
+                LiveActivity::class.java to Intent(), SearchActivity::class.java to Intent(), SettingsActivity::class.java to Intent())) {
+            val c = abrir(cls, intent, 4); val a = c.get()
+            repeat(3) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 200) }; tecla(a, KeyEvent.KEYCODE_DPAD_RIGHT, pausa = 300)
+            val estado = android.os.Bundle()
+            try { c.pause().stop().saveInstanceState(estado).destroy(); loop.idle() } catch (e: Throwable) { fallas.add("[$quien] ${cls.simpleName} al guardar su estado: ${e.stackTraceToString().take(700)}") }
+            // Proceso nuevo: lo de memoria se pierde (las fichas guardadas en memoria, el inicio)
+            (Api::class.java.getDeclaredField("detailsMem").apply { isAccessible = true }.get(Api) as MutableMap<*, *>).clear()
+            val c2 = Robolectric.buildActivity(cls, intent)
+            try { c2.create(estado).start().restoreInstanceState(estado).postCreate(estado).resume().visible(); esperar(4000) }
+            catch (e: Throwable) { fallas.add("[$quien] ${cls.simpleName} no se pudo rearmar desde lo guardado: ${e.stackTraceToString().take(900)}"); continue }
+            val b = c2.get()
+            if (!b.isFinishing) {
+                tecla(b, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 600)
+                revisarFoco(b, "${cls.simpleName} rearmada tras matar la app")
+            }
+            cerrarPantalla(c2)
+        }
+        assertTrue(fallas.joinToString("\n"), fallas.isEmpty())
+    }
+
+    // Adulto mayor con letra «Muy grande», tranquilo: lo enfocado tiene que verse entero (no cortado ni fuera de la pantalla)
+    @Test fun mayorConLetraMuyGrande() {
+        quien = "letra muy grande"
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putInt("textSize", 2).commit()
+        fun entero(a: Activity, donde: String) {
+            val f = foco(a) ?: return
+            val r = android.graphics.Rect()
+            val dm = a.resources.displayMetrics
+            if (!f.getGlobalVisibleRect(r)) { fallas.add("[$quien] $donde: lo enfocado (${f.javaClass.simpleName}) no se ve"); return }
+            val corte = f.width - r.width() > f.width / 4 || f.height - r.height() > f.height / 4
+            if (corte || r.right > dm.widthPixels || r.bottom > dm.heightPixels)
+                fallas.add("[$quien] $donde: lo enfocado (${f.javaClass.simpleName} ${(f as? android.widget.TextView)?.text ?: ""}) queda cortado: ve $r de ${f.width}x${f.height}")
+            // Textos de una línea cortados con «…» en lo enfocado
+            (f as? android.widget.TextView)?.layout?.let { l -> if (l.lineCount > 0 && l.getEllipsisCount(l.lineCount - 1) > 0) fallas.add("[$quien] $donde: «${f.text}» queda cortado con «…»") }
+        }
+        try {
+            val c = catalogo(); val a = c.get()
+            entero(a, "Catálogo al abrir")
+            repeat(4) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 700); entero(a, "Catálogo fila ${it + 2}") }
+            tecla(a, KeyEvent.KEYCODE_DPAD_LEFT, pausa = 700); entero(a, "menú lateral")
+            cerrarPantalla(c)
+            val d = abrir(DetailActivity::class.java, Intent().putExtra("type", "series").putExtra("id", "tt0903747"), 4); val b = d.get()
+            entero(b, "ficha al abrir")
+            tecla(b, KeyEvent.KEYCODE_DPAD_RIGHT, pausa = 500); entero(b, "ficha 2.º botón")
+            tecla(b, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 600); entero(b, "ficha pestañas")
+            tecla(b, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 800); entero(b, "ficha episodios")
+            repeat(5) { tecla(b, KeyEvent.KEYCODE_DPAD_RIGHT, pausa = 300); entero(b, "ficha episodio ${it + 2}") }
+            cerrarPantalla(d)
+            val s2 = abrir(SettingsActivity::class.java, seg = 2); val s = s2.get()
+            repeat(4) { tecla(s, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 300); entero(s, "Configuración categoría ${it + 2}") }
+            tecla(s, KeyEvent.KEYCODE_DPAD_RIGHT, pausa = 400)
+            repeat(8) { tecla(s, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 300); entero(s, "Configuración opción ${it + 2}") }
+            cerrarPantalla(s2)
+            ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+            val l = abrir(LiveActivity::class.java, seg = 6); val la = l.get()
+            entero(la, "guía al abrir")
+            repeat(5) { tecla(la, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 400); entero(la, "guía canal ${it + 2}") }
+            tecla(la, KeyEvent.KEYCODE_GUIDE, pausa = 400); entero(la, "guía categorías")
+            repeat(5) { tecla(la, KeyEvent.KEYCODE_DPAD_RIGHT, pausa = 300); entero(la, "guía categoría ${it + 2}") }
+            cerrarPantalla(l)
+        } finally { ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putInt("textSize", 0).commit() }
+        assertTrue(fallas.joinToString("\n"), fallas.isEmpty())
+    }
 }
