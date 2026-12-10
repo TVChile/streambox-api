@@ -13,7 +13,7 @@ var Settings = (function () {
   function set(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
   function num(k, d) { var v = parseFloat(get(k, '')); return isNaN(v) ? d : v; }
   function bool(k, d) { var v = get(k, null); return v === null ? d : v === '1'; }
-  var VERSION = '1.11.6';
+  var VERSION = '1.11.7';
 
   // ---------- Tamaño de letra (TextSize.kt: Normal / Grande ×1,12 / Muy grande ×1,25) ----------
   var TEXT_NAMES = ['Normal', 'Grande', 'Muy grande'], TEXT_F = [1, 1.12, 1.25];
@@ -131,7 +131,7 @@ var Settings = (function () {
     cats.push({ name: 'Actualizaciones', options: [
       opt('Versión instalada', 'La versión de la app que tienes en esta TV.', {
         value: function () { return VERSION + (testMode() ? '  ·  modo prueba' : ''); }, action: versionTapped }),
-      opt('Buscar actualizaciones', 'La app se actualiza sola: cuando hay una versión nueva, la baja y pregunta si instalarla. OK revisa ahora.', {
+      opt('Buscar actualizaciones', (window.TVPLAT && TVPLAT.tizen) ? 'OK revisa ahora. Si hay una versión nueva, la baja y pregunta si reiniciar la app para usarla.' : 'La app se actualiza sola: cuando hay una versión nueva, la baja y pregunta si instalarla. OK revisa ahora.', {
         value: function () { return 'Buscar ahora ›'; }, action: checkUpdate }),
       // Solo en la LG: la app instalada en modo desarrollador se borra si se acaba su sesión. Se renueva sola y en
       // silencio 1 vez al día (devmode.js); aquí se ve cuánto queda y se puede renovar a mano, también en silencio.

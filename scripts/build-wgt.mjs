@@ -23,13 +23,27 @@ mkdirSync(join(app, 'service'));
 for (const f of readdirSync(join(src, 'service'))) if (f !== 'services.json') cpSync(join(src, 'service', f), join(app, 'service', f), { recursive: true });
 cpSync(join(tz, 'servicio.js'), join(app, 'service', 'servicio.js'));
 cpSync(join(tz, 'tizen.js'), join(app, 'js', 'tizen.js'));
-// tizen.js antes que todo
+// 10-12: código que se actualiza solo desde Configuración (tizen/boot.js). index.html del paquete carga boot.js, que
+// decide si usa lo del paquete o el código nuevo guardado en la TV; code.json es ese código (lo que no es librería).
 const idx = join(app, 'index.html');
 let html = readFileSync(idx, 'utf8');
-const first = '<script src="lib/shaka-player.compiled.js"></script>';
-if (!html.includes(first)) throw new Error('index.html cambió: no encuentro dónde poner tizen.js');
-html = html.replace(first, '<script src="js/tizen.js"></script>\n' + first);
+const tags = [...html.matchAll(/<script src="([^"]+)"><\/script>\n?/g)];
+if (!tags.length || !tags[0][1].startsWith('lib/')) throw new Error('index.html cambió: no encuentro los <script>');
+const scripts = ['js/tizen.js', ...tags.map(m => m[1])];
+for (const m of tags) html = html.replace(m[0], '');
+html = html.replace('</body>', '<script src="js/boot.js"></script>\n</body>');
+// Huella de lo que NO viaja en code.json (librerías, imágenes, letras, servicio, config): si cambia, hay que reinstalar
+const pkgHash = createHash('sha256');
+for (const d of ['lib', 'img', 'fonts', 'service']) for (const f of readdirSync(join(app, d)).sort()) pkgHash.update(f).update(readFileSync(join(app, d, f)));
+pkgHash.update(readFileSync(join(tz, 'config.xml')));
+const pkg = pkgHash.digest('hex').slice(0, 16);
+writeFileSync(join(app, 'js', 'boot.js'), readFileSync(join(tz, 'boot.js'), 'utf8')
+  .replace('@VERSION@', version).replace('@PKG@', pkg).replace('@SCRIPTS@', JSON.stringify(scripts)));
 writeFileSync(idx, html);
+const bodyHtml = html.slice(html.indexOf('<body>') + 6, html.indexOf('<script src="js/boot.js">')).trim();
+const code = { version, pkg, body: bodyHtml,
+  css: readFileSync(join(app, 'css', 'app.css'), 'utf8').replace(/url\(\.\.\//g, 'url('),
+  scripts: scripts.map(s => [s, s.startsWith('lib/') ? null : readFileSync(join(app, s), 'utf8')]) };
 writeFileSync(join(app, 'config.xml'), readFileSync(join(tz, 'config.xml'), 'utf8').replace('@VERSION@', version));
 
 const dest = join(root, 'public/app/samsung');
@@ -38,6 +52,7 @@ const out = join(dest, 'tvchile.wgt');
 rmSync(out, { force: true });
 execFileSync('zip', ['-q', '-r', '-X', '-9', out, '.'], { cwd: app });
 const buf = readFileSync(out);
-writeFileSync(join(dest, 'version.json'), JSON.stringify({ version, size: buf.length, sha256: createHash('sha256').update(buf).digest('hex') }) + '\n');
+writeFileSync(join(dest, 'code.json'), JSON.stringify(code));
+writeFileSync(join(dest, 'version.json'), JSON.stringify({ version, pkg, size: buf.length, sha256: createHash('sha256').update(buf).digest('hex') }) + '\n');
 rmSync(work, { recursive: true, force: true });
 console.log(`Listo: public/app/samsung/tvchile.wgt (${version}, ${(buf.length / 1048576).toFixed(1)} MB)`);

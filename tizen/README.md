@@ -24,3 +24,17 @@ Un cambio en `webos/` llega solo a Samsung al volver a armar el `.wgt`.
 ## 1.11.6 (10-12, el usuario con la Samsung UN55MU6300, Tizen 3.0)
 - **El menú lateral no se abría a lo ancho**: el navegador de las Samsung 2017 (Chromium 47) no entiende las variables de CSS (`var(--…)`). El ancho del menú, la píldora y el reloj ahora van también puestos directo desde el código (`sidebar.js`, `settings.js`). Regla: en `webos/` no usar solo `var(--…)`; ponerlo también en línea.
 - **Búsqueda por voz**: una app web de Samsung 2017 no recibe el micrófono directo. «Voz» abre el teclado de la TV sobre un campo de texto (`TVPLAT.voice` en `tizen.js`): se dicta con el micrófono del teclado/control (o se escribe) y lo dictado va a la búsqueda; Listo cierra, Atrás cancela.
+
+## 1.11.7 (10-12, el usuario: «quiero actualizar la app desde configuración»): código que se actualiza solo
+Tizen no deja que una app instale un .wgt (el permiso `packagemanager.install` es solo de Samsung), pero la app puede
+cambiar su propio código. `tizen/boot.js` (va en el paquete como `js/boot.js`, el único `<script>` de index.html):
+- Sin código guardado, carga los programas del paquete (como siempre).
+- Configuración → «Buscar actualizaciones» (`checkSamsung` en `updater.js`) lee `samsung/version.json`; si hay versión
+  nueva baja `samsung/code.json` (pantalla, estilos y programas de la app, sin librerías: ~430 KB), lo guarda en la TV
+  (localStorage `tvcode`) y ofrece «Reiniciar ahora». Al reiniciar, boot.js usa ese código.
+- Lo que NO viaja en code.json (librerías, imágenes, letras, servicio, config.xml) tiene una huella (`pkg`): si una
+  versión nueva lo cambia, la app avisa que hay que reinstalar desde el celular con TV Installer.
+- Si el código guardado no llega a funcionar 12 s, 2 veces seguidas, se borra y vuelve el del paquete. Si se instala un
+  .wgt igual o más nuevo que lo guardado, lo guardado se borra.
+- Lo arma `npm run build:wgt` (code.json junto al .wgt). La 1.11.6 y anteriores no tienen boot.js: hay que instalar la
+  1.11.7 una vez desde el celular. Consumo: 1 pedido chico a Pages por revisión + code.json (~120 KB comprimido) por versión.
