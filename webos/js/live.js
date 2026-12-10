@@ -151,13 +151,13 @@
   function reportDown(ch, why) {
     try {
       var u = String(ch.url || ''), m = /^https?:\/\/([^\/:?#]+)/i.exec(u);
-      var ev = { k: 'caido', t: Date.now(), red: 'lg', canal: String(ch.name || '').slice(0, 60), por: String(why || 'error').slice(0, 200),
-        host: m ? m[1] : u.slice(0, 40), enlaces: 1 + ((ch.backups && ch.backups.length) || 0), ui: 'lg' };
+      var ev = { k: 'caido', t: Date.now(), red: (window.TVPLAT && TVPLAT.ui) || 'lg', canal: String(ch.name || '').slice(0, 60), por: String(why || 'error').slice(0, 200),
+        host: m ? m[1] : u.slice(0, 40), enlaces: 1 + ((ch.backups && ch.backups.length) || 0), ui: (window.TVPLAT && TVPLAT.ui) || 'lg' };
       var x = new XMLHttpRequest();
       x.open('POST', Api.url('/v1/diag?src=tiempos&v=' + encodeURIComponent('lg-' + Settings.version)), true);
       x.setRequestHeader('Content-Type', 'application/json');
       x.timeout = 8000;
-      x.send(JSON.stringify({ events: [ev], device: 'LG webOS · ' + String(navigator.userAgent || '').slice(0, 60) }));
+      x.send(JSON.stringify({ events: [ev], device: ((window.TVPLAT && TVPLAT.name) || 'LG webOS') + ' · ' + String(navigator.userAgent || '').slice(0, 60) }));
     } catch (e) {}
   }
   function showDown(ch, offline) {
@@ -578,9 +578,9 @@
   }
   // Teclas del control: Play 415, Pausa 19, Play/Pausa 463 (y espacio en el PC), Retroceder 412, Adelantar 417
   function mediaKey(k) {
-    if (k === 415 || k === 19 || k === 463 || k === 32) {
+    if (k === 415 || k === 19 || k === 463 || k === 10252 || k === 32) {
       var st = LivePlayer.state(); if (!st) return true;
-      if (k === 463 || k === 32 || (k === 19 && !st.paused) || (k === 415 && st.paused)) LivePlayer.pauseToggle();
+      if (k === 463 || k === 10252 || k === 32 || (k === 19 && !st.paused) || (k === 415 && st.paused)) LivePlayer.pauseToggle();
       tsOpen(true); return true;
     }
     if (k === 412) { if (LivePlayer.state()) { LivePlayer.back(); tsOpen(false); } return true; }
@@ -620,7 +620,7 @@
     var guideKey = k === K.GUIDE || k === K.RED || k === 71 /* G */;
 
     if (mode === 'full' && ts.shown && tsKey(k, back)) { e.preventDefault(); return; }
-    if (mode !== 'guide' && [415, 19, 463, 412, 417].indexOf(k) >= 0) { closeOverlay(); if (mediaKey(k)) { e.preventDefault(); return; } }
+    if (mode !== 'guide' && [415, 19, 463, 10252, 412, 417].indexOf(k) >= 0) { closeOverlay(); if (mediaKey(k)) { e.preventDefault(); return; } }
     if (mode === 'full' && k === 32 && mediaKey(k)) { e.preventDefault(); return; }
 
     if (mode === 'guide') {
@@ -696,6 +696,7 @@
   function closeApp() {
     LivePlayer.stop();
     try { if (window.webOS && webOS.platformBack) { webOS.platformBack(); return; } } catch (e) {}
+    if (window.TVPLAT && TVPLAT.exit) { TVPLAT.exit(); return; } // Samsung
     window.close();
   }
 

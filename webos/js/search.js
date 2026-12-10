@@ -37,7 +37,7 @@ var Search = (function () {
       return { el: el, fn: fn };
     }
     var top = [key('Espacio', 3, function () { type(' '); }, { sp: 17 }), key('Borrar', 2, backspace, { icon: 'back' }),
-      key('Voz', 2, function () { App.toast('Usa el botón del micrófono del control de LG', 3000); }, { icon: 'mic' })];
+      key('Voz', 2, function () { App.toast('Usa el botón del micrófono del control de la TV', 3000); }, { icon: 'mic' })];
     var rowsK = [top];
     (numbers ? NUMBERS : LETTERS).forEach(function (line, r, all) {
       var row = line.split('').map(function (ch) { return key(ch.toUpperCase(), 1, function () { type(ch); }); });

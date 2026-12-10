@@ -30,6 +30,13 @@ var Local = (function () {
         bridge.call('luna://tv.chile.service/start', JSON.stringify({ subscribe: true }));
       } catch (e) {}
     }
+    // Samsung (tizen/tizen.js): se enciende el servicio y se espera a que conteste (hasta ~6 s)
+    if (window.TVPLAT && TVPLAT.startService) {
+      TVPLAT.startService(function () {});
+      var tries = 0;
+      (function again() { ping(47811, function (ok) { if (ok) settle('http://127.0.0.1:47811'); else if (++tries < 12) setTimeout(again, 500); else settle(null); }); })();
+      return;
+    }
     // Por si ya está escuchando (o fuera de la TV, donde no hay bus de webOS: se decide con el ping)
     ping(47811, function (ok) { if (ok) settle('http://127.0.0.1:47811'); else if (!bridge) settle(null); });
     setTimeout(function () { settle(base); }, 3000);

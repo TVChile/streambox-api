@@ -895,8 +895,8 @@ if (Service) {
     // Si va bien, webOS cierra la app y este servicio a mitad de la instalación: la pantalla queda en «Actualizando…».
   });
 } else {
-  // Fuera de la TV (pruebas en el PC): node service.js
-  listen(function (pt) { console.log('Servicio de TV Chile en http://127.0.0.1:' + pt); });
+  // Fuera de LG: pruebas en el PC (node service.js) o Samsung (tizen/servicio.js lo carga)
+  if (require.main === module) listen(function (pt) { console.log('Servicio de TV Chile en http://127.0.0.1:' + pt); });
 }
 
-module.exports = { startFirst: startFirst, parseMedia: parseMedia, extended: extended, onlyLatino: onlyLatino, bestOnly: bestOnly, rewrite: rewrite };
+module.exports = { listen: listen, startFirst: startFirst, parseMedia: parseMedia, extended: extended, onlyLatino: onlyLatino, bestOnly: bestOnly, rewrite: rewrite };

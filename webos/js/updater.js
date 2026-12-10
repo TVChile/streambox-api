@@ -37,12 +37,14 @@ var Updater = (function () {
       x.setRequestHeader('Content-Type', 'application/json');
       x.timeout = 8000;
       x.send(JSON.stringify({ events: [{ k: 'actualizar', t: Date.now(), ui: 'lg', red: 'lg', paso: paso, nueva: v || '',
-        error: String(err || '').slice(0, 600) }], device: 'LG webOS · ' + String(navigator.userAgent || '').slice(0, 80) }));
+        error: String(err || '').slice(0, 600) }], device: ((window.TVPLAT && TVPLAT.name) || 'LG webOS') + ' · ' + String(navigator.userAgent || '').slice(0, 80) }));
     } catch (e) {}
   }
 
   // Revisa y, si hay versión nueva, la baja. manual: desde Configuración (avisa todo y pregunta aunque haya dicho «Más tarde»)
   function check(manual) {
+    // Samsung: la versión nueva se instala desde el computador (la TV no deja que una app se instale a sí misma)
+    if (window.TVPLAT && TVPLAT.tizen) { if (manual) App.toast('En Samsung, la versión nueva se instala desde el computador (tvchile.pages.dev/samsung).', 6000); return; }
     if (busy) { if (manual) App.toast('Ya se está revisando…', 2500); return; }
     if (!manual && Date.now() - num('updCheckAt') < CHECK_MS) return;
     busy = true; put('updCheckAt', Date.now());

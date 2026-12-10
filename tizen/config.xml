@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- App para televisores Samsung (Tizen). La arma scripts/build-wgt.mjs con el código de webos/ (la app de LG).
+     @VERSION@ lo pone el script (la misma versión que la app de LG). -->
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets" id="http://tvchile.pages.dev/samsung" version="@VERSION@" viewmodes="maximized">
+  <tizen:application id="TvChileApp.TVChile" package="TvChileApp" required_version="2.3"/>
+  <content src="index.html"/>
+  <icon src="img/largeIcon.png"/>
+  <name>TV Chile</name>
+  <feature name="http://tizen.org/feature/screen.size.all"/>
+  <access origin="*" subdomains="true"/>
+  <tizen:privilege name="http://tizen.org/privilege/internet"/>
+  <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+  <tizen:privilege name="http://tizen.org/privilege/application.launch"/>
+  <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+  <tizen:service id="TvChileApp.Servicio" auto-restart="false" on-boot="false">
+    <tizen:content src="service/servicio.js"/>
+    <tizen:name>TV Chile servicio</tizen:name>
+    <tizen:icon src="img/icon.png"/>
+    <tizen:description>Intermediario local de TV Chile (cabeceras, retroceder y precarga)</tizen:description>
+    <tizen:category name="http://tizen.org/category/service"/>
+  </tizen:service>
+  <tizen:profile name="tv-samsung"/>
+</widget>

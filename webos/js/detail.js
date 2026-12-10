@@ -178,6 +178,7 @@ var Detail = (function () {
   // Tráiler: la app de YouTube de la TV (como abrir el enlace en Android)
   function trailer() {
     var m = /(?:v=|youtu\.be\/|embed\/)([\w-]{6,})/.exec(d.trailer || '');
+    if (m && window.TVPLAT && TVPLAT.youtube) { TVPLAT.youtube(m[1], function () { App.toast('No hay una app para ver el tráiler.', 3000); }); return; } // Samsung
     if (typeof PalmServiceBridge === 'undefined' || !m) { App.toast('No hay una app para ver el tráiler.', 3000); return; }
     try {
       var b = new PalmServiceBridge();

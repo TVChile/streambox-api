@@ -12,7 +12,8 @@
     "deploy:web": "node scripts/deploy-web.mjs",
     "epg:build": "node epg/build.js",
     "build:ipk": "node scripts/build-ipk.mjs",
-    "build:apk": "node scripts/logos-apk.mjs && cd android && ./gradlew :app:assembleRelease -q -x lintVitalAnalyzeRelease -x lintVitalRelease && cp app/build/outputs/apk/release/app-release.apk ../public/app/apk/app.apk && cd .. && node scripts/apk-version.mjs"
+    "build:apk": "node scripts/logos-apk.mjs && cd android && ./gradlew :app:assembleRelease -q -x lintVitalAnalyzeRelease -x lintVitalRelease && cp app/build/outputs/apk/release/app-release.apk ../public/app/apk/app.apk && cd .. && node scripts/apk-version.mjs",
+    "build:wgt": "node scripts/build-wgt.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.151.1"

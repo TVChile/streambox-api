@@ -128,10 +128,10 @@ var Settings = (function () {
         value: function () { return 'Buscar ahora ›'; }, action: checkUpdate }),
       // Solo en la LG: la app instalada en modo desarrollador se borra si se acaba su sesión. Se renueva sola y en
       // silencio 1 vez al día (devmode.js); aquí se ve cuánto queda y se puede renovar a mano, también en silencio.
-      opt('Modo desarrollador', 'La TV mantiene la app instalada mientras dure el modo desarrollador. Se renueva sola cada día sin mostrar nada; OK lo renueva ahora.', {
+      (window.TVPLAT && TVPLAT.tizen) ? null : opt('Modo desarrollador', 'La TV mantiene la app instalada mientras dure el modo desarrollador. Se renueva sola cada día sin mostrar nada; OK lo renueva ahora.', {
         value: function () { var t = window.DevMode ? DevMode.remainText() : ''; return (t ? t + '  ·  ' : '') + 'Renovar ›'; },
         action: renewDev })
-    ] });
+    ].filter(Boolean) });
     return cats;
   }
 

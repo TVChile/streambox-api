@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>App para TV Samsung</title>
+<style>
+  body { margin: 0; background: #000; color: #fff; font: 17px/1.5 system-ui, sans-serif; }
+  main { max-width: 720px; margin: 0 auto; padding: 32px 20px; }
+  h1 { font-size: 28px; margin: 0 0 8px; } h2 { font-size: 20px; margin: 28px 0 8px; }
+  a.btn { display: inline-block; background: #1e88e5; color: #fff; text-decoration: none; padding: 14px 24px; border-radius: 999px; font-weight: 700; margin: 12px 0; }
+  p, li { color: #C8C8CC; } code { background: #15181c; padding: 2px 6px; border-radius: 6px; color: #fff; }
+  .muted { color: #A8A8AE; font-size: 15px; }
+</style>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js"></script>
+</head>
+<body>
+<main>
+  <h1>App para TV Samsung (Tizen)</h1>
+  <p class="lead">La misma app de la TV LG (En vivo, Catálogo, Búsqueda, películas y series, Configuración), con el mismo diseño.</p>
+  <section class="card">
+  <a class="btn" href="tvchile.wgt" download>Bajar la app (.wgt)</a>
+  <p class="muted" id="ver"></p>
+  <p class="muted">Todavía sin probar en una Samsung de verdad.</p>
+  </section>
+
+  <section class="card">
+  <h2>Cómo instalarla</h2>
+  <p>Samsung no deja instalar archivos sueltos desde la TV: se instala una vez desde un computador (Windows, Mac o Linux) conectado a la misma red. Cada TV necesita un certificado propio de Samsung (gratis).</p>
+  <ol>
+    <li><b>En la TV, modo desarrollador:</b> abre «Apps», marca <code>1 2 3 4 5</code> con el control, activa «Developer mode», escribe la dirección IP del computador y apaga y prende la TV. Anota la IP de la TV (Configuración → General → Red → Estado de la red).</li>
+    <li><b>En el computador:</b> instala <b>Tizen Studio</b> (developer.tizen.org) y, en su «Package Manager», la extensión <b>Samsung Certificate Extension</b> (pestaña «Extension SDK»).</li>
+    <li><b>Conectar la TV:</b> abre «Device Manager», agrega la TV con su IP y conéctala.</li>
+    <li><b>Certificado:</b> abre «Certificate Manager», crea un perfil de tipo <b>Samsung</b> para <b>TV</b>, entra con una cuenta de Samsung (gratis) y elige la TV conectada (así queda ligado a esa TV). Ponle de nombre <code>tvchile</code>.</li>
+    <li><b>Firmar e instalar</b> (en una terminal, en la carpeta donde bajaste <code>tvchile.wgt</code>; el programa <code>tizen</code> está en <code>tizen-studio/tools/ide/bin</code>):<br>
+      <code>tizen package -t wgt -s tvchile -- tvchile.wgt</code><br>
+      <code>tizen install -n tvchile.wgt -t &lt;nombre de la TV en Device Manager&gt;</code></li>
+  </ol>
+  <p>Queda en «Apps» de la TV como <b>TV Chile</b>. Para otra TV hay que agregarla al certificado (paso 4) y volver a firmar.</p>
+  <h2>Actualizar</h2>
+  <p>Cuando haya una versión nueva, se baja de nuevo esta página y se repite el paso 5 (la TV la reemplaza y guarda lo de la app).</p>
+  </section>
+</main>
+<script>
+fetch('version.json', { cache: 'no-store' }).then(r => r.json()).then(v => {
+  document.getElementById('ver').textContent = 'Versión ' + v.version + ' · ' + (v.size / 1048576).toFixed(1) + ' MB';
+}).catch(() => {});
+</script>
+</body>
+</html>

@@ -17,7 +17,7 @@
     ["/epg/", "Guía", "epg", ["/epg"]],
     ["/mifuente/", "Mi fuente", "mine", ["/mifuente", "/telegram"]],
     ["/trivia/", "Trivia", "trivia", ["/trivia"]],
-    ["/apk/", "Apps", "apps", ["/apk", "/lg", "/subir", "/extension"]],
+    ["/apk/", "Apps", "apps", ["/apk", "/lg", "/samsung", "/subir", "/extension"]],
   ];
   const svg = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[k]}</svg>`;
   const here = location.pathname.replace(/\/index\.html$/, "").replace(/\/$/, "") || "/";
@@ -31,7 +31,7 @@
     d.body.prepend(top);
 
     // En «Apps»: pestañas para pasar entre las descargas.
-    const APPS = [["/apk/", "Android"], ["/lg/", "TV LG"], ["/subir/", "Subir a Telegram"], ["/extension/", "Extensión"]];
+    const APPS = [["/apk/", "Android"], ["/lg/", "TV LG"], ["/samsung/", "TV Samsung"], ["/subir/", "Subir a Telegram"], ["/extension/", "Extensión"]];
     const h1a = d.querySelector("main h1");
     if (h1a && APPS.some(([h]) => here === h.slice(0, -1))) {
       const t = d.createElement("div");
