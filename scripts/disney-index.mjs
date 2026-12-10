@@ -164,8 +164,18 @@ async function resolveNames(api, list) {
 export async function buildDisneyIndex(outDir, keepDir = '.disney-copias') {
   mkdirSync(keepDir, { recursive: true });
   const stateFile = join(keepDir, 'state.json');
-  const src = existsSync(stateFile) ? stateFile : existsSync(SEED) ? SEED : null;
-  const state = src ? JSON.parse(readFileSync(src, 'utf8')) : { items: {} };
+  // Lo guardado entre vueltas y lo del repositorio se juntan (gana lo leído más nuevo): así un recorrido hecho desde la
+  // sesión y subido al repositorio llega a GitHub aunque su caché sea anterior
+  const load = (f) => { try { return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null; } catch { return null; } };
+  const kept = load(stateFile); const seed = load(SEED);
+  const state = kept || seed || { items: {} };
+  if (kept && seed) {
+    for (const k of ['items', 'sm']) {
+      state[k] ||= {};
+      for (const [id, it] of Object.entries(seed[k] || {})) if (!state[k][id] || (it.t || 0) > (state[k][id].t || 0)) state[k][id] = it;
+    }
+    if ((seed.smAt || 0) > (state.smAt || 0)) { state.smAt = seed.smAt; state.smList = seed.smList; }
+  }
   const save = () => writeFileSync(stateFile, JSON.stringify(state));
   let map = null;
   try { map = await wikidataMap(); state.map = map; } catch (err) { console.warn('[disney]', err.message, '(se usa la lista anterior)'); map = state.map || {}; }
