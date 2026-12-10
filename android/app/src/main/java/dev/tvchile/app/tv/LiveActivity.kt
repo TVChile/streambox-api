@@ -489,6 +489,7 @@ class LiveActivity : FragmentActivity() {
     /** Cuándo llegó lo último de la red a este reproductor (respuesta o bytes): vigilante de arranque (08-12). */
     private class Rx {
         @Volatile var at = 0L
+        @Volatile var any = 0L // cuándo respondió algo (lista o video): 0 = el servidor todavía no contesta nada
         val media: MutableSet<androidx.media3.datasource.DataSource> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
         companion object {
             /** ¿Es una lista (m3u8/mpd) y no video? Por la dirección o por el tipo que dijo el servidor. */
@@ -810,7 +811,8 @@ class LiveActivity : FragmentActivity() {
         val tl = object : androidx.media3.datasource.TransferListener {
             override fun onTransferInitializing(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean) = red.onTransferInitializing(s, d, n)
             override fun onTransferStart(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean) {
-                if (!Rx.isList(s, d)) { rx.media.add(s); rx.at = SystemClock.elapsedRealtime() }
+                rx.any = SystemClock.elapsedRealtime()
+                if (!Rx.isList(s, d)) { rx.media.add(s); rx.at = rx.any }
                 red.onTransferStart(s, d, n)
             }
             override fun onBytesTransferred(s: androidx.media3.datasource.DataSource, d: androidx.media3.datasource.DataSpec, n: Boolean, b: Int) {
@@ -825,7 +827,12 @@ class LiveActivity : FragmentActivity() {
         // 20 s) y el reintento va por una conexión nueva
         val http = OkDataSource.Factory().setTransferListener(tl).setLive()
             .setUserAgent(UA).setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
+            // 10-12 (el usuario: «en la TV de Entel los canales pasan a negro y quedan ahí; a veces vuelve un poco y pasa a
+            // negro de nuevo»; reportes «vivo-pegado» del SDMC: en canales de GTD y de mdstrm el video dejó de llegar más de
+            // 12 s y lo guardado se acabó): ya visto el canal, un pedido que pasa 8 s sin recibir NADA se deja y se repite
+            // por una conexión nueva (antes se esperaba 20 s, más de lo que dura lo guardado en vivo). Lento pero llegando
+            // no cuenta: el tiempo es entre bytes
+            .setConnectTimeoutMs(15000).setReadTimeoutMs(8000)
             .setQuickReadMs(5000) { policy.startup }
         // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
         // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26).
@@ -1511,6 +1518,7 @@ class LiveActivity : FragmentActivity() {
         if (!startWatchOn) { startWatchOn = true; ui.postDelayed(startWatch, 1000) }
     }
     private var startWatchOn = false
+    private val START_DEAF_MS = 4_000L // sin NINGUNA respuesta del servidor en este tiempo: pedido trabado (10-12)
     private val START_RESCUE_MS = 7_000L // sin imagen en este tiempo (y sin estar sonando): se rescata como «salir y volver»
     private var armAt = 0L
     private var lastRescueAt = 0L
@@ -1518,7 +1526,7 @@ class LiveActivity : FragmentActivity() {
     private val startWatch: Runnable = object : Runnable { override fun run() {
         startWatchOn = false
         val m = main ?: return
-        if (isFinishing || isDestroyed || m.framed || armAt <= 0 || armedFirst <= 0) return // ya partió (o no hay arranque que vigilar)
+        if (isFinishing || isDestroyed || m.framed || everReady || armAt <= 0 || armedFirst <= 0) return // ya partió (o no hay arranque que vigilar)
         val now = SystemClock.elapsedRealtime()
         val since = now - maxOf(armedFirst, lastRescueAt) // desde que se abrió el enlace o desde el último rescate
         if (since > 40_000) return
@@ -1530,16 +1538,22 @@ class LiveActivity : FragmentActivity() {
         if (playingNow && !m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO) && !m.p.currentTracks.isEmpty) { soundSince = 0L; return }
         val soundNoPic = playingNow && m.p.currentTracks.containsType(C.TRACK_TYPE_VIDEO)
         if (soundNoPic) { if (soundSince == 0L) soundSince = now } else soundSince = 0L
-        if (since < START_RESCUE_MS) return
+        // 10-12 (el usuario: «una TV box se demora mucho en abrir los canales; marcó el Chavo del 8 como caído, salí,
+        // volví y cargó»; reporte del M96Plus: en 7 s el servidor no había contestado NADA, ni el comienzo de la
+        // respuesta, y tras el rescate partió en ~4 s): si en 4 s no respondió absolutamente nada (ni una lista), el
+        // pedido está trabado y se rescata ya, sin esperar los 7 s. Un canal lento que sí contesta no cambia
+        val base = maxOf(armedFirst, lastRescueAt)
+        val deaf = since >= START_DEAF_MS && m.rx.any <= base - 500 && m.policy.lastErrorAt <= base && m.p.playerError == null
+        if (since < START_RESCUE_MS && !deaf) return
         // Por qué se rescata (cualquiera de las tres, 7 s después de abrir el enlace o del último rescate):
         //  - no llega NADA de video desde hace 4 s (o nunca llegó): un pedido trabado;
         //  - suena con pista de video pero sin ninguna imagen en 7 s;
         //  - en 9 s desde que se abrió no mostró ninguna imagen (aunque salte entre «listo» y «cargando» o llegue a gotas)
-        val noData = m.rx.at <= maxOf(armedFirst, lastRescueAt) - 500 || now - m.rx.at >= 4_000
+        val noData = deaf || m.rx.at <= base - 500 || now - m.rx.at >= 4_000
         val firm = since >= START_FIRM_MS // 9 s sin ninguna imagen (llegue o no algo a gotas): se rescata igual
         val noPic = firm || (soundSince > 0 && now - soundSince >= START_RESCUE_MS)
         if (!noData && !noPic) return
-        if (startReconnects >= START_MAX_RECONNECTS) return
+        if (startReconnects >= (if (deaf) START_MAX_RECONNECTS + 1 else START_MAX_RECONNECTS)) return
         val quiet = noData
         val src = m.src ?: return
         if (noPic && Tunnel.active(m.p)) Tunnel.failed(this@LiveActivity, src.url)
@@ -1548,7 +1562,7 @@ class LiveActivity : FragmentActivity() {
         lastRescueAt = now
         LiveMonitor.bump("reconecto")
         // Reporte: en qué estado estaba (para encontrar la causa real)
-        playing?.let { reportStart(it, m, if (quiet) "rescate: sin video (${since} ms abierto)" else if (firm) "rescate: sin imagen en ${since} ms" else "rescate: suena sin imagen") }
+        playing?.let { reportStart(it, m, if (deaf) "rescate: sin respuesta (${since} ms abierto)" else if (quiet) "rescate: sin video (${since} ms abierto)" else if (firm) "rescate: sin imagen en ${since} ms" else "rescate: suena sin imagen") }
         ui.removeCallbacks(this); startWatchOn = false
         // Lo que solo tiene la TV (el celular no) se suelta: el canal anterior estacionado, la reserva y la precarga
         // liviana; el canal que parte queda solo con la red y el equipo (08-12: «en celular no pasa»)

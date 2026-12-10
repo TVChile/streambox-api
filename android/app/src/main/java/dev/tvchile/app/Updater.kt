@@ -352,7 +352,10 @@ object Updater {
                 .button("Ahora no")
                 .button("Optimizar") {
                     asker = java.lang.ref.WeakReference(a)
-                    prefs.edit().putLong("relaunchAt", System.currentTimeMillis()).apply()
+                    // 10-12 (el usuario: «al andar por la app me cambió solo de tv a celular»): se anota qué interfaz estaba
+                    // abierta para volver a ella (sin elegir dispositivo, el lanzador normal es el del celular)
+                    prefs.edit().putLong("relaunchAt", System.currentTimeMillis())
+                        .putBoolean("relaunchTv", a.javaClass.name.startsWith("dev.tvchile.app.tv.")).apply()
                     Thread({ commit(apk, withProfile = true, self = true) }, "optimizar").start()
                 }
                 .show()
@@ -401,7 +404,13 @@ class OptimizeReceiver : BroadcastReceiver() {
         val p = ctx.getSharedPreferences("optimize", Context.MODE_PRIVATE)
         val at = p.getLong("relaunchAt", 0)
         if (at == 0L || System.currentTimeMillis() - at > 5 * 60_000) return
-        p.edit().remove("relaunchAt").apply()
-        runCatching { ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        val tv = p.getBoolean("relaunchTv", false)
+        p.edit().remove("relaunchAt").remove("relaunchTv").apply()
+        // Se vuelve a la MISMA interfaz que estaba abierta: getLaunchIntentForPackage da la del celular (MainActivity) y,
+        // en una TV box sin dispositivo elegido, la app quedaba en la interfaz del celular
+        val launch = if (tv) Intent(ctx, dev.tvchile.app.tv.TvActivity::class.java).setAction(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+            else ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+        runCatching { launch?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
     }
 }

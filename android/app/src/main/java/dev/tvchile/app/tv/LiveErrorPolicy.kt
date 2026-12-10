@@ -21,8 +21,11 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 class LiveErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     @Volatile var failFast = false
     @Volatile var startup = false
+    /** Cuándo hubo el último error de carga (10-12: el rescate «sin respuesta» solo vale si el pedido está colgado, sin errores). */
+    @Volatile var lastErrorAt = 0L
 
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        lastErrorAt = android.os.SystemClock.elapsedRealtime()
         val e = info.exception
         if (failFast && e is HttpDataSource.InvalidResponseCodeException && e.responseCode in setOf(401, 403, 410)) return C.TIME_UNSET
         if (startup && definitive(e)) {
