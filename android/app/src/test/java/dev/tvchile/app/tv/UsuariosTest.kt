@@ -679,9 +679,13 @@ class UsuariosTest {
         val s2 = abrir(SearchActivity::class.java, seg = 3); val s = s2.get()
         val q = s.findViewById<android.widget.EditText>(R.id.query)
         // Con el teclado de la pantalla: derecha 2 y OK (una letra), muchas veces en ráfaga
-        repeat(6) { repeat(2) { k -> tecla(s, KeyEvent.KEYCODE_DPAD_RIGHT, rep = k, dibujar = false) }; tecla(s, KeyEvent.KEYCODE_DPAD_CENTER, dibujar = false) }
+        repeat(6) {
+            // De la A a la G (7 columnas), una a la derecha y OK: sin salir del teclado (derecha en la G va a la derecha)
+            if (it > 0) tecla(s, KeyEvent.KEYCODE_DPAD_RIGHT, dibujar = false)
+            tecla(s, KeyEvent.KEYCODE_DPAD_CENTER, dibujar = false)
+        }
         esperar(1500)
-        if (q.text.length != 6) fallas.add("[$quien] 6 letras con el teclado de la pantalla en ráfaga dejaron «${q.text}» (${q.text.length} letras)")
+        if (q.text.toString() != "abcdef") fallas.add("[$quien] 6 letras (A a F) con el teclado de la pantalla en ráfaga dejaron «${q.text}» (${q.text.length} letras)")
         revisarFoco(s, "búsqueda tras escribir en ráfaga")
         repeat(10) { k -> tecla(s, KeyEvent.KEYCODE_DPAD_DOWN, rep = k, soltar = false, dibujar = false) }; esperar(600)
         repeat(20) { k -> tecla(s, KeyEvent.KEYCODE_DPAD_RIGHT, rep = k, soltar = false, dibujar = false) }; esperar(1500)
@@ -698,7 +702,7 @@ class UsuariosTest {
         tecla(a, KeyEvent.KEYCODE_DPAD_CENTER, pausa = 1500)
         val ks = intArrayOf(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
             KeyEvent.KEYCODE_TV, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_INFO)
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_INFO) // sin Atrás: dos seguidos = salir (es así)
         repeat(200) { i ->
             tecla(a, ks[rnd.nextInt(ks.size)], rep = if (rnd.nextInt(4) == 0) rnd.nextInt(10) else 0)
             if (rnd.nextInt(3) == 0) esperar(rnd.nextInt(120).toLong())

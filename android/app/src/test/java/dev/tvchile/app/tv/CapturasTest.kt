@@ -805,7 +805,7 @@ class CapturasTest {
         val a = abrir(LiveActivity::class.java, seg = 3)
         val all = LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.get(a) as List<*>
         val ch = (all.firstOrNull() as? Api.Channel) ?: Api.Channel(1, "Mega", "Nacionales", "https://example.com/1.m3u8", null)
-        LiveActivity::class.java.getDeclaredMethod("showDown", Api.Channel::class.java).apply { isAccessible = true }.invoke(a, ch)
+        LiveActivity::class.java.getDeclaredMethod("showDown", Api.Channel::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, ch, false)
         // Imágenes de ejemplo (en la app salen del equipo): fondo del programa y logo blanco
         System.getProperty("capturas")?.let { "$it/fondo.jpg" }?.let { f -> android.graphics.BitmapFactory.decodeFile(f)?.let { b ->
             val dark = LiveActivity::class.java.getDeclaredMethod("blurDark", android.graphics.Bitmap::class.java).apply { isAccessible = true }.invoke(a, b.copy(android.graphics.Bitmap.Config.ARGB_8888, true)) as android.graphics.Bitmap
