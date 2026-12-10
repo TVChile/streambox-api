@@ -36,15 +36,15 @@ var Updater = (function () {
       x.open('POST', Api.url('/v1/diag?src=tiempos&v=' + encodeURIComponent('lg-' + Settings.version)), true);
       x.setRequestHeader('Content-Type', 'application/json');
       x.timeout = 8000;
-      x.send(JSON.stringify({ events: [{ k: 'actualizar', t: Date.now(), ui: 'lg', red: 'lg', paso: paso, nueva: v || '',
+      x.send(JSON.stringify({ events: [{ k: 'actualizar', t: Date.now(), ui: (window.TVPLAT && TVPLAT.ui) || 'lg', red: (window.TVPLAT && TVPLAT.ui) || 'lg', paso: paso, nueva: v || '',
         error: String(err || '').slice(0, 600) }], device: ((window.TVPLAT && TVPLAT.name) || 'LG webOS') + ' · ' + String(navigator.userAgent || '').slice(0, 80) }));
     } catch (e) {}
   }
 
   // Revisa y, si hay versión nueva, la baja. manual: desde Configuración (avisa todo y pregunta aunque haya dicho «Más tarde»)
   function check(manual) {
-    // Samsung: la versión nueva se instala desde el computador (la TV no deja que una app se instale a sí misma)
-    if (window.TVPLAT && TVPLAT.tizen) { if (manual) App.toast('En Samsung, la versión nueva se instala desde el computador (tvchile.pages.dev/samsung).', 6000); return; }
+    // Samsung (10-12): se baja el código nuevo de la app y se usa al reiniciarla (tizen/boot.js); solo desde Configuración
+    if (window.TVPLAT && TVPLAT.tizen) { if (manual) checkSamsung(); return; }
     if (busy) { if (manual) App.toast('Ya se está revisando…', 2500); return; }
     if (!manual && Date.now() - num('updCheckAt') < CHECK_MS) return;
     busy = true; put('updCheckAt', Date.now());
@@ -61,6 +61,35 @@ var Updater = (function () {
         if (manual || num('updLaterAt') + LATER_MS < Date.now() || localStorage.getItem('updLaterV') !== v.version) offer();
       });
     }).catch(function () { busy = false; if (manual) App.toast('No se pudo revisar. Prueba de nuevo en un rato.', 3500); });
+  }
+
+  // Samsung: la TV no deja instalar un .wgt nuevo desde la app, pero sí cambiar el código de la app (boot.js lo guarda
+  // y lo usa al reiniciar). Si la versión nueva cambió también librerías o el servicio (`pkg`), hay que reinstalar.
+  // Consumo: 1 pedido chico a Pages (version.json) y, si hay versión nueva, code.json (~450 KB, ~120 KB comprimido).
+  var SAMSUNG = 'https://tvchile.pages.dev/samsung/';
+  function checkSamsung() {
+    if (busy) { App.toast('Ya se está revisando…', 2500); return; }
+    if (!window.TVBOOT) { App.toast('Esta versión se actualiza reinstalándola desde el celular (tvchile.pages.dev/samsung).', 6000); return; }
+    busy = true; App.toast('Buscando actualizaciones…', 4000);
+    Api.get(SAMSUNG + 'version.json?t=' + Date.now(), 10000).then(function (t) {
+      var v = JSON.parse(t);
+      if (!v.version || !TVBOOT.newer(v.version, Settings.version)) { busy = false; App.toast('Ya tienes la última versión', 3500); return; }
+      if (v.pkg && v.pkg !== TVBOOT.pkg) {
+        busy = false;
+        App.toast('La versión ' + v.version + ' hay que instalarla desde el celular con TV Installer (tvchile.pages.dev/samsung).', 8000);
+        return;
+      }
+      App.toast('Bajando la versión ' + v.version + '…', 6000);
+      return Api.get(SAMSUNG + 'code.json?v=' + encodeURIComponent(v.version), 60000).then(function (t2) {
+        var c = JSON.parse(t2);
+        if (c.version !== v.version || c.pkg !== TVBOOT.pkg || !c.scripts || !c.body) throw new Error('código incompleto');
+        TVBOOT.save(c);
+        busy = false; ready = { version: c.version, samsung: true }; show();
+      });
+    }).catch(function (e) {
+      busy = false; report('samsung', e && e.message, '');
+      App.toast('No se pudo actualizar. Prueba de nuevo en un rato.', 4000);
+    });
   }
 
   // El cuadro: nunca sobre una película o serie
@@ -84,7 +113,8 @@ var Updater = (function () {
   }
   function paint() {
     var t, p, btns;
-    if (state === 'ask') { t = 'Hay una versión nueva'; p = 'Mejora la app. Tarda menos de un minuto.<br>Aprieta <b>OK</b> para actualizar.'; btns = ['Actualizar ahora', 'Más tarde']; }
+    if (state === 'ask' && ready && ready.samsung) { t = 'Versión ' + ready.version + ' lista'; p = 'Se usa al reiniciar la app.<br>Aprieta <b>OK</b> para reiniciarla ahora.'; btns = ['Reiniciar ahora', 'Más tarde']; }
+    else if (state === 'ask') { t = 'Hay una versión nueva'; p = 'Mejora la app. Tarda menos de un minuto.<br>Aprieta <b>OK</b> para actualizar.'; btns = ['Actualizar ahora', 'Más tarde']; }
     else if (state === 'work') { t = 'Actualizando…'; p = 'No apagues la TV.<br>La app se cerrará sola cuando termine.<br>Después, ábrela de nuevo.'; btns = []; }
     else { t = 'No se pudo actualizar'; p = 'No pasa nada: la app sigue funcionando.<br>Se volverá a intentar más tarde.'; btns = ['Cerrar']; }
     box.innerHTML = '<div class="updCard"><div class="updTitle">' + t + '</div><div class="updText">' + p + '</div><div class="updBtns">' +
@@ -98,6 +128,7 @@ var Updater = (function () {
       if (state === 'ask') { put('updLaterAt', Date.now()); put('updLaterV', ready && ready.version); }
       hide(); return;
     }
+    if (ready && ready.samsung) { TVBOOT.reload(); return; }
     state = 'work'; paint();
     luna('luna://tv.chile.service/updInstall', { size: ready.size, sha256: ready.sha256 }, function (r) {
       if (r.returnValue) return; // webOS cierra la app al terminar
