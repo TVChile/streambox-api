@@ -75,8 +75,19 @@ object Cfg {
         return emptyList()
     }
 
+    private val VA = Regex("(?i)\\bva-(movie|tv|anime|novel|wwe)-\\d+\\b")
+
+    /** Código de videoapi.la (va-movie-1824935): su ficha en la API (1 petición) */
+    private fun byVa(id: String): List<Title> {
+        val type = if (id.startsWith("va-movie-") || id.startsWith("va-wwe-")) "movie" else "series"
+        val o = runCatching { JSONObject(get(withKey(if (type == "movie") "/v1/movies/$id" else "/v1/series/$id"))) }.getOrNull() ?: return emptyList()
+        val name = o.optString("title").ifEmpty { return emptyList() }
+        return listOf(Title(type, id, name, o.optInt("year").takeIf { it > 0 }, o.optString("poster").ifEmpty { null }))
+    }
+
     fun search(q: String): List<Title> {
         IMDB.find(q)?.let { return byImdb(it.value.lowercase()) }
+        VA.find(q)?.let { return byVa(it.value.lowercase()) }
         val j = JSONObject(get(withKey("/v1/search", "q=${Uri.encode(q)}&limit=20")))
         val a = j.optJSONArray("results") ?: return emptyList()
         return (0 until a.length()).mapNotNull { i ->

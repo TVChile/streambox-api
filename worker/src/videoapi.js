@@ -235,6 +235,19 @@ async function searchKinds(c, text, types) {
   const whole = KIND_WORDS.filter((w) => kinds.includes(w.kind) && w.re.test(norm));
   const wholeP = whole.flatMap((w) => Array.from({ length: w.pages }, (_, i) => page(w.kind, i + 1, '')));
   const first = await Promise.all(kinds.map((kind) => page(kind, 1)));
+  // 10-12 (el usuario: «avengers endgame encore» no traía «Avengers Endgame: Encore»): su buscador calza el texto
+  // tal cual (los «:» lo rompen). Si con varias palabras no trae nada, se busca la palabra más larga y se dejan solo
+  // los que tienen todas. 1 página más por tipo, solo cuando vino vacío
+  const plain = (t) => String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ]+/g, ' ').trim();
+  const words = plain(text).split(' ').filter((w) => w.length > 1);
+  if (words.length > 1) {
+    const longest = [...words].sort((a, b) => b.length - a.length)[0];
+    await Promise.all(kinds.map(async (kind, i) => {
+      if (first[i]?.items?.length) return;
+      const r = await page(kind, 1, longest);
+      if (r?.items) first[i] = { ...r, pages: 1, items: r.items.filter((it) => { const n = ` ${plain(it.title)} `; return words.every((w) => n.includes(` ${w} `) || n.includes(` ${w}`)); }) };
+    }));
+  }
   let budget = SEARCH_MAX_PAGES - kinds.length - wholeP.length;
   const rest = [];
   kinds.forEach((kind, i) => {
