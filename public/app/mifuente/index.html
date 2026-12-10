@@ -477,7 +477,7 @@ function renderEditImgs() {
 }
 
 async function openEdit(r) {
-  eSel = r ? { type: ePick.data().type, id: r.id } : null;
+  eSel = r ? { type: ePick.data().type, id: r.id, fbTitle: r.title || eSel?.fbTitle || '', fbPoster: r.poster || eSel?.fbPoster || '' } : null;
   $('#eForm').hidden = true;
   say($('#eSaveMsg'), '');
   if (!eSel) return;

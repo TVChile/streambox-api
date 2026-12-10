@@ -193,7 +193,10 @@ export const editActions = {
   // Lo original (de la ficha en caché) y lo cambiado, para llenar el formulario. Casi siempre 0 subpeticiones
   async editGet(c, body) {
     const k = titleKey(body);
-    const found = await realType(c, k.type, k.id);
+    let found = await realType(c, k.type, k.id).catch(() => null);
+    // 10-12: un título de videoapi.la que TMDB borró no tiene ficha: se edita igual con el nombre y el póster
+    // que mostró el buscador de la página
+    if (!found && VA_EDIT_ID.test(k.id) && body.fbTitle) found = { type: k.type, d: { title: text(body.fbTitle, 200), poster: /^https:\/\//.test(body.fbPoster || '') ? String(body.fbPoster).slice(0, 600) : null } };
     if (!found) throw new Error('No encontré la ficha de ese título');
     const { type, d } = found;
     const id = k.id;

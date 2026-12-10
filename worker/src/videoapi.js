@@ -149,7 +149,14 @@ async function fetchKind(c, kind, { page = 1, search = '', limit = 24, timeoutMs
         const ids = await tmdbGet(c, `/${type === 'movie' ? 'movie' : 'tv'}/${i.tmdb}/external_ids`, {});
         const imdb = /^tt\d+$/.test(ids?.imdb_id || '') ? ids.imdb_id : null;
         // Con IMDb se junta con las demás fuentes; sin IMDb, id propio (ficha desde TMDB y videoapi.la)
-        if (!imdb) return { type, id: vaId(kind, i.tmdb), title: i.title, year: i.year || null, poster: poster(i.poster_url) };
+        if (!imdb) {
+          const item = { type, id: vaId(kind, i.tmdb), title: i.title, year: i.year || null, poster: poster(i.poster_url) };
+          // 10-12 (el usuario: «Avengers Endgame: Encore» daba «No encontré la ficha»): TMDB borró algunos títulos que
+          // videoapi.la sigue ofreciendo; sin TMDB (ids = null) no hay de dónde armar la ficha. Se guarda lo que trae
+          // videoapi.la (nombre, año, póster) para armarla. Solo esos títulos (raros): 1 lectura y 0–1 escritura
+          if (!ids) await rememberBasic(c, item).catch(() => {});
+          return item;
+        }
         // Anime, novelas y WWE no van por /e/movie/ ni /e/tv/: su ruta queda guardada para el play
         if (kind !== 'movie' && kind !== 'tv') await c.cache.set(mapKey(type, imdb), { tmdb: i.tmdb, kind }, TMDB_MAP_MS).catch(() => {});
         return { type, id: imdb, title: i.title, year: i.year || null, poster: poster(i.poster_url) };
@@ -239,6 +246,13 @@ async function searchKinds(c, text, types) {
 }
 
 // ---------- Fichas de los títulos sin IMDb (id "va-…") ----------
+const basicKey = (id) => `vabasic:${id}`;
+async function rememberBasic(c, item) {
+  const k = basicKey(item.id);
+  const cur = (await c.cache.get(k))?.value;
+  if (cur && cur.title === item.title && cur.poster === item.poster) return;
+  await c.cache.set(k, { title: item.title, year: item.year, poster: item.poster }, 3650 * 86400_000);
+}
 // Película/WWE: 1 consulta a TMDB (datos en latino + tráiler). Serie/novela/anime: 1 a TMDB + 1 a videoapi.la
 // (los episodios que tiene). Queda en la caché de fichas (META_TTL, 6 h) como las demás.
 const EPISODES_URL = 'https://videoapi.la/api/v1/public/catalog/episodes';
@@ -256,13 +270,15 @@ export async function videoapiDetails(c, type, id) {
           .catch(() => null)
       : null,
   ]);
-  if (!t && !eps) throw new Error('no encontrado'); // no se guarda en caché
+  // Sin TMDB (título borrado allá): lo que trae videoapi.la, si se guardó al verlo en su catálogo
+  const basic = t ? null : (await c.cache.get(basicKey(id)).catch(() => null))?.value;
+  if (!t && !eps && !basic) throw new Error('no encontrado'); // no se guarda en caché
   const details = {
     id,
     type,
-    title: t?.title || t?.name || eps?.title || '',
-    year: Number(String(t?.release_date || t?.first_air_date || '').slice(0, 4)) || null,
-    poster: img(t?.poster_path, 'w342') || eps?.poster_url || null,
+    title: t?.title || t?.name || eps?.title || basic?.title || '',
+    year: Number(String(t?.release_date || t?.first_air_date || '').slice(0, 4)) || basic?.year || null,
+    poster: img(t?.poster_path, 'w342') || eps?.poster_url || basic?.poster || null,
     backdrop: img(t?.backdrop_path, 'w1280'),
     logo: null,
     overview: t?.overview || null,
