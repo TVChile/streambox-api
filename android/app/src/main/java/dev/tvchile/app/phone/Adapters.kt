@@ -60,7 +60,7 @@ object NetFade : com.bumptech.glide.request.transition.TransitionFactory<android
         else com.bumptech.glide.request.transition.NoTransition.getFactory<android.graphics.drawable.Drawable>().build(dataSource, isFirstResource)
 }
 
-fun ImageView.loadFade(url0: String?, alt0: String? = null) {
+fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable>? = null) {
     // 29-11 (pedido del usuario): sin imagen propia (p. ej. un capítulo sin foto) se usa directo la de respaldo
     val url = url0?.takeIf { it.isNotBlank() } ?: alt0?.takeIf { it.isNotBlank() }
     val alt = alt0?.takeIf { it.isNotBlank() && it != url }
@@ -69,6 +69,7 @@ fun ImageView.loadFade(url0: String?, alt0: String? = null) {
     // 08-12: el fundido solo cuando la imagen llega por internet; desde el disco del equipo sale de una (antes también se
     // fundía, y los pósters ya guardados parecían cargar lento)
     if (url != null) Glide.with(context).load(url).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().transition(DrawableTransitionOptions.with(NetFade))
+        .let { r -> if (listener != null) r.listener(listener) else r }
         .let { r -> if (alt != null) r.error(Glide.with(context).load(alt).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop()) else r }.into(this)
     else { Glide.with(context).clear(this); setImageDrawable(null) }
 }

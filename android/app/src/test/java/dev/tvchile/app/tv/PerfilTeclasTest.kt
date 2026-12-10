@@ -1,0 +1,180 @@
+package dev.tvchile.app.tv
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.View
+import androidx.test.core.app.ApplicationProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+// 10-12 (el usuario: «sigue faltando fluidez en TV box lentas»): perfil del hilo de la pantalla mientras se navega con
+// el control. Un hilo aparte toma la pila del hilo principal cada ~1 ms y se suma qué métodos de la app aparecen
+// (inclusivo: cualquier parte de la pila; propio: el más profundo de la app). Solo corre con -Pperfil=1.
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+@LooperMode(LooperMode.Mode.PAUSED)
+class PerfilTeclasTest {
+    private lateinit var api: ApiDeMentira
+    private val ctx get() = ApplicationProvider.getApplicationContext<Context>()
+    private val loop get() = shadowOf(Looper.getMainLooper())
+
+    @Before fun preparar() {
+        assumeTrue(System.getProperty("perfil") != null)
+        api = ApiDeMentira(true).also { it.start() }
+        val cw = JSONArray().put(JSONObject().put("id", "pp0903747").put("type", "series").put("title", "Breaking Bad").put("pos", 1260.0).put("dur", 2820.0).put("season", 2).put("episode", 5))
+        ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().clear().putString("continue", cw.toString()).commit()
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+    }
+    @After fun cerrar() { if (::api.isInitialized) api.stop() }
+
+    private fun esperar(ms: Long) {
+        val until = System.currentTimeMillis() + ms
+        do { loop.idleFor(java.time.Duration.ofMillis(minOf(ms, 120))); Thread.sleep(15) } while (System.currentTimeMillis() < until)
+    }
+    private val DIRS = mapOf(KeyEvent.KEYCODE_DPAD_UP to View.FOCUS_UP, KeyEvent.KEYCODE_DPAD_DOWN to View.FOCUS_DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT to View.FOCUS_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT to View.FOCUS_RIGHT)
+    private fun tecla(a: Activity, code: Int, rep: Int = 0) {
+        val now = SystemClock.uptimeMillis()
+        if (!a.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, rep))) DIRS[code]?.let { d -> a.window.decorView.findFocus()?.focusSearch(d)?.requestFocus(d) }
+        a.dispatchKeyEvent(KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0))
+        loop.idle()
+    }
+
+    class Muestras(val hilo: Thread) {
+        val incl = HashMap<String, Int>(); val propio = HashMap<String, Int>(); val hoja = HashMap<String, Int>()
+        @Volatile var activo = false; var total = 0
+        private val t = Thread {
+            while (true) {
+                if (activo) {
+                    val st = hilo.stackTrace
+                    synchronized(this) {
+                        total++
+                        val vistos = HashSet<String>(); var deepest: String? = null
+                        for (f in st) {
+                            if (!f.className.startsWith("dev.tvchile")) continue
+                            val k = f.className.substringAfterLast('.') + "." + f.methodName
+                            if (deepest == null) deepest = k
+                            if (vistos.add(k)) incl[k] = (incl[k] ?: 0) + 1
+                        }
+                        propio[deepest ?: "(fuera de la app)"] = (propio[deepest ?: "(fuera de la app)"] ?: 0) + 1
+                        st.firstOrNull { !it.className.startsWith("java.lang.Thread") }?.let { f -> val k = f.className + "." + f.methodName; hoja[k] = (hoja[k] ?: 0) + 1 }
+                    }
+                }
+                try { Thread.sleep(1) } catch (_: InterruptedException) { return@Thread }
+            }
+        }.also { it.isDaemon = true; it.start() }
+        fun informe(nombre: String) = synchronized(this) {
+            fun top(m: Map<String, Int>, n: Int) = m.entries.sortedByDescending { it.value }.take(n).joinToString("\n") { "   ${it.value * 100 / maxOf(1, total)}%  ${it.key}" }
+            "==== PERFIL $nombre ($total muestras)\n-- inclusivo:\n${top(incl, 40)}\n-- propio (app más profunda):\n${top(propio, 25)}\n-- hoja:\n${top(hoja, 15)}"
+        }.also { t.interrupt() }
+    }
+
+    private fun perfil(nombre: String, accion: () -> Unit) {
+        val m = Muestras(Thread.currentThread())
+        val t0 = System.nanoTime(); m.activo = true
+        accion()
+        m.activo = false
+        println(m.informe(nombre) + "\n   tiempo total ${(System.nanoTime() - t0) / 1_000_000} ms")
+    }
+
+    @Test fun catalogo() {
+        val c = Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)).setup(); esperar(6000)
+        val a = c.get()
+        perfil("catálogo abajo/arriba/derecha") {
+            repeat(3) {
+                repeat(8) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, it) }
+                repeat(10) { tecla(a, KeyEvent.KEYCODE_DPAD_RIGHT, it) }
+                repeat(8) { tecla(a, KeyEvent.KEYCODE_DPAD_UP, it) }
+                repeat(10) { tecla(a, KeyEvent.KEYCODE_DPAD_LEFT, it) }
+            }
+        }
+        c.pause().stop().destroy()
+    }
+
+    @Test fun guia() {
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup(); esperar(5000)
+        val a = c.get()
+        tecla(a, KeyEvent.KEYCODE_MENU); esperar(1500)
+        perfil("guía abajo/arriba") { repeat(4) { repeat(12) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, it) }; repeat(12) { tecla(a, KeyEvent.KEYCODE_DPAD_UP, it) } } }
+        tecla(a, KeyEvent.KEYCODE_DPAD_CENTER); esperar(2000)
+        perfil("zapping") { repeat(10) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(300) } }
+        perfil("abrir/cerrar guía") { repeat(6) { tecla(a, KeyEvent.KEYCODE_MENU); esperar(300); tecla(a, KeyEvent.KEYCODE_BACK); esperar(300) } }
+        c.pause().stop().destroy()
+    }
+
+    @Test fun ficha() {
+        perfil("abrir ficha") {
+            repeat(3) {
+                val d = Robolectric.buildActivity(DetailActivity::class.java, Intent().putExtra("type", "series").putExtra("id", "tt0903747")).setup(); esperar(1500)
+                d.pause().stop().destroy()
+            }
+        }
+        val d = Robolectric.buildActivity(DetailActivity::class.java, Intent().putExtra("type", "series").putExtra("id", "tt0903747")).setup(); esperar(3000)
+        val b = d.get()
+        perfil("ficha episodios") { tecla(b, KeyEvent.KEYCODE_DPAD_DOWN); tecla(b, KeyEvent.KEYCODE_DPAD_DOWN); repeat(3) { repeat(8) { tecla(b, KeyEvent.KEYCODE_DPAD_RIGHT, it) }; repeat(8) { tecla(b, KeyEvent.KEYCODE_DPAD_LEFT, it) } } }
+        d.pause().stop().destroy()
+    }
+
+    /** Cuadros dibujados en 3 s sin tocar nada (pantalla quieta): cada uno es trabajo de la tarjeta gráfica que le
+     *  quita tiempo a la tecla siguiente. Se anotan además las vistas que piden redibujo (invalidate). */
+    private fun quieta(a: Activity, nombre: String) {
+        esperar(1500)
+        var n = 0
+        val obs = a.window.decorView.viewTreeObserver
+        val l = android.view.ViewTreeObserver.OnDrawListener { n++ }
+        obs.addOnDrawListener(l)
+        val m = Muestras(Thread.currentThread())
+        m.activo = true
+        repeat(30) { loop.idleFor(java.time.Duration.ofMillis(100)) }
+        m.activo = false
+        runCatching { a.window.decorView.viewTreeObserver.removeOnDrawListener(l) }
+        println("QUIETA $nombre: $n cuadros en 3 s")
+        println(m.informe("quieta $nombre"))
+    }
+
+    @Test fun pantallasQuietas() {
+        val c = Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)).setup(); esperar(6000)
+        quieta(c.get(), "catálogo")
+        tecla(c.get(), KeyEvent.KEYCODE_DPAD_DOWN); quieta(c.get(), "catálogo fila 2")
+        c.pause().stop().destroy()
+        val d = Robolectric.buildActivity(DetailActivity::class.java, Intent().putExtra("type", "series").putExtra("id", "tt0903747")).setup(); esperar(3000)
+        quieta(d.get(), "ficha")
+        d.pause().stop().destroy()
+        val s = Robolectric.buildActivity(SearchActivity::class.java).setup(); esperar(2000)
+        quieta(s.get(), "búsqueda")
+        s.pause().stop().destroy()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val l = Robolectric.buildActivity(LiveActivity::class.java).setup(); esperar(5000)
+        quieta(l.get(), "en vivo")
+        tecla(l.get(), KeyEvent.KEYCODE_MENU); quieta(l.get(), "en vivo con guía")
+        l.pause().stop().destroy()
+    }
+
+    @Test fun abrirCatalogo() {
+        // 1.ª vez baja el inicio y lo guarda; después se mide abrir con lo guardado (como en la TV)
+        Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)).setup().also { esperar(5000) }.pause().stop().destroy()
+        repeat(3) {
+            Api::class.java.getDeclaredField("homeMem").apply { isAccessible = true }.set(Api, null)
+            perfil("abrir catálogo con lo guardado") {
+                val c = Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)).setup()
+                repeat(20) { loop.idleFor(java.time.Duration.ofMillis(50)) }
+                c.pause().stop().destroy()
+            }
+        }
+    }
+}

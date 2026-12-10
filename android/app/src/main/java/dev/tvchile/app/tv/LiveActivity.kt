@@ -373,6 +373,25 @@ class LiveActivity : FragmentActivity() {
             showGuide(false); zapWhenLoaded()
         })
         if (shown.isNotEmpty()) { paintHero(shown[selected], selected); focusSelected(0) }
+        warmRows()
+    }
+
+    // 10-12 («sigue faltando fluidez en TV box lentas»): filas de la guía armadas de antemano, de a una cuando la pantalla
+    // queda libre. Al bajar por primera vez cada fila nueva se armaba desde el XML en el momento de la flecha (un cuarto del
+    // trabajo de cada tecla en la medición): las 16 que guarda la lista para volver no alcanzan a pasar a la reserva hasta
+    // que se llena. Solo para el adaptador que se ve; si cambia (otra categoría), se deja.
+    private fun warmRows() {
+        val ad = list.adapter as? LiveAdapter ?: return
+        val pool = list.recycledViewPool
+        pool.setMaxRecycledViews(0, WARM_ROWS + 4)
+        android.os.Looper.myQueue().addIdleHandler(object : android.os.MessageQueue.IdleHandler {
+            override fun queueIdle(): Boolean {
+                if (isFinishing || isDestroyed || list.adapter !== ad) return false
+                if (pool.getRecycledViewCount(0) >= WARM_ROWS) return false
+                pool.putRecycledView(ad.createViewHolder(list, 0))
+                return true
+            }
+        })
     }
 
     // Deja el canal elegido al centro de la lista (en los extremos queda arriba o abajo: la lista no deja huecos) y lo
@@ -3230,4 +3249,5 @@ class CenterLayoutManager(ctx: android.content.Context) : LinearLayoutManager(ct
     }
 }
 
+private const val WARM_ROWS = 16
 private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"

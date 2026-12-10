@@ -25,7 +25,7 @@
     <LinearLayout android:id="@+id/nowCell" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="40"
         android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="14dp">
         <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-            <TextView android:id="@+id/prog" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="18sp" android:maxLines="1" android:ellipsize="end"/>
+            <dev.tvchile.app.tv.SteadyTextView android:id="@+id/prog" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FFFFFF" android:textSize="18sp" android:maxLines="1" android:ellipsize="end"/>
             <!-- Horario a la izquierda y barrita de avance a su derecha, en la misma línea (pedido del usuario) -->
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="4dp">
                 <TextView android:id="@+id/time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textColor="#C4C4C4" android:textSize="16sp"/>

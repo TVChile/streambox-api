@@ -381,7 +381,17 @@ class DetailActivity : FragmentActivity() {
         val progress = if (cw != null && dur > 0) (cw.optDouble("pos", 0.0) / dur).toFloat() else 0f
         val keep = if (reposition) null else strip.layoutManager?.onSaveInstanceState()
         val focused = if (reposition) -1 else strip.focusedChild?.let { strip.getChildAdapterPosition(it) } ?: -1
-        strip.adapter = EpisodesAdapter(s.episodes, current, progress)
+        val ad = EpisodesAdapter(s.episodes, current, progress)
+        strip.adapter = ad
+        // 10-12 («sigue faltando fluidez en TV box lentas»): las tarjetas de episodio que van apareciendo al ir a la derecha
+        // se dejan armadas de antemano, de a una con la pantalla libre (antes se armaban desde el XML en plena flecha)
+        if (s.episodes.size > 3) android.os.Looper.myQueue().addIdleHandler(object : android.os.MessageQueue.IdleHandler {
+            override fun queueIdle(): Boolean {
+                if (isFinishing || isDestroyed || strip.adapter !== ad || strip.recycledViewPool.getRecycledViewCount(0) >= 4) return false
+                strip.recycledViewPool.putRecycledView(ad.createViewHolder(strip, 0))
+                return true
+            }
+        })
         if (keep != null) strip.layoutManager?.onRestoreInstanceState(keep)
         else s.episodes.indexOfFirst { it.episode == current }.takeIf { it > 0 }?.let { (strip.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(it, 0) }
         if (focused >= 0) strip.post { strip.findViewHolderForAdapterPosition(focused)?.itemView?.requestFocus() }

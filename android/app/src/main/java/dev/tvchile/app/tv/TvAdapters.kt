@@ -62,7 +62,10 @@ class TvCardsAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val ctx = parent.context
-        val v = LayoutInflater.from(ctx).inflate(if (viewType == 1) R.layout.item_cw else if (expand) R.layout.item_tv_poster else R.layout.item_poster, parent, false)
+        // 10-12 («sigue faltando fluidez en TV box lentas»): el póster se arma por código (posterCard), igual que el XML
+        // item_poster pero sin leerlo: inflar tarjetas era un tercio del trabajo al abrir y al bajar por el Catálogo
+        val v = if (viewType == 0 && !expand) posterCard(parent)
+            else LayoutInflater.from(ctx).inflate(if (viewType == 1) R.layout.item_cw else if (expand) R.layout.item_tv_poster else R.layout.item_poster, parent, false)
         v.foreground = null // en TV el realce es el anillo de foco, no el "ripple"
         // android:clipToOutline del XML solo vale desde Android 12: en las TV más viejas el póster quedaba cuadrado bajo el anillo redondeado
         v.clipToOutline = true
@@ -86,7 +89,9 @@ class TvCardsAdapter(
             }
             // Las anchas («Continuar viendo») crecen menos: con 12 % se montaban sobre la de al lado
             val sc = if (c.wide && focusScale > FOCUS_SCALE) 1.06f else focusScale
-            v.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).withLayer().start()
+            // 10-12: sin capa aparte (withLayer): para un póster (una imagen y el anillo) armar y soltar una capa de la
+            // tarjeta gráfica en cada flecha (dos tarjetas por paso) cuesta más que dibujarlo directo agrandado
+            v.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
             v.foreground = if (has) focusRing(ctx) else null
             v.elevation = if (has) lift else 0f
             if (has) onFocus(c)
@@ -98,10 +103,41 @@ class TvCardsAdapter(
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val c = cards[position]
         if (holder is Cw) CardsAdapter.bindCw(holder.title, holder.badge, holder.bar, holder.cover, c)
-        else if (holder is Poster) { holder.name.text = c.title; holder.img.loadFade(c.image, c.alt) }
         holder.itemView.setTag(R.id.poster, c) // la tarjeta que muestra ahora (la leen las escuchas de foco y clic)
+        if (holder is Poster) bindPoster(holder, c)
         if (expand && holder is Poster) { val on = c.id.isNotEmpty() && c.id == openId; setWidth(holder.itemView, if (on) wideW else posterW); showWide(holder, c, on, 0) }
         holder.itemView.isFocusable = c.id.isNotEmpty() // las tarjetas vacías de "cargando" no se enfocan
+    }
+
+    // 10-12: el nombre del título (lo que se ve si el póster no está) se escribe solo mientras el póster no llegó o si
+    // falló. Antes se escribía en cada tarjeta y quedaba dibujado DEBAJO de cada póster en cada cuadro (trabajo de la
+    // tarjeta gráfica al deslizar) y se armaba el texto de 4 líneas aunque el póster saliera de la memoria al instante.
+    // Se ve igual: mientras carga, el nombre; con el póster, el póster.
+    private fun bindPoster(h: Poster, c: Card) {
+        val name = h.name
+        var ready = false
+        val l = object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+            override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean): Boolean {
+                if (h.itemView.getTag(R.id.poster) === c) showName(name, c)
+                return false
+            }
+            override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean): Boolean {
+                ready = true
+                if (name.visibility == View.VISIBLE) {
+                    // Llega por internet con fundido: el nombre se quita cuando el póster ya lo tapa
+                    if (ds == com.bumptech.glide.load.DataSource.REMOTE) name.postDelayed({ if (h.itemView.getTag(R.id.poster) === c) name.visibility = View.INVISIBLE }, 220)
+                    else name.visibility = View.INVISIBLE
+                }
+                return false
+            }
+        }
+        if (c.image.isNullOrBlank() && c.alt.isNullOrBlank()) { h.img.loadFade(null); showName(name, c); return }
+        h.img.loadFade(c.image, c.alt, l)
+        if (!ready) showName(name, c) else if (name.visibility != View.INVISIBLE) name.visibility = View.INVISIBLE
+    }
+    private fun showName(name: TextView, c: Card) {
+        if (name.text.toString() != c.title) name.text = c.title
+        if (name.visibility != View.VISIBLE) name.visibility = View.VISIBLE
     }
 
     override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
@@ -285,6 +321,27 @@ class TvCardsAdapter(
 
     companion object {
         const val FOCUS_SCALE = 1.08f
+
+        /** Lo mismo que res/layout/item_poster.xml, armado por código (10-12: varias veces más rápido que leer el XML
+         *  en una TV box lenta). El tamaño y los márgenes los pone onCreateViewHolder, como con el XML. */
+        fun posterCard(parent: ViewGroup): View {
+            val ctx = parent.context
+            val box = android.widget.FrameLayout(ctx)
+            box.layoutParams = ViewGroup.MarginLayoutParams(ctx.dp(126), ctx.dp(189)).apply { leftMargin = ctx.dp(4); rightMargin = ctx.dp(4) }
+            box.background = androidx.core.content.ContextCompat.getDrawable(ctx, R.drawable.nv_card)
+            box.clipToOutline = true; box.isClickable = true; box.isFocusable = true
+            val name = TextView(ctx).apply {
+                id = R.id.posterName
+                gravity = android.view.Gravity.CENTER; val p = ctx.dp(10); setPadding(p, p, p, p)
+                maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.nv_muted))
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f); setTypeface(typeface, android.graphics.Typeface.BOLD)
+            }
+            box.addView(name, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            val img = FixedImageView(ctx).apply { id = R.id.poster; scaleType = ImageView.ScaleType.CENTER_CROP; contentDescription = null }
+            box.addView(img, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            return box
+        }
         private val EASE = android.view.animation.DecelerateInterpolator(1.4f)
 
         /** Imagen ancha de la tarjeta abierta: el fondo elegido del título (BackPick, el mismo de la portada) en tamaño de

@@ -17,8 +17,8 @@ android {
         applicationId = "tv.chile" // 1.9.168+: nombre interno nuevo (pedido del usuario 16-11; antes cl.tvchile desde la 1.9.29): se instala como app nueva
         minSdk = 23
         targetSdk = 35
-        versionCode = 460
-        versionName = "1.9.420"
+        versionCode = 461
+        versionName = "1.9.421"
         // Dónde está la web y la API (la clave la maneja la web; el reproductor nativo la recibe de ella)
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         // Solo ARM (1.9.152): TV, cajas y celulares son ARM; las piezas x86 (emuladores de PC) solo agrandaban la APK
@@ -115,6 +115,7 @@ tasks.withType<Test>().configureEach {
     (project.findProperty("capturas") as String?)?.let { systemProperty("capturas", it); systemProperty("robolectric.pixelCopyRenderMode", "hardware"); maxHeapSize = "3g" }
     // 10-12: FugasTest deja un volcado de memoria de cada pantalla que no se libera (-PfugasDump=<carpeta>)
     (project.findProperty("fugasDump") as String?)?.let { systemProperty("fugasDump", it) }
+    (project.findProperty("perfil") as String?)?.let { systemProperty("perfil", it) }
     // Diagnóstico de memoria en una película larga (MemoriaLargaTest): -Pmemoria=<segundos reales>. Sin esto, no corre.
     (project.findProperty("memoria") as String?)?.let { systemProperty("memoria", it) }
 }
