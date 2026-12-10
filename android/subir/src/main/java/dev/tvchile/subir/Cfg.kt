@@ -82,7 +82,8 @@ object Cfg {
         return (0 until a.length()).mapNotNull { i ->
             val o = a.optJSONObject(i) ?: return@mapNotNull null
             val id = o.optString("id")
-            if (!id.startsWith("tt")) return@mapNotNull null
+            // También los de videoapi.la sin IMDb (va-movie-…): Mi fuente los acepta desde el 10-12
+            if (!id.startsWith("tt") && !id.startsWith("va-")) return@mapNotNull null
             Title(o.optString("type").ifEmpty { "movie" }, id, o.optString("title"), o.optInt("year").takeIf { it > 0 }, o.optString("poster").ifEmpty { null })
         }
     }

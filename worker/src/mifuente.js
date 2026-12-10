@@ -255,7 +255,9 @@ export async function mifuenteStatus(c) {
 function titleOf(body) {
   const type = body.type === 'series' ? 'series' : 'movie';
   const id = String(body.id || '');
-  if (!/^tt\d{5,}$/.test(id)) throw new Error('Elige el título (id de IMDb, ej. tt0111161)');
+  // 10-12: también los títulos de videoapi.la sin IMDb (va-movie-1824935…): el play busca Mi fuente por id, así que
+  // un video propio asignado a ellos va primero igual (REGLA 5)
+  if (!/^tt\d{5,}$/.test(id) && !/^va-(movie|tv|anime|novel|wwe)-\d+$/.test(id)) throw new Error('Elige el título (id de IMDb, ej. tt0111161)');
   if (type === 'series' && !(Number(body.season) >= 0 && Number(body.episode) >= 1)) throw new Error('Falta la temporada o el episodio');
   return { type, id };
 }

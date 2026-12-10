@@ -19,8 +19,8 @@ android {
         applicationId = "tv.chile.subir"
         minSdk = 23
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = 7
+        versionName = "1.6"
         buildConfigField("String", "WEB_URL", "\"https://tvchile.pages.dev/\"")
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
