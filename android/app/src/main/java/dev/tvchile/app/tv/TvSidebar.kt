@@ -207,7 +207,12 @@ object TvSidebar {
 
     // 04-12 (pedido del usuario: «las animaciones de abrir, cerrar y moverse deben ser premium»): la navbar se abre y se
     // cierra animando su ancho con una curva suave, y los nombres aparecen con un fundido deslizando desde la izquierda
-    private val widthAnim = java.util.WeakHashMap<LinearLayout, android.animation.ValueAnimator>()
+    // 10-12 (fuga de memoria, FugasTest): la animación va guardada en el propio menú (etiqueta), no en un mapa global: en
+    // un WeakHashMap su escucha (que usa el menú) mantenía viva la clave y con ella toda la pantalla
+    private val widthAnim = object {
+        fun remove(b: View): android.animation.ValueAnimator? = (b.getTag(R.id.sidebarAnim) as? android.animation.ValueAnimator)?.also { b.setTag(R.id.sidebarAnim, null) }
+        operator fun set(b: View, va: android.animation.ValueAnimator) = b.setTag(R.id.sidebarAnim, va)
+    }
     // 04-12 (el usuario: «hay muchos glitches, sobre todo al entrar a En vivo, y la navbar se pega»): antes se animaba el
     // ANCHO del menú, y cada cuadro obligaba a rearmar la pantalla de atrás (en la guía de En vivo, pesada). Ahora el
     // menú toma el ancho abierto UNA vez y se anima solo lo que se ve (recorte + fondo, `SideBar.visW`): cada cuadro
@@ -248,7 +253,15 @@ object TvSidebar {
     }
 
     private val SMOOTH = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f) // curva «rápido al salir, suave al llegar»
-    private val paintOf = java.util.WeakHashMap<View, (Boolean) -> Unit>()
+    // 10-12 (el usuario: «testing a full… dispositivos con poca memoria»; la TV box SDMC llegaba al 93 % de memoria y
+    // se cerraba): esto era un WeakHashMap<View, (Boolean) -> Unit> y cada función guardaba su propia fila (la clave):
+    // la entrada nunca se borraba y TODA pantalla con menú lateral (Catálogo, Búsqueda, En vivo, Configuración, Juegos)
+    // quedaba viva para siempre con sus vistas e imágenes, una por cada vez que se abría. Ahora va en la fila misma.
+    @Suppress("UNCHECKED_CAST")
+    private val paintOf = object {
+        operator fun get(v: View): ((Boolean) -> Unit)? = v.getTag(R.id.sidebarPaint) as? (Boolean) -> Unit
+        operator fun set(v: View, f: (Boolean) -> Unit) = v.setTag(R.id.sidebarPaint, f)
+    }
     private val returnTo = java.util.WeakHashMap<View, java.lang.ref.WeakReference<View>>()
 
     /** Dónde estaba el foco antes de entrar al menú (si sigue en pantalla), para volver ahí con la derecha. */

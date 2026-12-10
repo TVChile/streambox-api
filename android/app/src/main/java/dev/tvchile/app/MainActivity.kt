@@ -65,6 +65,11 @@ class MainActivity : ComponentActivity() {
         load()
     }
 
+    // 10-12: la portada avanza y prepara destacados solo con el inicio a la vista (HomeAdapter.pause)
+    override fun onStart() { super.onStart(); adapter.resume() }
+    override fun onStop() { adapter.pause(); super.onStop() }
+    override fun onDestroy() { adapter.pause(); super.onDestroy() }
+
     override fun onResume() {
         super.onResume()
         if (home.isNotEmpty()) render() // "Continuar viendo" pudo cambiar al volver del reproductor

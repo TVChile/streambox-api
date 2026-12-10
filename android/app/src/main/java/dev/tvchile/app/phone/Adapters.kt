@@ -126,6 +126,14 @@ class HomeAdapter(
 
     fun submit(list: List<RowModel>) { rows = list; notifyDataSetChanged() }
 
+    // 10-12 (testing «usuarios reales», FugasTest): la portada avanzaba sola cada 8 s y a los 3 s preparaba el destacado
+    // (play de la API + carrera de fuentes) AUNQUE el inicio estuviera tapado por una película o la app atrás: competía con
+    // el video y, como se reprogramaba sola, dejaba viva la pantalla cerrada para siempre. Ahora solo con el inicio a la vista.
+    private var heroVH: HeroVH? = null
+    private var visible = true
+    fun pause() { visible = false; heroVH?.stop() }
+    fun resume() { visible = true; heroVH?.let { if (it.itemView.isAttachedToWindow) it.start() } }
+
     // ---------- Portada (06-12, demo «B · Tarjetas que se asoman» elegida por el usuario) ----------
     // El póster del centro grande y los vecinos asomándose a los lados (más chicos y apagados), la luz de fondo con los
     // colores del póster del centro, y debajo SU logo, datos y botones. Se desliza con el dedo y avanza sola cada 8 s.
@@ -145,7 +153,7 @@ class HomeAdapter(
         private var raw = -1  // su lugar en el carrusel en bucle (06-12, pedido del usuario: siempre se asoman 3)
         private val next = object : Runnable {
             override fun run() {
-                if (count > 1) { pager.smoothScrollToPosition(raw + 1); ui.postDelayed(this, HERO_EVERY_MS) }
+                if (count > 1 && visible) { pager.smoothScrollToPosition(raw + 1); ui.postDelayed(this, HERO_EVERY_MS) }
             }
         }
 
@@ -250,10 +258,10 @@ class HomeAdapter(
         // Destacado que queda 3 s en pantalla: se deja listo su enlace (1.9.175, pedido del usuario), para que
         // «Reproducir» de la portada parta al instante. Solo el enlace (sin bajar video) y nunca Nuve+ (Prep)
         private var heroes: List<Card> = emptyList()
-        private val prep = Runnable { heroes.getOrNull(page)?.let { onHeroShown(it) } }
-        private fun prepSoon() { ui.removeCallbacks(prep); ui.postDelayed(prep, 3000) }
+        private val prep = Runnable { if (visible) heroes.getOrNull(page)?.let { onHeroShown(it) } }
+        private fun prepSoon() { ui.removeCallbacks(prep); if (visible) ui.postDelayed(prep, 3000) }
 
-        fun start() { ui.removeCallbacks(next); if (count > 1) ui.postDelayed(next, HERO_EVERY_MS) }
+        fun start() { ui.removeCallbacks(next); if (count > 1 && visible) ui.postDelayed(next, HERO_EVERY_MS) }
         fun stop() { ui.removeCallbacks(next); ui.removeCallbacks(prep) }
     }
 
@@ -265,7 +273,7 @@ class HomeAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inf = LayoutInflater.from(parent.context)
-        return if (viewType == 0) HeroVH(inf.inflate(R.layout.item_hero, parent, false))
+        return if (viewType == 0) HeroVH(inf.inflate(R.layout.item_hero, parent, false)).also { heroVH = it }
         else {
             val vh = RowVH(inf.inflate(R.layout.item_row, parent, false))
             vh.list.layoutManager = LinearLayoutManager(parent.context, LinearLayoutManager.HORIZONTAL, false)
