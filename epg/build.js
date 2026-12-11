@@ -146,9 +146,24 @@ export function mergeChannel(entries, gapFill = false) {
         // este día (09-11, Mega 2: «Detrás del Muro» 22:00 del domingo seguía a las 0:30 del lunes y el relleno ponía
         // «Dale Color» de otra guía). Ese tramo cuenta como cubierto (no se rellena).
         const prevD = String(((Number(d) + 5) % 7) + 1);
-        if (prim.length && first.ch.grid[prevD]?.length && prim[0].start !== '00:00') prim.unshift({ start: '00:00', stop: prim[0].start, title: '' });
+        // 11-12 (el usuario: La Red de madrugada está «fuera del aire / cierre de transmisión», la guía estiraba
+        // «Pare de sufrir» de 23:50 a 07:00): el tramo solo cuenta como cubierto hasta donde de verdad termina el
+        // último programa del día anterior. Sin hora de fin, se busca en el respaldo (mismo programa a las 00:00
+        // de este día o cruzando la medianoche, en cualquier respaldo); si no se sabe y quedaría de más de 4 h, el respaldo rellena.
+        const lenM = (a, b) => (mins(b) - mins(a) + 1440) % 1440;
+        const pl = [...(grid[prevD] || [])].sort((a, b) => mins(a.start) - mins(b.start)).pop();
+        let edge = prim[0]?.start;
+        if (!edge) edge = null;
+        else if (pl && !pl.stop) {
+          const all = rest.map((e) => e.ch.grid);
+          const at0 = all.flatMap((g) => fill(g[d] || [])).find((x) => x.start === '00:00' && sameTitle(x.title, pl.title));
+          const cross = all.flatMap((g) => g[prevD] || []).find((x) => x.stop && mins(x.stop) < mins(x.start) && sameTitle(x.title, pl.title));
+          const end = at0?.stop || cross?.stop;
+          if (end && mins(end) < mins(edge)) { edge = end; pl.stop = end; } else if (lenM(pl.start, edge) > 240) edge = null;
+        }
+        if (prim.length && first.ch.grid[prevD]?.length && edge && edge !== '00:00') prim.unshift({ start: '00:00', stop: edge, title: '' });
         for (const q0 of fill(ch.grid[d])) {
-          if (prim.some((p) => p.start === q0.start || covers(p, midMin(q0)))) continue;
+          if (prim.some((p) => (p.title !== '' && p.start === q0.start) || covers(p, midMin(q0)))) continue;
           // Solo el trozo que la principal no cubre (09-11: «Hispania» 23:00–02:00 del respaldo se encimaba con
           // la «Filarmónica» 22:00–00:00 de Zapping y la app mostraba Hispania a las 23:30): si un programa de la
           // principal cubre su inicio, empieza cuando ese termina; si uno de la principal empieza a mitad, termina ahí
@@ -161,6 +176,12 @@ export function mergeChannel(entries, gapFill = false) {
           if (q.start === q.stop || len(q.start, q.stop) === 0 || prim.some((p) => p.start === q.start)) continue;
           grid[d].push(q);
           filled++;
+        }
+        // Si el respaldo puso algo de madrugada y el último del día anterior no tenía fin, termina ahí (si no,
+        // seguiría hasta el primer programa de su día y se encimaría)
+        if (pl && !pl.stop && grid[d].length) {
+          const e = [...grid[d]].sort((a, b) => mins(a.start) - mins(b.start))[0].start;
+          if (prim[0] && mins(e) < mins(prim[prim[0].title === '' ? 1 : 0]?.start ?? e)) pl.stop = e;
         }
       }
     }
