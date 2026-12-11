@@ -264,37 +264,50 @@ body:not([data-section="live"]) #liveClock { display: none; }
   -webkit-transition: opacity .24s cubic-bezier(.2,.8,.3,1), -webkit-transform .24s cubic-bezier(.2,.8,.3,1);
   transition: opacity .24s cubic-bezier(.2,.8,.3,1), transform .24s cubic-bezier(.2,.8,.3,1); }
 #catHero.away { opacity: 0; -webkit-transform: translateY(-48px); transform: translateY(-48px); -webkit-transition-duration: .22s; transition-duration: .22s; }
-.catBd { position: absolute; left: 72px; top: 0; width: calc(100% - 72px); height: 100%; object-fit: cover; opacity: 0;
+/* 11-12 (como Android, TvBanner.kt): banner redondeado de destacados de 908x316 (TV 16:9), el siguiente se asoma a la derecha */
+#catBanner { position: absolute; left: 100px; top: 16px; width: 920px; height: 328px; padding: 6px; box-sizing: border-box; border-radius: 21px; }
+#catBanner.focus { box-shadow: inset 0 0 0 3px #fff; }
+#catBannerCard { position: relative; width: 100%; height: 100%; border-radius: 16px; overflow: hidden; background: #15181c; -webkit-transform: translateZ(0); transform: translateZ(0); }
+#catPeek { position: absolute; left: 1032px; top: 44px; width: 226px; height: 272px; border-radius: 16px; object-fit: cover; opacity: .5; background: #15181c; }
+#catPeek.hidden { visibility: hidden; }
+.catBd { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
   -webkit-transition: opacity .32s; transition: opacity .32s; }
 .catBd.on { opacity: 1; }
-#catScrimL { position: absolute; left: 72px; top: 0; bottom: 0; width: 62%;
-  background: linear-gradient(to right, #000 0%, rgba(0,0,0,.62) 42%, rgba(0,0,0,0) 100%); }
-#catScrimB { position: absolute; left: 72px; top: 0; right: 0; bottom: 0;
-  background: linear-gradient(to top, #000 0%, rgba(0,0,0,.85) 38%, rgba(0,0,0,0) 100%); }
-#catInfo { position: absolute; left: 112px; bottom: 364px; opacity: 0; }
+#catScrimL { position: absolute; left: 0; top: 0; bottom: 0; width: 100%;
+  background: linear-gradient(to right, rgba(0,0,0,.6) 0%, rgba(0,0,0,.25) 40%, rgba(0,0,0,0) 100%); }
+#catScrimB { position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+  background: linear-gradient(to top, rgba(0,0,0,.92) 0%, rgba(0,0,0,.45) 35%, rgba(0,0,0,0) 100%); }
+#catInfo { position: absolute; left: 36px; bottom: 28px; opacity: 0; }
 #catInfo.fadeIn { opacity: 1; -webkit-transition: opacity .22s; transition: opacity .22s; }
 #catInfo.fadeOut { opacity: 0; -webkit-transition: opacity .12s; transition: opacity .12s; }
-#catLogo { display: block; max-width: 380px; max-height: 96px; }
-#catTitle { max-width: 560px; font-size: 40px; font-weight: 700; letter-spacing: -.02em; line-height: 1.17;
+#catChip { display: inline-block; background: rgba(42,46,54,.7); border-radius: 6px; padding: 4px 9px; font-size: 13px; font-weight: 700; letter-spacing: .12em; line-height: 1.2; }
+#catLogo { display: block; margin-top: 14px; max-width: 300px; max-height: 72px; }
+#catTitle { margin-top: 12px; max-width: 520px; font-size: 32px; font-weight: 700; letter-spacing: -.02em; line-height: 1.17;
   text-shadow: 0 2px 10px rgba(0,0,0,.7); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-#catMeta { margin-top: 14px; font-size: 18px; line-height: 1.17; white-space: nowrap; text-shadow: 0 1px 6px rgba(0,0,0,.8); }
-#catTags { margin-top: 8px; font-size: 16px; color: #D2D5DC; line-height: 1.17; white-space: nowrap; text-shadow: 0 1px 6px rgba(0,0,0,.8); }
-#catOverview { margin-top: 10px; width: 520px; font-size: 17px; line-height: 1.46; color: #F0F0F2; text-shadow: 0 1px 6px rgba(0,0,0,.8); overflow: hidden; }
+#catMeta { margin-top: 14px; max-width: 560px; font-size: 17px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-shadow: 0 1px 6px rgba(0,0,0,.8); }
+#catMeta .gen { color: #D2D5DC; }
+#catPlay { display: inline-block; margin-top: 16px; height: 46px; line-height: 46px; padding: 0 28px 0 22px; background: #fff; color: #000; border-radius: 24px;
+  font-size: 18px; font-weight: 700; white-space: nowrap; }
+#catPlay svg { width: 24px; height: 24px; vertical-align: -6px; margin-right: 10px; }
+#catDots { position: absolute; right: 30px; bottom: 40px; }
+#catDots i { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 4px; background: rgba(255,255,255,.55); vertical-align: middle; }
+#catDots i.on { width: 22px; background: #fff; }
 
 #catRows { position: absolute; left: 84px; right: 0; top: 28px; bottom: 0; overflow: hidden;
   -webkit-transition: -webkit-transform .24s cubic-bezier(.2,.8,.3,1); transition: transform .24s cubic-bezier(.2,.8,.3,1); }
 #catRowsIn { -webkit-transition: -webkit-transform .19s cubic-bezier(.2,.8,.3,1); transition: transform .19s cubic-bezier(.2,.8,.3,1); }
-.cRow { position: relative; height: 306px; }
+.cRow { position: relative; height: 343px; }
 .cRowT { padding: 22px 28px 0; height: 48px; font-size: 22px; font-weight: 700; line-height: 26px; white-space: nowrap; }
-.cStrip { position: absolute; left: 22px; right: 0; top: 56px; height: 250px; padding-top: 16px; overflow: hidden; }
+.cStrip { position: absolute; left: 22px; right: 0; top: 56px; height: 287px; padding-top: 16px; overflow: hidden; }
 .cTrack { display: -webkit-box; display: flex; -webkit-transition: -webkit-transform .19s cubic-bezier(.2,.8,.3,1); transition: transform .19s cubic-bezier(.2,.8,.3,1); }
 .cTrack.live { will-change: transform; } /* solo la fila enfocada en su propia capa */
-.card { position: relative; -webkit-box-flex: 0; flex: none; height: 214px; margin: 0 8px; border-radius: 12px; background: #15181c; overflow: hidden; }
+.card { position: relative; -webkit-box-flex: 0; flex: none; height: 251px; margin: 0 8px; border-radius: 8px; background: #15181c; overflow: hidden; }
 /* 09-12 (opción «A»): pósters de ancho fijo; la enfocada crece 10 % (transform: lo hace la tarjeta gráfica, la fila no se rearma) */
-.card.poster { width: 143px; -webkit-transition: -webkit-transform .16s cubic-bezier(.2,.8,.3,1); transition: transform .16s cubic-bezier(.2,.8,.3,1); }
+.card.poster { width: 167px; -webkit-transition: -webkit-transform .16s cubic-bezier(.2,.8,.3,1); transition: transform .16s cubic-bezier(.2,.8,.3,1); }
 .card.poster.focus { -webkit-transform: scale(1.1); transform: scale(1.1); z-index: 3; }
-.card.cw { width: 380px; -webkit-transition: -webkit-transform .16s; transition: transform .16s; }
+.card.cw { width: 446px; -webkit-transition: -webkit-transform .16s; transition: transform .16s; }
 .card.cw.focus { -webkit-transform: scale(1.06); transform: scale(1.06); z-index: 3; }
+.card.focus::after { border-radius: 8px !important; }
 .card.focus::after, .dCard.focus::after, .sCard.focus::after, .dEp.focus .dEpFrame::after {
   content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; border: 4px solid #fff; border-radius: 12px; pointer-events: none; z-index: 5; }
 .cpName { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center;

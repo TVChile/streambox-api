@@ -1,4 +1,10 @@
-// Catálogo de la TV (como tv/TvActivity.kt + TvRowsAdapter/TvCardsAdapter de tv/TvAdapters.kt), con el mismo diseño:
+// Catálogo de la TV (como tv/TvActivity.kt + TvRowsAdapter/TvCardsAdapter de tv/TvAdapters.kt), con el mismo diseño.
+// 11-12 (como Android, TvBanner.kt; pedidos del usuario: «más tipo banner con bordes redondeados», «como DGO», «el banner
+// solo recomienda contenido», «los pósters un poco más grandes»): arriba un banner redondeado con los destacados del día
+// (la fila «Destacados» que ya llegó): PELÍCULA/SERIE, logo, «2026 [+13] 2 h 37 min [IMDb] 8.4 · Géneros» y
+// «Reproducir»; el siguiente se asoma apagado a la derecha; puntitos. Enfocado (anillo blanco): izquierda/derecha
+// cambian (izquierda en el primero → menú), OK reproduce, abajo a las filas; avanza solo cada 8 s. Pósters de 167x251
+// (antes 143x214), «Continuar viendo» de 446x251, esquinas de 8. Lo de abajo (portada del título enfocado) es la historia:
 // - Portada (1.9.143): el fondo del título enfocado a pantalla completa (desde los 72 dp del menú), oscurecido solo a la
 //   izquierda (62 %) y abajo; encima el logo del título (380x96 como máximo; sin logo, el nombre), «2026 · 2 h 37 min ·
 //   [IMDb] 6.9», «Película • Drama • Acción» y la sinopsis (cortada en un fin de frase, nunca «…»). Mientras llega la
@@ -14,11 +20,12 @@
 // - Izquierda en la 1.ª tarjeta abre el menú (FocusWall.toSidebar); Atrás: a la 1.ª fila y después a En vivo.
 var Catalog = (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var ROW_H = 306, HERO_PEEK = 54, TALL = 214, POSTER_W = 143, WIDE_W = 380, GAP = 16, STRIP_PAD = 22;
+  var ROW_H = 343, TALL = 251, POSTER_W = 167, WIDE_W = 446, GAP = 16, STRIP_PAD = 22, HERO_OFFSET = 304;
   var root = $('catalog'), rowsBox = $('catRows'), rowsIn = $('catRowsIn'), hero = $('catHero'), info = $('catInfo');
   var rows = [], rowIdx = 0, zone = 'rows', heroAway = false, built = false, home = null;
-  var focusedId = '', lastHeroAt = 0, lastStep = 0, heroTimer = null, revealTimer = null, prefetchTimer = null;
-  var front = $('catBd1'), back = $('catBd2'), curBack = null, overviewLines = 3;
+  var sideFrom = 'rows', focusedId = '', lastHeroAt = 0, lastStep = 0, heroTimer = null, revealTimer = null, prefetchTimer = null;
+  var front = $('catBd1'), back = $('catBd2'), curBack = null;
+  var banner = $('catBanner'), peek = $('catPeek'), bItems = [], bIdx = 0, bTimer = null, bTouch = 0;
 
   // ---------- filas ----------
   function render() {
@@ -44,6 +51,7 @@ var Catalog = (function () {
     rowIdx = ri >= 0 ? ri : Math.min(rowIdx, Math.max(0, rows.length - 1));
     if (ri >= 0 && keepId) { var ci = rows[ri].cards.map(function (c) { return c.id; }).indexOf(keepId); if (ci >= 0) rows[ri].idx = ci; }
     rows.forEach(function (r, i) { placeRow(r, true); });
+    bSet(bannerItems());
     built = true;
     if (rows.length) focusCard(true, true);
   }
@@ -127,8 +135,9 @@ var Catalog = (function () {
     if (liveTrack !== r.track) { if (liveTrack) liveTrack.classList.remove('live'); liveTrack = r.track; liveTrack.classList.add('live'); }
     if (!c) return;
     if (zone === 'rows') { c.el.classList.add('focus'); focusedEl = c.el; }
+    banner.classList.toggle('focus', zone === 'banner');
     placeRow(r, rapid || instant);
-    setHeroAway(rowIdx > 0, instant);
+    setHeroAway(zone === 'rows' && rowIdx > 0, instant);
     placeRows(rapid || instant);
     loadNear();
     onCardFocus(c, first);
@@ -143,16 +152,13 @@ var Catalog = (function () {
       var nx = rows[rowIdx + 1]; if (nx) list = list.concat(nx.cards.slice(0, 6));
       Cat.prefetch(list.filter(function (x) { return !x.wide; }));
     }, 300);
-    if (rowIdx > 0) {
-      clearTimeout(heroTimer);
-      // Con la portada fuera: la ficha queda lista con el foco quieto 0,5 s (CatalogUi.warm)
-      if (c.id) heroTimer = setTimeout(function () { Cat.getDetail(c.type, c.id).catch(function () {}); }, 500);
-      return;
-    }
-    showHero(c, first);
+    if (zone !== 'rows') return;
+    clearTimeout(heroTimer);
+    // La ficha queda lista con el foco quieto 0,5 s (CatalogUi.warm)
+    if (c.id) heroTimer = setTimeout(function () { Cat.getDetail(c.type, c.id).catch(function () {}); }, 500);
   }
 
-  // ---------- portada ----------
+  // ---------- portada: el banner ----------
   function setHeroAway(away, instant) {
     if (away === heroAway) return;
     heroAway = away;
@@ -160,37 +166,79 @@ var Catalog = (function () {
     hero.classList.toggle('away', away);
     rowsBox.classList.toggle('instant', !!instant);
     rowsBox.style.transform = away ? 'translateY(0)' : 'translateY(' + heroOffset() + 'px)';
-    if (!away) focusedId = '';
+    bSchedule();
   }
-  function heroOffset() { return 675 - (ROW_H + HERO_PEEK) - 28; }
+  function heroOffset() { return HERO_OFFSET; }
 
-  function showHero(c, first) {
-    if (!c || !c.id || c.id === focusedId) return;
-    focusedId = c.id;
-    clearTimeout(heroTimer);
-    var known = Cat.detailsCached(c.type, c.id);
-    var now = Date.now(), rapid = now - lastHeroAt < 280; lastHeroAt = now; // 09-12: 280 (antes 160): la portada no se arma mientras la fila se desliza
-    if (known && rapid) { heroTimer = setTimeout(function () { if (focusedId === c.id) fill(c, known, true); }, 280); return; }
-    if (known) { fill(c, known, true); return; }
-    hideInfo();
-    heroTimer = setTimeout(function () {
-      Cat.getDetail(c.type, c.id).then(function (d) { if (focusedId === c.id) fill(c, d, false); }, function () { if (focusedId === c.id) fillBasic(c); });
-    }, first ? 0 : 450);
+  function bannerItems() {
+    var r = (home || []).filter(function (x) { return /^destacados~/.test(x.id || '') || x.title === 'Destacados'; })[0] || (home || [])[0];
+    var seen = {};
+    return r ? r.items.map(Cat.card).filter(function (c) { if (!c.id || seen[c.id]) return false; seen[c.id] = 1; return true; }).slice(0, 8) : [];
   }
+  function bSet(list) {
+    if (list.map(function (c) { return c.id; }).join() === bItems.map(function (c) { return c.id; }).join()) return;
+    var keep = bItems[bIdx] && bItems[bIdx].id;
+    bItems = list; bIdx = Math.max(0, list.map(function (c) { return c.id; }).indexOf(keep));
+    banner.style.visibility = list.length ? '' : 'hidden';
+    peek.classList.toggle('hidden', list.length < 2);
+    Cat.prefetch(list); // 1 pedido por todas (las ya guardadas se saltan)
+    var dots = $('catDots'); dots.innerHTML = list.length > 1 ? list.map(function () { return '<i></i>'; }).join('') : '';
+    focusedId = '';
+    bShow();
+  }
+  function bMove(step) { if (bItems.length < 2) return; bIdx = (bIdx + step + bItems.length) % bItems.length; bShow(); }
+  function bShow() {
+    var c = bItems[bIdx]; if (!c) return;
+    Array.prototype.forEach.call($('catDots').children, function (d, i) { d.className = i === bIdx ? 'on' : ''; });
+    var n = bItems[(bIdx + 1) % bItems.length];
+    if (n && bItems.length > 1) {
+      var nd = Cat.detailsCached(n.type, n.id), u = nd ? Cat.backOf(nd) : Cat.backdropOf && Cat.backdropOf(n.id);
+      if (u) peek.src = String(u).replace('/t/p/w1280/', '/t/p/w780/').replace('/t/p/original/', '/t/p/w780/').replace('background/medium/', 'background/small/');
+    }
+    bSchedule();
+    if (c.id === focusedId) return;
+    focusedId = c.id;
+    var known = Cat.detailsCached(c.type, c.id);
+    if (known) { fill(c, known); return; }
+    hideInfo();
+    Cat.getDetail(c.type, c.id).then(function (d) { if (focusedId === c.id) fill(c, d); }, function () { if (focusedId === c.id) fillBasic(c); });
+  }
+  function bSchedule() {
+    clearTimeout(bTimer);
+    if (heroAway || bItems.length < 2 || App.section() !== 'catalog') return;
+    bTimer = setTimeout(function () {
+      if (heroAway || App.section() !== 'catalog') return;
+      if (Date.now() - bTouch < 8000) return bSchedule();
+      bMove(1);
+    }, 8000);
+  }
+  function bPlay() {
+    var c = bItems[bIdx]; if (!c) return;
+    Cat.getDetail(c.type, c.id).then(function (d) {
+      var cw = Cat.cwOf(d.id), first = d.type === 'series' && d.seasons && d.seasons[0] && d.seasons[0].episodes && d.seasons[0].episodes[0];
+      if (d.type === 'series') {
+        if (cw && cw.season) return App.go('vod', { d: d, season: cw.season, episode: cw.episode, start: cw.pos || 0 });
+        if (first) return App.go('vod', { d: d, season: first.season, episode: first.episode, start: 0 });
+        return openDetail(c);
+      }
+      App.go('vod', { d: d, season: 0, episode: 0, start: cw ? cw.pos || 0 : 0 });
+    }, function () { openDetail(c); });
+  }
+
   function hideInfo() { info.classList.add('fadeOut'); info.classList.remove('fadeIn'); }
   function showInfo(id) { if (focusedId !== id) return; clearTimeout(revealTimer); info.classList.remove('fadeOut'); info.classList.add('fadeIn'); }
 
   function fillBasic(c) {
+    $('catChip').textContent = c.type === 'series' ? 'SERIE' : 'PELÍCULA';
     $('catLogo').classList.add('hidden'); $('catTitle').textContent = c.title; $('catTitle').classList.remove('hidden');
-    $('catMeta').innerHTML = Cat.metaHtml(c.type, c.year, null); $('catTags').textContent = Cat.tagsText(c.type, null);
-    setOverview('');
+    $('catMeta').innerHTML = Cat.metaHtml(c.type, c.year, null);
     showInfo(c.id);
   }
 
-  function fill(c, d, known) {
-    $('catMeta').innerHTML = Cat.metaHtml(c.type, c.year, d);
-    $('catTags').textContent = Cat.tagsText(c.type, d);
-    setOverview(d.overview || '');
+  function fill(c, d) {
+    $('catChip').textContent = c.type === 'series' ? 'SERIE' : 'PELÍCULA';
+    var g = (d.genres || []).slice(0, 2).join(', ');
+    $('catMeta').innerHTML = Cat.badgesHtml(d) + (g ? '<span class="gen">&emsp;·&ensp;' + Cat.esc(g) + '</span>' : '');
     showBack(Cat.backOf(d), d.backdrop);
     var title = $('catTitle'), logo = $('catLogo');
     title.textContent = d.title || c.title;
@@ -209,18 +257,6 @@ var Catalog = (function () {
       logo.src = urls[i];
     })(0);
     if (!urls.length) showInfo(c.id);
-  }
-
-  // La sinopsis: entera si cabe en 3 líneas; si no, cortada en el último fin de frase que se ve (en 2+ líneas también en
-  // un corte natural); si no hay dónde, no se muestra (setOverview, 1.9.382)
-  function setOverview(full) {
-    var el = $('catOverview');
-    el.classList.remove('hidden');
-    if (!full) { el.textContent = ''; return; }
-    var end = Cat.visibleEnd(el, full, overviewLines);
-    if (end >= full.length) { el.textContent = full; return; }
-    var cut = Cat.cutSentence(full, end) || (overviewLines >= 2 ? Cat.shorten(full, end) : null);
-    if (!cut) { el.textContent = ''; el.classList.add('hidden'); } else el.textContent = cut;
   }
 
   // Fondo con fundido (Crossfade, 320 ms); si falla, el de la ficha
@@ -242,23 +278,40 @@ var Catalog = (function () {
     var k = keyName(e);
     if (zone === 'side') {
       var r0 = Sidebar.key(k);
-      if (r0 === 'leave' && App.section() === 'catalog') { zone = 'rows'; focusCard(false, true); }
+      if (r0 === 'leave' && App.section() === 'catalog') { zone = sideFrom; focusCard(false, true); }
+      return true;
+    }
+    if (zone === 'banner') {
+      bTouch = Date.now();
+      if (k === 'left') { if (bIdx > 0) bMove(-1); else { zone = 'side'; sideFrom = 'banner'; banner.classList.remove('focus'); Sidebar.enter(); } }
+      else if (k === 'right') bMove(1);
+      else if (k === 'down') { if (rows.length) { zone = 'rows'; rowIdx = 0; focusCard(); } }
+      else if (k === 'up') {}
+      else if (k === 'ok') bPlay();
+      else if (k === 'back') App.go('live');
+      else return false;
       return true;
     }
     var r = curRow();
     if (!r) { if (k === 'left') { zone = 'side'; Sidebar.enter(); } else if (k === 'back') App.go('live'); return true; }
     if (k === 'left') {
-      if (r.idx === 0) { zone = 'side'; Array.prototype.forEach.call(rowsIn.querySelectorAll('.card.focus'), function (e) { e.classList.remove('focus'); }); Sidebar.enter(); }
+      if (r.idx === 0) { zone = 'side'; sideFrom = 'rows'; Array.prototype.forEach.call(rowsIn.querySelectorAll('.card.focus'), function (e) { e.classList.remove('focus'); }); Sidebar.enter(); }
       else { r.idx--; focusCard(); }
     } else if (k === 'right') { if (r.idx < r.cards.length - 1) { r.idx++; focusCard(); } }
     else if (k === 'down') { if (rowIdx < rows.length - 1) { rowIdx++; focusCard(); } }
-    else if (k === 'up') { if (rowIdx > 0) { rowIdx--; focusCard(); } }
+    else if (k === 'up') { if (rowIdx > 0) { rowIdx--; focusCard(); } else toBanner(); }
     else if (k === 'ok') { var c = curCard(); if (c && c.id) openDetail(c); }
-    else if (k === 'back') { if (rowIdx > 0) { rowIdx = 0; focusCard(); } else App.go('live'); }
+    else if (k === 'back') { if (rowIdx > 0 || bItems.length) { rowIdx = 0; if (bItems.length) toBanner(); else focusCard(); } else App.go('live'); }
     else return false;
     return true;
   }
 
+  // 11-12: arriba de la 1.ª fila, el banner (la fila queda en su lugar, sin tarjeta enfocada)
+  function toBanner() {
+    if (!bItems.length) return focusCard(false, true);
+    zone = 'banner'; rowIdx = 0; bTouch = Date.now();
+    focusCard(false); bSchedule();
+  }
   function openDetail(c) { App.go('detail', { type: c.type, id: c.id }); }
 
   // ---------- carga ----------
@@ -278,7 +331,7 @@ var Catalog = (function () {
     enter: function () {
       root.classList.remove('hidden');
       Sidebar.setActive('catalog'); Sidebar.show(true); Sidebar.leave();
-      zone = 'rows';
+      zone = 'banner'; rowIdx = 0; // 11-12: el Catálogo parte en el banner de destacados
       rowsBox.style.transform = 'translateY(' + (heroAway ? 0 : heroOffset()) + 'px)';
       if (!built) render(); else focusCard(true, true);
       load();
@@ -286,14 +339,14 @@ var Catalog = (function () {
     resume: function () {
       root.classList.remove('hidden');
       Sidebar.setActive('catalog'); Sidebar.show(true); Sidebar.leave();
-      zone = 'rows';
+      if (zone === 'side') zone = sideFrom;
       // «Continuar viendo» y «Mi lista» pudieron cambiar: se rearma (vuelve a la misma fila y tarjeta)
       render();
     },
     leave: function (to) { if (to !== 'detail') root.classList.add('hidden'); Sidebar.leave(); }, // la ficha va encima (fondo negro entero)
     // Tocar «Catálogo» estando en él: arriba, a la 1.ª fila
-    home: function () { zone = 'rows'; Sidebar.leave(); rowIdx = 0; if (rows[0]) rows[0].idx = 0; focusCard(false, true); },
-    sideBack: function () { zone = 'rows'; focusCard(false, true); },
+    home: function () { Sidebar.leave(); rowIdx = 0; if (rows[0]) rows[0].idx = 0; if (bItems.length) toBanner(); else { zone = 'rows'; focusCard(false, true); } },
+    sideBack: function () { zone = sideFrom; focusCard(false, true); },
     key: key
   });
   return { render: render };

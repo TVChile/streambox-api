@@ -305,6 +305,18 @@ Shaka solo. Sigue igual: respaldos al fallar, 20 s sin verse → respaldo o avis
   (`/v1/diag?list=1` → `tiempos`, `k: "reproducir"`, `ok: false`, `ui: "lg"`) con cada opción probada y su error
   (`fallas`). 1 petición por falla.
 
+## Banner de destacados en el Catálogo (1.11.11, 11-12; como Android 1.9.427)
+
+- Pedidos del usuario: «más tipo banner con bordes redondeados», «como DGO», «el banner del hero solo recomienda
+  contenido», «los pósters un poco más grandes». La portada que seguía al título enfocado pasó a un banner redondeado
+  (908x316, 16 de radio) con los destacados del día (fila «Destacados» del inicio, hasta 8): PELÍCULA/SERIE, logo,
+  «2026 [+13] 2 h 37 min [IMDb] 8.4 · Géneros» y «Reproducir»; el siguiente se asoma apagado a la derecha; puntitos.
+  El Catálogo parte en el banner (anillo blanco): izquierda/derecha cambian (izquierda en el 1.º → menú), OK reproduce
+  (donde quedó si está en «Continuar viendo»), abajo a las filas, arriba desde la 1.ª fila vuelve; avanza solo cada
+  8 s. Al bajar se va como antes. Pósters 167x251 (antes 143x214), «Continuar viendo» 446x251, esquinas de 8, fila de
+  343. `js/catalog.js` (`bSet`/`bShow`/`bPlay`/`toBanner`), `#catBanner` en `css/app.css`. Consumo: las fichas de los
+  destacados en 1 pedido.
+
 ## Telegram que nunca entraba (1.11.10, 11-12)
 
 - El usuario: «sigue sin funcionar Telegram desde LG». Se probó `service/tg.js` contra Telegram de verdad desde la
