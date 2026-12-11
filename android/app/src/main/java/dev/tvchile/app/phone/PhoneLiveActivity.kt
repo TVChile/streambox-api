@@ -92,6 +92,7 @@ class PhoneLiveActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         dev.tvchile.app.tv.Epg.appOpened() // la guía se revisa en cada apertura (1.9.301)
         dev.tvchile.app.StartupReport.first(this, "envivo-cel") // 22-11: medición del arranque
+        dev.tvchile.app.tv.LiveEdges.install(this) // 11-12: aviso de cada cambio a otro servidor de GTD
         // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_phone_live)

@@ -303,6 +303,7 @@ anota aquí abajo y se avisa al usuario.
 ### Pendiente de pasar de Android
 - Juegos / Trivia (Android 1.9.405, solo en modo prueba).
 - Aprender solos otros servidores de «una transmisión a la vez» (`LiveHosts.kt` aprende; la LG solo trae GTD de fábrica).
+- Servidores hermanos de GTD (Android 1.9.425, `LiveEdges.kt`: si tv-cdn02.gtd.cl no contesta, el mismo pedido va a tv-cdn01…08). En la LG el canal de GTD lo pide el reproductor de la TV directo, así que habría que pasarlo por el servicio de la app (más trabajo para el procesador de la TV). Hacerlo solo si la LG también se pega con GTD.
 
 ### Todo lo que faltaba (1.10.0, 09-12, pedido del usuario: «No dejes nada fuera, sigue»; la vista previa del canal en el recuadro, no)
 

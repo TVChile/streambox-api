@@ -161,7 +161,9 @@ object Net {
     // al agotarse el tiempo (no se vuelve a usar). Mismo DNS e interceptores; ~1 apertura segura más por pedido paralelo.
     val liveClient: OkHttpClient by lazy {
         client.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1))
-            .connectionPool(okhttp3.ConnectionPool(12, 2, TimeUnit.MINUTES)).build()
+            .connectionPool(okhttp3.ConnectionPool(12, 2, TimeUnit.MINUTES))
+            // 11-12: si un servidor de video de GTD no contesta, el mismo pedido va a otro servidor hermano (LiveEdges)
+            .addInterceptor(dev.tvchile.app.tv.LiveEdges.interceptor).build()
     }
     /** Suelta las conexiones guardadas de En vivo (rescate de un canal que no parte: como abrir la app de nuevo). */
     fun liveFresh() { runCatching { liveClient.connectionPool().evictAll() } }

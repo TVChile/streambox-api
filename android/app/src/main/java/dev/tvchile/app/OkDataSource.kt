@@ -207,6 +207,8 @@ class OkDataSource private constructor(
         }
         val s = stream ?: return C.RESULT_END_OF_INPUT
         val r = try { s.read(buffer, offset, len) } catch (e: IOException) {
+            // 11-12: un trozo de GTD que se corta a mitad: el próximo pedido va a otro servidor hermano (LiveEdges)
+            dev.tvchile.app.tv.LiveEdges.readFailed(response, e)
             throw HttpDataSourceException.createForIOException(e, spec ?: DataSpec(Uri.EMPTY), HttpDataSourceException.TYPE_READ)
         }
         if (r == -1) return C.RESULT_END_OF_INPUT

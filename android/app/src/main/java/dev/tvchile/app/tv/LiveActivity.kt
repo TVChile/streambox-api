@@ -154,6 +154,7 @@ class LiveActivity : FragmentActivity() {
         EpgArt.init(this) // imágenes del recuadro de arriba: las guardadas pasan a memoria desde ya
         LiveMaster.init(this) // 22-11: listas principales de Mega recordadas
         LiveHosts.init(this) // 1.9.401: servidores de una transmisión a la vez (GTD)
+        LiveEdges.install(this) // 11-12: aviso de cada cambio a otro servidor de GTD
         dev.tvchile.app.MemWatch.listen(memFree) // 09-12: si falta memoria con En vivo tapado (película encima), se suelta el canal
         // Que la pantalla no se apague mientras se ve TV (pedido del usuario: se apagaba por inactividad)
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -1357,6 +1358,7 @@ class LiveActivity : FragmentActivity() {
         if (m.policy.lastErrorAt >= at) ev.put("ultimoError", m.policy.lastErrorText ?: "")
         val off = m.p.currentLiveOffset
         ev.put("detrasDespuesMs", if (off == C.TIME_UNSET) -1 else off)
+        LiveEdges.summary().takeIf { it.isNotEmpty() }?.let { ev.put("servidores", it.take(400)) }
         dev.tvchile.app.TimingReport.add(this, "vivo-trabado", ev)
     }
 
