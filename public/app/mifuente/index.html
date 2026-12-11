@@ -46,6 +46,10 @@
     .season { margin-top: 14px; }
     .season > summary { font-weight: 700; color: var(--text); }
     .ep { border-top: 1px solid var(--line); padding: 8px 0; }
+    .brow { display: grid; grid-template-columns: auto 1fr 64px 64px; gap: 8px; align-items: center; border-top: 1px solid var(--line); padding: 8px 0; }
+    .brow input[type=number] { width: 64px; min-height: 40px; padding: 4px 6px; }
+    .brow .muted { font-size: .85rem; }
+    .brow.bad .bep { color: #ff8a80; }
     .ep-title { font-size: .95rem; }
     .ep .row input { flex: 1; min-width: 180px; }
     .ep-link { color: var(--ok); font-size: .88rem; word-break: break-all; }
@@ -143,6 +147,23 @@
           </div>
           <div id="tgList"></div>
           <div class="row"><button class="ghost" id="tgMore" hidden>Ver más</button></div>
+          <details id="tgBatch" style="margin-top:16px">
+            <summary style="font-weight:700;color:var(--text);cursor:pointer">Asignar en lote (una serie entera)</summary>
+            <p class="muted">Elige la serie: se buscan en el canal los videos que todavía no están asignados y se propone a qué capítulo va cada uno (por el nombre del archivo, o si no trae número, en el orden en que se subieron, siguiendo después del último capítulo ya asignado). Revisa, corrige lo que haga falta y toca «Asignar marcados».</p>
+            <div class="assign movie" id="bPicker" style="grid-template-columns:1fr auto">
+              <select data-f="type" hidden><option value="series">Serie</option></select>
+              <input data-f="q" placeholder="Nombre de la serie o id de IMDb (tt…)">
+              <button data-a="find">Buscar</button>
+            </div>
+            <div class="results" id="bResults"></div>
+            <div class="assign movie" style="grid-template-columns:1fr auto;margin-top:8px">
+              <input id="bText" placeholder="Solo archivos que digan… (opcional, p. ej. Little House)">
+              <button id="bScan" disabled>Buscar videos sin asignar</button>
+            </div>
+            <div id="bTable" style="margin-top:10px"></div>
+            <div class="row"><button id="bGo" hidden>Asignar marcados</button></div>
+            <div class="msg" id="bMsg"></div>
+          </details>
         </div>
         <div id="tgAssign" hidden style="margin-top:12px">
           <div>Video elegido: <b id="tgChosen"></b></div>
@@ -1176,6 +1197,134 @@ function renderTgSaved() {
     box.append(el);
   }
 }
+
+// ---------- Asignar en lote (11-12, pedido del usuario: «haz el botón de asignar en lote», para los capítulos de
+// La familia Ingalls subidos al canal sin asignar). Todo con la sesión de Telegram de este navegador; a la API solo
+// va 1 assignTelegram por capítulo (1 escritura) + 1 «episodes» al elegir la serie (ficha en caché).
+let bShow = null, bSeasons = null, bRows = [];
+const bPick = picker($('#bPicker'), $('#bResults'), $('#bMsg'), async (r) => {
+  bShow = r; bSeasons = null; $('#bTable').innerHTML = ''; $('#bGo').hidden = true;
+  $('#bScan').disabled = !r;
+  if (!r) return;
+  try { ({ seasons: bSeasons } = await call('episodes', { id: r.id })); say($('#bMsg'), `«${r.title}»: ${bSeasons.reduce((n, x) => n + x.episodes.length, 0)} capítulos. Ahora busca los videos sin asignar.`, true); }
+  catch (e) { say($('#bMsg'), e.message, false); $('#bScan').disabled = true; }
+});
+const bAllEps = () => (bSeasons || []).filter((x) => x.number > 0).flatMap((x) => x.episodes.map((e) => ({ s: x.number, e: e.episode, t: e.title })))
+  .concat((bSeasons || []).filter((x) => x.number === 0).flatMap((x) => x.episodes.map((e) => ({ s: 0, e: e.episode, t: e.title }))));
+const bEpTitle = (s, e) => bAllEps().find((x) => x.s === s && x.e === e)?.t;
+const bKey = (s, e) => `series:${bShow.id}:${s}:${e}`;
+const bTaken = () => new Set(state.videos.filter((v) => v.bucket === TELEGRAM && bShow && v.title_key.startsWith(`series:${bShow.id}:`)).map((v) => v.title_key));
+
+$('#bScan').onclick = async () => {
+  const ch = tgChats[Number($('#tgChat').value) || 0];
+  if (!ch || !bShow || !bSeasons) return;
+  $('#bScan').disabled = true; $('#bGo').hidden = true; $('#bTable').innerHTML = '';
+  try {
+    // Todos los videos del canal (de a 100, hasta 2.000 mensajes con video)
+    const text = $('#bText').value.trim();
+    const vids = new Map();
+    for (const filter of [new tg.Api.InputMessagesFilterVideo(), new tg.Api.InputMessagesFilterDocument()]) {
+      let off = 0;
+      for (let page = 0; page < 20; page++) {
+        say($('#bMsg'), `Leyendo el canal… (${vids.size} videos)`);
+        const msgs = await tg.client.getMessages(ch.entity, { limit: 100, filter, search: text || undefined, offsetId: off || undefined });
+        for (const m of msgs) { const v = tgVideo(m); if (v) vids.set(v.msg, v); }
+        if (msgs.length < 100) break;
+        off = msgs[msgs.length - 1].id;
+      }
+    }
+    // Videos partidos en varias partes (nombre.mkv.001, .002…): van juntos, en orden
+    const used = new Set(state.videos.filter((v) => v.bucket === TELEGRAM && tgParse(v.path)?.channel === ch.id).flatMap((v) => v.path.split(':')[2].split('/')[0].split('+').map(Number)));
+    const groups = new Map();
+    for (const v of [...vids.values()].sort((a, b) => a.msg - b.msg)) {
+      if (used.has(v.msg)) continue;
+      const p = /^(.*)\.(\d{3})$/.exec(v.file);
+      const k = p ? `p:${p[1]}` : `m:${v.msg}`;
+      const g = groups.get(k) || { file: p ? p[1] : v.file, msgs: [], size: 0, duration: 0 };
+      g.msgs.push(v.msg); g.size += v.size; g.duration = Math.max(g.duration, v.duration);
+      groups.set(k, g);
+    }
+    const list = [...groups.values()].sort((a, b) => a.msgs[0] - b.msgs[0]);
+    if (!list.length) { say($('#bMsg'), text ? 'No hay videos sin asignar con ese texto.' : 'No hay videos sin asignar en este canal.', true); $('#bScan').disabled = false; return; }
+    // Propuesta: SxxEyy / 1x02 del nombre; si no, en orden, desde el capítulo que sigue al último ya asignado (antes
+    // en el canal) y sin repetir capítulos ya tomados
+    const eps = bAllEps().filter((x) => x.s > 0);
+    const taken = bTaken();
+    const assignedBefore = state.videos.filter((v) => v.bucket === TELEGRAM && v.title_key.startsWith(`series:${bShow.id}:`) && tgParse(v.path)?.channel === ch.id)
+      .map((v) => ({ msg: tgParse(v.path).msg, s: Number(v.title_key.split(':')[2]), e: Number(v.title_key.split(':')[3]) }));
+    const idxOf = (s, e) => eps.findIndex((x) => x.s === s && x.e === e);
+    bRows = [];
+    let cursor = -1;
+    for (const g of list) {
+      const prev = assignedBefore.filter((a) => a.msg < g.msgs[0]).sort((a, b) => b.msg - a.msg)[0];
+      const pi = prev ? idxOf(prev.s, prev.e) : -1;
+      const n = guess(g.file);
+      let s = '', e = '';
+      if (n.type === 'series' && n.season !== '') { s = n.season; e = n.episode; }
+      else {
+        let i = Math.max(cursor, pi) + 1;
+        while (i < eps.length && (taken.has(bKey(eps[i].s, eps[i].e)) || bRows.some((r) => r.s === eps[i].s && r.e === eps[i].e))) i++;
+        if (i < eps.length) { s = eps[i].s; e = eps[i].e; cursor = i; }
+      }
+      bRows.push({ ...g, s, e, on: s !== '' });
+    }
+    bRender();
+    say($('#bMsg'), `${bRows.length} videos sin asignar. Revisa la temporada y el capítulo de cada uno.`, true);
+  } catch (e) { say($('#bMsg'), e.message, false); }
+  $('#bScan').disabled = false;
+};
+
+function bRender() {
+  const box = $('#bTable');
+  box.innerHTML = '';
+  const taken = bTaken();
+  const seen = new Map();
+  for (const r of bRows) if (r.on) seen.set(`${r.s}:${r.e}`, (seen.get(`${r.s}:${r.e}`) || 0) + 1);
+  for (const r of bRows) {
+    const el = document.createElement('div');
+    const t = r.s !== '' && r.e !== '' ? bEpTitle(Number(r.s), Number(r.e)) : null;
+    const dup = r.on && (seen.get(`${r.s}:${r.e}`) > 1 || taken.has(bKey(r.s, r.e)));
+    el.className = 'brow' + (r.on && (!t || dup) ? ' bad' : '');
+    const dur = r.duration ? ` · ${Math.round(r.duration / 60)} min` : '';
+    el.innerHTML = `<input type="checkbox" ${r.on ? 'checked' : ''} aria-label="Asignar">
+      <div style="min-width:0"><div style="word-break:break-all">${esc(r.file)}</div><div class="muted">${tgSize(r.size)}${dur} · mensaje ${r.msgs.join('+')}</div>
+      <div class="muted bep">${r.s === '' ? 'Sin capítulo' : t ? `T${r.s} E${r.e} · ${esc(t)}` : `T${r.s} E${r.e} · no existe en la ficha`}${dup ? ' · ya tiene video' : ''}</div></div>
+      <input type="number" min="0" value="${r.s}" placeholder="Temp.">
+      <input type="number" min="1" value="${r.e}" placeholder="Cap.">`;
+    const [chk, sIn, eIn] = el.querySelectorAll('input');
+    chk.onchange = () => { r.on = chk.checked; bRender(); };
+    sIn.onchange = () => { r.s = sIn.value === '' ? '' : Number(sIn.value); bRender(); };
+    eIn.onchange = () => { r.e = eIn.value === '' ? '' : Number(eIn.value); bRender(); };
+    box.append(el);
+  }
+  const n = bRows.filter((r) => r.on).length;
+  $('#bGo').hidden = !n; $('#bGo').textContent = `Asignar marcados (${n})`;
+}
+
+$('#bGo').onclick = async () => {
+  const ch = tgChats[Number($('#tgChat').value) || 0];
+  const todo = bRows.filter((r) => r.on);
+  const bad = todo.filter((r) => !bEpTitle(Number(r.s), Number(r.e)));
+  if (bad.length) return say($('#bMsg'), `Revisa: ${bad.length} sin capítulo válido (en rojo).`, false);
+  const keys = todo.map((r) => `${r.s}:${r.e}`);
+  if (new Set(keys).size !== keys.length) return say($('#bMsg'), 'Hay dos videos para el mismo capítulo (en rojo).', false);
+  const taken = bTaken();
+  if (todo.some((r) => taken.has(bKey(r.s, r.e))) && !confirm('Algunos capítulos ya tienen un video de Telegram. ¿Agregar este también?')) return;
+  $('#bGo').disabled = true;
+  let ok = 0;
+  for (const r of todo) {
+    say($('#bMsg'), `Asignando ${ok + 1} de ${todo.length}…`);
+    try {
+      const res = await call('assignTelegram', { type: 'series', season: r.s, episode: r.e, channel: ch.id, msg: r.msgs[0], ...(r.msgs.length > 1 ? { msgs: r.msgs } : {}), file: r.file, id: bShow.id, title: bShow.title, year: bShow.year, poster: bShow.poster });
+      state.videos.push({ title_key: res.titleKey, bucket: TELEGRAM, path: tgPath(ch.id, r.msgs.join('+'), r.file), name: bShow.title });
+      r.on = false; r.done = true; ok++;
+    } catch (e) { say($('#bMsg'), `Se detuvo en «${r.file}»: ${e.message}`, false); break; }
+  }
+  bRows = bRows.filter((r) => !r.done);
+  bRender(); renderTgSaved();
+  if (ok === todo.length) say($('#bMsg'), `Listo: ${ok} capítulos asignados. Ya aparecen en la app y se reproducen desde Telegram.`, true);
+  $('#bGo').disabled = false;
+};
 
 load();
 </script>
