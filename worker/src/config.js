@@ -132,6 +132,9 @@ export function getConfig(env) {
     gnulaEnabled: on('gnula', 'GNULA_ENABLED'),
     // Catálogo de Nuve+ guardado en D1 (nuvecat.js, pedido del usuario 17-11; excepción a la REGLA 4 solo para las listas)
     nuveCatalog: on('nuve-catalogo', 'NUVE_CATALOG'),
+    // Catálogo de Netflix y Prime a D1 vía TMDB (netmirrorcat.js, 11-12): la app los reproduce por NetMirror desde la
+    // casa (el Worker no alcanza NetMirror). Se apaga con «netmirror-catalogo» en FUENTES_APAGADAS
+    netmirrorCatalog: on('netmirror-catalogo', 'NETMIRROR_CATALOG'),
     // "1": GnulaHD va PRIMERA para todos, antes que Mi fuente, Nuve+ y VidRift (prueba, pedido del usuario 13-11)
     gnulaFirst: first('gnula', 'GNULA_FIRST'),
     // NetMirror (Netflix y Prime, lo saca la app) primero al reproducir (pedido del usuario 15-11)

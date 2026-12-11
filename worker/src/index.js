@@ -15,6 +15,7 @@ import { autoPlay, prepareLinks, reportSeen } from './streams.js';
 import { healthStatus, reportHealth, suspendedIds } from './srchealth.js';
 import { resolveItems, epgArt } from './resolve.js';
 import { nuveCatalogStep, nuveCatalogStatus } from './nuvecat.js';
+import { netmirrorCatStep, netmirrorCatStatus, netmirrorCatDue } from './netmirrorcat.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiDown, videoapiHealthStep, videoapiInternal, videoapiSearch, videoapiStatus } from './videoapi.js';
 import { normalize } from './text.js';
 import { mediaPath, proxyMedia } from './media.js';
@@ -185,6 +186,11 @@ async function route(req, c) {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     return json(await fuegocineStep(c));
   }
+  // Catálogo de Netflix y Prime a D1 (netmirrorcat.js): suma por TMDB lo que falte; lo llama el cron
+  if (path === '/v1/internal/netmirrorcat') {
+    if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    return json(await netmirrorCatStep(c));
+  }
   // AnimeAV1 (animeav1.js): suma al catálogo los animes del índice que falten; lo llama el cron
   if (path === '/v1/internal/animeav1') {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
@@ -287,7 +293,8 @@ async function route(req, c) {
     sources.push({ ...videoapiStatus(c), savedLinks: 0 });
     // Catálogo de Nuve+ guardado en D1 (nuvecat.js): cuánto lleva bajado
     const nuveCatalog = c.cfg.nuveCatalog ? await nuveCatalogStatus(c).catch(() => null) : null;
-    return json({ ok: true, index, nuveCatalog, traduccion: translateStatus(), fuentesSalud: await healthStatus(c).catch(() => ({})), sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
+    const netmirrorCatalog = c.cfg.netmirrorCatalog ? await netmirrorCatStatus(c).catch(() => null) : null;
+    return json({ ok: true, index, nuveCatalog, netmirrorCatalog, traduccion: translateStatus(), fuentesSalud: await healthStatus(c).catch(() => ({})), sources, savedLinksTotal: saved.reduce((s, r) => s + r.n, 0) });
   }
 
   // Mi fuente (mifuente.js): la página /mifuente administra los buckets propios. POST con cuerpo text/plain (sin
@@ -732,8 +739,10 @@ async function route(req, c) {
       // 05-12 (app 1.9.364, «Los padrinos mágicos»: en el catálogo de Nuve+ pero Nuve+ y todas las demás dijeron «no lo
       // tengo»): si el equipo avisa que Nuve+ RESPONDIÓ que no lo tiene (nv=miss: no es una falla del equipo), se oculta
       // igual (REGLA 2). El catálogo de Nuve+ no lo vuelve a mostrar por 7 días (trust en verify.js)
+      // 11-12: igual para el catálogo de Netflix/Prime (netmirrorcat.js, de confianza): si la app avisa que NetMirror
+      // RESPONDIÓ que no lo tiene (nm=miss) y ninguna otra fuente tampoco, se oculta (REGLA 2); una falla del equipo no.
       const row = await c.db.prepare('SELECT checked FROM titles WHERE type = ? AND id = ?').bind(type, titleId).first();
-      if (!(row && row.checked >= TRUSTED) || q.get('nv') === 'miss') { await setPlayable(c, type, titleId, 0); homeMemo.clear(); }
+      if (!(row && row.checked >= TRUSTED) || q.get('nv') === 'miss' || q.get('nm') === 'miss') { await setPlayable(c, type, titleId, 0); homeMemo.clear(); }
     }
     return json({ ok: true });
   }
@@ -846,6 +855,13 @@ export default {
     // las novedades una vez al día. Nunca videos ni enlaces
     const nc = await nuveCatalogStep(c).catch((err) => ({ error: err.message }));
     if (!nc.skipped) console.log('[catálogo Nuve+]', JSON.stringify(nc));
+    // Catálogo de Netflix y Prime a D1 por TMDB (netmirrorcat.js, 11-12): de a ~20 títulos por vuelta hasta completarlo;
+    // luego las novedades una vez al día. 0 subpeticiones a NetMirror (la app lo reproduce desde la casa)
+    if (c.env.SELF && env.INTERNAL_KEY && netmirrorCatDue(c)) {
+      const mc = await c.env.SELF.fetch('https://self/v1/internal/netmirrorcat', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
+        .then((r) => r.json()).catch((err) => ({ error: err.message }));
+      if (!mc.skipped) console.log('[catálogo Netflix/Prime]', JSON.stringify(mc));
+    }
     // ¿videoapi.la contesta? (22-11): si se cae, sus filas y su búsqueda se esconden hasta que vuelva. 1 subpetición
     const va = await videoapiHealthStep(c).catch((err) => ({ error: err.message }));
     if (va.changed || va.error || !va.up) console.log('[videoapi.la]', JSON.stringify(va));
