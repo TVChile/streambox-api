@@ -1,5 +1,9 @@
 # Traspaso (19-10-2026)
 
+## Último (11-12): canales de GTD sin pegarse — colchón del vivo (APK 1.9.424, versionCode 464)
+
+Ver CLAUDE.md (punto «1.9.424»). Pendiente: leer los reportes `vivo-trabado` de la TV box (SDMC DECO ENTEL) en `/v1/diag?list=1` → `tiempos` para confirmar que los pegones bajaron; si GTD sigue cortando más de 20 s seguidos, la causa es su servidor/la ruta de Entel (probar los respaldos de Claro primero en esa caja). Y que el usuario confirme las flechas de la fila de recientes.
+
 ## Último (11-12): En vivo sin reconexiones automáticas (APK 1.9.423, versionCode 463; LG 1.11.8)
 
 Pedido del usuario: «quitarle todas las reconexiones, que solo reconecte cuando se va el internet y vuelve». Detalle en CLAUDE.md (punto «1.9.423»). Pendiente: que el usuario lo vea en la TV box (SDMC DECO ENTEL) y aprobar la LG 1.11.8 en /lg. Si algún canal ahora sale «caído» seguido, mirar los reportes `caido` en `/v1/diag?list=1` → `tiempos` antes de volver a poner reaperturas (no ponerlas sin que lo pida).

@@ -23,10 +23,16 @@ class LiveErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     @Volatile var startup = false
     /** Cuándo hubo el último error de carga (10-12: el rescate «sin respuesta» solo vale si el pedido está colgado, sin errores). */
     @Volatile var lastErrorAt = 0L
+    /** Qué fue el último error de carga y cuántos van (11-12: para el reporte «vivo-trabado», solo se mira). */
+    @Volatile var lastErrorText: String? = null
+    @Volatile var loadErrors = 0
 
     override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         lastErrorAt = android.os.SystemClock.elapsedRealtime()
         val e = info.exception
+        loadErrors++
+        lastErrorText = (if (e is HttpDataSource.InvalidResponseCodeException) "HTTP ${e.responseCode}" else e.javaClass.simpleName) +
+            " " + (generateSequence(e as Throwable) { it.cause }.take(4).lastOrNull()?.message ?: "").take(90)
         if (failFast && e is HttpDataSource.InvalidResponseCodeException && e.responseCode in setOf(401, 403, 410)) return C.TIME_UNSET
         if (startup && definitive(e)) {
             // 08-12 (el usuario: «marca canales temporalmente caídos, pero al cambiar y volver funcionan»): un TROZO de

@@ -739,7 +739,11 @@ class LiveActivity : FragmentActivity() {
             // 12 s y lo guardado se acabó): ya visto el canal, un pedido que pasa 8 s sin recibir NADA se deja y se repite
             // por una conexión nueva (antes se esperaba 20 s, más de lo que dura lo guardado en vivo). Lento pero llegando
             // no cuenta: el tiempo es entre bytes
-            .setConnectTimeoutMs(15000).setReadTimeoutMs(8000)
+            // 11-12 (el usuario: «el canal se sigue pegando»): conectar con el servidor, 5 s como máximo (antes 15). En la TV
+            // box de Entel la 1.ª lista de GTD tardó 13–16 s (= 15 s esperando una conexión que nunca contestó + 1 s del
+            // reintento): una conexión nueva sí contesta, así que se deja antes y el reproductor la pide de nuevo. Una
+            // conexión normal tarda menos de 1 s (lo seguro del sitio va aparte, con el tiempo de lectura)
+            .setConnectTimeoutMs(5000).setReadTimeoutMs(8000)
             .setQuickReadMs(5000) { policy.startup }
         // Arrancar antes: mostrar la imagen con ~1 s guardado (antes 2,5 s), sin achicar el búfer que
         // protege de los cortes (min/máx se quedan grandes: el usuario rechazó achicarlo en la 1.9.26).
@@ -856,6 +860,11 @@ class LiveActivity : FragmentActivity() {
                     val wait = if (SystemClock.elapsedRealtime() - simStartedAt < 5000) 2000L else 0L
                     ui.postDelayed({ if (playing === base0 && !isFinishing && main?.p?.playbackState == Player.STATE_ENDED) play(base0, fresh = true) }, wait)
                     return
+                }
+                // 11-12: un pegón con el canal ya visto se mide (reporte «vivo-trabado»); no se hace nada más
+                main?.let { m ->
+                    if (state == Player.STATE_BUFFERING && everReady && m.framed && stoppedAt == 0L && rebufAt == 0L) rebufStart(m)
+                    else if (state == Player.STATE_READY && rebufAt > 0) rebufEnd(m, "siguió solo")
                 }
                 if (state == Player.STATE_READY) {
                     ui.removeCallbacks(deadWatch)
@@ -998,7 +1007,7 @@ class LiveActivity : FragmentActivity() {
         val leavingReady = everReady
         // Reintento del mismo enlace: el plazo sigue corriendo (no vuelve a empezar); canal o enlace nuevo: plazo nuevo
         if (!again || altIdx != null) ui.removeCallbacks(deadWatch)
-        if (!again) { lastErr = null; downWhy = ""; memoRetried = null }
+        if (!again) { lastErr = null; downWhy = ""; memoRetried = null; rebufEnd(main, "cambió de canal") }
         playing = base
         if (!again && loadFor != base.id) showLoadCard(base) // pantalla de carga (no en los reintentos del mismo canal)
         if (!again || altIdx != null) megaRetries.clear()
@@ -1318,6 +1327,37 @@ class LiveActivity : FragmentActivity() {
         if (u != armedUrl || armedFirst <= 0 || now - armedFirst > 30_000) { armedFirst = now; armedUrl = u; arms = 0 }
         arms++
         armAt = now
+    }
+
+    // ---------- Pegones con el canal ya visto (11-12, solo para medir; no se reabre nada) ----------
+    // Cuánto duró cada vez que el canal se quedó sin video, cuánto tenía guardado y qué tan atrás del vivo iba, y qué error
+    // de carga hubo. Va al reporte de tiempos (`/v1/diag?list=1` → `tiempos`, `k: "vivo-trabado"`), como mucho 30 por apertura
+    private var rebufAt = 0L
+    private var rebufEv: org.json.JSONObject? = null
+    private var rebufErrs = 0
+    private var rebufReports = 0
+    private fun rebufStart(m: Built) {
+        val now = SystemClock.elapsedRealtime()
+        rebufAt = now; rebufErrs = m.policy.loadErrors
+        val off = m.p.currentLiveOffset
+        rebufEv = org.json.JSONObject().put("canal", playing?.name?.take(60) ?: "")
+            .put("host", runCatching { android.net.Uri.parse(m.src?.url).host }.getOrNull() ?: "")
+            .put("detrasDelVivoMs", if (off == C.TIME_UNSET) -1 else off)
+            .put("videoHaceMs", if (m.rx.at > 0) now - m.rx.at else -1)
+            .put("respaldoN", alt).put("tunel", Tunnel.active(m.p))
+    }
+    private fun rebufEnd(m: Built?, how: String) {
+        val at = rebufAt; val ev = rebufEv
+        rebufAt = 0L; rebufEv = null
+        if (at <= 0 || ev == null || m == null) return
+        val ms = SystemClock.elapsedRealtime() - at
+        if (ms < 1000 || rebufReports >= 30) return
+        rebufReports++
+        ev.put("ms", ms).put("como", how).put("erroresCarga", m.policy.loadErrors - rebufErrs)
+        if (m.policy.lastErrorAt >= at) ev.put("ultimoError", m.policy.lastErrorText ?: "")
+        val off = m.p.currentLiveOffset
+        ev.put("detrasDespuesMs", if (off == C.TIME_UNSET) -1 else off)
+        dev.tvchile.app.TimingReport.add(this, "vivo-trabado", ev)
     }
 
     /** Reporte «arranque» (08-12): foto del reproductor de un canal que no partía (rescate) o que se dejó cargando. */
@@ -1666,6 +1706,7 @@ class LiveActivity : FragmentActivity() {
 
     private fun showDown(ch: Api.Channel?, offline: Boolean = false) {
         if (!offline) ch?.let { reportDown(it) }
+        rebufEnd(main, if (offline) "sin internet" else "caído")
         ui.removeCallbacks(deadWatch)
         stopDownSound()
         findViewById<TextView>(R.id.liveStatus).visibility = View.GONE
@@ -2130,7 +2171,14 @@ class LiveActivity : FragmentActivity() {
             }, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
             // Táctil: el primer toque marca, el segundo reproduce (como en la guía)
             tile.setOnClickListener { if (i != recSel) moveRec(i - recSel) else activateRec() }
+            // 11-12: el recuadro no toma el foco de Android (al tocarlo se hacía «enfocable» solo); las flechas las maneja
+            // esta pantalla con la marca propia (recSel)
+            tile.isFocusable = false
             box.addView(tile, LinearLayout.LayoutParams(dp(if (on) REC_W_ON else REC_W), dp(if (on) REC_H_ON else REC_H)).apply { marginEnd = (3.5f * resources.displayMetrics.density).toInt() })
+        }
+        // La fila tampoco toma el foco (11-12): así Android no la desliza ni se queda con una flecha
+        findViewById<android.widget.HorizontalScrollView>(R.id.recentsScroll).apply {
+            isFocusable = false; descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
         }
         // El marcado queda siempre al inicio, alineado con la franja de arriba (48 dp); los anteriores se asoman a la izquierda
         box.setPadding(dp(48), dp(4), resources.displayMetrics.widthPixels, dp(4)) // alineada con la franja, que empieza a 48 dp
@@ -2321,7 +2369,11 @@ class LiveActivity : FragmentActivity() {
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        if (FocusWall.blocks(this, e)) return true // tope al final de las filas y del menú
+        // Tope al final de las filas y del menú: solo con la guía abierta (11-12, el usuario: «en la barra de abajo con Guía
+        // de TV y canales recientes puedo mantener la derecha, pero al mantener la izquierda para volver no deja»). Con la
+        // guía cerrada todas las flechas las maneja esta pantalla (recientes, zapping, pausar y retroceder): el tope, que
+        // mira dónde dejó Android el foco, podía quedarse con la izquierda (tiene reglas solo para ella)
+        if (guide.visibility == View.VISIBLE && FocusWall.blocks(this, e)) return true
         val k = e.keyCode
         val down = e.action == KeyEvent.ACTION_DOWN
         // Pausar y retroceder (1.9.300): con la barra a la vista, sus teclas; Play/Pausa, Retroceder y Adelantar del control
@@ -2468,6 +2520,7 @@ class LiveActivity : FragmentActivity() {
     }
     private var stoppedAt = 0L
     override fun onStop() {
+        rebufAt = 0L; rebufEv = null // un pegón no se mide con la app atrás
         // 04-12 (el usuario: «estoy en Catálogo, retrocedo, vuelvo a la guía y se ve como se cierra la navbar y ahí
         // muestra la guía»): al irse a otra sección desde el menú, En vivo queda debajo con el foco en el menú abierto.
         // Ya tapada, el foco vuelve al canal marcado y el menú se cierra al instante: al volver se ve la guía de una

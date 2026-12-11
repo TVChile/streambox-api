@@ -1,6 +1,7 @@
 package dev.tvchile.app.tv
 
 import android.content.Context
+import android.view.KeyEvent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertFalse
@@ -356,6 +357,45 @@ class LiveActivityTest {
         @Suppress("UNCHECKED_CAST")
         val list = LiveActivity::class.java.getDeclaredField("recentList").apply { isAccessible = true }.get(act) as List<Api.Channel?>
         org.junit.Assert.assertEquals(listOf(1, 2, 4, 5, 6, 7, 8, 9, 10), list.drop(1).map { it!!.id })
+        c.pause().stop().destroy(); loop.idle()
+    }
+
+    // 11-12 (el usuario: «en la barra de abajo con Guía de TV y canales recientes puedo mantener la flecha derecha, pero
+    // al mantener la izquierda para volver no deja»): la izquierda mantenida vuelve hasta «Guía de TV», igual que la derecha
+    @Test fun recientesIzquierdaMantenida() {
+        val chans = (1..12).map { Api.Channel(it, "C$it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 3).putString("lastCh", Api.channelJson(chans[2])).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, chans)
+        LiveActivity::class.java.getDeclaredField("loadFor").apply { isAccessible = true }.set(act, -1)
+        val sel = LiveActivity::class.java.getDeclaredField("recSel").apply { isAccessible = true }
+        fun key(code: Int, action: Int, rep: Int = 0) { act.dispatchKeyEvent(KeyEvent(0L, 0L, action, code, rep)); loop.idleFor(java.time.Duration.ofMillis(50)) }
+        // Con el control (no táctil), como en la TV
+        androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        loop.idleFor(java.time.Duration.ofMillis(200))
+        // OK abre la fila (como con el control)
+        key(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_DOWN); key(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.ACTION_UP)
+        loop.idleFor(java.time.Duration.ofMillis(500))
+        // La fila no toma el foco de Android (las flechas las maneja la pantalla con su propia marca)
+        val box = act.findViewById<android.widget.LinearLayout>(dev.tvchile.app.R.id.recents)
+        org.junit.Assert.assertFalse("un recuadro toma el foco", (0 until box.childCount).any { box.getChildAt(it).isFocusable })
+        org.junit.Assert.assertFalse("la fila toma el foco", act.findViewById<android.view.View>(dev.tvchile.app.R.id.recentsScroll).isFocusable)
+        org.junit.Assert.assertTrue("no se abrió la fila", LiveActivity::class.java.getDeclaredField("overlay").apply { isAccessible = true }.getBoolean(act))
+        fun hold(code: Int, n: Int) { for (r in 0 until n) key(code, KeyEvent.ACTION_DOWN, r); key(code, KeyEvent.ACTION_UP) }
+        hold(KeyEvent.KEYCODE_DPAD_RIGHT, 6)
+        val tras = sel.getInt(act)
+        org.junit.Assert.assertEquals("la derecha mantenida no avanzó (foco: ${act.window.decorView.findFocus()})", 6, tras)
+        hold(KeyEvent.KEYCODE_DPAD_LEFT, 6)
+        org.junit.Assert.assertEquals("la izquierda mantenida no volvió (foco: ${act.window.decorView.findFocus()})", 0, sel.getInt(act))
+        // Y de a un toque también
+        key(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_DOWN); key(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_UP)
+        key(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_DOWN); key(KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.ACTION_UP)
+        key(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.ACTION_DOWN); key(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.ACTION_UP)
+        org.junit.Assert.assertEquals(1, sel.getInt(act))
         c.pause().stop().destroy(); loop.idle()
     }
 

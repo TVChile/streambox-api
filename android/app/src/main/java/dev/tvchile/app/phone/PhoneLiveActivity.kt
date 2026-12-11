@@ -157,7 +157,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private var warmFor: Int? = null // canal que empezó con una sesión precargada (LiveWarm)
     private fun ensurePlayer(): ExoPlayer = player ?: run {
         val http = OkDataSource.Factory().setLive().setUserAgent(UA).setAllowCrossProtocolRedirects(true).setTransferListener(dev.tvchile.app.tv.LiveRedirect.listener)
-            .setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
+            .setConnectTimeoutMs(5000).setReadTimeoutMs(20000) // 11-12: conectar, 5 s como máximo (antes 15; ver LiveActivity)
         this.http = http
         ExoPlayer.Builder(this, LiveRenderersFactory(this, gain))
             .experimentalSetDynamicSchedulingEnabled(true) // 1.9.182: el motor solo despierta cuando tiene algo que hacer

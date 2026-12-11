@@ -30,6 +30,23 @@ object LiveDrm {
         else -> null
     }
 
+    // ---------- Colchón del vivo (11-12, el usuario: «el canal se sigue pegando!!!») ----------
+    // Los reportes de la TV box de Entel: TODOS los canales pegados eran de GTD (TVN, Canal 13, Chilevisión), «cargando»
+    // con 0,02–0,17 s guardados. En vivo el reproductor solo puede guardar lo que hay entre donde va y el borde del vivo:
+    // sin ajuste, 3 trozos (GTD: trozos de ~4 s → ~12 s); y después de cada pegón ACELERABA un poco (hasta 1,03x) para
+    // volver a esa distancia, gastando el colchón que había ganado. Si GTD se demora más que eso (en esa caja, a veces 13–16
+    // s solo en contestar), la imagen se pega. Ahora:
+    //  - nunca acelera ni frena para «alcanzar» el vivo (velocidad fija 1x): lo ganado tras un pegón se queda de colchón;
+    //  - en GTD (ventana del servidor de ~30 s, medida en los reportes) va 20 s detrás del vivo: ~20 s guardados en vez de 12.
+    // Si se queda atrás de lo que guarda el servidor, el reproductor sigue en el vivo solo (BEHIND_LIVE_WINDOW). 0 peticiones.
+    const val GTD_OFFSET_MS = 20_000L
+    fun liveConfig(url: String): MediaItem.LiveConfiguration {
+        val lc = MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f)
+        val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
+        if (host.endsWith("gtd.cl", ignoreCase = true)) lc.setTargetOffsetMs(GTD_OFFSET_MS)
+        return lc.build()
+    }
+
     // El MediaItem del canal, con su configuración de DRM (si tiene)
     // ¿Se puede cargar en la reserva y en la vista previa de la guía? Sin DRM, o ClearKey con las claves en el canal
     // (09-11, pedido del usuario: Chilevisión, Mega Tiempo, CHV Contigo): no pide licencia a ningún servidor ni usa el
@@ -41,6 +58,7 @@ object LiveDrm {
     fun mediaItem(url: String, drm: JSONObject?): MediaItem {
         val b = MediaItem.Builder().setUri(url)
         mimeOf(url)?.let { b.setMimeType(it) }
+        b.setLiveConfiguration(liveConfig(url))
         when (drm?.optString("type")) {
             "clearkey" -> if (drm.optString("license").isEmpty()) {
                 // Claves en el equipo: el JSON va en la marca del item y el proveedor de abajo lo entrega al reproductor
