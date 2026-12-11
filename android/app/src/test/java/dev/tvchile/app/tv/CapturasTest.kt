@@ -992,6 +992,27 @@ class CapturasTest {
     @Test fun tvBusqueda() { SearchKit.clearRecent(ctx); SearchKit.remember(ctx, "breaking bad"); SearchKit.remember(ctx, "la casa de papel"); guardar(abrir(SearchActivity::class.java), "tv-busqueda") }
     // 1.9.242: escribiendo con el teclado propio (resultados y nombres para completar)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    // 11-12 (pedido del usuario con foto del buscador de Netflix): demo del buscador estilo Netflix, sin escribir y escribiendo.
+    // Al inicio de ejemplo se le suma la fila «Top 10 hoy» (la API real la trae) para ver la etiqueta «TOP 10»
+    private fun conTop10() {
+        val f = Api::class.java.getDeclaredField("homeMem").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST") val rows = (f.get(Api) as? List<Api.Row>).orEmpty()
+        val pool = rows.flatMap { it.items }.filter { it.poster != null }.distinctBy { it.id }
+        val top = listOf(4, 0, 9, 2, 13, 6, 11, 1, 7, 3).mapNotNull { pool.getOrNull(it) }
+        f.set(Api, listOf(Api.Row("Top 10 hoy", top, "", "top10~hoy")) + rows)
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvBusquedaNetflix() {
+        SearchActivity.netflix = true
+        try { conTop10(); SearchKit.clearRecent(ctx); SearchKit.remember(ctx, "breaking bad"); SearchKit.remember(ctx, "la casa de papel"); guardar(abrir(SearchActivity::class.java), "tv-busqueda-netflix") }
+        finally { SearchActivity.netflix = false }
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvBusquedaNetflixEscribiendo() {
+        SearchActivity.netflix = true
+        try { conTop10(); guardar(abrir(SearchActivity::class.java) { a -> a.findViewById<android.widget.EditText>(dev.tvchile.app.R.id.query).setText("the") }, "tv-busqueda-netflix-escribiendo") }
+        finally { SearchActivity.netflix = false }
+    }
     @Test fun tvBusquedaEscribiendo() { guardar(abrir(SearchActivity::class.java) { a -> a.findViewById<android.widget.EditText>(dev.tvchile.app.R.id.query).setText("the") }, "tv-busqueda-escribiendo") }
 
     // ---------- Celular en modo TV (2400x1080: 540 dp de alto, lo más apretado) ----------

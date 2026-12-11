@@ -55,6 +55,12 @@ class SearchActivity : FragmentActivity() {
     private var shownIds: List<String>? = null
     private var shownHeader = false
     private var firstKey: View? = null
+    // 11-12 (pedido del usuario con foto del buscador de Netflix): teclado compacto de 6 columnas, 4 columnas de pósters
+    // grandes, categorías a la izquierda y «TOP 10» sobre los pósters. Detrás de `netflix` hasta que el usuario lo apruebe.
+    private val cols get() = if (netflix) 4 else COLUMNS
+    private val keyDp get() = if (netflix) NF_KEY_DP else KEY_DP
+    private val gapDp get() = if (netflix) NF_GAP_DP else GAP_DP
+    private var badges: Map<String, String> = emptyMap()
 
     // Atrás vuelve a En vivo sin animación (igual que el menú)
     override fun finish() { super.finish(); TvSidebar.noAnim(this) }
@@ -72,11 +78,17 @@ class SearchActivity : FragmentActivity() {
         results.itemAnimator = null
         // Los pósters llenan justo las columnas (8 dp de aire entre ellos), a la derecha del teclado
         val dm = resources.displayMetrics
-        val rightDp = dm.widthPixels / dm.density - 72 - 36 - KEYBOARD_DP - 28 - 4 - 28
-        tall = ((rightDp / COLUMNS - 8) * 3 / 2).toInt()
-        val glm = GridLayoutManager(this, COLUMNS)
+        val kb = if (netflix) (NF_KEY_DP + NF_GAP_DP) * 6 else KEYBOARD_DP
+        val rightDp = dm.widthPixels / dm.density - 72 - 36 - kb - 28 - 4 - 28
+        tall = ((rightDp / cols - (if (netflix) NF_GAP_H * 2 else 8)) * 3 / 2).toInt()
+        val glm = GridLayoutManager(this, cols)
         glm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-            override fun getSpanSize(position: Int) = if (shownHeader && position == 0) COLUMNS else 1
+            override fun getSpanSize(position: Int) = if (shownHeader && position == 0) cols else 1
+        }
+        if (netflix) {
+            // Lo escrito sin píldora: el texto grande sobre una línea fina, como Netflix
+            findViewById<View>(R.id.field).background = getDrawable(R.drawable.pm_search_line)
+            query.textSize = 24f; query.hint = "Buscar"
         }
         results.layoutManager = glm
         buildKeyboard()
@@ -127,9 +139,13 @@ class SearchActivity : FragmentActivity() {
     private fun backspace() { val t = query.text.toString(); if (t.isNotEmpty()) { query.setText(t.dropLast(1)); caret.alpha = 1f } }
     private fun clearAll() { query.setText("") }
 
-    private fun key(label: String?, span: Int, icon: Int = 0, textSp: Float = 22f, onClick: () -> Unit): View {
-        val size = dp(KEY_DP)
-        val v: View = if (icon != 0 && label != null) LinearLayout(this).apply {
+    private fun key(label: String?, span: Int, icon: Int = 0, textSp: Float = 22f, desc: String? = label, onClick: () -> Unit): View {
+        val size = dp(keyDp)
+        val v: View = if (icon != 0 && label == null) android.widget.FrameLayout(this).apply {
+            addView(ImageView(context).apply {
+                setImageResource(icon); imageTintList = getColorStateList(R.color.pm_key_text); isDuplicateParentStateEnabled = true
+            }, android.widget.FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+        } else if (icon != 0 && label != null) LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             addView(ImageView(context).apply {
                 setImageResource(icon); imageTintList = getColorStateList(R.color.pm_key_text); isDuplicateParentStateEnabled = true
@@ -142,11 +158,11 @@ class SearchActivity : FragmentActivity() {
             text = label; gravity = Gravity.CENTER; textSize = textSp; typeface = Typeface.DEFAULT_BOLD
             setTextColor(getColorStateList(R.color.pm_key_text)); includeFontPadding = false
         }
-        v.background = getDrawable(R.drawable.pm_key)
+        v.background = getDrawable(if (netflix) R.drawable.pm_key_nf else R.drawable.pm_key)
         v.isFocusable = true; v.isClickable = true
-        v.contentDescription = label
+        v.contentDescription = desc
         v.setOnClickListener { onClick() }
-        v.layoutParams = LinearLayout.LayoutParams(size * span + dp(GAP_DP) * (span - 1), size).apply { marginEnd = dp(GAP_DP) }
+        v.layoutParams = LinearLayout.LayoutParams(size * span + dp(gapDp) * (span - 1), size).apply { marginEnd = dp(gapDp) }
         return v
     }
 
@@ -155,7 +171,21 @@ class SearchActivity : FragmentActivity() {
         fun row(vararg v: View) = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             v.forEach { addView(it) }
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(GAP_DP) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(gapDp) }
+        }
+        if (netflix) {
+            // Como Netflix: arriba Espacio y Borrar; las letras (con ñ) y los números juntos en 6 columnas, en minúscula.
+            // Al final, el 0 y «Buscar con la voz» (Netflix no la tiene en el teclado; aquí la usa harto la gente mayor)
+            val del = key(null, 3, R.drawable.ic_backspace, desc = "Borrar") { backspace() }
+            del.setOnLongClickListener { clearAll(); true } // mantenido: borra todo
+            keys.addView(row(key("Espacio", 3, textSp = 17f) { type(" ") }, del))
+            NF_LETTERS.forEachIndexed { r, line ->
+                val views = line.map { ch -> key(ch, 1, textSp = 21f) { type(ch) } }
+                keys.addView(row(*views.toTypedArray()))
+                if (r == 0) firstKey = views[0]
+            }
+            keys.addView(row(key("0", 1, textSp = 21f) { type("0") }, key("Buscar con la voz", 5, R.drawable.ic_mic) { voice.start() }))
+            return
         }
         val del = key("Borrar", 2, R.drawable.ic_backspace) { backspace() }
         del.setOnLongClickListener { clearAll(); true } // mantenido: borra todo
@@ -184,15 +214,17 @@ class SearchActivity : FragmentActivity() {
     // ---------- Lista de abajo (recientes o para completar) ----------
 
     private var listKey: String? = null
-    private fun fillList(title: String?, rows: List<String>, onPick: (String) -> Unit, extra: Pair<String, () -> Unit>? = null, icon: Int = 0) {
-        val k = "$title|${rows.take(LIST_MAX)}|${extra?.first}|$icon"
+    private fun fillList(title: String?, rows: List<String>, onPick: (String) -> Unit, extra: Pair<String, () -> Unit>? = null, icon: Int = 0,
+                         iconAt: ((Int) -> Int)? = null) {
+        val max = if (netflix) NF_LIST_MAX else LIST_MAX
+        val k = "$title|${rows.take(max)}|${extra?.first}|$icon|${iconAt != null}"
         if (k == listKey) return
         listKey = k
         // Si el foco estaba en una fila, queda en la misma posición (o vuelve al teclado): nunca se pierde
         val f = window.decorView.findFocus()
         val at = if (f != null && f.parent === list) list.indexOfChild(f) else -1
         list.removeAllViews()
-        listTitle.visibility = if (title != null && rows.isNotEmpty()) View.VISIBLE else View.GONE
+        listTitle.visibility = if (!netflix && title != null && rows.isNotEmpty()) View.VISIBLE else View.GONE
         listTitle.text = title
         if (rows.isEmpty()) { if (at >= 0) firstKey?.requestFocus(); return }
         fun line(text: String, muted: Boolean, click: () -> Unit) = TextView(this).apply {
@@ -203,10 +235,11 @@ class SearchActivity : FragmentActivity() {
             setOnClickListener { click() }
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(2) }
         }
-        rows.take(LIST_MAX).forEach { r -> list.addView(line(r, false) { onPick(r) }.apply {
+        rows.take(max).forEachIndexed { i, r -> list.addView(line(r, false) { onPick(r) }.apply {
             // 1.9.244 (pedido del usuario): las búsquedas recientes llevan el ícono de historial, que se pone negro con el foco
-            if (icon != 0) {
-                setCompoundDrawablesRelative(getDrawable(icon)!!.mutate().apply { setBounds(0, 0, dp(22), dp(22)) }, null, null, null)
+            val ic = iconAt?.invoke(i) ?: icon
+            if (ic != 0) {
+                setCompoundDrawablesRelative(getDrawable(ic)!!.mutate().apply { setBounds(0, 0, dp(22), dp(22)) }, null, null, null)
                 compoundDrawablePadding = dp(12); compoundDrawableTintList = getColorStateList(R.color.pm_key_text)
             }
         }) }
@@ -223,6 +256,14 @@ class SearchActivity : FragmentActivity() {
     private var focusResults = false
 
     private fun showRecent() {
+        if (netflix) {
+            val rec = SearchKit.recent(this).take(2)
+            val cats = SearchKit.CATEGORIES
+            val qOf = cats.associate { it.label to it.query }
+            fillList(null, rec + cats.map { it.label }.filter { it !in rec }, { pick(qOf[it] ?: it) },
+                iconAt = { i -> if (i < rec.size) R.drawable.ic_history else 0 })
+            return
+        }
         val rec = SearchKit.recent(this)
         fillList("Búsquedas recientes", rec, { pick(it) }, "Borrar búsquedas recientes" to {
             firstKey?.requestFocus(); SearchKit.clearRecent(this); showRecent()
@@ -251,7 +292,7 @@ class SearchActivity : FragmentActivity() {
         prepUi.postDelayed({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, 800) // 22-11: 0,8 s (antes 1,2)
         // 1.9.246: a los 0,5 s su ficha queda lista (datos, fondo elegido y logo): al abrirla sale al instante
         prepUi.postDelayed({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id) }, 500)
-    }, onClick = { open(it) }, tall = tall, gapV = 6)
+    }, onClick = { open(it) }, tall = tall, gapV = if (netflix) 8 else 6, gapH = if (netflix) NF_GAP_H else 4, badges = badges)
 
     /** Muestra [cards] (con las categorías arriba si [header]); si el foco estaba en la cuadrícula, queda en el mismo lugar. */
     private fun show(cards: List<Card>, header: Boolean = false) {
@@ -285,8 +326,11 @@ class SearchActivity : FragmentActivity() {
         fix.visibility = View.GONE
         showRecent()
         lifecycleScope.launch {
-            val cards = suggestions(Api.homeCached(this@SearchActivity).orEmpty(), COLUMNS * 3)
+            val home = Api.homeCached(this@SearchActivity).orEmpty()
+            if (netflix) badges = topBadges(home)
+            val cards = suggestions(home, cols * 3)
             if (!query.text.isNullOrBlank()) return@launch
+            if (netflix) { hint.visibility = View.VISIBLE; hint.text = "Recomendaciones para ti"; show(cards); return@launch }
             hint.visibility = View.GONE
             show(cards, header = true)
         }
@@ -308,6 +352,7 @@ class SearchActivity : FragmentActivity() {
             // 21-11 (el usuario: «no me gusta que salgan unos y después otros»): lo del equipo ya no se muestra antes;
             // la lista anterior queda quieta y se reemplaza UNA vez, con todo junto (lo del equipo que no trajo, al final)
             val local = SearchKit.local(this@SearchActivity, q)
+            if (netflix && badges.isEmpty()) badges = topBadges(Api.homeCached(this@SearchActivity).orEmpty())
             hint.text = "Buscando «$q»…"
             fix.visibility = View.GONE
             // 1.9.333 (el usuario: «queda lo anterior»): mientras busca, la lista de la búsqueda anterior se quita
@@ -384,6 +429,18 @@ class SearchActivity : FragmentActivity() {
         private const val KEYBOARD_DP = KEY_DP * 7 + GAP_DP * 7
         private const val LIST_MAX = 5
         private val LETTERS = listOf("abcdefg", "hijklmn", "ñopqrst", "uvwxyz").map { it.map(Char::toString) }
+        /** 11-12: buscador estilo Netflix (demo). Apagado hasta que el usuario lo apruebe. */
+        @JvmStatic var netflix = false
+        private const val NF_KEY_DP = 44
+        private const val NF_GAP_DP = 5
+        private const val NF_GAP_H = 7
+        private const val NF_LIST_MAX = 7
+        private val NF_LETTERS = listOf("abcdef", "ghijkl", "mnñopq", "rstuvw", "xyz123", "456789").map { it.map(Char::toString) }
+
+        /** «TOP 10» sobre los títulos de la fila «Top 10 hoy» del inicio ya bajado (0 peticiones). */
+        fun topBadges(home: List<Api.Row>): Map<String, String> =
+            home.firstOrNull { it.id.startsWith("top10~") }?.items?.take(10)?.associate { it.id to "TOP 10" }.orEmpty()
+
         private val NUMBERS = listOf("1234567", "890&':-", ".,!?()/", "+#@\";_").map { it.map(Char::toString) }
 
         /** Sugerencias: de a uno por fila del inicio (se mezclan películas y series), sin repetir. */

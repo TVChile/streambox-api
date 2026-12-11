@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tecla del buscador estilo Netflix (11-12, demo): gris más claro y esquinas chicas; enfocada o apretada, blanca -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true"><shape android:shape="rectangle"><solid android:color="#FFFFFF"/><corners android:radius="5dp"/></shape></item>
+    <item android:state_pressed="true"><shape android:shape="rectangle"><solid android:color="#FFFFFF"/><corners android:radius="5dp"/></shape></item>
+    <item><shape android:shape="rectangle"><solid android:color="#2E323A"/><corners android:radius="5dp"/></shape></item>
+</selector>

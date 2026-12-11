@@ -47,6 +47,8 @@ class TvCardsAdapter(
     private val gapH: Int = 4, private val focusScale: Float = FOCUS_SCALE, private val lift: Int = 10,
     // 07-12 (demo «I» elegida por el usuario): el póster enfocado se abre a lo ancho con la imagen y el logo del título
     private val expand: Boolean = false,
+    // 11-12 (buscador estilo Netflix): etiqueta sobre el póster por id («TOP 10»); vacío = sin etiquetas
+    private val badges: Map<String, String> = emptyMap(),
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     inner class Poster(v: View) : RecyclerView.ViewHolder(v) {
         val img: ImageView = v.findViewById(R.id.poster); val name: TextView = v.findViewById(R.id.posterName)
@@ -105,6 +107,7 @@ class TvCardsAdapter(
         if (holder is Cw) CardsAdapter.bindCw(holder.title, holder.badge, holder.bar, holder.cover, c)
         holder.itemView.setTag(R.id.poster, c) // la tarjeta que muestra ahora (la leen las escuchas de foco y clic)
         if (holder is Poster) bindPoster(holder, c)
+        if (holder is Poster && (badges.isNotEmpty() || holder.itemView.findViewById<View>(R.id.posterBadge) != null)) bindBadge(holder.itemView, badges[c.id])
         if (expand && holder is Poster) { val on = c.id.isNotEmpty() && c.id == openId; setWidth(holder.itemView, if (on) wideW else posterW); showWide(holder, c, on, 0) }
         holder.itemView.isFocusable = c.id.isNotEmpty() // las tarjetas vacías de "cargando" no se enfocan
     }
@@ -135,6 +138,34 @@ class TvCardsAdapter(
         h.img.loadFade(c.image, c.alt, l)
         if (!ready) showName(name, c) else if (name.visibility != View.INVISIBLE) name.visibility = View.INVISIBLE
     }
+    // «TOP 10» como Netflix: cuadrito rojo arriba a la derecha, «TOP» chico sobre «10». Se arma solo la 1.ª vez que una
+    // tarjeta lo necesita (el Catálogo no lo usa: 0 trabajo extra ahí)
+    private fun bindBadge(card: View, label: String?) {
+        var b = card.findViewById<TextView>(R.id.posterBadge)
+        if (label == null) { b?.visibility = View.GONE; return }
+        val box = card as? android.widget.FrameLayout ?: return
+        if (b == null) {
+            val ctx = card.context
+            b = TextView(ctx).apply {
+                id = R.id.posterBadge
+                gravity = android.view.Gravity.CENTER; setTextColor(0xFFFFFFFF.toInt()); includeFontPadding = false
+                setTypeface(typeface, android.graphics.Typeface.BOLD); setLineSpacing(0f, 0.85f)
+                setPadding(ctx.dp(5), ctx.dp(4), ctx.dp(5), ctx.dp(4))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFFE50914.toInt()); val r = ctx.dp(5).toFloat()
+                    cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, r, r) // solo abajo a la izquierda: arriba y a la derecha va pegado al borde
+                }
+            }
+            box.addView(b, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP or android.view.Gravity.END))
+        }
+        val parts = label.split(' ', limit = 2)
+        b.text = if (parts.size == 2) android.text.SpannableString("${parts[0]}\n${parts[1]}").apply {
+            setSpan(android.text.style.AbsoluteSizeSpan(10, true), 0, parts[0].length, 0)
+            setSpan(android.text.style.AbsoluteSizeSpan(19, true), parts[0].length + 1, length, 0)
+        } else label
+        b.visibility = View.VISIBLE
+    }
+
     private fun showName(name: TextView, c: Card) {
         if (name.text.toString() != c.title) name.text = c.title
         if (name.visibility != View.VISIBLE) name.visibility = View.VISIBLE

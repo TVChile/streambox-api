@@ -7,4 +7,5 @@
     <item name="sidebarAnim" type="id" /> <!-- 10-12: la animación del ancho del menú lateral -->
     <item name="sidebarActive" type="id" /> <!-- 1.9.276: el ícono de la sección activa del menú lateral (FocusWall) -->
     <item name="focusWrap" type="id" /> <!-- 04-12: lista que da la vuelta con su propio manejo (la guía de En vivo): FocusWall no bloquea su arriba/abajo -->
+    <item name="posterBadge" type="id" /> <!-- 11-12: etiqueta «TOP 10» sobre un póster (buscador estilo Netflix) -->
 </resources>
