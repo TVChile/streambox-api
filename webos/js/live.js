@@ -169,7 +169,7 @@
     else { el.classList.add('hidden'); $('errName').classList.remove('hidden'); $('errName').textContent = ch.name; }
     $('errText').textContent = offline ? ch.name + ' vuelve solo apenas regrese la conexión.'
       : ch.name + ' no está funcionando en este momento.\nPrueba con otro canal o vuelve más tarde.';
-    if (!offline) { downWait = DOWN_SOUND_FIRST_MS; downSoundTimer = setTimeout(playDownSound, DOWN_SOUND_FIRST_MS); }
+    if (!offline && liveShown()) { clearTimeout(downSoundTimer); downWait = DOWN_SOUND_FIRST_MS; downSoundTimer = setTimeout(playDownSound, DOWN_SOUND_FIRST_MS); }
   }
 
   // ---------- canal caído y sin internet (LiveActivity: waitOffline / netBack 1.9.197, audio 1.9.295 / 1.9.307) ----------
@@ -195,8 +195,12 @@
   Net.onBack(netBack);
   // Audio del canal caído (canal_caido.mp3, 5 s): la 1.ª vez a los 20 s y después cada vez el doble desde que termina
   // (40 s, 80 s… hasta 5 min). Sin internet no suena.
+  // 11-12 (el usuario en la LG: «al estar en el catálogo sigue sonando lo de canal en mantenimiento»): el canal podía
+  // terminar de fallar DESPUÉS de irse a otra sección (p. ej. a los 20 s sin verse) y el aviso volvía a armar el audio.
+  // Ahora solo suena con En vivo a la vista.
+  function liveShown() { return !document.hidden && (!window.App || !App.section || App.section() === 'live'); }
   function playDownSound() {
-    if (document.hidden) return;
+    if (!liveShown()) { stopDownSound(); return; }
     try {
       if (!downAudio) {
         downAudio = new Audio('media/canal_caido.mp3');

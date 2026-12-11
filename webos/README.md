@@ -295,6 +295,16 @@ seguir un FLV en vivo cortado (en Android lo hace ExoPlayer sin rearmar nada): a
 veces por minuto. Además, los errores «recuperables» de Shaka (`severity` 1) ya no cuentan como corte: los reintenta
 Shaka solo. Sigue igual: respaldos al fallar, 20 s sin verse → respaldo o aviso, reabrir al volver a la app tras 1 min.
 
+## Audio de canal caído y reporte de fallas (1.11.9, 11-12)
+
+- El usuario: «al estar en el Catálogo sigue sonando lo de canal en mantenimiento». Si el canal terminaba de fallar
+  después de irse a otra sección (p. ej. a los 20 s sin verse), el aviso volvía a armar el audio (solo se miraba si la
+  app estaba atrás). Ahora suena solo con En vivo a la vista (`liveShown` en `js/live.js`).
+- El usuario: «en la LG no reproduce el capítulo 1 y 2 de La casa de la pradera» (el 1 es Mi fuente por Telegram; el
+  2 no está en Mi fuente). La LG no avisaba por qué fallaba un título: cuando nada reproduce, manda 1 reporte
+  (`/v1/diag?list=1` → `tiempos`, `k: "reproducir"`, `ok: false`, `ui: "lg"`) con cada opción probada y su error
+  (`fallas`). 1 petición por falla.
+
 ## Al cambiar la app de Android (REGLA 7)
 
 Todo cambio de la APK se revisa para la LG en el mismo trabajo (ver AGENTS.md, REGLA 7). Lo que quede sin pasar se

@@ -237,7 +237,7 @@ var Vod = (function () {
     x.p.then(function (v) {
       if (me !== my) return;
       if (!v) {
-        failures.push({ src: x.o.sourceId || x.o.source, nf: !!(x.err && x.err.notFound) });
+        failures.push({ src: x.o.sourceId || x.o.source, nf: !!(x.err && x.err.notFound), why: x.err ? String(x.err.message || x.err) : 'sin enlace' });
         if (x.err && !x.err.notFound) unsure = true;
         return pickNext(me);
       }
@@ -247,8 +247,23 @@ var Vod = (function () {
     });
   }
 
+  // 11-12 (el usuario: «en la LG no reproduce el capítulo 1 y 2 de La casa de la pradera, la de Mi fuente»): la LG no
+  // avisaba por qué fallaba un título. Ahora, cuando nada reproduce, manda 1 reporte (/v1/diag?src=tiempos, k «reproducir»,
+  // ok false, ui «lg») con cada opción probada y su error. Se lee en /v1/diag?list=1 → tiempos. 1 petición por falla.
+  function reportFail() {
+    try {
+      var ev = { k: 'reproducir', ok: false, t: Date.now(), ui: (window.TVPLAT && TVPLAT.ui) || 'lg',
+        titulo: String((d && (d.name || d.title)) || '').slice(0, 80), id: playPath().replace('/v1', '') + (isSeries() ? ':' + req.season + ':' + req.episode : ''),
+        servicio: !!(window.Local && Local.available()), fallas: failures.slice(0, 12).map(function (f) { return String(f.src || '?') + ': ' + String(f.why || '').slice(0, 220); }) };
+      var x = new XMLHttpRequest();
+      x.open('POST', Api.url('/v1/diag?src=tiempos&v=' + encodeURIComponent('lg-' + Settings.version)), true);
+      x.setRequestHeader('Content-Type', 'application/json'); x.timeout = 8000;
+      x.send(JSON.stringify({ events: [ev], device: ((window.TVPLAT && TVPLAT.name) || 'LG webOS') + ' · ' + String(navigator.userAgent || '').slice(0, 60) }));
+    } catch (e) {}
+  }
   function allFailed() {
     if (!Net.online()) return showErr('offline');
+    reportFail();
     var sure = failures.length > 0 && !unsure && failures.every(function (f) { return f.nf; });
     // Ningún enlace reprodujo y TODAS dijeron que no lo tienen: la API lo oculta al instante (REGLA 2)
     if (sure) Api.get(Api.url(playPath() + '/dead' + epPath()), 10000).catch(function () {});
@@ -414,10 +429,16 @@ var Vod = (function () {
     if (!Net.online()) return showErr('offline');
     if (cur && cur.good) return goodFailed();
     var at = loaded ? video.currentTime : (req.start || 0);
-    unsure = true; failures.push({ src: cur && cur.sourceId, nf: false });
+    unsure = true; failures.push({ src: cur && cur.sourceId, nf: false, why: (loaded ? 'se cortó' : 'no partió') + ' (' + Math.round((Date.now() - startAt) / 1000) + ' s sin video)' + (cur && cur.telegram ? ' · telegram' : '') });
     cur = null; stopVideo(); loaded = false; showLoad(true); art(true);
     req.start = at;
     pickNext(my);
+  }
+  // Por qué el reproductor de la TV no pudo con el video (código de MediaError + host + si iba por el servicio)
+  function videoWhy() {
+    var er = video.error, m = /^https?:\/\/([^\/:?#]+)/i.exec((cur && cur.url) || '');
+    return 'video: ' + (er ? 'error ' + er.code + (er.message ? ' ' + String(er.message).slice(0, 80) : '') : 'error') +
+      ' · ' + (m ? m[1] : String((cur && cur.url) || '').slice(0, 30)) + (cur && cur.contentType ? ' · ' + cur.contentType : '');
   }
   function onVideoError() {
     if (!cur || App.section() !== 'vod') return;
@@ -430,13 +451,13 @@ var Vod = (function () {
       var nx = cur.x, mm = my; nx.altTried = true; stopVideo();
       Src.nuveAlternative(nx.o.nuve).then(function (v) {
         if (mm !== my) return;
-        if (!v) { unsure = true; failures.push({ src: nx.o.sourceId, nf: false }); cur = null; return pickNext(mm); }
+        if (!v) { unsure = true; failures.push({ src: nx.o.sourceId, nf: false, why: 'nuve: sin otra versión' }); cur = null; return pickNext(mm); }
         play({ url: v.url, headers: v.headers, contentType: v.contentType, sourceId: nx.o.sourceId, source: nx.o.source, nuve: v.nuve, x: nx }, req.start || 0);
       });
       return;
     }
     // Un enlace que el reproductor de la TV no puede abrir: la siguiente opción (no es «no lo tiene»: no cuenta para /dead)
-    if (!loaded) { unsure = true; failures.push({ src: cur.sourceId, nf: false }); cur = null; stopVideo(); return pickNext(my); }
+    if (!loaded) { unsure = true; failures.push({ src: cur.sourceId, nf: false, why: videoWhy() }); cur = null; stopVideo(); return pickNext(my); }
     // A mitad: se vuelve a abrir una vez en el mismo punto; si vuelve a fallar, la siguiente opción
     if (!cur.retried) { cur.retried = true; var at = video.currentTime, l = cur; l.retried = true; play(l, at); return; }
     linkDead();
