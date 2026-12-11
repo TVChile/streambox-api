@@ -305,6 +305,17 @@ Shaka solo. Sigue igual: respaldos al fallar, 20 s sin verse → respaldo o avis
   (`/v1/diag?list=1` → `tiempos`, `k: "reproducir"`, `ok: false`, `ui: "lg"`) con cada opción probada y su error
   (`fallas`). 1 petición por falla.
 
+## Telegram que nunca entraba (1.11.10, 11-12)
+
+- El usuario: «sigue sin funcionar Telegram desde LG». Se probó `service/tg.js` contra Telegram de verdad desde la
+  sesión (por la puerta web de Telegram, la única que deja pasar la red de la sesión; el código de la LG, igual): creaba
+  la clave y la API aprobaba el inicio, pero el primer envío con varios mensajes salía rechazado («mensaje rechazado
+  64»). CAUSA: `msgId` sumaba el número de mensaje (64 bits) en un solo número de JavaScript, que no lo guarda exacto:
+  dos mensajes seguidos salían con el MISMO número. Ahora va en dos mitades y, dentro del contenedor, números y
+  secuencias en orden. Probado: entra, encuentra el capítulo 1 de La familia Ingalls (Mi fuente, 500 MB) y baja el
+  comienzo (MP4 válido) y un salto a la mitad en ~1 s. La LG nunca había llegado a entrar (no hay sesión de LG en la
+  cuenta). 0 peticiones nuevas.
+
 ## Al cambiar la app de Android (REGLA 7)
 
 Todo cambio de la APK se revisa para la LG en el mismo trabajo (ver AGENTS.md, REGLA 7). Lo que quede sin pasar se

@@ -268,10 +268,15 @@ Conn.prototype.close = function (err) {
   if (this.raw) { var r = this.raw; this.raw = null; r(err || new Error('cerrada')); }
   if (this.onClose) this.onClose();
 };
+// 11-12 (probado contra Telegram): el número va en dos mitades (segundos y fracción). Antes se sumaba en un solo número
+// de JavaScript, que no alcanza a guardar 64 bits exactos: dos mensajes seguidos salían con el MISMO número (el «+4» se
+// perdía) y Telegram rechazaba el primer envío con varios mensajes («mensaje rechazado 64»): la LG nunca entraba
 Conn.prototype.msgId = function () {
-  var t = Date.now() / 1000 + (this.timeOff || 0), hi = Math.floor(t), lo = Math.floor((t - hi) * 4294967296) & ~3;
-  var id = hi * 4294967296 + lo; if (id <= this.lastId) id = this.lastId + 4; this.lastId = id;
-  var b = alloc(8); b.writeUInt32LE(id % 4294967296, 0); b.writeUInt32LE(Math.floor(id / 4294967296), 4); return b;
+  var t = Date.now() / 1000 + (this.timeOff || 0), hi = Math.floor(t), lo = (Math.floor((t - hi) * 4294967296) & ~3) >>> 0;
+  var last = this.lastId || [0, 0];
+  if (hi < last[0] || (hi === last[0] && lo <= last[1])) { hi = last[0]; lo = last[1] + 4; if (lo >= 4294967296) { hi++; lo = 0; } }
+  this.lastId = [hi, lo];
+  var b = alloc(8); b.writeUInt32LE(lo, 0); b.writeUInt32LE(hi, 4); return b;
 };
 Conn.prototype.send = function (payload) { var h = alloc(4); h.writeUInt32LE(payload.length, 0); this.sock.write(cat(h, payload)); };
 Conn.prototype.onData = function (d) {
@@ -335,11 +340,15 @@ Conn.prototype.call = function (body, cb, again) {
       api_id: this.apiId || 0, device_model: 'LG webOS TV', system_version: 'webOS', app_version: '1.10.0',
       system_lang_code: 'es', lang_pack: '', lang_code: 'es', query: body }).done() }).done();
   }
-  var reqMid = this.msgId(), reqSeq = this.seq * 2 + 1; this.seq++;
+  // 11-12 (probado contra Telegram: «mensaje rechazado 64» = contenedor no válido): dentro del contenedor los números
+  // de mensaje van en orden creciente y el del contenedor es el mayor; antes el «recibido» llevaba un número mayor que
+  // el pedido que iba después y Telegram rechazaba el envío (la LG nunca pudo entrar a Telegram)
+  var acks = this.acks.length ? this.acks.splice(0) : null, aid = acks ? this.msgId() : null;
+  var ackSeq = this.seq * 2, reqMid = this.msgId(), reqSeq = this.seq * 2 + 1; this.seq++; // y la secuencia, también en orden
   var inner = body, outMid = reqMid, outSeq = reqSeq;
-  if (this.acks.length) { // los «recibidos» van en el mismo envío (contenedor)
-    var ack = build('msgs_ack', { msg_ids: this.acks.splice(0) }).done(), aid = this.msgId();
-    inner = new W().uint(0x73f1f8dc).int(2).raw(aid).int(this.seq * 2).int(ack.length).raw(ack)
+  if (acks) { // los «recibidos» van en el mismo envío (contenedor)
+    var ack = build('msgs_ack', { msg_ids: acks }).done();
+    inner = new W().uint(0x73f1f8dc).int(2).raw(aid).int(ackSeq).int(ack.length).raw(ack)
       .raw(reqMid).int(reqSeq).int(body.length).raw(body).done();
     outMid = this.msgId(); outSeq = this.seq * 2;
   }
