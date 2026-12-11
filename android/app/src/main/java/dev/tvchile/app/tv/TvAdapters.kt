@@ -489,7 +489,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     // solo correr la fila y agrandar una tarjeta (lo dibuja la tarjeta gráfica). La tarjeta ancha (expand) queda sin usar.
     private fun cardsAdapter(cards: List<Card>) =
         TvCardsAdapter(cards, onFocus, onClick, tall = cardTall, gapH = 8, focusScale = if (look.isEmpty()) 1.1f else 1.08f, lift = 0,
-            radius = SearchActivity.POSTER_RADIUS) // 11-12: mismo tamaño y esquinas que en el buscador
+            radius = CATALOG_RADIUS) // 11-12: mismo tamaño que en el buscador; esquinas un poco más redondas (pedido del usuario)
 
     override fun onViewRecycled(holder: VH) {
         holder.key?.let { scrolls[it] = holder.list.layoutManager?.onSaveInstanceState() }
@@ -508,6 +508,8 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         /** 11-12 (pedido del usuario: «que en el catálogo sean del mismo tamaño» que en el buscador): alto de los pósters,
          *  lo fija TvActivity con SearchActivity.posterTall (antes 214 fijo). */
         @JvmStatic var base = 214
+        /** 11-12 (pedido del usuario: «en el catálogo, carátulas y Continuar viendo un poquito más redondeado»): 8 dp (buscador 5, antes 12). */
+        const val CATALOG_RADIUS = 8
         val cardTall get() = when (look) { "A" -> 150; "B" -> 165; else -> base }
         const val ROW_TOP = 22
         const val TITLE_GAP = 8
