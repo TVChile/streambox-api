@@ -123,7 +123,7 @@ class LiveCushionTest {
         p.prepare(); p.play()
         val loop = shadowOf(Looper.getMainLooper())
         val end = System.currentTimeMillis() + 6_000
-        while (System.currentTimeMillis() < end && err == null && asked.size < 3) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100) }
+        while (System.currentTimeMillis() < end && err == null && (asked.size < 3 || p.currentTimeline.isEmpty)) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100) }
         val w = Timeline.Window().also { if (!p.currentTimeline.isEmpty) p.currentTimeline.getWindow(0, it) }
         val behindEnd = w.durationMs - w.defaultPositionMs
         println("COLCHON ventana=${w.durationMs} partida=${w.defaultPositionMs} detrasDelFinal=$behindEnd pedidos=$asked")
