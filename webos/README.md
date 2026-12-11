@@ -285,6 +285,16 @@ Al mostrar los resultados de la búsqueda y al abrir una ficha se piden juntas (
 
 El servicio de una app del modo desarrollador no tiene permiso para llamar al instalador (`com.webos.appInstallService/dev/install`) por su propio canal: la TV lo rechazaba y salía «No se pudo actualizar». Ahora `updInstall` (`service/service.js`) lo pide como Homebrew Channel sin root: con el comando del sistema `luna-send-pub -i` e id `testing`; si no existe, `luna-send` y por último el canal propio. Cada falla al bajar o instalar va a `/v1/diag?list=1` → `tiempos` (`k: "actualizar"`, `ui: "lg"`) con el error exacto. Probado con un `luna-send-pub` de mentira; **sin probar en una LG**. La 1.11.3 hay que instalarla a mano (las anteriores no pueden actualizarse solas).
 
+## Sin reconexiones automáticas (1.11.8, 11-12, como Android 1.9.423)
+
+Pedido del usuario: «quitarle todas las reconexiones, que solo reconecte cuando se va el internet y vuelve». En
+`js/player.js`, `lost()` (un canal que ya se veía y se corta) ya no vuelve a abrir el canal: sin internet espera y
+`live.js` lo reabre al volver la conexión (`netBack`); con internet, el reproductor de la TV ya insistió solo y sale
+el aviso de canal caído. Única excepción: los canales FLV (Los Simpson, Futurama, El Chavo), porque mpegts.js no sabe
+seguir un FLV en vivo cortado (en Android lo hace ExoPlayer sin rearmar nada): ahí se vuelve a pedir, como mucho 2
+veces por minuto. Además, los errores «recuperables» de Shaka (`severity` 1) ya no cuentan como corte: los reintenta
+Shaka solo. Sigue igual: respaldos al fallar, 20 s sin verse → respaldo o aviso, reabrir al volver a la app tras 1 min.
+
 ## Al cambiar la app de Android (REGLA 7)
 
 Todo cambio de la APK se revisa para la LG en el mismo trabajo (ver AGENTS.md, REGLA 7). Lo que quede sin pasar se

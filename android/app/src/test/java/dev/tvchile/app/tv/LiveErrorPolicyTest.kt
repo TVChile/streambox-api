@@ -36,15 +36,24 @@ class LiveErrorPolicyTest {
         assertNotEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(503))) // otros errores sí se reintentan
     }
 
-    // 1.9.181: mientras el canal no se ha visto, un 404 o un servidor que no existe no se reintentan (aviso al instante);
-    // un 503 sí; y ya visto, todo vuelve a reintentarse como siempre
+    private fun info(code: Int, count: Int) = info(code).let {
+        LoadErrorHandlingPolicy.LoadErrorInfo(it.loadEventInfo, it.mediaLoadData, it.exception, count)
+    }
+
+    // 1.9.181 + 11-12 (sin reconexiones de la pantalla): mientras el canal no se ha visto, una lista con 404 se reintenta
+    // 2 veces con el mismo reproductor (antes ninguna y la pantalla reabría el canal entero) y a la 3.ª se rinde; un 503 se
+    // reintenta como siempre. Ya visto, el reproductor insiste mucho más solo (PLAYING_RETRIES), sin rearmar nada
     @Test fun alArrancarNoInsisteConUnCanalMuerto() {
         val p = LiveErrorPolicy().apply { startup = true }
-        assertEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(404)))
+        assertEquals(1000L, p.getRetryDelayMsFor(info(404, 1)))
+        assertEquals(1000L, p.getRetryDelayMsFor(info(404, 2)))
+        assertEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(404, 3)))
         assertNotEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(503)))
-        assertEquals(1, p.getMinimumLoadableRetryCount(C.DATA_TYPE_MANIFEST))
+        assertEquals(2, p.getMinimumLoadableRetryCount(C.DATA_TYPE_MANIFEST))
         org.junit.Assert.assertTrue(LiveErrorPolicy.definitive(IOException(java.net.UnknownHostException("x"))))
         p.startup = false
         assertNotEquals(C.TIME_UNSET, p.getRetryDelayMsFor(info(404)))
+        assertEquals(LiveErrorPolicy.PLAYING_RETRIES, p.getMinimumLoadableRetryCount(C.DATA_TYPE_MEDIA))
+        assertEquals(LiveErrorPolicy.PLAYING_RETRIES, p.getMinimumLoadableRetryCount(C.DATA_TYPE_MANIFEST))
     }
 }

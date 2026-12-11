@@ -1,5 +1,9 @@
 # Traspaso (19-10-2026)
 
+## Último (11-12): En vivo sin reconexiones automáticas (APK 1.9.423, versionCode 463; LG 1.11.8)
+
+Pedido del usuario: «quitarle todas las reconexiones, que solo reconecte cuando se va el internet y vuelve». Detalle en CLAUDE.md (punto «1.9.423»). Pendiente: que el usuario lo vea en la TV box (SDMC DECO ENTEL) y aprobar la LG 1.11.8 en /lg. Si algún canal ahora sale «caído» seguido, mirar los reportes `caido` en `/v1/diag?list=1` → `tiempos` antes de volver a poner reaperturas (no ponerlas sin que lo pida).
+
 ## Último (08-12): paneles de la web rediseñados
 
 Un solo diseño para todos los paneles (`public/app/panel.css` + `panel.js`): estilo negro como la app (elegido por el usuario), barra de secciones abajo en el celular, explicaciones y formularios plegables. Ver la nota en CLAUDE.md.

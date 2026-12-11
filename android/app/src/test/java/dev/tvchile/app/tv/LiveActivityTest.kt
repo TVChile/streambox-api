@@ -901,9 +901,10 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
-    // 1.9.306 (el usuario: «el canal quedó pegado en un frame… al cambiar y volver de canal se solucionó»): si el canal
-    // deja de avanzar del todo (aquí: el servidor deja de entregar los trozos sin cortar la conexión), se vuelve a abrir solo
-    @Test fun canalPegadoSeReabreSolo() {
+    // 11-12 (pedido del usuario: «quitarle todas las reconexiones, que solo reconecte cuando se va el internet y
+    // vuelve»; antes, 1.9.306, un canal que dejaba de avanzar se volvía a abrir solo): el servidor deja de entregar los
+    // trozos unos segundos y después vuelve. El canal NO se reabre (mismo reproductor, ningún arranque nuevo) y sigue solo
+    @Test fun canalCortadoSigueSinReabrir() {
         val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
         val t0 = System.currentTimeMillis()
         val hang = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -923,6 +924,7 @@ class LiveActivityTest {
         }
         val ch = Api.Channel(24, "Vivo", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
         val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
         ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 24).putString("lastCh", Api.channelJson(ch)).commit()
         SinRed.aplicar()
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
@@ -931,58 +933,20 @@ class LiveActivityTest {
             val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: return null
             return m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m) as androidx.media3.exoplayer.ExoPlayer
         }
+        val calls = LiveActivity::class.java.getDeclaredField("startCalls").apply { isAccessible = true }
         for (i in 0 until 40) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100); if (player()?.isPlaying == true) break }
         org.junit.Assert.assertTrue("el canal no partió", player()?.isPlaying == true)
-        hang.set(true) // de aquí en adelante los trozos no llegan: se acaba lo cargado y se queda quieto
-        for (i in 0 until 400) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100); if (act.stuckReloads > 0) break }
-        org.junit.Assert.assertTrue("no se volvió a abrir", act.stuckReloads > 0)
-        c.pause().stop().destroy(); loop.idle(); srv.close()
-    }
-
-    // 08-12 (El Gourmet en los reportes: lista al instante, pero nunca un trozo entero y sin rescate): el 1.er trozo llega
-    // a gotas (nunca termina). Antes nadie lo rescataba y a los 20 s salía «caído»; ahora a los 7 s se rescata y parte
-    @Test fun trozoAGotasSeRescata() {
-        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
-        val t0 = System.currentTimeMillis()
-        val gotas = java.util.concurrent.atomic.AtomicBoolean(true)
-        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
-        kotlin.concurrent.thread(isDaemon = true) {
-            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
-                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
-                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
-                    val h = (((System.currentTimeMillis() - t0) / 2000).toInt() + 3).coerceAtMost(29)
-                    val out = s.getOutputStream()
-                    if (req.contains(".m3u8")) {
-                        val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
-                        for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
-                        val body = sb.toString().toByteArray()
-                        out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body); return@use
-                    }
-                    val body = segs[Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()]
-                    out.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
-                    if (gotas.getAndSet(false)) { for (b in body) { out.write(b.toInt()); out.flush(); Thread.sleep(300) } } // a gotas
-                    else out.write(body) } } }
-            }
-        }
-        val ch = Api.Channel(27, "Gotas", "Nacionales", "http://127.0.0.1:${srv.localPort}/live.m3u8", null)
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
-        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
-        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 27).putString("lastCh", Api.channelJson(ch)).commit()
-        SinRed.aplicar()
-        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
-        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
-        fun player(): androidx.media3.exoplayer.ExoPlayer? {
-            val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: return null
-            return m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m) as androidx.media3.exoplayer.ExoPlayer
-        }
+        val p0 = player()
+        val arranques = (calls.get(act) as Collection<*>).size
+        hang.set(true) // los trozos dejan de llegar: se acaba lo cargado y se queda esperando
+        for (i in 0 until 120) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100) }
+        hang.set(false) // vuelven los trozos
+        for (i in 0 until 300) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100); if (player()?.isPlaying == true) break }
         val err = act.findViewById<android.view.View>(dev.tvchile.app.R.id.loadErr)
-        var simulado = 0L
-        for (i in 0 until 160) { loop.idleFor(java.time.Duration.ofMillis(100)); simulado += 100; Thread.sleep(100); if (player()?.isPlaying == true || err.visibility == android.view.View.VISIBLE) break }
-        val veces = LiveActivity::class.java.getDeclaredField("startReconnects").apply { isAccessible = true }.getInt(act)
         org.junit.Assert.assertNotEquals("lo marcó como caído", android.view.View.VISIBLE, err.visibility)
-        org.junit.Assert.assertTrue("el canal no partió", player()?.isPlaying == true)
-        org.junit.Assert.assertTrue("no se rescató", veces >= 1)
-        org.junit.Assert.assertTrue("tardó $simulado ms", simulado <= 12_000)
+        org.junit.Assert.assertSame("armó otro reproductor", p0, player())
+        org.junit.Assert.assertEquals("volvió a abrir el canal: ${calls.get(act)}", arranques, (calls.get(act) as Collection<*>).size)
+        org.junit.Assert.assertTrue("no siguió solo", player()?.isPlaying == true)
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
@@ -1028,9 +992,9 @@ class LiveActivityTest {
     }
 
     // 08-12 (el usuario: «varios canales tardan mucho en iniciar, pero al cambiar a otro y volver reproducen al
-    // instante»): el primer trozo queda colgado (como una conexión guardada que el módem cortó en silencio). Antes se
-    // esperaban los 20 s de lectura (y el canal se daba por caído); ahora a los ~5 s sin llegar nada se reconecta solo
-    @Test fun arranqueTrabadoSeReconectaSolo() {
+    // instante»): el primer trozo queda colgado (como una conexión guardada que el módem cortó en silencio). El propio
+    // reproductor deja ese pedido a los 5 s y lo repite (11-12: sin rearmar el canal, que ya no se reabre por su cuenta)
+    @Test fun arranqueTrabadoSigueSinRearmar() {
         val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
         val t0 = System.currentTimeMillis()
         val colgado = java.util.concurrent.atomic.AtomicBoolean(true)
@@ -1064,9 +1028,11 @@ class LiveActivityTest {
         }
         var simulado = 0L
         for (i in 0 until 120) { loop.idleFor(java.time.Duration.ofMillis(100)); simulado += 100; Thread.sleep(100); if (player()?.isPlaying == true) break }
-        // 1.9.398: el pedido trabado se deja a los 5 s (antes 20) y el reintento va por otra conexión; si no, el rescate
+        // 1.9.398: el pedido trabado se deja a los 5 s (antes 20) y el reintento va por otra conexión
         org.junit.Assert.assertTrue("el canal no partió", player()?.isPlaying == true)
         org.junit.Assert.assertTrue("tardó $simulado ms", simulado <= 10_000)
+        val calls = LiveActivity::class.java.getDeclaredField("startCalls").apply { isAccessible = true }.get(act) as Collection<*>
+        org.junit.Assert.assertEquals("se rearmó el canal: $calls", 1, calls.size)
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
@@ -1153,10 +1119,10 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
-    // 1.9.398 (reportes de la 1.9.397: Discovery Turbo y History 2 de GTD 20 s sin nada y CERO rescates, con el reloj del
-    // vigilante recién reiniciado): aunque el arranque se vuelva a armar una y otra vez para el MISMO enlace, el canal
-    // que no recibe video se rescata a los ~7 s de abierto
-    @Test fun relojDelArranqueNoSeReinicia() {
+    // 11-12 (pedido del usuario: «quitarle todas las reconexiones»; antes, 08-12, un canal que no recibía video se
+    // rescataba cada 4–9 s con un reproductor nuevo): el servidor entrega la lista y nunca un trozo. El canal no se rearma
+    // mientras espera (mismo reproductor, un solo arranque) y a los 20 s sale el aviso de canal caído (sin respaldo)
+    @Test fun arranqueSinVideoNoSeRearma() {
         val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
         kotlin.concurrent.thread(isDaemon = true) {
             while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
@@ -1174,15 +1140,22 @@ class LiveActivityTest {
         SinRed.aplicar()
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
         val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
-        val arm = LiveActivity::class.java.getDeclaredMethod("armStartWatch").apply { isAccessible = true }
-        val veces = LiveActivity::class.java.getDeclaredField("startReconnects").apply { isAccessible = true }
-        var n = 0
-        for (i in 0 until 100) {
-            loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20)
-            if (i % 8 == 0) arm.invoke(act) // como en los reportes: algo vuelve a armar el vigilante cada ~0,8 s
-            n = veces.getInt(act); if (n >= 1) break
+        fun player(): Any? {
+            val m = LiveActivity::class.java.getDeclaredField("main").apply { isAccessible = true }.get(act) ?: return null
+            return m.javaClass.getDeclaredField("p").apply { isAccessible = true }.get(m)
         }
-        org.junit.Assert.assertTrue("no se rescató (el reloj se reinició)", n >= 1)
+        for (i in 0 until 10) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20) }
+        val p0 = player()
+        val err = act.findViewById<android.view.View>(dev.tvchile.app.R.id.loadErr)
+        var simulado = 1000L
+        while (err.visibility != android.view.View.VISIBLE && simulado < 25_000) {
+            loop.idleFor(java.time.Duration.ofMillis(250)); simulado += 250; Thread.sleep(20)
+            if (err.visibility != android.view.View.VISIBLE) org.junit.Assert.assertSame("armó otro reproductor a los $simulado ms", p0, player())
+        }
+        val calls = LiveActivity::class.java.getDeclaredField("startCalls").apply { isAccessible = true }.get(act) as Collection<*>
+        org.junit.Assert.assertEquals("se rearmó el canal: $calls", 1, calls.size)
+        org.junit.Assert.assertEquals("no salió el aviso", android.view.View.VISIBLE, err.visibility)
+        org.junit.Assert.assertTrue("tardó $simulado ms", simulado in 19_000..22_000)
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
@@ -1215,7 +1188,8 @@ class LiveActivityTest {
             val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
             val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
             for (i in 0 until 260) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(100) }
-            org.junit.Assert.assertEquals("se reabrió sin estar pegado", 0, act.stuckReloads)
+            val calls = LiveActivity::class.java.getDeclaredField("startCalls").apply { isAccessible = true }.get(act) as Collection<*>
+            org.junit.Assert.assertEquals("se reabrió sin estar pegado: $calls", 1, calls.size)
             c.pause().stop().destroy(); loop.idle()
         } finally { off.setBoolean(LiveRewind, false); srv.close() }
     }

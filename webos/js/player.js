@@ -128,7 +128,12 @@ var LivePlayer = (function () {
       usingShaka = true;
       if (!shakaPlayer) {
         shakaPlayer = new shaka.Player(video);
-        shakaPlayer.addEventListener('error', function (e) { if (usingShaka && curFail) curFail('shaka ' + (e.detail && e.detail.code)); });
+        // 11-12 (sin reconexiones): solo cuentan los errores graves; los «recuperables» los reintenta Shaka solo, sin
+        // que la app cierre y vuelva a abrir el canal (antes cualquier aviso de Shaka reabría el canal)
+        shakaPlayer.addEventListener('error', function (e) {
+          if (e.detail && e.detail.severity === 1) return; // shaka.util.Error.Severity.RECOVERABLE
+          if (usingShaka && curFail) curFail('shaka ' + (e.detail && e.detail.code));
+        });
       }
       var cfg = { drm: { clearKeys: {} }, streaming: { lowLatencyMode: false } };
       if (a.drm && a.drm.type === 'clearkey' && a.drm.keys) a.drm.keys.forEach(function (k) { cfg.drm.clearKeys[hexish(k.kid)] = hexish(k.k); });
@@ -163,19 +168,21 @@ var LivePlayer = (function () {
     }
   }
 
-  // Un canal que ya se veía y se corta: se vuelve a abrir (Mega/page con un enlace nuevo), como mucho 2 veces por minuto
+  // Un canal que ya se veía y se corta (11-12, pedido del usuario: «quitarle todas las reconexiones, que solo reconecte
+  // cuando se va el internet y vuelve»; antes se volvía a abrir hasta 2 veces por minuto): sin internet, se espera y
+  // live.js lo reabre al volver la conexión; con internet, el reproductor de la TV ya insistió por su cuenta, así que
+  // sale el aviso de canal caído. Única excepción: los canales FLV (Los Simpson, Futurama, El Chavo), porque mpegts.js
+  // no sabe seguir una transmisión FLV en vivo que se cortó (en Android lo hace el propio reproductor sin rearmar nada):
+  // ahí se vuelve a pedir, como mucho 2 veces por minuto
   var curLost = null, lostAt = [];
   function lost(why) {
     if (!cur) return;
     if (!Net.online()) { offline(); return; }
     var now = Date.now(); lostAt = lostAt.filter(function (t) { return now - t < 60000; });
-    if (lostAt.length >= 2) { var c0 = cur; stop(); failedNow = true; c0.cb.onDown && c0.cb.onDown(why); return; }
+    var flv = !!(cur.a && cur.a.flv);
+    if (!flv || lostAt.length >= 2) { var c0 = cur; stop(); failedNow = true; c0.cb.onDown && c0.cb.onDown(why); return; }
     lostAt.push(now);
-    var ch = cur.ch, cb = cur.cb, a = cur.a;
-    if (cur.sim) { play(ch, cb, { shift: behindMs() }); return; }
-    // Iba atrasado o en pausa: se vuelve a abrir en el mismo punto (el servicio lo entrega diferido), no en el vivo
-    if (a && a.proxied && a.c && (cur.lag > 0 || cur.pausedAt)) { setLag(behindMs()); return; }
-    play(ch, cb, { fresh: !!(a && (a.mega || a.page)) });
+    play(cur.ch, cur.cb, {});
   }
 
   // Reproduce el canal: prueba sus enlaces en orden (empezando por el que funcionó la última vez)

@@ -15,8 +15,8 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 // `startup` (1.9.181, pedido del usuario 17-11: «tarda en aparecer; si un canal está muerto debe ser claro que no
 // funciona»): mientras el enlace todavía NO se ha visto, el reproductor no insiste por su cuenta: un error HTTP 4xx o un
 // servidor que no existe falla al instante y lo demás se reintenta 1 vez (antes 3, con esperas de 1–3 s y hasta 15 s de
-// conexión cada una). El reintento de la pantalla (`plainRetry`, 1 vez) cubre el 403 pasajero de la 1.9.118. Cuando el
-// canal ya se ve, todo vuelve a reintentarse como siempre (un corte a mitad no se rinde rápido).
+// conexión cada una). Desde el 11-12 la pantalla ya no reabre el canal: la lista con 4xx se reintenta aquí 2 veces (cubre
+// el 403 pasajero de la 1.9.118). Cuando el canal ya se ve, el reproductor insiste solo mucho más (PLAYING_RETRIES).
 @UnstableApi
 class LiveErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     @Volatile var failFast = false
@@ -31,20 +31,26 @@ class LiveErrorPolicy : DefaultLoadErrorHandlingPolicy() {
         if (startup && definitive(e)) {
             // 08-12 (el usuario: «marca canales temporalmente caídos, pero al cambiar y volver funcionan»): un TROZO de
             // video con 404/403 al partir casi siempre es pasajero (la lista anuncia un trozo que el servidor cercano
-            // todavía no tiene): se reintenta cada 0,5 s. La lista principal con 4xx o un servidor que no existe siguen
-            // sin reintento aquí (la pantalla lo reabre una vez antes de avisar)
-            // 08-12 (2.ª vuelta, ESPN Premium de Claro): con 3 reintentos de 0,5 s no alcanzaba; ahora 5 de 1 s (el
-            // servidor cercano suele tener el trozo a los pocos segundos)
+            // todavía no tiene): se reintenta cada 1 s, hasta 5 veces
             if (info.mediaLoadData.dataType == C.DATA_TYPE_MEDIA && e !is java.net.UnknownHostException) return 1000L
-            return C.TIME_UNSET
+            // 11-12 (sin reconexiones de la pantalla): la lista con 4xx o un nombre que no responde se reintenta aquí 2
+            // veces, a 1 s, con el mismo reproductor (antes no se reintentaba aquí y la pantalla reabría el canal entero)
+            return if (info.errorCount <= STARTUP_LIST_RETRIES) 1000L else C.TIME_UNSET
         }
         return super.getRetryDelayMsFor(info)
     }
 
+    // 11-12 (pedido del usuario: «quitarle todas las reconexiones, que solo reconecte cuando se va el internet y
+    // vuelve»): con el canal ya visto, un corte no lo resuelve la pantalla reabriendo el canal (pantalla negra y de cero)
+    // sino el propio reproductor, que sigue pidiendo lo que falta (0, 1, 2… hasta 5 s entre intentos) mientras muestra
+    // lo que ya tiene guardado: unos 45 s de insistencia por pedido antes de darse por vencido (antes 3 intentos, ~3 s,
+    // y después la pantalla lo reabría)
     override fun getMinimumLoadableRetryCount(dataType: Int): Int =
-        if (startup) (if (dataType == C.DATA_TYPE_MEDIA) 5 else 1) else super.getMinimumLoadableRetryCount(dataType)
+        if (startup) (if (dataType == C.DATA_TYPE_MEDIA) 5 else STARTUP_LIST_RETRIES) else PLAYING_RETRIES
 
     companion object {
+        const val STARTUP_LIST_RETRIES = 2
+        const val PLAYING_RETRIES = 12
         // Errores que no se arreglan reintentando al momento: el servidor dice que no (4xx) o no existe
         fun definitive(e: Throwable?): Boolean {
             var t = e

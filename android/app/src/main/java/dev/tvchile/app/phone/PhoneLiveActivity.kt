@@ -191,6 +191,7 @@ class PhoneLiveActivity : ComponentActivity() {
                             ui.postDelayed({ if (playing === b0 && !isFinishing && player?.playbackState == Player.STATE_ENDED) play(b0, fresh = true) }, wait)
                         }
                         if (state == Player.STATE_READY) {
+                            policy.startup = false // ya se ve: el reproductor aguanta solo los cortes (LiveErrorPolicy)
                             hideDown()
                             // Enlaces de respaldo: este funcionó (si es un respaldo, se recuerda 3 h)
                             if (!everReady) { everReady = true; val b0 = playing; val c0 = cur; if (b0 != null && c0 != null) dev.tvchile.app.tv.LiveFallback.worked(this@PhoneLiveActivity, b0, alt, c0.url) }
@@ -205,6 +206,7 @@ class PhoneLiveActivity : ComponentActivity() {
                             showDown(playing, offline = true)
                             return
                         }
+                        // Tras un corte largo quedó detrás de lo que guarda el servidor: sigue en el vivo, mismo reproductor
                         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { keyStart?.arm(); p.seekToDefaultPosition(); p.prepare(); return }
                         // Sesión precargada que ya no servía: se vuelve a la lista maestra (sin sacar nada de la página)
                         val wc = cur
@@ -219,9 +221,9 @@ class PhoneLiveActivity : ComponentActivity() {
                         if (more && !everReady && !special && failover()) return
                         // Mega: lo más probable es que el token venció al recargar la lista en vivo: se saca uno nuevo
                         if (base != null && special && megaRetry()) { play(base, fresh = true); return }
-                        // Cualquier otro canal: se vuelve a intentar solo (hasta 2 veces por minuto; 1 si tiene respaldo) antes de avisar (1.9.118)
-                        if (base != null && ch != null && !special && plainRetry(ch.id * 8 + alt, if (more) 1 else 2)) { val v = ch; video.postDelayed({ if (cur === v && !isFinishing) play(base, fresh = true) }, 700); return }
-                        // Se cortó y el reintento no alcanzó: el siguiente enlace del canal
+                        // 11-12 (pedido del usuario: «quitarle todas las reconexiones, que solo reconecte cuando se va el
+                        // internet y vuelve»): ya no se reabre el mismo enlace (antes hasta 2 veces por minuto). El reproductor
+                        // ya insistió solo (LiveErrorPolicy): el siguiente enlace del canal o, si no hay, el aviso de caído
                         if (failover()) return
                         base?.let { dev.tvchile.app.tv.LiveFallback.forget(this@PhoneLiveActivity, it) }
                         findViewById<View>(R.id.videoLoading).visibility = View.GONE
@@ -248,15 +250,6 @@ class PhoneLiveActivity : ComponentActivity() {
         } else play(ch)
     }
 
-    // Reintentos de un canal normal que falló (1.9.118): hasta 2 por canal en 1 minuto
-    private val plainRetries = ArrayDeque<Pair<Int, Long>>()
-    private fun plainRetry(id: Int, max: Int = 2): Boolean {
-        val now = android.os.SystemClock.elapsedRealtime()
-        while (plainRetries.isNotEmpty() && now - plainRetries.first().second > 60_000L) plainRetries.removeFirst()
-        if (plainRetries.count { it.first == id } >= max) return false
-        plainRetries.addLast(id to now)
-        return true
-    }
     private val policy = dev.tvchile.app.tv.LiveErrorPolicy()
 
     // `base` es el canal de la lista; `altIdx`, qué enlace usar (0 = principal, 1.. = respaldos). Sin `altIdx`: si es el
@@ -328,7 +321,7 @@ class PhoneLiveActivity : ComponentActivity() {
                     return@launch
                 }
                 http?.setUserAgent(pl.ua ?: UA)?.setDefaultRequestProperties(pl.headers)
-                policy.failFast = false
+                policy.failFast = false; policy.startup = true
                 simStartedAt = android.os.SystemClock.elapsedRealtime()
                 p.setMediaItems(pl.urls.map { androidx.media3.common.MediaItem.fromUri(it) }, 0, pl.startMs); p.prepare(); p.playWhenReady = true
             }
@@ -382,6 +375,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private fun start(p: ExoPlayer, url: String, ua: String, headers: Map<String, String>, drm: org.json.JSONObject? = null) {
         http?.setUserAgent(ua)?.setDefaultRequestProperties(headers)
         policy.failFast = cur?.let { Mega.isMega(it.url) } == true // solo Mega se rinde al instante ante un 403 (1.9.118)
+        policy.startup = true // hasta que se vea, un canal muerto no se reintenta una y otra vez (como la TV)
         // La calidad la sube el reproductor solo (ABR), sin pausa; no se fuerza ni se escalona a mano
         // .mpd (DASH) o .m3u8 (HLS), con DRM si el canal lo trae (ClearKey/Widevine/PlayReady, 1.9.85)
         val item = dev.tvchile.app.tv.LiveDrm.mediaItem(url, drm)
