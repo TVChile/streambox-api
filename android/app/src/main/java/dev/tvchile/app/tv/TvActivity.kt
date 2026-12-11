@@ -84,7 +84,11 @@ class TvActivity : FragmentActivity() {
             if (bottom - top == oldBottom - oldTop && right - left == oldRight - oldLeft && heroOffset != 0f) return@addOnLayoutChangeListener
             val h = bottom - top
             val bTop = dp(TvBanner.TOP)
-            val bh = (h - bTop - dp(TvRowsAdapter.rowHeight) + dp(BANNER_SLACK)).coerceAtLeast(dp(170))
+            var bh = h - bTop - dp(TvRowsAdapter.rowHeight) + dp(BANNER_SLACK)
+            // 11-12 (el usuario con foto de un celular acostado en modo TV: «¿por qué el banner se ve tan chico?»): en
+            // pantallas bajas el banner toma ~55 % del alto y «Continuar viendo» solo se asoma abajo (como DGO); al
+            // bajar, el banner se va y la fila queda entera. En una TV 16:9 no cambia (ahí ya pasa del 45 %)
+            if (bh < h * 0.45f) bh = (h * 0.55f).toInt()
             banner.place(right - left, dp(BANNER_LEFT), bTop, bh)
             // El título de la 1.ª fila queda a ~16 dp bajo el banner (la fila trae su aire arriba: ROW_TOP y el padding de la lista)
             heroOffset = (bTop + bh + dp(16) - rows.paddingTop - dp(TvRowsAdapter.ROW_TOP)).toFloat().coerceAtLeast(0f)
