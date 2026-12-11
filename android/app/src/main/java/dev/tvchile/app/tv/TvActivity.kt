@@ -38,16 +38,9 @@ class TvActivity : FragmentActivity() {
         onFocus = { c -> onCardFocus(c) },
         onClick = { c -> openDetail(c.type, c.id) },
     )
-    private lateinit var fade: Crossfade
-    private lateinit var info: View
-    private lateinit var logo: ImageView
-    private lateinit var title: TextView
-    private lateinit var meta: TextView
-    private lateinit var tags: TextView
-    private lateinit var overview: TextView
+    private lateinit var banner: TvBanner
     private lateinit var rows: RecyclerView
     private val ui = Handler(Looper.getMainLooper())
-    private var focusedId = ""
     private var home: List<Api.Row> = emptyList()
     private var because: Api.Row? = null // 1.9.314: «Porque viste…» (Because.kt)
     private var poolWarmed = false
@@ -65,7 +58,8 @@ class TvActivity : FragmentActivity() {
         if (!intent.getBooleanExtra(TvSidebar.EXTRA_CATALOG, false)) {
             startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return
         }
-        TvRowsAdapter.base = SearchActivity.posterTall(this) // 11-12: pósters del mismo tamaño que en el buscador
+        // 11-12: pósters del tamaño del buscador y un poco más grandes (pedido del usuario: «los posters un poco más grandes»)
+        TvRowsAdapter.base = SearchActivity.posterTall(this) * 11 / 10
         setContentView(R.layout.activity_tv)
         dev.tvchile.app.StartupReport.first(this, "catalogo-tv") // 22-11: medición del arranque (tras saber que esta pantalla se queda)
         TvSidebar.composeLayer(findViewById(R.id.tvHero)) // 1.9.273: portada (fondos, degradados y datos) compuesta una vez
@@ -73,18 +67,8 @@ class TvActivity : FragmentActivity() {
         // Pase de NetMirror listo de fondo para las películas (1.9.180: antes se sacaba al abrir En vivo)
         dev.tvchile.app.NetMirror.init(this); dev.tvchile.app.NetMirror.warmUp()
         dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
-        val backdrop = findViewById<ImageView>(R.id.tvBackdrop); val backdrop2 = findViewById<ImageView>(R.id.tvBackdrop2)
-        val bdFade = findViewById<View>(R.id.tvBdFade)
-        info = findViewById(R.id.tvInfo); logo = findViewById(R.id.tvLogo)
-        title = findViewById(R.id.tvTitle); meta = findViewById(R.id.tvMeta); overview = findViewById(R.id.tvOverview)
-        tags = findViewById(R.id.tvTags)
         rows = findViewById(R.id.tvRows)
-        // El fondo ocupa toda la pantalla (1.9.143); solo se oscurece la parte izquierda (60 % del ancho), donde va el texto
-        val dm = resources.displayMetrics
-        bdFade.layoutParams = bdFade.layoutParams.apply { width = (dm.widthPixels * 0.62).toInt() }
-        fade = Crossfade(backdrop, backdrop2)
-        // Con más alto (TV 16:9) cabe una línea más de sinopsis
-        overview.maxLines = if (dm.heightPixels >= dp(620)) 3 else 2
+        banner = TvBanner(this) { moveToRow(0) }
         rows.layoutManager = AnchorLayoutManager(this, LinearLayoutManager.VERTICAL)
         // 1.9.277: la lista ocupa la pantalla (no depende de sus filas) y guarda 4 filas armadas fuera de la vista (antes 2):
         // subir y bajar entre filas cercanas no las vuelve a armar ni a pedir sus pósters
@@ -94,14 +78,17 @@ class TvActivity : FragmentActivity() {
         // Portada que se va al bajar (1.9.237): con la portada a la vista, las filas se corren hacia abajo para quedar en
         // los 300 dp de abajo, como siempre
         hero = findViewById(R.id.tvHero)
-        // Los datos del título, justo encima de la 1.ª fila (que mide TvRowsAdapter.rowHeight)
-        info.layoutParams = (info.layoutParams as android.widget.FrameLayout.LayoutParams).apply { bottomMargin = dp(TvRowsAdapter.rowHeight + HERO_PEEK + 4) }
+        // 11-12: el banner arriba, tan alto como deje la 1.ª fila entera a la vista (en una TV 16:9, ~310 dp)
         val root = findViewById<View>(R.id.tvRoot)
-        root.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
-            if (bottom - top == oldBottom - oldTop && heroOffset != 0f) return@addOnLayoutChangeListener
-            heroOffset = (bottom - top - dp(TvRowsAdapter.rowHeight + HERO_PEEK) - rows.paddingTop).toFloat().coerceAtLeast(0f)
+        root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (bottom - top == oldBottom - oldTop && right - left == oldRight - oldLeft && heroOffset != 0f) return@addOnLayoutChangeListener
+            val h = bottom - top
+            val bTop = dp(TvBanner.TOP)
+            val bh = (h - bTop - dp(TvRowsAdapter.rowHeight) + dp(BANNER_SLACK)).coerceAtLeast(dp(170))
+            banner.place(right - left, dp(BANNER_LEFT), bTop, bh)
+            // El título de la 1.ª fila queda a ~16 dp bajo el banner (la fila trae su aire arriba: ROW_TOP y el padding de la lista)
+            heroOffset = (bTop + bh + dp(16) - rows.paddingTop - dp(TvRowsAdapter.ROW_TOP)).toFloat().coerceAtLeast(0f)
             if (!heroAway) { rows.animate().cancel(); rows.translationY = heroOffset }
-            fitHero(bottom - top)
         }
         // Con el dedo (celular en modo TV, sin foco): la portada se va al deslizar las filas hacia arriba y vuelve arriba del todo
         rows.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -116,7 +103,7 @@ class TvActivity : FragmentActivity() {
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val first = (rows.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
-                if (first > 0) { spotCard = ""; rows.scrollToPosition(0); focusFirst() } else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                if (first > 0 || heroAway || !banner.view.hasFocus() && banner.hasItems()) { spotCard = ""; rows.scrollToPosition(0); focusFirst() } else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
             }
         })
         savedInstanceState?.let { b ->
@@ -194,6 +181,7 @@ class TvActivity : FragmentActivity() {
                     val base = if (pendingRow >= 0) pendingRow else row!!
                     val to = base + if (event.keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
                     if (to in 0 until adapter.itemCount) moveToRow(to)
+                    else if (to < 0 && banner.hasItems()) { pendingRow = -1; setHeroAway(false); banner.view.requestFocus() } // 11-12: de la 1.ª fila sube al banner
                 }
                 return true
             }
@@ -239,7 +227,8 @@ class TvActivity : FragmentActivity() {
     }
 
     override fun onResume() {
-        super.onResume(); if (home.isNotEmpty()) render()
+        super.onResume(); paused = false; if (::banner.isInitialized) banner.active = !heroAway
+        if (home.isNotEmpty()) render()
         // 21-11: cambios de /mifuente al instante (nombres, pósters, fondos): si hubo, se vuelve a pedir el inicio
         lifecycleScope.launch { Because.row(this@TvActivity).let { b -> if (b?.id != because?.id && !gone()) { because = b; if (home.isNotEmpty()) render() } } }
         lifecycleScope.launch { Api.ensureConfig(this@TvActivity); if (Api.editsCheck(this@TvActivity).isNotEmpty() && !gone()) load() }
@@ -258,25 +247,20 @@ class TvActivity : FragmentActivity() {
         rememberSpot(v, c)
         prefetchRows()
         val row = v?.let { rows.findContainingViewHolder(it)?.bindingAdapterPosition } ?: 0
-        if (row > 0 && TvRowsAdapter.look != "A") {
-            setHeroAway(true)
-            ui.removeCallbacksAndMessages(TOKEN)
-            if (c.id.isNotEmpty()) {
-                // 1.9.271 (el usuario: «igual demora harto en abrir una ficha»): con la portada fuera no se pedía nada y la
-                // ficha de las filas 2+ se pedía recién al abrirla. Con el foco quieto 0,5 s queda lista (datos, fondo
-                // elegido y logo, CatalogUi.warm); 1 ficha por título enfocado, la misma que se pediría al abrirla
-                ui.postAtTime({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + 500)
-                ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + PREP_FOCUS_MS)
-            }
-            return
+        // 11-12: el banner ya no muestra el título enfocado (solo recomienda): en la 1.ª fila se ve, al bajar se va
+        setHeroAway(row > 0)
+        ui.removeCallbacksAndMessages(TOKEN)
+        if (c.id.isNotEmpty()) {
+            // 1.9.271: con el foco quieto 0,5 s la ficha queda lista (datos, fondo elegido y logo); 1 ficha por título
+            ui.postAtTime({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id) }, TOKEN, SystemClock.uptimeMillis() + 500)
+            ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, SystemClock.uptimeMillis() + PREP_FOCUS_MS)
         }
-        if (heroAway) { setHeroAway(false); focusedId = "" } // vuelve: se repinta (lo pendiente pudo quedar a medias)
-        showHero(c)
     }
 
     private fun setHeroAway(away: Boolean) {
         if (away == heroAway || !::hero.isInitialized) return
         heroAway = away
+        banner.active = !away && !paused
         hero.animate().cancel(); rows.animate().cancel()
         val ease = android.view.animation.DecelerateInterpolator(1.6f)
         if (away) {
@@ -290,144 +274,8 @@ class TvActivity : FragmentActivity() {
         }
     }
 
-    // ---------- Portada del título enfocado ----------
-    // 1.9.235 (pedido del usuario con fotos: «al cargar el hero del catálogo carga feo»): si la ficha del título aún no
-    // está, antes salía al tiro el nombre escrito con solo «Serie» y después saltaba al logo con año, nota, géneros y
-    // sinopsis. Ahora el bloque de datos se apaga suave y vuelve de UNA vez, ya completo (logo incluido), con un fundido.
-    // El primer título (al abrir el Catálogo) pide su ficha al instante, sin la espera de 0,45 s de cuando se navega.
-    private var lastHeroAt = 0L
-    private fun showHero(c: Card, first: Boolean = false) {
-        if (gone()) return // 1.9.251: la pantalla ya se cerró (registro de cierres: «cannot start a load for a destroyed activity»)
-        if (c.id.isEmpty() || c.id == focusedId) return
-        focusedId = c.id
-        ui.removeCallbacksAndMessages(TOKEN)
-        // 1.9.189: si el foco se queda 1,2 s en este título, su video se prepara de fondo (reproducir al instante)
-        ui.postAtTime({ if (focusedId == c.id && !isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, android.os.SystemClock.uptimeMillis() + PREP_FOCUS_MS)
-        val known = Api.detailsCached(c.type, c.id)
-        // 1.9.287 (optimización extrema): con la flecha mantenida (pasos a menos de 160 ms) la portada no se arma en cada
-        // tarjeta de paso (cada una decodificaba un fondo de 1280x720 —~3,7 MB— y el logo): se arma al detenerse 160 ms.
-        // Un toque suelto sigue siendo al instante, como siempre
-        val now = android.os.SystemClock.uptimeMillis()
-        val rapid = now - lastHeroAt < HERO_RAPID_MS
-        lastHeroAt = now
-        if (known != null && rapid) { ui.postAtTime({ if (focusedId == c.id && !gone()) fill(c, known, true) }, TOKEN, now + HERO_RAPID_MS); return }
-        if (known != null) { fill(c, known, true); return } // 1.9.246: el fondo lo pone fill (el definitivo; antes salía antes el guardado y a veces se cambiaba)
-        // Mientras llega: el bloque de datos se apaga (nada de nombre suelto que después cambia)
-        hideInfo()
-        // El fondo se carga cuando el foco se detiene un momento (1.9.53, rendimiento): al recorrer rápido la fila no
-        // se baja ni decodifica una imagen grande en cada paso
-        // 1.9.246 (pedido del usuario: «no quiero que cambien de fondo»): el fondo llega con la ficha (fill), que casi
-        // siempre ya está en el equipo; antes salía el guardado y, si la API traía otro, se cambiaba
-        // La ficha se pide con un respiro (no en cada movimiento); la primera, al instante
-        ui.postAtTime({
-            lifecycleScope.launch {
-                val d = runCatching { Api.details(c.type, c.id) }.getOrNull()
-                if (focusedId != c.id || gone()) return@launch
-                if (d != null) fill(c, d) else { fillBasic(c); BackPick.chosen(this@TvActivity, c.id)?.let { fade.show(it) } } // sin ficha (sin red): lo que se sabe
-            }
-        }, TOKEN, SystemClock.uptimeMillis() + if (first) 0 else 450)
-    }
-
-    private fun hideInfo() {
-        info.animate().cancel()
-        if (info.alpha > 0f) info.animate().alpha(0f).setDuration(120).withLayer().start()
-    }
-    private fun showInfo(id: String) {
-        if (focusedId != id) return
-        ui.removeCallbacks(revealLate)
-        info.animate().cancel()
-        if (info.alpha < 1f) info.animate().alpha(1f).setDuration(220).withLayer().start()
-    }
-    private var revealLate = Runnable {}
-
-    // 1.9.251: la pantalla se está cerrando o ya se cerró (p. ej. se abrió Configuración mientras llegaba el inicio):
-    // no se le pide nada a Glide (la app se cerraba)
+    // 1.9.251: la pantalla se está cerrando o ya se cerró: no se le pide nada a Glide (la app se cerraba)
     private fun gone() = isFinishing || isDestroyed
-
-    private fun fillBasic(c: Card) {
-        if (gone()) return
-        Glide.with(this).clear(logo); logo.visibility = View.GONE
-        title.text = c.title; title.visibility = View.VISIBLE
-        meta.text = CatalogUi.meta(c.type, c.year, null)
-        tags.text = CatalogUi.tags(c.type, null)
-        setOverview("")
-        showInfo(c.id)
-    }
-
-    // ---------- Portada en pantallas bajas (07-12, el usuario con foto de un celular en modo TV: «el diseño del header en
-    // pantallas chicas no se ve bien, en TV grandes sí, debe verse bien en todas») ----------
-    // La interfaz de TV mide al menos 1200 dp de ancho (TvScale): en una TV 16:9 quedan ~675 dp de alto, pero en un
-    // celular acostado (2000x900) solo ~540, y el bloque de datos (logo de 96 dp + 2 líneas + sinopsis) no cabía entre
-    // el borde de arriba y las filas: el logo quedaba pegado arriba y la sinopsis terminaba en «…». Ahora el bloque se
-    // acomoda al alto que queda: en una TV grande, igual que siempre; si falta, el logo se achica (hasta 48 dp) y la
-    // sinopsis pasa a 1 línea (o no va). La sinopsis se corta siempre en un fin de frase, nunca con «…».
-    private var overviewLines = 2
-    private var fullOverview = ""
-    private fun fitHero(h: Int) {
-        if (h <= 0) return
-        val d = resources.displayMetrics.density
-        // 07-12 (el usuario con foto de un celular acostado: «no arreglaste el hero en pantallas distintas»): las alturas se
-        // miden de las vistas de verdad (con el tamaño de letra elegido en Configuración), no estimadas; arriba quedan 28 dp
-        val room = (h - (info.layoutParams as android.view.ViewGroup.MarginLayoutParams).bottomMargin) / d - 28f // dp libres arriba de las filas
-        fun mt(v: View) = (v.layoutParams as android.view.ViewGroup.MarginLayoutParams).topMargin / d
-        fun lh(v: android.widget.TextView) = v.paint.fontMetricsInt.let { it.descent - it.ascent } / d
-        val fixed = lh(meta) * 1.2f + mt(meta) + lh(tags) + mt(tags) + 4f // las 2 líneas de datos (la 1.ª crece con la etiqueta IMDb)
-        val line = overview.lineHeight / d // una línea de sinopsis (con su interlineado)
-        val ovTop = mt(overview)
-        overviewLines = when {
-            room - fixed - (ovTop + 3 * line) >= 96 -> 3 // TV grande: como siempre
-            room - fixed - (ovTop + 2 * line) >= 72 -> 2
-            room - fixed - (ovTop + line) >= 48 -> 1
-            else -> 0
-        }
-        val logoH = (room - fixed - (if (overviewLines > 0) ovTop + overviewLines * line else 0f)).coerceIn(40f, 96f)
-        logo.maxHeight = (logoH * d).toInt(); logo.maxWidth = (logoH * 380f / 96f * d).toInt()
-        title.maxLines = if (logoH >= 80) 2 else 1
-        title.textSize = if (logoH >= 80) 40f else maxOf(28f, logoH * 0.55f)
-        setOverview(fullOverview)
-    }
-
-    private fun setOverview(full: String) {
-        fullOverview = full
-        val tv = overview
-        if (full.isEmpty() || overviewLines == 0) { tv.text = ""; tv.visibility = if (full.isEmpty()) View.VISIBLE else View.GONE; return }
-        tv.visibility = View.VISIBLE
-        tv.maxLines = overviewLines; tv.ellipsize = android.text.TextUtils.TruncateAt.END; tv.text = full
-        tv.post {
-            if (tv.text.toString() != full) return@post
-            val l = tv.layout ?: return@post
-            if (l.lineCount == 0) return@post
-            val ln = minOf(overviewLines, l.lineCount) - 1
-            val ell = l.getEllipsisCount(ln)
-            if (ell == 0 && l.lineCount <= overviewLines) return@post // entra entera
-            val end = if (ell > 0) l.getLineStart(ln) + l.getEllipsisStart(ln) else l.getLineEnd(ln)
-            // En 1 línea solo una frase entera (un corte natural ahí deja la idea a medias); en 2, también un corte natural
-            val cut = SentenceFit.cut(full, end) ?: if (overviewLines >= 2) dev.tvchile.app.PauseScreen.shorten(full, end) else null
-            if (cut == null) tv.visibility = View.GONE else tv.text = cut
-        }
-    }
-
-    // known = la ficha ya estaba en memoria: el logo sale casi seguro al instante, así que no se muestra antes el nombre
-    private fun fill(c: Card, d: Api.Details, known: Boolean = false) {
-        if (gone()) return
-        meta.text = CatalogUi.meta(c.type, c.year, d)
-        tags.text = CatalogUi.tags(c.type, d)
-        setOverview(d.overview ?: "")
-        BackPick.pick(this, d) { u -> if (focusedId == c.id) fade.show(u) } // 1.9.224: el elegido (o el que eligió otro equipo) se ve ya en la portada
-        title.text = d.title.ifEmpty { c.title }
-        // El nombre como imagen (logo del título): el de la ficha (en latino) o, si no hay, el de Cinemeta
-        val urls = listOfNotNull(d.logo, CatalogUi.logoOf(c.id))
-        if (known && urls.isNotEmpty()) { title.visibility = View.GONE; logo.visibility = View.VISIBLE } else title.visibility = View.VISIBLE
-        if (!known && urls.isNotEmpty()) { title.visibility = View.GONE; logo.visibility = View.INVISIBLE } // apagado hasta que llegue el logo
-        // Todo junto apenas está el logo; si tarda más de 1,5 s, igual se muestra (con el nombre escrito si el logo no llegó)
-        ui.removeCallbacks(revealLate)
-        revealLate = Runnable {
-            if (focusedId == c.id && logo.visibility != View.VISIBLE) title.visibility = View.VISIBLE
-            showInfo(c.id)
-        }
-        ui.postDelayed(revealLate, 1500)
-        CatalogUi.titleArt(logo, title, urls, onShown = { showInfo(c.id) }, dark = d.logoDark && d.logo != null) { focusedId == c.id }
-    }
 
     // 22-11: la ficha se empieza a pedir en el mismo clic (la pantalla nueva tarda en armarse); la ficha se une a ese pedido
     private fun openDetail(type: String, id: String) {
@@ -484,30 +332,35 @@ class TvActivity : FragmentActivity() {
         val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + mine.joinToString(",") { it.id } + "|" + because?.id + "|" + System.identityHashCode(home)
         if (key == shownKey) return
         shownKey = key
-        focusedId = ""
+        // 11-12: el banner recomienda los destacados del día (o, si no llegaron, la 1.ª fila del inicio)
+        (home.firstOrNull { it.id.startsWith("destacados~") || it.title == "Destacados" } ?: home.firstOrNull())
+            ?.let { r -> banner.setItems(r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }) }
         adapter.submit(list)
         if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse
         // 22-11: al volver de una ficha (u otra pantalla) se queda donde estaba; solo la primera vez parte arriba
         if (focusSpot()) return
         rows.scrollToPosition(0); setHeroAway(false)
-        list.firstOrNull()?.cards?.firstOrNull()?.let { showHero(it, first = true) }
         focusFirst()
     }
 
     private fun focusFirst() {
+        setHeroAway(false)
+        if (banner.hasItems()) { rows.post { banner.view.requestFocus() }; return } // 11-12: arriba del todo, el banner
         rows.post {
             val first = rows.findViewHolderForAdapterPosition(0) as? TvRowsAdapter.VH ?: return@post
             first.list.post { first.list.getChildAt(0)?.requestFocus() }
         }
     }
 
-    override fun onDestroy() { ui.removeCallbacksAndMessages(null); super.onDestroy() }
+    private var paused = false
+    override fun onPause() { paused = true; if (::banner.isInitialized) banner.active = false; super.onPause() }
+    override fun onDestroy() { ui.removeCallbacksAndMessages(null); if (::banner.isInitialized) banner.release(); super.onDestroy() }
 
     private companion object {
         val TOKEN = Any()
-        const val HERO_PEEK = 54 // con la portada a la vista, se asoma entero el título de la 2.ª fila
+        const val BANNER_LEFT = 106 // dp: alineado con las tarjetas de las filas (84 de la lista + 22 de su borde)
+        const val BANNER_SLACK = 6 // dp que la 1.ª fila puede ceder de su aire de abajo
         // 22-11 (optimización extrema): el video del título enfocado se prepara con el foco quieto 0,8 s (antes 1,2)
         const val PREP_FOCUS_MS = 800L
-        const val HERO_RAPID_MS = 280L // 1.9.287: pasos más seguidos que esto = flecha mantenida (09-12: 280, antes 160: la portada no se arma mientras la fila todavía se desliza)
     }
 }

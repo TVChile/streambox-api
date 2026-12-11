@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Anillo blanco del banner enfocado (por fuera de la tarjeta, con un poco de aire) -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <stroke android:width="3dp" android:color="#FFFFFF"/>
+    <corners android:radius="21dp"/>
+</shape>
