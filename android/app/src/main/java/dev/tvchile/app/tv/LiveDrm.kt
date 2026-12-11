@@ -32,18 +32,13 @@ object LiveDrm {
 
     // ---------- Colchón del vivo (11-12, el usuario: «el canal se sigue pegando!!!») ----------
     // Los reportes de la TV box de Entel: TODOS los canales pegados eran de GTD (TVN, Canal 13, Chilevisión), «cargando»
-    // con 0,02–0,17 s guardados. En vivo el reproductor solo puede guardar lo que hay entre donde va y el borde del vivo:
-    // sin ajuste, 3 trozos (GTD: trozos de ~4 s → ~12 s); y después de cada pegón ACELERABA un poco (hasta 1,03x) para
-    // volver a esa distancia, gastando el colchón que había ganado. Si GTD se demora más que eso (en esa caja, a veces 13–16
-    // s solo en contestar), la imagen se pega. Ahora:
-    //  - nunca acelera ni frena para «alcanzar» el vivo (velocidad fija 1x): lo ganado tras un pegón se queda de colchón;
-    //  - en GTD (ventana del servidor de ~30 s, medida en los reportes) va 20 s detrás del vivo: ~20 s guardados en vez de 12.
-    // Si se queda atrás de lo que guarda el servidor, el reproductor sigue en el vivo solo (BEHIND_LIVE_WINDOW). 0 peticiones.
-    const val GTD_OFFSET_MS = 20_000L
-    fun liveConfig(url: String): MediaItem.LiveConfiguration {
+    // con 0,02–0,17 s guardados. En vivo el reproductor solo puede guardar lo que hay entre donde va y el final de la
+    // lista; y después de cada pegón ACELERABA un poco (hasta 1,03x) para volver a su distancia, gastando el colchón que
+    // había ganado. Ahora nunca acelera ni frena para «alcanzar» el vivo (velocidad fija 1x): lo ganado tras un pegón se
+    // queda de colchón. El colchón de GTD (1.9.424: 20 s detrás del vivo contados con el reloj; desde la 1.9.426: 45 s
+    // desde el FINAL de la lista) lo pone LiveCushion en la lista misma. 0 peticiones.
+    fun liveConfig(@Suppress("UNUSED_PARAMETER") url: String): MediaItem.LiveConfiguration {
         val lc = MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f)
-        val host = runCatching { java.net.URI(url).host }.getOrNull().orEmpty()
-        if (host.endsWith("gtd.cl", ignoreCase = true)) lc.setTargetOffsetMs(GTD_OFFSET_MS)
         return lc.build()
     }
 

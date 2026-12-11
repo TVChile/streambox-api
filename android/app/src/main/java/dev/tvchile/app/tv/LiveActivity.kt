@@ -1346,8 +1346,35 @@ class LiveActivity : FragmentActivity() {
             .put("detrasDelVivoMs", if (off == C.TIME_UNSET) -1 else off)
             .put("videoHaceMs", if (m.rx.at > 0) now - m.rx.at else -1)
             .put("respaldoN", alt).put("tunel", Tunnel.active(m.p))
+        // Colchón de GTD (1.9.426): largo de la lista del servidor, duración de un trozo y el colchón que se puso
+        if (LiveCushion.lastListMs > 0) rebufEv?.put("listaMs", LiveCushion.lastListMs)?.put("trozoMs", LiveCushion.lastTargetMs)?.put("colchonMs", LiveCushion.lastHoldMs)
+        ui.removeCallbacks(netProbe); ui.postDelayed(netProbe, 3000)
+    }
+
+    // 1.9.426: si la trabada sigue a los 3 s, ¿hay internet? Un pedido chico a Pages (Cloudflare en Santiago) y otro al
+    // redirector de GTD (otra red que sus servidores de video): así el reporte dice si se cayó todo internet en la casa
+    // o solo el camino a GTD. Como mucho 1 vez por trabada (máx. 30 por apertura).
+    private val netProbe = Runnable {
+        val ev = rebufEv ?: return@Runnable
+        val red = NetWatch.online(this)
+        ev.put("redAndroid", red)
+        val isGtd = runCatching { android.net.Uri.parse(main?.src?.url).host }.getOrNull()?.let { LiveCushion.applies(it) } == true
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val probe = dev.tvchile.app.Net.client.newBuilder().connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS).followRedirects(false).build()
+            fun hit(url: String): String {
+                val t = SystemClock.elapsedRealtime()
+                return try {
+                    probe.newCall(okhttp3.Request.Builder().url(url).head().build()).execute().use { r -> "HTTP ${r.code()} en ${SystemClock.elapsedRealtime() - t} ms" }
+                } catch (e: Exception) { "falló (${e.javaClass.simpleName}: ${e.message?.take(80)}) en ${SystemClock.elapsedRealtime() - t} ms" }
+            }
+            val web = hit("https://tvchile.pages.dev/apk/version.json")
+            val gtd = if (isGtd) hit("https://tv-mgmt.gtd.cl/") else null
+            ui.post { if (rebufEv === ev) { ev.put("internet", web); gtd?.let { ev.put("redirectorGtd", it) } } }
+        }
     }
     private fun rebufEnd(m: Built?, how: String) {
+        ui.removeCallbacks(netProbe)
         val at = rebufAt; val ev = rebufEv
         rebufAt = 0L; rebufEv = null
         if (at <= 0 || ev == null || m == null) return

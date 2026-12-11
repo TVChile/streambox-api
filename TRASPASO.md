@@ -1,5 +1,9 @@
 # Traspaso (19-10-2026)
 
+## Último (11-12): canales de GTD — colchón de 45 s desde el final de la lista (APK 1.9.426, versionCode 466)
+
+Ver CLAUDE.md (punto «1.9.426»). Pendiente: leer en `/v1/diag?list=1` → `tiempos` los `vivo-trabado` de la TV box SDMC DECO ENTEL: `colchonMs` (¿se puso 45 s o la lista de GTD es más corta? `listaMs`), cuánto duran ahora los pegones y qué dicen `internet` / `redirectorGtd` durante un corte (si Pages también falla, es el internet de la casa o el router; si solo falla GTD, es el camino Entel → GTD: ahí solo queda probar el respaldo de Claro de TVN). La caja tiene poco espacio: las actualizaciones fallan con «not enough space» (hay que liberar espacio o instalar a mano).
+
 ## Último (11-12): canales de GTD — otro servidor si el suyo no contesta (APK 1.9.425, versionCode 465)
 
 Ver CLAUDE.md (punto «1.9.425»). Pendiente: leer en `/v1/diag?list=1` → `tiempos` los reportes `servidor-cambiado` (de qué servidor de GTD a cuál y por qué) y `vivo-trabado` (campo `servidores`) de la TV box SDMC DECO ENTEL: confirmar que los otros servidores de GTD (tv-cdn01…08) sí le entregan los canales. Si todos dan 403/404, se vuelve solo al de siempre (sin daño) y lo único que queda es el colchón o los respaldos de Claro. LG: no hecho (ver webos/README.md, «Pendiente de pasar de Android»).

@@ -7,6 +7,7 @@ import okhttp3.Response
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 // 11-12 (el usuario: «sigue pegándose» con la 1.9.424): los reportes `vivo-trabado` de la TV box de Entel mostraron
 // que el servidor de video de GTD que le toca (tv-cdn02.gtd.cl, una sola dirección) deja de contestar ~30 s seguidos
@@ -34,7 +35,12 @@ object LiveEdges {
      *  del trozo falla a mitad, para que el siguiente pedido no vuelva a ese servidor). */
     const val HEADER = "X-TvChile-Edge"
     private const val DOWN_MS = 60_000L        // no conecta, se cuelga o 5xx: descansa 1 min
-    private const val NO_STREAM_MS = 10 * 60_000L // un hermano que no tiene el canal (403/404): 10 min
+    // Un hermano que no tiene el canal (403/404): 3 h. En la TV box de Entel, tv-cdn06/07/08 responden siempre 403
+    // (no atienden a esa conexión): con 10 min se les volvía a preguntar en cada corte (1.9.426)
+    private const val NO_STREAM_MS = 3 * 60 * 60_000L
+    // Conectar con un hermano: 2 s (están en Chile: una conexión sana tarda < 0,2 s). Con los 5 s de siempre, un corte
+    // de toda la red de GTD gastaba 5 s por hermano antes de que el reproductor supiera del error (1.9.426)
+    private const val SIBLING_CONNECT_S = 2
     private const val MAX_TRIES = 3
     private const val MAX_REPORTS = 10
 
@@ -154,12 +160,16 @@ object LiveEdges {
     private fun viaEdges(chain: Interceptor.Chain, req: Request, f: Family, asked: String): Response {
         var keep: Response? = null   // la primera respuesta con error, por si ninguno anda
         var lastErr: IOException? = null
+        var askedErr: IOException? = null // el error del servidor de siempre: es el que se le cuenta al reproductor
         val from = good[f] ?: asked
         for (h in order(f, asked)) {
             if (canceled(chain)) break
-            val r = try { chain.proceed(if (h == asked) req else to(req, h)) } catch (e: IOException) {
+            val r = try {
+                if (h == asked) chain.proceed(req)
+                else chain.withConnectTimeout(SIBLING_CONNECT_S, TimeUnit.SECONDS).proceed(to(req, h))
+            } catch (e: IOException) {
                 if (canceled(chain)) throw e
-                lastErr = e; markDown(h, reason(e)); continue
+                lastErr = e; if (h == asked) askedErr = e; markDown(h, reason(e)); continue
             }
             val code = r.code()
             if (failed(code)) {
@@ -172,6 +182,11 @@ object LiveEdges {
             }
             if (h != from) switched(f, from, h, lastErr?.let { reason(it) } ?: keep?.let { "HTTP ${it.code()}" } ?: "falló hace poco")
             return r.newBuilder().request(req).header(HEADER, h).build()
+        }
+        // Si el de siempre no contestó y los hermanos solo dijeron «no lo tengo», el reproductor recibe el error del de
+        // siempre (no un 403 de un hermano: el reporte decía «HTTP 403» cuando en verdad era un corte de red)
+        if (askedErr != null && keep != null && keep.request().url().host() != asked) {
+            keep.close(); throw askedErr
         }
         keep?.let { return it.newBuilder().request(req).build() }
         throw lastErr ?: IOException("Canceled")

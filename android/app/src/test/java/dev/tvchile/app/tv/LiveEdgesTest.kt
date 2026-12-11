@@ -114,6 +114,15 @@ class LiveEdgesTest {
         assertFalse("e1.test" in LiveEdges.order(LiveEdges.families[0], "e2.test"))
     }
 
+    // 1.9.426: el de siempre no conecta y los hermanos dicen «no lo tengo» (en la TV box de Entel, tv-cdn06/07/08 con
+    // 403): el reproductor recibe el error de red del de siempre, no el 403 de un hermano
+    @Test fun corteDeRedNoSeDisfrazaDe403() {
+        val e = runCatching { get("e1.test", "/ninguno.m3u8").close() }.exceptionOrNull()
+        assertTrue("debía llegar el error de conexión, llegó: $e", e is java.io.IOException)
+        // Los hermanos que no lo tienen quedan apartados (3 h): el siguiente corte no les vuelve a preguntar
+        assertFalse("e2.test" in LiveEdges.order(LiveEdges.families[0], "e1.test").drop(1))
+    }
+
     @Test fun redirectorCaidoVaDirectoAUnServidor() {
         get("front.test", "/live/index.m3u8").use { r ->
             assertEquals(200, r.code)
