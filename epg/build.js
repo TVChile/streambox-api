@@ -153,8 +153,12 @@ export function mergeChannel(entries, gapFill = false) {
         const lenM = (a, b) => (mins(b) - mins(a) + 1440) % 1440;
         const pl = [...(grid[prevD] || [])].sort((a, b) => mins(a.start) - mins(b.start)).pop();
         let edge = prim[0]?.start;
+        // Sospechoso: sin hora de fin, o con un fin que pasa la medianoche y dura más de 4 h (Zapping dice que
+        // «Pare de sufrir» de La Red va de 23:50 a 07:00; EPGCL y TuVes, que termina a las 00:30)
+        const loose = pl && (!pl.stop || (mins(pl.stop) < mins(pl.start) && lenM(pl.start, pl.stop) > 240));
+        if (loose) pl.stop = null;
         if (!edge) edge = null;
-        else if (pl && !pl.stop) {
+        else if (loose) {
           const all = rest.map((e) => e.ch.grid);
           const at0 = all.flatMap((g) => fill(g[d] || [])).find((x) => x.start === '00:00' && sameTitle(x.title, pl.title));
           const cross = all.flatMap((g) => g[prevD] || []).find((x) => x.stop && mins(x.stop) < mins(x.start) && sameTitle(x.title, pl.title));
@@ -179,7 +183,7 @@ export function mergeChannel(entries, gapFill = false) {
         }
         // Si el respaldo puso algo de madrugada y el último del día anterior no tenía fin, termina ahí (si no,
         // seguiría hasta el primer programa de su día y se encimaría)
-        if (pl && !pl.stop && grid[d].length) {
+        if (loose && !pl.stop && grid[d].length) {
           const e = [...grid[d]].sort((a, b) => mins(a.start) - mins(b.start))[0].start;
           if (prim[0] && mins(e) < mins(prim[prim[0].title === '' ? 1 : 0]?.start ?? e)) pl.stop = e;
         }
