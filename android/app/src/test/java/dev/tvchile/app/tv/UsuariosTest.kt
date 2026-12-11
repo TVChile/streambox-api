@@ -100,11 +100,13 @@ class UsuariosTest {
 
     private fun foco(a: Activity) = a.window.decorView.findFocus()
 
+    private val BANNER = -1
     private fun filaDelFoco(a: Activity): Int {
         val rows = a.findViewById<RecyclerView>(R.id.tvRows) ?: return -2
         val f = foco(a) ?: return -2
         if (f.parent == null) return -3
-        return rows.findContainingViewHolder(f)?.bindingAdapterPosition ?: -1
+        if (f.id == R.id.tvBanner) return BANNER // 11-12: el banner de destacados, arriba de la 1.ª fila
+        return rows.findContainingViewHolder(f)?.bindingAdapterPosition ?: -4
     }
 
     private fun tarjetaDelFoco(a: Activity): dev.tvchile.app.phone.Card? = foco(a)?.getTag(R.id.poster) as? dev.tvchile.app.phone.Card
@@ -134,7 +136,7 @@ class UsuariosTest {
         if (filaDelFoco(a) != fila) fallas.add("[$quien] mantener derecha cambió de fila: ${fila} → ${filaDelFoco(a)}")
         mantener(a, KeyEvent.KEYCODE_DPAD_UP, 40); esperar(1500)
         revisarFoco(a, "tras subir manteniendo")
-        if (filaDelFoco(a) != 0) fallas.add("[$quien] tras mantener arriba el foco quedó en la fila ${filaDelFoco(a)} (debía ser la 1.ª)")
+        if (filaDelFoco(a) != BANNER) fallas.add("[$quien] tras mantener arriba el foco quedó en la fila ${filaDelFoco(a)} (debía ser el banner)")
         // La portada tiene que estar a la vista otra vez arriba
         if (a.findViewById<View>(R.id.tvHero).alpha < 0.99f) fallas.add("[$quien] arriba del todo la portada quedó escondida (alpha ${a.findViewById<View>(R.id.tvHero).alpha})")
         cerrarPantalla(c)
@@ -148,7 +150,7 @@ class UsuariosTest {
         val c = catalogo(); val a = c.get()
         val n = a.findViewById<RecyclerView>(R.id.tvRows).adapter!!.itemCount
         // Cada fila con su tarjeta: avanza 2 en la 1.ª (así se sabe si «vuelve a su tarjeta»)
-        var fila = 0
+        var fila = BANNER // 11-12: el Catálogo parte en el banner, arriba de la 1.ª fila
         while (fila + 4 < n) {
             repeat(4) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, rep = it, soltar = false, dibujar = false) }
             esperar(900); fila += 4
@@ -165,7 +167,7 @@ class UsuariosTest {
         }
         repeat(n) { tecla(a, KeyEvent.KEYCODE_DPAD_UP, rep = it, soltar = false, dibujar = false) }
         esperar(1500)
-        if (filaDelFoco(a) != 0) fallas.add("[$quien] una ráfaga de arriba hasta el principio dejó el foco en la fila ${filaDelFoco(a)}")
+        if (filaDelFoco(a) != BANNER) fallas.add("[$quien] una ráfaga de arriba hasta el principio dejó el foco en la fila ${filaDelFoco(a)} (debía ser el banner)")
         revisarFoco(a, "final")
         cerrarPantalla(c)
         assertTrue(fallas.joinToString("\n"), fallas.isEmpty())
@@ -175,7 +177,7 @@ class UsuariosTest {
     @Test fun indecisoEnElCatalogo() {
         quien = "indeciso · catálogo"
         val c = catalogo(); val a = c.get()
-        tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 400)
+        repeat(2) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 400) } // del banner a la 2.ª fila
         repeat(3) { tecla(a, KeyEvent.KEYCODE_DPAD_RIGHT, pausa = 200) }
         val recordada = tarjetaDelFoco(a)?.id
         repeat(20) { tecla(a, if (it % 2 == 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP); esperar(30) }
@@ -371,7 +373,7 @@ class UsuariosTest {
         repeat(5) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 300) }
         tecla(a, KeyEvent.KEYCODE_BACK, pausa = 1200)
         if (a.isFinishing) fallas.add("[$quien] Atrás desde la fila 6 cerró el Catálogo (debía subir a la 1.ª)")
-        if (filaDelFoco(a) != 0) fallas.add("[$quien] Atrás desde la fila 6 dejó el foco en la fila ${filaDelFoco(a)}")
+        if (filaDelFoco(a) != BANNER) fallas.add("[$quien] Atrás desde la fila 5 dejó el foco en la fila ${filaDelFoco(a)} (debía volver al banner)")
         if (a.findViewById<View>(R.id.tvHero).alpha < 0.99f) fallas.add("[$quien] Atrás arriba: la portada quedó escondida")
         cerrarPantalla(c)
         val d = abrir(DetailActivity::class.java, Intent().putExtra("type", "series").putExtra("id", "tt0903747"), 4); val b = d.get()
@@ -396,7 +398,7 @@ class UsuariosTest {
         repeat(30) { tecla(a, intArrayOf(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_UP)[it % 4]); esperar(100) }
         esperar(6000)
         revisarFoco(a, "Catálogo cuando por fin cargó")
-        if (filaDelFoco(a) < 0) fallas.add("[$quien] el Catálogo cargó pero el foco no está en ninguna fila (${foco(a)})")
+        if (filaDelFoco(a) < BANNER) fallas.add("[$quien] el Catálogo cargó pero el foco no está en ninguna fila ni en el banner (${foco(a)})")
         cerrarPantalla(c)
         val d = abrir(DetailActivity::class.java, Intent().putExtra("type", "series").putExtra("id", "tt0903747"), 0); val b = d.get()
         repeat(12) { tecla(b, intArrayOf(KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_RIGHT)[it % 3]); esperar(80) }
@@ -579,7 +581,7 @@ class UsuariosTest {
             if (tarjetaDelFoco(a)?.id != antes) fallas.add("[$quien] soltar memoria movió el foco del Catálogo: «$antes» → «${tarjetaDelFoco(a)?.id}»")
         }
         mantener(a, KeyEvent.KEYCODE_DPAD_UP, 12); esperar(800)
-        if (filaDelFoco(a) != 0) fallas.add("[$quien] tras soltar memoria, subir no llegó a la 1.ª fila (${filaDelFoco(a)})")
+        if (filaDelFoco(a) != BANNER) fallas.add("[$quien] tras soltar memoria, subir no llegó al banner (${filaDelFoco(a)})")
         cerrarPantalla(c)
         val d = abrir(DetailActivity::class.java, Intent().putExtra("type", "series").putExtra("id", "tt0903747"), 4); val b = d.get()
         tecla(b, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 400); tecla(b, KeyEvent.KEYCODE_DPAD_DOWN, pausa = 600)
