@@ -1013,6 +1013,7 @@ class CapturasTest {
         try { conTop10(); guardar(abrir(SearchActivity::class.java) { a -> a.findViewById<android.widget.EditText>(dev.tvchile.app.R.id.query).setText("the") }, "tv-busqueda-netflix-escribiendo") }
         finally { SearchActivity.netflix = false }
     }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvBusquedaEscribiendo() { guardar(abrir(SearchActivity::class.java) { a -> a.findViewById<android.widget.EditText>(dev.tvchile.app.R.id.query).setText("the") }, "tv-busqueda-escribiendo") }
 
     // ---------- Celular en modo TV (2400x1080: 540 dp de alto, lo más apretado) ----------

@@ -57,7 +57,7 @@ class SearchActivity : FragmentActivity() {
     private var firstKey: View? = null
     // 11-12 (pedido del usuario con foto del buscador de Netflix): teclado compacto de 6 columnas, 4 columnas de pósters
     // grandes, categorías a la izquierda y «TOP 10» sobre los pósters. Detrás de `netflix` hasta que el usuario lo apruebe.
-    private val cols get() = if (netflix) 4 else COLUMNS
+    private val cols get() = 4 // 11-12 (el usuario, de la demo estilo Netflix: «solo me gustan las carátulas»): 4 columnas, más grandes
     private val keyDp get() = if (netflix) NF_KEY_DP else KEY_DP
     private val gapDp get() = if (netflix) NF_GAP_DP else GAP_DP
     private var badges: Map<String, String> = emptyMap()
@@ -80,7 +80,7 @@ class SearchActivity : FragmentActivity() {
         val dm = resources.displayMetrics
         val kb = if (netflix) (NF_KEY_DP + NF_GAP_DP) * 6 else KEYBOARD_DP
         val rightDp = dm.widthPixels / dm.density - 72 - 36 - kb - 28 - 4 - 28
-        tall = ((rightDp / cols - (if (netflix) NF_GAP_H * 2 else 8)) * 3 / 2).toInt()
+        tall = ((rightDp / cols - NF_GAP_H * 2) * 3 / 2).toInt()
         val glm = GridLayoutManager(this, cols)
         glm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
             override fun getSpanSize(position: Int) = if (shownHeader && position == 0) cols else 1
@@ -292,7 +292,7 @@ class SearchActivity : FragmentActivity() {
         prepUi.postDelayed({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, 800) // 22-11: 0,8 s (antes 1,2)
         // 1.9.246: a los 0,5 s su ficha queda lista (datos, fondo elegido y logo): al abrirla sale al instante
         prepUi.postDelayed({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id) }, 500)
-    }, onClick = { open(it) }, tall = tall, gapV = if (netflix) 8 else 6, gapH = if (netflix) NF_GAP_H else 4, badges = badges)
+    }, onClick = { open(it) }, tall = tall, gapV = 8, gapH = NF_GAP_H, badges = badges, radius = POSTER_RADIUS)
 
     /** Muestra [cards] (con las categorías arriba si [header]); si el foco estaba en la cuadrícula, queda en el mismo lugar. */
     private fun show(cards: List<Card>, header: Boolean = false) {
@@ -431,6 +431,7 @@ class SearchActivity : FragmentActivity() {
         private val LETTERS = listOf("abcdefg", "hijklmn", "ñopqrst", "uvwxyz").map { it.map(Char::toString) }
         /** 11-12: buscador estilo Netflix (demo). Apagado hasta que el usuario lo apruebe. */
         @JvmStatic var netflix = false
+        private const val POSTER_RADIUS = 5 // dp: menos redondeo que el resto de la app (12), sin etiquetas «TOP 10»
         private const val NF_KEY_DP = 44
         private const val NF_GAP_DP = 5
         private const val NF_GAP_H = 7

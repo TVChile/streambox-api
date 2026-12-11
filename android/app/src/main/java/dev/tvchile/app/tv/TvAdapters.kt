@@ -49,6 +49,9 @@ class TvCardsAdapter(
     private val expand: Boolean = false,
     // 11-12 (buscador estilo Netflix): etiqueta sobre el póster por id («TOP 10»); vacío = sin etiquetas
     private val badges: Map<String, String> = emptyMap(),
+    // 11-12 (el usuario, sobre la demo del buscador estilo Netflix: «me gustan las carátulas, pero con menos redondeo»):
+    // radio de las esquinas en dp (tarjeta y anillo de foco); 0 = el de siempre (12 dp)
+    private val radius: Int = 0,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     inner class Poster(v: View) : RecyclerView.ViewHolder(v) {
         val img: ImageView = v.findViewById(R.id.poster); val name: TextView = v.findViewById(R.id.posterName)
@@ -71,6 +74,7 @@ class TvCardsAdapter(
         v.foreground = null // en TV el realce es el anillo de foco, no el "ripple"
         // android:clipToOutline del XML solo vale desde Android 12: en las TV más viejas el póster quedaba cuadrado bajo el anillo redondeado
         v.clipToOutline = true
+        if (radius > 0) v.background = roundCard(ctx, radius)
         v.layoutParams = (v.layoutParams as ViewGroup.MarginLayoutParams).apply {
             height = ctx.dp(tall); width = ctx.dp(if (viewType == 1) tall * 16 / 9 else tall * 2 / 3)
             topMargin = ctx.dp(gapV); bottomMargin = ctx.dp(gapV) // cuadrícula del buscador: aire entre filas
@@ -94,7 +98,7 @@ class TvCardsAdapter(
             // 10-12: sin capa aparte (withLayer): para un póster (una imagen y el anillo) armar y soltar una capa de la
             // tarjeta gráfica en cada flecha (dos tarjetas por paso) cuesta más que dibujarlo directo agrandado
             v.animate().scaleX(if (has) sc else 1f).scaleY(if (has) sc else 1f).setDuration(if (focusScale > FOCUS_SCALE) 160 else 130).start()
-            v.foreground = if (has) focusRing(ctx) else null
+            v.foreground = if (has) (if (radius > 0) ringOf(ctx, radius) else focusRing(ctx)) else null
             v.elevation = if (has) lift else 0f
             if (has) onFocus(c)
         }
@@ -385,6 +389,13 @@ class TvCardsAdapter(
         // 1.9.277: el anillo de foco se lee del XML UNA vez; cada tarjeta enfocada recibe una copia liviana del mismo
         // (antes se volvía a armar desde los recursos en cada flecha)
         private var ring: android.graphics.drawable.Drawable.ConstantState? = null
+        /** Fondo de tarjeta y anillo de foco con otro radio (mismos colores y grosor que nv_card / nv_focus_ring). */
+        fun roundCard(ctx: android.content.Context, r: Int) = android.graphics.drawable.GradientDrawable().apply {
+            setColor(androidx.core.content.ContextCompat.getColor(ctx, R.color.nv_card)); cornerRadius = ctx.dp(r).toFloat()
+        }
+        fun ringOf(ctx: android.content.Context, r: Int) = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0); setStroke(ctx.dp(4), android.graphics.Color.WHITE); cornerRadius = ctx.dp(r).toFloat()
+        }
         fun focusRing(ctx: android.content.Context): android.graphics.drawable.Drawable? {
             val st = ring ?: ctx.getDrawable(R.drawable.nv_focus_ring)?.constantState?.also { ring = it } ?: return ctx.getDrawable(R.drawable.nv_focus_ring)
             return st.newDrawable(ctx.resources)
