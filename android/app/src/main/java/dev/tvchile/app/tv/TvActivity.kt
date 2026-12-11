@@ -65,6 +65,7 @@ class TvActivity : FragmentActivity() {
         if (!intent.getBooleanExtra(TvSidebar.EXTRA_CATALOG, false)) {
             startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return
         }
+        TvRowsAdapter.base = SearchActivity.posterTall(this) // 11-12: pósters del mismo tamaño que en el buscador
         setContentView(R.layout.activity_tv)
         dev.tvchile.app.StartupReport.first(this, "catalogo-tv") // 22-11: medición del arranque (tras saber que esta pantalla se queda)
         TvSidebar.composeLayer(findViewById(R.id.tvHero)) // 1.9.273: portada (fondos, degradados y datos) compuesta una vez

@@ -488,7 +488,8 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     // sin animación). Cambiar el ancho de dos tarjetas en cada paso obligaba a rearmar la fila entera; ahora un paso es
     // solo correr la fila y agrandar una tarjeta (lo dibuja la tarjeta gráfica). La tarjeta ancha (expand) queda sin usar.
     private fun cardsAdapter(cards: List<Card>) =
-        TvCardsAdapter(cards, onFocus, onClick, tall = cardTall, gapH = 8, focusScale = if (look.isEmpty()) 1.1f else 1.08f, lift = 0)
+        TvCardsAdapter(cards, onFocus, onClick, tall = cardTall, gapH = 8, focusScale = if (look.isEmpty()) 1.1f else 1.08f, lift = 0,
+            radius = SearchActivity.POSTER_RADIUS) // 11-12: mismo tamaño y esquinas que en el buscador
 
     override fun onViewRecycled(holder: VH) {
         holder.key?.let { scrolls[it] = holder.list.layoutManager?.onSaveInstanceState() }
@@ -504,7 +505,10 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
          *  las filas); «B» = la portada se va al bajar y quedan varias filas a la vista; "" = el de la 1.9.378 (tarjeta que
          *  se abre a lo ancho), el que se usa mientras el usuario elige (A y B solo en las capturas de demo). */
         @JvmStatic var look = ""
-        val cardTall get() = when (look) { "A" -> 150; "B" -> 165; else -> 214 }
+        /** 11-12 (pedido del usuario: «que en el catálogo sean del mismo tamaño» que en el buscador): alto de los pósters,
+         *  lo fija TvActivity con SearchActivity.posterTall (antes 214 fijo). */
+        @JvmStatic var base = 214
+        val cardTall get() = when (look) { "A" -> 150; "B" -> 165; else -> base }
         const val ROW_TOP = 22
         const val TITLE_GAP = 8
         const val LIST_TOP = 16

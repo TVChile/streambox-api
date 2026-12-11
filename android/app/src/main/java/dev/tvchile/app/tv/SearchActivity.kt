@@ -77,10 +77,7 @@ class SearchActivity : FragmentActivity() {
         query.showSoftInputOnFocus = false
         results.itemAnimator = null
         // Los pósters llenan justo las columnas (8 dp de aire entre ellos), a la derecha del teclado
-        val dm = resources.displayMetrics
-        val kb = if (netflix) (NF_KEY_DP + NF_GAP_DP) * 6 else KEYBOARD_DP
-        val rightDp = dm.widthPixels / dm.density - 72 - 36 - kb - 28 - 4 - 28
-        tall = ((rightDp / cols - NF_GAP_H * 2) * 3 / 2).toInt()
+        tall = posterTall(this)
         val glm = GridLayoutManager(this, cols)
         glm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
             override fun getSpanSize(position: Int) = if (shownHeader && position == 0) cols else 1
@@ -431,7 +428,15 @@ class SearchActivity : FragmentActivity() {
         private val LETTERS = listOf("abcdefg", "hijklmn", "ñopqrst", "uvwxyz").map { it.map(Char::toString) }
         /** 11-12: buscador estilo Netflix (demo). Apagado hasta que el usuario lo apruebe. */
         @JvmStatic var netflix = false
-        private const val POSTER_RADIUS = 5 // dp: menos redondeo que el resto de la app (12), sin etiquetas «TOP 10»
+        /** Alto (dp) de los pósters del buscador: 4 columnas que llenan justo lo que queda a la derecha del teclado.
+         *  11-12: el Catálogo usa el mismo (TvRowsAdapter.base), pedido del usuario: «que en el catálogo sean del mismo tamaño». */
+        fun posterTall(ctx: android.content.Context): Int {
+            val dm = ctx.resources.displayMetrics
+            val kb = if (netflix) (NF_KEY_DP + NF_GAP_DP) * 6 else KEYBOARD_DP
+            val rightDp = dm.widthPixels / dm.density - 72 - 36 - kb - 28 - 4 - 28
+            return ((rightDp / 4 - NF_GAP_H * 2) * 3 / 2).toInt()
+        }
+        const val POSTER_RADIUS = 5 // dp: menos redondeo que el resto de la app (12), sin etiquetas «TOP 10»
         private const val NF_KEY_DP = 44
         private const val NF_GAP_DP = 5
         private const val NF_GAP_H = 7
