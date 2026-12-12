@@ -176,6 +176,12 @@ async function resolveImdb(c, pt, post) {
     if (found) break;
   }
   await c.cache.set(k, found || { imdb: '' }, found ? 365 * DAY : 30 * DAY, found ? 3650 * DAY : 30 * DAY).catch(() => {});
+  // Ya conocemos el _id del post en AllCalidad: lo dejamos listo bajo la clave que lee postOf (allcal:p:<tipo>:<imdb>),
+  // así el play cold NO necesita el buscador (ahorra ~0,6 s) y AllCalidad cabe en el tope de 1 s de la app desde la 1.ª
+  // reproducción de cualquier título ya recorrido por el cron. 0 subpeticiones (solo 1 escritura barata de kv). REGLA 6.
+  if (found?.imdb && post._id > 0) {
+    await c.cache.set(`allcal:p:${found.type}:${found.imdb}`, { id: post._id }, KEEP, KEEP).catch(() => {});
+  }
   return found;
 }
 
