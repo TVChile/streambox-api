@@ -172,7 +172,7 @@ async function episodeId(c, serieId, season, episode) {
 //   no está en AllCalidad → 2 días · falla de red → no se guarda (se reintenta en el próximo play)
 const PROCESSING = 3 * 3600000;
 async function allcalidadCodes(c, type, id) {
-  const k = `allcal:c2:${type}:${id}`;
+  const k = `allcal:c3:${type}:${id}`;
   const saved = await c.cache.get(k).catch(() => null);
   if (saved && (saved.value?.codes?.length || Date.now() < saved.fresh)) return saved.value?.codes || [];
   const [titleId, season, episode] = id.split(':');
@@ -185,6 +185,10 @@ async function allcalidadCodes(c, type, id) {
   try { all = latinoCodes(await api(c, `player?post_id=${pid}`)); } catch { return []; }
   if (!all.length) { await put({ codes: [] }, DAY); return []; }
   const state = await Promise.all(all.map((code) => vimeosReady(code)));
+  // Un código que se procesa tampoco debe salir como «Vimeos guardado» (lo guardó una versión anterior): se quita y
+  // vuelve a guardarse solo cuando AllCalidad lo vea listo. 0–1 escritura (reportEmbeds no escribe si no cambia nada)
+  const busy = all.filter((_, i) => state[i] === false);
+  if (busy.length) await reportEmbeds(c, type, id, { dead: busy.map((code) => ({ h: 'vimeos', c: code })) }).catch(() => {});
   // null = no se supo (Vimeos no respondió): se ofrece igual, como antes; la app lo prueba y pasa sola si no carga
   const codes = all.filter((_, i) => state[i] !== false);
   if (!codes.length) { await put({ codes: [], processing: true }, PROCESSING); return []; }
