@@ -123,6 +123,7 @@ class PlayerActivity : ComponentActivity() {
         // 11-12 (rescate rápido): con OTRA opción ya lista de la carrera, una que arranca lentísimo se deja antes
         const val RESCUE_CHECK_MS = 9_000L // desde aquí: si baja a menos del 70 % de lo que pide el video, se cambia
         const val RESCUE_MAX_MS = 18_000L // y a los 18 s sin estar lista, se cambia igual
+        private const val START_SLOW_MS = 8_000L // Nuve+ llegando lento: lo que se junta antes de partir (antes 1,5 s)
         private const val RESCUE_WINDOW_MS = 6_000L // la velocidad se mide en los últimos ~6 s
         private const val RESCUE_DEFAULT_BPS = 2_500_000 // si el video aún no dice cuánto pide (1080p H.264 típico)
         private const val START_CHECK_MS = 2_500L
@@ -524,7 +525,8 @@ class PlayerActivity : ComponentActivity() {
                         if (!isFinishing) load()
                     } else {
                         netFails = 0
-                        fail(if (e is IOException) "Sin conexión a internet. Pulsa OK para reintentar." else if (showSources) e.message ?: "No se pudo reproducir" else "No se pudo reproducir este título")
+                        // 12-12: con internet en la casa, lo que no contestó fue la API: no es «sin conexión»
+                        fail(if (e is IOException && !homeOnline()) "Sin conexión a internet. Pulsa OK para reintentar." else if (showSources) e.message ?: "No se pudo reproducir" else "No se pudo reproducir este título")
                     }
                 }
         }
@@ -1285,6 +1287,7 @@ class PlayerActivity : ComponentActivity() {
         armStartWatch(l)
         fillBytes0 = ParallelHttpDataSource.received.get()
         startNeedMs = if (l.hls && l.player != null) 3_000 else if (l.torrent != null) 2_500 else 1_500
+        startRate.clear(); startBase = null
         if (!loaded) { fillBase = maxOf(fillBase, 0.35f); setFill(fillBase) }
         if (tLinkMs < 0) tLinkMs = TimingReport.since(tOpen)
         source = pendingSource
@@ -2054,6 +2057,29 @@ class PlayerActivity : ComponentActivity() {
         val p = player ?: return
         if (p.currentPosition > 0) position = p.currentPosition
         val l = link
+        // 12-12 (el usuario con «Animal»: «queda cargando y da error de sin internet»): un servidor de VIDEO que no
+        // contesta (conexión rechazada o sin respuesta) se tomaba como «sin internet»: se reintentaba el MISMO enlace 6
+        // veces con esperas crecientes (más de 1 min cargando) y al final salía «Sin conexión a internet», sin probar
+        // las demás fuentes. Ahora, si el video aún no partió y el equipo SÍ tiene internet, es la fuente: 1 reintento
+        // y la siguiente fuente (la que ya dejó lista la carrera sale al instante). Sin internet de verdad, lo de siempre
+        if (isNetwork(error) && !loaded && !req.optBoolean("live") && l != null && l.torrent == null && homeOnline()) {
+            val host = runCatching { URL(l.url).host }.getOrNull() ?: "?"
+            if (srcNetUrl != l.url) { srcNetUrl = l.url; srcNetFails = 0 }
+            if (srcNetFails < 1) {
+                srcNetFails++
+                showStatus("")
+                lifecycleScope.launch { delay(1_000); if (!isFinishing && player === p && link === l) play(l) }
+                return
+            }
+            srcNetFails = 0
+            playErrors.add("${source ?: host} ($host): el servidor del video no respondió (${error.errorCodeName})")
+            unsure = true // la casa tiene internet, pero una demora no prueba que el título no exista
+            SlowHosts.mark(SlowHosts.hostOf(l.url))
+            p.stop()
+            showStatus(dbg("Probando otra fuente…"))
+            next()
+            return
+        }
         if (isNetwork(error)) {
             if (netFails < NET_RETRIES) {
                 netFails++
@@ -2125,6 +2151,11 @@ class PlayerActivity : ComponentActivity() {
 
     private fun isNetwork(e: PlaybackException) = e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
         e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+
+    // 12-12: ¿la casa tiene internet? (Android ve una red con internet y la app no lleva rato sin recibir nada)
+    private var srcNetFails = 0
+    private var srcNetUrl: String? = null
+    private fun homeOnline() = dev.tvchile.app.tv.NetWatch.online(this) && !dev.tvchile.app.tv.OfflineBadge.offlineNow()
 
     // Qué falló en este título (fuente: motivo), para el registro de la API (1.9.199)
     private val playErrors = ArrayList<String>()
@@ -2479,6 +2510,34 @@ class PlayerActivity : ComponentActivity() {
         fillAnim?.cancel(); fillShown = 0f; fillTarget = 0f; fillBase = 0f; applyFill()
     }
 
+    // ---------- Nuve+: partir con colchón si llega lento (12-12) ----------
+    // El usuario: «Nuve+ se pega mucho». Los reportes: el video parte con 1,5 s y a los 1–3 s se pega 13–47 s (su
+    // servidor entrega lento al principio: 89–261 kb/s). Mientras se carga se compara lo que llega (últimos ~3 s) con lo
+    // que pide el video (bytes por segundo de video, medido con lo que ya se cargó, sin la cabecera): si llega menos de
+    // 1,1 veces lo que pide, se junta START_SLOW_MS antes de partir (el logo se sigue llenando con el avance real), en vez
+    // de partir y pegarse al segundo. Con internet que alcanza no cambia nada. Solo Nuve+. 0 peticiones
+    private val startRate = ArrayDeque<LongArray>() // [cuándo, bytes recibidos]
+    private var startBase: LongArray? = null // [bytes, ms de video] la 1.ª vez que hubo video cargado
+
+    private fun nuveStartGate(p: ExoPlayer, ahead: Long) {
+        val ctl = loadCtl ?: return
+        val now = SystemClock.elapsedRealtime()
+        val got = ParallelHttpDataSource.received.get()
+        startRate.addLast(longArrayOf(now, got))
+        while (startRate.size > 2 && now - startRate.first()[0] > 3_000) startRate.removeFirst()
+        if (ahead <= 0) return
+        val base = startBase ?: longArrayOf(got, ahead).also { startBase = it }
+        val videoMs = ahead - base[1]
+        val first = startRate.first()
+        val span = now - first[0]
+        if (videoMs < 800 || span < 1_500) return
+        val need = (got - base[0]).toDouble() / videoMs // bytes por ms de video
+        val rate = (got - first[1]).toDouble() / span // bytes por ms que llegan
+        if (need <= 0) return
+        if (rate < need * 1.1 && ctl.startGoalUs == 0L) { ctl.startGoalUs = START_SLOW_MS * 1000; startNeedMs = START_SLOW_MS }
+        else if (rate >= need * 1.5 && ctl.startGoalUs > 0) { ctl.startGoalUs = 0; startNeedMs = 1_500 }
+    }
+
     // Mira lo que va llegando 4 veces por segundo mientras se ve el logo
     private val fillTick = object : Runnable {
         override fun run() {
@@ -2486,6 +2545,7 @@ class PlayerActivity : ComponentActivity() {
             val p = player
             if (p != null && link != null) {
                 val ahead = p.totalBufferedDuration.coerceAtLeast(0)
+                if (!loaded && link?.nuve != null) nuveStartGate(p, ahead)
                 if (!loaded) {
                     val need = startNeedMs.coerceAtLeast(500)
                     val bytes = (ParallelHttpDataSource.received.get() - fillBytes0).coerceAtLeast(0)
@@ -2551,6 +2611,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun hideArt() {
         loaded = true
+        loadCtl?.startGoalUs = 0 // el colchón de partida de Nuve+ (12-12) vale solo para partir, no tras un salto
         if (artBg.visibility != View.VISIBLE) return
         artBg.animate().alpha(0f).setDuration(300).withEndAction { artBg.visibility = View.GONE; artBg.setImageDrawable(null) }.start()
     }

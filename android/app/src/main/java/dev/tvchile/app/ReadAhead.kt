@@ -38,7 +38,14 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
         const val AHEAD_MS = 5 * 60_000L // hasta 5 min por delante de lo que se ve
         private const val DIRECT_CHUNK_FAST = 4L * 1024 * 1024
         private const val GENTLE_AHEAD_MS = 3 * 60_000L // Nuve+: 3 min por delante, como un reproductor normal
-        private const val GENTLE_CHUNK = 16L * 1024 * 1024
+        // 12-12 (el usuario: «Nuve+ se pega mucho»; reportes: se pega a los 1–3 s de partir, 13–47 s, y después sigue
+        // bien): el adelanto tranquilo podía empezar un pedazo de 16 MB antes de la 1.ª imagen o en un instante en que el
+        // reproductor no bajaba, y no lo soltaba cuando el reproductor volvía a necesitar video: DOS conexiones al mismo
+        // servidor lento (cdn2.latinostreams.xyz, 89–261 kb/s al partir) peleándose el internet justo al empezar, y en
+        // contra de la REGLA 4 («una sola conexión a la vez»). Ahora: de a 4 MB, solo con la imagen a la vista y el
+        // reproductor con 30 s guardados, y el pedazo se corta al instante si el reproductor vuelve a bajar (progress)
+        private const val GENTLE_CHUNK = 4L * 1024 * 1024
+        private const val GENTLE_CUSHION_MS = 30_000L
         private const val BEHIND_MS = 2 * 60_000L // lo visto hace más de 2 min se borra
         private const val MARGIN_BYTES = 300L * 1024 * 1024 // el caché nunca se llena hasta el borde
         private const val MIN_FREE_BYTES = 1L * 1024 * 1024 * 1024 // con menos de 1 GB libre en el equipo, no baja más
@@ -115,11 +122,14 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     fun onFirstFrame() { firstFrame = true; synchronized(wake) { wake.notifyAll() } }
     fun stop() { stopped = true; thread.interrupt(); inflight.keys.forEach { fetching.remove(it)?.countDown() }; inflight.values.forEach { it.first.cancel() }; segPool.shutdownNow(); pool.shutdownNow(); noPrefetch.shutdown() }
 
+    @Volatile private var lastLoadingNs = 0L // Nuve+: la última vez que el reproductor estaba bajando (no se le pisa; reloj real)
     @Volatile private var knownBps = 0.0 // bytes/ms que pide el video según el reproductor (del manifiesto, al instante)
 
     /** Lo avisa el reproductor a cada rato: dónde va, hasta dónde tiene en memoria, cuánto dura y qué bitrate pide. */
     fun progress(position: Long, buffered: Long, duration: Long, loading: Boolean = false, bitrate: Long = 0) {
         positionMs = position; bufferedMs = buffered; durationMs = duration; playerLoading = loading
+        // Nuve+ (12-12): el reproductor necesita video otra vez → el adelanto suelta su conexión YA (una a la vez)
+        if (gentle && loading) { lastLoadingNs = System.nanoTime(); writer?.cancel(); inflight.values.forEach { it.first.cancel() } }
         if (bitrate > 0) knownBps = bitrate / 8.0 / 1000.0
     }
 
@@ -175,7 +185,10 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
                 // Nuve+: solo cuando el reproductor no está bajando (una conexión a la vez)
                 // 1.9.274: sin el freno de la 1.9.272 («si el reproductor tiene menos de 12 s, esperar»): en los servidores
                 // lentos por conexión (Vidara) eso es SIEMPRE, y justo ahí bajar varios trozos a la vez es lo que alcanza
-                val did = if (VideoStart.freeBytes(ctx) < MIN_FREE_BYTES || (gentle && playerLoading)) false
+                // Nuve+ (12-12): además, solo con la imagen a la vista y 30 s guardados en el reproductor
+                val gentleWait = gentle && (playerLoading || !firstFrame || bufferedMs - positionMs < GENTLE_CUSHION_MS ||
+                    (lastLoadingNs != 0L && System.nanoTime() - lastLoadingNs < 1_500_000_000L))
+                val did = if (VideoStart.freeBytes(ctx) < MIN_FREE_BYTES || gentleWait) false
                     else if (hls) stepHls() else if (firstFrame || gentle) stepDirect() else false // archivo: el mismo archivo que baja el reproductor, recién con la imagen
                 runCatching { updateReady(); cleanBehind() }
                 if (!did) synchronized(wake) { wake.wait(if (gentle) 1000 else 2000) }

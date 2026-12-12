@@ -117,4 +117,65 @@ class RescateRapidoTest {
             c.pause().stop().destroy(); loop.idle()
         } finally { Thread.setDefaultUncaughtExceptionHandler(antes); lento.close(); bueno.close(); SlowHosts.reset(); SlowHosts.allowLocal = false }
     }
+
+    // 12-12 (el usuario con «Animal»: «queda cargando y da error de sin internet»): la lista responde pero el servidor de
+    // los trozos rechaza la conexión. Con internet en la casa eso es la FUENTE: 1 reintento y la siguiente (ya lista en la
+    // carrera), nunca la pantalla «Sin conexión a internet» tras 6 reintentos
+    @Test fun servidorQueNoContestaNoEsSinInternet() {
+        val video = javaClass.classLoader!!.getResourceAsStream("sim/video.mp4")!!.readBytes()
+        val cerrado = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.2")).let { val p = it.localPort; it.close(); p }
+        val m3u8 = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.0,\nhttp://127.0.0.2:$cerrado/seg0.ts\n#EXTINF:4.0,\nhttp://127.0.0.2:$cerrado/seg1.ts\n#EXT-X-ENDLIST\n"
+        val pedidosApi = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var port = 0
+        val srv = Srv("127.0.0.1") { path, out, s ->
+            when {
+                path.startsWith("/v1/series/tt8/play") -> {
+                    pedidosApi.add(path)
+                    val j = JSONObject().put("url", "http://127.0.0.1:$port/caida.m3u8").put("contentType", "application/vnd.apple.mpegurl")
+                        .put("source", "Caida").put("sourceId", "caida").put("attempt", 0).put("remaining", 1)
+                        .put("race", JSONArray().put(JSONObject().put("attempt", 1).put("url", "http://127.0.0.1:$port/bueno.mp4")
+                            .put("contentType", "video/mp4").put("source", "Buena").put("sourceId", "buena").put("verified", true)))
+                    send(out, s, "application/json", j.toString().toByteArray())
+                }
+                path.startsWith("/caida.m3u8") -> send(out, s, "application/vnd.apple.mpegurl", m3u8.toByteArray())
+                path.startsWith("/bueno.mp4") -> send(out, s, "video/mp4", video)
+                else -> send(out, s, "application/json", "{}".toByteArray())
+            }
+        }
+        port = srv.port
+        val antes = Thread.getDefaultUncaughtExceptionHandler()
+        val errs = java.util.Collections.synchronizedList(mutableListOf<String>())
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            dev.tvchile.app.tv.SinRed.aplicar()
+            SlowHosts.init(ctx); SlowHosts.reset()
+            val req = JSONObject().put("api", "http://127.0.0.1:$port").put("path", "/series/tt8").put("season", 1).put("episode", 1).put("title", "Animal · T1:E1")
+            val intent = Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())
+            Thread.setDefaultUncaughtExceptionHandler { _, e -> errs.add(e.stackTraceToString().take(2500)) }
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, intent).setup()
+            val act = c.get()
+            val loop = shadowOf(Looper.getMainLooper())
+            fun f(n: String) = PlayerActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.get(act)
+            fun url(): String? = f("link")?.let { l -> l.javaClass.getDeclaredField("url").apply { isAccessible = true }.get(l) as String }
+            var simulado = 0L
+            var falloAntes = false
+            var llego = false
+            val t = System.currentTimeMillis() + 40_000
+            // De a 100 ms y mirando ANTES de avanzar: en el simulador, la fuente buena a veces dice «video no compatible»
+            // (sin decodificador cuando corren varias pruebas juntas); eso es de la prueba, no de la app
+            while (System.currentTimeMillis() < t) {
+                if (url()?.endsWith("/bueno.mp4") == true) { llego = true; break }
+                if (f("failed") == true) { falloAntes = true; break }
+                loop.idleFor(java.time.Duration.ofMillis(100)); simulado += 100; Thread.sleep(10)
+            }
+            val diag = "simulado=$simulado errores=${f("playErrors")} api=$pedidosApi fallas=$errs"
+            println("servidor caído: $diag")
+            assertFalse("mostró la pantalla de error antes de probar la otra fuente · $diag", falloAntes)
+            assertTrue("no pasó a la fuente que funciona · $diag", llego)
+            assertTrue("tardó $simulado ms (antes 6 reintentos, más de 1 min) · $diag", simulado < 30_000)
+            assertTrue("no anotó por qué · $diag", f("playErrors").toString().contains("no respondió"))
+            assertTrue(errs.toString(), errs.isEmpty())
+            c.pause().stop().destroy(); loop.idle()
+        } finally { Thread.setDefaultUncaughtExceptionHandler(antes); srv.close(); SlowHosts.reset() }
+    }
 }

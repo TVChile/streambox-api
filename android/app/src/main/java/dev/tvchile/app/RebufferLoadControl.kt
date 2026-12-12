@@ -21,7 +21,12 @@ class RebufferLoadControl(
     /** Lo que hay que juntar tras una trabada (µs); nunca menos que lo normal. */
     @Volatile var rebufferGoalUs = baseRebufferMs * 1000L
 
+    // 12-12 (el usuario: «Nuve+ se pega mucho»; reportes: parte y a los 1–3 s se pega 13–47 s): al PARTIR, si el video
+    // llega más lento de lo que pide, se junta más antes de empezar (lo fija PlayerActivity); 0 = lo normal
+    @Volatile var startGoalUs = 0L
+
     override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
+        if (!parameters.rebuffering && startGoalUs > 0 && parameters.bufferedDurationUs < startGoalUs && allocator.totalBytesAllocated < targetBytes) return false
         if (parameters.rebuffering && rebufferGoalUs > baseRebufferMs * 1000L) {
             // Lo que hay en memoria también tiene tope (targetBytes): si ya no cabe más, se sigue igual
             return parameters.bufferedDurationUs >= rebufferGoalUs || allocator.totalBytesAllocated >= targetBytes

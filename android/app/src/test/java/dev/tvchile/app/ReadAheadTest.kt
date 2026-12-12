@@ -87,7 +87,8 @@ class ReadAheadTest {
     }
 
     // 1.9.208: Nuve+ en modo tranquilo: nada mientras el reproductor baja; después, como mucho 3 min por delante
-    // (nunca el video entero aunque haya wifi), de a 16 MB y con el mismo agente
+    // (nunca el video entero aunque haya wifi) y con el mismo agente. 12-12: de a 4 MB y solo con 30 s guardados en el
+    // reproductor (antes 16 MB y desde el principio: le peleaba la conexión al reproductor al partir)
     @Test fun nuveTranquilo() {
         VideoStart.testUnmetered = true
         val total = 64L shl 20 // 64 MB = 10 min
@@ -123,12 +124,58 @@ class ReadAheadTest {
         try {
             Thread.sleep(5_000)
             assertTrue("bajó mientras el reproductor bajaba: $ranges", ranges.isEmpty())
-            ra.progress(0, 0, 600_000L, loading = false)
-            assertTrue(waitFor(30_000) { ranges.size >= 2 })
+            ra.progress(0, 10_000L, 600_000L, loading = false)
             Thread.sleep(4_000)
-            // 3 min de 10 = 19,2 MB: dos partes de 16 MB, nunca la tercera
-            assertEquals(listOf("bytes=0-16777215", "bytes=16777216-33554431"), ranges.toList())
+            assertTrue("bajó con solo 10 s guardados en el reproductor: $ranges", ranges.isEmpty())
+            ra.progress(0, 40_000L, 600_000L, loading = false)
+            assertTrue(waitFor(30_000) { ranges.size >= 4 })
+            Thread.sleep(4_000)
+            // Desde lo que ya tiene el reproductor (40 s ≈ 4,3 MB) hasta 3 min (≈ 19,2 MB), de a 4 MB; nunca más allá
+            assertEquals(listOf("bytes=4194304-8388607", "bytes=8388608-12582911", "bytes=12582912-16777215", "bytes=16777216-20971519"), ranges.toList())
             assertEquals(setOf("AgenteNuve"), agents.toSet())
+        } finally { ra.stop() }
+    }
+
+    // 12-12 (el usuario: «Nuve+ se pega mucho»): si el reproductor vuelve a necesitar video, el pedazo que bajaba el
+    // adelanto se suelta YA (una sola conexión a la vez: REGLA 4)
+    @Test fun nuveSueltaAlVolverABajar() {
+        VideoStart.testUnmetered = true
+        val total = 64L shl 20
+        val started = java.util.concurrent.CountDownLatch(1)
+        val cutAt = java.util.concurrent.atomic.AtomicLong(0)
+        val srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (true) {
+                val sock = runCatching { srv.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    sock.use { so ->
+                        val rd = so.getInputStream().bufferedReader()
+                        val first = rd.readLine() ?: return@use
+                        var range: String? = null
+                        while (true) { val l = rd.readLine() ?: ""; if (l.isEmpty()) break; if (l.startsWith("Range:", true)) range = l.substringAfter(':').trim() }
+                        val out = so.getOutputStream()
+                        if (first.startsWith("HEAD")) { out.write("HTTP/1.1 200 OK\r\nContent-Length: $total\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n".toByteArray()); return@use }
+                        val (a, b) = range!!.removePrefix("bytes=").split('-').let { it[0].toLong() to it[1].toLong() }
+                        out.write("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes $a-$b/$total\r\nContent-Length: ${b - a + 1}\r\nConnection: close\r\n\r\n".toByteArray())
+                        started.countDown()
+                        // Lento: 32 KB cada 100 ms (4 MB en ~13 s)
+                        val buf = ByteArray(32 * 1024); var n = b - a + 1
+                        try { while (n > 0) { val k = minOf(n, buf.size.toLong()).toInt(); out.write(buf, 0, k); out.flush(); n -= k; Thread.sleep(100) } }
+                        catch (_: java.io.IOException) { cutAt.compareAndSet(0, System.currentTimeMillis()) }
+                    }
+                }
+            }
+        }
+        val ra = ReadAhead(ctx, "http://127.0.0.1:${srv.localPort}/nuve2.mkv", false, emptyMap(), "AgenteNuve", gentle = true)
+        ra.progress(0, 40_000L, 600_000L, loading = false)
+        ra.start(); ra.onFirstFrame()
+        try {
+            assertTrue("no empezó a bajar con 40 s guardados", started.await(20, java.util.concurrent.TimeUnit.SECONDS))
+            Thread.sleep(500)
+            val t = System.currentTimeMillis()
+            ra.progress(0, 30_000L, 600_000L, loading = true) // el reproductor vuelve a bajar
+            assertTrue("el adelanto no soltó la conexión", waitFor(5_000) { cutAt.get() > 0 })
+            assertTrue("tardó ${cutAt.get() - t} ms en soltarla", cutAt.get() - t < 3_000)
         } finally { ra.stop() }
     }
 
