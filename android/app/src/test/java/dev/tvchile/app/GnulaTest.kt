@@ -137,6 +137,26 @@ class GnulaTest {
         } finally { CineCalidad.fastHosts = null }
     }
 
+    // 11-12 (Amenaza explosiva: 45 s esperando un Vidara en un servidor lentísimo): si el video de Vidara cae en un servidor
+    // que hace poco no arrancó (SlowHosts), se usa antes Filemoon; y si no hay otro, el lento igual sirve
+    @Test fun vidaraEnServidorLentoUsaFilemoon() {
+        peliculaConServidores("Latino" to listOf("https://vidaraa.cc/e/LAT11", "https://byse.sx/e/fm33abc"))
+        routes["/vd/api/stream"] = """{"streaming_url":"https://s14-lento.example/hls/master.m3u8"}"""
+        val fm = "http://127.0.0.1:$port/fm"
+        routes["/fm/api/videos/fm33abc"] = JSONObject().put("playback", filemoonPlayback("$fm/hls/master.m3u8")).toString()
+        routes["/fm/hls/master.m3u8"] = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000\nv.m3u8\n"
+        CineCalidad.fastHosts = listOf(fm)
+        SlowHosts.init(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        SlowHosts.reset()
+        try {
+            assertEquals("sin anotar, Vidara primero", "https://s14-lento.example/hls/master.m3u8", Gnula.resolve(info()).url)
+            SlowHosts.mark("s14-lento.example")
+            assertEquals("anotado, Filemoon antes", "$fm/hls/master.m3u8", Gnula.resolve(info()).url)
+            routes.remove("/fm/api/videos/fm33abc")
+            assertEquals("sin otro servidor, el lento igual", "https://s14-lento.example/hls/master.m3u8", Gnula.resolve(info()).url)
+        } finally { CineCalidad.fastHosts = null; SlowHosts.reset() }
+    }
+
     private fun filemoonPlayback(url: String): JSONObject {
         fun b64u(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
         val rnd = java.security.SecureRandom()

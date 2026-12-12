@@ -1,0 +1,120 @@
+package dev.tvchile.app
+
+import android.content.Context
+import android.content.Intent
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
+
+// 11-12 (el usuario: «se demora harto en reproducir una película, Amenaza explosiva se demora harto, mucho»): GnulaHD
+// entregó un Vidara en un servidor lentísimo y la app lo esperó 45 s, con Nuve+ YA lista desde la carrera. Aquí: la API da
+// primero un enlace cuyo servidor (127.0.0.2) entrega la lista al instante y los trozos A GOTAS (1 KB por segundo), y en la
+// carrera otra opción que funciona (127.0.0.1). El rescate rápido debe pasar a la que ya está lista a los ~10 s (antes:
+// 45 s), anotar el servidor lento (SlowHosts) y no volver a pedirle nada a la API
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+@LooperMode(LooperMode.Mode.PAUSED)
+class RescateRapidoTest {
+    private class Srv(addr: String, val handle: (path: String, out: java.io.OutputStream, s: java.net.Socket) -> Unit) {
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName(addr))
+        val port get() = server.localPort
+        val paths: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+        private val keep = java.util.Collections.synchronizedList(mutableListOf<java.net.Socket>())
+        init {
+            Thread { try { while (true) { val s = server.accept(); keep.add(s); Thread { try { serve(s) } catch (_: Exception) {} }.start() } } catch (_: Exception) {} }.start()
+        }
+        private fun serve(s: java.net.Socket) {
+            val ins = s.getInputStream()
+            val head = StringBuilder()
+            while (!head.endsWith("\r\n\r\n")) { val c = ins.read(); if (c < 0) return; head.append(c.toChar()) }
+            val path = head.lineSequence().first().split(' ')[1]
+            paths.add(path)
+            handle(path, s.getOutputStream(), s)
+        }
+        fun close() { server.close(); keep.forEach { try { it.close() } catch (_: Exception) {} } }
+    }
+
+    private fun send(out: java.io.OutputStream, s: java.net.Socket, type: String, body: ByteArray) {
+        out.write("HTTP/1.1 200 OK\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray())
+        out.write(body); out.flush(); s.close()
+    }
+
+    @Test fun arranqueAGotasPasaALaYaLista() {
+        val video = javaClass.classLoader!!.getResourceAsStream("sim/video.mp4")!!.readBytes()
+        val ts = javaClass.classLoader!!.getResourceAsStream("rewind/s0.ts")!!.readBytes()
+        val m3u8 = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4.0,\nseg0.ts\n#EXTINF:4.0,\nseg1.ts\n#EXT-X-ENDLIST\n"
+        // Servidor lento: la lista al instante, los trozos a 1 KB por segundo (de verdad, no simulado)
+        val lento = Srv("127.0.0.2") { path, out, s ->
+            if (path.contains(".m3u8")) send(out, s, "application/vnd.apple.mpegurl", m3u8.toByteArray())
+            else {
+                out.write("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: ${ts.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                var i = 0
+                while (i < ts.size) { val n = minOf(1024, ts.size - i); out.write(ts, i, n); out.flush(); i += n; Thread.sleep(1000) }
+                s.close()
+            }
+        }
+        val pedidosApi = java.util.Collections.synchronizedList(mutableListOf<String>())
+        var buenoPort = 0
+        val bueno = Srv("127.0.0.1") { path, out, s ->
+            when {
+                path.startsWith("/v1/movies/tt9/play") -> {
+                    pedidosApi.add(path)
+                    val j = JSONObject().put("url", "http://127.0.0.2:${lento.port}/lenta.m3u8").put("contentType", "application/vnd.apple.mpegurl")
+                        .put("source", "Lenta").put("sourceId", "lenta").put("attempt", 0).put("remaining", 1)
+                        .put("race", JSONArray().put(JSONObject().put("attempt", 1).put("url", "http://127.0.0.1:$buenoPort/bueno.mp4")
+                            .put("contentType", "video/mp4").put("source", "Buena").put("sourceId", "buena").put("verified", true)))
+                    send(out, s, "application/json", j.toString().toByteArray())
+                }
+                path.startsWith("/bueno.mp4") -> send(out, s, "video/mp4", video)
+                else -> send(out, s, "application/json", "{}".toByteArray())
+            }
+        }
+        buenoPort = bueno.port
+        val antes = Thread.getDefaultUncaughtExceptionHandler()
+        val errs = java.util.Collections.synchronizedList(mutableListOf<String>())
+        try {
+            val ctx = ApplicationProvider.getApplicationContext<Context>()
+            dev.tvchile.app.tv.SinRed.aplicar()
+            SlowHosts.init(ctx); SlowHosts.reset(); SlowHosts.allowLocal = true
+            val req = JSONObject().put("api", "http://127.0.0.1:$buenoPort").put("path", "/movies/tt9").put("title", "Amenaza")
+            val intent = Intent(ctx, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_REQUEST, req.toString())
+            Thread.setDefaultUncaughtExceptionHandler { _, e -> errs.add(e.stackTraceToString().take(2500)) }
+            val c = Robolectric.buildActivity(PlayerActivity::class.java, intent).setup()
+            val act = c.get()
+            val loop = shadowOf(Looper.getMainLooper())
+            fun f(n: String) = PlayerActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.get(act)
+            fun url(): String? = f("link")?.let { l -> l.javaClass.getDeclaredField("url").apply { isAccessible = true }.get(l) as String }
+            // Primero se elige la lenta (la de más arriba)
+            var simulado = 0L
+            var t = System.currentTimeMillis() + 15_000
+            while (url()?.contains("/lenta.m3u8") != true && System.currentTimeMillis() < t) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20) }
+            assertTrue("no eligió primero la lenta: ${url()} ${f("playErrors")}", url()?.contains("/lenta.m3u8") == true)
+            t = System.currentTimeMillis() + 30_000
+            while (url()?.endsWith("/bueno.mp4") != true && System.currentTimeMillis() < t) {
+                loop.idleFor(java.time.Duration.ofMillis(250)); simulado += 250; Thread.sleep(25)
+            }
+            val g = { v: Any, n: String -> v.javaClass.getDeclaredField(n).apply { isAccessible = true }.get(v) }
+            val runs = (f("runs") as Map<*, *>).entries.joinToString { e -> "${e.key}:done=${g(e.value!!, "done")} link=${g(e.value!!, "link") != null}" }
+            val diag = "simulado=$simulado errores=${f("playErrors")} api=$pedidosApi lento=${lento.paths} runs=[$runs] tried=${f("tried")} attempt=${f("attempt")} fallas=$errs"
+            println("rescate: $diag")
+            assertEquals("no pasó a la que ya estaba lista $diag", "http://127.0.0.1:$buenoPort/bueno.mp4", url())
+            assertTrue("tardó $simulado ms en dejar la lenta (antes 45 s) · $diag", simulado in 8_000..13_000)
+            assertEquals("volvió a la API (la buena ya estaba lista) · $diag", 1, pedidosApi.size)
+            assertTrue("no anotó el servidor lento", SlowHosts.isSlow("127.0.0.2"))
+            assertFalse("anotó el servidor bueno", SlowHosts.isSlow("127.0.0.1"))
+            assertTrue(errs.toString(), errs.isEmpty())
+            c.pause().stop().destroy(); loop.idle()
+        } finally { Thread.setDefaultUncaughtExceptionHandler(antes); lento.close(); bueno.close(); SlowHosts.reset(); SlowHosts.allowLocal = false }
+    }
+}

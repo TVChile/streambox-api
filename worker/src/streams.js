@@ -546,6 +546,19 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
   // (tardaba ~1 s en cada play). Si aún no respondió cuando lo demás está listo, va un lugar reservado al final con los
   // mismos números de intento; si la app llega a pedirla (attempt=N), ese pedido la saca de verdad
   let vapiLate = false;
+  // 11-12 (el usuario: «se demora harto en reproducir una película… la idea que ninguno tarde tanto»): las fuentes
+  // opcionales que pueden tardar (VerCineCalidad, anime, Mubiplex, FuegoCine) esperan como mucho su tope; lo que no
+  // alcance termina de fondo (queda guardado) y, en la app, va en `skipped`: si nada reproduce, la app hace la última
+  // pasada (fresh=1) y ahí sí entra. En la app el tope es 1 s (antes 1,5 s: VerCineCalidad con UFOLoad caído hacía
+  // esperar 1,5 s CADA play). 0 subpeticiones nuevas
+  const late = [];
+  const capWait = (name, full, ms) => {
+    let done = false;
+    const p = full.then((v) => ((done = true), v), () => ((done = true), []));
+    c.ctx.waitUntil(p);
+    return Promise.race([p, new Promise((r) => setTimeout(() => { if (!done) late.push(name); r([]); }, ms))]);
+  };
+  const optMs = (ms) => (app ? Math.min(ms, 1000) : ms);
   for (let round = 0; round < rounds; round++) {
     if (round > 0 && !pools.some((p) => p.available)) break;
     const before = free();
@@ -555,42 +568,42 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // si no alcanzó, termina de fondo y queda para el próximo
     const mdPromise = round === 0 && !disabled?.has(MOVIEDAYS_ID)
       ? (app && md
-        ? (() => { const full = moviedaysDevice(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 500))]); })()
+        ? capWait(MOVIEDAYS_ID, moviedaysDevice(c, type, id, { priority: pools.length }).catch(() => []), 500)
         : Promise.race([moviedaysCandidates(c, type, id, { priority: pools.length }).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1500))]))
       : null;
     // Mubiplex (mubiplex.js, 02-12): MP4 directo, solo películas, baja prioridad. A la vez que lo demás; como mucho 1,2 s
     // (lo que no alcance termina de fondo y queda guardado para el próximo play)
     const mbPromise = round === 0 && type === 'movie' && !disabled?.has(MUBIPLEX_ID)
-      ? (() => { const full = mubiplexCandidates(c, type, id, { priority: pools.length + 1 }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1200))]); })()
+      ? capWait(MUBIPLEX_ID, mubiplexCandidates(c, type, id, { priority: pools.length + 1 }).catch(() => []), optMs(1200))
       : null;
     // FuegoCine (fuegocine.js, 02-12): Drive (rápido) y Videro (lento, al final), películas y series. A la vez que lo
     // demás; como mucho 1 s
     const fcPromise = round === 0 && !disabled?.has(FUEGOCINE_ID)
-      ? (() => { const full = fuegocineCandidates(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1000))]); })()
+      ? capWait(FUEGOCINE_ID, fuegocineCandidates(c, type, id, { priority: pools.length }).catch(() => []), optMs(1000))
       : null;
     // VerCineCalidad (vercine.js, 05-12): UFOLoad, latino + inglés 1080p, películas y series. A la vez que lo demás;
     // como mucho 1,5 s (lo que no alcance termina de fondo y queda guardado: la 2.ª vez es 1 subpetición)
     const vcPromise = round === 0 && !disabled?.has(VERCINE_ID)
-      ? (() => { const full = vercineCandidates(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1500))]); })()
+      ? capWait(VERCINE_ID, vercineCandidates(c, type, id, { priority: pools.length }).catch(() => []), optMs(1500))
       : null;
     // AnimeAV1 (animeav1.js, 02-12): anime en latino y japonés subtitulado. A la vez que lo demás; como mucho 1,5 s
     const avPromise = round === 0 && !disabled?.has(ANIMEAV1_ID)
-      ? (() => { const full = animeav1Candidates(c, type, id, { priority: pools.length }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1500))]); })()
+      ? capWait(ANIMEAV1_ID, animeav1Candidates(c, type, id, { priority: pools.length }).catch(() => []), optMs(1500))
       : null;
     // LatAnime (latanime.js, 06-12): anime en latino; Filemoon/Byse resuelto en el Worker. A la vez que lo demás;
     // como mucho 1,5 s (lo que no alcance termina de fondo y la página del capítulo queda guardada)
     const laPromise = round === 0 && !disabled?.has(LATANIME_ID)
-      ? (() => { const full = latanimeCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []); c.ctx.waitUntil(full); return Promise.race([full, new Promise((r) => setTimeout(() => r([]), 1500))]); })()
+      ? capWait(LATANIME_ID, latanimeCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), optMs(1500))
       : null;
     // AnimeNeon (animeneon.js, 06-12): anime latino (y japonés subtitulado al final), Filemoon por código; solo la app
     // (hs=1). 0 subpeticiones (índice en memoria; 1 a Pages por archivo cada 6 h)
     const anPromise = round === 0 && hs && !disabled?.has(ANIMENEON_ID)
-      ? Promise.race([animeneonCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1500))])
+      ? capWait(ANIMENEON_ID, animeneonCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), optMs(1500))
       : null;
     // JKAnime y MonosChinos (animesitios.js, 06-12): anime latino y japonés subtitulado, Filemoon/Savefiles por código;
     // solo la app (hs=1). 0 subpeticiones (índices en memoria; 1 a Pages por archivo cada 6 h)
     const asPromise = round === 0 && hs && ANIME_SITES.some((s) => !disabled?.has(s.id))
-      ? Promise.race([animeSitesCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), new Promise((r) => setTimeout(() => r([]), 1500))])
+      ? capWait('animesitios', animeSitesCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), optMs(1500))
       : null;
     // Peerflix se pide a la vez que lo demás (no suma espera al play)
     // CineCalidad (cinecalidad.js, 02-12): solo películas, lo saca la app (cc=1). 0 subpeticiones (TMDB de la caché)
@@ -778,7 +791,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         // Carrera (app 1.9.172): las opciones que la app prueba A LA VEZ que esta (raceEntries). 0 subpeticiones
         race: app ? raceEntries(usable, attempt, va) : [],
         // Fuentes saltadas porque otro equipo vio que no lo tenían (si nada reproduce, la app las prueba igual: fresh=1)
-        skipped: app ? [...seen.miss] : [],
+        // 11-12: y las que no alcanzaron a responder a tiempo (capWait): en la última pasada sí entran
+        skipped: app ? [...new Set([...seen.miss, ...late])] : [],
+        // 12-12: solo las que no alcanzaron (la LG, que no hace la última pasada, no da el título por caído si hubo alguna)
+        late,
         // Nuve+ de respaldo (1.9.191): sus datos ya van aquí, así si la carrera falla la app va directo a Nuve+ sin
         // volver a preguntarle a la API (~1 s menos). No le pide nada a Nuve+: solo se usa si se llega a ella
         standby: app ? usable.map((s, i) => [s, i]).filter(([s, i]) => i > attempt && s.nvExtract)

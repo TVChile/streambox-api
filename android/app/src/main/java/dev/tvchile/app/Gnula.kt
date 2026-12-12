@@ -143,15 +143,20 @@ object Gnula {
 
     private fun pickVideo(servers: List<Server>): Video {
         var lastError: Exception? = null
+        // 11-12 (Amenaza explosiva: 45 s esperando un Vidara que no arrancaba): un video en un servidor que hace poco no
+        // arrancó o arrancó lentísimo (SlowHosts) queda para el final; se prueban antes los otros servidores
+        var slow: Video? = null
         for (s in servers) {
             try {
                 val v = byCode(s.host, s.code)
+                if (v != null && SlowHosts.isSlowUrl(v.url)) { if (slow == null) slow = v; continue }
                 if (v != null) return v
             } catch (e: CineCalidad.NotFound) { /* Filemoon sin audio latino: el siguiente */
             } catch (e: IOException) {
                 lastError = e
             } catch (e: NotFound) { /* ese servidor ya no lo tiene: el siguiente */ }
         }
+        slow?.let { return it } // ninguno mejor: el lento igual sirve
         lastError?.let { throw it }
         throw NotFound("los servidores no dieron el video")
     }

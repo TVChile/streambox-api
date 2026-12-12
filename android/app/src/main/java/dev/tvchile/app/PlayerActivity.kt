@@ -120,6 +120,11 @@ class PlayerActivity : ComponentActivity() {
         const val START_QUIET_MS = 20_000L // sin imagen a los 20 s y sin llegar NADA de la red en los últimos 10 s → muda
         const val START_QUIET_GAP_MS = 10_000L
         const val START_MAX_MS = 45_000L // sin imagen a los 45 s aunque gotee algo → no sirve (lo normal: < 20 s)
+        // 11-12 (rescate rápido): con OTRA opción ya lista de la carrera, una que arranca lentísimo se deja antes
+        const val RESCUE_CHECK_MS = 9_000L // desde aquí: si baja a menos del 70 % de lo que pide el video, se cambia
+        const val RESCUE_MAX_MS = 18_000L // y a los 18 s sin estar lista, se cambia igual
+        private const val RESCUE_WINDOW_MS = 6_000L // la velocidad se mide en los últimos ~6 s
+        private const val RESCUE_DEFAULT_BPS = 2_500_000 // si el video aún no dice cuánto pide (1080p H.264 típico)
         private const val START_CHECK_MS = 2_500L
         const val START_BPS = 4_000_000L // 1.9.206: películas y series parten suponiendo 4 Mb/s (VideoStart guarda esa calidad)
         private const val NEXT_PREP_MS = 4 * 60_000L // a 4 min del final se deja listo el siguiente episodio (Prep, sin Nuve+)
@@ -395,6 +400,7 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
         NetMirror.init(this)
+        SlowHosts.init(this) // 11-12: servidores que hace poco no arrancaron (quedan para después)
         Nuve.init(getSharedPreferences("nuvebad", MODE_PRIVATE)) // enlaces de Nuve+ que este equipo no puede mostrar
         position = (req.optDouble("start", 0.0) * 1000).toLong().coerceAtLeast(0) // Continuar viendo
         episodes = req.optJSONArray("episodes")?.let { a ->
@@ -627,6 +633,7 @@ class PlayerActivity : ComponentActivity() {
         val item = itemKey()
         if (sessionItem != item) {
             sessionItem = item
+            slowFallbacks.clear()
             // Al preparar, ninguna otra fuente lo tenía: directo a Nuve+ (sin repetir la carrera). Si Nuve+ tampoco, sigue el resto
             sessionPrefer = if (Prep.onlyNuve(item)) "app.nuvehub.plus" else SourceMemory.preferred(this, showKey())
             sessionSkip = SourceMemory.skipped(this, item)
@@ -1156,7 +1163,8 @@ class PlayerActivity : ComponentActivity() {
         val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else if (e.optJSONObject("cinecalidad") != null) 30_000L else RACE_TIMEOUT_MS }
         val t0 = SystemClock.elapsedRealtime()
         // ¿Ya está lista alguna? (entonces Nuve+ y los torrents no hacen falta todavía)
-        val anyReady = { list.any { runs[it.optInt("attempt")]?.link != null } }
+        // 11-12: un enlace de un servidor que hace poco no arrancó (SlowHosts) no cuenta como «lista»
+        val anyReady = { list.any { runs[it.optInt("attempt")]?.link?.let { l -> !SlowHosts.isSlowUrl(l.url) } == true } }
         // ¿Puede partir ahora esta opción?
         fun canStart(e: JSONObject, now: Long): Boolean {
             val a = e.optInt("attempt")
@@ -1172,6 +1180,10 @@ class PlayerActivity : ComponentActivity() {
         fun willStart(e: JSONObject) = when { isBackup(e) -> false; isNuve(e) -> !nuveMiss; isTorrent(e) -> true; else -> true }
         val prefWait = if (sessionPrefer != null && r.optString("sourceId") == sessionPrefer) Prep.PREFERRED_GRACE_MS else RACE_GRACE_MS
         var winner: RaceRun? = null
+        // 11-12 (Amenaza explosiva): un enlace de un servidor que hace poco no arrancó o arrancó lentísimo (SlowHosts)
+        // solo gana si no queda otra por llegar, o pasados Prep.SLOW_WAIT_MS desde que quedó listo
+        var slowCand: RaceRun? = null
+        var slowSince = 0L
         val startedHere = HashSet<Int>() // cada opción parte UNA vez por carrera
         while (!isFinishing && !isDestroyed) {
             val now = SystemClock.elapsedRealtime()
@@ -1214,9 +1226,12 @@ class PlayerActivity : ComponentActivity() {
                     if (now - t0 < hold) break // la de más prioridad aún puede ganar
                     continue
                 }
-                if (run.link != null) { winner = run; break }
+                val lk = run.link
+                if (lk != null && SlowHosts.isSlowUrl(lk.url)) { if (slowCand == null) { slowCand = run; slowSince = now }; continue }
+                if (lk != null) { winner = run; break }
             }
             torrentAlone = !othersLeft
+            if (winner == null && slowCand != null && (!waiting || now - slowSince >= Prep.SLOW_WAIT_MS)) winner = slowCand
             if (winner != null || !waiting) break
             Thread.sleep(40)
         }
@@ -1425,7 +1440,7 @@ class PlayerActivity : ComponentActivity() {
         // 1.9.289 (pedido del usuario: «que la pantalla de carga no espere al primer trozo completo para mostrar imagen»):
         // en películas y series el fondo de carga se va apenas el video tiene su PRIMERA imagen (antes, recién cuando el
         // reproductor juntaba ~1,5 s de video). Mientras termina de juntar, la imagen queda quieta con la carga encima
-        if (!req.optBoolean("live")) p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { if (player === p) { startFramed = true; ui.removeCallbacks(startWatch); revealFrame() } } })
+        if (!req.optBoolean("live")) p.addListener(object : Player.Listener { override fun onRenderedFirstFrame() { if (player === p) { startFramed = true; if (loaded) ui.removeCallbacks(startWatch); revealFrame() } } })
         // Telegram que no muestra imagen en 20 s: se manda el reporte (qué se pidió y qué bajó Telegram)
         l.telegram?.let { tf ->
             var tgFramed = false
@@ -1534,6 +1549,8 @@ class PlayerActivity : ComponentActivity() {
                         link?.nuve?.let { Nuve.recovered(prefs, it) }
                         // Al empezar a verse: de qué fuente sale (una vez por enlace; no en los canales en vivo)
                         if (!sourceShown) {
+                            // 11-12: partió bien (en menos de 8 s desde que tuvo el enlace): su servidor ya no es «lento»
+                            if (startAt > 0 && SystemClock.elapsedRealtime() - startAt < 8_000) SlowHosts.forget(SlowHosts.hostOf(link?.url))
                             timing(true, null)
                             sourceShown = true; source?.takeIf { showSources }?.let { toast("Fuente: $it") }
                             // Se recuerda la fuente que funcionó: la próxima vez de este título va directo a ella
@@ -1667,25 +1684,105 @@ class PlayerActivity : ComponentActivity() {
         startAt = SystemClock.elapsedRealtime()
         netSeen = ParallelHttpDataSource.received.get()
         netMovedAt = startAt
+        rateSamples.clear(); rateSamples.addLast(longArrayOf(startAt, netSeen))
         ui.postDelayed(startWatch, START_CHECK_MS)
+    }
+
+    // ---------- Rescate rápido al partir (11-12) ----------
+    // El usuario: «se demora igual harto en reproducir una película, Amenaza explosiva se demora harto, mucho; la idea que
+    // ninguno tarde tanto». El reporte (85 s): CineCalidad no la tenía, GnulaHD entregó a los 14 s un Vidara en un servidor
+    // lentísimo (s14-s1001604.97bf1.com, ya visto con trozos de 1,4 MB en 28 s) y la app lo esperó 45 s antes de pasar a
+    // Nuve+, que YA estaba lista desde la carrera. Ahora, si hay otra opción de la carrera ya lista (sin pedirle nada a
+    // nadie: ya está sacada), el enlace que no termina de partir se deja antes: desde los 9 s si baja a menos del 70 % de lo
+    // que pide el video, y a los 18 s igual. Vale también con la 1.ª imagen a la vista pero sin estar listo para seguir
+    // (Nuve+ a 261 kb/s mostró una imagen y quedó 18 s cargando). El enlace lento no se pierde: si todo lo demás falla,
+    // se vuelve a él (slowFallbacks). Su servidor queda anotado 3 h (SlowHosts) para no elegirlo primero la próxima vez.
+    // Nunca con la fuente elegida a mano (modo prueba) ni con Mi fuente (REGLA 5). 0 peticiones
+    private val rateSamples = ArrayDeque<LongArray>() // [cuándo, bytes recibidos]
+    private class SlowLink(val item: String, val link: Link, val attempt: Int, val source: String?, val sourceId: String?, val kbps: Long)
+    private val slowFallbacks = ArrayList<SlowLink>()
+    private var rescues = 0
+
+    /** Otra opción de la carrera ya sacada, que no es de un servidor lento ni de uno que no partió. */
+    private fun readyRescue(cur: Link): Map.Entry<Int, RaceRun>? = runs.entries.filter { (a, r) ->
+        val lk = r.link
+        a != attempt && a !in tried && r.done && lk != null && lk.torrent == null && lk.url != cur.url && !deadHost(lk) && !SlowHosts.isSlowUrl(lk.url)
+    }.minByOrNull { it.key }
+
+    /** Lo que pide el video por segundo (bits): el formato que suena o la calidad elegida de la lista; si no se sabe, ~2,5 Mb/s. */
+    private fun neededBps(p: ExoPlayer): Int {
+        p.videoFormat?.bitrate?.takeIf { it > 0 }?.let { return it }
+        for (g in p.currentTracks.groups) {
+            if (g.type != C.TRACK_TYPE_VIDEO) continue
+            for (i in 0 until g.length) if (g.isTrackSelected(i)) g.getTrackFormat(i).bitrate.takeIf { it > 0 }?.let { return it }
+        }
+        return RESCUE_DEFAULT_BPS
+    }
+
+    private fun rescueTo(p: ExoPlayer, l: Link, now: Long, waited: Long): Boolean {
+        if (waited < RESCUE_CHECK_MS || forcedSource != null || sourceId == "mifuente") return false
+        val first = rateSamples.firstOrNull() ?: return false
+        val last = rateSamples.last()
+        val span = last[0] - first[0]
+        val bps = if (span >= 2_000) (last[1] - first[1]).coerceAtLeast(0) * 8_000 / span else -1L
+        val kbps = if (bps >= 0) bps / 1000 else -1L
+        val alt = readyRescue(l)
+        if (alt == null) {
+            // Enlace preparado al abrir la ficha (o guardado): no hubo carrera, así que no se sabe qué más hay. Si a los
+            // 18 s baja a menos de la mitad de lo que pide el video, se le pide otra fuente a la API (sin esta) en vez de
+            // esperar hasta 45 s; si nada más sirve, se vuelve a esta (slowFallbacks)
+            if (!fromPrep || waited < RESCUE_MAX_MS || bps <= 0 || bps >= neededBps(p) / 2 || startFramed) return false
+            slowFallbacks.add(SlowLink(itemKey(), l, attempt, source, sourceId, kbps))
+            rescues++
+            ui.removeCallbacks(startWatch)
+            startDead(p, l, waited, now - netMovedAt)
+            return true
+        }
+        val slow = waited >= RESCUE_MAX_MS || (bps >= 0 && bps < neededBps(p) * 7L / 10)
+        if (!slow) return false
+        val host = runCatching { URL(l.url).host }.getOrNull() ?: "?"
+
+        playErrors.add("${source ?: host} ($host): lenta al partir (${if (kbps >= 0) "$kbps kb/s" else "?"} en ${waited / 1000} s), se pasó a otra ya lista")
+        unsure = true // lenta ≠ que no exista
+        SlowHosts.mark(SlowHosts.hostOf(l.url))
+        if (kbps > 0) slowFallbacks.add(SlowLink(itemKey(), l, attempt, source, sourceId, kbps)) // muda del todo: no se vuelve
+        rescues++
+        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "no-parte", "${itemKey()} ${source ?: ""} $host: lenta (${if (kbps >= 0) "$kbps kb/s" else "?"}, pide ${neededBps(p) / 1000} kb/s) en ${waited / 1000} s → ${alt.value.source ?: "otra"} · via $tVia · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        if (p.currentPosition > 0 && startFramed) position = p.currentPosition
+        ui.removeCallbacks(startWatch)
+        p.stop() // que el enlace viejo no siga bajando ni avise errores
+        tried.add(attempt)
+        attempt = alt.key
+        pendingSource = alt.value.source
+        pendingSourceId = alt.value.sourceId
+        latinoHint = alt.value.link?.latino
+        showStatus(dbg("Probando otra fuente…"))
+        play(alt.value.link!!)
+        return true
     }
 
     private val startWatch: Runnable = object : Runnable {
         override fun run() {
             val p = player ?: return
             val l = link ?: return
-            if (isFinishing || isDestroyed || startFramed || failed) return
+            if (isFinishing || isDestroyed || failed) return
+            // Ya mostró la 1.ª imagen: si ya se veía (reconexión) se acabó; al abrir sigue solo el rescate rápido hasta que esté listo
+            if (startFramed && loaded) return
             // Ya tiene video listo (en pausa de fondo puede no dibujar la imagen): partió
             if (p.playbackState == Player.STATE_READY || p.playbackState == Player.STATE_ENDED) return
             val now = SystemClock.elapsedRealtime()
             val got = ParallelHttpDataSource.received.get()
             if (got != netSeen) { netSeen = got; netMovedAt = now }
+            rateSamples.addLast(longArrayOf(now, got))
+            while (rateSamples.size > 2 && now - rateSamples.first()[0] > RESCUE_WINDOW_MS) rateSamples.removeFirst()
             // Sin internet no es culpa de la fuente: se espera (al volver se cuenta de nuevo)
-            if (!dev.tvchile.app.tv.NetWatch.online(this@PlayerActivity)) { startAt = now; netMovedAt = now; ui.postDelayed(this, START_CHECK_MS); return }
+            if (!dev.tvchile.app.tv.NetWatch.online(this@PlayerActivity)) { startAt = now; netMovedAt = now; rateSamples.clear(); rateSamples.addLast(longArrayOf(now, got)); ui.postDelayed(this, START_CHECK_MS); return }
             val waited = now - startAt
             val quiet = now - netMovedAt
+            // 11-12: otra opción ya lista y esta no termina de partir → se cambia ya (rescate rápido)
+            if (!loaded && rescueTo(p, l, now, waited)) return
             // Ya se veía (se reconecta a mitad): solo si está muda (lenta ≠ muerta, 1.9.250); al abrir, además el tope
-            if ((waited >= START_QUIET_MS && quiet >= START_QUIET_GAP_MS) || (!loaded && waited >= START_MAX_MS)) { startDead(p, l, waited, quiet); return }
+            if (!startFramed && ((waited >= START_QUIET_MS && quiet >= START_QUIET_GAP_MS) || (!loaded && waited >= START_MAX_MS))) { startDead(p, l, waited, quiet); return }
             ui.postDelayed(this, START_CHECK_MS)
         }
     }
@@ -1700,6 +1797,7 @@ class PlayerActivity : ComponentActivity() {
         val item = itemKey()
         if (deadHosts?.first != item) deadHosts = item to HashSet()
         runCatching { URL(l.url).authority }.getOrNull()?.let { deadHosts!!.second.add(it) }
+        SlowHosts.mark(SlowHosts.hostOf(l.url)) // 11-12: la próxima vez (otro título) queda para después
         dev.tvchile.app.tv.LiveSearch.diagPublic(this, "no-parte", "${itemKey()} ${source ?: ""} $host: $why · via $tVia · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
         if (p.currentPosition > 0) position = p.currentPosition
         p.stop() // que el enlace viejo no siga bajando ni avise errores (eso llamaría a next() otra vez)
@@ -2108,6 +2206,20 @@ class PlayerActivity : ComponentActivity() {
             load()
             return
         }
+        // 11-12: no queda nada más: se vuelve a la que arrancaba lenta (funcionaba; mejor lenta que nada)
+        slowFallbacks.filter { it.item == itemKey() }.maxByOrNull { it.kbps }?.let { sf ->
+            slowFallbacks.clear()
+            runCatching { URL(sf.link.url).authority }.getOrNull()?.let { deadHosts?.second?.remove(it) } // esta vez sí se usa
+            attempt = sf.attempt
+            pendingSource = sf.source
+            pendingSourceId = sf.sourceId
+            latinoHint = sf.link.latino
+            reconnects = 0
+            refetched = false
+            showStatus(dbg("Volviendo a la fuente lenta…"))
+            play(sf.link)
+            return
+        }
         // 1.9.204: última pasada con las fuentes que la memoria había saltado
         if (!freshPass && (sessionSkip.isNotEmpty() || apiSkipped > 0)) {
             freshPass = true
@@ -2504,6 +2616,7 @@ class PlayerActivity : ComponentActivity() {
             .put("imagen", if (ok && tLinkMs >= 0) TimingReport.since(tOpen) - tLinkMs else JSONObject.NULL)
             .put("fuente", (if (ok) source else source ?: pendingSource) ?: JSONObject.NULL).put("enlaces", tLinks)
             .put("continuar", position > 3000)
+        if (rescues > 0) ev.put("rescates", rescues)
         if (tChunkAt >= 0) ev.put("trozo1", tChunkAt).put("trozo1Kb", tChunkKb).put("trozo1Ms", tChunkMs)
         if (tReadyAt >= 0) ev.put("listo", tReadyAt)
         if (tListAt >= 0) ev.put("lista", tListAt).put("listaMs", tListMs)
@@ -2523,6 +2636,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun timingReset() {
         nuveSaidNo = false
+        rescues = 0
         tOpen = SystemClock.elapsedRealtime(); tVia = "api"; tApiMs = 0; tRaceMs = 0; tLinkMs = -1; tLinks = 0; tDone = false
         tChunkAt = -1; tChunkKb = 0; tChunkMs = 0; tReadyAt = -1
         tListAt = -1; tListMs = 0; tDecAt = -1; tDecMs = 0; tDiskKb = -1; VideoStart.diskRead.set(0)

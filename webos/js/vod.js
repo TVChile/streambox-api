@@ -17,6 +17,10 @@
 var Vod = (function () {
   var SKIP = 10, HIDE_MS = 4000, TAP_JOIN = 400, NEXT_SHOW = 40, NEXT_FILL = 15, MIN_EP = 300, PAUSE_SCREEN_MS = 5000;
   var START_QUIET = 20000, START_MAX = 45000, DEAD_MS = 30000;
+  // 11-12 (como Android 1.9.428, el usuario: «Amenaza explosiva se demora harto… la idea que ninguno tarde tanto»): si a
+  // los 12 s el enlace no partió y OTRA opción de la carrera ya está sacada, se pasa a esa (antes se esperaba hasta 45 s).
+  // El lento no se pierde: si todo lo demás falla, se vuelve a él (slowBack). 0 peticiones
+  var RESCUE_MS = 12000, slowBack = null;
   var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
   var ICON = {
     play: '<path d="M8,5v14l11,-7z"/>',
@@ -148,7 +152,7 @@ var Vod = (function () {
   function resetSession() {
     stopVideo();
     try { Subs.stop(); } catch (e) {}
-    opts = []; tried = {}; total = 0; failures = []; unsure = false; cur = null; subsExtra = null;
+    opts = []; tried = {}; total = 0; failures = []; unsure = false; cur = null; subsExtra = null; slowBack = null;
     skipInfo = null; skipAsked = false; hideSkip();
     loaded = false; failed = false; started = false; fill = 0; fillShown = 0; lastNet = Date.now(); lastTime = -1; lastMove = 0;
     startAt = Date.now();
@@ -202,6 +206,8 @@ var Vod = (function () {
       if (me !== my) return;
       var r = JSON.parse(t); stage(0.15);
       if (r.subtitles && r.subtitles.length && !subsExtra) subsExtra = r.subtitles;
+      // 12-12: una fuente no alcanzó a responder a tiempo (API, capWait): si nada reproduce, no se sabe si lo tiene (nunca /dead)
+      if (r.late && r.late.length) unsure = true;
       total = Math.max(total, (r.attempt != null ? r.attempt : attempt) + (r.remaining || 0) + 1);
       // standby: los datos de Nuve+ que siguen (sin pedirle nada a Nuve+: se usan solo si se llega a ellos)
       var list = [r].concat(r.race || [], r.standby || []);
@@ -214,7 +220,7 @@ var Vod = (function () {
       opts.sort(function (x, y) { return x.a - y.a; });
       // Todas a la vez (como la carrera de Android); gana la de más arriba que esté lista
       // Nuve+ NO (REGLA 4) ni los torrents: solo cuando les toca (pickNext), así si otra fuente lo tiene no se les pide nada
-      opts.forEach(function (x) { if (!x.p && !x.o.nuve && !x.o.lamovie && !x.o.peerflix) x.p = Src.resolve(x.o).then(function (v) { return v; }, function (e) { x.err = e; return null; }); });
+      opts.forEach(function (x) { if (!x.p && !x.o.nuve && !x.o.lamovie && !x.o.peerflix) x.p = Src.resolve(x.o).then(function (v) { x.v = v; return v; }, function (e) { x.err = e; return null; }); });
       pickNext(me);
     }, function (e) {
       if (me !== my) return;
@@ -233,7 +239,7 @@ var Vod = (function () {
     for (var i = 0; i < opts.length; i++) if (!opts[i].done) { x = opts[i]; break; }
     if (!x) return nextRound(me);
     x.done = true;
-    if (!x.p) x.p = Src.resolve(x.o).then(function (v) { return v; }, function (e) { x.err = e; return null; });
+    if (!x.p) x.p = Src.resolve(x.o).then(function (v) { x.v = v; return v; }, function (e) { x.err = e; return null; });
     x.p.then(function (v) {
       if (me !== my) return;
       if (!v) {
@@ -263,6 +269,8 @@ var Vod = (function () {
   }
   function allFailed() {
     if (!Net.online()) return showErr('offline');
+    // 11-12: la que arrancaba lenta funcionaba: mejor lenta que nada
+    if (slowBack) { var sb = slowBack; slowBack = null; sb.l.slowBack = true; return play(sb.l, sb.at); }
     reportFail();
     var sure = failures.length > 0 && !unsure && failures.every(function (f) { return f.nf; });
     // Ningún enlace reprodujo y TODAS dijeron que no lo tienen: la API lo oculta al instante (REGLA 2)
@@ -422,8 +430,24 @@ var Vod = (function () {
     if (!cur || failed || document.hidden || App.section() !== 'vod') return;
     var now = Date.now();
     if (!loaded) {
+      if (now - startAt > RESCUE_MS && !cur.slowBack && !cur.good && readyAlt()) return rescue();
       if ((now - startAt > START_QUIET && now - lastNet > 10000) || now - startAt > START_MAX) linkDead();
     } else if (!video.paused && now - lastMove > DEAD_MS && now - lastNet > DEAD_MS) linkDead();
+  }
+  // Otra opción ya sacada en la carrera (sin pedirle nada a nadie), que todavía no se probó
+  function readyAlt() {
+    for (var i = 0; i < opts.length; i++) if (!opts[i].done && opts[i].v && cur && opts[i].v.url !== cur.url) return opts[i];
+    return null;
+  }
+  function rescue() {
+    var x = readyAlt(), s = Math.round((Date.now() - startAt) / 1000);
+    unsure = true; failures.push({ src: cur && cur.sourceId, nf: false, why: 'lenta al partir (' + s + ' s), se pasó a otra ya lista' });
+    if (!slowBack) slowBack = { l: cur, at: req.start || 0 };
+    cur = null; stopVideo(); loaded = false; showLoad(true); art(true);
+    x.done = true;
+    var v = x.v;
+    play({ url: v.url, headers: v.headers || null, latino: v.latino || null, master: v.master || null, masterUrl: v.masterUrl || null, contentType: v.contentType || x.o.contentType || null,
+      sourceId: x.o.sourceId || null, source: x.o.source || null, nuve: v.nuve || null, pre: !!v.pre, torrent: !!v.torrent, x: x }, req.start || 0);
   }
   function linkDead() {
     if (!Net.online()) return showErr('offline');

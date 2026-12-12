@@ -305,6 +305,13 @@ Shaka solo. Sigue igual: respaldos al fallar, 20 s sin verse → respaldo o avis
   (`/v1/diag?list=1` → `tiempos`, `k: "reproducir"`, `ok: false`, `ui: "lg"`) con cada opción probada y su error
   (`fallas`). 1 petición por falla.
 
+## Rescate rápido al partir (1.11.12, 12-12; como Android 1.9.428)
+
+El usuario: «Amenaza explosiva se demora harto… la idea que ninguno tarde tanto». En Android la app esperó 45 s a un
+servidor de Vidara que no arrancaba con otra fuente ya lista. En `js/vod.js`: si a los 12 s el enlace no partió y OTRA
+opción de la carrera ya está sacada (`readyAlt`: se guarda `x.v` al resolver), se pasa a esa (`rescue`); la lenta queda
+de último recurso (`slowBack`, en `allFailed`). Sin `SlowHosts` (los servidores lentos recordados de Android). 0 peticiones.
+
 ## Banner de destacados en el Catálogo (1.11.11, 11-12; como Android 1.9.427)
 
 - Pedidos del usuario: «más tipo banner con bordes redondeados», «como DGO», «el banner del hero solo recomienda

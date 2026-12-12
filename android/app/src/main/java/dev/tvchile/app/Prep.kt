@@ -34,6 +34,7 @@ object Prep {
     private const val MIFUENTE = "mifuente" // id de Mi fuente en la API (sourceId)
     private const val TIMEOUT_MS = 8_000L
     private const val STAGGER_MS = 800L
+    const val SLOW_WAIT_MS = 5_000L // 11-12: lo que se espera a otra opción antes de usar un servidor lento (SlowHosts)
     const val UA = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 
     class Ready(
@@ -227,6 +228,7 @@ object Prep {
 
     fun prepare(ctx: Context, req: JSONObject) {
         if (req.optBoolean("live") || req.optString("path").isEmpty()) return
+        SlowHosts.init(ctx)
         val item = itemKey(req)
         // 02-12: fijada a mano una fuente que aquí no se prepara (Nuve+, torrents): no se prepara otra que le gane al
         // tocar Reproducir (el usuario cambió a mano y seguía saliendo la anterior)
@@ -351,6 +353,10 @@ object Prep {
         val direct = { e: JSONObject -> listOf("netmirror", "gnula", "vidrift", "videoapi", "nasriplay").none { e.optJSONObject(it) != null } }
         entries.forEachIndexed { i, e -> if (i == 0 || direct(e)) start(i) }
         val t0 = SystemClock.elapsedRealtime()
+        // 11-12: un enlace de un servidor que hace poco no arrancó (SlowHosts) solo gana si no hay otro: se espera a los
+        // demás (como mucho SLOW_WAIT_MS desde que quedó listo)
+        var slowCand: Ready? = null
+        var slowSince = 0L
         while (true) {
             if (stop()) return null // se abrió otra ficha: lo que falta ni parte
             val now = SystemClock.elapsedRealtime()
@@ -369,9 +375,12 @@ object Prep {
                     val hold = if (i == 0) grace else if (hiPri) TIMEOUT_MS else GRACE_MS
                     if (now - t0 < hold) break else continue
                 }
-                run.link?.let { return it }
+                run.link?.let { l ->
+                    if (!SlowHosts.isSlowUrl(l.url)) return l
+                    if (slowCand == null) { slowCand = l; slowSince = now }
+                }
             }
-            if (!waiting) return null
+            if (!waiting || (slowCand != null && now - slowSince >= SLOW_WAIT_MS)) return slowCand
             Thread.sleep(40)
         }
     }

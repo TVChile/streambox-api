@@ -36,6 +36,12 @@ let lastError = null;
 let lastOk = null;
 const shards = new Map(); // letra → { at, value }
 const masters = new Map(); // código → { at, url }
+// 11-12: UFOLoad caído (503 a todo; visto el 11-12) hacía esperar 1,5 s CADA play de la app. Con 2 fallas seguidas
+// (error del servidor o sin respuesta, no «no existe») descansa 10 min en esta instancia, y el título queda marcado
+// 10 min junto a su código (las demás instancias lo ven en la misma lectura de siempre): el play no lo espera
+const REST_MS = 10 * 60000;
+let ufoFails = 0;
+let ufoRestUntil = 0;
 
 // Igual que normKey de scripts/vercine-index.mjs (los dos deben dar lo mismo)
 export function normKey(s) {
@@ -171,6 +177,7 @@ async function masterFor(c, e, store = true) {
   const m = masters.get(code);
   if (m && Date.now() - m.at < 3600000) return m.url;
   const now = Date.now();
+  const resting = now < ufoRestUntil || (e.fail && now - e.fail < REST_MS);
   const save = async (url) => {
     if (masters.size > 300) masters.clear();
     masters.set(code, { at: Date.now(), url });
@@ -186,7 +193,17 @@ async function masterFor(c, e, store = true) {
     }
     return e.m;
   }
-  const url = await fetchMaster(c, code);
+  if (resting) return null; // UFOLoad falló hace poco: no se le espera
+  let url;
+  try {
+    url = await fetchMaster(c, code);
+    ufoFails = 0;
+  } catch (err) {
+    if (++ufoFails >= 2) ufoRestUntil = Date.now() + REST_MS;
+    // El título queda marcado (1 escritura, solo al reproducir; la verificación del cron no escribe)
+    if (store && e.key) c.ctx.waitUntil(c.cache.set(e.key, { code, ...(e.m ? { m: e.m, mt: e.mt } : {}), fail: Date.now() }, KEEP, KEEP).catch(() => {}));
+    throw err;
+  }
   if (url) c.ctx.waitUntil(save(url));
   return url;
 }
