@@ -169,7 +169,7 @@ class PhoneSearchActivity : ComponentActivity() {
             Api.ensureConfig(this@PhoneSearchActivity)
             // 1.9.192: API + fuentes a la vez (LiveSearch); 1.9.242: lo del equipo que la búsqueda no trajo, al final
             LiveSearch.search(this@PhoneSearchActivity, q) { found, done ->
-                val all = (found + local).distinctBy { it.id }
+                val all = LiveSearch.dedupe(found + local) // 12-12: sin repetidos (también lo guardado en el equipo)
                 lastItems = all
                 show(all.map { searchCard(it) })
                 hint.text = if (all.isEmpty()) (if (done) "Sin resultados para «$q»" else "Buscando «$q»…") else "Resultados para «$q»"

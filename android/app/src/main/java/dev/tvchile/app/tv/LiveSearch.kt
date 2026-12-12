@@ -106,7 +106,7 @@ object LiveSearch {
             // 1.9.239 (pedido del usuario con foto: «hay 2 películas iguales»): uno de una fuente aún sin identificar no sale
             // si la API ya trajo uno del mismo año (±1) cuyo nombre contiene al otro («Dr. Seuss' The Grinch» = «The Grinch»)
             val api = apiItems
-            fun dupOfApi(i: Api.Item) = i.id.startsWith("?") && api.any { a -> sameTitle(a, i) }
+            fun dupOfApi(i: Api.Item) = i.id.startsWith("?") && api.any { a -> looseSame(a, i) }
             // 29-11 (pedido del usuario con foto de «Home Alone»: «sería genial que estuvieran ordenadas»): lo de la API va
             // en SU orden (ya pone la saga junta y por año, con todos sus nombres: «Mi pobre angelito 4» es de «Home
             // Alone»); antes se reordenaba por el nombre que se muestra y la saga quedaba revuelta. Lo que solo trajeron
@@ -114,7 +114,7 @@ object LiveSearch {
             val fromApi = apiItems.filter { seen.add(it.id) && names.add(norm(it.title) + "|" + (it.year ?: 0)) }
             val extra = sourceItems.filter { seen.add(it.id) && names.add(norm(it.title) + "|" + (it.year ?: 0)) && !dupOfApi(it) }.withIndex()
                 .sortedWith(compareBy({ score(it.value.title, q) }, { it.index })).map { it.value }
-            return sagaOrder(fromApi + extra, q)
+            return dedupe(sagaOrder(fromApi + extra, q))
         }
         // La API por partes (la 1.ª línea en 0,2–0,5 s; la completa reemplaza a la anterior)
         val api = bg.launch { runCatching { streamApi(q) { list -> kotlinx.coroutines.runBlocking { m.withLock { apiItems = list } } } } }
@@ -143,6 +143,7 @@ object LiveSearch {
                     provisional.forEachIndexed { i, p ->
                         val at = sourceItems.indexOf(p)
                         val real = ids.getOrNull(i)
+                        if (real != null) resolvedIds[p.id] = real
                         if (at >= 0) { if (real != null) sourceItems[at] = real }
                     }
                 }
@@ -185,6 +186,43 @@ object LiveSearch {
             lock.withLock { cache[key] = Cached(System.currentTimeMillis(), late) }
         }
     }
+
+    // Provisional («?…») → su título de verdad, apenas se identifica (aunque sea después de mostrar la lista)
+    private val resolvedIds = java.util.concurrent.ConcurrentHashMap<String, Api.Item>()
+
+    /** 12-12 (el usuario con foto: «Spider-Man: Un nuevo universo» dos veces, «ya me tiene harto»): cada título UNA vez,
+     *  venga de la API, de una fuente aún sin identificar («?…») o de lo guardado en el equipo (búsquedas anteriores,
+     *  «Continuar viendo»…). Antes un provisional solo se quitaba si la API ya había respondido y los dos traían año, y la
+     *  pantalla juntaba lo guardado comparando solo el id («?spider-man-un-nuevo-universo-2018» ≠ «tt4633694»: salían los
+     *  dos, con el mismo póster de GnulaHD). Ahora: un provisional ya identificado pasa a su título de verdad; si no, se
+     *  quita cuando ya está un título con el mismo nombre (o otro provisional igual). Lo de verdad no se toca. 0 peticiones */
+    fun dedupe(items: List<Api.Item>): List<Api.Item> {
+        val swapped = items.map { if (it.id.startsWith("?")) resolvedIds[it.id] ?: it else it }
+        val real = swapped.filter { !it.id.startsWith("?") }
+        val ids = HashSet<String>()
+        val out = ArrayList<Api.Item>(swapped.size)
+        for (it in swapped) {
+            if (it.id.startsWith("?") && (real.any { r -> looseSame(r, it) } || out.any { o -> o.id.startsWith("?") && looseSame(o, it) })) continue
+            if (ids.add(it.id)) out.add(it)
+        }
+        return out
+    }
+
+    /** ¿El mismo título, para quitar repetidos? Nombre igual (o uno contiene al otro en palabras enteras, si los dos traen
+     *  año) y año compatible: ±1, o a alguno le falta. Una secuela no es el mismo: «Scream» ≠ «Scream 2» ni «Rocky II» */
+    internal fun looseSame(a: Api.Item, b: Api.Item): Boolean {
+        val ya = a.year; val yb = b.year
+        if (ya != null && yb != null && kotlin.math.abs(ya - yb) > 1) return false
+        val x = norm(a.title); val y = norm(b.title)
+        if (x.length < 4 || y.length < 4) return false
+        if (x == y) return true
+        if (ya == null || yb == null) return false
+        val (short, long) = if (x.length <= y.length) x to y else y to x
+        if (!" $long ".contains(" $short ")) return false
+        val rest = " $long ".replaceFirst(" $short ", " ").trim()
+        return !RX_SEQUEL.matches(rest)
+    }
+    private val RX_SEQUEL = Regex("(\\d+|[ivx]+|parte \\d+|part \\d+)")
 
     /** ¿El mismo título? Mismo año (±1) y un nombre contiene al otro en palabras enteras (4+ letras) */
     internal fun sameTitle(a: Api.Item, b: Api.Item): Boolean {

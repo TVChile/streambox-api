@@ -59,11 +59,37 @@ var LiveSearch = (function () {
     function fresh(it) { var nk = norm(it.title) + '|' + (it.year || 0); if (seen[it.id] || names[nk]) return false; seen[it.id] = 1; names[nk] = 1; return true; }
     var fromApi = apiItems.filter(fresh);
     var extra = srcItems.filter(function (it) {
-      if (it.id.charAt(0) === '?' && apiItems.some(function (a) { return sameTitle(a, it); })) return false;
+      if (it.id.charAt(0) === '?' && apiItems.some(function (a) { return looseSame(a, it); })) return false;
       return fresh(it);
     }).map(function (it, i) { return [it, i]; })
       .sort(function (a, b) { return score(a[0].title, q) - score(b[0].title, q) || a[1] - b[1]; }).map(function (x) { return x[0]; });
-    return sagaOrder(fromApi.concat(extra), q);
+    return dedupe(sagaOrder(fromApi.concat(extra), q));
+  }
+  // 12-12 (Android 1.9.432, el usuario con foto: «Spider-Man: Un nuevo universo» dos veces): cada título UNA vez, venga
+  // de la API, de una fuente aún sin identificar («?…») o de lo guardado en el equipo. Un provisional ya identificado
+  // (aunque sea tarde) pasa a su título de verdad; si no, se quita si ya hay uno con el mismo nombre. 0 peticiones
+  var resolvedIds = {};
+  var SEQUEL = /^(\d+|[ivx]+|parte \d+|part \d+)$/;
+  function looseSame(a, b) {
+    var ya = a.year || null, yb = b.year || null;
+    if (ya && yb && Math.abs(ya - yb) > 1) return false;
+    var x = norm(a.title), y = norm(b.title);
+    if (x.length < 4 || y.length < 4) return false;
+    if (x === y) return true;
+    if (!ya || !yb) return false;
+    var sh = x.length <= y.length ? x : y, lo = x.length <= y.length ? y : x;
+    if ((' ' + lo + ' ').indexOf(' ' + sh + ' ') < 0) return false;
+    return !SEQUEL.test((' ' + lo + ' ').replace(' ' + sh + ' ', ' ').trim());
+  }
+  function dedupe(items) {
+    var sw = items.map(function (it) { return it.id.charAt(0) === '?' ? (resolvedIds[it.id] || it) : it; });
+    var real = sw.filter(function (it) { return it.id.charAt(0) !== '?'; });
+    var ids = {}, out = [];
+    sw.forEach(function (it) {
+      if (it.id.charAt(0) === '?' && (real.some(function (r) { return looseSame(r, it); }) || out.some(function (o) { return o.id.charAt(0) === '?' && looseSame(o, it); }))) return;
+      if (!ids[it.id]) { ids[it.id] = 1; out.push(it); }
+    });
+    return out;
   }
 
   // ---------- GnulaHD ----------
@@ -148,7 +174,7 @@ var LiveSearch = (function () {
         var chunks = []; for (var i = 0; i < todo.length; i += 12) chunks.push(todo.slice(i, i + 12));
         return Promise.all(chunks.map(function (ch) { return resolveAligned(ch).catch(function () { return ch.map(function () { return null; }); }); })).then(function (lists) {
           var ids = [].concat.apply([], lists);
-          prov.forEach(function (pv, i) { var at = state.src.indexOf(pv); if (at >= 0 && ids[i]) state.src[at] = ids[i]; });
+          prov.forEach(function (pv, i) { if (ids[i]) resolvedIds[pv.id] = ids[i]; var at = state.src.indexOf(pv); if (at >= 0 && ids[i]) state.src[at] = ids[i]; });
         });
       });
     }));
@@ -211,6 +237,6 @@ var LiveSearch = (function () {
     return base.slice(0, at).concat(full, base.slice(at));
   }
 
-  return { sources: sources, merge: merge, score: score, open: open, norm: norm,
+  return { sources: sources, merge: merge, dedupe: dedupe, score: score, open: open, norm: norm,
     novedades: { cached: novCached, refresh: novRefresh, merge: novMerge } };
 })();

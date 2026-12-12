@@ -34,6 +34,26 @@ class LiveSearchTest {
 
     // 1.9.241: «robot» también pregunta por «robots» (y al revés)
     // 29-11 (pedido del usuario con foto de «Home Alone»): la saga queda en orden de estreno, en los lugares que ocupaba
+    // 12-12 (el usuario con foto: «Spider-Man: Un nuevo universo» dos veces): sin repetidos aunque uno venga de una fuente
+    // aún sin identificar o de lo guardado en el equipo; las secuelas y lo distinto se quedan
+    @Test fun sinRepetidosDeFuentesNiGuardados() {
+        fun it(id: String, t: String, y: Int?) = Api.Item(id, "movie", t, y, null)
+        val real = it("tt4633694", "Spider-Man: Un nuevo universo", 2018)
+        // provisional de GnulaHD sin identificar + el guardado en el equipo (otro id): uno solo
+        assertEquals(listOf(real), LiveSearch.dedupe(listOf(it("?spider-man-un-nuevo-universo-2018", "Spider-Man: un nuevo universo", 2018), real)).filter { !it.id.startsWith("?") })
+        assertEquals(1, LiveSearch.dedupe(listOf(it("?spider-man-un-nuevo-universo-2018", "Spider-Man: un nuevo universo", 2018), real)).size)
+        // la fuente sin año también cuenta como el mismo
+        assertEquals(1, LiveSearch.dedupe(listOf(real, it("?spider-man-un-nuevo-universo-0", "Spider-Man: un nuevo universo", null))).size)
+        // dos provisionales iguales (GnulaHD y NetMirror con el mismo nombre): uno
+        assertEquals(1, LiveSearch.dedupe(listOf(it("?a-2018", "Spider-Man: un nuevo universo", 2018), it("?b-2018", "Spider-Man: Un nuevo universo", 2019))).size)
+        // lo que no es lo mismo se queda: secuelas, otro año, otra película
+        val keep = listOf(real, it("tt9362722", "Spider-Man: A través del Spider-Verso", 2023), it("?scream-2-1997", "Scream 2", 1997),
+            it("tt0117571", "Scream", 1996), it("?spider-man-2002", "Spider-Man", 2002), it("?rocky-ii-1979", "Rocky II", 1979), it("tt0075148", "Rocky", 1978))
+        assertEquals(keep.size, LiveSearch.dedupe(keep).size)
+        // el mismo id dos veces (búsqueda + guardado): uno
+        assertEquals(1, LiveSearch.dedupe(listOf(real, real.copy(poster = "otro"))).size)
+    }
+
     @Test fun sagaEnOrden() {
         fun it(t: String, y: Int?, type: String = "movie") = Api.Item(t, type, t, y, null)
         val got = LiveSearch.sagaOrder(listOf(it("Toy Story 3", 2010), it("Toy Story", 1995), it("Toy Story (serie)", 2000, "series"),

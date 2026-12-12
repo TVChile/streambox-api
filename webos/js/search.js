@@ -184,8 +184,7 @@ var Search = (function () {
     timer = setTimeout(function () {
       run(t).then(function (found) {
         if (my !== token) return;
-        var all = [], seen = {};
-        found.concat(local(t)).forEach(function (it) { if (!seen[it.id]) { seen[it.id] = 1; all.push(it); } });
+        var all = LiveSearch.dedupe(found.concat(local(t))); // 12-12: sin repetidos (también lo guardado en el equipo)
         lastItems = all;
         show(all.map(Cat.card));
         hint.textContent = all.length ? 'Resultados para «' + t + '»' : 'Sin resultados para «' + t + '»';
