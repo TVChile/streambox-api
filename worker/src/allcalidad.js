@@ -22,6 +22,7 @@
 import { tmdbInfo } from './gnula.js';
 import { tmdbGet, addTitles } from './catalog.js';
 import { hosterItem, reportEmbeds } from './hosters.js';
+import { tmdbEpisodeId } from './epmap.js';
 
 export const ALLCALIDAD_ID = 'allcalidad';
 const DAY = 86400000;
@@ -182,11 +183,16 @@ async function episodeId(c, serieId, season, episode) {
 //   listos → para siempre (REGLA 6) · todos «procesando» → 3 h (se vuelve a mirar) · sin latino → 1 día
 //   no está en AllCalidad → 2 días · falla de red → no se guarda (se reintenta en el próximo play)
 const PROCESSING = 3 * 3600000;
+// 12-12 (el usuario: Futurama «Robots y abejas» era otro capítulo): AllCalidad numera los capítulos como TMDB, que a
+// veces no es como la API (epmap.js). Se le pide el capítulo con la numeración de TMDB y la clave guardada va con esa
+// numeración (lo guardado antes ya era «lo de AllCalidad en ese número»: sirve igual). Sin equivalente seguro: nada
 async function allcalidadCodes(c, type, id) {
-  const k = `allcal:c4:${type}:${id}`;
+  const sid = type === 'series' ? await tmdbEpisodeId(c, id) : id;
+  if (!sid) return [];
+  const k = `allcal:c4:${type}:${sid}`;
   const saved = await c.cache.get(k).catch(() => null);
   if (saved && (saved.value?.codes?.length || Date.now() < saved.fresh)) return saved.value?.codes || [];
-  const [titleId, season, episode] = id.split(':');
+  const [titleId, season, episode] = sid.split(':');
   const post = await postOf(c, type, titleId);
   const put = (v, ms) => c.cache.set(k, v, ms, ms).catch(() => {});
   if (!post) { await put({ codes: [] }, MISS); return []; }
@@ -363,7 +369,11 @@ export async function allcalidadCheck(c, type, id) {
 export async function allcalidadProbe(c, type, id) {
   const out = { type, id, enabled: Boolean(c.cfg.allcalidadEnabled), url: c.cfg.allcalidadUrl };
   try {
-    const [titleId, season, episode] = id.split(':');
+    const [titleId] = id.split(':');
+    // El capítulo en la numeración de TMDB (la de AllCalidad), epmap.js
+    const sid = type === 'series' ? await tmdbEpisodeId(c, id) : id;
+    if (type === 'series') out.tmdbEpisode = sid;
+    const [, season, episode] = String(sid || id).split(':');
     out.tmdb = await tmdbInfo(c, type, titleId).catch((e) => ({ error: String(e?.message || e) }));
     const t = out.tmdb;
     if (t?.name || t?.original) {

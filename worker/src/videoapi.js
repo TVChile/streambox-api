@@ -7,6 +7,7 @@
 // Nunca gasta reproducciones de ninguna cuenta.
 
 import { latinTrailer, tmdbGet } from './catalog.js';
+import { tmdbEpisode } from './epmap.js';
 
 // 22-11 (el usuario: «Eres mi sangre no reproduce, ¿entonces por qué aparece?»): videoapi.la se cayó (su servidor de
 // reproductores, videoapp.zip, no contestaba y su catálogo daba 502) y sus filas se seguían mostrando desde lo guardado,
@@ -340,8 +341,13 @@ async function playerUrl(path) {
 // demás fuentes. null = no lo tiene (o no se sabe a qué TMDB corresponde)
 export async function videoapiTarget(c, type, id) {
   if (!c.cfg.videoapiEnabled || (await videoapiDown(c))) return null; // caída: no se ofrece (la app no espera su tiempo)
-  const [imdbId, season = null, episode = null] = id.split(':');
-  if (type === 'series' && (!season || !episode)) return null;
+  const [imdbId, s0 = null, e0 = null] = id.split(':');
+  if (type === 'series' && (!s0 || !e0)) return null;
+  // 12-12: videoapi.la numera los capítulos como TMDB (/e/tv/<tmdb>/<t>/<c>), que a veces no es como la API (epmap.js)
+  const te = type === 'series' ? await tmdbEpisode(c, id) : null;
+  if (type === 'series' && !te) return null; // sin equivalente seguro: entregaría otro capítulo
+  const season = te ? te.season : null;
+  const episode = te ? te.episode : null;
   if (await c.cache.get(`videoapi:${type}:${id}`)) return null; // ya se sabe que no lo tiene (solo se guarda el "no")
   const tmdb = await imdbToTmdb(c, type, imdbId);
   return tmdb ? { tmdb, embed: `${EMBED_BASE}${embedPathOf(type, tmdb, season, episode)}`, referer: EMBED_REFERER } : null;
@@ -350,8 +356,12 @@ export async function videoapiTarget(c, type, id) {
 // target: lo que ya calculó videoapiTarget (así no se lee dos veces la caché)
 export async function videoapiEmbed(c, type, id, target) {
   if (!c.cfg.videoapiEnabled || (await videoapiDown(c))) return null;
-  const [imdbId, season = null, episode = null] = id.split(':');
-  if (type === 'series' && (!season || !episode)) return null;
+  const [imdbId, s0 = null, e0 = null] = id.split(':');
+  if (type === 'series' && (!s0 || !e0)) return null;
+  const te = type === 'series' ? await tmdbEpisode(c, id) : null; // numeración de TMDB (epmap.js)
+  if (type === 'series' && !te) return null;
+  const season = te ? te.season : null;
+  const episode = te ? te.episode : null;
   const cacheKey = `videoapi:${type}:${id}`;
   if (target === undefined) target = await videoapiTarget(c, type, id);
   let tmdb = target?.tmdb || null;

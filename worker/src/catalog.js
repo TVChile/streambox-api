@@ -6,6 +6,7 @@ import { cleanTitle, normalize } from './text.js';
 import { isTrusted, TRUSTED, trust } from './verify.js';
 import { isVideoapiCatalog, isVideoapiId, videoapiCatalogPage, videoapiCatalogs, videoapiDetails } from './videoapi.js';
 import { latinGenres, savedTranslations, translateDetails } from './translate.js';
+import { buildEpisodeMap, EPMAP_V, mapDiff, saveEpisodeMap } from './epmap.js';
 
 const PAGE_SIZE = 100; // tamaño de página de los addons
 
@@ -339,6 +340,8 @@ const TMDB_GENRES = {
   10765: 'Ciencia ficción y fantasía', 10766: 'Telenovela', 10767: 'Talk show', 10768: 'Guerra y política',
 };
 const GENERIC_EPISODE = /^(episodio|episode|cap[ií]tulo)\s*\d+$/i; // TMDB sin traducción del nombre
+// Imagen de un capítulo en Cinemeta: la dirección trae la temporada y el capítulo de TMDB (epmap.js)
+const THUMB_TMDB = /episodes\.metahub\.space\/tt\d+\/(\d+)\/(\d+)\//;
 
 export async function tmdbGet(c, path, params) {
   const url = new URL(c.cfg.tmdbUrl + path);
@@ -422,7 +425,8 @@ async function wikidataName(c, id, enName) {
 // sus nombres y resúmenes latinos oficiales). Se ubica cada una por el número de TheTVDB de su primer capítulo
 // (Cinemeta lo trae): TMDB dice de qué serie y temporada es. La ubicación se guarda para siempre (kv `tmdbsplit:`) y
 // después cuesta 1 subpetición por temporada al rearmar la ficha. Hasta 6 temporadas por vez
-async function tmdbSplitSeasons(c, id, seasons, latin, mainShow, fetched) {
+// 12-12: escribe en su propio mapa (`out`, con la numeración de la API); el de la serie principal va con la de TMDB
+async function tmdbSplitSeasons(c, id, seasons, out, mainShow, fetched) {
   if (!c.cfg.tmdbKey || !seasons.length) return new Set();
   const key = `tmdbsplit:${id}`;
   const saved = (await c.cache.get(key).catch(() => null))?.value || {};
@@ -444,7 +448,7 @@ async function tmdbSplitSeasons(c, id, seasons, latin, mainShow, fetched) {
     const data = await tmdbGet(c, `/tv/${show}/season/${sn}`, { language: c.cfg.tmdbLang });
     for (const e of data?.episodes || []) {
       const k = `${n}:${e.episode_number - offset}`;
-      if (!latin.has(k) || !latin.get(k).name) latin.set(k, { ...e, _split: true });
+      if (!out.has(k) || !out.get(k).name) out.set(k, { ...e, _split: true });
     }
     if (data?.episodes?.length) done.add(n);
   }));
@@ -708,23 +712,63 @@ async function buildDetails(c, type, id) {
     const info = new Map((extra?.videos || []).map((v) => [`${v.season}:${v.episode}`, v]));
     const tv = es?.id ? await tmdbSeries(c, es.id, numbers, details.title) : null;
     tmdbRaw = tv?.raw || null;
-    const latin = tv?.eps || new Map();
+    const latin = tv?.eps || new Map(); // capítulos de TMDB, con SU numeración ('t:c' de TMDB)
+    const firstCall = numbers.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 17));
+    const fetched = new Set(firstCall.filter((n) => tv?.raw?.[`season/${n}`]));
+    // 12-12 (el usuario: «hay muchos errores en casi todas las series de capítulos que no corresponden», Futurama): TMDB
+    // a veces numera distinto que Cinemeta/IMDb (epmap.js). Se nota por la cantidad de capítulos de cada temporada o
+    // porque la imagen de Cinemeta apunta a otro número de TMDB. Si numera distinto, se piden también las temporadas de
+    // TMDB que faltan (también la 0: Futurama tiene ahí las películas) para ubicar cada capítulo
+    const thumbOf = (v) => info.get(`${v.season}:${v.episode}`)?.thumbnail || v.thumbnail || '';
+    const tmdbSeasons = (tv?.raw?.seasons || []).filter((x) => Number.isInteger(x?.season_number));
+    const tcount = new Map(tmdbSeasons.map((x) => [x.season_number, x.episode_count || 0]));
+    const ccount = new Map();
+    for (const v of videos) ccount.set(v.season, (ccount.get(v.season) || 0) + 1);
+    const differs = Boolean(tv?.raw && tmdbSeasons.length) && ([...ccount].some(([n, cnt]) => tcount.get(n) !== cnt) ||
+      videos.some((v) => { const m = THUMB_TMDB.exec(thumbOf(v)); return m && (Number(m[1]) !== v.season || Number(m[2]) !== v.episode); }));
     // 05-12: temporadas más allá del tope de la 1.ª consulta (series largas: Los Simpson) también en latino real: de a 10
-    // por consulta, las más nuevas primero, hasta 30 (3 subpeticiones como mucho)
-    const capped = es?.id ? numbers.slice(Math.min(c.cfg.tmdbMaxSeasons, 17)).reverse().slice(0, 30) : [];
+    // por consulta, las más nuevas primero, hasta 30 (3 subpeticiones como mucho). Si TMDB numera distinto: todas las
+    // de TMDB que falten
+    // La 0 (especiales) solo si alguna imagen de Cinemeta apunta ahí: en las series que van al aire, TMDB suele listar
+    // capítulos que aún no salen y eso solo ya marca «distinto» (sin esto se pediría 1 vez más por nada)
+    const known = new Set(tmdbSeasons.map((x) => x.season_number));
+    const wantsZero = videos.some((v) => THUMB_TMDB.exec(thumbOf(v))?.[1] === '0');
+    const capped = !es?.id ? [] : (differs
+      ? [...known].filter((n) => !fetched.has(n) && (n > 0 || wantsZero))
+      : numbers.filter((n) => !firstCall.includes(n) && (!tmdbSeasons.length || known.has(n)))
+    ).sort((a, b) => b - a).slice(0, 30);
     for (let i = 0; i < capped.length; i += 10) {
       const part = capped.slice(i, i + 10);
       const more = await tmdbGet(c, `/tv/${es.id}`, { language: c.cfg.tmdbLang, append_to_response: part.map((n) => `season/${n}`).join(',') });
-      for (const n of part) for (const e of more?.[`season/${n}`]?.episodes || []) if (!latin.has(`${n}:${e.episode_number}`)) latin.set(`${n}:${e.episode_number}`, e);
+      for (const n of part) {
+        if (more?.[`season/${n}`]) fetched.add(n);
+        for (const e of more?.[`season/${n}`]?.episodes || []) if (!latin.has(`${n}:${e.episode_number}`)) latin.set(`${n}:${e.episode_number}`, e);
+      }
+    }
+    // Qué capítulo de TMDB es cada uno de la ficha (sin diferencias: el mismo número). null = sin equivalente seguro
+    const epMap = differs ? buildEpisodeMap(videos.map((v) => {
+      const e = info.get(`${v.season}:${v.episode}`) || {};
+      return { season: v.season, episode: v.episode, released: e.released || v.released, thumbnail: thumbOf(v) };
+    }), latin) : null;
+    const tkey = (v) => {
+      if (!epMap) return `${v.season}:${v.episode}`;
+      const to = epMap.get(`${v.season}:${v.episode}`);
+      return Array.isArray(to) ? `${to[0]}:${to[1]}` : to === 0 ? null : `${v.season}:${v.episode}`;
+    };
+    // El mapa queda guardado para las fuentes que se buscan por TMDB (solo si TMDB respondió)
+    if (tv?.raw && /^tt\d+$/.test(id)) {
+      const save = saveEpisodeMap(c, id, epMap ? mapDiff(epMap) : {});
+      if (c.ctx?.waitUntil) c.ctx.waitUntil(save.catch(() => {})); else await save.catch(() => {});
     }
     // Temporadas que la serie de TMDB no tiene (o tiene con menos capítulos): se buscan en la serie de TMDB donde están
     const lack = numbers.map((n) => {
       const vs = videos.filter((v) => v.season === n);
-      const have = vs.filter((v) => latin.get(`${n}:${v.episode}`)?.name).length;
+      const have = vs.filter((v) => { const tk = tkey(v); return tk && latin.get(tk)?.name; }).length;
       const first = (extra?.videos || []).filter((v) => v.season === n && v.tvdb_id).sort((a, b) => a.episode - b.episode)[0];
       return have < vs.length && first ? { n, first } : null;
     }).filter(Boolean);
-    const split = lack.length ? await tmdbSplitSeasons(c, id, lack, latin, es?.id, new Set([...numbers.slice(0, Math.min(c.cfg.tmdbMaxSeasons, 17)), ...capped])) : new Set();
+    const splitEps = new Map(); // de otra serie de TMDB, con la numeración de la API
+    const split = lack.length ? await tmdbSplitSeasons(c, id, lack, splitEps, es?.id, fetched) : new Set();
     if (tv?.trailer) details.trailer = tv.trailer;
     if (tv?.poster) { details.poster = tv.poster; details.posterEs = true; }
     if (tv?.logo) details.logo = tv.logo;
@@ -736,7 +780,10 @@ async function buildDetails(c, type, id) {
     for (const v of videos) {
       const key = `${v.season}:${v.episode}`;
       const e = info.get(key) || {};
-      const t = latin.get(key) || {};
+      const tk = tkey(v);
+      const main = tk ? latin.get(tk) : null;
+      const t = (main?.name ? main : splitEps.get(key)) || main || {};
+      const moved = Boolean(tk && tk !== key && main); // TMDB lo numera distinto: su imagen es la de ESE capítulo
       const okName = (x) => x && !GENERIC_EPISODE.test(x);
       const latinEp = okName(t.name) && !t._esName ? t.name : null;
       const enName = [v.title || v.name, e.name || e.title].find(okName) || null;
@@ -751,7 +798,7 @@ async function buildDetails(c, type, id) {
         episode: v.episode,
         title: name || `Episodio ${v.episode}`,
         overview: latinOv || t.overview || enOv || null,
-        thumbnail: (split.has(v.season) && t.still_path ? `https://image.tmdb.org/t/p/w780${t.still_path}` : null) || e.thumbnail || v.thumbnail || (t.still_path ? `https://image.tmdb.org/t/p/w300${t.still_path}` : null),
+        thumbnail: ((split.has(v.season) || moved) && t.still_path ? `https://image.tmdb.org/t/p/w780${t.still_path}` : null) || e.thumbnail || v.thumbnail || (t.still_path ? `https://image.tmdb.org/t/p/w300${t.still_path}` : null),
         released: e.released || v.released || null,
         // 26-11 (pedido del usuario): nota de IMDb del capítulo, la trae Cinemeta en la misma respuesta (0 subpeticiones)
         rating: epRating(e.rating ?? v.rating),
@@ -787,6 +834,7 @@ async function buildDetails(c, type, id) {
   if (pick?.value) details.backPick = pick.value;
   details.lang = LANG_V;
   details.real = REAL_V; // 05-12: armada buscando lo latino real (tmdbFallback, tmdbSplitSeasons, wikidataName)
+  if (type === 'series') details.epmap = EPMAP_V; // 12-12: capítulos ubicados en la numeración de TMDB (epmap.js)
   // Lo pendiente que ya se tradujo antes se pone al tiro (1 lectura); lo que falta se traduce de fondo
   if (pending.length) {
     details.trPending = pending;
@@ -851,8 +899,11 @@ export function fichaNeedsWork(type, id, d) {
   if (d.trPending?.length && d.lang === LANG_V && d.real === REAL_V) return true;
   const ep = d.seasons?.[0]?.episodes?.[0];
   return Boolean((type === 'series' && ep && !('rating' in ep)) || (!isVideoapiId(id) && d.lang !== LANG_V) ||
-    (d.real !== REAL_V && (d.trPending?.length || d.lang === 4)));
+    (d.real !== REAL_V && (d.trPending?.length || d.lang === 4)) || renumber(type, id, d));
 }
+// 12-12: una ficha de serie armada antes del mapa de capítulos (epmap.js) se rearma una vez: los nombres pueden ser de
+// otro capítulo y las fuentes que se buscan por TMDB necesitan el mapa guardado
+const renumber = (type, id, d) => Boolean(type === 'series' && d && d.seasons?.length && !isVideoapiId(id) && d.epmap !== EPMAP_V);
 export function getDetails(c, type, id) {
   // 01-12: cada ficha armada deja su portada en español también en las filas (spanishRowPoster, de fondo)
   const build = isVideoapiId(id) ? () => videoapiDetails(c, type, id) : () => buildDetails(c, type, id).then((d) => {
@@ -892,7 +943,8 @@ export function getDetails(c, type, id) {
     // 05-12: lo que quedó sin traducir (se acabó lo gratis del día, falló) se reintenta de fondo al volver a pedirla
     if (d?.trPending?.length && d.lang === LANG_V && d.real === REAL_V && c.ctx?.waitUntil) c.ctx.waitUntil(translateDetails(c, type, id, `meta:es5:${type}:${id}`).catch(() => {}));
     const old = (type === 'series' && ep && !('rating' in ep)) || (d && !isVideoapiId(id) && d.lang !== LANG_V) ||
-      (d && d.real !== REAL_V && (d.trPending?.length || d.lang === 4)); // 05-12: sin latino (o traducida hoy), se rearma una vez buscando lo real
+      (d && d.real !== REAL_V && (d.trPending?.length || d.lang === 4)) || // 05-12: sin latino (o traducida hoy), se rearma una vez buscando lo real
+      renumber(type, id, d); // 12-12: capítulos ubicados en la numeración de TMDB (epmap.js)
     if (old && c.ctx?.waitUntil && !ratingBusy.has(id)) {
       ratingBusy.add(id);
       c.ctx.waitUntil(build().then(async (nd) => {

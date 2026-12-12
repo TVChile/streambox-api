@@ -18,6 +18,7 @@
 import { decrypt, encrypt } from './mifuente.js';
 import { toTmdb } from './nasriplay.js';
 import { lightCheck } from './health.js';
+import { tmdbParts } from './epmap.js';
 
 export const MOVIEDAYS_ID = 'moviedays';
 const KEY_KV = 'moviedays:key';
@@ -119,7 +120,10 @@ async function mp4Of(embedUrl) {
 // ---------- Play (streams.js) ----------
 export async function moviedaysCandidates(c, type, id, { priority }) {
   if (!c.cfg.moviedaysEnabled) return [];
-  const [titleId, season, episode] = id.split(':');
+  // 12-12: numeración de TMDB (epmap.js); sin equivalente seguro, no se ofrece (entregaría otro capítulo)
+  const parts = await tmdbParts(c, type, id);
+  if (!parts) return [];
+  const [titleId, season, episode] = parts;
   const tmdb = await toTmdb(c, type, titleId).catch(() => null);
   if (!tmdb) return [];
   const embeds = await embedsOf(c, type, tmdb, season, episode).catch(() => []);
@@ -145,7 +149,10 @@ export async function moviedaysCandidates(c, type, id, { priority }) {
 // MP4 no va atado a la IP) las pide la app a la vez que las demás fuentes. 0 subpeticiones al reproductor por play
 export async function moviedaysDevice(c, type, id, { priority }) {
   if (!c.cfg.moviedaysEnabled) return [];
-  const [titleId, season, episode] = id.split(':');
+  // 12-12: numeración de TMDB (epmap.js); sin equivalente seguro, no se ofrece (entregaría otro capítulo)
+  const parts = await tmdbParts(c, type, id);
+  if (!parts) return [];
+  const [titleId, season, episode] = parts;
   const tmdb = await toTmdb(c, type, titleId).catch(() => null);
   if (!tmdb) return [];
   const embeds = await embedsOf(c, type, tmdb, season, episode).catch(() => []);

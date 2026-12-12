@@ -10,6 +10,7 @@
 // peticiones/min, así que solo se usa al reproducir (1 por play).
 
 import { tmdbGet } from './catalog.js';
+import { tmdbParts } from './epmap.js';
 
 export const NASRIPLAY_ID = 'nasriplay';
 const DAY = 86400000;
@@ -35,7 +36,10 @@ export async function toTmdb(c, type, titleId) {
 // Android, app.js en la web), saca el enlace latino directo y lo reproduce; si no lo tiene, pide la siguiente.
 export async function nasriplayCandidate(c, type, id, { priority }) {
   if (!c.cfg.nasriplayEnabled || !c.cfg.nasriplayKey) return [];
-  const [titleId, season, episode] = id.split(':');
+  // 12-12: numeración de TMDB (epmap.js); sin equivalente seguro, no se ofrece (entregaría otro capítulo)
+  const parts = await tmdbParts(c, type, id);
+  if (!parts) return [];
+  const [titleId, season, episode] = parts;
   const tmdb = await toTmdb(c, type, titleId).catch(() => null);
   if (!tmdb) return [];
   const extract = {

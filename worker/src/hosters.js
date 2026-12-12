@@ -10,6 +10,8 @@
 // Consumo: 1 lectura (kv, en la misma vuelta del play) por play de la app 1.9.333+; 1 escritura solo cuando llega un
 // código nuevo o se borra uno muerto.
 
+import { renumberedSince } from './epmap.js';
+
 const DAY = 86400000;
 const KEEP = 3650 * DAY; // para siempre (10 años)
 const MAX = 6;
@@ -74,7 +76,14 @@ export function hosterItem(h, code, priority, name) {
 
 /** Opciones para el play (solo la app que sabe abrirlas: hs=1). */
 export async function hosterCandidates(c, type, id, { priority }) {
-  const list = (await c.cache.get(key(type, id)).catch(() => null))?.value;
+  let list = (await c.cache.get(key(type, id)).catch(() => null))?.value;
   if (!Array.isArray(list) || !list.length) return [];
+  // 12-12 (Futurama: «Robots y abejas» era otro capítulo): los videos de Vimeos salen de fuentes que numeran como TMDB
+  // (videoapi.la, AllCalidad, LaMovie). En una serie que TMDB numera distinto, los guardados antes del mapa de capítulos
+  // (epmap.js) eran de OTRO capítulo: no se ofrecen (los nuevos ya llegan con el número correcto). 0–1 lectura
+  if (type === 'series' && list.some((e) => e?.h === 'vimeos')) {
+    const since = await renumberedSince(c, id);
+    if (since) list = list.filter((e) => e?.h !== 'vimeos' || (e.at || 0) > since);
+  }
   return list.map((e) => hosterItem(e?.h, e?.c, priority)).filter(Boolean);
 }

@@ -22,6 +22,7 @@
 import { tmdbGet, addTitles } from './catalog.js';
 import { toTmdb } from './nasriplay.js';
 import { lightCheck } from './health.js';
+import { tmdbParts } from './epmap.js';
 
 export const FUEGOCINE_ID = 'fuegocine';
 const SITE = 'https://fuegocine.com';
@@ -189,7 +190,10 @@ const base = { accountId: FUEGOCINE_ID, src: SRC, pool: POOL, noSave: true };
 // ---------- Play (streams.js) ----------
 export async function fuegocineCandidates(c, type, id, { priority }) {
   if (!c.cfg.fuegocineEnabled) return [];
-  const [titleId, season, episode] = id.split(':');
+  // 12-12: numeración de TMDB (epmap.js); sin equivalente seguro, no se ofrece (entregaría otro capítulo)
+  const parts = await tmdbParts(c, type, id);
+  if (!parts) return [];
+  const [titleId, season, episode] = parts;
   const tmdb = await toTmdb(c, type, titleId).catch(() => null);
   if (!tmdb) return [];
   const idx = await readIdx(c);

@@ -12,13 +12,17 @@
 // reproducir lo que ya existe. Nunca se guarda (enlace firmado: regla 12b).
 
 import { toTmdb } from './nasriplay.js';
+import { tmdbParts } from './epmap.js';
 
 export const VIDRIFT_ID = 'vidrift';
 
 // ---------- Play (streams.js) ----------
 export async function vidriftCandidate(c, type, id, { priority }) {
   if (!c.cfg.vidriftEnabled) return [];
-  const [titleId, season, episode] = id.split(':');
+  // 12-12: numeración de TMDB (epmap.js); sin equivalente seguro, no se ofrece (entregaría otro capítulo)
+  const parts = await tmdbParts(c, type, id);
+  if (!parts) return [];
+  const [titleId, season, episode] = parts;
   const tmdb = await toTmdb(c, type, titleId).catch(() => null);
   if (!tmdb) return [];
   const extract = {

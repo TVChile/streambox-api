@@ -9,6 +9,7 @@
 // la siguiente. Nunca se guarda su enlace (los magnets llevan trackers que cambian).
 import { tmdbGet, getDetails } from './catalog.js';
 import { hosterItem, reportEmbeds } from './hosters.js';
+import { tmdbEpisode } from './epmap.js';
 
 export const LAMOVIE_ID = 'lamovie';
 export const LAMOVIE_ONLINE_ID = 'lamovie.online';
@@ -128,7 +129,9 @@ async function tmdbEpisodeFor(c, imdb, t, season, episode) {
   return null;
 }
 
-async function lamovieMagnet(c, type, t, season, episode, imdb) {
+// season/episode: con la numeración de TMDB (la de LaMovie, epmap.js). byDate: si el mapa no lo ubicó, se puede buscar
+// por la fecha de emisión (abajo)
+async function lamovieMagnet(c, type, t, season, episode, imdb, byDate = true) {
   const base = c.cfg.lamovieUrl.replace(/\/$/, '');
   // El título en LaMovie (su id) se guarda 7 días: los capítulos de una serie no repiten la búsqueda
   const post = await c.cache.swr(`lamovie:post:${type}:${imdb || t.name}`, 7 * DAY, async () => {
@@ -149,7 +152,7 @@ async function lamovieMagnet(c, type, t, season, episode, imdb) {
     // TMDB, y en el anime largo TMDB numera los capítulos DE CORRIDO (One Piece: la temporada 22 empieza en el 1089),
     // mientras nuestra ficha (Cinemeta/TheTVDB) tiene otras temporadas numeradas desde 1. Si no calza directo, se busca
     // por la FECHA de emisión: la de nuestra ficha → el capítulo de TMDB de ese día → el mismo en LaMovie
-    if (!e && imdb) {
+    if (!e && imdb && byDate) {
       const m = await tmdbEpisodeFor(c, imdb, t, season, episode).catch(() => null);
       if (m) e = await lmEpisode(c, base, post._id, m.season, m.episode);
     }
@@ -178,13 +181,21 @@ async function lamovieMagnet(c, type, t, season, episode, imdb) {
 // Solo para la app que sabe sacarlo (lm=1). TMDB casi siempre de la caché; el magnet lo busca la API (arriba)
 export async function lamovieCandidate(c, type, id, { lm, hs, priority, onlinePriority }) {
   if (!c.cfg.lamovieEnabled || !lm) return [];
-  const [titleId, season, episode] = id.split(':');
+  const [titleId, s0, e0] = id.split(':');
+  // 12-12 (el usuario: «hay muchos errores en casi todas las series de capítulos que no corresponden»): LaMovie copia
+  // la numeración de TMDB, que a veces no es la de la API (epmap.js): se le pide el capítulo con la de TMDB, y la clave
+  // guardada va con esa numeración. Sin equivalente seguro, no se ofrece (entregaría otro capítulo)
+  const te = type === 'series' ? await tmdbEpisode(c, id) : null;
+  if (type === 'series' && !te) return [];
+  const season = te ? te.season : s0;
+  const episode = te ? te.episode : e0;
   const t = await tmdbInfo(c, type, titleId).catch(() => null);
   if (!t?.name) return [];
   // No hace esperar al play: como mucho 0,8 s; si no alcanzó, termina de fondo (queda para el próximo) y esta vez
   // lo busca el teléfono como antes
   // mag2 (06-12): guarda también los códigos de Vimeos (las de «mag:» no los tenían)
-  const job = c.cache.swr(`lamovie:mag4:${type}:${id}`, 12 * 3600000, () => lamovieMagnet(c, type, t, season, episode, titleId), 2 * DAY).catch(() => null);
+  const key = type === 'series' ? `lamovie:mag4:series:${titleId}:${season}:${episode}` : `lamovie:mag4:${type}:${id}`;
+  const job = c.cache.swr(key, 12 * 3600000, () => lamovieMagnet(c, type, t, season, episode, titleId, !te?.mapped), 2 * DAY).catch(() => null);
   // Los códigos de Vimeos quedan guardados en el título (REGLA 6), también si llegaron tarde para este play.
   // reportEmbeds no escribe si ya estaban (1 lectura)
   c.ctx.waitUntil(job.then((f) => (f?.vimeos?.length ? reportEmbeds(c, type, id, { found: f.vimeos.map((code) => ({ h: 'vimeos', c: code })) }) : null)).catch(() => {}));
