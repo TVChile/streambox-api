@@ -84,23 +84,36 @@ export function latinoCodes(data) {
 // largo se busca por sus ventanas de 3 palabras seguidas, primero la más distintiva (la de más letras); pickPost
 // verifica después nombre exacto + año, así que buscar por un trozo no puede emparejar mal.
 export function searchTerms(names) {
-  const out = [];
+  const phrases = [];
+  const words = [];
   for (const name of names) {
-    const w = String(name || '').replace(/[:;,.!?¿¡()"'«»\-–—/]+/g, ' ').split(/\s+/).filter(Boolean);
-    if (!w.length) continue;
-    if (w.length <= 3) { out.push(w.join(' ')); continue; }
-    const wins = [];
-    for (let i = 0; i + 3 <= w.length; i++) wins.push(w.slice(i, i + 3));
-    wins.sort((a, b) => b.join('').length - a.join('').length);
-    out.push(...wins.slice(0, 2).map((x) => x.join(' ')));
+    // Los signos se respetan (12-12): el buscador compara el texto tal cual («kaiju no 8» no encuentra «Kaiju No. 8»)
+    const toks = String(name || '').split(/\s+/).filter((x) => /[\p{L}\p{N}]/u.test(x));
+    if (!toks.length) continue;
+    if (toks.length <= 3) phrases.push(toks.join(' '));
+    else {
+      const wins = [];
+      for (let i = 0; i + 3 <= toks.length; i++) wins.push(toks.slice(i, i + 3));
+      const letters = (w) => w.join('').replace(/[^\p{L}\p{N}]/gu, '').length;
+      wins.sort((a, b) => letters(b) - letters(a));
+      phrases.push(...wins.slice(0, 2).map((x) => x.join(' ')));
+    }
+    // Palabra de respaldo: sin signos adentro (quitar el guion de «Spider-Verse» la haría no calzar), y primero las del
+    // nombre en latino (names[0]) antes que las del original (que puede venir en japonés)
+    const own = toks.map((x) => x.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+      .filter((w) => w.length >= 4 && !/[^\p{L}\p{N}]/u.test(w)).sort((a, b) => b.length - a.length);
+    words.push(...own);
   }
-  return [...new Set(out.map((q) => q.toLowerCase()))].slice(0, 4);
+  const uniq = [...new Set(phrases.map((q) => q.toLowerCase()))].slice(0, 4);
+  // Último recurso, solo si las frases no encontraron nada: la palabra más larga (una palabra sola siempre calza)
+  const word = words[0] && !uniq.includes(words[0].toLowerCase()) ? words[0].toLowerCase() : null;
+  return { phrases: uniq, word };
 }
 
 // El _id del post (película o serie) en AllCalidad, o null. Guardado para siempre; «no está» 2 días. Si alguna
 // búsqueda falló (red), no se guarda el «no está»: se reintenta en el próximo play
 async function postOf(c, type, titleId) {
-  const k = `allcal:p2:${type}:${titleId}`;
+  const k = `allcal:p3:${type}:${titleId}`;
   const saved = await c.cache.get(k).catch(() => null);
   if (saved && (saved.value?.id || Date.now() < saved.fresh)) return saved.value?.id || null;
   const t = await tmdbInfo(c, type, titleId);
@@ -109,11 +122,11 @@ async function postOf(c, type, titleId) {
   // Todas las búsquedas (tipos × trozos del nombre) a la vez: en series antes eran hasta 4 seguidas (series y luego
   // animes) y la 1.ª reproducción no alcanzaba el tope de 1 s. Gana la 1.ª que calza en orden de prioridad (12-12)
   let failed = false;
-  const tries = TYPES[type].flatMap((pt) => queries.map((q) => ({ pt, q })));
-  const found = await Promise.all(tries.map(({ pt, q }) => api(c, `search?query=${encodeURIComponent(q)}&post_type=${pt}`)
+  const run = (qs) => Promise.all(TYPES[type].flatMap((pt) => qs.map((q) => api(c, `search?query=${encodeURIComponent(q)}&post_type=${pt}`)
     .then((data) => pickPost(data, type, t)?._id || null)
-    .catch(() => { failed = true; return null; })));
-  const id = found.find(Boolean) || null;
+    .catch(() => { failed = true; return null; })))).then((r) => r.find(Boolean) || null);
+  let id = await run(queries.phrases);
+  if (!id && queries.word) id = await run([queries.word]);
   if (id || !failed) await c.cache.set(k, { id }, id ? KEEP : MISS, id ? KEEP : MISS).catch(() => {});
   return id;
 }
@@ -170,7 +183,7 @@ async function episodeId(c, serieId, season, episode) {
 //   no está en AllCalidad → 2 días · falla de red → no se guarda (se reintenta en el próximo play)
 const PROCESSING = 3 * 3600000;
 async function allcalidadCodes(c, type, id) {
-  const k = `allcal:c3:${type}:${id}`;
+  const k = `allcal:c4:${type}:${id}`;
   const saved = await c.cache.get(k).catch(() => null);
   if (saved && (saved.value?.codes?.length || Date.now() < saved.fresh)) return saved.value?.codes || [];
   const [titleId, season, episode] = id.split(':');
@@ -247,43 +260,56 @@ async function resolveImdb(c, pt, post) {
   // así el play cold NO necesita el buscador (ahorra ~0,6 s) y AllCalidad cabe en el tope de 1 s de la app desde la 1.ª
   // reproducción de cualquier título ya recorrido por el cron. 0 subpeticiones (solo 1 escritura barata de kv). REGLA 6.
   if (found?.imdb && post._id > 0) {
-    await c.cache.set(`allcal:p2:${found.type}:${found.imdb}`, { id: post._id }, KEEP, KEEP).catch(() => {});
+    await c.cache.set(`allcal:p3:${found.type}:${found.imdb}`, { id: post._id }, KEEP, KEEP).catch(() => {});
   }
   return found;
+}
+
+// Estado del recorrido (12-12, v2): los tres tipos ALTERNADOS (película, serie, anime, película…) con su propia página
+// cada uno. Antes iban en orden y los animes recién entraban tras las ~590 páginas de películas (~2 días); ahora series
+// (~77 páginas) y animes (~63) se completan en horas mientras las películas siguen. El estado viejo ({pt, page}) se
+// convierte: se sigue donde iba
+function catState(raw) {
+  const st = { i: 0, page: { movies: 1, tvshows: 1, animes: 1 }, last: {}, done: {}, at: 0 };
+  if (!raw) return st;
+  if (raw.page && typeof raw.page === 'object') return { ...st, ...raw, page: { ...st.page, ...raw.page } };
+  if (PTS.includes(raw.pt)) st.page[raw.pt] = Number(raw.page) || 1; // formato viejo: seguir donde iba
+  st.last = raw.pages || {};
+  return st;
 }
 
 // ¿Hay recorrido pendiente? (sin subpeticiones)
 export async function allcalidadDue(c) {
   if (!c.cfg.allcalidadEnabled || !c.cfg.allcalidadCatalog) return false;
-  const st = (await c.cache.get(CAT_KEY).catch(() => null))?.value;
-  if (!st) return true;
-  if (st.pt !== 'movies' || st.page !== 1) return true; // a mitad de recorrido
+  const st = catState((await c.cache.get(CAT_KEY).catch(() => null))?.value);
+  if (PTS.some((pt) => !st.done[pt])) return true;
   return Date.now() - (st.at || 0) > REFRESH; // completó: espera 24 h y reinicia para novedades
 }
 
 // Una vuelta del cron (dentro de /v1/internal/allcalidad, con su propio cupo de 50 subpeticiones): 1 página (16 títulos)
 export async function allcalidadStep(c) {
   if (!c.cfg.allcalidadEnabled || !c.cfg.allcalidadCatalog) return { skipped: 'apagada' };
-  const st = (await c.cache.get(CAT_KEY).catch(() => null))?.value || { at: 0, pt: 'movies', page: 1, pages: {} };
-  if (!PTS.includes(st.pt)) { st.pt = 'movies'; st.page = 1; }
+  const st = catState((await c.cache.get(CAT_KEY).catch(() => null))?.value);
+  if (PTS.every((pt) => st.done[pt])) { st.done = {}; st.page = { movies: 1, tvshows: 1, animes: 1 }; } // 24 h después: novedades
+  let pt = null;
+  for (let k = 0; k < PTS.length && !pt; k++) { const cand = PTS[(st.i + k) % PTS.length]; if (!st.done[cand]) pt = cand; }
   try {
-    const { posts, last } = await listingPage(c, st.pt, st.page);
-    st.pages = { ...st.pages, [st.pt]: last };
+    const page = st.page[pt] || 1;
+    const { posts, last } = await listingPage(c, pt, page);
+    st.last = { ...st.last, [pt]: last };
     const add = [];
     for (const post of posts) {
-      const t = await resolveImdb(c, st.pt, post).catch(() => null);
+      const t = await resolveImdb(c, pt, post).catch(() => null);
       if (t?.imdb) add.push({ type: t.type, id: t.imdb, title: t.title, year: t.year ?? null, poster: t.poster ?? null });
     }
     const added = add.length ? await addTitles(c, add).catch(() => 0) : 0;
-    if (st.page < last) {
-      st.page++;
-    } else {
-      const i = PTS.indexOf(st.pt);
-      if (i < PTS.length - 1) { st.pt = PTS[i + 1]; st.page = 1; } else { st.pt = 'movies'; st.page = 1; st.at = Date.now(); }
-    }
+    if (page < last) st.page[pt] = page + 1;
+    else { st.done = { ...st.done, [pt]: true }; st.page[pt] = 1; }
+    if (PTS.every((x) => st.done[x])) st.at = Date.now();
+    st.i = (PTS.indexOf(pt) + 1) % PTS.length;
     await c.cache.set(CAT_KEY, st, 3650 * DAY).catch(() => {});
     lastOk = new Date().toISOString();
-    return { pt: st.pt, page: st.page, last, read: posts.length, added };
+    return { pt, page, last, read: posts.length, added };
   } catch (err) {
     fail(err);
     return { error: lastError };
@@ -343,7 +369,7 @@ export async function allcalidadProbe(c, type, id) {
     if (t?.name || t?.original) {
       out.queries = [];
       for (const pt of TYPES[type]) {
-        for (const q of searchTerms([t.name, t.original])) {
+        for (const q of (({ phrases, word }) => [...phrases, ...(word ? [word] : [])])(searchTerms([t.name, t.original]))) {
           const posts = await api(c, `search?query=${encodeURIComponent(q)}&post_type=${pt}`).catch((e) => ({ error: String(e?.message || e) }));
           const arr = Array.isArray(posts?.posts) ? posts.posts : (Array.isArray(posts) ? posts : []);
           const p = pickPost(arr, type, t);
@@ -380,7 +406,7 @@ export async function allcalidadStatus(c) {
     id: ALLCALIDAD_ID,
     name: 'AllCalidad (gomovies: latino Full HD por Vimeos, películas, series y animes; la saca la app)',
     available: on,
-    catalog: c.cfg.allcalidadCatalog ? (st ? { pt: st.pt, page: st.page, pages: st.pages, lastFullAt: st.at ? new Date(st.at).toISOString() : null } : 'pendiente') : 'solo video',
+    catalog: c.cfg.allcalidadCatalog ? (st ? (({ page, last, done, at }) => ({ page, pages: last, done, lastFullAt: at ? new Date(at).toISOString() : null }))(catState(st)) : 'pendiente') : 'solo video',
     accounts: [{
       account: 'AllCalidad (sin cuenta)',
       loaded: on,
