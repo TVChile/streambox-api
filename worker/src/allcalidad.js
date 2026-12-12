@@ -79,25 +79,78 @@ export function latinoCodes(data) {
   return out.slice(0, 3);
 }
 
-// El _id del post (película o serie) en AllCalidad, o null. Guardado para siempre; «no está» 2 días
+// El buscador de AllCalidad solo entiende hasta 3 palabras: con 4 o más devuelve TODO el catálogo (comprobado 12-12:
+// «una chihuahua de» encuentra, «una chihuahua de b» no). Y entrega 9 por página sin poder pedir más. Así que un nombre
+// largo se busca por sus ventanas de 3 palabras seguidas, primero la más distintiva (la de más letras); pickPost
+// verifica después nombre exacto + año, así que buscar por un trozo no puede emparejar mal.
+export function searchTerms(names) {
+  const out = [];
+  for (const name of names) {
+    const w = String(name || '').replace(/[:;,.!?¿¡()"'«»\-–—/]+/g, ' ').split(/\s+/).filter(Boolean);
+    if (!w.length) continue;
+    if (w.length <= 3) { out.push(w.join(' ')); continue; }
+    const wins = [];
+    for (let i = 0; i + 3 <= w.length; i++) wins.push(w.slice(i, i + 3));
+    wins.sort((a, b) => b.join('').length - a.join('').length);
+    out.push(...wins.slice(0, 2).map((x) => x.join(' ')));
+  }
+  return [...new Set(out.map((q) => q.toLowerCase()))].slice(0, 4);
+}
+
+// El _id del post (película o serie) en AllCalidad, o null. Guardado para siempre; «no está» 2 días. Si alguna
+// búsqueda falló (red), no se guarda el «no está»: se reintenta en el próximo play
 async function postOf(c, type, titleId) {
-  const k = `allcal:p:${type}:${titleId}`;
+  const k = `allcal:p2:${type}:${titleId}`;
   const saved = await c.cache.get(k).catch(() => null);
   if (saved && (saved.value?.id || Date.now() < saved.fresh)) return saved.value?.id || null;
   const t = await tmdbInfo(c, type, titleId);
   if (!t?.name) return null;
-  const queries = [...new Set([t.name, t.original].filter(Boolean))].slice(0, 2);
+  const queries = searchTerms([t.name, t.original]);
   let id = null;
+  let failed = false;
   for (const pt of TYPES[type]) {
     for (const q of queries) {
-      const posts = await api(c, `search?query=${encodeURIComponent(q)}&post_type=${pt}`).catch(() => null);
-      const p = pickPost(posts, type, t);
+      const data = await api(c, `search?query=${encodeURIComponent(q)}&post_type=${pt}`).catch(() => { failed = true; return null; });
+      const p = pickPost(data, type, t);
       if (p) { id = p._id; break; }
     }
     if (id) break;
   }
-  await c.cache.set(k, { id }, id ? KEEP : MISS, id ? KEEP : MISS).catch(() => {});
+  if (id || !failed) await c.cache.set(k, { id }, id ? KEEP : MISS, id ? KEEP : MISS).catch(() => {});
   return id;
+}
+
+// ¿El video de Vimeos ya se puede ver? AllCalidad sube muchos títulos nuevos y Vimeos tarda en convertirlos: mientras
+// tanto su reproductor dice «El video se está procesando» y no hay video (12-12, Garfield 2 y La Bamba). Mismo paso que
+// la app (GET del formulario + POST con Origin, sin bajar video): true listo, false procesando, null no se supo.
+// 2 subpeticiones por código, solo al resolver el título (después queda guardado)
+async function vimeosReady(code) {
+  try {
+    const url = `https://vimeos.net/embed-${code}.html`;
+    const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5000) });
+    if (!r.ok) return null;
+    const html = await r.text();
+    if (/se est[aá] procesando/i.test(html)) return false;
+    const fields = {};
+    for (const m of html.matchAll(/<input[^>]*>/gi)) {
+      const name = /name="([^"]+)"/.exec(m[0])?.[1];
+      if (name) fields[name] = /value="([^"]*)"/.exec(m[0])?.[1] ?? '';
+    }
+    if (!Object.keys(fields).length) return /\.m3u8|XVSPlaybackGuard/.test(html) ? true : null;
+    const p = await fetch(url, {
+      method: 'POST',
+      headers: { 'User-Agent': UA, Origin: 'https://vimeos.net', 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(fields).toString(),
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!p.ok) return null;
+    const body = await p.text();
+    if (/se est[aá] procesando/i.test(body)) return false;
+    if (/\.m3u8|XVSPlaybackGuard/.test(body)) return true;
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 // El _id del episodio (series). La lista completa de episodios se guarda 1 día (una llamada trae todas las temporadas)
@@ -113,20 +166,30 @@ async function episodeId(c, serieId, season, episode) {
   return map?.[`${Number(season)}:${Number(episode)}`] || null;
 }
 
-// Los códigos de Vimeos latinos del título o episodio. Guardado para siempre (REGLA 6); «no está» 2 días
+// Los códigos de Vimeos latinos del título o episodio que YA se pueden ver. Guardado (clave v2, 12-12: la v1 guardó
+// «no está» por el buscador de 4+ palabras y códigos que aún se procesaban):
+//   listos → para siempre (REGLA 6) · todos «procesando» → 3 h (se vuelve a mirar) · sin latino → 1 día
+//   no está en AllCalidad → 2 días · falla de red → no se guarda (se reintenta en el próximo play)
+const PROCESSING = 3 * 3600000;
 async function allcalidadCodes(c, type, id) {
-  const k = `allcal:c:${type}:${id}`;
+  const k = `allcal:c2:${type}:${id}`;
   const saved = await c.cache.get(k).catch(() => null);
   if (saved && (saved.value?.codes?.length || Date.now() < saved.fresh)) return saved.value?.codes || [];
   const [titleId, season, episode] = id.split(':');
   const post = await postOf(c, type, titleId);
-  let codes = [];
-  if (post) {
-    let pid = post;
-    if (type === 'series') pid = await episodeId(c, post, season, episode);
-    if (pid) codes = await api(c, `player?post_id=${pid}`).then(latinoCodes).catch(() => []);
-  }
-  await c.cache.set(k, { codes }, codes.length ? KEEP : MISS, codes.length ? KEEP : MISS).catch(() => {});
+  const put = (v, ms) => c.cache.set(k, v, ms, ms).catch(() => {});
+  if (!post) { await put({ codes: [] }, MISS); return []; }
+  const pid = type === 'series' ? await episodeId(c, post, season, episode) : post;
+  if (!pid) { await put({ codes: [] }, MISS); return []; }
+  let all;
+  try { all = latinoCodes(await api(c, `player?post_id=${pid}`)); } catch { return []; }
+  if (!all.length) { await put({ codes: [] }, DAY); return []; }
+  const state = await Promise.all(all.map((code) => vimeosReady(code)));
+  // null = no se supo (Vimeos no respondió): se ofrece igual, como antes; la app lo prueba y pasa sola si no carga
+  const codes = all.filter((_, i) => state[i] !== false);
+  if (!codes.length) { await put({ codes: [], processing: true }, PROCESSING); return []; }
+  // Si alguno no se supo, se vuelve a mirar en 3 h; si todos están listos, para siempre
+  await put({ codes }, state.some((s) => s === null) ? PROCESSING : KEEP);
   return codes;
 }
 
@@ -182,7 +245,7 @@ async function resolveImdb(c, pt, post) {
   // así el play cold NO necesita el buscador (ahorra ~0,6 s) y AllCalidad cabe en el tope de 1 s de la app desde la 1.ª
   // reproducción de cualquier título ya recorrido por el cron. 0 subpeticiones (solo 1 escritura barata de kv). REGLA 6.
   if (found?.imdb && post._id > 0) {
-    await c.cache.set(`allcal:p:${found.type}:${found.imdb}`, { id: post._id }, KEEP, KEEP).catch(() => {});
+    await c.cache.set(`allcal:p2:${found.type}:${found.imdb}`, { id: post._id }, KEEP, KEEP).catch(() => {});
   }
   return found;
 }
@@ -268,11 +331,11 @@ export async function allcalidadProbe(c, type, id) {
     if (t?.name || t?.original) {
       out.queries = [];
       for (const pt of TYPES[type]) {
-        for (const q of [...new Set([t.name, t.original].filter(Boolean))].slice(0, 2)) {
+        for (const q of searchTerms([t.name, t.original])) {
           const posts = await api(c, `search?query=${encodeURIComponent(q)}&post_type=${pt}`).catch((e) => ({ error: String(e?.message || e) }));
           const arr = Array.isArray(posts?.posts) ? posts.posts : (Array.isArray(posts) ? posts : []);
           const p = pickPost(arr, type, t);
-          out.queries.push({ pt, q, got: arr.length, titles: arr.slice(0, 4).map((x) => `${x.title} [${x.type}]`), picked: p?._id || null });
+          out.queries.push({ pt, q, got: arr.length, total: posts?.pagination?.total, titles: arr.slice(0, 4).map((x) => `${x.title} [${x.type}]`), picked: p?._id || null });
           if (p) {
             out.post = p._id;
             let pid = p._id;
@@ -282,6 +345,8 @@ export async function allcalidadProbe(c, type, id) {
               const player = await api(c, `player?post_id=${pid}`).catch((e) => ({ error: String(e?.message || e) }));
               out.player = Array.isArray(player) ? player.map((x) => ({ lang: x.lang, quality: x.quality, url: x.url })) : player;
               out.codes = Array.isArray(player) ? latinoCodes(player) : [];
+              // Estado en Vimeos de cada código: true listo, false «procesando», null no se supo
+              out.vimeos = Object.fromEntries(await Promise.all(out.codes.map(async (code) => [code, await vimeosReady(code)])));
             }
             break;
           }
