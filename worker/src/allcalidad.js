@@ -57,8 +57,10 @@ async function api(c, path) {
 
 /** De los resultados del buscador, el post del tipo pedido que calza por nombre (latino u original) y año ±1. */
 export function pickPost(posts, type, t) {
+  // api() devuelve el objeto {posts:[...]} del buscador; aceptamos tanto el array como ese objeto
+  const arr = Array.isArray(posts) ? posts : (Array.isArray(posts?.posts) ? posts.posts : []);
   const names = [t.name, t.original].map(norm).filter(Boolean);
-  const ok = (posts || []).filter((p) => TYPES[type].includes(p?.type) && p?._id > 0);
+  const ok = arr.filter((p) => TYPES[type].includes(p?.type) && p?._id > 0);
   const yearOf = (p) => Number(String(p.release_date || '').slice(0, 4))
     || Number(/\((\d{4})\)\s*$/.exec(p.title || '')?.[1]) || null;
   const yearOk = (p) => !t.year || !yearOf(p) || Math.abs(yearOf(p) - t.year) <= 1;
