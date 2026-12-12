@@ -345,6 +345,16 @@ la vuelta al otro lado sin animación, ya con el título nuevo (`bBind`): la que
 puntitos quedan fijos. La tira (`#catBTrack`) empieza en el borde del menú (x 84) y recorta lo que sale. Los fondos de los
 demás destacados se piden con `fetchPriority = 'low'`. Pósters de TMDB en w342 (`posterOf` en `js/catalog-data.js`).
 Probado en Chromium (capturas a mitad del paso hacia la derecha y hacia la izquierda). **Sin probar en una LG.**
+## Títulos cambiados en la API (1.11.16, 12-12; como Android 1.9.433)
+
+Futurama: el usuario tocó «Robots y abejas» y salió la película de Bender. Su equipo tenía guardada la lista vieja de
+capítulos y videoapi.la/AllCalidad tienen esos archivos desordenados (ver CLAUDE.md, «Capítulos que no corresponden»,
+2.ª parte). La API pone en `/v1/edits` las series a las que les corrigió la numeración (60 días) y lo cambiado en
+/mifuente. La LG antes no lo revisaba: ahora `Cat.editsCheck` (`js/catalog-data.js`) lo pide como mucho 1 vez cada 20 s
+(al cargar el inicio y al abrir una ficha) y, de los títulos que cambiaron (la 1.ª vez con esta versión, de todos los de
+la lista), borra la ficha guardada y el último enlace bueno (`Prep.forgetTitles`); si la ficha abierta cambió, se abre
+de nuevo (`js/detail.js`). Consumo: 1 pedido chico cada 20 s solo mientras se navega (casi siempre 0 lecturas en la API).
+
 ## Telegram que nunca entraba (1.11.10, 11-12)
 
 - El usuario: «sigue sin funcionar Telegram desde LG». Se probó `service/tg.js` contra Telegram de verdad desde la

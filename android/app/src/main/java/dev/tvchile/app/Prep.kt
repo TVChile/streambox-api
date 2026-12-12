@@ -114,6 +114,22 @@ object Prep {
 
     fun forget(ctx: Context, item: String) { goodPrefs(ctx).edit().remove(item).apply() }
 
+    /** 12-12: la API avisó que estos títulos cambiaron (/v1/edits: lo cambiado en /mifuente o una serie con la numeración
+     *  de capítulos corregida). Lo guardado para reproducirlos podía ser de OTRO capítulo: se olvida lo preparado, el
+     *  último enlace bueno, el plan y la fuente recordada (la próxima vez se pregunta a la API). 0 peticiones */
+    fun forgetTitles(ctx: Context, ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val paths = ids.flatMap { listOf("/series/$it", "/movies/$it") }
+        fun ofTitle(key: String) = paths.any { key == it || key.startsWith("$it:") }
+        ready.keys.removeAll { ofTitle(it) }
+        started.keys.removeAll { ofTitle(it) }
+        for (p in listOf(goodPrefs(ctx), planPrefs(ctx))) {
+            val gone = p.all.keys.filter { ofTitle(it) }
+            if (gone.isNotEmpty()) p.edit().apply { gone.forEach { remove(it) } }.apply()
+        }
+        SourceMemory.forgetTitles(ctx, paths)
+    }
+
     // ---------- Mi fuente en Telegram: dónde está el video (05-12, pedido del usuario: «sigue buscando cómo hacer que
     // reproduzca lo más rápido posible») ----------
     // Los reportes: Mi fuente en Telegram siempre pasaba por la API al tocar Reproducir (1,2–3,6 s) aunque lo que entrega

@@ -73,4 +73,42 @@ class EditsCheckTest {
         assertEquals(setOf("tt1"), Api.editsCheck(ctx, force = true))
         assertEquals("Original", Api.details("movie", "tt1").title)
     }
+
+    // 12-12 (Futurama: «Robots y abejas» mostraba la película de Bender): una serie a la que la API le corrigió la
+    // numeración llega en /v1/edits y se olvida lo guardado para reproducirla (podía ser de otro capítulo); lo de otros
+    // títulos queda. La 1.ª vez con esta versión, de todos los de la lista aunque ya se hubieran visto
+    @Test fun serieRenumeradaOlvidaLoGuardadoParaReproducir() = runBlocking {
+        server()
+        val good = ctx.getSharedPreferences("lastgood", Context.MODE_PRIVATE)
+        val plan = ctx.getSharedPreferences("plan", Context.MODE_PRIVATE)
+        val mem = ctx.getSharedPreferences("srcmem", Context.MODE_PRIVATE)
+        fun guardar() {
+            good.edit().putString("/series/tt0149460:9:1", "{}").putString("/series/tt7:1:1", "{}").commit()
+            plan.edit().putString("/series/tt0149460:7:1", "{}").putString("/series/tt7:1:1", "{}").commit()
+            mem.edit().putString("ok:/series/tt0149460", "allcalidad|1").putString("pin:/series/tt0149460", "allcalidad|1")
+                .putString("no:/series/tt0149460:9:1|gnula", "1|1").putString("ok:/series/tt7", "gnula|1").commit()
+        }
+        // Una versión anterior ya había anotado Futurama (sin borrar esto): la 1.ª vez con esta versión se borra igual
+        ctx.getSharedPreferences("edits", Context.MODE_PRIVATE).edit().putString("items", """{"tt0149460":5}""").commit()
+        edits = """{"v":"5","items":{"tt0149460":5}}"""
+        guardar()
+        Api.editsCheck(ctx, force = true)
+        assertNull(good.getString("/series/tt0149460:9:1", null))
+        assertNull(plan.getString("/series/tt0149460:7:1", null))
+        assertNull(mem.getString("ok:/series/tt0149460", null))
+        assertNull(mem.getString("pin:/series/tt0149460", null))
+        assertNull(mem.getString("no:/series/tt0149460:9:1|gnula", null))
+        assertNotNull(good.getString("/series/tt7:1:1", null))
+        assertNotNull(plan.getString("/series/tt7:1:1", null))
+        assertNotNull(mem.getString("ok:/series/tt7", null))
+        // Sin cambios: lo nuevo que se guarde queda
+        guardar()
+        Api.editsCheck(ctx, force = true)
+        assertNotNull(good.getString("/series/tt0149460:9:1", null))
+        // Vuelve a cambiar (otro mapa): se borra de nuevo
+        edits = """{"v":"6","items":{"tt0149460":6}}"""
+        Api.editsCheck(ctx, force = true)
+        assertNull(good.getString("/series/tt0149460:9:1", null))
+        assertNotNull(good.getString("/series/tt7:1:1", null))
+    }
 }

@@ -56,6 +56,9 @@ var Detail = (function () {
       if (my !== token || d) return;
       App.toast('No se pudo abrir. Revisa tu internet.', 3500); App.back();
     });
+    // 12-12: si el título cambió en la API (capítulos renumerados, cambios de /mifuente), se abre de nuevo con la ficha
+    // nueva (editsCheck ya borró la guardada)
+    Cat.editsCheck().then(function (ch) { if (my === token && c && ch.indexOf(id) >= 0) open(type, id); });
   }
 
   function bind() {

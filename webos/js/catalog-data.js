@@ -104,6 +104,7 @@ var Cat = (function () {
   }
   function homeFresh() { return homeMem && Date.now() - homeAt < HOME_FRESH_MS; }
   function home() {
+    editsCheck(); // 12-12: de fondo (títulos cambiados en la API)
     return Api.ready.then(function () {
       return new Promise(function (ok, fail) {
         var x = new XMLHttpRequest();
@@ -185,6 +186,34 @@ var Cat = (function () {
     inflight[key] = p;
     return p;
   }
+  // ---------- títulos cambiados (12-12, como Android Api.editsCheck) ----------
+  // /v1/edits trae lo cambiado en /mifuente y las series a las que la API les corrigió la numeración de capítulos
+  // (Futurama: «Robots y abejas» mostraba la película de Bender). Se borra su ficha guardada (con los nombres viejos)
+  // y el último enlace bueno de sus capítulos (podía ser de otro capítulo). La 1.ª vez con esta versión, de todos los de
+  // la lista. Como mucho 1 vez cada 20 s (casi siempre 0 lecturas en la API). Devuelve los ids que cambiaron
+  var editsAt = 0, editsP = null;
+  function editsCheck() {
+    if (editsP) return editsP;
+    if (Date.now() - editsAt < 20000) return Promise.resolve([]);
+    editsP = getJson('/v1/edits', 6000).then(function (o) {
+      editsAt = Date.now();
+      var now = (o && o.items) || {}, before = {}, changed = [];
+      try { before = JSON.parse(localStorage.getItem('edits_items') || '{}'); } catch (e) {}
+      var first = !localStorage.getItem('edits_v1');
+      Object.keys(now).forEach(function (id) { if (first || before[id] !== now[id]) changed.push(id); });
+      Object.keys(before).forEach(function (id) { if (!(id in now)) changed.push(id); });
+      try { localStorage.setItem('edits_items', JSON.stringify(now)); localStorage.setItem('edits_v1', '1'); } catch (e) {}
+      changed.forEach(function (id) {
+        ['movie', 'series'].forEach(function (t) { delete details[k(t, id)]; try { localStorage.removeItem('f:' + k(t, id)); } catch (e) {} });
+      });
+      if (changed.length && window.Prep && Prep.forgetTitles) Prep.forgetTitles(changed);
+      if (changed.length) homeAt = 0; // el inicio se vuelve a pedir (nombres y pósters)
+      return changed;
+    }, function () { return []; });
+    editsP.then(function () { editsP = null; });
+    return editsP;
+  }
+
   // La guardada al instante; si tiene más de 30 min, se renueva de fondo
   function getDetail(type, id) {
     var c = detailsCached(type, id), m = details[k(type, id)];
@@ -340,7 +369,7 @@ var Cat = (function () {
   return {
     isImdb: isImdb, backdropOf: backdropOf, logoOf: logoOf, sized: sized, posterOf: posterOf, norm: norm, kind: kind, runtime: runtime,
     remaining: remaining, esc: esc, imdbHtml: imdbHtml, items: items, homeCached: homeCached, homeFresh: homeFresh, home: home, isMine: isMine,
-    detailsCached: detailsCached, getDetail: getDetail, fetchDetail: fetchDetail, refreshPending: refreshPending, prefetch: prefetch, backOf: backOf, card: card,
+    detailsCached: detailsCached, getDetail: getDetail, editsCheck: editsCheck, fetchDetail: fetchDetail, refreshPending: refreshPending, prefetch: prefetch, backOf: backOf, card: card,
     cwLoad: cwLoad, cwOf: cwOf, cwCards: cwCards, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
     metaHtml: metaHtml, tagsText: tagsText, badgesHtml: badgesHtml, factsHtml: factsHtml, ageText: ageText, date: date,
     cutSentence: cutSentence, shorten: shorten, visibleEnd: visibleEnd, getJson: getJson

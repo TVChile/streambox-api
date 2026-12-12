@@ -116,6 +116,17 @@ var Prep = (function () {
     var all = goods(), key = itemKey(d, s, e); if (!all[key]) return;
     delete all[key]; try { localStorage.setItem('lastgood', JSON.stringify(all)); } catch (x) {}
   }
+  // 12-12: la API avisó que estos títulos cambiaron (/v1/edits; p. ej. una serie con la numeración de capítulos
+  // corregida): lo guardado para reproducirlos podía ser de otro capítulo. Se olvida (la próxima vez se pregunta a la API)
+  function forgetTitles(ids) {
+    function ofTitle(key) {
+      return ids.some(function (id) { return key === 'movie:' + id || key === 'series:' + id || key.indexOf('series:' + id + ':') === 0; });
+    }
+    if (ready && ofTitle(ready.key)) ready = null;
+    var all = goods(), any = false;
+    Object.keys(all).forEach(function (key) { if (ofTitle(key)) { delete all[key]; any = true; } });
+    if (any) try { localStorage.setItem('lastgood', JSON.stringify(all)); } catch (x) {}
+  }
   // Comprobar el guardado antes de usarlo: una lista HLS con 1 pedido (y queda leída); un archivo, tal cual
   function check(g) {
     if (!isHls(g)) return Promise.resolve(g);
@@ -125,5 +136,5 @@ var Prep = (function () {
     }, function () { return null; });
   }
 
-  return { round: round, prepare: prepare, take: take, good: good, remember: remember, forget: forget, check: check, itemKey: itemKey };
+  return { round: round, prepare: prepare, take: take, good: good, remember: remember, forget: forget, check: check, itemKey: itemKey, forgetTitles: forgetTitles };
 })();

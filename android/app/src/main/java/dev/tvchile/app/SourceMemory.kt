@@ -72,6 +72,16 @@ object SourceMemory {
         p.edit().putString("ok:$show", "$sourceId|$now").remove("no:$item|$sourceId").apply()
     }
 
+    // 12-12: el título cambió en la API (/v1/edits): se olvida qué fuente funcionó, la fijada a mano y los «no lo tiene»
+    // de sus capítulos (podían ser de otro capítulo: la serie se renumeró). paths: "/series/tt…" y "/movies/tt…"
+    fun forgetTitles(ctx: Context, paths: List<String>) {
+        val p = prefs(ctx)
+        val gone = p.all.keys.filter { k ->
+            paths.any { k == "ok:$it" || k == "pin:$it" || k.startsWith("no:$it|") || k.startsWith("no:$it:") }
+        }
+        if (gone.isNotEmpty()) p.edit().apply { gone.forEach { remove(it) } }.apply()
+    }
+
     // Que no crezca sin fin: pasado el tope se borran los vencidos y, si aún sobra, los más viejos
     private fun prune(p: android.content.SharedPreferences, now: Long) {
         val all = p.all

@@ -632,7 +632,14 @@ object Api {
         val changed = HashSet<String>()
         now.keys().forEach { id -> if (before.optLong(id, -1) != now.optLong(id)) changed.add(id) }
         before.keys().forEach { id -> if (!now.has(id)) changed.add(id) } // «volver a lo original»
-        prefs.edit().putString("items", now.toString()).apply()
+        // 12-12 (Futurama: «Robots y abejas» mostraba la película de Bender): también van aquí las series a las que la API
+        // les corrigió la numeración de capítulos. Lo guardado para reproducirlas (lo preparado, el último enlace bueno, el
+        // plan y la fuente recordada) podía ser de OTRO capítulo: se olvida. La 1.ª vez con esta versión, de todos los de
+        // la lista (las versiones anteriores ya habían anotado sus fechas sin borrar nada de esto)
+        val firstForget = !prefs.getBoolean("prepForgot1", false)
+        val forget = if (firstForget) HashSet<String>().also { s -> now.keys().forEach { s.add(it) } } else changed
+        prefs.edit().putString("items", now.toString()).putBoolean("prepForgot1", true).apply()
+        if (forget.isNotEmpty()) withContext(Dispatchers.IO) { dev.tvchile.app.Prep.forgetTitles(ctx, forget) }
         // La primera vez no se sabe qué tenía guardado: se borra lo de todos los títulos con cambios
         if (changed.isNotEmpty()) withContext(Dispatchers.IO) {
             for (id in changed) for (t in listOf("movie", "series")) {
