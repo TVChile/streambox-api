@@ -106,16 +106,14 @@ async function postOf(c, type, titleId) {
   const t = await tmdbInfo(c, type, titleId);
   if (!t?.name) return null;
   const queries = searchTerms([t.name, t.original]);
-  let id = null;
+  // Todas las búsquedas (tipos × trozos del nombre) a la vez: en series antes eran hasta 4 seguidas (series y luego
+  // animes) y la 1.ª reproducción no alcanzaba el tope de 1 s. Gana la 1.ª que calza en orden de prioridad (12-12)
   let failed = false;
-  for (const pt of TYPES[type]) {
-    for (const q of queries) {
-      const data = await api(c, `search?query=${encodeURIComponent(q)}&post_type=${pt}`).catch(() => { failed = true; return null; });
-      const p = pickPost(data, type, t);
-      if (p) { id = p._id; break; }
-    }
-    if (id) break;
-  }
+  const tries = TYPES[type].flatMap((pt) => queries.map((q) => ({ pt, q })));
+  const found = await Promise.all(tries.map(({ pt, q }) => api(c, `search?query=${encodeURIComponent(q)}&post_type=${pt}`)
+    .then((data) => pickPost(data, type, t)?._id || null)
+    .catch(() => { failed = true; return null; })));
+  const id = found.find(Boolean) || null;
   if (id || !failed) await c.cache.set(k, { id }, id ? KEEP : MISS, id ? KEEP : MISS).catch(() => {});
   return id;
 }
@@ -310,6 +308,16 @@ export async function allcalidadCandidates(c, type, id, { priority, hs }) {
     fail(err);
     return [];
   }
+}
+
+// ---------- Preparación de la ficha (prep=1): calentar el caché ----------
+// La app pide el play de fondo al abrir la ficha, sin hs=1 (no ofrece AllCalidad ahí). Se aprovecha para resolver
+// AllCalidad en segundo plano: al tocar Reproducir ya está guardado y aparece desde la 1.ª vez (antes, en series, la
+// 1.ª búsqueda pasaba el tope de 1 s y se saltaba). Mismas subpeticiones que se harían al reproducir, una vez por título
+export function allcalidadWarm(c, type, id) {
+  if (!c.cfg.allcalidadEnabled) return;
+  if (type === 'series' && id.split(':').length < 3) return;
+  c.ctx.waitUntil(allcalidadCodes(c, type, id).catch(() => {}));
 }
 
 // ---------- Verificación (verify.js): 1 tiene latino, 0 no lo tiene, null no se supo ----------

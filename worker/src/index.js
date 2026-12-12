@@ -31,7 +31,7 @@ import { latanimeStatus, latanimeStep, latanimeDue, latanimeProbe } from './lata
 import { animeneonStatus, animeneonStep, animeneonDue, animeneonProbe } from './animeneon.js';
 import { animeSitesStatus, animeSitesStep, animeSitesDue, animeSitesProbe } from './animesitios.js';
 import { vercineStatus } from './vercine.js';
-import { allcalidadStatus, allcalidadStep, allcalidadDue, allcalidadProbe } from './allcalidad.js';
+import { allcalidadStatus, allcalidadStep, allcalidadDue, allcalidadProbe, allcalidadWarm } from './allcalidad.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
@@ -814,6 +814,9 @@ async function route(req, c) {
     // lm=1: la app busca en LaMovie y saca el magnet dual latino 1080p desde el teléfono (LaMovie.kt)
     // tp=1: el cliente sabe abrir TONPlayer (hoy ninguno: la app y la web mandaban np=1 y recibían un TONPlayer que no
     // sabían abrir, y ese intento fallaba siempre)
+    // Preparación de la ficha (prep=1, sin hs=1): AllCalidad se resuelve de fondo para que al tocar Reproducir ya
+    // esté guardado y aparezca desde la 1.ª vez (allcalidad.js, 12-12)
+    if (q.get('prep') === '1' && q.get('hs') !== '1') allcalidadWarm(c, type, id);
     const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', cc: q.get('cc') === '1', lm: q.get('lm') === '1', va: q.get('va') === '1', md: q.get('md') === '1', tg: Number(q.get('tg')) || 0, hs: q.get('hs') === '1', pin: q.get('pin') === '1', fresh: q.get('fresh') === '1', tp: q.get('tp') === '1', prefer: q.get('prefer') || undefined, attempt: Number(q.get('attempt')) || 0, disabled });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)
