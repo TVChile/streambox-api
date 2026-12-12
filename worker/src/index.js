@@ -31,7 +31,7 @@ import { latanimeStatus, latanimeStep, latanimeDue, latanimeProbe } from './lata
 import { animeneonStatus, animeneonStep, animeneonDue, animeneonProbe } from './animeneon.js';
 import { animeSitesStatus, animeSitesStep, animeSitesDue, animeSitesProbe } from './animesitios.js';
 import { vercineStatus } from './vercine.js';
-import { allcalidadStatus, allcalidadStep, allcalidadDue } from './allcalidad.js';
+import { allcalidadStatus, allcalidadStep, allcalidadDue, allcalidadProbe } from './allcalidad.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
@@ -233,6 +233,10 @@ async function route(req, c) {
   // Clave opcional: cabecera X-Api-Key o ?key=
   if (c.cfg.apiKey && req.headers.get('x-api-key') !== c.cfg.apiKey && q.get('key') !== c.cfg.apiKey) {
     return fail(401, 'unauthorized', 'API key inválida');
+  }
+  // AllCalidad: diagnóstico paso a paso de un título (tmdb → buscar → player → códigos). /v1/allcalidad?type=movie&id=tt…
+  if (path === '/v1/allcalidad') {
+    return json(await allcalidadProbe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '')));
   }
   // AnimeAV1: diagnóstico de un título (1–2 subpeticiones; con la clave de la API, como todo /v1)
   if (path === '/v1/animeav1') {

@@ -256,6 +256,43 @@ export async function allcalidadCheck(c, type, id) {
   }
 }
 
+// ---------- Diagnóstico (/v1/allcalidad): paso a paso, para ver dónde falla desde el Worker ----------
+export async function allcalidadProbe(c, type, id) {
+  const out = { type, id, enabled: Boolean(c.cfg.allcalidadEnabled), url: c.cfg.allcalidadUrl };
+  try {
+    const [titleId, season, episode] = id.split(':');
+    out.tmdb = await tmdbInfo(c, type, titleId).catch((e) => ({ error: String(e?.message || e) }));
+    const t = out.tmdb;
+    if (t?.name || t?.original) {
+      out.queries = [];
+      for (const pt of TYPES[type]) {
+        for (const q of [...new Set([t.name, t.original].filter(Boolean))].slice(0, 2)) {
+          const posts = await api(c, `search?query=${encodeURIComponent(q)}&post_type=${pt}`).catch((e) => ({ error: String(e?.message || e) }));
+          const arr = Array.isArray(posts?.posts) ? posts.posts : (Array.isArray(posts) ? posts : []);
+          const p = pickPost(arr, type, t);
+          out.queries.push({ pt, q, got: arr.length, titles: arr.slice(0, 4).map((x) => `${x.title} [${x.type}]`), picked: p?._id || null });
+          if (p) {
+            out.post = p._id;
+            let pid = p._id;
+            if (type === 'series') pid = await episodeId(c, p._id, season, episode).catch(() => null);
+            out.playerId = pid;
+            if (pid) {
+              const player = await api(c, `player?post_id=${pid}`).catch((e) => ({ error: String(e?.message || e) }));
+              out.player = Array.isArray(player) ? player.map((x) => ({ lang: x.lang, quality: x.quality, url: x.url })) : player;
+              out.codes = Array.isArray(player) ? latinoCodes(player) : [];
+            }
+            break;
+          }
+        }
+        if (out.post) break;
+      }
+    }
+  } catch (err) {
+    out.error = String(err?.message || err);
+  }
+  return out;
+}
+
 // ---------- /v1/status ----------
 export async function allcalidadStatus(c) {
   const on = Boolean(c.cfg.allcalidadEnabled);
