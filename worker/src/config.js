@@ -189,6 +189,13 @@ export function getConfig(env) {
     // CineCalidad (cinecalidad.js, 02-12): solo su Filemoon (latino + inglés 1080p), lo saca la app. "0" la apaga
     cinecalidadEnabled: on('cinecalidad', 'CINECALIDAD_ENABLED'),
     cinecalidadUrl: String(env.CINECALIDAD_URL || 'https://www.cinecalidad.my').replace(/\/$/, ''),
+    // AllCalidad (allcalidad.js, 12-12): sitio latino (tema gomovies) que RESPONDE a servidores; el Worker busca y saca
+    // el código de Vimeos por su API JSON, la app lo reproduce (como «LaMovie en línea»). Latino Full HD, películas,
+    // series y animes. Se apaga con «allcalidad» en FUENTES_APAGADAS
+    allcalidadEnabled: on('allcalidad', 'ALLCALIDAD_ENABLED'),
+    allcalidadUrl: String(env.ALLCALIDAD_URL || 'https://allcalidad.re').replace(/\/$/, ''),
+    // Aporta catálogo nuevo (cron): emparejar por nombre+año e IMDb. ALLCALIDAD_CATALOG = "0" la deja solo como video
+    allcalidadCatalog: env.ALLCALIDAD_CATALOG !== '0',
     gnulaUrl: String(env.GNULA_URL || 'https://ww3.gnulahd.nu').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.
     peerflixEnabled: on('peerflix', 'PEERFLIX_ENABLED'),

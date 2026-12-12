@@ -27,6 +27,7 @@ import { mifuenteCheck } from './mifuente.js';
 import { moviedaysCheck } from './moviedays.js';
 import { fuegocineCheck } from './fuegocine.js';
 import { vercineCheck } from './vercine.js';
+import { allcalidadCheck } from './allcalidad.js';
 import { animeav1Check } from './animeav1.js';
 import { latanimeCheck } from './latanime.js';
 import { animeneonCheck } from './animeneon.js';
@@ -313,10 +314,15 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   const md = off('moviedays') ? 0 : await moviedaysCheck(c, type, id).catch(() => null);
   if (md === 1) return why.push('moviedays: SÍ'), 1;
   if (md === null) why.push('moviedays: no se sabe');
+  // AllCalidad (12-12): si lo tiene en latino (su API responde al Worker). El video es Vimeos: no se prueba desde el
+  // Worker (como videoapi.la); si luego el play falla en todas las fuentes, /dead lo oculta (REGLA 2). Solo si nadie más
+  const ac = off('allcalidad') ? 0 : await allcalidadCheck(c, type, id).catch(() => null);
+  if (ac === 1) return why.push('allcalidad: SÍ'), 1;
+  if (ac === null) why.push('allcalidad: no se sabe');
   const nm = off('netmirror') ? 0 : await netmirrorCheck(c, type, id);
   if (nm === 1) return why.push('netmirror: SÍ'), 1;
   if (nm === null) why.push('netmirror: no se sabe');
-  return nm === null || md === null || checks.some((x) => x.value === null) ? null : 0;
+  return nm === null || md === null || ac === null || checks.some((x) => x.value === null) ? null : 0;
 }
 
 // Verifica hasta BATCH títulos en esta invocación y guarda el resultado

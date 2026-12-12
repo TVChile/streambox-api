@@ -31,6 +31,7 @@ import { latanimeStatus, latanimeStep, latanimeDue, latanimeProbe } from './lata
 import { animeneonStatus, animeneonStep, animeneonDue, animeneonProbe } from './animeneon.js';
 import { animeSitesStatus, animeSitesStep, animeSitesDue, animeSitesProbe } from './animesitios.js';
 import { vercineStatus } from './vercine.js';
+import { allcalidadStatus, allcalidadStep, allcalidadDue } from './allcalidad.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
 import { liveAdmin, liveImage, liveListText } from './livetv.js';
@@ -186,6 +187,11 @@ async function route(req, c) {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     return json(await fuegocineStep(c));
   }
+  // AllCalidad (allcalidad.js, 12-12): suma al catálogo los títulos latinos de su listado que falten; lo llama el cron
+  if (path === '/v1/internal/allcalidad') {
+    if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    return json(await allcalidadStep(c));
+  }
   // Catálogo de Netflix y Prime a D1 (netmirrorcat.js): suma por TMDB lo que falte; lo llama el cron
   if (path === '/v1/internal/netmirrorcat') {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
@@ -285,6 +291,7 @@ async function route(req, c) {
     if (c.cfg.latanimeEnabled) sources.push({ ...(await latanimeStatus(c)), savedLinks: 0 });
     if (c.cfg.animeneonEnabled) sources.push({ ...(await animeneonStatus(c)), savedLinks: 0 });
     if (c.cfg.vercineEnabled) sources.push({ ...vercineStatus(c), savedLinks: 0 });
+    if (c.cfg.allcalidadEnabled) sources.push({ ...(await allcalidadStatus(c)), savedLinks: 0 });
     sources.push(...(await animeSitesStatus(c)).filter((s) => s.available));
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
@@ -873,6 +880,13 @@ export default {
       const fc = await c.env.SELF.fetch('https://self/v1/internal/fuegocine', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
         .then((r) => r.json()).catch((err) => ({ error: err.message }));
       console.log('[fuegocine]', JSON.stringify(fc));
+    }
+    // AllCalidad (12-12): suma al catálogo los títulos latinos de su listado que falten (1 página de 16 por vuelta,
+    // emparejados por nombre+año e IMDb con TMDB; el video es Vimeos, se confía y /dead oculta si falla, REGLA 2)
+    if (c.env.SELF && env.INTERNAL_KEY && (await allcalidadDue(c).catch(() => false))) {
+      const ac = await c.env.SELF.fetch('https://self/v1/internal/allcalidad', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
+        .then((r) => r.json()).catch((err) => ({ error: err.message }));
+      console.log('[allcalidad]', JSON.stringify(ac));
     }
     // AnimeAV1 (02-12): suma al catálogo los animes de su índice que falten (de a 8 por vuelta; 1 lectura si no hay nada)
     if (c.env.SELF && env.INTERNAL_KEY && (await animeav1Due(c).catch(() => false))) {

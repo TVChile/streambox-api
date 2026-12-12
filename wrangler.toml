@@ -102,7 +102,8 @@ ENRICH_PER_RUN = "100"
 # CineCalidad, Peerflix) viven en config.js como valor por defecto; si una cambia de dominio, se cambia ahí (o se
 # agrega aquí su variable de siempre, p. ej. GNULA_URL = "…", que manda sobre lo de config.js).
 # Nombres: videoapi, netmirror, nasriplay, tonplayer, vidrift, gnula, lamovie, moviedays, mubiplex, fuegocine,
-# vercine, animeav1, cinecalidad, peerflix, skipme, nuve-catalogo (catálogo de Nuve+ en D1, nuvecat.js), nuve-device
+# vercine, allcalidad (allcalidad.js, 12-12: latino Full HD por Vimeos; ALLCALIDAD_CATALOG="0" la deja solo como video),
+# animeav1, cinecalidad, peerflix, skipme, nuve-catalogo (catálogo de Nuve+ en D1, nuvecat.js), nuve-device
 # (Nuve+ desde el equipo: NO apagarla, así se deshabilitaron las cuentas). La historia de cada fuente está en
 # CLAUDE.md / AGENTS.md. Una variable vieja (p. ej. NETMIRROR_ENABLED = "0") sigue funcionando y manda.
 #   - nasriplay: 21-11, nsrplay.space caída para todos (error 1016); el usuario pidió apagarla.
