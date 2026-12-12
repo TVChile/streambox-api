@@ -177,6 +177,27 @@ class PhoneDetailActivity : ComponentActivity() {
         buildSeasons()
         list.adapter = Adapter()
         if (!(detail.type == "series" && detail.seasons.isNotEmpty())) buildMore()
+        if (detail.pend && !retranslateAsked) { retranslateAsked = true; retranslate() }
+    }
+
+    // 12-12 (el usuario mandó la ficha de «WWE King and Queen of the Ring» con la sinopsis en inglés): la API la estaba
+    // traduciendo al latino de fondo (`pend`). A los 6 s se pide otra vez (1 pedido, solo en estas fichas) y se cambian
+    // solo los textos, sin rearmar la pantalla
+    private var retranslateAsked = false
+    private fun retranslate() = lifecycleScope.launch {
+        kotlinx.coroutines.delay(6_000)
+        val type = intent.getStringExtra("type") ?: return@launch
+        val id = intent.getStringExtra("id") ?: return@launch
+        if (isFinishing || isDestroyed) return@launch
+        val nd = Api.refreshPending(type, id) ?: return@launch
+        if (isFinishing || isDestroyed || (nd.overview == detail.overview && nd.title == detail.title && nd.seasons == detail.seasons)) return@launch
+        detail = nd
+        header.findViewById<TextView>(R.id.title).text = nd.title
+        header.findViewById<TextView>(R.id.overview).apply { text = nd.overview ?: ""; visibility = if (nd.overview.isNullOrEmpty()) View.GONE else View.VISIBLE }
+        val cur = season?.number // se queda en la temporada que estaba mirando
+        buildSeasons()
+        nd.seasons.firstOrNull { it.number == cur }?.let { pick(it) }
+        (list.adapter as? Adapter)?.refresh()
     }
 
     // "También te puede gustar" (películas): del inicio ya bajado, sin pedir nada

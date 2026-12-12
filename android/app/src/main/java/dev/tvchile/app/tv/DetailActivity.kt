@@ -260,6 +260,26 @@ class DetailActivity : FragmentActivity() {
         disneySizes()
         if (isSeries) buildSeasons()
         loadSimilar()
+        if (detail.pend && !retranslateAsked) { retranslateAsked = true; retranslate() }
+    }
+
+    // 12-12 (el usuario mandó una ficha con la sinopsis en inglés): la API la estaba traduciendo al latino de fondo
+    // (`pend`). A los 6 s se pide otra vez (1 pedido, solo en estas fichas) y se cambian el nombre y la sinopsis, sin
+    // rearmar la pantalla ni mover el foco (lo demás, como los capítulos, sale ya traducido al volver a mostrarse)
+    private var retranslateAsked = false
+    private fun retranslate() = lifecycleScope.launch {
+        kotlinx.coroutines.delay(6_000)
+        val type = intent.getStringExtra("type") ?: return@launch
+        val id = intent.getStringExtra("id") ?: return@launch
+        if (isFinishing || isDestroyed) return@launch
+        val nd = Api.refreshPending(type, id) ?: return@launch
+        if (isFinishing || isDestroyed || (nd.overview == detail.overview && nd.title == detail.title && nd.seasons == detail.seasons)) return@launch
+        detail = nd
+        findViewById<TextView>(R.id.title).text = nd.title
+        findViewById<TextView>(R.id.overview).apply {
+            visibility = if (nd.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
+            fitOverview(this, nd.overview ?: "")
+        }
     }
 
     // ---------- Botones de la portada ----------

@@ -396,7 +396,9 @@ async function route(req, c) {
     if (q.get('src') === 'tiempos') {
       const body = req.method === 'POST' ? await req.text().catch(() => '') : '';
       let report = null;
-      try { report = body ? JSON.parse(body.slice(0, 40000)) : null; } catch { report = null; }
+      // 12-12: hasta 80.000 letras (los reportes «reproducir» lentos traen ahora los tiempos de red: `red`); antes, un
+      // paquete de más de 40.000 se cortaba, no se podía leer y se perdía entero
+      try { report = body ? JSON.parse(body.slice(0, 80000)) : null; } catch { report = null; }
       const evs = Array.isArray(report?.events) ? report.events.slice(0, 60) : [];
       if (!evs.length) return json({ ok: true });
       const device = String(report.device || '').slice(0, 80);

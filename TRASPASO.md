@@ -1,5 +1,9 @@
 # Traspaso (19-10-2026)
 
+## Último (12-12): videos que tardan en partir y fichas en inglés (APK 1.9.430, versionCode 470; LG 1.11.13)
+
+Ver CLAUDE.md (punto «1.9.430»). Pendiente: 1) aprobar la LG 1.11.13 en /lg; 2) cuando el usuario vuelva a reproducir algo de videoapi.la/Vimeos (p. ej. «WWE King and Queen of the Ring»), leer en `/v1/diag?list=1` → `tiempos` el reporte `reproducir` y su `red` (si tardó más de 6 s): dice si el tiempo se va en conectar al servidor de Vimeos (Europa), en que responda o en bajar. Si el 1.er trozo sigue tardando ~12 s (≈ 1,7 Mb/s por UNA conexión), la siguiente idea es bajar solo ese 1.er trozo por 2 conexiones (hoy Vimeos va en modo tranquilo, de a una: ver 06-12).
+
 ## Último (11-12): canales de GTD — colchón de 45 s desde el final de la lista (APK 1.9.426, versionCode 466)
 
 Ver CLAUDE.md (punto «1.9.426»). Pendiente: leer en `/v1/diag?list=1` → `tiempos` los `vivo-trabado` de la TV box SDMC DECO ENTEL: `colchonMs` (¿se puso 45 s o la lista de GTD es más corta? `listaMs`), cuánto duran ahora los pegones y qué dicen `internet` / `redirectorGtd` durante un corte (si Pages también falla, es el internet de la casa o el router; si solo falla GTD, es el camino Entel → GTD: ahí solo queda probar el respaldo de Claro de TVN). La caja tiene poco espacio: las actualizaciones fallan con «not enough space» (hay que liberar espacio o instalar a mano).

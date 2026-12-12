@@ -305,6 +305,15 @@ Shaka solo. Sigue igual: respaldos al fallar, 20 s sin verse → respaldo o avis
   (`/v1/diag?list=1` → `tiempos`, `k: "reproducir"`, `ok: false`, `ui: "lg"`) con cada opción probada y su error
   (`fallas`). 1 petición por falla.
 
+## Listas comprimidas y fichas sin inglés (1.11.13, 12-12; como Android 1.9.430)
+
+El usuario: «se demora en abrir» (WWE King and Queen of the Ring, Vimeos, 57 s en Android). Las listas de Vimeos traen
+1.049 trozos: 384 KB sin comprimir y 4 KB comprimidas. El servicio (`handleV` en `service/service.js`) pedía todo sin
+comprimir: ahora una lista (dirección `.m3u8`, sin rango) se pide con `Accept-Encoding: gzip` y el reproductor de la TV
+recibe el texto normal (probado con un servidor local). Y la ficha que la API todavía está traduciendo (`pend`) no se
+guarda en la TV (`saveDetail`, 1 min en memoria) y, abierta, a los 6 s se pide otra vez y cambian el nombre y la
+sinopsis (`detail.js`). Consumo: menos datos al partir; 0–1 pedido más solo en fichas a medio traducir.
+
 ## Rescate rápido al partir (1.11.12, 12-12; como Android 1.9.428)
 
 El usuario: «Amenaza explosiva se demora harto… la idea que ninguno tarde tanto». En Android la app esperó 45 s a un

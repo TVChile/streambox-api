@@ -88,6 +88,8 @@ class PlayerActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     companion object {
         const val EXTRA_REQUEST = "request"
+        // 12-12: eventos de lucha libre y MMA (nunca están en CineCalidad; lo mismo que `SPORT_EVENT` de cinecalidad.js)
+        private val CC_NEVER = Regex("^(WWE|WWF|AEW|NXT|WCW|ECW|TNA|ROH|NJPW|UFC|Bellator|Impact Wrestling|Lucha Underground|AAA)\\b", RegexOption.IGNORE_CASE)
 
         // Dónde quedó al salir (JSON: pos y dur en segundos, path, season, episode): MainActivity se lo pasa a la
         // web (Continuar viendo). Se escribe en onPause, que ocurre ANTES de MainActivity.onResume (onStop, después)
@@ -400,6 +402,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
+        if (!req.optBoolean("live")) NetTrace.begin(tOpen) // 12-12: tiempos de red del arranque (reporte «reproducir»)
         NetMirror.init(this)
         SlowHosts.init(this) // 11-12: servidores que hace poco no arrancaron (quedan para después)
         Nuve.init(getSharedPreferences("nuvebad", MODE_PRIVATE)) // enlaces de Nuve+ que este equipo no puede mostrar
@@ -587,7 +590,9 @@ class PlayerActivity : ComponentActivity() {
             // preparado se inyecta en ella (runRaceInner): gana al instante solo si CineCalidad no tiene la película
             val ccMayOutrank = ready != null && !req.has("season") && SourceMemory.pinned(this, showKey()) == null &&
                 ready.sourceId != "mifuente" && ready.sourceId != "netmirror" && ready.sourceId != "cinecalidad" &&
-                "cinecalidad" !in SourceMemory.skipped(this, itemKey()) // CineCalidad ya dijo «no la tengo»: se usa lo preparado directo
+                "cinecalidad" !in SourceMemory.skipped(this, itemKey()) && // CineCalidad ya dijo «no la tengo»: se usa lo preparado directo
+                // 12-12: un evento de lucha libre o MMA nunca está en CineCalidad (la API ya no la ofrece): lo preparado, directo
+                !CC_NEVER.containsMatchIn(req.optString("name").ifEmpty { req.optString("title") })
             if (ready != null && !ccMayOutrank) {
                 fromPrep = true
                 pendingSource = ready.source
@@ -2692,6 +2697,9 @@ class PlayerActivity : ComponentActivity() {
         tipo?.let { ev.put("tipo", it) }
         lk?.url?.let { u -> runCatching { android.net.Uri.parse(u).host }.getOrNull()?.let { ev.put("host", it) } }
         why?.let { ev.put("motivo", it) }
+        // 12-12: cada pedido por internet mientras partía (conexión, cifrado, respuesta, bajada; NetTrace). Solo si tardó
+        // más de 6 s o falló (lo que hay que entender; así el reporte no crece en los arranques normales)
+        NetTrace.end().takeIf { it.isNotEmpty() && (!ok || TimingReport.since(tOpen) > 6_000) }?.let { ev.put("red", org.json.JSONArray(it)) }
         TimingReport.add(this, "reproducir", ev)
     }
 
@@ -2699,6 +2707,7 @@ class PlayerActivity : ComponentActivity() {
         nuveSaidNo = false
         rescues = 0
         tOpen = SystemClock.elapsedRealtime(); tVia = "api"; tApiMs = 0; tRaceMs = 0; tLinkMs = -1; tLinks = 0; tDone = false
+        if (!req.optBoolean("live")) NetTrace.begin(tOpen)
         tChunkAt = -1; tChunkKb = 0; tChunkMs = 0; tReadyAt = -1
         tListAt = -1; tListMs = 0; tDecAt = -1; tDecMs = 0; tDiskKb = -1; VideoStart.diskRead.set(0)
     }

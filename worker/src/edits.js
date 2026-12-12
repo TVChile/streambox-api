@@ -118,7 +118,9 @@ export async function editOf(c, type, id) {
 export async function withEdit(c, d) {
   if (!d) return d;
   // 05-12: lo pendiente de traducir (translate.js) no viaja a la app (son los textos de origen)
-  if (d.trPending || d.trTitle) { d = { ...d }; delete d.trPending; delete d.trTitle; }
+  // 12-12: si quedó algo por traducir, la app lo sabe (`pend`): no la guarda como lista y la vuelve a pedir en unos
+  // segundos (la traducción se hace de fondo y tarda poco)
+  if (d.trPending || d.trTitle) { const pend = Boolean(d.trPending?.length); d = { ...d }; delete d.trPending; delete d.trTitle; if (pend) d.pend = true; }
   // 07-12: logo de TMDB guardado como SVG → el mismo como PNG (también en las fichas por adelantado, /v1/details)
   if (d.logo && tmdbPng(d.logo) !== d.logo) d = { ...d, logo: tmdbPng(d.logo) };
   // 09-12: fondo, logo y descripción de Disney+ si el título está ahí (disney.js); lo cambiado a mano manda igual

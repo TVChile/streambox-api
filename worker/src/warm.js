@@ -9,7 +9,7 @@ import { chileDay, DAILY_KEY } from './daily.js';
 // Consumo por vuelta del cron (cada 5 min): hasta LOOK lecturas de kv por clave para ver qué falta + hasta PER_RUN
 // llamadas a sí mismo (cada una: ~5–30 subpeticiones a Cinemeta/TMDB y 2–4 escrituras, UNA vez por título) + 1
 // escritura del estado. Con todo armado: solo las lecturas de LOOK títulos por vuelta.
-import { getDetails } from './catalog.js';
+import { fichaNeedsWork, getDetails } from './catalog.js';
 import { relatedFor } from './related.js';
 
 const PER_RUN = 4;
@@ -26,8 +26,14 @@ export async function warmOne(c, type, id) {
 async function missing(c, type, id) {
   const [meta, rel] = await Promise.all([c.cache.get(`meta:es5:${type}:${id}`).catch(() => null), c.cache.get(`related3:${type}:${id}`).catch(() => null)]);
   // Sugerencias guardadas antes del 22-11 (solo la lista, sin las candidatas de TMDB): también se rearman
-  return !meta || !rel || Array.isArray(rel.value);
+  if (!meta || !rel || Array.isArray(rel.value)) return 'falta';
+  // 12-12: la ficha con algo sin traducir o de una versión vieja: al pedirla, getDetails la traduce / rearma de fondo,
+  // así nadie la ve en inglés (antes se arreglaba recién cuando la abría alguien). Una vez por vuelta del catálogo
+  return fichaNeedsWork(type, id, meta.value) ? 'arreglar' : null;
 }
+// 12-12: como mucho 2 «arreglar» por vuelta: nunca le quitan el turno a las fichas que faltan armar (las demás, en la
+// vuelta siguiente del catálogo; las de las filas del inicio, a las 6 h)
+const FIX_PER_RUN = 2;
 
 export async function warmStep(c, state, perRun = PER_RUN) {
   const self = c.env.SELF;
@@ -60,10 +66,11 @@ export async function warmStep(c, state, perRun = PER_RUN) {
     if (!results.length) st.cursor = ''; // vuelta completa: empieza de nuevo (las nuevas del catálogo entran ahí)
   }
   const todo = [];
-  let i = 0;
+  let i = 0, fixes = 0;
   for (; i < look.length && todo.length < perRun; i++) {
     const [type, id] = look[i].k.split(':');
-    if (await missing(c, type, id)) todo.push({ type, id });
+    const why = await missing(c, type, id);
+    if (why === 'falta' || (why === 'arreglar' && fixes++ < FIX_PER_RUN)) todo.push({ type, id });
   }
   // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): lo que no alcanzó a revisarse en esta vuelta
   // (había más de perRun sin armar) ya NO se salta: vuelve a la fila o el recorrido sigue desde ahí. Antes se perdía y

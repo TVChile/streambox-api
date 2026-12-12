@@ -102,6 +102,9 @@ object Api {
         // 1.9.269: sugerencias de verdad de la API (saga, recomendadas y parecidas de TMDB que se pueden ver)
         val related: List<Item> = emptyList(),
         val hasRelated: Boolean = false, // la ficha ya trae `related` (las guardadas antes de la 1.9.270, no)
+        // 12-12: la API todavía la está traduciendo al latino (algo salió en inglés): no se guarda en el equipo y la
+        // ficha abierta la vuelve a pedir una vez a los pocos segundos (refreshPending). No se guarda en BinCache
+        val pend: Boolean = false,
     )
 
     // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
@@ -441,7 +444,16 @@ object Api {
 
     /** La ficha si ya está en memoria (no pide nada). */
     fun detailsCached(type: String, id: String): Details? = synchronized(detailsMem) {
-        detailsMem["$type:$id"]?.takeIf { System.currentTimeMillis() - it.first < DETAILS_KEEP_MS && it.second.hasRelated }?.second
+        detailsMem["$type:$id"]?.takeIf { System.currentTimeMillis() - it.first < (if (it.second.pend) PEND_KEEP_MS else DETAILS_KEEP_MS) && it.second.hasRelated }?.second
+    }
+    // 12-12: una ficha a medio traducir vale poco en memoria (en ~1 min la API ya la tiene en latino)
+    private const val PEND_KEEP_MS = 60_000L
+
+    /** 12-12: la ficha abierta salió a medio traducir: se pide otra vez (sin lo guardado). La nueva, o null si falla. */
+    suspend fun refreshPending(type: String, id: String): Details? = withContext(Dispatchers.IO) {
+        synchronized(detailsMem) { detailsMem.remove("$type:$id") }
+        detailsEtag.remove("$type:$id")
+        runCatching { fetchShared(type, id) }.getOrNull()
     }
 
     // 1.9.246 (pedido del usuario: «que abra rápido las fichas, optimiza al máximo»): cada ficha bajada queda también en
@@ -564,7 +576,7 @@ object Api {
                         if (!d.hasRelated) continue
                         synchronized(detailsMem) { if (detailsMem[k] == null) detailsMem[k] = System.currentTimeMillis() to d }
                         mine.remove(k)?.let { c -> detailsInflight.remove(k, c); c.complete(d) }
-                        writeDisk(t, id, d, null)
+                        if (!d.pend) writeDisk(t, id, d, null) // 12-12: a medio traducir, no se guarda en el equipo
                     }
                 }.onFailure { prefetched.removeAll(todo.toSet()) } // sin red: se vuelve a intentar la próxima vez
                 todo.forEach(::release)
@@ -652,6 +664,9 @@ object Api {
         }
         val d = parseDetails(JSONObject(r.text), type)
         synchronized(detailsMem) { detailsMem[key] = System.currentTimeMillis() to d }
+        // 12-12: a medio traducir (pend): ni al equipo ni con huella (la próxima vez se pide entera, ya en latino), y se
+        // borra la copia vieja del equipo (si no, al volver a abrirla saldría esa)
+        if (d.pend) { detailsEtag.remove(key); runCatching { detailsFile(type, id)?.delete() }; return d }
         if (r.etag != null) detailsEtag[key] = r.etag else detailsEtag.remove(key)
         writeDisk(type, id, d, r.etag)
         return d
@@ -684,7 +699,7 @@ object Api {
             text(o, "age"), list("studio"), list("countries"), text(o, "language"), text(o, "originalTitle"),
             text(o, "released"), list("creators"), text(o, "status"), o.optInt("episodes").takeIf { it > 0 },
             list("backdrops"), text(o, "backPick"), o.optBoolean("edited"), o.optBoolean("logoDark"),
-            items(o.optJSONArray("related")), o.has("related"),
+            items(o.optJSONArray("related")), o.has("related"), o.optBoolean("pend"),
         )
     }
 

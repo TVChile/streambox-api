@@ -96,4 +96,23 @@ class FichaRapidaTest {
         assertEquals(1, api.pedidos["/v1/details"]?.get())
         assertEquals(0, api.pedidos.filterKeys { it.contains("pp0096657") }.values.sumOf { it.get() })
     }
+
+    // 12-12 (el usuario: ficha de «WWE King and Queen of the Ring» con la sinopsis en inglés): una ficha que la API todavía
+    // está traduciendo (`pend`) no se guarda en el equipo (la próxima vez se pide entera, ya en latino), y al volver a
+    // pedirla (refreshPending) llega la traducida y esa sí queda guardada
+    @Test fun fichaATraducirNoSeGuarda() {
+        val api = ApiDeMentira(true).also { it.start(); it.pendientes = setOf("tt0903747") }
+        val d = runBlocking { Api.ensureConfig(ctx); Api.details("series", "pp0903747") }
+        assertEquals(true, d.pend)
+        assertEquals("A story that grips you from the first minute.", d.overview)
+        val file = java.io.File(ctx.filesDir, "fichas").listFiles()?.firstOrNull { it.name.contains("pp0903747") }
+        assertNull("se guardó en el equipo una ficha a medio traducir", file)
+        api.pendientes = emptySet()
+        val nd = runBlocking { Api.refreshPending("series", "pp0903747") }
+        api.stop()
+        assertEquals(false, nd?.pend)
+        assertEquals(false, nd?.overview?.startsWith("A story"))
+        org.junit.Assert.assertNotNull("la traducida no quedó en el equipo", java.io.File(ctx.filesDir, "fichas").listFiles()?.firstOrNull { it.name.contains("pp0903747") })
+        assertEquals(nd?.overview, Api.detailsCached("series", "pp0903747")?.overview)
+    }
 }

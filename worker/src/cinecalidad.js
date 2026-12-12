@@ -19,10 +19,16 @@ const SRC = { id: CINECALIDAD_ID, available: true, limit() {}, recovered() {} };
 
 // ---------- Play (streams.js) ----------
 // Solo películas y solo para la app que sabe sacarlo (cc=1). TMDB casi siempre de la caché
+const SPORT_EVENT = /^(WWE|WWF|AEW|NXT|WCW|ECW|TNA|ROH|NJPW|UFC|Bellator|Impact Wrestling|Lucha Underground|AAA)\b/i;
+
 export async function cinecalidadCandidate(c, type, id, { priority }) {
   if (!c.cfg.cinecalidadEnabled || type !== 'movie') return [];
   const t = await tmdbInfo(c, type, id).catch(() => null);
   if (!t?.name) return [];
+  // 12-12 (el usuario: «se demora en abrir» con «WWE King and Queen of the Ring»): CineCalidad es un sitio de películas y
+  // nunca tiene eventos de lucha libre ni de MMA, pero la carrera de la app la esperaba igual (buscar en su sitio: 1–4 s)
+  // antes de dejar pasar a videoapi.la. Esos eventos ya no la ofrecen (0 subpeticiones)
+  if (SPORT_EVENT.test(t.name) || SPORT_EVENT.test(t.original || '')) return [];
   const base = c.cfg.cinecalidadUrl;
   return [{
     stream: { url: `${base}/`, name: 'CineCalidad (Filemoon, en el dispositivo)' },

@@ -843,6 +843,16 @@ export async function saveBackPick(c, type, id, u, force = false) {
 }
 
 const FICHA_KEEP = 10 * 365 * 24 * 3600 * 1000;
+// 12-12 (el usuario mandó la ficha de «WWE King and Queen of the Ring» con la sinopsis en inglés): una ficha guardada
+// con algo sin traducir (trPending) o de una versión vieja (sin latino real) se arreglaba recién cuando alguien la abría
+// (y esa persona la veía en inglés). El cron (warm.js) la pasa por aquí antes: la misma regla que usa getDetails
+export function fichaNeedsWork(type, id, d) {
+  if (!d) return true;
+  if (d.trPending?.length && d.lang === LANG_V && d.real === REAL_V) return true;
+  const ep = d.seasons?.[0]?.episodes?.[0];
+  return Boolean((type === 'series' && ep && !('rating' in ep)) || (!isVideoapiId(id) && d.lang !== LANG_V) ||
+    (d.real !== REAL_V && (d.trPending?.length || d.lang === 4)));
+}
 export function getDetails(c, type, id) {
   // 01-12: cada ficha armada deja su portada en español también en las filas (spanishRowPoster, de fondo)
   const build = isVideoapiId(id) ? () => videoapiDetails(c, type, id) : () => buildDetails(c, type, id).then((d) => {

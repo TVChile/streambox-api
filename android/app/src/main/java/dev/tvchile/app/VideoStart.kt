@@ -152,6 +152,14 @@ object VideoStart {
     // 1.9.287: las partes de cada trozo (las baja ParallelHttpDataSource, con pedido de respaldo si una se cuelga)
     private val kickParts = java.util.concurrent.Executors.newFixedThreadPool(6) { r -> Thread(r, "arranque-parte").apply { isDaemon = true } }
 
+    // 12-12 (el usuario: «se demora en abrir» con «WWE King and Queen of the Ring», 57 s hasta la imagen): las listas m3u8
+    // se pedían SIN comprimir aquí (arranque en paralelo y comienzo guardado: «Accept-Encoding: identity»), aunque el
+    // reproductor sí las pide comprimidas (FLAG_ALLOW_GZIP) y las espera de aquí. Las de Vimeos traen 1.049 trozos con
+    // direcciones de ~360 letras: 384 KB cada una (video, audio latino y audio original: ~1,1 MB) contra 4 KB comprimidas
+    // (medido el 12-12 desde la sesión). Por un camino lento a su servidor (Europa) eso tapaba el arranque. Ahora toda
+    // lista que se baja aquí va comprimida (OkHttp la descomprime solo; al disco va el texto normal)
+    internal fun listSpec(uri: String): DataSpec = DataSpec.Builder().setUri(Uri.parse(uri)).setFlags(DataSpec.FLAG_ALLOW_GZIP).build()
+
     fun kickstart(ctx: Context, url: String, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int) {
         if (!url.startsWith("http")) return
         val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
@@ -162,18 +170,19 @@ object VideoStart {
         val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(
             androidx.media3.datasource.DataSource.Factory { ParallelHttpDataSource(ua, headers, kickParts, HlsPrefetcher().apply { skip = { true } }, http.createDataSource()) })
         // Registra el pedido ANTES de lanzarlo (así el reproductor sabe que viene) y lo baja en otro hilo
-        fun fetch(uri: String): java.util.concurrent.Future<*>? {
+        // 12-12: las LISTAS van comprimidas (gzip), como las pide el reproductor (listSpec)
+        fun fetch(uri: String, list: Boolean = false): java.util.concurrent.Future<*>? {
             if (fullyCached(ctx, uri) || kick.containsKey(uri)) return null
             val latch = java.util.concurrent.CountDownLatch(1)
             if (kick.putIfAbsent(uri, latch) != null) return null
             return runCatching { kickPool.submit {
-                try { CacheWriter(ds.createDataSource(), DataSpec(Uri.parse(uri)), null, null).cache() }
+                try { CacheWriter(ds.createDataSource(), if (list) listSpec(uri) else DataSpec(Uri.parse(uri)), null, null).cache() }
                 catch (e: Exception) { Log.w(TAG, "arranque: ${e.message}") }
                 finally { kick.remove(uri, latch); latch.countDown() }
             } }.onFailure { kick.remove(uri, latch); latch.countDown() }.getOrNull()
         }
         fun read(uri: String): String? = runCatching {
-            DataSourceInputStream(ds.createDataSource(), DataSpec(Uri.parse(uri))).use { it.readBytes() }.toString(Charsets.UTF_8)
+            DataSourceInputStream(ds.createDataSource(), listSpec(uri)).use { it.readBytes() }.toString(Charsets.UTF_8)
         }.getOrNull()
         fun join(vararg fs: java.util.concurrent.Future<*>?) = fs.forEach { f -> runCatching { f?.get(KICK_WAIT_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } }
         // El primer trozo desde startSec (y la clave / el trozo de inicio que use)
@@ -201,7 +210,7 @@ object VideoStart {
         kickPool.execute {
             runCatching {
                 // 1) La principal (si la carrera ya la leyó, de memoria: MasterMemo / la del comienzo guardado)
-                val master = lists[url]?.get(url) ?: MasterMemo.peek(url) ?: run { join(fetch(url)); read(url) } ?: return@runCatching
+                val master = lists[url]?.get(url) ?: MasterMemo.peek(url) ?: run { join(fetch(url, list = true)); read(url) } ?: return@runCatching
                 if (!master.contains("#EXT-X-STREAM-INF")) {
                     firstOf(url, master).map { fetch(it) }.let { join(*it.toTypedArray()) }
                     return@runCatching
@@ -210,7 +219,7 @@ object VideoStart {
                 val pl = MasterTrim.plan(master, url, latino, maxq)
                 val vUri = pl.variant ?: return@runCatching
                 // 2) Las listas del video y de los audios, juntas
-                join(fetch(vUri), *pl.audios.map { fetch(it) }.toTypedArray())
+                join(fetch(vUri, list = true), *pl.audios.map { fetch(it, list = true) }.toTypedArray())
                 val vText = read(vUri)
                 // 3) Clave y comienzo del video y de los audios, juntos
                 val firsts = (vText?.let { firstOf(vUri, it) }.orEmpty()) + pl.audios.flatMap { a -> read(a)?.let { firstOf(a, it) }.orEmpty() }
@@ -231,7 +240,8 @@ object VideoStart {
         fun write(uri: String, pos: Long = 0, len: Long = androidx.media3.common.C.LENGTH_UNSET.toLong(), list: Boolean = false): Long {
             if (budget <= 0 || myGen != precacheGen.get()) return 0
             var got = 0L
-            val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len).build(), null) { _, cached, _ -> got = cached }
+            val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len)
+                .setFlags(if (list) DataSpec.FLAG_ALLOW_GZIP else 0).build(), null) { _, cached, _ -> got = cached }
             activeWriter = w; activeUri = uri; activeIsList = list
             try { w.cache() } catch (e: java.io.InterruptedIOException) { budget = 0; return got } finally {
                 if (activeWriter === w) { activeWriter = null; activeUri = null; activeIsList = false }
@@ -243,7 +253,7 @@ object VideoStart {
         }
         fun text(uri: String): String {
             write(uri, list = true)
-            return DataSourceInputStream(ds.createDataSource(), DataSpec(Uri.parse(uri))).use { it.readBytes() }.toString(Charsets.UTF_8)
+            return DataSourceInputStream(ds.createDataSource(), listSpec(uri)).use { it.readBytes() }.toString(Charsets.UTF_8)
         }
         try {
             if (!hls) {

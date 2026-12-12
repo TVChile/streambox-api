@@ -148,6 +148,8 @@ object Net {
             // 1.9.406: la raíz nueva de Sectigo que Android 13 y las TV box no traen (GTD: ver ExtraTrust). Solo entra si
             // Android rechaza el certificado; si algo falla al armarla, queda la conexión segura de siempre
             .apply { ExtraTrust.socketFactory()?.let { (f, tm) -> sslSocketFactory(f, tm) } }
+            // 12-12: en qué se va el tiempo de cada pedido mientras parte un video (solo mide; reporte «reproducir»)
+            .eventListenerFactory(NetTrace.factory)
             .build()
     }
 
@@ -160,7 +162,7 @@ object Net {
     // ahora en HTTP/1.1 con su propio guardado de conexiones: cada pedido usa su conexión y una que se traba se cierra
     // al agotarse el tiempo (no se vuelve a usar). Mismo DNS e interceptores; ~1 apertura segura más por pedido paralelo.
     val liveClient: OkHttpClient by lazy {
-        client.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+        client.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).eventListener(okhttp3.EventListener.NONE)
             .connectionPool(okhttp3.ConnectionPool(12, 2, TimeUnit.MINUTES))
             // 11-12: colchón de GTD medido desde el final de la lista (LiveCushion) y, si un servidor de video de GTD no
             // contesta, el mismo pedido va a otro servidor hermano (LiveEdges)

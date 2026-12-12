@@ -130,6 +130,8 @@ var Cat = (function () {
   function k(type, id) { return type + ':' + id; }
   function detailsCached(type, id) {
     var m = details[k(type, id)];
+    // 12-12 (como Android 1.9.430): una ficha a medio traducir (pend) vale solo 1 min en memoria
+    if (m && m.d.pend && Date.now() - m.at > 60000) { delete details[k(type, id)]; m = null; }
     if (m) return m.d;
     try {
       var t = localStorage.getItem('f:' + k(type, id));
@@ -140,6 +142,8 @@ var Cat = (function () {
   function saveDetail(type, id, d) {
     var key = k(type, id), now = Date.now();
     details[key] = { d: d, at: now };
+    // 12-12: a medio traducir (la API la traduce al latino de fondo): no se guarda en la TV y se borra la copia vieja
+    if (d.pend) { try { localStorage.removeItem('f:' + key); } catch (e) {} return; }
     try {
       var idx = JSON.parse(localStorage.getItem('f_idx') || '[]').filter(function (x) { return x !== key; });
       idx.unshift(key);
@@ -163,10 +167,13 @@ var Cat = (function () {
       seasons: seasons, directors: o.directors || [], age: o.age || null, studio: o.studio || [], countries: o.countries || [],
       language: o.language || null, originalTitle: o.originalTitle || null, released: o.released || null,
       creators: o.creators || [], status: o.status || null, episodes: o.episodes || null, backPick: o.backPick || null,
-      related: items(o.related && o.related.items ? o.related.items : o.related)
+      related: items(o.related && o.related.items ? o.related.items : o.related),
+      pend: !!o.pend // 12-12: la API todavía la está traduciendo (algo salió en inglés)
     };
   }
   var inflight = {};
+  // 12-12: la ficha abierta salió a medio traducir: se pide de nuevo (sin lo guardado)
+  function refreshPending(type, id) { delete details[k(type, id)]; return fetchDetail(type, id); }
   function fetchDetail(type, id) {
     var key = k(type, id);
     if (inflight[key]) return inflight[key];
@@ -331,7 +338,7 @@ var Cat = (function () {
   return {
     isImdb: isImdb, backdropOf: backdropOf, logoOf: logoOf, sized: sized, posterOf: posterOf, norm: norm, kind: kind, runtime: runtime,
     remaining: remaining, esc: esc, imdbHtml: imdbHtml, items: items, homeCached: homeCached, homeFresh: homeFresh, home: home, isMine: isMine,
-    detailsCached: detailsCached, getDetail: getDetail, fetchDetail: fetchDetail, prefetch: prefetch, backOf: backOf, card: card,
+    detailsCached: detailsCached, getDetail: getDetail, fetchDetail: fetchDetail, refreshPending: refreshPending, prefetch: prefetch, backOf: backOf, card: card,
     cwLoad: cwLoad, cwOf: cwOf, cwCards: cwCards, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
     metaHtml: metaHtml, tagsText: tagsText, badgesHtml: badgesHtml, factsHtml: factsHtml, ageText: ageText, date: date,
     cutSentence: cutSentence, shorten: shorten, visibleEnd: visibleEnd, getJson: getJson

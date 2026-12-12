@@ -89,6 +89,20 @@ var Detail = (function () {
     fillTab(tab);
     showPage2();
     paint();
+    // 12-12 (como Android 1.9.430): la API la estaba traduciendo al latino (algo salió en inglés): a los 6 s se pide de
+    // nuevo (1 pedido, solo en estas fichas) y se cambian el nombre y la sinopsis, sin rearmar la pantalla
+    if (d.pend) {
+      var my = token, was = d;
+      setTimeout(function () {
+        if (my !== token || d !== was) return;
+        Cat.refreshPending(was.type, was.id).then(function (nd) {
+          if (my !== token || d !== was || (nd.overview === was.overview && nd.title === was.title)) return;
+          d = nd;
+          $('dTitle').textContent = nd.title;
+          fitOverview(nd.overview || '');
+        }, function () {});
+      }, 6000);
+    }
   }
 
   function isSeries() { return d.type === 'series' && d.seasons.length > 0; }

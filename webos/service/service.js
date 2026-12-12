@@ -538,10 +538,14 @@ function handleV(req, res, p) {
   if (m && now() - m.at < MASTER_MS && !al) { delete masters[u]; return sendList(res, m.text, m.final, hq, c, u, h, ra); }
   // «bytes=0-» es el archivo entero (así lo pide el reproductor de la TV): se pide sin rango y se puede guardar
   var range = req.headers.range && !/^bytes=0-$/.test(req.headers.range) ? req.headers.range : null;
-  var preq = request(u, { headers: h, range: range, gzip: false }, function (err, up, final) {
+  // 12-12 (como Android 1.9.430): las LISTAS se piden comprimidas. Las de Vimeos traen 1.049 trozos con direcciones
+  // largas: 384 KB cada una sin comprimir y 4 KB comprimidas (por un camino lento a su servidor tapaban el arranque)
+  var asList = !range && /\.m3u8?(\?|$)/i.test(urlm.parse(u).pathname || '');
+  var preq = request(u, { headers: h, range: range, gzip: asList }, function (err, up, final) {
     if (err) { if (!res.headersSent) { res.writeHead(502, cors(res)); } return res.end(); }
     var ct = String(up.headers['content-type'] || '');
-    var isList = /mpegurl/i.test(ct) || /\.m3u8?(\?|$)/i.test(urlm.parse(final).pathname || '');
+    var isList = /mpegurl/i.test(ct) || /\.m3u8?(\?|$)/i.test(urlm.parse(final).pathname || '') ||
+      (asList && /gzip|deflate/i.test(String(up.headers['content-encoding'] || ''))); // se pidió como lista y vino comprimida
     var first = null, fullBody = !range && up.statusCode === 200 && (c || ra) && !isList;
     if (isList) {
       readAll(up, function (e, b) {

@@ -13,6 +13,8 @@ class ApiDeMentira(private val sinRed: Boolean) {
     /** Cuántas veces se pidió cada dirección (para comprobar que no se pide de más) y cuánto tarda en responder */
     val pedidos = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
     @Volatile var demoraMs = 0L
+    /** 12-12: fichas que la API todavía está traduciendo (salen con «pend» y la sinopsis en inglés) */
+    @Volatile var pendientes: Set<String> = emptySet()
 
     private fun res(name: String): String? = javaClass.getResourceAsStream("/capturas/$name")?.bufferedReader()?.use { it.readText() }
     private fun out(s: String) = if (sinRed) s.replace("https://", "http://127.0.0.1:9/").replace("http://image.", "http://127.0.0.1:9/image.").replace("\"tt", "\"pp") else s
@@ -61,9 +63,11 @@ class ApiDeMentira(private val sinRed: Boolean) {
                                     }
                                 }
                             }
-                            val bytes = out(body ?: "{}").toByteArray()
+                            val id0 = path.substringAfterLast('/').replace(Regex("^pp"), "tt")
+                            val body2 = if (body != null && id0 in pendientes) JSONObject(body).put("pend", true).put("overview", "A story that grips you from the first minute.").toString() else body
+                            val bytes = out(body2 ?: "{}").toByteArray()
                             k.getOutputStream().apply {
-                                write("HTTP/1.1 ${if (body == null) 404 else 200} OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
+                                write("HTTP/1.1 ${if (body2 == null) 404 else 200} OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray())
                                 write(bytes); flush()
                             }
                         }

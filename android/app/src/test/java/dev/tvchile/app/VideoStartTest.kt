@@ -232,4 +232,67 @@ mid.m3u8
         // un trozo de video no es lista: no se avisa
         assertEquals(1, got.size)
     }
+
+    // 12-12 (el usuario: «se demora en abrir»; «WWE King and Queen of the Ring», Vimeos, 57 s hasta la imagen): las listas
+    // de Vimeos traen 1.049 trozos con direcciones largas (~384 KB cada una; comprimidas, 4 KB). El arranque en paralelo y
+    // el comienzo guardado las pedían SIN comprimir. Ahora van comprimidas y quedan bien (texto normal) en el disco; los
+    // trozos de video siguen sin comprimir (el largo debe calzar)
+    @Test fun listasComprimidas() {
+        VideoStart.testUnmetered = true
+        val enc = Collections.synchronizedMap(mutableMapOf<String, String>())
+        val sentBytes = Collections.synchronizedMap(mutableMapOf<String, Int>())
+        val long = "&pg=" + "0123456789abcdef".repeat(20)
+        val master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1616069,RESOLUTION=852x480,CODECS=\"avc1.64001f,mp4a.40.2\"\nv.m3u8?x=1\n"
+        val media = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-PLAYLIST-TYPE:VOD\n" +
+            (1..1049).joinToString("") { "#EXTINF:10.000,\nseg-$it-v1-a2.ts?n=$it$long\n" } + "#EXT-X-ENDLIST\n"
+        val srv = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (true) {
+                val sock = runCatching { srv.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    sock.use { so ->
+                        val rd = so.getInputStream().bufferedReader()
+                        val path = (rd.readLine() ?: return@use).split(" ")[1].trimStart('/').substringBefore('?')
+                        var ae = ""
+                        while (true) { val h = rd.readLine() ?: ""; if (h.isEmpty()) break; if (h.startsWith("Accept-Encoding:", true)) ae = h.substringAfter(':').trim() }
+                        enc[path] = ae
+                        val plain = when {
+                            path.startsWith("master") -> master.toByteArray()
+                            path.endsWith(".m3u8") -> media.toByteArray()
+                            else -> seg(path)
+                        }
+                        val gz = path.endsWith(".m3u8") && ae.contains("gzip")
+                        val body = if (gz) java.io.ByteArrayOutputStream().also { o -> java.util.zip.GZIPOutputStream(o).use { it.write(plain) } }.toByteArray() else plain
+                        sentBytes[path] = body.size
+                        so.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\n" + (if (gz) "Content-Encoding: gzip\r\n" else "") + "Connection: close\r\n\r\n").toByteArray() + body)
+                    }
+                }
+            }
+        }
+        val base = "http://127.0.0.1:${srv.localPort}/"
+        val dead = DataSource.Factory { object : DataSource {
+            override fun open(dataSpec: DataSpec): Long = throw IOException("sin red")
+            override fun read(buffer: ByteArray, offset: Int, length: Int) = throw IOException("sin red")
+            override fun getUri(): Uri? = null
+            override fun close() {}
+            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {}
+        } }
+        fun fromDisk(u: String) = DataSourceInputStream(VideoStart.wrap(ctx, dead).createDataSource(), VideoStart.listSpec(u)).use { it.readBytes() }.toString(Charsets.UTF_8)
+        // 1) Arranque en paralelo
+        VideoStart.kickstart(ctx, base + "master.m3u8", emptyMap(), "ua", 0.0, null, 1080)
+        val until = System.currentTimeMillis() + 6000
+        while (!VideoStart.fullyCached(ctx, base + "v.m3u8?x=1") && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue("no quedó la lista del video: $enc", VideoStart.fullyCached(ctx, base + "v.m3u8?x=1"))
+        assertTrue("la principal sin comprimir: ${enc["master.m3u8"]}", enc["master.m3u8"].orEmpty().contains("gzip"))
+        assertTrue("la del video sin comprimir: ${enc["v.m3u8"]}", enc["v.m3u8"].orEmpty().contains("gzip"))
+        assertTrue("bajó ${sentBytes["v.m3u8"]} bytes (sin comprimir: ${media.length})", (sentBytes["v.m3u8"] ?: Int.MAX_VALUE) < 40_000)
+        assertEquals("en el disco no quedó el texto de la lista", media, fromDisk(base + "v.m3u8?x=1"))
+        // 2) Comienzo guardado (al abrir la ficha): las listas comprimidas y los trozos sin comprimir
+        enc.clear()
+        VideoStart.precache(ctx, base + "master2.m3u8", true, emptyMap(), "ua", 0.0, null, 1080)
+        assertTrue("principal: ${enc["master2.m3u8"]}", enc["master2.m3u8"].orEmpty().contains("gzip"))
+        assertEquals("trozo: $enc", "identity", enc["seg-1-v1-a2.ts"])
+        assertEquals(master, fromDisk(base + "master2.m3u8"))
+        srv.close()
+    }
 }
