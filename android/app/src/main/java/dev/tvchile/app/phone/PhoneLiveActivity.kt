@@ -525,16 +525,38 @@ class PhoneLiveActivity : ComponentActivity() {
     private enum class Lock { NONE, LANDSCAPE, PORTRAIT }
     private var lock = Lock.NONE
     private fun isPhone() = resources.configuration.smallestScreenWidthDp < 600
+    // 12-12 (el usuario: «a veces cuando aprieto el botón de ampliar, se gira horizontalmente y luego vuelve a vertical»):
+    // antes, a la PRIMERA lectura del sensor con el celular de lado se le devolvía el giro a Android (UNSPECIFIED). Si
+    // el celular tiene la rotación automática apagada, Android lo ponía vertical al tiro (y la app salía de pantalla
+    // completa); y con la rotación encendida, Android todavía no se convencía del giro (espera que se estabilice) y
+    // también volvía un momento a vertical. Ahora el giro se le devuelve solo si el celular quedó así 0,7 s seguidos
+    // (TILT_SETTLE_MS) y, para dejar la pantalla acostada, solo con la rotación automática encendida; con la rotación
+    // apagada se queda en pantalla completa hasta tocar el botón (como YouTube). 0 peticiones
+    private var tiltDeg = -1
+    private var tiltPending = false
+    private fun autoRotate() = runCatching {
+        android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.ACCELEROMETER_ROTATION, 0) == 1
+    }.getOrDefault(false)
+    private fun tiltWants(deg: Int): Boolean {
+        if (deg < 0) return false
+        val upright = deg <= 25 || deg >= 335 || deg in 155..205
+        val lying = deg in 65..115 || deg in 245..295
+        return (lock == Lock.LANDSCAPE && lying) || (lock == Lock.PORTRAIT && upright)
+    }
+    private val tiltCheck = Runnable {
+        tiltPending = false
+        if (lock == Lock.NONE || !tiltWants(tiltDeg)) return@Runnable
+        if (lock == Lock.LANDSCAPE && !autoRotate()) return@Runnable // rotación apagada: acostada hasta el botón
+        lock = Lock.NONE
+        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
     private val tilt by lazy {
         object : android.view.OrientationEventListener(this) {
             override fun onOrientationChanged(deg: Int) {
                 if (deg == ORIENTATION_UNKNOWN || lock == Lock.NONE) return
-                val upright = deg <= 25 || deg >= 335 || deg in 155..205
-                val lying = deg in 65..115 || deg in 245..295
-                if ((lock == Lock.LANDSCAPE && lying) || (lock == Lock.PORTRAIT && upright)) {
-                    lock = Lock.NONE
-                    requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                }
+                tiltDeg = deg
+                if (tiltWants(deg)) { if (!tiltPending) { tiltPending = true; ui.postDelayed(tiltCheck, TILT_SETTLE_MS) } }
+                else if (tiltPending) { tiltPending = false; ui.removeCallbacks(tiltCheck) }
             }
         }
     }
@@ -559,6 +581,7 @@ class PhoneLiveActivity : ComponentActivity() {
                 !on && landNow && isPhone() -> { lock = Lock.PORTRAIT; requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT }
                 else -> { lock = Lock.NONE; requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
             }
+            tiltDeg = -1; tiltPending = false; ui.removeCallbacks(tiltCheck)
             if (lock != Lock.NONE && tilt.canDetectOrientation()) tilt.enable()
         }
         fsEnter(on)
@@ -960,7 +983,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private var simStartedAt = 0L
     private var waitingNet = false
     private var stopNetWatch: (() -> Unit)? = null
-    override fun onStop() { tilt.disable(); stopNetWatch?.invoke(); stopNetWatch = null; stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
+    override fun onStop() { tilt.disable(); tiltPending = false; ui.removeCallbacks(tiltCheck); stopNetWatch?.invoke(); stopNetWatch = null; stoppedAt = android.os.SystemClock.elapsedRealtime(); dev.tvchile.app.tv.LiveBandwidth.save(this); super.onStop(); player?.pause(); ui.removeCallbacks(epgTick) } // al abrir la pantalla completa o salir, se pausa
     override fun onDestroy() { super.onDestroy(); player?.release(); player = null }
 
     private val RX_SPACES = Regex("\\s+") // 1.9.287: armada una vez (se usaba en cada fila)
@@ -972,6 +995,7 @@ class PhoneLiveActivity : ComponentActivity() {
 
     companion object {
         private const val FS_HIDE_MS = 4000L
+        private const val TILT_SETTLE_MS = 700L // el celular tiene que quedar así este rato antes de devolverle el giro a Android
         private const val UA = "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/130 Mobile Safari/537.36 TVChileApp"
     }
 }

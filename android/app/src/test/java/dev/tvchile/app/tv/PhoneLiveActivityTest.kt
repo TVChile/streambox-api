@@ -111,4 +111,40 @@ class PhoneLiveActivityTest {
         org.junit.Assert.assertEquals(android.view.View.VISIBLE, nav.visibility)
         c.pause().stop().destroy(); loop.idle()
     }
+
+    // 12-12 (el usuario: «a veces cuando aprieto el botón de ampliar, se gira horizontalmente y luego vuelve a vertical»):
+    // con el botón la pantalla queda acostada; el giro solo vuelve a Android si el celular quedó de lado 0,7 s seguidos Y
+    // la rotación automática está encendida (con la rotación apagada, Android lo ponía vertical al tiro)
+    @Test fun botonAmpliarNoVuelveAVertical() {
+        val a = Api.Channel(7, "Prueba", "Nacionales", "https://example.com/live.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 7).putString("lastCh", Api.channelJson(a)).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(PhoneLiveActivity::class.java).setup()
+        val act = c.get()
+        val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        val tilt = (PhoneLiveActivity::class.java.getDeclaredField("tilt\$delegate").apply { isAccessible = true }.get(act) as Lazy<*>).value as android.view.OrientationEventListener
+        val land = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        val list = act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveList)
+        fun rot(on: Boolean) = android.provider.Settings.System.putInt(ctx.contentResolver, android.provider.Settings.System.ACCELEROMETER_ROTATION, if (on) 1 else 0)
+        // Rotación automática apagada: el celular de lado no suelta la pantalla acostada
+        rot(false)
+        act.findViewById<android.view.View>(dev.tvchile.app.R.id.full).performClick(); loop.idle()
+        org.junit.Assert.assertEquals("el botón no dejó la pantalla acostada", land, act.requestedOrientation)
+        org.junit.Assert.assertEquals(android.view.View.GONE, list.visibility)
+        tilt.onOrientationChanged(90); loop.idleFor(java.time.Duration.ofSeconds(2))
+        org.junit.Assert.assertEquals("con la rotación apagada volvió a vertical", land, act.requestedOrientation)
+        org.junit.Assert.assertEquals(android.view.View.GONE, list.visibility)
+        // Rotación encendida: un movimiento breve (de lado y vuelta antes de 0,7 s) tampoco la suelta
+        rot(true)
+        tilt.onOrientationChanged(10); loop.idleFor(java.time.Duration.ofMillis(100))
+        tilt.onOrientationChanged(88); loop.idleFor(java.time.Duration.ofMillis(300))
+        tilt.onOrientationChanged(5); loop.idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertEquals("un movimiento breve soltó la pantalla acostada", land, act.requestedOrientation)
+        // De lado y quieto 0,7 s con la rotación encendida: ahora sí sigue el giro (como YouTube)
+        tilt.onOrientationChanged(92); loop.idleFor(java.time.Duration.ofSeconds(1))
+        org.junit.Assert.assertEquals(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, act.requestedOrientation)
+        c.pause().stop().destroy(); loop.idle()
+    }
 }
