@@ -261,7 +261,7 @@ object Prep {
                 val warm = if (good) lastGood(app, item) else null
                 if (warm != null) {
                     ready[item] = warm
-                    if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(app, warm.url, warm.hls, warm.headers, warm.ua, req.optDouble("start", 0.0), warm.latino, maxQuality(app))
+                    if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(app, warm.url, warm.hls, warm.headers, warm.ua, req.optDouble("start", 0.0), warm.latino, maxQuality(app), stop = { stale(g) })
                 } else run(app, req, item, g)
             } catch (e: Throwable) { Log.w(TAG, "no se pudo preparar: ${e.message}") }
             finally { if (got) slots.release(); running.remove(item) }
@@ -296,7 +296,7 @@ object Prep {
         // 1.9.190: con plan guardado, la carrera parte ya, sin preguntar a la API
         fromPlan(ctx, item, req.optString("path"))?.let { win ->
             keepReady(ctx, item, win, since)
-            if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx))
+            if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx), stop = { stale(g) })
             return
         }
         val ep = if (req.has("season")) "/${req.getInt("season")}/${req.getInt("episode")}" else ""
@@ -339,7 +339,7 @@ object Prep {
         keepReady(ctx, item, win, since)
         Log.i(TAG, "listo $item: ${win.source}")
         // El comienzo del video (o donde quedó) guardado en el equipo (VideoStart); solo para la ficha que sigue siendo la actual
-        if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx))
+        if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx), stop = { stale(g) })
     }
 
     private class Run { @Volatile var done = false; @Volatile var link: Ready? = null; val at = SystemClock.elapsedRealtime() }

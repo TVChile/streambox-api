@@ -189,4 +189,13 @@ object FocusWall {
         while (p is View) { if (p === parent) return true; p = p.parent }
         return false
     }
+
+    /** Lleva el foco a la sección activa del menú lateral (12-12: el banner del Catálogo ocupa todo el ancho y Android no
+     *  ve el menú «a su izquierda»: izquierda en el primer destacado va aquí). */
+    fun focusSidebar(w: Window): Boolean {
+        val bar = findBar(w.decorView) ?: return false
+        val target = (bar.getTag(dev.tvchile.app.R.id.sidebarActive) as? View)?.takeIf { it.visibility == View.VISIBLE }
+            ?: (0 until bar.childCount).map { bar.getChildAt(it) }.firstOrNull { it.isFocusable && it.visibility == View.VISIBLE } ?: return false
+        return target.requestFocus()
+    }
 }

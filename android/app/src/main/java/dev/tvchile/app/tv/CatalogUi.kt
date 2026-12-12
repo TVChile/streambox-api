@@ -61,9 +61,12 @@ object CatalogUi {
 
     /** Lo mismo con la dirección del fondo. SIEMPRE la misma receta que al mostrarlo (Crossfade, fichas): si no, la
      *  versión ya achicada del disco no se usa y se decodifica una imagen grande de más (pasaba con BackPick hasta la 1.9.234). */
-    fun preloadBackUrl(ctx: android.content.Context, u: String) {
+    // 12-12 (el usuario: «las imágenes tardan demasiado… los posters, un exceso»): lo que se deja listo de fondo (fichas
+    // que todavía no se abren) va con prioridad BAJA: Glide atiende primero los pósters y fondos que están a la vista
+    fun preloadBackUrl(ctx: android.content.Context, u: String, low: Boolean = false) {
         Glide.with(ctx.applicationContext).load(sized(u)).override(BACK_W, BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
-            .centerCrop().diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).preload(BACK_W, BACK_H)
+            .centerCrop().diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+            .let { if (low) it.priority(com.bumptech.glide.Priority.LOW) else it }.preload(BACK_W, BACK_H)
     }
 
     /**
@@ -72,16 +75,23 @@ object CatalogUi {
      * elegido bajado y achicado, y el logo bajado. Al abrirla sale todo junto al instante. 1 petición a la API por título
      * (0 si ya estaba guardada).
      */
-    fun warm(ctx: android.content.Context, type: String, id: String) {
+    // 12-12: con [still] (el Catálogo: ¿sigue enfocado ese título?) el fondo y el logo solo se bajan si el foco sigue ahí
+    // cuando llega la ficha (antes, cada título por el que se pasaba dejaba bajando un fondo grande que se adelantaba a
+    // los pósters); y van con prioridad baja (primero lo que está a la vista)
+    fun warm(ctx: android.content.Context, type: String, id: String, low: Boolean = false, still: () -> Boolean = { true }) {
         if (id.isEmpty() || id.startsWith("?")) return
         val app = ctx.applicationContext
         warmScope.launch {
             val d = runCatching { Api.ensureConfig(app); Api.details(type, id) }.getOrNull() ?: return@launch
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+            val go = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (!still()) return@withContext false
                 val known = BackPick.known(app, d)
-                if (known != null) preloadBackUrl(app, known) else BackPick.pick(app, d)
+                if (known != null) preloadBackUrl(app, known, low) else BackPick.pick(app, d, low = low)
+                true
             }
-            listOfNotNull(d.logo, logoOf(d.id)).firstOrNull()?.let { u -> runCatching { Glide.with(app).downloadOnly().load(u).submit() } }
+            if (go) listOfNotNull(d.logo, logoOf(d.id)).firstOrNull()?.let { u ->
+                runCatching { Glide.with(app).downloadOnly().load(u).let { if (low) it.priority(com.bumptech.glide.Priority.LOW) else it }.submit() }
+            }
         }
     }
     private val warmScope by lazy { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob()) }

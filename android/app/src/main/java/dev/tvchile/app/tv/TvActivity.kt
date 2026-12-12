@@ -256,7 +256,9 @@ class TvActivity : FragmentActivity() {
         ui.removeCallbacksAndMessages(TOKEN)
         if (c.id.isNotEmpty()) {
             // 1.9.271: con el foco quieto 0,5 s la ficha queda lista (datos, fondo elegido y logo); 1 ficha por título
-            ui.postAtTime({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id) }, TOKEN, SystemClock.uptimeMillis() + 500)
+            // 12-12: con prioridad baja y solo si el foco sigue en ese título cuando llega la ficha (antes cada título por el
+            // que se pasaba dejaba bajando su fondo grande y los pósters a la vista esperaban)
+            ui.postAtTime({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id, low = true) { spotCard == c.id && !isFinishing } }, TOKEN, SystemClock.uptimeMillis() + 500)
             ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, SystemClock.uptimeMillis() + PREP_FOCUS_MS)
         }
     }

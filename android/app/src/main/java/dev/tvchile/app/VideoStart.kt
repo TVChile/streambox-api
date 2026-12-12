@@ -228,7 +228,11 @@ object VideoStart {
         }
     }
 
-    fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int) {
+    // 12-12 (el usuario: «las imágenes y los pósters del catálogo tardan un exceso»): [stop] = la preparación ya no es la
+    // actual (se enfocó otro título): deja de bajar el comienzo en el trozo siguiente. Antes, cada título del Catálogo en el
+    // que el foco se quedaba 0,8 s seguía bajando hasta ~25 MB de video aunque ya se hubiera pasado a otro, y eso le
+    // quitaba internet a los pósters
+    fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int, stop: () -> Boolean = { false }) {
         // 1.9.206 (pedido del usuario 18-11: eligió «comienzo guardado con datos»): también con datos móviles (antes solo
         // con wifi o cable). Como mucho ~25 MB por título (con la calidad media de partida, ~3–6 MB)
         if (!url.startsWith("http")) return
@@ -238,7 +242,7 @@ object VideoStart {
         var budget = MAX_PER_TITLE
         val myGen = precacheGen.get()
         fun write(uri: String, pos: Long = 0, len: Long = androidx.media3.common.C.LENGTH_UNSET.toLong(), list: Boolean = false): Long {
-            if (budget <= 0 || myGen != precacheGen.get()) return 0
+            if (budget <= 0 || myGen != precacheGen.get() || stop()) return 0
             var got = 0L
             val w = CacheWriter(ds.createDataSource(), DataSpec.Builder().setUri(uri).setPosition(pos).setLength(len)
                 .setFlags(if (list) DataSpec.FLAG_ALLOW_GZIP else 0).build(), null) { _, cached, _ -> got = cached }
@@ -247,7 +251,7 @@ object VideoStart {
                 if (activeWriter === w) { activeWriter = null; activeUri = null; activeIsList = false }
                 synchronized(listLock) { listLock.notifyAll() }
             }
-            if (myGen != precacheGen.get()) budget = 0 // se tocó Reproducir: lo que falta ya no se baja aquí
+            if (myGen != precacheGen.get() || stop()) budget = 0 // se tocó Reproducir (o se enfocó otro título): lo que falta ya no se baja aquí
             budget -= got
             return got
         }

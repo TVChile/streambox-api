@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Una tarjeta del banner de destacados del Catálogo de la TV (12-12, TvBanner.kt): el fondo del título, los degradados,
+     los datos y «Reproducir». Las tarjetas van en una tira que se desliza; la de al lado se asoma apagada (dim). -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="600dp" android:layout_height="300dp" android:background="#15181C">
+
+    <ImageView android:id="@+id/bnBack" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:scaleType="centerCrop" android:contentDescription="@null"/>
+    <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pm_banner_scrim_left"/>
+    <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pm_banner_scrim_bottom"/>
+
+    <LinearLayout android:id="@+id/bnInfo" android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start" android:orientation="vertical" android:layout_marginStart="36dp" android:layout_marginBottom="28dp">
+        <TextView android:id="@+id/bnChip" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:background="@drawable/pm_banner_chip" android:paddingStart="9dp" android:paddingEnd="9dp" android:paddingTop="4dp" android:paddingBottom="4dp"
+            android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold" android:letterSpacing="0.12" android:includeFontPadding="false"/>
+        <ImageView android:id="@+id/bnLogo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="14dp"
+            android:maxWidth="300dp" android:maxHeight="72dp" android:adjustViewBounds="true" android:scaleType="fitStart"
+            android:visibility="gone" android:contentDescription="@null"/>
+        <TextView android:id="@+id/bnTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp"
+            android:maxWidth="520dp" android:textColor="#FFFFFF" android:textSize="32sp" android:textStyle="bold" android:letterSpacing="-0.02"
+            android:maxLines="2" android:ellipsize="end" android:includeFontPadding="false"
+            android:shadowColor="#B3000000" android:shadowRadius="10" android:shadowDy="2"/>
+        <TextView android:id="@+id/tvMeta" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:maxWidth="560dp" android:textColor="#FFFFFF" android:textSize="17sp" android:layout_marginTop="14dp" android:maxLines="1" android:ellipsize="end"
+            android:includeFontPadding="false" android:shadowColor="#CC000000" android:shadowRadius="6" android:shadowDy="1"/>
+        <TextView android:id="@+id/bnPlay" android:layout_width="wrap_content" android:layout_height="46dp" android:layout_marginTop="16dp"
+            android:background="@drawable/pm_banner_btn" android:gravity="center_vertical" android:paddingStart="22dp" android:paddingEnd="28dp"
+            android:drawableStart="@drawable/ic_play" android:drawablePadding="10dp" android:drawableTint="#000000"
+            android:text="Reproducir" android:textColor="#000000" android:textSize="18sp" android:textStyle="bold" android:includeFontPadding="false"/>
+    </LinearLayout>
+
+    <!-- Apagado de la tarjeta: la que se asoma a la derecha a medias; la que se va por la izquierda hasta el negro -->
+    <View android:id="@+id/bnDim" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000" android:alpha="0"/>
+</FrameLayout>

@@ -18,8 +18,10 @@ var Cat = (function () {
   function backdropOf(id) { return isImdb(id) ? 'https://images.metahub.space/background/medium/' + id + '/img' : null; }
   function logoOf(id) { return isImdb(id) ? 'https://images.metahub.space/logo/medium/' + id + '/img' : null; }
   function sized(u) { return u ? u.replace('/t/p/original/', '/t/p/w1280/') : u; }
+  // 12-12 (como Android, posterFit): la tarjeta mide ~400 px de alto en la TV: w342 (~39 KB) en vez de los w500 (~65 KB)
+  // que entrega la API para casi la mitad de los pósters; se ve igual y carga antes
   function posterOf(u) {
-    return u ? u.replace('/t/p/w185/', '/t/p/w342/').replace('/t/p/w92/', '/t/p/w342/').replace('/t/p/w154/', '/t/p/w342/')
+    return u ? u.replace(/\/t\/p\/(w92|w154|w185|w500|w780|original)\//, '/t/p/w342/')
       .replace('metahub.space/poster/small/', 'metahub.space/poster/medium/') : u;
   }
   // Los logos SVG de TMDB se piden como PNG (Api.pngLogo, 1.9.377)

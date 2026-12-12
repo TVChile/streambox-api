@@ -139,7 +139,8 @@ class TvCardsAdapter(
             }
         }
         if (c.image.isNullOrBlank() && c.alt.isNullOrBlank()) { h.img.loadFade(null); showName(name, c); return }
-        h.img.loadFade(c.image, c.alt, l)
+        val hp = h.itemView.context.dp(tall) // 12-12: póster de TMDB del tamaño justo (posterFit: w342 en vez de w500)
+        h.img.loadFade(dev.tvchile.app.phone.posterFit(c.image, hp), dev.tvchile.app.phone.posterFit(c.alt, hp), l)
         if (!ready) showName(name, c) else if (name.visibility != View.INVISIBLE) name.visibility = View.INVISIBLE
     }
     // «TOP 10» como Netflix: cuadrito rojo arriba a la derecha, «TOP» chico sobre «10». Se arma solo la 1.ª vez que una

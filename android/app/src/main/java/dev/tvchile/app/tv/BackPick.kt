@@ -48,7 +48,7 @@ object BackPick {
     }
 
     /** Elige de fondo (si hace falta) y avisa en el hilo principal con el fondo elegido. */
-    fun pick(ctx: Context, d: Api.Details, done: (String) -> Unit = {}) {
+    fun pick(ctx: Context, d: Api.Details, low: Boolean = false, done: (String) -> Unit = {}) {
         val app = ctx.applicationContext
         // El de la ficha (compartido, o elegido a mano) manda sobre lo guardado en el equipo: 0 miniaturas
         d.backPick?.let { if (chosen(app, d.id) != it) save(app, d.id, it, d.edited); done(it); return }
@@ -67,7 +67,9 @@ object BackPick {
             try {
                 // Todas las miniaturas a la vez (Glide las baja en paralelo); tope 1,5 s en total (1.9.246: antes 2,5 s,
                 // con la ficha en negro mientras tanto)
-                val futures = cands.map { u -> u to Glide.with(app).asBitmap().load(thumb(u)).override(64, 36).submit() }
+                // 12-12: elegido de fondo (un título que aún no se abre): las miniaturas después de lo que está a la vista
+                val prio = if (low) com.bumptech.glide.Priority.LOW else com.bumptech.glide.Priority.NORMAL
+                val futures = cands.map { u -> u to Glide.with(app).asBitmap().load(thumb(u)).override(64, 36).priority(prio).submit() }
                 val deadline = System.currentTimeMillis() + 1500
                 var best: String? = null; var bestScore = -1.0
                 for ((u, f) in futures) {
@@ -88,7 +90,7 @@ object BackPick {
                     try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
                 }
                 // El grande queda bajado al disco ya achicado: al abrir la ficha sale al instante
-                runCatching { CatalogUi.preloadBackUrl(app, win) } // 1.9.235: la misma receta que al mostrarlo
+                runCatching { CatalogUi.preloadBackUrl(app, win, low) } // 1.9.235: la misma receta que al mostrarlo
             } finally { finish(base ?: cands.firstOrNull()) }
         }
     }

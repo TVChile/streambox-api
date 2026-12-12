@@ -45,6 +45,18 @@ fun searchCard(it: dev.tvchile.app.tv.Api.Item): Card {
     return Card(it.id, it.type, it.title, null, official ?: it.poster, false, year = it.year, alt = if (official != null) it.poster else null)
 }
 
+/**
+ * 12-12 (el usuario: «los posters de las películas/series tardan pero demasiado»): la API entrega casi la mitad de los
+ * pósters de TMDB en w500 (~65 KB) y la tarjeta mide ~400–500 px de alto: con w342 (~39 KB, 513 px de alto) se ve igual y
+ * pesa 40 % menos. Solo en pantallas que dibujan la tarjeta más alta (TV en 4K) se pide w500 o w780.
+ */
+private val RX_TMDB_POSTER = Regex("image\\.tmdb\\.org/t/p/(w\\d+|original)/")
+fun posterFit(url: String?, heightPx: Int): String? {
+    if (url == null || !url.contains("image.tmdb.org/t/p/")) return url
+    val size = when { heightPx <= 560 -> "w342"; heightPx <= 800 -> "w500"; else -> "w780" }
+    return url.replace(RX_TMDB_POSTER, "image.tmdb.org/t/p/$size/")
+}
+
 // Fila de inicio. heroes != null -> es la portada (carrusel de destacados); si no, una fila de tarjetas.
 // type: "movie" | "series" | "" (para el filtro Todo / Películas / Series).
 class RowModel(val title: String, val cards: List<Card>, val heroes: List<Card>? = null, val type: String = "")
@@ -98,7 +110,11 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val c = cards[position]
         if (holder is Cw) bindCw(holder.title, holder.badge, holder.bar, holder.cover, c)
-        else if (holder is Poster) { holder.name.text = c.title; holder.img.loadFade(c.image, c.alt) }
+        else if (holder is Poster) {
+            holder.name.text = c.title
+            val hp = holder.itemView.layoutParams.height.takeIf { it > 0 } ?: holder.itemView.context.dp(180)
+            holder.img.loadFade(posterFit(c.image, hp), posterFit(c.alt, hp))
+        }
         holder.itemView.setOnClickListener { onClick(c) }
     }
 

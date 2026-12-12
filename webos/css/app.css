@@ -264,32 +264,47 @@ body:not([data-section="live"]) #liveClock { display: none; }
   -webkit-transition: opacity .24s cubic-bezier(.2,.8,.3,1), -webkit-transform .24s cubic-bezier(.2,.8,.3,1);
   transition: opacity .24s cubic-bezier(.2,.8,.3,1), transform .24s cubic-bezier(.2,.8,.3,1); }
 #catHero.away { opacity: 0; -webkit-transform: translateY(-48px); transform: translateY(-48px); -webkit-transition-duration: .22s; transition-duration: .22s; }
-/* 11-12 (como Android, TvBanner.kt): banner redondeado de destacados de 908x316 (TV 16:9), el siguiente se asoma a la derecha */
-#catBanner { position: absolute; left: 100px; top: 16px; width: 920px; height: 328px; padding: 6px; box-sizing: border-box; border-radius: 21px; }
-#catBanner.focus { box-shadow: inset 0 0 0 3px #fff; }
-#catBannerCard { position: relative; width: 100%; height: 100%; border-radius: 16px; overflow: hidden; background: #15181c; -webkit-transform: translateZ(0); transform: translateZ(0); }
-#catPeek { position: absolute; left: 1032px; top: 44px; width: 226px; height: 272px; border-radius: 16px; object-fit: cover; opacity: .5; background: #15181c; }
-#catPeek.hidden { visibility: hidden; }
-.catBd { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
-  -webkit-transition: opacity .32s; transition: opacity .32s; }
-.catBd.on { opacity: 1; }
-#catScrimL { position: absolute; left: 0; top: 0; bottom: 0; width: 100%;
+/* 11-12 (como Android, TvBanner.kt): banner redondeado de destacados de 908x316 (TV 16:9), el siguiente se asoma a la
+   derecha. 12-12 (el usuario: «el banner no se desplaza como tal»): una tira de 4 tarjetas que se desliza con la tarjeta
+   gráfica (solo transform y opacity): k-1 = la que se fue (apagada hasta el negro, bajo el menú), k0 = el lugar fijo,
+   k1 = la que se asoma (86 % y apagada a la mitad), k2 = la que viene (fuera de la pantalla). El anillo queda fijo. */
+#catBTrack { position: absolute; left: 84px; top: 0; right: 0; height: 350px; overflow: hidden; } /* las tarjetas no pasan por debajo del menú */
+.bCard { position: absolute; left: 22px; top: 22px; width: 908px; height: 316px; border-radius: 16px; overflow: hidden; background: #15181c;
+  -webkit-transform-origin: 0 50%; transform-origin: 0 50%;
+  -webkit-transition: -webkit-transform .42s cubic-bezier(.25,.1,.25,1); transition: transform .42s cubic-bezier(.25,.1,.25,1); }
+.bCard.k-1 { -webkit-transform: translate3d(-926px,0,0); transform: translate3d(-926px,0,0); }
+.bCard.k0 { -webkit-transform: translate3d(0,0,0); transform: translate3d(0,0,0); }
+.bCard.k1 { -webkit-transform: translate3d(926px,0,0) scale(.86); transform: translate3d(926px,0,0) scale(.86); }
+.bCard.k2 { -webkit-transform: translate3d(1852px,0,0) scale(.86); transform: translate3d(1852px,0,0) scale(.86); }
+.bCard.solo { visibility: hidden; }
+.bBack { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; -webkit-transition: opacity .25s; transition: opacity .25s; }
+.bBack.on { opacity: 1; }
+.bScrimL { position: absolute; left: 0; top: 0; bottom: 0; width: 100%;
   background: linear-gradient(to right, rgba(0,0,0,.6) 0%, rgba(0,0,0,.25) 40%, rgba(0,0,0,0) 100%); }
-#catScrimB { position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+.bScrimB { position: absolute; left: 0; top: 0; right: 0; bottom: 0;
   background: linear-gradient(to top, rgba(0,0,0,.92) 0%, rgba(0,0,0,.45) 35%, rgba(0,0,0,0) 100%); }
-#catInfo { position: absolute; left: 36px; bottom: 28px; opacity: 0; }
-#catInfo.fadeIn { opacity: 1; -webkit-transition: opacity .22s; transition: opacity .22s; }
-#catInfo.fadeOut { opacity: 0; -webkit-transition: opacity .12s; transition: opacity .12s; }
-#catChip { display: inline-block; background: rgba(42,46,54,.7); border-radius: 6px; padding: 4px 9px; font-size: 13px; font-weight: 700; letter-spacing: .12em; line-height: 1.2; }
-#catLogo { display: block; margin-top: 14px; max-width: 300px; max-height: 72px; }
-#catTitle { margin-top: 12px; max-width: 520px; font-size: 32px; font-weight: 700; letter-spacing: -.02em; line-height: 1.17;
+.bDim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: #000; opacity: 0;
+  -webkit-transition: opacity .42s cubic-bezier(.25,.1,.25,1); transition: opacity .42s cubic-bezier(.25,.1,.25,1); }
+.bCard.k-1 .bDim { opacity: 1; }
+.bCard.k1 .bDim, .bCard.k2 .bDim { opacity: .5; }
+.bInfo { position: absolute; left: 36px; bottom: 28px; opacity: 0; -webkit-transition: opacity .2s; transition: opacity .2s; }
+.bCard.k0 .bInfo.ready, .bCard.k-1 .bInfo.ready { opacity: 1; }
+.bCard.k0 .bInfo.ready { -webkit-transition: opacity .25s .15s; transition: opacity .25s .15s; } /* aparece al llegar */
+.bCard.slow, .bCard.slow .bDim { -webkit-transition-duration: .7s; transition-duration: .7s; } /* el paso solo, cada 8 s */
+.bCard.held, .bCard.held .bDim { -webkit-transition-duration: .24s; transition-duration: .24s; } /* con la tecla mantenida */
+.bCard.instant, .bCard.instant .bDim, .bCard.instant .bInfo { -webkit-transition: none !important; transition: none !important; }
+.bChip { display: inline-block; background: rgba(42,46,54,.7); border-radius: 6px; padding: 4px 9px; font-size: 13px; font-weight: 700; letter-spacing: .12em; line-height: 1.2; }
+.bLogo { display: block; margin-top: 14px; max-width: 300px; max-height: 72px; }
+.bTitle { margin-top: 12px; max-width: 520px; font-size: 32px; font-weight: 700; letter-spacing: -.02em; line-height: 1.17;
   text-shadow: 0 2px 10px rgba(0,0,0,.7); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-#catMeta { margin-top: 14px; max-width: 560px; font-size: 17px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-shadow: 0 1px 6px rgba(0,0,0,.8); }
-#catMeta .gen { color: #D2D5DC; }
-#catPlay { display: inline-block; margin-top: 16px; height: 46px; line-height: 46px; padding: 0 28px 0 22px; background: #fff; color: #000; border-radius: 24px;
+.bMeta { margin-top: 14px; max-width: 560px; font-size: 17px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-shadow: 0 1px 6px rgba(0,0,0,.8); }
+.bMeta .gen { color: #D2D5DC; }
+.bPlay { display: inline-block; margin-top: 16px; height: 46px; line-height: 46px; padding: 0 28px 0 22px; background: #fff; color: #000; border-radius: 24px;
   font-size: 18px; font-weight: 700; white-space: nowrap; }
-#catPlay svg { width: 24px; height: 24px; vertical-align: -6px; margin-right: 10px; }
-#catDots { position: absolute; right: 30px; bottom: 40px; }
+.bPlay svg { width: 24px; height: 24px; vertical-align: -6px; margin-right: 10px; }
+#catBanner { position: absolute; left: 100px; top: 16px; width: 920px; height: 328px; box-sizing: border-box; border-radius: 21px; pointer-events: none; }
+#catBanner.focus { box-shadow: inset 0 0 0 3px #fff; }
+#catDots { position: absolute; right: 216px; top: 291px; }
 #catDots i { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 4px; background: rgba(255,255,255,.55); vertical-align: middle; }
 #catDots i.on { width: 22px; background: #fff; }
 

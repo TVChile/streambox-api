@@ -333,6 +333,18 @@ de último recurso (`slowBack`, en `allFailed`). Sin `SlowHosts` (los servidores
   343. `js/catalog.js` (`bSet`/`bShow`/`bPlay`/`toBanner`), `#catBanner` en `css/app.css`. Consumo: las fichas de los
   destacados en 1 pedido.
 
+
+## Banner que se desliza y pósters más livianos (1.11.14, 12-12; como Android 1.9.431)
+
+El usuario: «el banner no se desplaza como tal, funciona raro… las imágenes y los pósters tardan un exceso». El banner pasó
+a ser una tira de 4 tarjetas (`bBuild` en `js/catalog.js`, estilos `.bCard` en `css/app.css`): k-1 la que se fue (bajo el
+borde del menú, apagada hasta el negro), k0 el lugar fijo, k1 la que se asoma (86 %, apagada a la mitad) y k2 la que viene
+(fuera de la pantalla). `bMove` corre cada tarjeta un lugar con `transform` (lo hace la tarjeta gráfica) y la que sobra da
+la vuelta al otro lado sin animación, ya con el título nuevo (`bBind`): la que entra llega armada. Paso con el control
+0,42 s; con la tecla mantenida un paso a la vez de 0,24 s; solo cada 8 s en 0,7 s. El anillo (`#catBanner`) y los
+puntitos quedan fijos. La tira (`#catBTrack`) empieza en el borde del menú (x 84) y recorta lo que sale. Los fondos de los
+demás destacados se piden con `fetchPriority = 'low'`. Pósters de TMDB en w342 (`posterOf` en `js/catalog-data.js`).
+Probado en Chromium (capturas a mitad del paso hacia la derecha y hacia la izquierda). **Sin probar en una LG.**
 ## Telegram que nunca entraba (1.11.10, 11-12)
 
 - El usuario: «sigue sin funcionar Telegram desde LG». Se probó `service/tg.js` contra Telegram de verdad desde la

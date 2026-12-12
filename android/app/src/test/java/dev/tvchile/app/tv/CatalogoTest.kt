@@ -60,6 +60,17 @@ class CatalogoTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 12-12: el banner es una tira de tarjetas que se desliza: los datos de la tarjeta del lugar fijo (la que está en el
+    // borde izquierdo de la lista)
+    private fun bannerMeta(a: android.app.Activity): String {
+        val l = a.findViewById<RecyclerView>(R.id.tvBannerList)
+        val all = (0 until l.childCount).map { l.getChildAt(it) }
+        val slot = all.minByOrNull { kotlin.math.abs(it.left - l.paddingLeft) }
+        val t = slot?.findViewById<TextView>(R.id.tvMeta)?.text?.toString() ?: ""
+        if (!t.contains("IMDb")) println("banner: hijos=${all.size} ancho=${l.width} lugar=${l.paddingLeft} " + all.joinToString { "[${it.left},${it.width}x${it.height}: ${it.findViewById<TextView>(R.id.tvMeta)?.text}]" })
+        return t
+    }
+
     private fun ficha(type: String, id: String) = Intent().putExtra("type", type).putExtra("id", id)
     private fun titulos(rows: RecyclerView): List<String> = (0 until rows.childCount).mapNotNull { rows.getChildAt(it).findViewById<TextView>(R.id.rowTitle)?.text?.toString() }
 
@@ -68,7 +79,7 @@ class CatalogoTest {
         assertTrue("no hay filas", rows.adapter!!.itemCount >= 8)
         assertEquals("Continuar viendo", titulos(rows).first())
         // La portada muestra el primer título, con su nota de IMDb
-        assertTrue(a.findViewById<TextView>(R.id.tvMeta).text.contains("IMDb"))
+        assertTrue(bannerMeta(a).contains("IMDb"))
     }
 
     // 1.9.237 (pedido del usuario: «no me gusta que el hero sea pegajoso»): al bajar a la 2.ª fila la portada se va y las
@@ -88,7 +99,7 @@ class CatalogoTest {
         assertEquals(View.VISIBLE, hero.visibility)
         assertEquals(1f, hero.alpha, 0.01f)
         assertTrue(rows.translationY > 0f)
-        assertTrue(a.findViewById<TextView>(R.id.tvMeta).text.contains("IMDb"))
+        assertTrue(bannerMeta(a).contains("IMDb"))
     }
 
     // 22-11 (el usuario: «al salir de una ficha vuelve al inicio del catálogo, no donde estaba»): si el catálogo se

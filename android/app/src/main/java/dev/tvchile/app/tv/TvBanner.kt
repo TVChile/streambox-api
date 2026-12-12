@@ -5,7 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -13,120 +15,332 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
+import com.bumptech.glide.Priority
+import com.bumptech.glide.load.DecodeFormat
+import com.bumptech.glide.load.engine.DiskCacheStrategy
+import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import dev.tvchile.app.R
 import dev.tvchile.app.phone.Card
+import dev.tvchile.app.phone.NetFade
 import dev.tvchile.app.phone.dp
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Banner de recomendados del Catálogo de la TV (11-12, pedidos del usuario: «más tipo banner con bordes redondeados»,
- * «quizá más como DGO», «el banner del hero solo recomienda contenido»). Una tarjeta redondeada arriba con los destacados
- * del día (la fila «Destacados» de la API, que ya llegó con el inicio): fondo del título, PELÍCULA/SERIE, logo, una línea
- * de datos y «Reproducir»; el siguiente se asoma apagado a la derecha y abajo a la derecha los puntitos. Con el banner
- * enfocado (anillo blanco): izquierda/derecha cambian de destacado (izquierda en el primero va al menú), OK reproduce,
- * abajo baja a las filas. Avanza solo cada 8 s mientras está a la vista y nadie lo toca.
+ * «quizá más como DGO», «el banner del hero solo recomienda contenido»). Los destacados del día (la fila «Destacados» de
+ * la API, que ya llegó con el inicio) en tarjetas redondeadas: fondo del título, PELÍCULA/SERIE, logo, una línea de datos
+ * y «Reproducir».
+ *
+ * 12-12 (el usuario: «el banner no se desplaza como tal, funciona raro»): ahora es una TIRA de tarjetas que se desliza de
+ * verdad (RecyclerView horizontal, sin fin): al pasar al siguiente, la tarjeta del lugar fijo sale hacia la izquierda
+ * apagándose hasta el negro y la de la derecha (que se asomaba apagada y un poco más chica) entra creciendo, con su
+ * imagen, su logo y sus datos YA cargados (se armó mientras se asomaba). Antes se cambiaba la imagen con un fundido y
+ * los datos se apagaban y volvían. El anillo blanco del foco queda fijo y las tarjetas pasan por debajo.
+ * Con el control (banner enfocado): izquierda/derecha deslizan (izquierda en el primero va al menú), OK reproduce, abajo
+ * baja a las filas; con la tecla mantenida desliza seguido. Con el dedo (celular en modo TV): se arrastra y se suelta
+ * (queda en la tarjeta más cercana o la siguiente según el tirón); tocar la del lugar fijo reproduce y tocar la de al
+ * lado la trae. Avanza solo cada 8 s mientras está a la vista y nadie lo toca.
+ * Liviano (TV box): las tarjetas solo se corren, se achican y se apagan (propiedades de la tarjeta gráfica, sin volver a
+ * dibujar nada); la portada compuesta en una capa (1.9.273) se suelta solo mientras se desliza.
  * Consumo (REGLA 1): las fichas de los destacados se piden juntas en 1 pedido (Api.prefetchDetails, las ya guardadas no);
- * las imágenes son las mismas de la portada de antes.
+ * los fondos de los demás destacados se bajan con prioridad baja (después de los pósters a la vista), una vez.
  */
 class TvBanner(
     private val act: FragmentActivity,
     private val onDown: () -> Unit,
 ) {
     val view: FrameLayout = act.findViewById(R.id.tvBanner)
-    private val card: FrameLayout = act.findViewById(R.id.tvBannerCard)
-    private val peek: ImageView = act.findViewById(R.id.tvPeek)
-    private val info: View = act.findViewById(R.id.tvInfo)
-    private val chip: TextView = act.findViewById(R.id.tvChip)
-    private val logo: ImageView = act.findViewById(R.id.tvLogo)
-    private val title: TextView = act.findViewById(R.id.tvTitle)
-    private val meta: TextView = act.findViewById(R.id.tvMeta)
-    private val play: TextView = act.findViewById(R.id.tvPlay)
+    private val list: RecyclerView = act.findViewById(R.id.tvBannerList)
+    private val ring: View = act.findViewById(R.id.tvBannerRing)
     private val dots: LinearLayout = act.findViewById(R.id.tvDots)
-    private val fade = Crossfade(act.findViewById(R.id.tvBackdrop), act.findViewById(R.id.tvBackdrop2))
+    private val hero: View = act.findViewById(R.id.tvHero)
     private val ui = Handler(Looper.getMainLooper())
 
     private var items: List<Card> = emptyList()
-    private var index = 0
-    private var shownId = ""
+    /** Las fichas que ya llegaron (una ficha leída del equipo con más de 30 min no cuenta como «en memoria» en Api) */
+    private val got = HashMap<String, Api.Details>()
+    private fun detailsOf(c: Card) = Api.detailsCached(c.type, c.id) ?: got[c.id]
+    /** Posición (en la tira sin fin) de la tarjeta que está o va al lugar fijo */
+    private var pos = 0
     private var lastTouch = 0L
+    private var cardW = 0
+    private var cardH = 0
+    private var gap = 0
+    private var logoH = 72f
+    private var low = false
+    private var dragged = false
+    private val radius = act.dp(RADIUS).toFloat()
+
     /** El banner está a la vista (la portada no se fue al bajar) y la pantalla al frente: solo así avanza solo. */
     var active = true
         set(v) { field = v; schedule() }
 
-    init {
-        val r = act.dp(RADIUS).toFloat()
-        card.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, r) }
-        }
-        card.clipToOutline = true // en código: android:clipToOutline del XML solo vale desde Android 12
-        peek.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(v: View, o: Outline) { o.setRoundRect(0, 0, v.width, v.height, r) }
-        }
-        peek.clipToOutline = true
-        view.setOnFocusChangeListener { _, f -> view.background = if (f) act.getDrawable(R.drawable.pm_banner_ring) else null }
-        view.setOnClickListener { playCurrent() }
-        view.setOnKeyListener { _, code, e -> key(code, e) }
-        // Con el dedo (celular en modo TV): tocar el siguiente que se asoma lo trae
-        peek.setOnClickListener { move(1) }
+    private val lm = object : LinearLayoutManager(act, HORIZONTAL, false) {
+        override fun onLayoutCompleted(state: RecyclerView.State?) { super.onLayoutCompleted(state); effects() }
+        override fun canScrollHorizontally() = items.size > 1 && super.canScrollHorizontally()
     }
 
-    /** Ubica el banner y el que se asoma: [left]/[top] y el alto en px; el ancho deja libre la derecha para asomarse. */
+    inner class VH(v: View) : RecyclerView.ViewHolder(v) {
+        val back: ImageView = v.findViewById(R.id.bnBack)
+        val info: View = v.findViewById(R.id.bnInfo)
+        val chip: TextView = v.findViewById(R.id.bnChip)
+        val logo: ImageView = v.findViewById(R.id.bnLogo)
+        val title: TextView = v.findViewById(R.id.bnTitle)
+        val meta: TextView = v.findViewById(R.id.tvMeta)
+        val dim: View = v.findViewById(R.id.bnDim)
+        var id = ""
+        var filled = false
+        /** Los datos ya están listos (logo cargado o, si no hay, el nombre): recién ahí se ven */
+        var ready = false
+        var backUrl: String? = null
+        val late = Runnable { if (!ready) { if (logo.visibility != View.VISIBLE) title.visibility = View.VISIBLE; markReady(this, id) } }
+    }
+
+    private val adapter = object : RecyclerView.Adapter<VH>() {
+        override fun getItemCount() = if (items.size > 1) items.size * LOOP else items.size
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val v = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_banner, parent, false)
+            v.layoutParams = RecyclerView.LayoutParams(cardW.coerceAtLeast(1), cardH.coerceAtLeast(1))
+            v.outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(x: View, o: Outline) { o.setRoundRect(0, 0, x.width, x.height, radius) }
+            }
+            v.clipToOutline = true // en código: android:clipToOutline del XML solo vale desde Android 12
+            val h = VH(v)
+            // Se apagan y se aclaran en cada cuadro del deslizamiento: sin capa aparte (más liviano en las TV box)
+            if (android.os.Build.VERSION.SDK_INT >= 24) { h.dim.forceHasOverlappingRendering(false); h.info.forceHasOverlappingRendering(false) }
+            v.setOnClickListener {
+                val p = h.bindingAdapterPosition
+                if (p == RecyclerView.NO_POSITION) return@setOnClickListener
+                lastTouch = SystemClock.uptimeMillis()
+                if (p == pos && list.scrollState == RecyclerView.SCROLL_STATE_IDLE) playCurrent() else goTo(p, STEP_MS)
+            }
+            return h
+        }
+        override fun onBindViewHolder(h: VH, position: Int) {
+            if (items.isEmpty()) return
+            sizeOf(h)
+            bind(h, items[Math.floorMod(position, items.size)])
+        }
+        override fun onViewRecycled(h: VH) {
+            // La imagen queda en la memoria de Glide (vuelve al instante); la tarjeta reciclada no la sujeta
+            ui.removeCallbacks(h.late)
+            Glide.with(h.back).clear(h.back); h.backUrl = null
+            Glide.with(h.logo).clear(h.logo)
+            h.id = ""; h.filled = false
+        }
+    }
+
+    init {
+        list.layoutManager = lm
+        list.adapter = adapter
+        list.itemAnimator = null
+        list.setItemViewCacheSize(1)
+        list.addItemDecoration(object : RecyclerView.ItemDecoration() {
+            override fun getItemOffsets(out: android.graphics.Rect, v: View, p: RecyclerView, s: RecyclerView.State) { out.right = gap }
+        })
+        list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) { effects() }
+            override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
+                if (state == RecyclerView.SCROLL_STATE_DRAGGING) { dragged = true; lastTouch = SystemClock.uptimeMillis() }
+                if (state == RecyclerView.SCROLL_STATE_IDLE) {
+                    TvSidebar.composeLayer(hero) // quieto: la portada vuelve a ir en una capa (1.9.273)
+                    settled()
+                } else if (hero.layerType != View.LAYER_TYPE_NONE) hero.setLayerType(View.LAYER_TYPE_NONE, null) // deslizando: sin rehacer la capa en cada cuadro
+            }
+        })
+        // Con el dedo: un tirón va a la siguiente (o la anterior), nunca salta varias
+        list.onFlingListener = object : RecyclerView.OnFlingListener() {
+            override fun onFling(vx: Int, vy: Int): Boolean {
+                val f = frac() ?: return false
+                goTo(if (vx > 0) kotlin.math.floor(f).toInt() + 1 else kotlin.math.ceil(f).toInt() - 1, STEP_MS)
+                dragged = false
+                return true
+            }
+        }
+        view.setOnFocusChangeListener { _, f -> ring.visibility = if (f) View.VISIBLE else View.INVISIBLE }
+        view.setOnClickListener { playCurrent() }
+        view.setOnKeyListener { _, code, e -> key(code, e) }
+    }
+
+    /** Ubica el banner: [left]/[top] y el alto en px de la tarjeta del lugar fijo; a la derecha queda lugar para asomarse. */
     fun place(screenW: Int, left: Int, top: Int, height: Int) {
         val pad = act.dp(6)
         val w = screenW - left - act.dp(PEEK_SPACE)
+        // La tira empieza en el borde del menú lateral: la tarjeta que se va (o vuelve) por la izquierda no pasa por debajo
+        val side = act.dp(SIDE).coerceAtMost(left - pad)
         view.layoutParams = (view.layoutParams as FrameLayout.LayoutParams).apply {
-            width = w + 2 * pad; this.height = height + 2 * pad; leftMargin = left - pad; topMargin = top - pad
+            width = ViewGroup.LayoutParams.MATCH_PARENT; this.height = height + 2 * pad; leftMargin = side; topMargin = top - pad
         }
-        val ph = (height * 0.86f).toInt()
-        peek.layoutParams = (peek.layoutParams as FrameLayout.LayoutParams).apply {
-            width = act.dp(PEEK_SPACE + 40); this.height = ph; leftMargin = left + w + act.dp(PEEK_GAP); topMargin = top + (height - ph) / 2
+        list.setPadding(left - side, pad, 0, pad)
+        ring.layoutParams = (ring.layoutParams as FrameLayout.LayoutParams).apply {
+            width = w + 2 * pad; this.height = height + 2 * pad; leftMargin = left - pad - side; topMargin = 0
         }
-        // En pantallas bajas (celular acostado en modo TV) el logo se achica para que quepan los datos y el botón
         val d = act.resources.displayMetrics.density
-        val logoH = ((height / d) - 190f).coerceIn(36f, 72f)
-        logo.maxHeight = (logoH * d).toInt(); logo.maxWidth = (logoH * 300f / 72f * d).toInt()
-        title.textSize = if (logoH >= 60) 32f else 24f
-        // Banner bajo: sin la etiqueta PELÍCULA/SERIE y con menos margen abajo, así el botón nunca queda cortado
-        val low = height / d < 240f
-        chip.visibility = if (low) View.GONE else View.VISIBLE
-        (info.layoutParams as FrameLayout.LayoutParams).bottomMargin = act.dp(if (low) 16 else 28)
-        (title.layoutParams as LinearLayout.LayoutParams).topMargin = act.dp(if (low) 0 else 12)
-        (logo.layoutParams as LinearLayout.LayoutParams).topMargin = act.dp(if (low) 0 else 14)
+        // En pantallas bajas (celular acostado en modo TV) el logo se achica para que quepan los datos y el botón, y el
+        // banner bajo va sin la etiqueta PELÍCULA/SERIE y con menos margen abajo (el botón nunca queda cortado)
+        logoH = ((height / d) - 190f).coerceIn(36f, 72f)
+        low = height / d < 240f
+        dots.layoutParams = (dots.layoutParams as FrameLayout.LayoutParams).apply {
+            rightMargin = act.dp(PEEK_SPACE + 30); bottomMargin = pad + act.dp(if (low) 24 else 40)
+        }
+        val changed = w != cardW || height != cardH
+        cardW = w; cardH = height; gap = act.dp(PEEK_GAP)
+        if (changed && items.isNotEmpty()) { adapter.notifyDataSetChanged(); lm.scrollToPositionWithOffset(pos, 0) }
     }
 
-    fun setItems(list: List<Card>) {
-        val clean = list.filter { it.id.isNotEmpty() }.distinctBy { it.id }.take(MAX)
+    private fun sizeOf(h: VH) {
+        val lp = h.itemView.layoutParams
+        if (lp.width != cardW || lp.height != cardH) { lp.width = cardW; lp.height = cardH; h.itemView.layoutParams = lp }
+        val dd = act.resources.displayMetrics.density
+        h.logo.maxHeight = (logoH * dd).toInt(); h.logo.maxWidth = (logoH * 300f / 72f * dd).toInt()
+        h.title.textSize = if (logoH >= 60) 32f else 24f
+        h.chip.visibility = if (low) View.GONE else View.VISIBLE
+        (h.info.layoutParams as FrameLayout.LayoutParams).bottomMargin = act.dp(if (low) 16 else 28)
+        (h.title.layoutParams as LinearLayout.LayoutParams).topMargin = act.dp(if (low) 0 else 12)
+        (h.logo.layoutParams as LinearLayout.LayoutParams).topMargin = act.dp(if (low) 0 else 14)
+    }
+
+    fun setItems(list0: List<Card>) {
+        val clean = list0.filter { it.id.isNotEmpty() }.distinctBy { it.id }.take(MAX)
         if (clean.map { it.id } == items.map { it.id }) return
-        val keep = items.getOrNull(index)?.id
+        val keep = items.getOrNull(logical())?.id
         items = clean
-        index = clean.indexOfFirst { it.id == keep }.coerceAtLeast(0)
+        got.keys.retainAll(clean.map { it.id }.toSet())
+        val start = clean.indexOfFirst { it.id == keep }.coerceAtLeast(0)
+        pos = if (clean.size > 1) clean.size * (LOOP / 2) + start else 0
         view.visibility = if (clean.isEmpty()) View.INVISIBLE else View.VISIBLE
-        peek.visibility = if (clean.size > 1) View.VISIBLE else View.INVISIBLE
         Api.prefetchDetails(clean.map { it.type to it.id }) // 1 pedido por todas (las ya guardadas se saltan)
-        buildDots()
-        shownId = ""
-        show()
+        adapter.notifyDataSetChanged()
+        list.stopScroll()
+        lm.scrollToPositionWithOffset(pos, 0)
+        buildDots(); paintDots(); schedule()
+        warmAll(clean)
     }
 
     fun hasItems() = items.isNotEmpty()
 
+    private fun logical() = if (items.isEmpty()) 0 else Math.floorMod(pos, items.size)
+
+    // Fichas de los destacados (1 pedido, ya hecho) y su fondo elegido de antemano, así cada tarjeta entra ya armada.
+    // Los fondos de los que no están a la vista van con prioridad baja: primero los pósters de las filas
+    // Cada una por su lado (si una ficha tarda, las demás no la esperan); se juntan con el pedido que ya va (fetchShared)
+    private fun warmAll(all: List<Card>) {
+        for ((i, c) in all.withIndex()) act.lifecycleScope.launch {
+            val d = runCatching { Api.details(c.type, c.id) }.getOrNull() ?: return@launch
+            if (items !== all || gone()) return@launch
+            got[c.id] = d
+            refresh(c.id)
+            val near = i <= 1
+            val known = BackPick.known(act, d)
+            if (known != null) { if (!near) CatalogUi.preloadBackUrl(act, known, low = true) }
+            else BackPick.pick(act, d, low = !near) { u -> backFor(c.id, u) }
+        }
+    }
+
+    /** Vuelve a armar las tarjetas a la vista de este título (llegó su ficha) */
+    private fun refresh(id: String) {
+        for (i in 0 until list.childCount) {
+            val h = list.getChildViewHolder(list.getChildAt(i)) as? VH ?: continue
+            if (h.id == id && !h.filled) { val p = h.bindingAdapterPosition; if (p != RecyclerView.NO_POSITION) bind(h, items[Math.floorMod(p, items.size)]) }
+        }
+    }
+
+    private fun backFor(id: String, u: String) {
+        for (i in 0 until list.childCount) {
+            val h = list.getChildViewHolder(list.getChildAt(i)) as? VH ?: continue
+            if (h.id == id) loadBack(h, u)
+        }
+    }
+
     private fun key(code: Int, e: KeyEvent): Boolean {
         if (e.action != KeyEvent.ACTION_DOWN) return code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_DOWN
         lastTouch = SystemClock.uptimeMillis()
+        // Con la tecla mantenida: un paso a la vez (cada deslizamiento termina antes del siguiente), más ligero
+        val held = e.repeatCount > 0
         return when (code) {
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { move(1); true }
-            KeyEvent.KEYCODE_DPAD_LEFT -> if (index > 0) { move(-1); true } else false // en el primero, al menú lateral
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { if (!(held && list.scrollState != RecyclerView.SCROLL_STATE_IDLE)) move(1, if (held) HELD_MS else STEP_MS); true }
+            KeyEvent.KEYCODE_DPAD_LEFT -> when {
+                // En el primero, al menú lateral (el banner ocupa todo el ancho y Android no ve el menú «a su izquierda»)
+                logical() == 0 -> FocusWall.focusSidebar(act.window)
+                held && list.scrollState != RecyclerView.SCROLL_STATE_IDLE -> true
+                else -> { move(-1, if (held) HELD_MS else STEP_MS); true }
+            }
             KeyEvent.KEYCODE_DPAD_DOWN -> { onDown(); true }
             KeyEvent.KEYCODE_DPAD_UP -> true // no hay nada arriba
             else -> false
         }
     }
 
-    private fun move(step: Int) {
+    private fun move(step: Int, ms: Int) {
         if (items.size < 2) return
-        index = (index + step + items.size) % items.size
-        show()
+        goTo(pos + step, ms)
+    }
+
+    /** Desliza la tira hasta que la tarjeta [target] quede en el lugar fijo (sigue desde donde vaya si ya se movía). */
+    private fun goTo(target: Int, ms: Int) {
+        if (items.size < 2) return
+        val t = target.coerceIn(0, adapter.itemCount - 1)
+        pos = t
+        paintDots(); schedule()
+        val ref = firstChild()
+        if (ref == null || cardW == 0) { lm.scrollToPositionWithOffset(t, 0); return }
+        val (c, p) = ref
+        val dx = (c.left - slotX()) + (t - p) * step()
+        if (dx == 0) return
+        list.stopScroll()
+        list.smoothScrollBy(dx, 0, EASE, ms)
+    }
+
+    private fun slotX() = list.paddingLeft
+    private fun step() = cardW + gap
+
+    private fun firstChild(): Pair<View, Int>? {
+        for (i in 0 until list.childCount) {
+            val c = list.getChildAt(i); val p = list.getChildAdapterPosition(c)
+            if (p != RecyclerView.NO_POSITION) return c to p
+        }
+        return null
+    }
+
+    /** Dónde va la tira, en tarjetas (3.0 = la tarjeta 3 justo en el lugar fijo; 3.5 = a medio camino hacia la 4) */
+    private fun frac(): Float? {
+        val (c, p) = firstChild() ?: return null
+        val s = step().takeIf { it > 0 } ?: return null
+        return p + (slotX() - c.left).toFloat() / s
+    }
+
+    // Quieto: si el dedo la dejó a medias, termina en la más cercana; si no, se anota cuál quedó
+    private fun settled() {
+        val f = frac() ?: return
+        val near = Math.round(f)
+        if (abs(f - near) > 0.002f) { goTo(near, if (dragged) STEP_MS else 160); dragged = false; return }
+        dragged = false
+        if (near != pos) { pos = near; paintDots() }
+        schedule()
+    }
+
+    /** Lo que cambia en cada cuadro: la que se va por la izquierda se apaga hasta el negro; la de la derecha se asoma
+     *  apagada a la mitad y un poco más chica, y sus datos aparecen recién al llegar. Solo propiedades de las vistas. */
+    private fun effects() {
+        val s = step().toFloat().takeIf { it > 0 } ?: return
+        val x0 = slotX()
+        for (i in 0 until list.childCount) {
+            val c = list.getChildAt(i)
+            val h = list.getChildViewHolder(c) as? VH ?: continue
+            val d = (c.left - x0) / s
+            val k = if (d > 0) 1f - PEEK_SHRINK * min(d, 1f) else 1f
+            c.pivotX = 0f; c.pivotY = cardH / 2f
+            c.scaleX = k; c.scaleY = k
+            h.dim.alpha = if (d < 0) min(1f, -d * 1.5f) else PEEK_DIM * min(d, 1f)
+            h.info.animate().cancel()
+            h.info.alpha = (if (d < 0) 1f else max(0f, 1f - d * 2.4f)) * (if (h.ready) 1f else 0f)
+        }
     }
 
     private fun buildDots() {
@@ -137,64 +351,78 @@ class TvBanner(
         })
     }
 
+    private var paintedDot = -1
     private fun paintDots() {
+        val on = logical()
+        if (on == paintedDot && dots.childCount == items.size) return
+        paintedDot = on
         for (i in 0 until dots.childCount) {
-            val on = i == index
             val v = dots.getChildAt(i)
-            v.layoutParams = (v.layoutParams as LinearLayout.LayoutParams).apply { width = act.dp(if (on) 22 else 7) }
+            v.layoutParams = (v.layoutParams as LinearLayout.LayoutParams).apply { width = act.dp(if (i == on) 22 else 7) }
             v.background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(if (on) 0xFFFFFFFF.toInt() else 0x8CFFFFFF.toInt()); cornerRadius = act.dp(4).toFloat()
+                setColor(if (i == on) 0xFFFFFFFF.toInt() else 0x8CFFFFFF.toInt()); cornerRadius = act.dp(4).toFloat()
             }
         }
     }
 
     private fun gone() = act.isFinishing || act.isDestroyed
 
-    private fun show() {
+    private fun bind(h: VH, c: Card) {
         if (gone()) return
-        val c = items.getOrNull(index) ?: return
-        paintDots()
-        showPeek()
-        schedule()
-        if (c.id == shownId) return
-        shownId = c.id
-        val d = Api.detailsCached(c.type, c.id)
-        if (d != null) { fill(c, d); return }
-        // Mientras llega la ficha: los datos se apagan (nada de un nombre suelto que después cambia) y queda el fondo anterior
-        info.animate().cancel(); info.animate().alpha(0f).setDuration(120).withLayer().start()
-        act.lifecycleScope.launch {
-            val det = runCatching { Api.details(c.type, c.id) }.getOrNull()
-            if (shownId != c.id || gone()) return@launch
-            if (det != null) fill(c, det) else {
-                chip.text = kindOf(c.type); title.text = c.title; title.visibility = View.VISIBLE; logo.visibility = View.GONE
-                meta.text = CatalogUi.meta(c.type, c.year, null)
-                fade.show(BackPick.chosen(act, c.id) ?: CatalogUi.backdropOf(c.id))
-                reveal(c.id)
+        val same = h.id == c.id
+        h.id = c.id
+        h.chip.text = kindOf(c.type)
+        val d = detailsOf(c)
+        if (d == null) {
+            // Mientras llega la ficha (ya pedida para todos los destacados): la tarjeta sin datos (nunca un nombre suelto
+            // que después cambia por el logo) y el fondo si ya se sabe cuál es
+            h.filled = false
+            if (!same) {
+                h.ready = false; h.title.text = c.title; h.meta.text = CatalogUi.meta(c.type, c.year, null)
+                Glide.with(h.logo).clear(h.logo); h.logo.visibility = View.GONE; h.title.visibility = View.GONE
             }
+            BackPick.chosen(act, c.id)?.let { loadBack(h, it) }
+            ui.removeCallbacks(h.late); ui.postDelayed(h.late, 1500)
+            if (!same) act.lifecycleScope.launch { runCatching { Api.details(c.type, c.id) }.getOrNull()?.let { got[c.id] = it; if (!gone()) refresh(c.id) } }
+            effects()
+            return
         }
-    }
-
-    private fun fill(c: Card, d: Api.Details) {
-        if (gone()) return
-        chip.text = kindOf(c.type)
-        meta.text = line(d)
-        title.text = d.title.ifEmpty { c.title }
-        BackPick.pick(act, d) { u -> if (shownId == c.id) fade.show(u) }
+        if (same && h.filled) return
+        h.filled = true
+        h.meta.text = line(d)
+        h.title.text = d.title.ifEmpty { c.title }
+        val known = BackPick.known(act, d)
+        if (known != null) loadBack(h, known) else BackPick.pick(act, d) { u -> if (h.id == c.id) loadBack(h, u) }
         val urls = listOfNotNull(d.logo, CatalogUi.logoOf(c.id))
-        title.visibility = if (urls.isEmpty()) View.VISIBLE else View.GONE
-        logo.visibility = if (urls.isEmpty()) View.GONE else View.INVISIBLE
-        ui.removeCallbacks(late)
-        late = Runnable { if (shownId == c.id && logo.visibility != View.VISIBLE) title.visibility = View.VISIBLE; reveal(c.id) }
-        ui.postDelayed(late, 1500)
-        CatalogUi.titleArt(logo, title, urls, onShown = { reveal(c.id) }, dark = d.logoDark && d.logo != null) { shownId == c.id }
+        h.title.visibility = if (urls.isEmpty()) View.VISIBLE else View.GONE
+        h.logo.visibility = if (urls.isEmpty()) View.GONE else View.INVISIBLE
+        h.ready = false
+        ui.removeCallbacks(h.late)
+        if (urls.isEmpty()) { markReady(h, c.id); return }
+        ui.postDelayed(h.late, 1500)
+        CatalogUi.titleArt(h.logo, h.title, urls, onShown = { markReady(h, c.id) }, dark = d.logoDark && d.logo != null) { h.id == c.id }
+        effects()
     }
-    private var late = Runnable {}
 
-    private fun reveal(id: String) {
-        if (shownId != id) return
-        ui.removeCallbacks(late)
-        info.animate().cancel()
-        if (info.alpha < 1f) info.animate().alpha(1f).setDuration(220).withLayer().start()
+    // Los datos de la tarjeta ya están: si está en el lugar fijo aparecen con un fundido corto
+    private fun markReady(h: VH, id: String) {
+        if (h.id != id || h.ready) return
+        ui.removeCallbacks(h.late)
+        h.ready = true
+        val p = h.bindingAdapterPosition
+        val atSlot = p == pos && list.scrollState == RecyclerView.SCROLL_STATE_IDLE && abs(h.itemView.left - slotX()) < 2
+        if (atSlot) { h.info.alpha = 0f; h.info.animate().alpha(1f).setDuration(200).start() } else effects()
+    }
+
+    // Mismo fondo y misma receta que la ficha (CatalogUi.preloadBackUrl): sale de la memoria al instante y al abrir la ficha
+    // también. La del lugar fijo primera en la fila de Glide; la que se asoma, después
+    private fun loadBack(h: VH, u: String) {
+        if (gone() || u == h.backUrl) return
+        h.backUrl = u
+        val slot = h.bindingAdapterPosition == pos
+        Glide.with(h.back).load(CatalogUi.sized(u)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(DecodeFormat.PREFER_ARGB_8888)
+            .centerCrop().diskCacheStrategy(DiskCacheStrategy.ALL).priority(if (slot) Priority.IMMEDIATE else Priority.HIGH)
+            .transition(DrawableTransitionOptions.with(NetFade)).into(h.back)
     }
 
     /** «2026  [+13]  2 h 37 min  [IMDb] 8.4  · Ciencia ficción, Aventura» */
@@ -203,7 +431,7 @@ class TvBanner(
         val g = d.genres.take(2)
         if (g.isNotEmpty()) {
             val a = out.length
-            out.append(" · ").append(g.joinToString(", "))
+            out.append(" · ").append(g.joinToString(", "))
             out.setSpan(android.text.style.ForegroundColorSpan(0xFFD2D5DC.toInt()), a, out.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         return out
@@ -211,20 +439,10 @@ class TvBanner(
 
     private fun kindOf(type: String) = if (type == "series") "SERIE" else "PELÍCULA"
 
-    private fun showPeek() {
-        if (items.size < 2 || gone()) return
-        val n = items[(index + 1) % items.size]
-        val u = BackPick.chosen(act, n.id) ?: Api.detailsCached(n.type, n.id)?.let { BackPick.known(act, it) } ?: CatalogUi.backdropOf(n.id)
-        if (u == null) { Glide.with(peek).clear(peek); return }
-        val small = u.replace("/t/p/w1280/", "/t/p/w780/").replace("/t/p/original/", "/t/p/w780/")
-            .replace("metahub.space/background/medium/", "metahub.space/background/small/")
-        Glide.with(peek).load(small).override(act.dp(PEEK_SPACE + 40), peek.layoutParams.height.coerceAtLeast(1)).centerCrop().into(peek)
-    }
-
     private fun playCurrent() {
-        val c = items.getOrNull(index) ?: return
+        val c = items.getOrNull(logical()) ?: return
         act.lifecycleScope.launch {
-            val d = Api.detailsCached(c.type, c.id) ?: runCatching { Api.details(c.type, c.id) }.getOrNull()
+            val d = detailsOf(c) ?: runCatching { Api.details(c.type, c.id) }.getOrNull()
             if (gone()) return@launch
             if (d == null || !PlayLauncher.playBest(act, d)) openDetail(c)
         }
@@ -236,23 +454,30 @@ class TvBanner(
 
     private val advance = Runnable {
         if (!active || gone()) return@Runnable
-        if (SystemClock.uptimeMillis() - lastTouch < AUTO_MS) { schedule(); return@Runnable }
-        move(1)
+        if (SystemClock.uptimeMillis() - lastTouch < AUTO_MS || list.scrollState != RecyclerView.SCROLL_STATE_IDLE) { schedule(); return@Runnable }
+        move(1, AUTO_SLIDE_MS)
     }
     private fun schedule() {
         ui.removeCallbacks(advance)
         if (active && items.size > 1) ui.postDelayed(advance, AUTO_MS)
     }
 
-    fun release() { ui.removeCallbacksAndMessages(null) }
+    fun release() { ui.removeCallbacksAndMessages(null); list.stopScroll() }
 
     companion object {
         const val RADIUS = 16
         const val PEEK_SPACE = 186 // dp libres a la derecha del banner (donde se asoma el siguiente)
         const val PEEK_GAP = 18
+        const val SIDE = 84 // dp: el borde del menú lateral (donde empiezan también las filas)
+        const val PEEK_SHRINK = 0.14f // la que se asoma: 86 % del alto
+        const val PEEK_DIM = 0.5f // y apagada a la mitad
         const val MAX = 8
+        const val LOOP = 2000 // vueltas de la tira «sin fin» (se parte a la mitad)
         const val AUTO_MS = 8000L
+        const val STEP_MS = 420 // un paso con el control o el dedo
+        const val HELD_MS = 240 // con la tecla mantenida
+        const val AUTO_SLIDE_MS = 700 // el paso solo, cada 8 s (más calmado)
         const val TOP = 22
+        private val EASE = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
     }
 }
-

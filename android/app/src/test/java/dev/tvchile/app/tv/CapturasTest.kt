@@ -858,6 +858,28 @@ class CapturasTest {
     // ---------- TV 16:9 (1920x1080) ----------
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tv-inicio") }
+    // 12-12 (el usuario: «el banner no se desplaza como tal»): el banner a mitad de pasar al siguiente (la tarjeta se va por
+    // la izquierda apagándose y la siguiente entra creciendo) y ya en el siguiente
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvInicioBannerDeslizando() {
+        val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), 6)
+        val b = a.findViewById<android.view.View>(dev.tvchile.app.R.id.tvBanner)
+        val l = a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.tvBannerList)
+        // Sin el paso solo de cada 8 s (si no, la captura mezcla los dos pasos)
+        (TvActivity::class.java.getDeclaredField("banner").apply { isAccessible = true }.get(a) as TvBanner).active = false
+        b.requestFocus()
+        guardar(a, "tv-banner-antes")
+        // La tira a mitad de camino (como en un cuadro del deslizamiento): lo mismo que hace el paso con el control
+        val step = l.getChildAt(1).left - l.getChildAt(0).left
+        l.scrollBy(step * 45 / 100, 0)
+        a.window.decorView.viewTreeObserver.dispatchOnPreDraw()
+        guardar(a, "tv-banner-mitad")
+        // Y el paso entero con la tecla (termina en la siguiente)
+        l.scrollBy(-step * 45 / 100, 0)
+        b.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT))
+        esperar(2)
+        guardar(a, "tv-banner-siguiente")
+    }
     // 07-12: celular acostado en modo TV (2000x900): la portada se acomoda al alto que queda
     @Config(sdk = [35], qualifiers = "w889dp-h400dp-land-xxhdpi")
     @Test fun celTvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "celtv-inicio") }

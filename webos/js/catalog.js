@@ -3,7 +3,8 @@
 // solo recomienda contenido», «los pósters un poco más grandes»): arriba un banner redondeado con los destacados del día
 // (la fila «Destacados» que ya llegó): PELÍCULA/SERIE, logo, «2026 [+13] 2 h 37 min [IMDb] 8.4 · Géneros» y
 // «Reproducir»; el siguiente se asoma apagado a la derecha; puntitos. Enfocado (anillo blanco): izquierda/derecha
-// cambian (izquierda en el primero → menú), OK reproduce, abajo a las filas; avanza solo cada 8 s. Pósters de 167x251
+// deslizan la tira (12-12: las tarjetas se corren de verdad; izquierda en el primero → menú), OK reproduce, abajo a las
+// filas; avanza solo cada 8 s. Pósters de 167x251
 // (antes 143x214), «Continuar viendo» de 446x251, esquinas de 8. Lo de abajo (portada del título enfocado) es la historia:
 // - Portada (1.9.143): el fondo del título enfocado a pantalla completa (desde los 72 dp del menú), oscurecido solo a la
 //   izquierda (62 %) y abajo; encima el logo del título (380x96 como máximo; sin logo, el nombre), «2026 · 2 h 37 min ·
@@ -21,11 +22,11 @@
 var Catalog = (function () {
   var $ = function (id) { return document.getElementById(id); };
   var ROW_H = 343, TALL = 251, POSTER_W = 167, WIDE_W = 446, GAP = 16, STRIP_PAD = 22, HERO_OFFSET = 304;
-  var root = $('catalog'), rowsBox = $('catRows'), rowsIn = $('catRowsIn'), hero = $('catHero'), info = $('catInfo');
+  var root = $('catalog'), rowsBox = $('catRows'), rowsIn = $('catRowsIn'), hero = $('catHero');
   var rows = [], rowIdx = 0, zone = 'rows', heroAway = false, built = false, home = null;
-  var sideFrom = 'rows', focusedId = '', lastHeroAt = 0, lastStep = 0, heroTimer = null, revealTimer = null, prefetchTimer = null;
-  var front = $('catBd1'), back = $('catBd2'), curBack = null;
-  var banner = $('catBanner'), peek = $('catPeek'), bItems = [], bIdx = 0, bTimer = null, bTouch = 0;
+  var sideFrom = 'rows', lastHeroAt = 0, lastStep = 0, heroTimer = null, prefetchTimer = null;
+  var banner = $('catBanner'), bItems = [], bIdx = 0, bTimer = null, bTouch = 0;
+  var bCards = [], bMovedAt = 0, bMs = 420; // 12-12: las 4 tarjetas de la tira (bBuild) y cuándo empezó el último paso
 
   // ---------- filas ----------
   function render() {
@@ -175,33 +176,111 @@ var Catalog = (function () {
     var seen = {};
     return r ? r.items.map(Cat.card).filter(function (c) { if (!c.id || seen[c.id]) return false; seen[c.id] = 1; return true; }).slice(0, 8) : [];
   }
+  // 12-12 (el usuario: «el banner no se desplaza como tal, funciona raro»): como Android (TvBanner.kt), una TIRA que se
+  // desliza. 4 tarjetas fijas que se reciclan: la que se fue por la izquierda (k-1, apagada), la del lugar fijo (k0), la
+  // que se asoma (k1) y la que viene (k2, fuera de la pantalla). Al pasar a la siguiente cada tarjeta corre un lugar con
+  // la tarjeta gráfica (transform y opacity) y la que queda sobrando da la vuelta al otro lado ya con el título nuevo; así
+  // la que entra llega con su imagen, su logo y sus datos ya cargados (se armó mientras se asomaba)
+  function bBuild() {
+    var track = $('catBTrack'); track.innerHTML = ''; bCards = [];
+    for (var i = 0; i < 4; i++) {
+      var el = document.createElement('div');
+      el.innerHTML = '<img class="bBack" alt=""><div class="bScrimL"></div><div class="bScrimB"></div>' +
+        '<div class="bInfo"><div class="bChip"></div><img class="bLogo hidden" alt=""><div class="bTitle"></div><div class="bMeta"></div>' +
+        '<div class="bPlay"><svg viewBox="0 0 24 24"><path fill="#000" d="M8,5v14l11,-7z"/></svg>Reproducir</div></div><div class="bDim"></div>';
+      track.appendChild(el);
+      bCards.push({ el: el, back: el.querySelector('.bBack'), info: el.querySelector('.bInfo'), chip: el.querySelector('.bChip'),
+        logo: el.querySelector('.bLogo'), title: el.querySelector('.bTitle'), meta: el.querySelector('.bMeta'), k: i - 1, id: '', filled: false, backUrl: null, t: null });
+    }
+  }
   function bSet(list) {
     if (list.map(function (c) { return c.id; }).join() === bItems.map(function (c) { return c.id; }).join()) return;
     var keep = bItems[bIdx] && bItems[bIdx].id;
     bItems = list; bIdx = Math.max(0, list.map(function (c) { return c.id; }).indexOf(keep));
+    if (!bCards.length) bBuild();
     banner.style.visibility = list.length ? '' : 'hidden';
-    peek.classList.toggle('hidden', list.length < 2);
     Cat.prefetch(list); // 1 pedido por todas (las ya guardadas se saltan)
     var dots = $('catDots'); dots.innerHTML = list.length > 1 ? list.map(function () { return '<i></i>'; }).join('') : '';
-    focusedId = '';
+    bCards.forEach(function (bc, i) { bc.k = i - 1; bc.id = ''; place(bc, true); });
+    bShow();
+    // Las fichas de todos (1 pedido) y sus fondos después de lo que está a la vista
+    list.forEach(function (c, i) {
+      Cat.getDetail(c.type, c.id).then(function (d) {
+        bCards.forEach(function (bc) { if (bc.id === c.id && !bc.filled) bBind(bc, c); });
+        if (i > 1) { var u = Cat.backOf(d); if (u) { var im = new Image(); try { im.fetchPriority = 'low'; } catch (e) {} im.src = u; } }
+      }, function () {});
+    });
+  }
+  function itemAt(k) { var n = bItems.length; return n ? bItems[((bIdx + k) % n + n) % n] : null; }
+  // Pone la tarjeta en su lugar (k); al dar la vuelta, sin animación
+  function place(bc, instant) {
+    var el = bc.el;
+    el.className = 'bCard k' + bc.k + (instant ? ' instant' : '') + (bItems.length < 2 && bc.k !== 0 ? ' solo' : '') +
+      (bMs >= 700 ? ' slow' : bMs <= 240 ? ' held' : '');
+    if (instant) { void el.offsetWidth; el.classList.remove('instant'); }
+  }
+  function bMove(step, ms) {
+    if (bItems.length < 2) return;
+    bMs = ms || 420; bMovedAt = Date.now();
+    bIdx = (bIdx + step + bItems.length) % bItems.length;
+    bCards.forEach(function (bc) {
+      bc.k -= step;
+      if (bc.k < -1) { bc.k = 2; place(bc, true); bBind(bc, itemAt(2)); }
+      else if (bc.k > 2) { bc.k = -1; place(bc, true); bBind(bc, itemAt(-1)); }
+      else place(bc, false);
+    });
     bShow();
   }
-  function bMove(step) { if (bItems.length < 2) return; bIdx = (bIdx + step + bItems.length) % bItems.length; bShow(); }
   function bShow() {
-    var c = bItems[bIdx]; if (!c) return;
+    if (!bItems.length) return;
     Array.prototype.forEach.call($('catDots').children, function (d, i) { d.className = i === bIdx ? 'on' : ''; });
-    var n = bItems[(bIdx + 1) % bItems.length];
-    if (n && bItems.length > 1) {
-      var nd = Cat.detailsCached(n.type, n.id), u = nd ? Cat.backOf(nd) : Cat.backdropOf && Cat.backdropOf(n.id);
-      if (u) peek.src = String(u).replace('/t/p/w1280/', '/t/p/w780/').replace('/t/p/original/', '/t/p/w780/').replace('background/medium/', 'background/small/');
-    }
+    bCards.forEach(function (bc) { var c = itemAt(bc.k); if (c && bc.id !== c.id) bBind(bc, c); });
     bSchedule();
-    if (c.id === focusedId) return;
-    focusedId = c.id;
-    var known = Cat.detailsCached(c.type, c.id);
-    if (known) { fill(c, known); return; }
-    hideInfo();
-    Cat.getDetail(c.type, c.id).then(function (d) { if (focusedId === c.id) fill(c, d); }, function () { if (focusedId === c.id) fillBasic(c); });
+  }
+  // Arma una tarjeta: datos (sin un nombre suelto que después cambia por el logo: se ven recién con el logo o a 1,5 s),
+  // el fondo elegido (el mismo de la ficha) y el logo
+  function bBind(bc, c) {
+    if (!c) return;
+    var same = bc.id === c.id;
+    bc.id = c.id;
+    bc.chip.textContent = c.type === 'series' ? 'SERIE' : 'PELÍCULA';
+    var d = Cat.detailsCached(c.type, c.id);
+    if (!same) { bc.info.classList.remove('ready'); bc.filled = false; bc.title.textContent = c.title; bc.meta.innerHTML = Cat.metaHtml(c.type, c.year, null); bc.logo.classList.add('hidden'); bc.title.classList.add('hidden'); }
+    if (!d) {
+      clearTimeout(bc.t); bc.t = setTimeout(function () { if (bc.id === c.id && !bc.filled) { bc.title.classList.remove('hidden'); bc.info.classList.add('ready'); } }, 1500);
+      Cat.getDetail(c.type, c.id).then(function (dd) { if (bc.id === c.id && !bc.filled) bBind(bc, c); }, function () {});
+      return;
+    }
+    if (same && bc.filled) return;
+    bc.filled = true;
+    var g = (d.genres || []).slice(0, 2).join(', ');
+    bc.meta.innerHTML = Cat.badgesHtml(d) + (g ? '<span class="gen">&emsp;·&ensp;' + Cat.esc(g) + '</span>' : '');
+    bc.title.textContent = d.title || c.title;
+    bBack(bc, Cat.backOf(d), d.backdrop);
+    var urls = [d.logo, Cat.logoOf(c.id)].filter(Boolean), logo = bc.logo, title = bc.title;
+    function ready() { if (bc.id === c.id) { clearTimeout(bc.t); bc.info.classList.add('ready'); } }
+    if (!urls.length) { logo.classList.add('hidden'); title.classList.remove('hidden'); return ready(); }
+    logo.classList.remove('hidden'); logo.style.visibility = 'hidden'; title.classList.add('hidden');
+    clearTimeout(bc.t);
+    bc.t = setTimeout(function () { if (bc.id === c.id && logo.style.visibility === 'hidden') { title.classList.remove('hidden'); logo.classList.add('hidden'); } ready(); }, 1500);
+    (function tryLogo(i) {
+      if (i >= urls.length) { if (bc.id === c.id) { title.classList.remove('hidden'); logo.classList.add('hidden'); ready(); } return; }
+      logo.onload = function () { if (bc.id !== c.id) return; logo.style.visibility = ''; title.classList.add('hidden'); ready(); };
+      logo.onerror = function () { if (bc.id === c.id) tryLogo(i + 1); };
+      try { logo.fetchPriority = bc.k === 0 ? 'high' : 'auto'; } catch (e) {}
+      logo.src = urls[i];
+    })(0);
+  }
+  // Fondo de la tarjeta (aparece suave al llegar); si falla, el de la ficha
+  function bBack(bc, url, fallback) {
+    if (!url || url === bc.backUrl) return;
+    bc.backUrl = url;
+    var img = bc.back;
+    img.classList.remove('on');
+    img.onload = function () { if (bc.backUrl === url) img.classList.add('on'); };
+    img.onerror = function () { if (bc.backUrl === url && fallback && Cat.sized(fallback) !== url) { bc.backUrl = null; bBack(bc, Cat.sized(fallback), null); } };
+    try { img.fetchPriority = bc.k === 0 ? 'high' : 'auto'; } catch (e) {}
+    img.src = url;
   }
   function bSchedule() {
     clearTimeout(bTimer);
@@ -209,7 +288,7 @@ var Catalog = (function () {
     bTimer = setTimeout(function () {
       if (heroAway || App.section() !== 'catalog') return;
       if (Date.now() - bTouch < 8000) return bSchedule();
-      bMove(1);
+      bMove(1, 700); // el paso solo, más calmado
     }, 8000);
   }
   function bPlay() {
@@ -225,53 +304,7 @@ var Catalog = (function () {
     }, function () { openDetail(c); });
   }
 
-  function hideInfo() { info.classList.add('fadeOut'); info.classList.remove('fadeIn'); }
-  function showInfo(id) { if (focusedId !== id) return; clearTimeout(revealTimer); info.classList.remove('fadeOut'); info.classList.add('fadeIn'); }
 
-  function fillBasic(c) {
-    $('catChip').textContent = c.type === 'series' ? 'SERIE' : 'PELÍCULA';
-    $('catLogo').classList.add('hidden'); $('catTitle').textContent = c.title; $('catTitle').classList.remove('hidden');
-    $('catMeta').innerHTML = Cat.metaHtml(c.type, c.year, null);
-    showInfo(c.id);
-  }
-
-  function fill(c, d) {
-    $('catChip').textContent = c.type === 'series' ? 'SERIE' : 'PELÍCULA';
-    var g = (d.genres || []).slice(0, 2).join(', ');
-    $('catMeta').innerHTML = Cat.badgesHtml(d) + (g ? '<span class="gen">&emsp;·&ensp;' + Cat.esc(g) + '</span>' : '');
-    showBack(Cat.backOf(d), d.backdrop);
-    var title = $('catTitle'), logo = $('catLogo');
-    title.textContent = d.title || c.title;
-    var urls = [d.logo, Cat.logoOf(c.id)].filter(Boolean);
-    if (urls.length) { title.classList.add('hidden'); logo.classList.remove('hidden'); logo.style.visibility = 'hidden'; }
-    else { title.classList.remove('hidden'); logo.classList.add('hidden'); }
-    clearTimeout(revealTimer);
-    revealTimer = setTimeout(function () {
-      if (focusedId === c.id && logo.style.visibility === 'hidden') { title.classList.remove('hidden'); logo.classList.add('hidden'); }
-      showInfo(c.id);
-    }, 1500);
-    (function tryLogo(i) {
-      if (i >= urls.length) { if (focusedId === c.id) { title.classList.remove('hidden'); logo.classList.add('hidden'); showInfo(c.id); } return; }
-      logo.onload = function () { if (focusedId !== c.id) return; logo.style.visibility = ''; title.classList.add('hidden'); showInfo(c.id); };
-      logo.onerror = function () { if (focusedId === c.id) tryLogo(i + 1); };
-      logo.src = urls[i];
-    })(0);
-    if (!urls.length) showInfo(c.id);
-  }
-
-  // Fondo con fundido (Crossfade, 320 ms); si falla, el de la ficha
-  function showBack(url, fallback) {
-    if (!url || url === curBack) return;
-    curBack = url;
-    var img = back;
-    img.onload = function () {
-      if (curBack !== url) return;
-      img.classList.add('on'); front.classList.remove('on');
-      var t = front; front = back; back = t;
-    };
-    img.onerror = function () { if (curBack === url && fallback && fallback !== url) { curBack = null; showBack(Cat.sized(fallback), null); } };
-    img.src = url;
-  }
 
   // ---------- teclas ----------
   function key(e) {
@@ -283,8 +316,10 @@ var Catalog = (function () {
     }
     if (zone === 'banner') {
       bTouch = Date.now();
-      if (k === 'left') { if (bIdx > 0) bMove(-1); else { zone = 'side'; sideFrom = 'banner'; banner.classList.remove('focus'); Sidebar.enter(); } }
-      else if (k === 'right') bMove(1);
+      // Con la tecla mantenida: un paso a la vez (cada deslizamiento termina antes del siguiente) y más ligero
+      var held = !!(e && e.repeat), busy = Date.now() - bMovedAt < bMs;
+      if (k === 'left') { if (bIdx > 0) { if (!(held && busy)) bMove(-1, held ? 240 : 420); } else { zone = 'side'; sideFrom = 'banner'; banner.classList.remove('focus'); Sidebar.enter(); } }
+      else if (k === 'right') { if (!(held && busy)) bMove(1, held ? 240 : 420); }
       else if (k === 'down') { if (rows.length) { zone = 'rows'; rowIdx = 0; focusCard(); } }
       else if (k === 'up') {}
       else if (k === 'ok') bPlay();

@@ -81,6 +81,13 @@ class App : Application() {
             // (3 en equipos con 4 núcleos o más), de prioridad baja: la mitad de espera, sin quitarle nada al video
             .setDiskCacheExecutor(com.bumptech.glide.load.engine.executor.GlideExecutor.newDiskCacheBuilder()
                 .setThreadCount(if (Runtime.getRuntime().availableProcessors() >= 4) 3 else 2).build())
+            // 12-12 (el usuario: «las imágenes tardan demasiado en cargar… los posters, un exceso»): Glide baja cada imagen
+            // por internet en su propio hilo y por defecto tenía 4 (o menos): con los fondos grandes del banner y las
+            // fichas que se dejan listas, los pósters a la vista esperaban en la fila. Bajar es casi todo esperar la red
+            // (el hilo no usa el procesador), así que 8 a la vez (6 en equipos de poca RAM); cada hilo con prioridad de
+            // fondo, como siempre (no le quita procesador a la pantalla ni al video)
+            .setSourceExecutor(com.bumptech.glide.load.engine.executor.GlideExecutor.newSourceBuilder()
+                .setThreadCount(if (weak) 6 else 8).build())
             .setMemoryCache(LruResourceCache(minOf(mem.memoryCacheSize.toLong(), memCap)))
             .setBitmapPool(com.bumptech.glide.load.engine.bitmap_recycle.LruBitmapPool(minOf(mem.bitmapPoolSize.toLong(), poolCap)))
             // Imágenes con la mitad de memoria (1.9.152): RGB_565 en las que no tienen transparencia; Glide pasa solo a

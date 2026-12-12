@@ -93,15 +93,11 @@
   <!-- Catálogo (tv/TvActivity.kt): portada del título enfocado + filas -->
   <div id="catalog" class="screen hidden">
     <div id="catHero">
-      <!-- 11-12 (como Android, TvBanner.kt): banner redondeado de destacados; el siguiente se asoma a la derecha -->
-      <img id="catPeek" alt="">
-      <div id="catBanner"><div id="catBannerCard">
-        <img id="catBd1" class="catBd" alt=""><img id="catBd2" class="catBd" alt="">
-        <div id="catScrimL"></div><div id="catScrimB"></div>
-        <div id="catInfo"><div id="catChip"></div><img id="catLogo" class="hidden" alt=""><div id="catTitle"></div><div id="catMeta"></div>
-          <div id="catPlay"><svg viewBox="0 0 24 24"><path fill="#000" d="M8,5v14l11,-7z"/></svg>Reproducir</div></div>
-        <div id="catDots"></div>
-      </div></div>
+      <!-- 11-12 (como Android, TvBanner.kt): banner redondeado de destacados. 12-12: una tira de tarjetas que se desliza
+           (la del lugar fijo, la siguiente asomada apagada a la derecha); las tarjetas las arma catalog.js (bBuild) -->
+      <div id="catBTrack"></div>
+      <div id="catBanner"></div>
+      <div id="catDots"></div>
     </div>
     <div id="catRows"><div id="catRowsIn"></div></div>
   </div>
