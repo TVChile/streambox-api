@@ -667,11 +667,14 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // Si el mismo video ya estaba guardado en el título («Vimeos guardado»), queda UNO con el nombre LaMovie
     // (el usuario no veía LaMovie en la lista de fuentes del modo prueba)
     const lmOnline = lmItems.filter((s) => s.hsExtract && !s.lmSub && !disabled?.has(s.pool.id));
-    const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id) && !lmOnline.some((l) => l.stream.url === s.stream.url));
-    lmItems = lmItems.filter((s) => !s.hsExtract || (s.lmSub && !disabled?.has(s.pool.id)));
-    // AllCalidad (códigos de Vimeos): sin repetir un video ya guardado («Vimeos guardado») ni el de LaMovie en línea
+    // AllCalidad (códigos de Vimeos) se calcula ANTES que «Vimeos guardado»: cuando AllCalidad resuelve el código, su
+    // ítem con el nombre «AllCalidad» gana al guardado del mismo video (el guardado queda de respaldo si AllCalidad cae,
+    // REGLA 6). Así el usuario ve «AllCalidad» en la lista de fuentes y no «Vimeos guardado» (12-12)
     const acItems = (acPromise ? await timed('allcalidad', acPromise) : []).filter((s) => !disabled?.has(s.pool.id)
-      && !hsItems.some((h) => h.stream.url === s.stream.url) && !lmOnline.some((l) => l.stream.url === s.stream.url));
+      && !lmOnline.some((l) => l.stream.url === s.stream.url));
+    const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id)
+      && !lmOnline.some((l) => l.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url));
+    lmItems = lmItems.filter((s) => !s.hsExtract || (s.lmSub && !disabled?.has(s.pool.id)));
     const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...fcItems, ...vcItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
