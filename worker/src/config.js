@@ -165,10 +165,10 @@ export function getConfig(env) {
     // ANIMENEON_CATALOG = "1" lo enciende
     animeneonCatalog: env.ANIMENEON_CATALOG === '1',
     animeneonIndexUrl: String(env.ANIMENEON_INDEX_URL || 'https://tvchile.pages.dev/animeneon').replace(/\/$/, ''),
-    // Fuentes de anime por índice (animesitios.js, 06-12): JKAnime y MonosChinos, Filemoon/Savefiles por código (índice
-    // en Pages, scripts/anime-sitios-index.mjs). Cada una se apaga con su nombre en FUENTES_APAGADAS. Aportan catálogo
-    // (ANIME_SITES_CATALOG = "0" las deja solo como video)
-    animeSites: { jkanime: on('jkanime', 'JKANIME_ENABLED'), monoschinos: on('monoschinos', 'MONOSCHINOS_ENABLED') },
+    // Fuentes de anime por índice (animesitios.js, 06-12): JKAnime, MonosChinos y AnimeFenix (12-12), Filemoon/Savefiles
+    // por código (índice en Pages, scripts/anime-sitios-index.mjs). Cada una se apaga con su nombre en FUENTES_APAGADAS
+    // («animefenix»). Aportan catálogo (ANIME_SITES_CATALOG = "0" las deja solo como video)
+    animeSites: { jkanime: on('jkanime', 'JKANIME_ENABLED'), monoschinos: on('monoschinos', 'MONOSCHINOS_ENABLED'), animefenix: on('animefenix', 'ANIMEFENIX_ENABLED') },
     animeSitesCatalog: env.ANIME_SITES_CATALOG !== '0',
     animeSitesIndexBase: String(env.ANIME_SITES_INDEX_URL || 'https://tvchile.pages.dev').replace(/\/$/, ''),
     // «Omitir intro» (skip.js, 02-12): índice IMDb → MyAnimeList en Pages (scripts/skip-index.mjs) para AniSkip

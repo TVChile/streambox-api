@@ -8,9 +8,18 @@
 //   jkanime     jkanime.org: ~5.100 animes; cada capítulo trae sus servidores con idioma (1 = japonés con subtítulos en
 //               español, 3 = latino): un mismo capítulo puede tener las dos pistas.
 //   monoschinos monoschinos.st: ~4.500 animes subtitulados en español (mismo motor que LatAnime).
+//   animefenix  ww1.animefenix.vip (12-12, pedido del usuario): ~7.500 animes, latino y japonés subtitulado. Directorio
+//               /animes?pag=N (24 por página), ficha /<slug>-<cod> con `var eps=[[num,cod]]`, episodio
+//               /ver/<base>-<num>-<cod> con los servidores en data-dwn (bysesukior=Filemoon, dhcplay=streamwish,
+//               movearnpre=vidhide, voe, mixdrop, mp4upload: solo se usa Filemoon/Byse, que la app abre). El idioma lo
+//               dice el <h1> del episodio («… Latino» vs «… Sub Español»); la ficha NO trae nombres alternativos, así que
+//               se une con IMDb por el <h1> + el año (match parcial, pero sin falsos: lo que no une no aparece, REGLA 2).
 // Descartados el 06-12: anime-latino.com (le muestra a los programas una página anti-robots: no se salta), JKAnime.net y
 // AnimeLatinoHD (desafío de Cloudflare), TioAnime (solo Mega/Voe/YourUpload), AnimeDBS (sección para adultos y
 // servidores de descarga), y los espejos HenaoJara/VerAnimes/AnimeFLV.one (la misma red que MonosChinos2).
+// AnimeFLV (12-12): su sitio real (animeflv.net) responde 522 a las IPs de servidores (inservible para el índice, que
+// corre en GitHub Actions); sus dominios .vip/.lat son páginas SEO falsas; y sus servidores (Voe, StreamTape, YourUpload,
+// Mega, zilla/UPNShare) no los abre la app. No se integra hasta que la app abra esos servidores.
 // Sale en Pages (<sitio>/<2 últimos dígitos del id>.json, el mismo formato de LatAnime):
 //   { "tt…": [[temporada, "clave", desfase, capítulos, "t"|"m", "lat"|"sub", ["fm,sv:xx" por capítulo]]] }
 //   código por capítulo: «abc» = Filemoon, «sv:abc» = Savefiles; varios separados por coma; '' = sin video.
@@ -132,6 +141,39 @@ export function mcEpisode(html) {
   return codesOf([...html.matchAll(/data-player="([^"]+)"/g)].map((m) => b64(m[1])));
 }
 
+/** animefenix (ww1.animefenix.vip). Directorio /animes?pag=N: tarjetas href="./<slug>-<cod>". */
+export function fenixSlugs(html) {
+  const out = [];
+  for (const m of html.matchAll(/href="(?:\.\/|https?:\/\/[^/]+\/)([a-z0-9][a-z0-9-]*-[A-Za-z0-9]{4})"/g)) {
+    if (!/^(animes|ver|genero|generos|cdn)(-|$)/.test(m[1])) out.push(m[1]);
+  }
+  return [...new Set(out)];
+}
+export const fenixLastPage = (html) => Math.max(0, ...[...html.matchAll(/[?&]pag=(\d+)/g)].map((m) => Number(m[1])));
+/** Ficha /<slug>-<cod>: <h1> nombre, var eps=[[num,cod]], Año/Tipo/Estado. Sin nombres alternativos: el año va como
+ *  «(AAAA)» en alt para que namesOf/buildIndex desambigüe. */
+export function fenixPage(html) {
+  const name = decode(/<h1[^>]*>([^<]+)<\/h1>/.exec(html)?.[1]);
+  const flat = html.replace(/\s+/g, ' ');
+  const year = /Año:\s*<\/span>\s*<[^>]*>\s*(19[5-9]\d|20\d\d)/i.exec(flat)?.[1] || /A[nñ]o:[^0-9]{0,15}(19[5-9]\d|20\d\d)/i.exec(flat)?.[1] || '';
+  const tipo = /Tipo:\s*<\/span>\s*<[^>]*>\s*([^<]{1,20})/i.exec(flat)?.[1] || '';
+  const estado = /Estado:\s*<\/span>\s*<[^>]*>\s*([^<]{1,25})/i.exec(flat)?.[1] || (/En emisi[oó]n/i.test(flat) ? 'emision' : '');
+  let eps = [];
+  const em = /var eps = (\[[\s\S]*?\]);/.exec(html);
+  if (em) { try { eps = JSON.parse(em[1]).map((x) => ({ n: Number(x[0]), cod: String(x[1] || '') })).filter((x) => x.n > 0); } catch { /* sin episodios */ } }
+  return { name, alt: year ? `(${year})` : '', movie: /pel[ií]cula|movie/i.test(tipo) || (eps.length === 1 && /pel[ií]cula|movie/i.test(flat)), ongoing: /emisi/i.test(estado), eps };
+}
+/** El idioma del anime lo dice el <h1> del episodio: «… episodio N Latino» vs «… episodio N Sub Español». */
+export function fenixLang(epHtml) {
+  const h1 = /<h1[^>]*>([^<]+)<\/h1>/.exec(epHtml)?.[1] || '';
+  return /\blatino\b/i.test(h1) && !/\bsub\b/i.test(h1) ? 'lat' : 'sub';
+}
+/** Episodio /ver/<base>-<n>-<cod>: servidores en data-dwn (coma-separados). codesOf se queda con Filemoon/Byse y Savefiles. */
+export function fenixEpisode(html) {
+  const dwn = /data-dwn="([^"]*)"/.exec(html)?.[1] || '';
+  return codesOf(dwn.split(',').map((u) => u.trim()).filter(Boolean));
+}
+
 // ---------- Recorrido por sitio ----------
 // Lo guardado entre vueltas (.anime-copias) o, si es más viejo o no está, el punto de partida del repositorio
 function loadState(keepDir, id) {
@@ -217,6 +259,39 @@ async function runMc(st, until) {
   return { listed: Object.keys(st.items).length, pages: Object.keys(st.pages).length, pending: todo.length };
 }
 
+const FENIX = 'https://ww1.animefenix.vip';
+async function runFenix(st, until) {
+  const full = Date.now() - (st.fullAt || 0) > FULL_MS || !Object.keys(st.items).length;
+  const dirPage = async (p) => {
+    const h = await getText(`${FENIX}/animes?pag=${p}`) || '';
+    for (const slug of fenixSlugs(h)) st.items[slug] ||= {};
+    return fenixLastPage(h);
+  };
+  const lastPage = await dirPage(1);
+  let failed = 0;
+  await pool(Array.from({ length: Math.max(0, (full ? Math.min(lastPage, 300) : 3) - 1) }, (_, i) => i + 2), (p) => dirPage(p).catch(() => failed++), until);
+  if (full && !failed) st.fullAt = Date.now();
+  // Fichas aún no leídas: nombre, año, tipo, estado, lista de episodios y el idioma (del <h1> del 1.er episodio)
+  const todo = Object.keys(st.items).filter((s) => !st.pages[s]);
+  await pool(todo, async (slug) => {
+    try {
+      const h = await getText(`${FENIX}/${slug}`);
+      if (!h) return;
+      const p = fenixPage(h);
+      if (!p.name || !p.eps.length) return;
+      const cod = slug.slice(-4);
+      const base = slug.slice(0, -5);
+      const first = p.eps.reduce((a, b) => (b.n < a.n ? b : a), p.eps[0]);
+      const eh = await getText(`${FENIX}/ver/${base}-${first.n}-${first.cod || cod}`);
+      const lang = eh ? fenixLang(eh) : 'sub';
+      st.pages[slug] = { name: p.name, alt: p.alt, lat: lang === 'lat', sub: lang === 'sub', movie: p.movie, ongoing: p.ongoing, base, cod, eps: p.eps };
+      // Aprovechar el episodio ya leído (evita volver a pedirlo en probeEpisodes)
+      if (eh) { (st.eps[slug] ||= { lat: [], sub: [] })[lang][first.n - 1] = fenixEpisode(eh) || ''; }
+    } catch { /* otra vuelta */ }
+  }, until);
+  return { listed: Object.keys(st.items).length, pages: Object.keys(st.pages).length, pending: todo.length };
+}
+
 // ---------- Unión con IMDb y salida ----------
 function writeShards(outDir, id, shards, info) {
   mkdirSync(join(outDir, id), { recursive: true });
@@ -284,7 +359,7 @@ async function getJsonFile(url, keepFile, label) {
   }
 }
 
-export const SITES = ['jkanime', 'monoschinos'];
+export const SITES = ['jkanime', 'monoschinos', 'animefenix'];
 
 /** Escribe <sitio>/*.json en outDir para los sitios pedidos. keepDir: lo ya leído entre vueltas. */
 export async function buildAnimeSitesIndex(outDir, keepDir = '.anime-copias', sites = SITES) {
@@ -301,7 +376,7 @@ export async function buildAnimeSitesIndex(outDir, keepDir = '.anime-copias', si
     // Si el sitio no responde, se publica igual lo que ya se sabe (sus videos siguen en Filemoon: REGLA 6)
     let r = {};
     try {
-      r = id === 'jkanime' ? await runJk(s.state, until) : await runMc(s.state, until);
+      r = id === 'jkanime' ? await runJk(s.state, until) : id === 'monoschinos' ? await runMc(s.state, until) : await runFenix(s.state, until);
     } catch (err) {
       console.warn(`[anime-sitios] ${id}: el sitio no respondió (${err.message}); se publica lo ya leído`);
       r = { error: String(err.message || err).slice(0, 120) };
@@ -310,13 +385,23 @@ export async function buildAnimeSitesIndex(outDir, keepDir = '.anime-copias', si
     try {
       const get = id === 'jkanime'
         ? async (slug, n) => { const h = await getText(`https://jkanime.org/${slug}/${n}/`); return h == null ? null : jkEpisode(h); }
-        : async (slug, n) => {
-          const base = s.state.pages[slug]?.base;
-          const h = base ? await getText(`https://monoschinos.st/ver/${base}-episodio-${n}`) : null;
-          if (h == null) return null;
-          const code = mcEpisode(h);
-          return s.state.pages[slug].lat ? { lat: code, sub: '' } : { lat: '', sub: code };
-        };
+        : id === 'monoschinos'
+          ? async (slug, n) => {
+            const base = s.state.pages[slug]?.base;
+            const h = base ? await getText(`https://monoschinos.st/ver/${base}-episodio-${n}`) : null;
+            if (h == null) return null;
+            const code = mcEpisode(h);
+            return s.state.pages[slug].lat ? { lat: code, sub: '' } : { lat: '', sub: code };
+          }
+          : async (slug, n) => {
+            const pg = s.state.pages[slug];
+            if (!pg?.base) return null;
+            const cod = pg.eps.find((e) => e.n === n)?.cod || pg.cod;
+            const h = await getText(`${FENIX}/ver/${pg.base}-${n}-${cod}`);
+            if (h == null) return null;
+            const code = fenixEpisode(h);
+            return pg.lat ? { lat: code, sub: '' } : { lat: '', sub: code };
+          };
       const idx = await indexByName(id, s.state, manami, fribb, get, r.error ? 0 : until + 60000);
       saveState(s);
       const n = writeShards(outDir, id, idx.shards, { ...r, links: idx.links, skipped: idx.skipped, probed: idx.probed, pendingEps: idx.pendingEps });

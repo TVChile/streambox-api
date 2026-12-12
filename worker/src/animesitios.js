@@ -5,6 +5,7 @@
 // sitios. Sitios:
 //   JKAnime (jkanime.org): ~5.100 animes; latino y japonés subtitulado en español, a veces los dos en el mismo capítulo.
 //   MonosChinos (monoschinos.st): ~4.500 animes subtitulados en español.
+//   AnimeFenix (ww1.animefenix.vip, 12-12): ~7.500 animes, latino y japonés subtitulado; usa Filemoon (bysesukior).
 // Idiomas: el latino va como cualquier fuente; el subtitulado («<sitio> (japonés)», la app lo llama «Japonés (idioma
 // original)») va al final, como AnimeAV1 y AnimeNeon. Un anime solo subtitulado se muestra igual (pedido del usuario 02-12).
 // Verificación (REGLA 2): Filemoon resuelto en el Worker hasta su lista HLS (resolveByse de LatAnime). A la app (hs=1)
@@ -27,6 +28,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 export const ANIME_SITES = [
   { id: 'jkanime', name: 'JKAnime', site: 'jkanime.org' },
   { id: 'monoschinos', name: 'MonosChinos', site: 'monoschinos.st' },
+  { id: 'animefenix', name: 'AnimeFenix', site: 'animefenix.vip' },
 ];
 const errors = new Map(); // id → último error
 const shards = new Map(); // `${id}:24` → { at, value }
