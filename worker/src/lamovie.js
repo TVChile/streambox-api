@@ -198,7 +198,7 @@ export async function lamovieCandidate(c, type, id, { lm, hs, priority, onlinePr
   const job = c.cache.swr(key, 12 * 3600000, () => lamovieMagnet(c, type, t, season, episode, titleId, !te?.mapped), 2 * DAY).catch(() => null);
   // Los códigos de Vimeos quedan guardados en el título (REGLA 6), también si llegaron tarde para este play.
   // reportEmbeds no escribe si ya estaban (1 lectura)
-  c.ctx.waitUntil(job.then((f) => (f?.vimeos?.length ? reportEmbeds(c, type, id, { found: f.vimeos.map((code) => ({ h: 'vimeos', c: code })) }) : null)).catch(() => {}));
+  c.ctx.waitUntil(job.then((f) => (f?.vimeos?.length && !te?.mapped ? reportEmbeds(c, type, id, { found: f.vimeos.map((code) => ({ h: 'vimeos', c: code })) }) : null)).catch(() => {}));
   // Capítulos: hasta 2,5 s (la 1.ª vez puede tener que buscarlo por fecha en TMDB; el teléfono no sabe hacerlo). Las
   // demás fuentes se buscan a la vez, así que solo se nota si LaMovie es lo único que lo tiene
   const found = await Promise.race([job, new Promise((r) => setTimeout(() => r(null), type === 'series' ? 2500 : 800))]);
@@ -206,11 +206,13 @@ export async function lamovieCandidate(c, type, id, { lm, hs, priority, onlinePr
   // En línea (Vimeos), solo para la app que sabe abrirlo (hs=1)
   // Con su propio id (06-12, el usuario: «no aparece como fuente», modo prueba): con el de Vimeos guardado se juntaba
   // con el mismo video guardado de videoapi.la y en la lista de fuentes LaMovie no salía
-  const online = hs ? (found?.vimeos || []).map((code) => hosterItem('vimeos', code, onlinePriority ?? priority, 'LaMovie'))
+  // 12-12: en un capítulo renumerado (te.mapped) sus videos en línea son los mismos archivos de Vimeos de videoapi.la,
+  // desordenados ahí (Futurama: su 7×1 es «Diferencias irreconciliables»): no se ofrecen; el torrent sí
+  const online = hs && !te?.mapped ? (found?.vimeos || []).map((code) => hosterItem('vimeos', code, onlinePriority ?? priority, 'LaMovie'))
     .filter(Boolean).map((it) => ({ ...it, pool: { ...it.pool, id: LAMOVIE_ONLINE_ID }, accountId: LAMOVIE_ONLINE_ID, src: { ...it.src, id: LAMOVIE_ONLINE_ID } })) : [];
   // Japonés con subtítulos: al final de todo (streams.js mueve los `subbed` al final) y la app llama a su audio
   // «Japonés (idioma original)» por el nombre de la fuente. Nunca le gana a una opción en latino
-  if (hs) for (const code of found?.jasub || []) {
+  if (hs && !te?.mapped) for (const code of found?.jasub || []) {
     const it = hosterItem('vimeos', code, priority, 'LaMovie (japonés)');
     if (it) online.push({ ...it, subbed: true, lmSub: true, info: { ...it.info, languages: ['ja'] }, pool: { ...it.pool, id: 'lamovie.ja' }, accountId: 'lamovie.ja', noSave: true });
   }

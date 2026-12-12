@@ -13,6 +13,7 @@
 // Como VidRift: no agrega títulos al catálogo (no se puede verificar desde el servidor: REGLA 2), solo es una opción
 // más al reproducir lo que ya existe. Nunca se guarda su enlace (lleva token). La web no la usa.
 import { tmdbGet } from './catalog.js';
+import { tmdbSpecial } from './epmap.js';
 
 export const GNULA_ID = 'gnula';
 const DAY = 86400000;
@@ -39,6 +40,9 @@ export async function tmdbInfo(c, type, imdbId) {
 export async function gnulaCandidate(c, type, id, { gn, priority }) {
   if (!c.cfg.gnulaEnabled || !gn) return [];
   const [titleId, season, episode] = id.split(':');
+  // 12-12: un capítulo que en TMDB es un especial (las películas de Futurama en su T6) GnulaHD lo tiene partido en otro
+  // orden (16 partes): su número ahí es otra cosa. No se ofrece (0–1 lectura, casi siempre de memoria)
+  if (type === 'series' && (await tmdbSpecial(c, id))) return [];
   const t = await tmdbInfo(c, type, titleId).catch(() => null);
   if (!t?.name) return [];
   const extract = {

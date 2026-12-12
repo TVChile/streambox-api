@@ -8,6 +8,7 @@
 
 import { getDetails, tmdbGet, tmdbPng } from './catalog.js';
 import { withDisney } from './disney.js';
+import { RECENT_KEY } from './epmap.js';
 
 const TTL_MS = 5 * 60 * 1000;
 const KINDS = ['poster', 'background', 'logo'];
@@ -26,11 +27,15 @@ async function all(c) {
     memo.checked = now;
     if (String(v ?? '') === String(memo.v ?? '')) return memo.map;
   }
-  const [{ results }, v] = await Promise.all([
+  const [{ results }, v, ren] = await Promise.all([
     c.db.prepare('SELECT type, id, name, overview, poster, background, logo, updated FROM title_edits').all().catch(() => ({ results: [] })),
     c.db.prepare("SELECT value FROM state WHERE key = 'editsv'").first('value').catch(() => null),
+    // 12-12: series a las que les cambió la numeración de capítulos (epmap.js): van en /v1/edits (1 lectura más)
+    c.db.prepare('SELECT value FROM kv WHERE key = ?').bind(RECENT_KEY).first('value').catch(() => null),
   ]);
-  memo = { at: now, checked: now, v, map: new Map(results.map((r) => [r.id, r])) };
+  let renumbered = {};
+  try { renumbered = ren ? JSON.parse(ren) : {}; } catch { /* vacío */ }
+  memo = { at: now, checked: now, v, map: new Map(results.map((r) => [r.id, r])), renumbered };
   return memo.map;
 }
 const bumpVersion = (c, now) => c.db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('editsv', ?)").bind(String(now));
@@ -46,6 +51,8 @@ export async function editsIndex(c) {
   const map = await all(c);
   const items = {};
   for (const r of map.values()) items[r.id] = r.updated;
+  // Series renumeradas (12-12): la app borra su ficha guardada y, desde la 1.9.433, lo guardado para reproducirlas
+  for (const [id, at] of Object.entries(memo?.renumbered || {})) items[id] = Math.max(items[id] || 0, at);
   return { v: memo?.v ?? null, items };
 }
 

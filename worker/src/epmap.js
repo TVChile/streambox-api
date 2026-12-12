@@ -126,6 +126,27 @@ export async function saveEpisodeMap(c, imdb, diff) {
   // (la del 1.er mapa: que después se sumen capítulos nuevos no vuelve a descartar lo bueno)
   const at = cur?.at && cur.v === EPMAP_V ? cur.at : Date.now();
   await c.cache.set(KEY(imdb), { v: EPMAP_V, m: diff, at }, FOREVER, FOREVER).catch(() => {});
+  // Cambió la numeración de una serie que numera distinto: los equipos borran su ficha guardada (con los nombres
+  // viejos) y lo que tenían guardado para reproducir (enlaces y fuentes de esos capítulos)
+  if (Object.keys(diff).length || Object.keys(cur?.m || {}).length) await markRenumbered(c, imdb).catch(() => {});
+}
+
+// ---------- Aviso a los equipos (12-12) ----------
+// El usuario vio «Robots y abejas» en T7:E1 (la lista vieja guardada en su equipo) y al tocarlo salió otra cosa. Las
+// series a las que les cambió la numeración van en /v1/edits (edits.js) por 60 días: la app ya borra su ficha guardada
+// y, desde la 1.9.433, también el enlace bueno, el plan y la fuente recordada de esa serie. Consumo: 1 lectura y 2
+// escrituras por serie, solo cuando su mapa cambia (pocas veces en la vida de una serie)
+export const RECENT_KEY = 'epmap:recent';
+const RECENT_KEEP = 60 * DAY_MS;
+export async function markRenumbered(c, imdb, at = Date.now()) {
+  const row = await c.db.prepare('SELECT value FROM kv WHERE key = ?').bind(RECENT_KEY).first('value').catch(() => null);
+  const cur = row ? JSON.parse(row) : {};
+  for (const [id, t] of Object.entries(cur)) if (at - t > RECENT_KEEP) delete cur[id];
+  cur[imdb] = at;
+  await c.db.batch([
+    c.db.prepare('INSERT OR REPLACE INTO kv (key, value, fresh, expires) VALUES (?, ?, ?, ?)').bind(RECENT_KEY, JSON.stringify(cur), at + FOREVER, at + FOREVER),
+    c.db.prepare("INSERT OR REPLACE INTO state (key, value) VALUES ('editsv', ?)").bind(String(at)),
+  ]);
 }
 
 async function savedMap(c, imdb) {
@@ -174,6 +195,29 @@ export async function renumberedSince(c, id) {
   const saved = await savedMap(c, imdb);
   const to = saved?.m?.[k(Number(s), Number(e))];
   return to === 0 || Array.isArray(to) ? saved.at || Date.now() : 0;
+}
+
+/**
+ * 12-12 (el usuario: «en Robots y abejas muestra Futurama: La gran película de Bender»): el capítulo se numera distinto
+ * en TMDB (o no tiene equivalente). Ahí los videos guardados en Vimeos por el número de TMDB (videoapi.la, AllCalidad y
+ * LaMovie en línea comparten los MISMOS archivos) no son confiables: en Futurama metieron en los lugares de TMDB un
+ * paquete con la película de Bender partida en 16 y los capítulos en otro orden (su «6×1» es la película, su «7×1» es
+ * «Diferencias irreconciliables», con repetidos y faltantes). Esas fuentes no se ofrecen en estos capítulos.
+ */
+export async function renumbered(c, id) {
+  return (await renumberedSince(c, id)) > 0;
+}
+
+/**
+ * El capítulo es en TMDB un especial (temporada 0), p. ej. las 4 películas de Futurama que la API pone en su T6. Las
+ * fuentes que siguen la numeración de la API con paquetes propios (GnulaHD) ahí tienen otra cosa: las películas
+ * partidas en 16 (su 6×2 es la 2.ª parte de la 1.ª película, no la 2.ª película).
+ */
+export async function tmdbSpecial(c, id) {
+  const [imdb, s, e] = String(id).split(':');
+  if (!/^tt\d+$/.test(imdb) || !e) return false;
+  const to = (await episodeMap(c, imdb))?.[k(Number(s), Number(e))];
+  return Array.isArray(to) && to[0] === 0;
 }
 
 /** [id, temporada, capítulo] con la numeración de TMDB (películas: tal cual), o null si no hay equivalente seguro. */

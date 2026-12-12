@@ -345,7 +345,8 @@ export async function videoapiTarget(c, type, id) {
   if (type === 'series' && (!s0 || !e0)) return null;
   // 12-12: videoapi.la numera los capítulos como TMDB (/e/tv/<tmdb>/<t>/<c>), que a veces no es como la API (epmap.js)
   const te = type === 'series' ? await tmdbEpisode(c, id) : null;
-  if (type === 'series' && !te) return null; // sin equivalente seguro: entregaría otro capítulo
+  // Sin equivalente seguro, o renumerado: sus archivos de Vimeos ahí son de otro capítulo (epmap.js, renumbered)
+  if (type === 'series' && (!te || te.mapped)) return null;
   const season = te ? te.season : null;
   const episode = te ? te.episode : null;
   if (await c.cache.get(`videoapi:${type}:${id}`)) return null; // ya se sabe que no lo tiene (solo se guarda el "no")
@@ -359,7 +360,7 @@ export async function videoapiEmbed(c, type, id, target) {
   const [imdbId, s0 = null, e0 = null] = id.split(':');
   if (type === 'series' && (!s0 || !e0)) return null;
   const te = type === 'series' ? await tmdbEpisode(c, id) : null; // numeración de TMDB (epmap.js)
-  if (type === 'series' && !te) return null;
+  if (type === 'series' && (!te || te.mapped)) return null; // renumerado: sus archivos ahí son de otro capítulo
   const season = te ? te.season : null;
   const episode = te ? te.episode : null;
   const cacheKey = `videoapi:${type}:${id}`;

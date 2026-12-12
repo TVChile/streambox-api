@@ -22,7 +22,7 @@
 import { tmdbInfo } from './gnula.js';
 import { tmdbGet, addTitles } from './catalog.js';
 import { hosterItem, reportEmbeds } from './hosters.js';
-import { tmdbEpisodeId } from './epmap.js';
+import { renumbered, tmdbEpisodeId } from './epmap.js';
 
 export const ALLCALIDAD_ID = 'allcalidad';
 const DAY = 86400000;
@@ -326,6 +326,8 @@ export async function allcalidadStep(c) {
 export async function allcalidadCandidates(c, type, id, { priority, hs }) {
   if (!c.cfg.allcalidadEnabled || !hs) return [];
   if (type === 'series' && id.split(':').length < 3) return [];
+  // 12-12: en un capítulo renumerado sus videos (los mismos de videoapi.la en Vimeos) son de otro capítulo (epmap.js)
+  if (type === 'series' && (await renumbered(c, id))) return [];
   try {
     const codes = await allcalidadCodes(c, type, id);
     if (!codes.length) return [];

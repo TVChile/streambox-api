@@ -10,7 +10,7 @@
 // Consumo: 1 lectura (kv, en la misma vuelta del play) por play de la app 1.9.333+; 1 escritura solo cuando llega un
 // código nuevo o se borra uno muerto.
 
-import { renumberedSince } from './epmap.js';
+import { renumberedSince, tmdbSpecial } from './epmap.js';
 
 const DAY = 86400000;
 const KEEP = 3650 * DAY; // para siempre (10 años)
@@ -81,9 +81,12 @@ export async function hosterCandidates(c, type, id, { priority }) {
   // 12-12 (Futurama: «Robots y abejas» era otro capítulo): los videos de Vimeos salen de fuentes que numeran como TMDB
   // (videoapi.la, AllCalidad, LaMovie). En una serie que TMDB numera distinto, los guardados antes del mapa de capítulos
   // (epmap.js) eran de OTRO capítulo: no se ofrecen (los nuevos ya llegan con el número correcto). 0–1 lectura
-  if (type === 'series' && list.some((e) => e?.h === 'vimeos')) {
-    const since = await renumberedSince(c, id);
-    if (since) list = list.filter((e) => e?.h !== 'vimeos' || (e.at || 0) > since);
-  }
+  // 12-12 (2.ª parte, «Robots y abejas» mostraba la película de Bender): tampoco los nuevos. Esos archivos de Vimeos
+  // (videoapi.la, AllCalidad y LaMovie en línea comparten los mismos) están desordenados justo en los capítulos que
+  // TMDB numera distinto: en ellos no se ofrece ningún Vimeos guardado
+  if (type === 'series' && list.some((e) => e?.h === 'vimeos') && (await renumberedSince(c, id))) list = list.filter((e) => e?.h !== 'vimeos');
+  // En un capítulo que en TMDB es un especial (las películas de Futurama en su T6), lo guardado vino de GnulaHD, que ahí
+  // tiene las películas partidas en 16 (su 6×2 es la 2.ª parte de la 1.ª película): nada guardado se ofrece
+  if (type === 'series' && list.length && (await tmdbSpecial(c, id))) return [];
   return list.map((e) => hosterItem(e?.h, e?.c, priority)).filter(Boolean);
 }
