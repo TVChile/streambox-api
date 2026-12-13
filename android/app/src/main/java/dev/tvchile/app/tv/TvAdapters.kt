@@ -54,7 +54,15 @@ class TvCardsAdapter(
     private val radius: Int = 0,
     // 13-12: mantener OK (o el dedo) sobre una tarjeta; null = no hace nada (solo «Continuar viendo»)
     private val onLong: ((Card) -> Unit)? = null,
-) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), Reorderable {
+    // 13-12: «Reordenar» de «Continuar viendo» (CwReorder)
+    override var moving: String? = null
+    override fun idAt(pos: Int) = cards.getOrNull(pos)?.id
+    override fun indexOfId(id: String) = cards.indexOfFirst { it.id == id }
+    override fun moveItem(from: Int, to: Int) {
+        val l = cards as? MutableList<Card> ?: return
+        l.add(to, l.removeAt(from)); notifyItemMoved(from, to)
+    }
     inner class Poster(v: View) : RecyclerView.ViewHolder(v) {
         val img: ImageView = v.findViewById(R.id.poster); val name: TextView = v.findViewById(R.id.posterName)
         val wideBox: View? = v.findViewById(R.id.wideBox); val wideImg: ImageView? = v.findViewById(R.id.wideImg)
@@ -104,9 +112,9 @@ class TvCardsAdapter(
             v.elevation = if (has) lift else 0f
             if (has) onFocus(c)
         }
-        v.setOnClickListener { (v.getTag(R.id.poster) as? Card)?.let { c -> if (c.id.isNotEmpty()) onClick(c) } }
+        v.setOnClickListener { if (moving == null) (v.getTag(R.id.poster) as? Card)?.let { c -> if (c.id.isNotEmpty()) onClick(c) } }
         // Mantener OK en la TV también llega aquí (Android lo convierte en «toque largo»); soltar después no abre la ficha
-        onLong?.let { f -> v.setOnLongClickListener { (v.getTag(R.id.poster) as? Card)?.takeIf { it.id.isNotEmpty() }?.let { c -> f(c); true } ?: false } }
+        onLong?.let { f -> v.setOnLongClickListener { if (moving != null) return@setOnLongClickListener true; (v.getTag(R.id.poster) as? Card)?.takeIf { it.id.isNotEmpty() }?.let { c -> f(c); true } ?: false } }
         return vh
     }
 
@@ -118,6 +126,7 @@ class TvCardsAdapter(
         if (holder is Poster && (badges.isNotEmpty() || holder.itemView.findViewById<View>(R.id.posterBadge) != null)) bindBadge(holder.itemView, badges[c.id])
         if (expand && holder is Poster) { val on = c.id.isNotEmpty() && c.id == openId; setWidth(holder.itemView, if (on) wideW else posterW); showWide(holder, c, on, 0) }
         holder.itemView.isFocusable = c.id.isNotEmpty() // las tarjetas vacías de "cargando" no se enfocan
+        holder.itemView.alpha = CwReorder.alphaFor(moving, c.id)
     }
 
     // 10-12: el nombre del título (lo que se ve si el póster no está) se escribe solo mientras el póster no llegó o si

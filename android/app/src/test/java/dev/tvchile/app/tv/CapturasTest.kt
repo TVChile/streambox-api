@@ -856,8 +856,8 @@ class CapturasTest {
         LiveTimeshift.State("Meganoticias Prime", false, 200_000, false, 0, 0, 720_000, true))
 
     // ---------- TV 16:9 (1920x1080) ----------
+    // 13-12 (pedido del usuario): manteniendo OK en «Continuar viendo», el panel para mover, reordenar, anclar o quitar
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
-    // 13-12 (pedido del usuario): manteniendo OK en «Continuar viendo», el cuadro para quitar o cambiar de lugar
     @Test fun tvContinuarViendoMenu() {
         val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true))
         val rows = a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.tvRows)
@@ -866,6 +866,23 @@ class CapturasTest {
         fila.getChildAt(1).performLongClick(); esperar(1)
         guardar(a, "tv-continuar-viendo-menu")
     }
+    // 13-12: «Reordenar» con el control (la tarjeta marcada, las demás tenues y el aviso abajo)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvContinuarViendoReordenar() {
+        val cw = JSONArray()
+        for ((id, t) in listOf("tt0903747" to "Breaking Bad", "tt22084616" to "Spider-Man: Un nuevo día", "tt0096697" to "Los Simpson"))
+            cw.put(JSONObject().put("id", id).put("type", "movie").put("title", t).put("backdrop", CatalogUi.backdropOf(id)).put("pos", 600.0).put("dur", 3000.0))
+        ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().putString("continue", cw.toString()).commit()
+        val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true))
+        val rows = a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.tvRows)
+        val fila = (rows.findViewHolderForAdapterPosition(0) as TvRowsAdapter.VH).list
+        fila.getChildAt(0).requestFocus(); esperar(1)
+        CwReorder.start(a, fila, "tt0903747") {}
+        esperar(1)
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT)); esperar(1)
+        guardar(a, "tv-continuar-viendo-reordenar")
+    }
+
     @Config(sdk = [35], qualifiers = "w393dp-h852dp-port-xxhdpi")
     @Test fun celContinuarViendoMenu() {
         val a = abrir(dev.tvchile.app.MainActivity::class.java)
@@ -878,6 +895,7 @@ class CapturasTest {
         guardar(a, "cel-continuar-viendo-menu")
     }
 
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tv-inicio") }
     // 12-12 (el usuario: «el banner no se desplaza como tal»): el banner a mitad de pasar al siguiente (la tarjeta se va por
     // la izquierda apagándose y la siguiente entra creciendo) y ya en el siguiente

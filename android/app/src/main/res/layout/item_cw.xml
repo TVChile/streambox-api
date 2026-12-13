@@ -17,6 +17,10 @@
         <TextView android:id="@+id/badge" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:maxLines="1" android:ellipsize="end" android:textColor="#E2E4EA" android:textSize="16sp"/>
     </LinearLayout>
+    <!-- 13-12: anclado en su lugar (CwPanel) -->
+    <ImageView android:id="@+id/cwPin" android:layout_width="30dp" android:layout_height="30dp" android:layout_gravity="top|end"
+        android:layout_margin="8dp" android:padding="6dp" android:background="@drawable/pm_play_circle" android:src="@drawable/ic_pin"
+        android:visibility="gone" android:contentDescription="Anclado"/>
     <FrameLayout android:layout_width="match_parent" android:layout_height="5dp" android:layout_gravity="bottom" android:background="#59FFFFFF">
         <View android:id="@+id/cwBar" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_accent2"/>
     </FrameLayout>

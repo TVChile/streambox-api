@@ -209,10 +209,22 @@ class CatalogoTest {
             elegir("Mover al final")
             assertEquals(listOf("pp22084616", "pp0903747"), ContinueWatching.load(ctx).map { it.optString("id") })
             assertTrue("el panel se cerró al mover", CwPanel.isOpen)
-            // Con el control: arriba/abajo y OK; ya en el final, «Quitar»
+            // «Reordenar»: se cierra el panel y la tarjeta se mueve con las flechas; OK termina
+            fila().getChildAt(0).performLongClick(); loop.idle()
+            elegir("Reordenar")
+            assertFalse(CwPanel.isOpen); assertTrue("no entró a reordenar", CwReorder.isActive)
+            fun tecla(code: Int, up: Boolean = false) { a.dispatchKeyEvent(android.view.KeyEvent(if (up) android.view.KeyEvent.ACTION_UP else android.view.KeyEvent.ACTION_DOWN, code)); loop.idleFor(java.time.Duration.ofMillis(300)) }
+            tecla(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+            assertEquals(listOf("pp0903747", "pp22084616"), ContinueWatching.load(ctx).map { it.optString("id") })
+            tecla(android.view.KeyEvent.KEYCODE_DPAD_CENTER); tecla(android.view.KeyEvent.KEYCODE_DPAD_CENTER, up = true)
+            assertFalse("OK no terminó", CwReorder.isActive)
+            // Anclar y quitar
+            fila().getChildAt(0).performLongClick(); loop.idle()
+            elegir("Anclar en este lugar")
+            assertTrue(ContinueWatching.isPinned(ctx, "pp0903747"))
             elegir("Quitar de Continuar viendo")
             assertFalse(CwPanel.isOpen)
-            assertEquals(listOf("pp0903747"), ContinueWatching.load(ctx).map { it.optString("id") })
+            assertEquals(listOf("pp22084616"), ContinueWatching.load(ctx).map { it.optString("id") })
             assertEquals(1, fila().adapter!!.itemCount)
         }
     }

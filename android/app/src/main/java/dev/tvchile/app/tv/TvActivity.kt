@@ -38,10 +38,7 @@ class TvActivity : FragmentActivity() {
         onFocus = { c -> onCardFocus(c) },
         onClick = { c -> openDetail(c.type, c.id) },
         // 13-12 (pedido del usuario): manteniendo OK en «Continuar viendo», quitar o cambiar de lugar
-        onLongCw = { c ->
-            CwPanel.open(this, c, changed = { spotRow = TvRowsAdapter.CW_ROW; spotCard = c.id; quiet = true; render(); quiet = false },
-                closed = { focusSpot() })
-        },
+        onLongCw = { c -> cwMenu(c) },
     )
     private lateinit var banner: TvBanner
     private lateinit var rows: RecyclerView
@@ -185,6 +182,7 @@ class TvActivity : FragmentActivity() {
     // Con el control: si por algo no hay nada enfocado (p. ej. la fila se redibujó), la primera tecla devuelve el foco
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         if (CwPanel.key(this, event)) return true // 13-12: panel de «Continuar viendo» abierto
+        if (CwReorder.key(this, event)) return true // 13-12: «Reordenar» (← → mueven, OK termina)
         if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
         // 04-12 (pedido del usuario): el botón GUÍA del control abre la guía de En vivo desde cualquier sección
         if (event.keyCode == android.view.KeyEvent.KEYCODE_GUIDE) { if (event.action == android.view.KeyEvent.ACTION_UP) TvSidebar.openLiveGuide(this); return true }
@@ -375,6 +373,16 @@ class TvActivity : FragmentActivity() {
         }
     }
 
+    // 13-12 (pedido del usuario): manteniendo OK en «Continuar viendo», el panel para mover, reordenar, anclar o quitar
+    private fun cwMenu(c: dev.tvchile.app.phone.Card) {
+        CwPanel.open(this, c, changed = { spotRow = TvRowsAdapter.CW_ROW; spotCard = c.id; quiet = true; render(); quiet = false },
+            closed = { focusSpot() },
+            reorder = {
+                val list = (rows.findViewHolderForAdapterPosition(adapter.indexOf(TvRowsAdapter.CW_ROW)) as? TvRowsAdapter.VH)?.list
+                if (list != null) CwReorder.start(this, list, c.id) { spotRow = TvRowsAdapter.CW_ROW; spotCard = c.id; render(); focusSpot() }
+            })
+    }
+
     private fun render() {
         if (gone()) return
         val list = ArrayList<RowModel>()
@@ -386,7 +394,7 @@ class TvActivity : FragmentActivity() {
         because?.let { b -> list.add(RowModel(b.title, b.items.map { i -> dev.tvchile.app.phone.searchCard(i) })) }
         home.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
-        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + mine.joinToString(",") { it.id } + "|" + because?.id + "|" + System.identityHashCode(home)
+        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + because?.id + "|" + System.identityHashCode(home)
         if (key == shownKey) return
         shownKey = key
         // 11-12: el banner recomienda los destacados del día (o, si no llegaron, la 1.ª fila del inicio)

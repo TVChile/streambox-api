@@ -64,7 +64,9 @@ var Catalog = (function () {
     if (c.wide) {
       el.innerHTML = '<img class="cwCover" alt=""><div class="cwScrim"></div><div class="cwPlay"><svg viewBox="0 0 24 24"><path fill="#fff" d="M8,5v14l11,-7z"/></svg></div>' +
         '<div class="cwText"><div class="cwTitle">' + Cat.esc(c.title) + '</div>' + (c.subtitle ? '<div class="cwBadge">' + Cat.esc(c.subtitle) + '</div>' : '') + '</div>' +
-        '<div class="cwTrack"><div class="cwBar" style="transform:scaleX(' + Math.max(0.03, Math.min(1, c.progress || 0)) + ')"></div></div>';
+        '<div class="cwTrack"><div class="cwBar" style="transform:scaleX(' + Math.max(0.03, Math.min(1, c.progress || 0)) + ')"></div></div>' +
+        (c.pinned ? '<div class="cwPin">' + ICON.pin + '</div>' : '');
+      if (cwMoving && c.id !== cwMoving) el.className += ' dim'; // «Reordenar»: las demás tenues
       c.pending = true;
     } else {
       el.innerHTML = '<div class="cpName">' + Cat.esc(c.title) + '</div><img class="cpImg" alt="">';
@@ -307,61 +309,104 @@ var Catalog = (function () {
 
 
 
-  // ---------- «Continuar viendo»: mantener OK = quitar o cambiar de lugar (13-12, como Android 1.9.439) ----------
+  // ---------- «Continuar viendo»: mantener OK = panel desde la derecha (13-12, como Android 1.9.439, CwPanel/CwReorder) ----------
   // Un OK corto abre la ficha (al soltar, o a los 0,9 s si la TV no avisa al soltar); si llega la repetición de la tecla
-  // mantenida, el cuadro. Todo en el equipo (localStorage), 0 peticiones.
+  // mantenida, el panel: Mover al principio / Reordenar / Mover al final / Anclar / Quitar / Listo. «Reordenar» cierra el
+  // panel y la tarjeta se mueve con ← → (las demás tenues), OK o Atrás terminan. Todo en el equipo (localStorage), 0 peticiones.
+  var ICON = {
+    first: '<svg viewBox="0 0 24 24"><path d="M5,5h2.2v14H5zM18.4,7.4L17,6l-6,6l6,6l1.4,-1.4L13.8,12z"/></svg>',
+    last: '<svg viewBox="0 0 24 24"><path d="M16.8,5H19v14h-2.2zM5.6,16.6L7,18l6,-6L7,6L5.6,7.4L10.2,12z"/></svg>',
+    reorder: '<svg viewBox="0 0 24 24"><path d="M7,7.5L2.5,12L7,16.5V13.2h10v3.3l4.5,-4.5L17,7.5v3.3H7V7.5z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24"><path d="M16,3v2h-1v5.2l2.6,3.3V16H13v5l-1,1l-1,-1v-5H6.4v-2.5L9,10.2V5H8V3h8z"/></svg>',
+    trash: '<svg viewBox="0 0 24 24"><path d="M9,3h6l1,1h4v2H4V4h4l1,-1zM6,7h12l-1,13c-0.1,1.1 -1,2 -2,2H9c-1,0 -1.9,-0.9 -2,-2L6,7zM9.5,9.5v9h1.6v-9H9.5zM12.9,9.5v9h1.6v-9h-1.6z"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M9,16.2L4.8,12l-1.4,1.4L9,19L21,7l-1.4,-1.4z"/></svg>'
+  };
   var cwHold = null; // { c, held, timer }
   function cwPress(c, e) {
-    if (e && e.repeat) { if (cwHold && !cwHold.held) { cwHold.held = true; clearTimeout(cwHold.timer); cwMenu(cwHold.c); } return; }
+    if (e && e.repeat) { if (cwHold && !cwHold.held) { cwHold.held = true; clearTimeout(cwHold.timer); cwPanel(cwHold.c); } return; }
     if (cwHold) clearTimeout(cwHold.timer);
     cwHold = { c: c, held: false, timer: setTimeout(cwShort, 900) };
   }
   function cwShort() { var h = cwHold; cwHold = null; if (h && !h.held) { clearTimeout(h.timer); openDetail(h.c); } }
   document.addEventListener('keyup', function (e) { if (cwHold && keyName(e) === 'ok') cwShort(); });
-  var cwBox = null, cwOpts = [], cwFocus = 0;
   function cwList() { try { return JSON.parse(localStorage.getItem('continueWatching') || '[]'); } catch (x) { return []; } }
-  function cwSave(l) { try { localStorage.setItem('continueWatching', JSON.stringify(l)); } catch (x) {} }
-  function cwMenu(c) {
-    var l = cwList(), i = -1;
-    l.forEach(function (o, j) { if (o.id === c.id) i = j; });
-    if (i < 0) return;
-    var last = l.length - 1;
-    function mv(to) { var x = cwList(), j = -1; x.forEach(function (o, n) { if (o.id === c.id) j = n; }); if (j < 0) return; var o = x.splice(j, 1)[0]; x.splice(Math.max(0, Math.min(to, x.length)), 0, o); cwSave(x); }
-    cwOpts = [['Quitar de Continuar viendo', function () { cwSave(cwList().filter(function (o) { return o.id !== c.id; })); }]];
-    if (i > 0) cwOpts.push(['Mover al principio', function () { mv(0); }]);
-    if (i > 1) cwOpts.push(['Mover a la izquierda', function () { mv(i - 1); }]);
-    if (i < last - 1) cwOpts.push(['Mover a la derecha', function () { mv(i + 1); }]);
-    if (i < last) cwOpts.push(['Mover al final', function () { mv(last); }]);
-    cwOpts.push(['Cancelar', null]);
+  function cwSave(l) { try { localStorage.setItem('continueWatching', JSON.stringify(Cat.cwKeepPins(l))); } catch (x) {} }
+  function cwIdx(id) { var l = cwList(), i = -1; l.forEach(function (o, j) { if (o.id === id) i = j; }); return [i, l.length, l[i]]; }
+  function cwMove(id, to) {
+    var x = cwList(), j = -1; x.forEach(function (o, n) { if (o.id === id) j = n; }); if (j < 0) return;
+    var o = x.splice(j, 1)[0]; x.splice(Math.max(0, Math.min(to, x.length)), 0, o); cwSave(x);
+  }
+  // Redibuja las filas sin perder la tarjeta (render vuelve a la misma fila y al mismo id)
+  // (render recuerda la tarjeta por su id: se marca la tarjeta del título en la lista que se ve ahora, antes de rearmar)
+  function cwRedraw(id) { var r = rows[rowIdx]; if (r && r.title === 'Continuar viendo') { r.cards.forEach(function (c, n) { if (c.id === id) r.idx = n; }); } render(); }
+
+  var cwBox = null, cwRows = [], cwFocus = 0, cwCard = null;
+  function cwPanel(c) {
+    if (cwIdx(c.id)[0] < 0) return;
+    cwCard = c;
     if (!cwBox) {
-      cwBox = document.createElement('div'); cwBox.id = 'cwBox';
+      cwBox = document.createElement('div'); cwBox.id = 'cwPanel';
       document.getElementById('stage').appendChild(cwBox);
-      cwBox.addEventListener('click', function (ev) { var b = ev.target.closest && ev.target.closest('.updBtn'); if (b) cwAct(+b.getAttribute('data-i')); });
     }
-    cwBox.setAttribute('data-title', (c.title || '').split(' · ')[0] || 'Continuar viendo');
-    cwFocus = 0; cwPaint(); cwBox.style.display = 'flex';
+    cwRows = [
+      { ic: 'first', t: 'Mover al principio', on: function () { return cwIdx(c.id)[0] > 0; }, act: function () { cwMove(c.id, 0); cwRedraw(c.id); cwPaint(); } },
+      { ic: 'reorder', t: 'Reordenar', on: function () { return cwIdx(c.id)[1] > 1; }, act: function () { cwClose(); cwReorder(c.id); } },
+      { ic: 'last', t: 'Mover al final', on: function () { var k = cwIdx(c.id); return k[0] >= 0 && k[0] < k[1] - 1; }, act: function () { cwMove(c.id, 1e9); cwRedraw(c.id); cwPaint(); } },
+      { ic: 'pin', t: function () { return (cwIdx(c.id)[2] || {}).pin ? 'Desanclar' : 'Anclar en este lugar'; }, on: function () { return true; },
+        act: function () { var l = cwList(); l.forEach(function (o) { if (o.id === c.id) { if (o.pin) { delete o.pin; delete o.pinAt; } else o.pin = true; } }); cwSave(l); cwRedraw(c.id); cwPaint(); } },
+      { sep: true },
+      { ic: 'trash', t: 'Quitar de Continuar viendo', red: true, on: function () { return true; }, act: function () { cwSave(cwList().filter(function (o) { return o.id !== c.id; })); cwClose(); render(); } },
+      { spacer: true },
+      { ic: 'check', t: 'Listo', on: function () { return true; }, act: function () { cwClose(); } }
+    ];
+    cwFocus = cwRows[1].on() ? 1 : 0;
+    cwPaint();
+    cwBox.style.display = 'block';
+    void cwBox.offsetWidth; cwBox.classList.add('open');
   }
   function cwPaint() {
-    var t = cwBox.getAttribute('data-title').replace(/</g, '&lt;');
-    cwBox.innerHTML = '<div class="updCard"><div class="updTitle">' + t + '</div><div class="updBtns">' +
-      cwOpts.map(function (o, i) { return '<div class="updBtn' + (i === cwFocus ? ' focus' : '') + '" data-i="' + i + '">' + o[0] + '</div>'; }).join('') + '</div></div>';
+    var c = cwCard, k = cwIdx(c.id), pinned = k[2] && k[2].pin;
+    var h = '<div class="cwpScrim"></div><div class="cwpBody">' +
+      '<div class="cwpArt"><img src="' + Cat.esc(c.image || c.alt || '') + '" alt="">' + (c.progress > 0 ? '<div class="cwpTrack"><div style="width:' + Math.round(Math.min(1, c.progress) * 100) + '%"></div></div>' : '') + '</div>' +
+      '<div class="cwpTitle">' + Cat.esc((c.title || '').split(' · ')[0]) + '</div>' + (c.subtitle ? '<div class="cwpSub">' + Cat.esc(c.subtitle) + '</div>' : '') +
+      '<div class="cwpHead"><span>CAMBIAR DE LUGAR</span><span>' + (k[0] >= 0 ? 'Lugar ' + (k[0] + 1) + ' de ' + k[1] + (pinned ? ' · Anclado' : '') : '') + '</span></div>';
+    cwRows.forEach(function (r, i) {
+      if (r.sep) { h += '<div class="cwpSep"></div>'; return; }
+      if (r.spacer) { h += '<div class="cwpSpacer"></div>'; return; }
+      var on = r.on(), t = typeof r.t === 'function' ? r.t() : r.t;
+      h += '<div class="cwpRow' + (on ? '' : ' off') + (r.red ? ' red' : '') + (i === cwFocus && on ? ' focus' : '') + '">' + ICON[r.ic] + '<span>' + t + '</span></div>';
+    });
+    cwBox.innerHTML = h + '</div>';
   }
-  function cwAct(i) {
-    var f = cwOpts[i] && cwOpts[i][1];
-    cwBox.style.display = 'none';
-    if (f) { f(); render(); }
+  function cwClose() { if (!cwBox) return; cwBox.classList.remove('open'); cwBox.style.display = 'none'; }
+  function cwOpen() { return !!cwBox && cwBox.style.display === 'block'; }
+  function cwStep(d) { var k = cwFocus + d; while (cwRows[k] && (!cwRows[k].on || !cwRows[k].on())) k += d; if (cwRows[k]) { cwFocus = k; cwPaint(); } }
+
+  // «Reordenar»: ← → mueven la tarjeta en la fila, OK o Atrás terminan
+  var cwMoving = null, cwHint = null;
+  function cwReorder(id) {
+    cwMoving = id; cwRedraw(id);
+    if (!cwHint) { cwHint = document.createElement('div'); cwHint.id = 'cwHint'; cwHint.innerHTML = ICON.reorder + '<span>Usa ← → para moverlo  ·  OK para terminar</span>'; document.getElementById('stage').appendChild(cwHint); }
+    cwHint.style.display = 'flex';
   }
-  // Con el cuadro abierto se queda con todas las teclas (antes que la pantalla)
+  function cwReorderEnd() { var id = cwMoving; cwMoving = null; if (cwHint) cwHint.style.display = 'none'; cwRedraw(id); }
+
+  // Con el panel o «Reordenar» activos se quedan con todas las teclas (antes que la pantalla)
   window.addEventListener('keydown', function (e) {
-    if (!cwBox || cwBox.style.display !== 'flex') return;
+    if (!cwOpen() && !cwMoving) return;
     e.preventDefault(); e.stopPropagation();
-    if (e.repeat) return; // la tecla OK que lo abrió sigue apretada
     var k = keyName(e);
-    if (k === 'up') cwFocus = Math.max(0, cwFocus - 1);
-    else if (k === 'down') cwFocus = Math.min(cwOpts.length - 1, cwFocus + 1);
-    else if (k === 'ok') return cwAct(cwFocus);
-    else if (k === 'back') return cwAct(cwOpts.length - 1);
-    cwPaint();
+    if (cwMoving) {
+      if (e.repeat && k === 'ok') return; // la tecla OK sigue apretada desde el panel
+      if (k === 'left' || k === 'right') { var x = cwIdx(cwMoving); var to = x[0] + (k === 'left' ? -1 : 1); if (x[0] >= 0 && to >= 0 && to < x[1]) { cwMove(cwMoving, to); cwRedraw(cwMoving); } }
+      else if (k === 'ok' || k === 'back') cwReorderEnd();
+      return;
+    }
+    if (e.repeat) return; // la tecla OK que abrió el panel sigue apretada
+    if (k === 'up') cwStep(-1);
+    else if (k === 'down') cwStep(1);
+    else if (k === 'ok') { var r = cwRows[cwFocus]; if (r && r.on()) r.act(); }
+    else if (k === 'back') cwClose();
   }, true);
 
   // ---------- teclas ----------
