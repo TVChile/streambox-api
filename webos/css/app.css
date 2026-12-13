@@ -612,7 +612,31 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 #vSkip.up { transform: translateY(-150px); }
 
 /* Actualizar (updater.js, 1.9.0): un cuadro grande y simple, con la letra del NvDialog pero más grande */
-#cwBox { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 200; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.75); } /* 13-12: mantener OK en «Continuar viendo» */
+/* 13-12 (Android 1.9.439): panel de «Continuar viendo» desde la derecha y «Reordenar» */
+#cwPanel { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 200; display: none; }
+.cwpScrim { position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: rgba(0,0,0,.7); }
+.cwpBody { position: absolute; right: 0; top: 0; width: 460px; height: 100%; box-sizing: border-box; padding: 28px 32px 16px; display: -webkit-box; display: flex; -webkit-box-orient: vertical; flex-direction: column; background: #15181C; -webkit-transform: translateX(460px); transform: translateX(460px); -webkit-transition: -webkit-transform .24s ease-out; transition: transform .24s ease-out; }
+#cwPanel.open .cwpBody { -webkit-transform: none; transform: none; }
+.cwpArt { position: relative; height: 200px; border-radius: 12px; overflow: hidden; background: #22262C; flex: none; }
+.cwpArt img { width: 100%; height: 100%; object-fit: cover; }
+.cwpTrack { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.4); }
+.cwpTrack div { height: 100%; background: #1E88E5; }
+.cwpTitle { margin-top: 12px; font-size: 24px; font-weight: bold; color: #fff; }
+.cwpSub { margin-top: 4px; font-size: 16px; color: #C2C6D0; }
+.cwpHead { display: -webkit-box; display: flex; -webkit-box-pack: justify; justify-content: space-between; margin: 18px 0 4px; font-size: 15px; color: #A8A8AE; }
+.cwpHead span:first-child { font-weight: bold; letter-spacing: 1.2px; }
+.cwpRow { display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center; height: 50px; margin-bottom: 3px; padding: 0 18px; border-radius: 27px; font-size: 19px; font-weight: bold; color: #fff; flex: none; }
+.cwpRow svg { width: 26px; height: 26px; margin-right: 16px; fill: #fff; }
+.cwpRow.red { color: #FF6B6B; } .cwpRow.red svg { fill: #FF6B6B; }
+.cwpRow.off { opacity: .32; }
+.cwpRow.focus { background: #fff; color: #000; } .cwpRow.focus svg { fill: #000; }
+.cwpSep { height: 1px; margin: 6px 0; background: rgba(255,255,255,.13); flex: none; }
+.cwpSpacer { -webkit-box-flex: 1; flex: 1; }
+#cwHint { position: absolute; left: 50%; bottom: 36px; z-index: 200; display: none; -webkit-box-align: center; align-items: center; padding: 10px 26px 10px 22px; border-radius: 32px; background: rgba(16,18,21,.95); border: 1px solid rgba(255,255,255,.2); font-size: 18px; font-weight: bold; color: #fff; -webkit-transform: translateX(-50%); transform: translateX(-50%); white-space: nowrap; }
+#cwHint svg { width: 28px; height: 28px; margin-right: 14px; fill: #fff; }
+.card.cw.dim { opacity: .38; }
+.cwPin { position: absolute; right: 8px; top: 8px; width: 30px; height: 30px; border-radius: 15px; background: rgba(0,0,0,.55); display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center; -webkit-box-pack: center; justify-content: center; }
+.cwPin svg { width: 18px; height: 18px; fill: #fff; }
 #updBox { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 200; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.75); }
 .updCard { width: 560px; padding: 36px 40px 32px; border-radius: 22px; background: #15181C; text-align: center; }
 .updTitle { font-size: 34px; font-weight: bold; margin-bottom: 14px; }

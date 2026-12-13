@@ -582,6 +582,7 @@ var Vod = (function () {
     var entry = function (s, e, epTitle, p, du) {
       var o = { id: id, type: d.type === 'series' ? 'series' : 'movie', title: d.title, poster: d.poster || '', backdrop: Cat.backOf(d) || '', pos: p, dur: du, at: Date.now() };
       if (o.type === 'series') { o.season = s; o.episode = e; o.epTitle = epTitle; }
+      if (before && before.pin) { o.pin = true; o.pinAt = before.pinAt || 0; } // anclado: sigue en su lugar
       return o;
     };
     if (isSeries()) {
@@ -589,7 +590,7 @@ var Vod = (function () {
       if (done) { var n = nextEp(); if (n) list.unshift(entry(n.season, n.episode, d.title + ' · T' + n.season + ':E' + n.episode + (n.title ? ' ' + n.title : ''), 0, 0)); }
       else if (!early || before) list.unshift(entry(req.season, req.episode, title, pos, dur));
     } else if (!done && !early) list.unshift(entry(0, 0, '', pos, dur));
-    try { localStorage.setItem('continueWatching', JSON.stringify(list.slice(0, 30))); } catch (e) {}
+    try { localStorage.setItem('continueWatching', JSON.stringify(Cat.cwPlace(list).slice(0, 30))); } catch (e) {}
   }
 
   // ---------- controles ----------

@@ -42,4 +42,25 @@ class ContinuarViendoTest {
         ContinueWatching.save(ctx, req(1, 3), 10_000, 3_000_000)
         assertNull(entry())
     }
+
+    // 13-12 (pedido del usuario): un título anclado se queda en su lugar aunque se vean otros; al terminarlo sale
+    private fun peli(id: String) = JSONObject().put("native", true).put("path", "/movies/$id").put("name", id)
+    private fun ids() = ContinueWatching.load(ctx).map { it.optString("id") }
+
+    @Test fun ancladoSeQuedaEnSuLugar() {
+        for (id in listOf("ttC", "ttB", "ttA")) ContinueWatching.save(ctx, peli(id), 600_000, 6_000_000) // A, B, C
+        assertEquals(listOf("ttA", "ttB", "ttC"), ids())
+        ContinueWatching.setPinned(ctx, "ttB", true) // B anclado en el 2.º lugar
+        ContinueWatching.save(ctx, peli("ttC"), 700_000, 6_000_000) // se ve C: pasa adelante, B sigue 2.º
+        assertEquals(listOf("ttC", "ttB", "ttA"), ids())
+        ContinueWatching.save(ctx, peli("ttD"), 700_000, 6_000_000) // uno nuevo: B sigue 2.º
+        assertEquals(listOf("ttD", "ttB", "ttC", "ttA"), ids())
+        ContinueWatching.save(ctx, peli("ttB"), 800_000, 6_000_000) // se ve el anclado: no se mueve
+        assertEquals(listOf("ttD", "ttB", "ttC", "ttA"), ids())
+        ContinueWatching.move(ctx, "ttB", 3) // movido a mano: queda anclado en el nuevo lugar
+        ContinueWatching.save(ctx, peli("ttA"), 900_000, 6_000_000)
+        assertEquals(listOf("ttA", "ttD", "ttC", "ttB"), ids())
+        ContinueWatching.save(ctx, peli("ttB"), 5_900_000, 6_000_000) // terminado: sale aunque esté anclado
+        assertEquals(listOf("ttA", "ttD", "ttC"), ids())
+    }
 }

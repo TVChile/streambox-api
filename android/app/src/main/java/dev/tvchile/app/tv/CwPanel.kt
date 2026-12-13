@@ -27,9 +27,8 @@ import dev.tvchile.app.phone.loadFade
  * reordenar, y más un panel que se abre desde la derecha»).
  *
  * Entra deslizándose desde la derecha sobre la pantalla oscurecida: arriba la imagen del título (con su barra de avance),
- * el nombre, el episodio y «Lugar 2 de 5»; debajo «Cambiar de lugar» (al principio, a la izquierda, a la derecha, al
- * final: cada uno con su ícono; el panel queda abierto y la fila de atrás se reordena a la vista, así se puede mover
- * varias veces), «Quitar de Continuar viendo» y «Listo». Con el control: arriba/abajo y OK; Atrás cierra. Con el dedo:
+ * el nombre, el episodio y «Lugar 2 de 5»; debajo «Cambiar de lugar» (al principio y al final, cada uno con su ícono; el panel queda abierto y la fila de atrás se reordena a la vista, así se puede mover
+ * varias veces) y «Reordenar» (CwReorder: ← → o arrastrar), «Anclar en este lugar», «Quitar de Continuar viendo» y «Listo». Con el control: arriba/abajo y OK; Atrás cierra. Con el dedo:
  * tocar una opción, o fuera del panel para cerrarlo. Las opciones que no corresponden (p. ej. «a la izquierda» en el
  * primero) quedan tenues y no se pueden elegir. Todo en el equipo: 0 peticiones.
  */
@@ -38,6 +37,7 @@ class CwPanel private constructor(
     private val card: Card,
     private val changed: () -> Unit,
     private val closed: () -> Unit,
+    private val reorder: () -> Unit,
 ) {
     private val root = FrameLayout(a)
     private val scrim = View(a)
@@ -55,7 +55,7 @@ class CwPanel private constructor(
         if (!gone && now != null && !inside(now)) root.post { if (!gone) rows.getOrNull(focus)?.view?.requestFocus() }
     }
 
-    private class Row(val view: LinearLayout, val icon: ImageView, val label: TextView, val danger: Boolean, val enabled: () -> Boolean, val act: () -> Unit)
+    private class Row(val view: LinearLayout, val icon: ImageView, val label: TextView, val danger: Boolean, val enabled: () -> Boolean, val act: () -> Unit, val text: (() -> Pair<String, Int>)? = null)
 
     private fun inside(v: View): Boolean { var p: View? = v; while (p != null) { if (p === panel) return true; p = p.parent as? View }; return false }
 
@@ -117,9 +117,13 @@ class CwPanel private constructor(
         head.addView(place)
         col.addView(head, LinearLayout.LayoutParams(-1, -2).apply { topMargin = a.dp(if (tv) 18 else 22); bottomMargin = a.dp(4) })
         row(R.drawable.ic_move_first, "Mover al principio", enabled = { index().first > 0 }) { move { 0 } }
-        row(R.drawable.ic_chev_left, "Mover a la izquierda", enabled = { index().first > 0 }) { move { it - 1 } }
-        row(R.drawable.ic_chev_right, "Mover a la derecha", enabled = { index().let { (i, n) -> i in 0 until n - 1 } }) { move { it + 1 } }
+        // «Reordenar»: se cierra el panel y la tarjeta se mueve en la fila con ← → o arrastrándola (CwReorder)
+        row(R.drawable.ic_reorder, "Reordenar", enabled = { index().second > 1 }) { close(); reorder() }
         row(R.drawable.ic_move_last, "Mover al final", enabled = { index().let { (i, n) -> i in 0 until n - 1 } }) { move { Int.MAX_VALUE } }
+        // Anclar: se queda en este lugar aunque se vean otros títulos (al terminarlo sale igual)
+        row(R.drawable.ic_pin, "Anclar en este lugar", text2 = {
+            if (ContinueWatching.isPinned(a, card.id)) "Desanclar" to R.drawable.ic_pin else "Anclar en este lugar" to R.drawable.ic_pin
+        }) { ContinueWatching.setPinned(a, card.id, !ContinueWatching.isPinned(a, card.id)); changed(); refresh(); paint() }
         col.addView(View(a).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, a.dp(1)).apply { topMargin = a.dp(if (tv) 6 else 12); bottomMargin = a.dp(if (tv) 6 else 12) })
         row(R.drawable.ic_trash, "Quitar de Continuar viendo", danger = true) { ContinueWatching.remove(a, card.id); changed(); close() }
         col.addView(View(a), LinearLayout.LayoutParams(-1, 0, 1f))
@@ -130,7 +134,7 @@ class CwPanel private constructor(
         a.onBackPressedDispatcher.addCallback(back)
         root.viewTreeObserver.addOnGlobalFocusChangeListener(guard)
         refresh()
-        // Parte en «Mover a la izquierda» (lo más usado para reordenar); si no se puede, en lo primero que se pueda
+        // Parte en «Reordenar» (lo más usado); si no se puede (un solo título), en lo primero que se pueda
         focus = rows.indices.firstOrNull { it == 1 && rows[it].enabled() } ?: rows.indices.first { rows[it].enabled() }
         paint(); rows[focus].view.requestFocus()
 
@@ -140,7 +144,7 @@ class CwPanel private constructor(
         scrim.animate().alpha(1f).setDuration(240).start()
     }
 
-    private fun row(icon: Int, text: String, danger: Boolean = false, enabled: () -> Boolean = { true }, act: () -> Unit) {
+    private fun row(icon: Int, text: String, danger: Boolean = false, enabled: () -> Boolean = { true }, text2: (() -> Pair<String, Int>)? = null, act: () -> Unit) {
         val tv = a is TvActivity
         val v = LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
@@ -151,7 +155,7 @@ class CwPanel private constructor(
         val lb = TextView(a).apply { this.text = text; textSize = if (tv) 19f else 17f; setTypeface(typeface, Typeface.BOLD) }
         v.addView(ic, LinearLayout.LayoutParams(a.dp(26), a.dp(26)))
         v.addView(lb, LinearLayout.LayoutParams(-2, -2).apply { marginStart = a.dp(16) })
-        val r = Row(v, ic, lb, danger, enabled, act)
+        val r = Row(v, ic, lb, danger, enabled, act, text2)
         val i = rows.size
         rows += r
         v.setOnClickListener { if (r.enabled()) { focus = i; r.act() } }
@@ -168,15 +172,18 @@ class CwPanel private constructor(
         refresh()
         if (!rows[focus].enabled()) {
             // Llegó al borde: el foco pasa a la opción de al lado que sí se puede (p. ej. de «a la izquierda» a «a la derecha»)
-            focus = listOf(focus + 2, focus - 2, focus + 1, focus - 1).firstOrNull { it in 0..3 && rows[it].enabled() } ?: rows.indices.first { rows[it].enabled() }
+            focus = listOf(focus + 2, focus - 2, focus + 1, focus - 1).firstOrNull { it in 0..2 && rows[it].enabled() } ?: rows.indices.first { rows[it].enabled() }
         }
         paint(); rows[focus].view.requestFocus()
     }
 
     private fun refresh() {
         val (i, n) = index()
-        place.text = if (i >= 0) "Lugar ${i + 1} de $n" else ""
-        for (r in rows) { val on = r.enabled(); r.view.isFocusable = on; r.view.alpha = if (on) 1f else 0.32f }
+        place.text = if (i >= 0) "Lugar ${i + 1} de $n" + (if (ContinueWatching.isPinned(a, card.id)) " · Anclado" else "") else ""
+        for (r in rows) {
+            val on = r.enabled(); r.view.isFocusable = on; r.view.alpha = if (on) 1f else 0.32f
+            r.text?.invoke()?.let { (t, ic) -> r.label.text = t; r.icon.setImageResource(ic) }
+        }
     }
 
     private fun paint() {
@@ -228,10 +235,10 @@ class CwPanel private constructor(
         private var current: java.lang.ref.WeakReference<CwPanel>? = null
         val isOpen get() = current?.get()?.gone == false
 
-        fun open(a: ComponentActivity, card: Card, changed: () -> Unit, closed: () -> Unit = {}) {
+        fun open(a: ComponentActivity, card: Card, changed: () -> Unit, closed: () -> Unit = {}, reorder: () -> Unit = {}) {
             if (ContinueWatching.load(a).none { it.optString("id") == card.id }) return
             current?.get()?.close()
-            current = java.lang.ref.WeakReference(CwPanel(a, card, changed, closed).also { it.build() })
+            current = java.lang.ref.WeakReference(CwPanel(a, card, changed, closed, reorder).also { it.build() })
         }
 
         /** Para el dispatchKeyEvent de la pantalla: true = la tecla era del panel. */

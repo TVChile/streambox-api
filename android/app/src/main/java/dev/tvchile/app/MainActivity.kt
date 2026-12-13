@@ -38,7 +38,15 @@ class MainActivity : ComponentActivity() {
         onHeroShown = { c -> lifecycleScope.launch { runCatching { Api.details(c.type, c.id) }.getOrNull()?.let { PlayLauncher.prepareBest(this@MainActivity, it, precache = false) } } },
         onHeroInfo = { c -> openDetail(c.type, c.id) },
         // 13-12 (pedido del usuario): manteniendo el dedo en «Continuar viendo», quitar o cambiar de lugar
-        onLongCw = { c -> dev.tvchile.app.tv.CwPanel.open(this, c, changed = { render() }) },
+        onLongCw = { c ->
+            dev.tvchile.app.tv.CwPanel.open(this, c, changed = { render() }, reorder = {
+                // La fila de «Continuar viendo» a la vista: con el dedo se arrastran sus tarjetas (CwReorder)
+                val row = (0 until rows.childCount).map { rows.getChildAt(it) }
+                    .firstOrNull { it.findViewById<TextView>(R.id.rowTitle)?.text?.toString() == "Continuar viendo" }
+                    ?.findViewById<RecyclerView>(R.id.rowList)
+                if (row != null) dev.tvchile.app.tv.CwReorder.start(this, row, c.id) { render() }
+            })
+        },
     )
     private lateinit var loading: ProgressBar
     private lateinit var empty: TextView
@@ -137,7 +145,7 @@ class MainActivity : ComponentActivity() {
         because?.let { b -> list.add(RowModel(b.title, b.items.map { i -> dev.tvchile.app.phone.searchCard(i) })) }
         list.addAll(shown)
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: las filas quedan donde estaban
-        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}" } + "|" + mine.joinToString(",") { it.id } + "|" + because?.id + "|" + System.identityHashCode(home)
+        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + because?.id + "|" + System.identityHashCode(home)
         if (key == shownKey) return
         shownKey = key
         adapter.submit(list)
@@ -166,7 +174,8 @@ class MainActivity : ComponentActivity() {
             // existe, el fondo de la serie (el guardado al verla o, en las ya guardadas, el de Cinemeta)
             val show = o.optString("showBackdrop").ifEmpty { null } ?: CatalogUi.backdropOf(o.optString("id"))
             return Card(o.optString("id"), type, o.optString("title"), sub, img, true, if (dur > 0) (pos / dur).toFloat() else 0f,
-                alt = show?.takeIf { it != img } ?: o.optString("poster").ifEmpty { null }?.takeIf { it != img })
+                alt = show?.takeIf { it != img } ?: o.optString("poster").ifEmpty { null }?.takeIf { it != img },
+                pinned = o.optBoolean("pin"))
         }
     }
 }

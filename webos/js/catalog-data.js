@@ -262,10 +262,20 @@ var Cat = (function () {
     return cwLoad().map(function (o) {
       var dur = o.dur || 0, pos = o.pos || 0;
       return { id: o.id, type: o.type || 'movie', title: o.title || '', image: o.backdrop || o.poster || null, alt: o.showBackdrop || backdropOf(o.id),
-        wide: true, progress: dur > 0 ? pos / dur : 0,
+        wide: true, progress: dur > 0 ? pos / dur : 0, pinned: !!o.pin,
         subtitle: o.type === 'series' && o.season ? 'T' + o.season + ':E' + o.episode + (remaining(pos, dur) ? ' · ' + remaining(pos, dur) : '') : remaining(pos, dur) };
     });
   }
+  // 13-12 (Android 1.9.439): lo anclado vuelve a su lugar (pinAt) cuando lo recién visto pasa adelante
+  function cwPlace(list) {
+    var pinned = list.filter(function (o) { return o.pin; }).sort(function (a, b) { return (a.pinAt || 0) - (b.pinAt || 0); });
+    if (!pinned.length) return list;
+    var out = list.filter(function (o) { return !o.pin; });
+    pinned.forEach(function (o) { out.splice(Math.max(0, Math.min(o.pinAt || 0, out.length)), 0, o); });
+    return out;
+  }
+  // Tras un cambio a mano (mover, quitar, anclar), lo anclado queda anclado donde está ahora
+  function cwKeepPins(list) { list.forEach(function (o, i) { if (o.pin) o.pinAt = i; }); return list; }
   function myList() { try { return JSON.parse(localStorage.getItem('mylist') || '[]'); } catch (e) { return []; } }
   function inMyList(id) { return myList().some(function (i) { return i.id === id; }); }
   function toggleMyList(it) {
@@ -370,7 +380,7 @@ var Cat = (function () {
     isImdb: isImdb, backdropOf: backdropOf, logoOf: logoOf, sized: sized, posterOf: posterOf, norm: norm, kind: kind, runtime: runtime,
     remaining: remaining, esc: esc, imdbHtml: imdbHtml, items: items, homeCached: homeCached, homeFresh: homeFresh, home: home, isMine: isMine,
     detailsCached: detailsCached, getDetail: getDetail, editsCheck: editsCheck, fetchDetail: fetchDetail, refreshPending: refreshPending, prefetch: prefetch, backOf: backOf, card: card,
-    cwLoad: cwLoad, cwOf: cwOf, cwCards: cwCards, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
+    cwLoad: cwLoad, cwOf: cwOf, cwCards: cwCards, cwPlace: cwPlace, cwKeepPins: cwKeepPins, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
     metaHtml: metaHtml, tagsText: tagsText, badgesHtml: badgesHtml, factsHtml: factsHtml, ageText: ageText, date: date,
     cutSentence: cutSentence, shorten: shorten, visibleEnd: visibleEnd, getJson: getJson
   };

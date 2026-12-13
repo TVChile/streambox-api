@@ -36,6 +36,8 @@ object ContinueWatching {
             put("pos", p)
             put("dur", d)
             put("at", System.currentTimeMillis())
+            // 13-12: si estaba anclado, sigue anclado en su lugar
+            if (before?.optBoolean("pin") == true) { put("pin", true); put("pinAt", before.optInt("pinAt")) }
             if (type == "series") {
                 put("season", season)
                 put("episode", episode)
@@ -55,7 +57,34 @@ object ContinueWatching {
         } else if (!done && !tooEarly) {
             list.add(0, entry(0, 0, "", pos, dur))
         }
-        save(ctx, list.take(MAX))
+        save(ctx, placePinned(list).take(MAX))
+    }
+
+    // 13-12 (pedido del usuario: «una opción de anclar, que quede siempre en su posición donde se dejó; si termino la
+    // película o serie, que ya no aparezca»): lo anclado vuelve a su lugar (pinAt) cuando lo recién visto pasa adelante;
+    // lo demás queda en su orden. Terminar un título lo saca igual que antes (una serie sigue en el capítulo siguiente).
+    private fun placePinned(list: List<JSONObject>): List<JSONObject> {
+        val pinned = list.filter { it.optBoolean("pin") }.sortedBy { it.optInt("pinAt") }
+        if (pinned.isEmpty()) return list
+        val out = list.filter { !it.optBoolean("pin") }.toMutableList()
+        for (o in pinned) out.add(o.optInt("pinAt").coerceIn(0, out.size), o)
+        return out
+    }
+
+    // Tras un cambio hecho a mano (mover, quitar, anclar), lo anclado queda anclado donde está ahora
+    private fun keepPins(list: List<JSONObject>): List<JSONObject> {
+        list.forEachIndexed { i, o -> if (o.optBoolean("pin")) o.put("pinAt", i) }
+        return list
+    }
+
+    fun isPinned(ctx: Context, id: String) = load(ctx).firstOrNull { it.optString("id") == id }?.optBoolean("pin") == true
+
+    /** Ancla (o suelta) el título en el lugar donde está ahora. */
+    fun setPinned(ctx: Context, id: String, on: Boolean) {
+        val list = load(ctx).map { JSONObject(it.toString()) }
+        val o = list.firstOrNull { it.optString("id") == id } ?: return
+        if (on) o.put("pin", true) else { o.remove("pin"); o.remove("pinAt") }
+        save(ctx, keepPins(list))
     }
 
     // El capítulo que sigue a (s, e), de la lista que trae el play ([temporada, episodio, nombre, …])
@@ -94,15 +123,15 @@ object ContinueWatching {
     /** 13-12 (pedido del usuario: «manteniendo OK o el dedo en Continuar viendo, poder eliminar o reordenar»): lleva el
      *  título a la posición [to] (0 = el primero; se ajusta a los límites). Ver el título de nuevo lo vuelve a poner primero. */
     fun move(ctx: Context, id: String, to: Int) {
-        val list = load(ctx).toMutableList()
+        val list = load(ctx).map { JSONObject(it.toString()) }.toMutableList()
         val i = list.indexOfFirst { it.optString("id") == id }
         if (i < 0) return
         val o = list.removeAt(i)
         list.add(to.coerceIn(0, list.size), o)
-        save(ctx, list)
+        save(ctx, keepPins(list))
     }
 
-    fun remove(ctx: Context, id: String) = save(ctx, load(ctx).filter { it.optString("id") != id })
+    fun remove(ctx: Context, id: String) = save(ctx, keepPins(load(ctx).filter { it.optString("id") != id }.map { JSONObject(it.toString()) }))
 
     private fun save(ctx: Context, list: List<JSONObject>) {
         prefs(ctx).edit().putString("continue", JSONArray(list).toString()).apply()

@@ -25,6 +25,8 @@ data class Card(
     val progress: Float = 0f, val year: Int? = null,
     // 1.9.194: otra imagen por si la primera no existe (búsqueda: el póster oficial de Cinemeta y, si no hay, el del índice)
     val alt: String? = null,
+    // 13-12: «Continuar viendo» anclado en su lugar
+    val pinned: Boolean = false,
 )
 
 /** Tarjeta de un título: el póster OFICIAL (Cinemeta) y de respaldo el que trajo la API (1.9.194, pedido del usuario:
@@ -87,7 +89,15 @@ fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumpte
 }
 
 // Fila horizontal de tarjetas (póster 2:3, o apaisada para "Continuar viendo"). gridWidth>0 = modo cuadrícula.
-class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0, private val onLong: ((Card) -> Unit)? = null, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0, private val onLong: ((Card) -> Unit)? = null, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), dev.tvchile.app.tv.Reorderable {
+    // 13-12: «Reordenar» de «Continuar viendo» (CwReorder)
+    override var moving: String? = null
+    override fun idAt(pos: Int) = cards.getOrNull(pos)?.id
+    override fun indexOfId(id: String) = cards.indexOfFirst { it.id == id }
+    override fun moveItem(from: Int, to: Int) {
+        val l = cards as? MutableList<Card> ?: return
+        l.add(to, l.removeAt(from)); notifyItemMoved(from, to)
+    }
     inner class Poster(v: View) : RecyclerView.ViewHolder(v) { val img: ImageView = v.findViewById(R.id.poster); val name: TextView = v.findViewById(R.id.posterName) }
     inner class Cw(v: View) : RecyclerView.ViewHolder(v) {
         val cover: ImageView = v.findViewById(R.id.cover); val badge: TextView = v.findViewById(R.id.badge)
@@ -115,9 +125,11 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
             val hp = holder.itemView.layoutParams.height.takeIf { it > 0 } ?: holder.itemView.context.dp(180)
             holder.img.loadFade(posterFit(c.image, hp), posterFit(c.alt, hp))
         }
-        holder.itemView.setOnClickListener { onClick(c) }
+        // Por posición al momento del toque (con «Reordenar» las tarjetas cambian de lugar sin volver a armarse)
+        holder.itemView.setOnClickListener { if (moving == null) cards.getOrNull(holder.bindingAdapterPosition)?.let(onClick) }
         // 13-12: mantener el dedo (solo «Continuar viendo»): quitar o cambiar de lugar
-        onLong?.let { f -> holder.itemView.setOnLongClickListener { f(c); true } }
+        onLong?.let { f -> holder.itemView.setOnLongClickListener { if (moving == null) cards.getOrNull(holder.bindingAdapterPosition)?.let(f); true } }
+        holder.itemView.alpha = dev.tvchile.app.tv.CwReorder.alphaFor(moving, c.id)
     }
 
     override fun getItemCount() = cards.size
@@ -129,6 +141,7 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
             sub.text = c.subtitle ?: ""; sub.visibility = if (c.subtitle.isNullOrEmpty()) View.GONE else View.VISIBLE
             bar.pivotX = 0f; bar.scaleX = c.progress.coerceIn(0.03f, 1f)
             cover.loadFade(c.image, c.alt)
+            (cover.parent as? View)?.findViewById<View>(R.id.cwPin)?.visibility = if (c.pinned) View.VISIBLE else View.GONE
         }
     }
 }
