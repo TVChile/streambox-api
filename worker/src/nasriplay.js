@@ -23,6 +23,10 @@ export async function toTmdb(c, type, titleId) {
   const va = /^va-(?:movie|tv)-(\d+)$/.exec(titleId);
   if (va) return va[1];
   if (!/^tt\d+$/.test(titleId) || !c.cfg.tmdbKey) return null;
+  // 13-12: si videoapi.js ya guardó el mismo mapeo (`tmdb:<tipo>:<id>`, la verificación lo arma antes), se usa ese y no
+  // se escribe otra copia en D1
+  const same = (await c.cache.get(`tmdb:${type}:${titleId}`).catch(() => null))?.value;
+  if (same) return String(typeof same === 'object' ? same.tmdb : same);
   return c.cache.swr(`nasriplay:tmdb:${type}:${titleId}`, 30 * DAY, async () => {
     const field = type === 'series' ? 'tv_results' : 'movie_results';
     const d = await tmdbGet(c, `/find/${titleId}`, { external_source: 'imdb_id' });

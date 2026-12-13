@@ -12,7 +12,14 @@ function memSet(key, entry) {
   mem.set(key, entry);
 }
 
-export function createCache(db, ctx) {
+// 13-12 (se acabaron las 100.000 escrituras gratis de D1 del día): en la verificación (verify.js) cada fuente guardaba
+// su «no lo tengo» de 1–2 días por título (~5 escrituras por título, ~25.000 al día). Esa verificación vuelve a pasar
+// por el título recién a los 7 días, así que esas claves cortas nunca se reusaban: con `lean`, lo que es fresco 3 días
+// o menos queda solo en la memoria de la instancia (0 escrituras). Lo largo (mapeos a TMDB, códigos de video, REGLA 6)
+// se sigue guardando. Fuera de la verificación (play, fichas) todo se guarda como siempre
+const LEAN_MS = 3 * 24 * 3600 * 1000;
+
+export function createCache(db, ctx, { lean = false } = {}) {
   async function get(key) {
     const now = Date.now();
     const m = mem.get(key);
@@ -29,6 +36,7 @@ export function createCache(db, ctx) {
     const now = Date.now();
     const entry = { value, fresh: now + freshMs, expires: now + Math.max(freshMs, keepMs) };
     memSet(key, entry);
+    if (lean && freshMs <= LEAN_MS) return;
     await db
       .prepare('INSERT OR REPLACE INTO kv (key, value, fresh, expires) VALUES (?, ?, ?, ?)')
       .bind(key, JSON.stringify(value), entry.fresh, entry.expires)

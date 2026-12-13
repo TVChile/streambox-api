@@ -165,7 +165,8 @@ async function route(req, c) {
   if (path === '/v1/internal/verify') {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     const body = await req.json();
-    return json(await verifyLocal(c, body.items || [], body.checkMs));
+    // Lo corto (el «no lo tengo» de cada fuente) solo en memoria: ver LEAN_MS en cache.js (13-12, escrituras de D1)
+    return json(await verifyLocal({ ...c, cache: createCache(c.env.DB, c.ctx, { lean: true }) }, body.items || [], body.checkMs));
   }
   // videoapi.la (videoapi.js): una página de su catálogo o una búsqueda, con el cupo de esta invocación
   if (path === '/v1/internal/videoapi') {
@@ -885,7 +886,10 @@ export default {
     if (!nc.skipped) console.log('[catálogo Nuve+]', JSON.stringify(nc));
     // Catálogo de Netflix y Prime a D1 por TMDB (netmirrorcat.js, 11-12): de a ~20 títulos por vuelta hasta completarlo;
     // luego las novedades una vez al día. 0 subpeticiones a NetMirror (la app lo reproduce desde la casa)
-    if (c.env.SELF && env.INTERNAL_KEY && netmirrorCatDue(c)) {
+    // 13-12: cada 15 min (antes cada 5) y con await (antes la promesa siempre contaba como «hay trabajo»): cada título
+    // nuevo son ~6 escrituras de D1 (título, buscador, cola, confianza…) y junto al resto pasaba las 100.000 del día
+    const slow = new Date(event.scheduledTime).getUTCMinutes() % 15 < 5;
+    if (slow && c.env.SELF && env.INTERNAL_KEY && (await netmirrorCatDue(c).catch(() => false))) {
       const mc = await c.env.SELF.fetch('https://self/v1/internal/netmirrorcat', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
         .then((r) => r.json()).catch((err) => ({ error: err.message }));
       if (!mc.skipped) console.log('[catálogo Netflix/Prime]', JSON.stringify(mc));
@@ -902,7 +906,8 @@ export default {
     }
     // AllCalidad (12-12): suma al catálogo los títulos latinos de su listado que falten (1 página de 16 por vuelta,
     // emparejados por nombre+año e IMDb con TMDB; el video es Vimeos, se confía y /dead oculta si falla, REGLA 2)
-    if (c.env.SELF && env.INTERNAL_KEY && (await allcalidadDue(c).catch(() => false))) {
+    // 13-12: también cada 15 min (2–3 escrituras de D1 por título de la página, ver arriba)
+    if (slow && c.env.SELF && env.INTERNAL_KEY && (await allcalidadDue(c).catch(() => false))) {
       const ac = await c.env.SELF.fetch('https://self/v1/internal/allcalidad', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
         .then((r) => r.json()).catch((err) => ({ error: err.message }));
       console.log('[allcalidad]', JSON.stringify(ac));
