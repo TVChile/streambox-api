@@ -51,6 +51,9 @@ var Detail = (function () {
     page1.style.transform = ''; page1.style.opacity = ''; $('dDim').style.opacity = '0';
     $('dBd').classList.remove('on'); $('dBd').removeAttribute('src');
     var c = Cat.detailsCached(type, id);
+    // Reporte (report.js, como Android): cuánto tardan los datos y el fondo de la ficha
+    ft = { t0: Date.now(), id: type + ':' + id, origen: c ? 'guardada' : 'internet', datos: null, fondo: null, sent: false };
+    setTimeout(function () { fichaReport(); }, 10000);
     if (c) { d = c; bind(); }
     Cat.getDetail(type, id).then(function (x) { if (my !== token) return; if (!d) { d = x; bind(); } }, function () {
       if (my !== token || d) return;
@@ -61,12 +64,20 @@ var Detail = (function () {
     Cat.editsCheck().then(function (ch) { if (my === token && c && ch.indexOf(id) >= 0) open(type, id); });
   }
 
+  var ft = null;
+  function fichaReport() {
+    if (!ft || ft.sent || ft.datos == null) return;
+    ft.sent = true;
+    Report.add('ficha', { id: ft.id, origen: ft.origen, datos: ft.datos, fondo: ft.fondo });
+  }
   function bind() {
+    if (ft && ft.datos == null) ft.datos = Date.now() - ft.t0;
     measure();
     page1.style.visibility = '';
     // Un solo fondo, ya el definitivo (BackPick.known); si falla, el de la ficha
     var bd = $('dBd'), url = Cat.backOf(d);
-    bd.onload = function () { bd.classList.add('on'); };
+    var mine = ft;
+    bd.onload = function () { bd.classList.add('on'); if (mine && mine === ft && mine.fondo == null) { mine.fondo = Date.now() - mine.t0; fichaReport(); } };
     bd.onerror = function () { var f = Cat.sized(d.backdrop || d.poster); if (f && bd.src !== f) bd.src = f; };
     if (url) { try { bd.fetchPriority = 'high'; } catch (e) {} bd.src = url; } // 09-12: el fondo antes que las carátulas
     // 09-12 (como Android 1.9.417): las fichas de las primeras sugerencias se piden juntas (1 pedido): abren al instante

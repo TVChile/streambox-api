@@ -351,12 +351,14 @@ var Catalog = (function () {
 
   // ---------- carga ----------
   function load() {
+    // Reporte (report.js, como Android): cuánto tardó el inicio guardado y el de internet, y cuántas filas
+    var t0 = Date.now(), rep = { guardado: null, internet: null }, sendRep = function () { rep.filas = rows.length; Report.add('catalogo', rep); Report.shown('catalogo'); };
     var cached = Cat.homeCached();
-    if (cached && cached !== home) { home = cached; render(); }
+    if (cached && cached !== home) { home = cached; render(); rep.guardado = Date.now() - t0; }
     if (!Cat.homeFresh()) {
-      Cat.home().then(function (h) { if (h !== home) { home = h; if (App.section() === 'catalog') render(); else built = false; } })
+      Cat.home().then(function (h) { rep.internet = Date.now() - t0; if (h !== home) { home = h; if (App.section() === 'catalog') render(); else built = false; } sendRep(); }, function (e) { rep.error = String(e && e.message || e).slice(0, 120); sendRep(); throw e; })
         .catch(function () { if (!home) { App.toast('No se pudo cargar el catálogo. Revisa tu internet.', 3500); } });
-    }
+    } else if (rep.guardado != null) sendRep();
     // Novedades del día (como mucho 1 vez por hora): al llegar se repinta
     LiveSearch.novedades.refresh().then(function (rows) { if (rows && home) { if (App.section() === 'catalog') render(); else built = false; } });
   }

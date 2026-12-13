@@ -46,6 +46,8 @@ var Vod = (function () {
   var zone = 'hidden', bIdx = 0, buttons = [], hideTimer = 0, tapTarget = null, tapTimer = 0, seekTarget = null;
   var nextPrepped = false, pauseTimer = 0, pauseShown = false, speed = 1, autoEpisodes = 0, nextDismissed = false, nextShown = false;
   var panel = null; // { kind: 'tracks'|'speed'|'eps', ... }
+  // Reportes (report.js, 13-12, como PlayerActivity de Android): cuánto tardó en verse y cada trabada
+  var tm = null, stallAt = 0, stallSnap = null, lastSeek = 0, stallTimes = [];
 
   // ---------- armar la pantalla (una vez) ----------
   function build() {
@@ -80,7 +82,8 @@ var Vod = (function () {
     video.addEventListener('timeupdate', onTime);
     video.addEventListener('progress', onProgress);
     video.addEventListener('loadedmetadata', onMeta);
-    video.addEventListener('waiting', function () { if (loaded && !failed) showLoad(true); });
+    video.addEventListener('waiting', function () { if (loaded && !failed) { showLoad(true); stallBegin(); } });
+    video.addEventListener('seeking', function () { lastSeek = Date.now(); });
     video.addEventListener('ended', onEnded);
     video.addEventListener('error', function () { onVideoError(); });
     video.addEventListener('pause', function () { armPause(); paintPlayBtn(); });
@@ -109,6 +112,7 @@ var Vod = (function () {
   function begin() {
     var me = my, g = Prep.good(d, req.season, req.episode);
     if (!g) return fromPrep(me);
+    if (tm) tm.via = 'guardado';
     Prep.check(g).then(function (l) {
       if (me !== my) return;
       if (!l) { Prep.forget(d, req.season, req.episode); return fromPrep(me); }
@@ -119,6 +123,7 @@ var Vod = (function () {
   function fromPrep(me) {
     var r = Prep.take(d, req.season, req.episode);
     if (!r) return loadPlay(0);
+    if (tm && tm.via === 'api') tm.via = 'preparado';
     (r.pending ? r.promise : Promise.resolve(r)).then(function (r) {
       if (me !== my) return;
       if (r.failed || (!r.opts.length && !r.total)) return loadPlay(0);
@@ -150,6 +155,10 @@ var Vod = (function () {
   function epPath() { return isSeries() ? '/' + req.season + '/' + req.episode : ''; }
 
   function resetSession() {
+    // Lo de antes que no alcanzó a verse (otro episodio, Reintentar) se cuenta como dejado
+    if (tm && !started) timing(false, 'salió antes de empezar');
+    stallEnd(true);
+    tm = { t0: Date.now(), via: 'api', enlaces: 0, sent: false, continuar: !!(req && req.start) };
     stopVideo();
     try { Subs.stop(); } catch (e) {}
     opts = []; tried = {}; total = 0; failures = []; unsure = false; cur = null; subsExtra = null; slowBack = null;
@@ -205,6 +214,7 @@ var Vod = (function () {
     Api.get(Api.url(playPath() + '/play' + epPath() + apiQuery(attempt)), 30000).then(function (t) {
       if (me !== my) return;
       var r = JSON.parse(t); stage(0.15);
+      if (tm && tm.api == null) tm.api = Date.now() - tm.t0;
       if (r.subtitles && r.subtitles.length && !subsExtra) subsExtra = r.subtitles;
       // 12-12: una fuente no alcanzó a responder a tiempo (API, capWait): si nada reproduce, no se sabe si lo tiene (nunca /dead)
       if (r.late && r.late.length) unsure = true;
@@ -257,16 +267,46 @@ var Vod = (function () {
   // avisaba por qué fallaba un título. Ahora, cuando nada reproduce, manda 1 reporte (/v1/diag?src=tiempos, k «reproducir»,
   // ok false, ui «lg») con cada opción probada y su error. Se lee en /v1/diag?list=1 → tiempos. 1 petición por falla.
   function reportFail() {
-    try {
-      var ev = { k: 'reproducir', ok: false, t: Date.now(), ui: (window.TVPLAT && TVPLAT.ui) || 'lg',
-        titulo: String((d && (d.name || d.title)) || '').slice(0, 80), id: playPath().replace('/v1', '') + (isSeries() ? ':' + req.season + ':' + req.episode : ''),
-        servicio: !!(window.Local && Local.available()), fallas: failures.slice(0, 12).map(function (f) { return String(f.src || '?') + ': ' + String(f.why || '').slice(0, 220); }) };
-      var x = new XMLHttpRequest();
-      x.open('POST', Api.url('/v1/diag?src=tiempos&v=' + encodeURIComponent('lg-' + Settings.version)), true);
-      x.setRequestHeader('Content-Type', 'application/json'); x.timeout = 8000;
-      x.send(JSON.stringify({ events: [ev], device: ((window.TVPLAT && TVPLAT.name) || 'LG webOS') + ' · ' + String(navigator.userAgent || '').slice(0, 60) }));
-    } catch (e) {}
+    timing(false, 'nada reprodujo', failures.slice(0, 12).map(function (f) { return String(f.src || '?') + ': ' + String(f.why || '').slice(0, 220); }));
   }
+  function hostOf(u) { var m = /^https?:\/\/([^\/:?#]+)/i.exec(String(u || '')); return m ? m[1] : null; }
+  function kindOf(l) { return !l ? null : l.torrent ? 'torrent' : l.nuve ? 'nuve' : l.telegram ? 'telegram' : isHls(l) ? 'hls' : 'archivo'; }
+  // Una vez por título/episodio: cuánto tardó en verse desde Reproducir (o por qué no), con cada paso (TimingReport.kt)
+  function timing(ok, motivo, fallas) {
+    if (!tm || tm.sent || !d) return;
+    tm.sent = true;
+    var now = Date.now();
+    Report.add('reproducir', {
+      ok: ok, motivo: motivo || null, ms: now - tm.t0, api: tm.api != null ? tm.api : null, enlace: tm.enlace != null ? tm.enlace : null,
+      imagen: ok && tm.linkAt ? now - tm.linkAt : null, via: tm.via, enlaces: tm.enlaces, continuar: tm.continuar,
+      fuente: cur ? (cur.source || cur.sourceId || (cur.good ? 'guardado' : null)) : null, host: cur ? hostOf(cur.url) : null, tipo: kindOf(cur),
+      titulo: String((d.name || d.title) || '').slice(0, 80), id: playPath().replace('/v1', '') + (isSeries() ? ':' + req.season + ':' + req.episode : ''),
+      servicio: !!(window.Local && Local.available()), fallas: fallas || undefined,
+    }, !ok);
+  }
+
+  // ---------- trabadas (StallReport.kt): video ya empezado que se queda sin datos (no al abrir ni justo tras un salto) ----------
+  function aheadMs() {
+    try { var b = video.buffered, t = video.currentTime; for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 0.3 && b.end(i) >= t) return Math.round((b.end(i) - t) * 1000); } catch (e) {}
+    return 0;
+  }
+  function stallBegin() {
+    if (stallAt || !started || !cur || Date.now() - lastSeek < 3000) return;
+    stallAt = Date.now();
+    stallTimes = stallTimes.filter(function (x) { return stallAt - x < 90000; }); stallTimes.push(stallAt);
+    stallSnap = {
+      titulo: String((d && (d.name || d.title)) || '').slice(0, 80), id: itemKey(), fuente: cur.source || cur.sourceId || null, host: hostOf(cur.url),
+      tipo: kindOf(cur), minuto: Math.round(video.currentTime / 60), cargado: aheadMs(), calidad: video.videoHeight || null,
+      trabadas90: stallTimes.length, red: (window.Net && !Net.online()) ? 'sin red' : 'lg',
+    };
+  }
+  function stallEnd(exited) {
+    if (!stallAt) return;
+    var ev = stallSnap || {}; ev.ms = Date.now() - stallAt; if (exited) ev.salio = true;
+    stallAt = 0; stallSnap = null;
+    Report.stall(ev);
+  }
+
   function allFailed() {
     if (!Net.online()) return showErr('offline');
     // 11-12: la que arrancaba lenta funcionaba: mejor lenta que nada
@@ -286,6 +326,7 @@ var Vod = (function () {
     // Al pasar de un torrent a otra opción, el torrent se suelta (se borra lo bajado y se desconecta)
     if (l.torrent) torOn = true; else if (torOn) { torOn = false; Local.torStop(); }
     cur = l; loaded = false; started = false; lastNet = Date.now(); startAt = Date.now();
+    if (tm) { tm.enlaces++; if (tm.enlace == null) tm.enlace = Date.now() - tm.t0; tm.linkAt = Date.now(); }
     var hls = isHls(l);
     var go = function () {
       if (me !== my) return;
@@ -400,6 +441,7 @@ var Vod = (function () {
     if (!loaded) {
       loaded = true; started = true;
       setFill(1);
+      timing(true);
       setTimeout(function () { showLoad(false); art(false); }, 120);
       reportSeen();
       cur.subsExtra = subsExtra; // los subtítulos de los addons van con el enlace guardado
@@ -409,7 +451,7 @@ var Vod = (function () {
       // Modo prueba → «Mostrar fuentes y servidores»: de qué fuente sale el video
       if (window.Settings && Settings.showSources() && cur.source) App.toast('Fuente: ' + cur.source, 3500);
       setControls(false);
-    } else showLoad(false);
+    } else { showLoad(false); stallEnd(false); }
   }
   function onTime() {
     if (!cur) return;
@@ -1010,6 +1052,8 @@ var Vod = (function () {
   function exit() { App.back(); }
   function leave() {
     saveProgress();
+    if (!started) timing(false, 'salió antes de empezar');
+    stallEnd(true); Report.flush();
     my++; clearTimeout(watchTimer); clearTimeout(hideTimer); clearTimeout(pauseTimer); clearTimeout(tapTimer);
     stopVideo(); cur = null; Subs.reset(); hideSkip();
     Local.torStop(); // se borra lo bajado de un torrent y se desconecta de todos

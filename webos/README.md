@@ -461,3 +461,10 @@ La app de LG abre desde un archivo local y el navegador de la TV pide la lista d
 aceptaba cualquier origen.
 
 - **LG 1.11.5 (09-12, como Android 1.9.418):** el audio elegido a mano se recuerda (`audioLang`/`audioName`, por serie con `trackshow:<id>.`); si no es español (p. ej. inglés), manda en los capítulos siguientes sobre la latina que señala la fuente (`pickAudio`/`savedOther` en `js/vod.js`, también en archivos con varios audios).
+
+## Reportes (LG 1.11.22, 13-12)
+
+`js/report.js` manda los mismos reportes que la app de Android (`TimingReport.kt`, `StallReport.kt`, `CrashLog.kt`):
+tiempos de `reproducir`, `ficha`, `busqueda`, `canal`, `catalogo` y `arranque` (más `caido` y `actualizar`), las
+trabadas viendo una película o serie y los errores de JavaScript sueltos. Se leen en `/v1/diag?list=1` (`tiempos`,
+`stalls`, `crashes`), con `ui: "lg"`. Para medir algo nuevo: `Report.add('<tipo>', { ... })`.

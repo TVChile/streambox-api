@@ -182,8 +182,11 @@ var Search = (function () {
     if (!(c0 && Date.now() - c0.at < 600000)) { lastItems = []; show([]); }
     updateCompletions(t);
     timer = setTimeout(function () {
+      var t0 = Date.now(), fromCache = !!(c0 && Date.now() - c0.at < 600000);
       run(t).then(function (found) {
         if (my !== token) return;
+        // Reporte (report.js, como Android): cuánto tardó en mostrarse todo, cuántos y de dónde
+        Report.add('busqueda', { ms: Date.now() - t0, primero: Date.now() - t0, n: found.length, origen: fromCache ? 'guardada' : 'internet' });
         var all = LiveSearch.dedupe(found.concat(local(t))); // 12-12: sin repetidos (también lo guardado en el equipo)
         lastItems = all;
         show(all.map(Cat.card));
