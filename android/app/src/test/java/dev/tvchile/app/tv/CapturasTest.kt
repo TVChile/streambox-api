@@ -857,6 +857,27 @@ class CapturasTest {
 
     // ---------- TV 16:9 (1920x1080) ----------
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    // 13-12 (pedido del usuario): manteniendo OK en «Continuar viendo», el cuadro para quitar o cambiar de lugar
+    @Test fun tvContinuarViendoMenu() {
+        val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true))
+        val rows = a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.tvRows)
+        val fila = (rows.findViewHolderForAdapterPosition(0) as TvRowsAdapter.VH).list
+        fila.getChildAt(1).requestFocus(); esperar(1)
+        fila.getChildAt(1).performLongClick(); esperar(1)
+        guardar(a, "tv-continuar-viendo-menu")
+    }
+    @Config(sdk = [35], qualifiers = "w393dp-h852dp-port-xxhdpi")
+    @Test fun celContinuarViendoMenu() {
+        val a = abrir(dev.tvchile.app.MainActivity::class.java)
+        val rows = a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.rows)
+        (rows.layoutManager as androidx.recyclerview.widget.LinearLayoutManager).scrollToPositionWithOffset(1, 0); esperar(1)
+        val fila = (0 until rows.childCount).map { rows.getChildAt(it) }
+            .first { it.findViewById<android.widget.TextView>(dev.tvchile.app.R.id.rowTitle)?.text?.toString() == "Continuar viendo" }
+            .findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.rowList)
+        fila.getChildAt(0).performLongClick(); esperar(1)
+        guardar(a, "cel-continuar-viendo-menu")
+    }
+
     @Test fun tvInicio() { guardar(abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)), "tv-inicio") }
     // 12-12 (el usuario: «el banner no se desplaza como tal»): el banner a mitad de pasar al siguiente (la tarjeta se va por
     // la izquierda apagándose y la siguiente entra creciendo) y ya en el siguiente

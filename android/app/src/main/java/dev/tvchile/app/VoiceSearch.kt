@@ -15,10 +15,21 @@ import androidx.activity.result.contract.ActivityResultContracts
 class VoiceSearch(private val a: ComponentActivity, private val field: EditText) {
     private val launcher = a.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val text = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
-        if (text.isNotEmpty()) { field.setText(text); field.setSelection(text.length) }
+        // 13-12 (el usuario: «si hablo de nuevo debe reemplazar lo anterior, no escribir junto»): lo dicho reemplaza
+        // siempre todo el texto. Se suelta lo que el teclado tenía «a medio escribir» (si no, al volver a la pantalla el
+        // teclado podía devolverlo y quedaba pegado a lo nuevo) y se le avisa al teclado que el texto cambió entero
+        if (text.isNotEmpty()) {
+            val imm = a.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            field.text?.let { android.view.inputmethod.BaseInputConnection.removeComposingSpans(it) }
+            field.text?.clear()
+            field.setText(text); field.setSelection(text.length)
+            imm.restartInput(field)
+        }
     }
 
     fun start() {
+        // Lo que el teclado tenía a medio escribir se da por terminado antes de abrir el micrófono
+        field.text?.let { android.view.inputmethod.BaseInputConnection.removeComposingSpans(it) }
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-CL")

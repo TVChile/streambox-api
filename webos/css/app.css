@@ -612,6 +612,7 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 #vSkip.up { transform: translateY(-150px); }
 
 /* Actualizar (updater.js, 1.9.0): un cuadro grande y simple, con la letra del NvDialog pero más grande */
+#cwBox { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 200; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.75); } /* 13-12: mantener OK en «Continuar viendo» */
 #updBox { position: absolute; left: 0; top: 0; width: 100%; height: 100%; z-index: 200; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.75); }
 .updCard { width: 560px; padding: 36px 40px 32px; border-radius: 22px; background: #15181C; text-align: center; }
 .updTitle { font-size: 34px; font-weight: bold; margin-bottom: 14px; }

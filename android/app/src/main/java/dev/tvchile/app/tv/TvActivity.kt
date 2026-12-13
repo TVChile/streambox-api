@@ -37,6 +37,11 @@ class TvActivity : FragmentActivity() {
     private val adapter = TvRowsAdapter(
         onFocus = { c -> onCardFocus(c) },
         onClick = { c -> openDetail(c.type, c.id) },
+        // 13-12 (pedido del usuario): manteniendo OK en «Continuar viendo», quitar o cambiar de lugar
+        onLongCw = { c ->
+            CwPanel.open(this, c, changed = { spotRow = TvRowsAdapter.CW_ROW; spotCard = c.id; quiet = true; render(); quiet = false },
+                closed = { focusSpot() })
+        },
     )
     private lateinit var banner: TvBanner
     private lateinit var rows: RecyclerView
@@ -44,6 +49,7 @@ class TvActivity : FragmentActivity() {
     private var home: List<Api.Row> = emptyList()
     private var because: Api.Row? = null // 1.9.314: «Porque viste…» (Because.kt)
     private var poolWarmed = false
+    private var quiet = false   // 13-12: redibujar sin mover el foco (panel de «Continuar viendo» abierto)
     private var shownKey = ""     // lo que está dibujado (para no redibujar si nada cambió)
     // 22-11 (el usuario: «al salir de una ficha vuelve al inicio del catálogo, no donde estaba»): la fila y la tarjeta
     // enfocadas (título de la fila, id de la tarjeta y sus posiciones). Al volver de una ficha, si el catálogo se redibuja
@@ -178,6 +184,7 @@ class TvActivity : FragmentActivity() {
 
     // Con el control: si por algo no hay nada enfocado (p. ej. la fila se redibujó), la primera tecla devuelve el foco
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (CwPanel.key(this, event)) return true // 13-12: panel de «Continuar viendo» abierto
         if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
         // 04-12 (pedido del usuario): el botón GUÍA del control abre la guía de En vivo desde cualquier sección
         if (event.keyCode == android.view.KeyEvent.KEYCODE_GUIDE) { if (event.action == android.view.KeyEvent.ACTION_UP) TvSidebar.openLiveGuide(this); return true }
@@ -387,6 +394,8 @@ class TvActivity : FragmentActivity() {
             ?.let { r -> banner.setItems(r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }) }
         adapter.submit(list)
         if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse
+        // 13-12: con el panel de «Continuar viendo» abierto el foco se queda en el panel
+        if (quiet) return
         // 22-11: al volver de una ficha (u otra pantalla) se queda donde estaba; solo la primera vez parte arriba
         if (focusSpot()) return
         rows.scrollToPosition(0); setHeroAway(false)
