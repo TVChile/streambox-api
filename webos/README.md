@@ -81,7 +81,7 @@ las mismas: la app de LG no gasta nada nuevo (REGLA 1).
   las categorías y vuelve, izquierda abre el menú lateral.
 - Pantalla de carga (imagen del programa oscurecida y desenfocada, logo blanco que respira, número arriba a la
   izquierda) y canal caído («Señal temporalmente caída», sin abrir la guía).
-- Atrás: cierra la guía / recientes / franja; con nada abierto pide «Presiona Atrás otra vez para salir».
+- Atrás: cierra la guía / recientes / franja; con nada abierto vuelve al Catálogo (si es la base) o pide «Presiona Atrás otra vez para salir».
 - Volver a la app tras más de 1 min: el canal se vuelve a abrir al vivo.
 
 ### El servicio de la app (`service/`, 1.1.0, 08-12)
@@ -129,10 +129,10 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 
 ### Catálogo, ficha y búsqueda (1.2.0, 08-12)
 
-- **Secciones** (`js/app.js`): En vivo es la base y las demás van encima (fondo negro). Al salir de En vivo el canal
+- **Secciones** (`js/app.js`): la base es el Catálogo (de fábrica, desde la 1.11.17) o En vivo (si se elige en Configuración) y las demás van encima (fondo negro). Al salir de En vivo el canal
   queda en pausa y, si se vuelve después de más de 1 min, se abre de nuevo al vivo (como `LiveActivity.onStop`/1.9.160).
   El botón GUÍA (o ROJO) abre la guía desde cualquier sección. Atrás: ficha → de donde se abrió; Catálogo → 1.ª fila y
-  después En vivo; Búsqueda → En vivo. Tocar en el menú la sección en la que ya se está vuelve a su comienzo.
+  después la base; Búsqueda → la base. Tocar en el menú la sección en la que ya se está vuelve a su comienzo.
 - **Catálogo** (`js/catalog.js`): mismas filas y nombres que `Api.arrange` (Destacados, Top 10, temas del día…), más
   «Continuar viendo», «Mi lista» y «Porque viste…» del equipo. Portada con fondo a pantalla completa, logo, datos e
   IMDb; se va al bajar a la 2.ª fila (1.9.237). La tarjeta enfocada se abre a lo ancho con imagen y logo juntos
@@ -250,7 +250,7 @@ desde Chile. Consumo (REGLA 1): 0 Worker/D1 extra; a los servidores de video, lo
 `js/settings.js`, copia de `tv/SettingsActivity.kt`: sección propia con fondo negro y el menú lateral con
 Configuración marcada; categorías a la izquierda (54 dp, 290 de ancho), opciones a la derecha (58 dp) con
 «‹ valor ›» (← → u OK) o «… ›» (acciones), la explicación de la opción enfocada abajo, foco blanco con letra negra.
-Atrás desde una opción vuelve a las categorías y desde las categorías a En vivo. Modo prueba escondido: OK 7 veces
+Atrás desde una opción vuelve a las categorías y desde las categorías a la base. Modo prueba escondido: OK 7 veces
 seguidas sobre «Versión instalada». Todo se guarda en `localStorage` con los mismos nombres que `player` de Android.
 
 | Categoría | Opciones en LG |
@@ -365,6 +365,13 @@ de nuevo (`js/detail.js`). Consumo: 1 pedido chico cada 20 s solo mientras se na
   secuencias en orden. Probado: entra, encuentra el capítulo 1 de La familia Ingalls (Mi fuente, 500 MB) y baja el
   comienzo (MP4 válido) y un salto a la mitad en ~1 s. La LG nunca había llegado a entrar (no hay sesión de LG en la
   cuenta). 0 peticiones nuevas.
+
+## Catálogo de base (1.11.17, 13-12; como Android 1.9.434)
+
+- De fábrica la app abre en el **Catálogo** (no en En vivo) y el Catálogo es la base: Atrás desde Búsqueda, En vivo y
+  Configuración vuelve al Catálogo; en el Catálogo, «Presiona Atrás otra vez para salir» (`App.backHome`, `App.home` en
+  `js/app.js`). Al dejar En vivo el canal se apaga (`LivePlayer.stop`); al volver por el menú abre el último canal con la guía.
+- Configuración → Dispositivo → «Al abrir la app: Catálogo / En vivo» (`localStorage` `liveHome`): con «En vivo», como antes.
 
 ## Al cambiar la app de Android (REGLA 7)
 

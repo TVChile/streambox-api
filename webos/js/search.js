@@ -316,7 +316,7 @@ var Search = (function () {
       if (r0 === 'leave' && App.section() === 'search') { zone = 'keys'; paint(); }
       return true;
     }
-    if (k === 'back') { App.go('live'); return true; }
+    if (k === 'back') { App.backHome(); return true; }
     if (zone === 'keys') {
       var row = keys[kr];
       if (k === 'left') { if (kc > 0) kc--; else { zone = 'side'; paint(); Sidebar.enter(); return true; } }

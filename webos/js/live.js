@@ -11,7 +11,7 @@
   var mode = 'full';          // full | guide | overlay
   var zone = 'list';          // en la guía: list | chips | side
   var chipFocus = 0, cats = ['Todos'];
-  var zapTimer = null, hideZapTimer = null, overlayTimer = null, typed = '', typedTimer = null, exitAt = 0;
+  var zapTimer = null, hideZapTimer = null, overlayTimer = null, typed = '', typedTimer = null;
   var recentList = [], recSel = 0, zapPending = false, firstShown = false;
   var COLORS = ['#2563EB', '#16A34A', '#E11D48', '#DB2777', '#F97316', '#7C3AED', '#0EA5E9'];
 
@@ -665,8 +665,7 @@
       else if (guideKey) showGuide(true);
       else if (back) {
         if (zapVisible()) hideZap();
-        else if (Date.now() - exitAt < 2000) closeApp();
-        else { exitAt = Date.now(); toast('Presiona Atrás otra vez para salir'); }
+        else App.backHome(); // base Catálogo: vuelve al Catálogo; base En vivo: «Presiona Atrás otra vez para salir»
       }
       else if (k === K.LEFT || k === K.RIGHT) {} // no hacen nada (1.9.301)
       else handled = false;
@@ -674,35 +673,37 @@
     if (handled) e.preventDefault();
   });
 
-  // En vivo es la base: el Catálogo, la Búsqueda y la ficha van encima (app.js). Al irse, el canal queda en pausa (como
-  // LiveActivity.onStop); al volver, si pasó más de 1 min se vuelve a abrir al vivo (1.9.160) y si no, sigue.
-  var leftAt = 0;
+  // Con En vivo de base (Configuración → «Al abrir la app: En vivo»): el Catálogo, la Búsqueda y la ficha van encima (app.js).
+  // Al irse, el canal queda en pausa (como LiveActivity.onStop); al volver, si pasó más de 1 min se vuelve a abrir al vivo
+  // (1.9.160) y si no, sigue. Con el Catálogo de base (de fábrica, 13-12), al irse el canal se apaga y al volver se abre de nuevo
+  var leftAt = 0, stoppedOnLeave = false;
   App.register('live', {
     leave: function (to) {
       leftAt = Date.now();
-      LivePlayer.pause(); stopDownSound(); clearTimeout(preheatTimer);
+      // Con el Catálogo de base (13-12), dejar En vivo lo apaga (como cerrar LiveActivity en Android); si no, en pausa
+      stoppedOnLeave = App.home() !== 'live' && to !== 'vod';
+      if (stoppedOnLeave) { LivePlayer.stop(); hideLoadCard(); } else LivePlayer.pause();
+      stopDownSound(); clearTimeout(preheatTimer);
       if (mode === 'guide') zone = 'list';
       Sidebar.leave();
     },
     enter: function (opts) {
       Sidebar.setActive('live'); Sidebar.leave();
       zone = 'list';
+      // Con el Catálogo de base, la 1.ª vez se abre el último canal visto y, si se llegó por el menú, con la guía (como Android)
+      var fresh = !playing;
+      if (opts && opts.fromMenu && App.home() !== 'live') opts.guide = true;
+      if (fresh && all.length) tuneLast();
       if (opts && opts.guide && mode !== 'guide') showGuide(true);
       Sidebar.show(mode === 'guide');
       // Si se vio una película (el reproductor soltó el canal para dejarle el decodificador), se abre de nuevo
-      if (playing) { if (Date.now() - leftAt > 60000 || !LivePlayer.el().currentSrc) tune(playing); else try { LivePlayer.el().play(); } catch (e) {} }
+      if (playing && !fresh) { if (stoppedOnLeave || Date.now() - leftAt > 60000 || !LivePlayer.el().currentSrc) tune(playing); else try { LivePlayer.el().play(); } catch (e) {} }
     },
     // OK en «En vivo» estando en En vivo: vuelve al canal marcado de la guía (1.9.316)
     home: function () { zone = 'list'; },
     sideBack: function () { zone = 'list'; }
   });
 
-  function closeApp() {
-    LivePlayer.stop();
-    try { if (window.webOS && webOS.platformBack) { webOS.platformBack(); return; } } catch (e) {}
-    if (window.TVPLAT && TVPLAT.exit) { TVPLAT.exit(); return; } // Samsung
-    window.close();
-  }
 
   // Volver a la app tras más de 1 min: el canal se vuelve a abrir al vivo (1.9.160); con la app atrás, nada suena
   var hiddenAt = 0;
@@ -719,13 +720,15 @@
   function onEpg() { bindEpgRows(); if (mode === 'guide') paintHero(); }
 
   // ---------- arranque ----------
+  function tuneLast() {
+    var last = parseInt(localStorage.getItem('lastId') || '0', 10);
+    var ch = all.filter(function (c) { return c.id === last; })[0] || all[0];
+    filter(); tune(ch);
+  }
   function start(list) {
     setChannels(list);
-    if (!playing && all.length) {
-      var last = parseInt(localStorage.getItem('lastId') || '0', 10);
-      var ch = all.filter(function (c) { return c.id === last; })[0] || all[0];
-      filter(); tune(ch);
-    }
+    if (App.section() !== 'live') return; // 13-12: con el Catálogo de base, el canal se abre recién al entrar a En vivo
+    if (!playing && all.length) tuneLast();
     if (!all.length) showGuide(true);
   }
   var saved = Api.liveSaved();

@@ -54,8 +54,9 @@ class TvActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         dev.tvchile.app.StartupReport.launcher(this, savedInstanceState) // 04-12: comienzo de la apertura (en frío o tibia)
         if (dev.tvchile.app.Device.redirectIfNeeded(this)) return
-        // Al abrir la app se entra siempre a En vivo (1.9.49, pedido del usuario); el catálogo se abre desde el menú
-        if (!intent.getBooleanExtra(TvSidebar.EXTRA_CATALOG, false)) {
+        // Al abrir la app: el Catálogo (13-12, pedido del usuario: «es demasiado invasivo» abrir siempre En vivo) o, con
+        // Configuración → «Al abrir la app: En vivo», En vivo como antes (1.9.49)
+        if (TvSidebar.liveHome(this) && !intent.getBooleanExtra(TvSidebar.EXTRA_CATALOG, false)) {
             startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return
         }
         // 11-12: pósters del tamaño del buscador y un poco más grandes (pedido del usuario: «los posters un poco más grandes»)
@@ -102,12 +103,15 @@ class TvActivity : FragmentActivity() {
                 if (first != RecyclerView.NO_POSITION) setHeroAway(first > 0 && TvRowsAdapter.look != "A")
             }
         })
-        TvSidebar.attach(this, TvSidebar.Section.HOME) { spotCard = ""; rows.scrollToPosition(0); focusFirst() }
-        // Atrás: si se bajó por las filas, primero vuelve arriba (a la primera fila); desde arriba, sale a En vivo
+        sidebar = TvSidebar.attach(this, TvSidebar.Section.HOME) { spotCard = ""; rows.scrollToPosition(0); focusFirst() }
+        // Atrás: si se bajó por las filas, primero vuelve arriba (a la primera fila); desde arriba, vuelve a la base (En
+        // vivo, si es la base) o, si el Catálogo es la base (13-12), pide confirmar para salir como En vivo
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val first = (rows.layoutManager as LinearLayoutManager).findFirstVisibleItemPosition()
-                if (first > 0 || heroAway || !banner.view.hasFocus() && banner.hasItems()) { spotCard = ""; rows.scrollToPosition(0); focusFirst() } else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
+                if (first > 0 || heroAway || !banner.view.hasFocus() && banner.hasItems()) { spotCard = ""; rows.scrollToPosition(0); focusFirst() }
+                else if (isTaskRoot) backToExit()
+                else { isEnabled = false; onBackPressedDispatcher.onBackPressed() }
             }
         })
         savedInstanceState?.let { b ->
@@ -228,6 +232,39 @@ class TvActivity : FragmentActivity() {
         }
         if (card != null && card >= 0 && target == null) lm.scrollToPositionWithOffset(card, 0)
         if (tries < 30) rows.postDelayed({ focusRow(to, tries + 1) }, 16) else pendingRow = -1 // al cuadro siguiente (la fila ya dibujada)
+    }
+
+    // ---------- Catálogo como base (13-12) ----------
+    private lateinit var sidebar: View
+
+    // Salir con doble Atrás (como En vivo): el 1.º avisa, el 2.º (antes de 2 s) cierra
+    private var backAt = 0L
+    private var backToast: android.widget.Toast? = null
+    private fun backToExit() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - backAt < 2000) { backToast?.cancel(); finish(); return }
+        backAt = now
+        backToast?.cancel()
+        backToast = android.widget.Toast.makeText(this, "Presiona Atrás otra vez para salir", android.widget.Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    // Se vuelve al Catálogo desde el menú de otra sección (ya estaba abierto debajo): llega con el menú abierto y lo cierra
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (::sidebar.isInitialized) TvSidebar.arriveFromMenu(this, sidebar, intent)
+    }
+
+    // Al irse a otra sección desde el menú, el Catálogo queda debajo con el foco en el menú abierto: ya tapado, el foco
+    // vuelve a la tarjeta en que estaba y el menú se cierra al instante (al volver no se ve cerrarse; como En vivo)
+    override fun onStop() {
+        super.onStop()
+        if (!::sidebar.isInitialized) return
+        var f = window.decorView.findFocus()
+        while (f != null && f !== sidebar) f = f.parent as? View
+        if (f != null) {
+            if (TvSidebar.returnTarget(sidebar)?.requestFocus() != true && !focusSpot()) focusFirst()
+            rows.post { TvSidebar.collapseNow(this, sidebar) }
+        }
     }
 
     override fun onResume() {

@@ -13,7 +13,7 @@ var Settings = (function () {
   function set(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
   function num(k, d) { var v = parseFloat(get(k, '')); return isNaN(v) ? d : v; }
   function bool(k, d) { var v = get(k, null); return v === null ? d : v === '1'; }
-  var VERSION = '1.11.16';
+  var VERSION = '1.11.17';
 
   // ---------- Tamaño de letra (TextSize.kt: Normal / Grande ×1,12 / Muy grande ×1,25) ----------
   var TEXT_NAMES = ['Normal', 'Grande', 'Muy grande'], TEXT_F = [1, 1.12, 1.25];
@@ -95,6 +95,10 @@ var Settings = (function () {
   function buildCategories() {
     var cats = [
       { name: 'Dispositivo', options: [
+        // 13-12 (el usuario: «la app en TV es muy invasiva, todo el centro son los canales»): de fábrica abre el Catálogo
+        opt('Al abrir la app', 'Catálogo: la app abre en películas y series y Atrás vuelve ahí. En vivo: abre en los canales y Atrás desde las demás secciones vuelve a los canales. Se aplica al volver a abrir la app.', {
+          values: function () { return ['Catálogo', 'En vivo']; }, current: function () { return bool('liveHome', false) ? 1 : 0; },
+          choose: function (i) { set('liveHome', i === 1 ? '1' : '0'); } }),
         opt('Tamaño de letra', 'Agranda las letras de toda la app. Se ve al instante.', {
           values: function () { return TEXT_NAMES; }, current: textIdx,
           choose: function (i) { set('textSize', i); applyText(); rebuildView(); } })
@@ -244,7 +248,7 @@ var Settings = (function () {
       else if (k === 'down') { if (catIdx < cats.length - 1) { catIdx++; showOpts(); } }
       else if (k === 'right' || k === 'ok') { toOpts(); return true; }
       else if (k === 'left') { zone = 'side'; paint(); Sidebar.enter(); return true; }
-      else if (k === 'back') { App.go('live'); return true; }
+      else if (k === 'back') { App.backHome(); return true; }
       else return false;
       paint(); return true;
     }

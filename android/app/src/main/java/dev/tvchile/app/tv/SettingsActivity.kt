@@ -116,6 +116,12 @@ class SettingsActivity : FragmentActivity() {
 
     private fun buildCategories(): List<Category> = listOf(
         Category("Dispositivo", listOf(
+            // 13-12 (el usuario: «la app en TV es muy invasiva, todo el centro son los canales en vivo»): de fábrica abre
+            // el Catálogo y Atrás vuelve al Catálogo; con «En vivo», como antes
+            Option("Al abrir la app",
+                "Catálogo: la app abre en películas y series y Atrás vuelve ahí. En vivo: abre en los canales y Atrás desde las demás secciones vuelve a los canales. Se aplica al volver a abrir la app.",
+                values = { listOf("Catálogo", "En vivo") }, current = { if (TvSidebar.liveHome(this)) 1 else 0 },
+                choose = { i -> TvSidebar.setLiveHome(this, i == 1) }),
             Option("¿En qué dispositivo estás?", "Elige TV o celular: la app cambia a la pantalla que corresponde.",
                 value = { if (Device.mode(this) == "phone") "Celular o tablet ›" else "TV ›" },
                 action = { Device.showPicker(this) }),

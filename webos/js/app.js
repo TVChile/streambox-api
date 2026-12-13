@@ -5,9 +5,13 @@
 //   la Búsqueda se ve siempre (cerrado, solo íconos); la ficha va sin menú (1.9.221); En vivo, solo con la guía abierta.
 // - Tocar la sección en la que ya se está vuelve a su comienzo (Catálogo: la 1.ª fila; Búsqueda: la «A»; 1.9.316).
 // - El botón GUÍA del control abre la guía de En vivo desde cualquier sección (04-12).
-// - Atrás: ficha → de donde se abrió; Catálogo → 1.ª fila y después En vivo; Búsqueda → En vivo.
+// - Atrás: ficha → de donde se abrió; Catálogo → 1.ª fila y después la base; Búsqueda → la base.
+// - La base (13-12, pedido del usuario: «es demasiado invasivo» abrir siempre En vivo): de fábrica el Catálogo (la app
+//   abre ahí y Atrás vuelve ahí; En vivo se apaga al dejarlo). Con Configuración → «Al abrir la app: En vivo», como antes.
 var App = (function () {
-  var section = 'live', screens = {}, stack = [];
+  function liveHome() { try { return localStorage.getItem('liveHome') === '1'; } catch (e) { return false; } }
+  function home() { return liveHome() ? 'live' : 'catalog'; }
+  var section = home(), screens = {}, stack = [];
 
   function toast(t, ms) {
     var el = document.getElementById('toast'); el.textContent = t; el.classList.remove('hidden');
@@ -45,6 +49,21 @@ var App = (function () {
     go(id, { fromMenu: true });
   });
 
+  // Atrás desde lo más arriba de una sección: a la base; en la base, «Presiona Atrás otra vez para salir»
+  var exitAt = 0;
+  function backHome() {
+    var h = home();
+    if (section !== h) { go(h); return; }
+    if (Date.now() - exitAt < 2000) { exitApp(); return; }
+    exitAt = Date.now(); toast('Presiona Atrás otra vez para salir');
+  }
+  function exitApp() {
+    try { LivePlayer.stop(); } catch (e) {}
+    try { if (window.webOS && webOS.platformBack) { webOS.platformBack(); return; } } catch (e) {}
+    if (window.TVPLAT && TVPLAT.exit) { TVPLAT.exit(); return; } // Samsung
+    window.close();
+  }
+
   var K = { GUIDE: 458, RED: 403 };
   document.addEventListener('keydown', function (e) {
     if (section === 'live') return; // live.js tiene sus propias teclas
@@ -54,8 +73,12 @@ var App = (function () {
     if (s && s.key && s.key(e)) e.preventDefault();
   });
 
-  document.body.setAttribute('data-section', 'live');
-  return { go: go, back: back, register: register, toast: toast, section: function () { return section; } };
+  document.body.setAttribute('data-section', section);
+  // Con el Catálogo de base, se abre al terminar de cargar todas las secciones
+  document.addEventListener('DOMContentLoaded', function () {
+    if (section !== 'live' && screens[section] && screens[section].enter) screens[section].enter({}, '');
+  });
+  return { go: go, back: back, backHome: backHome, home: home, register: register, toast: toast, section: function () { return section; } };
 })();
 
 // Teclas del control, nombradas (las mismas en todas las secciones)

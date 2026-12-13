@@ -75,7 +75,7 @@ object TvSidebar {
         data class Item(val icon: Int, val label: String, val sec: Section, val action: () -> Unit)
         val items = listOf(
             // 1.9.49 (pedido del usuario, con imagen de referencia): Búsqueda, En vivo, Catálogo (películas y series) y
-            // Configuración, con sus iconos; En vivo es la sección que se abre siempre al entrar
+            // Configuración, con sus iconos; al entrar se abre el Catálogo (13-12) o En vivo si así se eligió en Configuración
             Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section == Section.SEARCH) onHome?.invoke() else goSection(a, Intent(a, SearchActivity::class.java), bar.hasFocus()) },
             // 02-12 (el usuario: «en En vivo con el menú abierto, OK en "En vivo" no cierra el menú»): OK en la sección en
             // la que ya se está cierra el menú y devuelve el foco a la pantalla (onHome); antes no hacía nada
@@ -344,31 +344,54 @@ object TvSidebar {
         a.finish(); noAnim(a)
     }
 
-    /** El catálogo (películas y series) es TvActivity con esta marca; sin ella, TvActivity abre En vivo (1.9.49). */
+    /** El catálogo (películas y series) es TvActivity con esta marca; sin ella, TvActivity abre la sección de inicio. */
     const val EXTRA_CATALOG = "catalog"
     fun catalogIntent(a: Activity): Intent = Intent(a, TvActivity::class.java).putExtra(EXTRA_CATALOG, true)
 
-    // En vivo siempre es la base (1.9.49): se vuelve a ella cerrando lo que haya encima
+    /** 13-12 (el usuario: «la app en TV es muy invasiva: siempre abre los canales y al volver atrás siempre vuelve a
+     *  los canales; quitarlo por defecto pero que se pueda activar en Configuración»). De fábrica la base es el Catálogo:
+     *  la app abre ahí y Atrás desde Búsqueda, En vivo, Juegos o Configuración vuelve al Catálogo. Con Configuración →
+     *  Dispositivo → «Al abrir la app: En vivo», como antes (1.9.49): abre En vivo y todo vuelve a En vivo. */
+    fun liveHome(c: Context): Boolean = c.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("liveHome", false)
+    fun setLiveHome(c: Context, on: Boolean) { c.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("liveHome", on).apply() }
+
+    // La base (En vivo o Catálogo): se vuelve a ella cerrando lo que haya encima
     private fun liveIntent(a: Activity) = Intent(a, LiveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    private fun catalogBase(a: Activity) = catalogIntent(a).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     /** Se llegó a En vivo eligiéndolo en el menú (con o sin animación de cierre): si Android rearmó En vivo, abre con la guía. */
     const val EXTRA_VIA_MENU = "viaMenu"
 
     private fun goLive(a: Activity, menu: Boolean = false, viaMenu: Boolean = menu) {
-        a.startActivity(liveIntent(a).also { if (menu) it.putExtra(EXTRA_MENU, true); if (viaMenu) it.putExtra(EXTRA_VIA_MENU, true) })
-        if (a !is LiveActivity) a.finish()
+        val live = liveIntent(a).also { if (menu) it.putExtra(EXTRA_MENU, true); if (viaMenu) it.putExtra(EXTRA_VIA_MENU, true) }
+        when {
+            liveHome(a) -> { a.startActivity(live); if (a !is LiveActivity) a.finish() }
+            // Base Catálogo (13-12): En vivo queda encima del Catálogo (Atrás vuelve al Catálogo)
+            a is TvActivity -> a.startActivity(live)
+            else -> { a.startActivities(arrayOf(catalogBase(a), live)); a.finish() }
+        }
         noAnim(a)
     }
 
-    // Búsqueda y Catálogo quedan siempre justo encima de En vivo (Atrás vuelve a En vivo, sin apilar pantallas)
+    // Las secciones quedan siempre justo encima de la base (En vivo o Catálogo, `liveHome`): Atrás vuelve a la base, sin apilar pantallas
     // 05-12 (el usuario: «la navbar se cierra siempre al cambiar de sección aunque no esté abierta»): la pantalla nueva
     // llega con el menú abierto y lo cierra SOLO si el menú estaba abierto al elegir (con el control: el foco estaba en
     // él). Tocando un ícono con el dedo el menú está cerrado: la pantalla nueva sale con el menú cerrado, sin animación
     private fun goSection(a: Activity, target: Intent, menu: Boolean) {
         if (menu) target.putExtra(EXTRA_MENU, true)
-        if (a is LiveActivity) { a.startActivity(target); noAnim(a); return }
-        a.startActivities(arrayOf(liveIntent(a), target))
-        a.finish()
+        if (liveHome(a)) {
+            if (a is LiveActivity) { a.startActivity(target); noAnim(a); return }
+            a.startActivities(arrayOf(liveIntent(a), target))
+            a.finish()
+            noAnim(a)
+            return
+        }
+        // Base Catálogo (13-12): las demás secciones quedan justo encima del Catálogo; ir al Catálogo cierra lo de encima
+        if (target.component?.className == TvActivity::class.java.name) {
+            a.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            if (a !is TvActivity) a.finish()
+        } else if (a is TvActivity) a.startActivity(target)
+        else { a.startActivities(arrayOf(catalogBase(a), target)); a.finish() }
         noAnim(a)
     }
 }

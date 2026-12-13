@@ -233,6 +233,36 @@ class CatalogoTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 13-12 (el usuario: «la app en TV es muy invasiva, siempre abre los canales y al volver atrás siempre vuelve a los
+    // canales»): de fábrica la app abre en el Catálogo y las secciones quedan encima de él; con «Al abrir la app: En vivo»
+    // en Configuración, como antes
+    @Test fun tvAbreEnElCatalogoSalvoQueSeElijaEnVivo() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        TvSidebar.setLiveHome(ctx, false)
+        val c = Robolectric.buildActivity(TvActivity::class.java, Intent())
+        val a = c.setup().get(); loop.idle()
+        assertTrue("se cerró el Catálogo al abrir", !a.isFinishing)
+        val content = a.findViewById<android.view.ViewGroup>(android.R.id.content)
+        val bar = (0 until content.childCount).map { content.getChildAt(it) }.last { it.tag == FocusWall.TAG } as android.view.ViewGroup
+        fun item(n: String) = (0 until bar.childCount).map { bar.getChildAt(it) }.first { it.contentDescription == n }
+        val sh = org.robolectric.Shadows.shadowOf(a)
+        while (sh.nextStartedActivity != null) {}
+        item("En vivo").performClick()
+        assertEquals(LiveActivity::class.java.name, sh.nextStartedActivity?.component?.className)
+        assertTrue("ir a En vivo cerró el Catálogo", !a.isFinishing)
+        item("Búsqueda").performClick()
+        assertEquals(SearchActivity::class.java.name, sh.nextStartedActivity?.component?.className)
+        assertTrue("ir a la Búsqueda cerró el Catálogo", !a.isFinishing)
+        c.pause().stop().destroy(); loop.idle()
+
+        TvSidebar.setLiveHome(ctx, true)
+        val c2 = Robolectric.buildActivity(TvActivity::class.java, Intent())
+        val a2 = c2.create().get(); loop.idle()
+        assertEquals(LiveActivity::class.java.name, org.robolectric.Shadows.shadowOf(a2).nextStartedActivity?.component?.className)
+        assertTrue(a2.isFinishing)
+        TvSidebar.setLiveHome(ctx, false)
+    }
+
     @Test fun tvFichaSerie() = abrir(DetailActivity::class.java, ficha("series", "pp0903747"), control = true) { a ->
         assertEquals(View.VISIBLE, a.findViewById<View>(R.id.page2).visibility)
         // Abre en la temporada del episodio en que se quedó (T2, 13 episodios)

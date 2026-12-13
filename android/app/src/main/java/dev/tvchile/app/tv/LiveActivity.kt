@@ -2272,6 +2272,8 @@ class LiveActivity : FragmentActivity() {
     private var backAt = 0L
     private var backToast: Toast? = null
     private fun backToExit() {
+        // 13-12: con el Catálogo de base, En vivo está encima: Atrás vuelve al Catálogo sin preguntar
+        if (!isTaskRoot) { finish(); return }
         val now = SystemClock.elapsedRealtime()
         if (now - backAt < 2000) { backToast?.cancel(); finish(); return }
         backAt = now

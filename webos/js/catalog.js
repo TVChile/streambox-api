@@ -323,12 +323,12 @@ var Catalog = (function () {
       else if (k === 'down') { if (rows.length) { zone = 'rows'; rowIdx = 0; focusCard(); } }
       else if (k === 'up') {}
       else if (k === 'ok') bPlay();
-      else if (k === 'back') App.go('live');
+      else if (k === 'back') App.backHome();
       else return false;
       return true;
     }
     var r = curRow();
-    if (!r) { if (k === 'left') { zone = 'side'; Sidebar.enter(); } else if (k === 'back') App.go('live'); return true; }
+    if (!r) { if (k === 'left') { zone = 'side'; Sidebar.enter(); } else if (k === 'back') App.backHome(); return true; }
     if (k === 'left') {
       if (r.idx === 0) { zone = 'side'; sideFrom = 'rows'; Array.prototype.forEach.call(rowsIn.querySelectorAll('.card.focus'), function (e) { e.classList.remove('focus'); }); Sidebar.enter(); }
       else { r.idx--; focusCard(); }
@@ -336,7 +336,7 @@ var Catalog = (function () {
     else if (k === 'down') { if (rowIdx < rows.length - 1) { rowIdx++; focusCard(); } }
     else if (k === 'up') { if (rowIdx > 0) { rowIdx--; focusCard(); } else toBanner(); }
     else if (k === 'ok') { var c = curCard(); if (c && c.id) openDetail(c); }
-    else if (k === 'back') { if (rowIdx > 0 || bItems.length) { rowIdx = 0; if (bItems.length) toBanner(); else focusCard(); } else App.go('live'); }
+    else if (k === 'back') { if (rowIdx > 0 || bItems.length) { rowIdx = 0; if (bItems.length) toBanner(); else focusCard(); } else App.backHome(); }
     else return false;
     return true;
   }
