@@ -313,7 +313,10 @@ body:not([data-section="live"]) #liveClock { display: none; }
 #catRowsIn { -webkit-transition: -webkit-transform .19s cubic-bezier(.2,.8,.3,1); transition: transform .19s cubic-bezier(.2,.8,.3,1); }
 .cRow { position: relative; height: 343px; }
 .cRowT { padding: 18px 28px 0; height: 48px; font-size: 25px; font-weight: 700; line-height: 30px; white-space: nowrap; }
-.cStrip { position: absolute; left: 22px; right: 0; top: 56px; height: 287px; padding-top: 16px; overflow: hidden; }
+/* 13-12 (el usuario con foto: la tarjeta enfocada de «Continuar viendo» salía cortada a la izquierda): la ancha crece
+   ~13 px por lado y el recorte quedaba a 8 px; ahora la franja parte 6 px antes (la tarjeta queda donde estaba) y deja
+   14 px de aire; la tarjeta anterior termina 16 px antes, así que sigue sin asomarse */
+.cStrip { position: absolute; left: 16px; right: 0; top: 56px; height: 287px; padding: 16px 0 0 6px; overflow: hidden; }
 .cTrack { display: -webkit-box; display: flex; -webkit-transition: -webkit-transform .19s cubic-bezier(.2,.8,.3,1); transition: transform .19s cubic-bezier(.2,.8,.3,1); }
 .cTrack.live { will-change: transform; } /* solo la fila enfocada en su propia capa */
 .card { position: relative; -webkit-box-flex: 0; flex: none; height: 251px; margin: 0 8px; border-radius: 8px; background: #15181c; overflow: hidden; }

@@ -366,6 +366,11 @@ de nuevo (`js/detail.js`). Consumo: 1 pedido chico cada 20 s solo mientras se na
   comienzo (MP4 válido) y un salto a la mitad en ~1 s. La LG nunca había llegado a entrar (no hay sesión de LG en la
   cuenta). 0 peticiones nuevas.
 
+## «Continuar viendo» sin corte a la izquierda (1.11.21, 13-12)
+
+La tarjeta ancha enfocada crece ~13 px por lado y `.cStrip` recortaba a 8 px de la 1.ª tarjeta: se perdía el borde
+izquierdo. La franja parte 6 px antes con 6 px de relleno (14 px de aire; la tarjeta anterior sigue fuera).
+
 ## La 1.ª fila entera al enfocarla (1.11.20, 13-12; como Android 1.9.437)
 
 Con el banner de 390 px, «Continuar viendo» quedaba cortada abajo. Al enfocar cualquier fila (también la 1.ª) el banner
