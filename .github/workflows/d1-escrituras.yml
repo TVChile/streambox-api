@@ -1,0 +1,29 @@
+# Diagnóstico (13-12, se acabaron las 100.000 escrituras gratis de D1 del día): muestra qué consultas escribieron más
+# filas en las últimas 24 h. Solo lee estadísticas de Cloudflare: no publica ni cambia nada. Se corre a mano
+# (Actions → D1 escrituras → Run workflow) y el resultado queda en el registro del paso.
+name: D1 escrituras
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/d1-escrituras.yml']
+
+jobs:
+  ver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || '209bcb569fd9d0b6a576ccc725e67fef' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Consultas que más escribieron (24 h)
+        run: npx wrangler d1 insights streambox --time-period 1d --sort-by writes --sort-type sum --limit 25 --json
+      - name: Consultas más repetidas (24 h)
+        run: npx wrangler d1 insights streambox --time-period 1d --sort-by count --sort-type sum --limit 15 --json
