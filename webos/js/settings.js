@@ -13,7 +13,7 @@ var Settings = (function () {
   function set(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
   function num(k, d) { var v = parseFloat(get(k, '')); return isNaN(v) ? d : v; }
   function bool(k, d) { var v = get(k, null); return v === null ? d : v === '1'; }
-  var VERSION = '1.11.18';
+  var VERSION = '1.11.19';
 
   // ---------- Tamaño de letra (TextSize.kt: Normal / Grande ×1,12 / Muy grande ×1,25) ----------
   var TEXT_NAMES = ['Normal', 'Grande', 'Muy grande'], TEXT_F = [1, 1.12, 1.25];
@@ -95,10 +95,11 @@ var Settings = (function () {
   function buildCategories() {
     var cats = [
       { name: 'Dispositivo', options: [
-        // 13-12 (el usuario: «la app en TV es muy invasiva, todo el centro son los canales»): de fábrica abre el Catálogo
-        opt('Al abrir la app', 'Catálogo: la app abre en películas y series y Atrás vuelve ahí. En vivo: abre en los canales y Atrás desde las demás secciones vuelve a los canales. Se aplica al volver a abrir la app.', {
-          values: function () { return ['Catálogo', 'En vivo']; }, current: function () { return bool('liveHome', false) ? 1 : 0; },
-          choose: function (i) { set('liveHome', i === 1 ? '1' : '0'); } }),
+        // 13-12 (el usuario: «la app en TV es muy invasiva» y «por defecto debe ser donde se dejó»), como Android
+        opt('Al abrir la app', 'Donde lo dejé: abre en la última sección que viste (Catálogo o En vivo). Catálogo o En vivo: abre siempre ahí y Atrás desde las demás secciones vuelve ahí. Se aplica al volver a abrir la app.', {
+          values: function () { return ['Donde lo dejé', 'Catálogo', 'En vivo']; },
+          current: function () { var v = localStorage.getItem('startAt') || (bool('liveHome', false) ? 'live' : 'last'); return v === 'catalog' ? 1 : v === 'live' ? 2 : 0; },
+          choose: function (i) { set('startAt', ['last', 'catalog', 'live'][i]); try { localStorage.removeItem('liveHome'); } catch (e) {} } }),
         opt('Tamaño de letra', 'Agranda las letras de toda la app. Se ve al instante.', {
           values: function () { return TEXT_NAMES; }, current: textIdx,
           choose: function (i) { set('textSize', i); applyText(); rebuildView(); } })

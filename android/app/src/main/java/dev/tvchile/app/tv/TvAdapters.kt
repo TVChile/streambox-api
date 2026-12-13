@@ -452,7 +452,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         val v = LayoutInflater.from(ctx).inflate(R.layout.item_row, parent, false)
         v.setPadding(0, ctx.dp(ROW_TOP), 0, 0)
         val vh = VH(v)
-        vh.title.textSize = 22f
+        vh.title.textSize = 25f // 13-12 (pedido del usuario: «un poco más grande el texto»; antes 22)
         vh.title.setPadding(ctx.dp(28), 0, ctx.dp(28), ctx.dp(TITLE_GAP))
         // Al asomarse una fila nueva, sus tarjetas se preparan por adelantado (bajar de fila no da tirones)
         vh.list.layoutManager = AnchorLayoutManager(ctx, LinearLayoutManager.HORIZONTAL).apply { initialPrefetchItemCount = 9 }
@@ -516,7 +516,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         const val TITLE_GAP = 8
         const val LIST_TOP = 16
         const val LIST_BOTTOM = 20
-        /** Alto de una fila de pósters en dp: aire de arriba + título (22 sp ≈ 26 dp) + lista. */
-        val rowHeight get() = ROW_TOP + 26 + TITLE_GAP + LIST_TOP + cardTall + LIST_BOTTOM
+        /** Alto de una fila de pósters en dp: aire de arriba + título (25 sp ≈ 30 dp) + lista. */
+        val rowHeight get() = ROW_TOP + 30 + TITLE_GAP + LIST_TOP + cardTall + LIST_BOTTOM
     }
 }

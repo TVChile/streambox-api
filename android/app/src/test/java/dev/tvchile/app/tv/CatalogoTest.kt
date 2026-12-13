@@ -233,34 +233,59 @@ class CatalogoTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
-    // 13-12 (el usuario: «la app en TV es muy invasiva, siempre abre los canales y al volver atrás siempre vuelve a los
-    // canales»): de fábrica la app abre en el Catálogo y las secciones quedan encima de él; con «Al abrir la app: En vivo»
-    // en Configuración, como antes
-    @Test fun tvAbreEnElCatalogoSalvoQueSeElijaEnVivo() {
+    // 13-12 (el usuario: «la app en TV es muy invasiva» y «por defecto debe ser donde se dejó»): de fábrica la app abre en
+    // la última sección principal (Catálogo o En vivo) y esa es la base; con «Catálogo» o «En vivo» en Configuración, fija
+    @Test fun tvAbreDondeSeDejo() {
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
-        TvSidebar.setLiveHome(ctx, false)
-        val c = Robolectric.buildActivity(TvActivity::class.java, Intent())
-        val a = c.setup().get(); loop.idle()
+        val p = ctx.getSharedPreferences("player", android.content.Context.MODE_PRIVATE)
+        fun abrir(): Pair<org.robolectric.android.controller.ActivityController<TvActivity>, TvActivity> {
+            val c = Robolectric.buildActivity(TvActivity::class.java, Intent()); return c to c.setup().get().also { loop.idle() }
+        }
+        fun menu(a: TvActivity, n: String) {
+            val content = a.findViewById<android.view.ViewGroup>(android.R.id.content)
+            val bar = (0 until content.childCount).map { content.getChildAt(it) }.last { it.tag == FocusWall.TAG } as android.view.ViewGroup
+            (0 until bar.childCount).map { bar.getChildAt(it) }.first { it.contentDescription == n }.performClick()
+        }
+        // Catálogo fijo: abre ahí y En vivo y la Búsqueda quedan encima (no lo cierran)
+        TvSidebar.setStartAt(ctx, TvSidebar.START_CATALOG); p.edit().putString("lastSection", "live").apply()
+        var (c, a) = abrir()
         assertTrue("se cerró el Catálogo al abrir", !a.isFinishing)
-        val content = a.findViewById<android.view.ViewGroup>(android.R.id.content)
-        val bar = (0 until content.childCount).map { content.getChildAt(it) }.last { it.tag == FocusWall.TAG } as android.view.ViewGroup
-        fun item(n: String) = (0 until bar.childCount).map { bar.getChildAt(it) }.first { it.contentDescription == n }
         val sh = org.robolectric.Shadows.shadowOf(a)
         while (sh.nextStartedActivity != null) {}
-        item("En vivo").performClick()
+        menu(a, "En vivo")
         assertEquals(LiveActivity::class.java.name, sh.nextStartedActivity?.component?.className)
         assertTrue("ir a En vivo cerró el Catálogo", !a.isFinishing)
-        item("Búsqueda").performClick()
+        menu(a, "Búsqueda")
         assertEquals(SearchActivity::class.java.name, sh.nextStartedActivity?.component?.className)
         assertTrue("ir a la Búsqueda cerró el Catálogo", !a.isFinishing)
         c.pause().stop().destroy(); loop.idle()
 
-        TvSidebar.setLiveHome(ctx, true)
-        val c2 = Robolectric.buildActivity(TvActivity::class.java, Intent())
-        val a2 = c2.create().get(); loop.idle()
+        // En vivo fijo: abre En vivo
+        TvSidebar.setStartAt(ctx, TvSidebar.START_LIVE); p.edit().putString("lastSection", "catalog").apply()
+        val c2 = Robolectric.buildActivity(TvActivity::class.java, Intent()); val a2 = c2.create().get(); loop.idle()
         assertEquals(LiveActivity::class.java.name, org.robolectric.Shadows.shadowOf(a2).nextStartedActivity?.component?.className)
         assertTrue(a2.isFinishing)
-        TvSidebar.setLiveHome(ctx, false)
+
+        // Donde lo dejé (de fábrica): si se dejó en En vivo, abre En vivo
+        p.edit().remove("startAt").remove("liveHome").putString("lastSection", "live").apply()
+        assertEquals(TvSidebar.START_LAST, TvSidebar.startAt(ctx))
+        val c3 = Robolectric.buildActivity(TvActivity::class.java, Intent()); val a3 = c3.create().get(); loop.idle()
+        assertEquals(LiveActivity::class.java.name, org.robolectric.Shadows.shadowOf(a3).nextStartedActivity?.component?.className)
+        assertTrue(a3.isFinishing)
+        // …y si se dejó en el Catálogo, abre el Catálogo (y lo anota); ir a En vivo lo hace la base (el Catálogo se cierra)
+        p.edit().putString("lastSection", "catalog").apply()
+        val (c4, a4) = abrir()
+        assertTrue("se cerró el Catálogo al abrir", !a4.isFinishing)
+        assertEquals("catalog", p.getString("lastSection", null))
+        val sh4 = org.robolectric.Shadows.shadowOf(a4)
+        while (sh4.nextStartedActivity != null) {}
+        menu(a4, "En vivo")
+        val live = sh4.nextStartedActivity
+        assertEquals(LiveActivity::class.java.name, live?.component?.className)
+        assertTrue("En vivo no quedó de base", live!!.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+        assertTrue(a4.isFinishing)
+        c4.pause().stop().destroy(); loop.idle()
+        p.edit().remove("startAt").remove("lastSection").apply()
     }
 
     @Test fun tvFichaSerie() = abrir(DetailActivity::class.java, ficha("series", "pp0903747"), control = true) { a ->

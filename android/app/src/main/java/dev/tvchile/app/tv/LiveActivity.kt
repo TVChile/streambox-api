@@ -473,6 +473,8 @@ class LiveActivity : FragmentActivity() {
     // Al volver a la app, el canal que suena queda enfocado y al centro (si la guía está abierta)
     override fun onResume() {
         super.onResume()
+        TvSidebar.noteSection(this, true) // 13-12: «donde lo dejé» (la próxima vez abre en En vivo)
+        if (isTaskRoot) TvSidebar.setLiveBase(true)
         // 04-12 (pedido del usuario): el botón GUÍA en otra sección (Catálogo, Búsqueda, Config) abre la guía de En vivo
         if (TvSidebar.openGuide) { TvSidebar.openGuide = false; if ((all.isNotEmpty() || playing != null) && guide.visibility != View.VISIBLE) showGuide(true) }
         if (list.adapter != null && guide.visibility == View.VISIBLE) { focusSelected(0); startBlur(); guideTickOn() }

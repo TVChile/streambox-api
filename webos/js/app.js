@@ -6,12 +6,22 @@
 // - Tocar la sección en la que ya se está vuelve a su comienzo (Catálogo: la 1.ª fila; Búsqueda: la «A»; 1.9.316).
 // - El botón GUÍA del control abre la guía de En vivo desde cualquier sección (04-12).
 // - Atrás: ficha → de donde se abrió; Catálogo → 1.ª fila y después la base; Búsqueda → la base.
-// - La base (13-12, pedido del usuario: «es demasiado invasivo» abrir siempre En vivo): de fábrica el Catálogo (la app
-//   abre ahí y Atrás vuelve ahí; En vivo se apaga al dejarlo). Con Configuración → «Al abrir la app: En vivo», como antes.
+// - La base (13-12, como TvSidebar.startAt de Android; pedidos del usuario: «es demasiado invasivo» abrir siempre En vivo y
+//   «por defecto debe ser donde se dejó»): Configuración → «Al abrir la app»: «Donde lo dejé» (de fábrica: la última
+//   sección principal que se vio, Catálogo o En vivo), «Catálogo» o «En vivo». La sección en que se está (Catálogo o En
+//   vivo) es la base: Atrás desde las demás vuelve a ella y desde ella pide confirmar para salir; con «Donde lo dejé»,
+//   pasar de una a la otra cambia la base. En vivo se apaga al dejarlo si no es la base.
 var App = (function () {
-  function liveHome() { try { return localStorage.getItem('liveHome') === '1'; } catch (e) { return false; } }
-  function home() { return liveHome() ? 'live' : 'catalog'; }
-  var section = home(), screens = {}, stack = [];
+  function pref(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function startAt() { return pref('startAt') || (pref('liveHome') === '1' ? 'live' : 'last'); }
+  function opensLive() { var s = startAt(); return s === 'live' || (s === 'last' && pref('lastSection') === 'live'); }
+  var base = opensLive() ? 'live' : 'catalog';
+  function home() { return base; }
+  function noteSection(name) {
+    if (name !== 'live' && name !== 'catalog') return;
+    try { if (localStorage.getItem('lastSection') !== name) localStorage.setItem('lastSection', name); } catch (e) {}
+  }
+  var section = base, screens = {}, stack = [];
 
   function toast(t, ms) {
     var el = document.getElementById('toast'); el.textContent = t; el.classList.remove('hidden');
@@ -25,6 +35,9 @@ var App = (function () {
     opts = opts || {};
     if (name === section && name !== 'detail') { screens[name] && screens[name].home && screens[name].home(); return; }
     var from = section;
+    // «Donde lo dejé»: pasar a la otra sección principal la hace la base (antes de leave: En vivo se apaga al dejarlo)
+    if ((name === 'live' || name === 'catalog') && startAt() === 'last') base = name;
+    noteSection(name);
     if (name === 'detail' || name === 'vod') stack.push(from);
     else stack = [];
     if (screens[from] && screens[from].leave) screens[from].leave(name);
@@ -39,6 +52,7 @@ var App = (function () {
     var from = section, to = stack.pop() || 'catalog';
     if (screens[from] && screens[from].leave) screens[from].leave(to);
     section = to;
+    noteSection(to);
     document.body.setAttribute('data-section', to);
     if (screens[to] && screens[to].resume) screens[to].resume(from);
   }
@@ -76,6 +90,7 @@ var App = (function () {
   document.body.setAttribute('data-section', section);
   // Con el Catálogo de base, se abre al terminar de cargar todas las secciones
   document.addEventListener('DOMContentLoaded', function () {
+    noteSection(section);
     if (section !== 'live' && screens[section] && screens[section].enter) screens[section].enter({}, '');
   });
   return { go: go, back: back, backHome: backHome, home: home, register: register, toast: toast, section: function () { return section; } };

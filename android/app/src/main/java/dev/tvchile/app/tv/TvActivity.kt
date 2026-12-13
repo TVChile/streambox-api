@@ -54,11 +54,13 @@ class TvActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         dev.tvchile.app.StartupReport.launcher(this, savedInstanceState) // 04-12: comienzo de la apertura (en frío o tibia)
         if (dev.tvchile.app.Device.redirectIfNeeded(this)) return
-        // Al abrir la app: el Catálogo (13-12, pedido del usuario: «es demasiado invasivo» abrir siempre En vivo) o, con
-        // Configuración → «Al abrir la app: En vivo», En vivo como antes (1.9.49)
-        if (TvSidebar.liveHome(this) && !intent.getBooleanExtra(TvSidebar.EXTRA_CATALOG, false)) {
-            startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return
-        }
+        // Al abrir la app (13-12): de fábrica donde se dejó (la última sección principal: Catálogo o En vivo); con
+        // Configuración → «Al abrir la app» se fija Catálogo o En vivo (TvSidebar.startAt). La sección en que abre es la base
+        if (savedInstanceState == null && !intent.getBooleanExtra(TvSidebar.EXTRA_CATALOG, false)) {
+            val live = TvSidebar.opensLive(this)
+            TvSidebar.setLiveBase(live)
+            if (live) { startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return }
+        } else if (isTaskRoot) TvSidebar.setLiveBase(false)
         // 11-12: pósters del tamaño del buscador y un poco más grandes (pedido del usuario: «los posters un poco más grandes»)
         TvRowsAdapter.base = SearchActivity.posterTall(this) * 11 / 10
         setContentView(R.layout.activity_tv)
@@ -79,20 +81,21 @@ class TvActivity : FragmentActivity() {
         // Portada que se va al bajar (1.9.237): con la portada a la vista, las filas se corren hacia abajo para quedar en
         // los 300 dp de abajo, como siempre
         hero = findViewById(R.id.tvHero)
-        // 11-12: el banner arriba, tan alto como deje la 1.ª fila entera a la vista (en una TV 16:9, ~310 dp)
+        // 11-12: el banner arriba (13-12: en 16:9, la imagen entera)
         val root = findViewById<View>(R.id.tvRoot)
         root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (bottom - top == oldBottom - oldTop && right - left == oldRight - oldLeft && heroOffset != 0f) return@addOnLayoutChangeListener
             val h = bottom - top
             val bTop = dp(TvBanner.TOP)
-            var bh = h - bTop - dp(TvRowsAdapter.rowHeight) + dp(BANNER_SLACK)
-            // 11-12 (el usuario con foto de un celular acostado en modo TV: «¿por qué el banner se ve tan chico?»): en
-            // pantallas bajas el banner toma ~55 % del alto y «Continuar viendo» solo se asoma abajo (como DGO); al
-            // bajar, el banner se va y la fila queda entera. En una TV 16:9 no cambia (ahí ya pasa del 45 %)
-            if (bh < h * 0.45f) bh = (h * 0.55f).toInt()
+            // 13-12 (el usuario con foto: «el banner debe ser más alto, ideal que abarque toda la imagen»): el banner es
+            // más alto que antes (43 % del ancho; probado 16:9 y 51 %: el usuario los vio muy altos); la 1.ª fila solo se
+            // asoma abajo y al bajar el banner se va. Si la pantalla no alcanza, lo que quepa dejando 72 dp abajo (se asoma el título de la 1.ª fila).
+            // Antes: tan alto como dejara la 1.ª fila entera a la vista (~316 dp en una TV, ~55 % en pantallas bajas)
+            val bw = (right - left) - dp(BANNER_LEFT) - dp(TvBanner.PEEK_SPACE)
+            val bh = (bw * 43 / 100).coerceAtMost(h - bTop - dp(72)) // 43 % del ancho (16:9 sería 56 %; el usuario: «sigue muy alto»)
             banner.place(right - left, dp(BANNER_LEFT), bTop, bh)
-            // El título de la 1.ª fila queda a ~16 dp bajo el banner (la fila trae su aire arriba: ROW_TOP y el padding de la lista)
-            heroOffset = (bTop + bh + dp(16) - rows.paddingTop - dp(TvRowsAdapter.ROW_TOP)).toFloat().coerceAtLeast(0f)
+            // El título de la 1.ª fila queda a ~28 dp bajo el banner (13-12: «un poquito más de distancia»; antes 16) (la fila trae su aire arriba: ROW_TOP y el padding de la lista)
+            heroOffset = (bTop + bh + dp(28) - rows.paddingTop - dp(TvRowsAdapter.ROW_TOP)).toFloat().coerceAtLeast(0f)
             if (!heroAway) { rows.animate().cancel(); rows.translationY = heroOffset }
         }
         // Con el dedo (celular en modo TV, sin foco): la portada se va al deslizar las filas hacia arriba y vuelve arriba del todo
@@ -269,6 +272,8 @@ class TvActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume(); paused = false; if (::banner.isInitialized) banner.active = !heroAway
+        TvSidebar.noteSection(this, false) // 13-12: «donde lo dejé» (la próxima vez abre en el Catálogo)
+        if (isTaskRoot) TvSidebar.setLiveBase(false)
         if (home.isNotEmpty()) render()
         // 21-11: cambios de /mifuente al instante (nombres, pósters, fondos): si hubo, se vuelve a pedir el inicio
         lifecycleScope.launch { Because.row(this@TvActivity).let { b -> if (b?.id != because?.id && !gone()) { because = b; if (home.isNotEmpty()) render() } } }
@@ -402,7 +407,6 @@ class TvActivity : FragmentActivity() {
     private companion object {
         val TOKEN = Any()
         const val BANNER_LEFT = 106 // dp: alineado con las tarjetas de las filas (84 de la lista + 22 de su borde)
-        const val BANNER_SLACK = 6 // dp que la 1.ª fila puede ceder de su aire de abajo
         // 22-11 (optimización extrema): el video del título enfocado se prepara con el foco quieto 0,8 s (antes 1,2)
         const val PREP_FOCUS_MS = 800L
     }

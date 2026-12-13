@@ -348,12 +348,37 @@ object TvSidebar {
     const val EXTRA_CATALOG = "catalog"
     fun catalogIntent(a: Activity): Intent = Intent(a, TvActivity::class.java).putExtra(EXTRA_CATALOG, true)
 
-    /** 13-12 (el usuario: «la app en TV es muy invasiva: siempre abre los canales y al volver atrás siempre vuelve a
-     *  los canales; quitarlo por defecto pero que se pueda activar en Configuración»). De fábrica la base es el Catálogo:
-     *  la app abre ahí y Atrás desde Búsqueda, En vivo, Juegos o Configuración vuelve al Catálogo. Con Configuración →
-     *  Dispositivo → «Al abrir la app: En vivo», como antes (1.9.49): abre En vivo y todo vuelve a En vivo. */
-    fun liveHome(c: Context): Boolean = c.getSharedPreferences("player", Context.MODE_PRIVATE).getBoolean("liveHome", false)
-    fun setLiveHome(c: Context, on: Boolean) { c.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putBoolean("liveHome", on).apply() }
+    /** Al abrir la app y base (13-12). 1.9.434 (el usuario: «la app en TV es muy invasiva: siempre abre los canales y al
+     *  volver atrás siempre vuelve a los canales»): la base dejó de ser siempre En vivo. 1.9.436 (el usuario: «por defecto
+     *  debe ser donde se dejó, no Catálogo o En vivo»): Configuración → Dispositivo → «Al abrir la app»: «Donde lo dejé»
+     *  (de fábrica: abre en la última sección principal que se vio, Catálogo o En vivo), «Catálogo» o «En vivo».
+     *  La BASE es la sección principal en la que se está (Catálogo o En vivo): Búsqueda, Juegos y Configuración quedan
+     *  encima de ella y Atrás vuelve a ella; desde la base, Atrás pide confirmar para salir. Con «Donde lo dejé», pasar
+     *  de Catálogo a En vivo (o al revés) por el menú cambia la base; con «Catálogo» o «En vivo» la base es fija. */
+    const val START_LAST = "last"; const val START_CATALOG = "catalog"; const val START_LIVE = "live"
+    private fun prefs(c: Context) = c.getSharedPreferences("player", Context.MODE_PRIVATE)
+    fun startAt(c: Context): String = prefs(c).getString("startAt", null)
+        ?: if (prefs(c).getBoolean("liveHome", false)) START_LIVE else START_LAST // la 1.9.434 guardaba solo Sí/No
+    fun setStartAt(c: Context, v: String) { prefs(c).edit().putString("startAt", v).remove("liveHome").apply() }
+    /** La última sección principal que se vio (la anotan TvActivity y LiveActivity al mostrarse). */
+    fun noteSection(c: Context, live: Boolean) {
+        val p = prefs(c); val v = if (live) START_LIVE else START_CATALOG
+        if (p.getString("lastSection", null) != v) p.edit().putString("lastSection", v).apply()
+    }
+    /** ¿La app abre en En vivo? Según lo elegido en Configuración. */
+    fun opensLive(c: Context): Boolean = when (startAt(c)) {
+        START_LIVE -> true
+        START_CATALOG -> false
+        else -> prefs(c).getString("lastSection", null) == START_LIVE
+    }
+    // La base de esta apertura (null: aún no se decidió, p. ej. Android rearmó la app: se calcula como al abrir)
+    @Volatile private var liveBase: Boolean? = null
+    fun setLiveBase(on: Boolean) { liveBase = on }
+    /** ¿La base es En vivo? */
+    fun liveHome(c: Context): Boolean = liveBase ?: opensLive(c).also { liveBase = it }
+    private fun swapsBase(c: Context) = startAt(c) == START_LAST
+    // Cambiar de base (solo con «Donde lo dejé»): la sección nueva queda sola (se cierra todo lo de antes)
+    private fun asNewBase(i: Intent) = i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
 
     // La base (En vivo o Catálogo): se vuelve a ella cerrando lo que haya encima
     private fun liveIntent(a: Activity) = Intent(a, LiveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -366,6 +391,8 @@ object TvSidebar {
         val live = liveIntent(a).also { if (menu) it.putExtra(EXTRA_MENU, true); if (viaMenu) it.putExtra(EXTRA_VIA_MENU, true) }
         when {
             liveHome(a) -> { a.startActivity(live); if (a !is LiveActivity) a.finish() }
+            // «Donde lo dejé»: En vivo pasa a ser la base (Atrás desde En vivo pide confirmar para salir)
+            swapsBase(a) -> { liveBase = true; a.startActivity(asNewBase(live)); a.finish() }
             // Base Catálogo (13-12): En vivo queda encima del Catálogo (Atrás vuelve al Catálogo)
             a is TvActivity -> a.startActivity(live)
             else -> { a.startActivities(arrayOf(catalogBase(a), live)); a.finish() }
@@ -379,6 +406,13 @@ object TvSidebar {
     // él). Tocando un ícono con el dedo el menú está cerrado: la pantalla nueva sale con el menú cerrado, sin animación
     private fun goSection(a: Activity, target: Intent, menu: Boolean) {
         if (menu) target.putExtra(EXTRA_MENU, true)
+        val toCatalog = target.component?.className == TvActivity::class.java.name
+        // «Donde lo dejé»: ir al Catálogo desde la base En vivo hace del Catálogo la base
+        if (toCatalog && liveHome(a) && swapsBase(a)) {
+            liveBase = false
+            a.startActivity(asNewBase(target)); a.finish(); noAnim(a)
+            return
+        }
         if (liveHome(a)) {
             if (a is LiveActivity) { a.startActivity(target); noAnim(a); return }
             a.startActivities(arrayOf(liveIntent(a), target))
@@ -387,7 +421,7 @@ object TvSidebar {
             return
         }
         // Base Catálogo (13-12): las demás secciones quedan justo encima del Catálogo; ir al Catálogo cierra lo de encima
-        if (target.component?.className == TvActivity::class.java.name) {
+        if (toCatalog) {
             a.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             if (a !is TvActivity) a.finish()
         } else if (a is TvActivity) a.startActivity(target)

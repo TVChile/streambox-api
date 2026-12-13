@@ -184,7 +184,7 @@ class TvBanner(
         val d = act.resources.displayMetrics.density
         // En pantallas bajas (celular acostado en modo TV) el logo se achica para que quepan los datos y el botón, y el
         // banner bajo va sin la etiqueta PELÍCULA/SERIE y con menos margen abajo (el botón nunca queda cortado)
-        logoH = ((height / d) - 190f).coerceIn(36f, 72f)
+        logoH = ((height / d) - 190f).coerceIn(36f, 90f) // 13-12: banner 16:9, el logo hasta 90 dp (antes 72)
         low = height / d < 240f
         dots.layoutParams = (dots.layoutParams as FrameLayout.LayoutParams).apply {
             rightMargin = act.dp(PEEK_SPACE + 30); bottomMargin = pad + act.dp(if (low) 24 else 40)

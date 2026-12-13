@@ -21,7 +21,7 @@
 // - Izquierda en la 1.ª tarjeta abre el menú (FocusWall.toSidebar); Atrás: a la 1.ª fila y después a En vivo.
 var Catalog = (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var ROW_H = 343, TALL = 251, POSTER_W = 167, WIDE_W = 446, GAP = 16, STRIP_PAD = 22, HERO_OFFSET = 304;
+  var ROW_H = 343, TALL = 251, POSTER_W = 167, WIDE_W = 446, GAP = 16, STRIP_PAD = 22, HERO_OFFSET = 394; // 13-12: banner de 390 de alto: la 1.ª fila se asoma abajo, a ~28 del banner
   var root = $('catalog'), rowsBox = $('catRows'), rowsIn = $('catRowsIn'), hero = $('catHero');
   var rows = [], rowIdx = 0, zone = 'rows', heroAway = false, built = false, home = null;
   var sideFrom = 'rows', lastHeroAt = 0, lastStep = 0, heroTimer = null, prefetchTimer = null;
