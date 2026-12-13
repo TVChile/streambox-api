@@ -32,12 +32,8 @@ var Updater = (function () {
   // error exacto de la TV. Consumo: 1 petición por falla.
   function report(paso, err, v) {
     try {
-      var x = new XMLHttpRequest();
-      x.open('POST', Api.url('/v1/diag?src=tiempos&v=' + encodeURIComponent('lg-' + Settings.version)), true);
-      x.setRequestHeader('Content-Type', 'application/json');
-      x.timeout = 8000;
-      x.send(JSON.stringify({ events: [{ k: 'actualizar', t: Date.now(), ui: (window.TVPLAT && TVPLAT.ui) || 'lg', red: (window.TVPLAT && TVPLAT.ui) || 'lg', paso: paso, nueva: v || '',
-        error: String(err || '').slice(0, 600) }], device: ((window.TVPLAT && TVPLAT.name) || 'LG webOS') + ' · ' + String(navigator.userAgent || '').slice(0, 80) }));
+      Report.add('actualizar', { paso: paso, nueva: v || '',
+        error: String(err || '').slice(0, 600) }, true);
     } catch (e) {}
   }
 

@@ -93,9 +93,17 @@
     showLoadCard(ch);
     zapPending = true;
     tsReset();
+    // Reporte (report.js, como Android): cuánto tardó el canal en verse y si venía precargado
+    var t0 = Date.now(), pre = warmedAt[ch.id] && t0 - warmedAt[ch.id] < 60000 ? 'precarga liviana' : 'sin precarga';
     LivePlayer.play(ch, {
       onFirstFrame: function () {
-        if (playing !== ch) return; firstShown = true; hideLoadCard(); if (zapPending && mode === 'full') { zapPending = false; showZap(); }
+        if (playing !== ch) return;
+        if (!firstShown) {
+          var ev = { canal: String(ch.name || '').slice(0, 60), ms: Date.now() - t0, como: pre };
+          if (!tunedOnce) { tunedOnce = true; ev.desdeAbrir = Date.now() - Report.bootAt; Report.shown('envivo'); }
+          Report.add('canal', ev);
+        }
+        firstShown = true; hideLoadCard(); if (zapPending && mode === 'full') { zapPending = false; showZap(); }
         preheat(ch);
       },
       onDown: function (why) { if (playing === ch) { tsReset(); reportDown(ch, why); showDown(ch); } },
@@ -106,14 +114,15 @@
 
   // Precarga liviana del zapping (LivePreheat.kt, de fábrica desde 1.9.185): el canal siguiente en la dirección en que
   // se viene cambiando y el anterior quedan con la conexión abierta y su lista principal lista (cada 20 s, por el servicio)
-  var zapDir = 1, preheatTimer = null;
+  var zapDir = 1, preheatTimer = null, warmedAt = {}, tunedOnce = false;
+  function warmCh(ch) { if (!ch) return; warmedAt[ch.id] = Date.now(); LivePlayer.warm(ch); }
   function preheat(ch) {
     clearTimeout(preheatTimer);
     preheatTimer = setTimeout(function run() {
       if (playing !== ch || !all.length) return;
       var i = numOf(ch) - 1, n = all.length;
-      LivePlayer.warm(all[((i + zapDir) % n + n) % n]);
-      if (n > 2) LivePlayer.warm(all[((i - zapDir) % n + n) % n]);
+      warmCh(all[((i + zapDir) % n + n) % n]);
+      if (n > 2) warmCh(all[((i - zapDir) % n + n) % n]);
       preheatTimer = setTimeout(run, 20000);
     }, 800);
   }
@@ -151,13 +160,8 @@
   function reportDown(ch, why) {
     try {
       var u = String(ch.url || ''), m = /^https?:\/\/([^\/:?#]+)/i.exec(u);
-      var ev = { k: 'caido', t: Date.now(), red: (window.TVPLAT && TVPLAT.ui) || 'lg', canal: String(ch.name || '').slice(0, 60), por: String(why || 'error').slice(0, 200),
-        host: m ? m[1] : u.slice(0, 40), enlaces: 1 + ((ch.backups && ch.backups.length) || 0), ui: (window.TVPLAT && TVPLAT.ui) || 'lg' };
-      var x = new XMLHttpRequest();
-      x.open('POST', Api.url('/v1/diag?src=tiempos&v=' + encodeURIComponent('lg-' + Settings.version)), true);
-      x.setRequestHeader('Content-Type', 'application/json');
-      x.timeout = 8000;
-      x.send(JSON.stringify({ events: [ev], device: ((window.TVPLAT && TVPLAT.name) || 'LG webOS') + ' · ' + String(navigator.userAgent || '').slice(0, 60) }));
+      Report.add('caido', { canal: String(ch.name || '').slice(0, 60), por: String(why || 'error').slice(0, 200),
+        host: m ? m[1] : u.slice(0, 40), enlaces: 1 + ((ch.backups && ch.backups.length) || 0), ui: (window.TVPLAT && TVPLAT.ui) || 'lg' }, true);
     } catch (e) {}
   }
   function showDown(ch, offline) {
