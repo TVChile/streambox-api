@@ -247,7 +247,16 @@ var Src = (function () {
         var j = 0, last = null;
         function next() {
           if (j >= servers.length) { if (last) throw last; throw nf('GnulaHD: los servidores no dieron el video'); }
-          return hoster(servers[j++]).catch(function (e) { if (!e.notFound) last = e; return next(); });
+          var sv = servers[j++];
+          // 13-12 (como Gnula.kt): el video de Vidara/Savefiles se comprueba; si no responde, el siguiente servidor
+          // (antes, un Vidara caído dejaba fuera a GnulaHD entera aunque su Filemoon sirviera). Filemoon ya viene comprobado
+          return hoster(sv).then(function (v) {
+            if (sv.host === 'filemoon') return v;
+            return get(v.url, v.headers, 8000).then(function (m) {
+              if (m.status === 200 && m.text.indexOf('#EXTM3U') === 0) return v;
+              throw new Error(sv.host + ': el video no respondió (HTTP ' + m.status + ')');
+            });
+          }).catch(function (e) { if (!e.notFound) last = e; return next(); });
         }
         return next();
       });

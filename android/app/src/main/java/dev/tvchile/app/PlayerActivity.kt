@@ -107,6 +107,10 @@ class PlayerActivity : ComponentActivity() {
         private const val CC_GRACE_MS = 14_000L // CineCalidad con la película confirmada: ventaja para sacar su video
         private const val CC_SEARCH_GRACE_MS = 6_000L // CineCalidad buscando en el sitio: confirma o descarta rápido
         private const val RACE_TIMEOUT_MS = 8_000L
+        // 13-12: GnulaHD prueba sus servidores uno por uno y, al final, la ventana de Filemoon (~6 s)
+        private const val GNULA_TIMEOUT_MS = 20_000L
+        // «Failed to connect to s27.makhi21.xyz/1.2.3.4 (port 443)…» → s27.makhi21.xyz
+        private val FAILED_HOST = Regex("""(?:connect to|resolve host) "?([A-Za-z0-9.-]+\.[A-Za-z]{2,})""")
         private const val NUVE_RACE_DELAY_MS = 1_500L // Nuve+ (si no es la 1.ª opción) parte a 1,5 s si nada está listo
         private const val TORRENT_RACE_DELAY_MS = 2_500L // los torrents, a 2,5 s si nada está listo
         private const val HIDE_MS = 4_000L
@@ -777,7 +781,7 @@ class PlayerActivity : ComponentActivity() {
             extractFailed = false
             ui.post { showStatus(dbg("Buscando en GnulaHD (latino)…")) }
             val v = try {
-                Gnula.resolve(gn).also { g -> g.servers.forEach { noteEmb(it.host, it.code) } }
+                gnulaResolve(gn)
             } catch (e: Gnula.NotFound) {
                 SourceMemory.notHave(this, itemKey(), "gnula")
                 gnError = "GnulaHD ${e.message}"
@@ -923,6 +927,13 @@ class PlayerActivity : ComponentActivity() {
         return (if (f.isNotEmpty()) "&emb=" + URLEncoder.encode(f.take(6).joinToString(","), "UTF-8") else "") +
             (if (d.isNotEmpty()) "&embdead=" + URLEncoder.encode(d.take(6).joinToString(","), "UTF-8") else "")
     }
+    /** GnulaHD con sus servidores comprobados uno por uno y Filemoon con ventana de último recurso (13-12). Sus códigos se
+     *  avisan a la API apenas se conocen (REGLA 6), aunque ninguno dé el video */
+    private fun gnulaResolve(gn: JSONObject): Gnula.Video = Gnula.resolve(gn,
+        onServers = { list -> list.forEach { noteEmb(it.host, it.code) } },
+        check = { v -> probe(v.url, v.headers, v.ua) },
+        lastResort = { s -> CineCalidad.resolveCode(this, s.code).let { c -> Gnula.Video(c.url, c.headers, CineCalidad.UA, latino = c.latino) } })
+
     private fun resolveHoster(h: JSONObject): Link? {
         val host = h.optString("host"); val code = h.optString("code")
         return try {
@@ -977,10 +988,10 @@ class PlayerActivity : ComponentActivity() {
         }
         e.optJSONObject("gnula")?.let { gn ->
             return try {
-                val v = Gnula.resolve(gn).also { g -> g.servers.forEach { noteEmb(it.host, it.code) } }
-                // Su servidor a veces da 404 o tarda mucho: se comprueba antes de darlo por bueno (1.9.173)
-                val ok = probe(v.url, v.headers, v.ua) ?: run { gnError = "GnulaHD: el video no respondió"; return null }
-                Link(ok, true, v.headers, v.ua, latino = v.latino)
+                // Su servidor a veces da 404 o tarda mucho: se comprueba antes de darlo por bueno (1.9.173); 13-12: si no
+                // responde, el siguiente servidor de GnulaHD y, al final, Filemoon con la ventana escondida
+                val v = gnulaResolve(gn)
+                Link(v.url, true, v.headers, v.ua, latino = v.latino)
             } catch (x: Gnula.NotFound) {
                 gnError = "GnulaHD ${x.message}"; SourceMemory.notHave(this, item, "gnula"); null
             } catch (x: Exception) {
@@ -1167,7 +1178,7 @@ class PlayerActivity : ComponentActivity() {
         // 1.9.289: si hay torrents entre las opciones, el motor se enciende YA (DHT armándose) aunque parta a los 2,5 s
         if (Torrent.supported && list.any(isTorrent)) Torrent.warm(this)
         // CineCalidad (02-12): buscar + abrir el reproductor de Filemoon escondido tarda ~6–10 s; hasta 30 s
-        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else if (e.optJSONObject("cinecalidad") != null) 30_000L else RACE_TIMEOUT_MS }
+        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else if (e.optJSONObject("cinecalidad") != null) 30_000L else if (e.optJSONObject("gnula") != null) GNULA_TIMEOUT_MS else RACE_TIMEOUT_MS }
         val t0 = SystemClock.elapsedRealtime()
         // ¿Ya está lista alguna? (entonces Nuve+ y los torrents no hacen falta todavía)
         // 11-12: un enlace de un servidor que hace poco no arrancó (SlowHosts) no cuenta como «lista»
@@ -2079,7 +2090,9 @@ class PlayerActivity : ComponentActivity() {
             srcNetFails = 0
             playErrors.add("${source ?: host} ($host): el servidor del video no respondió (${error.errorCodeName})")
             unsure = true // la casa tiene internet, pero una demora no prueba que el título no exista
-            SlowHosts.mark(SlowHosts.hostOf(l.url))
+            // 13-12: el servidor que de verdad no conectó (en NetMirror, el de los trozos: s27.makhi21…), no el de la lista
+            // (tv.imgcdn.kim es el de TODAS las listas de NetMirror: anotarlo apartaba NetMirror en todos los títulos 3 h)
+            SlowHosts.mark(FAILED_HOST.find(error.cause?.message ?: "")?.groupValues?.get(1)?.lowercase() ?: SlowHosts.hostOf(l.url))
             p.stop()
             showStatus(dbg("Probando otra fuente…"))
             next()
@@ -2229,7 +2242,7 @@ class PlayerActivity : ComponentActivity() {
             // volver a la API a pedir lo mismo
             if (run != null && !run.done) {
                 lifecycleScope.launch {
-                    val lim = if (run.entry.optJSONObject("cinecalidad") != null) 30_000L else RACE_TIMEOUT_MS // CineCalidad: no abrir otra ventana
+                    val lim = if (run.entry.optJSONObject("cinecalidad") != null) 30_000L else if (run.entry.optJSONObject("gnula") != null) GNULA_TIMEOUT_MS else RACE_TIMEOUT_MS // CineCalidad: no abrir otra ventana
                     withContext(Dispatchers.IO) { while (!run.done && SystemClock.elapsedRealtime() - run.at < lim && !isFinishing) Thread.sleep(40) }
                     if (isFinishing || attempt != n) return@launch
                     val got = run.link
@@ -2275,7 +2288,7 @@ class PlayerActivity : ComponentActivity() {
         }
         fail("No se pudo reproducir este título")
         // 1.9.199: al registro de la API, qué fuentes se probaron y por qué fallaron (sin esto no se ve qué pasa en la casa)
-        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "reproducir", "${itemKey()}: ${playErrors.joinToString(" | ").take(600)}")
+        dev.tvchile.app.tv.LiveSearch.diagPublic(this, "reproducir", "${itemKey()}: ${playErrors.distinct().joinToString(" | ").take(1400)}")
         reportBroken()
         // Ningún enlace reprodujo: la API lo oculta al instante (REGLA 2). Si solo falló sacar el enlace de
         // videoapi.la (red), no: el título puede estar bien

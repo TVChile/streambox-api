@@ -38,7 +38,15 @@ object Gnula {
     data class Card(val url: String, val title: String, val year: Int?)
     data class Server(val host: String, val code: String)
 
-    fun resolve(info: JSONObject): Video {
+    /**
+     * [onServers]: los servidores latinos apenas se conocen (REGLA 6: sus códigos se guardan aunque ninguno dé el video).
+     * [check]: comprueba el video de cada servidor (13-12, «El asesinato de JonBenét Ramsey»: el Vidara que entregó
+     * GnulaHD no respondió, GnulaHD entera se daba por fallida y sus otros servidores nunca se probaban; la vez
+     * siguiente «Filemoon guardado» sí funcionó). Devuelve la dirección comprobada o null (el siguiente servidor).
+     * [lastResort]: si ninguno sirvió, Filemoon con la ventana escondida (lo mismo que «Filemoon guardado»).
+     */
+    fun resolve(info: JSONObject, onServers: ((List<Server>) -> Unit)? = null, check: ((Video) -> String?)? = null,
+                lastResort: ((Server) -> Video?)? = null): Video {
         val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
         val type = info.optString("type")
         val (pid, tok, page) = locate(info, base, type)
@@ -48,7 +56,8 @@ object Gnula {
         if (p.isEmpty()) throw NotFound("no trae servidores")
         val servers = latinServers(unpack(p))
         if (servers.isEmpty()) throw NotFound("no lo tiene en latino")
-        return pickVideo(servers).let { Video(it.url, it.headers, it.ua, servers, it.latino) } // REGLA 6: sus códigos se guardan en la API
+        onServers?.invoke(servers)
+        return pickVideo(servers, check, lastResort).let { Video(it.url, it.headers, it.ua, servers, it.latino) } // REGLA 6: sus códigos se guardan en la API
     }
 
     // La película o el episodio: (id, token, dirección de la ficha)
@@ -141,22 +150,34 @@ object Gnula {
         return out.sortedBy { when (it.host) { "vidara" -> 0; "filemoon" -> 1; else -> 2 } }
     }
 
-    private fun pickVideo(servers: List<Server>): Video {
+    private fun pickVideo(servers: List<Server>, check: ((Video) -> String?)? = null, lastResort: ((Server) -> Video?)? = null): Video {
         var lastError: Exception? = null
+        // Filemoon ya viene comprobado (CineCalidad.direct lee su master); los demás, con [check] si lo hay
+        fun checked(s: Server, v: Video): Video? {
+            if (check == null || s.host == "filemoon") return v
+            val ok = check(v) ?: run { lastError = IOException("${s.host}: el video no respondió"); return null }
+            return Video(ok, v.headers, v.ua, latino = v.latino)
+        }
         // 11-12 (Amenaza explosiva: 45 s esperando un Vidara que no arrancaba): un video en un servidor que hace poco no
         // arrancó o arrancó lentísimo (SlowHosts) queda para el final; se prueban antes los otros servidores
-        var slow: Video? = null
+        var slow: Pair<Server, Video>? = null
         for (s in servers) {
             try {
                 val v = byCode(s.host, s.code)
-                if (v != null && SlowHosts.isSlowUrl(v.url)) { if (slow == null) slow = v; continue }
-                if (v != null) return v
+                if (v != null && SlowHosts.isSlowUrl(v.url)) { if (slow == null) slow = s to v; continue }
+                if (v != null) checked(s, v)?.let { return it }
             } catch (e: CineCalidad.NotFound) { /* Filemoon sin audio latino: el siguiente */
             } catch (e: IOException) {
                 lastError = e
             } catch (e: NotFound) { /* ese servidor ya no lo tiene: el siguiente */ }
         }
-        slow?.let { return it } // ninguno mejor: el lento igual sirve
+        slow?.let { (s, v) -> checked(s, v)?.let { return it } } // ninguno mejor: el lento igual sirve
+        // 13-12: el camino rápido de Filemoon no sirvió: su ventana escondida (~6 s), solo si todo lo demás falló
+        if (lastResort != null) for (s in servers) if (s.host == "filemoon") {
+            try { lastResort(s)?.let { return it } }
+            catch (e: CineCalidad.NotFound) { /* sin audio latino */ }
+            catch (e: Exception) { lastError = e }
+        }
         lastError?.let { throw it }
         throw NotFound("los servidores no dieron el video")
     }

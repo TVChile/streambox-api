@@ -413,8 +413,9 @@ object Prep {
         e.optJSONObject("gnula")?.let { gn ->
             dev.tvchile.app.tv.LiveSearch.rememberGnula(ctx, gn.optString("base")) // la búsqueda en vivo usa el mismo dominio
             return try {
-                val v = Gnula.resolve(gn)
-                probe(v.url, v.headers, v.ua)?.let { Ready(it, true, v.headers, v.ua, source, sourceId, v.latino) }
+                // 13-12: cada servidor comprobado; si uno no responde, el siguiente (sin la ventana de Filemoon: eso solo al tocar Reproducir)
+                val v = Gnula.resolve(gn, check = { x -> probe(x.url, x.headers, x.ua) })
+                Ready(v.url, true, v.headers, v.ua, source, sourceId, v.latino)
             } catch (_: Gnula.NotFound) { SourceMemory.notHave(ctx, item, "gnula"); null }
         }
         e.optJSONObject("nasriplay")?.let { np ->

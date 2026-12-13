@@ -157,6 +157,28 @@ class GnulaTest {
         } finally { CineCalidad.fastHosts = null; SlowHosts.reset() }
     }
 
+    // 13-12 («El asesinato de JonBenét Ramsey»: no reprodujo la 1.ª vez y sí la 2.ª con «Filemoon guardado»): el Vidara
+    // que entrega GnulaHD no responde → se prueba el siguiente servidor; y si ninguno sirve, la ventana de Filemoon
+    @Test fun siElVideoDeVidaraNoRespondePruebaElSiguiente() {
+        peliculaConServidores("Latino" to listOf("https://vidaraa.cc/e/LAT11", "https://byse.sx/e/fm33abc", "https://savefiles.com/e/SF22"))
+        routes["/vd/api/stream"] = """{"streaming_url":"https://muerto.example/hls/master.m3u8"}"""
+        routes["/sf/dl"] = """<script>sources:[{file:"https://s4.example/hls2/x/master.m3u8"}]</script>"""
+        CineCalidad.fastHosts = listOf("http://127.0.0.1:$port/nada") // el camino rápido de Filemoon no sirve
+        val avisados = ArrayList<String>()
+        val check = { v: Gnula.Video -> if (v.url.contains("muerto")) null else v.url }
+        try {
+            val v = Gnula.resolve(info(), onServers = { l -> l.forEach { avisados.add(it.host) } }, check = check)
+            assertEquals("https://s4.example/hls2/x/master.m3u8", v.url)
+            assertEquals("los códigos se avisan aunque Vidara no sirva", listOf("vidara", "filemoon", "savefiles"), avisados)
+            // sin Savefiles: la ventana de Filemoon como último recurso
+            routes.remove("/sf/dl")
+            var ventana: String? = null
+            val v2 = Gnula.resolve(info(), check = check, lastResort = { s -> ventana = s.code; Gnula.Video("https://edge.example/fm.m3u8", emptyMap(), "ua") })
+            assertEquals("fm33abc", ventana)
+            assertEquals("https://edge.example/fm.m3u8", v2.url)
+        } finally { CineCalidad.fastHosts = null }
+    }
+
     private fun filemoonPlayback(url: String): JSONObject {
         fun b64u(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
         val rnd = java.security.SecureRandom()
