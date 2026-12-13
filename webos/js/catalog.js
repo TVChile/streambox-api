@@ -138,7 +138,7 @@ var Catalog = (function () {
     if (zone === 'rows') { c.el.classList.add('focus'); focusedEl = c.el; }
     banner.classList.toggle('focus', zone === 'banner');
     placeRow(r, rapid || instant);
-    setHeroAway(zone === 'rows' && rowIdx > 0, instant);
+    setHeroAway(zone === 'rows', instant); // 13-12: también en la 1.ª fila (con el banner alto se veía cortada)
     placeRows(rapid || instant);
     loadNear();
     onCardFocus(c, first);

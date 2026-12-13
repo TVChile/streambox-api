@@ -89,6 +89,19 @@ class CatalogoTest {
         val hero = a.findViewById<View>(R.id.tvHero)
         assertEquals(View.VISIBLE, hero.visibility)
         assertTrue("las filas no quedaron abajo", rows.translationY > 0f)
+        // 13-12 («Continuar viendo queda cortado abajo»): en la 1.ª fila el banner también se va y la tarjeta se ve entera
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        loop.idleFor(java.time.Duration.ofMillis(800))
+        val f0 = a.window.decorView.findFocus()!!
+        assertEquals(0, rows.findContainingViewHolder(f0)?.bindingAdapterPosition)
+        assertEquals("en la 1.ª fila la portada sigue a la vista", View.INVISIBLE, hero.visibility)
+        val r = android.graphics.Rect(); f0.getGlobalVisibleRect(r)
+        assertTrue("la tarjeta enfocada se ve cortada (${r.height()} de ${f0.height})", r.height() >= f0.height)
+        // Arriba: vuelve al banner y la portada vuelve
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_UP))
+        loop.idleFor(java.time.Duration.ofMillis(800))
+        assertEquals(View.VISIBLE, hero.visibility)
+        assertTrue(rows.translationY > 0f)
         (rows.findViewHolderForAdapterPosition(1) as TvRowsAdapter.VH).list.getChildAt(0).requestFocus()
         loop.idleFor(java.time.Duration.ofMillis(800))
         assertEquals("la portada sigue a la vista", View.INVISIBLE, hero.visibility)

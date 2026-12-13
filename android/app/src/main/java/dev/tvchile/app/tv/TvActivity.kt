@@ -208,7 +208,9 @@ class TvActivity : FragmentActivity() {
     private fun moveToRow(to: Int) {
         val now = SystemClock.uptimeMillis(); val rapid = now - lastRowAt < 150; lastRowAt = now
         pendingRow = to
-        if (TvRowsAdapter.look != "A") setHeroAway(to > 0)
+        // 13-12 (el usuario: «Continuar viendo queda cortado abajo… lo enfocado debería estar enfocado bien»): con el banner
+        // alto, la 1.ª fila no cabe entera debajo; al enfocarla el banner se va como en las demás filas (vuelve al subir)
+        if (TvRowsAdapter.look != "A") setHeroAway(true)
         // 09-12 (opción A, pedido del usuario: «busca a full la fluidez»): un paso suelto a una fila que ya está dibujada
         // la desliza suave (el foco va directo a su tarjeta y AnchorLayoutManager la corre en 190 ms) en vez del salto
         // seco; con la tecla mantenida (o si la fila aún no está armada) sigue el salto inmediato de siempre
@@ -294,7 +296,7 @@ class TvActivity : FragmentActivity() {
         prefetchRows()
         val row = v?.let { rows.findContainingViewHolder(it)?.bindingAdapterPosition } ?: 0
         // 11-12: el banner ya no muestra el título enfocado (solo recomienda): en la 1.ª fila se ve, al bajar se va
-        setHeroAway(row > 0)
+        setHeroAway(row > 0 || TvRowsAdapter.look != "A") // 13-12: también en la 1.ª fila (se veía cortada bajo el banner)
         ui.removeCallbacksAndMessages(TOKEN)
         if (c.id.isNotEmpty()) {
             // 1.9.271: con el foco quieto 0,5 s la ficha queda lista (datos, fondo elegido y logo); 1 ficha por título

@@ -901,6 +901,15 @@ class CapturasTest {
     }
 
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    // 13-12 (el usuario: «Continuar viendo queda cortado abajo»): con el foco en la 1.ª fila el banner se va y se ve entera
+    @Test fun tvInicioContinuarEnfocado() {
+        val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), 6)
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        esperar(8)
+        guardar(a, "tv-inicio-continuar")
+    }
+
     @Test fun tvInicioSegundaFila() {
         val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), 6)
         // Baja a la tercera fila y avanza dos tarjetas (como con el control)

@@ -366,6 +366,11 @@ de nuevo (`js/detail.js`). Consumo: 1 pedido chico cada 20 s solo mientras se na
   comienzo (MP4 válido) y un salto a la mitad en ~1 s. La LG nunca había llegado a entrar (no hay sesión de LG en la
   cuenta). 0 peticiones nuevas.
 
+## La 1.ª fila entera al enfocarla (1.11.20, 13-12; como Android 1.9.437)
+
+Con el banner de 390 px, «Continuar viendo» quedaba cortada abajo. Al enfocar cualquier fila (también la 1.ª) el banner
+se va (`setHeroAway(zone === 'rows')` en `catalog.js`) y la fila queda arriba, entera; arriba desde la 1.ª fila vuelve.
+
 ## Donde lo dejé y banner más alto (1.11.19, 13-12; como Android 1.9.436)
 
 - Configuración → Dispositivo → «Al abrir la app»: «Donde lo dejé» (de fábrica), «Catálogo» o «En vivo» (`localStorage` `startAt` = last|catalog|live; `lastSection` lo anota `App.go`/`App.back`). La sección principal en que se está es la base (`App.home()`): Atrás desde las demás vuelve a ella y desde ella pide confirmar para salir; con «Donde lo dejé», ir a la otra sección principal cambia la base (En vivo se apaga al dejarlo si no es la base).
