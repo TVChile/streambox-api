@@ -37,6 +37,8 @@ class MainActivity : ComponentActivity() {
         // Destacado en pantalla 3 s: su enlace queda listo (ficha de la caché de 30 min + Prep, sin Nuve+ ni video)
         onHeroShown = { c -> lifecycleScope.launch { runCatching { Api.details(c.type, c.id) }.getOrNull()?.let { PlayLauncher.prepareBest(this@MainActivity, it, precache = false) } } },
         onHeroInfo = { c -> openDetail(c.type, c.id) },
+        // 13-12 (pedido del usuario): manteniendo el dedo en «Continuar viendo», quitar o cambiar de lugar
+        onLongCw = { c -> dev.tvchile.app.tv.CwPanel.open(this, c, changed = { render() }) },
     )
     private lateinit var loading: ProgressBar
     private lateinit var empty: TextView

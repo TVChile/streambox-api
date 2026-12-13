@@ -26,6 +26,7 @@ var Catalog = (function () {
   var rows = [], rowIdx = 0, zone = 'rows', heroAway = false, built = false, home = null;
   var sideFrom = 'rows', lastHeroAt = 0, lastStep = 0, heroTimer = null, prefetchTimer = null;
   var banner = $('catBanner'), bItems = [], bIdx = 0, bTimer = null, bTouch = 0;
+  var bLeftAt = 0, bLeftFrom = -1; // 13-12: último toque de izquierda en el banner y dónde estaba
   var bCards = [], bMovedAt = 0, bMs = 420; // 12-12: las 4 tarjetas de la tira (bBuild) y cuándo empezó el último paso
 
   // ---------- filas ----------
@@ -306,6 +307,63 @@ var Catalog = (function () {
 
 
 
+  // ---------- «Continuar viendo»: mantener OK = quitar o cambiar de lugar (13-12, como Android 1.9.439) ----------
+  // Un OK corto abre la ficha (al soltar, o a los 0,9 s si la TV no avisa al soltar); si llega la repetición de la tecla
+  // mantenida, el cuadro. Todo en el equipo (localStorage), 0 peticiones.
+  var cwHold = null; // { c, held, timer }
+  function cwPress(c, e) {
+    if (e && e.repeat) { if (cwHold && !cwHold.held) { cwHold.held = true; clearTimeout(cwHold.timer); cwMenu(cwHold.c); } return; }
+    if (cwHold) clearTimeout(cwHold.timer);
+    cwHold = { c: c, held: false, timer: setTimeout(cwShort, 900) };
+  }
+  function cwShort() { var h = cwHold; cwHold = null; if (h && !h.held) { clearTimeout(h.timer); openDetail(h.c); } }
+  document.addEventListener('keyup', function (e) { if (cwHold && keyName(e) === 'ok') cwShort(); });
+  var cwBox = null, cwOpts = [], cwFocus = 0;
+  function cwList() { try { return JSON.parse(localStorage.getItem('continueWatching') || '[]'); } catch (x) { return []; } }
+  function cwSave(l) { try { localStorage.setItem('continueWatching', JSON.stringify(l)); } catch (x) {} }
+  function cwMenu(c) {
+    var l = cwList(), i = -1;
+    l.forEach(function (o, j) { if (o.id === c.id) i = j; });
+    if (i < 0) return;
+    var last = l.length - 1;
+    function mv(to) { var x = cwList(), j = -1; x.forEach(function (o, n) { if (o.id === c.id) j = n; }); if (j < 0) return; var o = x.splice(j, 1)[0]; x.splice(Math.max(0, Math.min(to, x.length)), 0, o); cwSave(x); }
+    cwOpts = [['Quitar de Continuar viendo', function () { cwSave(cwList().filter(function (o) { return o.id !== c.id; })); }]];
+    if (i > 0) cwOpts.push(['Mover al principio', function () { mv(0); }]);
+    if (i > 1) cwOpts.push(['Mover a la izquierda', function () { mv(i - 1); }]);
+    if (i < last - 1) cwOpts.push(['Mover a la derecha', function () { mv(i + 1); }]);
+    if (i < last) cwOpts.push(['Mover al final', function () { mv(last); }]);
+    cwOpts.push(['Cancelar', null]);
+    if (!cwBox) {
+      cwBox = document.createElement('div'); cwBox.id = 'cwBox';
+      document.getElementById('stage').appendChild(cwBox);
+      cwBox.addEventListener('click', function (ev) { var b = ev.target.closest && ev.target.closest('.updBtn'); if (b) cwAct(+b.getAttribute('data-i')); });
+    }
+    cwBox.setAttribute('data-title', (c.title || '').split(' · ')[0] || 'Continuar viendo');
+    cwFocus = 0; cwPaint(); cwBox.style.display = 'flex';
+  }
+  function cwPaint() {
+    var t = cwBox.getAttribute('data-title').replace(/</g, '&lt;');
+    cwBox.innerHTML = '<div class="updCard"><div class="updTitle">' + t + '</div><div class="updBtns">' +
+      cwOpts.map(function (o, i) { return '<div class="updBtn' + (i === cwFocus ? ' focus' : '') + '" data-i="' + i + '">' + o[0] + '</div>'; }).join('') + '</div></div>';
+  }
+  function cwAct(i) {
+    var f = cwOpts[i] && cwOpts[i][1];
+    cwBox.style.display = 'none';
+    if (f) { f(); render(); }
+  }
+  // Con el cuadro abierto se queda con todas las teclas (antes que la pantalla)
+  window.addEventListener('keydown', function (e) {
+    if (!cwBox || cwBox.style.display !== 'flex') return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.repeat) return; // la tecla OK que lo abrió sigue apretada
+    var k = keyName(e);
+    if (k === 'up') cwFocus = Math.max(0, cwFocus - 1);
+    else if (k === 'down') cwFocus = Math.min(cwOpts.length - 1, cwFocus + 1);
+    else if (k === 'ok') return cwAct(cwFocus);
+    else if (k === 'back') return cwAct(cwOpts.length - 1);
+    cwPaint();
+  }, true);
+
   // ---------- teclas ----------
   function key(e) {
     var k = keyName(e);
@@ -318,7 +376,16 @@ var Catalog = (function () {
       bTouch = Date.now();
       // Con la tecla mantenida: un paso a la vez (cada deslizamiento termina antes del siguiente) y más ligero
       var held = !!(e && e.repeat), busy = Date.now() - bMovedAt < bMs;
-      if (k === 'left') { if (bIdx > 0) { if (!(held && busy)) bMove(-1, held ? 240 : 420); } else { zone = 'side'; sideFrom = 'banner'; banner.classList.remove('focus'); Sidebar.enter(); } }
+      // 13-12 (Android 1.9.439): izquierda desliza al anterior también en el primero (da la vuelta); dos toques seguidos
+      // o la tecla mantenida abren el menú (y el banner vuelve a donde estaba antes del primer toque)
+      if (k === 'left') {
+        var now = Date.now();
+        if (bItems.length < 2 || held || now - bLeftAt < 400) {
+          if (bLeftFrom >= 0 && bLeftFrom !== bIdx && bItems.length > 1) bMove(bLeftFrom === (bIdx + 1) % bItems.length ? 1 : -1, 240);
+          bLeftAt = 0; bLeftFrom = -1;
+          zone = 'side'; sideFrom = 'banner'; banner.classList.remove('focus'); Sidebar.enter();
+        } else { bLeftAt = now; bLeftFrom = bIdx; bMove(-1, 420); }
+      }
       else if (k === 'right') { if (!(held && busy)) bMove(1, held ? 240 : 420); }
       else if (k === 'down') { if (rows.length) { zone = 'rows'; rowIdx = 0; focusCard(); } }
       else if (k === 'up') {}
@@ -335,7 +402,11 @@ var Catalog = (function () {
     } else if (k === 'right') { if (r.idx < r.cards.length - 1) { r.idx++; focusCard(); } }
     else if (k === 'down') { if (rowIdx < rows.length - 1) { rowIdx++; focusCard(); } }
     else if (k === 'up') { if (rowIdx > 0) { rowIdx--; focusCard(); } else toBanner(); }
-    else if (k === 'ok') { var c = curCard(); if (c && c.id) openDetail(c); }
+    else if (k === 'ok') {
+      var c = curCard(); if (!c || !c.id) return true;
+      // 13-12 (Android 1.9.439): en «Continuar viendo», mantener OK abre el cuadro para quitar o cambiar de lugar
+      if (r.title === 'Continuar viendo') cwPress(c, e); else openDetail(c);
+    }
     else if (k === 'back') { if (rowIdx > 0 || bItems.length) { rowIdx = 0; if (bItems.length) toBanner(); else focusCard(); } else App.backHome(); }
     else return false;
     return true;

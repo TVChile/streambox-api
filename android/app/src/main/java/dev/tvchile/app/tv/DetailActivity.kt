@@ -349,9 +349,13 @@ class DetailActivity : FragmentActivity() {
 
     private fun paintButtons() {
         val focused = (0 until actions.childCount).map { actions.getChildAt(it) }.firstOrNull { it.isFocused }
+        // 13-12 (el usuario: «al enfocar sugerencias se enfoca pero el botón Continuar sigue blanco como enfocado»): si el
+        // foco está en otra parte (pestañas, sugerencias, episodios) ningún botón va blanco; el principal en blanco solo
+        // cuando no hay foco en ningún lado (con el dedo)
+        val elsewhere = focused == null && window.decorView.findFocus() != null
         for (i in 0 until actions.childCount) {
             val b = actions.getChildAt(i); val p = b.tag as? Pill ?: continue
-            val white = if (focused != null) b === focused else i == 0
+            val white = if (focused != null) b === focused else !elsewhere && i == 0
             b.setBackgroundResource(if (white) R.drawable.nv_btn_primary else if (p.iconOnly) R.drawable.pm_btn_tv_icon else R.drawable.pm_btn_tv_ghost)
             p.label.setTextColor(if (white) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
             p.icon?.setColorFilter(if (white) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())

@@ -42,7 +42,7 @@ import kotlin.math.min
  * apagándose hasta el negro y la de la derecha (que se asomaba apagada y un poco más chica) entra creciendo, con su
  * imagen, su logo y sus datos YA cargados (se armó mientras se asomaba). Antes se cambiaba la imagen con un fundido y
  * los datos se apagaban y volvían. El anillo blanco del foco queda fijo y las tarjetas pasan por debajo.
- * Con el control (banner enfocado): izquierda/derecha deslizan (izquierda en el primero va al menú), OK reproduce, abajo
+ * Con el control (banner enfocado): izquierda/derecha deslizan (sin fin; izquierda dos veces seguidas o mantenida abre el menú), OK reproduce, abajo
  * baja a las filas; con la tecla mantenida desliza seguido. Con el dedo (celular en modo TV): se arrastra y se suelta
  * (queda en la tarjeta más cercana o la siguiente según el tirón); tocar la del lugar fijo reproduce y tocar la de al
  * lado la trae. Avanza solo cada 8 s mientras está a la vista y nadie lo toca.
@@ -75,6 +75,9 @@ class TvBanner(
     private var logoH = 72f
     private var low = false
     private var dragged = false
+    /** Último toque de izquierda y dónde estaba el banner antes (para «dos toques = menú») */
+    private var lastLeft = 0L
+    private var leftFrom = -1
     private val radius = act.dp(RADIUS).toFloat()
 
     /** El banner está a la vista (la portada no se fue al bajar) y la pantalla al frente: solo así avanza solo. */
@@ -99,6 +102,8 @@ class TvBanner(
         /** Los datos ya están listos (logo cargado o, si no hay, el nombre): recién ahí se ven */
         var ready = false
         var backUrl: String? = null
+        /** Los datos están apareciendo con su fundido (solo ahí hay que cortarlo al deslizar) */
+        var fading = false
         val late = Runnable { if (!ready) { if (logo.visibility != View.VISIBLE) title.visibility = View.VISIBLE; markReady(this, id) } }
     }
 
@@ -110,6 +115,7 @@ class TvBanner(
             v.outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(x: View, o: Outline) { o.setRoundRect(0, 0, x.width, x.height, radius) }
             }
+            v.pivotX = 0f // se achica hacia la izquierda: fijo una vez, no en cada cuadro
             v.clipToOutline = true // en código: android:clipToOutline del XML solo vale desde Android 12
             val h = VH(v)
             // Se apagan y se aclaran en cada cuadro del deslizamiento: sin capa aparte (más liviano en las TV box)
@@ -269,11 +275,21 @@ class TvBanner(
         val held = e.repeatCount > 0
         return when (code) {
             KeyEvent.KEYCODE_DPAD_RIGHT -> { if (!(held && list.scrollState != RecyclerView.SCROLL_STATE_IDLE)) move(1, if (held) HELD_MS else STEP_MS); true }
-            KeyEvent.KEYCODE_DPAD_LEFT -> when {
-                // En el primero, al menú lateral (el banner ocupa todo el ancho y Android no ve el menú «a su izquierda»)
-                logical() == 0 -> FocusWall.focusSidebar(act.window)
-                held && list.scrollState != RecyclerView.SCROLL_STATE_IDLE -> true
-                else -> { move(-1, if (held) HELD_MS else STEP_MS); true }
+            // 13-12 (pedido del usuario): izquierda desliza al anterior también en el primero (da la vuelta al último);
+            // dos toques seguidos o la tecla mantenida abren el menú lateral (y el banner vuelve a donde estaba antes del
+            // primer toque). El banner ocupa todo el ancho y Android no ve el menú «a su izquierda»: se enfoca a mano
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                val now = SystemClock.uptimeMillis()
+                if (items.size < 2 || held || now - lastLeft < DOUBLE_LEFT_MS) {
+                    lastLeft = 0L
+                    if (leftFrom >= 0 && leftFrom != pos) goTo(leftFrom, HELD_MS)
+                    leftFrom = -1
+                    FocusWall.focusSidebar(act.window)
+                } else {
+                    lastLeft = now; leftFrom = pos
+                    move(-1, STEP_MS)
+                    true
+                }
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> { onDown(); true }
             KeyEvent.KEYCODE_DPAD_UP -> true // no hay nada arriba
@@ -339,12 +355,12 @@ class TvBanner(
             val h = list.getChildViewHolder(c) as? VH ?: continue
             val d = (c.left - x0) / s
             val k = if (d > 0) 1f - PEEK_SHRINK * min(d, 1f) else 1f
-            c.pivotX = 0f; c.pivotY = cardH / 2f
+            if (c.pivotY != cardH / 2f) c.pivotY = cardH / 2f
             c.scaleX = k; c.scaleY = k
             // 13-12: la que ya salió por la izquierda (apagada hasta el negro) no se dibuja: asomaba una orilla junto al menú
             c.alpha = if (d <= -0.7f) 0f else 1f
             h.dim.alpha = if (d < 0) min(1f, -d * 1.5f) else PEEK_DIM * min(d, 1f)
-            h.info.animate().cancel()
+            if (h.fading) { h.info.animate().cancel(); h.fading = false }
             h.info.alpha = (if (d < 0) 1f else max(0f, 1f - d * 2.4f)) * (if (h.ready) 1f else 0f)
         }
     }
@@ -352,9 +368,12 @@ class TvBanner(
     private fun buildDots() {
         dots.removeAllViews()
         if (items.size < 2) return
+        // Cada puntito con su dibujo armado una vez; al cambiar solo se le cambia el color (antes uno nuevo en cada paso)
         for (i in items.indices) dots.addView(View(act).apply {
             layoutParams = LinearLayout.LayoutParams(act.dp(7), act.dp(7)).apply { marginStart = act.dp(6) }
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(DOT_OFF); cornerRadius = act.dp(4).toFloat() }
         })
+        paintedDot = -1
     }
 
     private var paintedDot = -1
@@ -362,12 +381,13 @@ class TvBanner(
         val on = logical()
         if (on == paintedDot && dots.childCount == items.size) return
         paintedDot = on
+        val wOn = act.dp(22); val wOff = act.dp(7)
         for (i in 0 until dots.childCount) {
             val v = dots.getChildAt(i)
-            v.layoutParams = (v.layoutParams as LinearLayout.LayoutParams).apply { width = act.dp(if (i == on) 22 else 7) }
-            v.background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(if (i == on) 0xFFFFFFFF.toInt() else 0x8CFFFFFF.toInt()); cornerRadius = act.dp(4).toFloat()
-            }
+            val w = if (i == on) wOn else wOff
+            val lp = v.layoutParams as LinearLayout.LayoutParams
+            if (lp.width != w) { lp.width = w; v.layoutParams = lp }
+            (v.background as? android.graphics.drawable.GradientDrawable)?.setColor(if (i == on) DOT_ON else DOT_OFF)
         }
     }
 
@@ -417,7 +437,7 @@ class TvBanner(
         h.ready = true
         val p = h.bindingAdapterPosition
         val atSlot = p == pos && list.scrollState == RecyclerView.SCROLL_STATE_IDLE && abs(h.itemView.left - slotX()) < 2
-        if (atSlot) { h.info.alpha = 0f; h.info.animate().alpha(1f).setDuration(200).start() } else effects()
+        if (atSlot) { h.fading = true; h.info.alpha = 0f; h.info.animate().alpha(1f).setDuration(200).withEndAction { h.fading = false }.start() } else effects()
     }
 
     // Mismo fondo y misma receta que la ficha (CatalogUi.preloadBackUrl): sale de la memoria al instante y al abrir la ficha
@@ -484,6 +504,9 @@ class TvBanner(
         const val HELD_MS = 240 // con la tecla mantenida
         const val AUTO_SLIDE_MS = 700 // el paso solo, cada 8 s (más calmado)
         const val TOP = 22
+        const val DOUBLE_LEFT_MS = 400L // dos toques de izquierda más juntos que esto = abrir el menú
+        private const val DOT_ON = 0xFFFFFFFF.toInt()
+        private const val DOT_OFF = 0x8CFFFFFF.toInt()
         private val EASE = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
     }
 }

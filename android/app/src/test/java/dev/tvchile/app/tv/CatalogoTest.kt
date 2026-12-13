@@ -190,6 +190,53 @@ class CatalogoTest {
         assertEquals("no fue al menú", "Catálogo", a.window.decorView.findFocus()?.contentDescription?.toString())
     }
 
+    // 13-12 (pedido del usuario): manteniendo OK sobre «Continuar viendo» se puede quitar o cambiar de lugar
+    @Test fun tvContinuarViendoMantenerOk() {
+        val cw = JSONArray()
+            .put(JSONObject().put("id", "pp0903747").put("type", "series").put("title", "Breaking Bad").put("pos", 1260.0).put("dur", 2820.0).put("season", 2).put("episode", 5))
+            .put(JSONObject().put("id", "pp22084616").put("type", "movie").put("title", "Otra").put("pos", 600.0).put("dur", 6000.0))
+        ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().putString("continue", cw.toString()).commit()
+        abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+            val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+            fun fila() = (rows.findViewHolderForAdapterPosition(0) as TvRowsAdapter.VH).list
+            fun elegir(texto: String) {
+                fun all(v: View): List<View> = if (v is android.view.ViewGroup) listOf(v) + (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else listOf(v)
+                (all(a.window.decorView).filterIsInstance<TextView>().first { it.text.toString() == texto }.parent as View).performClick()
+                loop.idleFor(java.time.Duration.ofMillis(600))
+            }
+            fila().getChildAt(0).performLongClick(); loop.idle()
+            assertTrue("no se abrió el panel", CwPanel.isOpen)
+            elegir("Mover al final")
+            assertEquals(listOf("pp22084616", "pp0903747"), ContinueWatching.load(ctx).map { it.optString("id") })
+            assertTrue("el panel se cerró al mover", CwPanel.isOpen)
+            // Con el control: arriba/abajo y OK; ya en el final, «Quitar»
+            elegir("Quitar de Continuar viendo")
+            assertFalse(CwPanel.isOpen)
+            assertEquals(listOf("pp0903747"), ContinueWatching.load(ctx).map { it.optString("id") })
+            assertEquals(1, fila().adapter!!.itemCount)
+        }
+    }
+
+    // 13-12 (pedido del usuario): en el banner, izquierda desliza al anterior (también en el primero) y dos toques
+    // seguidos o la tecla mantenida abren el menú lateral
+    @Test fun tvBannerIzquierdaDeslizaYDosVecesAbreElMenu() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+        val banner = a.findViewById<View>(R.id.tvBanner)
+        banner.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(300))
+        assertTrue(banner.hasFocus())
+        fun izq(rep: Int = 0) { a.dispatchKeyEvent(android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT, rep)) }
+        val antes = bannerMeta(a)
+        izq(); loop.idleFor(java.time.Duration.ofMillis(900))
+        assertTrue("izquierda en el primero abrió el menú", banner.hasFocus())
+        assertTrue("no deslizó al anterior", bannerMeta(a) != antes)
+        // Dos toques seguidos: al menú
+        izq(); loop.idleFor(java.time.Duration.ofMillis(100)); izq(); loop.idleFor(java.time.Duration.ofMillis(600))
+        assertEquals("dos toques no abrieron el menú", "Catálogo", a.window.decorView.findFocus()?.contentDescription?.toString())
+        // Mantenida: al menú
+        banner.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(900))
+        izq(); izq(1); loop.idleFor(java.time.Duration.ofMillis(600))
+        assertEquals("mantenida no abrió el menú", "Catálogo", a.window.decorView.findFocus()?.contentDescription?.toString())
+    }
+
     // 04-12 (el usuario: «en Catálogo, izquierda abre el menú y derecha lo cierra pero baja una fila»): derecha desde el
     // menú vuelve a la MISMA tarjeta
     @Test fun tvDerechaDesdeElMenuVuelveALaMismaTarjeta() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
@@ -314,6 +361,10 @@ class CatalogoTest {
         tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
         assertEquals(0, nivel())
         assertTrue("el foco no bajó a las pestañas", a.window.decorView.findFocus()?.parent === a.findViewById<View>(R.id.tabs))
+        // 13-12 (el usuario: «el botón Continuar sigue blanco como enfocado»): con el foco en las pestañas ningún botón va blanco
+        val b0 = a.findViewById<android.view.ViewGroup>(R.id.actions).getChildAt(0) as android.view.ViewGroup
+        val txt = (0 until b0.childCount).map { b0.getChildAt(it) }.filterIsInstance<TextView>().first()
+        assertEquals("el botón principal sigue blanco", 0xFFFFFFFF.toInt(), txt.currentTextColor)
         tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
         assertEquals(1, nivel())
         assertEquals(0f, a.findViewById<View>(R.id.page1).alpha, 0.01f)

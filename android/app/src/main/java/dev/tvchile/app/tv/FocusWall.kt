@@ -31,6 +31,8 @@ object FocusWall {
         if (e.action != KeyEvent.ACTION_DOWN) return false
         val root = w.decorView as? ViewGroup ?: return false
         val f = root.findFocus() ?: return false
+        // 13-12: en el banner del Catálogo la izquierda la decide el banner (desliza; dos toques o mantenida, al menú)
+        if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && f.id == dev.tvchile.app.R.id.tvBanner) return false
         // Izquierda: primero el salto deseado al menú lateral (desde la primera tarjeta de una fila junto al menú)
         if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && toSidebar(w, f)) return true
         // 04-12 (el usuario: «al abrir la navbar desde En vivo queda enfocado Configuración»): entrar al menú con la

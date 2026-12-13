@@ -87,7 +87,7 @@ fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumpte
 }
 
 // Fila horizontal de tarjetas (póster 2:3, o apaisada para "Continuar viendo"). gridWidth>0 = modo cuadrícula.
-class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0, private val onLong: ((Card) -> Unit)? = null, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     inner class Poster(v: View) : RecyclerView.ViewHolder(v) { val img: ImageView = v.findViewById(R.id.poster); val name: TextView = v.findViewById(R.id.posterName) }
     inner class Cw(v: View) : RecyclerView.ViewHolder(v) {
         val cover: ImageView = v.findViewById(R.id.cover); val badge: TextView = v.findViewById(R.id.badge)
@@ -116,6 +116,8 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
             holder.img.loadFade(posterFit(c.image, hp), posterFit(c.alt, hp))
         }
         holder.itemView.setOnClickListener { onClick(c) }
+        // 13-12: mantener el dedo (solo «Continuar viendo»): quitar o cambiar de lugar
+        onLong?.let { f -> holder.itemView.setOnLongClickListener { f(c); true } }
     }
 
     override fun getItemCount() = cards.size
@@ -137,6 +139,7 @@ class HomeAdapter(
     private val onHeroPlay: (Card) -> Unit,
     private val onHeroInfo: (Card) -> Unit,
     private val onHeroShown: (Card) -> Unit = {},
+    private val onLongCw: ((Card) -> Unit)? = null,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     private var rows: List<RowModel> = emptyList()
     private val pool = RecyclerView.RecycledViewPool()
@@ -305,7 +308,7 @@ class HomeAdapter(
         if (holder is HeroVH && r.heroes != null) holder.bind(r.heroes)
         else if (holder is RowVH) {
             holder.title.text = r.title
-            holder.list.adapter = CardsAdapter(r.cards) { c -> onCard(c.type, c.id) }
+            holder.list.adapter = CardsAdapter(r.cards, onLong = if (r.title == "Continuar viendo") onLongCw else null) { c -> onCard(c.type, c.id) }
         }
     }
 

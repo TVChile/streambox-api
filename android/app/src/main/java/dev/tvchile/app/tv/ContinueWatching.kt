@@ -91,6 +91,17 @@ object ContinueWatching {
         return o.optDouble("pos", 0.0)
     }
 
+    /** 13-12 (pedido del usuario: «manteniendo OK o el dedo en Continuar viendo, poder eliminar o reordenar»): lleva el
+     *  título a la posición [to] (0 = el primero; se ajusta a los límites). Ver el título de nuevo lo vuelve a poner primero. */
+    fun move(ctx: Context, id: String, to: Int) {
+        val list = load(ctx).toMutableList()
+        val i = list.indexOfFirst { it.optString("id") == id }
+        if (i < 0) return
+        val o = list.removeAt(i)
+        list.add(to.coerceIn(0, list.size), o)
+        save(ctx, list)
+    }
+
     fun remove(ctx: Context, id: String) = save(ctx, load(ctx).filter { it.optString("id") != id })
 
     private fun save(ctx: Context, list: List<JSONObject>) {

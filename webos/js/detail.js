@@ -358,7 +358,8 @@ var Detail = (function () {
   // ---------- foco ----------
   function paint() {
     btns.forEach(function (b, i) {
-      var white = zone === 'actions' ? i === aIdx : i === 0;
+      // 13-12 (Android 1.9.439): con el foco en las pestañas, sugerencias o episodios ningún botón va blanco
+      var white = zone === 'actions' && i === aIdx;
       b.el.classList.toggle('white', white);
     });
     tabs.forEach(function (o, i) {

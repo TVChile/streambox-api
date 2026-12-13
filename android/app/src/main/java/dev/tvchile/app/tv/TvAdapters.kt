@@ -52,6 +52,8 @@ class TvCardsAdapter(
     // 11-12 (el usuario, sobre la demo del buscador estilo Netflix: «me gustan las carátulas, pero con menos redondeo»):
     // radio de las esquinas en dp (tarjeta y anillo de foco); 0 = el de siempre (12 dp)
     private val radius: Int = 0,
+    // 13-12: mantener OK (o el dedo) sobre una tarjeta; null = no hace nada (solo «Continuar viendo»)
+    private val onLong: ((Card) -> Unit)? = null,
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     inner class Poster(v: View) : RecyclerView.ViewHolder(v) {
         val img: ImageView = v.findViewById(R.id.poster); val name: TextView = v.findViewById(R.id.posterName)
@@ -103,6 +105,8 @@ class TvCardsAdapter(
             if (has) onFocus(c)
         }
         v.setOnClickListener { (v.getTag(R.id.poster) as? Card)?.let { c -> if (c.id.isNotEmpty()) onClick(c) } }
+        // Mantener OK en la TV también llega aquí (Android lo convierte en «toque largo»); soltar después no abre la ficha
+        onLong?.let { f -> v.setOnLongClickListener { (v.getTag(R.id.poster) as? Card)?.takeIf { it.id.isNotEmpty() }?.let { c -> f(c); true } ?: false } }
         return vh
     }
 
@@ -406,7 +410,7 @@ class TvCardsAdapter(
 
 // Filas de la TV (título + fila horizontal de tarjetas). Cada fila recuerda hasta dónde se había deslizado: al
 // volver a ella (subiendo o bajando) sigue donde quedó.
-class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<TvRowsAdapter.VH>() {
+class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (Card) -> Unit, private val onLongCw: ((Card) -> Unit)? = null) : RecyclerView.Adapter<TvRowsAdapter.VH>() {
     private var rows: List<RowModel> = emptyList()
     // 08-12 (medido con los «usuarios» de UsuariosTest: bajar costaba 15–30 veces más que subir): el depósito compartido
     // guardaba 5 tarjetas por tipo (lo normal de Android) y cada fila nueva usa ~10, así que al bajar se botaban tarjetas y
@@ -479,7 +483,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
         holder.key = r.title
         // 08-12 (el usuario: «no resulta bien eso de que abra en horizontal»): pósters fijos, la enfocada crece un poco con el
         // anillo blanco (sin sombras: TV box lentas)
-        holder.list.adapter = cardsAdapter(r.cards)
+        holder.list.adapter = cardsAdapter(r.cards, if (r.title == CW_ROW) onLongCw else null)
         scrolls[r.title]?.let { holder.list.layoutManager?.onRestoreInstanceState(it) }
     }
 
@@ -488,9 +492,9 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     // sombra: TV box lentas) y la fila se desliza suave por debajo (AnchorLayoutManager, 190 ms; con la flecha mantenida,
     // sin animación). Cambiar el ancho de dos tarjetas en cada paso obligaba a rearmar la fila entera; ahora un paso es
     // solo correr la fila y agrandar una tarjeta (lo dibuja la tarjeta gráfica). La tarjeta ancha (expand) queda sin usar.
-    private fun cardsAdapter(cards: List<Card>) =
+    private fun cardsAdapter(cards: List<Card>, long: ((Card) -> Unit)? = null) =
         TvCardsAdapter(cards, onFocus, onClick, tall = cardTall, gapH = 8, focusScale = if (look.isEmpty()) 1.1f else 1.08f, lift = 0,
-            radius = CATALOG_RADIUS) // 11-12: mismo tamaño que en el buscador; esquinas un poco más redondas (pedido del usuario)
+            radius = CATALOG_RADIUS, onLong = long) // 11-12: mismo tamaño que en el buscador; esquinas un poco más redondas (pedido del usuario)
 
     override fun onViewRecycled(holder: VH) {
         holder.key?.let { scrolls[it] = holder.list.layoutManager?.onSaveInstanceState() }
@@ -499,6 +503,7 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     override fun getItemCount() = rows.size
 
     companion object {
+        const val CW_ROW = "Continuar viendo"
         // 1.9.237 (pedido del usuario: «se nota muy poco cuando está enfocado», «está todo muy chico y apilado», «hazlo
         // como Disney+»): tarjetas 13 % más grandes (214 dp de alto), más aire entre tarjetas (14 dp) y entre filas,
         // títulos de fila de 22 sp y la enfocada crece 12 % (antes 8 %) y se despega con más sombra
