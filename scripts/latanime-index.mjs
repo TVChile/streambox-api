@@ -27,10 +27,9 @@ const PARALLEL = 8;
 const MAX_PAGES_PER_RUN = 4000;
 const FULL_MS = 7 * 86400000;
 const MAX_EPISODES_PER_RUN = Number(process.env.LA_MAX || 12000);
-// 13-12: tope de TIEMPO para los capítulos en cada publicación (las 12.000 tomaban ~26 min y la publicación de la web
-// pasaba su tope de 40 min: GitHub la cortaba, lo leído no se guardaba y cada vuelta empezaba de cero). Lo que no alcanza
-// queda para la próxima publicación (se guarda lo leído)
-const EPISODES_BUDGET_MS = Number(process.env.LA_EP_BUDGET_MS || 5 * 60000);
+// 13-12: tope de tiempo para leer capítulos (el 13-12 tardó 26 min con 12.000 y la publicación entera pasó del tope de
+// 40 min de GitHub: se cancelaba y no salían ni la APK ni la LG). Lo que no alcanza queda pendiente para la vuelta siguiente.
+const EP_BUDGET_MS = Number(process.env.LA_EP_BUDGET_MS || 6 * 60 * 1000);
 
 // El código del 1.er servidor de la familia Byse/Filemoon de una página de capítulo ('' si no tiene). Los códigos sirven
 // en cualquier dominio de la familia (probado el 06-12: el mismo video en filemoon.sx, bysekoze y bysewihe)
@@ -309,9 +308,9 @@ export async function buildLatanimeIndex(outDir, keepDir = '.anime-copias') {
   const epTodo = want.slice(0, MAX_EPISODES_PER_RUN);
   let epRead = 0;
   let epFailed = 0;
-  const epDeadline = Date.now() + EPISODES_BUDGET_MS;
+  const epUntil = Date.now() + EP_BUDGET_MS;
   await pool(epTodo, async ([slug, n]) => {
-    if (Date.now() > epDeadline) return;
+    if (Date.now() > epUntil) return; // sin tiempo: queda pendiente
     try {
       const h = await getText(`${SITE}/ver/${encodeURIComponent(slug)}-episodio-${n}`);
       state.eps[slug][n - 1] = h ? filemoonCode(h) : '';
