@@ -37,7 +37,9 @@ jobs:
     # 25 min (17-11): la primera vuelta con copias de imágenes hace ~2.800 copias; después solo las nuevas
     # 40 min (09-12): las vueltas con el recorrido semanal completo de LatAnime y VerCineCalidad pasaban de 25 y se
     # cortaban sin guardar la caché (la vuelta siguiente repetía todo y volvía a cortarse)
-    timeout-minutes: 40
+    # 60 min (13-12): la publicación rápida (~2–4 min) + el rearmado de la guía y los índices (tope propio de 30 min); con
+    # 40 el corte del trabajo se llevaba el rearmado a medias
+    timeout-minutes: 60
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || '209bcb569fd9d0b6a576ccc725e67fef' }}
