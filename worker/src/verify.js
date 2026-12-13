@@ -27,6 +27,7 @@ import { mifuenteCheck } from './mifuente.js';
 import { moviedaysCheck } from './moviedays.js';
 import { fuegocineCheck } from './fuegocine.js';
 import { vercineCheck } from './vercine.js';
+import { proflixCheck } from './proflix.js';
 import { allcalidadCheck } from './allcalidad.js';
 import { animeav1Check } from './animeav1.js';
 import { latanimeCheck } from './latanime.js';
@@ -304,7 +305,9 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   const anTask = off('animeneon') ? Promise.resolve(0) : animeneonCheck(c, type, id).then((ok) => (ok === 1 && why.push('animeneon: SÍ'), ok)).catch(() => null);
   // JKAnime y MonosChinos (06-12): igual que LatAnime (Filemoon hasta su lista HLS; 0 si no es anime de sus índices)
   const asTask = animeSitesCheck(c, type, id, off).then((ok) => (ok === 1 && why.push('animesitios: SÍ'), ok)).catch(() => null);
-  const all = [...tasks, vapiTask, mineTask, fcTask, vcTask, avTask, laTask, anTask, asTask];
+  // Pro Flixs (13-12): si el índice lo tiene, 1 byte de su archivo de Pixeldrain (0 subpeticiones si no está)
+  const pxTask = off('proflix') ? Promise.resolve(0) : proflixCheck(c, type, id).then((ok) => (ok === 1 && why.push('proflix: SÍ'), ok)).catch(() => null);
+  const all = [...tasks, vapiTask, mineTask, fcTask, vcTask, avTask, laTask, anTask, asTask, pxTask];
   const { index, checks } = await firstOk(all.map((t) => t.then((ok) => ({ ok: ok === 1, value: ok }))));
   if (index >= 0) return 1;
   // NetMirror (solo con audio latino) solo si ninguna otra lo confirmó: así no gasta subpeticiones en lo que ya

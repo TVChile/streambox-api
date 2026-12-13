@@ -19,6 +19,7 @@ import { LATANIME_ID, latanimeCandidates } from './latanime.js';
 import { ANIMENEON_ID, animeneonCandidates } from './animeneon.js';
 import { ANIME_SITES, animeSitesCandidates } from './animesitios.js';
 import { VERCINE_ID, vercineCandidates } from './vercine.js';
+import { PROFLIX_ID, proflixCandidates } from './proflix.js';
 import { ALLCALIDAD_ID, allcalidadCandidates } from './allcalidad.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
@@ -587,6 +588,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const vcPromise = round === 0 && !disabled?.has(VERCINE_ID)
       ? capWait(VERCINE_ID, vercineCandidates(c, type, id, { priority: pools.length }).catch(() => []), optMs(1500))
       : null;
+    // Pro Flixs (proflix.js, 13-12): Pixeldrain, MKV latino 1080p directo. Índice en memoria: 0 subpeticiones (1 a
+    // Pages cada 6 h por instancia); como mucho 1 s
+    const pxPromise = round === 0 && !disabled?.has(PROFLIX_ID)
+      ? capWait(PROFLIX_ID, proflixCandidates(c, type, id, { priority: pools.length }).catch(() => []), optMs(1000))
+      : null;
     // AnimeAV1 (animeav1.js, 02-12): anime en latino y japonés subtitulado. A la vez que lo demás; como mucho 1,5 s
     const avPromise = round === 0 && !disabled?.has(ANIMEAV1_ID)
       ? capWait(ANIMEAV1_ID, animeav1Candidates(c, type, id, { priority: pools.length }).catch(() => []), optMs(1500))
@@ -652,6 +658,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     await attachChecks(c, mbItems);
     const vcItems = vcPromise ? await timed('vercine', vcPromise) : [];
     await attachChecks(c, vcItems);
+    const pxItems = pxPromise ? await timed('proflix', pxPromise) : [];
+    await attachChecks(c, pxItems);
     const avItems = avPromise ? await timed('animeav1', avPromise) : [];
     await attachChecks(c, avItems);
     const laItems = laPromise ? await timed('latanime', laPromise) : [];
@@ -675,7 +683,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id)
       && !lmOnline.some((l) => l.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url));
     lmItems = lmItems.filter((s) => !s.hsExtract || (s.lmSub && !disabled?.has(s.pool.id)));
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...fcItems, ...vcItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...fcItems, ...vcItems, ...pxItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)

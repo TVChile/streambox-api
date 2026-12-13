@@ -31,6 +31,7 @@ import { latanimeStatus, latanimeStep, latanimeDue, latanimeProbe } from './lata
 import { animeneonStatus, animeneonStep, animeneonDue, animeneonProbe } from './animeneon.js';
 import { animeSitesStatus, animeSitesStep, animeSitesDue, animeSitesProbe } from './animesitios.js';
 import { vercineStatus } from './vercine.js';
+import { proflixStatus, proflixStep, proflixDue, proflixProbe } from './proflix.js';
 import { allcalidadStatus, allcalidadStep, allcalidadDue, allcalidadProbe, allcalidadWarm } from './allcalidad.js';
 import { telegramAdmin } from './telegram.js';
 import { nuveAdmin, nuveStatus } from './nuve.js';
@@ -207,6 +208,11 @@ async function route(req, c) {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
     return json(await latanimeStep(c));
   }
+  // Pro Flixs (proflix.js, 13-12): suma al catálogo los títulos de su índice que falten; lo llama el cron
+  if (path === '/v1/internal/proflix') {
+    if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
+    return json(await proflixStep(c));
+  }
   // AnimeNeon (animeneon.js): lo mismo con su índice
   if (path === '/v1/internal/animeneon') {
     if (req.method !== 'POST' || !c.env.INTERNAL_KEY || req.headers.get('x-internal-key') !== c.env.INTERNAL_KEY) return fail(404, 'not_found', 'Ruta no encontrada');
@@ -241,6 +247,11 @@ async function route(req, c) {
   // AnimeAV1: diagnóstico de un título (1–2 subpeticiones; con la clave de la API, como todo /v1)
   if (path === '/v1/animeav1') {
     return json(await animeav1Probe(c, url.searchParams.get('type') === 'movie' ? 'movie' : 'series', String(url.searchParams.get('id') || '')));
+  }
+
+  // Pro Flixs: diagnóstico de un título (0–1 subpetición: 1 byte del archivo). /v1/proflix?type=movie&id=tt…
+  if (path === '/v1/proflix') {
+    return json(await proflixProbe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '').slice(0, 40)));
   }
 
   // LatAnime: diagnóstico de un título (1–3 subpeticiones; devuelve la dirección del video entera para probarla desde
@@ -295,6 +306,7 @@ async function route(req, c) {
     if (c.cfg.latanimeEnabled) sources.push({ ...(await latanimeStatus(c)), savedLinks: 0 });
     if (c.cfg.animeneonEnabled) sources.push({ ...(await animeneonStatus(c)), savedLinks: 0 });
     if (c.cfg.vercineEnabled) sources.push({ ...vercineStatus(c), savedLinks: 0 });
+    if (c.cfg.proflixEnabled) sources.push({ ...(await proflixStatus(c)), savedLinks: 0 });
     if (c.cfg.allcalidadEnabled) sources.push({ ...(await allcalidadStatus(c)), savedLinks: 0 });
     sources.push(...(await animeSitesStatus(c)).filter((s) => s.available));
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
@@ -906,6 +918,12 @@ export default {
       const la = await c.env.SELF.fetch('https://self/v1/internal/latanime', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
         .then((r) => r.json()).catch((err) => ({ error: err.message }));
       console.log('[latanime]', JSON.stringify(la));
+    }
+    // Pro Flixs (13-12): suma al catálogo los títulos de su índice que falten (de a 8 por vuelta; 1 lectura si no hay nada)
+    if (c.env.SELF && env.INTERNAL_KEY && (await proflixDue(c).catch(() => false))) {
+      const px = await c.env.SELF.fetch('https://self/v1/internal/proflix', { method: 'POST', headers: { 'x-internal-key': env.INTERNAL_KEY } })
+        .then((r) => r.json()).catch((err) => ({ error: err.message }));
+      console.log('[proflix]', JSON.stringify(px));
     }
     // AnimeNeon (06-12): lo mismo con su índice (de a 8 por vuelta; 1 lectura si no hay nada)
     if (c.env.SELF && env.INTERNAL_KEY && (await animeneonDue(c).catch(() => false))) {

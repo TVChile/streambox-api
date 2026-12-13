@@ -146,6 +146,10 @@ export function getConfig(env) {
     fuegocineEnabled: on('fuegocine', 'FUEGOCINE_ENABLED'),
     // VerCineCalidad (vercine.js, 05-12): UFOLoad, latino + inglés 1080p. Se apaga con «vercine» en FUENTES_APAGADAS
     vercineEnabled: on('vercine', 'VERCINE_ENABLED'),
+    // Pro Flixs (proflix.js, 13-12): blog de estrenos con Pixeldrain (MKV latino 1080p directo). Índice en Pages
+    // (scripts/proflix-index.mjs). Se apaga con «proflix» en FUENTES_APAGADAS
+    proflixEnabled: on('proflix', 'PROFLIX_ENABLED'),
+    proflixIndexUrl: String(env.PROFLIX_INDEX_URL || 'https://tvchile.pages.dev/proflix').replace(/\/$/, ''),
     vercineUrl: String(env.VERCINE_URL || 'https://www.vercinecalidad.one').replace(/\/$/, ''),
     // Índice nombre + año → página del sitio, en Pages (scripts/vercine-index.mjs)
     vercineIndexUrl: String(env.VERCINE_INDEX_URL || 'https://tvchile.pages.dev/vercine').replace(/\/$/, ''),
