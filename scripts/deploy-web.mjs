@@ -13,13 +13,28 @@ import { buildLatanimeIndex } from './latanime-index.mjs';
 import { buildAnimeSitesIndex, SITES as ANIME_SITES } from './anime-sitios-index.mjs';
 import { buildDisneyIndex } from './disney-index.mjs';
 
+// Dos modos (13-12, pedido del usuario: «¿qué tiene que ver el anime con las mejoras de la app?»: la APK nueva esperaba
+// detrás del índice de LatAnime, que tardó 26 min, y la publicación se cortaba a los 40 sin subir nada):
+//   - WEB_MODE=rapida (al subir algo a main): publica la web y la APK YA, con la guía y los índices de la vuelta
+//     anterior (guardados en la caché de GitHub). La guía solo se arma si cambió epg/ (WEB_EPG=1) o si no hay una
+//     guardada. Un índice que no está guardado se arma igual (si no, desaparecería de la web publicada).
+//   - completa (lo normal: la vuelta de cada 3 h y a mano): arma la guía y todos los índices y publica.
+const FAST = process.env.WEB_MODE === 'rapida';
+const t0 = Date.now();
+console.log(`[web] modo ${FAST ? 'rápido (sin rearmar índices)' : 'completo'}`);
+
 // Regenera la guía de TV (EPG) en public/app/epg/ antes de copiar la web, para que cada publicación
 // lleve la guía fresca. Si la fuente no responde, build.js no lanza error y se mantiene lo que había.
 let fp = null;
-try {
-  fp = await buildEpg();
-} catch (err) {
-  console.warn('[web] EPG no actualizada:', err.message);
+const epgSaved = existsSync('public/app/epg/all.json');
+if (FAST && epgSaved && process.env.WEB_EPG !== '1') {
+  console.log('[web] guía: se publica la guardada de la vuelta anterior');
+} else {
+  try {
+    fp = await buildEpg();
+  } catch (err) {
+    console.warn('[web] EPG no actualizada:', err.message);
+  }
 }
 
 // Vuelta del cron (EPG_ONLY_IF_CHANGED=1, 17-11): si lo que la app va a mostrar hoy y mañana no cambió (misma huella
@@ -80,8 +95,15 @@ await snapshotHome(vars.API_BASE, vars.API_KEY, '.web-dist').catch((err) => cons
 // nada a su sitio
 const wtoml = readFileSync('wrangler.toml', 'utf8');
 const offList = (wtoml.match(/^FUENTES_APAGADAS\s*=\s*"([^"]*)"/m) || [])[1] || '';
+// En modo rápido un índice no se rearma si ya está guardado (`ready`): se publica el de la vuelta anterior
+const reuse = (name, ready) => {
+  if (!FAST) return false;
+  if (ready) return true;
+  console.warn(`[${name}] no hay índice guardado: se arma ahora para no dejarlo fuera de la web`);
+  return false;
+};
 const animeOn = !/^ANIMEAV1_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('animeav1');
-if (animeOn) try {
+if (animeOn && !reuse('anime', existsSync('.anime-copias/out/anime'))) try {
   await buildAnimeIndex('.anime-copias/out');
 } catch (err) {
   console.warn('[anime] índice no actualizado:', err.message);
@@ -89,33 +111,34 @@ if (animeOn) try {
 if (animeOn && existsSync('.anime-copias/out/anime')) cpSync('.anime-copias/out/anime', '.web-dist/anime', { recursive: true });
 // Índice IMDb → fondo, logo y descripción de Disney+ (scripts/disney-index.mjs, 09-12): lo lee la API (disney.js). Lo
 // leído se guarda en .disney-copias (parte de scripts/disney-datos); si falla, se publica lo de la vuelta anterior
-await buildDisneyIndex('.disney-copias/out', '.disney-copias').catch((err) => console.warn('[disney] índice no actualizado:', err.message));
+if (!reuse('disney', existsSync('.disney-copias/out/disney'))) await buildDisneyIndex('.disney-copias/out', '.disney-copias').catch((err) => console.warn('[disney] índice no actualizado:', err.message));
 if (existsSync('.disney-copias/out/disney')) cpSync('.disney-copias/out/disney', '.web-dist/disney', { recursive: true });
 // Índice IMDb → LatAnime (scripts/latanime-index.mjs, 06-12): lo lee la API (latanime.js). Si falla, se publica el de
 // la vuelta anterior (guardado en .anime-copias/out). Apagada: no se le pide nada al sitio
 const latanimeOn = !/^LATANIME_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('latanime');
-if (latanimeOn) await buildLatanimeIndex('.anime-copias/out').catch((err) => console.warn('[latanime] índice no actualizado:', err.message));
+if (latanimeOn && !reuse('latanime', existsSync('.anime-copias/out/latanime'))) await buildLatanimeIndex('.anime-copias/out').catch((err) => console.warn('[latanime] índice no actualizado:', err.message));
 if (latanimeOn && existsSync('.anime-copias/out/latanime')) cpSync('.anime-copias/out/latanime', '.web-dist/latanime', { recursive: true });
 // Índices IMDb → JKAnime y MonosChinos (scripts/anime-sitios-index.mjs, 06-12): los lee la API (animesitios.js). Con
 // tiempo tope por sitio: el recorrido completo tarda varias vueltas (lo leído queda en .anime-copias). Si falla, se
 // publica el de la vuelta anterior. Un sitio apagado (FUENTES_APAGADAS) no se recorre
 const sitesOn = ANIME_SITES.filter((s) => !offList.split(',').map((x) => x.trim()).includes(s));
-if (sitesOn.length) await buildAnimeSitesIndex('.anime-copias/out', '.anime-copias', sitesOn).catch((err) => console.warn('[anime-sitios] índices no actualizados:', err.message));
+if (sitesOn.length && !reuse('anime-sitios', sitesOn.every((s) => existsSync(`.anime-copias/out/${s}`)))) await buildAnimeSitesIndex('.anime-copias/out', '.anime-copias', sitesOn).catch((err) => console.warn('[anime-sitios] índices no actualizados:', err.message));
 for (const s of sitesOn) if (existsSync(`.anime-copias/out/${s}`)) cpSync(`.anime-copias/out/${s}`, `.web-dist/${s}`, { recursive: true });
 // Índice IMDb → AnimeNeon (06-12): AnimeNeon le muestra a GitHub la revisión de Cloudflare (403), así que se arma
 // desde una sesión (node scripts/animeneon-index.mjs public/app scripts/animeneon-datos) y va en public/app/animeneon,
 // que se copia con el resto de la web.
 // Índice IMDb → MyAnimeList para «Omitir intro» en anime (scripts/skip-index.mjs, 02-12): lo lee la API (skip.js)
-await buildSkipIndex('.anime-copias/skip', '.web-dist').catch((err) => console.warn('[skip] índice no actualizado:', err.message));
+if (reuse('skip', existsSync('.anime-copias/skip/mal'))) cpSync('.anime-copias/skip/mal', '.web-dist/skip/mal', { recursive: true });
+else await buildSkipIndex('.anime-copias/skip', '.web-dist').catch((err) => console.warn('[skip] índice no actualizado:', err.message));
 // Índice nombre + año → página de VerCineCalidad (scripts/vercine-index.mjs, 05-12): lo lee la API (vercine.js). Si
 // falla, se publica el de la vuelta anterior (guardado en .vercine-copias/vercine). Apagada: no se le pide nada al sitio
 const vercineOn = !/^VERCINE_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('vercine');
-if (vercineOn) await buildVercineIndex('.vercine-copias').catch((err) => console.warn('[vercine] índice no actualizado:', err.message));
+if (vercineOn && !reuse('vercine', existsSync('.vercine-copias/vercine'))) await buildVercineIndex('.vercine-copias').catch((err) => console.warn('[vercine] índice no actualizado:', err.message));
 if (vercineOn && existsSync('.vercine-copias/vercine')) cpSync('.vercine-copias/vercine', '.web-dist/vercine', { recursive: true });
 // Índice IMDb → Pixeldrain de Pro Flixs (scripts/proflix-index.mjs, 13-12): lo lee la API (proflix.js). Si falla, se
 // publica el de la vuelta anterior (guardado en .proflix-copias/proflix)
 const proflixOn = !/^PROFLIX_ENABLED\s*=\s*"0"/m.test(wtoml) && !offList.split(',').map((x) => x.trim()).includes('proflix');
-if (proflixOn) await buildProflixIndex('.proflix-copias').catch((err) => console.warn('[proflix] índice no actualizado:', err.message));
+if (proflixOn && !reuse('proflix', existsSync('.proflix-copias/proflix'))) await buildProflixIndex('.proflix-copias').catch((err) => console.warn('[proflix] índice no actualizado:', err.message));
 if (proflixOn && existsSync('.proflix-copias/proflix')) cpSync('.proflix-copias/proflix', '.web-dist/proflix', { recursive: true });
 // Caché larga para los archivos del motor con versión en el nombre (cambian de nombre si cambian)
 // La guía (EPG) se refresca al publicar: caché corta (1 h) y CORS abierto para que la app/web la lean.
@@ -155,3 +178,4 @@ execFileSync('npx', ['wrangler', 'pages', 'deploy', '../.web-dist', '--cwd', '.w
   stdio: 'inherit',
   shell: process.platform === 'win32',
 });
+console.log(`[web] publicada en ${Math.round((Date.now() - t0) / 1000)} s`);

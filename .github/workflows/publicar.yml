@@ -2,7 +2,11 @@
 # Así ninguna sesión (de ninguna cuenta de Claude) necesita el token: basta con `git push origin main`.
 #   - API (wrangler deploy): si cambió worker/, wrangler.toml o las dependencias.
 #   - Migraciones de D1: si cambió migrations/ (antes de la API).
-#   - Web (npm run deploy:web): si cambió public/app/ o epg/ (la guía se regenera al publicar la web).
+#   - Web y APK (npm run deploy:web, modo rápido): si cambió public/app/, epg/ o pages/. Sale en ~2 min con la guía
+#     y los índices (anime, Disney+, VerCineCalidad…) de la vuelta anterior: nunca espera a que se rearmen (13-12: la
+#     APK 1.9.441 quedó horas sin publicar detrás del índice de LatAnime).
+#   - Guía e índices (modo completo): en la vuelta de cada 3 h, a mano, o si cambió un script de índices (en ese
+#     caso después de la publicación rápida).
 #   - Todo: al ejecutarlo a mano (Actions → Publicar → Run workflow) o si cambió este archivo.
 # Único secreto necesario (Settings → Secrets and variables → Actions): CLOUDFLARE_API_TOKEN. Lo demás no es
 # secreto y va aquí (se puede cambiar con un secreto o variable del mismo nombre). WEB_API_KEY, si no está en
@@ -51,27 +55,31 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         run: |
-          all() { echo "api=1" >> "$GITHUB_OUTPUT"; echo "db=1" >> "$GITHUB_OUTPUT"; echo "web=1" >> "$GITHUB_OUTPUT"; }
-          # El cron solo refresca la guía (EPG): publica la web y nada más.
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then echo "web=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          all() { for k in api db web epg indices; do echo "$k=1" >> "$GITHUB_OUTPUT"; done; }
+          # El cron solo rearma la guía y los índices y publica la web (modo completo), nada más.
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then echo "indices=1" >> "$GITHUB_OUTPUT"; exit 0; fi
           if [ "$GITHUB_EVENT_NAME" != push ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then all; exit 0; fi
           files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
           echo "$files"
           if grep -q '^\.github/workflows/publicar\.yml$' <<<"$files"; then all; exit 0; fi
           grep -qE '^(worker/|epg/channels\.json$|scripts/deploy-api\.mjs|wrangler\.toml$|package(-lock)?\.json$)' <<<"$files" && echo "api=1" >> "$GITHUB_OUTPUT"
           grep -q '^migrations/' <<<"$files" && echo "db=1" >> "$GITHUB_OUTPUT"
-          # 01-12: también las funciones de Pages (pages/) y los scripts de publicación de la web
-          grep -qE '^(public/app|epg|pages)/|^scripts/(deploy-web|home-snapshot|anime-index|skip-index|vercine-index|proflix-index|latanime-index|anime-sitios-index|disney-index)\.mjs$|^scripts/(anime-sitios|disney)-datos/' <<<"$files" && echo "web=1" >> "$GITHUB_OUTPUT"
+          # 01-12: también las funciones de Pages (pages/) y el script de publicación de la web
+          grep -qE '^(public/app|epg|pages)/|^scripts/(deploy-web|home-snapshot)\.mjs$' <<<"$files" && echo "web=1" >> "$GITHUB_OUTPUT"
+          # La guía se rearma en la publicación rápida solo si cambió epg/ (si no, va la guardada)
+          grep -q '^epg/' <<<"$files" && echo "epg=1" >> "$GITHUB_OUTPUT"
+          # Un script de índices cambiado: se rearman después de la publicación rápida (no la hace esperar)
+          grep -qE '^scripts/(anime-index|skip-index|vercine-index|proflix-index|latanime-index|anime-sitios-index|disney-index)\.mjs$|^scripts/(anime-sitios|disney)-datos/' <<<"$files" && echo "indices=1" >> "$GITHUB_OUTPUT"
           true
 
       - name: Secretos
-        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web
+        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web || steps.cambios.outputs.indices
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
             echo "::error::Falta el secreto CLOUDFLARE_API_TOKEN (Settings → Secrets and variables → Actions)"
             exit 1
           fi
-          if [ -n "${{ steps.cambios.outputs.web }}" ] && [ -z "$WEB_API_KEY" ]; then
+          if [ -n "${{ steps.cambios.outputs.web }}${{ steps.cambios.outputs.indices }}" ] && [ -z "$WEB_API_KEY" ]; then
             key=$(curl -fsS "$WEB_URL/config.js" | sed -nE 's/.*API_KEY *= *"([^"]+)".*/\1/p' | head -1)
             if [ -z "$key" ]; then
               echo "::error::Sin WEB_API_KEY: créala como secreto del repositorio (no se pudo leer de $WEB_URL/config.js)"
@@ -82,17 +90,17 @@ jobs:
           fi
 
       - uses: actions/setup-node@v4
-        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web
+        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web || steps.cambios.outputs.indices
         with:
           node-version: 22
           cache: npm
 
       - name: Dependencias
-        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web
+        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web || steps.cambios.outputs.indices
         run: npm ci
 
       - name: Cuenta de Cloudflare
-        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web
+        if: steps.cambios.outputs.api || steps.cambios.outputs.db || steps.cambios.outputs.web || steps.cambios.outputs.indices
         run: npx wrangler whoami
 
       - name: Revisar el Worker
@@ -113,7 +121,7 @@ jobs:
       # Guía de los canales «maratón» (Los Simpson, Futurama, El Chavo del 8 24/7): se lee el capítulo escrito sobre el video
       # (epg/sources/maraton.js). ~30 s; si falla, la guía usa la última lectura guardada y se publica igual
       - name: Lector de texto para la guía (ffmpeg + Tesseract)
-        if: steps.cambios.outputs.web
+        if: steps.cambios.outputs.epg || steps.cambios.outputs.indices
         continue-on-error: true
         # Tope de 4 min (11-11): el servidor de paquetes de Ubuntu se colgó y la instalación se comió los 15 min del
         # trabajo, así que se cancelaba todo y la web/guía no se publicaba. Si se pasa, se sigue sin ffmpeg (la guía
@@ -124,16 +132,19 @@ jobs:
       # Logos blancos de En vivo a vector (07-12): calca los que se subieron como PNG en /tv y aún no tienen su SVG
       # (scripts/wlogo-svg-sync.py; solo los que falten). Si falla, la app sigue con el PNG
       - name: Logos blancos a vector
-        if: steps.cambios.outputs.web
+        if: steps.cambios.outputs.indices
         continue-on-error: true
         timeout-minutes: 8
         run: python3 -m pip install -q numpy pillow && python3 scripts/wlogo-svg-sync.py
 
       # Copias de las imágenes de la guía y de los logos (epg/mirror.js) y los estados de la guía: se guardan entre
       # vueltas para no volver a bajar ni revisar lo que ya se hizo (gratis; ~100–150 MB)
+      # 13-12: también la guía armada (public/app/epg/*.json), para que la publicación rápida la publique sin rearmarla.
+      # Se restaura aquí y se guarda al final aunque algo falle o se pase del tiempo (antes, un trabajo cortado no guardaba
+      # nada y la vuelta siguiente empezaba de cero)
       - name: Copias de imágenes de la guía (caché)
-        if: steps.cambios.outputs.web
-        uses: actions/cache@v4
+        if: steps.cambios.outputs.web || steps.cambios.outputs.indices
+        uses: actions/cache/restore@v4
         with:
           path: |
             public/app/epg/img
@@ -147,9 +158,51 @@ jobs:
           key: epg-copias-${{ github.run_id }}
           restore-keys: epg-copias-
 
-      - name: Publicar la web
+      # La guía ya armada (13-12), aparte: así la caché de arriba conserva sus copias de antes (su lista de carpetas no cambia)
+      - name: Guía armada (caché)
+        if: steps.cambios.outputs.web || steps.cambios.outputs.indices
+        uses: actions/cache/restore@v4
+        with:
+          path: public/app/epg/*.json
+          key: guia-${{ github.run_id }}
+          restore-keys: guia-
+
+      # Primero la web y la APK, al tiro, con la guía y los índices guardados (~1 min)
+      - name: Publicar la web y la APK (rápido)
         if: steps.cambios.outputs.web
+        env:
+          WEB_MODE: rapida
+          WEB_EPG: ${{ steps.cambios.outputs.epg }}
+        run: npm run deploy:web
+
+      # Después, aparte, la guía y los índices (anime, Disney+, VerCineCalidad, Pro Flixs…) y otra publicación de la web.
+      # Tope de 30 min: si se pasa, lo ya publicado queda y lo leído se guarda igual en la caché (paso siguiente)
+      - name: Rearmar la guía y los índices (completo)
+        if: steps.cambios.outputs.indices
+        timeout-minutes: 30
         env:
           # La vuelta del cron solo publica si la guía cambió (o si lo publicado tiene más de 6 h)
           EPG_ONLY_IF_CHANGED: ${{ github.event_name == 'schedule' && '1' || '' }}
         run: npm run deploy:web
+
+      - name: Guardar las copias (caché)
+        if: always() && (steps.cambios.outputs.web || steps.cambios.outputs.indices)
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            public/app/epg/img
+            public/app/epg/logo
+            public/app/epg/*-state.json
+            .home-copias
+            .anime-copias
+            .vercine-copias
+            .proflix-copias
+            .disney-copias
+          key: epg-copias-${{ github.run_id }}
+
+      - name: Guardar la guía armada (caché)
+        if: always() && (steps.cambios.outputs.web || steps.cambios.outputs.indices)
+        uses: actions/cache/save@v4
+        with:
+          path: public/app/epg/*.json
+          key: guia-${{ github.run_id }}
