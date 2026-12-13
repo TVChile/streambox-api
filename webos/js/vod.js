@@ -491,8 +491,28 @@ var Vod = (function () {
     play({ url: v.url, headers: v.headers || null, latino: v.latino || null, master: v.master || null, masterUrl: v.masterUrl || null, contentType: v.contentType || x.o.contentType || null,
       sourceId: x.o.sourceId || null, source: x.o.source || null, nuve: v.nuve || null, pre: !!v.pre, torrent: !!v.torrent, x: x }, req.start || 0);
   }
+  // 13-12 (como Android: Futurama con Nuve+ que en el minuto 8 empezó a responder 403): el enlace de Nuve+ venció a mitad.
+  // Se pide de nuevo UNA vez a la misma cuenta (REGLA 4: «si ese enlace vence, se pide de nuevo una vez») y se sigue en el
+  // mismo punto; si vuelve a pasar, la siguiente opción como siempre. 2 pedidos a Nuve+ como mucho
+  function nuveRenew() {
+    if (!loaded || !cur || !cur.nuve || !cur.x || cur.x.renewed) return false;
+    var x = cur.x, at = video.currentTime, me = my;
+    x.renewed = true;
+    Src.nuveForget(); stopVideo(); showLoad(true);
+    Src.resolve(x.o).then(function (v) {
+      if (me !== my) return;
+      if (!v) throw new Error('sin enlace');
+      play({ url: v.url, headers: v.headers || null, contentType: v.contentType || null, sourceId: x.o.sourceId || null, source: x.o.source || null, nuve: v.nuve || null, x: x }, at);
+    }).catch(function (e) {
+      if (me !== my) return;
+      unsure = true; failures.push({ src: x.o.sourceId, nf: false, why: 'nuve: el enlace venció y no salió otro (' + String(e && e.message || e).slice(0, 80) + ')' });
+      cur = null; loaded = false; art(true); req.start = at; pickNext(me);
+    });
+    return true;
+  }
   function linkDead() {
     if (!Net.online()) return showErr('offline');
+    if (nuveRenew()) return;
     if (cur && cur.good) return goodFailed();
     var at = loaded ? video.currentTime : (req.start || 0);
     unsure = true; failures.push({ src: cur && cur.sourceId, nf: false, why: (loaded ? 'se cortó' : 'no partió') + ' (' + Math.round((Date.now() - startAt) / 1000) + ' s sin video)' + (cur && cur.telegram ? ' · telegram' : '') });
@@ -524,7 +544,9 @@ var Vod = (function () {
     }
     // Un enlace que el reproductor de la TV no puede abrir: la siguiente opción (no es «no lo tiene»: no cuenta para /dead)
     if (!loaded) { unsure = true; failures.push({ src: cur.sourceId, nf: false, why: videoWhy() }); cur = null; stopVideo(); return pickNext(my); }
-    // A mitad: se vuelve a abrir una vez en el mismo punto; si vuelve a fallar, la siguiente opción
+    // A mitad: Nuve+ pide su enlace de nuevo (venció); lo demás se vuelve a abrir una vez en el mismo punto; si vuelve a
+    // fallar, la siguiente opción
+    if (nuveRenew()) return;
     if (!cur.retried) { cur.retried = true; var at = video.currentTime, l = cur; l.retried = true; play(l, at); return; }
     linkDead();
   }

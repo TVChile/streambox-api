@@ -1538,6 +1538,7 @@ class PlayerActivity : ComponentActivity() {
                 if (data.dataType == C.DATA_TYPE_MANIFEST && player === p && !loaded) { fillBase = maxOf(fillBase, 0.45f); setFill(fillBase) }
                 if (data.dataType != C.DATA_TYPE_MEDIA) return
                 lastLoadAt = SystemClock.elapsedRealtime()
+                nuveDeniedN = 0 // solo cuentan los 403 seguidos (13-12)
                 if (tChunkAt < 0 && !tDone) { tChunkAt = TimingReport.since(tOpen); tChunkKb = info.bytesLoaded / 1024; tChunkMs = info.loadDurationMs }
                 synchronized(recentLoads) { recentLoads.addLast(longArrayOf(info.bytesLoaded, info.loadDurationMs, (data.mediaEndTimeMs - data.mediaStartTimeMs).coerceAtLeast(0))); while (recentLoads.size > 6) recentLoads.removeFirst() }
             }
@@ -1545,7 +1546,7 @@ class PlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_READY && tReadyAt < 0 && !tDone) { tReadyAt = TimingReport.since(tOpen); tDiskKb = VideoStart.diskRead.get() / 1024 }
             }
             override fun onLoadError(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, info: androidx.media3.exoplayer.source.LoadEventInfo, data: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) {
-                if (!wasCanceled) { loadErrors++; lastLoadError = error.javaClass.simpleName + ": " + (error.message ?: "").take(80) }
+                if (!wasCanceled) { loadErrors++; lastLoadError = error.javaClass.simpleName + ": " + (error.message ?: "").take(80); nuveDenied(error) }
             }
             // 1.9.264: qué decodificador de video se usa (para el reporte de rendimiento del AV1 por software)
             override fun onVideoDecoderInitialized(eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
@@ -1990,9 +1991,41 @@ class PlayerActivity : ComponentActivity() {
         // 1.9.250: ya no se cambia de fuente por trabarse (solo si está muerta: deadCheck)
     }
 
+    // 13-12 (el usuario: «Futurama, Nuve+ se pega constantemente»; reporte: Nuve+ andando bien y en el minuto 8 su servidor
+    // de video respondió 403 a cada trozo, 32 errores y 70 s parado, hasta que se cambió de fuente): el enlace de Nuve+
+    // venció a mitad del capítulo. El reproductor reintenta un 403 de un trozo sin avisar error, así que nunca se llegaba
+    // a pedir uno nuevo. Ahora, con el video ya empezado, 2 respuestas 401/403/410 seguidas del servidor de Nuve+ piden
+    // el enlace de nuevo UNA vez a la misma cuenta (REGLA 4: «si ese enlace vence, se pide de nuevo una vez») y se sigue
+    // en el mismo punto. Si vuelve a pasar, la regla de siempre (otra fuente ya lista). 2 pedidos a Nuve+ como mucho
+    private var nuveDeniedN = 0
+    private var nuveRenewed = false
+    private fun nuveDenied(error: java.io.IOException) {
+        val l = link ?: return
+        if (l.nuve == null || !loaded || nuveRenewed) return
+        val code = (error as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode ?: return
+        if (code != 401 && code != 403 && code != 410) return
+        if (++nuveDeniedN < 2) return
+        nuveRenewed = true
+        ui.post {
+            val p = player ?: return@post
+            if (link !== l || isFinishing) return@post
+            playErrors.add("Nuve+: el enlace venció a mitad (HTTP $code), se pidió uno nuevo")
+            position = p.currentPosition
+            Nuve.forget()
+            refetched = true
+            reconnects = 0
+            showStatus("Reconectando…")
+            load()
+        }
+    }
+
     /** Pasa a otra fuente ya sacada en la carrera (lista para usar), que no sea la actual ni Nuve+. */
     private fun switchToReadyAlt(p: ExoPlayer): Boolean {
-        val alt = runs.entries.firstOrNull { (a, r) -> a != attempt && a !in tried && r.done && r.link != null && r.link?.nuve == null }
+        val ready = runs.entries.filter { (a, r) -> a != attempt && a !in tried && r.done && r.link != null && r.link?.nuve == null }
+        // 13-12: primero las que no están en un servidor lento (Futurama: al morir Nuve+ pasó a «Filemoon guardado», el
+        // mismo video del mismo servidor que GnulaHD, rescatado por lento al partir, y se trabó igual). Si solo quedan
+        // lentas, la lenta (mejor lenta que nada)
+        val alt = ready.firstOrNull { !SlowHosts.isSlowUrl(it.value.link?.url) } ?: ready.firstOrNull()
         if (alt == null) return false
         Prep.forget(this, itemKey()) // este enlace se traba: no se vuelve a usar al reabrir
         if (p.currentPosition > 0) position = p.currentPosition
@@ -3527,6 +3560,7 @@ class PlayerActivity : ComponentActivity() {
         position = 0
         reconnects = 0
         refetched = false
+        nuveDeniedN = 0; nuveRenewed = false
         netFails = 0
         failed = false
         extractFailed = false
