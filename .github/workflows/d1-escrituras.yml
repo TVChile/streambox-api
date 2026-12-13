@@ -1,6 +1,6 @@
 # Diagnóstico (13-12, se acabaron las 100.000 escrituras gratis de D1 del día): muestra qué consultas escribieron más
-# filas en las últimas 24 h. Solo lee estadísticas de Cloudflare: no publica ni cambia nada. Se corre a mano
-# (Actions → D1 escrituras → Run workflow) y el resultado queda en el registro del paso.
+# filas en las últimas 24 h y qué claves de la tabla kv se renovaron en ese tiempo. Solo LEE (estadísticas y SELECT):
+# no publica ni cambia nada. Se corre a mano (Actions → D1 escrituras → Run workflow) o al cambiar este archivo.
 name: D1 escrituras
 
 on:
@@ -25,5 +25,9 @@ jobs:
       - run: npm ci
       - name: Consultas que más escribieron (24 h)
         run: npx wrangler d1 insights streambox --time-period 1d --sort-by writes --sort-type sum --limit 25 --json
-      - name: Consultas más repetidas (24 h)
-        run: npx wrangler d1 insights streambox --time-period 1d --sort-by count --sort-type sum --limit 15 --json
+      - name: Claves de kv por prefijo (cuántas, y cuántas «frescas» desde hace 1 día)
+        run: |
+          npx wrangler d1 execute streambox --remote --json --command "SELECT substr(key, 1, CASE WHEN instr(key, ':') > 0 THEN instr(key, ':') ELSE length(key) END) AS p, count(*) AS n, sum(fresh > (strftime('%s','now') - 86400) * 1000) AS recientes, max(fresh) AS maxfresh FROM kv GROUP BY p ORDER BY recientes DESC LIMIT 60"
+      - name: Prefijos de 2 partes con más claves recientes
+        run: |
+          npx wrangler d1 execute streambox --remote --json --command "SELECT substr(key, 1, 18) AS p, count(*) AS n FROM kv WHERE fresh > (strftime('%s','now') - 86400) * 1000 AND fresh < (strftime('%s','now') + 7*86400) * 1000 GROUP BY p ORDER BY n DESC LIMIT 40"
