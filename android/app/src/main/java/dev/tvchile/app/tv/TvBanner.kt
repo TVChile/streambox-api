@@ -163,6 +163,10 @@ class TvBanner(
                 return true
             }
         }
+        // 13-12 (el usuario con foto: «se ve cortado en la izquierda»): sin el resaltado de foco de Android, que pintaba un
+        // rectángulo gris muy oscuro desde el borde del menú hasta la derecha (con corte recto a la izquierda); el foco ya
+        // lo marca el anillo blanco
+        if (android.os.Build.VERSION.SDK_INT >= 26) view.defaultFocusHighlightEnabled = false
         view.setOnFocusChangeListener { _, f -> ring.visibility = if (f) View.VISIBLE else View.INVISIBLE }
         view.setOnClickListener { playCurrent() }
         view.setOnKeyListener { _, code, e -> key(code, e) }
@@ -337,6 +341,8 @@ class TvBanner(
             val k = if (d > 0) 1f - PEEK_SHRINK * min(d, 1f) else 1f
             c.pivotX = 0f; c.pivotY = cardH / 2f
             c.scaleX = k; c.scaleY = k
+            // 13-12: la que ya salió por la izquierda (apagada hasta el negro) no se dibuja: asomaba una orilla junto al menú
+            c.alpha = if (d <= -0.7f) 0f else 1f
             h.dim.alpha = if (d < 0) min(1f, -d * 1.5f) else PEEK_DIM * min(d, 1f)
             h.info.animate().cancel()
             h.info.alpha = (if (d < 0) 1f else max(0f, 1f - d * 2.4f)) * (if (h.ready) 1f else 0f)
