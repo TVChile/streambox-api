@@ -661,3 +661,13 @@ El usuario preguntó por catch-up. Se le explicaron 3 tipos: (1) retroceder/paus
 - **Nombre latino en el buscador** (`latinRowName` en `catalog.js`): al leer una ficha, si su nombre latino o el año son otros que los del catálogo, se cambian en `titles` y en `search_fts` (el nombre viejo queda para buscar). Arregló «frier» con dos Frieren (uno en inglés y sin año, del catálogo de Nuve+). Los demás títulos se corrigen a medida que se abren sus fichas.
 - **Ocultos que aparecen en un índice de anime** (`indexAddStep` en `animeav1.js`): quedan «sin verificar» (checked = 0), una vez por título (`seen3`); la búsqueda y el cron los verifican. One Piece (tt0388629) ya se ve.
 - **App 1.9.366 — publicada**: `CineCalidad.direct` abre Filemoon con `/api/videos/<código>` + AES-GCM en el equipo (~0,5 s), la ventana escondida queda de respaldo. 319 pruebas en verde (`FilemoonRapidoTest`).
+
+## Pendiente al 14-12 (sesión de la 1.9.449 / LG 1.11.31, cortada por falta de tokens)
+
+Lo hecho ya está en `main` (commit 53e035e): Top 10 con datos de Netflix Chile (`worker/src/top10.js`, `scripts/top10-index.mjs`), nombres de filas como Netflix desde la API (`daily.js`, home v=3), micro-géneros y «Elegidos para <perfil>» (`recomienda.js`), búsqueda con relacionados y orden por gustos (`searchplus.js`), sugerencias ordenadas por parecido (`related.js`), Android 1.9.449 (código) y LG/Samsung 1.11.31 (ipk y wgt YA armados y subidos). Detalle en CLAUDE.md (entrada «1.9.449 / LG 1.11.31»).
+
+Falta:
+1. **Pruebas de Android**: juntas se quedan sin memoria (OutOfMemoryError). Correrlas por grupos: `cd android && ./gradlew :app:testReleaseUnitTest --tests '*LiveSearchTest*' --tests '*HuellaTest*' --tests '*BinCacheTest*'` y aparte `--tests '*CatalogoTest*'`. Arreglar si alguna falla de verdad.
+2. **Armar la APK 1.9.449** (`npm run build:apk`; versionCode 489 ya está puesto), commit de `public/app/apk/*` y push a `main`.
+3. Revisar que la acción «Publicar» de GitHub terminó bien (la del commit 53e035e estaba corriendo) y probar la API publicada: `/v1/home?v=3` (nombres nuevos, fila `top10~…` «Top 10 de la semana en Chile»), `https://tvchile.pages.dev/top10/cl.json` (lo arma la vuelta completa de la web; si no existe aún, sale «Top 10 del momento» con Cinemeta) y `/v1/search` (relacionados con `rel: 1` al final).
+4. Avisarle al usuario (en español): aprobar la LG 1.11.31 en https://tvchile.pages.dev/lg y actualizar las apps.
