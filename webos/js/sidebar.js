@@ -23,31 +23,57 @@ var Sidebar = (function () {
     box.appendChild(el); it.el = el;
   });
 
+  // 14-12 (pedido del usuario con foto): con una familia, el perfil va ARRIBA: su imagen en un círculo y, al abrirse el
+  // menú, su nombre; OK abre «¿Quién está viendo?». Es el primero al moverse con arriba/abajo
+  var PCOLORS = ['#1E88E5', '#2E7D5B', '#8E3B8F', '#C25A1C', '#C2185B', '#00897B', '#5E35B1', '#6D4C41'];
+  var prof = { id: 'profile', label: '', el: null };
+  function list() { return prof.el && prof.el.style.display !== 'none' ? [prof].concat(ITEMS) : ITEMS; }
+  function refreshProfile() {
+    var p = window.Fam && Fam.inFamily() ? Fam.active() : null;
+    if (!prof.el) {
+      prof.el = document.createElement('div'); prof.el.className = 'sItem sProfile';
+      prof.el.innerHTML = '<div class="sPill"></div><div class="sContent"><div class="sIcon sAvatar"><span></span><img alt=""></div><div class="sLabel"></div></div>';
+      bar.appendChild(prof.el);
+    }
+    prof.el.style.display = p ? '' : 'none';
+    if (!p) return;
+    prof.label = p.name;
+    var at = -1; Fam.profiles().forEach(function (x, i) { if (at < 0 && x.id === p.id) at = i; });
+    var av = prof.el.querySelector('.sAvatar'); av.style.background = PCOLORS[Math.max(0, at) % PCOLORS.length];
+    av.querySelector('span').textContent = p.name.charAt(0).toUpperCase();
+    var img = av.querySelector('img'), u = Fam.avatarUrl(p.avatar);
+    img.style.display = u ? '' : 'none'; if (u && img.getAttribute('src') !== u) { img.onerror = function () { img.style.display = 'none'; }; img.src = u; }
+    prof.el.querySelector('.sLabel').textContent = p.name;
+    measure();
+  }
+
   // Ancho abierto según el nombre más largo (como TvSidebar: CONTENT_START + texto + PILL_AIR + BLACK_PAST + FADE)
   function measure() {
     var c = document.createElement('canvas').getContext('2d'); c.font = '700 20px Roboto, sans-serif';
-    var longest = 0; ITEMS.forEach(function (it) { longest = Math.max(longest, c.measureText(it.label).width); });
+    var longest = 0; list().forEach(function (it) { longest = Math.max(longest, c.measureText(it.label).width); });
     var pillEnd = (25 + 36 + 16) + longest + 24, openW = Math.ceil(pillEnd + 14 + 60);
     bar.style.setProperty('--openW', openW + 'px');
     bar.style.setProperty('--pillRight', (openW - pillEnd) + 'px');
     // 10-12: las TV viejas (Samsung 2017, Chromium 47) no entienden var(--…): el ancho y la píldora van también directo
     openWidth = openW;
-    ITEMS.forEach(function (it) { it.el.querySelector('.sPill').style.right = (openW - pillEnd) + 'px'; });
+    list().forEach(function (it) { it.el.querySelector('.sPill').style.right = (openW - pillEnd) + 'px'; });
   }
   var openWidth = 300;
+  refreshProfile();
   measure();
+  if (window.Fam) Fam.listen(refreshProfile);
 
-  function paint() { ITEMS.forEach(function (it, i) { it.el.classList.toggle('focus', i === focusIdx); }); }
-  function enter() { focusIdx = ITEMS.map(function (i) { return i.id; }).indexOf(active); bar.classList.add('open'); bar.style.width = openWidth + 'px'; paint(); }
+  function paint() { list().forEach(function (it, i) { it.el.classList.toggle('focus', i === focusIdx); }); }
+  function enter() { focusIdx = list().map(function (i) { return i.id; }).indexOf(active); bar.classList.add('open'); bar.style.width = openWidth + 'px'; paint(); }
   function leave() { focusIdx = -1; bar.classList.remove('open'); bar.style.width = ''; paint(); }
   function has() { return focusIdx >= 0; }
 
   // Teclas con el foco en el menú. Devuelve 'leave' si hay que volver al contenido.
   function key(k) {
     if (k === 'up') { focusIdx = Math.max(0, focusIdx - 1); paint(); return; }
-    if (k === 'down') { focusIdx = Math.min(ITEMS.length - 1, focusIdx + 1); paint(); return; } // tope abajo (1.9.224)
+    if (k === 'down') { focusIdx = Math.min(list().length - 1, focusIdx + 1); paint(); return; } // tope abajo (1.9.224)
     if (k === 'right' || k === 'back') { leave(); return 'leave'; }
-    if (k === 'ok') { var it = ITEMS[focusIdx]; leave(); onAction && onAction(it.id); return 'leave'; }
+    if (k === 'ok') { var it = list()[focusIdx]; leave(); if (it.id === 'profile') { FamUI.open('who'); return 'leave'; } onAction && onAction(it.id); return 'leave'; }
   }
 
   function setActive(id) { active = id; ITEMS.forEach(function (it) { it.el.classList.toggle('active', it.id === id); }); }

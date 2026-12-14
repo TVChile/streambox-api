@@ -1256,4 +1256,15 @@ class CapturasTest {
     @Test fun celFamilia() { famDemo(); guardar(abrir(famCel, fam("family"), seg = 2), "cel-familia") }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celUnirse() { guardar(abrir(famCel, fam("join"), seg = 3), "cel-unirse") }
+    // 14-12 (pedido del usuario con foto): el perfil arriba en el menú lateral (cerrado: el círculo; abierto: su nombre)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvMenuConPerfil() {
+        famDemo("p3")
+        val a = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), seg = 3)
+        guardar(a, "tv-menu-perfil-cerrado")
+        fun find(v: android.view.View): android.view.View? = if (v is SideBar) v else (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        val bar = find(a.window.decorView)!! as android.view.ViewGroup
+        (bar.getTag(dev.tvchile.app.R.id.sidebarActive) as android.view.View).requestFocus(); esperar(2)
+        guardar(a, "tv-menu-perfil-abierto")
+    }
 }

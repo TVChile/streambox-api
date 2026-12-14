@@ -72,8 +72,12 @@ object TvSidebar {
             layoutParams = FrameLayout.LayoutParams(a.dp(COLLAPSED), ViewGroup.LayoutParams.MATCH_PARENT)
             tag = FocusWall.TAG // abajo en el último ícono: el foco se queda (no salta a otra parte)
         }
-        data class Item(val icon: Int, val label: String, val sec: Section, val action: () -> Unit)
-        val items = listOf(
+        data class Item(val icon: Int, val label: String, val sec: Section, val profile: Family.Profile? = null, val action: () -> Unit)
+        // 14-12 (pedido del usuario con foto): con una familia, el perfil va ARRIBA en el menú: su imagen en un círculo y,
+        // al abrirse el menú, su nombre; OK abre «¿Quién está viendo?»
+        val me = if (Family.inFamily(a)) Family.active(a) else null
+        val items = listOfNotNull(
+            me?.let { p -> Item(0, p.name, Section.NONE, p) { dev.tvchile.app.family.FamilyActivity.open(a, dev.tvchile.app.family.FamilyActivity.MODE_WHO) } },
             // 1.9.49 (pedido del usuario, con imagen de referencia): Búsqueda, En vivo, Catálogo (películas y series) y
             // Configuración, con sus iconos; al entrar se abre el Catálogo (13-12) o En vivo si así se eligió en Configuración
             Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section == Section.SEARCH) onHome?.invoke() else goSection(a, Intent(a, SearchActivity::class.java), bar.hasFocus()) },
@@ -86,6 +90,7 @@ object TvSidebar {
             // 1.9.182 (pedido del usuario): Configuración es una sección propia (antes, un cuadro de diálogo)
             Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section == Section.SETTINGS) onHome?.invoke() else goSection(a, Intent(a, SettingsActivity::class.java), bar.hasFocus()) },
         ).filter { it.sec != Section.GAMES || gamesOn(a) } // 08-12 (pedido del usuario): Juegos solo con el modo prueba
+        if (me != null) bar.gravity = Gravity.TOP // el perfil arriba; las secciones siguen al centro (espacios con peso)
         // Ancho abierto según el nombre más largo, con la misma letra que los nombres (respeta «Tamaño de letra»)
         val measure = TextView(a).apply { textSize = 20f; setTypeface(typeface, Typeface.BOLD) }.paint
         val longest = items.maxOf { measure.measureText(it.label) }.toInt()
@@ -96,7 +101,7 @@ object TvSidebar {
         for (item in items) {
             val active = item.sec == section && section != Section.NONE
             val ic = ImageView(a).apply {
-                setImageResource(item.icon); setColorFilter(if (active) ACTIVE else IDLE)
+                if (item.profile != null) showProfile(a, this, item.profile) else { setImageResource(item.icon); setColorFilter(if (active) ACTIVE else IDLE) }
                 layoutParams = LinearLayout.LayoutParams(a.dp(ICON), a.dp(ICON)) // más grandes (1.9.50 y 04-12, pedidos del usuario)
             }
             val lbl = TextView(a).apply {
@@ -133,10 +138,10 @@ object TvSidebar {
             val paint = { has: Boolean ->
                 pillBg.animate().cancel(); pillBg.alpha = 1f; pillBg.scaleX = 1f
                 if (has) {
-                    ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt())
+                    if (item.profile == null) ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt())
                     pillBg.visibility = View.VISIBLE
                 } else {
-                    ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt())
+                    if (item.profile == null) ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt())
                     pillBg.visibility = View.GONE
                 }
             }
@@ -145,13 +150,24 @@ object TvSidebar {
             row.setOnClickListener { item.action() }
             row.tag = lbl
             if (active) activeRow = row
-            bar.addView(row)
+            if (item.profile != null) {
+                (row.layoutParams as LinearLayout.LayoutParams).topMargin = a.dp(28)
+                bar.addView(row)
+                bar.addView(View(a), LinearLayout.LayoutParams(1, 0, 1f)) // las secciones, al centro como siempre
+                // Otro perfil (elegido aquí o en otro lado): se cambia la imagen y el nombre sin rearmar el menú
+                val upd: () -> Unit = { Family.active(a)?.let { p -> showProfile(a, ic, p); lbl.text = p.name } }
+                row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) { Family.listen(upd) }
+                    override fun onViewDetachedFromWindow(v: View) { Family.unlisten(upd) }
+                })
+            } else bar.addView(row)
         }
+        if (me != null) bar.addView(View(a), LinearLayout.LayoutParams(1, 0, 1f).apply { bottomMargin = a.dp(28 + 58 + 16) })
         // 21-11 (el usuario: «en el menú no puedo llegar a la búsqueda desde el catálogo si bajo»): con la portada
         // fuera, las filas ocupan toda la pantalla y pasan por detrás del menú; arriba desde «Catálogo» Android elegía
         // una tarjeta escondida detrás (más cerca que «En vivo») y el foco se escapaba. Dentro del menú, arriba y abajo
         // van SIEMPRE al ícono vecino (en el primero y el último, el foco se queda)
-        val rowsInBar = (0 until bar.childCount).map { bar.getChildAt(it) }
+        val rowsInBar = (0 until bar.childCount).map { bar.getChildAt(it) }.filter { it.isFocusable } // sin los espacios
         rowsInBar.forEach { it.id = View.generateViewId() }
         rowsInBar.forEachIndexed { i, r ->
             r.nextFocusUpId = rowsInBar[maxOf(0, i - 1)].id
@@ -175,6 +191,24 @@ object TvSidebar {
         }
         arriveFromMenu(a, bar, a.intent)
         return bar
+    }
+
+    // La imagen del perfil en un círculo (la que eligió en «Administrar perfiles»); sin imagen, su inicial sobre su color
+    private val PROFILE_COLORS = intArrayOf(0xFF1E88E5.toInt(), 0xFF2E7D5B.toInt(), 0xFF8E3B8F.toInt(), 0xFFC25A1C.toInt(), 0xFFC2185B.toInt(), 0xFF00897B.toInt(), 0xFF5E35B1.toInt(), 0xFF6D4C41.toInt())
+    private fun showProfile(a: Activity, iv: ImageView, p: Family.Profile) {
+        iv.clearColorFilter()
+        val size = a.dp(ICON)
+        val at = Family.profiles(a).indexOfFirst { it.id == p.id }
+        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(bmp)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = PROFILE_COLORS[(if (at >= 0) at else 0) % PROFILE_COLORS.size] }
+        cv.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+        paint.color = 0xFFFFFFFF.toInt(); paint.textSize = size * 0.48f; paint.typeface = Typeface.DEFAULT_BOLD; paint.textAlign = android.graphics.Paint.Align.CENTER
+        cv.drawText(p.name.take(1).uppercase(), size / 2f, size / 2f - (paint.descent() + paint.ascent()) / 2f, paint)
+        val initial = android.graphics.drawable.BitmapDrawable(a.resources, bmp)
+        val url = Family.avatarUrl(a, p.avatar)
+        if (url == null || a.isDestroyed) { com.bumptech.glide.Glide.with(a).clear(iv); iv.setImageDrawable(initial); return }
+        com.bumptech.glide.Glide.with(a).load(url).circleCrop().placeholder(initial).error(initial).into(iv)
     }
 
     // 1.9.273 (optimización extrema): un bloque de varias capas de pantalla completa (fondo + degradados) que la tarjeta

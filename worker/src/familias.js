@@ -324,6 +324,11 @@ const appActions = {
     const avatar = body?.avatar == null || body.avatar === '' ? null : Number(body.avatar) || null;
     const pin = body?.pin == null ? undefined : String(body.pin);
     if (pin !== undefined && pin !== '' && !/^\d{4}$/.test(pin)) return err(400, 'El PIN son 4 números');
+    // 14-12 (el usuario: tocar «Guardar» varias veces creó varios perfiles iguales): dos perfiles de una familia no
+    // pueden llamarse igual (así un toque repetido no crea otro). 1 lectura de los perfiles de la familia
+    const same = (await c.db.prepare('SELECT id, name FROM fam_profiles WHERE family_id = ?').bind(dev.family_id).all()).results || [];
+    const norm = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    if (same.some((r) => r.id !== body?.id && norm(r.name) === norm(name))) return err(409, `Ya hay un perfil llamado «${name}»`);
     if (body?.id) {
       const p = await c.db.prepare('SELECT * FROM fam_profiles WHERE id = ? AND family_id = ?').bind(String(body.id), dev.family_id).first();
       if (!p) return err(404, 'Ese perfil ya no existe');
@@ -340,8 +345,10 @@ const appActions = {
       if (results.length >= MAX_PROFILES) return err(409, `Cada familia puede tener hasta ${MAX_PROFILES} perfiles`);
       const id = rand(12);
       const pos = results.reduce((m, r) => Math.max(m, r.pos), 0) + 1;
-      await c.db.prepare('INSERT INTO fam_profiles (id, family_id, name, avatar, pin_hash, pos, house, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)')
-        .bind(id, dev.family_id, name, avatar, pin ? await pinHash(id, pin) : null, pos, Date.now()).run();
+      // Atómico: si dos toques llegan a la vez, el 2.º no inserta (D1 hace las escrituras de a una)
+      const r = await c.db.prepare('INSERT INTO fam_profiles (id, family_id, name, avatar, pin_hash, pos, house, created_at) SELECT ?, ?, ?, ?, ?, ?, 0, ? WHERE NOT EXISTS (SELECT 1 FROM fam_profiles WHERE family_id = ? AND lower(name) = lower(?))')
+        .bind(id, dev.family_id, name, avatar, pin ? await pinHash(id, pin) : null, pos, Date.now(), dev.family_id, name).run();
+      if (!r.meta?.changes) return err(409, `Ya hay un perfil llamado «${name}»`);
     }
     await bumpFamily(c, dev.family_id);
     return ok(await snapshot(c, dev));

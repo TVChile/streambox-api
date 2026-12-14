@@ -196,8 +196,16 @@ open class FamilyActivity : FragmentActivity() {
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     // Llama a la API y muestra el error en palabras simples
-    private fun run(block: suspend () -> Unit) = lifecycleScope.launch {
-        try { block() } catch (e: Family.FamError) { toast(e.message ?: "No se pudo") } catch (e: Exception) { toast("No se pudo. Revisa tu internet.") }
+    // 14-12 (el usuario: tocar «Guardar» varias veces creó varios perfiles iguales): mientras una acción va a la API, los
+    // toques repetidos no hacen nada (guardar, crear familia, aprobar, unirse…)
+    private var busy = false
+    private fun run(block: suspend () -> Unit): Job {
+        if (busy) return Job().apply { complete() }
+        busy = true
+        return lifecycleScope.launch {
+            try { block() } catch (e: Family.FamError) { toast(e.message ?: "No se pudo") } catch (e: Exception) { toast("No se pudo. Revisa tu internet.") }
+            finally { busy = false }
+        }
     }
 
     // ---------- Imagen del perfil ----------

@@ -100,7 +100,15 @@ var FamUI = (function () {
     return r;
   }
   function page(title) { var p = el('div', 'famPage'); if (title) p.appendChild(el('div', 'famTitle', title)); return p; }
-  function run(p) { return p.catch(function (e) { toast(e && e.message || 'No se pudo'); throw e; }); }
+  function run(p) { return p.catch(function (e) { if (!(e && e.silent)) toast(e && e.message || 'No se pudo'); throw e; }); }
+  // 14-12 (el usuario: tocar «Guardar» varias veces creó varios perfiles iguales): mientras una acción va a la API, los
+  // toques repetidos no hacen nada (guardar, crear familia, aprobar, unirse, PIN…)
+  var busy = false;
+  function act(action, body) {
+    if (busy) return Promise.reject({ silent: true });
+    busy = true;
+    return Fam.call(action, body).then(function (r) { busy = false; return r; }, function (e) { busy = false; throw e; });
+  }
   function hour(ms) { var d = new Date(ms); return (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); }
 
   // ---------- ¿Quién está viendo? ----------
@@ -173,7 +181,7 @@ var FamUI = (function () {
       if (entry.length < 4) return;
       var pin = entry; entry = '';
       if (verify) { stack.pop(); verify(pin); return; }
-      run(Fam.call('pin', { profile: pr.id, pin: pin })).then(function (o) { Fam.select(pr.id, o.ticket || ''); Fam.markUnlocked(pr.id); done(); }, function () { boxes.paint(''); });
+      run(act('pin', { profile: pr.id, pin: pin })).then(function (o) { Fam.select(pr.id, o.ticket || ''); Fam.markUnlocked(pr.id); done(); }, function () { boxes.paint(''); });
     }
     p.appendChild(keypad(input));
     var links = el('div', 'famLinks');
@@ -215,7 +223,7 @@ var FamUI = (function () {
     if (pr && !house) {
       var del = button('Borrar perfil', false, function () {
         withPin(pr, st, function (cur) {
-          run(Fam.call('profileDelete', { id: pr.id, cur: cur })).then(function () { stack = []; showWho(false); }, function () {});
+          run(act('profileDelete', { id: pr.id, cur: cur })).then(function () { stack = []; showWho(false); }, function () {});
         });
       });
       del.classList.add('upper'); btns.appendChild(del);
@@ -235,7 +243,7 @@ var FamUI = (function () {
       if (pr) body.id = pr.id;
       if (curPin != null) body.cur = curPin;
       if (st.newPin != null) body.pin = st.newPin;
-      run(Fam.call('profileSave', body)).then(function () { stack = []; showWho(!!pr); }, function (e) { if (e && e.code === 403) st.cur = null; });
+      run(act('profileSave', body)).then(function () { stack = []; showWho(!!pr); }, function (e) { if (e && e.code === 403) st.cur = null; });
     });
   }
   function showNewPin(pr, st, first) {
@@ -305,7 +313,7 @@ var FamUI = (function () {
       var s = Fam.snapshot() || {};
       (s.guests || []).forEach(function (g) {
         if (!g.family) return;
-        p.appendChild(row('Terminar la visita de ' + g.family.name, 'Hasta las ' + hour(g.until) + '.', 'Terminar', function () { run(Fam.call('visitEnd', { family: g.family.id })).then(screen, function () {}); }));
+        p.appendChild(row('Terminar la visita de ' + g.family.name, 'Hasta las ' + hour(g.until) + '.', 'Terminar', function () { run(act('visitEnd', { family: g.family.id })).then(screen, function () {}); }));
       });
       p.appendChild(row('Salir de la familia', 'Este equipo vuelve a funcionar sin perfiles. Para volver, alguien de la familia lo tiene que aprobar otra vez.', '', function () {
         go(function () { confirmLeave(fam); });
@@ -318,7 +326,7 @@ var FamUI = (function () {
     p.appendChild(el('div', 'famSub', 'Esta TV deja de ver los perfiles de la familia.'));
     var btns = el('div', 'famBtns');
     btns.appendChild(button('Cancelar', true, back));
-    btns.appendChild(button('Salir', false, function () { run(Fam.leave()).then(function () { stack = []; showHub(); }, function () {}); }));
+    btns.appendChild(button('Salir', false, function () { run(busy ? Promise.reject({ silent: true }) : Fam.leave()).then(function () { stack = []; showHub(); }, function () {}); }));
     p.appendChild(btns);
     set(function () { confirmLeave(fam); }, p);
   }
@@ -329,7 +337,7 @@ var FamUI = (function () {
     var wrap = ff(el('div', 'famInputWrap first'), function () { input.focus(); }); wrap.appendChild(input); p.appendChild(wrap);
     var b = button('Crear', false, function () {
       var n = input.value.trim(); if (!n) { toast('Escribe un nombre para la familia'); return; }
-      run(Fam.call('create', { name: n })).then(function () {
+      run(act('create', { name: n })).then(function () {
         var c = Fam.profiles().filter(function (x) { return x.house; })[0]; if (c) Fam.select(c.id);
         stack = []; showWho(false);
       }, function () {});
@@ -398,7 +406,7 @@ var FamUI = (function () {
       boxes.paint(entry);
       if (entry.length < 6) return;
       var c = entry; entry = ''; boxes.paint('');
-      if (invite) run(Fam.call('join', { code: c })).then(function () {
+      if (invite) run(act('join', { code: c })).then(function () {
         var h = Fam.profiles().filter(function (x) { return x.house && !x.guest; })[0]; if (h) Fam.select(h.id);
         toast('Listo: esta TV ya está en «' + (Fam.familyName() || 'tu familia') + '»'); stack = []; showWho(false);
       }, function () {});
@@ -409,13 +417,13 @@ var FamUI = (function () {
     set(screen, p, input);
   }
   function approve(code) {
-    run(Fam.call('peek', { code: code })).then(function (pk) {
+    run(act('peek', { code: code })).then(function (pk) {
       var dv = pk.device || {}, name = [dv.name, dv.city].filter(Boolean).join(' · ') || 'el equipo', fam = Fam.familyName() || 'tu familia';
       var p = page(pk.kind === 'visit' ? '¿Ver con tu familia en ' + name + '?' : '¿Agregar ' + name + ' a «' + fam + '»?'); p.classList.add('famCenter');
       p.appendChild(el('div', 'famSub', pk.kind === 'visit' ? 'Los perfiles de «' + fam + '» aparecen en esa TV por el tiempo que elijas.' : 'Ese equipo verá los perfiles de tu familia.'));
       var btns = el('div', 'famBtns');
       function ok(hours) {
-        run(Fam.call('approve', hours ? { code: code, hours: hours } : { code: code })).then(function () { toast(pk.kind === 'visit' ? 'Listo: tu familia está de visita en ' + name : 'Listo: ' + name + ' ya está en tu familia'); stack = []; showHub(); }, function () {});
+        run(act('approve', hours ? { code: code, hours: hours } : { code: code })).then(function () { toast(pk.kind === 'visit' ? 'Listo: tu familia está de visita en ' + name : 'Listo: ' + name + ' ya está en tu familia'); stack = []; showHub(); }, function () {});
       }
       if (pk.kind === 'visit') [['4 horas', 4], ['1 día', 24], ['3 días', 72]].forEach(function (h, i) { btns.appendChild(button(h[0], i === 1, function () { ok(h[1]); })); });
       else btns.appendChild(button('Aprobar', true, function () { ok(null); }));

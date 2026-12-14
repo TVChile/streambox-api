@@ -185,6 +185,13 @@ img { border: 0; }
 .sItem .sIcon { color: #E0E3E8; }
 .sItem.active .sIcon, .sItem.active .sLabel { color: #3AA9F2; }
 .sItem.focus .sIcon, .sItem.focus .sLabel { color: #000; }
+/* 14-12: el perfil arriba en el menú (círculo con su imagen; al abrirse, su nombre) */
+.sProfile { position: absolute; left: 0; right: 0; top: 28px; }
+.sAvatar { position: relative; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.sAvatar span { color: #fff; font-size: 17px; font-weight: 700; }
+.sAvatar img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+.sItem.sProfile .sLabel, .sItem.sProfile.focus .sLabel { color: #DADDE2; }
+.sItem.sProfile.focus .sLabel { color: #000; }
 
 /* ---------- Reloj (LiveClock.kt): estilo, tamaño (--k) y transparencia (--clkA) de Configuración → Reloj ---------- */
 #liveClock { position: absolute; top: 6px; right: 10px; font-size: 28px; line-height: 1.15; white-space: nowrap; color: #fff;
