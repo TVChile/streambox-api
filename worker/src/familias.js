@@ -432,7 +432,7 @@ export function mergeEvents(s, events, now = Date.now()) {
       if (q.length >= 2) { s.q = [{ q, at }, ...s.q.filter((x) => x.q !== q)].slice(0, MAX_Q); }
       continue;
     }
-    const k = String(e?.k || '');
+    const k = String(e?.k || (e?.t === 'cword' ? 'movie:x' : ''));
     if (!KEY_RE.test(k)) continue;
     if (e.t === 'prog') {
       // Progreso al salir del reproductor (o al terminar). `cw`: la entrada de Continuar viendo tal como la guarda la
@@ -471,6 +471,9 @@ export function mergeEvents(s, events, now = Date.now()) {
       // Orden o anclado de Continuar viendo (entrada entera de la app)
       const prev = s.cw.find((x) => x.k === k);
       if (prev && prev.at <= at && e.cw) { prev.e = opaque(e.cw) || prev.e; prev.at = at; }
+    } else if (e.t === 'cword') {
+      // Orden de Continuar viendo tal como lo deja la app (movido o anclado a mano): la lista de claves en orden
+      if (at >= (s.cwOrdAt || 0) && Array.isArray(e.keys)) { s.cwOrd = e.keys.map(String).filter((x) => KEY_RE.test(x)).slice(0, MAX_CW); s.cwOrdAt = at; }
     } else if (e.t === 'list') {
       const prev = s.list.find((x) => x.k === k);
       if (e.on) {
@@ -503,7 +506,15 @@ export function mergeEvents(s, events, now = Date.now()) {
   return touched;
 }
 
-const publicState = (pid, ver, s) => ({ profile: pid, ver, cw: s.cw.map((x) => ({ k: x.k, at: x.at, e: x.e })), list: s.list.map((x) => ({ k: x.k, at: x.at, e: x.e })), cwDel: s.cwDel, listDel: s.listDel });
+// Continuar viendo en el orden de la app (cwOrd); lo que no está en ese orden (visto en otro equipo después) va primero
+function orderedCw(s) {
+  const pos = new Map((s.cwOrd || []).map((k, i) => [k, i]));
+  return s.cw.slice().sort((a, b) => {
+    const pa = pos.has(a.k) && a.at <= (s.cwOrdAt || 0) ? pos.get(a.k) : -1, pb = pos.has(b.k) && b.at <= (s.cwOrdAt || 0) ? pos.get(b.k) : -1;
+    return pa !== pb ? pa - pb : b.at - a.at;
+  });
+}
+const publicState = (pid, ver, s) => ({ profile: pid, ver, cw: orderedCw(s).map((x) => ({ k: x.k, at: x.at, e: x.e })), list: s.list.map((x) => ({ k: x.k, at: x.at, e: x.e })), cwDel: s.cwDel, listDel: s.listDel });
 
 // GET /v1/fam/state?p=<perfil>&t=<pase del PIN>: lo del perfil para la app (con huella: 304 si no cambió)
 export async function famStateGet(c, req, q) {
