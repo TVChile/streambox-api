@@ -9,7 +9,9 @@
 // - Pósters: la copia liviana de Pages (home/p/list.json, revisada cada 6 h) o la de TMDB que manda la API.
 var Cat = (function () {
   var HOME_FRESH_MS = 5 * 60000, DETAIL_FRESH_MS = 30 * 60000, DETAIL_KEEP = 40;
-  var homeMem = null, homeAt = 0, homeEtag = localStorage.getItem('home_etag') || null;
+  var homeMem = null, homeAt = 0, homeEtag = localStorage.getItem('home_etag' + Fam.suffix()) || null;
+  var homePersonal = false; // 14-12: el inicio del perfil (la API ya trae sus «Porque viste…»)
+  var PERSONAL_ROW = /^(parati|porque|porquelista|saga|masde|volver)~/;
   var details = {}; // 'movie:tt…' → { d, at }
   var mineIds = {};
 
@@ -82,7 +84,7 @@ var Cat = (function () {
     rows.forEach(function (r) {
       var known = ROW_NAMES[r.id];
       if (r.id.indexOf('mifuente~') === 0) { if (!featured) { if (mineAt < 0) { mineAt = out.length; out.push(r); } mine = mine.concat(r.items); } }
-      else if (/^(destacados|top10|nuevos|tema)~/.test(r.id)) out.push(r);
+      else if (/^(destacados|top10|nuevos|tema)~/.test(r.id) || PERSONAL_ROW.test(r.id)) out.push(r);
       else if (known) out.push({ title: known, id: r.id, type: r.type, items: r.items });
       else if (r.id.indexOf('cinemeta~') !== 0 && r.id.indexOf('videoapi~') !== 0 && PLATFORM.test(r.title)) {
         if (r.type === 'movie') { if (moviesAt < 0) { moviesAt = out.length; out.push(r); } movies = movies.concat(r.items); }
@@ -99,7 +101,7 @@ var Cat = (function () {
   }
   function homeCached() {
     if (homeMem) return homeMem;
-    try { var t = localStorage.getItem('home_cache'); if (t) homeMem = arrange(parseHomeRaw(t)); } catch (e) {}
+    try { var t = localStorage.getItem('home_cache' + Fam.suffix()); if (t) { var raw = parseHomeRaw(t); homePersonal = raw.some(function (r) { return PERSONAL_ROW.test(r.id); }); homeMem = arrange(raw); } } catch (e) {}
     return homeMem;
   }
   function homeFresh() { return homeMem && Date.now() - homeAt < HOME_FRESH_MS; }
@@ -108,17 +110,22 @@ var Cat = (function () {
     return Api.ready.then(function () {
       return new Promise(function (ok, fail) {
         var x = new XMLHttpRequest();
-        x.open('GET', Api.url('/v1/home?limit=30&v=2'), true);
+        // 14-12: con perfil, el inicio de esa persona (la API lo reconoce por el equipo: X-Dev)
+        var pid = Fam.activeId(), sfx = Fam.suffix();
+        x.open('GET', Api.url('/v1/home?limit=30&v=2' + (pid ? '&p=' + pid + '&t=' + encodeURIComponent(Fam.ticket(pid)) : '')), true);
+        if (pid) x.setRequestHeader('X-Dev', Fam.dev());
         x.timeout = 15000;
         if (homeEtag && homeMem) x.setRequestHeader('If-None-Match', homeEtag);
         x.onload = function () {
           if (x.status === 304 && homeMem) { homeAt = Date.now(); ok(homeMem); return; }
           if (x.status < 200 || x.status >= 300) { fail(new Error('HTTP ' + x.status)); return; }
           try {
-            var rows = arrange(parseHomeRaw(x.responseText));
+            var raw = parseHomeRaw(x.responseText), rows = arrange(raw);
+            if (Fam.suffix() !== sfx) { ok(rows); return; } // cambió el perfil mientras se pedía
+            homePersonal = raw.some(function (r) { return PERSONAL_ROW.test(r.id); });
             homeMem = rows; homeAt = Date.now();
             homeEtag = x.getResponseHeader('ETag');
-            try { localStorage.setItem('home_cache', x.responseText); if (homeEtag) localStorage.setItem('home_etag', homeEtag); } catch (e) {}
+            try { localStorage.setItem('home_cache' + sfx, x.responseText); if (homeEtag) localStorage.setItem('home_etag' + sfx, homeEtag); } catch (e) {}
             ok(rows);
           } catch (e) { fail(e); }
         };
@@ -256,7 +263,7 @@ var Cat = (function () {
   }
 
   // ---------- Continuar viendo / Mi lista / Porque viste (en el equipo, 0 peticiones) ----------
-  function cwLoad() { try { return JSON.parse(localStorage.getItem('continueWatching') || '[]'); } catch (e) { return []; } }
+  function cwLoad() { try { return JSON.parse(localStorage.getItem(Fam.k('continueWatching')) || '[]'); } catch (e) { return []; } }
   function cwOf(id) { return cwLoad().filter(function (o) { return o.id === id; })[0] || null; }
   function cwCards() {
     return cwLoad().map(function (o) {
@@ -276,15 +283,18 @@ var Cat = (function () {
   }
   // Tras un cambio a mano (mover, quitar, anclar), lo anclado queda anclado donde está ahora
   function cwKeepPins(list) { list.forEach(function (o, i) { if (o.pin) o.pinAt = i; }); return list; }
-  function myList() { try { return JSON.parse(localStorage.getItem('mylist') || '[]'); } catch (e) { return []; } }
+  function myList() { try { return JSON.parse(localStorage.getItem(Fam.k('mylist')) || '[]'); } catch (e) { return []; } }
   function inMyList(id) { return myList().some(function (i) { return i.id === id; }); }
   function toggleMyList(it) {
     var now = myList(), has = now.some(function (i) { return i.id === it.id; });
     var next = has ? now.filter(function (i) { return i.id !== it.id; }) : [{ id: it.id, type: it.type, title: it.title, year: it.year || 0, poster: it.poster || '' }].concat(now);
-    try { localStorage.setItem('mylist', JSON.stringify(next.slice(0, 200))); } catch (e) {}
+    try { localStorage.setItem(Fam.k('mylist'), JSON.stringify(next.slice(0, 200))); } catch (e) {}
+    var kk = Fam.keyOf(it.type, it.id); // 14-12: va al perfil (y cuenta para el algoritmo)
+    if (kk) Fam.event({ t: 'list', k: kk, on: !has, item: { id: it.id, type: it.type, title: it.title, year: it.year || 0, poster: it.poster || '' } });
     return !has;
   }
   function because() {
+    if (homePersonal) return null; // 14-12: el inicio del perfil ya trae sus «Porque viste…»
     var seen = cwLoad().slice(0, 4).map(function (o) { return [o.type || 'movie', o.id]; }).concat(myList().slice(0, 2).map(function (i) { return [i.type, i.id]; }));
     for (var i = 0; i < seen.length; i++) {
       if (!seen[i][1]) continue;
@@ -380,6 +390,7 @@ var Cat = (function () {
     isImdb: isImdb, backdropOf: backdropOf, logoOf: logoOf, sized: sized, posterOf: posterOf, norm: norm, kind: kind, runtime: runtime,
     remaining: remaining, esc: esc, imdbHtml: imdbHtml, items: items, homeCached: homeCached, homeFresh: homeFresh, home: home, isMine: isMine,
     detailsCached: detailsCached, getDetail: getDetail, editsCheck: editsCheck, fetchDetail: fetchDetail, refreshPending: refreshPending, prefetch: prefetch, backOf: backOf, card: card,
+    profileChanged: function () { homeMem = null; homeAt = 0; homeEtag = localStorage.getItem('home_etag' + Fam.suffix()) || null; homePersonal = false; },
     cwLoad: cwLoad, cwOf: cwOf, cwCards: cwCards, cwPlace: cwPlace, cwKeepPins: cwKeepPins, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
     metaHtml: metaHtml, tagsText: tagsText, badgesHtml: badgesHtml, factsHtml: factsHtml, ageText: ageText, date: date,
     cutSentence: cutSentence, shorten: shorten, visibleEnd: visibleEnd, getJson: getJson

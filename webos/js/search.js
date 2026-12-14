@@ -72,11 +72,12 @@ var Search = (function () {
   function backspace() { if (q) setQ(q.slice(0, -1)); }
 
   // ---------- lista de abajo (recientes o para completar) ----------
-  function recent() { try { return JSON.parse(localStorage.getItem('search_recent') || '[]'); } catch (e) { return []; } }
+  function recent() { try { return JSON.parse(localStorage.getItem(Fam.k('search_recent')) || '[]'); } catch (e) { return []; } }
   function remember(t) {
     t = String(t || '').trim().replace(/\s+/g, ' '); if (t.length < 2) return;
     var kk = Cat.norm(t), list = [t].concat(recent().filter(function (x) { return Cat.norm(x) !== kk; }));
-    try { localStorage.setItem('search_recent', JSON.stringify(list.slice(0, 8))); } catch (e) {}
+    try { localStorage.setItem(Fam.k('search_recent'), JSON.stringify(list.slice(0, 8))); } catch (e) {}
+    Fam.event({ t: 'q', q: t }); // 14-12: lo buscado cuenta para el algoritmo del perfil
   }
   function fillList(title, rows, onPick, extra, icon) {
     var box = $('sList'); box.innerHTML = ''; listRows = [];
@@ -95,7 +96,7 @@ var Search = (function () {
   }
   function showRecent() {
     fillList('Búsquedas recientes', recent(), pick, ['Borrar búsquedas recientes', function () {
-      zone = 'keys'; try { localStorage.removeItem('search_recent'); } catch (e) {} showRecent(); paint();
+      zone = 'keys'; try { localStorage.removeItem(Fam.k('search_recent')); } catch (e) {} showRecent(); paint();
     }], 'history');
   }
   function matches(name, qq) {

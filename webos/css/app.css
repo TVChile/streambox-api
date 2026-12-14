@@ -645,3 +645,90 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .updBtns { display: flex; flex-direction: column; align-items: stretch; }
 .updBtn { height: 64px; line-height: 64px; border-radius: 32px; background: #22262C; font-size: 24px; font-weight: bold; margin-top: 12px; }
 .updBtn.focus { background: #fff; color: #000; }
+
+/* ---------- 14-12: familias y perfiles (famui.js; Android: FamilyActivity), como la demo aprobada ---------- */
+/* Sin «gap» ni variables de CSS: las TV viejas (Chromium 47 de Samsung) no los entienden */
+#fam { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: #000; z-index: 900; color: #fff; overflow-y: auto; font-family: Roboto, sans-serif; }
+#fam.hidden { display: none; }
+#toast { z-index: 1000; }
+.famPage { min-height: 100%; box-sizing: border-box; padding: 44px 48px 32px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.famTitle { font-size: 40px; font-weight: 700; text-align: center; margin-bottom: 28px; }
+.famTitle.left { text-align: left; margin-bottom: 0; }
+.famWho .famTitle { font-size: 44px; font-weight: 400; margin-bottom: 52px; }
+.famSub { font-size: 19px; color: #A8A8AE; text-align: center; margin-top: 14px; max-width: 760px; line-height: 1.35; }
+.famSub.left { text-align: left; }
+.famBig { font-size: 36px; text-align: center; margin-top: 12px; }
+.famTiles { display: flex; align-items: flex-start; justify-content: center; }
+.famTile { width: 141px; margin: 0 10px; display: flex; flex-direction: column; align-items: center; outline: none; }
+.famTileBox { position: relative; width: 141px; height: 141px; border-radius: 6px; transition: transform .12s; }
+.famTile.focus .famTileBox { transform: scale(1.08); box-shadow: 0 0 0 4px #fff; }
+.famName { margin-top: 13px; font-size: 21px; color: #A8A8AE; white-space: nowrap; display: flex; align-items: center; }
+.famTile.focus .famName { color: #fff; font-weight: 700; }
+.famLock { display: inline-block; width: 16px; height: 18px; margin-left: 6px; background: no-repeat center/contain url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%23A8A8AE" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>'); }
+.famGuest { font-size: 15px; color: #A8A8AE; margin-top: 2px; }
+.famAv { position: relative; border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.famAv img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+.famIni { color: #fff; font-weight: 700; }
+.famPencil, .famPencilSmall { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 6px; background: rgba(0,0,0,.8) no-repeat center/34% url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>'); }
+.famPencilSmall { left: 10px; top: auto; bottom: 10px; width: 42px; height: 42px; border-radius: 50%; border: 2px solid #fff; background-color: #000; background-size: 55%; }
+.famAdd .famTileBox { display: flex; align-items: center; justify-content: center; }
+.famPlus { width: 88px; height: 88px; border-radius: 50%; background: #22262C; color: #C2C6D0; font-size: 46px; display: flex; align-items: center; justify-content: center; }
+.famAdd.focus .famPlus { background: #fff; color: #000; }
+.famAdd.focus .famTileBox { transform: none; box-shadow: none; }
+.famBtn { margin-top: 56px; padding: 13px 32px; border-radius: 14px; border: 1px solid #3A3F47; color: #C2C6D0; font-size: 19px; text-align: center; }
+.famBtn.upper { text-transform: uppercase; letter-spacing: 2px; border-radius: 0; border-color: #C2C6D0; }
+.famBtn.pri { background: #E6E6EA; color: #000; font-weight: 700; border-color: #E6E6EA; }
+.famBtn.focus { background: #fff; color: #000; font-weight: 700; border-color: #fff; }
+.famBtns { display: flex; justify-content: center; margin-top: 30px; }
+.famBtns .famBtn { margin: 0 9px; }
+.famDigits { display: flex; justify-content: center; margin-top: 34px; }
+.famDigit { width: 79px; height: 79px; margin: 0 9px; box-sizing: border-box; border: 2px solid #A8A8AE; display: flex; align-items: center; justify-content: center; font-size: 36px; }
+.famDigits.six .famDigit { width: 66px; height: 66px; margin: 0 5px; }
+.famDigits.six .famDigit:nth-child(4) { margin-left: 22px; }
+.famDigit.cur { border: 3px solid #fff; }
+.famPad { display: flex; justify-content: center; margin-top: 40px; }
+.famKey { width: 60px; height: 60px; margin: 0 5px; border-radius: 8px; background: #22262C; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; }
+.famKey.focus { background: #fff; color: #000; }
+.famLinks { display: flex; justify-content: center; margin-top: 38px; }
+.famLink { font-size: 19px; color: #C2C6D0; padding: 9px 17px; border-radius: 10px; margin: 0 6px; }
+.famLink.focus { background: #fff; color: #000; }
+.famCenter { text-align: center; }
+.famHub { justify-content: flex-start; }
+.famHub > * { width: 760px; box-sizing: border-box; }
+.famHub > .famTitle { width: auto; }
+.famCard { background: #15181C; border-radius: 16px; padding: 20px 24px; margin-bottom: 12px; }
+.famCardT { font-size: 21px; font-weight: 700; }
+.famCardB { font-size: 17px; color: #C2C6D0; margin-top: 8px; line-height: 1.3; }
+.famRow { display: flex; align-items: center; background: #15181C; border-radius: 14px; padding: 14px 22px; min-height: 34px; margin-bottom: 12px; }
+.famRowT { flex: 1; }
+.famRowL { font-size: 19px; }
+.famRowH { font-size: 15px; color: #C2C6D0; margin-top: 3px; }
+.famRowV { font-size: 19px; color: #C2C6D0; margin-left: 14px; }
+.famRow.danger .famRowL { color: #FF8A80; }
+.famRow.focus { background: #fff; color: #000; }
+.famRow.focus .famRowL, .famRow.focus .famRowV { color: #000; }
+.famRow.focus .famRowH { color: #333; }
+.famHub .famBtn { margin: 0 0 12px; border-radius: 14px; }
+.famEdit { display: flex; align-items: flex-start; margin-top: 8px; }
+.famEditAv { position: relative; margin-right: 45px; border-radius: 6px; }
+.famEditAv.focus { box-shadow: 0 0 0 4px #fff; }
+.famForm { width: 490px; text-align: left; }
+.famLabel { font-size: 17px; color: #C2C6D0; margin-bottom: 8px; }
+.famInputWrap { border: 2px solid #A8A8AE; background: #22262C; margin-bottom: 15px; }
+.famInputWrap.focus { border: 3px solid #fff; }
+.famInput { width: 100%; box-sizing: border-box; height: 56px; padding: 0 17px; background: transparent; border: 0; color: #fff; font: 600 22px Roboto, sans-serif; outline: none; }
+.famQrPage { min-height: 100%; box-sizing: border-box; display: flex; align-items: center; padding: 40px 85px; }
+.famQrBox { background: #fff; border-radius: 20px; padding: 20px; margin-right: 60px; display: flex; flex-direction: column; align-items: center; }
+.famQr { width: 300px; height: 300px; }
+.famQr svg { width: 100%; height: 100%; display: block; }
+.famCode { color: #000; font-size: 32px; font-weight: 700; letter-spacing: 4px; margin-top: 8px; }
+.famQrInfo { flex: 1; }
+.famSteps { font-size: 21px; color: #E6E6EA; line-height: 1.5; margin-top: 18px; }
+.famStatus { font-size: 17px; color: #A8A8AE; margin-top: 16px; }
+.famSep { height: 1px; background: #262626; margin: 22px 0 18px; }
+.famQrInfo .famBtn { display: inline-block; margin-top: 14px; }
+.famAvatars { justify-content: flex-start; align-items: flex-start; padding-left: 68px; }
+.famGroup { font-size: 21px; font-weight: 700; margin: 26px 0 12px; }
+.famGrid { display: flex; flex-wrap: wrap; }
+.famPick { margin: 0 15px 15px 0; border-radius: 6px; transition: transform .12s; }
+.famPick.focus { transform: scale(1.08); box-shadow: 0 0 0 4px #fff; }

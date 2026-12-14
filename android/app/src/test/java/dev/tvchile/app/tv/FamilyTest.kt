@@ -153,4 +153,21 @@ class FamilyTest {
         Family.markUnlocked("p2")
         assertFalse(Family.needsPin(ctx))
     }
+
+    // Al abrir la app con un perfil con PIN, se pide el PIN antes de seguir (en la TV, la pantalla de TV)
+    @Test fun alAbrirPideElPin() = runBlocking {
+        server()
+        Family.hello(ctx, force = true)
+        Family.select(ctx, "p2", "pase")
+        Family.resetForTests() // se cerró la app
+        dev.tvchile.app.family.FamilyActivity.gateOpen = false
+        SinRed.aplicar()
+        ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putString("startAt", "catalog").commit()
+        val a = org.robolectric.Robolectric.buildActivity(TvActivity::class.java).setup().get()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        val next = org.robolectric.Shadows.shadowOf(a).nextStartedActivity
+        assertEquals(dev.tvchile.app.family.FamilyTvActivity::class.java.name, next?.component?.className)
+        assertEquals("pin", next?.getStringExtra("mode"))
+        dev.tvchile.app.family.FamilyActivity.gateOpen = false
+    }
 }

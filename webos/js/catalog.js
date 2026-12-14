@@ -329,8 +329,8 @@ var Catalog = (function () {
   }
   function cwShort() { var h = cwHold; cwHold = null; if (h && !h.held) { clearTimeout(h.timer); openDetail(h.c); } }
   document.addEventListener('keyup', function (e) { if (cwHold && keyName(e) === 'ok') cwShort(); });
-  function cwList() { try { return JSON.parse(localStorage.getItem('continueWatching') || '[]'); } catch (x) { return []; } }
-  function cwSave(l) { try { localStorage.setItem('continueWatching', JSON.stringify(Cat.cwKeepPins(l))); } catch (x) {} }
+  function cwList() { return Cat.cwLoad(); }
+  function cwSave(l) { var before = cwList(), after = Cat.cwKeepPins(l); try { localStorage.setItem(Fam.k('continueWatching'), JSON.stringify(after)); } catch (x) {} Fam.cwChanged(before, after, null); }
   function cwIdx(id) { var l = cwList(), i = -1; l.forEach(function (o, j) { if (o.id === id) i = j; }); return [i, l.length, l[i]]; }
   function cwMove(id, to) {
     var x = cwList(), j = -1; x.forEach(function (o, n) { if (o.id === id) j = n; }); if (j < 0) return;
@@ -478,6 +478,14 @@ var Catalog = (function () {
     // Novedades del día (como mucho 1 vez por hora): al llegar se repinta
     LiveSearch.novedades.refresh().then(function (rows) { if (rows && home) { if (App.section() === 'catalog') render(); else built = false; } });
   }
+
+  // 14-12 (familias): otro perfil → otro inicio; lo del mismo perfil que llegó de otro equipo → se redibuja
+  var famPid = Fam.activeId();
+  Fam.listen(function () {
+    var p = Fam.activeId();
+    if (p !== famPid) { famPid = p; home = null; built = false; load(); }
+    if (App.section() === 'catalog') render(); else built = false;
+  });
 
   // ---------- sección ----------
   App.register('catalog', {

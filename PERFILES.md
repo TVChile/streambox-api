@@ -14,8 +14,8 @@ Demo de las pantallas (aprobada por el usuario): https://claude.ai/artifact/QXCB
 | API: familias, equipos, códigos, perfiles, PIN, visitas, estado de cada perfil, imágenes, panel | **Hecha** (14-12) — `worker/src/familias.js`, migración `0034` |
 | API: algoritmo de recomendaciones e inicio por perfil | **Hecho** (14-12) — `worker/src/recomienda.js` |
 | Panel web del administrador (`/familias`) | **Hecho** (14-12) — `public/app/familias/`, y `public/app/f/` (lo que ve quien escanea un QR con la cámara normal) |
-| App Android (TV y celular) | Pendiente |
-| App LG / Samsung (`webos/`, `tizen/`) | Pendiente (REGLA 7) |
+| App Android (TV y celular) | **Hecha** (14-12, 1.9.443) — `tv/Family.kt` (lógica) y `family/FamilyActivity.kt` (pantallas) |
+| App LG / Samsung (`webos/`, `tizen/`) | **Hecha** (14-12, LG 1.11.25) — `webos/js/fam.js` (lógica) y `webos/js/famui.js` (pantallas) |
 
 ## Lo que se decidió con el usuario
 
@@ -179,14 +179,39 @@ Bad», «Sigue la saga» (Dune: Parte dos), la fila de ciencia ficción subida y
 
 Con 4 familias (~20 perfiles, ~15 equipos): unas cientos de peticiones y escrituras al día, lejos de los límites.
 
+## Las apps (14-12)
+
+**Android** (`tv/Family.kt`, `family/FamilyActivity.kt` + `FamilyTvActivity`):
+- Identidad del equipo en prefs `fam` (`devId`, `devKey`), lo último de la familia (`snap`), perfil activo (`pid`), pase del
+  PIN (`t:<perfil>`), cola de cambios por perfil (`q:<perfil>`), huella del estado (`etag:<perfil>`), números en pantalla
+  (`keypad`). `hello` al abrir (`TvActivity`/`MainActivity`, como mucho 1 cada 10 min).
+- «Continuar viendo» (`tv`/`continue@<perfil>`), «Mi lista» (`mylist`/`items@<perfil>`) y búsquedas recientes
+  (`search`/`recent@<perfil>`) se guardan por perfil; sin perfil, las de siempre. Al entrar a una familia, lo que tenía el
+  equipo pasa al primer perfil elegido (una vez, `adopted`). Cada cambio es un evento (`prog`, `cword`, `cwset`, `cwdel`,
+  `list`, `q`) que se manda junto a los 2 s; sin internet queda en la cola y se reintenta (30 s → 15 min).
+- Inicio por perfil (`Api.home`: `&p=&t=` + `X-Dev`, guardado aparte `home_cache_<perfil>.bin`); las filas del perfil
+  (`parati~`, `porque~`, `porquelista~`, `saga~`, `masde~`, `volver~`) pasan tal cual en `Api.arrange`; con inicio del perfil
+  la app no arma su «Porque viste» (`Because`).
+- Pantallas: Configuración → «Familia y perfiles» (TV) / sección «Familia y perfiles» (celular). El PIN se pide al abrir la
+  app (`App.onActivityResumed` → `FamilyActivity.gateIfNeeded`; Atrás sale de la app). Celular: escanear QR con el lector
+  de los servicios de Google (sin permiso de cámara), una imagen de QR (ZXing) o escribir el código; un QR de la app abierto
+  con la cámara normal (`https://tvchile.pages.dev/f/#…`) abre la aprobación en la app. TV: muestra su QR y escribe códigos
+  (números del control o en pantalla).
+- Pruebas `FamilyTest` (servidor local); capturas `CapturasTest.tvPerfiles`, `tvPin`, `tvFamilia`, `tvUnirse`, `celPerfiles`…
+
+**LG / Samsung** (`webos/js/fam.js`, `webos/js/famui.js`, `lib/qrcode.js` MIT): la misma lógica con `localStorage`
+(`fam_*`, `continueWatching@<perfil>`, `mylist@<perfil>`, `search_recent@<perfil>`, `home_cache@<perfil>`) y las mismas
+pantallas en una capa `#fam` con sus teclas. Configuración → «Familia y perfiles». Samsung: `lib/qrcode.js` es nuevo, así que
+la actualización desde Configuración puede pedir reinstalar desde el celular.
+
 ## Pendiente
 
 1. ~~Panel `/familias`~~ hecho (familias, perfiles, equipos, equipos sin familia, invitaciones con QR en imagen,
    escanear QR con la cámara —Chrome del celular—, imágenes de perfil, gustos de cada perfil, otros navegadores de
    administrador).
-2. **App Android**: Configuración → «Familia y perfiles»; «¿Quién está viendo?»; PIN; crear/editar perfil con imagen;
-   escanear QR (celular); Continuar viendo / Mi lista desde la API; enviar progreso, Mi lista, búsquedas; inicio por perfil.
-3. **LG y Samsung**: lo mismo (REGLA 7); la TV no escanea, pero muestra su QR y escribe códigos.
+2. ~~App Android~~ hecha (1.9.443): ver «Las apps» abajo.
+3. ~~LG y Samsung~~ hechas (1.11.25): lo mismo; la TV no escanea, pero muestra su QR y escribe códigos.
+   **Sin probar en equipos reales** (sí con pruebas automáticas, capturas y Chromium con una API simulada).
 4. Confirmar con el usuario: ¿cada persona puede subir su propia foto de perfil? ¿En vivo (último canal, recientes) por
    perfil o por equipo? (propuesta: por equipo).
 5. Más adelante: lo que ven todos los perfiles juntos (filtrado colaborativo propio) cuando haya historial suficiente;

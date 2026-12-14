@@ -13,7 +13,7 @@ var Settings = (function () {
   function set(k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} }
   function num(k, d) { var v = parseFloat(get(k, '')); return isNaN(v) ? d : v; }
   function bool(k, d) { var v = get(k, null); return v === null ? d : v === '1'; }
-  var VERSION = '1.11.24';
+  var VERSION = '1.11.25';
 
   // ---------- Tamaño de letra (TextSize.kt: Normal / Grande ×1,12 / Muy grande ×1,25) ----------
   var TEXT_NAMES = ['Normal', 'Grande', 'Muy grande'], TEXT_F = [1, 1.12, 1.25];
@@ -92,6 +92,21 @@ var Settings = (function () {
   }
   function opt(label, help, o) { o.label = label; o.help = help; return o; }
 
+  function famOptions() {
+    var fam = Fam.familyName();
+    if (!fam) return [
+      opt('Familia', 'Con una familia, «Continuar viendo», «Mi lista» y las recomendaciones de cada persona la siguen en la TV y en el celular.', { value: function () { return 'Sin familia ›'; }, action: function () { FamUI.open('family'); } }),
+      opt('Unirme a una familia', 'Esta TV muestra un código y alguien de tu familia lo aprueba desde su celular.', { value: function () { return '›'; }, action: function () { FamUI.open('join'); } })
+    ];
+    return [
+      opt('Perfil', 'Quién está viendo en esta TV. Cada perfil tiene su «Continuar viendo», su «Mi lista» y sus recomendaciones.', { value: function () { var a = Fam.active(); return (a ? a.name : 'Elegir') + ' ›'; }, action: function () { FamUI.open('who'); } }),
+      opt('Administrar perfiles', 'Crear perfiles, cambiar el nombre, la imagen o el PIN.', { value: function () { return '›'; }, action: function () { FamUI.open('manage'); } }),
+      opt('Familia', 'Aprobar otro equipo, recibir una visita o salir de la familia.', { value: function () { return Fam.familyName() + ' ›'; }, action: function () { FamUI.open('family'); } })
+    ];
+  }
+  // La familia cambió: las opciones de «Familia y perfiles» son otras
+  Fam.listen(function () { var n = cats[catIdx] && cats[catIdx].name; cats = buildCategories(); catIdx = indexOfCat(n); if (optIdx >= cats[catIdx].options.length) optIdx = 0; if (root) rebuildView(); });
+
   function buildCategories() {
     var cats = [
       { name: 'Dispositivo', options: [
@@ -104,6 +119,8 @@ var Settings = (function () {
           values: function () { return TEXT_NAMES; }, current: textIdx,
           choose: function (i) { set('textSize', i); applyText(); rebuildView(); } })
       ] },
+      // 14-12 (pedido del usuario): familias y perfiles como Netflix (famui.js)
+      { name: 'Familia y perfiles', options: famOptions() },
       { name: 'Imagen y reproductor', options: [
         opt('Canal detrás de la guía', 'Con la guía abierta, el canal que suena se asoma borroso arriba a la derecha. Apagado, la guía va sobre fondo negro (y la TV trabaja menos).',
           yesNo('guideChannel', false))

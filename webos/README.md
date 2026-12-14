@@ -468,3 +468,13 @@ aceptaba cualquier origen.
 tiempos de `reproducir`, `ficha`, `busqueda`, `canal`, `catalogo` y `arranque` (más `caido` y `actualizar`), las
 trabadas viendo una película o serie y los errores de JavaScript sueltos. Se leen en `/v1/diag?list=1` (`tiempos`,
 `stalls`, `crashes`), con `ui: "lg"`. Para medir algo nuevo: `Report.add('<tipo>', { ... })`.
+
+## Familias y perfiles (1.11.25, 14-12, como Android 1.9.443)
+
+`js/fam.js` (lógica, igual que `tv/Family.kt`) y `js/famui.js` (pantallas, igual que `family/FamilyActivity.kt`, en una
+capa `#fam` con sus propias teclas: flechas al más cercano, OK, Atrás y los números del control). QR con
+`lib/qrcode.js` (qrcode-generator 1.4.4, MIT). «Continuar viendo», «Mi lista» y las búsquedas recientes se guardan por
+perfil (`Fam.k('continueWatching')` → `continueWatching@<perfil>`); cada cambio va a la API (`Fam.event`, `Fam.cwChanged`).
+El inicio se pide con el perfil (`catalog-data.js`). Configuración → «Familia y perfiles». El PIN se pide al abrir. La TV
+no escanea: muestra su QR y escribe códigos. Probado en Chromium con una API simulada; **sin probar en una LG**. Detalle y
+decisiones en `PERFILES.md`.

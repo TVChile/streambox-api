@@ -1030,7 +1030,7 @@ class CapturasTest {
         val a = abrir(SettingsActivity::class.java, seg = 2)
         val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
         val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
-        cats.getChildAt(2).requestFocus(); esperar(1)
+        cats.getChildAt(4).requestFocus(); esperar(1)
         opts.getChildAt(1).requestFocus(); esperar(1)
         guardar(a, "tv-configuracion-reloj")
     }
@@ -1041,7 +1041,7 @@ class CapturasTest {
         val a = abrir(SettingsActivity::class.java, seg = 2)
         val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
         val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
-        cats.getChildAt(1).requestFocus(); esperar(1)
+        cats.getChildAt(2).requestFocus(); esperar(1)
         opts.getChildAt(1).requestFocus(); esperar(1)
         guardar(a, "tv-configuracion")
     }
