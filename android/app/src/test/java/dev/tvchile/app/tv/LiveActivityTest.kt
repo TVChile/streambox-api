@@ -1341,6 +1341,26 @@ class LiveActivityTest {
     // 04-12 (pedidos del usuario): 1) izquierda desde la guía entra al menú en «En vivo» (antes caía en Configuración);
     // 2) derecha en un canal de la guía no sube a las píldoras de grupos (tope); 3) si se va a otra sección con el foco
     // en el menú, al quedar tapada el menú se cierra al instante y el foco vuelve a la guía (al volver no se ve cerrarse)
+    // 14-12 (el usuario: «en el Catálogo aprieto GUÍA, me lleva a la guía pero arriba/abajo recorren el menú lateral»)
+    @Test fun guiaDesdeOtraSeccionQuedaEnLaGuia() {
+        val chs = (1..5).map { Api.Channel(40 + it, "Canal $it", "Nacionales", "https://example.com/$it.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+        BinCache.writeLive(java.io.File(ctx.filesDir, "live_cache.bin"), chs, "x|y")
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 43).putString("lastCh", Api.channelJson(chs[2])).commit()
+        SinRed.aplicar()
+        TvSidebar.openGuide = true
+        val act = Robolectric.buildActivity(LiveActivity::class.java).setup().get(); val loop = shadowOf(Looper.getMainLooper())
+        for (i in 0 until 20) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20) }
+        val list = act.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list)
+        fun inGuide() = act.window.decorView.findFocus()?.let { list.findContainingItemView(it) } != null
+        org.junit.Assert.assertTrue("la guía no tiene el foco: " + act.window.decorView.findFocus(), inGuide())
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
+        loop.idleFor(java.time.Duration.ofMillis(300))
+        org.junit.Assert.assertTrue("abajo no siguió en la guía: " + act.window.decorView.findFocus(), inGuide())
+    }
+
     @Test fun menuYTopesDeLaGuia() {
         val chs = (1..5).map { Api.Channel(40 + it, "Canal $it", if (it % 2 == 0) "Deportes" else "Nacionales", "https://example.com/$it.m3u8", null) }
         val ctx = ApplicationProvider.getApplicationContext<Context>()

@@ -76,8 +76,8 @@ class TvBanner(
     private var low = false
     private var dragged = false
     /** Último toque de izquierda y dónde estaba el banner antes (para «dos toques = menú») */
-    private var lastLeft = 0L
-    private var leftFrom = -1
+    private var leftPending = false
+    private val leftRun = Runnable { leftPending = false; move(-1, STEP_MS) }
     private val radius = act.dp(RADIUS).toFloat()
 
     /** El banner está a la vista (la portada no se fue al bajar) y la pantalla al frente: solo así avanza solo. */
@@ -276,21 +276,22 @@ class TvBanner(
         lastTouch = SystemClock.uptimeMillis()
         // Con la tecla mantenida: un paso a la vez (cada deslizamiento termina antes del siguiente), más ligero
         val held = e.repeatCount > 0
+        if (code != KeyEvent.KEYCODE_DPAD_LEFT && leftPending) { ui.removeCallbacks(leftRun); leftRun.run() }
         return when (code) {
             KeyEvent.KEYCODE_DPAD_RIGHT -> { if (!(held && list.scrollState != RecyclerView.SCROLL_STATE_IDLE)) move(1, if (held) HELD_MS else STEP_MS); true }
             // 13-12 (pedido del usuario): izquierda desliza al anterior también en el primero (da la vuelta al último);
             // dos toques seguidos o la tecla mantenida abren el menú lateral (y el banner vuelve a donde estaba antes del
             // primer toque). El banner ocupa todo el ancho y Android no ve el menú «a su izquierda»: se enfoca a mano
+            // 14-12 (el usuario: «al apretar dos veces a la izquierda pasa a la anterior pensando que eso quiero y luego se
+            // regresa»): el primer toque espera un instante antes de deslizar; si llega el segundo (o la tecla queda
+            // mantenida) va directo al menú sin mover nada
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                val now = SystemClock.uptimeMillis()
-                if (items.size < 2 || held || now - lastLeft < DOUBLE_LEFT_MS) {
-                    lastLeft = 0L
-                    if (leftFrom >= 0 && leftFrom != pos) goTo(leftFrom, HELD_MS)
-                    leftFrom = -1
+                if (items.size < 2 || held || leftPending) {
+                    ui.removeCallbacks(leftRun); leftPending = false
                     FocusWall.focusSidebar(act.window)
                 } else {
-                    lastLeft = now; leftFrom = pos
-                    move(-1, STEP_MS)
+                    leftPending = true
+                    ui.postDelayed(leftRun, DOUBLE_LEFT_MS)
                     true
                 }
             }
@@ -509,7 +510,7 @@ class TvBanner(
         const val HELD_MS = 240 // con la tecla mantenida
         const val AUTO_SLIDE_MS = 700 // el paso solo, cada 8 s (más calmado)
         const val TOP = 22
-        const val DOUBLE_LEFT_MS = 500L // dos toques de izquierda más juntos que esto = abrir el menú
+        const val DOUBLE_LEFT_MS = 300L // dos toques de izquierda más juntos que esto = abrir el menú
         private const val DOT_ON = 0xFFFFFFFF.toInt()
         private const val DOT_OFF = 0x8CFFFFFF.toInt()
         private val EASE = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)

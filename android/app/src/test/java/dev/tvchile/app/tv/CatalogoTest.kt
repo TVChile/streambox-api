@@ -243,9 +243,11 @@ class CatalogoTest {
         izq(); loop.idleFor(java.time.Duration.ofMillis(900))
         assertTrue("izquierda en el primero abrió el menú", banner.hasFocus())
         assertTrue("no deslizó al anterior", bannerMeta(a) != antes)
-        // Dos toques seguidos: al menú
-        izq(); loop.idleFor(java.time.Duration.ofMillis(100)); izq(); loop.idleFor(java.time.Duration.ofMillis(600));
+        // Dos toques seguidos: al menú, sin mover el banner (14-12: antes deslizaba y volvía)
+        val quieto = bannerMeta(a)
+        izq(); loop.idleFor(java.time.Duration.ofMillis(100)); izq(); loop.idleFor(java.time.Duration.ofMillis(600))
         assertEquals("dos toques no abrieron el menú", "Catálogo", a.window.decorView.findFocus()?.contentDescription?.toString())
+        assertEquals("con dos toques el banner se movió", quieto, bannerMeta(a))
         // Mantenida: al menú
         banner.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(900))
         izq(); izq(1); loop.idleFor(java.time.Duration.ofMillis(600))

@@ -1904,8 +1904,19 @@ class LiveActivity : FragmentActivity() {
                 a.notifyDataSetChanged()
                 playing?.let { paintHero(it, selected) }
                 focusSelected(0)
-            }
+            } ?: guideFocusWait(0) // 14-12: la lista aún no está (GUÍA desde otra sección): el foco quedaba en «Todos» o en el menú
         } else video.requestFocus()
+    }
+
+    // 14-12 (el usuario: «en el Catálogo aprieto GUÍA, me lleva a la guía pero arriba/abajo recorren el menú lateral»): la
+    // guía se abría antes de armar la lista y el foco caía en otra cosa. Se espera la lista (hasta 5 s) y se enfoca el canal
+    private fun guideFocusWait(n: Int) {
+        ui.postDelayed({
+            if (isFinishing || isDestroyed || guide.visibility != View.VISIBLE) return@postDelayed
+            val f = window.decorView.findFocus()
+            if (f != null && isInside(f, list)) return@postDelayed
+            if (list.adapter is LiveAdapter && (list.adapter?.itemCount ?: 0) > 0) focusSelected(0) else if (n < 50) guideFocusWait(n + 1)
+        }, 100)
     }
 
     // Logo de la franja ya en memoria para el canal que va a sonar y sus vecinos (a donde se hace zapping) (1.9.152):
