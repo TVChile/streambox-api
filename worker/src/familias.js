@@ -13,7 +13,7 @@
 // el estado de un perfil = 1 lectura (304 si no cambió); guardar (al salir del reproductor, al tocar Mi lista) = 1 lectura
 // + 1 escritura. Los códigos y el panel, solo cuando se usan. Nada en el cron salvo limpiar códigos vencidos.
 
-import { explain } from './recomienda.js';
+import { explain, lastHome } from './recomienda.js';
 
 const DAY = 24 * 3600 * 1000;
 const SEEN_EVERY = 12 * 3600 * 1000; // cada cuánto se anota «abierta hoy» (1 escritura)
@@ -146,6 +146,9 @@ async function setDeviceFamily(c, deviceId, familyId) {
 // ¿Puede este equipo usar este perfil? (de su familia o de una visita vigente). Devuelve la fila del perfil
 const profMemo = new Map();
 export async function profileFor(c, dev, pid, ticket) {
+  // 14-12 (el usuario: «incluso un usuario sin familia se le debe adaptar el feed»): «dev» = el perfil propio del
+  // equipo (sin familia o sin perfil elegido). Lo suyo se guarda como «dev:<equipo>» y lo ve solo ese equipo
+  if (pid === 'dev') return dev && !dev.isNew ? { id: `dev:${dev.id}`, family_id: null, house: 0, isDevice: true } : null;
   if (!dev || dev.isNew || !/^[0-9a-f]{24}$/.test(pid || '')) return null;
   const hit = profMemo.get(pid);
   let p = hit && Date.now() - hit.at < 30_000 ? hit.p : null;
@@ -541,11 +544,19 @@ export async function famStatePush(c, req, body, features) {
   if (!p) return err(404, 'Ese perfil no está disponible en este equipo');
   if (p.locked) return err(403, 'Falta el PIN');
   const { s, ver } = await readState(c, p.id);
+  // Perfil recién estrenado en un equipo que ya tenía historial propio (sin familia): lo aprendido pasa al perfil
+  // (1 lectura más, solo mientras el perfil no tenga historial)
+  if (!p.isDevice && !Object.keys(s.hist).length) {
+    const d = await readState(c, `dev:${dev.id}`).catch(() => null);
+    if (d?.ver) { s.hist = { ...d.s.hist }; s.q = d.s.q.slice(); }
+  }
   const touched = mergeEvents(s, body?.events);
   if (features) await features(s, touched).catch((e) => console.error('[familias] rasgos', e.message));
   const now = Date.now();
   await c.db.prepare('INSERT INTO fam_pstate (profile_id, data, ver, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(profile_id) DO UPDATE SET data = excluded.data, ver = excluded.ver, updated_at = excluded.updated_at')
     .bind(p.id, JSON.stringify(s), ver + 1, now).run();
+  // El equipo sin familia no necesita que le devuelvan su estado (Continuar viendo y Mi lista quedan en el equipo)
+  if (p.isDevice) return ok({ profile: 'dev', ver: ver + 1 });
   return ok(publicState(p.id, ver + 1, s));
 }
 
@@ -699,6 +710,7 @@ const adminActions = {
     await c.db.batch([
       c.db.prepare('DELETE FROM fam_devices WHERE id = ?').bind(id),
       c.db.prepare('DELETE FROM fam_visits WHERE device_id = ?').bind(id),
+      c.db.prepare('DELETE FROM fam_pstate WHERE profile_id = ?').bind(`dev:${id}`),
     ]);
     forgetDevice(id);
     return ok({ ok: true });
@@ -727,9 +739,11 @@ const adminActions = {
   },
 
   // Lo que el algoritmo sabe de un perfil, en palabras (para revisar por qué recomienda lo que recomienda)
+  // `device`: lo aprendido de un equipo sin familia. Trae también las filas del último inicio que se le armó
   async taste(c, a, body) {
-    const { s, ver } = await readState(c, String(body?.profile || ''));
-    return ok({ ver, cw: s.cw.length, list: s.list.length, ...explain(s) });
+    const pid = body?.device ? `dev:${String(body.device)}` : String(body?.profile || '');
+    const { s, ver } = await readState(c, pid);
+    return ok({ ver, cw: s.cw.length, list: s.list.length, ...explain(s), inicio: await lastHome(c, pid) });
   },
 
   async pinClear(c, a, body) {
@@ -822,5 +836,7 @@ export async function famCleanup(c) {
     c.db.prepare('DELETE FROM fam_codes WHERE expires < ?').bind(now - DAY),
     c.db.prepare('DELETE FROM fam_visits WHERE until < ?').bind(now),
     c.db.prepare('DELETE FROM fam_tries WHERE until < ?').bind(now),
+    // Lo aprendido de un equipo sin familia que no se usa hace 6 meses (por la clave: solo lee esas filas)
+    c.db.prepare("DELETE FROM fam_pstate WHERE profile_id >= 'dev:' AND profile_id < 'dev;' AND updated_at < ?").bind(now - 180 * DAY),
   ]);
 }

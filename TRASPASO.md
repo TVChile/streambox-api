@@ -1,8 +1,12 @@
 # Traspaso (19-10-2026)
 
-## Último (14-12): familias y perfiles como Netflix (API, panel, APK 1.9.445 / versionCode 485, LG 1.11.27)
+## Último (14-12): inicio como Netflix para todos, también sin familia (APK 1.9.447 / versionCode 487, LG 1.11.29)
 
-Ver `PERFILES.md` (todo lo decidido con el usuario, la API, el algoritmo y lo pendiente). Hecho: API y algoritmo (`familias.js`, `recomienda.js`, migración `0034`), probados en local (38 pruebas del flujo + inicio personalizado). Panel `/familias` publicado; el primer administrador ya se creó (14-12) y el usuario recibió su enlace. Las apps ya lo usan (Android 1.9.443 y LG/Samsung 1.11.25; ver PERFILES.md → «Las apps»). Pendiente: 1) aprobar la LG 1.11.27 en /lg; 1b) la familia del usuario tiene 3 perfiles «David Monrroy» repetidos (creados antes del arreglo de la 1.9.444): se borran desde «Administrar perfiles» o el panel; 2) probar en equipos reales (crear la familia, unir el celular escaneando el QR de la TV, PIN, inicio por perfil). Decidido por el usuario (14-12): imágenes de perfil solo las del panel; En vivo por equipo.
+Algoritmo del inicio, 2.ª versión (`recomienda.js`; PERFILES.md → «El algoritmo»): sin familia el equipo es su propio perfil (`dev`), series por el capítulo en que va, desde la 1.ª señal, parecido por etiquetas, perfil infantil, impresiones (lo mostrado y no tocado baja: cambia cada día), azar propio de cada equipo y día, filas «<Tema> para ti». Para revisar qué aprendió: panel → `taste {profile}` / `{device}` (trae `inicio`, las filas del último inicio armado). Pendiente: aprobar la LG 1.11.29 en /lg; ver en unos días con `taste` que los inicios cambian y calzan con lo que ve cada uno.
+
+## Antes (14-12): familias y perfiles como Netflix (API, panel, APK 1.9.445 / versionCode 485, LG 1.11.27)
+
+Ver `PERFILES.md` (todo lo decidido con el usuario, la API, el algoritmo y lo pendiente). Hecho: API y algoritmo (`familias.js`, `recomienda.js`, migración `0034`), probados en local (38 pruebas del flujo + inicio personalizado). Panel `/familias` publicado; el primer administrador ya se creó (14-12) y el usuario recibió su enlace. Las apps ya lo usan (Android 1.9.443 y LG/Samsung 1.11.25; ver PERFILES.md → «Las apps»). Los perfiles «David Monrroy» repetidos ya no están (quedan «Casa» y «David Monrroy»). Pendiente: probar en equipos reales (crear la familia, unir el celular escaneando el QR de la TV, PIN, inicio por perfil). Decidido por el usuario (14-12): imágenes de perfil solo las del panel; En vivo por equipo.
 
 ## Último (12-12): videos que tardan en partir y fichas en inglés (APK 1.9.430, versionCode 470; LG 1.11.13)
 

@@ -7,13 +7,16 @@
 //    (claves «continueWatching@<perfil>»…: Fam.k) y cada cambio va a la API como un evento (cola en el equipo, de fondo);
 //  - al abrir la app o cambiar de perfil se trae lo del perfil (con huella: 304 si no cambió);
 //  - el inicio se pide con el perfil (catalog-data.js): la API lo arma para esa persona.
+// 14-12 (el usuario: «incluso un usuario sin familia se le debe adaptar el feed»): sin familia (o sin perfil) la TV es
+// su propio perfil, «dev»: lo que se ve, Mi lista y lo buscado se manda igual (cola «fam_q:dev») y el inicio se pide con
+// p=dev. Continuar viendo y Mi lista siguen solo en la TV. La primera vez se manda lo que ya tenía (seedDevice).
 // Pantallas (la TV no escanea: muestra su QR y escribe códigos): ¿Quién está viendo?, PIN (números del control o en
 // pantalla), crear/editar perfil, crear familia, unirse (QR + código), código de invitación, aprobar el código de otro
 // equipo, recibir una visita, terminar visitas y salir. Van en una capa encima de todo (#fam), con sus propias teclas.
 // Consumo: hello 1 petición al abrir (máx. 1 cada 10 min); estado 1 petición (casi siempre 304); cambios 1 por tanda;
 // con un QR a la vista, 1 pedido cada ~20 s (la API espera la aprobación).
 var Fam = (function () {
-  var MAX_QUEUE = 200, HELLO_EVERY = 10 * 60000;
+  var MAX_QUEUE = 200, HELLO_EVERY = 10 * 60000, DEV = 'dev';
   function get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function put(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
   function json(k, d) { try { var t = get(k); return t ? JSON.parse(t) : d; } catch (e) { return d; } }
@@ -49,6 +52,7 @@ var Fam = (function () {
   function activeId() { return get('fam_pid'); }
   function active() { var id = activeId(); return profiles().filter(function (p) { return p.id === id; })[0] || null; }
   function ticket(pid) { return get('fam_t:' + pid) || ''; }
+  function sendId() { return activeId() || DEV; } // a nombre de quién se manda lo que se ve y se pide el inicio
   function suffix() { var id = activeId(); return id ? '@' + id : ''; }
   function k(name) { return name + suffix(); }
   var unlocked = null; // el PIN se pide cada vez que se abre la app
@@ -88,7 +92,23 @@ var Fam = (function () {
   // ---------- Eventos ----------
   var KEY_RE = /^(movie|series):(tt\d+|[\w.~-]{1,80})$/;
   function keyOf(type, id) { var kk = (type === 'series' ? 'series' : 'movie') + ':' + id; return KEY_RE.test(kk) ? kk : null; }
-  function event(e) { var pid = activeId(); if (!pid) return; if (!e.at) e.at = Date.now(); enqueue(pid, [e]); }
+  function event(e) { var pid = sendId(); if (!e.at) e.at = Date.now(); enqueue(pid, [e]); }
+  // Sin familia: lo que la TV ya tenía (Continuar viendo, Mi lista y búsquedas) se manda una sola vez
+  function seedDevice() {
+    if (get('fam_devSeeded') === '1' || activeId()) return;
+    put('fam_devSeeded', '1');
+    var cw = json('continueWatching', []), list = json('mylist', []), recent = json('search_recent', []);
+    var now = Date.now(), ev = [];
+    cw.slice().reverse().forEach(function (o) {
+      var kk = keyOf(o.type, o.id); if (!kk) return;
+      var e = { t: 'prog', k: kk, at: o.at || now, pos: o.pos || 0, dur: o.dur || 0, title: o.title || '', poster: o.poster || '', cw: o };
+      if (o.type === 'series') e.ep = (o.season || 0) + ':' + (o.episode || 0);
+      ev.push(e);
+    });
+    list.slice().reverse().forEach(function (it, i) { var kk = keyOf(it.type, it.id); if (kk) ev.push({ t: 'list', k: kk, on: true, at: now - list.length + i, item: it }); });
+    (Array.isArray(recent) ? recent : []).slice(0, 10).reverse().forEach(function (q, i) { if (typeof q === 'string') ev.push({ t: 'q', q: q, at: now - 1000 * (i + 1) }); });
+    enqueue(DEV, ev);
+  }
   function enqueue(pid, ev) {
     if (!ev.length) return;
     var q = json('fam_q:' + pid, []).concat(ev);
@@ -102,7 +122,7 @@ var Fam = (function () {
       flushT = null;
       sync().then(function () { backoff = 0; }, function () {
         backoff = Math.min(backoff ? backoff * 2 : 30000, 15 * 60000);
-        if (json('fam_q:' + activeId(), []).length) flushSoon(backoff);
+        if (json('fam_q:' + DEV, []).length || json('fam_q:' + activeId(), []).length) flushSoon(backoff);
       });
     }, ms);
   }
@@ -155,10 +175,19 @@ var Fam = (function () {
   }
 
   var syncing = null;
+  // Lo pendiente de la TV sin perfil se manda (no se trae nada: queda en la TV)
+  function sendDev() {
+    var q = json('fam_q:' + DEV, []);
+    if (!q.length) return Promise.resolve();
+    return req('POST', '/v1/fam/state', { p: DEV, t: '', events: q }).then(function () {
+      var now = json('fam_q:' + DEV, []); put('fam_q:' + DEV, JSON.stringify(now.slice(q.length)));
+    });
+  }
   function sync() {
     if (syncing) return syncing.then(sync);
     var pid = activeId();
-    if (!pid) return Promise.resolve();
+    if (!pid) { syncing = sendDev().then(function () { syncing = null; }, function (e) { syncing = null; throw e; }); return syncing; }
+    if (json('fam_q:' + DEV, []).length) sendDev().catch(function () {});
     var q = json('fam_q:' + pid, []), t = ticket(pid);
     var p = q.length
       ? req('POST', '/v1/fam/state', { p: pid, t: t, events: q }).then(function (r) {
@@ -193,7 +222,6 @@ var Fam = (function () {
   // ---------- Hooks que llaman las demás secciones ----------
   // Continuar viendo cambió (cw: la lista nueva). prog: el título visto ahora (vod.js)
   function cwChanged(before, after, prog) {
-    if (!activeId()) return;
     var now = Date.now(), ids = {};
     after.forEach(function (o) { ids[o.id] = o; });
     if (prog) event({ t: 'prog', k: prog.k, at: now, pos: prog.pos, dur: prog.dur, done: prog.done, title: prog.title, poster: prog.poster, year: prog.year, ep: prog.ep, cw: ids[prog.id] || null });
@@ -206,12 +234,15 @@ var Fam = (function () {
   }
 
   function onOpen() {
-    hello(false).then(function () { if (activeId()) return sync(); }).catch(function () {});
+    hello(false).then(function () {
+      if (!activeId() && !inFamily()) seedDevice();
+      if (activeId() || json('fam_q:' + DEV, []).length) return sync();
+    }).catch(function () {});
   }
 
   return {
     dev: dev, snapshot: snapshot, inFamily: inFamily, familyName: familyName, profiles: profiles, avatarUrl: avatarUrl,
-    activeId: activeId, active: active, ticket: ticket, suffix: suffix, k: k, needsPin: needsPin, markUnlocked: function (pid) { unlocked = pid; },
+    activeId: activeId, active: active, ticket: ticket, sendId: sendId, DEV: DEV, suffix: suffix, k: k, needsPin: needsPin, markUnlocked: function (pid) { unlocked = pid; },
     select: select, keyOf: keyOf, event: event, sync: sync, call: call, hello: hello, listen: listen, keypad: keypad, setKeypad: setKeypad,
     cwChanged: cwChanged, onOpen: onOpen,
     leave: function () { return call('leave').then(function () { select(null); put('fam_adopted', null); }); }

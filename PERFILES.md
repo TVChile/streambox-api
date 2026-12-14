@@ -12,7 +12,7 @@ Demo de las pantallas (aprobada por el usuario): https://claude.ai/artifact/QXCB
 | Parte | Estado |
 |---|---|
 | API: familias, equipos, códigos, perfiles, PIN, visitas, estado de cada perfil, imágenes, panel | **Hecha** (14-12) — `worker/src/familias.js`, migración `0034` |
-| API: algoritmo de recomendaciones e inicio por perfil | **Hecho** (14-12) — `worker/src/recomienda.js` |
+| API: algoritmo de recomendaciones e inicio por perfil | **Hecho** (14-12) — `worker/src/recomienda.js`; **2.ª versión** (14-12): también sin familia, impresiones, cambia cada día |
 | Panel web del administrador (`/familias`) | **Hecho** (14-12) — `public/app/familias/`, y `public/app/f/` (lo que ve quien escanea un QR con la cámara normal) |
 | App Android (TV y celular) | **Hecha** (14-12, 1.9.443) — `tv/Family.kt` (lógica) y `family/FamilyActivity.kt` (pantallas) |
 | App LG / Samsung (`webos/`, `tizen/`) | **Hecha** (14-12, LG 1.11.25) — `webos/js/fam.js` (lógica) y `webos/js/famui.js` (pantallas) |
@@ -91,8 +91,8 @@ datos de la app, el equipo queda como uno nuevo (sin familia) y hay que volver a
   - `{t:"q", q}` — algo que buscó (para el algoritmo).
   Las entradas de Continuar viendo y Mi lista se guardan **tal como las arma la app** (`e`), así cada app sigue con su
   formato. Topes: Continuar viendo 40, Mi lista 200, historial 400, búsquedas 30.
-- `GET /v1/home?v=2&p=<perfil>&t=<pase>` (con `X-Dev`) → el inicio de ese perfil (`personal: true`). Sin historial
-  suficiente, el inicio de siempre.
+- `GET /v1/home?v=2&p=<perfil>&t=<pase>` (con `X-Dev`) → el inicio de ese perfil (`personal: true` si trae filas
+  propias). `p=dev`: el del equipo sin familia. Sin historial, las filas de siempre en un orden propio de ese día.
 
 ### Imágenes de perfil
 
@@ -118,61 +118,104 @@ Como Netflix, pero con lo que tenemos: Netflix compara a cada persona con millon
 **lo colaborativo lo pone TMDB**: las sugerencias de cada título (`related3:`, ya guardadas para cada ficha) son «lo que
 ve la gente que vio este título». Encima va todo lo propio de cada perfil.
 
-**1. Qué aprende** (solo mirando; guardado en el historial del perfil):
+**2.ª versión (14-12, el usuario: «el feed del Catálogo casi siempre es el mismo, no se ve influenciado por los gustos
+como lo hace Netflix» y «incluso un usuario sin familia se le debe adaptar el feed, incluso sin haber visto nada, un día
+debe tener un feed y a otro día otro»).** Lo que se vio en la base: «Casa» tenía 30 títulos y todos valían lo mismo
+(0,3: una serie en el capítulo 40 contaba igual que una recién empezada), «David» tenía 1 título y no alcanzaba el mínimo
+(recibía el inicio de todos), y nada hacía que lo ya mostrado diera paso a otra cosa. Cambios:
+- **Para todos, también sin familia**: cada equipo sin familia (o sin perfil elegido) es su propio perfil, `dev`
+  (la API lo guarda como `dev:<equipo>` en `fam_pstate`; lo ve solo ese equipo). Las apps mandan lo que se ve, Mi lista
+  y lo buscado igual que con perfil (`POST /v1/fam/state` con `p: "dev"`, respuesta corta `{profile, ver}`) y piden el
+  inicio con `p=dev` + `X-Dev`. Continuar viendo y Mi lista siguen solo en el equipo. La 1.ª vez con la versión nueva
+  mandan lo que el equipo ya tenía (Continuar viendo, Mi lista, búsquedas recientes; una sola vez, `devSeeded`). Al
+  entrar a una familia, lo aprendido del equipo pasa al primer perfil que todavía no tenga historial (la API, sola).
+  Lo de un equipo que no se usa en 6 meses se borra (cron); al «olvidar» un equipo en el panel, también.
+- **Series por lo que dice el capítulo**: ir en el 3×5 cuenta como ~20 capítulos vistos (temporadas de ~8, a la baja),
+  aunque se hayan visto en otro equipo o antes de esta versión.
+- **Desde la 1.ª señal**: 1 película o serie vista, o 1 tema buscado, ya arma «Elegidos para ti» (antes hacía falta más).
+- **Parecido por etiquetas**: cada candidato del índice trae sus géneros, país y personas y se compara con los gustos (no
+  solo «vino de las sugerencias de otro»). Perfil infantil (casi todo lo que le gusta es infantil o animado): lo de
+  terror, crimen, suspenso o guerra queda atrás, también sus filas.
+- **Impresiones** (lo central de Netflix para que el inicio cambie): lo que quedó arriba en días anteriores (portada, los
+  primeros de «Elegidos» y los primeros de las 4 primeras filas) y no se tocó, baja (0,7 por cada día mostrado, y lo de
+  hace 5 días pesa la mitad). El mismo día no se revuelve al rearmarse. Se guardan junto al inicio armado (sin
+  escrituras extra).
+- **Cada equipo, cada día, otro orden**: un poco de azar propio del perfil o equipo y del día en el orden de las filas y
+  en el comienzo de cada fila. Sin nada visto: las mismas filas de todos, pero la portada y el comienzo de cada fila
+  cambian cada día y entre equipos.
+- **Más filas propias**: hasta 3 «Porque viste…», filas por gusto («Suspenso para ti», «Doramas y cine coreano para ti»)
+  y una de sus 2 géneros juntos («Crimen y suspenso para ti»). Ids `parati~gusto-<tema>` y `parati~combo-<a>-<b>`: las
+  apps ya las muestran tal cual (prefijo `parati~`).
+- **La portada no empieza igual que «Elegidos»**: lleva estrenos y populares que le calzan, distintos de los 10 primeros
+  de «Elegidos», mezclados con lo destacado del día.
+
+**1. Qué aprende** (solo mirando; guardado en el historial del perfil o del equipo):
 
 | Señal | Cuánto pesa |
 |---|---|
 | Película terminada (≥ 85 %) | +2 |
-| Película vista más de la mitad / un tercio | +1,3 / +0,7 |
-| Película dejada al poco rato (y pasaron 3 días) | −0,8 |
-| Serie: capítulos terminados | +1 con el 1.º, sube con cada uno (tope +3,5) |
-| Serie: un capítulo empezado y abandonado | −0,8 |
+| Película vista más de la mitad / un tercio | +1,4 / +0,8 |
+| Película dejada al poco rato (y pasaron 5 días, ya fuera de Continuar viendo) | −0,4 (−0,6 si vio menos del 10 %) |
+| Serie: capítulos vistos (terminados, la mitad de los empezados, o lo que dice el capítulo en que va) | +1,5 con 1, +2,6 con 5, +3,2 con 10 (tope +3,5) |
+| Serie: maratón (3+ capítulos por sesión) | +0,3 |
+| Serie: un solo capítulo, vio la mitad | +0,6 |
+| Serie: un capítulo empezado y abandonado (pasaron 5 días, fuera de Continuar viendo) | −0,5 |
 | Quitada de «Continuar viendo» habiendo visto poco | −1,5 |
 | En Mi lista | +1 (si no la vio) |
-| Lo que busca («terror», «dorama»…) | suma a ese tema |
+| Lo que busca («terror», «dorama»…) | suma a ese tema (y cuenta para empezar a personalizar) |
 
 Todo pierde peso con el tiempo: lo de hace 2 meses vale la mitad (los gustos cambian). Para «Porque viste…» manda lo
 de las últimas 3 semanas.
 
 **2. Gustos**: cuánto le gusta cada **género**, **país** (coreano, turco, mexicano, japonés…), **persona** (director o
-actor en 2+ títulos que le gustaron) y si prefiere **películas o series**. Los géneros que casi todo tiene (drama,
-aventura) pesan menos, si no todo perfil sería «de drama». Los rasgos de cada título salen de su ficha ya guardada
-(géneros, países, dirección, reparto): 0 consultas a TMDB.
+actor en 2+ títulos que le gustaron), si prefiere **películas o series** y si es un **perfil infantil**. Los géneros que
+casi todo tiene (drama, aventura) pesan menos. Los rasgos de cada título visto salen de su ficha ya guardada (géneros,
+países, dirección, reparto: 0 consultas a TMDB; si la ficha aún no está, se intenta en los envíos siguientes).
 
-**3. Candidatos**: (a) las sugerencias de los 8 títulos que más le gustaron hace poco — **si varios sugieren lo mismo,
-suma** (eso es el filtrado colaborativo); la parte siguiente de una saga pesa más; (b) lo más popular de sus 3 géneros y
-su país favorito; (c) lo de su persona favorita; (d) estrenos de este año y el anterior de sus géneros; (e) un poco de lo
-popular de hoy. Lo de temas que no le gustan baja a la mitad.
+**3. Candidatos**: (a) las sugerencias de los 12 títulos que más le gustaron hace poco — **si varios sugieren lo mismo,
+suma** (filtrado colaborativo); la parte siguiente de una saga pesa más; (b) lo más popular de sus 4 géneros y su país
+favorito, y de sus 2 géneros juntos; (c) lo de su persona favorita; (d) estrenos de este año y el anterior de sus géneros;
+(e) lo popular de hoy.
 
-**4. Orden**: por puntaje, **sin lo ya visto, lo empezado (está en Continuar viendo) ni lo descartado**, solo lo que se
-puede ver (REGLA 2), con **variedad** (castiga repetir la misma fuente o el mismo tema) y **cada 5.º lugar algo distinto
-para descubrir** (cambia cada día).
+**4. Puntaje**: sugerencias + 0,55 × parecido por etiquetas + popularidad + estreno, por su preferencia de película o
+serie, × 0,5 si es de un tema que no le gusta, × 0,7 por cada día que ya se le mostró arriba sin tocarlo. **Sin lo ya
+visto, lo empezado (está en Continuar viendo) ni lo descartado**, solo lo que se puede ver (REGLA 2).
 
-**5. Resultado** (el inicio de ese perfil):
-- **Destacados** (la portada): 2 de lo suyo por 1 de lo destacado del día.
-- **Elegidos para ti**, **Porque viste <título>** (2), **Sigue la saga**, **Nuevos para ti**, **Más de <persona>**,
-  **Volver a ver** (lo que le encantó hace más de un mes), **Porque agregaste <título> a Mi lista**.
-- **Las filas de siempre en otro orden**: sus temas suben, los que no le gustan bajan; **dentro de cada fila lo suyo
-  primero y lo ya visto al final**. El Top 10 queda en su orden.
-- La app pone arriba, como siempre, «Continuar viendo» y «Mi lista» (ahora del perfil).
-- **Perfil nuevo** (sin historial): el inicio de siempre; después de 2–3 títulos ya se nota.
+**5. Resultado** (el inicio de ese perfil o equipo):
+- **Destacados** (la portada): 2 de lo suyo (estrenos y populares que le calzan) por 1 de lo destacado del día; sin
+  gustos, lo del día en un orden propio (lo ya mostrado, atrás).
+- **Elegidos para ti** (con variedad: repetir fuente o tema resta un poco; cada 5.º lugar algo popular que no choca con
+  sus gustos, para descubrir, otro cada día), **Porque viste <título>** (3), **<Tema> para ti** (2), **<Tema> y <tema>
+  para ti**, **Sigue la saga**, **Nuevos para ti**, **Más de <persona>**, **Volver a ver** (lo que le encantó hace más
+  de un mes), **Porque agregaste <título> a Mi lista**.
+- **Las filas de siempre en su orden**: sus temas suben, los que no le gustan bajan; **dentro de cada fila lo suyo
+  primero, lo ya mostrado más atrás y lo ya visto al final**. El Top 10 queda en su orden.
+- La app pone arriba, como siempre, «Continuar viendo» y «Mi lista».
 
-**Ver qué sabe de un perfil**: panel → `taste` (géneros, países, personas, qué le gusta y qué no).
+**Ver qué sabe de un perfil o equipo**: panel → `taste {profile}` o `taste {device}` (géneros, países, personas, qué le
+gusta y qué no, búsquedas, si es infantil, y `inicio`: las filas del último inicio armado con sus primeros títulos).
 
-**Consumo**: el inicio de un perfil se arma de nuevo solo si el perfil cambió (vio algo, tocó Mi lista), cambió el día o
-el inicio de todos: 1 lectura del estado + 1 consulta de sugerencias guardadas + 3–6 consultas al índice (≤ 60 filas) +
-el estado de los candidatos (con memoria) + 1 escritura. Si nada cambió: 1–2 lecturas y 304. 0 subpeticiones.
+**Consumo**: el inicio de un perfil o equipo se arma de nuevo solo si cambió su estado (vio algo, tocó Mi lista, buscó),
+el día o el inicio de todos: 1 lectura del estado + 1 de lo armado antes + 1 consulta de sugerencias guardadas + hasta 7
+consultas al índice (≤ 60 filas; las mismas consultas entre perfiles con los mismos gustos quedan en memoria de la
+instancia por el día) + el estado de los candidatos (con memoria) + 1 escritura. Si nada cambió: 1–2 lecturas y 304.
+0 subpeticiones. Equipos sin familia: lo mismo (1 petición más por tanda de cambios, como un perfil).
 
-**Probado en local** (14-12) con 32 títulos de ejemplo: un perfil que vio Interestelar, El origen, Dune y 2 capítulos de
-Breaking Bad y dejó «El conjuro» al ratito recibe «Dune: Parte dos» primero en «Elegidos para ti», «Porque viste Breaking
-Bad», «Sigue la saga» (Dune: Parte dos), la fila de ciencia ficción subida y nada de terror.
+**Probado** (14-12): con 216 títulos de ejemplo y una base de datos de mentira (`personalRows` directo): sin nada visto,
+al día siguiente la portada repite 3 de 8 y el comienzo de «Populares» 2 de 6, y otro equipo el mismo día ve otro
+orden; quien vio 2 de ciencia ficción tiene 7 de 10 de ciencia ficción arriba en «Elegidos» y «Ciencia ficción para
+ti»; un perfil infantil no tiene nada de terror, crimen ni suspenso arriba y su fila «Infantiles» sube sobre «Noche de
+terror»; ir en el 3×5 de una serie vale 3,5 (recién empezada, 0,35); ver 4 de crimen pone crimen arriba al instante. Y
+con la API local (wrangler dev): un equipo sin familia recibe su inicio propio (304 si no cambió), manda lo que ve y su
+inicio pasa a ser personal; un equipo desconocido recibe el de todos.
 
 ## Consumo total (REGLA 1)
 
 | Qué | Peticiones | D1 |
 |---|---|---|
 | Abrir la app (`hello`) | 1 | 2–4 lecturas; 1 escritura como mucho cada 12 h por equipo |
-| Inicio del perfil | 1 (304 casi siempre) | ver arriba |
+| Inicio del perfil o del equipo sin familia | 1 (304 casi siempre) | ver arriba |
+| Lo que ve un equipo sin familia (desde 1.9.447 / LG 1.11.29) | 1 por tanda | 1 lectura + 1 escritura; 1 vez al estrenar la versión |
 | Estado del perfil | 1 (304 si no cambió) | 1 lectura |
 | Salir del reproductor, tocar Mi lista | 1 | 1 lectura + 1 escritura |
 | Códigos, PIN, panel | solo al usarlos | pocas |
@@ -193,6 +236,11 @@ Con 4 familias (~20 perfiles, ~15 equipos): unas cientos de peticiones y escritu
 - Inicio por perfil (`Api.home`: `&p=&t=` + `X-Dev`, guardado aparte `home_cache_<perfil>.bin`); las filas del perfil
   (`parati~`, `porque~`, `porquelista~`, `saga~`, `masde~`, `volver~`) pasan tal cual en `Api.arrange`; con inicio del perfil
   la app no arma su «Porque viste» (`Because`).
+- **Sin familia (1.9.447 / LG 1.11.29)**: el equipo es su propio perfil `dev` (`Family.DEV`, `Family.sendId`): los
+  eventos van a la cola `q:dev` y se mandan con `p: "dev"` (no se trae nada de vuelta), y el inicio se pide con `p=dev` +
+  `X-Dev`. La 1.ª vez, lo que el equipo ya tenía se manda una sola vez (`seedDevice`, prefs `fam`/`devSeeded`). Prueba
+  `FamilyTest.sinFamiliaTodoQuedaEnElEquipo` y `sinFamiliaMandaLoQueYaTeniaUnaVez`. LG: `Fam.sendId`, `seedDevice`,
+  `fam_q:dev`, `fam_devSeeded`.
 - Pantallas: Configuración → «Familia y perfiles» (TV) / sección «Familia y perfiles» (celular). El PIN se pide al abrir la
   app (`App.onActivityResumed` → `FamilyActivity.gateIfNeeded`; Atrás sale de la app). Celular: escanear QR con el lector
   de los servicios de Google (sin permiso de cámara), una imagen de QR (ZXing) o escribir el código; un QR de la app abierto

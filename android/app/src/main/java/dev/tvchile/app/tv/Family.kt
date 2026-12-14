@@ -28,6 +28,11 @@ import java.util.concurrent.TimeUnit
  *    perfil (con huella: 304 si no cambió), así se ve lo mismo en la TV y en el celular;
  *  - el inicio se pide con el perfil (`/v1/home?p=…`): la API lo arma para esa persona (recomienda.js).
  *
+ * 14-12 (el usuario: «incluso un usuario sin familia se le debe adaptar el feed»): sin familia (o sin perfil elegido)
+ * el equipo es su propio perfil, «dev»: lo que se ve, Mi lista y lo que se busca también se manda (cola «q:dev») y el
+ * inicio se pide con `p=dev`, así la API lo arma para este equipo. Continuar viendo y Mi lista siguen solo en el
+ * equipo (no se traen de la API). La primera vez se manda lo que el equipo ya tenía (`seedDevice`).
+ *
  * Consumo (REGLA 1): `hello` 1 petición al abrir la app (como mucho 1 cada 10 min); el estado del perfil 1 petición al
  * abrirla o cambiar de perfil (casi siempre 304); los cambios, 1 petición por tanda (al salir del reproductor, al tocar
  * Mi lista, al quitar o mover en Continuar viendo, al buscar), juntados 2 s.
@@ -36,6 +41,8 @@ object Family {
     private const val PREFS = "fam"
     private const val HELLO_EVERY_MS = 10 * 60_000L
     private const val MAX_QUEUE = 200
+    /** El perfil propio del equipo sin familia (la API lo guarda como «dev:<equipo>»). */
+    const val DEV = "dev"
 
     data class Profile(
         val id: String, val name: String, val avatar: Int?, val pin: Boolean, val house: Boolean,
@@ -119,6 +126,9 @@ object Family {
     fun active(ctx: Context): Profile? = activeId(ctx)?.let { id -> profiles(ctx).firstOrNull { it.id == id } }
     fun ticket(ctx: Context, pid: String): String = prefs(ctx).getString("t:$pid", "") ?: ""
 
+    /** A nombre de quién se manda lo que se ve y se pide el inicio: el perfil activo o, sin perfil, el equipo. */
+    fun sendId(ctx: Context): String = activeId(ctx) ?: DEV
+
     /** Sufijo de lo que se guarda por perfil en el equipo ("" sin perfil: lo de siempre). */
     fun suffix(ctx: Context): String = activeId(ctx)?.let { "@$it" } ?: ""
 
@@ -176,11 +186,34 @@ object Family {
     private val KEY_RE = Regex("^(movie|series):(tt\\d+|[\\w.~-]{1,80})$")
     fun keyOf(type: String, id: String): String? = "${if (type == "series") "series" else "movie"}:$id".takeIf { KEY_RE.matches(it) }
 
-    /** Agrega un cambio a la cola del perfil activo y lo manda en un rato (si no hay perfil, no hace nada). */
+    /** Agrega un cambio a la cola del perfil activo (o del equipo, sin perfil) y lo manda en un rato. */
     fun event(ctx: Context, e: JSONObject) {
-        val pid = activeId(ctx) ?: return
+        val pid = sendId(ctx)
         if (!e.has("at")) e.put("at", System.currentTimeMillis())
         enqueue(ctx, pid, listOf(e))
+    }
+
+    // Sin familia: lo que el equipo ya tenía (Continuar viendo, Mi lista y búsquedas) se manda una vez, así el inicio
+    // se adapta desde el primer día con esta versión (1 petición, una sola vez)
+    private fun seedDevice(ctx: Context) {
+        val p = prefs(ctx)
+        if (p.getBoolean("devSeeded", false) || activeId(ctx) != null) return
+        p.edit().putBoolean("devSeeded", true).apply()
+        val now = System.currentTimeMillis()
+        val ev = ArrayList<JSONObject>()
+        for (o in ContinueWatching.loadRaw(ctx, "").reversed()) {
+            val k = keyOf(o.optString("type"), o.optString("id")) ?: continue
+            ev += JSONObject().put("t", "prog").put("k", k).put("at", o.optLong("at", now)).put("pos", o.optDouble("pos")).put("dur", o.optDouble("dur"))
+                .put("title", o.optString("title")).put("poster", o.optString("poster")).put("cw", o)
+                .apply { if (o.optString("type") == "series") put("ep", "${o.optInt("season")}:${o.optInt("episode")}") }
+        }
+        val list = MyList.loadRaw(ctx, "")
+        list.reversed().forEachIndexed { i, it ->
+            val k = keyOf(it.type, it.id) ?: return@forEachIndexed
+            ev += JSONObject().put("t", "list").put("k", k).put("on", true).put("at", now - list.size + i).put("item", MyList.itemJson(it))
+        }
+        SearchKit.recent(ctx).reversed().forEachIndexed { i, q -> ev += JSONObject().put("t", "q").put("q", q).put("at", now - 1000L * (i + 1)) }
+        enqueue(ctx, DEV, ev)
     }
 
     @Synchronized private fun enqueue(ctx: Context, pid: String, ev: List<JSONObject>) {
@@ -210,36 +243,44 @@ object Family {
         }
     }
 
-    private fun pending(ctx: Context): Boolean = activeId(ctx)?.let { (prefs(ctx).getString("q:$it", "[]") ?: "[]").length > 2 } == true
+    private fun queued(ctx: Context, pid: String) = (prefs(ctx).getString("q:$pid", "[]") ?: "[]").length > 2
+    private fun pending(ctx: Context): Boolean = queued(ctx, DEV) || activeId(ctx)?.let { queued(ctx, it) } == true
 
     // ---------- Traer y mandar lo del perfil ----------
 
     /** Manda lo pendiente y deja en el equipo lo del perfil (TV y celular quedan iguales). */
     suspend fun sync(ctx: Context) = withContext(Dispatchers.IO) {
         sendLock.withLock {
-            val pid = activeId(ctx) ?: return@withLock
             Api.ensureConfig(ctx)
             val p = prefs(ctx)
-            val raw = p.getString("q:$pid", "[]") ?: "[]"
-            val q = runCatching { JSONArray(raw) }.getOrDefault(JSONArray())
+            // Lo pendiente del equipo (sin perfil) se manda siempre; no hace falta traer nada (queda en el equipo)
+            if (queued(ctx, DEV)) send(ctx, DEV)
+            val pid = activeId(ctx) ?: return@withLock
             val t = ticket(ctx, pid)
-            val state: JSONObject? = if (q.length() > 0) {
-                val body = JSONObject().put("p", pid).put("t", t).put("events", q)
-                val o = request(ctx, "/v1/fam/state", body, null).second ?: return@withLock
-                // Lo mandado sale de la cola (lo que llegó mientras tanto queda para la próxima)
-                synchronized(this@Family) {
-                    val now = runCatching { JSONArray(p.getString("q:$pid", "[]")) }.getOrDefault(JSONArray())
-                    val rest = JSONArray()
-                    for (i in q.length() until now.length()) rest.put(now.get(i))
-                    p.edit().putString("q:$pid", rest.toString()).apply()
-                }
-                o
+            val state: JSONObject? = if (queued(ctx, pid)) {
+                send(ctx, pid) ?: return@withLock
             } else {
                 val (code, o) = request(ctx, "/v1/fam/state?p=$pid&t=$t", null, p.getString("etag:$pid", null))
                 if (code == 304) null else o
             }
-            if (state != null && activeId(ctx) == pid && !pending(ctx)) apply(ctx, pid, state)
+            if (state != null && activeId(ctx) == pid && !queued(ctx, pid)) apply(ctx, pid, state)
         }
+    }
+
+    // Manda la cola de un perfil (o del equipo) y la vacía con lo mandado (lo que llegó mientras tanto queda)
+    private fun send(ctx: Context, pid: String): JSONObject? {
+        val p = prefs(ctx)
+        val q = runCatching { JSONArray(p.getString("q:$pid", "[]")) }.getOrDefault(JSONArray())
+        if (q.length() == 0) return null
+        val body = JSONObject().put("p", pid).put("t", if (pid == DEV) "" else ticket(ctx, pid)).put("events", q)
+        val o = request(ctx, "/v1/fam/state", body, null).second ?: return null
+        synchronized(this@Family) {
+            val now = runCatching { JSONArray(p.getString("q:$pid", "[]")) }.getOrDefault(JSONArray())
+            val rest = JSONArray()
+            for (i in q.length() until now.length()) rest.put(now.get(i))
+            p.edit().putString("q:$pid", rest.toString()).apply()
+        }
+        return o
     }
 
     // Lo que dice la API pasa a ser lo del equipo (Continuar viendo en su orden y Mi lista)
@@ -314,7 +355,11 @@ object Family {
     fun onAppOpen(ctx: Context, tv: Boolean) {
         val app = ctx.applicationContext
         if (prefs(app).getBoolean("tv", !tv) != tv) prefs(app).edit().putBoolean("tv", tv).putLong("helloAt", 0).apply()
-        scope.launch { runCatching { hello(app) }; if (activeId(app) != null) runCatching { sync(app) } }
+        scope.launch {
+            runCatching { hello(app) }
+            if (activeId(app) == null && !inFamily(app)) seedDevice(app)
+            if (activeId(app) != null || pending(app)) runCatching { sync(app) }
+        }
     }
 
     fun deviceName(): String {

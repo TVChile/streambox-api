@@ -28,6 +28,8 @@ class FamilyTest {
     private lateinit var srv: ServerSocket
     private val posted = CopyOnWriteArrayList<JSONObject>() // eventos que llegaron a /v1/fam/state
     private val devs = CopyOnWriteArrayList<String>() // cabeceras X-Dev que llegaron
+    private val to = CopyOnWriteArrayList<String>() // a nombre de quién llegó cada envío a /v1/fam/state (p)
+    private val homes = CopyOnWriteArrayList<String>() // pedidos de /v1/home
     @Volatile private var p2State = """{"profile":"p2","ver":3,"cw":[{"k":"movie:tt9","at":5,"e":{"id":"tt9","type":"movie","title":"Del celular","pos":600,"dur":5400,"at":5}}],"list":[{"k":"series:tt8","at":4,"e":{"id":"tt8","type":"series","title":"Serie","year":2020,"poster":""}}],"cwDel":{},"listDel":{}}"""
 
     private val snap = """{"device":{"id":"x","name":"TV","kind":"tv"},"family":{"id":"f1","name":"Familia Soto","ver":1,
@@ -55,6 +57,7 @@ class FamilyTest {
                         val out = when {
                             path.startsWith("/v1/fam/state") && method == "POST" -> {
                                 val b = JSONObject(bodyIn); val ev = b.getJSONArray("events")
+                                to += b.getString("p")
                                 for (i in 0 until ev.length()) posted += ev.getJSONObject(i)
                                 // Responde lo del perfil como lo dejaría la API: el Continuar viendo mandado
                                 val cw = JSONArray()
@@ -62,7 +65,8 @@ class FamilyTest {
                                 JSONObject().put("profile", b.getString("p")).put("ver", posted.size).put("cw", cw).put("list", JSONArray()).toString()
                             }
                             path.startsWith("/v1/fam/state") -> if (path.contains("p=p2")) p2State else """{"profile":"p1","ver":0,"cw":[],"list":[]}"""
-                            path.startsWith("/v1/fam") -> snap
+                            path.startsWith("/v1/fam") -> if (noFamily) snap.replace(Regex("\"family\":\\{.*?\\]\\},", RegexOption.DOT_MATCHES_ALL), "\"family\":null,") else snap
+                            path.startsWith("/v1/home") -> { homes += path; "{\"rows\":[]}" }
                             else -> """{"rows":[]}"""
                         }
                         val b = out.toByteArray()
@@ -78,17 +82,51 @@ class FamilyTest {
         Family.resetForTests()
     }
 
+    @Volatile private var noFamily = false
+
     @After fun fin() { runCatching { srv.close() } }
 
     private fun play(id: String, title: String, pos: Long, dur: Long) =
         ContinueWatching.save(ctx, JSONObject().put("path", "/movies/$id").put("name", title).put("poster", "p.jpg").put("year", 2024), pos, dur)
 
-    @Test fun sinFamiliaTodoQuedaEnElEquipo() {
+    // 14-12 (el usuario: «incluso un usuario sin familia se le debe adaptar el feed»): sin familia, Continuar viendo y
+    // Mi lista quedan en el equipo como siempre, pero lo que se ve se manda a nombre del equipo (p=dev) y el inicio se
+    // pide con p=dev (la API lo arma para este equipo)
+    @Test fun sinFamiliaTodoQuedaEnElEquipo() = runBlocking {
         server()
         play("tt1", "Una película", 1_200_000, 6_000_000)
         assertEquals("tt1", ContinueWatching.load(ctx).single().optString("id"))
         assertEquals("", Family.suffix(ctx))
-        assertTrue((ctx.getSharedPreferences("fam", Context.MODE_PRIVATE).all.keys).none { it.startsWith("q:") })
+        assertEquals(Family.DEV, Family.sendId(ctx))
+        Family.sync(ctx)
+        assertTrue(posted.any { it.optString("t") == "prog" && it.optString("k") == "movie:tt1" })
+        assertEquals(setOf(Family.DEV), to.toSet())
+        assertEquals("tt1", ContinueWatching.load(ctx).single().optString("id")) // lo de la API no lo pisa
+        Api.home(30, ctx)
+        assertTrue(homes.single().contains("p=dev"))
+        assertTrue(devs.last().matches(Regex("[0-9a-f]{32}\\.[0-9a-f]{64}")))
+    }
+
+    // La primera vez con esta versión, lo que el equipo sin familia ya tenía se manda una sola vez
+    @Test fun sinFamiliaMandaLoQueYaTeniaUnaVez() = runBlocking {
+        server()
+        noFamily = true
+        ContinueWatching.replace(ctx, "", listOf(JSONObject().put("id", "tt5").put("type", "series").put("title", "Serie").put("season", 3).put("episode", 5).put("pos", 100.0).put("dur", 2700.0).put("at", 7L)))
+        MyList.replace(ctx, "", listOf(Api.Item("tt6", "movie", "Para después", 2023, null)))
+        SearchKit.remember(ctx, "terror")
+        posted.clear()
+        Family.onAppOpen(ctx, tv = true)
+        var waited = 0
+        while (posted.size < 3 && waited < 5000) { Thread.sleep(50); waited += 50 }
+        assertTrue(posted.any { it.optString("t") == "prog" && it.optString("k") == "series:tt5" && it.optString("ep") == "3:5" })
+        assertTrue(posted.any { it.optString("t") == "list" && it.optString("k") == "movie:tt6" })
+        assertTrue(posted.any { it.optString("t") == "q" && it.optString("q") == "terror" })
+        assertTrue(to.all { it == Family.DEV })
+        val n = posted.size
+        Family.hello(ctx, force = true)
+        Family.sync(ctx)
+        Thread.sleep(300)
+        assertEquals(n, posted.size) // no se vuelve a mandar
     }
 
     @Test fun conPerfilSeMandaYSeTraeLoDelPerfil() = runBlocking {

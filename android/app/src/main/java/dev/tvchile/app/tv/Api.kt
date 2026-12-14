@@ -282,10 +282,11 @@ object Api {
     // la API sigue mandando (REGLA 2): la copia no se guarda y la próxima vez se vuelve a preguntar a la API
     suspend fun home(limit: Int = 20, ctx: Context? = null): List<Row> = withContext(Dispatchers.IO) {
         val known = homeMem
-        // 14-12: con perfil, el inicio de esa persona (con el pase del PIN si tiene); la API lo reconoce por el equipo (X-Dev)
+        // 14-12: con perfil, el inicio de esa persona (con el pase del PIN si tiene); sin perfil, el de este equipo
+        // (p=dev: también se adapta a lo que se ve aquí y cambia cada día). La API reconoce al equipo por X-Dev
         val pid = ctx?.let { Family.activeId(it) }
-        val prof = if (ctx != null && pid != null) "&p=$pid&t=${enc(Family.ticket(ctx, pid))}" else ""
-        val r = try { getCond(url("/v1/home", "limit=$limit&v=2$prof"), if (known != null) homeEtag else null, quick = false, dev = if (pid != null) Family.devHeader(ctx!!) else null) } catch (e: Exception) {
+        val prof = if (ctx == null) "" else pid?.let { "&p=$it&t=${enc(Family.ticket(ctx, it))}" } ?: "&p=${Family.DEV}"
+        val r = try { getCond(url("/v1/home", "limit=$limit&v=2$prof"), if (known != null) homeEtag else null, quick = false, dev = ctx?.let { Family.devHeader(it) }) } catch (e: Exception) {
             if (known != null) throw e
             val pages = runCatching { parseHome(get(webUrl().trimEnd('/') + "/home/home.json")) }.getOrNull()
             if (pages.isNullOrEmpty()) throw e

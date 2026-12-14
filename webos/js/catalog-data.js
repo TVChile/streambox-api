@@ -110,10 +110,11 @@ var Cat = (function () {
     return Api.ready.then(function () {
       return new Promise(function (ok, fail) {
         var x = new XMLHttpRequest();
-        // 14-12: con perfil, el inicio de esa persona (la API lo reconoce por el equipo: X-Dev)
+        // 14-12: con perfil, el inicio de esa persona; sin perfil, el de esta TV (p=dev: también se adapta a lo que se
+        // ve aquí y cambia cada día). La API reconoce al equipo por X-Dev
         var pid = Fam.activeId(), sfx = Fam.suffix();
-        x.open('GET', Api.url('/v1/home?limit=30&v=2' + (pid ? '&p=' + pid + '&t=' + encodeURIComponent(Fam.ticket(pid)) : '')), true);
-        if (pid) x.setRequestHeader('X-Dev', Fam.dev());
+        x.open('GET', Api.url('/v1/home?limit=30&v=2' + (pid ? '&p=' + pid + '&t=' + encodeURIComponent(Fam.ticket(pid)) : '&p=' + Fam.DEV)), true);
+        x.setRequestHeader('X-Dev', Fam.dev());
         x.timeout = 15000;
         if (homeEtag && homeMem) x.setRequestHeader('If-None-Match', homeEtag);
         x.onload = function () {

@@ -482,3 +482,4 @@ decisiones en `PERFILES.md`.
 «¿Quién está viendo?») y los toques repetidos ya no crean perfiles repetidos (`act` en `famui.js`), como Android 1.9.444.
 **1.11.27:** el perfil va primero en el grupo centrado del menú (no pegado arriba) y al abrirse dice «Mi perfil».
 **1.11.28:** títulos ocultos por la API (`/v1/edits` → `hidden`): no se muestran en «Continuar viendo» pero se recuerdan (`Cat.cwVisible`, `cwTrim`), como Android 1.9.446.
+**1.11.29:** sin familia (o sin perfil) la TV es su propio perfil `dev` (`Fam.sendId`, `Fam.DEV`): lo que se ve, Mi lista y lo buscado se manda igual (`fam_q:dev`, con `p: "dev"`; no se trae nada de vuelta) y el inicio se pide con `p=dev` + `X-Dev`; la 1.ª vez se manda lo que ya tenía (`seedDevice`, `fam_devSeeded`). Así el inicio se adapta y cambia cada día también sin familia (algoritmo en la API, `recomienda.js`), como Android 1.9.447.
