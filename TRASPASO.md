@@ -1,8 +1,8 @@
 # Traspaso (19-10-2026)
 
-## Último (14-12): familias y perfiles como Netflix (API, panel, APK 1.9.444 / versionCode 484, LG 1.11.26)
+## Último (14-12): familias y perfiles como Netflix (API, panel, APK 1.9.445 / versionCode 485, LG 1.11.27)
 
-Ver `PERFILES.md` (todo lo decidido con el usuario, la API, el algoritmo y lo pendiente). Hecho: API y algoritmo (`familias.js`, `recomienda.js`, migración `0034`), probados en local (38 pruebas del flujo + inicio personalizado). Panel `/familias` publicado; el primer administrador ya se creó (14-12) y el usuario recibió su enlace. Las apps ya lo usan (Android 1.9.443 y LG/Samsung 1.11.25; ver PERFILES.md → «Las apps»). Pendiente: 1) aprobar la LG 1.11.26 en /lg; 1b) la familia del usuario tiene 3 perfiles «David Monrroy» repetidos (creados antes del arreglo de la 1.9.444): se borran desde «Administrar perfiles» o el panel; 2) probar en equipos reales (crear la familia, unir el celular escaneando el QR de la TV, PIN, inicio por perfil). Decidido por el usuario (14-12): imágenes de perfil solo las del panel; En vivo por equipo.
+Ver `PERFILES.md` (todo lo decidido con el usuario, la API, el algoritmo y lo pendiente). Hecho: API y algoritmo (`familias.js`, `recomienda.js`, migración `0034`), probados en local (38 pruebas del flujo + inicio personalizado). Panel `/familias` publicado; el primer administrador ya se creó (14-12) y el usuario recibió su enlace. Las apps ya lo usan (Android 1.9.443 y LG/Samsung 1.11.25; ver PERFILES.md → «Las apps»). Pendiente: 1) aprobar la LG 1.11.27 en /lg; 1b) la familia del usuario tiene 3 perfiles «David Monrroy» repetidos (creados antes del arreglo de la 1.9.444): se borran desde «Administrar perfiles» o el panel; 2) probar en equipos reales (crear la familia, unir el celular escaneando el QR de la TV, PIN, inicio por perfil). Decidido por el usuario (14-12): imágenes de perfil solo las del panel; En vivo por equipo.
 
 ## Último (12-12): videos que tardan en partir y fichas en inglés (APK 1.9.430, versionCode 470; LG 1.11.13)
 

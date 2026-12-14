@@ -198,7 +198,7 @@ Con 4 familias (~20 perfiles, ~15 equipos): unas cientos de peticiones y escritu
   de los servicios de Google (sin permiso de cámara), una imagen de QR (ZXing) o escribir el código; un QR de la app abierto
   con la cámara normal (`https://tvchile.pages.dev/f/#…`) abre la aprobación en la app. TV: muestra su QR y escribe códigos
   (números del control o en pantalla).
-- **Menú lateral de la TV (1.9.444)**: arriba, el perfil en un círculo (imagen o inicial) y, al abrirse el menú, su nombre;
+- **Menú lateral de la TV (1.9.445)**: el perfil primero, como una sección más, en un círculo (imagen o inicial) y, al abrirse el menú, «Mi perfil»;
   OK abre «¿Quién está viendo?». LG/Samsung igual (1.11.26).
 - **Toques repetidos (1.9.444)**: mientras una acción va a la API los demás toques no hacen nada, y la API no deja dos
   perfiles con el mismo nombre en una familia (se comprueba al insertar, de una vez).

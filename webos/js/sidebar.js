@@ -23,7 +23,7 @@ var Sidebar = (function () {
     box.appendChild(el); it.el = el;
   });
 
-  // 14-12 (pedido del usuario con foto): con una familia, el perfil va ARRIBA: su imagen en un círculo y, al abrirse el
+  // 14-12 (pedido del usuario con foto): con una familia, el perfil va primero (como una sección más, 14-12): su imagen en un círculo y, al abrirse el
   // menú, su nombre; OK abre «¿Quién está viendo?». Es el primero al moverse con arriba/abajo
   var PCOLORS = ['#1E88E5', '#2E7D5B', '#8E3B8F', '#C25A1C', '#C2185B', '#00897B', '#5E35B1', '#6D4C41'];
   var prof = { id: 'profile', label: '', el: null };
@@ -33,17 +33,17 @@ var Sidebar = (function () {
     if (!prof.el) {
       prof.el = document.createElement('div'); prof.el.className = 'sItem sProfile';
       prof.el.innerHTML = '<div class="sPill"></div><div class="sContent"><div class="sIcon sAvatar"><span></span><img alt=""></div><div class="sLabel"></div></div>';
-      bar.appendChild(prof.el);
+      box.insertBefore(prof.el, box.firstChild); // primero del grupo centrado, como las demás secciones (14-12)
     }
     prof.el.style.display = p ? '' : 'none';
     if (!p) return;
-    prof.label = p.name;
+    prof.label = 'Mi perfil'; // 14-12 (pedido del usuario): «Mi perfil» en vez del nombre
     var at = -1; Fam.profiles().forEach(function (x, i) { if (at < 0 && x.id === p.id) at = i; });
     var av = prof.el.querySelector('.sAvatar'); av.style.background = PCOLORS[Math.max(0, at) % PCOLORS.length];
     av.querySelector('span').textContent = p.name.charAt(0).toUpperCase();
     var img = av.querySelector('img'), u = Fam.avatarUrl(p.avatar);
     img.style.display = u ? '' : 'none'; if (u && img.getAttribute('src') !== u) { img.onerror = function () { img.style.display = 'none'; }; img.src = u; }
-    prof.el.querySelector('.sLabel').textContent = p.name;
+    prof.el.querySelector('.sLabel').textContent = 'Mi perfil';
     measure();
   }
 

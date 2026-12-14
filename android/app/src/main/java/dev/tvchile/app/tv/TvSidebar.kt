@@ -77,7 +77,7 @@ object TvSidebar {
         // al abrirse el menú, su nombre; OK abre «¿Quién está viendo?»
         val me = if (Family.inFamily(a)) Family.active(a) else null
         val items = listOfNotNull(
-            me?.let { p -> Item(0, p.name, Section.NONE, p) { dev.tvchile.app.family.FamilyActivity.open(a, dev.tvchile.app.family.FamilyActivity.MODE_WHO) } },
+            me?.let { p -> Item(0, "Mi perfil", Section.NONE, p) { dev.tvchile.app.family.FamilyActivity.open(a, dev.tvchile.app.family.FamilyActivity.MODE_WHO) } },
             // 1.9.49 (pedido del usuario, con imagen de referencia): Búsqueda, En vivo, Catálogo (películas y series) y
             // Configuración, con sus iconos; al entrar se abre el Catálogo (13-12) o En vivo si así se eligió en Configuración
             Item(R.drawable.ic_tv_search, "Búsqueda", Section.SEARCH) { if (section == Section.SEARCH) onHome?.invoke() else goSection(a, Intent(a, SearchActivity::class.java), bar.hasFocus()) },
@@ -90,7 +90,6 @@ object TvSidebar {
             // 1.9.182 (pedido del usuario): Configuración es una sección propia (antes, un cuadro de diálogo)
             Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section == Section.SETTINGS) onHome?.invoke() else goSection(a, Intent(a, SettingsActivity::class.java), bar.hasFocus()) },
         ).filter { it.sec != Section.GAMES || gamesOn(a) } // 08-12 (pedido del usuario): Juegos solo con el modo prueba
-        if (me != null) bar.gravity = Gravity.TOP // el perfil arriba; las secciones siguen al centro (espacios con peso)
         // Ancho abierto según el nombre más largo, con la misma letra que los nombres (respeta «Tamaño de letra»)
         val measure = TextView(a).apply { textSize = 20f; setTypeface(typeface, Typeface.BOLD) }.paint
         val longest = items.maxOf { measure.measureText(it.label) }.toInt()
@@ -151,18 +150,17 @@ object TvSidebar {
             row.tag = lbl
             if (active) activeRow = row
             if (item.profile != null) {
-                (row.layoutParams as LinearLayout.LayoutParams).topMargin = a.dp(28)
+                // 14-12 (el usuario: «que quede como las demás secciones, no tan arriba»): primero del grupo centrado,
+                // con el mismo espacio que las secciones
                 bar.addView(row)
-                bar.addView(View(a), LinearLayout.LayoutParams(1, 0, 1f)) // las secciones, al centro como siempre
                 // Otro perfil (elegido aquí o en otro lado): se cambia la imagen y el nombre sin rearmar el menú
-                val upd: () -> Unit = { Family.active(a)?.let { p -> showProfile(a, ic, p); lbl.text = p.name } }
+                val upd: () -> Unit = { Family.active(a)?.let { p -> showProfile(a, ic, p) } }
                 row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                     override fun onViewAttachedToWindow(v: View) { Family.listen(upd) }
                     override fun onViewDetachedFromWindow(v: View) { Family.unlisten(upd) }
                 })
             } else bar.addView(row)
         }
-        if (me != null) bar.addView(View(a), LinearLayout.LayoutParams(1, 0, 1f).apply { bottomMargin = a.dp(28 + 58 + 16) })
         // 21-11 (el usuario: «en el menú no puedo llegar a la búsqueda desde el catálogo si bajo»): con la portada
         // fuera, las filas ocupan toda la pantalla y pasan por detrás del menú; arriba desde «Catálogo» Android elegía
         // una tarjeta escondida detrás (más cerca que «En vivo») y el foco se escapaba. Dentro del menú, arriba y abajo
