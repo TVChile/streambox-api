@@ -198,6 +198,7 @@ object Api {
         "videoapi~novel" to "Telenovelas",
         "videoapi~wwe" to "Lucha libre",
     )
+    private val PERSONAL_ROW = Regex("^(parati|porque|porquelista|saga|masde|volver)~")
     private val PLATFORM = Regex("netflix|disney|prime|amazon|apple|hbo|max|paramount|hulu|peacock|star|crunchyroll", RegexOption.IGNORE_CASE)
 
     // Títulos que tienen algo en Mi fuente ("movie:tt…", "series:tt…"), sacados de sus filas del inicio (0 peticiones).
@@ -225,6 +226,8 @@ object Api {
                 r.id.startsWith("mifuente~") -> if (!featured) { if (mineAt < 0) { mineAt = out.size; out.add(r) }; mine += r.items }
                 // Filas del día de la API (Top 10, nuevos lanzamientos, temas): con su nombre tal cual
                 r.id.startsWith("destacados~") || r.id.startsWith("top10~") || r.id.startsWith("nuevos~") || r.id.startsWith("tema~") -> out.add(r)
+                // 14-12: filas armadas para el perfil (recomienda.js): «Elegidos para ti», «Porque viste…», «Sigue la saga»…
+                PERSONAL_ROW.containsMatchIn(r.id) -> out.add(r)
                 known != null -> out.add(r.copy(title = known))
                 // Catálogo de una fuente con nombre de plataforma: se junta con los demás del mismo tipo
                 !r.id.startsWith("cinemeta~") && !r.id.startsWith("videoapi~") && PLATFORM.containsMatchIn(r.title) ->
@@ -242,12 +245,19 @@ object Api {
     }
 
     private fun homeFile(ctx: Context) = java.io.File(ctx.filesDir, "home_cache.json") // formato viejo (hasta la 1.9.274)
-    private fun homeBin(ctx: Context) = java.io.File(ctx.filesDir, "home_cache.bin")
+    private fun homeBin(ctx: Context) = java.io.File(ctx.filesDir, Family.activeId(ctx)?.let { "home_cache_$it.bin" } ?: "home_cache.bin")
+
+    // 14-12 (familias): con un perfil activo el inicio es el suyo (la API lo arma para esa persona) y se guarda aparte.
+    // homePersonal: el inicio trae ya «Porque viste…» del perfil (la app no arma el suyo, Because)
+    @Volatile var homePersonal = false
+    /** Cambió el perfil: el inicio en memoria era de otro. */
+    fun profileChanged(ctx: Context) { homeMem = null; homeAt = 0L; homeEtag = null; homePersonal = false }
     @Volatile private var homeEtag: String? = null // huella del inicio guardado (la API responde 304 si no cambió)
 
     // El inicio guardado en el equipo (binario ya armado, 22-11). El JSON de versiones anteriores se convierte una vez
     private fun readHomeLocal(ctx: Context): List<Row>? {
-        BinCache.readHome(homeBin(ctx))?.let { (etag, raw) -> homeEtag = etag; return arrange(raw) }
+        BinCache.readHome(homeBin(ctx))?.let { (etag, raw) -> homeEtag = etag; homePersonal = raw.any { PERSONAL_ROW.containsMatchIn(it.id) }; return arrange(raw) }
+        if (Family.activeId(ctx) != null) return null
         val json = homeFile(ctx)
         if (!json.exists()) return null
         val raw = parseHomeRaw(json.readText())
@@ -272,7 +282,10 @@ object Api {
     // la API sigue mandando (REGLA 2): la copia no se guarda y la próxima vez se vuelve a preguntar a la API
     suspend fun home(limit: Int = 20, ctx: Context? = null): List<Row> = withContext(Dispatchers.IO) {
         val known = homeMem
-        val r = try { getCond(url("/v1/home", "limit=$limit&v=2"), if (known != null) homeEtag else null, quick = false) } catch (e: Exception) {
+        // 14-12: con perfil, el inicio de esa persona (con el pase del PIN si tiene); la API lo reconoce por el equipo (X-Dev)
+        val pid = ctx?.let { Family.activeId(it) }
+        val prof = if (ctx != null && pid != null) "&p=$pid&t=${enc(Family.ticket(ctx, pid))}" else ""
+        val r = try { getCond(url("/v1/home", "limit=$limit&v=2$prof"), if (known != null) homeEtag else null, quick = false, dev = if (pid != null) Family.devHeader(ctx!!) else null) } catch (e: Exception) {
             if (known != null) throw e
             val pages = runCatching { parseHome(get(webUrl().trimEnd('/') + "/home/home.json")) }.getOrNull()
             if (pages.isNullOrEmpty()) throw e
@@ -282,7 +295,9 @@ object Api {
         if (r.code == 304 && known != null) { homeAt = System.currentTimeMillis(); return@withContext known }
         val raw = parseHomeRaw(r.text)
         val rows = arrange(raw)
+        if (ctx != null && Family.activeId(ctx) != pid) return@withContext rows // cambió el perfil mientras se pedía
         if (rows.isNotEmpty()) {
+            homePersonal = raw.any { PERSONAL_ROW.containsMatchIn(it.id) }
             homeMem = rows; homeAt = System.currentTimeMillis(); homeEtag = r.etag
             ctx?.let { runCatching { BinCache.writeHome(homeBin(it), raw, r.etag); homeFile(it).delete() } }
             PosterMirror.refresh(ctx)
@@ -356,7 +371,8 @@ object Api {
     // 22-11 (optimización): por la conexión de siempre va DIRECTO a OkHttp (antes HttpURLConnection → OkUrlFactory →
     // OkHttp, una capa intermedia que traducía cada pedido) y el texto se lee de una vez desde los bytes (antes letra por
     // letra con un lector de caracteres). Mismo cliente (Net.client), mismos tiempos de espera. 0 peticiones nuevas
-    private fun getCond(u: String, etag: String?, quick: Boolean): CondResult {
+    private fun getCond(u: String, etag: String?, quick: Boolean, dev: String? = null): CondResult {
+        if (dev != null) return okCond(u, etag, quick, dev) // con el equipo identificado (perfiles): siempre por OkHttp
         val host = if (base.isNotEmpty() && u.startsWith(base)) runCatching { URL(base).host }.getOrNull() else null
         val h3 = if (host != null) ApiNet.open(u, host, if (quick) 13_000 else 40_000) else null
         if (h3 != null) {
@@ -371,8 +387,9 @@ object Api {
     private val okQuick by lazy { Net.client.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build() }
     private val okNormal by lazy { Net.client.newBuilder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build() }
 
-    private fun okCond(u: String, etag: String?, quick: Boolean): CondResult {
+    private fun okCond(u: String, etag: String?, quick: Boolean, dev: String? = null): CondResult {
         val rb = okhttp3.Request.Builder().url(u).header("Accept", "application/json")
+        if (dev != null) rb.header("X-Dev", dev)
         if (etag != null) rb.header("If-None-Match", etag)
         (if (quick) okQuick else okNormal).newCall(rb.build()).execute().use { r ->
             val code = r.code()

@@ -57,7 +57,26 @@ object ContinueWatching {
         } else if (!done && !tooEarly) {
             list.add(0, entry(0, 0, "", pos, dur))
         }
-        save(ctx, placePinned(list).take(MAX))
+        val out = placePinned(list).take(MAX)
+        save(ctx, out)
+        // 14-12 (familias): lo visto va al perfil (Continuar viendo y el historial que usa el algoritmo)
+        Family.keyOf(type, id)?.let { k ->
+            val now = System.currentTimeMillis()
+            val e = org.json.JSONObject().put("t", "prog").put("k", k).put("at", now).put("pos", pos).put("dur", dur).put("done", done)
+                .put("title", if (type == "series") req.optString("show").ifEmpty { req.optString("name") } else req.optString("name").ifEmpty { req.optString("title") })
+                .put("poster", req.optString("poster")).put("year", req.optInt("year"))
+                .put("cw", out.firstOrNull { it.optString("id") == id } ?: JSONObject.NULL)
+            if (type == "series") e.put("ep", "${req.optInt("season")}:${req.optInt("episode")}")
+            Family.event(ctx, e)
+            sendOrder(ctx, out, now)
+        }
+    }
+
+    // El orden de Continuar viendo tal como quedó (movido o anclado a mano): la API lo guarda por perfil
+    private fun sendOrder(ctx: Context, list: List<JSONObject>, at: Long = System.currentTimeMillis()) {
+        val keys = JSONArray()
+        list.forEach { o -> Family.keyOf(o.optString("type"), o.optString("id"))?.let { keys.put(it) } }
+        Family.event(ctx, JSONObject().put("t", "cword").put("keys", keys).put("at", at))
     }
 
     // 13-12 (pedido del usuario: «una opción de anclar, que quede siempre en su posición donde se dejó; si termino la
@@ -84,7 +103,11 @@ object ContinueWatching {
         val list = load(ctx).map { JSONObject(it.toString()) }
         val o = list.firstOrNull { it.optString("id") == id } ?: return
         if (on) o.put("pin", true) else { o.remove("pin"); o.remove("pinAt") }
-        save(ctx, keepPins(list))
+        val out = keepPins(list)
+        save(ctx, out)
+        val now = System.currentTimeMillis()
+        Family.keyOf(o.optString("type"), id)?.let { Family.event(ctx, JSONObject().put("t", "cwset").put("k", it).put("cw", o).put("at", now)) }
+        sendOrder(ctx, out, now)
     }
 
     // El capítulo que sigue a (s, e), de la lista que trae el play ([temporada, episodio, nombre, …])
@@ -103,8 +126,11 @@ object ContinueWatching {
     // Catálogo, en cada ficha y en cada «Continuar»). Mismo texto guardado = misma lista ya armada
     @Volatile private var memo: Pair<String, List<JSONObject>>? = null
 
-    fun load(ctx: Context): List<JSONObject> {
-        val raw = prefs(ctx).getString("continue", null) ?: return emptyList()
+    fun load(ctx: Context): List<JSONObject> = loadRaw(ctx, Family.suffix(ctx))
+
+    // 14-12 (familias): cada perfil tiene su lista en el equipo («continue@<perfil>»); sin perfil, la de siempre
+    internal fun loadRaw(ctx: Context, suffix: String): List<JSONObject> {
+        val raw = prefs(ctx).getString("continue$suffix", null) ?: return emptyList()
         memo?.let { if (it.first == raw) return it.second }
         val list = try {
             val a = JSONArray(raw)
@@ -128,12 +154,29 @@ object ContinueWatching {
         if (i < 0) return
         val o = list.removeAt(i)
         list.add(to.coerceIn(0, list.size), o)
-        save(ctx, keepPins(list))
+        val out = keepPins(list)
+        save(ctx, out)
+        sendOrder(ctx, out)
     }
 
-    fun remove(ctx: Context, id: String) = save(ctx, keepPins(load(ctx).filter { it.optString("id") != id }.map { JSONObject(it.toString()) }))
+    fun remove(ctx: Context, id: String) {
+        val gone = load(ctx).firstOrNull { it.optString("id") == id }
+        val out = keepPins(load(ctx).filter { it.optString("id") != id }.map { JSONObject(it.toString()) })
+        save(ctx, out)
+        val now = System.currentTimeMillis()
+        if (gone != null) Family.keyOf(gone.optString("type"), id)?.let { Family.event(ctx, JSONObject().put("t", "cwdel").put("k", it).put("at", now)) }
+        sendOrder(ctx, out, now)
+    }
 
     private fun save(ctx: Context, list: List<JSONObject>) {
-        prefs(ctx).edit().putString("continue", JSONArray(list).toString()).apply()
+        prefs(ctx).edit().putString("continue${Family.suffix(ctx)}", JSONArray(list).toString()).apply()
+    }
+
+    /** Lo que dice la API pasa a ser la lista del perfil en el equipo. true si cambió algo. */
+    internal fun replace(ctx: Context, suffix: String, list: List<JSONObject>): Boolean {
+        val raw = JSONArray(list.take(MAX)).toString()
+        if (prefs(ctx).getString("continue$suffix", null) == raw) return false
+        prefs(ctx).edit().putString("continue$suffix", raw).apply()
+        return true
     }
 }

@@ -14,6 +14,7 @@ object Because {
     private const val MIN = 8
 
     suspend fun row(ctx: Context): Api.Row? = withContext(Dispatchers.IO) {
+        if (Api.homePersonal) return@withContext null // 14-12: el inicio del perfil ya trae sus «Porque viste…» (la API)
         runCatching {
             val seen = ContinueWatching.load(ctx).take(4).map { it.optString("type") to it.optString("id") } +
                 MyList.load(ctx).take(2).map { it.type to it.id }

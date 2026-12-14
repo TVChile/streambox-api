@@ -28,7 +28,7 @@ object SearchKit {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("search", Context.MODE_PRIVATE)
 
     fun recent(ctx: Context): List<String> = runCatching {
-        val a = JSONArray(prefs(ctx).getString("recent", "[]"))
+        val a = JSONArray(prefs(ctx).getString("recent${Family.suffix(ctx)}", "[]"))
         (0 until a.length()).map { a.getString(it) }.filter { it.isNotBlank() }
     }.getOrDefault(emptyList())
 
@@ -38,15 +38,16 @@ object SearchKit {
         if (t.length < 2) return
         val key = LiveSearch.norm(t)
         val list = listOf(t) + recent(ctx).filter { LiveSearch.norm(it) != key }
-        prefs(ctx).edit().putString("recent", JSONArray(list.take(MAX_RECENT)).toString()).apply()
+        prefs(ctx).edit().putString("recent${Family.suffix(ctx)}", JSONArray(list.take(MAX_RECENT)).toString()).apply()
+        Family.event(ctx, org.json.JSONObject().put("t", "q").put("q", t)) // 14-12: lo buscado cuenta para el algoritmo del perfil
     }
 
     fun forget(ctx: Context, q: String) {
         val key = LiveSearch.norm(q)
-        prefs(ctx).edit().putString("recent", JSONArray(recent(ctx).filter { LiveSearch.norm(it) != key }).toString()).apply()
+        prefs(ctx).edit().putString("recent${Family.suffix(ctx)}", JSONArray(recent(ctx).filter { LiveSearch.norm(it) != key }).toString()).apply()
     }
 
-    fun clearRecent(ctx: Context) = prefs(ctx).edit().remove("recent").apply()
+    fun clearRecent(ctx: Context) = prefs(ctx).edit().remove("recent${Family.suffix(ctx)}").apply()
 
     /** ¿El nombre se parece a lo escrito? Cada palabra escrita es el comienzo de una palabra del nombre (la última puede ir a medias). */
     internal fun matches(name: String, q: String): Boolean {

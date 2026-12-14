@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         StartupReport.launcher(this, savedInstanceState) // 04-12: comienzo de la apertura (en frío o tibia)
         if (Device.redirectIfNeeded(this)) return
+        if (savedInstanceState == null) dev.tvchile.app.tv.Family.onAppOpen(this, tv = false) // 14-12: familias y perfiles (de fondo)
         setContentView(R.layout.activity_main)
         StartupReport.first(this, "inicio-cel") // 22-11: medición del arranque (tras saber que esta pantalla se queda)
         GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
@@ -72,13 +73,23 @@ class MainActivity : ComponentActivity() {
         dev.tvchile.app.phone.PhoneNav.attach(this, dev.tvchile.app.phone.PhoneNav.Tab.HOME) { rows.smoothScrollToPosition(0) }
         NetMirror.init(this)
         NetMirror.warmUp()
+        famPid = dev.tvchile.app.tv.Family.activeId(this); dev.tvchile.app.tv.Family.listen(famListener)
         load()
+    }
+
+    // 14-12 (familias): otro perfil → otro inicio; lo del mismo perfil que llegó de otro equipo → se redibuja
+    private var famPid: String? = null
+    private val famListener: () -> Unit = {
+        if (!isFinishing && !isDestroyed) {
+            val p = dev.tvchile.app.tv.Family.activeId(this)
+            if (p != famPid) { famPid = p; because = null; home = emptyList(); load() } else if (home.isNotEmpty()) render()
+        }
     }
 
     // 10-12: la portada avanza y prepara destacados solo con el inicio a la vista (HomeAdapter.pause)
     override fun onStart() { super.onStart(); adapter.resume() }
     override fun onStop() { adapter.pause(); super.onStop() }
-    override fun onDestroy() { adapter.pause(); super.onDestroy() }
+    override fun onDestroy() { dev.tvchile.app.tv.Family.unlisten(famListener); adapter.pause(); super.onDestroy() }
 
     override fun onResume() {
         super.onResume()

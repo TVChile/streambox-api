@@ -57,6 +57,7 @@ class TvActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         dev.tvchile.app.StartupReport.launcher(this, savedInstanceState) // 04-12: comienzo de la apertura (en frío o tibia)
         if (dev.tvchile.app.Device.redirectIfNeeded(this)) return
+        if (savedInstanceState == null) Family.onAppOpen(this, tv = true) // 14-12: familias y perfiles (de fondo)
         // Al abrir la app (13-12): de fábrica donde se dejó (la última sección principal: Catálogo o En vivo); con
         // Configuración → «Al abrir la app» se fija Catálogo o En vivo (TvSidebar.startAt). La sección en que abre es la base
         if (savedInstanceState == null && !intent.getBooleanExtra(TvSidebar.EXTRA_CATALOG, false)) {
@@ -73,6 +74,7 @@ class TvActivity : FragmentActivity() {
         // Pase de NetMirror listo de fondo para las películas (1.9.180: antes se sacaba al abrir En vivo)
         dev.tvchile.app.NetMirror.init(this); dev.tvchile.app.NetMirror.warmUp()
         dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
+        famPid = Family.activeId(this); Family.listen(famListener)
         rows = findViewById(R.id.tvRows)
         banner = TvBanner(this) { moveToRow(0) }
         rows.layoutManager = AnchorLayoutManager(this, LinearLayoutManager.VERTICAL)
@@ -421,7 +423,16 @@ class TvActivity : FragmentActivity() {
 
     private var paused = false
     override fun onPause() { paused = true; if (::banner.isInitialized) banner.active = false; super.onPause() }
-    override fun onDestroy() { ui.removeCallbacksAndMessages(null); if (::banner.isInitialized) banner.release(); super.onDestroy() }
+    // 14-12 (familias): otro perfil → otro inicio; lo del mismo perfil que llegó de otro equipo → se redibuja
+    private var famPid: String? = null
+    private val famListener: () -> Unit = {
+        if (!gone()) {
+            val p = Family.activeId(this)
+            if (p != famPid) { famPid = p; because = null; home = emptyList(); load() } else if (home.isNotEmpty()) render()
+        }
+    }
+
+    override fun onDestroy() { Family.unlisten(famListener); ui.removeCallbacksAndMessages(null); if (::banner.isInitialized) banner.release(); super.onDestroy() }
 
     private companion object {
         val TOKEN = Any()
