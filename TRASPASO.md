@@ -673,3 +673,5 @@ Falta:
 4. Avisarle al usuario (en español): aprobar la LG 1.11.31 en https://tvchile.pages.dev/lg y actualizar las apps.
 
 Resultado de las pruebas (14-12): LiveSearchTest, HuellaTest y BinCacheTest PASAN. CatalogoTest sola también se queda sin memoria (OutOfMemoryError, no es una falla de la prueba): correrla por partes (`--tests '*CatalogoTest.inicioConNombresDeLaApi*'`, etc.) o subir la memoria de las pruebas (`maxHeapSize` en `android/app/build.gradle.kts`).
+
+**Hecho (14-12, más tarde):** pruebas de Android pasan todas, por grupos (LiveSearch/Huella/BinCache 13 de 13; CatalogoTest de a 4: 22 de 22, así no se queda sin memoria). APK 1.9.449 armada y subida (incluye la ficha de la TV con el degradado al 68 %). API publicada revisada: `/v1/home?v=3` con los nombres nuevos y `/v1/search` con relacionados (`rel: 1`). El Top 10 de hoy salió «Top 10 del momento» porque la API lo armó minutos antes de que se publicara `top10/cl.json` (20:45 UTC) y lo guarda por día (`top10cl:<día>`): desde mañana debería decir «Top 10 de la semana en Chile» (revisarlo).
