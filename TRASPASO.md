@@ -671,3 +671,5 @@ Falta:
 2. **Armar la APK 1.9.449** (`npm run build:apk`; versionCode 489 ya está puesto), commit de `public/app/apk/*` y push a `main`.
 3. Revisar que la acción «Publicar» de GitHub terminó bien (la del commit 53e035e estaba corriendo) y probar la API publicada: `/v1/home?v=3` (nombres nuevos, fila `top10~…` «Top 10 de la semana en Chile»), `https://tvchile.pages.dev/top10/cl.json` (lo arma la vuelta completa de la web; si no existe aún, sale «Top 10 del momento» con Cinemeta) y `/v1/search` (relacionados con `rel: 1` al final).
 4. Avisarle al usuario (en español): aprobar la LG 1.11.31 en https://tvchile.pages.dev/lg y actualizar las apps.
+
+Resultado de las pruebas (14-12): LiveSearchTest, HuellaTest y BinCacheTest PASAN. CatalogoTest sola también se queda sin memoria (OutOfMemoryError, no es una falla de la prueba): correrla por partes (`--tests '*CatalogoTest.inicioConNombresDeLaApi*'`, etc.) o subir la memoria de las pruebas (`maxHeapSize` en `android/app/build.gradle.kts`).
