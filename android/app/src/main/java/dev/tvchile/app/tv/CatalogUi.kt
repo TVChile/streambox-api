@@ -263,7 +263,7 @@ object CatalogUi {
      */
     // onShown (1.9.235): avisa cuando ya quedó a la vista el logo o, si ninguno cargó, el nombre escrito
     // dark (1.9.247): el primero de [urls] es un logo oscuro (la API lo marcó): se aclara (LogoTone)
-    fun titleArt(logo: ImageView, title: TextView, urls: List<String>, reserve: Boolean = false, onShown: (() -> Unit)? = null, dark: Boolean = false, current: () -> Boolean) {
+    fun titleArt(logo: ImageView, title: TextView, urls: List<String>, reserve: Boolean = false, onShown: (() -> Unit)? = null, dark: Boolean = false, retry: Int = 0, current: () -> Boolean) {
         if (gone(logo)) return
         val list = urls.distinct()
         if (list.isEmpty()) { Glide.with(logo).clear(logo); logo.visibility = View.GONE; title.visibility = View.VISIBLE; logo.layoutParams = logo.layoutParams.apply { height = ViewGroup.LayoutParams.WRAP_CONTENT }; onShown?.invoke(); return }
@@ -280,9 +280,12 @@ object CatalogUi {
         val h = logo.maxHeight.takeIf { it in 1..4000 } ?: 300
         val steps = if (dark) arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent(), WhitenLogo())
             else arrayOf(com.bumptech.glide.load.resource.bitmap.FitCenter(), TrimTransparent())
-        Glide.with(logo).load(list[0]).override(w, h).transform(*steps).priority(com.bumptech.glide.Priority.IMMEDIATE) /* 09-12: el logo antes que las carátulas */.listener(object : RequestListener<Drawable> {
+        val token = Any(); logo.setTag(dev.tvchile.app.R.id.logo, token)
+        Glide.with(logo).load(list[0]).override(w, h).transform(*steps).priority(com.bumptech.glide.Priority.IMMEDIATE) /* 09-12: el logo antes que las carátulas */
+            .apply { if (retry > 0) signature(com.bumptech.glide.signature.ObjectKey("r$retry")) } // 14-12: pedido nuevo, no el pegado
+            .listener(object : RequestListener<Drawable> {
             override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean): Boolean {
-                logo.post { if (current()) titleArt(logo, title, list.drop(1), reserve, onShown, false, current) } // el de respaldo (Cinemeta) no está marcado
+                logo.post { if (current()) titleArt(logo, title, list.drop(1), reserve, onShown, false, 0, current) } // el de respaldo (Cinemeta) no está marcado
                 return true
             }
             override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
@@ -290,6 +293,13 @@ object CatalogUi {
                 return false
             }
         }).into(logo)
+        // 14-12 (el usuario: «a veces el logo demora mucho y tengo que salir y volver a entrar»): si en 6 s no llegó, se
+        // pide de nuevo una vez; si tampoco, el de respaldo o el nombre escrito
+        logo.postDelayed({
+            if (logo.getTag(dev.tvchile.app.R.id.logo) !== token || !current() || logo.visibility == View.VISIBLE || gone(logo)) return@postDelayed
+            if (retry < 1) titleArt(logo, title, list, reserve, onShown, dark, retry + 1, current)
+            else titleArt(logo, title, list.drop(1), reserve, onShown, false, 0, current)
+        }, 6000)
     }
 
     /** "Reparto: A, B, C" con la etiqueta en blanco y los nombres en gris claro. */

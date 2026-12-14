@@ -17,6 +17,9 @@ import java.util.concurrent.TimeUnit
 object BackPick {
     private const val PREFS = "backpick"
     private val pool = Executors.newFixedThreadPool(3) { r -> Thread(r, "fondo-elegir").apply { priority = Thread.MIN_PRIORITY; isDaemon = true } }
+    // 14-12 (el usuario: «a veces el fondo demora mucho y tengo que salir y volver a entrar»): el aviso a la API va en
+    // su propio hilo; antes ocupaba un hilo de elegir hasta 16 s y la ficha que se abría quedaba esperando en la fila
+    private val share = Executors.newSingleThreadExecutor { r -> Thread(r, "fondo-avisar").apply { priority = Thread.MIN_PRIORITY; isDaemon = true } }
     private val waiting = HashMap<String, MutableList<(String) -> Unit>>() // títulos eligiéndose y quién espera
 
     /** 21-11: títulos cambiados en /mifuente: se olvida el fondo elegido en el equipo (vale el de la ficha nueva). */
@@ -82,13 +85,13 @@ object BackPick {
                 save(app, d.id, win)
                 finish(win) // 1.9.246: se avisa YA (antes después de avisar a la API, que podía tardar)
                 // Se comparte con todos los equipos (1 pedido, una vez por título)
-                runCatching {
+                share.execute { runCatching {
                     val path = if (d.type == "series") "series" else "movies"
                     val c = java.net.URL("${Api.base().trimEnd('/')}/v1/$path/${d.id}/backpick?u=" + java.net.URLEncoder.encode(win, "UTF-8") +
                         "&key=" + java.net.URLEncoder.encode(Api.key(), "UTF-8")).openConnection() as java.net.HttpURLConnection
                     c.connectTimeout = 8000; c.readTimeout = 8000
                     try { c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
-                }
+                } }
                 // El grande queda bajado al disco ya achicado: al abrir la ficha sale al instante
                 runCatching { CatalogUi.preloadBackUrl(app, win, low) } // 1.9.235: la misma receta que al mostrarlo
             } finally { finish(base ?: cands.firstOrNull()) }

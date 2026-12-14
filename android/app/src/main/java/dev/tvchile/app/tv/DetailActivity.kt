@@ -177,6 +177,9 @@ class DetailActivity : FragmentActivity() {
     private var backFailed = false
 
     private var shownBack: String? = null
+    private var pickGaveUp = false
+    private var backReady: String? = null // el fondo que ya se ve (llegó de Glide)
+    private var backRetries = 0
 
     private fun showBackdrop(url: String) {
         if (isDestroyed || isFinishing) return // 1.9.229: la ficha ya se cerró (la app se cerraba al pedirle una imagen)
@@ -194,6 +197,8 @@ class DetailActivity : FragmentActivity() {
             .priority(com.bumptech.glide.Priority.IMMEDIATE)
             .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL) // queda ya achicado en el disco: la próxima vez sale al instante
             .apply { if (handed) placeholder(iv.drawable) else transition(DrawableTransitionOptions.withCrossFade(180)) }
+            // 14-12: un pedido que se quedó pegado se repite como uno nuevo (otra llave: no se junta con el pegado)
+            .apply { if (backRetries > 0) signature(com.bumptech.glide.signature.ObjectKey("r$backRetries")) }
             // 07-12 (el usuario: «no me gusta que la ficha primero muestra un background de muy baja calidad y después
             // cambia»): sin la versión chica provisoria (la del 22-11). El fondo sale UNA vez, ya nítido: de la memoria al
             // instante (el foco quieto 0,5 s y el clic lo dejan bajado y achicado con esta misma receta: CatalogUi.warm /
@@ -206,11 +211,17 @@ class DetailActivity : FragmentActivity() {
                 }
                 override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
                     if (tBack < 0) { tBack = android.os.SystemClock.elapsedRealtime() - tOpen; window.decorView.post { fichaTiming() } }
+                    backReady = url
                     window.decorView.post { backDepth() } // la profundidad parte cuando el fondo de verdad aparece
                     return false
                 }
             })
             .into(findViewById<ImageView>(R.id.backdrop))
+        // 14-12: si en 6 s no llegó (pedido pegado), se pide de nuevo, hasta 2 veces; antes había que salir y volver a entrar
+        window.decorView.postDelayed({
+            if (isFinishing || isDestroyed || shownBack != url || backReady == url || backFailed || backRetries >= 2) return@postDelayed
+            backRetries++; showBackdrop(url)
+        }, BACK_RETRY_MS)
     }
 
     private fun cw(): JSONObject? = ContinueWatching.load(this).firstOrNull { it.optString("id") == detail.id }
@@ -228,7 +239,14 @@ class DetailActivity : FragmentActivity() {
         // 1.9.224 (pedido del usuario: «que sea siempre el elegido»): el fondo se pone recién cuando se sabe cuál es
         // (guardado, compartido por otro equipo o elegido ahora en ~0,3 s); nunca se muestra otro antes
         BackPick.known(this, detail)?.let { showBackdrop(it) } // 1.9.246: el definitivo, en el mismo cuadro
-        BackPick.pick(this, detail) { u -> if (!isFinishing && !backFailed && u != shownBack) showBackdrop(u) }
+        BackPick.pick(this, detail) { u -> if (!isFinishing && !backFailed && !pickGaveUp && u != shownBack) showBackdrop(u) }
+        // 14-12 (el usuario: «a veces se demora mucho el fondo y tengo que salir y volver a entrar»): si la elección no
+        // llega en 2 s, va el fondo de siempre y lo que se elija después ya no lo cambia (queda para la próxima vez)
+        window.decorView.postDelayed({
+            if (isFinishing || isDestroyed || shownBack != null) return@postDelayed
+            pickGaveUp = true
+            (CatalogUi.backdropOf(detail.id) ?: detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }
+        }, PICK_WAIT_MS)
 
         // Nombre: el logo del título (el de la ficha, en latino, o el de Cinemeta); si no hay, queda el nombre escrito
         val title = findViewById<TextView>(R.id.title); val logo = findViewById<ImageView>(R.id.logo)
@@ -912,6 +930,8 @@ class DetailActivity : FragmentActivity() {
     private companion object {
         const val SLIDE_MS = 280L
         // Profundidad al abrir la ficha (14-12)
+        const val PICK_WAIT_MS = 2000L
+        const val BACK_RETRY_MS = 6000L
         const val DEPTH_ZOOM = 1.08f
         const val DEPTH_BACK_MS = 1800L
         const val DEPTH_PAGE_MS = 700L
