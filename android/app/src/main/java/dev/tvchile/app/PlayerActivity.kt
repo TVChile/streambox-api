@@ -2239,6 +2239,18 @@ class PlayerActivity : ComponentActivity() {
 
     private fun next() {
         noteSourceErrors()
+        // 14-12 (el usuario: «elijo Pro Flixs a mano y no da error, pasa a Vimeos guardado»): la fuente elegida a mano
+        // (modo prueba) que falla ya no salta callada a otra: se avisa por qué (aviso en pantalla y al registro de la API,
+        // «fuente-elegida» en /v1/diag) y se muestra el error. 0 peticiones salvo ese aviso
+        forcedSource?.takeIf { !fromPrep }?.let { f ->
+            val name = knownSources[f] ?: f
+            val why = playErrors.distinct().takeLast(3).joinToString(" | ").ifEmpty { "sin detalle" }
+            dev.tvchile.app.tv.LiveSearch.diagPublic(this, "fuente-elegida", "${itemKey()} $name: $why · ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+            Toast.makeText(this, "$name no funcionó: ${why.take(200)}", Toast.LENGTH_LONG).show()
+            player?.release(); player = null
+            fail("No se pudo reproducir este título")
+            return
+        }
         // Falló el enlace preparado al abrir la ficha: se empieza como siempre, con la API desde la opción 0
         if (fromPrep) {
             fromPrep = false
@@ -2743,6 +2755,9 @@ class PlayerActivity : ComponentActivity() {
         tipo?.let { ev.put("tipo", it) }
         lk?.url?.let { u -> runCatching { android.net.Uri.parse(u).host }.getOrNull()?.let { ev.put("host", it) } }
         why?.let { ev.put("motivo", it) }
+        // 14-12: lo que falló antes de la que se vio (o de todas). Antes solo iba al registro si NADA se veía, y una
+        // fuente que fallaba en la casa pero tenía otra detrás no dejaba rastro (Pro Flixs)
+        if (playErrors.isNotEmpty()) ev.put("fallas", org.json.JSONArray(playErrors.distinct().take(8).map { it.take(160) }))
         // 12-12: cada pedido por internet mientras partía (conexión, cifrado, respuesta, bajada; NetTrace). Solo si tardó
         // más de 6 s o falló (lo que hay que entender; así el reporte no crece en los arranques normales)
         NetTrace.end().takeIf { it.isNotEmpty() && (!ok || TimingReport.since(tOpen) > 6_000) }?.let { ev.put("red", org.json.JSONArray(it)) }
