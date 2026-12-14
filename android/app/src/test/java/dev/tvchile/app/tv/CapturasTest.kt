@@ -996,6 +996,29 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvFichaPelicula() { guardar(abrir(DetailActivity::class.java, ficha("movie", "tt22084616")), "tv-ficha-pelicula") }
 
+    // 14-12: profundidad al abrir la ficha (como Disney+): cuadros del movimiento, para mostrarlos
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvFichaProfundidad() {
+        val a = abrir(DetailActivity::class.java, ficha("movie", "tt22084616"))
+        // Se repite la entrada con todo ya cargado, para ver cuadro a cuadro
+        for (n in listOf("backEntered", "pageEntered")) DetailActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.setBoolean(a, false)
+        val loop = shadowOf(Looper.getMainLooper())
+        val back = DetailActivity::class.java.getDeclaredMethod("backDepth").apply { isAccessible = true }
+        val page = DetailActivity::class.java.getDeclaredMethod("pageDepth").apply { isAccessible = true }
+        back.invoke(a); page.invoke(a)
+        val v = a.window.decorView
+        var t = 0L
+        for (ms in listOf(0L, 100L, 200L, 300L, 450L, 600L, 800L, 1000L, 1300L, 1800L)) {
+            loop.idleFor(java.time.Duration.ofMillis(ms - t)); t = ms
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            var done = false
+            PixelCopy.request(a.window, bmp, { done = true }, Handler(Looper.getMainLooper()))
+            val until = System.currentTimeMillis() + 10_000
+            while (!done && System.currentTimeMillis() < until) { loop.runToEndOfTasks(); Thread.sleep(10) }
+            File(out, "tv-ficha-profundidad-%04d.png".format(ms)).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvFichaSerie() { guardar(abrir(DetailActivity::class.java, ficha("series", "tt0903747")), "tv-ficha-serie") }
 

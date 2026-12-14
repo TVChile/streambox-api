@@ -96,7 +96,7 @@ class TvActivity : FragmentActivity() {
             // más alto que antes (43 % del ancho; probado 16:9 y 51 %: el usuario los vio muy altos); la 1.ª fila solo se
             // asoma abajo y al bajar el banner se va. Si la pantalla no alcanza, lo que quepa dejando 72 dp abajo (se asoma el título de la 1.ª fila).
             // Antes: tan alto como dejara la 1.ª fila entera a la vista (~316 dp en una TV, ~55 % en pantallas bajas)
-            val bw = (right - left) - dp(BANNER_LEFT) - dp(TvBanner.PEEK_SPACE)
+            val bw = (right - left) - dp(BANNER_LEFT) - dp(186) // el alto sigue saliendo del ancho de antes (14-12: ahora la tarjeta es más ancha, no más alta)
             val bh = (bw * 43 / 100).coerceAtMost(h - bTop - dp(72)) // 43 % del ancho (16:9 sería 56 %; el usuario: «sigue muy alto»)
             banner.place(right - left, dp(BANNER_LEFT), bTop, bh)
             // El título de la 1.ª fila queda a ~28 dp bajo el banner (13-12: «un poquito más de distancia»; antes 16) (la fila trae su aire arriba: ROW_TOP y el padding de la lista)

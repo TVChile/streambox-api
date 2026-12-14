@@ -186,6 +186,7 @@ class DetailActivity : FragmentActivity() {
         val iv = findViewById<ImageView>(R.id.backdrop)
         CatalogUi.handBack(url)?.let { iv.setImageBitmap(it) }
         val handed = iv.drawable != null
+        if (handed) backDepth()
         // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
         Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
             // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): el fondo salía 1–4 s después de los datos
@@ -205,6 +206,7 @@ class DetailActivity : FragmentActivity() {
                 }
                 override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
                     if (tBack < 0) { tBack = android.os.SystemClock.elapsedRealtime() - tOpen; window.decorView.post { fichaTiming() } }
+                    window.decorView.post { backDepth() } // la profundidad parte cuando el fondo de verdad aparece
                     return false
                 }
             })
@@ -220,6 +222,7 @@ class DetailActivity : FragmentActivity() {
         hideSkeleton()
         findViewById<View>(R.id.backdrop).isFocusable = false
         page1.visibility = View.VISIBLE
+        pageDepth()
         // 1.9.193: el fondo de la ficha solo si el de Cinemeta no existe o falló (antes se cambiaba de uno a otro)
         if (backFailed) (detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }
         // 1.9.224 (pedido del usuario: «que sea siempre el elegido»): el fondo se pone recién cuando se sabe cuál es
@@ -743,6 +746,30 @@ class DetailActivity : FragmentActivity() {
         }
     }
 
+    // 14-12 (pedidos del usuario: «que el fondo tenga un parallax premium que no consuma prácticamente nada» y
+    // «Disney+ hace como un parallax de profundidad al abrir la ficha»): al abrir, el fondo entra un poco acercado y se
+    // asienta despacio, mientras el logo y los datos llegan más rápido por delante: cada capa a su velocidad = profundidad.
+    // Una sola vez por ficha. Lo que se mueve son capas ya armadas (el fondo es UNA capa de la tarjeta gráfica,
+    // composeLayer; la portada se anima con withLayer): no se redibuja nada por cuadro, y después no corre nada.
+    private var backEntered = false
+    private var pageEntered = false
+
+    private fun backDepth() {
+        if (backEntered) return
+        backEntered = true
+        val back = findViewById<View>(R.id.backLayer) ?: return
+        back.scaleX = DEPTH_ZOOM; back.scaleY = DEPTH_ZOOM
+        back.animate().scaleX(1f).scaleY(1f).setDuration(DEPTH_BACK_MS).setInterpolator(DEPTH_EASE).start()
+    }
+
+    private fun pageDepth() {
+        if (pageEntered) return
+        pageEntered = true
+        page1.alpha = 0f; page1.translationY = dp(DEPTH_RISE_DP).toFloat()
+        page1.animate().alpha(1f).translationY(0f).setStartDelay(DEPTH_PAGE_DELAY_MS).setDuration(DEPTH_PAGE_MS)
+            .setInterpolator(DEPTH_EASE).withLayer().withEndAction { page1.animate().setStartDelay(0) }.start()
+    }
+
     private fun go(to: Int, force: Boolean = false) {
         if (!hasPage2 || (to == level && !force)) return
         level = to; paintTabs()
@@ -884,6 +911,13 @@ class DetailActivity : FragmentActivity() {
 
     private companion object {
         const val SLIDE_MS = 280L
+        // Profundidad al abrir la ficha (14-12)
+        const val DEPTH_ZOOM = 1.08f
+        const val DEPTH_BACK_MS = 1800L
+        const val DEPTH_PAGE_MS = 700L
+        const val DEPTH_PAGE_DELAY_MS = 120L
+        const val DEPTH_RISE_DP = 26
+        val DEPTH_EASE = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
         const val PEEK_ALPHA = 1f // lo que se asoma, sin apagar (pedido del usuario)
         val EASE = DecelerateInterpolator(1.8f)
     }

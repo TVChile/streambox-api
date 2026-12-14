@@ -181,7 +181,7 @@ class TvBanner(
     /** Ubica el banner: [left]/[top] y el alto en px de la tarjeta del lugar fijo; a la derecha queda lugar para asomarse. */
     fun place(screenW: Int, left: Int, top: Int, height: Int) {
         val pad = act.dp(6)
-        val w = screenW - left - act.dp(PEEK_SPACE)
+        val w = screenW - left - act.dp(RIGHT) // 14-12 (el usuario con foto de Disney+): ancho completo, hasta el borde derecho
         // La tira empieza en el borde del menú lateral: la tarjeta que se va (o vuelve) por la izquierda no pasa por debajo
         val side = act.dp(SIDE).coerceAtMost(left - pad)
         view.layoutParams = (view.layoutParams as FrameLayout.LayoutParams).apply {
@@ -197,7 +197,7 @@ class TvBanner(
         logoH = ((height / d) - 190f).coerceIn(36f, 90f) // 13-12: banner 16:9, el logo hasta 90 dp (antes 72)
         low = height / d < 240f
         dots.layoutParams = (dots.layoutParams as FrameLayout.LayoutParams).apply {
-            rightMargin = act.dp(PEEK_SPACE + 30); bottomMargin = pad + act.dp(if (low) 24 else 40)
+            rightMargin = act.dp(RIGHT + 30); bottomMargin = pad + act.dp(if (low) 24 else 40)
         }
         val changed = w != cardW || height != cardH
         cardW = w; cardH = height; gap = act.dp(PEEK_GAP)
@@ -492,8 +492,10 @@ class TvBanner(
 
     companion object {
         const val RADIUS = 16
-        const val PEEK_SPACE = 186 // dp libres a la derecha del banner (donde se asoma el siguiente)
-        const val PEEK_GAP = 18
+        // 14-12 (pedido del usuario con foto de Disney+: «el banner debe ser ancho completo»): la tarjeta llega hasta 28 dp del
+        // borde derecho y la siguiente queda justo fuera de la pantalla (antes dejaba 186 dp para que se asomara)
+        const val RIGHT = 28
+        const val PEEK_GAP = RIGHT
         const val SIDE = 84 // dp: el borde del menú lateral (donde empiezan también las filas)
         const val PEEK_SHRINK = 0.14f // la que se asoma: 86 % del alto
         const val PEEK_DIM = 0.5f // y apagada a la mitad
