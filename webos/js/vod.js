@@ -179,7 +179,7 @@ var Vod = (function () {
     $('vLogoBox').classList.add('hidden'); $('vSpinner').classList.add('hidden');
     var tryLogo = function (i) {
       if (i >= urls.length) { $('vSpinner').classList.remove('hidden'); return; }
-      back.onload = function () { front.src = back.src; $('vLogoBox').classList.remove('hidden'); setFill(fillShown); };
+      back.onload = function () { logoSize(back, front); front.src = back.src; $('vLogoBox').classList.remove('hidden'); setFill(fillShown); };
       back.onerror = function () { tryLogo(i + 1); };
       back.src = urls[i];
     };
@@ -189,6 +189,15 @@ var Vod = (function () {
     $('vTitle').textContent = d.title; $('vTitle').classList.remove('hidden'); cl.classList.add('hidden');
     if (urls[0]) cl.src = urls[0];
     showLoad(true);
+  }
+  // 14-12 (como Android): todos los logos con más o menos la misma superficie (la de uno ancho de 240x80); un logo
+  // cuadrado ya no ocupa 240 de alto. Nunca más de 150 de alto ni 240 de ancho
+  function logoSize(back, front) {
+    var nw = back.naturalWidth, nh = back.naturalHeight;
+    if (!nw || !nh) return;
+    var r = nw / nh, w = Math.min(240, Math.sqrt(240 * 80 * r));
+    if (w / r > 150) w = 150 * r;
+    [back, front].forEach(function (el) { el.style.width = Math.round(w) + 'px'; el.style.height = Math.round(w / r) + 'px'; });
   }
   function showLoad(on) {
     $('vLoad').classList.toggle('hidden', !on);

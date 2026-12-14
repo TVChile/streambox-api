@@ -87,6 +87,7 @@ import java.util.Locale
 class PlayerActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     companion object {
+        const val LOGO_AREA_DP = 240f * 80f // superficie del logo de la carga (14-12)
         const val EXTRA_REQUEST = "request"
         // 12-12: eventos de lucha libre y MMA (nunca están en CineCalidad; lo mismo que `SPORT_EVENT` de cinecalidad.js)
         private val CC_NEVER = Regex("^(WWE|WWF|AEW|NXT|WCW|ECW|TNA|ROH|NJPW|UFC|Bellator|Impact Wrestling|Lucha Underground|AAA)\\b", RegexOption.IGNORE_CASE)
@@ -2524,6 +2525,7 @@ class PlayerActivity : ComponentActivity() {
             bg.await()?.let { if (!loaded) artBg.setImageBitmap(it) }
             val lgb = lg.await()
             if (lgb != null) {
+                sizeLoadLogo(lgb)
                 bufLogo.setImageBitmap(lgb)
                 bufLogoBack.setImageBitmap(lgb)
                 logoReady = true
@@ -2531,6 +2533,19 @@ class PlayerActivity : ComponentActivity() {
                 if (!loaded && !failed && (loading.visibility == View.VISIBLE || pendingStatus != null)) showStatus(pendingStatus ?: status.text.toString()) // pasa del círculo (o de nada) al logo
             } else { logoExpected = false; ui.removeCallbacks(spinnerFallback); pendingStatus?.let { if (!loaded && !failed) showStatus(it) } }
         }
+    }
+
+    // 14-12 (el usuario con foto de «La guerra de los últimos»: «los logos como cuadrados altos se ven muy grandes, los
+    // anchos se ven bien»): antes el logo cabía en un cuadro de 240x240 dp, así un logo cuadrado ocupaba 240 de alto y
+    // uno ancho solo ~80. Ahora todos ocupan más o menos la misma superficie (la de un logo ancho de 240x80): un logo
+    // cuadrado queda de ~139 dp por lado y nunca pasa de 150 de alto ni de 240 de ancho. 0 peticiones
+    private fun sizeLoadLogo(b: Bitmap) {
+        if (b.width <= 0 || b.height <= 0) return
+        val r = b.width.toFloat() / b.height
+        var w = minOf(240f, kotlin.math.sqrt(LOGO_AREA_DP * r))
+        if (w / r > 150f) w = 150f * r
+        val wp = dp(w.toInt().coerceAtLeast(1)); val hp = dp((w / r).toInt().coerceAtLeast(1))
+        for (v in listOf(bufLogo, bufLogoBack)) v.layoutParams = v.layoutParams.apply { width = wp; height = hp }
     }
 
     // ---------- El logo se llena mientras carga (05-12, pedido del usuario: «la espera da miedo por la incertidumbre si va a
