@@ -393,10 +393,12 @@ class TvActivity : FragmentActivity() {
         // «Mi lista» (1.9.231): lo guardado en el equipo para ver después
         val mine = dev.tvchile.app.tv.MyList.load(this).map { i -> dev.tvchile.app.phone.searchCard(i) }
         if (mine.isNotEmpty()) list.add(RowModel("Mi lista", mine))
-        because?.let { b -> list.add(RowModel(b.title, b.items.map { i -> dev.tvchile.app.phone.searchCard(i) })) }
+        // 14-12: si el inicio (del perfil) ya trae «Porque viste…», el de la app no va (salía repetido: se armaba antes de leer el inicio)
+        val bc = because?.takeIf { !Api.homePersonal && home.none { r -> r.id.startsWith("porque~") } }
+        bc?.let { b -> list.add(RowModel(b.title, b.items.map { i -> dev.tvchile.app.phone.searchCard(i) })) }
         home.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
-        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + because?.id + "|" + System.identityHashCode(home)
+        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + System.identityHashCode(home)
         if (key == shownKey) return
         shownKey = key
         // 11-12: el banner recomienda los destacados del día (o, si no llegaron, la 1.ª fila del inicio)

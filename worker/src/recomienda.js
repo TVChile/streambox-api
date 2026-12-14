@@ -49,7 +49,7 @@ const ROW = 30; // títulos por fila personal
 const MIN_PERSONAL = 8; // una fila personal con menos no se muestra (salvo «Sigue la saga» y «Volver a ver»)
 const POOL = 60; // candidatos por consulta al índice
 const REC_KEY = 'famhome2:'; // inicio ya armado de cada perfil/equipo + sus impresiones (subir si cambia el formato)
-const ALGO_V = 2; // subir para que todos los inicios se rearmen con el algoritmo nuevo
+const ALGO_V = 3; // subir para que todos los inicios se rearmen con el algoritmo nuevo
 const MIN_TASTE = 0.15; // con esto ya hay «Elegidos para ti» (un solo título visto o un tema buscado alcanza)
 const IMP_MAX = 320; // impresiones recordadas por perfil
 const IMP_HALF = 5; // días: una impresión de hace 5 días pesa la mitad
@@ -117,8 +117,14 @@ const QUERY_KEY = [
   [/\b(suspenso|thriller)\b/, 'suspenso'], [/\b(ciencia ficcion)\b/, 'scifi'], [/\b(infantil\w*|ninos)\b/, 'infantiles'],
   [/\b(guerra|belic\w*)\b/, 'belicas'], [/\b(western|vaqueros?)\b/, 'western'], [/\b(misterio)\b/, 'misterio'],
   [/\b(policial\w*|crimen)\b/, 'crimen'], [/\b(fantasia)\b/, 'fantasia'], [/\b(telenovelas?|novelas?)\b/, 'telenovela'],
-  [/\b(mexican\w*)\b/, 'mexico'], [/\b(japones\w*)\b/, 'japon'],
+  [/\b(mexican\w*)\b/, 'mexico'], [/\b(japones\w*)\b/, 'japon'], [/\b(lucha|wwe|wrestl\w*|smackdown)\b/, 'lucha'],
 ];
+// 14-12 (el usuario: «qué tiene que ver Lucha libre con 31 Minutos y Mi pobre angelito»): las filas que no son tema del
+// día también tienen tema, para subir o bajar según los gustos (antes valían 0 y quedaban siempre en su lugar)
+const ROW_KEY = { 'videoapi~wwe': 'lucha', 'videoapi~anime': 'anime', 'videoapi~novel': 'telenovela' };
+const ROW_KEY_RE = [[/lucha|wwe/, 'lucha'], [/\banime\b/, 'anime'], [/telenovela|novelas/, 'telenovela'], [/zombi|terror/, 'terror'], [/reality/, 'reality'], [/western/, 'western']];
+// Temas de nicho: si no le gustan, la fila va al final del inicio (como Netflix: lo que no calza queda muy abajo)
+const NICHE = new Set(['lucha', 'anime', 'telenovela', 'reality', 'western', 'terror', 'belicas', 'turquia', 'india', 'corea', 'japon']);
 // Géneros que casi todo tiene (drama, aventura…) pesan menos: si no, todo perfil sería «de drama»
 const DAMP = { drama: 0.55, aventura: 0.8, accion: 0.9, comedia: 0.9, suspenso: 0.9 };
 
@@ -232,7 +238,7 @@ export function tasteOf(s, now = Date.now()) {
     const age = (now - (h.l || h.li || h.f || now)) / DAY;
     const w = a * decay(age, 60);
     scored.push({ k, h, a, w, recent: a * decay(age, 21) });
-    const gs = h.g || [];
+    const gs = /:va-wwe-/.test(k) ? [...(h.g || []), 'lucha'] : h.g || []; // eventos de lucha libre (videoapi.la)
     for (const x of gs) add(g, x, w / Math.sqrt(gs.length));
     const cs = h.co || [];
     for (const x of cs) add(co, x, (0.8 * w) / Math.sqrt(cs.length));
@@ -569,14 +575,35 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
 
   // Las filas de siempre: sus temas suben, los que no le gustan bajan; dentro de cada fila lo suyo primero, lo ya
   // mostrado más atrás (cada día otra cosa al comienzo) y lo visto al final
+  const rowKey = (r) => {
+    if (r.id.startsWith('tema~')) return THEME_KEY[r.id.slice(5)] || null;
+    if (ROW_KEY[r.id]) return ROW_KEY[r.id];
+    const n = norm(`${r.id} ${r.title || ''}`);
+    for (const [re, k] of ROW_KEY_RE) if (re.test(n)) return k;
+    return null;
+  };
+  // Cuánto de la fila calza con lo suyo: el promedio del puntaje personal de sus primeros títulos (0 a 1)
+  const itemsAff = (r) => {
+    const its = (r.items || []).slice(0, 15);
+    return its.length ? its.reduce((sm, it) => sm + (scoreOf.get(keyOf(it)) || 0), 0) / its.length : 0;
+  };
   const rowAff = (r) => {
     if (r.id === 'top10~hoy') return 0.5;
     if (r.id === 'nuevos~hoy') return 0.35;
-    const k = r.id.startsWith('tema~') ? THEME_KEY[r.id.slice(5)] : null;
+    const k = rowKey(r);
     let a = k ? t.aff(k) : 0;
-    if (t.kids && k) a += KIDS.has(k) ? 0.6 : ADULT.has(k) ? -1 : 0; // perfil infantil: lo de adultos, abajo
+    if (t.kids && k) a += KIDS.has(k) ? 0.6 : ADULT.has(k) || k === 'lucha' ? -1 : 0; // perfil infantil: lo de adultos, abajo
     if (r.type === 'movie' || r.type === 'series') a += 0.25 * (typeFactor(r.type) - 1);
+    if (personal) a += 1.5 * itemsAff(r);
     return a;
+  };
+  // Fila de un tema de nicho que no le gusta (o de adultos en un perfil infantil): al final
+  const offTaste = (r) => {
+    if (!personal) return false;
+    const k = rowKey(r);
+    if (!k) return false;
+    if (t.kids && (ADULT.has(k) || k === 'lucha')) return true;
+    return NICHE.has(k) && t.aff(k) <= 0.05;
   };
   const reorderItems = (r) => {
     if (r.id === 'top10~hoy' || /^mifuente~/.test(r.id)) return r; // el Top 10 va en su orden; Mi fuente, igual
@@ -587,9 +614,11 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
   };
   // Mi fuente (solo para que la app sepa qué títulos son suyos) queda al final, como llegó
   const tail = general.filter((r) => /^mifuente~/.test(r.id));
-  const rest = general.filter((r) => !/^mifuente~/.test(r.id))
-    .map((r, i) => ({ r: reorderItems(r), v: i - 6 * rowAff(r) + rnd() * 1.6 }))
+  const sorted = general.filter((r) => !/^mifuente~/.test(r.id))
+    .map((r, i) => ({ r: reorderItems(r), v: i - 9 * rowAff(r) + rnd() * 1.6 }))
     .sort((a, b) => a.v - b.v).map((x) => x.r);
+  const rest = sorted.filter((r) => !offTaste(r));
+  const bottom = sorted.filter(offTaste); // van después de todo (sin quitarlas: para descubrir, como Netflix)
   for (const r of rest.slice(0, 4)) shownNow.push(...r.items.slice(0, r.id === 'top10~hoy' ? 0 : 5));
 
   // Orden final: Destacados, Elegidos, Porque viste #1, y luego las de siempre con las personales intercaladas
@@ -612,7 +641,7 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
     // Una personal cada 2 de las de siempre (la 1.ª justo después de la primera)
     if (inserts.length && (++k % 2 === 1)) rows.push(inserts.shift());
   }
-  rows.push(...inserts, ...tail);
+  rows.push(...inserts, ...bottom, ...tail);
 
   // Impresiones para la próxima vez: lo que hoy quedó arriba suma un día (una vez por día)
   const next = {};

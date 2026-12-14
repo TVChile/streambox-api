@@ -209,6 +209,10 @@ terror»; ir en el 3×5 de una serie vale 3,5 (recién empezada, 0,35); ver 4 de
 con la API local (wrangler dev): un equipo sin familia recibe su inicio propio (304 si no cambió), manda lo que ve y su
 inicio pasa a ser personal; un equipo desconocido recibe el de todos.
 
+### Orden de las filas de siempre (14-12, 3.ª versión, `ALGO_V` 3)
+
+El usuario vio «Lucha libre» arriba con un perfil que solo vio «31 Minutos: Calurosa Navidad» y «Mi pobre angelito». Las filas que no eran tema del día valían 0 y quedaban fijas. Ahora: cada fila tiene tema (las de videoapi.la `wwe`/`anime`/`novel` y las demás por su nombre, `ROW_KEY`/`ROW_KEY_RE`), sube por cuánto de sus primeros 15 títulos calza con el perfil (`itemsAff`) y, si es de nicho y no le gusta (o de adultos en un perfil infantil), va al final del inicio (`offTaste`), sin quitarla. Ver un evento de WWE (`va-wwe-…`) o buscar «lucha»/«wwe» suma al gusto `lucha`.
+
 ## Consumo total (REGLA 1)
 
 | Qué | Peticiones | D1 |
