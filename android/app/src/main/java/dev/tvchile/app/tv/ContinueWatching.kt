@@ -20,7 +20,7 @@ object ContinueWatching {
         val type = if (path.contains("/series/")) "series" else "movie"
         val pos = posMs / 1000.0
         val dur = durMs / 1000.0
-        val all = load(ctx)
+        val all = loadAll(ctx)
         val before = all.firstOrNull { it.optString("id") == id }
         val list = all.filter { it.optString("id") != id }.toMutableList()
         // Terminado (>93 %) o casi al empezar (<30 s): una película no queda en "Continuar viendo"
@@ -57,7 +57,7 @@ object ContinueWatching {
         } else if (!done && !tooEarly) {
             list.add(0, entry(0, 0, "", pos, dur))
         }
-        val out = placePinned(list).take(MAX)
+        val out = trim(ctx, placePinned(list))
         save(ctx, out)
         // 14-12 (familias): lo visto va al perfil (Continuar viendo y el historial que usa el algoritmo)
         Family.keyOf(type, id)?.let { k ->
@@ -70,6 +70,13 @@ object ContinueWatching {
             Family.event(ctx, e)
             sendOrder(ctx, out, now)
         }
+    }
+
+    // Hasta MAX a la vista; lo oculto por la API (HiddenTitles) no cuenta ni se borra: vuelve donde estaba
+    private fun trim(ctx: Context, list: List<JSONObject>): List<JSONObject> {
+        val hid = HiddenTitles.get(ctx)
+        var shown = 0
+        return list.filter { o -> if (o.optString("id") in hid) true else shown++ < MAX }
     }
 
     // El orden de Continuar viendo tal como quedó (movido o anclado a mano): la API lo guarda por perfil
@@ -96,11 +103,11 @@ object ContinueWatching {
         return list
     }
 
-    fun isPinned(ctx: Context, id: String) = load(ctx).firstOrNull { it.optString("id") == id }?.optBoolean("pin") == true
+    fun isPinned(ctx: Context, id: String) = loadAll(ctx).firstOrNull { it.optString("id") == id }?.optBoolean("pin") == true
 
     /** Ancla (o suelta) el título en el lugar donde está ahora. */
     fun setPinned(ctx: Context, id: String, on: Boolean) {
-        val list = load(ctx).map { JSONObject(it.toString()) }
+        val list = loadAll(ctx).map { JSONObject(it.toString()) }
         val o = list.firstOrNull { it.optString("id") == id } ?: return
         if (on) o.put("pin", true) else { o.remove("pin"); o.remove("pinAt") }
         val out = keepPins(list)
@@ -126,7 +133,15 @@ object ContinueWatching {
     // Catálogo, en cada ficha y en cada «Continuar»). Mismo texto guardado = misma lista ya armada
     @Volatile private var memo: Pair<String, List<JSONObject>>? = null
 
-    fun load(ctx: Context): List<JSONObject> = loadRaw(ctx, Family.suffix(ctx))
+    /** Lo que se muestra: sin los títulos que la API sacó por un rato (HiddenTitles). */
+    fun load(ctx: Context): List<JSONObject> {
+        val all = loadAll(ctx)
+        val hid = HiddenTitles.get(ctx)
+        return if (hid.isEmpty()) all else all.filter { it.optString("id") !in hid }
+    }
+
+    /** Todo lo guardado, también lo oculto (para guardar, mover o quitar sin perder lo oculto). */
+    private fun loadAll(ctx: Context): List<JSONObject> = loadRaw(ctx, Family.suffix(ctx))
 
     // 14-12 (familias): cada perfil tiene su lista en el equipo («continue@<perfil>»); sin perfil, la de siempre
     internal fun loadRaw(ctx: Context, suffix: String): List<JSONObject> {
@@ -149,19 +164,22 @@ object ContinueWatching {
     /** 13-12 (pedido del usuario: «manteniendo OK o el dedo en Continuar viendo, poder eliminar o reordenar»): lleva el
      *  título a la posición [to] (0 = el primero; se ajusta a los límites). Ver el título de nuevo lo vuelve a poner primero. */
     fun move(ctx: Context, id: String, to: Int) {
-        val list = load(ctx).map { JSONObject(it.toString()) }.toMutableList()
+        val list = loadAll(ctx).map { JSONObject(it.toString()) }.toMutableList()
         val i = list.indexOfFirst { it.optString("id") == id }
         if (i < 0) return
         val o = list.removeAt(i)
-        list.add(to.coerceIn(0, list.size), o)
+        // [to] es el lugar entre los que se ven: se pone antes del que ocupa ese lugar (lo oculto se queda donde está)
+        val hid = HiddenTitles.get(ctx)
+        val anchor = list.filter { it.optString("id") !in hid }.getOrNull(to.coerceAtLeast(0))
+        list.add(if (anchor == null) list.size else list.indexOf(anchor), o)
         val out = keepPins(list)
         save(ctx, out)
         sendOrder(ctx, out)
     }
 
     fun remove(ctx: Context, id: String) {
-        val gone = load(ctx).firstOrNull { it.optString("id") == id }
-        val out = keepPins(load(ctx).filter { it.optString("id") != id }.map { JSONObject(it.toString()) })
+        val gone = loadAll(ctx).firstOrNull { it.optString("id") == id }
+        val out = keepPins(loadAll(ctx).filter { it.optString("id") != id }.map { JSONObject(it.toString()) })
         save(ctx, out)
         val now = System.currentTimeMillis()
         if (gone != null) Family.keyOf(gone.optString("type"), id)?.let { Family.event(ctx, JSONObject().put("t", "cwdel").put("k", it).put("at", now)) }

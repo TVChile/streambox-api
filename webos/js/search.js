@@ -123,7 +123,7 @@ var Search = (function () {
     if (Cat.norm(qq).length < 2) return [];
     var pool = {}, list = [];
     function add(it) { if (it && it.id && !pool[it.id] && it.title) { pool[it.id] = 1; list.push(it); } }
-    Cat.cwLoad().forEach(function (o) { add({ id: o.id, type: o.type || 'movie', title: o.title, poster: o.poster }); });
+    Cat.cwVisible().forEach(function (o) { add({ id: o.id, type: o.type || 'movie', title: o.title, poster: o.poster }); });
     Cat.myList().forEach(add);
     (Cat.homeCached() || []).forEach(function (r) { r.items.forEach(add); });
     return list.filter(function (it) { return matches(it.title, qq); }).map(function (it, i) { return [it, i]; })

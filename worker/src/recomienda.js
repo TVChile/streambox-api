@@ -343,6 +343,7 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
   const porque = [];
   for (const src of sources) {
     if (porque.length >= 2) break;
+    if (c.cfg.hiddenTitles.some((id) => src.k.endsWith(`:${id}`))) continue; // 14-12: sacado de la API por un rato
     const items = byScore(relOf(src.k).filter(notOut)).slice(0, ROW);
     if (items.length >= MIN_PERSONAL) porque.push({ id: `porque~${src.k}`, type: '', title: `Porque viste ${src.h.n}`, items });
   }

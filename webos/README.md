@@ -481,3 +481,4 @@ decisiones en `PERFILES.md`.
 **1.11.26:** el perfil arriba en el menú lateral (círculo con su imagen o inicial; al abrirse, su nombre; OK abre
 «¿Quién está viendo?») y los toques repetidos ya no crean perfiles repetidos (`act` en `famui.js`), como Android 1.9.444.
 **1.11.27:** el perfil va primero en el grupo centrado del menú (no pegado arriba) y al abrirse dice «Mi perfil».
+**1.11.28:** títulos ocultos por la API (`/v1/edits` → `hidden`): no se muestran en «Continuar viendo» pero se recuerdan (`Cat.cwVisible`, `cwTrim`), como Android 1.9.446.

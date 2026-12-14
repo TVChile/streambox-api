@@ -53,7 +53,9 @@ export async function editsIndex(c) {
   for (const r of map.values()) items[r.id] = r.updated;
   // Series renumeradas (12-12): la app borra su ficha guardada y, desde la 1.9.433, lo guardado para reproducirlas
   for (const [id, at] of Object.entries(memo?.renumbered || {})) items[id] = Math.max(items[id] || 0, at);
-  return { v: memo?.v ?? null, items };
+  // 14-12 (pedido del usuario): títulos sacados de la API por un rato (TITULOS_OCULTOS). Las apps no los muestran en
+  // Continuar viendo pero no los borran: al volver aparecen donde estaban. 0 lecturas (de la configuración)
+  return { v: memo?.v ?? null, items, hidden: c.cfg.hiddenTitles };
 }
 
 // Al guardar se lee la fila directo de D1 (1 lectura): la memoria de esta instancia puede estar atrasada (otra

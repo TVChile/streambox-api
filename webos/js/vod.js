@@ -590,7 +590,7 @@ var Vod = (function () {
       if (done) { var n = nextEp(); if (n) list.unshift(entry(n.season, n.episode, d.title + ' · T' + n.season + ':E' + n.episode + (n.title ? ' ' + n.title : ''), 0, 0)); }
       else if (!early || before) list.unshift(entry(req.season, req.episode, title, pos, dur));
     } else if (!done && !early) list.unshift(entry(0, 0, '', pos, dur));
-    var out = Cat.cwPlace(list).slice(0, 30);
+    var out = Cat.cwTrim(Cat.cwPlace(list)); // 14-12: lo oculto por la API no cuenta ni se borra
     try { localStorage.setItem(Fam.k('continueWatching'), JSON.stringify(out)); } catch (e) {}
     // 14-12 (familias): lo visto va al perfil (Continuar viendo y el historial que usa el algoritmo)
     var kk = Fam.keyOf(isSeries() ? 'series' : 'movie', id);

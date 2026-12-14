@@ -63,4 +63,20 @@ class ContinuarViendoTest {
         ContinueWatching.save(ctx, peli("ttB"), 5_900_000, 6_000_000) // terminado: sale aunque esté anclado
         assertEquals(listOf("ttA", "ttD", "ttC"), ids())
     }
+
+    // 14-12 (pedido del usuario: Dexter sacado de la API un rato): no se ve en Continuar viendo, sobrevive a lo que se
+    // guarde o mueva entretanto y vuelve a su lugar al dejar de estar oculto
+    @Test fun ocultoNoSeVeYVuelveASuLugar() {
+        for (id in listOf("ttC", "ttB", "ttA")) ContinueWatching.save(ctx, peli(id), 600_000, 6_000_000) // A, B, C
+        HiddenTitles.update(ctx, setOf("ttB"))
+        try {
+            assertEquals(listOf("ttA", "ttC"), ids())
+            ContinueWatching.save(ctx, peli("ttD"), 700_000, 6_000_000) // uno nuevo
+            ContinueWatching.move(ctx, "ttC", 0) // C al principio (entre los que se ven)
+            ContinueWatching.remove(ctx, "ttA")
+            assertEquals(listOf("ttC", "ttD"), ids())
+        } finally { HiddenTitles.update(ctx, emptySet()) }
+        assertEquals(listOf("ttC", "ttD", "ttB"), ids())
+        assertEquals(600.0, ContinueWatching.resumeOf(ctx, "ttB"), 0.01) // recuerda dónde quedó
+    }
 }

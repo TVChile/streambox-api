@@ -49,6 +49,9 @@ export function getConfig(env) {
     // 14-12 (pedido del usuario: «pausar videoapi.la solo en Dexter»): fuentes pausadas en un título, sin apagarlas en
     // los demás. FUENTES_PAUSADAS_EN = "fuente:tt…,fuente:tt…" (el id de la fuente como en el play: videoapi.la,
     // gnula, netmirror…). Mapa id del título (sin temporada ni capítulo) → ids de fuentes
+    // 14-12 (pedido del usuario): títulos sacados de la API por un rato. TITULOS_OCULTOS = "tt…,tt…" (solo el aviso a las
+    // apps en /v1/edits, para Continuar viendo; ocultarlo en el catálogo va por migración: ver CLAUDE.md, «Dexter oculto»)
+    hiddenTitles: String(env.TITULOS_OCULTOS || '').split(',').map((x) => x.trim()).filter(Boolean),
     pausedIn: String(env.FUENTES_PAUSADAS_EN || '').split(',').map((x) => x.trim()).filter(Boolean).reduce((m, x) => {
       const at = x.lastIndexOf(':'); if (at <= 0) return m;
       const src = x.slice(0, at).trim(), tt = x.slice(at + 1).trim();

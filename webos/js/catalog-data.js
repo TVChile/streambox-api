@@ -215,6 +215,14 @@ var Cat = (function () {
       });
       if (changed.length && window.Prep && Prep.forgetTitles) Prep.forgetTitles(changed);
       if (changed.length) homeAt = 0; // el inicio se vuelve a pedir (nombres y pósters)
+      // 14-12 (como Android HiddenTitles): títulos sacados de la API por un rato. Continuar viendo no los muestra pero
+      // los recuerda (al volver aparecen donde estaban)
+      var hid = (o && o.hidden) || [], was = cwHidden();
+      if (hid.join(',') !== was.join(',')) {
+        try { localStorage.setItem('edits_hidden', JSON.stringify(hid)); } catch (e) {}
+        hidMem = null;
+        hid.concat(was).forEach(function (id) { if ((hid.indexOf(id) < 0) !== (was.indexOf(id) < 0) && changed.indexOf(id) < 0) changed.push(id); });
+      }
       return changed;
     }, function () { return []; });
     editsP.then(function () { editsP = null; });
@@ -264,9 +272,15 @@ var Cat = (function () {
 
   // ---------- Continuar viendo / Mi lista / Porque viste (en el equipo, 0 peticiones) ----------
   function cwLoad() { try { return JSON.parse(localStorage.getItem(Fam.k('continueWatching')) || '[]'); } catch (e) { return []; } }
+  // 14-12: lo que se muestra (sin lo oculto por la API); cwLoad sigue con todo para guardar sin perderlo
+  var hidMem = null;
+  function cwHidden() { if (!hidMem) { try { hidMem = JSON.parse(localStorage.getItem('edits_hidden') || '[]'); } catch (e) { hidMem = []; } } return hidMem; }
+  function cwVisible() { var h = cwHidden(); return h.length ? cwLoad().filter(function (o) { return h.indexOf(o.id) < 0; }) : cwLoad(); }
+  // Hasta 30 a la vista; lo oculto no cuenta ni se borra
+  function cwTrim(list) { var h = cwHidden(), n = 0; return list.filter(function (o) { return h.indexOf(o.id) >= 0 || n++ < 30; }); }
   function cwOf(id) { return cwLoad().filter(function (o) { return o.id === id; })[0] || null; }
   function cwCards() {
-    return cwLoad().map(function (o) {
+    return cwVisible().map(function (o) {
       var dur = o.dur || 0, pos = o.pos || 0;
       return { id: o.id, type: o.type || 'movie', title: o.title || '', image: o.backdrop || o.poster || null, alt: o.showBackdrop || backdropOf(o.id),
         wide: true, progress: dur > 0 ? pos / dur : 0, pinned: !!o.pin,
@@ -295,7 +309,7 @@ var Cat = (function () {
   }
   function because() {
     if (homePersonal) return null; // 14-12: el inicio del perfil ya trae sus «Porque viste…»
-    var seen = cwLoad().slice(0, 4).map(function (o) { return [o.type || 'movie', o.id]; }).concat(myList().slice(0, 2).map(function (i) { return [i.type, i.id]; }));
+    var seen = cwVisible().slice(0, 4).map(function (o) { return [o.type || 'movie', o.id]; }).concat(myList().slice(0, 2).map(function (i) { return [i.type, i.id]; }));
     for (var i = 0; i < seen.length; i++) {
       if (!seen[i][1]) continue;
       var d = detailsCached(seen[i][0], seen[i][1]);
@@ -391,7 +405,7 @@ var Cat = (function () {
     remaining: remaining, esc: esc, imdbHtml: imdbHtml, items: items, homeCached: homeCached, homeFresh: homeFresh, home: home, isMine: isMine,
     detailsCached: detailsCached, getDetail: getDetail, editsCheck: editsCheck, fetchDetail: fetchDetail, refreshPending: refreshPending, prefetch: prefetch, backOf: backOf, card: card,
     profileChanged: function () { homeMem = null; homeAt = 0; homeEtag = localStorage.getItem('home_etag' + Fam.suffix()) || null; homePersonal = false; },
-    cwLoad: cwLoad, cwOf: cwOf, cwCards: cwCards, cwPlace: cwPlace, cwKeepPins: cwKeepPins, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
+    cwLoad: cwLoad, cwVisible: cwVisible, cwHidden: cwHidden, cwTrim: cwTrim, cwOf: cwOf, cwCards: cwCards, cwPlace: cwPlace, cwKeepPins: cwKeepPins, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
     metaHtml: metaHtml, tagsText: tagsText, badgesHtml: badgesHtml, factsHtml: factsHtml, ageText: ageText, date: date,
     cutSentence: cutSentence, shorten: shorten, visibleEnd: visibleEnd, getJson: getJson
   };

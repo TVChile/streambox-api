@@ -641,8 +641,11 @@ object Api {
     suspend fun editsCheck(ctx: Context, force: Boolean = false): Set<String> = editsMutex.withLock {
         if (!force && System.currentTimeMillis() - editsAt < EDITS_EVERY_MS) return@withLock emptySet()
         if (base.isEmpty()) return@withLock emptySet()
-        val now = runCatching { withContext(Dispatchers.IO) { JSONObject(get(url("/v1/edits"))).optJSONObject("items") } }.getOrNull()
-            ?: return@withLock emptySet()
+        val res = runCatching { withContext(Dispatchers.IO) { JSONObject(get(url("/v1/edits"))) } }.getOrNull()
+        val now = res?.optJSONObject("items") ?: return@withLock emptySet()
+        // 14-12: títulos que la API sacó por un rato (Continuar viendo no los muestra, pero los recuerda)
+        val hid = res.optJSONArray("hidden")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }.toSet() } ?: emptySet()
+        val hidChanged = HiddenTitles.update(ctx, hid)
         editsAt = System.currentTimeMillis()
         val prefs = ctx.getSharedPreferences("edits", Context.MODE_PRIVATE)
         val before = runCatching { JSONObject(prefs.getString("items", "{}") ?: "{}") }.getOrDefault(JSONObject())
@@ -667,7 +670,7 @@ object Api {
             dev.tvchile.app.tv.LiveSearch.forget()
             dev.tvchile.app.tv.BackPick.forget(ctx, changed)
         }
-        changed // la primera vez: todos los que tienen cambios (lo guardado antes pudo quedar viejo)
+        changed + hidChanged // la primera vez: todos los que tienen cambios (lo guardado antes pudo quedar viejo); y lo que se ocultó o volvió
     }
 
     // 22-11: con la huella de la guardada (si hay): si no cambió, 304 sin cuerpo y se sigue con la guardada (no se lee nada)

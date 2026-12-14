@@ -331,10 +331,12 @@ var Catalog = (function () {
   document.addEventListener('keyup', function (e) { if (cwHold && keyName(e) === 'ok') cwShort(); });
   function cwList() { return Cat.cwLoad(); }
   function cwSave(l) { var before = cwList(), after = Cat.cwKeepPins(l); try { localStorage.setItem(Fam.k('continueWatching'), JSON.stringify(after)); } catch (x) {} Fam.cwChanged(before, after, null); }
-  function cwIdx(id) { var l = cwList(), i = -1; l.forEach(function (o, j) { if (o.id === id) i = j; }); return [i, l.length, l[i]]; }
+  function cwIdx(id) { var l = Cat.cwVisible(), i = -1; l.forEach(function (o, j) { if (o.id === id) i = j; }); return [i, l.length, l[i]]; }
   function cwMove(id, to) {
     var x = cwList(), j = -1; x.forEach(function (o, n) { if (o.id === id) j = n; }); if (j < 0) return;
-    var o = x.splice(j, 1)[0]; x.splice(Math.max(0, Math.min(to, x.length)), 0, o); cwSave(x);
+    // [to] es el lugar entre los que se ven: va antes del que ocupa ese lugar (lo oculto por la API se queda donde está)
+    var o = x.splice(j, 1)[0], h = Cat.cwHidden(), anchor = x.filter(function (y) { return h.indexOf(y.id) < 0; })[Math.max(0, to)];
+    x.splice(anchor ? x.indexOf(anchor) : x.length, 0, o); cwSave(x);
   }
   // Redibuja las filas sin perder la tarjeta (render vuelve a la misma fila y al mismo id)
   // (render recuerda la tarjeta por su id: se marca la tarjeta del título en la lista que se ve ahora, antes de rearmar)
@@ -467,6 +469,8 @@ var Catalog = (function () {
 
   // ---------- carga ----------
   function load() {
+    // 14-12: si la API ocultó o devolvió títulos, Continuar viendo se vuelve a pintar (editsCheck es de fondo y compartido)
+    Cat.editsCheck().then(function (ch) { if (ch.length && home) { if (App.section() === 'catalog') render(); else built = false; } });
     // Reporte (report.js, como Android): cuánto tardó el inicio guardado y el de internet, y cuántas filas
     var t0 = Date.now(), rep = { guardado: null, internet: null }, sendRep = function () { rep.filas = rows.length; Report.add('catalogo', rep); Report.shown('catalogo'); };
     var cached = Cat.homeCached();

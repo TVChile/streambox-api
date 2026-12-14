@@ -111,6 +111,8 @@ ENRICH_PER_RUN = "100"
 FUENTES_APAGADAS = "nasriplay,animeav1"
 # Fuentes pausadas solo en un título ("fuente:tt…", separadas por coma).
 FUENTES_PAUSADAS_EN = ""
+# Títulos sacados de la API por un rato (las apps no los muestran en Continuar viendo, pero los recuerdan). 14-12: Dexter
+TITULOS_OCULTOS = "tt0773262"
 # Primeras al reproducir (pruebas pedidas por el usuario: NetMirror 15-11, VidRift 11-11, GnulaHD 13-11).
 FUENTES_PRIMERO = "netmirror,vidrift,gnula"
 
