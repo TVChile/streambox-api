@@ -1005,6 +1005,11 @@ class CapturasTest {
         val back = a.findViewById<android.view.View>(dev.tvchile.app.R.id.backLayer)
         val page = a.findViewById<android.view.View>(dev.tvchile.app.R.id.page1)
         val ease = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+        // El fundido de la imagen (Glide) empieza al primer dibujo y sigue el reloj: se dibuja una vez y se deja pasar
+        (a.findViewById<android.widget.ImageView>(dev.tvchile.app.R.id.backdrop).drawable as? android.graphics.drawable.TransitionDrawable)?.let {
+            it.resetTransition(); it.startTransition(0)
+        }
+        guardar(a, "tv-ficha-profundidad-previa")
         val rise = 26 * a.resources.displayMetrics.density
         val v = a.window.decorView
         for (ms in (0L..2000L step 67L)) {
