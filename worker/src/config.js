@@ -143,6 +143,8 @@ export function getConfig(env) {
     lamovieEnabled: on('lamovie', 'LAMOVIE_ENABLED'),
     moviedaysEnabled: on('moviedays', 'MOVIEDAYS_ENABLED'),
     mubiplexEnabled: on('mubiplex', 'MUBIPLEX_ENABLED'),
+    // archive.org (archive.js, 14-12): última opción de servidor al reproducir, no aporta títulos. «archive» en FUENTES_APAGADAS la apaga
+    archiveEnabled: on('archive', 'ARCHIVE_ENABLED'),
     fuegocineEnabled: on('fuegocine', 'FUEGOCINE_ENABLED'),
     // VerCineCalidad (vercine.js, 05-12): UFOLoad, latino + inglés 1080p. Se apaga con «vercine» en FUENTES_APAGADAS
     vercineEnabled: on('vercine', 'VERCINE_ENABLED'),
