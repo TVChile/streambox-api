@@ -30,17 +30,18 @@ export function relatedCandidates(data, type, collectionParts = []) {
   const self = data?.id;
   const seen = new Set([self]);
   const out = [];
-  const push = (r) => {
+  const push = (r, saga = false) => {
     if (!r?.id || seen.has(r.id) || out.length >= MAX_CANDS) return;
     seen.add(r.id);
     out.push({
+      saga, // 14-12: de la misma saga (colección de TMDB): el algoritmo de perfiles arma «Sigue la saga» (recomienda.js)
       tmdb: r.id,
       title: r.title || r.name || '',
       year: Number(String(r.release_date || r.first_air_date || '').slice(0, 4)) || null,
       poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : null,
     });
   };
-  [...collectionParts].sort((a, b) => String(a.release_date || '9999').localeCompare(String(b.release_date || '9999'))).forEach(push);
+  [...collectionParts].sort((a, b) => String(a.release_date || '9999').localeCompare(String(b.release_date || '9999'))).forEach((r) => push(r, true));
   for (const r of data?.recommendations?.results || []) push(r);
   for (const r of data?.similar?.results || []) push(r);
   return out;
@@ -90,7 +91,7 @@ async function build(c, type, id, data) {
     list = keys.filter((k) => ok.has(k)).slice(0, MAX_OUT).map((k) => {
       const t = byId.get(k);
       const r = ok.get(k);
-      return { id: k, type, title: t.title || r.title, year: t.year || r.year || null, poster: t.poster || r.poster || null };
+      return { id: k, type, title: t.title || r.title, year: t.year || r.year || null, poster: t.poster || r.poster || null, ...(t.saga ? { saga: 1 } : {}) };
     });
   }
   // 22-11, el usuario: «un título SIEMPRE tiene que tener sugerencias». Si TMDB no dio suficientes que estén en el
@@ -100,7 +101,7 @@ async function build(c, type, id, data) {
   // sugerencias de Moana se armaron antes de que esas dos se pudieran ver y quedaron así). Se guardan TAMBIÉN todas las
   // candidatas de TMDB (`cands`, en su orden: saga primero), aunque hoy no se puedan ver: al rearmar la ficha (cada 6 h)
   // las que ya se pueden ver entran solas (`refreshRelated`, la misma 1 lectura de antes)
-  const all = [...byId.entries()].map(([k, t]) => ({ id: k, type, title: t.title, year: t.year || null, poster: t.poster || null }));
+  const all = [...byId.entries()].map(([k, t]) => ({ id: k, type, title: t.title, year: t.year || null, poster: t.poster || null, ...(t.saga ? { saga: 1 } : {}) }));
   await c.cache.set(`related3:${type}:${id}`, { list, cands: all }, REFRESH, FOREVER);
   return list;
 }
@@ -194,7 +195,7 @@ export async function refreshRelated(c, type, rel) {
   const ok = new Map(results.map((r) => [r.id, r]));
   return all.filter((x) => ok.has(x.id)).slice(0, MAX_OUT).map((x) => {
     const r = ok.get(x.id);
-    return { id: x.id, type, title: x.title || r.title, year: x.year || r.year || null, poster: x.poster || r.poster || null };
+    return { id: x.id, type, title: x.title || r.title, year: x.year || r.year || null, poster: x.poster || r.poster || null, ...(x.saga ? { saga: 1 } : {}) };
   });
 }
 

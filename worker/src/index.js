@@ -51,13 +51,15 @@ import { skipGet, skipPost } from './skip.js';
 import { spapickGet, spapickPost } from './spapick.js';
 import { audiolangDiag, audiolangLastError } from './audiolang.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
+import { deviceOf, profileFor, readState as famReadState, famApp, famAdmin, famStateGet, famStatePush, famAvatars, famAvatarImage, famCleanup } from './familias.js';
+import { famFeatures, personalHome } from './recomienda.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
 import { onlyTrusted, unreleased, playable, probeTitle, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
 
 // Access-Control-Allow-Origin se añade al final, según la web que pide (ver fetch)
 const CORS = {
-  'Access-Control-Allow-Headers': 'Content-Type, X-Api-Key, Range',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Api-Key, Range, X-Dev, X-Admin, If-None-Match',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Max-Age': '7200', // el navegador no repite la consulta previa (ahorra peticiones)
 };
@@ -333,6 +335,31 @@ async function route(req, c) {
 
   // Telegram (telegram.js): la página /telegram guarda la sesión de la API; la app pide aquí que se apruebe su
   // propio inicio de sesión (cada equipo con su sesión). El video nunca pasa por la API
+  // Familias y perfiles (familias.js, 14-12; ver PERFILES.md). La app se identifica con X-Dev; el panel, con X-Admin
+  if (path === '/v1/fam') {
+    if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
+    const r = await famApp(c, req, await req.json().catch(() => null));
+    return json(r.body, r.status);
+  }
+  if (path === '/v1/fam/state') {
+    if (req.method === 'POST') {
+      const r = await famStatePush(c, req, await req.json().catch(() => null), famFeatures(c));
+      return json(r.body, r.status);
+    }
+    const r = await famStateGet(c, req, q);
+    return r.text ? tagged(req, r.text, 0, r.etag) : json(r.body, r.status);
+  }
+  if (path === '/v1/fam/avatars') {
+    const text = await famAvatars(c);
+    return tagged(req, text, 300);
+  }
+  if ((m = /^\/v1\/fam\/avatar\/(\d+)$/.exec(path))) return famAvatarImage(c, Number(m[1]), Number(q.get('v')) || 0);
+  if (path === '/v1/famadmin') {
+    if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
+    const r = await famAdmin(c, req, await req.json().catch(() => null));
+    return json(r.body, r.status);
+  }
+
   if (path === '/v1/telegram') {
     if (req.method !== 'POST') return fail(405, 'method', 'Usa POST');
     const r = await telegramAdmin(c, await req.json().catch(() => null));
@@ -490,8 +517,22 @@ async function route(req, c) {
     const limit = Math.min(40, Math.max(30, Number(q.get('limit')) || 30));
     const v2 = q.get('v') === '2';
     const memoKey = `${chileDay()}|${v2 ? 2 : 1}|${limit}|${disabledList.slice().sort().join(',')}|${await editsVersion(c).catch(() => '')}`;
+    // Perfiles (familias.js + recomienda.js, 14-12): con ?p=<perfil> y el equipo identificado (X-Dev), el inicio armado
+    // para ese perfil encima del de todos. Sin historial suficiente o sin acceso, el de todos
+    const pid = q.get('p');
+    const personal = async (memo) => {
+      if (!pid) return null;
+      const dev = await deviceOf(c, req).catch(() => null);
+      const prof = dev ? await profileFor(c, dev, pid, q.get('t')).catch(() => null) : null;
+      if (!prof || prof.locked) return null;
+      const { s, ver } = await famReadState(c, prof.id);
+      return personalHome(c, prof.id, s, ver, memo.rows, memo.etag, disabled).catch((e) => { console.error('[perfil]', e.message); return null; });
+    };
     const hit = homeMemo.get(memoKey);
-    if (hit && Date.now() - hit.at < HOME_MEMO_MS) return tagged(req, hit.text, 300, hit.etag);
+    if (hit && Date.now() - hit.at < HOME_MEMO_MS) {
+      const own = await personal(hit);
+      return own ? tagged(req, own.text, 0, own.etag) : tagged(req, hit.text, 300, hit.etag);
+    }
     // 02-12 (pedido del usuario: «Netflix lo cambia cada día»): además de las filas de siempre, las del día (daily.js:
     // temas y nuevos lanzamientos, ya solo con lo que se puede ver), y cada día otra mezcla y otro orden
     const day = chileDay();
@@ -511,10 +552,11 @@ async function route(req, c) {
     // Nombre y póster cambiados a mano en /mifuente (edits.js; en memoria: 0 lecturas si no hay cambios)
     const out = await Promise.all(dayRows.map(async (r) => ({ ...r, items: await withEdits(c, r.items) })));
     const text = JSON.stringify({ rows: out });
-    const memo = { text, etag: etagOf(text), at: Date.now() };
+    const memo = { text, etag: etagOf(text), at: Date.now(), rows: out };
     if (homeMemo.size > 16) homeMemo.clear();
     homeMemo.set(memoKey, memo);
-    return tagged(req, text, 300, memo.etag);
+    const own = await personal(memo);
+    return own ? tagged(req, own.text, 0, own.etag) : tagged(req, text, 300, memo.etag);
   }
 
   if (path === '/v1/catalogs') return json({ catalogs: await catalogList(c) }, 200, 3600);
@@ -987,6 +1029,8 @@ export default {
     // Limpieza una vez por hora (usa el índice kv_expires), sea cual sea la frecuencia del cron
     if (new Date(event.scheduledTime).getMinutes() === 0) {
       await env.DB.prepare('DELETE FROM kv WHERE expires < ?').bind(Date.now()).run();
+      // Familias (14-12): códigos, visitas e intentos vencidos (tablas chicas; 0 escrituras si no hay nada)
+      await famCleanup(c).catch((err) => console.error('[familias]', err.message));
     }
   },
 };

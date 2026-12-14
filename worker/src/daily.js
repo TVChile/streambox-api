@@ -25,9 +25,9 @@ export const MIN_ROW = 12; // una fila con menos no se muestra (Netflix no muest
 // nombre parece de una plataforma (Api.arrange, PLATFORM)
 // Comedias de verdad (02-12, el usuario con foto: «¿Breaking Bad de comedia?»): Wikidata le pone «humor negro» junto a
 // drama, crimen y suspenso. Cuenta lo que es sitcom o comedia, pero no lo de crimen, suspenso o terror con algo de humor
-const COMEDY = 'sitcom OR "comedia situacion" OR ((comedia OR comedy) NOT (crime OR crimen OR policiaca OR policial OR thriller OR suspenso OR suspense OR terror OR horror))';
+export const COMEDY = 'sitcom OR "comedia situacion" OR ((comedia OR comedy) NOT (crime OR crimen OR policiaca OR policial OR thriller OR suspenso OR suspense OR terror OR horror))';
 
-const THEMES = [
+export const THEMES = [
   { id: 'accion', type: 'movie', q: 'accion OR action', live: true, title: 'Acción sin pausa' },
   { id: 'comedia', type: 'movie', q: COMEDY, title: 'Comedias para reír' },
   { id: 'terror', type: 'movie', q: 'terror OR horror', live: true, title: 'Noche de terror' },
@@ -132,10 +132,10 @@ function themesOf(day) {
 // «Sin novedad en el frente», el Western Front). `live`: sin animación (las de animación tienen su propia fila).
 // Solo los que se pueden ver (titles.ok = 1, REGLA 2) ya en la consulta: así /v1/home no relee títulos ocultos.
 // 1 consulta a search_fts por índice FTS + rowid (= popularidad), ≤ POOL filas
-const ANIM = 'animacion OR animated OR animation OR anime';
-const FTS_COLS = 'f.type AS type, f.id AS id, f.title AS title, f.year AS year, f.poster AS poster';
-const JOIN_OK = 'JOIN titles t ON t.type = f.type AND t.id = f.id AND t.ok = 1';
-function toItems(results) {
+export const ANIM = 'animacion OR animated OR animation OR anime';
+export const FTS_COLS = 'f.type AS type, f.id AS id, f.title AS title, f.year AS year, f.poster AS poster';
+export const JOIN_OK = 'JOIN titles t ON t.type = f.type AND t.id = f.id AND t.ok = 1';
+export function toItems(results) {
   return results
     .filter((r) => /^tt\d+$/.test(r.id) && r.poster)
     .map((r) => {
