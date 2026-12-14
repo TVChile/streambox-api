@@ -46,6 +46,15 @@ export function getConfig(env) {
   const nuveDevice = on('nuve-device', 'NUVE_DEVICE');
   const cfg = {
     sourceKeys, // mapa nombre->clave (SOURCE_KEYS); cada fuente con token lee la suya de aquí
+    // 14-12 (pedido del usuario: «pausar videoapi.la solo en Dexter»): fuentes pausadas en un título, sin apagarlas en
+    // los demás. FUENTES_PAUSADAS_EN = "fuente:tt…,fuente:tt…" (el id de la fuente como en el play: videoapi.la,
+    // gnula, netmirror…). Mapa id del título (sin temporada ni capítulo) → ids de fuentes
+    pausedIn: String(env.FUENTES_PAUSADAS_EN || '').split(',').map((x) => x.trim()).filter(Boolean).reduce((m, x) => {
+      const at = x.lastIndexOf(':'); if (at <= 0) return m;
+      const src = x.slice(0, at).trim(), tt = x.slice(at + 1).trim();
+      if (src && tt) m.set(tt, [...(m.get(tt) || []), src]);
+      return m;
+    }, new Map()),
     // El orden es la preferencia: primero SOURCES (Nuve+, la mejor), luego SOURCES_EXTRA (otro secreto:
     // Addon Latam…), que se usan cuando las anteriores no pueden. Las cuentas se agrupan por addon: una
     // cuenta de Nuve+ puesta en SOURCES_EXTRA se suma a las de SOURCES, con su misma preferencia.

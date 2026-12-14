@@ -837,6 +837,9 @@ async function route(req, c) {
     // Fuentes suspendidas solas (srchealth.js): no se ofrecen al reproducir (en memoria: 0 lecturas casi siempre)
     const susp = await suspendedIds(c);
     if (susp.size) disabled = new Set([...(disabled || []), ...susp]);
+    // Fuentes pausadas solo en este título (FUENTES_PAUSADAS_EN, 14-12): no se ofrecen al reproducir ni al preparar
+    const paused = c.cfg.pausedIn.get(titleId);
+    if (paused) disabled = new Set([...(disabled || []), ...paused]);
     if (action === 'prepare') return json(await prepareLinks(c, type, id, { disabled }));
     // La app avisa qué fuente lo reprodujo y cuáles no lo tenían (1.9.191): sirve a los demás equipos (reportSeen)
     if (action === 'seen') {
