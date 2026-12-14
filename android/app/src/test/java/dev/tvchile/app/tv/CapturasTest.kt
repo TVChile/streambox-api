@@ -1000,21 +1000,25 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvFichaProfundidad() {
         val a = abrir(DetailActivity::class.java, ficha("movie", "tt22084616"))
-        // Se repite la entrada con todo ya cargado, para ver cuadro a cuadro
-        for (n in listOf("backEntered", "pageEntered")) DetailActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.setBoolean(a, false)
+        // En Robolectric las animaciones terminan de golpe: se pone a mano cada momento con las mismas medidas y curva
         val loop = shadowOf(Looper.getMainLooper())
-        val back = DetailActivity::class.java.getDeclaredMethod("backDepth").apply { isAccessible = true }
-        val page = DetailActivity::class.java.getDeclaredMethod("pageDepth").apply { isAccessible = true }
-        back.invoke(a); page.invoke(a)
+        val back = a.findViewById<android.view.View>(dev.tvchile.app.R.id.backLayer)
+        val page = a.findViewById<android.view.View>(dev.tvchile.app.R.id.page1)
+        val ease = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+        val rise = 26 * a.resources.displayMetrics.density
         val v = a.window.decorView
-        var t = 0L
-        for (ms in listOf(0L, 100L, 200L, 300L, 450L, 600L, 800L, 1000L, 1300L, 1800L)) {
-            loop.idleFor(java.time.Duration.ofMillis(ms - t)); t = ms
+        for (ms in (0L..2000L step 67L)) {
+            back.animate().cancel(); page.animate().cancel()
+            val kb = ease.getInterpolation((ms / 1800f).coerceIn(0f, 1f))
+            back.scaleX = 1.08f - 0.08f * kb; back.scaleY = back.scaleX
+            val kp = ease.getInterpolation(((ms - 120) / 700f).coerceIn(0f, 1f))
+            page.alpha = kp; page.translationY = rise * (1 - kp)
+            loop.idle()
             val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
             var done = false
             PixelCopy.request(a.window, bmp, { done = true }, Handler(Looper.getMainLooper()))
             val until = System.currentTimeMillis() + 10_000
-            while (!done && System.currentTimeMillis() < until) { loop.runToEndOfTasks(); Thread.sleep(10) }
+            while (!done && System.currentTimeMillis() < until) { loop.idle(); Thread.sleep(10) }
             File(out, "tv-ficha-profundidad-%04d.png".format(ms)).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
