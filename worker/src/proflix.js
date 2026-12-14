@@ -33,7 +33,7 @@ async function readIndex(c) {
     const r = await fetch(`${c.cfg.proflixIndexUrl}/idx.json`, { signal: AbortSignal.timeout(4000) });
     if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error(`índice HTTP ${r.status}`);
     const value = await r.json();
-    mem = { at: Date.now(), value: { m: value?.m || {}, s: value?.s || {} } };
+    mem = { at: Date.now(), value: { m: value?.m || {}, s: value?.s || {}, at: Number(value?.at) || 0 } };
     return mem.value;
   } catch (err) {
     lastError = String(err?.message || err).slice(0, 160);
@@ -72,9 +72,18 @@ export async function proflixCandidates(c, type, id, { priority }) {
 // ---------- Verificación (verify.js): 1 = da video, 0 = no lo tiene, null = no se supo ----------
 // 1 byte del archivo (en una serie, el primero que tenga: el blog muchas veces solo tiene temporadas nuevas). Un
 // 403/429/5xx de Pixeldrain (¿bloqueo a Cloudflare, límite?) es «no se sabe»: nunca oculta un título por eso
+// 14-12 (el usuario: «¿se integró Pro Flixs?»; sus títulos no aparecían): Pixeldrain le responde 403 a TODO lo que sale
+// de Cloudflare (desde otra red el mismo archivo da 206). Con un 403, vale la revisión que hace el índice cada día desde
+// GitHub (`/api/file/<id>/info`: existe, se puede bajar y es video; solo esos entran al índice) si el índice tiene menos
+// de 3 días. Si después no se ve en la casa, el play falla en todas y /dead lo oculta al instante (REGLA 2)
+const INDEX_TRUST_MS = 3 * 86400000;
 async function checkFile(c, file) {
   const check = await lightCheck(c, { url: pixeldrainUrl(file) }).catch((e) => ({ ok: false, error: true, reason: e?.message }));
   if (check.ok) return 1;
+  if (/HTTP 403/.test(check.reason || '')) {
+    const idx = await readIndex(c);
+    if (idx.at && Date.now() - idx.at < INDEX_TRUST_MS) return 1;
+  }
   const unsure = check.error || /HTTP (403|429|5\d\d)/.test(check.reason || '');
   if (unsure) lastError = String(check.reason || 'sin respuesta').slice(0, 160);
   return unsure ? null : 0;

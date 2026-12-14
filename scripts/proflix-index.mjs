@@ -184,7 +184,12 @@ export async function buildProflixIndex(keepDir = '.proflix-copias') {
 
   // 2. Fichas de Pixeldrain (las nuevas; las que no existían se vuelven a mirar a los 7 días)
   const ids = [...new Set(wanted.flatMap((w) => w.links.map((l) => l.id)))];
-  const todo = ids.filter((id) => !state.files[id] || (!state.files[id].ok && Date.now() - (state.files[id].t || 0) > 7 * DAY));
+  // 14-12: las que existen se vuelven a mirar cada día (son pocas, ~130). Pixeldrain le responde 403 a Cloudflare, así
+  // que la API no puede probar el video: confía en esta revisión diaria (un archivo borrado sale del índice en ≤ 1 día)
+  const todo = ids.filter((id) => {
+    const f = state.files[id];
+    return !f || Date.now() - (f.t || 0) > (f.ok ? DAY : 7 * DAY);
+  });
   for (let i = 0; i < todo.length; i += 4) {
     await Promise.all(todo.slice(i, i + 4).map(async (id) => {
       const d = await getJson(`${PD}/${id}/info`);
@@ -247,7 +252,7 @@ export async function buildProflixIndex(keepDir = '.proflix-copias') {
   }
   const all = [...Object.keys(idx.m).map((tt) => [tt, 'm']), ...Object.keys(idx.s).map((tt) => [tt, 's'])];
   const out = join(keepDir, 'proflix');
-  writeFileSync(join(out, 'idx.json'), JSON.stringify(idx));
+  writeFileSync(join(out, 'idx.json'), JSON.stringify({ ...idx, at: Date.now() }));
   writeFileSync(join(out, 'all.json'), JSON.stringify(all));
   const episodes = Object.values(idx.s).reduce((n, x) => n + Object.keys(x).length, 0);
   writeFileSync(join(out, 'info.json'), JSON.stringify({ at: new Date().toISOString(), posts: posts.length, latinoConPixeldrain: wanted.length, movies: Object.keys(idx.m).length, series: Object.keys(idx.s).length, episodes, sinIdentificar: wanted.filter((w) => !state.ids[keyOf(w)]?.id).map((w) => w.name) }));
