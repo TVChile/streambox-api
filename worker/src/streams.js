@@ -658,8 +658,8 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     await attachChecks(c, mbItems);
     const vcItems = vcPromise ? await timed('vercine', vcPromise) : [];
     await attachChecks(c, vcItems);
+    // Sin attachChecks: lo guardado de una prueba desde Cloudflare es un 403 de Pixeldrain (no dice nada del video)
     const pxItems = pxPromise ? await timed('proflix', pxPromise) : [];
-    await attachChecks(c, pxItems);
     const avItems = avPromise ? await timed('animeav1', avPromise) : [];
     await attachChecks(c, avItems);
     const laItems = laPromise ? await timed('latanime', laPromise) : [];

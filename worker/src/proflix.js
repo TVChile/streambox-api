@@ -59,8 +59,16 @@ export async function proflixCandidates(c, type, id, { priority }) {
   const file = await fileOf(c, type, id);
   if (!file) return [];
   lastOk = new Date().toISOString();
+  // 14-12 (el usuario: «aparece la fuente pero no reproduce»): Pixeldrain le responde 403 a Cloudflare, así que la API
+  // no puede probar el enlace al entregar el intento (lo descartaba y pasaba a la fuente siguiente: elegida a mano en el
+  // botón «Fuente», no salía nada). Con el índice revisado desde GitHub hace menos de 3 días, se entrega como ya revisado
+  // (como los videos guardados de hosters.js): lo prueba el equipo, y si de verdad no anda, /dead
+  const idx = await readIndex(c);
+  const trusted = idx.at && Date.now() - idx.at < INDEX_TRUST_MS;
+  const url = pixeldrainUrl(file);
   return [{
-    stream: { url: pixeldrainUrl(file), name: 'Pro Flixs', title: 'Latino 1080p (Pixeldrain)' },
+    ...(trusted ? { check: { ok: true, checkedAt: Date.now(), finalUrl: url, contentType: 'video/x-matroska' } } : {}),
+    stream: { url, name: 'Pro Flixs', title: 'Latino 1080p (Pixeldrain)' },
     info: { quality: 1080, codec: 'H264', hdr: 'SDR', languages: ['es'] },
     accountId: PROFLIX_ID,
     src: SRC,
