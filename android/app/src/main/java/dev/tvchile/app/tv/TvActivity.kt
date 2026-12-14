@@ -55,6 +55,7 @@ class TvActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.tvchile.app.Net.warmImageHosts() // 14-12: conexión lista con los servidores de imágenes
         dev.tvchile.app.StartupReport.launcher(this, savedInstanceState) // 04-12: comienzo de la apertura (en frío o tibia)
         if (dev.tvchile.app.Device.redirectIfNeeded(this)) return
         if (savedInstanceState == null) Family.onAppOpen(this, tv = true) // 14-12: familias y perfiles (de fondo)

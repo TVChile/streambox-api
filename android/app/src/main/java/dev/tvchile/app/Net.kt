@@ -172,6 +172,23 @@ object Net {
     /** Suelta las conexiones guardadas de En vivo (rescate de un canal que no parte: como abrir la app de nuevo). */
     fun liveFresh() { runCatching { liveClient.connectionPool().evictAll() } }
 
+    /**
+     * 14-12 (el usuario: «hay imágenes que tardan mucho»): abre de antemano la conexión segura con los servidores de
+     * imágenes (DNS + cifrado: 1–3 viajes, 0,3–1 s cada uno desde Chile), así la 1.ª carátula, fondo o logo no la paga.
+     * Una vez por apertura de la app, de fondo: 1 pedido chico (HEAD) por servidor; queda en el guardado de conexiones.
+     */
+    @Volatile private var imagesWarm = false
+    fun warmImageHosts() {
+        if (imagesWarm) return
+        imagesWarm = true
+        Thread({
+            for (h in IMAGE_HOSTS) runCatching {
+                client.newCall(okhttp3.Request.Builder().url("https://$h/").head().build()).execute().close()
+            }
+        }, "imagenes-conexion").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+    }
+    private val IMAGE_HOSTS = listOf("image.tmdb.org", "images.metahub.space", "live.metahub.space", "episodes.metahub.space", "tvchile.pages.dev")
+
     /** Lo llama App.onCreate: todas las conexiones (URL.openConnection) pasan por OkHttp con este DNS. */
     fun install(ctx: Context) {
         prefs = ctx.getSharedPreferences("net", Context.MODE_PRIVATE)

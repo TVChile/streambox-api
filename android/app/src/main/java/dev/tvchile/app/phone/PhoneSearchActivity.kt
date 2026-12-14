@@ -40,6 +40,7 @@ class PhoneSearchActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.tvchile.app.Net.warmImageHosts() // 14-12: conexión lista con los servidores de imágenes
         setContentView(R.layout.activity_phone_search)
         dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
         findViewById<View>(R.id.back).setOnClickListener { finish() }

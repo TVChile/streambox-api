@@ -232,10 +232,21 @@ object VideoStart {
     // actual (se enfocó otro título): deja de bajar el comienzo en el trozo siguiente. Antes, cada título del Catálogo en el
     // que el foco se quedaba 0,8 s seguía bajando hasta ~25 MB de video aunque ya se hubiera pasado a otro, y eso le
     // quitaba internet a los pósters
+    /**
+     * 14-12 (el usuario: «hay imágenes que tardan mucho»): al abrir una ficha, el comienzo del video (hasta 25 MB) se
+     * bajaba a la vez que el fondo y el logo y les quitaba el internet. Ahora la ficha pide 3 s de preferencia y los
+     * suelta apenas llegó el fondo.
+     */
+    @Volatile private var imagesUntil = 0L
+    fun holdForImages() { imagesUntil = System.currentTimeMillis() + 3000 }
+    fun imagesDone() { imagesUntil = 0L }
+
     fun precache(ctx: Context, url: String, hls: Boolean, headers: Map<String, String>, ua: String, startSec: Double, latino: String?, maxq: Int, stop: () -> Boolean = { false }) {
         // 1.9.206 (pedido del usuario 18-11: eligió «comienzo guardado con datos»): también con datos móviles (antes solo
         // con wifi o cable). Como mucho ~25 MB por título (con la calidad media de partida, ~3–6 MB)
         if (!url.startsWith("http")) return
+        // 14-12: primero las imágenes de la ficha (fondo y logo); el video espera como mucho 3 s
+        while (System.currentTimeMillis() < imagesUntil && !stop()) Thread.sleep(50)
         val http = OkDataSource.Factory().setUserAgent(ua).setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(6000).setReadTimeoutMs(10000).setDefaultRequestProperties(headers)
         val ds = CacheDataSource.Factory().setCache(cache(ctx)).setUpstreamDataSourceFactory(http)

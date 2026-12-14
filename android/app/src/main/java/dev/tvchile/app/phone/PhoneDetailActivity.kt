@@ -47,6 +47,7 @@ class PhoneDetailActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_phone_detail)
+        dev.tvchile.app.VideoStart.holdForImages(); dev.tvchile.app.Net.warmImageHosts()
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         list = findViewById(R.id.list)
         list.layoutManager = LinearLayoutManager(this)
@@ -135,6 +136,7 @@ class PhoneDetailActivity : ComponentActivity() {
                     return false
                 }
                 override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
+                    dev.tvchile.app.VideoStart.imagesDone()
                     if (tBack < 0) { tBack = android.os.SystemClock.elapsedRealtime() - tOpen; window.decorView.post { fichaTiming() } }
                     return false
                 }

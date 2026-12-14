@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.tvchile.app.Net.warmImageHosts() // 14-12: conexión lista con los servidores de imágenes
         StartupReport.launcher(this, savedInstanceState) // 04-12: comienzo de la apertura (en frío o tibia)
         if (Device.redirectIfNeeded(this)) return
         if (savedInstanceState == null) dev.tvchile.app.tv.Family.onAppOpen(this, tv = false) // 14-12: familias y perfiles (de fondo)

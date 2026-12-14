@@ -66,6 +66,8 @@ class DetailActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_tv_detail)
+        if (savedInstanceState == null) depth // cuenta esta apertura para el efecto de profundidad
+        dev.tvchile.app.VideoStart.holdForImages(); dev.tvchile.app.Net.warmImageHosts()
         TvSidebar.composeLayer(findViewById(R.id.backLayer)) // 1.9.273: fondo + degradados compuestos una vez
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         // 1.9.221 (pedido del usuario con foto de Disney+): la ficha va SIN menú lateral, a pantalla completa; Atrás vuelve
@@ -212,6 +214,7 @@ class DetailActivity : FragmentActivity() {
                 override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
                     if (tBack < 0) { tBack = android.os.SystemClock.elapsedRealtime() - tOpen; window.decorView.post { fichaTiming() } }
                     backReady = url
+                    dev.tvchile.app.VideoStart.imagesDone()
                     window.decorView.post { backDepth() } // la profundidad parte cuando el fondo de verdad aparece
                     return false
                 }
@@ -772,19 +775,30 @@ class DetailActivity : FragmentActivity() {
     private var backEntered = false
     private var pageEntered = false
 
+    // 14-12 (el usuario: «si abro varias fichas el parallax marea» → «que lo haga cada vez más suave»): cada ficha que
+    // se abre seguida tiene la mitad de movimiento que la anterior (1, ½, ¼, ⅛…; bajo 0,1 ya no se mueve, solo aparece);
+    // cada 30 s sin abrir fichas se recupera un paso. Se calcula una vez al abrir la ficha.
+    private val depth: Float by lazy { DetailDepth.strength(android.os.SystemClock.elapsedRealtime()) }
+
     private fun backDepth() {
         if (backEntered) return
         backEntered = true
         val back = findViewById<View>(R.id.backLayer) ?: return
-        back.scaleX = DEPTH_ZOOM; back.scaleY = DEPTH_ZOOM
-        back.animate().scaleX(1f).scaleY(1f).setDuration(DEPTH_BACK_MS).setInterpolator(DEPTH_EASE).start()
+        val k = depth
+        if (k < DEPTH_MIN) return
+        val zoom = 1f + (DEPTH_ZOOM - 1f) * k
+        back.scaleX = zoom; back.scaleY = zoom
+        back.animate().scaleX(1f).scaleY(1f).setDuration((DEPTH_BACK_MS * (0.5f + 0.5f * k)).toLong())
+            .setInterpolator(DEPTH_EASE).start()
     }
 
     private fun pageDepth() {
         if (pageEntered) return
         pageEntered = true
-        page1.alpha = 0f; page1.translationY = dp(DEPTH_RISE_DP).toFloat()
-        page1.animate().alpha(1f).translationY(0f).setStartDelay(DEPTH_PAGE_DELAY_MS).setDuration(DEPTH_PAGE_MS)
+        val k = if (depth < DEPTH_MIN) 0f else depth
+        page1.alpha = 0f; page1.translationY = dp(DEPTH_RISE_DP) * k
+        page1.animate().alpha(1f).translationY(0f).setStartDelay((DEPTH_PAGE_DELAY_MS * k).toLong())
+            .setDuration((DEPTH_PAGE_MS * (0.4f + 0.6f * k)).toLong())
             .setInterpolator(DEPTH_EASE).withLayer().withEndAction { page1.animate().setStartDelay(0) }.start()
     }
 
@@ -932,6 +946,8 @@ class DetailActivity : FragmentActivity() {
         // Profundidad al abrir la ficha (14-12)
         const val PICK_WAIT_MS = 2000L
         const val BACK_RETRY_MS = 6000L
+        const val DEPTH_MIN = 0.1f
+
         const val DEPTH_ZOOM = 1.08f
         const val DEPTH_BACK_MS = 1800L
         const val DEPTH_PAGE_MS = 700L

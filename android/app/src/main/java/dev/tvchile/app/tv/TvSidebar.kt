@@ -1,5 +1,8 @@
 package dev.tvchile.app.tv
 
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -205,7 +208,17 @@ object TvSidebar {
         cv.drawText(p.name.take(1).uppercase(), size / 2f, size / 2f - (paint.descent() + paint.ascent()) / 2f, paint)
         val initial = android.graphics.drawable.BitmapDrawable(a.resources, bmp)
         val url = Family.avatarUrl(a, p.avatar)
-        if (url == null || a.isDestroyed) { com.bumptech.glide.Glide.with(a).clear(iv); iv.setImageDrawable(initial); return }
+        if (url == null || a.isDestroyed) {
+            if (!a.isDestroyed) { com.bumptech.glide.Glide.with(a).clear(iv); iv.setImageDrawable(initial) }
+            // 14-12 (el usuario con fotos: en el Catálogo salía la inicial y en Configuración la imagen): el menú se arma
+            // antes de tener la dirección de la API (se lee al abrir); apenas llega, se pone la imagen
+            if (p.avatar != null && Api.base().isEmpty() && !a.isDestroyed && a is androidx.lifecycle.LifecycleOwner)
+                a.lifecycleScope.launch {
+                    Api.ensureConfig(a)
+                    if (!a.isDestroyed && Api.base().isNotEmpty() && Family.active(a)?.id == p.id) showProfile(a, iv, p)
+                }
+            return
+        }
         com.bumptech.glide.Glide.with(a).load(url).circleCrop().placeholder(initial).error(initial).into(iv)
     }
 
