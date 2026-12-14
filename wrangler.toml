@@ -109,8 +109,8 @@ ENRICH_PER_RUN = "100"
 #   - nasriplay: 21-11, nsrplay.space caída para todos (error 1016); el usuario pidió apagarla.
 #   - animeav1: 02-12, su servidor de video responde 403 a los trozos pedidos por la app, también desde la casa.
 FUENTES_APAGADAS = "nasriplay,animeav1"
-# Fuentes pausadas solo en un título ("fuente:tt…", separadas por coma). 14-12: videoapi.la en Dexter (pedido del usuario)
-FUENTES_PAUSADAS_EN = "videoapi.la:tt0773262"
+# Fuentes pausadas solo en un título ("fuente:tt…", separadas por coma).
+FUENTES_PAUSADAS_EN = ""
 # Primeras al reproducir (pruebas pedidas por el usuario: NetMirror 15-11, VidRift 11-11, GnulaHD 13-11).
 FUENTES_PRIMERO = "netmirror,vidrift,gnula"
 
