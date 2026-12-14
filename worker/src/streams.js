@@ -13,6 +13,7 @@ import { hosterCandidates } from './hosters.js';
 import { LAMOVIE_ID, lamovieCandidate } from './lamovie.js';
 import { MOVIEDAYS_ID, moviedaysCandidates, moviedaysDevice } from './moviedays.js';
 import { MUBIPLEX_ID, mubiplexCandidates } from './mubiplex.js';
+import { ARCHIVE_ID, archiveCandidates, archivePlaceholder } from './archive.js';
 import { FUEGOCINE_ID, fuegocineCandidates } from './fuegocine.js';
 import { ANIMEAV1_ID, animeav1Candidates } from './animeav1.js';
 import { LATANIME_ID, latanimeCandidates } from './latanime.js';
@@ -387,6 +388,7 @@ function raceEntries(usable, attempt, va = false) {
     const s = usable[i];
     // Tope de 6 (las versiones viejas); con va=1 van todas: la app las saca todas a la vez
     if (!va && out.length >= RACE_MAX) continue;
+    if (s.arPending) continue; // archive.org: solo si se llega a él (lo busca la API en ese intento)
     const base = { attempt: i, source: s.pool?.name || null, sourceId: s.pool?.id || null };
     if (s.tgExtract) out.push({ ...base, telegram: s.tgExtract }); // Mi fuente en Telegram (01-12): lo baja la app
     else if (s.nmExtract) out.push({ ...base, netmirror: s.nmExtract });
@@ -746,12 +748,20 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
       if (!pin) nmTop.push(...usable.filter((x) => x.ccExtract && !isPref(x)));
       if (pref.length) usable.splice(0, usable.length, ...mineList, ...nmTop, ...pref, ...usable.filter((x) => !isPref(x) && !x.mine && !nmTop.includes(x)));
     }
+    // archive.org (archive.js, 14-12, pedido del usuario: «última opción de servidor»): un lugar reservado al final de
+    // todo (después de los torrents y de la fuente recordada). No le pide nada a archive.org; recién si se llega a él
+    // (todo lo demás falló) se busca de verdad. 0 subpeticiones en los demás plays
+    if (round === 0 && c.cfg.archiveEnabled && !disabled?.has(ARCHIVE_ID)) usable.push(archivePlaceholder());
     let chosen = await timed('elegir', pick(c, usable.slice(attempt), titleKey));
+    if (chosen?.arPending) {
+      const real = await timed('archive', archiveCandidates(c, type, id).catch(() => []));
+      chosen = real.length ? await pick(c, real, titleKey) : null;
+    }
     // Se llegó al lugar reservado de videoapi.la (todo lo demás falló): ahora sí se espera la de verdad
     if (chosen?.pending) chosen = (await vapi.full)[0] || null;
     tried = list;
     // NetMirror/NasriPlay/TONPlayer/VidRift/Peerflix en el dispositivo: aún no se sabe si reproduce (lo dice la app/web con /dead si no)
-    if (chosen && deadKey && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract && !chosen.nvExtract && !chosen.vrExtract && !chosen.gnExtract && !chosen.ccExtract && !chosen.lmExtract && !chosen.mdExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
+    if (chosen && deadKey && !chosen.archive && !chosen.nmExtract && !chosen.npExtract && !chosen.tpExtract && !chosen.pfExtract && !chosen.nvExtract && !chosen.vrExtract && !chosen.gnExtract && !chosen.ccExtract && !chosen.lmExtract && !chosen.mdExtract) c.ctx.waitUntil(setPlayable(c, type, deadKey, 1, !c.cfg.quickCheckAddons.includes(chosen.pool?.id)).catch(() => {}));
     if (chosen) {
       const media = chosen.check?.media || null;
       return {

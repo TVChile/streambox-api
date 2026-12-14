@@ -25,6 +25,7 @@ import { nasriplayStatus } from './nasriplay.js';
 import { peerflixStatus } from './peerflix.js';
 import { moviedaysAdmin, moviedaysStatus } from './moviedays.js';
 import { mubiplexStatus } from './mubiplex.js';
+import { archiveStatus, archiveProbe } from './archive.js';
 import { fuegocineStatus, fuegocineStep, fuegocineDue } from './fuegocine.js';
 import { animeav1Status, animeav1Step, animeav1Due, animeav1Probe } from './animeav1.js';
 import { latanimeStatus, latanimeStep, latanimeDue, latanimeProbe } from './latanime.js';
@@ -252,6 +253,10 @@ async function route(req, c) {
     return json(await animeav1Probe(c, url.searchParams.get('type') === 'movie' ? 'movie' : 'series', String(url.searchParams.get('id') || '')));
   }
 
+  // archive.org: diagnóstico de un título (la búsqueda la 1.ª vez + 1 byte). /v1/archive?type=movie&id=tt…
+  if (path === '/v1/archive') {
+    return json(await archiveProbe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '').slice(0, 40)));
+  }
   // Pro Flixs: diagnóstico de un título (0–1 subpetición: 1 byte del archivo). /v1/proflix?type=movie&id=tt…
   if (path === '/v1/proflix') {
     return json(await proflixProbe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '').slice(0, 40)));
@@ -304,6 +309,7 @@ async function route(req, c) {
     if (c.cfg.peerflixEnabled) sources.push({ ...peerflixStatus(c), savedLinks: 0 });
     if (c.cfg.moviedaysEnabled) sources.push({ ...(await moviedaysStatus(c)), savedLinks: 0 });
     if (c.cfg.mubiplexEnabled) sources.push({ ...mubiplexStatus(c), savedLinks: 0 });
+    if (c.cfg.archiveEnabled) sources.push({ ...archiveStatus(c), savedLinks: 0 });
     if (c.cfg.fuegocineEnabled) sources.push({ ...(await fuegocineStatus(c)), savedLinks: 0 });
     if (c.cfg.animeav1Enabled) sources.push({ ...(await animeav1Status(c)), savedLinks: 0 });
     if (c.cfg.latanimeEnabled) sources.push({ ...(await latanimeStatus(c)), savedLinks: 0 });
