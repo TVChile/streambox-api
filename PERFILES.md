@@ -38,8 +38,9 @@ Demo de las pantallas (aprobada por el usuario): https://claude.ai/artifact/QXCB
   viendo?»). Un perfil con PIN lo pide igual al abrir.
 - **PIN en la TV**: se escribe con los números del control. La fila de números en pantalla **no aparece de fábrica**;
   se activa con «Números en pantalla» y el equipo **lo recuerda** (vale también para los códigos de 6 números).
-- **Imágenes de perfil**: las **sube el administrador** en su panel, en grupos con nombre («Animales»…). Pendiente de
-  confirmar con el usuario si cada persona puede además subir su propia foto (hoy: no).
+- **Imágenes de perfil**: **solo las que sube el administrador** en su panel, en grupos con nombre («Animales»…). Cada
+  persona NO sube su propia foto (decidido por el usuario, 14-12).
+- **En vivo** (último canal, recientes, ajustes del reloj…): **por equipo**, no por perfil (decidido por el usuario, 14-12).
 - **Visitas** (el hermano que viene con su cuenta): en **mi TV** «Agregar una visita» muestra QR + código; el
   **celular del hermano** (de **su** familia) lo aprueba y elige cuánto dura (**4 horas, 1 día o 3 días**; la demo lo
   mostró así y el usuario no lo objetó). Sus perfiles aparecen en mi TV **en la misma fila** que los míos, con «Visita»
@@ -212,7 +213,6 @@ la actualización desde Configuración puede pedir reinstalar desde el celular.
 2. ~~App Android~~ hecha (1.9.443): ver «Las apps» abajo.
 3. ~~LG y Samsung~~ hechas (1.11.25): lo mismo; la TV no escanea, pero muestra su QR y escribe códigos.
    **Sin probar en equipos reales** (sí con pruebas automáticas, capturas y Chromium con una API simulada).
-4. Confirmar con el usuario: ¿cada persona puede subir su propia foto de perfil? ¿En vivo (último canal, recientes) por
-   perfil o por equipo? (propuesta: por equipo).
+4. ~~Confirmar foto propia y En vivo~~: decidido (14-12): solo las imágenes del panel; En vivo por equipo.
 5. Más adelante: lo que ven todos los perfiles juntos (filtrado colaborativo propio) cuando haya historial suficiente;
    que el algoritmo aprenda la hora del día (películas de noche, series cortas de día).
