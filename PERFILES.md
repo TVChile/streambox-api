@@ -13,7 +13,7 @@ Demo de las pantallas (aprobada por el usuario): https://claude.ai/artifact/QXCB
 |---|---|
 | API: familias, equipos, códigos, perfiles, PIN, visitas, estado de cada perfil, imágenes, panel | **Hecha** (14-12) — `worker/src/familias.js`, migración `0034` |
 | API: algoritmo de recomendaciones e inicio por perfil | **Hecho** (14-12) — `worker/src/recomienda.js` |
-| Panel web del administrador (`/familias`) | Pendiente |
+| Panel web del administrador (`/familias`) | **Hecho** (14-12) — `public/app/familias/`, y `public/app/f/` (lo que ve quien escanea un QR con la cámara normal) |
 | App Android (TV y celular) | Pendiente |
 | App LG / Samsung (`webos/`, `tizen/`) | Pendiente (REGLA 7) |
 
@@ -181,8 +181,9 @@ Con 4 familias (~20 perfiles, ~15 equipos): unas cientos de peticiones y escritu
 
 ## Pendiente
 
-1. **Panel `/familias`** (web): familias, perfiles, equipos, equipos sin familia, invitaciones con QR en imagen,
-   escanear QR con la cámara, imágenes de perfil, gustos de cada perfil.
+1. ~~Panel `/familias`~~ hecho (familias, perfiles, equipos, equipos sin familia, invitaciones con QR en imagen,
+   escanear QR con la cámara —Chrome del celular—, imágenes de perfil, gustos de cada perfil, otros navegadores de
+   administrador).
 2. **App Android**: Configuración → «Familia y perfiles»; «¿Quién está viendo?»; PIN; crear/editar perfil con imagen;
    escanear QR (celular); Continuar viendo / Mi lista desde la API; enviar progreso, Mi lista, búsquedas; inicio por perfil.
 3. **LG y Samsung**: lo mismo (REGLA 7); la TV no escanea, pero muestra su QR y escribe códigos.

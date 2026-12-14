@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Familias</title>
+  <style>
+    .fam-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .fam-h h2 { margin: 0; }
+    .profs { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; }
+    .prof { display: flex; align-items: center; gap: 10px; background: var(--chip); border-radius: 12px; padding: 8px 12px; }
+    .av { width: 38px; height: 38px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; color: #fff; object-fit: cover; flex: 0 0 auto; }
+    .prof .n { font-weight: 600; }
+    .prof .lk { font-size: .8rem; color: var(--muted); }
+    .mini { background: none; color: var(--link); padding: 4px 6px; font-size: .88rem; font-weight: 600; min-height: 0; }
+    .mini.bad { color: var(--bad); }
+    .tbl { overflow-x: auto; margin-top: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: .95rem; min-width: 520px; }
+    th { text-align: left; color: var(--muted); font-weight: 600; padding: 8px 6px; }
+    td { border-top: 1px solid var(--line); padding: 10px 6px; vertical-align: middle; }
+    .inv { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; margin-top: 10px; background: var(--card2); border-radius: 12px; padding: 14px; }
+    .inv canvas { background: #fff; border-radius: 10px; width: 150px; height: 150px; }
+    .code { font-size: 2rem; font-weight: 800; letter-spacing: 5px; }
+    .sec { margin-top: 18px; font-weight: 700; }
+    .avgrid { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+    .avit { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 84px; }
+    .avit img { width: 76px; height: 76px; border-radius: 10px; object-fit: cover; }
+    .avit.hid img { opacity: .35; }
+    .avit .acts { display: flex; }
+    .taste { background: var(--card2); border-radius: 12px; padding: 12px 14px; margin-top: 10px; font-size: .92rem; white-space: pre-wrap; }
+    #scan video { width: 100%; max-width: 420px; border-radius: 12px; background: #000; }
+    .gate { text-align: center; padding: 30px 10px; }
+  </style>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+</head>
+<body>
+<main>
+  <h1>Familias</h1>
+  <p class="lead">Cada familia tiene hasta 5 perfiles («Casa» primero, sin PIN) y sus equipos. Un equipo entra a una familia cuando alguien de esa familia escanea su QR desde el celular, cuando tú lo escaneas aquí, cuando lo pasas desde «Equipos sin familia» o con una invitación (QR o código de 6 números, sirve una vez y vence a los 7 días). Sin familia, la app funciona como siempre.</p>
+
+  <div id="gate" class="card gate" hidden>
+    <h2>Este navegador no es de administrador</h2>
+    <p class="muted">Abre el enlace de administrador que te dieron (termina en <code>#a=…</code>). Desde aquí, en «Administradores», puedes sumar otros navegadores.</p>
+  </div>
+
+  <div id="app" hidden>
+    <div class="row" style="margin-bottom:16px">
+      <button id="newFam">Nueva familia</button>
+      <button class="ghost" id="scanBtn">Escanear el QR de un equipo</button>
+    </div>
+    <div class="card" id="scan" hidden>
+      <h2>Escanear el QR de un equipo</h2>
+      <p class="muted">Apunta la cámara al QR que muestra la TV o el celular, o escribe su código de 6 números.</p>
+      <video id="cam" playsinline muted></video>
+      <div class="grid">
+        <div><label for="scanCode">Código del equipo</label><input id="scanCode" inputmode="numeric" maxlength="7" placeholder="482 913"></div>
+        <div><label for="scanFam">Pasa a la familia</label><select id="scanFam"></select></div>
+      </div>
+      <div class="row" style="margin-top:12px"><button id="scanGo">Pasar a la familia</button><button class="ghost" id="scanClose">Cerrar</button></div>
+      <div class="msg" id="scanMsg"></div>
+    </div>
+    <div id="loose"></div>
+    <div id="fams"></div>
+    <div class="card" id="avatars">
+      <h2>Imágenes de perfil</h2>
+      <p class="muted">Las que suban aquí son las que cada perfil puede elegir, por grupos. Se achican solas a 256×256.</p>
+      <div class="grid">
+        <div><label for="avGrp">Grupo</label><input id="avGrp" placeholder="Animales" maxlength="30"></div>
+        <div><label for="avFiles">Imágenes</label><input id="avFiles" type="file" accept="image/*" multiple></div>
+      </div>
+      <div class="msg" id="avMsg"></div>
+      <div id="avList"></div>
+    </div>
+    <div class="card" id="admins">
+      <h2>Administradores</h2>
+      <div id="adminList" class="muted"></div>
+      <div class="row" style="margin-top:10px"><button class="ghost" id="addAdmin">Agregar otro navegador</button></div>
+      <div class="msg" id="adminMsg"></div>
+    </div>
+  </div>
+</main>
+<script type="module">
+import { API_BASE, API_KEY } from '../config.js';
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const KEY = API_KEY || new URLSearchParams(location.search).get('key') || localStorage.getItem('apiKey') || '';
+// La llave de administrador llega una vez en el enlace (#a=…) y queda en este navegador
+const m = /#a=([0-9a-f]{64})/.exec(location.hash);
+if (m) { localStorage.setItem('famAdmin', m[1]); history.replaceState(null, '', location.pathname); }
+const ADMIN = localStorage.getItem('famAdmin') || '';
+const qs = KEY ? `?key=${encodeURIComponent(KEY)}` : '';
+
+async function call(action, body = {}) {
+  const r = await fetch(`${API_BASE}/v1/famadmin${qs}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-admin': ADMIN }, body: JSON.stringify({ action, ...body }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j?.error?.message || `Error ${r.status}`);
+  return j;
+}
+const COLORS = ['#1e88e5', '#2e7d5b', '#8e3b8f', '#c25a1c', '#c2185b'];
+const avatarOf = (p, i) => p.avatar && avUrl[p.avatar] ? `<img class="av" src="${esc(avUrl[p.avatar])}" alt="">` : `<span class="av" style="background:${COLORS[i % 5]}">${esc(p.name[0] || '?')}</span>`;
+const ago = (t) => { const d = (Date.now() - t) / 60000; return d < 2 ? 'ahora' : d < 60 ? `hace ${Math.round(d)} min` : d < 1440 ? `hace ${Math.round(d / 60)} h` : `hace ${Math.round(d / 1440)} días`; };
+const KIND = { tv: 'TV Android', phone: 'Celular', lg: 'TV LG', samsung: 'TV Samsung' };
+const until = (t) => new Date(t).toLocaleString('es-CL', { weekday: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+let data = null, avUrl = {};
+
+async function load() {
+  data = await call('list');
+  avUrl = Object.fromEntries(data.avatars.map((a) => [a.id, `${API_BASE}${a.url}${KEY ? `&key=${encodeURIComponent(KEY)}` : ''}`]));
+  render();
+}
+
+function famOptions(sel = '') { return data.families.map((f) => `<option value="${f.id}"${f.id === sel ? ' selected' : ''}>${esc(f.name)}</option>`).join(''); }
+
+function render() {
+  $('#scanFam').innerHTML = famOptions();
+  const loose = data.loose;
+  $('#loose').innerHTML = loose.length ? `<div class="card"><h2>Equipos sin familia (${loose.length})</h2><p class="muted">Abrieron la app en los últimos 60 días y no están en ninguna familia. Pásalos a la suya con un toque.</p><div class="tbl"><table><thead><tr><th>Equipo</th><th>Ciudad</th><th>Abierta</th><th>Pasar a</th><th></th></tr></thead><tbody>${loose.map((d) => `<tr><td>${esc(d.name || KIND[d.kind] || 'Equipo')}<div class="muted">${esc(KIND[d.kind] || '')} ${esc(d.app)}</div></td><td>${esc(d.city)}</td><td>${ago(d.seen)}</td><td><select data-to="${d.id}">${famOptions()}</select></td><td><button class="mini" data-assign="${d.id}">Pasar</button><button class="mini bad" data-forget="${d.id}">Olvidar</button></td></tr>`).join('')}</tbody></table></div></div>` : '';
+
+  $('#fams').innerHTML = data.families.map((f) => `
+    <div class="card" data-fam="${f.id}">
+      <div class="fam-h"><h2>${esc(f.name)}</h2><div class="row"><button class="mini" data-rename="${f.id}">Cambiar nombre</button><button class="mini" data-merge="${f.id}">Juntar con otra</button><button class="mini bad" data-delfam="${f.id}">Borrar</button></div></div>
+      <div class="profs">${f.profiles.map((p, i) => `<div class="prof">${avatarOf(p, i)}<div><div class="n">${esc(p.name)}</div><div class="lk">${p.pin ? 'Con PIN' : p.house ? 'Perfil de la casa' : 'Sin PIN'}</div></div>${p.pin ? `<button class="mini" data-pin="${p.id}">Quitar PIN</button>` : ''}<button class="mini" data-taste="${p.id}">Gustos</button>${p.house ? '' : `<button class="mini bad" data-delprof="${p.id}">Borrar</button>`}</div>`).join('')}</div>
+      <div class="taste" data-tasteout="${f.id}" hidden></div>
+      <div class="sec">Equipos (${f.devices.length})</div>
+      ${f.devices.length ? `<div class="tbl"><table><thead><tr><th>Equipo</th><th>Ciudad</th><th>Último uso</th><th></th></tr></thead><tbody>${f.devices.map((d) => `<tr><td>${esc(d.name || KIND[d.kind] || 'Equipo')}<div class="muted">${esc(KIND[d.kind] || '')} ${esc(d.app)}</div></td><td>${esc(d.city)}</td><td>${ago(d.seen)}</td><td><button class="mini" data-devname="${d.id}">Nombre</button><button class="mini bad" data-unlink="${d.id}">Sacar</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Todavía ningún equipo.</p>'}
+      ${f.visits.length ? `<div class="sec">De visita en</div><p class="muted">${f.visits.map((v) => `otra TV hasta el ${until(v.until)}`).join('<br>')}</p>` : ''}
+      <div class="sec">Invitación</div>
+      ${f.invites.map((x) => inviteBox(f, x)).join('') || '<p class="muted">Sin invitaciones abiertas.</p>'}
+      <div class="row" style="margin-top:10px"><button class="ghost" data-invite="${f.id}">Crear invitación</button></div>
+      <div class="msg" data-msg="${f.id}"></div>
+    </div>`).join('') || '<div class="card"><p class="muted">Todavía no hay familias. Se crean solas cuando alguien toca «Crear familia» en la app, o aquí con «Nueva familia».</p></div>';
+  for (const f of data.families) for (const x of f.invites) drawQr(x.code, x.qr, f.name, x.expires);
+
+  const groups = {};
+  for (const a of data.avatars) (groups[a.grp || 'Sin grupo'] ||= []).push(a);
+  $('#avList').innerHTML = Object.entries(groups).map(([g, list]) => `<div class="sec">${esc(g)} (${list.length})</div><div class="avgrid">${list.map((a) => `<div class="avit${a.hidden ? ' hid' : ''}"><img src="${esc(avUrl[a.id])}" alt=""><div class="acts"><button class="mini" data-avhide="${a.id}" data-h="${a.hidden ? 0 : 1}">${a.hidden ? 'Mostrar' : 'Ocultar'}</button><button class="mini bad" data-avdel="${a.id}">Borrar</button></div></div>`).join('')}</div>`).join('') || '<p class="muted">Todavía no hay imágenes: mientras tanto cada perfil sale con su inicial.</p>';
+  $('#adminList').innerHTML = data.admins.map((a) => `${esc(a.name || 'Navegador')} · ${ago(a.seen_at)}`).join('<br>');
+}
+
+function inviteBox(f, x) {
+  return `<div class="inv"><canvas id="qr-${x.code}" width="300" height="300"></canvas><div><div class="code">${x.code.slice(0, 3)} ${x.code.slice(3)}</div><div class="muted">Sirve una vez · vence el ${until(x.expires)}</div><div class="row" style="margin-top:8px"><button data-dl="${x.code}" data-fname="${esc(f.name)}">Descargar imagen</button><button class="ghost" data-delinv="${x.code}">Borrar</button></div></div></div>`;
+}
+function drawQr(code, text, name, expires) {
+  const cv = document.getElementById(`qr-${code}`);
+  if (!cv || !window.qrcode) return;
+  const q = qrcode(0, 'M'); q.addData(text); q.make();
+  const n = q.getModuleCount(), ctx = cv.getContext('2d'), s = Math.floor(300 / (n + 4)), off = Math.floor((300 - s * n) / 2);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 300, 300); ctx.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) ctx.fillRect(off + c * s, off + r * s, s, s);
+}
+// La imagen para mandar: el QR, el código y para qué familia es
+function downloadInvite(code, fname) {
+  const inv = data.families.flatMap((f) => f.invites).find((x) => x.code === code);
+  const cv = document.createElement('canvas'); cv.width = 600; cv.height = 820;
+  const ctx = cv.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 600, 820);
+  ctx.drawImage(document.getElementById(`qr-${code}`), 60, 60, 480, 480);
+  ctx.fillStyle = '#000'; ctx.textAlign = 'center';
+  ctx.font = '700 34px system-ui, sans-serif'; ctx.fillText(`Invitación a ${fname}`, 300, 600);
+  ctx.font = '800 64px system-ui, sans-serif'; ctx.fillText(`${code.slice(0, 3)} ${code.slice(3)}`, 300, 690);
+  ctx.font = '24px system-ui, sans-serif'; ctx.fillStyle = '#444';
+  ctx.fillText('App → Configuración → Familia → Unirme', 300, 745);
+  ctx.fillText(`Sirve una vez · vence el ${until(inv?.expires || Date.now())}`, 300, 785);
+  const a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = `invitacion-${code}.png`; a.click();
+}
+
+const msgFor = (id, text, ok = true) => { const el = document.querySelector(`[data-msg="${id}"]`) || $('#adminMsg'); el.textContent = text; el.className = `msg ${ok ? 'ok' : 'bad'}`; };
+async function act(fn, id) { try { await fn(); await load(); } catch (e) { msgFor(id, e.message, false); } }
+
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (d.assign) return act(() => call('devAssign', { device: d.assign, family: document.querySelector(`[data-to="${d.assign}"]`).value }));
+  if (d.forget && confirm('¿Olvidar este equipo? Si vuelve a abrir la app, aparece de nuevo.')) return act(() => call('devForget', { device: d.forget }));
+  if (d.rename) { const n = prompt('Nombre de la familia'); if (n) return act(() => call('famRename', { id: d.rename, name: n }), d.rename); }
+  if (d.delfam && confirm('¿Borrar la familia? Sus equipos quedan sin familia y se pierden sus perfiles con su historial.')) return act(() => call('famDelete', { id: d.delfam }));
+  if (d.merge) {
+    const others = data.families.filter((f) => f.id !== d.merge);
+    const n = prompt(`¿Con cuál la juntas? Escribe el nombre:\n${others.map((f) => f.name).join('\n')}`);
+    const into = others.find((f) => f.name.toLowerCase() === String(n || '').trim().toLowerCase());
+    if (n && !into) return msgFor(d.merge, 'No encontré esa familia', false);
+    if (into) return act(() => call('famMerge', { from: d.merge, into: into.id }), d.merge);
+  }
+  if (d.pin) return act(() => call('pinClear', { profile: d.pin }));
+  if (d.delprof && confirm('¿Borrar este perfil con su historial?')) return act(() => call('profileDelete', { profile: d.delprof }));
+  if (d.taste) {
+    const fam = b.closest('[data-fam]').dataset.fam, out = document.querySelector(`[data-tasteout="${fam}"]`);
+    try {
+      const t = await call('taste', { profile: d.taste });
+      out.hidden = false;
+      out.textContent = t.titulos ? `Títulos con señal: ${t.titulos} · ${t.personalizado ? 'inicio personalizado' : 'todavía el inicio de siempre (poco historial)'}\nPrefiere: ${t.prefiere}\nGéneros: ${t.generos.join(', ') || '—'}\nPaíses: ${t.paises.join(', ') || '—'}\nPersonas: ${t.personas.join(', ') || '—'}\nLe gustó: ${t.gusta.join(', ') || '—'}\nNo le gustó: ${t.noGusta.join(', ') || '—'}` : 'Todavía no ha visto nada: tiene el inicio de siempre.';
+    } catch (err) { msgFor(fam, err.message, false); }
+    return;
+  }
+  if (d.devname) { const n = prompt('Nombre del equipo (ej.: TV del living)'); if (n) return act(() => call('devRename', { device: d.devname, name: n })); }
+  if (d.unlink && confirm('¿Sacar este equipo de la familia? Deja de ver sus perfiles.')) return act(() => call('devAssign', { device: d.unlink, family: null }));
+  if (d.invite) return act(() => call('invite', { family: d.invite }), d.invite);
+  if (d.delinv) return act(() => call('inviteDelete', { code: d.delinv }));
+  if (d.dl) return downloadInvite(d.dl, d.fname);
+  if (d.avhide) return act(() => call('avatarUpdate', { id: Number(d.avhide), hidden: d.h === '1' }));
+  if (d.avdel && confirm('¿Borrar la imagen? Los perfiles que la usaban quedan con su inicial.')) return act(() => call('avatarDelete', { id: Number(d.avdel) }));
+});
+
+$('#newFam').onclick = () => { const n = prompt('Nombre de la familia (ej.: Familia Soto)'); if (n) act(() => call('famCreate', { name: n })); };
+$('#addAdmin').onclick = async () => {
+  const n = prompt('¿De quién es el otro navegador? (ej.: mi celular)'); if (!n) return;
+  try {
+    const r = await call('addAdmin', { name: n });
+    $('#adminMsg').className = 'msg ok';
+    $('#adminMsg').textContent = `Abre este enlace en el otro navegador (una vez). No lo compartas: da acceso a todo el panel.\n${r.link}`;
+    await load();
+  } catch (e) { msgFor('', e.message, false); }
+};
+
+// Imágenes de perfil: se recortan cuadradas y se achican a 256x256 antes de subir
+$('#avFiles').onchange = async (e) => {
+  const files = [...e.target.files]; const grp = $('#avGrp').value.trim();
+  let n = 0;
+  for (const f of files) {
+    try {
+      const img = await createImageBitmap(f);
+      const s = Math.min(img.width, img.height), cv = document.createElement('canvas'); cv.width = cv.height = 256;
+      cv.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 256, 256);
+      let url = cv.toDataURL('image/webp', 0.86); if (!url.startsWith('data:image/webp')) url = cv.toDataURL('image/png');
+      await call('avatarAdd', { data: url, grp }); n++;
+      $('#avMsg').className = 'msg ok'; $('#avMsg').textContent = `Subiendo… ${n} de ${files.length}`;
+    } catch (err) { $('#avMsg').className = 'msg bad'; $('#avMsg').textContent = `${f.name}: ${err.message}`; }
+  }
+  e.target.value = '';
+  if (n) { $('#avMsg').className = 'msg ok'; $('#avMsg').textContent = `Listo: ${n} imagen${n > 1 ? 'es' : ''}.`; }
+  await load();
+};
+
+// Escanear el QR de un equipo con la cámara (BarcodeDetector) o escribir su código
+let stream = null, timer = 0;
+function stopScan() { clearInterval(timer); stream?.getTracks().forEach((t) => t.stop()); stream = null; $('#scan').hidden = true; }
+$('#scanClose').onclick = stopScan;
+let scanned = '';
+$('#scanBtn').onclick = async () => {
+  $('#scan').hidden = false; $('#scanMsg').textContent = ''; scanned = '';
+  if (!('BarcodeDetector' in window)) { $('#cam').hidden = true; $('#scanMsg').textContent = 'Este navegador no lee QR con la cámara: escribe el código de 6 números.'; return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    const v = $('#cam'); v.hidden = false; v.srcObject = stream; await v.play();
+    const det = new BarcodeDetector({ formats: ['qr_code'] });
+    timer = setInterval(async () => {
+      const codes = await det.detect(v).catch(() => []);
+      const q = codes.find((x) => /#p=/.test(x.rawValue));
+      if (q) { scanned = q.rawValue; $('#scanMsg').className = 'msg ok'; $('#scanMsg').textContent = 'QR leído. Elige la familia y toca «Pasar a la familia».'; clearInterval(timer); }
+    }, 400);
+  } catch { $('#scanMsg').textContent = 'No se pudo abrir la cámara: escribe el código de 6 números.'; }
+};
+$('#scanGo').onclick = async () => {
+  const code = $('#scanCode').value.replace(/\D/g, '');
+  try {
+    await call('scanAssign', scanned ? { qr: scanned, family: $('#scanFam').value } : { code, family: $('#scanFam').value });
+    stopScan(); await load();
+  } catch (e) { $('#scanMsg').className = 'msg bad'; $('#scanMsg').textContent = e.message; }
+};
+
+if (!ADMIN) $('#gate').hidden = false;
+else load().then(() => { $('#app').hidden = false; }).catch((e) => { $('#gate').hidden = false; $('#gate').querySelector('p').textContent = e.message; });
+</script>
+</body>
+</html>

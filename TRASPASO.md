@@ -2,7 +2,7 @@
 
 ## Último (14-12): familias y perfiles como Netflix — parte 1, la API
 
-Ver `PERFILES.md` (todo lo decidido con el usuario, la API, el algoritmo y lo pendiente). Hecho: API y algoritmo (`familias.js`, `recomienda.js`, migración `0034`), probados en local (38 pruebas del flujo + inicio personalizado). Pendiente: panel `/familias`, app Android, app LG/Samsung.
+Ver `PERFILES.md` (todo lo decidido con el usuario, la API, el algoritmo y lo pendiente). Hecho: API y algoritmo (`familias.js`, `recomienda.js`, migración `0034`), probados en local (38 pruebas del flujo + inicio personalizado). Panel `/familias` publicado; el primer administrador ya se creó (14-12) y el usuario recibió su enlace. Pendiente: app Android, app LG/Samsung.
 
 ## Último (12-12): videos que tardan en partir y fichas en inglés (APK 1.9.430, versionCode 470; LG 1.11.13)
 
