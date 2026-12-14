@@ -80,7 +80,10 @@ class CatalogoTest {
         assertEquals("Continuar viendo", titulos(rows).first())
         // La portada muestra el primer título, con su nota de IMDb
         assertTrue(bannerMeta(a).contains("IMDb"))
+        // 14-12: la tira del banner arma pocas tarjetas (antes, sin medida, podía armar miles y agotar la memoria)
+        assertTrue(a.findViewById<RecyclerView>(R.id.tvBannerList).childCount in 1..6)
     }
+
 
     // 1.9.237 (pedido del usuario: «no me gusta que el hero sea pegajoso»): al bajar a la 2.ª fila la portada se va y las
     // filas usan toda la pantalla; al volver a la 1.ª fila (o con Atrás) vuelve
@@ -241,7 +244,7 @@ class CatalogoTest {
         assertTrue("izquierda en el primero abrió el menú", banner.hasFocus())
         assertTrue("no deslizó al anterior", bannerMeta(a) != antes)
         // Dos toques seguidos: al menú
-        izq(); loop.idleFor(java.time.Duration.ofMillis(100)); izq(); loop.idleFor(java.time.Duration.ofMillis(600))
+        izq(); loop.idleFor(java.time.Duration.ofMillis(100)); izq(); loop.idleFor(java.time.Duration.ofMillis(600));
         assertEquals("dos toques no abrieron el menú", "Catálogo", a.window.decorView.findFocus()?.contentDescription?.toString())
         // Mantenida: al menú
         banner.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(900))

@@ -108,7 +108,10 @@ class TvBanner(
     }
 
     private val adapter = object : RecyclerView.Adapter<VH>() {
-        override fun getItemCount() = if (items.size > 1) items.size * LOOP else items.size
+        // 14-12 (el usuario: «al abrir el Catálogo quedó negro y seguía sonando el canal»; reporte del 13-12: sin memoria al
+        // armar el banner): si el banner aún no tiene medida, las tarjetas medían 1 px y la tira armaba miles de tarjetas
+        // para llenar la pantalla (16.000 en la lista) hasta agotar la memoria. Sin medida, la tira queda vacía; place() la llena
+        override fun getItemCount() = if (cardW <= 1 || cardH <= 1) 0 else if (items.size > 1) items.size * LOOP else items.size
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
             val v = LayoutInflater.from(parent.context).inflate(R.layout.item_tv_banner, parent, false)
             v.layoutParams = RecyclerView.LayoutParams(cardW.coerceAtLeast(1), cardH.coerceAtLeast(1))
@@ -506,7 +509,7 @@ class TvBanner(
         const val HELD_MS = 240 // con la tecla mantenida
         const val AUTO_SLIDE_MS = 700 // el paso solo, cada 8 s (más calmado)
         const val TOP = 22
-        const val DOUBLE_LEFT_MS = 400L // dos toques de izquierda más juntos que esto = abrir el menú
+        const val DOUBLE_LEFT_MS = 500L // dos toques de izquierda más juntos que esto = abrir el menú
         private const val DOT_ON = 0xFFFFFFFF.toInt()
         private const val DOT_OFF = 0x8CFFFFFF.toInt()
         private val EASE = android.view.animation.PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
