@@ -10,7 +10,7 @@ import org.json.JSONObject
 // fuentes que tienen»). La portada de GnulaHD trae «Novedades · Películas» y «Novedades · Series», cada una con la
 // marca LAT de lo que tiene audio latino. La app la lee desde el equipo (a Cloudflare no le muestra el sitio) como
 // mucho 1 vez por hora (~70 KB comprimidos), identifica cada título con la API (`/v1/resolve`, una vez para todos los
-// equipos) y suma dos filas al inicio: «Películas nuevas» y «Series nuevas» (el inicio no nombra fuentes). Se guarda
+// equipos) y suma dos filas al inicio: «Películas recién llegadas» y «Series recién llegadas» (el inicio no nombra fuentes). Se guarda
 // en el equipo (filesDir/novedades.json): al abrir sale al instante; desde la 1.9.271 no vence (se renueva cada hora).
 object Novedades {
     private const val FILE = "novedades.json" // formato viejo (hasta la 1.9.276)
@@ -18,7 +18,12 @@ object Novedades {
     private const val FRESH_MS = 3600_000L
     private const val KEEP_MS = Long.MAX_VALUE / 4 // 1.9.271: sin vencer (sale al instante; se renueva cada hora)
     private const val PER_ROW = 20
-    private val SECTIONS = listOf("Novedades · Películas" to ("Películas nuevas" to "movie"), "Novedades · Series" to ("Series nuevas" to "series"))
+    // 1.9.449 (el usuario: «que no tenga nombres como "Películas nuevas"… se ve muy amateur»): «Películas recién llegadas»
+    // y «Series recién llegadas» (también las ya guardadas con el nombre viejo: se nombran al juntarlas, nameOf)
+    private val SECTIONS = listOf("Novedades · Películas" to (NEW_MOVIES to "movie"), "Novedades · Series" to (NEW_SERIES to "series"))
+    private const val NEW_MOVIES = "Películas recién llegadas"
+    private const val NEW_SERIES = "Series recién llegadas"
+    private fun nameOf(type: String) = if (type == "series") NEW_SERIES else NEW_MOVIES
     @Volatile private var mem: Pair<Long, List<Api.Row>>? = null
 
     /** Lo guardado (memoria o equipo), sin pedir nada. */
@@ -59,7 +64,7 @@ object Novedades {
         rows
     }
 
-    /** Las filas del inicio con las novedades después de «Destacados» (o al principio), sin repetir filas. */
+    /** Las filas del inicio con las novedades después del Top 10 y los estrenos (o al principio), sin repetir filas. */
     fun merge(home: List<Api.Row>, nov: List<Api.Row>): List<Api.Row> {
         if (nov.isEmpty()) return home
         val base = home.filter { !it.id.startsWith("novedades~") }
@@ -74,10 +79,12 @@ object Novedades {
             val seen = r.items.mapTo(HashSet()) { it.id }
             val extra = fresh.filter { it.type == r.type && seen.add(it.id) }
             val items = (r.items + extra).take(PER_ROW + 10)
-            if (items.size >= MIN_ROW) r.copy(items = items) else null
+            if (items.size >= MIN_ROW) r.copy(title = nameOf(r.type), items = items) else null
         }
         if (full.isEmpty()) return base
-        val at = if (base.firstOrNull()?.title == "Destacados") 1 else 0
+        // 1.9.449: como Netflix, después del Top 10 y de los estrenos (antes justo bajo la portada, delante del Top 10)
+        val last = base.indexOfLast { Api.isBillboard(it) || it.id.startsWith("top10~") || it.id.startsWith("nuevos~") }
+        val at = last + 1
         return base.take(at) + full + base.drop(at)
     }
     private const val MIN_ROW = 12

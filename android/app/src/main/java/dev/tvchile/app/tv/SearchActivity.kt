@@ -443,14 +443,20 @@ class SearchActivity : FragmentActivity() {
         private const val NF_LIST_MAX = 7
         private val NF_LETTERS = listOf("abcdef", "ghijkl", "mnñopq", "rstuvw", "xyz123", "456789").map { it.map(Char::toString) }
 
-        /** «TOP 10» sobre los títulos de la fila «Top 10 hoy» del inicio ya bajado (0 peticiones). */
+        /** «TOP 10» sobre los títulos del Top 10 del inicio ya bajado (0 peticiones). */
         fun topBadges(home: List<Api.Row>): Map<String, String> =
             home.firstOrNull { it.id.startsWith("top10~") }?.items?.take(10)?.associate { it.id to "TOP 10" }.orEmpty()
 
         private val NUMBERS = listOf("1234567", "890&':-", ".,!?()/", "+#@\";_").map { it.map(Char::toString) }
 
-        /** Sugerencias: de a uno por fila del inicio (se mezclan películas y series), sin repetir. */
-        fun suggestions(home: List<Api.Row>, max: Int): List<Card> {
+        /**
+         * Sugerencias: de a uno por fila del inicio (se mezclan películas y series), sin repetir. 1.9.449 (como Netflix:
+         * «Recomendaciones» al abrir la búsqueda): primero las filas armadas para el perfil («Elegidos para…»), la
+         * portada del día y el Top 10.
+         */
+        fun suggestions(rows: List<Api.Row>, max: Int): List<Card> {
+            val rank = { r: Api.Row -> when { r.id == "parati~elegidos" -> 0; Api.isBillboard(r) -> 1; r.id.startsWith("top10~") -> 2; r.id.startsWith("parati~") || r.id.startsWith("porque~") -> 3; else -> 4 } }
+            val home = rows.sortedBy(rank)
             val out = ArrayList<Card>(); val seen = HashSet<String>()
             var i = 0
             while (out.size < max && home.any { it.items.size > i }) {

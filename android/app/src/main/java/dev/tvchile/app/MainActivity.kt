@@ -145,8 +145,10 @@ class MainActivity : ComponentActivity() {
 
     private fun render() {
         val list = ArrayList<RowModel>()
-        val shown = home.map { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
-        val heroes = heroesOf(shown)
+        // 1.9.449: la portada del día (la de la API, armada para el perfil) es el carrusel de arriba; no va también como fila
+        val board = home.firstOrNull { Api.isBillboard(it) }
+        val shown = home.filterNot { Api.isBillboard(it) }.map { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
+        val heroes = board?.items?.filter { it.poster != null }?.take(5)?.map { dev.tvchile.app.phone.searchCard(it) }?.takeIf { it.size >= 3 } ?: heroesOf(shown)
         if (heroes.isNotEmpty()) list.add(RowModel("", emptyList(), heroes))
         val cw = ContinueWatching.load(this).map { cwCard(it) }
         if (cw.isNotEmpty()) list.add(RowModel("Continuar viendo", cw))

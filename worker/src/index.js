@@ -54,6 +54,8 @@ import { audiolangDiag, audiolangLastError } from './audiolang.js';
 import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mifuenteStatus } from './mifuente.js';
 import { deviceOf, profileFor, readState as famReadState, famApp, famAdmin, famStateGet, famStatePush, famAvatars, famAvatarImage, famCleanup } from './familias.js';
 import { famFeatures, personalHome } from './recomienda.js';
+import { top10Candidates } from './top10.js';
+import { relatedTail, tasteOrder } from './searchplus.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
 import { onlyTrusted, unreleased, playable, probeTitle, QUICK_CHECK_MS, setPlayable, TRUSTED, statuses, verifyLocal, verifyMany, verifyStep, withPosters } from './verify.js';
@@ -135,7 +137,7 @@ function dedupe(list) {
     return true;
   });
 }
-const showResults = (list) => dedupe(list).map(({ _names, _es, ...r }) => r);
+const showResults = (list) => dedupe(list).map(({ _names, _es, _tags, _people, ...r }) => r);
 // Búsqueda con los nombres y pósters cambiados en /mifuente (edits.js)
 const editedResults = (c, list) => withEdits(c, showResults(list));
 
@@ -521,8 +523,10 @@ async function route(req, c) {
     // no sirve: el cambio se ve igual que antes. Lo que deja de poder verse (REGLA 2) sale en ≤ 60 s
     // 02-12: filas largas como Netflix (30 títulos aunque la app pida 20; ≤ 40). v=2: app 1.9.314+ (Destacados del día)
     const limit = Math.min(40, Math.max(30, Number(q.get('limit')) || 30));
-    const v2 = q.get('v') === '2';
-    const memoKey = `${chileDay()}|${v2 ? 2 : 1}|${limit}|${disabledList.slice().sort().join(',')}|${await editsVersion(c).catch(() => '')}`;
+    const hv = Number(q.get('v')) || 1;
+    const v2 = hv === 2;
+    const v3 = hv >= 3; // 14-12: app 1.9.449+ / LG 1.11.31+: nombres finales de la API y plataformas ya juntas (daily.js)
+    const memoKey = `${chileDay()}|${v3 ? 3 : v2 ? 2 : 1}|${limit}|${disabledList.slice().sort().join(',')}|${await editsVersion(c).catch(() => '')}`;
     // Perfiles (familias.js + recomienda.js, 14-12): con ?p=<perfil> y el equipo identificado (X-Dev), el inicio armado
     // para ese perfil encima del de todos. Sin historial suficiente o sin acceso, el de todos
     const pid = q.get('p');
@@ -532,7 +536,7 @@ async function route(req, c) {
       const prof = dev ? await profileFor(c, dev, pid, q.get('t')).catch(() => null) : null;
       if (!prof || prof.locked) return null;
       const { s, ver } = await famReadState(c, prof.id);
-      return personalHome(c, prof.id, s, ver, memo.rows, memo.etag, disabled).catch((e) => { console.error('[perfil]', e.message); return null; });
+      return personalHome(c, prof.id, s, ver, memo.rows, memo.etag, disabled, { name: prof.house || prof.isDevice ? '' : prof.name, v3 }).catch((e) => { console.error('[perfil]', e.message); return null; });
     };
     const hit = homeMemo.get(memoKey);
     if (hit && Date.now() - hit.at < HOME_MEMO_MS) {
@@ -542,11 +546,13 @@ async function route(req, c) {
     // 02-12 (pedido del usuario: «Netflix lo cambia cada día»): además de las filas de siempre, las del día (daily.js:
     // temas y nuevos lanzamientos, ya solo con lo que se puede ver), y cada día otra mezcla y otro orden
     const day = chileDay();
-    const [rows, themes] = await Promise.all([getHome(c, 20), dailyRows(c, day).catch(() => [])]);
+    // 14-12 (el usuario: «que el top10 tenga sustento»): el Top 10 sale del Top 10 oficial de Netflix en Chile y de lo
+    // que ven 2+ hogares en la app (top10.js; armado 1 vez al día para todos)
+    const [rows, themes, top] = await Promise.all([getHome(c, 20), dailyRows(c, day).catch(() => []), top10Candidates(c, day).catch(() => null)]);
     const visible = (list) => Promise.all(
       list.map(async (r) => ({ ...r, items: await (isVideoapiCatalog(r.id) ? videoapiVisible(c, r.items, disabled) : playable(c, r.items, disabled)) })),
     );
-    const [live, liveThemes] = await Promise.all([visible(rows), visible(themes)]);
+    const [live, liveThemes, chileTop] = await Promise.all([visible(rows), visible(themes), top?.items?.length ? playable(c, top.items, disabled) : []]);
     // Mi fuente (lo agregado a mano en /mifuente). Ya salen solo los verificados (ok = 1, leído de D1:
     // no pasan por la memoria de playable, que en otra instancia podía tenerlos aún como ocultos). Sin nada, 0 lecturas
     const mine = disabled?.has('mifuente') ? [] : await mifuenteRows(c).catch(() => []);
@@ -554,7 +560,7 @@ async function route(req, c) {
     // en dos temas a la vez)
     const used = new Set();
     const themed = liveThemes.map((r) => ({ ...r, items: r.items.filter((i) => !used.has(i.id) && used.add(i.id)) }));
-    const dayRows = arrangeDay({ mine: mine.filter((r) => r.items.length), base: live.filter((r) => r.items.length), themes: themed, v2 }, limit, day);
+    const dayRows = arrangeDay({ mine: mine.filter((r) => r.items.length), base: live.filter((r) => r.items.length), themes: themed, v2, v3, chileTop }, limit, day);
     // Nombre y póster cambiados a mano en /mifuente (edits.js; en memoria: 0 lecturas si no hay cambios)
     const out = await Promise.all(dayRows.map(async (r) => ({ ...r, items: await withEdits(c, r.items) })));
     const text = JSON.stringify({ rows: out });
@@ -588,13 +594,18 @@ async function route(req, c) {
     // 21-11 (pedido del usuario: «arregla full la rapidez»): la búsqueda completa de lo mismo se recuerda 10 min en la
     // instancia: repetirla (otro equipo, volver a escribir lo mismo) responde al instante, sin consultas
     const memoKey = `${type || ''}|${limit}|${normalizeQ(query)}|${disabled ? [...disabled].sort().join(',') : ''}`;
+    // 14-12 (como Netflix, searchplus.js): tras un título que calza, sus títulos relacionados; un tema («terror»), en el
+    // orden de los gustos del perfil o equipo que busca (p + X-Dev)
+    const plus = async (results, topical, corrected) => (topical
+      ? tasteOrder(c, req, q.get('p'), q.get('t'), results)
+      : relatedTail(c, [query, corrected], results, disabled)).catch(() => results);
     const memoHit = searchDone.get(memoKey);
     if (memoHit && Date.now() - memoHit.at < SEARCH_DONE_MS) {
       // REGLA 2: lo que un play dio por caído desde entonces no sale (misma lectura de estados que una búsqueda normal;
       // lo de videoapi.la no está en titles y va como vino)
       const st = c.cfg.onlyPlayable ? await statuses(c, memoHit.results.filter((r) => !String(r.id).startsWith('va'))) : null;
       const alive = st ? memoHit.results.filter((r) => String(r.id).startsWith('va') || st.get(`${r.type}:${r.id}`)?.ok === 1 && !unreleased(r)) : memoHit.results;
-      const results = await editedResults(c, alive);
+      const results = await editedResults(c, await plus(alive, memoHit.topical, memoHit.corrected));
       if (q.get('stream') === '1') {
         return new Response(`${JSON.stringify({ query, corrected: memoHit.corrected, results, more: false })}\n`, {
           headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
@@ -660,7 +671,7 @@ async function route(req, c) {
       function remember(results) {
         // Incompleta (algo no alcanzó a llegar): se recuerda solo 1 min (lo que faltaba sigue de fondo y queda en sus memorias)
         if (searchDone.size >= 300) searchDone.delete(searchDone.keys().next().value);
-        searchDone.set(memoKey, { at: Date.now() - (late ? SEARCH_DONE_MS - 60000 : 0), results, corrected: local.corrected });
+        searchDone.set(memoKey, { at: Date.now() - (late ? SEARCH_DONE_MS - 60000 : 0), results, corrected: local.corrected, topical: !!found.topical });
         return results;
       }
     };
@@ -675,7 +686,7 @@ async function route(req, c) {
           await line({ query, corrected: local.corrected, results: await editedResults(c, local.results), more });
           // Segunda parte: TODOS los resultados (lo recién verificado y lo de la búsqueda en vivo, que puede
           // parecerse más que lo del índice); la web reemplaza la lista
-          if (more) await line({ more: false, replace: true, results: await editedResults(c, await complete().catch(() => local.results)) });
+          if (more) await line({ more: false, replace: true, results: await editedResults(c, await plus(await complete().catch(() => local.results), found.topical, local.corrected)) });
           await out.close();
         })().catch(() => out.abort()),
       );
@@ -683,7 +694,7 @@ async function route(req, c) {
         headers: { ...CORS, 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'public, max-age=300' },
       });
     }
-    const results = more ? await complete().catch(() => local.results) : local.results;
+    const results = await plus(more ? await complete().catch(() => local.results) : local.results, found.topical, local.corrected);
     return json({ query, corrected: local.corrected, results: await editedResults(c, results) }, 200, 300);
   }
 

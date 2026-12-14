@@ -40,7 +40,7 @@ class CatalogoTest {
 
     @Before fun preparar() {
         api = ApiDeMentira(true).also { it.start() }
-        java.io.File(ctx.filesDir, "home_cache.json").delete(); java.io.File(ctx.filesDir, "home_cache.bin").delete()
+        java.io.File(ctx.filesDir, "home_cache.json").delete(); java.io.File(ctx.filesDir, "home3_cache.bin").delete()
         // Una serie a medias, para que haya "Continuar viendo" y un episodio con avance
         val cw = JSONArray().put(JSONObject().put("id", "pp0903747").put("type", "series").put("title", "Breaking Bad").put("pos", 1260.0).put("dur", 2820.0).put("season", 2).put("episode", 5))
         ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().clear().putString("continue", cw.toString()).commit()
@@ -469,21 +469,22 @@ class CatalogoTest {
         abrir(MainActivity::class.java)
     }
 
-    // El inicio se ordena por temas: nada de «Mi fuente», nombres de fuentes ni una fila por plataforma
-    @Test fun inicioSinFuentes() {
+    // 1.9.449: el inicio llega armado de la API (v=3) con sus nombres finales; la app no los cambia, no muestra las filas
+    // de Mi fuente (solo lee qué títulos son suyos) y deja la portada (sin nombre) para el banner, no como fila
+    @Test fun inicioConNombresDeLaApi() {
         fun item(id: String) = Api.Item(id, "series", id, 2020, "p")
         val rows = Api.arrange(listOf(
+            Api.Row("", listOf(item("a"), item("c")), "", "destacados~hoy"),
+            Api.Row("Top 10 de la semana en Chile", listOf(item("c")), "", "top10~hoy"),
+            Api.Row("Aclamadas por la crítica", listOf(item("c")), "movie", "cinemeta~movie.imdbRating"),
+            Api.Row("Series para maratonear", listOf(item("d"), item("e")), "series", "plataformas~series"),
+            Api.Row("", listOf(item("x")), "series", "algo~sinnombre"),
             Api.Row("Mi fuente: películas", listOf(item("a")), "movie", "mifuente~movie"),
-            Api.Row("Mi fuente: series", listOf(item("b")), "series", "mifuente~series"),
-            Api.Row("Películas destacadas", listOf(item("c")), "movie", "cinemeta~movie.imdbRating"),
-            Api.Row("Netflix", listOf(item("d"), item("e")), "series", "com.x~netflix"),
-            Api.Row("Disney+", listOf(item("e"), item("f")), "series", "com.x~disney"),
-            Api.Row("Anime", listOf(item("g")), "series", "videoapi~anime"),
-            Api.Row("Novelas", listOf(item("h")), "series", "videoapi~novel"),
         ))
-        assertEquals(listOf("Destacados", "Películas aclamadas", "Series para maratonear", "Anime", "Telenovelas"), rows.map { it.title })
-        assertEquals(listOf("a", "b"), rows[0].items.map { it.id })
-        assertEquals(listOf("d", "e", "f"), rows[2].items.map { it.id }) // juntas y sin repetir
+        assertEquals(listOf("", "Top 10 de la semana en Chile", "Aclamadas por la crítica", "Series para maratonear"), rows.map { it.title })
+        assertTrue(Api.isBillboard(rows[0]))
+        assertTrue(Api.isMine(null, "/series/a")) // de Mi fuente (aunque su fila no se muestre)
+        assertTrue(rows.none { it.title.contains("Destacados") || it.title.contains("Películas nuevas") })
     }
 
     @Test fun textos() {

@@ -80,14 +80,17 @@ class LiveSearchTest {
         assertEquals("https://g.test/wp-content/uploads/2026/10/WGyAyBPncfuu8MZhLY9RtfZPM0-200x300.webp", found[0].img)
     }
 
-    @Test fun novedadesDespuesDeDestacados() {
-        val i = Api.Item("tt1", "movie", "A", 2020, null)
-        val home = listOf(Api.Row("Destacados", listOf(i)), Api.Row("Películas populares", listOf(i)))
-        val nov = listOf(Api.Row("Películas nuevas", listOf(i), "movie", "novedades~movie"))
+    // 1.9.449: «Películas recién llegadas» (antes «Películas nuevas»), después de la portada, el Top 10 y los estrenos
+    @Test fun novedadesDespuesDelTop10() {
+        val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        val many = (1..14).map { Api.Item("tt$it", "movie", "T$it", year, null) }
+        val home = listOf(Api.Row("", many, "", "destacados~hoy"), Api.Row("Top 10 de la semana en Chile", many.take(10), "", "top10~hoy"),
+            Api.Row("Estrenos imperdibles", many, "", "nuevos~hoy"), Api.Row("Aclamadas por la crítica", many, "movie", "cinemeta~movie.imdbRating"))
+        val nov = listOf(Api.Row("Películas nuevas", many, "movie", "novedades~movie")) // guardada con el nombre viejo
         val merged = Novedades.merge(home, nov)
-        assertEquals(listOf("Destacados", "Películas nuevas", "Películas populares"), merged.map { it.title })
+        assertEquals(listOf("", "Top 10 de la semana en Chile", "Estrenos imperdibles", "Películas recién llegadas", "Aclamadas por la crítica"), merged.map { it.title })
         // Volver a mezclar no las repite
         assertEquals(merged.map { it.title }, Novedades.merge(merged, nov).map { it.title })
-        assertEquals(listOf("Películas nuevas", "X"), Novedades.merge(listOf(Api.Row("X", listOf(i))), nov).map { it.title })
+        assertEquals(listOf("Películas recién llegadas", "X"), Novedades.merge(listOf(Api.Row("X", many)), nov).map { it.title })
     }
 }

@@ -34,7 +34,7 @@ class FugasTest {
 
     @Before fun preparar() {
         api = ApiDeMentira(true).also { it.start() }
-        java.io.File(ctx.filesDir, "home_cache.json").delete(); java.io.File(ctx.filesDir, "home_cache.bin").delete()
+        java.io.File(ctx.filesDir, "home_cache.json").delete(); java.io.File(ctx.filesDir, "home3_cache.bin").delete()
         androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
     }
 

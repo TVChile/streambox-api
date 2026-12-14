@@ -51,6 +51,12 @@ export async function snapshotHome(apiBase, apiKey, outDir, keepDir = '.home-cop
   }
   mkdirSync(join(outDir, 'home'), { recursive: true });
   writeFileSync(join(outDir, 'home', 'home.json'), JSON.stringify(home));
+  // 14-12: también el de las apps nuevas (v=3: nombres finales de la API; app 1.9.449+ / LG 1.11.31+), 1 pedido más
+  try {
+    const r3 = await fetch(`${apiBase.replace(/\/$/, '')}/v1/home?limit=20&v=3&key=${encodeURIComponent(apiKey)}`, { headers: { Accept: 'application/json' } });
+    const h3 = r3.ok ? await r3.json() : null;
+    if (Array.isArray(h3?.rows) && h3.rows.length) writeFileSync(join(outDir, 'home', 'home3.json'), JSON.stringify(h3));
+  } catch (err) { console.warn('[inicio] sin copia v3:', err.message); }
 
   // 01-12 (pedido del usuario: portadas en español): la copia sale de la portada que entrega la API (la española de TMDB
   // cuando existe); si no es de TMDB, de la oficial de Cinemeta. Cada id recuerda de dónde salió (src): si cambia, se rehace

@@ -165,7 +165,10 @@ var Search = (function () {
     clearTimeout(timer); token++;
     $('sFix').classList.add('hidden'); $('sHint').classList.add('hidden');
     showRecent();
-    var home = Cat.homeCached() || [], out = [], seen = {}, i = 0, max = COLS * 3;
+    // 1.11.31 (como Netflix, «Recomendaciones»): primero lo armado para el perfil, la portada del día y el Top 10
+    var rank = function (r) { var id = r.id || ''; return id === 'parati~elegidos' ? 0 : Cat.isBillboard(r) ? 1 : /^top10~/.test(id) ? 2 : /^(parati|porque)~/.test(id) ? 3 : 4; };
+    var home = (Cat.homeCached() || []).map(function (r, n) { return [r, n]; }).sort(function (a, b) { return rank(a[0]) - rank(b[0]) || a[1] - b[1]; }).map(function (x) { return x[0]; });
+    var out = [], seen = {}, i = 0, max = COLS * 3;
     while (out.length < max && home.some(function (r) { return r.items.length > i; })) {
       for (var j = 0; j < home.length && out.length < max; j++) { var it = home[j].items[i]; if (it && it.poster && !seen[it.id]) { seen[it.id] = 1; out.push(Cat.card(it)); } }
       i++;
@@ -238,9 +241,12 @@ var Search = (function () {
     return Api.ready.then(function () {
       return new Promise(function (ok) {
         var x = new XMLHttpRequest(), items = [];
-        x.open('GET', Api.url('/v1/search?q=' + encodeURIComponent(t) + '&limit=40&stream=1&wait=900'), true);
+        // 1.11.31: con el perfil (o la TV) que busca, como el inicio: un tema («terror») sale en el orden de sus gustos
+        var pid = Fam.activeId();
+        x.open('GET', Api.url('/v1/search?q=' + encodeURIComponent(t) + '&limit=40&stream=1&wait=900' + (pid ? '&p=' + pid + '&t=' + encodeURIComponent(Fam.ticket(pid)) : '&p=' + Fam.DEV)), true);
         x.timeout = 12000;
         x.setRequestHeader('Accept', 'application/x-ndjson');
+        try { x.setRequestHeader('X-Dev', Fam.dev()); } catch (e) {}
         x.onload = function () {
           (x.responseText || '').split('\n').forEach(function (line) {
             if (!line.trim()) return;

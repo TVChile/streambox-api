@@ -114,10 +114,12 @@ object LiveSearch {
             val fromApi = apiItems.filter { seen.add(it.id) && names.add(norm(it.title) + "|" + (it.year ?: 0)) }
             val extra = sourceItems.filter { seen.add(it.id) && names.add(norm(it.title) + "|" + (it.year ?: 0)) && !dupOfApi(it) }.withIndex()
                 .sortedWith(compareBy({ score(it.value.title, q) }, { it.index })).map { it.value }
-            return dedupe(sagaOrder(fromApi + extra, q))
+            // 1.9.449 (como Netflix): los «títulos relacionados» que suma la API (rel) van después de todo lo que calza,
+            // también de lo que encontraron las fuentes
+            return dedupe(sagaOrder(fromApi.filterNot { it.rel } + extra + fromApi.filter { it.rel }, q))
         }
         // La API por partes (la 1.ª línea en 0,2–0,5 s; la completa reemplaza a la anterior)
-        val api = bg.launch { runCatching { streamApi(q) { list -> kotlinx.coroutines.runBlocking { m.withLock { apiItems = list } } } } }
+        val api = bg.launch { runCatching { streamApi(app, q) { list -> kotlinx.coroutines.runBlocking { m.withLock { apiItems = list } } } } }
         // Las fuentes, directo desde el equipo; solo lo que se parece a lo buscado (GnulaHD busca también en las sinopsis)
         // 1.9.241 (pedido del usuario: «también con Élite o Elite»): a las fuentes se les pregunta SIN tildes (NetMirror
         // distingue «Élite» de «Elite»; sus nombres son los de Netflix y Prime, casi siempre sin tilde)
@@ -357,10 +359,15 @@ object LiveSearch {
     }
 
     // /v1/search?stream=1: una línea JSON por parte (la 1.ª, lo del índice, al instante)
-    private fun streamApi(q: String, onPart: (List<Api.Item>) -> Unit) {
-        val c = URL(Api.base().trimEnd('/') + "/v1/search?q=${enc(q)}&limit=40&stream=1&wait=900&key=" + enc(Api.key())).openConnection() as HttpURLConnection
+    // 1.9.449: con el perfil (o el equipo) que busca, como el inicio: una búsqueda de un tema («terror») sale en el orden
+    // de sus gustos (API, searchplus.js)
+    private fun streamApi(ctx: Context, q: String, onPart: (List<Api.Item>) -> Unit) {
+        val pid = Family.activeId(ctx)
+        val prof = pid?.let { "&p=$it&t=${enc(Family.ticket(ctx, it))}" } ?: "&p=${Family.DEV}"
+        val c = URL(Api.base().trimEnd('/') + "/v1/search?q=${enc(q)}&limit=40&stream=1&wait=900$prof&key=" + enc(Api.key())).openConnection() as HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 12000
         c.setRequestProperty("Accept", "application/x-ndjson")
+        runCatching { c.setRequestProperty("X-Dev", Family.devHeader(ctx)) }
         if (c.responseCode !in 200..299) { c.inputStream.close(); return }
         c.inputStream.bufferedReader().useLines { lines ->
             for (line in lines) {

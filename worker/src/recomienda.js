@@ -37,7 +37,7 @@
 // claves en un SELECT) + hasta 7 consultas al índice (≤ 60 filas; iguales entre perfiles con los mismos gustos, en
 // memoria de la instancia por día) + el estado de los candidatos (con memoria) + 1 escritura. Si nada cambió: 1–2
 // lecturas y 304. 0 subpeticiones.
-import { COMEDY, JOIN_OK, ANIM, toItems, dailyMix, chileDay } from './daily.js';
+import { COMEDY, JOIN_OK, ANIM, toItems, dailyMix, chileDay, THEMES, nameOf, themeById, themeQuery } from './daily.js';
 import { playable } from './verify.js';
 import { normalize } from './text.js';
 import { etagOf } from './cache.js';
@@ -49,7 +49,7 @@ const ROW = 30; // títulos por fila personal
 const MIN_PERSONAL = 8; // una fila personal con menos no se muestra (salvo «Sigue la saga» y «Volver a ver»)
 const POOL = 60; // candidatos por consulta al índice
 const REC_KEY = 'famhome2:'; // inicio ya armado de cada perfil/equipo + sus impresiones (subir si cambia el formato)
-const ALGO_V = 3; // subir para que todos los inicios se rearmen con el algoritmo nuevo
+const ALGO_V = 4; // subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
 const MIN_TASTE = 0.15; // con esto ya hay «Elegidos para ti» (un solo título visto o un tema buscado alcanza)
 const IMP_MAX = 320; // impresiones recordadas por perfil
 const IMP_HALF = 5; // días: una impresión de hace 5 días pesa la mitad
@@ -108,7 +108,47 @@ const THEME_KEY = {
   's-comedia': 'comedia', 's-crimen': 'crimen', 's-drama': 'drama', 's-doramas': 'corea', 's-turcas': 'turquia',
   's-misterio': 'misterio', 's-animadas': 'animadas', 's-scifi': 'scifi', 's-documentales': 'documentales',
   's-accion': 'accion', 's-infantiles': 'infantiles', 's-mexicanas': 'mexico', 's-espanolas': 'espana',
+  // Micro-géneros (14-12): para subir o bajar su fila según los gustos
+  romcom: 'romance', psico: 'suspenso', atracos: 'crimen', slasher: 'terror', deportes: 'drama', marciales: 'accion',
+  noir: 'crimen', supervivencia: 'aventura', espias: 'accion', accioncomedia: 'accion', monstruos: 'terror',
+  accion80: 'accion', comedia90: 'comedia', terror2000: 'terror', 'animadas-clasicas': 'animadas', 's-sitcom': 'comedia',
+  's-medicos': 'drama', 's-abogados': 'drama', 's-truecrime': 'crimen', 's-epoca': 'historia', 's-juveniles': 'drama', 's-heroes': 'accion',
 };
+// 14-12 (el usuario: «que no tenga nombres como "Películas nuevas" o "Destacados", se ve muy amateur, Netflix no lo hace
+// así»): las filas por gusto ya no se llaman «<Tema> para ti» sino con el nombre con gancho del tema (el mismo de
+// daily.js, que ese día no está en el inicio de todos) o, si no hay tema, uno de estos
+const GUSTO_NAMES = {
+  historia: 'Historias que marcaron época', reality: 'Realities que enganchan', telenovela: 'Telenovelas que enganchan',
+  anime: 'Lo mejor del anime', india: 'Lo mejor de Bollywood', chile: 'Hecho en Chile', argentina: 'Lo mejor del cine argentino',
+  colombia: 'Lo mejor de Colombia', espana: 'Lo mejor del cine español',
+};
+// Dos gustos juntos (ordenados por nombre): como los micro-géneros de Netflix
+const COMBO_NAMES = {
+  'accion|aventura': 'Acción y aventuras épicas', 'accion|scifi': 'Acción futurista', 'crimen|suspenso': 'Thrillers de crimen',
+  'crimen|drama': 'Dramas criminales', 'comedia|romance': 'Comedias románticas', 'comedia|infantiles': 'Comedias para toda la familia',
+  'drama|romance': 'Dramas románticos', 'misterio|suspenso': 'Misterio y suspenso', 'aventura|fantasia': 'Aventuras fantásticas',
+  'suspenso|terror': 'Terror y suspenso', 'animadas|aventura': 'Aventuras animadas', 'animadas|comedia': 'Comedias animadas',
+  'drama|historia': 'Dramas históricos', 'accion|crimen': 'Acción y crimen', 'aventura|scifi': 'Aventuras de ciencia ficción',
+  'belicas|drama': 'Dramas de guerra', 'accion|suspenso': 'Acción y suspenso', 'comedia|drama': 'Comedias dramáticas',
+  'crimen|misterio': 'Crimen y misterio', 'drama|misterio': 'Dramas de misterio', 'fantasia|scifi': 'Fantasía y ciencia ficción',
+  'animadas|infantiles': 'Animadas para toda la familia', 'aventura|infantiles': 'Aventuras para toda la familia',
+};
+// Micro-géneros (daily.js, `micro`) que calzan con cada gusto: el algoritmo elige para cada perfil los de sus gustos
+// (como Netflix, que elige qué filas mostrar a cada persona)
+const MICRO = {
+  suspenso: ['psico', 'noir', 'espias'], crimen: ['atracos', 'noir', 's-truecrime'], comedia: ['romcom', 'accioncomedia', 's-sitcom', 'comedia90'],
+  romance: ['romcom'], accion: ['marciales', 'espias', 'accioncomedia', 'accion80'], terror: ['slasher', 'monstruos', 'terror2000'],
+  drama: ['deportes', 's-medicos', 's-abogados', 's-epoca'], scifi: ['monstruos', 's-heroes'], aventura: ['supervivencia'],
+  documentales: ['s-truecrime'], historia: ['s-epoca'], animadas: ['animadas-clasicas'], infantiles: ['animadas-clasicas'],
+  misterio: ['psico', 's-truecrime'], fantasia: ['s-heroes'], belicas: ['supervivencia'],
+};
+// El tema de daily.js que representa un gusto (el de su tipo preferido si hay dos)
+function themeForKey(k, movieShare) {
+  const all = THEMES.filter((t) => !t.micro && THEME_KEY[t.id] === k);
+  if (!all.length) return null;
+  return all.find((t) => (movieShare >= 0.5 ? t.type === 'movie' : t.type === 'series')) || all[0];
+}
+
 // Lo que se busca y el tema que delata
 const QUERY_KEY = [
   [/\b(accion)\b/, 'accion'], [/\b(terror|miedo|horror|zombi\w*)\b/, 'terror'], [/\b(comedia|risa)\b/, 'comedia'],
@@ -295,6 +335,9 @@ function contentScore(t, f) {
   return v;
 }
 
+// Para la búsqueda (searchplus.js): cuánto calza un resultado del índice con los gustos (null = no se sabe)
+export const tagsScore = (t, tags, people) => contentScore(t, featuresOfTags(tags, people));
+
 // ---------- 3) Candidatos ----------
 
 // Una consulta al índice, con las etiquetas y personas de cada título. La misma consulta (perfiles con los mismos
@@ -343,7 +386,7 @@ function impressionsOf(prev, today) {
 
 // El inicio armado para un perfil o equipo: las filas de siempre (`base`, ya armadas para todos) + las suyas, en su
 // orden. Devuelve { rows, imp } (imp: las impresiones para la próxima vez) o null si no hay inicio de todos
-export async function personalRows(c, pid, s, base, disabled, day = chileDay(), now = Date.now(), prevImp = {}) {
+export async function personalRows(c, pid, s, base, disabled, day = chileDay(), now = Date.now(), prevImp = {}, opts = {}) {
   if (!base?.length) return null;
   const t = tasteOf(s, now);
   const today = dayNum(day);
@@ -400,12 +443,24 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
   const year = Number(day.slice(0, 4)) - 1;
   const freshQ = topKeys.slice(0, 3).map(([k]) => `(${Q[k]})`).join(' OR ');
   const noAnim = (k) => (k === 'animadas' || k === 'anime' || k === 'infantiles' ? '' : ` NOT tags : (${ANIM})`);
-  const [byKey, byCombo, byPerson, fresh] = await Promise.all([
+  // Micro-géneros de sus gustos (como Netflix, que elige qué filas mostrar a cada persona): hasta 2, de sus 3 gustos más
+  // fuertes, que no estén hoy en el inicio de todos
+  const baseIds = new Set(base.map((r) => r.id));
+  const micros = [];
+  if (personal) {
+    for (const [k] of topKeys.slice(0, 3)) for (const id of MICRO[k] || []) {
+      const th = themeById(id);
+      if (th && !baseIds.has(`tema~${id}`) && !micros.includes(th) && micros.length < 2) micros.push(th);
+    }
+  }
+  const [byKey, byCombo, byPerson, fresh, byMicro] = await Promise.all([
     Promise.all(topKeys.map(([k]) => ftsItems(c, day, `tags : (${Q[k]})` + noAnim(k)))),
     combo ? ftsItems(c, day, `tags : ((${Q[combo[0]]}) AND (${Q[combo[1]]}))` + (combo.some((k) => !noAnim(k)) ? '' : ` NOT tags : (${ANIM})`)) : Promise.resolve([]),
     person ? ftsItems(c, day, `people : "${person.name.replace(/"/g, '')}"`) : Promise.resolve([]),
     freshQ ? ftsItems(c, day, `tags : (${freshQ})`, ' AND CAST(f.year AS INTEGER) >= ?', [year]) : Promise.resolve([]),
+    Promise.all(micros.map((th) => { const q = themeQuery(th); return ftsItems(c, day, q.match, q.extra, q.bind); })),
   ]);
+  micros.forEach((th, i) => byMicro[i].forEach((it, j) => add(it, { key: `micro-${th.id}`, pop: 0.9 / (1 + 0.03 * j) })));
   topKeys.forEach(([k], i) => byKey[i].forEach((it, j) => add(it, { key: k, pop: 1 / (1 + 0.03 * j) })));
   byCombo.forEach((it, j) => add(it, { key: 'combo', pop: 1 / (1 + 0.03 * j) }));
   byPerson.forEach((it, j) => add(it, { collab: 0.45 / (1 + 0.05 * j), src: `persona|${person.name}`, pop: 0.5 }));
@@ -520,17 +575,30 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
   }
 
   // Filas por gusto: sus 2 temas favoritos (si el inicio de hoy no trae ya una fila de ese tema) y sus 2 géneros juntos
-  const baseThemes = new Set(base.filter((r) => r.id.startsWith('tema~')).map((r) => THEME_KEY[r.id.slice(5)]).filter(Boolean));
+  // (un micro-género del día no cuenta: un fan del suspenso igual recibe su fila de suspenso aunque hoy esté «Thrillers psicológicos»)
+  const baseThemes = new Set(base.filter((r) => r.id.startsWith('tema~') && !themeById(r.id.slice(5))?.micro).map((r) => THEME_KEY[r.id.slice(5)]).filter(Boolean));
   const gustos = [];
+  const usedNames = new Set(base.map((r) => r.title));
+  const gustoName = (k) => { const th = themeForKey(k, t.movieShare); return th ? nameOf(th, day) : GUSTO_NAMES[k] || LABEL[k]; };
   topKeys.forEach(([k], i) => {
     if (gustos.length >= 2 || baseThemes.has(k) || t.aff(k) < 0.4 || !LABEL[k]) return;
+    const title = gustoName(k);
+    if (usedNames.has(title)) return;
     const items = byScore(byKey[i].filter(notOut)).slice(0, ROW);
-    if (items.length >= MIN_PERSONAL) gustos.push({ id: `parati~gusto-${k}`, type: '', title: `${LABEL[k]} para ti`, items });
+    if (items.length >= MIN_PERSONAL) { usedNames.add(title); gustos.push({ id: `parati~gusto-${k}`, type: '', title, items }); }
   });
   if (combo) {
+    const pair = [...combo].sort().join('|');
+    const title = COMBO_NAMES[pair] || `${LABEL[combo[0]]} y ${LABEL[combo[1]].toLowerCase()}`;
     const items = byScore(byCombo.filter(notOut)).slice(0, ROW);
-    if (items.length >= MIN_PERSONAL) gustos.push({ id: `parati~combo-${combo[0]}-${combo[1]}`, type: '', title: `${LABEL[combo[0]]} y ${LABEL[combo[1]].toLowerCase()} para ti`, items });
+    if (items.length >= MIN_PERSONAL && !usedNames.has(title)) { usedNames.add(title); gustos.push({ id: `parati~combo-${combo[0]}-${combo[1]}`, type: '', title, items }); }
   }
+  // Los micro-géneros elegidos para este perfil, con su nombre del día
+  micros.forEach((th, i) => {
+    const title = nameOf(th, day);
+    const items = byScore(byMicro[i].filter(notOut)).slice(0, ROW);
+    if (items.length >= MIN_PERSONAL && !usedNames.has(title)) { usedNames.add(title); gustos.push({ id: `parati~micro-${th.id}`, type: th.type || '', title, items }); }
+  });
 
   const nuevos = uniq(ranked.filter((e) => e.fresh).map((e) => e.item)).slice(0, ROW);
   const masDe = person ? byScore(byPerson.filter(notOut)).slice(0, ROW) : [];
@@ -622,18 +690,22 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
   for (const r of rest.slice(0, 4)) shownNow.push(...r.items.slice(0, r.id === 'top10~hoy' ? 0 : 5));
 
   // Orden final: Destacados, Elegidos, Porque viste #1, y luego las de siempre con las personales intercaladas
-  if (chosen.length >= MIN_PERSONAL) rows.push({ id: 'parati~elegidos', type: '', title: 'Elegidos para ti', items: chosen });
+  // «Elegidos para David» (como Netflix, con el nombre del perfil); «Casa» y los equipos sin familia: «para ti»
+  const who = String(opts.name || '').trim();
+  if (chosen.length >= MIN_PERSONAL) rows.push({ id: 'parati~elegidos', type: '', title: who ? `Elegidos para ${who}` : 'Elegidos para ti', items: chosen });
   if (porque[0]) rows.push(porque[0]);
   const inserts = [];
   if (gustos[0]) inserts.push(gustos[0]);
   if (saga.length >= 1) inserts.push({ id: 'saga~parati', type: '', title: 'Sigue la saga', items: saga.slice(0, ROW) });
   if (porque[1]) inserts.push(porque[1]);
-  if (nuevos.length >= MIN_PERSONAL) inserts.push({ id: 'nuevos~parati', type: '', title: 'Nuevos para ti', items: nuevos });
+  if (nuevos.length >= MIN_PERSONAL) inserts.push({ id: 'nuevos~parati', type: '', title: 'Estrenos que te van a gustar', items: nuevos });
   if (gustos[1]) inserts.push(gustos[1]);
   if (masDe.length >= 5) inserts.push({ id: `masde~${norm(person.name).replace(/ /g, '-')}`, type: '', title: `Más de ${person.name}`, items: masDe });
   if (gustos[2]) inserts.push(gustos[2]);
+  if (gustos[3]) inserts.push(gustos[3]);
+  if (gustos[4]) inserts.push(gustos[4]);
   if (porque[2]) inserts.push(porque[2]);
-  if (volver.length >= 4) inserts.push({ id: 'volver~parati', type: '', title: 'Volver a ver', items: volver });
+  if (volver.length >= 4) inserts.push({ id: 'volver~parati', type: '', title: 'Para volver a ver', items: volver });
   if (porLista[0]) inserts.push(porLista[0]);
   let k = 0;
   for (const r of rest) {
@@ -682,14 +754,17 @@ export function explain(s, now = Date.now()) {
 // cambió, se arma de nuevo (ver arriba) y se guarda con sus impresiones (1 escritura). Devuelve { text, etag } o null
 // (usar el de siempre)
 const memo = new Map();
-export async function personalHome(c, pid, state, ver, base, baseEtag, disabled) {
+export async function personalHome(c, pid, state, ver, base, baseEtag, disabled, opts = {}) {
   const day = chileDay();
-  const k = `${ALGO_V}|${ver}|${day}|${baseEtag}`;
-  const hit = memo.get(pid);
+  const k = `${ALGO_V}|${ver}|${day}|${baseEtag}|${opts.name || ''}`;
+  // v3 (app 1.9.449+) guardado aparte: dos equipos del mismo perfil con versiones distintas no se pisan
+  const sk = `${REC_KEY}${pid}${opts.v3 ? ':3' : ''}`;
+  const mk = `${pid}${opts.v3 ? ':3' : ''}`;
+  const hit = memo.get(mk);
   if (hit?.k === k) return hit.v;
-  const saved = await c.cache.get(`${REC_KEY}${pid}`).catch(() => null);
-  if (saved?.value?.k === k) { memo.set(pid, saved.value); return saved.value.v; }
-  const built = await personalRows(c, pid, state, base, disabled, day, Date.now(), saved?.value?.imp || {});
+  const saved = await c.cache.get(sk).catch(() => null);
+  if (saved?.value?.k === k) { memo.set(mk, saved.value); return saved.value.v; }
+  const built = await personalRows(c, pid, state, base, disabled, day, Date.now(), saved?.value?.imp || {}, opts);
   let v = null;
   if (built?.rows?.length) {
     const own = /^(parati|porque|porquelista|saga|nuevos~parati|masde|volver)/;
@@ -699,14 +774,15 @@ export async function personalHome(c, pid, state, ver, base, baseEtag, disabled)
   }
   const entry = { k, v, imp: built?.imp || saved?.value?.imp || {} };
   if (memo.size > 50) memo.clear();
-  memo.set(pid, entry);
-  await c.cache.set(`${REC_KEY}${pid}`, entry, DAY, 30 * DAY).catch(() => {});
+  memo.set(mk, entry);
+  await c.cache.set(sk, entry, DAY, 30 * DAY).catch(() => {});
   return v;
 }
 
 // Para el panel: los nombres de las filas del último inicio armado y sus primeros títulos (1 lectura)
 export async function lastHome(c, pid) {
-  const e = (await c.cache.get(`${REC_KEY}${pid}`).catch(() => null))?.value;
+  const got = await c.cache.getMany([`${REC_KEY}${pid}:3`, `${REC_KEY}${pid}`]).catch(() => new Map());
+  const e = got.get(`${REC_KEY}${pid}:3`)?.value || got.get(`${REC_KEY}${pid}`)?.value;
   if (!e?.v?.text) return null;
   try {
     return JSON.parse(e.v.text).rows.slice(0, 14).map((r) => `${r.title}: ${r.items.slice(0, 6).map((i) => i.title).join(', ')}`);

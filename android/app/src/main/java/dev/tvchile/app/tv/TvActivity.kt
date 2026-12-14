@@ -396,13 +396,15 @@ class TvActivity : FragmentActivity() {
         // 14-12: si el inicio (del perfil) ya trae «Porque viste…», el de la app no va (salía repetido: se armaba antes de leer el inicio)
         val bc = because?.takeIf { !Api.homePersonal && home.none { r -> r.id.startsWith("porque~") } }
         bc?.let { b -> list.add(RowModel(b.title, b.items.map { i -> dev.tvchile.app.phone.searchCard(i) })) }
-        home.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
+        // 1.9.449 (el usuario: «que no tenga nombres como "Destacados"… Netflix no lo hace así»): la portada del día es el
+        // banner; no se repite debajo como una fila más
+        home.filterNot { Api.isBillboard(it) }.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
         val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + System.identityHashCode(home)
         if (key == shownKey) return
         shownKey = key
         // 11-12: el banner recomienda los destacados del día (o, si no llegaron, la 1.ª fila del inicio)
-        (home.firstOrNull { it.id.startsWith("destacados~") || it.title == "Destacados" } ?: home.firstOrNull())
+        (home.firstOrNull { Api.isBillboard(it) } ?: home.firstOrNull())
             ?.let { r -> banner.setItems(r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }) }
         adapter.submit(list)
         if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse

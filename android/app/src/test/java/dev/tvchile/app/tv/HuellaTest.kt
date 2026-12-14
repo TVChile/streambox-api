@@ -49,7 +49,7 @@ class HuellaTest {
                 }
             }
         }.start()
-        java.io.File(ctx.filesDir, "home_cache.bin").delete()
+        java.io.File(ctx.filesDir, "home3_cache.bin").delete()
         java.io.File(ctx.filesDir, "fichas").deleteRecursively()
         Api.useDir(ctx)
         olvidar()

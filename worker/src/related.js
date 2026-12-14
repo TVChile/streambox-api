@@ -22,28 +22,73 @@ const REFRESH = 30 * DAY;
 const FOREVER = 100 * 365 * DAY;
 const MAX_CANDS = 20; // 20 + colección + ficha de TMDB + toTmdb = 23 subpeticiones como mucho (cabe junto a la ficha)
 const MAX_OUT = 18;
+const REL_V = 2; // 2 (14-12): ordenadas por parecido (similarity); las de antes se rearman una vez
 const MIN_OUT = 12;
 const imdbOf = new Map(); // `${type}:${tmdbId}` → tt… (o '' si no tiene)
 
-// Candidatas de TMDB en orden (saga primero), sin repetir ni el propio título
+// Candidatas de TMDB en orden (saga primero), sin repetir ni el propio título.
+// 14-12 (pedido del usuario: sugerencias «igual que Netflix»): ya no van en el orden en que llegan, sino por cuánto se
+// parecen de verdad al título, como el «Más títulos similares» de Netflix (todo sale de la MISMA respuesta de TMDB: 0
+// subpeticiones):
+//   - lo que TMDB recomienda (lo que ve la gente que vio este título) pesa más que lo «parecido»; si está en las dos
+//     listas, más todavía;
+//   - mismos géneros (cuántos comparten), mismo idioma original (un dorama sugiere doramas) y buena nota con votos;
+//   - lo que no calza con el público del título va atrás: dibujos animados después de una serie de adultos, terror o
+//     crimen después de una infantil.
+const KIDS_G = new Set([16, 10751, 10762]); // animación, familia, infantil (TV)
+const ADULT_G = new Set([27, 80, 53, 10752, 10768]); // terror, crimen, suspenso, bélica (cine y TV)
+export function similarity(src, r, inRec, inSim) {
+  const sg = new Set((src?.genres || []).map((g) => g.id).filter(Boolean));
+  const cg = r.genre_ids || (r.genres || []).map((g) => g.id) || [];
+  let v = 0;
+  if (inRec >= 0) v += 1 / (1 + 0.08 * inRec);
+  if (inSim >= 0) v += 0.55 / (1 + 0.08 * inSim);
+  if (inRec >= 0 && inSim >= 0) v += 0.3;
+  if (sg.size && cg.length) {
+    const shared = cg.filter((g) => sg.has(g)).length;
+    v += 0.8 * (shared / new Set([...sg, ...cg]).size);
+  }
+  const lang = src?.original_language;
+  if (lang && r.original_language === lang) v += lang === 'en' ? 0.1 : 0.35;
+  if ((r.vote_count || 0) >= 50) v += Math.max(-0.2, Math.min(0.3, 0.15 * (((r.vote_average || 0) - 6) / 2) * 2));
+  const kidsSrc = [...sg].some((g) => KIDS_G.has(g)) && ![...sg].some((g) => ADULT_G.has(g));
+  const animSrc = sg.has(16);
+  const candKids = cg.some((g) => g === 10751 || g === 10762) || (cg.includes(16) && !cg.some((g) => ADULT_G.has(g)));
+  if (kidsSrc && cg.some((g) => ADULT_G.has(g))) v *= 0.3;
+  else if (!kidsSrc && sg.size && candKids) v *= 0.5;
+  else if (!animSrc && sg.size && cg.includes(16)) v *= 0.6;
+  return v;
+}
 export function relatedCandidates(data, type, collectionParts = []) {
   const self = data?.id;
   const seen = new Set([self]);
   const out = [];
-  const push = (r, saga = false) => {
-    if (!r?.id || seen.has(r.id) || out.length >= MAX_CANDS) return;
+  const make = (r, saga = false) => ({
+    saga, // 14-12: de la misma saga (colección de TMDB): el algoritmo de perfiles arma «Sigue la saga» (recomienda.js)
+    tmdb: r.id,
+    title: r.title || r.name || '',
+    year: Number(String(r.release_date || r.first_air_date || '').slice(0, 4)) || null,
+    poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : null,
+  });
+  // La saga primero, por fecha de estreno
+  [...collectionParts].sort((a, b) => String(a.release_date || '9999').localeCompare(String(b.release_date || '9999'))).forEach((r) => {
+    if (r?.id && !seen.has(r.id) && out.length < MAX_CANDS) { seen.add(r.id); out.push(make(r, true)); }
+  });
+  // Después, recomendadas y parecidas juntas, por parecido
+  const rec = data?.recommendations?.results || [];
+  const sim = data?.similar?.results || [];
+  const recIdx = new Map(rec.map((r, i) => [r?.id, i]));
+  const simIdx = new Map(sim.map((r, i) => [r?.id, i]));
+  const pool = new Map();
+  for (const r of [...rec, ...sim]) if (r?.id && !seen.has(r.id) && !pool.has(r.id)) pool.set(r.id, r);
+  const ranked = [...pool.values()]
+    .map((r) => ({ r, v: similarity(data, r, recIdx.has(r.id) ? recIdx.get(r.id) : -1, simIdx.has(r.id) ? simIdx.get(r.id) : -1) }))
+    .sort((a, b) => b.v - a.v);
+  for (const { r } of ranked) {
+    if (out.length >= MAX_CANDS) break;
     seen.add(r.id);
-    out.push({
-      saga, // 14-12: de la misma saga (colección de TMDB): el algoritmo de perfiles arma «Sigue la saga» (recomienda.js)
-      tmdb: r.id,
-      title: r.title || r.name || '',
-      year: Number(String(r.release_date || r.first_air_date || '').slice(0, 4)) || null,
-      poster: r.poster_path ? `https://image.tmdb.org/t/p/w342${r.poster_path}` : null,
-    });
-  };
-  [...collectionParts].sort((a, b) => String(a.release_date || '9999').localeCompare(String(b.release_date || '9999'))).forEach((r) => push(r, true));
-  for (const r of data?.recommendations?.results || []) push(r);
-  for (const r of data?.similar?.results || []) push(r);
+    out.push(make(r));
+  }
   return out;
 }
 
@@ -102,7 +147,7 @@ async function build(c, type, id, data) {
   // candidatas de TMDB (`cands`, en su orden: saga primero), aunque hoy no se puedan ver: al rearmar la ficha (cada 6 h)
   // las que ya se pueden ver entran solas (`refreshRelated`, la misma 1 lectura de antes)
   const all = [...byId.entries()].map(([k, t]) => ({ id: k, type, title: t.title, year: t.year || null, poster: t.poster || null, ...(t.saga ? { saga: 1 } : {}) }));
-  await c.cache.set(`related3:${type}:${id}`, { list, cands: all }, REFRESH, FOREVER);
+  await c.cache.set(`related3:${type}:${id}`, { list, cands: all, v: REL_V }, REFRESH, FOREVER);
   return list;
 }
 
@@ -113,7 +158,8 @@ export async function savedRelated(c, type, id) {
   const v = e.value || [];
   // Guardadas antes del 22-11: solo la lista (sin candidatas) → se rearman de fondo
   if (Array.isArray(v)) return { list: v, cands: null, stale: true };
-  return { list: v.list || [], cands: v.cands || null, stale: Date.now() > e.fresh };
+  // Armadas con el orden de antes (sin `v`): se rearman de fondo la próxima vez que se arme la ficha (una vez)
+  return { list: v.list || [], cands: v.cands || null, stale: Date.now() > e.fresh || v.v !== REL_V };
 }
 
 // GET /v1/<movies|series>/<id>/related: para la app cuando la ficha llegó sin `related` (ficha guardada de antes o

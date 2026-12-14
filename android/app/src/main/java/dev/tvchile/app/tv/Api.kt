@@ -22,7 +22,8 @@ object Api {
     @Volatile private var key = ""
 
     // posterEdited (1.9.229): el póster lo cambiaron a mano en /mifuente (la búsqueda usa ese y no el de Cinemeta)
-    data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?, val posterEdited: Boolean = false)
+    // rel (1.9.449): de la búsqueda, un título relacionado con lo buscado (no lo buscado): va después de lo que calza
+    data class Item(val id: String, val type: String, val title: String, val year: Int?, val poster: String?, val posterEdited: Boolean = false, val rel: Boolean = false)
     data class Channel(val id: Int, val name: String, val category: String, val url: String, val logo: String?, val image: String? = null, val description: String? = null, val resolved: String? = null, val resolvedAt: Long = 0, val drm: JSONObject? = null, val tvgId: String? = null, val logoFlat: Boolean = false, val whiteLogo: String? = null, val whiteLogoScale: Int = 100,
         // Cabeceras del video (Referer, Origin, User-Agent…) puestas en /tv: se mandan en cada pedido de este canal (09-11)
         val headers: JSONObject? = null,
@@ -181,25 +182,11 @@ object Api {
     }
 
     // El inicio como en las plataformas de pago (1.9.142, pedido del usuario: «catalogado por fuentes se ve poco
-    // profesional, así no lo hace Netflix»): la API entrega las filas por fuente («Mi fuente: series», «Netflix»,
-    // «Películas (videoapi.la)»…) y aquí se ordenan por tema, sin nombrar de dónde sale cada cosa:
-    //  - lo agregado a mano (Mi fuente) va primero, junto, en «Destacados»;
-    //  - los catálogos por plataforma de una fuente (Netflix, Disney+, Prime Video…) se juntan en una sola fila;
-    //  - las demás filas llevan un nombre por lo que son (populares, aclamadas, anime, telenovelas…).
-    // No pide nada: usa las mismas filas que ya llegaron (REGLA 1). No volver a mostrar nombres de fuentes en el inicio.
-    private val ROW_NAMES = mapOf(
-        "cinemeta~movie.top" to "Películas populares",
-        "cinemeta~series.top" to "Series populares",
-        "cinemeta~movie.imdbRating" to "Películas aclamadas",
-        "cinemeta~series.imdbRating" to "Series aclamadas",
-        "videoapi~movie" to "Películas para esta noche",
-        "videoapi~tv" to "Series para descubrir",
-        "videoapi~anime" to "Anime",
-        "videoapi~novel" to "Telenovelas",
-        "videoapi~wwe" to "Lucha libre",
-    )
+    // profesional, así no lo hace Netflix»). Hasta la 1.9.448 la app le ponía nombre a las filas de la API (ROW_NAMES) y
+    // juntaba las de plataformas; desde la 1.9.449 (14-12, el usuario: «que no tenga nombres como "Películas nuevas" o
+    // "Destacados", se ve muy amateur, Netflix no lo hace así») pide el inicio con v=3 y la API lo manda ya armado, con
+    // los nombres finales (daily.js, BASE_NAMES): un nombre nuevo ya no necesita APK. No pide nada (REGLA 1).
     private val PERSONAL_ROW = Regex("^(parati|porque|porquelista|saga|masde|volver)~")
-    private val PLATFORM = Regex("netflix|disney|prime|amazon|apple|hbo|max|paramount|hulu|peacock|star|crunchyroll", RegexOption.IGNORE_CASE)
 
     // Títulos que tienen algo en Mi fuente ("movie:tt…", "series:tt…"), sacados de sus filas del inicio (0 peticiones).
     // REGLA (pedido del usuario 18-11): Mi fuente va primera siempre que tenga el título; para eso la app no usa sus
@@ -214,38 +201,17 @@ object Api {
 
     internal fun arrange(rows: List<Row>): List<Row> {
         mineIds = rows.filter { it.id.startsWith("mifuente~") }.flatMap { r -> r.items.map { "${it.type.ifEmpty { r.type }}:${it.id}" } }.toSet()
-        // 1.9.314 (v=2, «como Netflix»): la API manda «Destacados» del día (Mi fuente mezclado con lo mejor de hoy, otros
-        // títulos cada día) y las filas de Mi fuente solo sirven para saber qué títulos son suyos: no se muestran
-        val featured = rows.any { it.id == "destacados~hoy" }
-        val out = ArrayList<Row>()
-        var mineAt = -1; var seriesAt = -1; var moviesAt = -1
-        val mine = ArrayList<Item>(); val series = ArrayList<Item>(); val movies = ArrayList<Item>()
-        for (r in rows) {
-            val known = ROW_NAMES[r.id]
-            when {
-                r.id.startsWith("mifuente~") -> if (!featured) { if (mineAt < 0) { mineAt = out.size; out.add(r) }; mine += r.items }
-                // Filas del día de la API (Top 10, nuevos lanzamientos, temas): con su nombre tal cual
-                r.id.startsWith("destacados~") || r.id.startsWith("top10~") || r.id.startsWith("nuevos~") || r.id.startsWith("tema~") -> out.add(r)
-                // 14-12: filas armadas para el perfil (recomienda.js): «Elegidos para ti», «Porque viste…», «Sigue la saga»…
-                PERSONAL_ROW.containsMatchIn(r.id) -> out.add(r)
-                known != null -> out.add(r.copy(title = known))
-                // Catálogo de una fuente con nombre de plataforma: se junta con los demás del mismo tipo
-                !r.id.startsWith("cinemeta~") && !r.id.startsWith("videoapi~") && PLATFORM.containsMatchIn(r.title) ->
-                    if (r.type == "movie") { if (moviesAt < 0) { moviesAt = out.size; out.add(r) }; movies += r.items }
-                    else { if (seriesAt < 0) { seriesAt = out.size; out.add(r) }; series += r.items }
-                else -> out.add(r)
-            }
-        }
-        // Las filas juntadas, sin títulos repetidos (una misma serie suele estar en varias plataformas)
-        fun mix(at: Int, items: List<Item>, title: String, type: String) { if (at >= 0) out[at] = Row(title, items.distinctBy { it.id }, type, out[at].id) }
-        mix(mineAt, mine, "Destacados", "")
-        mix(seriesAt, series, "Series para maratonear", "series")
-        mix(moviesAt, movies, "Películas de estreno", "movie")
-        return out
+        // Las filas de Mi fuente solo sirven para saber qué títulos son suyos (van en la portada del día): no se muestran.
+        // La portada (destacados~) queda en la lista para el banner de la TV y el carrusel del celular, pero no se dibuja
+        // como fila (isBillboard)
+        return rows.filter { !it.id.startsWith("mifuente~") && (it.title.isNotBlank() || isBillboard(it)) }
     }
+    /** La fila de la portada (banner de la TV / carrusel del celular): no se dibuja como fila con nombre. */
+    fun isBillboard(r: Row) = r.id.startsWith("destacados~")
 
     private fun homeFile(ctx: Context) = java.io.File(ctx.filesDir, "home_cache.json") // formato viejo (hasta la 1.9.274)
-    private fun homeBin(ctx: Context) = java.io.File(ctx.filesDir, Family.activeId(ctx)?.let { "home_cache_$it.bin" } ?: "home_cache.bin")
+    // 1.9.449: v=3 (nombres de la API) guardado aparte: lo de antes (v=2, con los nombres viejos) no se vuelve a mostrar
+    private fun homeBin(ctx: Context) = java.io.File(ctx.filesDir, Family.activeId(ctx)?.let { "home3_cache_$it.bin" } ?: "home3_cache.bin")
 
     // 14-12 (familias): con un perfil activo el inicio es el suyo (la API lo arma para esa persona) y se guarda aparte.
     // homePersonal: el inicio trae ya «Porque viste…» del perfil (la app no arma el suyo, Because)
@@ -286,9 +252,9 @@ object Api {
         // (p=dev: también se adapta a lo que se ve aquí y cambia cada día). La API reconoce al equipo por X-Dev
         val pid = ctx?.let { Family.activeId(it) }
         val prof = if (ctx == null) "" else pid?.let { "&p=$it&t=${enc(Family.ticket(ctx, it))}" } ?: "&p=${Family.DEV}"
-        val r = try { getCond(url("/v1/home", "limit=$limit&v=2$prof"), if (known != null) homeEtag else null, quick = false, dev = ctx?.let { Family.devHeader(it) }) } catch (e: Exception) {
+        val r = try { getCond(url("/v1/home", "limit=$limit&v=3$prof"), if (known != null) homeEtag else null, quick = false, dev = ctx?.let { Family.devHeader(it) }) } catch (e: Exception) {
             if (known != null) throw e
-            val pages = runCatching { parseHome(get(webUrl().trimEnd('/') + "/home/home.json")) }.getOrNull()
+            val pages = runCatching { parseHome(get(webUrl().trimEnd('/') + "/home/home3.json")) }.getOrNull()
             if (pages.isNullOrEmpty()) throw e
             homeMem = pages; homeEtag = null; homeAt = 0L
             return@withContext pages
@@ -748,7 +714,7 @@ object Api {
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             if (o.optString("id").isEmpty()) return@mapNotNull null
             Item(o.optString("id"), o.optString("type").ifEmpty { "movie" }, o.optString("title"),
-                o.optInt("year").takeIf { it > 0 }, posterOf(text(o, "poster")), o.optBoolean("posterEdited"))
+                o.optInt("year").takeIf { it > 0 }, posterOf(text(o, "poster")), o.optBoolean("posterEdited"), o.optInt("rel") == 1)
         }
     }
 

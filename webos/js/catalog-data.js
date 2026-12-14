@@ -9,7 +9,7 @@
 // - Pósters: la copia liviana de Pages (home/p/list.json, revisada cada 6 h) o la de TMDB que manda la API.
 var Cat = (function () {
   var HOME_FRESH_MS = 5 * 60000, DETAIL_FRESH_MS = 30 * 60000, DETAIL_KEEP = 40;
-  var homeMem = null, homeAt = 0, homeEtag = localStorage.getItem('home_etag' + Fam.suffix()) || null;
+  var homeMem = null, homeAt = 0, homeEtag = localStorage.getItem('home3_etag' + Fam.suffix()) || null;
   var homePersonal = false; // 14-12: el inicio del perfil (la API ya trae sus «Porque viste…»)
   var PERSONAL_ROW = /^(parati|porque|porquelista|saga|masde|volver)~/;
   var details = {}; // 'movie:tt…' → { d, at }
@@ -48,20 +48,16 @@ var Cat = (function () {
   function getJson(path, ms) { return Api.ready.then(function () { return Api.get(Api.url(path), ms || 15000); }).then(JSON.parse); }
 
   // ---------- inicio ----------
-  var ROW_NAMES = {
-    'cinemeta~movie.top': 'Películas populares', 'cinemeta~series.top': 'Series populares',
-    'cinemeta~movie.imdbRating': 'Películas aclamadas', 'cinemeta~series.imdbRating': 'Series aclamadas',
-    'videoapi~movie': 'Películas para esta noche', 'videoapi~tv': 'Series para descubrir', 'videoapi~anime': 'Anime',
-    'videoapi~novel': 'Telenovelas', 'videoapi~wwe': 'Lucha libre'
-  };
-  var PLATFORM = /netflix|disney|prime|amazon|apple|hbo|max|paramount|hulu|peacock|star|crunchyroll/i;
+  // 1.11.31 (como Android 1.9.449; el usuario: «que no tenga nombres como "Películas nuevas" o "Destacados", se ve muy
+  // amateur, Netflix no lo hace así»): el inicio se pide con v=3 y la API lo manda armado con los nombres finales (ya no
+  // se renombran aquí ni se juntan las plataformas: lo hace la API)
   var RX_ROW_SRC = /\s*\((?:[^()]*)\)\s*$/;
 
   function items(arr) {
     var out = [];
     (arr || []).forEach(function (o) {
       if (!o || !o.id) return;
-      out.push({ id: o.id, type: o.type || 'movie', title: o.title || '', year: o.year || null, poster: posterOf(o.poster || null), posterEdited: !!o.posterEdited });
+      out.push({ id: o.id, type: o.type || 'movie', title: o.title || '', year: o.year || null, poster: posterOf(o.poster || null), posterEdited: !!o.posterEdited, rel: o.rel === 1 });
     });
     return out;
   }
@@ -73,35 +69,19 @@ var Cat = (function () {
     });
     return rows;
   }
-  // El inicio no nombra fuentes (Api.arrange, 1.9.142 / 1.9.314)
+  // El inicio no nombra fuentes (Api.arrange). Las filas de Mi fuente solo dicen qué títulos son suyos (no se muestran);
+  // la portada (destacados~, sin nombre) queda para el banner y no se dibuja como fila (isBillboard)
+  function isBillboard(r) { return !!r && /^destacados~/.test(r.id || ''); }
   function arrange(rows) {
     mineIds = {};
     rows.filter(function (r) { return r.id.indexOf('mifuente~') === 0; }).forEach(function (r) {
       r.items.forEach(function (it) { mineIds[(it.type || r.type) + ':' + it.id] = true; });
     });
-    var featured = rows.some(function (r) { return r.id === 'destacados~hoy'; });
-    var out = [], mineAt = -1, seriesAt = -1, moviesAt = -1, mine = [], series = [], movies = [];
-    rows.forEach(function (r) {
-      var known = ROW_NAMES[r.id];
-      if (r.id.indexOf('mifuente~') === 0) { if (!featured) { if (mineAt < 0) { mineAt = out.length; out.push(r); } mine = mine.concat(r.items); } }
-      else if (/^(destacados|top10|nuevos|tema)~/.test(r.id) || PERSONAL_ROW.test(r.id)) out.push(r);
-      else if (known) out.push({ title: known, id: r.id, type: r.type, items: r.items });
-      else if (r.id.indexOf('cinemeta~') !== 0 && r.id.indexOf('videoapi~') !== 0 && PLATFORM.test(r.title)) {
-        if (r.type === 'movie') { if (moviesAt < 0) { moviesAt = out.length; out.push(r); } movies = movies.concat(r.items); }
-        else { if (seriesAt < 0) { seriesAt = out.length; out.push(r); } series = series.concat(r.items); }
-      } else out.push(r);
-    });
-    function mix(at, list, title, type) {
-      if (at < 0) return;
-      var seen = {}, u = list.filter(function (i) { if (seen[i.id]) return false; seen[i.id] = 1; return true; });
-      out[at] = { title: title, items: u, type: type, id: out[at].id };
-    }
-    mix(mineAt, mine, 'Destacados', ''); mix(seriesAt, series, 'Series para maratonear', 'series'); mix(moviesAt, movies, 'Películas de estreno', 'movie');
-    return out;
+    return rows.filter(function (r) { return r.id.indexOf('mifuente~') !== 0 && (String(r.title || '').trim() || isBillboard(r)); });
   }
   function homeCached() {
     if (homeMem) return homeMem;
-    try { var t = localStorage.getItem('home_cache' + Fam.suffix()); if (t) { var raw = parseHomeRaw(t); homePersonal = raw.some(function (r) { return PERSONAL_ROW.test(r.id); }); homeMem = arrange(raw); } } catch (e) {}
+    try { var t = localStorage.getItem('home3_cache' + Fam.suffix()); if (t) { var raw = parseHomeRaw(t); homePersonal = raw.some(function (r) { return PERSONAL_ROW.test(r.id); }); homeMem = arrange(raw); } } catch (e) {}
     return homeMem;
   }
   function homeFresh() { return homeMem && Date.now() - homeAt < HOME_FRESH_MS; }
@@ -113,7 +93,7 @@ var Cat = (function () {
         // 14-12: con perfil, el inicio de esa persona; sin perfil, el de esta TV (p=dev: también se adapta a lo que se
         // ve aquí y cambia cada día). La API reconoce al equipo por X-Dev
         var pid = Fam.activeId(), sfx = Fam.suffix();
-        x.open('GET', Api.url('/v1/home?limit=30&v=2' + (pid ? '&p=' + pid + '&t=' + encodeURIComponent(Fam.ticket(pid)) : '&p=' + Fam.DEV)), true);
+        x.open('GET', Api.url('/v1/home?limit=30&v=3' + (pid ? '&p=' + pid + '&t=' + encodeURIComponent(Fam.ticket(pid)) : '&p=' + Fam.DEV)), true);
         x.setRequestHeader('X-Dev', Fam.dev());
         x.timeout = 15000;
         if (homeEtag && homeMem) x.setRequestHeader('If-None-Match', homeEtag);
@@ -126,7 +106,7 @@ var Cat = (function () {
             homePersonal = raw.some(function (r) { return PERSONAL_ROW.test(r.id); });
             homeMem = rows; homeAt = Date.now();
             homeEtag = x.getResponseHeader('ETag');
-            try { localStorage.setItem('home_cache' + sfx, x.responseText); if (homeEtag) localStorage.setItem('home_etag' + sfx, homeEtag); } catch (e) {}
+            try { localStorage.setItem('home3_cache' + sfx, x.responseText); if (homeEtag) localStorage.setItem('home3_etag' + sfx, homeEtag); } catch (e) {}
             ok(rows);
           } catch (e) { fail(e); }
         };
@@ -402,10 +382,10 @@ var Cat = (function () {
   }
 
   return {
-    isImdb: isImdb, backdropOf: backdropOf, logoOf: logoOf, sized: sized, posterOf: posterOf, norm: norm, kind: kind, runtime: runtime,
+    isImdb: isImdb, isBillboard: isBillboard, backdropOf: backdropOf, logoOf: logoOf, sized: sized, posterOf: posterOf, norm: norm, kind: kind, runtime: runtime,
     remaining: remaining, esc: esc, imdbHtml: imdbHtml, items: items, homeCached: homeCached, homeFresh: homeFresh, home: home, isMine: isMine,
     detailsCached: detailsCached, getDetail: getDetail, editsCheck: editsCheck, fetchDetail: fetchDetail, refreshPending: refreshPending, prefetch: prefetch, backOf: backOf, card: card,
-    profileChanged: function () { homeMem = null; homeAt = 0; homeEtag = localStorage.getItem('home_etag' + Fam.suffix()) || null; homePersonal = false; },
+    profileChanged: function () { homeMem = null; homeAt = 0; homeEtag = localStorage.getItem('home3_etag' + Fam.suffix()) || null; homePersonal = false; },
     cwLoad: cwLoad, cwVisible: cwVisible, cwHidden: cwHidden, cwTrim: cwTrim, cwOf: cwOf, cwCards: cwCards, cwPlace: cwPlace, cwKeepPins: cwKeepPins, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
     metaHtml: metaHtml, tagsText: tagsText, badgesHtml: badgesHtml, factsHtml: factsHtml, ageText: ageText, date: date,
     cutSentence: cutSentence, shorten: shorten, visibleEnd: visibleEnd, getJson: getJson

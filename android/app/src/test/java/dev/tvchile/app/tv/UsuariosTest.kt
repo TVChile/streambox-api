@@ -42,7 +42,7 @@ class UsuariosTest {
 
     @Before fun preparar() {
         api = ApiDeMentira(true).also { it.start() }
-        java.io.File(ctx.filesDir, "home_cache.json").delete(); java.io.File(ctx.filesDir, "home_cache.bin").delete()
+        java.io.File(ctx.filesDir, "home_cache.json").delete(); java.io.File(ctx.filesDir, "home3_cache.bin").delete()
         val cw = JSONArray().put(JSONObject().put("id", "pp0903747").put("type", "series").put("title", "Breaking Bad").put("pos", 1260.0).put("dur", 2820.0).put("season", 2).put("episode", 5))
         ctx.getSharedPreferences("tv", Context.MODE_PRIVATE).edit().clear().putString("continue", cw.toString()).commit()
         Thread.setDefaultUncaughtExceptionHandler { t, e -> fallas.add("[$quien] cierre en el hilo ${t.name}: ${e.stackTraceToString().take(900)}") }

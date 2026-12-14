@@ -184,7 +184,7 @@ visto, lo empezado (está en Continuar viendo) ni lo descartado**, solo lo que s
 **5. Resultado** (el inicio de ese perfil o equipo):
 - **Destacados** (la portada): 2 de lo suyo (estrenos y populares que le calzan) por 1 de lo destacado del día; sin
   gustos, lo del día en un orden propio (lo ya mostrado, atrás).
-- **Elegidos para ti** (con variedad: repetir fuente o tema resta un poco; cada 5.º lugar algo popular que no choca con
+- **Elegidos para <nombre>** («para ti» en Casa y sin familia; con variedad: repetir fuente o tema resta un poco; cada 5.º lugar algo popular que no choca con
   sus gustos, para descubrir, otro cada día), **Porque viste <título>** (3), **<Tema> para ti** (2), **<Tema> y <tema>
   para ti**, **Sigue la saga**, **Nuevos para ti**, **Más de <persona>**, **Volver a ver** (lo que le encantó hace más
   de un mes), **Porque agregaste <título> a Mi lista**.
@@ -212,6 +212,22 @@ inicio pasa a ser personal; un equipo desconocido recibe el de todos.
 ### Orden de las filas de siempre (14-12, 3.ª versión, `ALGO_V` 3)
 
 El usuario vio «Lucha libre» arriba con un perfil que solo vio «31 Minutos: Calurosa Navidad» y «Mi pobre angelito». Las filas que no eran tema del día valían 0 y quedaban fijas. Ahora: cada fila tiene tema (las de videoapi.la `wwe`/`anime`/`novel` y las demás por su nombre, `ROW_KEY`/`ROW_KEY_RE`), sube por cuánto de sus primeros 15 títulos calza con el perfil (`itemsAff`) y, si es de nicho y no le gusta (o de adultos en un perfil infantil), va al final del inicio (`offTaste`), sin quitarla. Ver un evento de WWE (`va-wwe-…`) o buscar «lucha»/«wwe» suma al gusto `lucha`.
+
+### Nombres, micro-géneros y Top 10 (14-12, 4.ª versión, `ALGO_V` 4; app 1.9.449 / LG 1.11.31)
+
+El usuario: «mejora a full el algoritmo… que sea igual al de Netflix, que el top10 tenga sustento» y «que no tenga nombres
+como "Películas nuevas" o "Destacados", se ve muy amateur». Cambios:
+- **Nombres**: «Elegidos para <nombre del perfil>» («Casa» y equipos sin familia: «para ti»); las filas por gusto llevan el
+  nombre con gancho del tema de `daily.js` («Thrillers de infarto», no «Suspenso para ti») o `GUSTO_NAMES`; dos gustos
+  juntos, `COMBO_NAMES` («Thrillers de crimen»); «Estrenos que te van a gustar», «Para volver a ver». La portada (antes
+  «Destacados») no tiene nombre: es el banner/carrusel. Los nombres de las filas de todos los pone la API (v=3).
+- **Micro-géneros por perfil** (`MICRO`): de sus 3 gustos más fuertes, hasta 2 filas de micro-géneros (comedias románticas,
+  thrillers psicológicos, atracos, cine negro, slashers, series de médicos o abogados, crímenes reales…) que ese día no
+  estén en el inicio de todos. Es lo que hace Netflix: elegir qué filas ve cada persona.
+- **Top 10 con sustento** (`top10.js`): Top 10 oficial de Netflix en Chile + lo que ven 2 o más hogares de la app. En el
+  inicio de cada perfil queda en su orden (no se personaliza: es un ranking).
+- **Búsqueda** (`searchplus.js`): una búsqueda de un tema sale en el orden de los gustos del perfil o equipo; tras un título
+  que calza, sus títulos relacionados.
 
 ## Consumo total (REGLA 1)
 

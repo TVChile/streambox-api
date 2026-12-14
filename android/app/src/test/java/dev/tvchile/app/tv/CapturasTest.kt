@@ -1063,13 +1063,13 @@ class CapturasTest {
     // 1.9.242: escribiendo con el teclado propio (resultados y nombres para completar)
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     // 11-12 (pedido del usuario con foto del buscador de Netflix): demo del buscador estilo Netflix, sin escribir y escribiendo.
-    // Al inicio de ejemplo se le suma la fila «Top 10 hoy» (la API real la trae) para ver la etiqueta «TOP 10»
+    // Al inicio de ejemplo se le suma la fila del Top 10 (la API real la trae) para ver la etiqueta «TOP 10»
     private fun conTop10() {
         val f = Api::class.java.getDeclaredField("homeMem").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST") val rows = (f.get(Api) as? List<Api.Row>).orEmpty()
         val pool = rows.flatMap { it.items }.filter { it.poster != null }.distinctBy { it.id }
         val top = listOf(4, 0, 9, 2, 13, 6, 11, 1, 7, 3).mapNotNull { pool.getOrNull(it) }
-        f.set(Api, listOf(Api.Row("Top 10 hoy", top, "", "top10~hoy")) + rows)
+        f.set(Api, listOf(Api.Row("Top 10 de la semana en Chile", top, "", "top10~hoy")) + rows)
     }
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvBusquedaNetflix() {

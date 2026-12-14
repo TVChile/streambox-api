@@ -22,10 +22,12 @@ async function resolveOne(c, it) {
   const name = String(it.name || '').slice(0, 120);
   const year = Number(it.year) || 0;
   if (!name) return null;
-  const key = `resolve3:${type}:${norm(name)}:${year}`; // 2 (21-11): con nombres que contienen al otro; 3 (02-12): mismo nombre antes de «:» (los «no encontrados» de antes se vuelven a mirar)
+  // 14-12 (Top 10 de Chile, scripts/top10-index.mjs): `lang: "en"` busca con los nombres en inglés (así los da Netflix)
+  const en = it.lang === 'en';
+  const key = `resolve3:${en ? 'en:' : ''}${type}:${norm(name)}:${year}`; // 2 (21-11): con nombres que contienen al otro; 3 (02-12): mismo nombre antes de «:» (los «no encontrados» de antes se vuelven a mirar)
   const hit = await c.cache.get(key).catch(() => null);
   if (hit) return hit.value;
-  const params = { query: name, language: c.cfg.tmdbLang, include_adult: 'false' };
+  const params = { query: name, language: en ? 'en-US' : c.cfg.tmdbLang, include_adult: 'false' };
   if (year && given) params[given === 'series' ? 'first_air_date_year' : 'year'] = year;
   const path = given ? `/search/${given === 'series' ? 'tv' : 'movie'}` : '/search/multi';
   const found = ((await tmdbGet(c, path, params))?.results || []).filter((r) => given || r.media_type === 'movie' || r.media_type === 'tv');
@@ -47,7 +49,10 @@ async function resolveOne(c, it) {
   let best = (img && found.find((r) => imgKey(r.poster_path) === img || imgKey(r.backdrop_path) === img)) ||
     found.find((r) => titlesOf(r).some((t) => norm(t) === n0) && (!year || Math.abs(yearOf(r) - year) <= 1)) ||
     (year ? found.find((r) => titlesOf(r).some(close) && Math.abs(yearOf(r) - year) <= 1) : null) ||
-    (year ? found.find((r) => titlesOf(r).some(sameHead) && Math.abs(yearOf(r) - year) <= 1) : null) || null;
+    (year ? found.find((r) => titlesOf(r).some(sameHead) && Math.abs(yearOf(r) - year) <= 1) : null) ||
+    // En inglés y sin año (Top 10 de Netflix: «Dr. Seuss' The Grinch» es «The Grinch»): uno de los 3 primeros que
+    // contenga el nombre o esté contenido en él (TMDB ordena por relevancia y popularidad)
+    (en && !year ? found.slice(0, 3).find((r) => titlesOf(r).some(close)) : null) || null;
   // Sin nada: una 2.ª búsqueda solo con el nombre principal (1 subpetición más, solo en los no encontrados)
   if (!best && year && h0.length >= 8 && h0.includes(' ') && h0 !== n0) {
     const more = ((await tmdbGet(c, path, { ...params, query: String(name).split(/[:：]| - /)[0].trim() }))?.results || []).filter((r) => given || r.media_type === 'movie' || r.media_type === 'tv');

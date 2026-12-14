@@ -36,7 +36,8 @@ var Catalog = (function () {
     var my = Cat.myList(); if (my.length) list.push({ title: 'Mi lista', cards: my.map(Cat.card) });
     var bc = (home || []).some(function (r) { return /^porque~/.test(r.id); }) ? null : Cat.because(); if (bc) // 14-12: sin repetir el «Porque viste…» del perfil
     list.push({ title: bc.title, cards: bc.items.map(Cat.card) });
-    LiveSearch.novedades.merge(home || [], LiveSearch.novedades.cached()).forEach(function (r) { if (r.items.length) list.push({ title: r.title, cards: r.items.map(Cat.card) }); });
+    // 1.11.31: la portada del día es el banner; no se repite como fila (Android 1.9.449)
+    LiveSearch.novedades.merge(home || [], LiveSearch.novedades.cached()).forEach(function (r) { if (r.items.length && !Cat.isBillboard(r)) list.push({ title: r.title, cards: r.items.map(Cat.card) }); });
     var keepTitle = rows[rowIdx] && rows[rowIdx].title, keepId = rows[rowIdx] && rows[rowIdx].cards[rows[rowIdx].idx] && rows[rowIdx].cards[rows[rowIdx].idx].id;
     var old = {}; rows.forEach(function (r) { old[r.title] = r.idx; });
     rows = list.map(function (r) { r.idx = Math.min(old[r.title] || 0, r.cards.length - 1); r.loaded = 0; return r; });
@@ -176,7 +177,7 @@ var Catalog = (function () {
   function heroOffset() { return HERO_OFFSET; }
 
   function bannerItems() {
-    var r = (home || []).filter(function (x) { return /^destacados~/.test(x.id || '') || x.title === 'Destacados'; })[0] || (home || [])[0];
+    var r = (home || []).filter(function (x) { return Cat.isBillboard(x); })[0] || (home || [])[0];
     var seen = {};
     return r ? r.items.map(Cat.card).filter(function (c) { if (!c.id || seen[c.id]) return false; seen[c.id] = 1; return true; }).slice(0, 8) : [];
   }

@@ -475,7 +475,8 @@ const memo = new Map();
 // index.js; no sale en la respuesta
 const toItem = (r) => {
   const clean = cleanTitle(r.title);
-  return { id: r.id, type: r.type, title: clean.title, year: r.year || clean.year, poster: r.poster, _names: r.names || '' };
+  // _tags/_people (14-12): para ordenar por los gustos del perfil una búsqueda de tema (searchplus.js); no salen en la respuesta
+  return { id: r.id, type: r.type, title: clean.title, year: r.year || clean.year, poster: r.poster, _names: r.names || '', _tags: r.tags || '', _people: r.people || '' };
 };
 
 export async function search(c, q, { type, limit = 30 } = {}) {

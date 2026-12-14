@@ -63,7 +63,8 @@ var LiveSearch = (function () {
       return fresh(it);
     }).map(function (it, i) { return [it, i]; })
       .sort(function (a, b) { return score(a[0].title, q) - score(b[0].title, q) || a[1] - b[1]; }).map(function (x) { return x[0]; });
-    return dedupe(sagaOrder(fromApi.concat(extra), q));
+    // 1.11.31 (como Netflix): los «títulos relacionados» que suma la API (rel) van después de todo lo que calza
+    return dedupe(sagaOrder(fromApi.filter(function (it) { return !it.rel; }).concat(extra, fromApi.filter(function (it) { return it.rel; })), q));
   }
   // 12-12 (Android 1.9.432, el usuario con foto: «Spider-Man: Un nuevo universo» dos veces): cada título UNA vez, venga
   // de la API, de una fuente aún sin identificar («?…») o de lo guardado en el equipo. Un provisional ya identificado
@@ -182,12 +183,14 @@ var LiveSearch = (function () {
 
   // ---------- Novedades del día (Novedades.kt) ----------
   // La portada de GnulaHD trae «Novedades · Películas» y «Novedades · Series» con la marca LAT. Se lee como mucho 1 vez
-  // por hora desde la TV, se identifica con /v1/resolve y suma «Películas nuevas» y «Series nuevas» después de
-  // «Destacados», completadas con lo más nuevo del mismo tipo del inicio (año en curso primero); con menos de 12 no
+  // por hora desde la TV, se identifica con /v1/resolve y suma «Películas recién llegadas» y «Series recién llegadas»
+  // (1.11.31; antes «Películas nuevas»: el usuario lo encontró amateur) después de la portada, el Top 10 y los estrenos,
+  // completadas con lo más nuevo del mismo tipo del inicio (año en curso primero); con menos de 12 no
   // salen. Guardado en el equipo (localStorage `novedades`), sale al instante al abrir.
   // Consumo: 1 pedido a GnulaHD por hora (~70 KB) + 1–4 /v1/resolve (casi siempre ya guardados en la API).
   var NOV_FRESH = 3600000, PER_ROW = 20, MIN_ROW = 12, novMem = null, novBusy = false;
-  var SECTIONS = [['Novedades · Películas', 'Películas nuevas', 'movie'], ['Novedades · Series', 'Series nuevas', 'series']];
+  var SECTIONS = [['Novedades · Películas', 'Películas recién llegadas', 'movie'], ['Novedades · Series', 'Series recién llegadas', 'series']];
+  function novName(type) { return type === 'series' ? 'Series recién llegadas' : 'Películas recién llegadas'; } // también las guardadas con el nombre viejo
   function novSaved() {
     if (novMem) return novMem;
     try { novMem = JSON.parse(localStorage.getItem('novedades') || 'null'); } catch (e) { novMem = null; }
@@ -230,10 +233,11 @@ var LiveSearch = (function () {
       var seen = {}; r.items.forEach(function (it) { seen[it.id] = 1; });
       var extra = fresh.filter(function (it) { if (it.type !== r.type || seen[it.id]) return false; seen[it.id] = 1; return true; });
       var items = r.items.concat(extra).slice(0, PER_ROW + 10);
-      return items.length >= MIN_ROW ? { title: r.title, items: items, type: r.type, id: r.id } : null;
+      return items.length >= MIN_ROW ? { title: novName(r.type), items: items, type: r.type, id: r.id } : null;
     }).filter(Boolean);
     if (!full.length) return base;
-    var at = base[0] && base[0].title === 'Destacados' ? 1 : 0;
+    var at = 0;
+    base.forEach(function (r, i) { if (/^(destacados|top10|nuevos)~/.test(String(r.id || ''))) at = i + 1; });
     return base.slice(0, at).concat(full, base.slice(at));
   }
 

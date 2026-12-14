@@ -675,12 +675,13 @@ class DetailActivity : FragmentActivity() {
         if (tab == Tab.MORE) { fillTab(Tab.MORE); if (level == 0) showPage2() }
     }
 
-    private fun showTop(rank: Int) {
+    // Sin uso: en la ficha el usuario quitó la etiqueta TOP 10 (1.9.213). Queda por si la vuelve a pedir
+    private fun showTop(rank: Int, chile: Boolean) {
         val meta = findViewById<TextView>(R.id.meta)
         val p = meta.parent as ViewGroup
         p.findViewWithTag<View>("top10")?.let { p.removeView(it) }
         val t = TextView(this).apply {
-            tag = "top10"; text = CatalogUi.topLine(rank, detail.type); setTextColor(0xFFFFFFFF.toInt())
+            tag = "top10"; text = CatalogUi.topLine(rank, chile); setTextColor(0xFFFFFFFF.toInt())
             textSize = sp(17f, 14f); includeFontPadding = false
         }
         p.addView(t, p.indexOfChild(meta), LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(u(22f).toInt()) })

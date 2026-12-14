@@ -205,22 +205,23 @@ object CatalogUi {
     }
 
     /**
-     * Puesto en las filas de populares del inicio ya bajado (0 peticiones): «N.º 3 en películas populares». Como el
-     * «Top 10» de Netflix; solo del 1 al 10.
+     * Puesto en el Top 10 del inicio ya bajado (0 peticiones): «N.º 3 en Chile esta semana». 1.9.449 (el usuario: «que
+     * el top10 tenga sustento»): el Top 10 sale del Top 10 oficial de Netflix en Chile (API, top10.js); antes era el
+     * puesto en «Películas populares» (popularidad de IMDb en todo el mundo).
      */
-    fun topRank(home: List<Api.Row>, d: Api.Details): Int? {
-        val row = home.firstOrNull { it.title == (if (d.type == "series") "Series populares" else "Películas populares") } ?: return null
+    fun topRank(home: List<Api.Row>, d: Api.Details): Pair<Int, Boolean>? {
+        val row = home.firstOrNull { it.id.startsWith("top10~") } ?: return null
         val i = row.items.indexOfFirst { it.id == d.id }
-        return if (i in 0..9) i + 1 else null
+        return if (i in 0..9) Pair(i + 1, row.title.contains("Chile")) else null
     }
 
-    /** Línea del Top 10: [TOP 10] N.º 3 en películas populares */
-    fun topLine(rank: Int, type: String): CharSequence {
+    /** Línea del Top 10: [TOP 10] N.º 3 en Chile esta semana */
+    fun topLine(rank: Int, chile: Boolean): CharSequence {
         val out = SpannableStringBuilder("TOP 10")
         out.setSpan(BadgeSpan("TOP 10", fill = 0xFFE50914.toInt(), ink = 0xFFFFFFFF.toInt()), 0, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         out.append("\u2002")
         val a = out.length
-        out.append("N.º $rank en ${if (type == "series") "series" else "películas"} populares")
+        out.append(if (chile) "N.º $rank en Chile esta semana" else "N.º $rank del Top 10")
         out.setSpan(StyleSpan(Typeface.BOLD), a, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         return out
     }

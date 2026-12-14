@@ -128,6 +128,8 @@ export function hasStrongMatch(q, items) {
 // q puede ser varias consultas (lo escrito y la corrección): cuenta la que mejor coincide, con preferencia por
 // lo escrito (la corrección pesa CORRECTED_PENALTY menos: "chapulin" no debe quedar bajo "Chaplin")
 const CORRECTED_PENALTY = 30;
+// Cuánto se parece un nombre a lo buscado (0 a ~100): 100 igual, 90+ empieza igual, 80+ lo contiene (searchplus.js)
+export const matchScore = (q, title) => bestScorer(q)(title);
 function bestScorer(q) {
   const scorers = (Array.isArray(q) ? q : [q]).filter(Boolean).map(titleScorer);
   return (title) => Math.max(0, ...scorers.map((s, i) => s(title) - (i ? CORRECTED_PENALTY : 0)));
