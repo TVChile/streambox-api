@@ -828,7 +828,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
         // Nuve+ de respaldo (1.9.191): sus datos ya van aquí, así si la carrera falla la app va directo a Nuve+ sin
         // volver a preguntarle a la API (~1 s menos). No le pide nada a Nuve+: solo se usa si se llega a ella
         standby: app ? usable.map((s, i) => [s, i]).filter(([s, i]) => i > attempt && s.nvExtract)
-          .map(([s, i]) => ({ attempt: i, source: s.pool?.name || 'Nuve+', sourceId: s.pool?.id || NUVE_ID, nuve: s.nvExtract })) : [],
+          .map(([s, i]) => ({ attempt: i, source: s.pool?.name || 'Nuve+', sourceId: s.pool?.id || NUVE_ID, nuve: s.nvExtract }))
+          // 14-12: archive.org (último lugar, aún sin buscar) solo con su nombre, para que la lista «Fuente» del modo
+          // prueba lo muestre. Solo Android (lm=1): la app usa de standby solo lo que trae `nuve`; la LG no lo recibe
+          .concat(lm ? usable.map((s, i) => [s, i]).filter(([s, i]) => i > attempt && s.arPending)
+            .map(([, i]) => ({ attempt: i, source: 'archive.org', sourceId: ARCHIVE_ID })) : []) : [],
         alternatives: usable.slice(attempt + 1).map((s, i) => ({
           attempt: attempt + 1 + i,
           quality: s.info.quality ? `${s.info.quality}p` : null,
