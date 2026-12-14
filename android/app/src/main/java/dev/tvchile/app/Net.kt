@@ -86,12 +86,24 @@ object Net {
         }
     }
 
+    /** Dirección que pone un proveedor para bloquear un sitio por DNS (no un servidor de verdad). */
+    internal fun sinkhole(host: String, a: InetAddress): Boolean {
+        val h = host.lowercase()
+        if (h == "localhost" || h.endsWith(".localhost") || isIp(h)) return false
+        return a.isAnyLocalAddress || a.isLoopbackAddress
+    }
+
     val dns = object : Dns {
         override fun lookup(hostname: String): List<InetAddress> {
             if (!isBlocked(hostname)) {
                 val sys = Dns.SYSTEM.lookup(hostname)
+                // 14-12 (títulos de NetMirror que «no tenían servidores» en la casa del usuario: «Failed to connect to
+                // s22.makhi23.top/[::]:443»): el proveedor bloquea algunos sitios respondiendo una dirección vacía
+                // (0.0.0.0 o ::) o la propia del equipo (127.x). Eso nunca es un servidor de verdad: se trata como
+                // bloqueado y se usa la dirección del DNS cifrado
+                val sink = sys.any { sinkhole(hostname, it) }
                 // ¿Apunta al servidor de bloqueo del proveedor? Entonces está bloqueado: se usa la dirección de verdad
-                if (blockIps.isEmpty() || sys.none { it.hostAddress in blockIps }) return sys
+                if (!sink && (blockIps.isEmpty() || sys.none { it.hostAddress in blockIps })) return sys
                 markBlocked(hostname)
             }
             cache[hostname]?.let { (at, ips) -> if (System.currentTimeMillis() - at < CACHE_MS) return ips }

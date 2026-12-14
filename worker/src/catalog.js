@@ -516,11 +516,26 @@ export function textlessBackdrop(images) {
 // Candidatos de fondo (1.9.222, pedido del usuario: «que priorice fondos donde lo mejor aparezca a la derecha»):
 // hasta 6 rutas de TMDB (primero los sin texto, por votos). La app baja cada uno en miniatura y elige el que tiene
 // más detalle a la derecha (la izquierda la tapa el degradado). Salen de la MISMA consulta: 0 subpeticiones nuevas.
+// 14-12 (el usuario con foto de «Nocturno», que salía con «NOKTURNO» escrito en el fondo: «bájame la prioridad al
+// máximo a los fondos con texto/logos»): si hay fondos SIN texto, solo esos; con texto, solo si no hay ninguno sin texto
 export function backdropChoices(images) {
   const list = (images?.backdrops || []).filter((b) => b.file_path && (b.aspect_ratio || 1.78) > 1.6);
   const tl = (b) => b.iso_639_1 === null || b.iso_639_1 === '';
-  list.sort((a, b) => tl(b) - tl(a) || (b.vote_average || 0) - (a.vote_average || 0));
-  return list.slice(0, 6).map((b) => b.file_path);
+  const clean = list.filter(tl);
+  const use = clean.length ? clean : list;
+  use.sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0));
+  return use.slice(0, 6).map((b) => b.file_path);
+}
+// ¿Hay fondos sin texto? (entonces `backdrops` son todos sin texto)
+export const hasCleanBackdrop = (images) => (images?.backdrops || []).some((b) => b.file_path && (b.iso_639_1 === null || b.iso_639_1 === '') && (b.aspect_ratio || 1.78) > 1.6);
+const BD_V = 1; // versión de la elección de fondos (1: sin texto primero, 14-12)
+// El fondo elegido de antes (compartido entre equipos) puede tener texto: el de Cinemeta a veces trae el nombre
+// escrito, y antes los fondos con texto también competían. Si hay fondos sin texto, solo vale uno de esos; si no, el
+// primero sin texto (el más votado). Las apps (también las ya instaladas y la LG) usan `backPick` antes que elegir.
+function cleanBackPick(details) {
+  if (!details.bdClean || !details.backdrops?.length) return;
+  const ok = details.backdrops.map((p) => `https://image.tmdb.org/t/p/w1280${p}`);
+  if (!ok.includes(details.backPick)) details.backPick = ok[0];
 }
 
 // Logo (el título dibujado) en latino; si no hay, en inglés (pedido del usuario, 30-10). TMDB marca cada logo con
@@ -585,7 +600,7 @@ async function tmdbSeries(c, tvId, seasons, latinName) {
     }
   }
   const esOk = spainSame(data, latinName);
-  return { eps, poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: seriesFacts(data), raw: data };
+  return { eps, poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), bdClean: hasCleanBackdrop(data?.images), facts: seriesFacts(data), raw: data };
 }
 
 // Películas: tráiler y logo van aparte porque /find no los trae (1 subpetición: los mismos de antes, solo videos
@@ -596,7 +611,7 @@ async function tmdbMovieExtras(c, movieId, latinName) {
   const data = await tmdbGet(c, `/movie/${movieId}`, { language: c.cfg.tmdbLang, include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates,recommendations,similar,translations' });
   const esOk = spainSame(data, latinName);
   if (data) delete data.translations; // no se guarda con lo demás (related.js usa raw)
-  return { poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), facts: movieFacts(data), raw: data };
+  return { poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), bdClean: hasCleanBackdrop(data?.images), facts: movieFacts(data), raw: data };
 }
 
 // ---------- Datos de la ficha (pedido del usuario 18-11: «más info, como apto para qué público, datos de la
@@ -699,6 +714,7 @@ async function buildDetails(c, type, id) {
     tmdbRaw = more.raw;
     if (more.backdrop) details.backdrop = more.backdrop;
     if (more.backdrops?.length) details.backdrops = more.backdrops;
+    details.bdClean = !!more.bdClean;
     details.trailer = more.trailer || details.trailer;
     details.logo = more.logo || details.logo;
     if (more.poster) { details.poster = more.poster; details.posterEs = true; }
@@ -775,6 +791,7 @@ async function buildDetails(c, type, id) {
     if (tv?.logos?.length) details.logos = tv.logos;
     if (tv?.backdrop) details.backdrop = tv.backdrop;
     if (tv?.backdrops?.length) details.backdrops = tv.backdrops;
+    if (tv) details.bdClean = !!tv.bdClean;
     if (tv?.facts) Object.assign(details, tv.facts);
     const seasons = new Map();
     for (const v of videos) {
@@ -832,6 +849,8 @@ async function buildDetails(c, type, id) {
   // Fondo ya elegido por algún equipo (para siempre): todos lo usan sin volver a elegir
   const pick = await c.cache.get(`backpick:${type}:${id}`).catch(() => null);
   if (pick?.value) details.backPick = pick.value;
+  cleanBackPick(details);
+  details.bd = BD_V;
   details.lang = LANG_V;
   details.real = REAL_V; // 05-12: armada buscando lo latino real (tmdbFallback, tmdbSplitSeasons, wikidataName)
   if (type === 'series') details.epmap = EPMAP_V; // 12-12: capítulos ubicados en la numeración de TMDB (epmap.js)
@@ -878,11 +897,13 @@ export async function applyRelated(c, type, id, list) {
 export async function saveBackPick(c, type, id, u, force = false) {
   if (!/^tt\d+$/.test(id) || !u) return false;
   const key = `backpick:${type}:${id}`;
-  if (!force && (await c.cache.get(key))?.value) return true; // ya elegido: no se reescribe (force: elección a mano)
   const meta = await c.cache.get(`meta:es5:${type}:${id}`);
   const d = meta?.value;
-  const ok = u === `https://images.metahub.space/background/medium/${id}/img` ||
-    (d?.backdrops || []).some((p) => u === `https://image.tmdb.org/t/p/w1280${p}`);
+  const valid = (x) => (!d?.bdClean && x === `https://images.metahub.space/background/medium/${id}/img`) ||
+    (d?.backdrops || []).some((p) => x === `https://image.tmdb.org/t/p/w1280${p}`);
+  const prev = (await c.cache.get(key))?.value;
+  if (!force && prev && valid(prev)) return true; // ya elegido: no se reescribe (force: elección a mano). 14-12: salvo que tenga texto
+  const ok = valid(u) || (force && u === `https://images.metahub.space/background/medium/${id}/img`);
   if (!ok) return false;
   await c.cache.set(key, u, FOREVER);
   // La ficha guardada también lo lleva desde ya (sin esperar a que se rearme)
@@ -944,7 +965,8 @@ export function getDetails(c, type, id) {
     if (d?.trPending?.length && d.lang === LANG_V && d.real === REAL_V && c.ctx?.waitUntil) c.ctx.waitUntil(translateDetails(c, type, id, `meta:es5:${type}:${id}`).catch(() => {}));
     const old = (type === 'series' && ep && !('rating' in ep)) || (d && !isVideoapiId(id) && d.lang !== LANG_V) ||
       (d && d.real !== REAL_V && (d.trPending?.length || d.lang === 4)) || // 05-12: sin latino (o traducida hoy), se rearma una vez buscando lo real
-      renumber(type, id, d); // 12-12: capítulos ubicados en la numeración de TMDB (epmap.js)
+      renumber(type, id, d) || // 12-12: capítulos ubicados en la numeración de TMDB (epmap.js)
+      (d && !isVideoapiId(id) && d.bd !== BD_V); // 14-12: fondos sin texto primero
     if (old && c.ctx?.waitUntil && !ratingBusy.has(id)) {
       ratingBusy.add(id);
       c.ctx.waitUntil(build().then(async (nd) => {
