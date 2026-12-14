@@ -75,12 +75,13 @@ class DetailActivity : FragmentActivity() {
         // 1.9.224 (pedido del usuario: «que la imagen no empiece en la parte del degradado que es negro»): el fondo
         // empieza más a la derecha (28 % del ancho; a la izquierda, negro) y el degradado arranca en su borde
         val w = resources.displayMetrics.widthPixels
-        val start = (w * 0.28f).toInt()
+        // 14-12 (pedido del usuario: «que haya poco negro»): la imagen va de borde a borde (antes empezaba al 28 %)
+        val start = 0
         findViewById<View>(R.id.backdrop).apply { layoutParams = (layoutParams as ViewGroup.MarginLayoutParams).apply { marginStart = start } }
         // 1.9.226 (pedido del usuario: el final del degradado se veía brusco): curva suave y más larga (hasta el 95 %)
         findViewById<View>(R.id.scrimLeft).apply {
             layoutParams = (layoutParams as ViewGroup.MarginLayoutParams).apply { marginStart = start; width = (0.95f * w).toInt() - start }
-            background = SoftScrim.create(top = 0.68, edge = 0.4) // 14-12: el paso del negro total a la transparencia en el 40 % (con 6 % se veía una línea, foto del usuario); 14-12 (pedido del usuario): el negro con transparencia (82 % → 68 %, «más transparente»; la curva no cambia)
+            background = SoftScrim.create(top = 0.68, edge = 0.0) // 14-12 (pedidos del usuario): el negro con transparencia (68 %) desde el borde: sin franja negra ni línea
         }
         page1 = findViewById(R.id.page1); page2 = findViewById(R.id.page2)
         actions = findViewById(R.id.actions); strip = findViewById(R.id.strip)
