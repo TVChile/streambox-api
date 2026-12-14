@@ -82,6 +82,13 @@ class SettingsActivity : FragmentActivity() {
         super.onResume()
         // Vuelve de elegir el dispositivo o de una actualización: los valores se repintan
         if (::optList.isInitialized) refreshValues()
+        // 14-12: la familia cambió (se creó, se unió, se salió): las opciones de «Familia y perfiles» son otras
+        if (::catList.isInitialized && famShown.isNotEmpty() && famShown != famKey()) {
+            val focusOpt = optList.hasFocus()
+            cats = buildCategories(); showCategory(catIndex, force = true)
+            if (focusOpt) optList.getChildAt(0)?.requestFocus()
+        }
+        famShown = famKey()
     }
 
     // Modo prueba (escondido, elegido por el usuario 17-11): OK 7 veces seguidas sobre «Versión instalada» lo activa o
@@ -131,6 +138,8 @@ class SettingsActivity : FragmentActivity() {
                 values = { dev.tvchile.app.TextSize.NAMES }, current = { dev.tvchile.app.TextSize.get(this) },
                 choose = { i -> if (i != dev.tvchile.app.TextSize.get(this)) { dev.tvchile.app.TextSize.set(this, i); window.decorView.post { recreate() } } }),
         )),
+        // 14-12 (pedido del usuario): familias y perfiles como Netflix (FamilyActivity)
+        Category("Familia y perfiles", famOptions()),
         Category("Imagen y reproductor", listOf(
             Option("Modo liviano para TV lenta",
                 "Automático: se enciende solo si esta TV no da abasto. Siempre: canales en vivo hasta 720p. Se aplica al volver a abrir En vivo.",
@@ -234,6 +243,26 @@ class SettingsActivity : FragmentActivity() {
                 value = { "Buscar ahora ›" }, action = { Updater.checkNow(this) }),
         )),
     )
+
+    private fun famOptions(): List<Option> {
+        val open = { m: String -> dev.tvchile.app.family.FamilyActivity.open(this, m) }
+        val fam = Family.familyName(this)
+        return if (fam == null) listOf(
+            Option("Familia", "Con una familia, «Continuar viendo», «Mi lista» y las recomendaciones de cada persona la siguen en la TV y en el celular.",
+                value = { "Sin familia ›" }, action = { open(dev.tvchile.app.family.FamilyActivity.MODE_FAMILY) }),
+            Option("Unirme a una familia", "Esta TV muestra un código y alguien de tu familia lo aprueba desde su celular.",
+                value = { "›" }, action = { open(dev.tvchile.app.family.FamilyActivity.MODE_JOIN) }),
+        ) else listOf(
+            Option("Perfil", "Quién está viendo en esta TV. Cada perfil tiene su «Continuar viendo», su «Mi lista» y sus recomendaciones.",
+                value = { (Family.active(this)?.name ?: "Elegir") + " ›" }, action = { open(dev.tvchile.app.family.FamilyActivity.MODE_WHO) }),
+            Option("Administrar perfiles", "Crear perfiles, cambiar el nombre, la imagen o el PIN.",
+                value = { "›" }, action = { open(dev.tvchile.app.family.FamilyActivity.MODE_MANAGE) }),
+            Option("Familia", "Aprobar otro equipo, recibir una visita o salir de la familia.",
+                value = { "$fam ›" }, action = { open(dev.tvchile.app.family.FamilyActivity.MODE_FAMILY) }),
+        )
+    }
+    private fun famKey() = "${Family.familyName(this)}|${Family.activeId(this)}"
+    private var famShown = ""
 
     // ---------- Pantalla ----------
     private fun buildLayout(): View {

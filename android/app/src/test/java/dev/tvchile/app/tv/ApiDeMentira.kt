@@ -51,6 +51,9 @@ class ApiDeMentira(private val sinRed: Boolean) {
                                     JSONObject().put("items", out).toString()
                                 }
                                 path == "/v1/home" -> home
+                                // 14-12 (familias): el QR y el código de «Unirme a una familia» (capturas)
+                                path == "/v1/fam" -> """{"code":"482913","nonce":"AbCdEfGhIjKlMnOpQrSt","qr":"https://tvchile.pages.dev/f/#p=AbCdEfGhIjKlMnOpQrSt","state":"waiting"}"""
+                                path == "/v1/fam/avatars" -> """{"groups":[]}"""
                                 path == "/v1/live" -> res("live.json") // canales de ejemplo para la guía de En vivo
                                 path == "/v1/search" -> JSONObject().put("results", JSONArray(items.values.filter { it.optString("title").contains("the", true) }.take(21))).toString()
                                 else -> {

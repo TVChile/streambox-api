@@ -68,6 +68,8 @@ class PhoneSettingsActivity : ComponentActivity() {
                 }
             },
         )),
+        // 14-12 (pedido del usuario): familias y perfiles como Netflix (FamilyActivity)
+        Section("Familia y perfiles", famRows()),
         // 06-12 (pedido del usuario): la imagen ya no se cambia en el reproductor sino aquí; y la ventanita (PiP) con Home
         Section("Reproductor", listOfNotNull(
             Row("Imagen de películas y series", "Completa: todo el cuadro. Estirada: llena la pantalla. Recortada: llena cortando los bordes.",
@@ -120,6 +122,17 @@ class PhoneSettingsActivity : ComponentActivity() {
             },
         )),
     )
+
+    private fun famRows(): List<Row> {
+        val F = dev.tvchile.app.family.FamilyActivity
+        val fam = dev.tvchile.app.tv.Family.familyName(this)
+        return if (fam == null) listOf(
+            Row("Familia", "Tu «Continuar viendo», «Mi lista» y tus recomendaciones te siguen en la TV y en el celular.", { "Sin familia" }) { F.open(this, F.MODE_FAMILY) },
+        ) else listOf(
+            Row("Perfil", "Quién está viendo en este celular.", { dev.tvchile.app.tv.Family.active(this)?.name ?: "Elegir" }) { F.open(this, F.MODE_WHO) },
+            Row("Familia", "Escanear otro equipo, perfiles, visitas o salir.", { fam }) { F.open(this, F.MODE_FAMILY) },
+        )
+    }
 
     private fun testMode() = player.getBoolean("testMode", false)
 

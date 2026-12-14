@@ -96,6 +96,10 @@ dependencies {
     implementation("com.caverock:androidsvg-aar:1.4") // 07-12: logos en SVG (SvgDecoder)
     // Interfaz nativa del celular (phone/): listas con RecyclerView
     implementation("androidx.recyclerview:recyclerview:1.3.2")
+    // 14-12 (familias): dibujar el QR de la TV y leer el QR de una imagen (ZXing, solo la parte básica, ~0,5 MB) y, en el
+    // celular, escanear con la cámara usando el lector de los servicios de Google (sin pedir permiso de cámara a la app)
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // Perfil de arranque (1.9.152): al instalar, Android deja compilado de antemano lo que se usa al abrir (la app y las
     // librerías que traen el suyo: Media3, RecyclerView…). Abre más rápido y gasta menos procesador; nada cambia a la vista
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")

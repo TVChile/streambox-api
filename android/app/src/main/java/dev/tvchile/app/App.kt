@@ -136,7 +136,8 @@ class App : Application() {
     private fun installDex() {
         dev.tvchile.app.tv.OfflineBadge.install(this) // aviso «Sin internet» arriba a la derecha (1.9.354)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
-            override fun onActivityResumed(a: android.app.Activity) { resumed = java.lang.ref.WeakReference(a); Device.enforce(a); FrameWatch.resumed(a) }
+            override fun onActivityResumed(a: android.app.Activity) { resumed = java.lang.ref.WeakReference(a); Device.enforce(a); FrameWatch.resumed(a)
+                runCatching { dev.tvchile.app.family.FamilyActivity.gateIfNeeded(a) } } // 14-12: PIN del perfil al abrir la app
             override fun onActivityPaused(a: android.app.Activity) { if (resumed?.get() === a) resumed = null; FrameWatch.paused(a) }
             override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
             override fun onActivityStarted(a: android.app.Activity) { started++; MemWatch.started() }

@@ -104,6 +104,28 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.TVChile" />
 
+        <!-- 14-12: familias y perfiles (como Netflix). Celular y TV; un QR de la app abierto con la cámara del celular
+             (https://tvchile.pages.dev/f/#p=…) abre la aprobación aquí -->
+        <activity
+            android:name=".family.FamilyActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="true"
+            android:theme="@style/Theme.TVChile"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="tvchile.pages.dev" android:pathPrefix="/f" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".family.FamilyTvActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="false"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.TVChile" />
+
         <!-- Descargas: servicio en primer plano con aviso de progreso -->
         <service
             android:name=".DownloadService"

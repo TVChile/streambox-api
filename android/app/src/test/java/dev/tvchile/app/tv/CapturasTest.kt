@@ -1203,4 +1203,57 @@ class CapturasTest {
         esperar(2)
         guardar(a, "tv-trivia-8-final")
     }
+
+    // ---------- 14-12: familias y perfiles (FamilyActivity), con una familia de ejemplo ----------
+    private fun famDemo(pid: String = "p2") {
+        val snap = """{"device":{"id":"x","name":"TV","kind":"tv"},"family":{"id":"f1","name":"Familia Soto","ver":1,"profiles":[
+            {"id":"p1","name":"Casa","avatar":null,"pin":false,"house":true},{"id":"p2","name":"Pablo","avatar":null,"pin":true,"house":false},
+            {"id":"p3","name":"Carla","avatar":null,"pin":false,"house":false},{"id":"p4","name":"Sofía","avatar":null,"pin":true,"house":false}]},
+            "guests":[{"family":{"id":"f2","name":"Familia Rojas"},"until":${System.currentTimeMillis() + 3_600_000},"profiles":[{"id":"g1","name":"Tomás","avatar":null,"pin":false,"house":false}]}],
+            "visiting":[],"avatars":1}"""
+        ctx.getSharedPreferences("fam", Context.MODE_PRIVATE).edit().putString("snap", snap).putString("pid", pid).putLong("helloAt", System.currentTimeMillis()).commit()
+        Family.markUnlocked(pid)
+    }
+    private fun fam(mode: String, tv: Boolean = true) = Intent().putExtra(dev.tvchile.app.family.FamilyActivity.EXTRA_MODE, mode)
+    private val famTv = dev.tvchile.app.family.FamilyTvActivity::class.java
+    private val famCel = dev.tvchile.app.family.FamilyActivity::class.java
+
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvPerfiles() { famDemo(); guardar(abrir(famTv, fam("who"), seg = 2, dedo = false), "tv-perfiles") }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvPerfilesAdministrar() { famDemo(); guardar(abrir(famTv, fam("manage"), seg = 2, dedo = false), "tv-perfiles-administrar") }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvPin() {
+        famDemo(); Family.resetForTests()
+        val a = abrir(famTv, fam("pin"), seg = 2, dedo = false)
+        tecla(a, android.view.KeyEvent.KEYCODE_4); tecla(a, android.view.KeyEvent.KEYCODE_2); esperar(1)
+        guardar(a, "tv-pin")
+        Family.setKeypad(ctx, true)
+        val b = abrir(famTv, fam("pin"), seg = 2, dedo = false)
+        guardar(b, "tv-pin-numeros")
+    }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvFamilia() { famDemo(); guardar(abrir(famTv, fam("family"), seg = 2, dedo = false), "tv-familia") }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvSinFamilia() { guardar(abrir(famTv, fam("family"), seg = 2, dedo = false), "tv-sin-familia") }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvUnirse() { guardar(abrir(famTv, fam("join"), seg = 3, dedo = false), "tv-unirse") }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvConfiguracionFamilia() {
+        famDemo()
+        val a = abrir(SettingsActivity::class.java, seg = 2)
+        val cats = SettingsActivity::class.java.getDeclaredField("catList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
+        val opts = SettingsActivity::class.java.getDeclaredField("optList").apply { isAccessible = true }.get(a) as android.view.ViewGroup
+        cats.getChildAt(1).requestFocus(); esperar(1)
+        opts.getChildAt(0).requestFocus(); esperar(1)
+        guardar(a, "tv-configuracion-familia")
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celPerfiles() { famDemo(); guardar(abrir(famCel, fam("who"), seg = 2), "cel-perfiles") }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celPin() { famDemo(); Family.resetForTests(); guardar(abrir(famCel, fam("pin"), seg = 2), "cel-pin") }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celFamilia() { famDemo(); guardar(abrir(famCel, fam("family"), seg = 2), "cel-familia") }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celUnirse() { guardar(abrir(famCel, fam("join"), seg = 3), "cel-unirse") }
 }
