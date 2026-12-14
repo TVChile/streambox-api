@@ -16,13 +16,19 @@ import kotlin.math.roundToInt
  * (pendiente cero al principio y al final: se apaga muy despacio) con 32 puntos y tramado contra los escalones.
  */
 object SoftScrim {
-    /** k > 1 mantiene más tiempo el negro sobre el texto antes de empezar a aclarar. */
-    fun create(k: Double = 1.3, steps: Int = 32): ShapeDrawable {
+    /**
+     * k > 1 mantiene más tiempo el negro sobre el texto antes de empezar a aclarar.
+     * top < 1 deja el negro con algo de transparencia (14-12); en el primer [edge] del ancho pasa suave del negro
+     * total a ese valor, así no se ve una raya donde empieza la imagen (a la izquierda la pantalla es negra).
+     */
+    fun create(k: Double = 1.3, steps: Int = 32, top: Double = 1.0, edge: Double = 0.06): ShapeDrawable {
         val colors = IntArray(steps + 1)
         val pos = FloatArray(steps + 1)
         for (i in 0..steps) {
             val t = i.toDouble() / steps
-            val a = 0.5 * (1 + cos(PI * t.pow(k)))
+            val curve = 0.5 * (1 + cos(PI * t.pow(k)))
+            val e = if (top < 1.0 && t < edge) 0.5 * (1 + cos(PI * t / edge)) else 0.0
+            val a = curve * (top + (1 - top) * e)
             colors[i] = ((a * 255).roundToInt().coerceIn(0, 255) shl 24)
             pos[i] = t.toFloat()
         }

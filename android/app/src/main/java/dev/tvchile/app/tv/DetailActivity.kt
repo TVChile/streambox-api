@@ -80,7 +80,7 @@ class DetailActivity : FragmentActivity() {
         // 1.9.226 (pedido del usuario: el final del degradado se veía brusco): curva suave y más larga (hasta el 95 %)
         findViewById<View>(R.id.scrimLeft).apply {
             layoutParams = (layoutParams as ViewGroup.MarginLayoutParams).apply { marginStart = start; width = (0.95f * w).toInt() - start }
-            background = SoftScrim.create(k = 0.9) // 14-12 (pedido del usuario): levemente más transparente detrás del logo (antes 1,3)
+            background = SoftScrim.create(top = 0.82) // 14-12 (pedido del usuario): el negro con un poco de transparencia (la curva no cambia)
         }
         page1 = findViewById(R.id.page1); page2 = findViewById(R.id.page2)
         actions = findViewById(R.id.actions); strip = findViewById(R.id.strip)
