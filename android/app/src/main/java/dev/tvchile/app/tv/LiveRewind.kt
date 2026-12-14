@@ -193,6 +193,9 @@ object LiveRewind {
         return if (merged.size == now.segs.size) null else render(now.header, merged)
     }
 
+    /** 14-12 (reporte de memoria): «listas N, trozos M». */
+    fun summary(): String = synchronized(stores) { "listas ${stores.size}, trozos ${stores.values.sumOf { it.size }}" }
+
     internal fun clearForTests() { synchronized(stores) { stores.clear() } }
 
     // ---------- Fuentes de datos ----------

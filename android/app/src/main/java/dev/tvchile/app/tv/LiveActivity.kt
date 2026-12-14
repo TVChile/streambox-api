@@ -2593,7 +2593,17 @@ class LiveActivity : FragmentActivity() {
     // video guardado y el decodificador (queda el reproductor vacío, listo para volver a cargar)
     // 09-12: memoria cerca del límite (MemWatch) con En vivo tapado: se suelta ya el video del canal, el de repuesto y las
     // pantallas de carga (al volver se recarga al vivo, como tras 1 min atrás). A la vista no se toca nada
-    private val memFree: () -> Unit = { ui.post { if (stoppedAt > 0) { bgRelease.run(); spare?.p?.release(); spare = null; dropPrev() } } }
+    // 14-12 (la TV box de Entel se cerró sin memoria tras 14 h viendo canales; el usuario: «debería ir liberando»): también
+    // con En vivo a la vista se suelta todo lo que no es el canal que suena: el anterior estacionado, la reserva, el de
+    // repuesto, la precarga liviana y las pantallas de carga armadas (todo se vuelve a armar solo si hace falta)
+    private val memFree: () -> Unit = { ui.post {
+        if (isFinishing || isDestroyed) return@post
+        if (stoppedAt > 0) bgRelease.run()
+        dropPrev(); if (previewing == null) dropStandby()
+        spare?.p?.release(); spare = null
+        LivePreheat.stop()
+        loadBlur.evictAll(); loadSig = ""
+    } }
     private val bgRelease = Runnable { if (stoppedAt > 0) { player?.stop(); loadBlur.evictAll(); loadSig = ""; WhiteLogos.trim() } }
 
     // Android pide memoria (1.9.152): se suelta lo que se puede rearmar sin cortar lo que suena ni la reserva

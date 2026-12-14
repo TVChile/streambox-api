@@ -109,6 +109,9 @@ object MemWatch {
             val f = mc.javaClass.getDeclaredField("memoryCache").apply { isAccessible = true }.get(mc)
             (f as? com.bumptech.glide.load.engine.cache.MemoryCache)?.let { ev.put("glideMb", it.currentSize shr 20) }
         }
+        // 14-12: reproductores de En vivo vivos y su video en memoria; lo guardado para retroceder; la guía
+        runCatching { ev.put("envivo", dev.tvchile.app.tv.GatedLoadControl.summary()) }
+        runCatching { ev.put("retroceder", dev.tvchile.app.tv.LiveRewind.summary()) }
         // Hilos por nombre (sin números): un hilo que se repite muchas veces delata un trabajo que no termina
         runCatching {
             val all = Thread.getAllStackTraces().keys

@@ -990,6 +990,49 @@ class LiveActivityTest {
         c.pause().stop().destroy(); loop.idle(); srv.close()
     }
 
+    // 14-12 (la TV box de Entel se cerró sin memoria tras 14 h viendo canales): hacer zapping muchas veces no deja
+    // reproductores vivos de más (el que suena, el anterior estacionado, la reserva y el de repuesto: 4 como mucho)
+    @Test fun zappingLargoNoAcumulaReproductores() {
+        val segs = (0 until 30).map { javaClass.classLoader!!.getResourceAsStream("rewind/s$it.ts")!!.readBytes() }
+        val t0 = System.currentTimeMillis()
+        val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) { val so = runCatching { srv.accept() }.getOrNull() ?: break
+                kotlin.concurrent.thread(isDaemon = true) { runCatching { so.use { s ->
+                    val req = s.getInputStream().bufferedReader().readLine().orEmpty()
+                    val h = (((System.currentTimeMillis() - t0) / 2000).toInt() + 3).coerceAtMost(29)
+                    val body = if (req.contains(".m3u8")) {
+                        val sb = StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:${h - 2}\n")
+                        for (i in h - 2..h) sb.append("#EXTINF:2.000,\ns$i.ts\n")
+                        sb.toString().toByteArray()
+                    } else segs[Regex("/s(\\d+)\\.ts").find(req)!!.groupValues[1].toInt()]
+                    s.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray() + body) } } }
+            }
+        }
+        val chans = (1..4).map { Api.Channel(60 + it, "Z$it", "Nacionales", "http://127.0.0.1:${srv.localPort}/c$it/live.m3u8", null) }
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("liveAlt", Context.MODE_PRIVATE).edit().clear().commit()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 61).putString("lastCh", Api.channelJson(chans[0])).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
+        val act = c.get(); val loop = shadowOf(Looper.getMainLooper())
+        LiveActivity::class.java.getDeclaredField("all").apply { isAccessible = true }.set(act, chans)
+        fun esperar(ms: Long) { val until = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < until) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(40) } }
+        esperar(2500)
+        repeat(30) { i ->
+            val k = if (i % 7 == 6) android.view.KeyEvent.KEYCODE_DPAD_UP else android.view.KeyEvent.KEYCODE_DPAD_DOWN
+            act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k))
+            act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k))
+            esperar(1500)
+        }
+        repeat(3) { System.gc(); Thread.sleep(100) }
+        val s = GatedLoadControl.summary()
+        println("REPRODUCTORES $s")
+        val n = s.substringBefore(' ').toInt()
+        org.junit.Assert.assertTrue("quedan $s reproductores de En vivo", n <= 4)
+        c.pause().stop().destroy(); loop.idle(); srv.close()
+    }
+
     // 08-12 (el usuario: «marca canales temporalmente caídos, pero al cambiar y volver funcionan»): un trozo de video que
     // al partir responde 404 un par de veces (el servidor cercano todavía no lo tenía) no marca el canal como caído
     @Test fun trozoConError404PasajeroNoMarcaCaido() {
