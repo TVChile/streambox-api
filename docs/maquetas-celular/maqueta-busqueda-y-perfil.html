@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#222;font-family:Inter,Roboto,sans-serif;color:#fff;display:flex;gap:40px;padding:40px;align-items:flex-start}
+.phone{width:412px;height:915px;background:#000;position:relative;overflow:hidden;border-radius:0}
+.status{height:32px;display:flex;justify-content:space-between;align-items:center;padding:0 18px;font-size:14px;font-weight:600;position:relative;z-index:3}
+img{display:block}
+.glow{position:absolute;left:0;right:0;top:0;height:640px;z-index:0}
+.top{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:8px 18px 12px}
+.top h1{font-size:26px;font-weight:800;letter-spacing:-.3px}
+.ico{width:26px;height:26px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.hero{position:relative;z-index:2;margin:6px 22px 0;height:470px;border-radius:12px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.6);border:1px solid rgba(255,255,255,.12)}
+.hero>img{width:100%;height:100%;object-fit:cover}
+.hero .fade{position:absolute;left:0;right:0;bottom:0;height:62%;background:linear-gradient(to top,rgba(0,0,0,.92) 18%,rgba(0,0,0,.55) 55%,transparent)}
+.hero .inner{position:absolute;left:0;right:0;bottom:16px;display:flex;flex-direction:column;align-items:center;padding:0 16px}
+.hero .logo{max-width:230px;max-height:86px;object-fit:contain}
+.tags{font-size:14px;color:#E6E6EA;margin:10px 0 14px;text-align:center}
+.tags b{color:#9AA;font-weight:400;margin:0 6px}
+.btns{display:flex;gap:10px;width:100%}
+.btn{flex:1;height:44px;border-radius:6px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:16px;font-weight:700}
+.btn.w{background:#fff;color:#000}
+.btn.g{background:rgba(110,110,118,.55);color:#fff;backdrop-filter:blur(8px)}
+.rows{position:relative;z-index:2;padding-top:22px}
+.row{margin-bottom:22px}
+.row h2{font-size:18px;font-weight:700;padding:0 18px 10px;display:flex;justify-content:space-between;align-items:center}
+.row h2 span{font-size:14px;color:#B3B3B8;font-weight:500}
+.strip{display:flex;gap:8px;padding:0 18px;overflow:hidden}
+.p{flex:none;width:112px;height:168px;border-radius:5px;overflow:hidden;position:relative;background:#15181c}
+.p img{width:100%;height:100%;object-fit:cover}
+.cw{flex:none;width:112px}
+.cw .p{border-radius:5px 5px 0 0}
+.cw .bar{height:3px;background:#555}.cw .bar i{display:block;height:3px;background:#1e88e5}
+.cw .meta{background:#1b1b1e;border-radius:0 0 5px 5px;display:flex;justify-content:space-between;align-items:center;padding:7px 8px;font-size:13px;color:#E0E0E4}
+.top10{display:flex;gap:2px;padding:0 10px 0 6px;overflow:hidden}
+.t10{flex:none;display:flex;align-items:flex-end;width:170px}
+.t10 .n{font-size:150px;font-weight:900;line-height:.78;color:#000;-webkit-text-stroke:3px #8a8a90;letter-spacing:-12px;margin-right:-14px;position:relative;z-index:0}
+.t10 .p{width:112px;height:168px;z-index:1}
+.badge{position:absolute;left:50%;transform:translateX(-50%);bottom:0;background:#1e88e5;font-size:11px;font-weight:800;padding:3px 7px;border-radius:3px 3px 0 0;white-space:nowrap;letter-spacing:.3px}
+.nav{position:absolute;left:0;right:0;bottom:0;height:78px;background:rgba(10,10,12,.94);backdrop-filter:blur(14px);display:flex;justify-content:space-around;align-items:flex-start;padding-top:10px;z-index:9;border-top:1px solid rgba(255,255,255,.05)}
+.nav>div{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:13px;color:#A8A8AE;font-weight:600;width:90px}
+.nav>div.on{color:#fff}
+.nav svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.av{width:28px;height:28px;border-radius:5px;background:linear-gradient(135deg,#64C4FA,#086EE1);display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;color:#fff}
+.nav .on .av{outline:2px solid #fff;outline-offset:1px}
+/* ficha */
+.back{position:relative;height:232px}
+.back img{width:100%;height:100%;object-fit:cover}
+.back .tl{position:absolute;top:10px;left:12px;right:12px;display:flex;justify-content:space-between}
+.circle{width:36px;height:36px;border-radius:50%;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
+.circle svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:2.2;stroke-linecap:round}
+.back .tr{position:absolute;left:12px;bottom:10px;font-size:13px;font-weight:700;background:rgba(0,0,0,.6);padding:5px 10px;border-radius:4px;display:flex;gap:6px;align-items:center}
+.d{padding:14px 18px 0}
+.d .logo{width:auto;height:72px;max-width:240px;object-fit:contain;object-position:left}
+.kind{font-size:13px;color:#B3B3B8;font-weight:700;letter-spacing:2px;margin-bottom:6px}
+.metaL{display:flex;align-items:center;gap:9px;font-size:15px;color:#D8D8DC;margin:12px 0 14px}
+.age{border:1px solid #c8c8cc;padding:0 5px;border-radius:3px;font-size:13px}
+.imdb{background:#F5C518;color:#000;font-weight:800;font-size:12px;padding:1px 4px;border-radius:3px}
+.big{height:46px;border-radius:6px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:17px;font-weight:700;margin-bottom:10px}
+.prog{display:flex;align-items:center;gap:10px;font-size:14px;color:#D0D0D4;margin:4px 0 14px}
+.prog .b{flex:1;height:3px;background:#555}.prog .b i{display:block;height:3px;width:38%;background:#1e88e5}
+.syn{font-size:15px;line-height:1.45;color:#F0F0F2}
+.cast{font-size:14px;color:#B3B3B8;margin-top:10px;line-height:1.4}
+.acts{display:flex;justify-content:flex-start;gap:34px;margin:20px 0 6px;padding-left:10px}
+.acts div{display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px;color:#C8C8CC}
+.acts svg{width:28px;height:28px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tabs{display:flex;gap:26px;border-top:1px solid #333;margin:14px 0 0}
+.tabs div{font-size:16px;font-weight:700;color:#B3B3B8;padding-top:14px;position:relative}
+.tabs div.on{color:#fff}.tabs div.on:before{content:"";position:absolute;left:0;right:0;top:-1px;height:4px;background:#1e88e5;border-radius:0 0 2px 2px}
+.seas{display:inline-flex;align-items:center;gap:8px;background:#2a2a2e;border-radius:5px;padding:9px 14px;font-size:15px;font-weight:700;margin:18px 0 16px}
+.ep{margin-bottom:18px}
+.ep .h{display:flex;gap:12px;align-items:center}
+.ep .th{width:134px;height:76px;border-radius:5px;overflow:hidden;position:relative;flex:none}
+.ep .th img{width:100%;height:100%;object-fit:cover}
+.ep .th .pl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.ep .th .pl span{width:34px;height:34px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center}
+.ep .t{font-size:16px;font-weight:700;line-height:1.3}
+.ep .m{font-size:14px;color:#B3B3B8;margin-top:3px}
+.ep .s{font-size:14px;color:#C2C6D0;line-height:1.4;margin-top:8px}
+.ep .eb{height:3px;background:#444;margin-top:0}.ep .eb i{display:block;height:3px;background:#1e88e5}
+/* búsqueda */
+.field{margin:8px 14px 0;height:46px;background:#2a2a2e;border-radius:6px;display:flex;align-items:center;gap:10px;padding:0 14px;font-size:16px;color:#A8A8AE}
+.field svg{width:22px;height:22px;fill:none;stroke:#B3B3B8;stroke-width:2.2;stroke-linecap:round}
+.sh{font-size:19px;font-weight:700;padding:22px 14px 12px}
+.li{display:flex;align-items:center;gap:12px;padding:0 14px 0 0;margin-bottom:6px;background:#121214}
+.li img{width:150px;height:78px;object-fit:cover;flex:none}
+.li .n{flex:1;font-size:15px;font-weight:600;line-height:1.3}
+.li .c{width:34px;height:34px;border-radius:50%;border:2px solid #fff;display:flex;align-items:center;justify-content:center;flex:none}
+.chips{display:flex;gap:8px;padding:0 14px;flex-wrap:wrap}
+.chip{border:1px solid #555;border-radius:18px;padding:7px 14px;font-size:14px;font-weight:600;color:#E6E6EA}
+/* perfil */
+.ph{display:flex;justify-content:flex-end;gap:22px;padding:8px 18px}
+.me{display:flex;flex-direction:column;align-items:center;padding:6px 0 18px}
+.me .bigav{width:76px;height:76px;border-radius:8px;background:linear-gradient(135deg,#64C4FA,#086EE1);display:flex;align-items:center;justify-content:center;font-size:36px;font-weight:800}
+.me .nm{font-size:22px;font-weight:800;margin-top:12px;display:flex;align-items:center;gap:6px}
+.me .fam{font-size:14px;color:#B3B3B8;margin-top:4px}
+.opt{display:flex;align-items:center;gap:16px;padding:14px 18px;font-size:16px;font-weight:600}
+.opt .ic{width:40px;height:40px;border-radius:50%;background:#1f1f23;display:flex;align-items:center;justify-content:center;flex:none}
+.opt .ic svg{width:21px;height:21px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.opt .tx{flex:1}.opt .tx small{display:block;font-size:13px;color:#A8A8AE;font-weight:500;margin-top:2px}
+.opt .chev{color:#888;font-size:20px}
+.cap{position:absolute;left:0;right:0;top:-30px;font-size:16px;color:#aaa}
+
+.o1{flex:none;width:230px}
+.o1 .im{height:129px;border-radius:6px 6px 0 0;overflow:hidden;position:relative}
+.o1 .im img{width:100%;height:100%;object-fit:cover}
+.o1 .pl{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.o1 .pl span{width:46px;height:46px;border-radius:50%;border:2px solid #fff;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;font-size:18px}
+.o1 .bar{height:4px;background:#4a4a4e}.o1 .bar i{display:block;height:4px;background:#1e88e5}
+.o1 .tx{padding:9px 2px 0}.o1 .t{font-size:16px;font-weight:700}.o1 .s{font-size:14px;color:#B3B3B8;margin-top:3px}
+</style></head><body>
+
+<!-- ===================== INICIO ===================== -->
+<div class="phone" id="inicio">
+  <div class="glow" style="background:linear-gradient(to bottom,#7a1418 0%,#3c0b0f 42%,#000 92%)"></div>
+  <div class="status"><span>00:47</span><span>🔋 41%</span></div>
+  <div class="top"><h1>Para ti</h1>
+    <svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg></div>
+  <div class="hero"><img src="img/p_tt22084616.jpg"><div class="fade"></div>
+    <div class="inner"><img class="logo" src="img/l_tt22084616.png">
+      <div class="tags">Acción<b>•</b>Aventura<b>•</b>Superhéroes</div>
+      <div class="btns"><div class="btn w">▶&nbsp;Reproducir</div><div class="btn g"><span style="font-size:22px;font-weight:400">+</span> Mi lista</div></div></div></div>
+  <div class="rows">
+    <div class="row"><h2>Continuar viendo</h2><div class="strip"><div class="o1"><div class="im"><img src="img/e_3.jpg"><div class="pl"><span>▶</span></div></div><div class="bar"><i style="width:62%"></i></div><div class="tx"><div class="t">Breaking Bad</div><div class="s">T2:E5 · Quedan 26 min</div></div></div><div class="o1"><div class="im"><img src="img/b_tt3749900.jpg"><div class="pl"><span>▶</span></div></div><div class="bar"><i style="width:30%"></i></div><div class="tx"><div class="t">Gotham</div><div class="s">T1:E3 · Quedan 31 min</div></div></div><div class="o1"><div class="im"><img src="img/b_tt0096697.jpg"><div class="pl"><span>▶</span></div></div><div class="bar"><i style="width:80%"></i></div><div class="tx"><div class="t">Los Simpson</div><div class="s">T6:E3 · Quedan 4 min</div></div></div></div></div>
+    <div class="row"><h2>Top 10 de la semana en Chile</h2><div class="top10">
+      <div class="t10"><div class="n">1</div><div class="p"><img src="img/p_tt12042730.jpg"></div></div>
+      <div class="t10"><div class="n">2</div><div class="p"><img src="img/p_tt1190634.jpg"></div></div>
+      <div class="t10"><div class="n">3</div><div class="p"><img src="img/p_tt7441658.jpg"></div></div>
+    </div></div>
+  </div>
+  <div class="nav">
+    <div class="on"><svg viewBox="0 0 24 24" style="fill:#fff"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Inicio</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Búsqueda</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>En vivo</div>
+    <div><div class="av">D</div>Mi perfil</div>
+  </div>
+</div>
+
+<!-- ===================== INICIO (abajo) ===================== -->
+<div class="phone" id="inicio2">
+  <div class="status"><span>00:47</span><span>🔋 41%</span></div>
+  <div class="rows" style="padding-top:8px">
+    <div class="row"><h2>Elegidos para ti</h2><div class="strip">
+      <div class="p"><img src="img/p_tt3749900.jpg"></div><div class="p"><img src="img/p_tt1190634.jpg"></div><div class="p"><img src="img/p_tt0460681.jpg"></div><div class="p"><img src="img/p_tt0412142.jpg"></div></div></div>
+    <div class="row"><h2>Porque viste Breaking Bad</h2><div class="strip">
+      <div class="p"><img src="img/p_tt2805096.jpg"></div><div class="p"><img src="img/p_tt0203259.jpg"></div><div class="p"><img src="img/p_tt7235466.jpg"></div><div class="p"><img src="img/p_tt15557874.jpg"></div></div></div>
+    <div class="row"><h2>Comedias para reír en familia</h2><div class="strip">
+      <div class="p"><img src="img/p_tt0096657.jpg"></div><div class="p"><img src="img/p_tt0112642.jpg"></div><div class="p"><img src="img/p_tt0386676.jpg"></div><div class="p"><img src="img/p_tt0096697.jpg"></div></div></div>
+    <div class="row"><h2>Telenovelas que enganchan</h2><div class="strip">
+      <div class="p"><img src="img/p_tt0233127.jpg"></div><div class="p"><img src="img/p_tt1441404.jpg"></div><div class="p"><img src="img/p_tt4406178.jpg"></div><div class="p"><img src="img/p_tt6262770.jpg"></div></div></div>
+  </div>
+  <div class="nav">
+    <div class="on"><svg viewBox="0 0 24 24" style="fill:#fff"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Inicio</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Búsqueda</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>En vivo</div>
+    <div><div class="av">D</div>Mi perfil</div>
+  </div>
+</div>
+
+<!-- ===================== FICHA ===================== -->
+<div class="phone" id="ficha">
+  <div class="status" style="position:absolute;left:0;right:0;top:0"><span>00:47</span><span>🔋 41%</span></div>
+  <div class="back" style="margin-top:32px"><img src="img/b_tt0903747.jpg">
+    <div class="tl"><div class="circle"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></div><div class="circle"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></div></div>
+    <div class="tr">▶ Ver tráiler</div></div>
+  <div class="d">
+    <img class="logo" src="img/l_tt0903747.png">
+    <div class="metaL">2008 <span class="age">+18</span> 5 temporadas <span class="imdb">IMDb</span><b>9.5</b></div>
+    <div class="big" style="background:#fff;color:#000">▶&nbsp;Continuar T2:E5</div>
+    <div class="prog"><div class="b"><i></i></div>Quedan 26 min</div>
+    <div class="syn">Un profesor de Química de secundaria con cáncer terminal se asocia a un exestudiante para asegurar el futuro de su familia fabricando y vendiendo metanfetamina.</div>
+    <div class="cast">Elenco: Bryan Cranston, Aaron Paul, Anna Gunn… más<br>Creación: Vince Gilligan</div>
+    <div class="acts">
+      <div><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Mi lista</div>
+      <div><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5"/></svg>Reiniciar</div>
+      <div><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M10 9.5v6l5-3z"/></svg>Tráiler</div>
+    </div>
+    <div class="tabs"><div class="on">Episodios</div><div>Más títulos similares</div></div>
+    <div class="seas">Temporada 1 <span style="font-size:12px">▼</span></div>
+    <div class="ep"><div class="h"><div class="th"><img src="img/e_1.jpg"><div class="pl"><span>▶</span></div></div><div><div class="t">1. Principio del fin</div><div class="m">58 min</div></div></div>
+      <div class="s">Walter White, profesor de química, recibe un diagnóstico de cáncer y decide cambiar su vida.</div></div>
+    <div class="ep"><div class="h"><div class="th"><img src="img/e_2.jpg"><div class="pl"><span>▶</span></div></div><div><div class="t">2. El gato está en la bolsa</div><div class="m">48 min</div></div></div></div>
+  </div>
+</div>
+
+<!-- ===================== BÚSQUEDA ===================== -->
+<div class="phone" id="busqueda">
+  <div class="status"><span>00:47</span><span>🔋 41%</span></div>
+  <div class="field"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><span style="flex:1">Buscar series, películas…</span>
+    <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></div>
+  <div class="sh">Búsquedas recientes</div>
+  <div class="chips"><div class="chip">🕘 breaking bad</div><div class="chip">🕘 los simpson</div><div class="chip">🕘 spider-man</div></div>
+  <div class="sh">Series y películas recomendadas</div>
+  <div class="li"><img src="img/b_tt0096697.jpg"><div class="n">Los Simpson</div><div class="c">▶</div></div>
+  <div class="li"><img src="img/b_tt7441658.jpg"><div class="n">Black Clover</div><div class="c">▶</div></div>
+  <div class="li"><img src="img/b_tt4406178.jpg"><div class="n">La edad dorada</div><div class="c">▶</div></div>
+  <div class="li"><img src="img/b_tt0412142.jpg"><div class="n">Dr. House</div><div class="c">▶</div></div>
+  <div class="li"><img src="img/b_tt12042730.jpg"><div class="n">Proyecto fin del mundo</div><div class="c">▶</div></div>
+  <div class="li"><img src="img/b_tt0386676.jpg"><div class="n">La oficina</div><div class="c">▶</div></div>
+  <div class="nav">
+    <div><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Inicio</div>
+    <div class="on"><svg viewBox="0 0 24 24" style="stroke-width:2.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Búsqueda</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>En vivo</div>
+    <div><div class="av">D</div>Mi perfil</div>
+  </div>
+</div>
+
+<!-- ===================== MI PERFIL ===================== -->
+<div class="phone" id="perfil">
+  <div class="status"><span>00:47</span><span>🔋 41%</span></div>
+  <div class="me"><div class="bigav">D</div><div class="nm">David <span style="font-size:14px">▼</span></div><div class="fam">Familia Monrroy · Cambiar de perfil</div></div>
+  <div class="row"><h2>Mi lista <span>Ver todo ›</span></h2><div class="strip">
+    <div class="p"><img src="img/p_tt0460681.jpg"></div><div class="p"><img src="img/p_tt1190634.jpg"></div><div class="p"><img src="img/p_tt0412142.jpg"></div><div class="p"><img src="img/p_tt2805096.jpg"></div></div></div>
+  <div class="opt"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></svg></div><div class="tx">Familia y perfiles<small>Administrar perfiles, visitas</small></div><span class="chev">›</span></div>
+  <div class="opt"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/></svg></div><div class="tx">Dispositivo<small>Celular o tablet</small></div><span class="chev">›</span></div>
+  <div class="opt"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h7v1M17.5 11v8M16 19h3"/></svg></div><div class="tx">Tamaño de letra<small>Normal</small></div><span class="chev">›</span></div>
+  <div class="opt"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5v5l4-2.5z"/></svg></div><div class="tx">Imagen y reproductor<small>Estirada · Imagen sobre otras apps</small></div><span class="chev">›</span></div>
+  <div class="opt"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></div><div class="tx">Buscar actualizaciones<small>Versión 1.9.458</small></div><span class="chev">›</span></div>
+  <div class="nav">
+    <div><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>Inicio</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Búsqueda</div>
+    <div><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8.5 8.5a5 5 0 0 0 0 7M15.5 8.5a5 5 0 0 1 0 7M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/></svg>En vivo</div>
+    <div class="on"><div class="av">D</div>Mi perfil</div>
+  </div>
+</div>
+</body></html>
