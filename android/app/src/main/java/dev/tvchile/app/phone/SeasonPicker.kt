@@ -32,8 +32,10 @@ object SeasonPicker {
         val dlg = Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val root = FrameLayout(a).apply { setBackgroundColor(0xEB000000.toInt()) }
         val list = LinearLayout(a).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(72), 0, dp(140)) // arriba aire; abajo, lo de la X
+            // 15-12 (el usuario: «debería estar centrado»): las temporadas al medio de la pantalla (arriba y abajo el mismo
+            // espacio, que deja libre la X); si son muchas, se deslizan
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
+            setPadding(0, dp(120), 0, dp(120))
         }
         var chosen: View? = null
         names.forEachIndexed { i, n ->

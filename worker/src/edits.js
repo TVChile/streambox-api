@@ -140,7 +140,6 @@ export async function withEdit(c, d) {
   if (e.name) out.title = e.name;
   if (e.overview) out.overview = e.overview;
   if (e.poster) out.poster = e.poster;
-  // 15-12: con póster o fondo puesto a mano, la portada del celular usa eso (no la carátula sin texto de TMDB)
   // 15-12: la carátula vertical sin texto (keyArt) se deja aunque se haya cambiado el póster o el fondo: es para la
   // portada y la ficha del celular, donde un póster con letras o un fondo ancho recortado se ven mal (lo pidió el usuario)
   if (e.logo) { out.logo = tmdbPng(e.logo); out.logos = []; delete out.logoDark; } // el puesto a mano manda (un SVG de TMDB, como PNG: 07-12)
