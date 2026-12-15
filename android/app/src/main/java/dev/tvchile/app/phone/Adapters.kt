@@ -96,10 +96,20 @@ fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumpte
     // 15-12 (el usuario: «hay carátulas que no cargan siendo que las estoy viendo, hasta que me mueva»): con el tamaño
     // conocido (w, h) Glide la pide al instante; sin él esperaba a que la pantalla se volviera a dibujar para medirla
     val sized = w > 0 && h > 0
+    // 15-12 (el usuario: «hay carátulas que aparecen y desaparecen todo el tiempo, pestañean»): con imagen de respaldo, el
+    // aviso de «falló» va SOLO cuando falló también la de respaldo. Antes llegaba al fallar la principal aunque la de
+    // respaldo cargara bien, y la tarjeta (TvCardsAdapter.bindPoster) volvía a pedir la principal a los 1,5 / 4 / 10 s:
+    // cada vez borraba la carátula que ya se veía y la volvía a poner
+    val first = if (listener != null && alt != null) object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+        override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, isFirst: Boolean) = false
+        override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, isFirst: Boolean) =
+            listener.onResourceReady(r, model, t, ds, isFirst)
+    } else listener
     if (url != null) Glide.with(context).load(url).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().transition(DrawableTransitionOptions.with(NetFade))
         .let { r -> if (sized) r.override(w, h) else r }
-        .let { r -> if (listener != null) r.listener(listener) else r }
-        .let { r -> if (alt != null) r.error(Glide.with(context).load(alt).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().let { e -> if (sized) e.override(w, h) else e }) else r }.into(this)
+        .let { r -> if (first != null) r.listener(first) else r }
+        .let { r -> if (alt != null) r.error(Glide.with(context).load(alt).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().let { e -> if (sized) e.override(w, h) else e }
+            .let { e -> if (listener != null) e.listener(listener) else e }) else r }.into(this)
     else { Glide.with(context).clear(this); setImageDrawable(null) }
 }
 
