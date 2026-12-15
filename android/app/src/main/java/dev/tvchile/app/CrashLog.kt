@@ -24,7 +24,7 @@ object CrashLog {
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(a: Activity, b: Bundle?) = mark("abre", a)
             override fun onActivityResumed(a: Activity) = mark("ve", a)
-            override fun onActivityDestroyed(a: Activity) = mark("cierra", a)
+            override fun onActivityDestroyed(a: Activity) { mark("cierra", a); MemWatch.closed(a) }
             override fun onActivityStarted(a: Activity) {}
             override fun onActivityPaused(a: Activity) {}
             override fun onActivityStopped(a: Activity) {}
@@ -91,7 +91,7 @@ object CrashLog {
             val text = trace?.let { b ->
                 if (x.reason == android.app.ApplicationExitInfo.REASON_ANR) String(b).take(20_000)
                 // Nativo (Android 12+): viene en formato binario; se guardan los textos legibles (librería, función, señal)
-                else Regex("[\\x20-\\x7e]{6,}").findAll(String(b, Charsets.ISO_8859_1)).map { it.value }.distinct().joinToString("\n").take(15_000)
+                else nativeText(Regex("[\\x20-\\x7e]{6,}").findAll(String(b, Charsets.ISO_8859_1)).map { it.value }.distinct().toList())
             }
             val hora = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", java.util.Locale.US).format(java.util.Date(x.timestamp))
             val o = JSONObject()
@@ -105,6 +105,20 @@ object CrashLog {
                 .apply { if (text != null) put("traza", text) }
             send(app, o.toString(), 8000)
         }
+    }
+
+    /**
+     * 15-12 (cierre nativo de la TV box de Entel: el reporte se cortaba a las 15.000 letras y el hilo que se cerró no
+     * alcanzaba a salir): primero va el tramo del hilo que se cerró (el que tiene «abort»), después lo demás.
+     */
+    private val ABORT = Regex("abort|Runtime::Abort|__libc_fatal|LogMessage|AssertNoPendingException|art_sigsegv|SIGSEGV|SIGABRT")
+    internal fun nativeText(lines: List<String>): String {
+        // La señal y el mensaje van arriba (primeras ~8 líneas); el primer «abort» después de ellas es el hilo que se cerró
+        val i = lines.withIndex().drop(8).firstOrNull { ABORT.containsMatchIn(it.value) }?.index
+        if (i == null) return lines.joinToString("\n").take(15_000)
+        val from = (i - 4).coerceAtLeast(8); val to = (i + 70).coerceAtMost(lines.size)
+        val head = lines.take(8) + listOf("== hilo que se cerró ==") + lines.subList(from, to) + listOf("== demás hilos ==")
+        return (head + lines.subList(8, from) + lines.subList(to, lines.size)).joinToString("\n").take(15_000)
     }
 
     /** La última pantalla anotada y las últimas pantallas (para el reporte de memoria, MemWatch) */

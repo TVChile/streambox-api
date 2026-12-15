@@ -39,6 +39,26 @@ object MemWatch {
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
     fun install(ctx: Context) { app = ctx.applicationContext }
+
+    /**
+     * 15-12 (la TV box de Entel se cerró 2 veces el 14-12 con la memoria llena tras horas de uso; el reporte decía 191 de
+     * 256 MB con el canal sin nada guardado y soltar las imágenes no bajaba nada): pantallas cerradas que siguen en
+     * memoria. Cada pantalla que se cierra se anota con una referencia débil; en el reporte, tras limpiar la memoria,
+     * las que siguen vivas son una fuga (con todas sus vistas e imágenes). 0 peticiones.
+     */
+    private class Closed(val name: String, val at: Long, val ref: java.lang.ref.WeakReference<Any>)
+    private val closedRefs = java.util.ArrayList<Closed>()
+    fun closed(a: Any) = synchronized(closedRefs) {
+        closedRefs.removeAll { it.ref.get() == null }
+        closedRefs += Closed(a.javaClass.simpleName, SystemClock.elapsedRealtime(), java.lang.ref.WeakReference(a))
+    }
+    /** «TvActivity×3, DetailActivity×1»: pantallas cerradas hace más de 1 min que siguen en memoria ("" si ninguna). */
+    fun retained(): String = synchronized(closedRefs) {
+        closedRefs.removeAll { it.ref.get() == null }
+        val old = SystemClock.elapsedRealtime() - 60_000L
+        closedRefs.filter { it.at < old }.groupingBy { it.name }.eachCount().entries.sortedByDescending { it.value }
+            .joinToString(", ") { "${it.key}×${it.value}" }
+    }
     fun listen(f: () -> Unit) { listeners += f }
     fun unlisten(f: () -> Unit) { listeners -= f }
 
@@ -86,6 +106,36 @@ object MemWatch {
     /** Lo último que se midió (para el reporte de un cierre). */
     fun last(ctx: Context): String = ctx.getSharedPreferences("crashlog", Context.MODE_PRIVATE).getString("mem", "").orEmpty()
 
+    /**
+     * Cuántos objetos hay de cada tipo que puede crecer (15-12). Usa la cuenta de la máquina de Android (recorre la
+     * memoria una vez: ~0,1–0,5 s en una TV box), solo al armar un reporte (≤ 2–3 por apertura). Si Android no la
+     * deja usar, no va.
+     */
+    private fun counts(): String {
+        val kinds = listOf<Pair<String, Class<*>>>(
+            "pantallas" to android.app.Activity::class.java,
+            "vistas" to android.view.View::class.java,
+            "imagenes" to android.graphics.Bitmap::class.java,
+            "reproductores" to androidx.media3.exoplayer.ExoPlayer::class.java,
+            "fuentesHls" to androidx.media3.exoplayer.hls.HlsMediaSource::class.java,
+            "colas" to androidx.media3.exoplayer.source.SampleQueue::class.java,
+            "bloques64k" to androidx.media3.exoplayer.upstream.Allocation::class.java,
+            "trozosCache" to androidx.media3.datasource.cache.CacheSpan::class.java,
+            "decodificadores" to android.media.MediaCodec::class.java,
+            "json" to org.json.JSONObject::class.java,
+            "hilos" to Thread::class.java,
+        )
+        val vm = Class.forName("dalvik.system.VMDebug")
+        val n = runCatching {
+            vm.getDeclaredMethod("countInstancesOfClasses", arrayOf<Class<*>>()::class.java, Boolean::class.javaPrimitiveType)
+                .invoke(null, kinds.map { it.second }.toTypedArray(), true) as LongArray
+        }.getOrElse { // de a una (otra forma de la misma cuenta, por si Android no deja usar la de varias)
+            val one = vm.getDeclaredMethod("countInstancesOfClass", Class::class.java, Boolean::class.javaPrimitiveType)
+            LongArray(kinds.size) { one.invoke(null, kinds[it].second, true) as Long }
+        }
+        return kinds.indices.joinToString(", ") { "${kinds[it].first} ${n[it]}" }
+    }
+
     /** Suelta lo que se vuelve a armar solo, sin cortar lo que se ve. */
     private fun relief(ctx: Context) {
         runCatching { com.bumptech.glide.Glide.get(ctx).clearMemory() }
@@ -104,6 +154,10 @@ object MemWatch {
             .put("abiertaMin", (SystemClock.elapsedRealtime() - born) / 60_000)
             .put("pantalla", CrashLog.lastScreen())
             .put("pantallas", JSONArray(CrashLog.screensNow().takeLast(6)))
+        // 15-12: cuántas hay en memoria de lo que puede crecer (para saber QUÉ llena la memoria en la TV box)
+        runCatching { counts().takeIf { it.isNotEmpty() }?.let { ev.put("instancias", it) } }
+        // Pantallas cerradas que siguen en memoria (tras la limpieza de relief o la de recién: el gc de arriba)
+        runCatching { if (forced) rt.gc(); retained().takeIf { it.isNotEmpty() }?.let { ev.put("retenidas", it) } }
         runCatching {
             val mc = com.bumptech.glide.Glide.get(ctx)
             val f = mc.javaClass.getDeclaredField("memoryCache").apply { isAccessible = true }.get(mc)
