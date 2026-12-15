@@ -4,11 +4,11 @@ El usuario pidió «transformar la app de celular por completo y que parezca má
 
 | Pantalla | Maqueta | Estado |
 |---|---|---|
-| Inicio | `1-inicio-elegido.jpg` (opción «B»: carátula a pantalla completa) | **Hecho** en código (commit dbcf690c), sin APK |
-| Ficha | `2-ficha-elegida.jpg` (opción «B»: imagen grande con logo al centro, pestañas) | **Hecho** en código, sin APK |
-| «Continuar viendo» | `3-continuar-viendo-elegido.jpg` (opción «1»: imagen del capítulo, nombre debajo) | **Hecho** en código, sin APK |
-| Búsqueda | `4-busqueda-pendiente.jpg` | **FALTA** (el usuario la quiere) |
-| Mi perfil | `5-mi-perfil-pendiente.jpg` | **FALTA** (el usuario la quiere) |
+| Inicio | `1-inicio-elegido.jpg` (opción «B»: carátula a pantalla completa) | **Hecho**, APK 1.9.459 |
+| Ficha | `2-ficha-elegida.jpg` (opción «B»: imagen grande con logo al centro, pestañas) | **Hecho**, APK 1.9.459 |
+| «Continuar viendo» | `3-continuar-viendo-elegido.jpg` (opción «1»: imagen del capítulo, nombre debajo) | **Hecho**, APK 1.9.459 |
+| Búsqueda | `4-busqueda-pendiente.jpg` | **Hecho**, APK 1.9.459 |
+| Mi perfil | `5-mi-perfil-pendiente.jpg` | **Hecho**, APK 1.9.459 |
 
 `maqueta-busqueda-y-perfil.html` es el HTML de la primera maqueta (las imágenes de `img/` no se guardaron; las medidas y colores
 están en su CSS). `6-inicio-filas-referencia.jpg` muestra cómo se ven las filas al bajar.
@@ -17,7 +17,7 @@ Ajustes que el usuario pidió sobre las maquetas (ya aplicados en lo hecho): má
 la ficha, el ícono de tráiler igual al de la TV (`ic_trailer`). Se mantiene el **azul** de la app (no el rojo de Netflix) y la
 letra grande (la usa gente mayor: nada bajo 13 sp, grises no más oscuros que `#A8A8AE`).
 
-## Qué falta hacer
+## Cómo se pidió (ya hecho en la APK 1.9.459; queda como referencia)
 
 1. **Búsqueda** (`phone/PhoneSearchActivity.kt`, `res/layout/activity_phone_search.xml`), como `4-busqueda-pendiente.jpg`:
    - Buscador arriba: rectángulo gris `#2A2A2E` (radio 6 dp, alto 46–48 dp) con lupa a la izquierda, «Buscar series, películas…»
@@ -48,6 +48,14 @@ letra grande (la usa gente mayor: nada bajo 13 sp, grises no más oscuros que `#
    `https://tvchile.pages.dev/apk/version.json` diga la versión nueva. LG: no corresponde (es la interfaz del celular).
 
 ## Qué ya está hecho (para no rehacerlo)
+
+- Búsqueda: `res/layout/activity_phone_search.xml` (`pm_phone_search_field`), `phone/PhoneSearchActivity.kt` (`suggest`, `flow`,
+  `playCard`), `phone/SearchSuggest.kt` (`SuggestAdapter`: recientes, recomendadas con imagen ancha y ▶, categorías al final;
+  `FlowLayout`). Las categorías quedaron al final (el usuario aprobó las capturas así).
+- Mi perfil: `phone/PhoneSettingsActivity.kt` (`header`, `myList`, `rows`, `rowView`; íconos `ic_prof_*`; la versión al final,
+  7 toques = modo prueba) y `phone/PhoneMyListActivity.kt` («Ver todo» de Mi lista). Barra de abajo: imagen del perfil cuadrada
+  (`TvSidebar.showProfile(…, square = true)`, `PhoneNav.paintProfile`); casa estilo Netflix y persona **rellenas solo en la
+  sección abierta**, de línea si no (`ic_nav_home`/`ic_nav_home_on`, `ic_nav_profile`/`ic_nav_profile_on`).
 
 - Inicio: `res/layout/item_hero.xml`, `item_hero_page.xml`, `activity_main.xml` (`homeTop`: «Para ti» + lupa),
   `phone/Adapters.kt` (`HomeAdapter.HeroVH`, `heroH`, `heroTags`, `HeroPagesAdapter`, `brokenHeroes`), `MainActivity.topBar()`.

@@ -108,7 +108,7 @@ class PhoneSettingsActivity : ComponentActivity() {
         val iv = android.widget.ImageView(this)
         if (p != null) dev.tvchile.app.tv.TvSidebar.showProfile(this, iv, p, 76, square = true)
         else {
-            iv.setImageResource(R.drawable.ic_nav_profile); iv.setColorFilter(SECONDARY)
+            iv.setImageResource(R.drawable.ic_nav_profile_on); iv.setColorFilter(SECONDARY)
             iv.background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(0xFF22262C.toInt()) }
             iv.setPadding(dp(16), dp(16), dp(16), dp(16))
         }

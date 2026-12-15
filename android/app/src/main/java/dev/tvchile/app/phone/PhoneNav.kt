@@ -35,6 +35,8 @@ object PhoneNav {
         for ((tab, id) in tabs) {
             val active = tab == current
             if (tab != Tab.SETTINGS) a.findViewById<ImageView>(icons.getValue(id))?.imageTintList = ColorStateList.valueOf(if (active) on else off)
+            // 15-12 (pedido del usuario): la casa va rellena solo en la sección abierta; si no, de línea
+            if (tab == Tab.HOME) a.findViewById<ImageView>(icons.getValue(id))?.setImageResource(if (active) R.drawable.ic_nav_home_on else R.drawable.ic_nav_home)
             a.findViewById<TextView>(texts.getValue(id))?.setTextColor(if (active) 0xFFFFFFFF.toInt() else off)
             a.findViewById<android.view.View>(id)?.setOnClickListener {
                 if (active) { onSame(); return@setOnClickListener }
@@ -54,13 +56,13 @@ object PhoneNav {
 
     /**
      * «Mi perfil»: la imagen del perfil activo (cuadrada redondeada desde el 15-12) (con un anillo blanco si es la sección abierta) o, sin
-     * familia, una persona como los demás iconos.
+     * familia, una persona como los demás iconos (rellena solo si es la sección abierta).
      */
     fun paintProfile(a: Activity, active: Boolean) {
         val iv = a.findViewById<ImageView>(R.id.navSettingsIcon) ?: return
         val p = dev.tvchile.app.tv.Family.active(a)
         if (p == null) {
-            iv.setImageResource(R.drawable.ic_nav_profile); iv.background = null; iv.setPadding(0, 0, 0, 0)
+            iv.setImageResource(if (active) R.drawable.ic_nav_profile_on else R.drawable.ic_nav_profile); iv.background = null; iv.setPadding(0, 0, 0, 0)
             iv.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(a, if (active) R.color.nv_accent2 else R.color.nv_tertiary))
             return
         }

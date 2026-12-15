@@ -1,14 +1,13 @@
 # Traspaso (19-10-2026)
 
 
-## ÚLTIMO (15-12): celular «como Netflix» A MEDIAS — sin APK (seguir aquí)
+## ÚLTIMO (15-12): celular «como Netflix» TERMINADO — APK 1.9.459 (versionCode 499)
 
-El usuario pidió transformar la app del celular para que parezca Netflix y eligió maquetas. **Leer `docs/maquetas-celular/LEEME.md`**
-(maquetas aprobadas, qué está hecho y qué falta paso a paso). Hecho en código (sin APK): Inicio, Ficha y «Continuar viendo».
-**Falta: Búsqueda y Mi perfil** (el usuario los quiere), mostrarle capturas y, cuando apruebe, armar y publicar la **APK 1.9.459
-(versionCode 499)**. Esa APK lleva además lo de CLAUDE.md «15-12, sin APK todavía» (carrusel sin carátulas rotas, botones que
-no parpadean, franja del doble toque de tamaño medio). Ya publicado solo en la API: «Elegidos para ti» y sin títulos repetidos al
-comienzo de las filas (`recomienda.js`, `ALGO_V` 5).
+El usuario pidió transformar la app del celular para que parezca Netflix y eligió maquetas (`docs/maquetas-celular/LEEME.md`).
+Hecho y publicado en la **APK 1.9.459**: Inicio, Ficha, «Continuar viendo», Búsqueda y Mi perfil (detalle en CLAUDE.md, entrada
+«1.9.459»), más lo de «15-12, sin APK todavía» (carrusel sin carátulas rotas, botones que no parpadean, franja del doble toque de
+tamaño medio). Pendiente: que el usuario la pruebe en su celular y diga qué ajustar. Ya publicado solo en la API: «Elegidos para
+ti» y sin títulos repetidos al comienzo de las filas (`recomienda.js`, `ALGO_V` 5).
 Ojo: el repositorio se hizo **público** el 15-12 para poder publicar (GitHub bloqueó Actions por cobro); expone `android/tvchile.jks`
 y `keystore.properties`. Se le recomendó al usuario volver a privado o pasarlo a una organización.
 
