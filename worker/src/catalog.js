@@ -506,9 +506,13 @@ export function spainSame(data, latinName) {
 // Backdrop sin texto/logo incrustado (pedido del usuario, 15-11): la pantalla de carga de la ficha superpone el
 // logo del título, y si el backdrop ya trae el logo dibujado quedan dos logos encimados (se vio con Spider-Man:
 // Brand New Day). TMDB marca cada imagen con su idioma: iso_639_1 = null significa "sin texto" (textless).
+// Sin idioma = sin texto. 15-12: TMDB tiene 25 carátulas «No Language» de Doctor Strange y la API no traía ninguna:
+// TMDB marca «sin idioma» también como «xx» (así lo nombra su web); se aceptan las dos formas y se piden las dos
+const noLang = (x) => x.iso_639_1 == null || x.iso_639_1 === '' || x.iso_639_1 === 'xx';
+
 export function textlessBackdrop(images) {
   const list = images?.backdrops || [];
-  const textless = list.filter((b) => b.file_path && (b.iso_639_1 === null || b.iso_639_1 === ""));
+  const textless = list.filter((b) => b.file_path && noLang(b));
   const best = textless.sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0))[0];
   return best ? `https://image.tmdb.org/t/p/original${best.file_path}` : null;
 }
@@ -518,12 +522,12 @@ export function textlessBackdrop(images) {
 // («key art», como las que usa Netflix en su portada). Sale de la MISMA consulta (images ya trae «null»): 0
 // subpeticiones. Grande (original hasta 2100 de ancho; si es más, w780) para que se vea nítida a pantalla completa
 export function textlessPoster(images) {
-  const best = (images?.posters || []).filter((p) => p.file_path && (p.iso_639_1 === null || p.iso_639_1 === '') && (!p.aspect_ratio || p.aspect_ratio < 0.8))
+  const best = (images?.posters || []).filter((p) => p.file_path && noLang(p) && (!p.aspect_ratio || p.aspect_ratio < 0.8))
     .sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0) || (b.vote_count || 0) - (a.vote_count || 0))[0];
   if (!best) return null;
   return `https://image.tmdb.org/t/p/${best.width && best.width <= 2100 ? 'original' : 'w780'}${best.file_path}`;
 }
-const KA_V = 1; // versión de la carátula sin texto (`keyArt`, 15-12): las fichas armadas antes se rearman una vez al pedirlas
+const KA_V = 2; // versión de la carátula sin texto (`keyArt`, 15-12): las fichas armadas antes se rearman una vez al pedirlas
 export const keyArtOld = (id, d) => Boolean(d && !isVideoapiId(id) && d.ka !== KA_V);
 
 // Candidatos de fondo (1.9.222, pedido del usuario: «que priorice fondos donde lo mejor aparezca a la derecha»):
@@ -533,14 +537,14 @@ export const keyArtOld = (id, d) => Boolean(d && !isVideoapiId(id) && d.ka !== K
 // máximo a los fondos con texto/logos»): si hay fondos SIN texto, solo esos; con texto, solo si no hay ninguno sin texto
 export function backdropChoices(images) {
   const list = (images?.backdrops || []).filter((b) => b.file_path && (b.aspect_ratio || 1.78) > 1.6);
-  const tl = (b) => b.iso_639_1 === null || b.iso_639_1 === '';
+  const tl = (b) => noLang(b);
   const clean = list.filter(tl);
   const use = clean.length ? clean : list;
   use.sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0));
   return use.slice(0, 6).map((b) => b.file_path);
 }
 // ¿Hay fondos sin texto? (entonces `backdrops` son todos sin texto)
-export const hasCleanBackdrop = (images) => (images?.backdrops || []).some((b) => b.file_path && (b.iso_639_1 === null || b.iso_639_1 === '') && (b.aspect_ratio || 1.78) > 1.6);
+export const hasCleanBackdrop = (images) => (images?.backdrops || []).some((b) => b.file_path && noLang(b) && (b.aspect_ratio || 1.78) > 1.6);
 const BD_V = 1; // versión de la elección de fondos (1: sin texto primero, 14-12)
 // El fondo elegido de antes (compartido entre equipos) puede tener texto: el de Cinemeta a veces trae el nombre
 // escrito, y antes los fondos con texto también competían. Si hay fondos sin texto, solo vale uno de esos; si no, el
@@ -587,7 +591,7 @@ async function tmdbSeries(c, tvId, seasons, latinName) {
   const data = await tmdbGet(c, `/tv/${tvId}`, {
     language: c.cfg.tmdbLang,
     include_video_language: 'es',
-    include_image_language: 'es,en,null',
+    include_image_language: 'es,en,null,xx',
     append_to_response: ['videos', 'images', 'content_ratings', 'translations', ...rel, ...list.map((n) => `season/${n}`)].join(','),
   });
   const eps = new Map();
@@ -621,7 +625,7 @@ async function tmdbSeries(c, tvId, seasons, latinName) {
 async function tmdbMovieExtras(c, movieId, latinName) {
   // include_image_language con "null" al final: TMDB incluye los backdrops textless (sin texto) en la respuesta
   // 22-11: + recommendations y similar (sugerencias de verdad, related.js) en la MISMA consulta; con el idioma latino
-  const data = await tmdbGet(c, `/movie/${movieId}`, { language: c.cfg.tmdbLang, include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates,recommendations,similar,translations' });
+  const data = await tmdbGet(c, `/movie/${movieId}`, { language: c.cfg.tmdbLang, include_video_language: 'es', include_image_language: 'es,en,null,xx', append_to_response: 'videos,images,release_dates,recommendations,similar,translations' });
   const esOk = spainSame(data, latinName);
   if (data) delete data.translations; // no se guarda con lo demás (related.js usa raw)
   return { poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), keyArt: textlessPoster(data?.images), backdrops: backdropChoices(data?.images), bdClean: hasCleanBackdrop(data?.images), facts: movieFacts(data), raw: data };

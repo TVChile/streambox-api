@@ -92,7 +92,7 @@ async function tmdbChoices(c, type, id) {
   }
   if (!tmdb) return empty;
   // Las novelas de videoapi.la (turcas, indias…) suelen tener sus imágenes solo en su idioma: ahí, todas
-  const img = await tmdbGet(c, `/${kind}/${tmdb}/images`, va ? {} : { include_image_language: 'es,en,null' });
+  const img = await tmdbGet(c, `/${kind}/${tmdb}/images`, va ? {} : { include_image_language: 'es,en,null,xx' });
   const rank = (l) => (l === 'es' ? 0 : l === 'en' ? 1 : 2);
   const pick = (list, n) => (list || []).filter((x) => x.file_path)
     .sort((a, b) => rank(a.iso_639_1) - rank(b.iso_639_1) || (b.vote_average || 0) - (a.vote_average || 0)).slice(0, n);
@@ -141,7 +141,7 @@ export async function withEdit(c, d) {
   if (e.overview) out.overview = e.overview;
   if (e.poster) out.poster = e.poster;
   // 15-12: con póster o fondo puesto a mano, la portada del celular usa eso (no la carátula sin texto de TMDB)
-  if (e.poster || e.background) delete out.keyArt;
+  if (e.poster) delete out.keyArt; // 15-12: un fondo cambiado a mano es ancho (para la TV): la carátula vertical sigue sirviendo en el celular
   if (e.logo) { out.logo = tmdbPng(e.logo); out.logos = []; delete out.logoDark; } // el puesto a mano manda (un SVG de TMDB, como PNG: 07-12)
   // El fondo elegido a mano manda sobre todo: backPick (la app lo usa y no elige otro) y sin otros candidatos
   if (e.background) { out.backdrop = e.background; out.backPick = e.background; out.backdrops = []; }
