@@ -17,7 +17,8 @@ import java.net.URL
 //     (CineCalidad.captureVideo, la misma de Filemoon).
 // Un archivo borrado → NotFound (la API lo olvida). Nada se le pide a nadie fuera de tocar Reproducir.
 object EmbedHosts {
-    class Video(val url: String, val headers: Map<String, String>, val ua: String)
+    /** `alts`: todas las listas que trae la página (StreamWish: hls4, hls2, hls3), para probarlas a la vez */
+    class Video(val url: String, val headers: Map<String, String>, val ua: String, val alts: List<String> = emptyList())
 
     // Espejos de StreamWish que entregan la página con el video (15-12: hglink.to y strwish muestran una página de
     // carga que arma todo con código; streamwish.to da 403 y awish 503). Se cambia en las pruebas
@@ -28,21 +29,34 @@ object EmbedHosts {
     private val GONE = Regex("""file (?:was )?(?:not found|deleted)|no longer available|expired or has been deleted|video (?:is )?not found""", RegexOption.IGNORE_CASE)
 
     // ---------- StreamWish ----------
-    /** La lista de video de un código de StreamWish (de una página ya bajada). null si la página no la trae. */
-    internal fun streamwishIn(html: String, origin: String): String? {
+    /**
+     * Todas las listas de video de un código de StreamWish (de una página ya bajada), en orden: hls4 (en el propio espejo),
+     * hls2 y hls3 (otro servidor; su lista se llama «master.txt»). Vacía si la página no trae ninguna.
+     * 15-12 (Watchmen, el usuario con foto: «embed69 no funcionó: streamwish: el video no respondió»): antes se usaba
+     * solo la primera (hls2) y su servidor tardó más de 5 s en contestar; ahora se prueban todas a la vez.
+     */
+    internal fun streamwishLinks(html: String, origin: String): List<String> {
         val text = Dropload.unpack(html).ifEmpty { html }
+        val out = ArrayList<String>()
+        fun add(raw: String) {
+            val u = raw.replace("\\/", "/")
+            val abs = when { u.startsWith("http") -> u; u.startsWith("/") -> origin + u; else -> return }
+            if (abs !in out) out.add(abs)
+        }
         LINKS.find(text)?.groupValues?.get(1)?.let { raw ->
-            val o = runCatching { org.json.JSONObject(raw) }.getOrNull()
-            if (o != null) {
-                for (k in listOf("hls2", "hls4", "hls3")) {
-                    val u = o.optString(k).replace("\\/", "/")
-                    if (u.startsWith("http") && u.contains(".m3u8")) return u
-                    if (u.startsWith("/") && u.contains(".m3u8")) return origin + u
+            runCatching { org.json.JSONObject(raw) }.getOrNull()?.let { o ->
+                for (k in listOf("hls4", "hls2", "hls3")) {
+                    val u = o.optString(k)
+                    if (u.contains(".m3u8") || u.contains("/master.txt")) add(u)
                 }
             }
         }
-        return ANY_M3U8.find(text)?.value ?: FILE.find(text)?.groupValues?.get(1)?.let { if (it.startsWith("/")) origin + it else it }
+        if (out.isEmpty()) (ANY_M3U8.find(text)?.value ?: FILE.find(text)?.groupValues?.get(1))?.let { add(it) }
+        return out
     }
+
+    /** La primera lista de video de un código de StreamWish (de una página ya bajada). null si la página no la trae. */
+    internal fun streamwishIn(html: String, origin: String): String? = streamwishLinks(html, origin).firstOrNull()
 
     fun streamwish(code: String, ua: String): Video? {
         var gone = 0
@@ -53,14 +67,70 @@ object EmbedHosts {
                 val (status, html) = get(page, ua, mapOf("Referer" to page))
                 if (status == 404 || (status == 200 && GONE.containsMatchIn(html))) { gone++; continue }
                 if (status != 200) continue
-                val url = streamwishIn(html, origin) ?: continue
-                return Video(url, mapOf("Referer" to "$origin/", "Origin" to origin), ua)
+                val urls = streamwishLinks(html, origin).ifEmpty { null } ?: continue
+                return Video(urls[0], mapOf("Referer" to "$origin/", "Origin" to origin), ua, urls)
             } catch (e: Exception) { lastErr = e }
         }
         if (gone > 0) throw Gnula.NotFound("StreamWish: ya no está")
         if (lastErr != null) throw IOException("StreamWish: ${lastErr.message}")
         return null
     }
+
+    /**
+     * De varias listas de video del mismo título, la primera que de verdad entrega una lista (#EXTM3U), pidiéndolas A LA VEZ
+     * (15-12, Watchmen: el servidor de la 1.ª tardó más de 5 s en contestar y se daba por muerto aunque hubiera otras).
+     * Cada una tiene 8 s para conectar y 14 s para contestar (sus servidores arman la lista en el momento: a veces tardan);
+     * la que gana queda en [MasterMemo] (el reproductor no la vuelve a pedir) y las demás se cortan.
+     * Devuelve la dirección (o null) y, si ninguna sirvió, por qué falló cada una («premilkyway.com: no contestó en 14 s»).
+     */
+    fun firstWorking(urls: List<String>, headers: Map<String, String>, ua: String, waitMs: Long = 16_000L): Pair<String?, String> {
+        if (urls.isEmpty()) return null to "sin listas"
+        val done = java.util.concurrent.LinkedBlockingQueue<Pair<String?, String>>()
+        val conns = java.util.concurrent.ConcurrentHashMap<String, HttpURLConnection>()
+        for (u in urls) Thread {
+            val name = shortHost(u)
+            val r: Pair<String?, String> = try {
+                val c = URL(u).openConnection() as HttpURLConnection
+                conns[u] = c
+                c.connectTimeout = 8000; c.readTimeout = 14_000
+                c.setRequestProperty("User-Agent", ua)
+                headers.forEach { (k, v) -> c.setRequestProperty(k, v) }
+                val code = c.responseCode
+                if (code !in 200..299) null to "$name: HTTP $code"
+                else {
+                    val text = c.inputStream.use { inp ->
+                        val bo = java.io.ByteArrayOutputStream(); val buf = ByteArray(16_384)
+                        while (bo.size() < 2_000_000) { val n = inp.read(buf); if (n < 0) break; bo.write(buf, 0, n) }
+                        bo.toString("UTF-8")
+                    }
+                    if (!text.trimStart().startsWith("#EXTM3U")) null to "$name: no entregó una lista"
+                    else {
+                        val fin = c.url.toString().takeIf { it.startsWith("https") || !u.startsWith("https") } ?: u
+                        MasterMemo.put(fin, text.trimStart())
+                        fin to "$name: bien"
+                    }
+                }
+            } catch (x: java.net.SocketTimeoutException) { null to "$name: no contestó a tiempo"
+            } catch (x: java.net.UnknownHostException) { null to "$name: el servidor no existe"
+            } catch (x: java.net.ConnectException) { null to "$name: rechazó la conexión"
+            } catch (x: Exception) { null to "$name: ${(x.message ?: x.javaClass.simpleName).take(60)}"
+            } finally { conns.remove(u) }
+            done.add(r)
+        }.apply { isDaemon = true; start() }
+        val why = ArrayList<String>()
+        val end = System.nanoTime() + waitMs * 1_000_000
+        repeat(urls.size) {
+            val left = (end - System.nanoTime()) / 1_000_000
+            val r = if (left > 0) done.poll(left, java.util.concurrent.TimeUnit.MILLISECONDS) else null
+            if (r == null) { why.add("no contestaron a tiempo"); conns.values.forEach { runCatching { it.disconnect() } }; return null to why.joinToString("; ") }
+            if (r.first != null) { conns.values.forEach { runCatching { it.disconnect() } }; return r }
+            why.add(r.second)
+        }
+        return null to why.joinToString("; ")
+    }
+
+    private fun shortHost(u: String): String =
+        runCatching { URL(u).host.split('.').takeLast(2).joinToString(".") }.getOrNull() ?: "servidor"
 
     // ---------- Voe ----------
     private val VOE_REDIRECT = Regex("""window\.location\.href\s*=\s*['"]([^'"]+)['"]""")

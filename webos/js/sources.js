@@ -195,21 +195,35 @@ var Src = (function () {
   // reverso); si su control anti-robots no deja, no hay (la LG no tiene ventana escondida). Vidhide: solo Android
   var SW_MIRRORS = ['https://hanerix.com', 'https://embedwish.com', 'https://hglink.to', 'https://streamwish.to'];
   var GONE_RE = /file (?:was )?(?:not found|deleted)|no longer available|expired or has been deleted|video (?:is )?not found/i;
-  function swIn(html, origin) {
-    var text = unpackPacker(html) || html, m = /var\s+links\s*=\s*(\{[^}]*\})/.exec(text);
+  // 15-12 (Watchmen): todas las listas de la página (hls4, hls2 y hls3 «master.txt»), para probarlas a la vez
+  function swLinks(html, origin) {
+    var text = unpackPacker(html) || html, m = /var\s+links\s*=\s*(\{[^}]*\})/.exec(text), out = [];
+    function add(u) {
+      u = String(u || '').replace(/\\\//g, '/');
+      var a = /^https?:/.test(u) ? u : u.charAt(0) === '/' ? origin + u : null;
+      if (a && out.indexOf(a) < 0) out.push(a);
+    }
     if (m) {
       var o = null; try { o = JSON.parse(m[1]); } catch (e) {}
-      if (o) {
-        var keys = ['hls2', 'hls4', 'hls3'];
-        for (var i = 0; i < keys.length; i++) {
-          var u = String(o[keys[i]] || '');
-          if (/\.m3u8/.test(u) && /^https?:/.test(u)) return u;
-          if (/\.m3u8/.test(u) && u.charAt(0) === '/') return origin + u;
-        }
-      }
+      if (o) ['hls4', 'hls2', 'hls3'].forEach(function (k) { var u = String(o[k] || ''); if (/\.m3u8|\/master\.txt/.test(u)) add(u); });
     }
-    var a = /https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/.exec(text);
-    return a ? a[0] : null;
+    if (!out.length) { var a = /https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/.exec(text); if (a) add(a[0]); }
+    return out;
+  }
+  // La primera lista que de verdad contesta (#EXTM3U), pedidas A LA VEZ y con paciencia (su servidor la arma en el
+  // momento: en Watchmen la 1.ª tardó más de 5 s)
+  function swPick(urls, headers) {
+    return new Promise(function (resolve, reject) {
+      var left = urls.length, won = false, why = [];
+      urls.forEach(function (u) {
+        get(u, headers, 15000).then(function (r) {
+          if (won) return;
+          if (r.status >= 200 && r.status < 300 && /^\s*#EXTM3U/.test(r.text || '')) { won = true; resolve(u); return; }
+          why.push(u.split('/')[2] + ': ' + (r.status >= 200 && r.status < 300 ? 'no es una lista' : 'HTTP ' + r.status));
+        }, function (e) { why.push(u.split('/')[2] + ': ' + ((e && e.message) || 'no contestó')); })
+          .then(function () { if (!won && --left === 0) reject(new Error('StreamWish: el video no respondió (' + why.join('; ') + ')')); });
+      });
+    });
   }
   function streamwish(code) {
     var i = 0, gone = 0;
@@ -218,9 +232,10 @@ var Src = (function () {
       var origin = SW_MIRRORS[i++], page = origin + '/e/' + code;
       return get(page, { 'User-Agent': CHROME, Referer: page }, 9000).then(function (r) {
         if (r.status === 404 || (r.status === 200 && GONE_RE.test(r.text))) { gone++; return next(); }
-        var u = r.status === 200 ? swIn(r.text, origin) : null;
-        if (!u) return next();
-        return { url: u, headers: { Referer: origin + '/', Origin: origin, 'User-Agent': CHROME } };
+        var urls = r.status === 200 ? swLinks(r.text, origin) : [];
+        if (!urls.length) return next();
+        var h = { Referer: origin + '/', Origin: origin, 'User-Agent': CHROME };
+        return swPick(urls, h).then(function (u) { return { url: u, headers: h, contentType: 'application/vnd.apple.mpegurl' }; });
       }, function () { return next(); });
     }
     return next();

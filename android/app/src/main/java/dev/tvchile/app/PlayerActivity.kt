@@ -113,7 +113,8 @@ class PlayerActivity : ComponentActivity() {
         private const val CC_GRACE_MS = 14_000L // CineCalidad con la película confirmada: ventaja para sacar su video
         private const val CC_SEARCH_GRACE_MS = 6_000L // CineCalidad buscando en el sitio: confirma o descarta rápido
         private const val RACE_TIMEOUT_MS = 8_000L
-        // 13-12: GnulaHD prueba sus servidores uno por uno y, al final, la ventana de Filemoon (~6 s)
+        // 13-12: GnulaHD prueba sus servidores uno por uno y, al final, la ventana de Filemoon (~6 s). 15-12: también
+        // StreamWish (su servidor arma la lista en el momento y a veces tarda más de 8 s)
         private const val GNULA_TIMEOUT_MS = 20_000L
         // «Failed to connect to s27.makhi21.xyz/1.2.3.4 (port 443)…» → s27.makhi21.xyz
         private val FAILED_HOST = Regex("""(?:connect to|resolve host) "?([A-Za-z0-9.-]+\.[A-Za-z]{2,})""")
@@ -960,7 +961,10 @@ class PlayerActivity : ComponentActivity() {
                 // 15-12 (embed69): StreamWish por HTTP; Voe por HTTP o la ventana escondida; Vidhide con la ventana
                 "streamwish" -> {
                     val v = EmbedHosts.streamwish(code, UA) ?: run { playErrors.add("streamwish: la página no trae el video"); return null }
-                    val ok = probe(v.url, v.headers, v.ua) ?: run { playErrors.add("streamwish: el video no respondió"); return null }
+                    // 15-12 (Watchmen): todas sus listas a la vez y con más paciencia (antes solo hls2 con 5 s); el porqué
+                    // de cada una va al aviso y al registro
+                    val (ok, why) = EmbedHosts.firstWorking(v.alts.ifEmpty { listOf(v.url) }, v.headers, v.ua)
+                    if (ok == null) { playErrors.add("streamwish: el video no respondió ($why)"); return null }
                     Link(ok, true, v.headers, v.ua)
                 }
                 "voe", "vidhide" -> {
@@ -1206,7 +1210,7 @@ class PlayerActivity : ComponentActivity() {
         // 1.9.289: si hay torrents entre las opciones, el motor se enciende YA (DHT armándose) aunque parta a los 2,5 s
         if (Torrent.supported && list.any(isTorrent)) Torrent.warm(this)
         // CineCalidad (02-12): buscar + abrir el reproductor de Filemoon escondido tarda ~6–10 s; hasta 30 s
-        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else if (e.optJSONObject("cinecalidad") != null) 30_000L else if (e.optJSONObject("gnula") != null) GNULA_TIMEOUT_MS else RACE_TIMEOUT_MS }
+        val timeout = { e: JSONObject -> if (isTorrent(e)) Long.MAX_VALUE else if (isNuve(e)) 15_000L else if (e.optJSONObject("cinecalidad") != null) 30_000L else if (e.optJSONObject("gnula") != null || e.optJSONObject("hoster")?.optString("host") == "streamwish") GNULA_TIMEOUT_MS else RACE_TIMEOUT_MS }
         val t0 = SystemClock.elapsedRealtime()
         // ¿Ya está lista alguna? (entonces Nuve+ y los torrents no hacen falta todavía)
         // 11-12: un enlace de un servidor que hace poco no arrancó (SlowHosts) no cuenta como «lista»

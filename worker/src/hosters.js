@@ -29,7 +29,10 @@ export const HOSTS = {
   // 15-12 (embed69): StreamWish (la app lo saca por HTTP: StreamWish.kt), Vidhide y Voe (la app, con la ventana
   // escondida). Sus enlaces van atados a quien los saca: siempre desde la casa (app 1.9.476+)
   streamwish: { name: 'StreamWish guardado', origin: 'embed69', quality: 1080, languages: ['es'] },
-  vidhide: { name: 'Vidhide guardado', origin: 'embed69', quality: 1080, languages: ['es'] },
+  // 15-12 (Watchmen): Vidhide pasó a vidhigh-play.com, que NO entrega el video a navegadores automáticos («Playback needs
+  // your browser»; la ventana escondida de la app lo es). No se salta: el código se sigue guardando (REGLA 6) pero no se
+  // ofrece al reproducir (off)
+  vidhide: { name: 'Vidhide guardado', origin: 'embed69', quality: 1080, languages: ['es'], off: true },
   voe: { name: 'Voe guardado', origin: 'embed69', quality: 1080, languages: ['es'] },
 };
 const CODE = /^[A-Za-z0-9_-]{4,64}$/;
@@ -69,7 +72,7 @@ export async function reportEmbeds(c, type, id, { found = [], dead = [] }) {
 /** Una opción del play para un código de servidor (también la usa LaMovie: sus servidores en línea son Vimeos). */
 export function hosterItem(h, code, priority, name) {
   const hh = HOSTS[h];
-  if (!hh || !CODE.test(code || '')) return null;
+  if (!hh || hh.off || !CODE.test(code || '')) return null;
   const pool = { id: `hoster.${h}`, name: name || hh.name, available: true };
   return {
     stream: { url: `hoster:${h}/${code}`, name: `${name || hh.name} (en el dispositivo)` },
