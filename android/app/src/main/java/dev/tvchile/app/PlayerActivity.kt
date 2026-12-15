@@ -4283,8 +4283,12 @@ class PlayerActivity : ComponentActivity() {
             skipIntro?.suspended = true // 15-12: «Omitir intro» no va en la ventanita
             hidePauseScreen(); ui.removeCallbacks(showPauseScreen)
             sideBox?.visibility = View.GONE; seekHint.visibility = View.GONE
+            // 15-12 (el usuario: «en PiP no debe aparecer el logo de cargando»): el logo que se llena y la ruedita quedan
+            // invisibles en la ventanita (se siguen prendiendo y apagando como siempre; al volver se ven de nuevo)
+            for (id in intArrayOf(R.id.buffering, R.id.loading)) findViewById<View>(id)?.alpha = 0f
             updatePip()
         } else if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            for (id in intArrayOf(R.id.buffering, R.id.loading)) findViewById<View>(id)?.alpha = 1f
             // vuelve a pantalla completa: «Omitir intro» otra vez (salvo con el panel de episodios abierto)
             skipIntro?.suspended = findViewById<View>(R.id.epsPanel).visibility == View.VISIBLE
             player?.let { if (!it.playWhenReady) armPauseScreen() }
