@@ -207,7 +207,7 @@ open class FamilyActivity : FragmentActivity() {
         val col = column(Gravity.CENTER_HORIZONTAL).apply { setPadding(d(if (tv) 48 else 20), d(if (tv) 44 else 56), d(if (tv) 48 else 20), d(32)) }
         if (tv && title != null) col.addView(text(title, sp(40f, 24f), bold = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = d(28) })
         for (c in children) col.addView(c, LinearLayout.LayoutParams(if (width < 0) -1 else d(width), -2).apply { bottomMargin = d(12) })
-        val scroll = ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2).apply { gravity = Gravity.CENTER }) }
+        val scroll = ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2)) }
         if (tv) return scroll
         // 15-12 (el usuario: «parece que no tiene un botón de volver atrás»): en el celular, una barra fija arriba con la
         // flecha de volver a la izquierda y el título al centro (sin flecha al abrir la app pidiendo el PIN o el perfil:
@@ -325,7 +325,7 @@ open class FamilyActivity : FragmentActivity() {
         }
         if (Family.profiles(this).isEmpty()) col.addView(text("Este equipo no está en una familia.", sp(20f, 16f), SECONDARY), LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(40) })
         if (!tv) col.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL // celular: el título arriba y los perfiles al medio
-        set(screen, ScrollView(this).apply { isFillViewport = true; tag = WITH_BAR; addView(col, FrameLayout.LayoutParams(-1, if (tv) -2 else -1, Gravity.CENTER)) })
+        set(screen, ScrollView(this).apply { isFillViewport = true; tag = WITH_BAR; addView(col, FrameLayout.LayoutParams(-1, if (tv) -2 else -1)) })
     }
 
     private fun profileTile(p: Family.Profile, size: Int, manage: Boolean, onTap: () -> Unit): LinearLayout {
@@ -425,7 +425,7 @@ open class FamilyActivity : FragmentActivity() {
         })
         if (verify == null) links.addView(link("Cambiar de perfil") { go { showWho(false) } })
         col.addView(links, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(if (tv) 40 else 28) })
-        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) }, input)
+        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2)) }, input)
     }
 
     /**
@@ -667,7 +667,7 @@ open class FamilyActivity : FragmentActivity() {
                 .button("Cancelar").button("Borrar") { withPin(p, st) { cur -> run { Family.call(this, "profileDelete", JSONObject().put("id", p.id).put("cur", cur)); back.clear(); showWho(false) } } }.show()
         })
         col.addView(btns, LinearLayout.LayoutParams(if (tv) -2 else -1, -2).apply { topMargin = d(36) })
-        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) })
+        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2)) })
     }
 
     private fun onBackPressedCompat() { @Suppress("DEPRECATION") onBackPressed() }
@@ -729,7 +729,7 @@ open class FamilyActivity : FragmentActivity() {
             col.addView(link(if (Family.keypad(this)) "Ocultar números" else "Números en pantalla", primary = true) { Family.setKeypad(this, !Family.keypad(this)); screen() },
                 LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(36) })
         }
-        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) }, input)
+        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2)) }, input)
     }
 
     // Imágenes para elegir (las sube el administrador, por grupos)
@@ -883,7 +883,7 @@ open class FamilyActivity : FragmentActivity() {
             info.addView(button("Listo", primary = true) { onBackPressedCompat() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(22) })
         }
         box.addView(info, LinearLayout.LayoutParams(if (tv) 0 else -1, -2, if (tv) 1f else 0f))
-        set(screen, ScrollView(this).apply { isFillViewport = true; addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) })
+        set(screen, ScrollView(this).apply { isFillViewport = true; addView(box, FrameLayout.LayoutParams(-1, -2)) })
         waitJob = lifecycleScope.launch {
             try {
                 val o = Family.call(this@FamilyActivity, "pairStart", JSONObject().apply { if (visit) put("kind", "visit") })
@@ -939,7 +939,7 @@ open class FamilyActivity : FragmentActivity() {
             col.addView(link(if (Family.keypad(this)) "Ocultar números" else "Números en pantalla", primary = true) { Family.setKeypad(this, !Family.keypad(this)); screen() },
                 LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(36) })
         }
-        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) }, input)
+        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2)) }, input)
     }
 
     private fun joinWith(codeOrQr: String) = run {
