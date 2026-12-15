@@ -7,8 +7,15 @@
         android:paddingBottom="28dp" android:overScrollMode="never"/>
     <ProgressBar android:id="@+id/loading" android:layout_width="46dp" android:layout_height="46dp"
         android:layout_gravity="center" android:indeterminateTint="#FFFFFF"/>
-    <!-- 15-12: al bajar, una franja negra arriba (detrás de la hora y Volver) que aparece de a poco -->
-    <View android:id="@+id/topFade" android:layout_width="match_parent" android:layout_height="68dp" android:background="#F2000000" android:alpha="0"/>
+    <!-- 15-12: al bajar, una franja negra arriba (detrás de la hora y Volver) que aparece de a poco.
+         16-12 (el usuario: «siento que esto es mejorable»: lo de abajo se transparentaba a medias): negra entera, como
+         Netflix, con el nombre del título al lado de Volver -->
+    <FrameLayout android:id="@+id/topFade" android:layout_width="match_parent" android:layout_height="68dp" android:background="#FF000000" android:alpha="0">
+        <TextView android:id="@+id/topTitle" android:layout_width="match_parent" android:layout_height="44dp"
+            android:layout_gravity="bottom" android:layout_marginStart="68dp" android:layout_marginEnd="16dp" android:layout_marginBottom="12dp"
+            android:gravity="center_vertical" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold"
+            android:maxLines="1" android:ellipsize="end"/>
+    </FrameLayout>
     <ImageButton android:id="@+id/back" android:layout_width="44dp" android:layout_height="44dp"
         android:layout_margin="12dp" android:background="@drawable/pm_round_dark" android:padding="10dp"
         android:src="@drawable/ic_back" android:scaleType="fitCenter" android:contentDescription="Volver"/>

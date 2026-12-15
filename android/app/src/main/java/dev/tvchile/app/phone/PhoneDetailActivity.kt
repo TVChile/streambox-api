@@ -66,7 +66,7 @@ class PhoneDetailActivity : ComponentActivity() {
         androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.back)) { v, ins ->
             val top = ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars()).top
             (v.layoutParams as ViewGroup.MarginLayoutParams).topMargin = top + dp(8)
-            findViewById<View>(R.id.topFade).apply { layoutParams = layoutParams.apply { height = top + dp(60) } }
+            findViewById<View>(R.id.topFade).apply { layoutParams = layoutParams.apply { height = top + dp(64) } }
             v.requestLayout(); ins
         }
         val fade = findViewById<View>(R.id.topFade)
@@ -187,7 +187,7 @@ class PhoneDetailActivity : ComponentActivity() {
         findViewById<View>(R.id.loading).visibility = View.GONE
         showBackdrop()
         val title = header.findViewById<TextView>(R.id.title); val logo = header.findViewById<ImageView>(R.id.logo)
-        title.text = detail.title
+        title.text = detail.title; findViewById<TextView>(R.id.topTitle).text = detail.title
         // El logo del título reemplaza al nombre escrito cuando está listo. 15-12: si el de la ficha no está o falla, el
         // de Cinemeta (antes quedaba el nombre escrito, como en Final Space); si ninguno carga, el nombre
         CatalogUi.titleArt(logo, title, listOfNotNull(detail.logo, CatalogUi.logoOf(detail.id)), reserve = true, dark = detail.logoDark) { !isFinishing && !isDestroyed }
@@ -383,7 +383,14 @@ class PhoneDetailActivity : ComponentActivity() {
 
     private fun pick(s: Api.Season) {
         season = s
-        header.findViewById<TextView>(R.id.seasonBtn).apply { text = seasonName(s); chevronDown(detail.seasons.size > 1) }
+        header.findViewById<TextView>(R.id.seasonBtn).apply {
+            text = seasonName(s); val many = detail.seasons.size > 1; chevronDown(many)
+            // 16-12: con una sola temporada no es un botón (no hay nada que elegir): solo el nombre, sin el recuadro gris
+            setBackgroundResource(if (many) R.drawable.pm_season_btn else 0)
+            setPadding(if (many) dp(16) else 0, 0, if (many) dp(16) else 0, 0)
+            textSize = if (many) 16f else 18f
+            isClickable = many; isFocusable = many
+        }
     }
 
     // La lista: posición 0 = la cabecera; después, lo de la pestaña marcada (los episodios de la temporada elegida, las
@@ -452,6 +459,7 @@ class PhoneDetailActivity : ComponentActivity() {
 
         private fun bindEp(h: Ep, e: Api.Episode) {
             h.title.text = "${e.episode}. ${e.title}"
+            // 16-12: la sinopsis del capítulo entera (como Netflix), no cortada con «…» a las 3 líneas
             h.overview.text = e.overview ?: ""; h.overview.visibility = if (e.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
             h.thumb.loadFade(e.thumbnail, epFallback) // 29-11: sin foto del capítulo, el fondo de la serie
             // El episodio en que se quedó: barra de avance y cuánto falta
