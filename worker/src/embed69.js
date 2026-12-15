@@ -15,7 +15,7 @@
 // catálogo (no hay listado): confirma los que ya existen.
 // REGLA 6: los códigos quedan guardados en el título (reportEmbeds): si embed69 cae, siguen como «StreamWish guardado»…
 // Consumo: por título o capítulo, la 1.ª vez 1 subpetición (guardada para siempre si lo tiene, 2 días si no); por play
-// 0 subpeticiones; la verificación, 1 más a StreamWish. Se apaga con «embed69» en FUENTES_APAGADAS.
+// 0 subpeticiones; la verificación, 1–2 más a StreamWish. Se apaga con «embed69» en FUENTES_APAGADAS.
 import { tmdbParts } from './epmap.js';
 import { hosterItem, reportEmbeds } from './hosters.js';
 
@@ -116,17 +116,23 @@ export async function embed69Candidates(c, type, id, { priority, hs }) {
   }
 }
 
-// La página de StreamWish (espejo que responde a programas) trae la lista del video: 1 sí, 0 borrado, null no se supo
+// La página de StreamWish (espejos que responden a programas) trae la lista del video: 1 sí, 0 borrado, null no se supo.
+// 15-12: hanerix.com a veces tarda más de 7 s con Cloudflare: si no responde, embedwish.com (máx. 2 subpeticiones)
 async function streamwishHas(code) {
-  const r = await fetch(`https://hanerix.com/e/${code}`, {
-    headers: { 'User-Agent': UA, Referer: `https://hanerix.com/e/${code}` },
-    signal: AbortSignal.timeout(7000),
-  });
-  if (r.status === 404) return 0;
-  if (!r.ok) return null;
-  const html = await r.text();
-  if (/file (?:was )?(?:not found|deleted)|no longer available|expired or has been deleted/i.test(html)) return 0;
-  return /eval\(function\(p,a,c,k,e/.test(html) || /\.m3u8/.test(html) ? 1 : null;
+  for (const origin of ['https://hanerix.com', 'https://embedwish.com']) {
+    try {
+      const r = await fetch(`${origin}/e/${code}`, {
+        headers: { 'User-Agent': UA, Referer: `${origin}/e/${code}` },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (r.status === 404) return 0;
+      if (!r.ok) continue;
+      const html = await r.text();
+      if (/file (?:was )?(?:not found|deleted)|no longer available|expired or has been deleted/i.test(html)) return 0;
+      if (/eval\(function\(p,a,c,k,e/.test(html) || /\.m3u8/.test(html)) return 1;
+    } catch { /* el siguiente espejo */ }
+  }
+  return null;
 }
 
 // ---------- Verificación (verify.js): 1 tiene latino y el video existe, 0 no, null no se supo ----------
