@@ -876,10 +876,26 @@ class PhoneLiveActivity : ComponentActivity() {
         val u = dev.tvchile.app.tv.LiveImages.artOf(ch)
         if (u != null) Glide.with(art).load(u).override(960, 540).centerCrop().format(com.bumptech.glide.load.DecodeFormat.PREFER_RGB_565).into(art) else Glide.with(art).clear(art) // nítida (oscura por la transparencia)
         val lg = findViewById<ImageView>(R.id.fsPeekLogo)
-        if (ch.whiteLogo != null) { lg.visibility = View.VISIBLE; dev.tvchile.app.tv.WhiteLogos.show(lg, ch) }
+        if (ch.whiteLogo != null) { lg.visibility = View.VISIBLE; sizePeekLogo(lg, ch); dev.tvchile.app.tv.WhiteLogos.show(lg, ch) }
         else { dev.tvchile.app.tv.WhiteLogos.clear(lg); lg.visibility = View.GONE }
         val n = all.indexOfFirst { it.id == ch.id } + 1
         findViewById<TextView>(R.id.fsPeekName).text = if (n > 0) "$n · ${ch.name}" else ch.name
+    }
+
+    // 15-12 (el usuario con fotos: «el TVN se ve gigante en comparación con CHV»): todos los logos medían 64 dp de alto,
+    // así uno ancho (TVN, Mega) ocupaba el doble que uno casi cuadrado (CHV). Ahora todos ocupan más o menos la misma
+    // superficie (≈ 80x80 dp), como los logos de la carga de películas (PlayerActivity.sizeLoadLogo): uno cuadrado queda
+    // de 80 dp de alto y uno ancho más bajo; nunca más de 80 de alto ni 170 de ancho. Si el logo aún no está guardado,
+    // el tamaño de siempre
+    private fun sizePeekLogo(lg: ImageView, ch: Api.Channel) {
+        val b = dev.tvchile.app.tv.WhiteLogos.cached(this, ch)
+        val r = if (b != null && b.width > 0 && b.height > 0) b.width.toFloat() / b.height else 0f
+        val (w, h) = if (r <= 0f) -2 to dp(64) else {
+            var wd = minOf(170f, kotlin.math.sqrt(6400f * r)); if (wd / r > 80f) wd = 80f * r
+            dp(wd.toInt().coerceAtLeast(1)) to dp((wd / r).toInt().coerceAtLeast(1))
+        }
+        lg.maxWidth = if (w > 0) w else dp(190)
+        lg.layoutParams = lg.layoutParams.apply { width = w; height = h }
     }
 
     // El canal que sale: el video con su aviso y su ruedita
