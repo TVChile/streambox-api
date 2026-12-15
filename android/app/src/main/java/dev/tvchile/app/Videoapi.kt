@@ -122,6 +122,9 @@ object Videoapi {
     private fun solveOnce(player: String): String? {
         val (code, page) = get(player, PLAYER_REFERER)
         if (code != 200) { if (code in 400..499) return null; throw IOException("videoapi.la: reproductor HTTP $code") }
+        // 15-12 («Valor sentimental»: «File is no longer available as it expired or has been deleted»): el video ya no
+        // existe en Vimeos. Es definitivo: no lo tiene (así la API puede ocultar el título si nadie más lo tiene)
+        if (GONE.containsMatchIn(page)) throw NotFound("vimeos: el video fue borrado")
         m3u8In(page)?.let { return it } // por si vuelve el formato viejo (m3u8 en el HTML)
         val action = formActionIn(page) ?: return null
         val url = URL(URL(player), action).toString()
@@ -130,6 +133,7 @@ object Videoapi {
         return m3u8In(html)?.also { rememberGrant(it, html) }
     }
 
+    private val GONE = Regex("no longer available|expired or has been deleted|file (?:was|has been) deleted|File not found", RegexOption.IGNORE_CASE)
     private val CODE = Regex("^https://vimeos\\.net/embed-([\\w-]{4,64})\\.html")
     /** El código de Vimeos de su reproductor (para guardarlo en la API: REGLA 6). */
     fun codeOf(player: String): String? = CODE.find(player)?.groupValues?.get(1)

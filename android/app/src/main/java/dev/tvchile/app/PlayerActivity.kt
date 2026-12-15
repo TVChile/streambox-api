@@ -953,12 +953,16 @@ class PlayerActivity : ComponentActivity() {
                 }
                 "vimeos" -> {
                     val player = "https://vimeos.net/embed-$code.html"
-                    val url = Videoapi.extract(player) ?: throw java.io.IOException("vimeos: sin video")
+                    // 15-12: sin video (borrado o «procesando») es «no lo tiene», no una falla de red: antes marcaba
+                    // `unsure` y un título que nadie tenía («Valor sentimental») nunca se ocultaba (REGLA 2)
+                    val url = Videoapi.extract(player) ?: run { playErrors.add("vimeos guardado: sin video"); return null }
                     Link(url, true, emptyMap(), DESKTOP_UA, player)
                 }
                 else -> null
             }
         } catch (x: Gnula.NotFound) {
+            embDead.add("$host:$code"); playErrors.add("$host guardado: ya no está"); null
+        } catch (x: Videoapi.NotFound) {
             embDead.add("$host:$code"); playErrors.add("$host guardado: ya no está"); null
         } catch (x: Exception) {
             playErrors.add("$host guardado: " + (x.message ?: x.javaClass.simpleName).take(80)); unsure = true; null
