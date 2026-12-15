@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.PagerSnapHelper
 import androidx.recyclerview.widget.RecyclerView
@@ -17,6 +18,7 @@ import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.resource.drawable.DrawableTransitionOptions
 import dev.tvchile.app.R
 import dev.tvchile.app.tv.CatalogUi
+import kotlinx.coroutines.launch
 
 // Interfaz nativa del Catálogo en el celular (1.9.142: portada tipo plataformas de pago, filas y tarjetas nuevas).
 // Reusa el cliente de API y el reproductor. Las tarjetas y filas (Card / RowModel) las comparte la TV.
@@ -407,11 +409,30 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onBroken: (Ca
         val c = heroes[position % heroes.size]
         h.title.text = c.title
         h.itemView.contentDescription = c.title
+        // 15-12 (el usuario con fotos: «¿son fondos posters? Es horrible porque son de mala calidad y con muchos textos
+        // y logos»): primero la carátula vertical SIN texto de la ficha (key art de TMDB: la API la manda como `keyArt`),
+        // después el fondo del título (sin texto, recortado al centro) y solo si no hay nada de eso el póster. Si la ficha
+        // aún no está en memoria se espera a ella (como mucho 2,5 s) para no mostrar el póster y después cambiarlo
+        val token = Any(); h.art.setTag(R.id.heroArt, token)
+        val d = dev.tvchile.app.tv.Api.detailsCached(c.type, c.id)
+        if (d != null || c.id.isEmpty() || c.id.startsWith("?")) { load(h, c, d); return }
+        Glide.with(h.art).clear(h.art)
+        val owner = h.art.context as? androidx.lifecycle.LifecycleOwner
+        if (owner == null) { load(h, c, null); return }
+        owner.lifecycleScope.launch {
+            val got = kotlinx.coroutines.withTimeoutOrNull(2500) { runCatching { dev.tvchile.app.tv.Api.details(c.type, c.id) }.getOrNull() }
+            if (h.art.getTag(R.id.heroArt) === token) load(h, c, got)
+        }
+    }
+
+    private fun load(h: VH, c: Card, d: dev.tvchile.app.tv.Api.Details?) {
+        val backs = listOfNotNull(d?.keyArt, d?.backPick?.let { CatalogUi.sized(it) }, d?.backdrop?.let { CatalogUi.sized(it) },
+            CatalogUi.backdropOf(c.id))
         // 15-12 (el usuario con foto: «Héroes aparece sin carátula, si no tiene carátula no debería aparecer en el
         // carrusel»): la copia liviana de Pages de Héroes ya no existía (Pages responde una página en vez de la imagen) y
         // aquí no se probaba la de respaldo. Ahora: el grande, el normal y los de respaldo (la de TMDB o la oficial); si
         // no carga ninguno (y hay internet), el título sale del carrusel
-        val urls = listOfNotNull(CatalogUi.bigPoster(c.image), c.image, CatalogUi.bigPoster(c.alt), c.alt).filter { it.isNotBlank() }.distinct()
+        val urls = (backs + listOfNotNull(CatalogUi.bigPoster(c.image), c.image, CatalogUi.bigPoster(c.alt), c.alt)).filter { it.isNotBlank() }.distinct()
         if (urls.isEmpty()) { Glide.with(h.art).clear(h.art); h.itemView.post { onBroken(c) }; return }
         fun req(u: String) = Glide.with(h.art).load(u).centerCrop()
         val ctx = h.art.context
@@ -423,8 +444,7 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onBroken: (Ca
             override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean) = false
         })
         for (u in urls.dropLast(1).asReversed()) r = req(u).error(r)
-        r.thumbnail(req(c.image ?: urls.first())) // mientras llega el grande, el chico que ya está en caché
-            .transition(DrawableTransitionOptions.withCrossFade(200)).into(h.art)
+        r.transition(DrawableTransitionOptions.withCrossFade(200)).into(h.art)
     }
 
     override fun getItemCount() = if (heroes.size > 1) LOOP else heroes.size

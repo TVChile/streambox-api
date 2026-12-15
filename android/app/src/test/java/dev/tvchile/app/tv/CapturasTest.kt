@@ -1200,6 +1200,21 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celFichaSerie() { guardar(abrir(PhoneDetailActivity::class.java, ficha("series", "tt0903747")), "cel-ficha-serie") }
 
+    // 15-12: elegir temporada como Netflix (lista centrada sobre la ficha oscurecida y la X abajo)
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celSelectorTemporada() {
+        val a = abrir(PhoneDetailActivity::class.java, ficha("series", "tt0903747"))
+        a.findViewById<android.view.View>(dev.tvchile.app.R.id.seasonBtn).performClick()
+        esperar(1)
+        val dlg = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+        val v = a.window.decorView; val dv = dlg.window!!.decorView
+        val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp); v.draw(c)
+        dv.measure(android.view.View.MeasureSpec.makeMeasureSpec(v.width, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(v.height, android.view.View.MeasureSpec.EXACTLY))
+        dv.layout(0, 0, v.width, v.height); dv.draw(c)
+        File(out, "cel-selector-temporada.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     // 15-12 (demo «B»): la ficha al bajar: episodios de la serie y carátulas similares de la película
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celFichaSerieEpisodios() {

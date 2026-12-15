@@ -71,7 +71,8 @@ object PhoneNav {
         iv.setPadding(pad, pad, pad, pad)
         // 15-12 (celular como Netflix): cuadrada con las esquinas redondeadas, no círculo
         iv.background = if (active) android.graphics.drawable.GradientDrawable().apply {
-            cornerRadius = a.dp(6).toFloat(); setStroke(a.dp(2), 0xFFFFFFFF.toInt())
+            // 15-12 (el usuario: «el borde debería ser azul como los otros íconos activos»)
+            cornerRadius = a.dp(6).toFloat(); setStroke(a.dp(2), ContextCompat.getColor(a, R.color.nv_accent2))
         } else null
         dev.tvchile.app.tv.TvSidebar.showProfile(a, iv, p, 26, square = true)
     }

@@ -82,7 +82,9 @@ class PhoneDetailActivity : ComponentActivity() {
         // 1.9.246 (pedido del usuario: «que abra rápido» y «que no cambie de fondo»): con la ficha ya en memoria se arma
         // todo en el mismo cuadro; si no, el fondo de Cinemeta empieza ya, salvo que la ficha guardada diga que fue
         // cambiado a mano (antes salía el de Cinemeta y después se cambiaba)
-        Api.detailsCached(type, id)?.let { d -> tOrigen = "guardada"; detail = d; bind() } ?: CatalogUi.backdropOf(id)?.let { showBackdrop(it) }
+        // 15-12: sin la ficha no se adelanta el fondo de Cinemeta (la imagen buena es la carátula sin texto de la ficha:
+        // así no se muestra una y después otra)
+        Api.detailsCached(type, id)?.let { d -> tOrigen = "guardada"; detail = d; bind() }
         // 21-11 (pedido del usuario: «cambios de metadatos de inmediato, sin cerrar la app»): ¿cambió en /mifuente? Si la
         // ficha ya se mostró con lo guardado, se vuelve a armar con lo nuevo (solo pasa justo después de un cambio)
         lifecycleScope.launch {
@@ -136,26 +138,30 @@ class PhoneDetailActivity : ComponentActivity() {
         fichaTiming(force = true)
     }
 
-    private var backFailed = false
-
     private var shownBack: String? = null
-    private fun showBackdrop(url: String) {
+    // 15-12 (el usuario con foto de Final Space: «la imagen se ve cortada y no aparece el logo sino el título en texto»):
+    // la ficha usaba el fondo ancho (1280x720) recortado a un recuadro casi cuadrado. Ahora primero la carátula vertical
+    // SIN texto (key art de TMDB, `keyArt` de la API) en un recuadro más alto; si no hay o falla, el fondo cambiado a
+    // mano, el elegido, el de la ficha, el de Cinemeta y por último el póster. Se lee al tamaño del recuadro
+    private fun showBackdrop() {
         if (isDestroyed || isFinishing) return // 1.9.229: la ficha ya se cerró (la app se cerraba al pedirle una imagen)
-        if (url == shownBack) return
-        shownBack = url
-        // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
-        Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
-            // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): el fondo salía 1–4 s después de los datos
-            // porque esperaba en la fila de Glide detrás de las imágenes de episodios y sugerencias; ahora va primero
+        val urls = listOfNotNull(detail.keyArt, detail.backPick?.let { CatalogUi.sized(it) }, detail.backdrop?.let { CatalogUi.sized(it) },
+            CatalogUi.backdropOf(detail.id), detail.poster).filter { it.isNotBlank() }.distinct()
+        if (urls.isEmpty() || urls.first() == shownBack) return
+        shownBack = urls.first()
+        val m = resources.displayMetrics
+        if (detail.keyArt != null) header.findViewById<View>(R.id.backdropBox).apply {
+            layoutParams = layoutParams.apply { height = minOf((m.widthPixels * 1.3f).toInt(), (m.heightPixels * 0.66f).toInt()) }
+        }
+        fun req(u: String) = Glide.with(this).load(u).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
+            // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): el fondo va primero en la fila de Glide
             .priority(com.bumptech.glide.Priority.IMMEDIATE)
             .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL) // 1.9.235: queda ya achicado en el disco
-            .transition(DrawableTransitionOptions.withCrossFade(250))
+        var r = req(urls.last())
+        for (u in urls.dropLast(1).asReversed()) r = req(u).error(r)
+        r.transition(DrawableTransitionOptions.withCrossFade(250))
             .listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
-                override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, isFirstResource: Boolean): Boolean {
-                    backFailed = true
-                    if (::detail.isInitialized) (detail.backdrop ?: detail.poster)?.takeIf { it != url }?.let { u -> window.decorView.post { showBackdrop(u) } } // 1.9.230: después, no dentro del aviso de Glide (la app se cerraba)
-                    return false
-                }
+                override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, isFirstResource: Boolean) = false
                 override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
                     dev.tvchile.app.VideoStart.imagesDone()
                     if (tBack < 0) { tBack = android.os.SystemClock.elapsedRealtime() - tOpen; window.decorView.post { fichaTiming() } }
@@ -170,24 +176,12 @@ class PhoneDetailActivity : ComponentActivity() {
     private fun bind() {
         if (tData < 0) { tData = android.os.SystemClock.elapsedRealtime() - tOpen; fichaTiming() }
         findViewById<View>(R.id.loading).visibility = View.GONE
-        // 1.9.193: el fondo de la ficha solo si el de Cinemeta no existe o falló (antes se cambiaba de uno a otro)
-        if (CatalogUi.backdropOf(detail.id) == null || backFailed) (detail.backdrop ?: detail.poster)?.let { showBackdrop(it) }
-        // 1.9.228: un fondo cambiado a mano en /mifuente manda sobre el de Cinemeta
-        else if (detail.edited && detail.backPick != null && detail.backPick != CatalogUi.backdropOf(detail.id)) showBackdrop(detail.backPick!!)
-        else if (shownBack == null) CatalogUi.backdropOf(detail.id)?.let { showBackdrop(it) } // 1.9.246: con la ficha ya en memoria
+        showBackdrop()
         val title = header.findViewById<TextView>(R.id.title); val logo = header.findViewById<ImageView>(R.id.logo)
         title.text = detail.title
-        // El logo del título reemplaza al nombre escrito cuando está listo (si no carga, queda el nombre)
-        detail.logo?.let { url ->
-            Glide.with(this).load(url).apply { if (detail.logoDark) transform(dev.tvchile.app.tv.WhitenLogo()) } // 1.9.247: logo oscuro, aclarado
-                .listener(object : RequestListener<Drawable> {
-                override fun onLoadFailed(e: GlideException?, model: Any?, target: Target<Drawable>, isFirstResource: Boolean) = false
-                override fun onResourceReady(resource: Drawable, model: Any, target: Target<Drawable>?, dataSource: DataSource, isFirstResource: Boolean): Boolean {
-                    logo.post { logo.visibility = View.VISIBLE; title.visibility = View.GONE }
-                    return false
-                }
-            }).into(logo)
-        }
+        // El logo del título reemplaza al nombre escrito cuando está listo. 15-12: si el de la ficha no está o falla, el
+        // de Cinemeta (antes quedaba el nombre escrito, como en Final Space); si ninguno carga, el nombre
+        CatalogUi.titleArt(logo, title, listOfNotNull(detail.logo, CatalogUi.logoOf(detail.id)), dark = detail.logoDark) { !isFinishing && !isDestroyed }
         header.findViewById<TextView>(R.id.meta).text = CatalogUi.badges(detail)
         header.findViewById<TextView>(R.id.genres).apply { text = detail.genres.take(3).joinToString("  •  "); visibility = if (detail.genres.isEmpty()) View.GONE else View.VISIBLE }
         header.findViewById<TextView>(R.id.overview).apply {
@@ -362,9 +356,10 @@ class PhoneDetailActivity : ComponentActivity() {
         btn.setOnClickListener {
             if (detail.seasons.size < 2) return@setOnClickListener
             val names = detail.seasons.map { seasonName(it) }
-            dev.tvchile.app.NvDialog.build(this, "Temporada").options(names, detail.seasons.indexOf(season)) { i ->
+            // 15-12: como Netflix (pantalla oscura con la lista centrada y una X abajo), no el cuadro de opciones
+            SeasonPicker.show(this, names, detail.seasons.indexOf(season)) { i ->
                 pick(detail.seasons[i]); (list.adapter as? Adapter)?.refresh()
-            }.show()
+            }
         }
         // Se abre en la temporada del episodio en que se quedó (o la primera)
         val at = cw()?.optInt("season")

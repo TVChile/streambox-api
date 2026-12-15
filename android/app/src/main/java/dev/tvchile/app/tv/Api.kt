@@ -106,6 +106,8 @@ object Api {
         // 12-12: la API todavía la está traduciendo al latino (algo salió en inglés): no se guarda en el equipo y la
         // ficha abierta la vuelve a pedir una vez a los pocos segundos (refreshPending). No se guarda en BinCache
         val pend: Boolean = false,
+        // 15-12: carátula vertical SIN texto (key art de TMDB) para la portada y la ficha del celular
+        val keyArt: String? = null,
     )
 
     // La clave y la base, una sola vez por arranque (de lo guardado o del config.js de la web)
@@ -694,6 +696,7 @@ object Api {
             text(o, "released"), list("creators"), text(o, "status"), o.optInt("episodes").takeIf { it > 0 },
             list("backdrops"), text(o, "backPick"), o.optBoolean("edited"), o.optBoolean("logoDark"),
             items(o.optJSONArray("related")), o.has("related"), o.optBoolean("pend"),
+            text(o, "keyArt"),
         )
     }
 

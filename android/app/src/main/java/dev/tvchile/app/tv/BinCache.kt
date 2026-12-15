@@ -72,6 +72,7 @@ internal object BinCache {
         list(d.directors); s(d.age); list(d.studio); list(d.countries); s(d.language); s(d.originalTitle); s(d.released)
         list(d.creators); s(d.status); writeInt(d.episodeCount ?: 0); list(d.backdrops); s(d.backPick)
         writeBoolean(d.edited); writeBoolean(d.logoDark); items(d.related); writeBoolean(d.hasRelated)
+        s(d.keyArt) // 15-12: al final (las guardadas antes no lo traen y se leen igual)
     }
     fun readDetails(f: File): Pair<String?, Api.Details>? = read(f) {
         if (readInt() != DET_MAGIC) return@read null
@@ -91,9 +92,10 @@ internal object BinCache {
         val originalTitle = s(); val released = s(); val creators = list(); val status = s()
         val episodeCount = readInt().takeIf { it > 0 }; val backdrops = list(); val backPick = s()
         val edited = readBoolean(); val logoDark = readBoolean(); val related = items(); val hasRelated = readBoolean()
+        val keyArt = if (available() > 0) s() else null
         etag to Api.Details(id, type, title, year, poster, backdrop, logo, overview, genres, rating, runtime, cast, trailer, seasons,
             directors, age, studio, countries, language, originalTitle, released, creators, status, episodeCount, backdrops,
-            backPick, edited, logoDark, related, hasRelated)
+            backPick, edited, logoDark, related, hasRelated, keyArt = keyArt)
     }
 
     // ---------- Lista de canales (1.9.277): se leía como JSON (~46 KB) en cada apertura de En vivo ----------

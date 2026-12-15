@@ -66,6 +66,12 @@ open class FamilyActivity : FragmentActivity() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         setContentView(root)
         if (tv) dev.tvchile.app.tv.TvSidebar.fullscreen(this)
+        // 15-12 (el usuario con foto: «está cortado arriba»): en el celular la pantalla va de borde a borde (Android 15):
+        // se deja libre lo de la hora arriba y la barra del sistema abajo
+        else androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, ins ->
+            val b = ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(b.left, b.top, b.right, b.bottom); ins
+        }
         gate = intent.getBooleanExtra(EXTRA_GATE, false)
         val qr = intent.dataString ?: intent.getStringExtra(EXTRA_QR)
         when {
@@ -90,6 +96,9 @@ open class FamilyActivity : FragmentActivity() {
         current = screen
         root.removeAllViews()
         root.addView(content, FrameLayout.LayoutParams(-1, -1))
+        // 15-12: en el celular, las pantallas sin barra (¿Quién está viendo?, PIN, editar perfil, QR…) también llevan la
+        // flecha de volver arriba a la izquierda
+        if (!tv && !gate && content.tag !== WITH_BAR) root.addView(backButton(), FrameLayout.LayoutParams(d(44), d(44), Gravity.TOP or Gravity.START).apply { topMargin = d(6); marginStart = d(8) })
         noHighlight(content)
         content.post { firstFocus(content)?.requestFocus() }
     }
@@ -186,11 +195,33 @@ open class FamilyActivity : FragmentActivity() {
         return r
     }
 
+    private val WITH_BAR = Any()
+    private fun backButton() = ImageView(this).apply {
+        setImageResource(dev.tvchile.app.R.drawable.ic_back); scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(d(9), d(9), d(9), d(9)); contentDescription = "Volver"
+        background = getDrawable(dev.tvchile.app.R.drawable.nv_press); isClickable = true
+        @Suppress("DEPRECATION") setOnClickListener { onBackPressed() }
+    }
+
     private fun page(title: String?, vararg children: View, width: Int = if (tv) 760 else -1): View {
         val col = column(Gravity.CENTER_HORIZONTAL).apply { setPadding(d(if (tv) 48 else 20), d(if (tv) 44 else 56), d(if (tv) 48 else 20), d(32)) }
-        if (title != null) col.addView(text(title, sp(40f, 24f), bold = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = d(28) })
+        if (tv && title != null) col.addView(text(title, sp(40f, 24f), bold = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = d(28) })
         for (c in children) col.addView(c, LinearLayout.LayoutParams(if (width < 0) -1 else d(width), -2).apply { bottomMargin = d(12) })
-        return ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2).apply { gravity = Gravity.CENTER }) }
+        val scroll = ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2).apply { gravity = Gravity.CENTER }) }
+        if (tv) return scroll
+        // 15-12 (el usuario: «parece que no tiene un botón de volver atrás»): en el celular, una barra fija arriba con la
+        // flecha de volver a la izquierda y el título al centro (sin flecha al abrir la app pidiendo el PIN o el perfil:
+        // ahí Atrás sale de la app); lo demás se desliza debajo
+        col.setPadding(d(20), d(8), d(20), d(32))
+        val bar = FrameLayout(this)
+        if (!gate) bar.addView(backButton(), FrameLayout.LayoutParams(d(44), d(44), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = d(8) })
+        if (title != null) bar.addView(text(title, 22f, bold = true).apply { gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END },
+            FrameLayout.LayoutParams(-1, -2, Gravity.CENTER).apply { marginStart = d(56); marginEnd = d(56) })
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; tag = WITH_BAR
+            addView(bar, LinearLayout.LayoutParams(-1, d(56)))
+            addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
@@ -239,26 +270,27 @@ open class FamilyActivity : FragmentActivity() {
         val col = column()
         col.setPadding(d(24), d(if (tv) 40 else 48), d(24), d(32))
         if (!tv) {
-            // Celular: arriba el título y «Editar» / «Listo»
-            // 15-12 (el usuario con foto: «se ve mal»): el título se corría y chocaba con «Editar» con letra grande. Ahora el
-            // título va centrado entre dos márgenes iguales (se achica solo si no cabe) y «Editar» queda en su esquina.
+            // Celular como Netflix (15-12, el usuario con foto: «esto no es como Netflix, además el título está pequeño y el
+            // editar…»): arriba una barra con la flecha de volver a la izquierda y «Editar» (con su lápiz) a la derecha; el
+            // título grande va encima de los perfiles, al medio de la pantalla
+            col.setPadding(d(16), d(6), d(16), d(32))
             val top = FrameLayout(this)
-            val side = d(84)
-            top.addView(text(if (manage) "Administrar perfiles" else "¿Quién está viendo?", 20f, bold = true).apply {
-                gravity = Gravity.CENTER; maxLines = 1
-                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 13, 20, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-            }, FrameLayout.LayoutParams(-1, d(44), Gravity.CENTER).apply { leftMargin = side; rightMargin = side })
-            top.addView(text(if (manage) "Listo" else "Editar", 16f, bold = true).apply {
-                gravity = Gravity.CENTER; maxLines = 1
-                setPadding(d(8), d(10), d(4), d(10)); isClickable = true
+            if (!gate) top.addView(backButton(), FrameLayout.LayoutParams(d(44), d(44), Gravity.START or Gravity.CENTER_VERTICAL))
+            val edit = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                setPadding(d(10), d(8), d(6), d(8)); isClickable = true
+                background = getDrawable(dev.tvchile.app.R.drawable.nv_press)
+                if (!manage) addView(ImageView(this@FamilyActivity).apply { setImageResource(dev.tvchile.app.R.drawable.ic_edit_pencil) }, LinearLayout.LayoutParams(d(20), d(20)).apply { rightMargin = d(8) })
+                addView(text(if (manage) "Listo" else "Editar", 17f, bold = true).apply { maxLines = 1 })
                 setOnClickListener { if (manage) showWho(false) else go { showWho(true) } }
-            }, FrameLayout.LayoutParams(side, -2, Gravity.END or Gravity.CENTER_VERTICAL))
-            col.addView(top, LinearLayout.LayoutParams(-1, -2))
+            }
+            top.addView(edit, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
+            col.addView(top, LinearLayout.LayoutParams(-1, d(52)))
         } else {
             col.addView(text(if (manage) "Administrar perfiles" else "¿Quién está viendo?", 47f, bold = false).apply { gravity = Gravity.CENTER })
         }
         // Celular: 2 columnas de imágenes grandes, como Netflix (antes 3 de 96 dp: con letra grande los nombres chocaban)
-        val size = if (tv) d(150) else minOf(d(140), (resources.displayMetrics.widthPixels * 0.34f).toInt())
+        val size = if (tv) d(150) else minOf(d(150), (resources.displayMetrics.widthPixels * 0.36f).toInt())
         val tiles = ArrayList<View>()
         for (p in ps) tiles += profileTile(p, size, manage) {
             if (manage) { if (!p.guest) go { showEdit(p) } }
@@ -282,12 +314,15 @@ open class FamilyActivity : FragmentActivity() {
             }
             line?.let { l -> if (l.childCount < 2) l.addView(View(this), LinearLayout.LayoutParams(size, 1).apply { leftMargin = d(28) }) }
             col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+            col.addView(text(if (manage) "Administrar perfiles" else "¿Quién está viendo?", 28f, bold = true).apply {
+                gravity = Gravity.CENTER; maxLines = 2
+            }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(36); leftMargin = d(8); rightMargin = d(8) })
             col.addView(grid, LinearLayout.LayoutParams(-1, -2))
             col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1.3f))
         }
         if (Family.profiles(this).isEmpty()) col.addView(text("Este equipo no está en una familia.", sp(20f, 16f), SECONDARY), LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(40) })
         if (!tv) col.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL // celular: el título arriba y los perfiles al medio
-        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, if (tv) -2 else -1, Gravity.CENTER)) })
+        set(screen, ScrollView(this).apply { isFillViewport = true; tag = WITH_BAR; addView(col, FrameLayout.LayoutParams(-1, if (tv) -2 else -1, Gravity.CENTER)) })
     }
 
     private fun profileTile(p: Family.Profile, size: Int, manage: Boolean, onTap: () -> Unit): LinearLayout {
@@ -305,11 +340,11 @@ open class FamilyActivity : FragmentActivity() {
         ring.bringToFront() // el anillo de foco encima de la sombra del lápiz
         t.addView(box, LinearLayout.LayoutParams(size, size))
         val nameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        val name = text(p.name, sp(22f, 15f), if (tv) TERTIARY else 0xFFE6E6EA.toInt()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        val name = text(p.name, sp(22f, 16f), if (tv) TERTIARY else 0xFFE6E6EA.toInt()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         nameRow.addView(name)
         if (p.pin) nameRow.addView(ImageView(this).apply { setImageResource(dev.tvchile.app.R.drawable.ic_lock); setColorFilter(TERTIARY) },
             LinearLayout.LayoutParams(d(if (tv) 20 else 15), d(if (tv) 20 else 15)).apply { leftMargin = d(6) })
-        t.addView(nameRow, LinearLayout.LayoutParams(if (tv) -2 else size, -2).apply { topMargin = d(if (tv) 14 else 10) })
+        t.addView(nameRow, LinearLayout.LayoutParams(if (tv) -2 else size, -2).apply { topMargin = d(if (tv) 14 else 12) })
         if (p.guest) t.addView(text("Visita", sp(15f, 13f), TERTIARY), LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(2) })
         t.setOnFocusChangeListener { _, f ->
             ring.visibility = if (f) View.VISIBLE else View.INVISIBLE
@@ -324,13 +359,15 @@ open class FamilyActivity : FragmentActivity() {
     private fun addTile(size: Int, onTap: () -> Unit): LinearLayout {
         val t = column(Gravity.CENTER_HORIZONTAL).apply { isFocusable = true; isClickable = true }
         val box = FrameLayout(this)
-        val circle = FrameLayout(this).apply { background = shape(0xFF22262C.toInt(), 999) }
-        circle.addView(text("+", size * 0.28f / resources.displayMetrics.density, SECONDARY).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
-        box.addView(circle, FrameLayout.LayoutParams((size * 0.62f).toInt(), (size * 0.62f).toInt(), Gravity.CENTER))
+        // Celular (15-12, como Netflix): un cuadrado del mismo tamaño que los perfiles, con borde gris y un «+» grande
+        val circle = FrameLayout(this).apply { background = if (tv) shape(0xFF22262C.toInt(), 999) else shape(0, 6, 0xFF6E6E74.toInt(), 2) }
+        circle.addView(text("+", size * (if (tv) 0.28f else 0.36f) / resources.displayMetrics.density, if (tv) SECONDARY else WHITE).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
+        if (tv) box.addView(circle, FrameLayout.LayoutParams((size * 0.62f).toInt(), (size * 0.62f).toInt(), Gravity.CENTER))
+        else box.addView(circle, FrameLayout.LayoutParams(size, size))
         t.addView(box, LinearLayout.LayoutParams(size, size))
-        val name = text("Agregar perfil", sp(22f, 15f), TERTIARY).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.CENTER }
+        val name = text("Agregar perfil", sp(22f, 16f), if (tv) TERTIARY else 0xFFE6E6EA.toInt()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.CENTER }
         t.addView(name, LinearLayout.LayoutParams(if (tv) -2 else size, -2).apply { topMargin = d(if (tv) 14 else 10) })
-        t.setOnFocusChangeListener { _, f -> circle.background = shape(if (f) WHITE else 0xFF22262C.toInt(), 999); name.setTextColor(if (f) WHITE else TERTIARY) }
+        if (tv) t.setOnFocusChangeListener { _, f -> circle.background = shape(if (f) WHITE else 0xFF22262C.toInt(), 999); name.setTextColor(if (f) WHITE else TERTIARY) }
         t.setOnClickListener { onTap() }
         return t
     }
@@ -338,6 +375,7 @@ open class FamilyActivity : FragmentActivity() {
     // ---------- PIN ----------
     /** Pide el PIN de [p]. Por defecto entra al perfil; con [verify] solo devuelve el PIN escrito (para editarlo). */
     private fun showPin(p: Family.Profile, verify: ((String) -> Unit)? = null) {
+        if (!tv) { showPinPhone(p, verify); return }
         val screen = { showPin(p, verify) }
         val col = column()
         col.setPadding(d(24), d(if (tv) 30 else 60), d(24), d(24))
@@ -385,6 +423,75 @@ open class FamilyActivity : FragmentActivity() {
         if (verify == null) links.addView(link("Cambiar de perfil") { go { showWho(false) } })
         col.addView(links, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(if (tv) 40 else 28) })
         set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) }, input)
+    }
+
+    /**
+     * PIN en el celular como Netflix (15-12, el usuario con foto: «esto tampoco lo hace así Netflix»): pantalla negra con
+     * la X arriba a la derecha, «El bloqueo de perfil está activado.», «Escribe tu PIN para entrar a este perfil.», cuatro
+     * casillas y el teclado de números del propio celular (no uno dibujado); debajo «¿Olvidaste tu PIN?».
+     */
+    private fun showPinPhone(p: Family.Profile, verify: ((String) -> Unit)?) {
+        val screen = { showPinPhone(p, verify) }
+        val box = FrameLayout(this).apply { tag = WITH_BAR }
+        val col = column(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+        col.setPadding(d(28), d(76), d(28), d(24))
+        col.addView(text("El bloqueo de perfil está activado.", 16f, TERTIARY).apply { gravity = Gravity.CENTER })
+        col.addView(text(if (verify != null) "Escribe el PIN actual de ${p.name}." else "Escribe tu PIN para entrar a este perfil.", 22f, bold = true).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(12) })
+        val entry = StringBuilder()
+        val boxes = digitBoxes(4, 58)
+        col.addView(boxes.first, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(36) })
+        // El teclado del celular escribe en un campo invisible; tocar las casillas lo vuelve a abrir
+        val field = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            filters = arrayOf(android.text.InputFilter.LengthFilter(4)); alpha = 0f; isCursorVisible = false
+            background = null; imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+        }
+        col.addView(field, LinearLayout.LayoutParams(d(1), d(1)))
+        fun keyboard() { field.requestFocus(); (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(field, 0) }
+        boxes.first.isClickable = true; boxes.first.setOnClickListener { keyboard() }
+        fun submit() {
+            val pin = entry.toString()
+            if (verify != null) { current = null; back.removeLastOrNull()?.invoke(); verify(pin); return }
+            run {
+                val o = Family.call(this, "pin", JSONObject().put("profile", p.id).put("pin", pin))
+                Family.select(this, p.id, o.optString("ticket"))
+                Family.markUnlocked(p.id)
+                done()
+            }.invokeOnCompletion {
+                // Si no entró (PIN incorrecto), se borra para volver a escribir
+                if (!isFinishing) { entry.clear(); boxes.second(entry); field.setText("") }
+            }
+        }
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: android.text.Editable?) {
+                val digits = e?.filter { it.isDigit() }?.take(4)?.toString() ?: ""
+                if (digits == entry.toString()) return
+                entry.clear(); entry.append(digits); boxes.second(entry)
+                if (entry.length == 4) submit()
+            }
+        })
+        col.addView(TextView(this).apply {
+            text = "¿Olvidaste tu PIN?"; textSize = 15f; setTextColor(SECONDARY); setPadding(d(16), d(12), d(16), d(12)); isClickable = true
+            setOnClickListener { NvDialog.build(this@FamilyActivity, "¿Olvidaste tu PIN?").message("Pídele al administrador de la app que le quite el PIN a «${p.name}» desde su panel.").button("Entendido").show() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(28) })
+        box.addView(ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2)) }, FrameLayout.LayoutParams(-1, -1))
+        // X arriba a la derecha: vuelve a elegir perfil (al abrir la app pidiendo el PIN, a «¿Quién está viendo?»)
+        box.addView(ImageView(this).apply {
+            setImageResource(dev.tvchile.app.R.drawable.ic_close); setPadding(d(10), d(10), d(10), d(10)); contentDescription = "Cerrar"
+            background = getDrawable(dev.tvchile.app.R.drawable.nv_press); isClickable = true
+            @Suppress("DEPRECATION") setOnClickListener { if (back.isEmpty() && gate && verify == null) go { showWho(false) } else onBackPressed() }
+        }, FrameLayout.LayoutParams(d(48), d(48), Gravity.TOP or Gravity.END).apply { topMargin = d(6); rightMargin = d(8) })
+        // Los números de un teclado físico también sirven
+        val input: (Int) -> Boolean = { dgt ->
+            val now = entry.toString()
+            val next = if (dgt < 0) now.dropLast(1) else if (now.length < 4) now + dgt else now
+            field.setText(next); field.setSelection(field.text.length); true // el aviso del campo repinta y entra
+        }
+        set(screen, box, input)
+        field.post { keyboard() }
     }
 
     private fun link(label: String, primary: Boolean = false, onTap: () -> Unit) = TextView(this).apply {

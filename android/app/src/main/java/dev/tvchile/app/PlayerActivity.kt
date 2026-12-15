@@ -3652,6 +3652,8 @@ class PlayerActivity : ComponentActivity() {
             if (tv) (current ?: strip.getChildAt(0))?.let { c -> scroll.post { c.requestFocus() } }
         }
         if (seasons.size > 1) pick.setOnClickListener {
+            // 15-12: en el celular, como Netflix (lista centrada y una X abajo); en la TV, el cuadro de siempre
+            if (!tv) { dev.tvchile.app.phone.SeasonPicker.show(this, seasons.map { seasonName(it) }, seasons.indexOf(epsSeason)) { i -> fill(seasons[i], false) }; return@setOnClickListener }
             NvDialog.build(this, "Temporada").options(seasons.map { seasonName(it) }, seasons.indexOf(epsSeason)) { i ->
                 if (seasons[i] != epsSeason) fill(seasons[i], false)
             }.button("Cerrar") {}.show()
