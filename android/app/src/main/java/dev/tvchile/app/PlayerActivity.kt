@@ -2879,7 +2879,7 @@ class PlayerActivity : ComponentActivity() {
         if (playErrors.isNotEmpty()) ev.put("fallas", org.json.JSONArray(playErrors.distinct().take(8).map { it.take(160) }))
         // 12-12: cada pedido por internet mientras partía (conexión, cifrado, respuesta, bajada; NetTrace). Solo si tardó
         // más de 6 s o falló (lo que hay que entender; así el reporte no crece en los arranques normales)
-        NetTrace.end().takeIf { it.isNotEmpty() && (!ok || TimingReport.since(tOpen) > 6_000) }?.let { ev.put("red", org.json.JSONArray(it)) }
+        NetTrace.end().takeIf { it.isNotEmpty() && (!ok || TimingReport.since(tOpen) > 6_000) }?.let { ev.put("redPasos", org.json.JSONArray(it)) }
         TimingReport.add(this, "reproducir", ev)
     }
 
