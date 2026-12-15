@@ -135,6 +135,7 @@ class PlayerActivity : ComponentActivity() {
         // 11-12 (rescate rápido): con OTRA opción ya lista de la carrera, una que arranca lentísimo se deja antes
         const val RESCUE_CHECK_MS = 9_000L // desde aquí: si baja a menos del 70 % de lo que pide el video, se cambia
         const val RESCUE_MAX_MS = 18_000L // y a los 18 s sin estar lista, se cambia igual
+        private const val START_SLOW_MAX_MS = 20_000L // 15-12: llegando MUY justo (< 0,85 de lo que pide), 20 s
         private const val START_SLOW_MS = 8_000L // Nuve+ llegando lento: lo que se junta antes de partir (antes 1,5 s)
         private const val RESCUE_WINDOW_MS = 6_000L // la velocidad se mide en los últimos ~6 s
         private const val RESCUE_DEFAULT_BPS = 2_500_000 // si el video aún no dice cuánto pide (1080p H.264 típico)
@@ -1889,8 +1890,50 @@ class PlayerActivity : ComponentActivity() {
     private fun applyRebufferGoal() {
         val now = SystemClock.elapsedRealtime()
         while (recentStalls.isNotEmpty() && now - recentStalls.first() > 180_000) recentStalls.removeFirst()
-        val goal = when (recentStalls.size) { 0, 1 -> 0L; 2 -> 15_000L; else -> 30_000L }
+        val goal = maxOf(when (recentStalls.size) { 0, 1 -> 0L; 2 -> 15_000L; else -> 30_000L }, paceGoalMs())
         loadCtl?.let { it.rebufferGoalUs = maxOf(goal * 1000, 0L).coerceAtLeast(1) }
+    }
+
+    // ---------- Colchón según el ritmo del servidor (15-12, como YouTube) ----------
+    // El usuario: «algunos videos se pegan mucho, la idea es que se precarguen por delante harto, como un video de
+    // YouTube». Los reportes: casi siempre el servidor entrega apenas lo que pide el video (Vidara 1,1–1,8 Mb/s con un
+    // 1080p de 3 Mb/s; Vimeos 0,9 Mb/s con uno de 0,7) y lo adelantado estaba en 0: tras juntar 6 s se volvía a trabar al
+    // rato. Ahora se mide cuánto entrega el servidor MIENTRAS el reproductor baja (no cuenta el rato en que ya tiene la
+    // memoria llena) y se compara con lo que pide el video: si no alcanza holgado, tras una trabada se junta lo necesario
+    // para ver el resto sin cortes (lo que falta × lo que no alcanza), entre 6 s y 2 min, y hasta llenar la memoria del
+    // reproductor. Al partir pasa lo mismo, con tope de 20 s (ver startGate). Solo películas y series. 0 peticiones
+    private var paceLastAt = 0L
+    private var paceLastBytes = 0L
+    private var paceBytes = 0.0 // bytes recibidos mientras el reproductor bajaba (con olvido: ~últimos 40 s de bajada)
+    private var paceMs = 0.0
+
+    private fun paceSample(p: ExoPlayer) {
+        val now = SystemClock.elapsedRealtime()
+        val got = ParallelHttpDataSource.received.get()
+        val dt = now - paceLastAt
+        if (paceLastAt > 0 && dt in 1..3000 && p.isLoading) {
+            val k = Math.pow(0.5, dt / 40_000.0)
+            paceBytes = paceBytes * k + (got - paceLastBytes).coerceAtLeast(0)
+            paceMs = paceMs * k + dt
+        }
+        paceLastAt = now; paceLastBytes = got
+    }
+
+    /** Lo que entrega el servidor dividido por lo que pide el video (1 = justo). -1 = aún no se sabe. */
+    private fun paceRatio(): Double {
+        val bps = videoBps()
+        if (bps <= 0 || paceMs < 8_000) return -1.0
+        val need = (bps + 128_000) / 8.0 / 1000 // bytes por ms de video (+ el sonido)
+        return paceBytes / paceMs / need
+    }
+
+    private fun paceGoalMs(): Long {
+        val p = player ?: return 0
+        if (req.optBoolean("live") || link?.torrent != null || link?.telegram != null) return 0
+        val r = paceRatio()
+        if (r < 0 || r >= 1.25) return 0
+        val left = (p.duration - p.currentPosition).takeIf { p.duration > 0 } ?: 30 * 60_000L
+        return (left * (1.25 - r)).toLong().coerceIn(6_000L, 120_000L)
     }
 
     // 1.9.248 (reportes de trabadas: Nuve+ quedó 76 s sin video hasta que se salió): si una trabada dura más de 15 s, no
@@ -1938,6 +1981,7 @@ class PlayerActivity : ComponentActivity() {
             .put("calidades", p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.sumOf { it.length })
             .put("vel", (bwMeter?.bitrateEstimate ?: 0L) / 1000) // velocidad medida por el reproductor (kb/s)
             .put("juntar", (loadCtl?.rebufferGoalUs ?: 0L) / 1000) // 1.9.249: cuánto se junta tras esta trabada (ms; 0 = lo normal)
+            .put("ritmo", paceRatio().let { if (it < 0) -1.0 else Math.round(it * 100) / 100.0 }) // 15-12: lo que entrega el servidor / lo que pide el video
             .put("red", netKind())
             .put("trabadas90s", stalls.size)
             .put("erroresBajada", loadErrors)
@@ -2641,7 +2685,7 @@ class PlayerActivity : ComponentActivity() {
     // servidor entrega lento al principio: 89–261 kb/s). Mientras se carga se compara lo que llega (últimos ~3 s) con lo
     // que pide el video (bytes por segundo de video, medido con lo que ya se cargó, sin la cabecera): si llega menos de
     // 1,1 veces lo que pide, se junta START_SLOW_MS antes de partir (el logo se sigue llenando con el avance real), en vez
-    // de partir y pegarse al segundo. Con internet que alcanza no cambia nada. Solo Nuve+. 0 peticiones
+    // de partir y pegarse al segundo. Con internet que alcanza no cambia nada. Desde el 15-12 vale para todas las fuentes (salvo En vivo, torrents y Telegram). 0 peticiones
     private val startRate = ArrayDeque<LongArray>() // [cuándo, bytes recibidos]
     private var startBase: LongArray? = null // [bytes, ms de video] la 1.ª vez que hubo video cargado
 
@@ -2660,7 +2704,9 @@ class PlayerActivity : ComponentActivity() {
         val need = (got - base[0]).toDouble() / videoMs // bytes por ms de video
         val rate = (got - first[1]).toDouble() / span // bytes por ms que llegan
         if (need <= 0) return
-        if (rate < need * 1.1 && ctl.startGoalUs == 0L) { ctl.startGoalUs = START_SLOW_MS * 1000; startNeedMs = START_SLOW_MS }
+        // 15-12: para todas las fuentes (antes solo Nuve+) y, si llega MUY justo, más colchón (hasta 20 s)
+        val goal = if (rate < need * 0.85) START_SLOW_MAX_MS else if (rate < need * 1.1) START_SLOW_MS else 0L
+        if (goal > ctl.startGoalUs / 1000) { ctl.startGoalUs = goal * 1000; startNeedMs = goal }
         else if (rate >= need * 1.5 && ctl.startGoalUs > 0) { ctl.startGoalUs = 0; startNeedMs = 1_500 }
     }
 
@@ -2671,7 +2717,7 @@ class PlayerActivity : ComponentActivity() {
             val p = player
             if (p != null && link != null) {
                 val ahead = p.totalBufferedDuration.coerceAtLeast(0)
-                if (!loaded && link?.nuve != null) nuveStartGate(p, ahead)
+                if (!loaded && !req.optBoolean("live") && link?.torrent == null && link?.telegram == null) nuveStartGate(p, ahead)
                 if (!loaded) {
                     val need = startNeedMs.coerceAtLeast(500)
                     val bytes = (ParallelHttpDataSource.received.get() - fillBytes0).coerceAtLeast(0)
@@ -3236,6 +3282,7 @@ class PlayerActivity : ComponentActivity() {
         // 1.9.345: se le pasa el bitrate que pide el video (del manifiesto): con un stream pesado abre varias conexiones
         // sin esperar a medir (fuentes con servidor lento que no bajan de calidad, como GnulaHD/Vidara)
         readAhead?.progress(p.currentPosition, p.bufferedPosition, duration, p.isLoading, videoBps())
+        if (!req.optBoolean("live")) paceSample(p)
         // Nuve+ en HLS (1.9.208): los trozos de la lista que ya tiene el reproductor, sin pedirla otra vez
         if (link?.nuve != null && link?.hls == true) (p.currentManifest as? androidx.media3.exoplayer.hls.HlsManifest)?.mediaPlaylist?.takeIf { it !== nuveList }?.let { mp ->
             nuveList = mp
