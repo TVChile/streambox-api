@@ -24,6 +24,7 @@ import { PROFLIX_ID, proflixCandidates } from './proflix.js';
 import { ALLCALIDAD_ID, allcalidadCandidates } from './allcalidad.js';
 import { CINECALIDADAM_ID, cinecalidadAmCandidates } from './cinecalidadam.js';
 import { PLAYLATINSRC_ID, playlatinsrcCandidates } from './playlatinsrc.js';
+import { EMBED69_ID, embed69Candidates } from './embed69.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
 import { NUVE_ID, nuveCandidate } from './nuve.js';
@@ -635,6 +636,11 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const plsPromise = round === 0 && hs && !disabled?.has(PLAYLATINSRC_ID)
       ? capWait(PLAYLATINSRC_ID, playlatinsrcCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), optMs(1500))
       : null;
+    // embed69 (embed69.js, 15-12): embeds por IMDb; da el código de StreamWish/Vidhide/Voe y la app lo abre desde la
+    // casa (hs=1). 0 subpeticiones por play (1 la 1.ª vez por título o capítulo, guardada). Máx. 1,5 s
+    const e69Promise = round === 0 && hs && !disabled?.has(EMBED69_ID)
+      ? capWait(EMBED69_ID, embed69Candidates(c, type, id, { priority: pools.length, hs }).catch(() => []), optMs(1500))
+      : null;
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
     let [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
       timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled })),
@@ -697,11 +703,13 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const camItems = (camPromise ? await timed('cinecalidadam', camPromise) : []).filter((s) => !disabled?.has(s.pool.id)
       && !lmOnline.some((l) => l.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url));
     const plsItems = plsPromise ? await timed('playlatinsrc', plsPromise) : [];
+    const e69Items = e69Promise ? await timed('embed69', e69Promise) : [];
     const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id)
       && !lmOnline.some((l) => l.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)
-      && !camItems.some((a) => a.stream.url === s.stream.url) && !plsItems.some((a) => a.stream.url === s.stream.url));
+      && !camItems.some((a) => a.stream.url === s.stream.url) && !plsItems.some((a) => a.stream.url === s.stream.url)
+      && !e69Items.some((a) => a.stream.url === s.stream.url));
     lmItems = lmItems.filter((s) => !s.hsExtract || (s.lmSub && !disabled?.has(s.pool.id)));
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...camItems, ...fcItems, ...plsItems, ...vcItems, ...pxItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...camItems, ...fcItems, ...plsItems, ...e69Items, ...vcItems, ...pxItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)

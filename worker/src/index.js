@@ -57,6 +57,7 @@ import { famFeatures, personalHome } from './recomienda.js';
 import { top10Candidates } from './top10.js';
 import { cinecalidadAmStatus, cinecalidadAmProbe, cinecalidadAmWarm } from './cinecalidadam.js';
 import { playlatinsrcStatus, playlatinsrcProbe } from './playlatinsrc.js';
+import { embed69Status, embed69Probe } from './embed69.js';
 import { relatedTail, tasteOrder } from './searchplus.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -252,6 +253,9 @@ async function route(req, c) {
   if (path === '/v1/cinecalidadam') {
     return json(await cinecalidadAmProbe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '').slice(0, 40)));
   }
+  if (path === '/v1/embed69') {
+    return json(await embed69Probe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '').slice(0, 40)));
+  }
   if (path === '/v1/playlatinsrc') {
     return json(await playlatinsrcProbe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '').slice(0, 40)));
   }
@@ -330,6 +334,7 @@ async function route(req, c) {
     if (c.cfg.allcalidadEnabled) sources.push({ ...(await allcalidadStatus(c)), savedLinks: 0 });
     if (c.cfg.cinecalidadAmEnabled) sources.push({ ...cinecalidadAmStatus(c), savedLinks: 0 });
     if (c.cfg.playlatinsrcEnabled) sources.push({ ...playlatinsrcStatus(c), savedLinks: 0 });
+    if (c.cfg.embed69Enabled) sources.push({ ...embed69Status(c), savedLinks: 0 });
     sources.push(...(await animeSitesStatus(c)).filter((s) => s.available));
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados

@@ -222,6 +222,10 @@ export function getConfig(env) {
     // Worker saca el enlace; solo las apps (pueden poner el User-Agent y el Referer). «playlatinsrc» en FUENTES_APAGADAS
     playlatinsrcEnabled: on('playlatinsrc'),
     playlatinsrcUrl: String(env.PLAYLATINSRC_URL || 'https://playlatinsrc.co').replace(/\/$/, ''),
+    // embed69 (embed69.js, 15-12, pedido del usuario): embeds por IMDb (StreamWish/Vidhide/Voe), los abre la app.
+    // «embed69» en FUENTES_APAGADAS la apaga
+    embed69Enabled: on('embed69'),
+    embed69Url: String(env.EMBED69_URL || 'https://embed69.org').replace(/\/$/, ''),
     gnulaUrl: String(env.GNULA_URL || 'https://ww3.gnulahd.nu').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.
     peerflixEnabled: on('peerflix', 'PEERFLIX_ENABLED'),

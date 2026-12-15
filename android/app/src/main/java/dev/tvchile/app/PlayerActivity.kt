@@ -957,6 +957,17 @@ class PlayerActivity : ComponentActivity() {
                     val ok = probe(v.url, v.headers, UA) ?: run { playErrors.add("$host: el video no respondió"); return null }
                     Link(ok, true, v.headers, UA)
                 }
+                // 15-12 (embed69): StreamWish por HTTP; Voe por HTTP o la ventana escondida; Vidhide con la ventana
+                "streamwish" -> {
+                    val v = EmbedHosts.streamwish(code, UA) ?: run { playErrors.add("streamwish: la página no trae el video"); return null }
+                    val ok = probe(v.url, v.headers, v.ua) ?: run { playErrors.add("streamwish: el video no respondió"); return null }
+                    Link(ok, true, v.headers, v.ua)
+                }
+                "voe", "vidhide" -> {
+                    val v = (if (host == "voe") EmbedHosts.voe(this, code) else EmbedHosts.vidhide(this, code))
+                        ?: run { playErrors.add("$host: no entregó el video"); return null }
+                    Link(v.url, !v.url.contains(".mp4"), v.headers, v.ua)
+                }
                 "vimeos" -> {
                     val player = "https://vimeos.net/embed-$code.html"
                     // 15-12: sin video (borrado o «procesando») es «no lo tiene», no una falla de red: antes marcaba

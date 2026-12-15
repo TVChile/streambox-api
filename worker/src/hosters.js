@@ -26,6 +26,11 @@ export const HOSTS = {
   // (la API lo sacaba y en el teléfono daba 403): lo saca la app desde la casa (app 1.9.475+, Dropload.kt)
   dropload: { name: 'Dropload guardado', origin: 'playlatinsrc', quality: 720, languages: ['es'] },
   supervideo: { name: 'SuperVideo guardado', origin: 'playlatinsrc', quality: 720, languages: ['es'] },
+  // 15-12 (embed69): StreamWish (la app lo saca por HTTP: StreamWish.kt), Vidhide y Voe (la app, con la ventana
+  // escondida). Sus enlaces van atados a quien los saca: siempre desde la casa (app 1.9.476+)
+  streamwish: { name: 'StreamWish guardado', origin: 'embed69', quality: 1080, languages: ['es'] },
+  vidhide: { name: 'Vidhide guardado', origin: 'embed69', quality: 1080, languages: ['es'] },
+  voe: { name: 'Voe guardado', origin: 'embed69', quality: 1080, languages: ['es'] },
 };
 const CODE = /^[A-Za-z0-9_-]{4,64}$/;
 const key = (type, id) => `emb:${type}:${id}`;

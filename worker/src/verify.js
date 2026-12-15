@@ -31,6 +31,7 @@ import { proflixCheck } from './proflix.js';
 import { allcalidadCheck } from './allcalidad.js';
 import { cinecalidadAmCheck } from './cinecalidadam.js';
 import { playlatinsrcCheck } from './playlatinsrc.js';
+import { embed69Check } from './embed69.js';
 import { animeav1Check } from './animeav1.js';
 import { latanimeCheck } from './latanime.js';
 import { animeneonCheck } from './animeneon.js';
@@ -329,6 +330,11 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   const pls = off('playlatinsrc') ? 0 : await playlatinsrcCheck(c, type, id).catch(() => null);
   if (pls === 1) return why.push('playlatinsrc: SÍ'), 1;
   if (pls === null) why.push('playlatinsrc: no se sabe');
+  // embed69 (15-12): tiene versión latina y la página de StreamWish trae el video (1 subpetición la 1.ª vez, guardada,
+  // + 1 a StreamWish). El video no se prueba desde el Worker (va atado a quien lo saca). Solo si nadie más
+  const e69 = off('embed69') ? 0 : await embed69Check(c, type, id).catch(() => null);
+  if (e69 === 1) return why.push('embed69: SÍ'), 1;
+  if (e69 === null) why.push('embed69: no se sabe');
   // CineCalidad.am (15-12): como AllCalidad (Vimeos latino, sin «procesando»). Solo si nadie más
   const cca = off('cinecalidadam') ? 0 : await cinecalidadAmCheck(c, type, id).catch(() => null);
   if (cca === 1) return why.push('cinecalidadam: SÍ'), 1;

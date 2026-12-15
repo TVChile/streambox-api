@@ -64,6 +64,7 @@ object CineCalidad {
     private class Kept(val at: Long, val v: Video)
     private val kept = ConcurrentHashMap<String, Kept>()
     private val locks = ConcurrentHashMap<String, Any>()
+    private val windowLock = Any()
 
     fun resolve(a: Activity, info: JSONObject, onFound: (() -> Unit)? = null): Video {
         val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
@@ -81,7 +82,7 @@ object CineCalidad {
             // 06-12: primero el camino rápido (~0,5 s, sin ventana); si no sirve, la ventana escondida de siempre
             val fast = try { direct(code) } catch (e: NotFound) { throw e } catch (_: Exception) { null }
             if (fast != null) return fast.also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
-            val (url, headers) = runBlocking { capture(a, code, referer) } ?: throw IOException("Filemoon no entregó el video (navegador del equipo ${webViewVersion(a)})")
+            val (url, headers) = synchronized(windowLock) { runBlocking { capture(a, "$filemoonBase/e/$code", referer, isVideo = { it.contains("master.m3u8") }) } } ?: throw IOException("Filemoon no entregó el video (navegador del equipo ${webViewVersion(a)})")
             val latino = latinoName(url, headers)
             return Video(url, headers, latino, code).also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
         }
@@ -221,7 +222,15 @@ object CineCalidad {
 
     // ---------- 3: el reproductor de Filemoon en una ventana escondida ----------
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun capture(a: Activity, code: String, referer: String): Pair<String, Map<String, String>>? = withContext(Dispatchers.Main) {
+    /** 15-12 (embed69): Vidhide y Voe también se abren aquí: la página `page` en la ventana escondida y el primer pedido
+     *  que cumpla `isVideo` (su lista de video) se atrapa con su Referer/Origin. Se usa siempre con el User-Agent [UA]. */
+    internal fun captureVideo(a: Activity, page: String, referer: String, isVideo: (String) -> Boolean): Pair<String, Map<String, String>>? {
+        warmEngine(a)
+        // Una sola ventana escondida a la vez (en una TV lenta, dos navegadores juntos la traban)
+        return synchronized(windowLock) { runBlocking { capture(a, page, referer, isVideo, follow = true) } }
+    }
+
+    private suspend fun capture(a: Activity, page: String, referer: String, isVideo: (String) -> Boolean, follow: Boolean = false): Pair<String, Map<String, String>>? = withContext(Dispatchers.Main) {
         if (a.isFinishing || a.isDestroyed) return@withContext null
         val root = a.findViewById<ViewGroup>(android.R.id.content) ?: return@withContext null
         val got = CompletableDeferred<Pair<String, Map<String, String>>>()
@@ -246,7 +255,7 @@ object CineCalidad {
         web.webChromeClient = object : WebChromeClient() {
             override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?) = false
         }
-        val home = URL("$filemoonBase/e/$code").host
+        val home = URL(page).host
         // Toques al centro (como una persona que aprieta «play»), cada 1,2 s hasta que aparezca el video
         val tap = object : Runnable {
             override fun run() {
@@ -263,7 +272,7 @@ object CineCalidad {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                 val u = request?.url?.toString() ?: return null
-                if (u.contains("master.m3u8")) {
+                if (!isJunk(u) && isVideo(u)) {
                     val h = HashMap<String, String>()
                     request.requestHeaders?.forEach { (k, v) -> if (k.equals("Referer", true) || k.equals("Origin", true)) h[k] = v }
                     if (h.keys.none { it.equals("Origin", true) }) h["Referer"]?.let { r -> h["Origin"] = r.trimEnd('/') }
@@ -274,11 +283,13 @@ object CineCalidad {
                 return null
             }
             // Que la publicidad no se lleve la página a otra parte
+            // (15-12) Con `follow` (Vidhide y Voe se mandan a otro dominio con window.location), un salto de la
+            // propia página sin toque sí se deja; uno que sale de un toque (publicidad) no. Filemoon, como siempre
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean =
-                request?.isForMainFrame == true && request.url?.host != home
+                request?.isForMainFrame == true && request.url?.host != home && (!follow || request.hasGesture())
         }
         try {
-            web.loadUrl("$filemoonBase/e/$code", mapOf("Referer" to referer))
+            web.loadUrl(page, mapOf("Referer" to referer))
             ui.postDelayed(tap, 1500)
             val end = SystemClock.elapsedRealtime() + TIMEOUT_MS
             while (!got.isCompleted && SystemClock.elapsedRealtime() < end && !a.isDestroyed) delay(100)

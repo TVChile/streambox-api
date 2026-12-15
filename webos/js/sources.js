@@ -189,8 +189,79 @@ var Src = (function () {
     });
   }
 
+  // ---------- StreamWish y Voe (EmbedHosts.kt, 15-12: embed69) ----------
+  // StreamWish: la página de un espejo que responde a programas trae `var links={hls2,hls4,hls3}` dentro del script
+  // empaquetado (se decodifica como texto). Voe: su página trae el video cifrado en un JSON (rot13, base64, corrimiento,
+  // reverso); si su control anti-robots no deja, no hay (la LG no tiene ventana escondida). Vidhide: solo Android
+  var SW_MIRRORS = ['https://hanerix.com', 'https://embedwish.com', 'https://hglink.to', 'https://streamwish.to'];
+  var GONE_RE = /file (?:was )?(?:not found|deleted)|no longer available|expired or has been deleted|video (?:is )?not found/i;
+  function swIn(html, origin) {
+    var text = unpackPacker(html) || html, m = /var\s+links\s*=\s*(\{[^}]*\})/.exec(text);
+    if (m) {
+      var o = null; try { o = JSON.parse(m[1]); } catch (e) {}
+      if (o) {
+        var keys = ['hls2', 'hls4', 'hls3'];
+        for (var i = 0; i < keys.length; i++) {
+          var u = String(o[keys[i]] || '');
+          if (/\.m3u8/.test(u) && /^https?:/.test(u)) return u;
+          if (/\.m3u8/.test(u) && u.charAt(0) === '/') return origin + u;
+        }
+      }
+    }
+    var a = /https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/.exec(text);
+    return a ? a[0] : null;
+  }
+  function streamwish(code) {
+    var i = 0, gone = 0;
+    function next() {
+      if (i >= SW_MIRRORS.length) return Promise.reject(gone ? nf('StreamWish: ya no está') : new Error('StreamWish: la página no trae el video'));
+      var origin = SW_MIRRORS[i++], page = origin + '/e/' + code;
+      return get(page, { 'User-Agent': CHROME, Referer: page }, 9000).then(function (r) {
+        if (r.status === 404 || (r.status === 200 && GONE_RE.test(r.text))) { gone++; return next(); }
+        var u = r.status === 200 ? swIn(r.text, origin) : null;
+        if (!u) return next();
+        return { url: u, headers: { Referer: origin + '/', Origin: origin, 'User-Agent': CHROME } };
+      }, function () { return next(); });
+    }
+    return next();
+  }
+  function rot13(s) { return s.replace(/[a-zA-Z]/g, function (c) { var b = c <= 'Z' ? 65 : 97; return String.fromCharCode((c.charCodeAt(0) - b + 13) % 26 + b); }); }
+  function voeIn(html) {
+    var m = /<script type="application\/json">([\s\S]*?)<\/script>/.exec(html);
+    if (m) {
+      try {
+        var p = JSON.parse(m[1].trim()), enc = Array.isArray(p) ? p[0] : p;
+        var s = rot13(String(enc));
+        ['@$', '^^', '~@', '%?', '*~', '!!', '#&'].forEach(function (n) { s = s.split(n).join(''); });
+        var b1 = atob(s), sh = '';
+        for (var j = 0; j < b1.length; j++) sh += String.fromCharCode(b1.charCodeAt(j) - 3);
+        var d = JSON.parse(atob(sh.split('').reverse().join('')));
+        var src = d.source || d.direct_access_url;
+        if (/^https?:/.test(src || '')) return src;
+      } catch (e) {}
+    }
+    var a = /["'](https?:\/\/[^"']+?\.m3u8[^"']*?)["']/.exec(html);
+    return a ? a[1] : null;
+  }
+  function voe(code) {
+    function load(page, hops) {
+      return get(page, { 'User-Agent': CHROME }, 9000).then(function (r) {
+        if (r.status === 404) throw nf('Voe: ya no está');
+        if (r.status !== 200) throw new Error('Voe HTTP ' + r.status);
+        var go = /window\.location\.href\s*=\s*['"]([^'"]+)['"]/.exec(r.text);
+        if (go && r.text.length < 4000 && hops < 2) return load(go[1], hops + 1);
+        if (GONE_RE.test(r.text)) throw nf('Voe: ya no está');
+        var u = voeIn(r.text); if (!u) throw new Error('Voe: sin video');
+        return { url: u, headers: { Referer: page, 'User-Agent': CHROME } };
+      });
+    }
+    return load('https://voe.sx/e/' + code, 0);
+  }
+
   // REGLA 6: el video guardado en su servidor (Filemoon, Vidara, Savefiles, Vimeos), sin pasar por el sitio
   function hoster(h) {
+    if (h.host === 'streamwish') return streamwish(h.code);
+    if (h.host === 'voe') return voe(h.code);
     if (h.host === 'dropload' || h.host === 'supervideo') return dropload(h.host, h.code);
     if (h.host === 'vidara') return vidara(h.code);
     if (h.host === 'savefiles') return savefiles(h.code);
@@ -586,7 +657,7 @@ var Src = (function () {
   // ¿Esta opción del play la sabe abrir la LG?
   function supported(o) {
     return !!(o.telegram || o.lamovie || o.peerflix || o.netmirror || o.gnula || o.vidrift || o.cinecalidad || o.moviedays || o.videoapi || o.extract || o.videoapiPlayer ||
-      (o.hoster && /^(vidara|savefiles|filemoon|vimeos|dropload|supervideo)$/.test(o.hoster.host)) ||
+      (o.hoster && /^(vidara|savefiles|filemoon|vimeos|dropload|supervideo|streamwish|voe)$/.test(o.hoster.host)) ||
       !!o.nuve || (o.url && !o.telegram && !o.nuve && !o.lamovie && !o.peerflix && !o.nasriplay && !o.tonplayer && !o.needsExtension));
   }
 
