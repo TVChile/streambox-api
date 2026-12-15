@@ -160,9 +160,11 @@ export async function playlatinsrcCandidates(c, type, id, { priority, app }) {
   try {
     const servers = await serversFor(c, type, id);
     const out = [];
-    for (const sv of servers) {
-      const url = await videoOf(sv).catch((e) => { fail(e); return null; });
-      if (!url) continue;
+    // Los dos servidores a la vez (antes uno tras otro: ~1 s y el play no lo esperaba)
+    const urls = await Promise.all(servers.map((sv) => videoOf(sv).catch((e) => { fail(e); return null; })));
+    servers.forEach((sv, i) => {
+      const url = urls[i];
+      if (!url) return;
       out.push({
         // dropcdn le da 403 a Cloudflare: se entrega como revisado (la página de su servidor trae el video); lo prueba
         // el equipo, y si no se ve en ninguna fuente, /dead
@@ -181,7 +183,7 @@ export async function playlatinsrcCandidates(c, type, id, { priority, app }) {
         priority,
         noSave: true,
       });
-    }
+    });
     if (out.length) lastOk = new Date().toISOString();
     return out;
   } catch (err) {
