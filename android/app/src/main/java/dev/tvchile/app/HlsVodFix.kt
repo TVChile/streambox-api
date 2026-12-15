@@ -217,8 +217,7 @@ object HlsVodFix {
                 while (true) {
                     val n = up.read(buf, 0, buf.size)
                     if (n == C.RESULT_END_OF_INPUT) break
-                    out.write(buf, 0, n)
-                    if (out.size() > MAX_LIST) break
+                    out.write(buf, 0, n) // entera (cortarla dejaría la lista rota); solo se reescribe si es chica
                 }
                 uri = up.uri ?: dataSpec.uri
                 headers = up.responseHeaders

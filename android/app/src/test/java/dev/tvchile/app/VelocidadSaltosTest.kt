@@ -131,14 +131,17 @@ class VelocidadSaltosTest {
             assertTrue("la lista llegó con la marca de trozos independientes", m.mediaPlaylist.hasIndependentSegments)
             val starts = SeekSnap.hlsStarts(p)!!
             assertEquals(30, starts.size)
-            // Salto lejos a 41,3 s (en medio de un trozo): va a 42 s (el de ADELANTE, el más cercano)
-            val target = SeekSnap.boundary(starts, 41_300, SeekSnap.tolerance(p.currentPosition, 41_300))!!
-            assertEquals(42_000L, target)
+            // Salto lejos a 55,3 s (en medio de un trozo y más allá de lo que carga el reproductor por delante, 50 s): va
+            // a 56 s (el de ADELANTE, el más cercano)
+            val target = SeekSnap.boundary(starts, 55_300, SeekSnap.tolerance(p.currentPosition, 55_300))!!
+            assertEquals(56_000L, target)
             asked.clear()
             p.seekTo(target)
             assertTrue("volvió a estar listo: ${err?.message}", until(15_000) { p.playbackState == androidx.media3.common.Player.STATE_READY })
-            assertTrue("posición ${p.currentPosition}", kotlin.math.abs(p.currentPosition - 42_000) < 300)
-            assertEquals("el primer trozo pedido tras el salto", 21, asked.first())
+            assertTrue("posición ${p.currentPosition}", kotlin.math.abs(p.currentPosition - 56_000) < 300)
+            // Pidió desde el trozo del salto (28) y NO el de antes (27): un salto exacto a 55,3 s habría bajado el 27
+            // entero y decodificado de más (puede quedar un pedido del cargador viejo, de antes del salto)
+            assertTrue("trozos pedidos tras el salto: $asked", asked.contains(28) && !asked.contains(27))
         } finally { p.release(); vs.close() }
     }
 
