@@ -55,6 +55,7 @@ import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mi
 import { deviceOf, profileFor, readState as famReadState, famApp, famAdmin, famStateGet, famStatePush, famAvatars, famAvatarImage, famCleanup } from './familias.js';
 import { famFeatures, personalHome } from './recomienda.js';
 import { top10Candidates } from './top10.js';
+import { probeTmp } from './probetmp.js';
 import { relatedTail, tasteOrder } from './searchplus.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -246,6 +247,8 @@ async function route(req, c) {
   if (c.cfg.apiKey && req.headers.get('x-api-key') !== c.cfg.apiKey && q.get('key') !== c.cfg.apiKey) {
     return fail(401, 'unauthorized', 'API key inválida');
   }
+  // TEMPORAL (15-12): ¿playlatinsrc.co y cinecalidad.am le responden a Cloudflare? (se borra al integrarlos)
+  if (path === '/v1/probetmp') return json(await probeTmp());
   // AllCalidad: diagnóstico paso a paso de un título (tmdb → buscar → player → códigos). /v1/allcalidad?type=movie&id=tt…
   if (path === '/v1/allcalidad') {
     return json(await allcalidadProbe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '')));
