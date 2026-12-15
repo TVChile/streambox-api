@@ -2904,8 +2904,8 @@ class PlayerActivity : ComponentActivity() {
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 val third = findViewById<View>(R.id.root).width / 3f
                 when {
-                    e.x < third -> skip(-SKIP_MS)
-                    e.x > third * 2 -> skip(SKIP_MS)
+                    e.x < third -> skip(-SKIP_MS, e.y)
+                    e.x > third * 2 -> skip(SKIP_MS, e.y)
                     else -> setControls(controls.visibility != View.VISIBLE)
                 }
                 return true
@@ -2930,7 +2930,7 @@ class PlayerActivity : ComponentActivity() {
         setControls(true)
     }
 
-    private fun skip(ms: Long) {
+    private fun skip(ms: Long, tapY: Float = -1f) {
         val p = player ?: return
         if (!loaded) return // 02-12: aún no empieza: no se puede adelantar ni atrasar
         val base = tapTarget ?: p.currentPosition
@@ -2939,12 +2939,92 @@ class PlayerActivity : ComponentActivity() {
         ui.removeCallbacks(tapSeek)
         if (tapTarget == null && inMemory(p, target)) fastSeek(target)
         else { tapTarget = target; ui.postDelayed(tapSeek, TAP_JOIN_MS) }
-        val total = (target - p.currentPosition) / 1000
-        showHint(if (tapTarget == null) (if (ms < 0) "« ${ms / -1000} s" else "${ms / 1000} s »")
-            else (if (total < 0) "« ${clock(target)}" else "${clock(target)} »"))
+        if (!tvUi) sideLayer(ms > 0, ms, tapY) else {
+            val total = (target - p.currentPosition) / 1000
+            showHint(if (tapTarget == null) (if (ms < 0) "« ${ms / -1000} s" else "${ms / 1000} s »")
+                else (if (total < 0) "« ${clock(target)}" else "${clock(target)} »"))
+        }
         updateProgress()
         if (tapTarget != null && p.duration > 0) { seek.progress = (target / 1000).toInt(); showTimes(target, p.duration) }
         if (controls.visibility == View.VISIBLE) scheduleHide()
+    }
+
+    // ---------- Capa al costado al adelantar/atrasar en el celular (15-12, como Netflix: «pone como una capa en el
+    // lateral donde hice tap») ----------
+    // Se aclara la franja del lado del salto (atrás a la izquierda, adelante a la derecha) con el borde curvo, con una
+    // onda que sale desde donde se tocó; adentro la flecha y los segundos (los toques seguidos se suman). En la TV, el
+    // aviso de siempre. 0 peticiones
+    private class SideLayer(c: android.content.Context) : View(c) {
+        var right = true
+        var rippleY = -1f
+        var ripple = 0f // 0..1
+        private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x47FFFFFF }
+        private val wave = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private val path = android.graphics.Path()
+        override fun onDraw(cv: android.graphics.Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            path.reset()
+            if (right) {
+                path.moveTo(w, 0f); path.lineTo(w * 0.70f, 0f); path.quadTo(w * 0.52f, h / 2, w * 0.70f, h); path.lineTo(w, h)
+            } else {
+                path.moveTo(0f, 0f); path.lineTo(w * 0.30f, 0f); path.quadTo(w * 0.48f, h / 2, w * 0.30f, h); path.lineTo(0f, h)
+            }
+            path.close()
+            cv.save(); cv.clipPath(path)
+            cv.drawPaint(fill)
+            if (ripple in 0f..1f && rippleY >= 0) {
+                wave.color = android.graphics.Color.argb((60 * (1 - ripple)).toInt(), 255, 255, 255)
+                cv.drawCircle(if (right) w * 0.85f else w * 0.15f, rippleY, w * 0.45f * ripple, wave)
+            }
+            cv.restore()
+        }
+    }
+    private var sideBox: FrameLayout? = null
+    private var sideSum = 0L
+    private var sideFwd = true
+    private val sideHide = Runnable {
+        sideSum = 0L
+        sideBox?.let { b -> b.animate().alpha(0f).setDuration(250).withEndAction { b.visibility = View.GONE }.start() }
+    }
+
+    private fun sideLayer(forward: Boolean, stepMs: Long, tapY: Float) {
+        fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+        val box = sideBox ?: FrameLayout(this).also { b ->
+            b.visibility = View.GONE
+            b.addView(SideLayer(this).apply { tag = "layer" }, FrameLayout.LayoutParams(-1, -1))
+            val col = LinearLayout(this).apply { tag = "col"; orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+            col.addView(ImageView(this).apply { tag = "icon"; imageTintList = android.content.res.ColorStateList.valueOf(-1) }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            col.addView(TextView(this).apply {
+                tag = "amount"; setTextColor(-1); textSize = 15f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+                setShadowLayer(6f, 0f, 0f, 0xAA000000.toInt()); setPadding(0, dp(6), 0, 0)
+            }, LinearLayout.LayoutParams(-2, -2))
+            b.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
+            (seekHint.parent as android.view.ViewGroup).let { it.addView(b, it.indexOfChild(seekHint) + 1, FrameLayout.LayoutParams(-1, -1)) }
+            sideBox = b
+        }
+        if (forward != sideFwd || box.visibility != View.VISIBLE) sideSum = 0L
+        sideFwd = forward
+        sideSum += kotlin.math.abs(stepMs)
+        val w = (box.parent as View).width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val h = (box.parent as View).height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val layer = box.findViewWithTag<SideLayer>("layer")
+        layer.right = forward
+        layer.rippleY = if (tapY >= 0) tapY else h / 2f
+        val col = box.findViewWithTag<View>("col")
+        fun place() { col.translationX = (if (forward) w * 0.85f else w * 0.15f) - col.width / 2f }
+        place(); col.post { place() }
+        val icon = box.findViewWithTag<ImageView>("icon")
+        icon.setImageResource(if (forward) R.drawable.ic_forward10 else R.drawable.ic_replay10)
+        box.findViewWithTag<TextView>("amount").text = "${sideSum / 1000} segundos"
+        seekHint.visibility = View.GONE
+        box.animate().cancel(); box.alpha = 1f; box.visibility = View.VISIBLE
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 450
+            addUpdateListener { layer.ripple = it.animatedValue as Float; layer.invalidate() }
+        }.start()
+        icon.animate().cancel(); icon.rotation = 0f
+        icon.animate().rotation(if (forward) 30f else -30f).setDuration(130).withEndAction { icon.animate().rotation(0f).setDuration(180).start() }.start()
+        ui.removeCallbacks(sideHide); ui.postDelayed(sideHide, 800)
     }
 
     private fun showHint(text: String, ms: Long = 700) {
