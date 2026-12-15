@@ -303,8 +303,13 @@ function serveBuffer(req, res, b, type, extra) {
 // de a UN trozo (una conexión: Vidara y Vimeos castigan muchas a la vez) hasta ~90 s por delante de lo que pide el
 // reproductor, en memoria (tope 48 MB); lo ya visto se suelta. Si el reproductor pide un trozo que se está bajando,
 // espera ese en vez de pedirlo otra vez. 0 pedidos nuevos: los mismos trozos que se verían, antes.
-var RA_AHEAD_S = 90, RA_MAX = 48 * 1024 * 1024;
+// 15-12 (REGLA 8, «atrasar y adelantar al instante, incluso lejos»): lo recién visto queda ~30 s en memoria (atrasar un
+// poco sale de aquí, antes se soltaba todo lo de atrás) y un SALTO (el reproductor pide un trozo que no es el que
+// seguía) corta lo que el adelanto bajaba para el punto viejo y le deja la conexión 3 s al reproductor para partir
+// en el punto nuevo (antes seguía bajando el trozo viejo, peleándole el internet); después sigue desde ahí
+var RA_AHEAD_S = 90, RA_MAX = 64 * 1024 * 1024, RA_BEHIND_S = 30;
 var raLists = {}, raWhere = {}, raBusy = false, inflight = {};
+var raReq = null, raCur = null, raHoldUntil = 0, raHoldT = null;
 function cacheDel(u) {
   var e = cache[u]; if (!e) return;
   cacheBytes -= e.b.length; delete cache[u];
@@ -329,12 +334,27 @@ function raRegister(listUrl, text, final, h) {
 }
 function raSeen(u) {
   var w = raWhere[u]; if (!w) return;
-  var L = w.L; L.pos = w.i; L.used = now();
-  for (var i = 0; i < w.i - 1; i++) { var sg = L.segs[i]; if (cache[sg.u] && cache[sg.u].c === 'ra') cacheDel(sg.u); }
+  var L = w.L, jump = L.pos >= 0 && (w.i < L.pos - 1 || w.i > L.pos + 3);
+  L.pos = w.i; L.used = now();
+  var i, sg, back = 0, ahead = 0;
+  for (i = w.i - 1; i >= 0; i--) { sg = L.segs[i]; back += sg.d; if (back > RA_BEHIND_S && cache[sg.u] && cache[sg.u].c === 'ra') cacheDel(sg.u); }
+  if (jump) {
+    // Lo bajado muy adelante del punto nuevo (al atrasar lejos) se suelta: deja lugar para lo que sigue
+    for (i = w.i; i < L.segs.length; i++) { sg = L.segs[i]; ahead += sg.d; if (ahead > RA_AHEAD_S * 1.5 && cache[sg.u] && cache[sg.u].c === 'ra') cacheDel(sg.u); }
+    var cw = raCur && raWhere[raCur.u];
+    if (raCur && (!cw || cw.L !== L || cw.i < w.i || cw.i > w.i + 3)) {
+      var c = raCur; c.aborted = true; c.tries = Math.max(0, (c.tries || 1) - 1);
+      try { if (raReq) raReq.abort(); } catch (e) {}
+      if (c.done) c.done(null);
+    }
+    raHoldUntil = now() + 3000;
+  }
   setTimeout(raPump, 0);
 }
 function raPump() {
   if (raBusy || raBytes() > RA_MAX) return;
+  var hold = raHoldUntil - now();
+  if (hold > 0) { clearTimeout(raHoldT); raHoldT = setTimeout(raPump, hold); return; }
   var best = null, bestAhead = 1e9, bestI = -1;
   for (var k in raLists) {
     var L = raLists[k]; if (L.pos < 0 || now() - L.used > 60000) continue;
@@ -349,16 +369,22 @@ function raPump() {
   if (!best) return;
   var s = best.segs[bestI], tries = s.tries = (s.tries || 0) + 1;
   if (tries > 2) return; // un trozo que falla 2 veces se deja (lo pedirá el reproductor)
-  raBusy = true; inflight[s.u] = [];
+  raBusy = true; inflight[s.u] = []; raCur = s; s.aborted = false;
+  var finished = false;
   function done(b) {
+    if (finished) return; finished = true;
+    if (raCur === s) { raCur = null; raReq = null; }
+    s.done = null;
     raBusy = false;
     if (b) cachePut(s.u, b, 'ra', s.t);
     var w = inflight[s.u]; delete inflight[s.u];
     (w || []).forEach(function (f) { f(); });
-    setTimeout(raPump, b ? 0 : 3000);
+    setTimeout(raPump, b || s.aborted ? 0 : 3000);
   }
-  request(s.u, { headers: best.h, timeout: 30000 }, function (err, r) {
+  s.done = done;
+  raReq = request(s.u, { headers: best.h, timeout: 30000 }, function (err, r) {
     if (err) return done(null);
+    r.on('aborted', function () { done(null); });
     s.t = r.headers['content-type']; readAll(r, function (e, b) { done(!e && r.statusCode === 200 && b && b.length ? b : null); });
   });
 }

@@ -86,11 +86,43 @@ var Vod = (function () {
     video.addEventListener('progress', onProgress);
     video.addEventListener('loadedmetadata', onMeta);
     video.addEventListener('waiting', function () { if (loaded && !failed) { showLoad(true); stallBegin(); } });
-    video.addEventListener('seeking', function () { lastSeek = Date.now(); });
+    video.addEventListener('seeking', function () { lastSeek = Date.now(); seekBegin(); });
+    video.addEventListener('seeked', seekDone);
     video.addEventListener('ended', onEnded);
     video.addEventListener('error', function () { onVideoError(); });
     video.addEventListener('pause', function () { armPause(); paintPlayBtn(); });
     video.addEventListener('play', function () { hidePause(); paintPlayBtn(); });
+  }
+
+  // ---------- reporte de saltos (15-12, REGLA 8; como PlayerActivity.seekReport): cuánto tarda cada salto fuera de lo
+  // cargado hasta volver a verse, juntado por título; va en el paquete de reportes de siempre (`saltos`). 0 peticiones nuevas
+  var sk = { n: 0, mem: 0, ms: [], far: [], t0: 0, dist: 0, pos: null };
+  function inBuffer(t) { try { var b = video.buffered; for (var i = 0; i < b.length; i++) if (b.start(i) <= t && b.end(i) >= t + 0.5) return true; } catch (e) {} return false; }
+  function seekBegin() {
+    if (!loaded || !cur) return;
+    var t = video.currentTime;
+    if (inBuffer(t)) { sk.mem++; sk.t0 = 0; return; }
+    sk.t0 = Date.now(); sk.dist = t - (sk.pos != null ? sk.pos : t);
+  }
+  function seekDone() {
+    if (!sk.t0) return;
+    var ms = Date.now() - sk.t0; sk.t0 = 0;
+    if (ms > 120000) return;
+    sk.ms.push(ms); if (Math.abs(sk.dist) > 60) sk.far.push(ms);
+  }
+  function seekReport() {
+    if (!sk.ms.length && !sk.mem) return;
+    var med = function (a) { if (!a.length) return null; var x = a.slice().sort(function (p, q) { return p - q; }); return x[x.length >> 1]; };
+    var s = sk.ms.slice().sort(function (p, q) { return p - q; });
+    try {
+      Report.add('saltos', {
+        n: s.length, memoria: sk.mem, red: s.length, mediana: med(s), p90: s.length ? s[Math.min(s.length - 1, Math.floor(s.length * 0.9))] : null,
+        max: s.length ? s[s.length - 1] : null, lejos: sk.far.length, lejosMediana: med(sk.far),
+        fuente: cur ? (cur.source || cur.sourceId || null) : null, host: cur ? hostOf(cur.url) : null, tipo: kindOf(cur),
+        titulo: d ? String((d.name || d.title) || '').slice(0, 80) : null,
+      });
+    } catch (e) {}
+    sk = { n: 0, mem: 0, ms: [], far: [], t0: 0, dist: 0, pos: null };
   }
 
   // ---------- abrir ----------
@@ -160,6 +192,7 @@ var Vod = (function () {
   function resetSession() {
     // Lo de antes que no alcanzó a verse (otro episodio, Reintentar) se cuenta como dejado
     if (tm && !started) timing(false, 'salió antes de empezar');
+    seekReport(); // 15-12: los saltos del título o capítulo anterior
     stallEnd(true);
     tm = { t0: Date.now(), via: 'api', enlaces: 0, sent: false, continuar: !!(req && req.start) };
     stopVideo();
@@ -469,6 +502,7 @@ var Vod = (function () {
     if (!cur) return;
     var t = video.currentTime;
     if (t !== lastTime) { lastTime = t; lastMove = Date.now(); lastNet = Date.now(); }
+    if (!video.seeking) sk.pos = t; // 15-12: desde dónde parte el próximo salto (reporte de saltos)
     if (loaded) { showLoad(false); }
     updateProgress();
     checkSkip();
@@ -1118,6 +1152,7 @@ var Vod = (function () {
   function leave() {
     saveProgress();
     if (!started) timing(false, 'salió antes de empezar');
+    seekReport(); // 15-12
     stallEnd(true); Report.flush();
     my++; clearTimeout(watchTimer); clearTimeout(hideTimer); clearTimeout(pauseTimer); clearTimeout(tapTimer);
     stopVideo(); cur = null; Subs.reset(); hideSkip();

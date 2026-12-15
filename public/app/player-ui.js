@@ -253,10 +253,51 @@ export class PlayerUI {
     else this.video.pause();
   }
 
+  // ---------- Saltos (15-12, REGLA 8 de AGENTS.md; como la app de Android) ----------
+  // Fuera de lo cargado, los toques seguidos de ±10 s se juntan en UN salto (0,4 s; antes cada toque saltaba y cortaba lo
+  // que se bajaba para el anterior) y, con hls.js, el salto va al comienzo de trozo más cercano (a no más de 5 s ni de la
+  // mitad del salto): así parte con mucho menos video bajado y sin decodificar de más. Dentro de lo cargado, exacto
+  inBuffer(t) {
+    const b = this.video.buffered;
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= t && b.end(i) >= t + 0.5) return true;
+    return false;
+  }
+
+  snapTo(cur, t) {
+    const h = this.hls;
+    const lvl = h ? (h.currentLevel >= 0 ? h.currentLevel : h.loadLevel) : -1;
+    const frags = h?.levels?.[lvl]?.details?.fragments;
+    if (!frags?.length || this.inBuffer(t)) return t;
+    const tol = Math.min(5, Math.abs(t - cur) / 2);
+    let lo = 0, hi = frags.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (frags[m].start <= t) lo = m; else hi = m - 1; }
+    let best = t, bd = Infinity;
+    for (let i = Math.max(0, lo - 1); i <= Math.min(frags.length - 1, lo + 1); i++) {
+      const d = Math.abs(frags[i].start - t);
+      if (d <= tol && d < bd) { bd = d; best = frags[i].start + 0.05; } // un pelo adentro del trozo (hls.js no pide el anterior)
+    }
+    return best;
+  }
+
+  seekTo(t) {
+    const v = this.video;
+    const max = Number.isFinite(v.duration) ? v.duration - 0.5 : Infinity;
+    const x = Math.max(0, Math.min(max, t));
+    v.currentTime = this.snapTo(v.currentTime, x);
+    this.updateTime();
+  }
+
   skip(sec) {
     const v = this.video;
     const max = Number.isFinite(v.duration) ? v.duration - 0.5 : Infinity;
-    v.currentTime = Math.max(0, Math.min(max, v.currentTime + sec));
+    const base = this.tapTarget ?? v.currentTime;
+    const t = Math.max(0, Math.min(max, base + sec));
+    clearTimeout(this.tapTimer);
+    if (this.tapTarget == null && this.inBuffer(t)) v.currentTime = t;
+    else {
+      this.tapTarget = t;
+      this.tapTimer = setTimeout(() => { const x = this.tapTarget; this.tapTarget = null; if (x != null) this.seekTo(x); }, 400);
+    }
     this.updateTime();
   }
 
@@ -451,7 +492,7 @@ export class PlayerUI {
   updateTime() {
     const v = this.video;
     const d = Number.isFinite(v.duration) ? v.duration : 0;
-    const t = this.dragging ? Number(this.el.seek.value) : v.currentTime;
+    const t = this.dragging ? Number(this.el.seek.value) : (this.tapTarget ?? v.currentTime);
     this.el.seek.max = String(d);
     if (!this.dragging) this.el.seek.value = String(t);
     this.el.cur.textContent = fmt(t);
@@ -534,7 +575,7 @@ export class PlayerUI {
     seek.addEventListener('change', () => {
       this.dragging = false;
       this.el.preview.hidden = true;
-      v.currentTime = Number(seek.value);
+      this.seekTo(Number(seek.value)); // 15-12: al comienzo de trozo más cercano (REGLA 8)
       this.showControls();
     });
 

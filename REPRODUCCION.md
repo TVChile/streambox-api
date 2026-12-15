@@ -1,0 +1,146 @@
+# Reproducción rápida para TODAS las fuentes (REGLA 8 de AGENTS.md)
+
+Pedido del usuario (15-12): «que todas las fuentes, y las futuras, anden lo más rápido posible, sin trabarse, y que
+adelantar o atrasar sea al instante, incluso a puntos muy lejanos… como regla general», y «tiene que funcionar igual de
+bien en Android TV, celular, ipk (LG), wgt (Samsung) y web».
+
+La idea central: **la velocidad no se programa fuente por fuente**. El reproductor de cada app tiene capas que trabajan
+solas sobre cualquier enlace según su TIPO (lista HLS, archivo directo, torrent, Telegram). Una fuente nueva solo tiene
+que entregar un enlace de uno de esos tipos (y, si su servidor tiene mañas, decirlo con una marca: ver la lista de
+comprobación al final). Este documento explica cada capa, cómo se mide y qué falta. Mantenerlo al día.
+
+---
+
+## Las tres metas
+
+1. **Partir al instante**: la primera imagen en < 2 s desde Reproducir en una casa normal.
+2. **No trabarse**: el video siempre por delante de lo que se ve, aunque el servidor sea lento por conexión.
+3. **Saltar al instante**: ±10 s, la barra, la flecha mantenida o un salto de una hora; adelante y atrás.
+
+Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un número, se corrige o se deshace.
+
+---
+
+## Android (TV y celular): las capas, en orden
+
+### 1. Antes de tocar Reproducir
+- **Preparar al abrir la ficha** (`Prep.kt`): la carrera de fuentes gratis de fondo (nunca Nuve+, REGLA 4); el enlace
+  ganador queda listo 10 min.
+- **Comienzo guardado** (`VideoStart.precache`): ~10 s del video (desde donde quedó) al disco; en archivos, además el
+  índice (`moov` al final del MP4, `Cues` del MKV).
+- **Último enlace bueno** (3 h) y **plan** (24 h): volver a un título no pregunta a la API.
+
+### 2. Al partir
+- **Carrera** (`PlayerActivity.runRace`): todas las fuentes a la vez; gana la de más arriba lista.
+- **Pedidos en paralelo** (`VideoStart.kickstart`): listas, clave y `#EXT-X-MAP` juntos; listas siempre comprimidas
+  (`FLAG_ALLOW_GZIP`: una lista de Vimeos pesa 384 KB sin comprimir y 4 KB comprimida).
+- **Lista principal arreglada** (`MasterTrim`): primero la calidad de partida, el audio latino marcado, sin audios que
+  el reproductor prepararía de más.
+- **Trozos independientes** (`HlsVodFix`, 15-12): ver «Saltar».
+- **Primera parte chica**: cada trozo HLS y cada archivo empiezan con una parte de 256 KB (la imagen llega antes).
+- **Colchón según el ritmo** (`nuveStartGate`): si el servidor entrega menos de lo que pide el video, se junta más antes
+  de partir (8–20 s) en vez de partir y pegarse al segundo.
+- **Rescate** (`rescueTo`, `startWatch`): un enlace que no parte se deja por otro ya listo (9–20 s).
+
+### 3. Mientras se ve (no trabarse)
+- **Varias conexiones según lo que rinde UNA** (regla general): muchos servidores entregan poco por conexión aunque la
+  casa tenga 50 Mb/s. Se mide lo que rinde una conexión y se abren las necesarias para ir con margen.
+  - HLS: `ParallelHttpDataSource` (cada trozo en partes de 1 MB a la vez, con **pedido de respaldo** si una parte se
+    atrasa) + `HlsPrefetcher` (2 trozos por delante).
+  - **Archivos directos (MP4/MKV) — nuevo 15-12**: `ParallelFileDataSource`: partes de 1 MB pedidas a la vez en una
+    **ventana que avanza** (4 partes, ~5 MB; nunca el archivo entero en memoria), las siguientes directo a la dirección
+    final (sin repetir los saltos del servidor), cada una comprobada (la parte pedida y entera). Vuelve sola a UNA
+    conexión si el servidor no entrega por partes, no dice el tamaño o responde 403/429/503 con varias.
+- **Adelanto al disco** (`ReadAhead`): con wifi el video ENTERO por delante (si cabe), con datos 5 min. Trozos HLS
+  varios a la vez (4–8 según lo que rinde una conexión; con poco cargado, los más cercanos). **Archivos directos: varios
+  pedazos de 4 MB a la vez (nuevo 15-12; antes de a uno)**, partiendo 8 MB más allá de lo que baja el reproductor.
+- **Servidores con mañas** (se marcan una vez y valen para todas las fuentes que los usen):
+  - Castigan varias conexiones (Vidara): como mucho 2 en toda la app, sin pedidos de respaldo (`isCrowdShy`).
+  - Su caché ignora el rango (Vidara): trozos enteros (`wholeOnly`, se aprende solo).
+  - Nuve+ y Vimeos: **modo tranquilo** (una conexión, como un navegador; REGLA 4 para Nuve+).
+- **Trabadas**: tras una, se junta lo necesario según el ritmo del servidor (6 s → 2 min); con 2 seguidas, calidad más
+  baja; cambiar de fuente solo si la fuente está MUERTA (30 s sin llegar nada).
+
+### 4. Saltar (adelantar y atrasar) — lo nuevo del 15-12
+Leído en el código de Media3 1.8:
+- Sin `#EXT-X-INDEPENDENT-SEGMENTS` (casi ninguna fuente la trae), el reproductor **(a)** al cambiar de calidad vuelve a
+  bajar el trozo anterior entero en la calidad nueva (un trozo de más por cambio), **(b)** calcula lo guardado restando un
+  trozo (elige calidades más bajas) y **(c)** al saltar solo puede ir al trozo de ATRÁS.
+- Con `SeekParameters`, si no hay imagen completa a menos de la tolerancia, el salto cae en «pedido − tolerancia»: un
+  +10 s terminaba en +5 s, y además había que bajar el trozo desde su comienzo y decodificar a escondidas.
+
+Arreglos (valen para todas las fuentes HLS y archivos, actuales y futuras):
+- **`HlsVodFix`**: a cada lista de trozos de película o serie (con `#EXT-X-ENDLIST`; nunca En vivo) se le pone la marca.
+  Para no suponer a ciegas, el PRIMER trozo de cada servidor se revisa al pasar (los bytes que el reproductor ya lee; 0
+  pedidos): si es MPEG-TS y no empieza con imagen completa (H.264 IDR/I, HEVC IRAP), ese servidor queda anotado en el
+  equipo (`hlsindep`) y sus listas ya no llevan la marca.
+- **`SeekSnap`**: en HLS el salto va al **comienzo de trozo más cercano** (adelante o atrás) a no más de 5 s ni de la
+  mitad del salto; si no hay, al punto EXACTO (nunca 5 s antes). En archivos, Media3 elige la imagen completa más cercana
+  y, si cayó en «pedido − tolerancia», se salta exacto (`snapFallback`).
+- **Toques seguidos se juntan** en un salto (0,4 s) y la flecha mantenida salta una sola vez al soltar.
+- **Atrás**: los últimos 20 s en memoria; **lo visto queda en el disco** mientras haya espacio (nuevo 15-12: antes se
+  borraba lo de hace más de 2 min). Atrasar a cualquier punto ya visto sale del equipo, sin internet. Solo si el caché
+  pasa del 75 % o el equipo queda con poco libre se borra lo viejo.
+- **Adelante**: lo que el adelanto ya bajó sale del disco al instante. Lo que no, se pide en partes a la vez con la
+  primera chica; el adelanto suelta la conexión 4 s y sigue desde el punto nuevo.
+- **Torrents**: un salto mueve la ventana de piezas al instante (`Torrent.focusAt`, plazos por pieza).
+- **Telegram**: un salto vuelve a pedir a TDLib desde ese punto (`Telegram.DataSource.follow`).
+
+### 5. Por tipo de enlace (lo que una fuente nueva hereda sola)
+
+| Tipo de enlace | Partir | No trabarse | Saltar |
+|---|---|---|---|
+| HLS (m3u8) | carrera, kickstart, MasterTrim, 1.ª parte 256 KB | partes a la vez + respaldo, adelanto al disco | HlsVodFix + SeekSnap, disco |
+| Archivo directo (MP4/MKV/TS) | comienzo e índice guardados, 1.ª parte 256 KB | **ventana de partes a la vez**, adelanto en paralelo | imagen completa de Media3, disco |
+| Torrent | motor encendido antes, ficha guardada | ventana de piezas con plazos, archivo entero con wifi | ventana se mueve al instante |
+| Telegram | comienzo e índice en memoria | TDLib baja por delante (según espacio) | TDLib desde el punto nuevo |
+| Nuve+ | (REGLA 4) solo al tocar Reproducir | modo tranquilo, 3 min por delante | una conexión |
+
+---
+
+## LG (ipk) y Samsung (wgt): `webos/`
+El video lo reproduce el reproductor de la TV (HLS nativo) a través del servicio local (`webos/service/service.js`).
+- **Adelanto** (`raPump`): ~90 s por delante en memoria, de a un trozo (Vidara/Vimeos castigan varias conexiones).
+- **Nuevo 15-12 (LG 1.11.40)**: lo recién visto queda **30 s en memoria** (atrasar un poco sale de ahí: medido en el
+  computador, de 2,5 s a 1 ms) y un **salto** corta lo que el adelanto bajaba para el punto viejo y le deja la conexión
+  3 s al reproductor (antes seguía bajando el trozo viejo, peleándole el internet).
+- Toques de ±10 s juntados (0,4 s) como Android.
+- **Reporte de saltos** (`saltos`, `ui: lg` o `samsung`), como Android.
+- Lo que no se puede: el salto al comienzo de trozo (lo decide el reproductor de la TV) y archivos directos por varias
+  conexiones (el servicio los pasa tal cual: se necesita para sacar los subtítulos internos). Pendiente si se ve lento.
+
+## Web: `public/app/`
+- **hls.js** (nuevo 15-12): 60 s por delante (antes 30), lo visto queda 5 min (atrasar al instante), el primer trozo se
+  pide mientras se prepara, parte suponiendo 4 Mb/s.
+- **Saltos** (`player-ui.js`): toques seguidos juntados (0,4 s) y, con hls.js, al comienzo de trozo más cercano (como
+  Android); dentro de lo cargado, exacto.
+
+---
+
+## Medir
+Todo va en el paquete de tiempos de siempre (0 peticiones nuevas). Leer en `/v1/diag?list=1`:
+- `resumen.reproducir`: cuánto tarda en partir (por fuente y por vía), cada paso.
+- `resumen.saltos` (nuevo 15-12): saltos fuera de lo cargado por título: cuántos, de memoria / disco / internet,
+  mediana, 90 %, lejanos (> 1 min), por tipo de enlace, fuente y app.
+- `stalls`: cada trabada con su foto (fuente, servidor, lo cargado, el ritmo del servidor, la red de la casa).
+
+Una fuente que en `saltos.porFuente` o `stalls` sale peor que las demás tiene algo propio: revisar su servidor
+(¿castiga conexiones? ¿ignora el rango? ¿trozos que no empiezan con imagen completa?) y marcarlo como corresponde.
+
+---
+
+## Lista de comprobación: fuente nueva (o cambio en el reproductor)
+1. **Entregar el enlace del VIDEO** (m3u8 o archivo directo con rango), no una página: así hereda todas las capas.
+2. Probar UNA vez su servidor: ¿responde rangos (206)? ¿cuánto rinde UNA conexión? ¿castiga varias a la vez? ¿su caché
+   ignora el rango? ¿los trozos empiezan con imagen completa? (sin bucles contra fuentes reales, regla 16).
+3. Si castiga varias conexiones: marcarlo en `isCrowdShy` (Android) y no usar paralelo en la LG. Si es una cuenta con
+   límite: modo tranquilo y REGLA 4.
+4. Si su enlace vence a mitad de película: pedir uno nuevo en el mismo punto (como MovieDays/Nuve+), nunca reiniciar.
+5. Comprobar con los reportes `reproducir`, `saltos` y `stalls` tras publicarla.
+6. Hacer lo mismo en la LG/Samsung y la web si corresponde (REGLA 7).
+
+## Lo que no depende de la app
+- Un servidor que entrega en total menos de lo que pide el video: se junta más colchón o se baja la calidad, pero no hay
+  magia. La solución es otra fuente (REGLA 6).
+- Un MKV sin índice (`Cues`): Media3 lo da como «no se puede saltar» y vuelve al comienzo. Raro (mkvmerge y ffmpeg lo
+  escriben); los de Telegram con el índice al final ya se arreglan (`MkvTracksFix`).

@@ -388,6 +388,14 @@ se va (`setHeroAway(zone === 'rows')` en `catalog.js`) y la fila queda arriba, e
   `js/app.js`). Al dejar En vivo el canal se apaga (`LivePlayer.stop`); al volver por el menú abre el último canal con la guía.
 - Configuración → Dispositivo → «Al abrir la app: Catálogo / En vivo» (`localStorage` `liveHome`): con «En vivo», como antes.
 
+## Saltos y adelanto más rápidos (1.11.40, 15-12; REGLA 8, como Android 1.9.477)
+- El servicio deja lo recién visto **30 s en memoria** (antes soltaba todo lo de atrás): atrasar un poco sale de ahí.
+- Un **salto** (el reproductor pide un trozo que no es el que seguía) corta lo que el adelanto bajaba para el punto viejo
+  y le deja la conexión 3 s al reproductor; lo bajado muy adelante del punto nuevo se suelta. `RA_MAX` 64 MB.
+- Reporte `saltos` (`js/vod.js`, `seekReport`): cuánto tarda cada salto fuera de lo cargado, por título.
+- No se puede (lo decide el reproductor de la TV): saltar al comienzo de trozo. Pendiente si se ve lento: archivos
+  directos por varias conexiones en el servicio (hoy pasan tal cual, por los subtítulos internos). Ver `REPRODUCCION.md`.
+
 ## Al cambiar la app de Android (REGLA 7)
 
 Todo cambio de la APK se revisa para la LG en el mismo trabajo (ver AGENTS.md, REGLA 7). Lo que quede sin pasar se

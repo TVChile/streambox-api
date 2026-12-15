@@ -1433,6 +1433,10 @@ class PlayerActivity : ComponentActivity() {
                     l.telegram != null -> DataSource.Factory { Telegram.DataSource(l.telegram) }
                     // Nuve+: una sola conexión, sin trozos por adelantado (como un reproductor normal: cuida la cuenta)
                     l.hls && !quiet -> DataSource.Factory { ParallelHttpDataSource(l.ua, l.headers, downloads, prefetcher, http.createDataSource()) }
+                    // 15-12 (REGLA 8): archivos directos (MP4/MKV) por varias conexiones en una ventana que avanza
+                    // (ParallelFileDataSource); vuelve sola a una conexión si el servidor no lo acepta. Nunca Nuve+ ni En vivo
+                    !l.hls && !quiet && l.drm == null && !req.optBoolean("live") && l.url.startsWith("http") ->
+                        DataSource.Factory { ParallelFileDataSource(l.ua, l.headers, downloads, http.createDataSource()) }
                     else -> http
                 }.let { up -> if (l.telegram != null) up else if (vod) VideoStart.wrap(this, MasterMemo.wrap(up)) else if (disk) VideoStart.wrap(this, up) else dev.tvchile.app.tv.SimMaster.wrap(up) } // películas y series: primero el comienzo guardado (y la lista que ya bajó la carrera)
                     // 05-12: la lista principal llega arreglada (solo audio latino + original, primero la calidad con que
@@ -1441,7 +1445,10 @@ class PlayerActivity : ComponentActivity() {
                     // 06-12 (GnulaHD se pegaba): las listas que el reproductor lee del DISCO (las dejó ahí el arranque en
                     // paralelo) también se avisan al adelanto (HlsPrefetcher → ReadAhead); antes solo las de internet y el
                     // adelanto quedaba sin nada que bajar. Nuve+ no (su adelanto usa la lista del reproductor: REGLA 4)
-                    .let { up -> if ((vod || disk) && l.hls && l.nuve == null && !req.optBoolean("live")) PlaylistTap.wrap(up) { u, t -> pf.onPlaylist(u, t) } else up },
+                    .let { up -> if ((vod || disk) && l.hls && l.nuve == null && !req.optBoolean("live")) PlaylistTap.wrap(up) { u, t -> pf.onPlaylist(u, t) } else up }
+                    // 15-12 (REGLA 8): las listas de trozos de películas y series llevan la marca de trozos independientes
+                    // (saltos al trozo de adelante o de atrás y sin bajar un trozo de más al cambiar de calidad; HlsVodFix)
+                    .let { up -> if ((vod || disk) && l.hls && !req.optBoolean("live")) { HlsVodFix.init(this); HlsVodFix.wrap(up) } else up },
             ).setDrmSessionManagerProvider(dev.tvchile.app.tv.LiveDrm.provider(http))) // canales en vivo con DRM (1.9.85)
             .setSeekBackIncrementMs(SKIP_MS)
             .setSeekForwardIncrementMs(SKIP_MS)
@@ -1589,6 +1596,7 @@ class PlayerActivity : ComponentActivity() {
                 when (state) {
                     Player.STATE_READY -> {
                         stallEnd(false)
+                        seekReady() // 15-12: cuánto tardó el salto (reporte «saltos»)
                         hideArt()
                         showStatus(null)
                         netFails = 0
@@ -1660,6 +1668,12 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) lastSeekAt = SystemClock.elapsedRealtime()
+                // 15-12 (REGLA 8): Media3 no encontró imagen completa a menos de la tolerancia y dejó el salto en
+                // «pedido − tolerancia» (un +10 s quedaba en +5 s): se salta al punto exacto
+                if (reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) snapFallback?.let { f ->
+                    snapFallback = null
+                    if (kotlin.math.abs(new.positionMs - f[1]) <= 40 && f[0] != f[1]) { p.setSeekParameters(SeekParameters.EXACT); p.seekTo(f[0]) }
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -3236,17 +3250,89 @@ class PlayerActivity : ComponentActivity() {
     // decodificar a escondidas hasta ese segundo (en una TV lenta, varios segundos más). Como mucho se corre 5 s y
     // nunca más de la mitad del salto (+10 s nunca queda atrás de donde estaba). Dentro de lo cargado, exacto.
     // También avisa al adelanto al disco que deje lo que bajaba para el punto viejo.
-    private fun fastSeek(target: Long) {
+    // 15-12 (REGLA 8, pedido del usuario: «adelantar o atrasar al instante, incluso a puntos muy lejanos»): en HLS el
+    // salto va al comienzo de trozo más cercano (SeekSnap: la lista que ya tiene el reproductor) y, si no hay uno a menos
+    // de la tolerancia, al punto exacto. Antes Media3 lo resolvía y, sin la marca de trozos independientes (casi ninguna
+    // fuente la trae), solo podía ir al trozo de atrás o caía en «pedido − 5 s» (un +10 s terminaba siendo +5 s). En
+    // archivos lo resuelve Media3 y, si cae en «pedido − tolerancia», se vuelve a saltar exacto (onPositionDiscontinuity)
+    private var snapFallback: LongArray? = null // [pedido, lo que daría si no hay imagen completa cerca]
+
+    private fun fastSeek(target0: Long) {
         val p = player ?: return
         skipIntro?.onSeek()
         val cur = p.currentPosition
-        if (req.optBoolean("live") || inMemory(p, target)) p.setSeekParameters(SeekParameters.EXACT)
+        var target = target0
+        snapFallback = null
+        val mem = req.optBoolean("live") || inMemory(p, target)
+        if (mem) p.setSeekParameters(SeekParameters.EXACT)
         else {
-            val tol = minOf(5_000L, kotlin.math.abs(target - cur) / 2) * 1000 // en microsegundos
-            p.setSeekParameters(SeekParameters(tol, tol))
+            val tol = SeekSnap.tolerance(cur, target)
+            val starts = runCatching { SeekSnap.hlsStarts(p) }.getOrNull()
+            if (starts != null) {
+                target = SeekSnap.boundary(starts, target, tol) ?: target
+                p.setSeekParameters(SeekParameters.EXACT)
+            } else {
+                p.setSeekParameters(SeekParameters(tol * 1000, tol * 1000))
+                if (tol > 0) snapFallback = longArrayOf(target, target - tol)
+            }
             readAhead?.onSeek(target)
         }
+        seekBegin(cur, target, mem)
         p.seekTo(target)
+    }
+
+    // ---------- Reporte de saltos (15-12, REGLA 8) ----------
+    // Cuánto tarda cada salto fuera de lo cargado hasta volver a verse, de dónde salió (disco o internet) y qué tan lejos.
+    // Se junta por título y va en el paquete de tiempos de siempre al salir (`saltos` en /v1/diag?list=1 → tiempos):
+    // 0 peticiones nuevas. Sirve para ver qué fuente salta lento y seguir mejorando
+    private var seekT0 = 0L
+    private var seekDist = 0L
+    private var seekNet0 = 0L
+    private var seekDisk0 = 0L
+    private val seekMs = ArrayList<Long>()
+    private val seekFarMs = ArrayList<Long>()
+    private var seekMem = 0
+    private var seekDisk = 0
+    private var seekNet = 0
+
+    private fun seekBegin(cur: Long, target: Long, mem: Boolean) {
+        if (req.optBoolean("live") || !loaded) return
+        if (mem) { seekMem++; seekT0 = 0; return }
+        seekT0 = SystemClock.elapsedRealtime()
+        seekDist = target - cur
+        seekNet0 = ParallelHttpDataSource.received.get()
+        seekDisk0 = VideoStart.diskRead.get()
+    }
+
+    private fun seekReady() {
+        if (seekT0 <= 0) return
+        val ms = SystemClock.elapsedRealtime() - seekT0
+        seekT0 = 0
+        if (ms > 120_000) return // quedó en pausa o se fue de la app: no es un salto lento
+        val net = ParallelHttpDataSource.received.get() - seekNet0
+        val disk = VideoStart.diskRead.get() - seekDisk0
+        if (net < 64 * 1024 && disk > 0) seekDisk++ else seekNet++
+        seekMs.add(ms)
+        if (kotlin.math.abs(seekDist) > 60_000) seekFarMs.add(ms)
+    }
+
+    private fun seekReport() {
+        val n = seekMs.size
+        if (n == 0 && seekMem == 0) return
+        fun med(l: List<Long>) = l.sorted().let { if (it.isEmpty()) JSONObject.NULL else it[it.size / 2] }
+        val s = seekMs.sorted()
+        val ev = JSONObject().put("titulo", req.optString("title").take(80)).put("id", itemKey())
+            .put("n", n).put("memoria", seekMem).put("disco", seekDisk).put("red", seekNet)
+            .put("mediana", med(s)).put("p90", if (n > 0) s[minOf(n - 1, (n * 9) / 10)] else JSONObject.NULL)
+            .put("max", s.lastOrNull() ?: JSONObject.NULL)
+            .put("lejos", seekFarMs.size).put("lejosMediana", med(seekFarMs))
+            .put("fuente", source ?: JSONObject.NULL).put("ui", if (tvUi) "android-tv" else "android-celular")
+        link?.let { lk ->
+            ev.put("tipo", when { lk.torrent != null -> "torrent"; lk.telegram != null -> "telegram"; lk.nuve != null -> "nuve"; lk.hls -> "hls"; else -> "archivo" })
+            runCatching { android.net.Uri.parse(lk.url).host }.getOrNull()?.let { ev.put("host", it) }
+        }
+        TimingReport.add(this, "saltos", ev)
+        seekMs.clear(); seekFarMs.clear(); seekMem = 0; seekDisk = 0; seekNet = 0; seekT0 = 0
     }
 
     private fun endHoldSeek() {
@@ -3958,6 +4044,7 @@ class PlayerActivity : ComponentActivity() {
     // Mismo reproductor, otro episodio: se pide su enlace a la API como al abrir (desde el principio)
     private fun playEpisode(ep: Ep) {
         skipIntro?.finish(player?.currentPosition ?: 0L)
+        seekReport() // 15-12: los saltos del capítulo que termina
         ui.removeCallbacks(countdownTick)
         countdown = 0
         nextDismissed = false
@@ -4422,7 +4509,7 @@ class PlayerActivity : ComponentActivity() {
         super.onPause()
         if (isFinishing) skipIntro?.finish(player?.currentPosition ?: position) // «Omitir intro»: lo aprendido
         stallEnd(true); StallReport.flush(this) // lo pendiente del reporte de trabadas (1.9.241)
-        if (isFinishing) { timing(false, "salió antes de empezar"); TimingReport.flush(this) } // 1.9.253
+        if (isFinishing) { timing(false, "salió antes de empezar"); seekReport(); TimingReport.flush(this) } // 1.9.253; 15-12: saltos
         val p = player ?: return
         val dur = p.duration.takeIf { it > 0 } ?: 0L
         val pos = if (p.playbackState == Player.STATE_ENDED && dur > 0) dur else p.currentPosition.takeIf { it > 0 } ?: position

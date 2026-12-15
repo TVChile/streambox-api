@@ -42,7 +42,7 @@ class ParallelHttpDataSource(
         private val RANGE = Regex("""bytes (\d+)-(\d+)/(\d+|\*)""")
         private val RANGE416 = Regex("""bytes \*/(\d+)""")
 
-        private class Part(val bytes: ByteArray, val whole: Boolean)
+        private class Part(val bytes: ByteArray, val whole: Boolean, val finalUrl: String? = null)
 
         /** 05-12: bytes de video que llegan por la red (todas las conexiones del reproductor, del adelanto y del comienzo
          *  guardado). Lo mira el vigilante de arranque (PlayerActivity.startWatch) para distinguir una fuente LENTA (sigue
@@ -251,7 +251,9 @@ class ParallelHttpDataSource(
         }
 
         // Una parte [from, to]. Devuelve los bytes y el tamaño total del archivo (o -1 si no se sabe)
-        private fun fetch(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long, onConn: (HttpURLConnection) -> Unit = {}): Pair<Part, Long> {
+        // rangeOnly (15-12, archivos por partes): si el servidor responde el archivo ENTERO (200) no se lee: se corta y se
+        // avisa (RangeIgnored), así un MP4 de 2 GB nunca entra a la memoria
+        private fun fetch(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long, onConn: (HttpURLConnection) -> Unit = {}, rangeOnly: Boolean = false): Pair<Part, Long> {
             val conn = try {
                 (URL(s.uri.toString()).openConnection() as HttpURLConnection).also(onConn).apply {
                     connectTimeout = CONNECT_MS
@@ -262,6 +264,7 @@ class ParallelHttpDataSource(
                     s.httpRequestHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
                     Videoapi.credentialFor(s.uri.toString())?.let { setRequestProperty(Videoapi.GUARD_HEADER, it) } // Vimeos (06-12)
                     setRequestProperty("Range", "bytes=$from-$to")
+                    if (rangeOnly) setRequestProperty("Accept-Encoding", "identity") // archivo: los bytes tal cual (el rango es del archivo)
                 }
             } catch (e: IOException) {
                 throw HttpDataSource.HttpDataSourceException.createForIOException(e, s, HttpDataSource.HttpDataSourceException.TYPE_OPEN)
@@ -279,6 +282,7 @@ class ParallelHttpDataSource(
                     val body = runCatching { conn.errorStream?.use { it.readBytes() } }.getOrNull() ?: ByteArray(0)
                     throw HttpDataSource.InvalidResponseCodeException(code, conn.responseMessage, null, conn.headerFields, s, body)
                 }
+                if (code == 200 && rangeOnly) throw RangeIgnored("el servidor no entrega por partes")
                 val bytes = conn.inputStream.use { readCounted(it) }
                 if (code == 200) {
                     // Sin pedidos por partes: vino el archivo entero
@@ -294,7 +298,10 @@ class ParallelHttpDataSource(
                 val got = cr?.get(1)?.toLongOrNull()
                 if (got != null && got != from) throw RangeIgnored("pedí desde $from y llegó desde $got")
                 val want = to - from + 1
-                return Part(if (bytes.size > want) bytes.copyOf(want.toInt()) else bytes, false) to total
+                // 15-12: una parte que llegó corta sin error (la conexión se cerró antes) no se pega: se pide otra vez
+                // (si no, en un archivo todo lo que sigue quedaría corrido)
+                if (bytes.size < want && total > 0 && from + bytes.size < total) throw IOException("parte incompleta (${bytes.size} de $want)")
+                return Part(if (bytes.size > want) bytes.copyOf(want.toInt()) else bytes, false, conn.url?.toString()) to total
             } catch (e: HttpDataSource.HttpDataSourceException) {
                 throw e
             } catch (e: RangeIgnored) {
@@ -350,6 +357,13 @@ class ParallelHttpDataSource(
             }
             return list to (end - start + 1)
         }
+
+        // ---------- Archivos por partes (15-12, ParallelFileDataSource) ----------
+        /** [from, to] de un archivo, con pedido de respaldo; si el servidor no entrega por partes: RangeIgnored.
+         *  Devuelve los bytes, el tamaño total (-1 si no se sabe) y la dirección final (tras saltos). */
+        internal fun filePart(s: DataSpec, ua: String, headers: Map<String, String>, from: Long, to: Long): Triple<ByteArray, Long, String?> =
+            hedgedJob(s, ((to - from + 1).toDouble() / CHUNK).coerceIn(0.25, 1.0)) { onConn -> fetch(s, ua, headers, from, to, onConn, rangeOnly = true) }
+                .let { (p, total) -> Triple(p.bytes, total, p.finalUrl) }
 
         // Un trozo entero (para bajarlo por adelantado)
         fun downloadWhole(url: String, ua: String, headers: Map<String, String>, pool: ExecutorService): ByteArray {
@@ -538,5 +552,141 @@ class HlsPrefetcher {
         coordinator.shutdownNow()
         pool.shutdownNow()
         synchronized(ready) { ready.values.forEach { it.cancel(true) }; ready.clear() }
+    }
+}
+
+
+/**
+ * Archivos directos (MP4/MKV/TS/AVI) por VARIAS conexiones a la vez (15-12, REGLA 8 de AGENTS.md, pedido del usuario:
+ * «que anden lo más rápido posible, sin trabarse, y adelantar o atrasar al instante»).
+ *
+ * Antes un archivo iba por UNA conexión: con un servidor que entrega poco por conexión (archive.org, muchos CDN de
+ * descargas) se trababa, y cada salto partía de cero por esa sola conexión. Aquí, cuando el reproductor abre el archivo
+ * en un punto, la 1.ª parte (256 KB) llega sola y desde ahí van partes de 1 MB pedidas a la vez en una VENTANA que
+ * avanza a medida que el reproductor lee (como mucho WINDOW partes por delante: nunca el archivo entero en memoria,
+ * ~5 MB). Cada parte con pedido de respaldo si se atrasa (hedged). Las partes siguientes van directo a la dirección final
+ * (sin repetir los saltos del servidor). Se comprueba que cada parte sea la pedida y esté entera.
+ *
+ * Vuelve a UNA conexión (como antes), recordado por servidor mientras la app esté abierta: si el servidor no entrega por
+ * partes (responde el archivo entero), si no dice el tamaño, o si con varias conexiones responde 403/429/503. Nunca para
+ * Nuve+ (REGLA 4), servidores que castigan varias conexiones (Vidara), torrents ni Telegram (no son http).
+ */
+@UnstableApi
+class ParallelFileDataSource(
+    private val ua: String,
+    private val headers: Map<String, String>,
+    private val pool: ExecutorService,
+    private val upstream: DataSource,
+) : BaseDataSource(true) {
+    companion object {
+        const val WINDOW = 4
+        private const val SMALL = 2L * 1024 * 1024 // pedidos chicos (índice, cabecera): por la conexión normal
+        private val serial: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        fun isSerial(host: String?) = host != null && host in serial
+        @androidx.annotation.VisibleForTesting internal fun forget() = serial.clear()
+    }
+
+    private var delegate: DataSource? = null
+    private var spec: DataSpec? = null
+    private var partSpec: DataSpec? = null // la dirección final (tras saltos) para las partes siguientes
+    private val parts = java.util.ArrayDeque<Future<ByteArray>>()
+    private var start = 0L
+    private var nextFrom = 0L
+    private var end = -1L // último byte (incluido)
+    private var cur: ByteArray? = null
+    private var curPos = 0
+    private var remaining = 0L
+    private var started = false
+
+    override fun open(dataSpec: DataSpec): Long {
+        val host = dataSpec.uri.host
+        val len = dataSpec.length
+        val unset = len == C.LENGTH_UNSET.toLong()
+        if (dataSpec.uri.scheme?.startsWith("http") != true || isSerial(host) || (!unset && len <= SMALL) ||
+            ParallelHttpDataSource.isCrowdShy(headers)) return openSerial(dataSpec)
+        spec = dataSpec
+        transferInitializing(dataSpec)
+        start = dataSpec.position
+        val firstEnd = if (unset) start + ParallelHttpDataSource.FIRST_CHUNK - 1 else minOf(start + len - 1, start + ParallelHttpDataSource.FIRST_CHUNK - 1)
+        val (bytes, total, finalUrl) = try {
+            ParallelHttpDataSource.filePart(dataSpec, ua, headers, start, firstEnd)
+        } catch (e: ParallelHttpDataSource.Companion.RangeIgnored) {
+            host?.let { serial.add(it) }
+            return openSerial(dataSpec)
+        }
+        end = when { !unset -> start + len - 1; total > 0 -> total - 1; else -> -1L }
+        if (total > 0) end = minOf(end, total - 1)
+        if (end < 0) { host?.let { serial.add(it) }; return openSerial(dataSpec) } // sin tamaño: no se puede repartir
+        partSpec = finalUrl?.takeIf { it != dataSpec.uri.toString() }?.let { dataSpec.buildUpon().setUri(Uri.parse(it)).build() } ?: dataSpec
+        parts.clear()
+        parts.add(FutureTask(Callable { bytes }).also { it.run() })
+        nextFrom = start + bytes.size
+        remaining = if (bytes.isEmpty()) 0 else end - start + 1
+        transferStarted(dataSpec)
+        started = true
+        fill()
+        return remaining
+    }
+
+    private fun openSerial(dataSpec: DataSpec): Long {
+        delegate = upstream
+        return upstream.open(dataSpec)
+    }
+
+    private fun fill() {
+        val ps = partSpec ?: return
+        while (parts.size < WINDOW && nextFrom <= end) {
+            val a = nextFrom
+            val b = minOf(end, a + ParallelHttpDataSource.CHUNK - 1)
+            parts.add(pool.submit(Callable { ParallelHttpDataSource.filePart(ps, ua, headers, a, b).first }))
+            nextFrom = b + 1
+        }
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        delegate?.let { return it.read(buffer, offset, length) }
+        if (length == 0) return 0
+        if (remaining <= 0) return C.RESULT_END_OF_INPUT
+        var c = cur
+        while (c == null || curPos >= c.size) {
+            val f = parts.pollFirst() ?: return C.RESULT_END_OF_INPUT
+            c = try {
+                f.get()
+            } catch (e: ExecutionException) {
+                val cause = e.cause
+                // Con varias conexiones el servidor dijo que no (403/429/503): este servidor sigue por una sola
+                if (cause is HttpDataSource.InvalidResponseCodeException && cause.responseCode in intArrayOf(403, 429, 503)) spec?.uri?.host?.let { serial.add(it) }
+                if (cause is ParallelHttpDataSource.Companion.RangeIgnored) spec?.uri?.host?.let { serial.add(it) }
+                throw if (cause is HttpDataSource.HttpDataSourceException) cause
+                else HttpDataSource.HttpDataSourceException.createForIOException(cause as? IOException ?: IOException(cause), spec!!, HttpDataSource.HttpDataSourceException.TYPE_READ)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw InterruptedIOException()
+            }
+            cur = c
+            curPos = 0
+            fill()
+        }
+        val n = minOf(length.toLong(), (c.size - curPos).toLong(), remaining).toInt()
+        System.arraycopy(c, curPos, buffer, offset, n)
+        curPos += n
+        remaining -= n
+        bytesTransferred(n)
+        return n
+    }
+
+    override fun getUri(): Uri? = delegate?.uri ?: spec?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = delegate?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        delegate?.let { delegate = null; spec = null; it.close(); return }
+        parts.forEach { it.cancel(true) }
+        parts.clear()
+        cur = null
+        curPos = 0
+        partSpec = null
+        if (started) { started = false; transferEnded() }
+        spec = null
     }
 }

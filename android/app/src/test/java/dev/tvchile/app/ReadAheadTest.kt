@@ -64,11 +64,16 @@ class ReadAheadTest {
         try {
             assertTrue("bajó ${asked.size}", waitFor(40_000) { asked.size >= segs })
             assertTrue("lista ${ra.readyMs}", waitFor(5_000) { ra.readyMs >= segs * 4_000L })
-            // Se ve el minuto 5: lo de antes del minuto 3 se borra del caché
+            // Se ve el minuto 5. 15-12 (REGLA 8): con espacio, lo visto QUEDA en el disco (atrasar lejos sale del equipo)
             ra.progress(300_000, 300_000, segs * 4_000L)
+            Thread.sleep(16_000) // pasa una revisión de lo de atrás (cada 15 s)
+            assertTrue("lo visto sigue", VideoStart.cache(ctx).getCachedBytes(base + "s0.ts", 0, Long.MAX_VALUE) > 0)
+            // Si falta espacio, lo de antes del minuto 3 se borra
+            ReadAhead.testTight = true
+            ra.progress(300_001, 300_001, segs * 4_000L)
             assertTrue(waitFor(20_000) { VideoStart.cache(ctx).getCachedBytes(base + "s0.ts", 0, Long.MAX_VALUE) <= 0 })
             assertTrue(VideoStart.cache(ctx).getCachedBytes(base + "s${segs - 1}.ts", 0, Long.MAX_VALUE) > 0)
-        } finally { ra.stop() }
+        } finally { ra.stop(); ReadAhead.testTight = null }
     }
 
     @Test fun conDatosMovilesSolo5Minutos() {

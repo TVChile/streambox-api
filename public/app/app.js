@@ -867,7 +867,12 @@ async function startPlayback(s, r) {
       const Hls = await loadHls();
       if (session !== s) return;
       if (Hls?.isSupported()) {
-        hlsPlayer = new Hls();
+        // 15-12 (REGLA 8): más colchón por delante (60 s, antes 30 de fábrica) para no trabarse; lo visto queda 5 min
+        // (atrasar al instante); el primer trozo se pide mientras se prepara; parte suponiendo 4 Mb/s (como Android)
+        hlsPlayer = new Hls({
+          maxBufferLength: 60, maxMaxBufferLength: 600, maxBufferSize: 90 * 1000 * 1000, backBufferLength: 300,
+          startFragPrefetch: true, abrEwmaDefaultEstimate: 4_000_000,
+        });
         // Varias pistas de audio (idiomas): van al menú; se empieza en español si la hay
         let chosen = false;
         hlsPlayer.on(Hls.Events.AUDIO_TRACKS_UPDATED, (_, d) => {

@@ -1098,6 +1098,15 @@ function timingSummary(list) {
       // 1.9.278: cada paso del arranque del canal (ms desde que se eligió)
       pasos: Object.fromEntries(['enlace', 'lista', 'trozo1', 'trozo1Ms', 'deco', 'decoMs'].map((f) => [f, stats(kind('canal').filter((e) => e[f] != null), f)])), alAbrir: stats(kind('canal').filter((e) => e.desdeAbrir != null), 'desdeAbrir') },
     catalogo: { guardado: stats(kind('catalogo').filter((e) => e.guardado >= 0), 'guardado'), internet: stats(kind('catalogo').filter((e) => e.internet >= 0), 'internet') },
+    // 15-12 (REGLA 8): saltos fuera de lo cargado, juntados por título (ms hasta volver a verse); por tipo de fuente,
+    // fuente y app (android / lg / samsung / web)
+    saltos: (() => {
+      const l = kind('saltos').filter((e) => e.mediana != null);
+      const sum = (f) => kind('saltos').reduce((n, e) => n + (Number(e[f]) || 0), 0);
+      return { titulos: l.length, n: sum('n'), memoria: sum('memoria'), disco: sum('disco'), red: sum('red'), lejos: sum('lejos'),
+        mediana: stats(l, 'mediana'), p90: stats(l.filter((e) => e.p90 != null), 'p90'), lejosMediana: stats(l.filter((e) => e.lejosMediana != null), 'lejosMediana'),
+        porTipo: by(l.map((e) => ({ ...e, ms: e.mediana })), 'tipo'), porFuente: by(l.map((e) => ({ ...e, ms: e.mediana })), 'fuente'), porApp: by(l.map((e) => ({ ...e, ms: e.mediana })), 'ui') };
+    })(),
     // 22-11: arranque de la app (ms desde que Android lanzó el proceso): en frío y en tibio, y sus partes
     arranque: Object.fromEntries([['frio', true], ['tibio', false]].map(([k, f]) => {
       const l = kind('arranque').filter((e) => Boolean(e.frio) === f);
