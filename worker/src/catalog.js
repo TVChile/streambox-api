@@ -513,6 +513,19 @@ export function textlessBackdrop(images) {
   return best ? `https://image.tmdb.org/t/p/original${best.file_path}` : null;
 }
 
+// Carátula vertical SIN texto (15-12, el usuario con fotos de la portada del celular: «¿son fondos posters? Es horrible
+// porque son mala calidad y con mucho texto y logos»): TMDB marca con idioma null las carátulas sin título ni logos
+// («key art», como las que usa Netflix en su portada). Sale de la MISMA consulta (images ya trae «null»): 0
+// subpeticiones. Grande (original hasta 2100 de ancho; si es más, w780) para que se vea nítida a pantalla completa
+export function textlessPoster(images) {
+  const best = (images?.posters || []).filter((p) => p.file_path && (p.iso_639_1 === null || p.iso_639_1 === '') && (!p.aspect_ratio || p.aspect_ratio < 0.8))
+    .sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0) || (b.vote_count || 0) - (a.vote_count || 0))[0];
+  if (!best) return null;
+  return `https://image.tmdb.org/t/p/${best.width && best.width <= 2100 ? 'original' : 'w780'}${best.file_path}`;
+}
+const KA_V = 1; // versión de la carátula sin texto (`keyArt`, 15-12): las fichas armadas antes se rearman una vez al pedirlas
+export const keyArtOld = (id, d) => Boolean(d && !isVideoapiId(id) && d.ka !== KA_V);
+
 // Candidatos de fondo (1.9.222, pedido del usuario: «que priorice fondos donde lo mejor aparezca a la derecha»):
 // hasta 6 rutas de TMDB (primero los sin texto, por votos). La app baja cada uno en miniatura y elige el que tiene
 // más detalle a la derecha (la izquierda la tapa el degradado). Salen de la MISMA consulta: 0 subpeticiones nuevas.
@@ -600,7 +613,7 @@ async function tmdbSeries(c, tvId, seasons, latinName) {
     }
   }
   const esOk = spainSame(data, latinName);
-  return { eps, poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), bdClean: hasCleanBackdrop(data?.images), facts: seriesFacts(data), raw: data };
+  return { eps, poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), keyArt: textlessPoster(data?.images), backdrops: backdropChoices(data?.images), bdClean: hasCleanBackdrop(data?.images), facts: seriesFacts(data), raw: data };
 }
 
 // Películas: tráiler y logo van aparte porque /find no los trae (1 subpetición: los mismos de antes, solo videos
@@ -611,7 +624,7 @@ async function tmdbMovieExtras(c, movieId, latinName) {
   const data = await tmdbGet(c, `/movie/${movieId}`, { language: c.cfg.tmdbLang, include_video_language: 'es', include_image_language: 'es,en,null', append_to_response: 'videos,images,release_dates,recommendations,similar,translations' });
   const esOk = spainSame(data, latinName);
   if (data) delete data.translations; // no se guarda con lo demás (related.js usa raw)
-  return { poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), backdrops: backdropChoices(data?.images), bdClean: hasCleanBackdrop(data?.images), facts: movieFacts(data), raw: data };
+  return { poster: spanishPoster(data?.images, esOk), trailer: latinTrailer(data?.videos), logo: latinLogo(data?.images, esOk), logos: logoChoices(data?.images, esOk), backdrop: textlessBackdrop(data?.images), keyArt: textlessPoster(data?.images), backdrops: backdropChoices(data?.images), bdClean: hasCleanBackdrop(data?.images), facts: movieFacts(data), raw: data };
 }
 
 // ---------- Datos de la ficha (pedido del usuario 18-11: «más info, como apto para qué público, datos de la
@@ -713,6 +726,7 @@ async function buildDetails(c, type, id) {
     const more = await tmdbMovieExtras(c, es.id, details.title);
     tmdbRaw = more.raw;
     if (more.backdrop) details.backdrop = more.backdrop;
+    if (more.keyArt) details.keyArt = more.keyArt;
     if (more.backdrops?.length) details.backdrops = more.backdrops;
     details.bdClean = !!more.bdClean;
     details.trailer = more.trailer || details.trailer;
@@ -790,6 +804,7 @@ async function buildDetails(c, type, id) {
     if (tv?.logo) details.logo = tv.logo;
     if (tv?.logos?.length) details.logos = tv.logos;
     if (tv?.backdrop) details.backdrop = tv.backdrop;
+    if (tv?.keyArt) details.keyArt = tv.keyArt;
     if (tv?.backdrops?.length) details.backdrops = tv.backdrops;
     if (tv) details.bdClean = !!tv.bdClean;
     if (tv?.facts) Object.assign(details, tv.facts);
@@ -851,6 +866,7 @@ async function buildDetails(c, type, id) {
   if (pick?.value) details.backPick = pick.value;
   cleanBackPick(details);
   details.bd = BD_V;
+  details.ka = KA_V; // 15-12: con la carátula sin texto (keyArt) si TMDB la tiene
   details.lang = LANG_V;
   details.real = REAL_V; // 05-12: armada buscando lo latino real (tmdbFallback, tmdbSplitSeasons, wikidataName)
   if (type === 'series') details.epmap = EPMAP_V; // 12-12: capítulos ubicados en la numeración de TMDB (epmap.js)
@@ -966,7 +982,8 @@ export function getDetails(c, type, id) {
     const old = (type === 'series' && ep && !('rating' in ep)) || (d && !isVideoapiId(id) && d.lang !== LANG_V) ||
       (d && d.real !== REAL_V && (d.trPending?.length || d.lang === 4)) || // 05-12: sin latino (o traducida hoy), se rearma una vez buscando lo real
       renumber(type, id, d) || // 12-12: capítulos ubicados en la numeración de TMDB (epmap.js)
-      (d && !isVideoapiId(id) && d.bd !== BD_V); // 14-12: fondos sin texto primero
+      (d && !isVideoapiId(id) && d.bd !== BD_V) || // 14-12: fondos sin texto primero
+      keyArtOld(id, d); // 15-12: carátula sin texto para la portada del celular
     if (old && c.ctx?.waitUntil && !ratingBusy.has(id)) {
       ratingBusy.add(id);
       c.ctx.waitUntil(build().then(async (nd) => {

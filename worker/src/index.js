@@ -4,7 +4,7 @@ import { translateStatus } from './translate.js';
 import { createCache, etagOf, sameEtag } from './cache.js';
 import { getPools } from './accounts.js';
 import { arrangeDay, chileDay, dailyRows, isThemeCatalog, themeCatalogPage } from './daily.js';
-import { catalogList, getCatalogPage, getHome, getDetails, saveBackPick, crawlStep, readState, indexStatus } from './catalog.js';
+import { catalogList, getCatalogPage, getHome, getDetails, saveBackPick, crawlStep, readState, indexStatus, keyArtOld } from './catalog.js';
 import { search } from './search.js';
 import { hasStrongMatch, liveSearch, LIVE_MIN_RESULTS, rankByTitle } from './live.js';
 import { enrichStep, vocabStep } from './enrich.js';
@@ -754,8 +754,11 @@ async function route(req, c) {
     const missing = [];
     for (let i = 0; i < ids.length; i++) {
       const d = got.get(keys[i])?.value;
-      if (d && d.related?.length) items[ids[i]] = d;
-      else missing.push(ids[i]);
+      if (d && d.related?.length) {
+        items[ids[i]] = d;
+        // 15-12: armada antes de la carátula sin texto (keyArt, portada del celular): se entrega igual y se rearma de fondo
+        if (keyArtOld(ids[i].split(':')[1], d)) missing.push(ids[i]);
+      } else missing.push(ids[i]);
     }
     await Promise.all(Object.keys(items).map(async (k) => {
       const d = { ...(await withEdit(c, items[k])) }; // copia: no se toca la guardada en memoria

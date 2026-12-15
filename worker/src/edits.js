@@ -140,6 +140,8 @@ export async function withEdit(c, d) {
   if (e.name) out.title = e.name;
   if (e.overview) out.overview = e.overview;
   if (e.poster) out.poster = e.poster;
+  // 15-12: con póster o fondo puesto a mano, la portada del celular usa eso (no la carátula sin texto de TMDB)
+  if (e.poster || e.background) delete out.keyArt;
   if (e.logo) { out.logo = tmdbPng(e.logo); out.logos = []; delete out.logoDark; } // el puesto a mano manda (un SVG de TMDB, como PNG: 07-12)
   // El fondo elegido a mano manda sobre todo: backPick (la app lo usa y no elige otro) y sin otros candidatos
   if (e.background) { out.backdrop = e.background; out.backPick = e.background; out.backdrops = []; }
