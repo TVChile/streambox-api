@@ -138,6 +138,14 @@ class PhoneDetailActivity : ComponentActivity() {
         fichaTiming(force = true)
     }
 
+    // 15-12 (el usuario con foto: «muy largas, que se paren al primer punto»): bajo los botones va solo la primera frase de
+    // la sinopsis (como Netflix); la entera sigue en «Detalles». Sin un fin de frase claro, entera
+    private fun shortOverview(full: String?): String {
+        val t = full?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() && it != "null" } ?: return ""
+        val end = dev.tvchile.app.tv.SentenceFit.ends(t).firstOrNull { it >= 12 } ?: return t
+        return t.substring(0, end + 1)
+    }
+
     private var shownBack: String? = null
     // 15-12 (el usuario con foto de Final Space: «la imagen se ve cortada y no aparece el logo sino el título en texto»):
     // la ficha usaba el fondo ancho (1280x720) recortado a un recuadro casi cuadrado. Ahora primero la carátula vertical
@@ -153,7 +161,7 @@ class PhoneDetailActivity : ComponentActivity() {
         if (detail.keyArt != null) header.findViewById<View>(R.id.backdropBox).apply {
             layoutParams = layoutParams.apply { height = minOf((m.widthPixels * 1.3f).toInt(), (m.heightPixels * 0.66f).toInt()) }
         }
-        fun req(u: String) = Glide.with(this).load(u).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
+        fun req(u: String) = Glide.with(this).load(u).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).transform(SmartCrop()) // 15-12: recorta donde está lo importante
             // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): el fondo va primero en la fila de Glide
             .priority(com.bumptech.glide.Priority.IMMEDIATE)
             .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL) // 1.9.235: queda ya achicado en el disco
@@ -181,11 +189,11 @@ class PhoneDetailActivity : ComponentActivity() {
         title.text = detail.title
         // El logo del título reemplaza al nombre escrito cuando está listo. 15-12: si el de la ficha no está o falla, el
         // de Cinemeta (antes quedaba el nombre escrito, como en Final Space); si ninguno carga, el nombre
-        CatalogUi.titleArt(logo, title, listOfNotNull(detail.logo, CatalogUi.logoOf(detail.id)), dark = detail.logoDark) { !isFinishing && !isDestroyed }
+        CatalogUi.titleArt(logo, title, listOfNotNull(detail.logo, CatalogUi.logoOf(detail.id)), reserve = true, dark = detail.logoDark) { !isFinishing && !isDestroyed }
         header.findViewById<TextView>(R.id.meta).text = CatalogUi.badges(detail)
         header.findViewById<TextView>(R.id.genres).apply { text = detail.genres.take(3).joinToString("  •  "); visibility = if (detail.genres.isEmpty()) View.GONE else View.VISIBLE }
         header.findViewById<TextView>(R.id.overview).apply {
-            text = detail.overview ?: ""; visibility = if (detail.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
+            text = shortOverview(detail.overview); visibility = if (detail.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
         }
         buildButtons()
         buildSeasons()
@@ -209,7 +217,7 @@ class PhoneDetailActivity : ComponentActivity() {
         if (isFinishing || isDestroyed || (nd.overview == detail.overview && nd.title == detail.title && nd.seasons == detail.seasons)) return@launch
         detail = nd
         header.findViewById<TextView>(R.id.title).text = nd.title
-        header.findViewById<TextView>(R.id.overview).apply { text = nd.overview ?: ""; visibility = if (nd.overview.isNullOrEmpty()) View.GONE else View.VISIBLE }
+        header.findViewById<TextView>(R.id.overview).apply { text = shortOverview(nd.overview); visibility = if (nd.overview.isNullOrEmpty()) View.GONE else View.VISIBLE }
         val cur = season?.number // se queda en la temporada que estaba mirando
         buildSeasons()
         nd.seasons.firstOrNull { it.number == cur }?.let { pick(it) }
@@ -263,6 +271,10 @@ class PhoneDetailActivity : ComponentActivity() {
     private fun detailsView(): View {
         fun tv(t: CharSequence, sp: Float, color: Int) = TextView(this).apply { text = t; textSize = sp; setTextColor(color); setLineSpacing(0f, 1.25f) }
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(8)) }
+        // 15-12: arriba bajo los botones va solo la primera frase; aquí la sinopsis entera si se cortó
+        detail.overview?.trim()?.takeIf { it.isNotEmpty() && shortOverview(it).length < it.replace(Regex("\\s+"), " ").length }?.let {
+            box.addView(tv(it, 16f, 0xFFE6E6EA.toInt()), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        }
         detail.age?.let { a ->
             val sb = android.text.SpannableStringBuilder(a)
             sb.setSpan(dev.tvchile.app.tv.BadgeSpan(a, fill = 0, ink = 0xFFFFFFFF.toInt(), stroke = 0xC8FFFFFF.toInt()), 0, a.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -428,7 +440,7 @@ class PhoneDetailActivity : ComponentActivity() {
                     lp.topMargin = dp(4); lp.bottomMargin = dp(8)
                     h.itemView.layoutParams = lp
                     h.name.text = c.title
-                    h.img.loadFade(posterFit(c.image, lp.height), posterFit(c.alt, lp.height), null, cell, lp.height)
+                    h.img.loadPoster(h.name, posterFit(c.image, lp.height), posterFit(c.alt, lp.height), cell, lp.height)
                     h.itemView.setOnClickListener {
                         startActivity(android.content.Intent(this@PhoneDetailActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
                     }

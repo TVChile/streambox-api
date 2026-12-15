@@ -138,7 +138,9 @@ class TvCardsAdapter(
         var ready = false
         val l = object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
             override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean): Boolean {
-                if (h.itemView.getTag(R.id.poster) === c) showName(name, c)
+                // 15-12 (pedido del usuario: «mientras carga no quiero que muestre el texto con el título»): el nombre solo si
+                // falló del todo (tras los 3 reintentos); mientras carga, la tarjeta vacía
+                if (retry >= 3 && h.itemView.getTag(R.id.poster) === c) showName(name, c)
                 // 15-12: si falló (corte breve de internet, servidor lento) se pide otra vez sola, hasta 3 veces (1,5 / 4 / 10 s),
                 // sin esperar a que se mueva el foco. Solo si la tarjeta sigue mostrando ese título
                 if (retry < 3) h.itemView.postDelayed({
@@ -163,7 +165,7 @@ class TvCardsAdapter(
         // fila (alto de la fila y 2:3). En la 1.9.455 salía de lo medido o de lo pedido según la tarjeta (142 o 143 px) y
         // Glide lo tomaba como otra imagen: no la encontraba en memoria y la volvía a leer, con un parpadeo al moverse
         h.img.loadFade(dev.tvchile.app.phone.posterFit(c.image, hp), dev.tvchile.app.phone.posterFit(c.alt, hp), l, h.itemView.context.dp(tall * 2 / 3), hp)
-        if (!ready) showName(name, c) else if (name.visibility != View.INVISIBLE) name.visibility = View.INVISIBLE
+        if (name.visibility != View.INVISIBLE) name.visibility = View.INVISIBLE // 15-12: sin el nombre mientras carga
     }
     // «TOP 10» como Netflix: cuadrito rojo arriba a la derecha, «TOP» chico sobre «10». Se arma solo la 1.ª vez que una
     // tarjeta lo necesita (el Catálogo no lo usa: 0 trabajo extra ahí)

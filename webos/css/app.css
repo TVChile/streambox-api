@@ -334,7 +334,7 @@ body:not([data-section="live"]) #liveClock { display: none; }
 .card.focus::after { border-radius: 8px !important; }
 .card.focus::after, .dCard.focus::after, .sCard.focus::after, .dEp.focus .dEpFrame::after {
   content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; border: 4px solid #fff; border-radius: 12px; pointer-events: none; z-index: 5; }
-.cpName { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center;
+.cpName { visibility: hidden; position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center;
   -webkit-box-pack: center; justify-content: center; padding: 10px; text-align: center; color: #C8C8CC; font-size: 16px; font-weight: 700; overflow: hidden; }
 .cpImg, .dCard img, .sCard img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; -webkit-transition: opacity .2s; transition: opacity .2s; }
 /* «Continuar viendo» (item_cw.xml) */
@@ -761,3 +761,6 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .famGrid { display: flex; flex-wrap: wrap; }
 .famPick { margin: 0 15px 15px 0; border-radius: 6px; transition: transform .12s; }
 .famPick.focus { transform: scale(1.08); box-shadow: 0 0 0 4px #fff; }
+/* 15-12 (pedido del usuario: «mientras carga una carátula no quiero que muestre el texto con el título»): el nombre
+   solo si la imagen no se pudo cargar */
+.noImg > .cpName { visibility: visible; }

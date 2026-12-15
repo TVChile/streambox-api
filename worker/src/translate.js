@@ -77,7 +77,7 @@ const SYSTEM = [
   'Traduce cada texto al español latinoamericano neutro, como el doblaje de México. Nunca español de España: no uses',
   'vosotros, os, vuestro, coger, vale, tío, guay, ordenador, móvil, coche, zumo, piso (por departamento) ni gilipollas;',
   'usa ustedes, computadora, celular, auto, jugo, departamento. Si un texto ya está en español de España, adáptalo al',
-  'latino. Si ya está en español latino, déjalo igual. Conserva los nombres propios de personas, lugares y marcas.',
+  'latino y corrige sus errores de escritura (por ejemplo «la llega» → «la llegada»). Si ya está en español latino, déjalo igual. Conserva los nombres propios de personas, lugares y marcas.',
   'Las claves que empiezan con «t» son NOMBRES (del título o de un capítulo): tradúcelos como se conocerían en',
   'Latinoamérica; si son un nombre propio, una marca o se conocen con su nombre original, déjalos igual. Las claves que',
   'empiezan con «d» son sinopsis: tradúcelas completas, con naturalidad, sin agregar ni quitar información.',

@@ -81,10 +81,10 @@ var Catalog = (function () {
   // Imagen con fundido corto; si falla, la de respaldo; sin ninguna, queda la tarjeta con el nombre
   function loadImg(img, url, alt) {
     var u = url || alt;
-    if (!u) { img.style.visibility = 'hidden'; return; }
+    if (!u) { { img.style.visibility = 'hidden'; if (img.parentNode) img.parentNode.classList.add('noImg'); } return; }
     img.style.opacity = '0';
-    img.onload = function () { img.style.opacity = '1'; };
-    img.onerror = function () { if (alt && img.src !== alt && u !== alt) { u = alt; img.src = alt; } else img.style.visibility = 'hidden'; };
+    img.onload = function () { img.style.opacity = '1'; if (img.parentNode) img.parentNode.classList.remove('noImg'); };
+    img.onerror = function () { if (alt && img.src !== alt && u !== alt) { u = alt; img.src = alt; } else { img.style.visibility = 'hidden'; if (img.parentNode) img.parentNode.classList.add('noImg'); } };
     img.src = u;
   }
 
@@ -252,7 +252,7 @@ var Catalog = (function () {
     var d = Cat.detailsCached(c.type, c.id);
     if (!same) { bc.info.classList.remove('ready'); bc.filled = false; bc.title.textContent = c.title; bc.meta.innerHTML = Cat.metaHtml(c.type, c.year, null); bc.logo.classList.add('hidden'); bc.title.classList.add('hidden'); }
     if (!d) {
-      clearTimeout(bc.t); bc.t = setTimeout(function () { if (bc.id === c.id && !bc.filled) { bc.title.classList.remove('hidden'); bc.info.classList.add('ready'); } }, 1500);
+      clearTimeout(bc.t); bc.t = setTimeout(function () { if (bc.id === c.id && !bc.filled) bc.info.classList.add('ready'); /* 15-12: sin el nombre escrito mientras carga */ }, 1500);
       Cat.getDetail(c.type, c.id).then(function (dd) { if (bc.id === c.id && !bc.filled) bBind(bc, c); }, function () {});
       return;
     }

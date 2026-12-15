@@ -447,7 +447,7 @@ class TvBanner(
         ui.removeCallbacks(h.late)
         if (urls.isEmpty()) { markReady(h, c.id); return }
         ui.postDelayed(h.late, 1500)
-        CatalogUi.titleArt(h.logo, h.title, urls, onShown = { markReady(h, c.id) }, dark = d.logoDark && d.logo != null) { h.id == c.id }
+        CatalogUi.titleArt(h.logo, h.title, urls, reserve = true, onShown = { markReady(h, c.id) }, dark = d.logoDark && d.logo != null) { h.id == c.id }
         effects()
     }
 

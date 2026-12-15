@@ -148,7 +148,7 @@ var Search = (function () {
       el.style.width = Math.round(tall * 2 / 3) + 'px'; el.style.height = tall + 'px';
       el.innerHTML = '<div class="cpName">' + Cat.esc(c.title) + '</div><img alt="">';
       var img = el.querySelector('img');
-      img.onerror = function () { if (c.alt && img.src !== c.alt) img.src = c.alt; else img.style.visibility = 'hidden'; };
+      img.onerror = function () { if (c.alt && img.src !== c.alt) img.src = c.alt; else { img.style.visibility = 'hidden'; if (img.parentNode) img.parentNode.classList.add('noImg'); } };
       img.src = c.image || c.alt || '';
       grid.appendChild(el); results.push({ el: el, c: c });
     });

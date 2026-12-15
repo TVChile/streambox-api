@@ -58,6 +58,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        adapter.onNoHeroes = { if (!noHeroes) { noHeroes = true; render() } } // 15-12: sin carátulas verticales, sin carrusel
         dev.tvchile.app.Net.warmImageHosts() // 14-12: conexión lista con los servidores de imágenes
         StartupReport.launcher(this, savedInstanceState) // 04-12: comienzo de la apertura (en frío o tibia)
         if (Device.redirectIfNeeded(this)) return
@@ -167,12 +168,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var noHeroes = false
+
     private fun render() {
         val list = ArrayList<RowModel>()
         // 1.9.449: la portada del día (la de la API, armada para el perfil) es el carrusel de arriba; no va también como fila
         val board = home.firstOrNull { Api.isBillboard(it) }
         val shown = home.filterNot { Api.isBillboard(it) }.map { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
-        val heroes = board?.items?.filter { it.poster != null && it.id !in dev.tvchile.app.phone.HomeAdapter.brokenHeroes }?.take(5)?.map { dev.tvchile.app.phone.searchCard(it) }?.takeIf { it.size >= 3 } ?: heroesOf(shown)
+        val heroes = if (noHeroes) emptyList() else board?.items?.filter { it.poster != null && it.id !in dev.tvchile.app.phone.HomeAdapter.brokenHeroes }?.take(9)?.map { dev.tvchile.app.phone.searchCard(it) }?.takeIf { it.size >= 3 } ?: heroesOf(shown) // 15-12: hasta 9, se muestran 5 (los demás reemplazan a los sin carátula vertical)
         if (heroes.isNotEmpty()) list.add(RowModel("", emptyList(), heroes))
         // 15-12: sin portada, las filas empiezan debajo de «Para ti» (la portada va detrás de la hora)
         findViewById<View>(R.id.homeTop).let { t -> t.post { rows.setPadding(0, if (heroes.isEmpty()) t.height else 0, 0, rows.paddingBottom) } }

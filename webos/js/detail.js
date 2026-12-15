@@ -256,7 +256,7 @@ var Detail = (function () {
         (e.episode === cur0 ? '<div class="dEpTrack"><div class="dEpBar" style="transform:scaleX(' + Math.max(0.03, Math.min(1, prog)) + ')"></div></div>' : '') + '</div>' +
         '<div class="dEpTitle">' + Cat.esc(e.title) + '</div><div class="dEpOv">' + (e.rating != null ? Cat.imdbHtml(e.rating) + '   ' : '') + Cat.esc(e.overview || '') + '</div>';
       var img = el.querySelector('img');
-      img.onerror = function () { if (fb && img.src !== fb) img.src = fb; else img.style.visibility = 'hidden'; };
+      img.onerror = function () { if (fb && img.src !== fb) img.src = fb; else { img.style.visibility = 'hidden'; if (img.parentNode) img.parentNode.classList.add('noImg'); } };
       img.src = e.thumbnail || fb || '';
       strip.appendChild(el); items.push({ el: el, e: e, current: e.episode === cur0 });
     });
@@ -273,7 +273,7 @@ var Detail = (function () {
       var c = Cat.card(it), el = document.createElement('div'); el.className = 'dCard';
       el.innerHTML = '<div class="cpName">' + Cat.esc(c.title) + '</div><img alt="">';
       var img = el.querySelector('img');
-      img.onerror = function () { if (c.alt && img.src !== c.alt) img.src = c.alt; else img.style.visibility = 'hidden'; };
+      img.onerror = function () { if (c.alt && img.src !== c.alt) img.src = c.alt; else { img.style.visibility = 'hidden'; if (img.parentNode) img.parentNode.classList.add('noImg'); } };
       img.src = c.image || c.alt || '';
       strip.appendChild(el); items.push({ el: el, c: c });
     });

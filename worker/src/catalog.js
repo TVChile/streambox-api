@@ -724,7 +724,10 @@ async function buildDetails(c, type, id) {
     }
     else { pending.push(['title', m.name]); details.trTitle = true; }
   }
-  if (details.overview && (!es?.overview || es._esOverview)) pending.push(['overview', fromCine || details.overview]);
+  // 15-12 (el usuario con «Todos los perros van al cielo: Un cuento de Navidad»: «dice la llega de unas… debería ser la
+  // llegada»): a veces la sinopsis «latina» de TMDB es la de España copiada (con «chafar», errores de escritura…). Si
+  // tiene palabras de España, también se pasa al latino (desde el inglés si Cinemeta lo trae)
+  if (details.overview && (!es?.overview || es._esOverview || spainLike(details.overview))) pending.push(['overview', fromCine || details.overview]);
   let tmdbRaw = null; // respuesta de TMDB de la ficha: de ahí salen las sugerencias (related.js)
   if (type === 'movie' && es?.id) {
     const more = await tmdbMovieExtras(c, es.id, details.title);
@@ -885,7 +888,12 @@ async function buildDetails(c, type, id) {
 // 01-12 (pedido del usuario: «todo en español por defecto»): versión de la ficha en español. Las fichas guardadas con una
 // versión anterior se rearman UNA vez de fondo al pedirlas (la app las ve en español al volver a abrirlas)
 const REAL_V = 4; // versión de la búsqueda de lo latino real (1: TMDB por moviedb_id/tvdb y temporadas aparte; 2: + Wikidata; 3: + temporadas pasado el tope)
-const LANG_V = 4; // 3 (02-12): sin nombre, logo ni portada de España si allá se llama distinto; 4 (05-12): todo en latino (translate.js)
+// Palabras que solo se usan en España (15-12): una sinopsis con ellas se pasa al latino aunque TMDB la marque latina
+const SPAIN_RX = /\b(vosotr[oa]s|vuestr[oa]s?|chafar|chafa|ordenador|gilipollas|guay|cabrear|cabread[oa]|zumo|m[oó]vil(?:es)?|mola|molar|flipa[rn]?|pillar|pill[oó]|chaval(?:es)?|cutre|majo|maja|currar|curro|pasta gansa|hab[eé]is|ten[eé]is|quer[eé]is|sab[eé]is|est[aá]is|sois|vais|os)\b/i;
+function spainLike(t) { return SPAIN_RX.test(String(t || '')); }
+
+const LANG_V = 5; // 5 (15-12): también la sinopsis «latina» de TMDB con palabras de España (spainLike)
+ // 3 (02-12): sin nombre, logo ni portada de España si allá se llama distinto; 4 (05-12): todo en latino (translate.js)
 
 const FOREVER = 100 * 365 * 24 * 3600 * 1000;
 

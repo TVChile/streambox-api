@@ -103,6 +103,20 @@ fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumpte
     else { Glide.with(context).clear(this); setImageDrawable(null) }
 }
 
+/** 15-12 (pedido del usuario: «mientras carga una carátula no quiero que muestre el texto con el título»): la carátula
+ *  con su nombre escrito escondido mientras carga; el nombre aparece solo si la imagen no se pudo cargar. */
+fun ImageView.loadPoster(name: TextView, url: String?, alt: String?, w: Int, h: Int) {
+    name.visibility = View.INVISIBLE
+    if (url.isNullOrBlank() && alt.isNullOrBlank()) { name.visibility = View.VISIBLE; loadFade(null); return }
+    loadFade(url, alt, object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+        override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean): Boolean {
+            name.post { name.visibility = View.VISIBLE } // debajo de la imagen: si la de respaldo carga, la tapa
+            return false
+        }
+        override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean) = false
+    }, w, h)
+}
+
 // Fila horizontal de tarjetas (póster 2:3, o apaisada para "Continuar viendo"). gridWidth>0 = modo cuadrícula.
 class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0, private val onLong: ((Card) -> Unit)? = null, private val onClick: (Card) -> Unit) : RecyclerView.Adapter<RecyclerView.ViewHolder>(), dev.tvchile.app.tv.Reorderable {
     // 13-12: «Reordenar» de «Continuar viendo» (CwReorder)
@@ -142,7 +156,7 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
             holder.name.text = c.title
             val hp = holder.itemView.layoutParams.height.takeIf { it > 0 } ?: holder.itemView.context.dp(180)
             val wp = holder.itemView.layoutParams.width.takeIf { it > 0 } ?: hp * 2 / 3
-            holder.img.loadFade(posterFit(c.image, hp), posterFit(c.alt, hp), null, wp, hp) // 15-12: al instante, sin esperar a medir
+            holder.img.loadPoster(holder.name, posterFit(c.image, hp), posterFit(c.alt, hp), wp, hp) // 15-12: al instante, sin esperar a medir
         }
         // Por posición al momento del toque (con «Reordenar» las tarjetas cambian de lugar sin volver a armarse)
         holder.itemView.setOnClickListener { if (moving == null) cards.getOrNull(holder.bindingAdapterPosition)?.let(onClick) }
@@ -179,6 +193,8 @@ class HomeAdapter(
     private val pool = RecyclerView.RecycledViewPool()
 
     fun submit(list: List<RowModel>) { rows = list; notifyDataSetChanged() }
+    // 15-12: ningún destacado tiene carátula vertical: el inicio se rearma sin carrusel (lo pone MainActivity)
+    var onNoHeroes: () -> Unit = {}
 
     // 10-12 (testing «usuarios reales», FugasTest): la portada avanzaba sola cada 8 s y a los 3 s preparaba el destacado
     // (play de la API + carrera de fuentes) AUNQUE el inicio estuviera tapado por una película o la app atrás: competía con
@@ -250,6 +266,7 @@ class HomeAdapter(
             fitHeight()
         }
 
+        var pool: List<Card> = emptyList()
         fun bind(heroes: List<Card>) {
             count = heroes.size; this.heroes = heroes; page = -1; raw = -1
             pager.adapter = HeroPagesAdapter(heroes, ::drop) { pos, c -> if (pos == raw) onHeroInfo(c) else pager.smoothScrollToPosition(pos) }
@@ -266,8 +283,10 @@ class HomeAdapter(
         // los demás, en el mismo título que estaba al centro
         private fun drop(c: Card) {
             if (!brokenHeroes.add(c.id) && heroes.none { it.id == c.id }) return
-            val rest = heroes.filter { it.id != c.id }
-            if (rest.size == heroes.size || rest.isEmpty()) return // si fallan todas, es la red: se quedan
+            if (heroes.none { it.id == c.id }) return
+            // 15-12: entra el siguiente de los de reserva (los que sobran de la fila de destacados)
+            val rest = pool.filter { it.id !in brokenHeroes }.take(5)
+            if (rest.isEmpty()) { itemView.post { onNoHeroes() }; return } // 15-12: ninguno con carátula vertical: sin carrusel
             val keep = heroes.getOrNull(page)?.id?.takeIf { it != c.id }
             bind(rest)
             val i = rest.indexOfFirst { it.id == keep }
@@ -321,8 +340,9 @@ class HomeAdapter(
             if (d?.genres.isNullOrEmpty()) ui.postDelayed({ if (page == p) dev.tvchile.app.tv.Api.detailsCached(c.type, c.id)?.let { meta.text = heroTags(c, it) } }, 1500)
             name.text = c.title
             val urls = listOfNotNull(d?.logo, CatalogUi.logoOf(c.id))
-            logo.visibility = View.GONE; name.visibility = View.VISIBLE
-            CatalogUi.titleArt(logo, name, urls, dark = d?.logoDark == true) { page == p }
+            // 15-12 (pedido del usuario: «mientras carga no quiero que muestre el texto con el título»): sin el nombre escrito
+            // mientras llega el logo (solo si ningún logo carga)
+            CatalogUi.titleArt(logo, name, urls, reserve = true, dark = d?.logoDark == true) { page == p }
             // 15-12 (el usuario: «al cambiar, el botón Reproducir e Información aparecen y desaparecen, viéndose feo»):
             // los botones quedan quietos; solo el logo y los datos del título nuevo aparecen con fundido
             if (animate) for (v in listOf(logo.parent as View, meta)) { v.animate().cancel(); v.alpha = 0f; v.animate().alpha(1f).setDuration(220).start() }
@@ -358,7 +378,7 @@ class HomeAdapter(
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val r = rows[position]
-        if (holder is HeroVH && r.heroes != null) holder.bind(r.heroes)
+        if (holder is HeroVH && r.heroes != null) { holder.pool = r.heroes; holder.bind(r.heroes.filter { it.id !in brokenHeroes }.take(5).ifEmpty { r.heroes.take(5) }) }
         else if (holder is RowVH) {
             holder.title.text = r.title
             holder.list.adapter = CardsAdapter(r.cards, onLong = if (r.title == "Continuar viendo") onLongCw else null) { c -> onCard(c.type, c.id) }
@@ -395,6 +415,7 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onBroken: (Ca
         // En bucle (06-12, pedido del usuario): con 2 o más títulos, una lista larguísima que repite los mismos; se
         // parte en el medio, alineado al primero
         private const val LOOP = 100_000
+        private val keyArtAsked: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
         fun startOf(n: Int) = if (n > 1) LOOP / 2 - (LOOP / 2) % n else 0
     }
     inner class VH(v: View) : RecyclerView.ViewHolder(v) {
@@ -416,32 +437,40 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onBroken: (Ca
         val w = HomeAdapter.heroCardW(h.itemView.context); val hh = HomeAdapter.heroH(h.itemView.context)
         (h.itemView.layoutParams as? RecyclerView.LayoutParams)?.let { lp -> if (lp.width != w || lp.height != hh) { lp.width = w; lp.height = hh; h.itemView.layoutParams = lp } }
         val c = heroes[position % heroes.size]
-        h.title.text = c.title
+        h.title.text = "" // 15-12: sin el nombre escrito mientras carga la carátula
         h.itemView.contentDescription = c.title
         // 15-12 (el usuario con fotos: «¿son fondos posters? Es horrible porque son de mala calidad y con muchos textos
         // y logos»): primero la carátula vertical SIN texto de la ficha (key art de TMDB: la API la manda como `keyArt`),
         // después el fondo del título (sin texto, recortado al centro) y solo si no hay nada de eso el póster. Si la ficha
         // aún no está en memoria se espera a ella (como mucho 2,5 s) para no mostrar el póster y después cambiarlo
         val token = Any(); h.art.setTag(R.id.heroArt, token)
+        // 15-12 (el usuario: «si no tiene carátula vertical no debería aparecer en el carrusel»): solo entra un título con
+        // la carátula vertical sin texto (`keyArt`); si no la tiene, sale del carrusel (nada de fondos anchos recortados
+        // ni pósters con letras). Una ficha guardada antes de la 1.9.460 no trae ese dato aunque exista: se pide al día
+        // una vez por apertura (`keyArtAsked`) antes de sacarlo
         val d = dev.tvchile.app.tv.Api.detailsCached(c.type, c.id)
-        if (d != null || c.id.isEmpty() || c.id.startsWith("?")) { load(h, c, d); return }
+        if (d?.keyArt != null) { load(h, c, d); return }
+        if (c.id.isEmpty() || c.id.startsWith("?")) { h.itemView.post { onBroken(c) }; return }
         Glide.with(h.art).clear(h.art)
-        val owner = h.art.context as? androidx.lifecycle.LifecycleOwner
-        if (owner == null) { load(h, c, null); return }
+        val owner = h.art.context as? androidx.lifecycle.LifecycleOwner ?: run { h.itemView.post { onBroken(c) }; return }
         owner.lifecycleScope.launch {
-            val got = kotlinx.coroutines.withTimeoutOrNull(2500) { runCatching { dev.tvchile.app.tv.Api.details(c.type, c.id) }.getOrNull() }
-            if (h.art.getTag(R.id.heroArt) === token) load(h, c, got)
+            var got = d ?: kotlinx.coroutines.withTimeoutOrNull(6000) { runCatching { dev.tvchile.app.tv.Api.details(c.type, c.id) }.getOrNull() }
+            if (got != null && got.keyArt == null && keyArtAsked.add(c.type + ":" + c.id))
+                got = kotlinx.coroutines.withTimeoutOrNull(6000) { dev.tvchile.app.tv.Api.refreshPending(c.type, c.id) } ?: got
+            if (h.art.getTag(R.id.heroArt) !== token) return@launch
+            if (got?.keyArt != null) load(h, c, got)
+            else if (got != null || dev.tvchile.app.tv.NetWatch.online(h.art.context)) h.itemView.post { onBroken(c) }
         }
     }
 
+
     private fun load(h: VH, c: Card, d: dev.tvchile.app.tv.Api.Details?) {
-        val backs = listOfNotNull(d?.keyArt, d?.backPick?.let { CatalogUi.sized(it) }, d?.backdrop?.let { CatalogUi.sized(it) },
-            CatalogUi.backdropOf(c.id))
+        val backs = listOfNotNull(d?.keyArt)
         // 15-12 (el usuario con foto: «Héroes aparece sin carátula, si no tiene carátula no debería aparecer en el
         // carrusel»): la copia liviana de Pages de Héroes ya no existía (Pages responde una página en vez de la imagen) y
         // aquí no se probaba la de respaldo. Ahora: el grande, el normal y los de respaldo (la de TMDB o la oficial); si
         // no carga ninguno (y hay internet), el título sale del carrusel
-        val urls = (backs + listOfNotNull(CatalogUi.bigPoster(c.image), c.image, CatalogUi.bigPoster(c.alt), c.alt)).filter { it.isNotBlank() }.distinct()
+        val urls = backs.filter { it.isNotBlank() }.distinct()
         if (urls.isEmpty()) { Glide.with(h.art).clear(h.art); h.itemView.post { onBroken(c) }; return }
         fun req(u: String) = Glide.with(h.art).load(u).centerCrop()
         val ctx = h.art.context
