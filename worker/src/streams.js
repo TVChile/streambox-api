@@ -630,10 +630,10 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const camPromise = round === 0 && hs && !disabled?.has(CINECALIDADAM_ID)
       ? capWait(CINECALIDADAM_ID, cinecalidadAmCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), optMs(1500))
       : null;
-    // PlayLatinSRC (playlatinsrc.js, 15-12): embeds por IMDb; el Worker saca el m3u8 de Dropload/SuperVideo con el
-    // User-Agent de la app. Solo las apps (nm=1). 1 subpetición por play (+2 la 1.ª vez por título). Máx. 1,5 s
-    const plsPromise = round === 0 && app && !disabled?.has(PLAYLATINSRC_ID)
-      ? capWait(PLAYLATINSRC_ID, playlatinsrcCandidates(c, type, id, { priority: pools.length, app }).catch(() => []), optMs(1500))
+    // PlayLatinSRC (playlatinsrc.js, 15-12): embeds por IMDb; da el código de Dropload/SuperVideo y la app lo saca desde
+    // la casa (hs=1). 0 subpeticiones por play (2 la 1.ª vez por título, guardadas). Máx. 1,5 s
+    const plsPromise = round === 0 && hs && !disabled?.has(PLAYLATINSRC_ID)
+      ? capWait(PLAYLATINSRC_ID, playlatinsrcCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), optMs(1500))
       : null;
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
     let [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
@@ -699,7 +699,7 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const plsItems = plsPromise ? await timed('playlatinsrc', plsPromise) : [];
     const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id)
       && !lmOnline.some((l) => l.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)
-      && !camItems.some((a) => a.stream.url === s.stream.url));
+      && !camItems.some((a) => a.stream.url === s.stream.url) && !plsItems.some((a) => a.stream.url === s.stream.url));
     lmItems = lmItems.filter((s) => !s.hsExtract || (s.lmSub && !disabled?.has(s.pool.id)));
     const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...camItems, ...fcItems, ...plsItems, ...vcItems, ...pxItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va

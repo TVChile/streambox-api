@@ -162,8 +162,36 @@ var Src = (function () {
       return { url: u, headers: { Referer: page, 'User-Agent': CHROME } };
     });
   }
+  // ---------- Dropload / SuperVideo (Dropload.kt, 15-12: PlayLatinSRC) ----------
+  // Su página trae el m3u8 en un script «eval(function(p,a,c,k,e,d)…)» que se decodifica como TEXTO (no se ejecuta).
+  // El enlace va atado a quien lo saca: se saca aquí (la TV) y se reproduce con el MISMO User-Agent y el Referer
+  var DL_ORIGIN = { dropload: 'https://dr0pstream.com', supervideo: 'https://superplayer.ws' };
+  function unpackPacker(html) {
+    var m = /\}\('([\s\S]*)',(\d+),(\d+),'([\s\S]*?)'\.split\('\|'\)/.exec(html || '');
+    if (!m) return '';
+    var p = m[1], a = Number(m[2]), n = Number(m[3]), k = m[4].split('|');
+    if (!(a >= 2 && a <= 62) || n > 20000) return '';
+    var D = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    function b(x) { return (x >= a ? b(Math.floor(x / a)) : '') + D[x % a]; }
+    var dic = {};
+    for (var i = 0; i < n; i++) dic[b(i)] = k[i] || b(i);
+    return p.replace(/\b\w+\b/g, function (w) { return Object.prototype.hasOwnProperty.call(dic, w) ? dic[w] : w; });
+  }
+  function dropload(host, code) {
+    var origin = DL_ORIGIN[host];
+    return get(origin + '/e/' + code, { 'User-Agent': CHROME, Referer: 'https://playlatinsrc.co/' }, 10000).then(function (r) {
+      if (r.status === 404) throw nf(host + ': ya no está');
+      if (r.status !== 200) throw new Error(host + ' HTTP ' + r.status);
+      if (/no longer available|expired or has been deleted/i.test(r.text)) throw nf(host + ': ya no está');
+      var u = (/file\s*:\s*"(https:\/\/[^"]+\.m3u8[^"]*)"/.exec(unpackPacker(r.text) || r.text) || [])[1];
+      if (!u) throw nf(host + ': sin video');
+      return { url: u, headers: { Referer: origin + '/', 'User-Agent': CHROME } };
+    });
+  }
+
   // REGLA 6: el video guardado en su servidor (Filemoon, Vidara, Savefiles, Vimeos), sin pasar por el sitio
   function hoster(h) {
+    if (h.host === 'dropload' || h.host === 'supervideo') return dropload(h.host, h.code);
     if (h.host === 'vidara') return vidara(h.code);
     if (h.host === 'savefiles') return savefiles(h.code);
     if (h.host === 'filemoon') return filemoon(h.code);
@@ -558,7 +586,7 @@ var Src = (function () {
   // ¿Esta opción del play la sabe abrir la LG?
   function supported(o) {
     return !!(o.telegram || o.lamovie || o.peerflix || o.netmirror || o.gnula || o.vidrift || o.cinecalidad || o.moviedays || o.videoapi || o.extract || o.videoapiPlayer ||
-      (o.hoster && /^(vidara|savefiles|filemoon|vimeos)$/.test(o.hoster.host)) ||
+      (o.hoster && /^(vidara|savefiles|filemoon|vimeos|dropload|supervideo)$/.test(o.hoster.host)) ||
       !!o.nuve || (o.url && !o.telegram && !o.nuve && !o.lamovie && !o.peerflix && !o.nasriplay && !o.tonplayer && !o.needsExtension));
   }
 

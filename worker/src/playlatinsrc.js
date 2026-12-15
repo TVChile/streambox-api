@@ -8,19 +8,20 @@
 //   3. Se usan sus servidores Dropload (dr0pstream.com/e/<código>) y SuperVideo (superplayer.ws/e/<código>): los dos
 //      sirven el MISMO archivo desde dropcdn.io. Su página trae el m3u8 dentro de un script empaquetado («p,a,c,k,e,d»)
 //      que se decodifica como TEXTO (unpackPacker: nunca se ejecuta nada).
-// El m3u8 (720p H.264) NO va atado a la IP (comprobado 15-12: sacado por Cloudflare, se ve desde otra red) pero SÍ al
-// User-Agent con que se sacó y pide el Referer de su servidor: por eso el Worker lo saca con el User-Agent EXACTO de las
-// apps (APP_UA, el mismo que usa PlayerActivity para los enlaces directos) y lo manda con Referer y User-Agent en
-// `headers` (la app de LG los pone con su servicio). La web no puede poner esas cabeceras: solo las apps (nm=1).
+// El enlace del video va atado a quien lo saca (15-12: sacado por la API daba 403 en el teléfono, como Vimeos, que usa
+// el mismo programa de servidor): la API solo entrega el CÓDIGO de Dropload/SuperVideo (como los videos guardados de
+// hosters.js) y la app lo saca desde la casa (Dropload.kt; LG: sources.js). Solo apps con hs=1. La API usa
+// videoOf (con el User-Agent de la app) solo para VERIFICAR que el archivo existe.
 // dropcdn le responde 403 a Cloudflare: el Worker no puede probar el video. REGLA 2: la verificación confirma que la
 // versión latina existe y que la página de su servidor trae el video (un archivo borrado dice «no longer available»);
 // si en la casa no se ve en ninguna fuente, /dead lo oculta. Doodstream y Mixdrop no se usan (la app no los abre).
 // No aporta títulos nuevos al catálogo (su API no tiene listado): confirma los que ya existen. Nunca se guarda su enlace
 // (vence a las 4 h). REGLA 6: si PlayLatinSRC cae, los códigos de Dropload guardados (kv pls:*) siguen sirviendo.
 // Consumo: por título, la 1.ª vez 2 subpeticiones (página + embed-links; serie: una vez al día para TODOS sus capítulos),
-// guardadas; por play 1 subpetición a Dropload (el m3u8 queda 1 h en memoria). Se apaga con «playlatinsrc» en
+// guardadas; por play 0 (la app saca el video); la verificación, 1 a Dropload. Se apaga con «playlatinsrc» en
 // FUENTES_APAGADAS.
 import { tmdbParts } from './epmap.js';
+import { hosterItem, reportEmbeds } from './hosters.js';
 
 export const PLAYLATINSRC_ID = 'playlatinsrc';
 const NAME = 'PlayLatinSRC';
@@ -36,8 +37,6 @@ const SERVERS = [
   { re: /^https?:\/\/(?:www\.)?(superplayer\.ws|supervideo\.[a-z]+)\/(?:e\/|embed-)?([A-Za-z0-9]{8,20})/i, host: 'supervideo' },
 ];
 const ORIGIN = { dropload: 'https://dr0pstream.com', supervideo: 'https://superplayer.ws' };
-const SRC = { id: PLAYLATINSRC_ID, available: true, limit() {}, recovered() {} };
-const POOL = { id: PLAYLATINSRC_ID, name: NAME, available: true };
 const memo = new Map(); // `${host}:${code}` → { url, at }
 const MEMO_MS = 3600000; // el enlace vale 4 h (e=14400): se usa 1 h
 
@@ -153,39 +152,24 @@ async function videoOf(server) {
   return url;
 }
 
-// ---------- Play (streams.js). Solo las apps (nm=1): pueden poner el User-Agent y el Referer ----------
-export async function playlatinsrcCandidates(c, type, id, { priority, app }) {
-  if (!c.cfg.playlatinsrcEnabled || !app) return [];
+// ---------- Play (streams.js). Solo la app que abre servidores por código (hs=1) ----------
+// 15-12 (el usuario con foto de «Toy Story 5»: «PlayLatinSRC no funcionó», 403 de dropcdn en el teléfono): el enlace
+// que saca la API va atado también a QUIÉN lo saca (no solo al User-Agent, como Vimeos: mismo programa de servidor), así
+// que ahora la API manda solo el código de Dropload/SuperVideo y la app lo saca desde la casa (Dropload.kt; LG:
+// sources.js). Las apps que no conocen esos servidores los saltan solas. REGLA 6: los códigos quedan guardados en el
+// título (reportEmbeds): si PlayLatinSRC cae, siguen como «Dropload guardado»
+export async function playlatinsrcCandidates(c, type, id, { priority, hs }) {
+  if (!c.cfg.playlatinsrcEnabled || !hs) return [];
   if (type === 'series' && id.split(':').length < 3) return [];
   try {
     const servers = await serversFor(c, type, id);
-    const out = [];
-    // Los dos servidores a la vez (antes uno tras otro: ~1 s y el play no lo esperaba)
-    const urls = await Promise.all(servers.map((sv) => videoOf(sv).catch((e) => { fail(e); return null; })));
-    servers.forEach((sv, i) => {
-      const url = urls[i];
-      if (!url) return;
-      out.push({
-        // dropcdn le da 403 a Cloudflare: se entrega como revisado (la página de su servidor trae el video); lo prueba
-        // el equipo, y si no se ve en ninguna fuente, /dead
-        check: { ok: true, checkedAt: Date.now(), finalUrl: url, contentType: 'application/vnd.apple.mpegurl' },
-        stream: {
-          url,
-          name: NAME,
-          title: `Latino 720p (${sv.host === 'dropload' ? 'Dropload' : 'SuperVideo'})`,
-          behaviorHints: { notWebReady: true, proxyHeaders: { request: { Referer: `${ORIGIN[sv.host]}/`, 'User-Agent': APP_UA } } },
-        },
-        headers: { Referer: `${ORIGIN[sv.host]}/`, 'User-Agent': APP_UA },
-        info: { quality: 720, codec: 'H264', hdr: 'SDR', languages: ['es'] },
-        accountId: PLAYLATINSRC_ID,
-        src: SRC,
-        pool: POOL,
-        priority,
-        noSave: true,
-      });
-    });
-    if (out.length) lastOk = new Date().toISOString();
-    return out;
+    if (!servers.length) return [];
+    lastOk = new Date().toISOString();
+    c.ctx.waitUntil(reportEmbeds(c, type, id, { found: servers.map((sv) => ({ h: sv.host, c: sv.code })) }).catch(() => {}));
+    return servers
+      .map((sv) => hosterItem(sv.host, sv.code, priority, NAME))
+      .filter(Boolean)
+      .map((it) => ({ ...it, pool: { ...it.pool, id: PLAYLATINSRC_ID }, accountId: PLAYLATINSRC_ID, src: { ...it.src, id: PLAYLATINSRC_ID } }));
   } catch (err) {
     fail(err);
     return [];

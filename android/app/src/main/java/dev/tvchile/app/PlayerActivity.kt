@@ -951,6 +951,12 @@ class PlayerActivity : ComponentActivity() {
                     val ok = probe(v.url, v.headers, v.ua) ?: run { playErrors.add("$host guardado: el video no respondió"); return null }
                     Link(ok, true, v.headers, v.ua)
                 }
+                // 15-12 (PlayLatinSRC): el enlace va atado a quien lo saca: se saca aquí, con el mismo User-Agent con que se ve
+                "dropload", "supervideo" -> {
+                    val v = Dropload.resolve(host, code, UA) ?: run { playErrors.add("$host: la página no trae el video"); return null }
+                    val ok = probe(v.url, v.headers, UA) ?: run { playErrors.add("$host: el video no respondió"); return null }
+                    Link(ok, true, v.headers, UA)
+                }
                 "vimeos" -> {
                     val player = "https://vimeos.net/embed-$code.html"
                     // 15-12: sin video (borrado o «procesando») es «no lo tiene», no una falla de red: antes marcaba

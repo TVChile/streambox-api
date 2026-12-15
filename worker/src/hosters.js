@@ -22,6 +22,10 @@ export const HOSTS = {
   savefiles: { name: 'Savefiles guardado', origin: 'gnula', quality: 720, languages: ['es'] },
   // 03-12: el servidor de videoapi.la (y de cinecalidad.am). La app guarda el código de su reproductor (embed-<código>)
   vimeos: { name: 'Vimeos guardado', origin: 'videoapi', quality: 1080, languages: ['es'] },
+  // 15-12 (PlayLatinSRC): Dropload y SuperVideo (el mismo archivo en dropcdn.io). Su enlace va atado a quien lo saca
+  // (la API lo sacaba y en el teléfono daba 403): lo saca la app desde la casa (app 1.9.475+, Dropload.kt)
+  dropload: { name: 'Dropload guardado', origin: 'playlatinsrc', quality: 720, languages: ['es'] },
+  supervideo: { name: 'SuperVideo guardado', origin: 'playlatinsrc', quality: 720, languages: ['es'] },
 };
 const CODE = /^[A-Za-z0-9_-]{4,64}$/;
 const key = (type, id) => `emb:${type}:${id}`;
