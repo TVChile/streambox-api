@@ -22,6 +22,8 @@ import { ANIME_SITES, animeSitesCandidates } from './animesitios.js';
 import { VERCINE_ID, vercineCandidates } from './vercine.js';
 import { PROFLIX_ID, proflixCandidates } from './proflix.js';
 import { ALLCALIDAD_ID, allcalidadCandidates } from './allcalidad.js';
+import { CINECALIDADAM_ID, cinecalidadAmCandidates } from './cinecalidadam.js';
+import { PLAYLATINSRC_ID, playlatinsrcCandidates } from './playlatinsrc.js';
 import { MIFUENTE_ID, mifuenteCandidates } from './mifuente.js';
 import { PEERFLIX_ID, peerflixCandidate } from './peerflix.js';
 import { NUVE_ID, nuveCandidate } from './nuve.js';
@@ -624,6 +626,15 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     const acPromise = round === 0 && hs && !disabled?.has(ALLCALIDAD_ID)
       ? capWait(ALLCALIDAD_ID, allcalidadCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), optMs(1500))
       : null;
+    // CineCalidad.am (cinecalidadam.js, 15-12): como AllCalidad (código de Vimeos, la app lo abre; hs=1). Máx. 1,5 s
+    const camPromise = round === 0 && hs && !disabled?.has(CINECALIDADAM_ID)
+      ? capWait(CINECALIDADAM_ID, cinecalidadAmCandidates(c, type, id, { priority: pools.length, hs }).catch(() => []), optMs(1500))
+      : null;
+    // PlayLatinSRC (playlatinsrc.js, 15-12): embeds por IMDb; el Worker saca el m3u8 de Dropload/SuperVideo con el
+    // User-Agent de la app. Solo las apps (nm=1). 1 subpetición por play (+2 la 1.ª vez por título). Máx. 1,5 s
+    const plsPromise = round === 0 && app && !disabled?.has(PLAYLATINSRC_ID)
+      ? capWait(PLAYLATINSRC_ID, playlatinsrcCandidates(c, type, id, { priority: pools.length, app }).catch(() => []), optMs(1500))
+      : null;
     const pfPromise = round === 0 && pf && !disabled?.has(PEERFLIX_ID) ? peerflixCandidate(c, type, id, { priority: pools.length + 1 }).catch(() => []) : null;
     let [live, vapi, nm, npItems, tpItems, vrItems, gnItems, lmItems] = await Promise.all([
       timed('fuentes', listStreams(c, type, id, { refresh: round > 0, disabled })),
@@ -682,10 +693,15 @@ export async function autoPlay(c, type, id, { codecs, maxq, kbps, uhd, web, ext,
     // REGLA 6). Así el usuario ve «AllCalidad» en la lista de fuentes y no «Vimeos guardado» (12-12)
     const acItems = (acPromise ? await timed('allcalidad', acPromise) : []).filter((s) => !disabled?.has(s.pool.id)
       && !lmOnline.some((l) => l.stream.url === s.stream.url));
-    const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id)
+    // El mismo Vimeos que ya trae AllCalidad o LaMovie no se repite con el nombre CineCalidad.am
+    const camItems = (camPromise ? await timed('cinecalidadam', camPromise) : []).filter((s) => !disabled?.has(s.pool.id)
       && !lmOnline.some((l) => l.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url));
+    const plsItems = plsPromise ? await timed('playlatinsrc', plsPromise) : [];
+    const hsItems = (hsPromise ? await hsPromise : []).filter((s) => !disabled?.has(s.pool.id)
+      && !lmOnline.some((l) => l.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)
+      && !camItems.some((a) => a.stream.url === s.stream.url));
     lmItems = lmItems.filter((s) => !s.hsExtract || (s.lmSub && !disabled?.has(s.pool.id)));
-    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...fcItems, ...vcItems, ...pxItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
+    const list = [...nvItems, ...mine, ...vrItems, ...gnItems, ...ccItems, ...live, ...saved, ...hsItems, ...lmOnline, ...acItems, ...camItems, ...fcItems, ...plsItems, ...vcItems, ...pxItems, ...laItems, ...anItems, ...asItems.filter((s) => !hsItems.some((h) => h.stream.url === s.stream.url) && !acItems.some((a) => a.stream.url === s.stream.url)), ...avItems, ...mdItems, ...mbItems, ...nm, ...npItems, ...tpItems, ...lmItems, ...pfItems, ...vapiItems];
     // NetMirror en el teléfono (app, Netflix y Prime): el Worker no puede preguntarle (le responde 403), así que va
     // siempre como opción; con NETMIRROR_FIRST, primera de todas (pedido del usuario 15-11: «si funciona, que quede de
     // primera»). Si no lo tiene o no trae latino, la app pasa sola a la siguiente (attempt+1)

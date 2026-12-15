@@ -29,6 +29,8 @@ import { fuegocineCheck } from './fuegocine.js';
 import { vercineCheck } from './vercine.js';
 import { proflixCheck } from './proflix.js';
 import { allcalidadCheck } from './allcalidad.js';
+import { cinecalidadAmCheck } from './cinecalidadam.js';
+import { playlatinsrcCheck } from './playlatinsrc.js';
 import { animeav1Check } from './animeav1.js';
 import { latanimeCheck } from './latanime.js';
 import { animeneonCheck } from './animeneon.js';
@@ -322,10 +324,19 @@ async function checkOne(c, pools, item, checkMs = CHECK_MS, why = []) {
   const ac = off('allcalidad') ? 0 : await allcalidadCheck(c, type, id).catch(() => null);
   if (ac === 1) return why.push('allcalidad: SÍ'), 1;
   if (ac === null) why.push('allcalidad: no se sabe');
+  // PlayLatinSRC (15-12): la versión latina existe y la página de Dropload trae el video (2 subpeticiones la 1.ª vez,
+  // guardadas, + 1 a Dropload). El video no se prueba desde el Worker (dropcdn da 403 a Cloudflare). Solo si nadie más
+  const pls = off('playlatinsrc') ? 0 : await playlatinsrcCheck(c, type, id).catch(() => null);
+  if (pls === 1) return why.push('playlatinsrc: SÍ'), 1;
+  if (pls === null) why.push('playlatinsrc: no se sabe');
+  // CineCalidad.am (15-12): como AllCalidad (Vimeos latino, sin «procesando»). Solo si nadie más
+  const cca = off('cinecalidadam') ? 0 : await cinecalidadAmCheck(c, type, id).catch(() => null);
+  if (cca === 1) return why.push('cinecalidadam: SÍ'), 1;
+  if (cca === null) why.push('cinecalidadam: no se sabe');
   const nm = off('netmirror') ? 0 : await netmirrorCheck(c, type, id);
   if (nm === 1) return why.push('netmirror: SÍ'), 1;
   if (nm === null) why.push('netmirror: no se sabe');
-  return nm === null || md === null || ac === null || checks.some((x) => x.value === null) ? null : 0;
+  return nm === null || md === null || ac === null || pls === null || cca === null || checks.some((x) => x.value === null) ? null : 0;
 }
 
 // Verifica hasta BATCH títulos en esta invocación y guarda el resultado

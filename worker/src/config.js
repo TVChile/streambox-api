@@ -214,6 +214,14 @@ export function getConfig(env) {
     allcalidadUrl: String(env.ALLCALIDAD_URL || 'https://allcalidad.re').replace(/\/$/, ''),
     // Aporta catálogo nuevo (cron): emparejar por nombre+año e IMDb. ALLCALIDAD_CATALOG = "0" la deja solo como video
     allcalidadCatalog: env.ALLCALIDAD_CATALOG !== '0',
+    // CineCalidad.am (cinecalidadam.js, 15-12, pedido del usuario): otro sitio CineCalidad que RESPONDE al Worker; su
+    // video está en Vimeos (lo abre la app, como AllCalidad). Se apaga con «cinecalidadam» en FUENTES_APAGADAS
+    cinecalidadAmEnabled: on('cinecalidadam'),
+    cinecalidadAmUrl: String(env.CINECALIDADAM_URL || 'https://www.cinecalidad.am').replace(/\/$/, ''),
+    // PlayLatinSRC (playlatinsrc.js, 15-12, pedido del usuario): API de embeds por IMDb (Dropload/SuperVideo). El
+    // Worker saca el enlace; solo las apps (pueden poner el User-Agent y el Referer). «playlatinsrc» en FUENTES_APAGADAS
+    playlatinsrcEnabled: on('playlatinsrc'),
+    playlatinsrcUrl: String(env.PLAYLATINSRC_URL || 'https://playlatinsrc.co').replace(/\/$/, ''),
     gnulaUrl: String(env.GNULA_URL || 'https://ww3.gnulahd.nu').replace(/\/$/, ''),
     // Peerflix (peerflix.js): torrents, solo latino y solo en la app de Android (la reproduce el teléfono). "0" la apaga.
     peerflixEnabled: on('peerflix', 'PEERFLIX_ENABLED'),

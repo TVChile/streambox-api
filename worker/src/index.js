@@ -55,7 +55,8 @@ import { isMifuenteCatalog, mifuenteAdmin, mifuenteCatalogPage, mifuenteRows, mi
 import { deviceOf, profileFor, readState as famReadState, famApp, famAdmin, famStateGet, famStatePush, famAvatars, famAvatarImage, famCleanup } from './familias.js';
 import { famFeatures, personalHome } from './recomienda.js';
 import { top10Candidates } from './top10.js';
-import { probeTmp } from './probetmp.js';
+import { cinecalidadAmStatus, cinecalidadAmProbe, cinecalidadAmWarm } from './cinecalidadam.js';
+import { playlatinsrcStatus, playlatinsrcProbe } from './playlatinsrc.js';
 import { relatedTail, tasteOrder } from './searchplus.js';
 // Durable Object por el que salen las peticiones a NetMirror (CDN y API, fijado a una región)
 export { NetMirrorProxy } from './netmirror.js';
@@ -247,8 +248,13 @@ async function route(req, c) {
   if (c.cfg.apiKey && req.headers.get('x-api-key') !== c.cfg.apiKey && q.get('key') !== c.cfg.apiKey) {
     return fail(401, 'unauthorized', 'API key inválida');
   }
-  // TEMPORAL (15-12): ¿playlatinsrc.co y cinecalidad.am le responden a Cloudflare? (se borra al integrarlos)
-  if (path === '/v1/probetmp') return json(await probeTmp());
+  // CineCalidad.am y PlayLatinSRC (15-12): diagnóstico de un título. /v1/cinecalidadam?type=movie&id=tt… (o series, tt…:t:c)
+  if (path === '/v1/cinecalidadam') {
+    return json(await cinecalidadAmProbe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '').slice(0, 40)));
+  }
+  if (path === '/v1/playlatinsrc') {
+    return json(await playlatinsrcProbe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '').slice(0, 40)));
+  }
   // AllCalidad: diagnóstico paso a paso de un título (tmdb → buscar → player → códigos). /v1/allcalidad?type=movie&id=tt…
   if (path === '/v1/allcalidad') {
     return json(await allcalidadProbe(c, url.searchParams.get('type') === 'series' ? 'series' : 'movie', String(url.searchParams.get('id') || '')));
@@ -322,6 +328,8 @@ async function route(req, c) {
     if (c.cfg.vercineEnabled) sources.push({ ...vercineStatus(c), savedLinks: 0 });
     if (c.cfg.proflixEnabled) sources.push({ ...(await proflixStatus(c)), savedLinks: 0 });
     if (c.cfg.allcalidadEnabled) sources.push({ ...(await allcalidadStatus(c)), savedLinks: 0 });
+    if (c.cfg.cinecalidadAmEnabled) sources.push({ ...cinecalidadAmStatus(c), savedLinks: 0 });
+    if (c.cfg.playlatinsrcEnabled) sources.push({ ...playlatinsrcStatus(c), savedLinks: 0 });
     sources.push(...(await animeSitesStatus(c)).filter((s) => s.available));
     if (c.cfg.nuveDevice) sources.unshift({ ...(await nuveStatus(c)), savedLinks: 0 });
     const mine = await mifuenteStatus(c); // solo si hay buckets agregados
@@ -897,7 +905,7 @@ async function route(req, c) {
     // sabían abrir, y ese intento fallaba siempre)
     // Preparación de la ficha (prep=1, sin hs=1): AllCalidad se resuelve de fondo para que al tocar Reproducir ya
     // esté guardado y aparezca desde la 1.ª vez (allcalidad.js, 12-12)
-    if (q.get('prep') === '1' && q.get('hs') !== '1') allcalidadWarm(c, type, id);
+    if (q.get('prep') === '1' && q.get('hs') !== '1') { allcalidadWarm(c, type, id); cinecalidadAmWarm(c, type, id); }
     const r = await autoPlay(c, type, id, { ...device, web, ext: q.get('ext') === '1', app: q.get('nm') === '1', np: q.get('np') === '1', pf: q.get('pf') === '1', nv: q.get('nv') === '1', vr: q.get('vr') === '1', vrfirst: q.get('vrfirst') === '1', gn: q.get('gn') === '1', cc: q.get('cc') === '1', lm: q.get('lm') === '1', va: q.get('va') === '1', md: q.get('md') === '1', tg: Number(q.get('tg')) || 0, hs: q.get('hs') === '1', pin: q.get('pin') === '1', fresh: q.get('fresh') === '1', tp: q.get('tp') === '1', prefer: q.get('prefer') || undefined, attempt: Number(q.get('attempt')) || 0, disabled });
     if (!r) {
       // Todas las cuentas en pausa: se dice cuándo vuelven (sin gastar nada más)

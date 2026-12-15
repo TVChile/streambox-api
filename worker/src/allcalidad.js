@@ -136,7 +136,7 @@ async function postOf(c, type, titleId) {
 // tanto su reproductor dice «El video se está procesando» y no hay video (12-12, Garfield 2 y La Bamba). Mismo paso que
 // la app (GET del formulario + POST con Origin, sin bajar video): true listo, false procesando, null no se supo.
 // 2 subpeticiones por código, solo al resolver el título (después queda guardado)
-async function vimeosReady(code) {
+export async function vimeosReady(code) {
   try {
     const url = `https://vimeos.net/embed-${code}.html`;
     const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(5000) });
