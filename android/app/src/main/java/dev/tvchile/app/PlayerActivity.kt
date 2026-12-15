@@ -2980,12 +2980,12 @@ class PlayerActivity : ComponentActivity() {
             cv.restore()
         }
         companion object {
-            // 15-12 (el usuario con foto: «el tap se ve muy esquinado, chico»): la franja llega a ~1/3 del ancho (antes
-            // ~1/5); el borde curvo va del 70 % arriba y abajo al 61 % al medio (la 1.ª versión, más grande, la vio
-            // «muy grande»). MID = dónde va la flecha
-            const val L = 0.70f // borde arriba y abajo
-            const val B = 0.61f // borde al medio
-            const val MID = 0.85f
+            // 15-12 (el usuario con fotos): con ~1/5 del ancho la vio «muy esquinado, chico» y con ~1/3 «muy grande».
+            // Queda al medio: el borde curvo va del 78 % arriba y abajo al 70 % al medio (≈ 22 % del ancho en las
+            // puntas y 30 % al centro). MID = dónde va la flecha
+            const val L = 0.78f // borde arriba y abajo
+            const val B = 0.74f // con L, deja el borde al 70 % al medio (control de la curva = 2B − L)
+            const val MID = 0.86f
         }
     }
     private var sideBox: FrameLayout? = null

@@ -226,7 +226,7 @@ class HomeAdapter(
 
         fun bind(heroes: List<Card>) {
             count = heroes.size; this.heroes = heroes; page = -1; raw = -1
-            pager.adapter = HeroPagesAdapter(heroes) { pos, c -> if (pos == raw) onHeroInfo(c) else pager.smoothScrollToPosition(pos) }
+            pager.adapter = HeroPagesAdapter(heroes, ::drop) { pos, c -> if (pos == raw) onHeroInfo(c) else pager.smoothScrollToPosition(pos) }
             dots.removeAllViews()
             if (count > 1) repeat(count) {
                 dots.addView(View(dots.context).apply { setBackgroundResource(R.drawable.pm_hero_dot) },
@@ -236,6 +236,18 @@ class HomeAdapter(
             val first = HeroPagesAdapter.startOf(count)
             (pager.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(first, 0)
             show(first, animate = false); prepSoon(); start()
+        }
+
+        // Un destacado sin carátula sale del carrusel (y no vuelve a entrar mientras la app siga abierta): se rearma con
+        // los demás, en el mismo título que estaba al centro
+        private fun drop(c: Card) {
+            if (!brokenHeroes.add(c.id) && heroes.none { it.id == c.id }) return
+            val rest = heroes.filter { it.id != c.id }
+            if (rest.size == heroes.size || rest.isEmpty()) return // si fallan todas, es la red: se quedan
+            val keep = heroes.getOrNull(page)?.id?.takeIf { it != c.id }
+            bind(rest)
+            val i = rest.indexOfFirst { it.id == keep }
+            if (i > 0) { val r = HeroPagesAdapter.startOf(rest.size) + i; (pager.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(r, 0); show(r, animate = false) }
         }
 
         private fun fit() {
@@ -290,7 +302,9 @@ class HomeAdapter(
             val urls = listOfNotNull(d?.logo, CatalogUi.logoOf(c.id))
             logo.visibility = View.GONE; name.visibility = View.VISIBLE
             CatalogUi.titleArt(logo, name, urls, dark = d?.logoDark == true) { page == p }
-            if (animate) { info.alpha = 0f; info.animate().alpha(1f).setDuration(220).start() }
+            // 15-12 (el usuario: «al cambiar, el botón Reproducir e Información aparecen y desaparecen, viéndose feo»):
+            // los botones quedan quietos; solo el logo y los datos del título nuevo aparecen con fundido
+            if (animate) for (v in listOf(logo.parent as View, meta)) { v.animate().cancel(); v.alpha = 0f; v.animate().alpha(1f).setDuration(220).start() }
         }
 
         // Destacado que queda 3 s en pantalla: se deja listo su enlace (1.9.175, pedido del usuario), para que
@@ -338,6 +352,8 @@ class HomeAdapter(
 
     companion object {
         const val HERO_EVERY_MS = 8000L
+        /** Destacados cuya carátula no cargó (15-12): no vuelven al carrusel mientras la app siga abierta */
+        val brokenHeroes: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
         const val HERO_GAP_DP = 8
         /** Ancho del póster del centro: 58 % del ancho de la pantalla (tope 300 dp en tablets o apaisado) */
         fun heroCardW(ctx: Context) = minOf((ctx.resources.displayMetrics.widthPixels * 0.58f).toInt(), ctx.dp(300))
@@ -346,7 +362,7 @@ class HomeAdapter(
 
 // Tarjetas de la portada del celular: solo el póster grande (los botones van debajo, del título del centro).
 // Tocar la del centro abre la ficha; tocar una de las que se asoman la trae al centro.
-class HeroPagesAdapter(private val heroes: List<Card>, private val onTap: (Int, Card) -> Unit) : RecyclerView.Adapter<HeroPagesAdapter.VH>() {
+class HeroPagesAdapter(private val heroes: List<Card>, private val onBroken: (Card) -> Unit = {}, private val onTap: (Int, Card) -> Unit) : RecyclerView.Adapter<HeroPagesAdapter.VH>() {
     companion object {
         // En bucle (06-12, pedido del usuario): con 2 o más títulos, una lista larguísima que repite los mismos; se
         // parte en el medio, alineado al primero
@@ -375,11 +391,24 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onTap: (Int, 
         val c = heroes[position % heroes.size]
         h.title.text = c.title
         h.itemView.contentDescription = c.title
-        if (c.image != null) {
-            Glide.with(h.art).load(CatalogUi.bigPoster(c.image)).centerCrop()
-                .thumbnail(Glide.with(h.art).load(c.image).centerCrop()) // mientras llega el grande, el chico que ya está en caché
-                .transition(DrawableTransitionOptions.withCrossFade(200)).into(h.art)
-        } else Glide.with(h.art).clear(h.art)
+        // 15-12 (el usuario con foto: «Héroes aparece sin carátula, si no tiene carátula no debería aparecer en el
+        // carrusel»): la copia liviana de Pages de Héroes ya no existía (Pages responde una página en vez de la imagen) y
+        // aquí no se probaba la de respaldo. Ahora: el grande, el normal y los de respaldo (la de TMDB o la oficial); si
+        // no carga ninguno (y hay internet), el título sale del carrusel
+        val urls = listOfNotNull(CatalogUi.bigPoster(c.image), c.image, CatalogUi.bigPoster(c.alt), c.alt).filter { it.isNotBlank() }.distinct()
+        if (urls.isEmpty()) { Glide.with(h.art).clear(h.art); h.itemView.post { onBroken(c) }; return }
+        fun req(u: String) = Glide.with(h.art).load(u).centerCrop()
+        val ctx = h.art.context
+        var r = req(urls.last()).listener(object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+            override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean): Boolean {
+                if (dev.tvchile.app.tv.NetWatch.online(ctx)) h.itemView.post { onBroken(c) }
+                return false
+            }
+            override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean) = false
+        })
+        for (u in urls.dropLast(1).asReversed()) r = req(u).error(r)
+        r.thumbnail(req(c.image ?: urls.first())) // mientras llega el grande, el chico que ya está en caché
+            .transition(DrawableTransitionOptions.withCrossFade(200)).into(h.art)
     }
 
     override fun getItemCount() = if (heroes.size > 1) LOOP else heroes.size

@@ -49,7 +49,7 @@ const ROW = 30; // títulos por fila personal
 const MIN_PERSONAL = 8; // una fila personal con menos no se muestra (salvo «Sigue la saga» y «Volver a ver»)
 const POOL = 60; // candidatos por consulta al índice
 const REC_KEY = 'famhome2:'; // inicio ya armado de cada perfil/equipo + sus impresiones (subir si cambia el formato)
-const ALGO_V = 4; // subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
+const ALGO_V = 5; // (5, 15-12: sin títulos repetidos al comienzo de las filas) subir para que todos los inicios se rearmen con el algoritmo nuevo (4, 14-12: nombres con gancho, micro-géneros, «Elegidos para <nombre>»)
 const MIN_TASTE = 0.15; // con esto ya hay «Elegidos para ti» (un solo título visto o un tema buscado alcanza)
 const IMP_MAX = 320; // impresiones recordadas por perfil
 const IMP_HALF = 5; // días: una impresión de hace 5 días pesa la mitad
@@ -690,9 +690,8 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
   for (const r of rest.slice(0, 4)) shownNow.push(...r.items.slice(0, r.id === 'top10~hoy' ? 0 : 5));
 
   // Orden final: Destacados, Elegidos, Porque viste #1, y luego las de siempre con las personales intercaladas
-  // «Elegidos para David» (como Netflix, con el nombre del perfil); «Casa» y los equipos sin familia: «para ti»
-  const who = String(opts.name || '').trim();
-  if (chosen.length >= MIN_PERSONAL) rows.push({ id: 'parati~elegidos', type: '', title: who ? `Elegidos para ${who}` : 'Elegidos para ti', items: chosen });
+  // «Elegidos para ti» (15-12: ya no con el nombre del perfil, el usuario lo encontró raro)
+  if (chosen.length >= MIN_PERSONAL) rows.push({ id: 'parati~elegidos', type: '', title: 'Elegidos para ti', items: chosen }); // 15-12 (el usuario: «Elegidos para David Monrroy suena raro»): siempre «para ti»
   if (porque[0]) rows.push(porque[0]);
   const inserts = [];
   if (gustos[0]) inserts.push(gustos[0]);
@@ -714,6 +713,26 @@ export async function personalRows(c, pid, s, base, disabled, day = chileDay(), 
     if (inserts.length && (++k % 2 === 1)) rows.push(inserts.shift());
   }
   rows.push(...inserts, ...bottom, ...tail);
+
+  // 15-12 (el usuario con foto: Gotham y Sobrenatural al comienzo de «Elegidos para…» y de «Porque viste…»: «que no
+  // se repitan tanto los títulos»). Como Netflix: lo que ya se vio al comienzo de una fila de arriba no vuelve a salir
+  // al comienzo de otra. En las filas personales se quita (si la fila sigue con lo suficiente); en las de siempre se
+  // pasa al final. El Top 10 y Mi fuente quedan como están. 0 lecturas: solo reordena lo ya armado
+  const seenTop = new Set();
+  const own = /^(parati|porque|porquelista|saga|nuevos~parati|masde|volver)/;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r?.items?.length || /^mifuente~/.test(r.id)) continue;
+    if (r.id !== 'top10~hoy' && r.id !== 'destacados~hoy' && seenTop.size) {
+      const fresh = r.items.filter((it) => !seenTop.has(keyOf(it)));
+      const dup = r.items.filter((it) => seenTop.has(keyOf(it)));
+      const min = /^(saga|volver)/.test(r.id) ? 1 : MIN_PERSONAL;
+      if (own.test(r.id) && fresh.length >= min) rows[i] = { ...r, items: fresh };
+      else if (dup.length) rows[i] = { ...r, items: [...fresh, ...dup] };
+    }
+    // Lo que se ve sin deslizar: la portada (carrusel del celular, 5) y las primeras tarjetas de cada fila
+    for (const it of rows[i].items.slice(0, r.id === 'destacados~hoy' ? 5 : 8)) seenTop.add(keyOf(it));
+  }
 
   // Impresiones para la próxima vez: lo que hoy quedó arriba suma un día (una vez por día)
   const next = {};
