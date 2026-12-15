@@ -2832,8 +2832,8 @@ class PlayerActivity : ComponentActivity() {
     private fun setupControls() {
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         playPause.setOnClickListener { togglePlay() }
-        findViewById<View>(R.id.rewind).setOnClickListener { skip(-SKIP_MS) }
-        findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS) }
+        findViewById<View>(R.id.rewind).setOnClickListener { skip(-SKIP_MS, button = it) }
+        findViewById<View>(R.id.forward).setOnClickListener { skip(SKIP_MS, button = it) }
         tracksButton.setOnClickListener { openPanel() }
         downloadButton.setOnClickListener { offerDownload() }
         sourceButton.setOnClickListener { pickSource() }
@@ -2932,7 +2932,7 @@ class PlayerActivity : ComponentActivity() {
         setControls(true)
     }
 
-    private fun skip(ms: Long, tapY: Float = -1f) {
+    private fun skip(ms: Long, tapY: Float = -1f, button: View? = null) {
         val p = player ?: return
         if (!loaded) return // 02-12: aún no empieza: no se puede adelantar ni atrasar
         val base = tapTarget ?: p.currentPosition
@@ -2941,7 +2941,10 @@ class PlayerActivity : ComponentActivity() {
         ui.removeCallbacks(tapSeek)
         if (tapTarget == null && inMemory(p, target)) fastSeek(target)
         else { tapTarget = target; ui.postDelayed(tapSeek, TAP_JOIN_MS) }
-        sideLayer(ms > 0, ms, tapY) // 15-12 (el usuario: «era también para TV»): la capa al costado también en la TV
+        // 15-12 (el usuario: «era también para TV»): la capa al costado también en la TV. Con los botones ±10 del celular
+        // no (el usuario: «aparece lo del tap siendo que ese adelantamiento no es con tap»): gira el ícono del botón y
+        // sale al lado cuánto se va a saltar
+        if (button != null && !tvUi) buttonSkip(button, ms > 0, ms) else sideLayer(ms > 0, ms, tapY)
         updateProgress()
         if (tapTarget != null && p.duration > 0) { seek.progress = (target / 1000).toInt(); showTimes(target, p.duration) }
         if (controls.visibility == View.VISIBLE) scheduleHide()
@@ -2963,18 +2966,26 @@ class PlayerActivity : ComponentActivity() {
             val w = width.toFloat(); val h = height.toFloat()
             path.reset()
             if (right) {
-                path.moveTo(w, 0f); path.lineTo(w * 0.84f, 0f); path.quadTo(w * 0.72f, h / 2, w * 0.84f, h); path.lineTo(w, h)
+                path.moveTo(w, 0f); path.lineTo(w * L, 0f); path.quadTo(w * (2 * B - L), h / 2, w * L, h); path.lineTo(w, h)
             } else {
-                path.moveTo(0f, 0f); path.lineTo(w * 0.16f, 0f); path.quadTo(w * 0.28f, h / 2, w * 0.16f, h); path.lineTo(0f, h)
+                path.moveTo(0f, 0f); path.lineTo(w * (1 - L), 0f); path.quadTo(w * (1 - (2 * B - L)), h / 2, w * (1 - L), h); path.lineTo(0f, h)
             }
             path.close()
             cv.save(); cv.clipPath(path)
             cv.drawPaint(fill)
             if (ripple in 0f..1f && rippleY >= 0) {
                 wave.color = android.graphics.Color.argb((60 * (1 - ripple)).toInt(), 255, 255, 255)
-                cv.drawCircle(if (right) w * 0.9f else w * 0.1f, rippleY, w * 0.3f * ripple, wave)
+                cv.drawCircle(if (right) w * MID else w * (1 - MID), rippleY, w * 0.45f * ripple, wave)
             }
             cv.restore()
+        }
+        companion object {
+            // 15-12 (el usuario con foto: «el tap se ve muy esquinado, chico»): la franja llega a ~1/3 del ancho (antes
+            // ~1/5); el borde curvo va del 70 % arriba y abajo al 61 % al medio (la 1.ª versión, más grande, la vio
+            // «muy grande»). MID = dónde va la flecha
+            const val L = 0.70f // borde arriba y abajo
+            const val B = 0.61f // borde al medio
+            const val MID = 0.85f
         }
     }
     private var sideBox: FrameLayout? = null
@@ -2993,9 +3004,9 @@ class PlayerActivity : ComponentActivity() {
             b.visibility = View.GONE
             b.addView(SideLayer(this).apply { tag = "layer" }, FrameLayout.LayoutParams(-1, -1))
             val col = LinearLayout(this).apply { tag = "col"; orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-            col.addView(ImageView(this).apply { tag = "icon"; imageTintList = android.content.res.ColorStateList.valueOf(-1) }, LinearLayout.LayoutParams(dp(if (big) 52 else 36), dp(if (big) 52 else 36)))
+            col.addView(ImageView(this).apply { tag = "icon"; imageTintList = android.content.res.ColorStateList.valueOf(-1) }, LinearLayout.LayoutParams(dp(if (big) 52 else 42), dp(if (big) 52 else 42)))
             col.addView(TextView(this).apply {
-                tag = "amount"; setTextColor(-1); textSize = if (big) 20f else 13f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+                tag = "amount"; setTextColor(-1); textSize = if (big) 20f else 15f; setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setShadowLayer(6f, 0f, 0f, 0xAA000000.toInt()); setPadding(0, dp(6), 0, 0)
             }, LinearLayout.LayoutParams(-2, -2))
             b.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
@@ -3012,7 +3023,7 @@ class PlayerActivity : ComponentActivity() {
         layer.right = forward
         layer.rippleY = if (tapY >= 0) tapY else h / 2f
         val col = box.findViewWithTag<View>("col")
-        fun place() { col.translationX = (if (forward) w * 0.9f else w * 0.1f) - col.width / 2f }
+        fun place() { col.translationX = (if (forward) w * SideLayer.MID else w * (1 - SideLayer.MID)) - col.width / 2f }
         place(); col.post { place() }
         val icon = box.findViewWithTag<ImageView>("icon")
         icon.setImageResource(if (forward) R.drawable.ic_forward10 else R.drawable.ic_replay10)
@@ -3034,6 +3045,42 @@ class PlayerActivity : ComponentActivity() {
             icon.animate().rotation(if (forward) 30f else -30f).setDuration(130).withEndAction { icon.animate().rotation(0f).setDuration(180).start() }.start()
         }
         ui.removeCallbacks(sideHide); ui.postDelayed(sideHide, 800)
+    }
+
+    // Botones ±10 del celular (15-12): el ícono gira y al lado de afuera del botón sale «10 s» (los toques seguidos se
+    // suman: «20 s»…); se va a los 0,8 s. Sin la franja del costado (esa es para el doble toque)
+    private var btnLabel: TextView? = null
+    private var btnSum = 0L
+    private var btnFwd = true
+    private val btnHide = Runnable { btnSum = 0L; btnLabel?.let { l -> l.animate().alpha(0f).setDuration(200).start() } }
+    private fun buttonSkip(button: View, forward: Boolean, stepMs: Long) {
+        sideBox?.visibility = View.GONE
+        val host = seekHint.parent as android.view.ViewGroup
+        val label = btnLabel ?: TextView(this).apply {
+            setTextColor(-1); textSize = 16f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setShadowLayer(6f, 0f, 0f, 0xAA000000.toInt()); alpha = 0f
+            host.addView(this, FrameLayout.LayoutParams(-2, -2))
+            btnLabel = this
+        }
+        if (label.alpha == 0f || forward != btnFwd) btnSum = 0L
+        btnFwd = forward
+        btnSum += kotlin.math.abs(stepMs)
+        val secs = btnSum / 1000
+        label.text = (if (forward) "+" else "−") + if (secs < 60) "$secs s" else if (secs % 60 == 0L) "${secs / 60} min" else "${secs / 60} min ${secs % 60} s"
+        fun place() {
+            val b = IntArray(2); val h = IntArray(2)
+            button.getLocationInWindow(b); host.getLocationInWindow(h)
+            val gap = 10 * resources.displayMetrics.density
+            label.translationX = if (forward) b[0] - h[0] + button.width + gap else b[0] - h[0] - gap - label.width
+            label.translationY = b[1] - h[1] + (button.height - label.height) / 2f
+        }
+        place(); label.post { place() }
+        label.animate().cancel(); label.alpha = 1f
+        (button as? ImageView)?.let { icon ->
+            icon.animate().cancel(); icon.rotation = 0f
+            icon.animate().rotation(if (forward) 30f else -30f).setDuration(130).withEndAction { icon.animate().rotation(0f).setDuration(180).start() }.start()
+        }
+        ui.removeCallbacks(btnHide); ui.postDelayed(btnHide, 800)
     }
 
     private fun showHint(text: String, ms: Long = 700) {

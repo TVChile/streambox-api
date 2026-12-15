@@ -284,6 +284,16 @@ class CapturasTest {
     @Test fun celReproductorAdelantar() = capturaControles("cel-reproductor-adelantar", false) { capa(it, true, 2) }
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
     @Test fun tvReproductorAdelantar() = capturaControles("tv-reproductor-adelantar", true) { capa(it, true, 3) }
+    // 15-12: con los botones ±10 del celular no sale la franja: gira el ícono y al lado sale cuánto
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
+    @Test fun celReproductorBotonAdelantar() = capturaControles("cel-reproductor-boton-adelantar", false) { a ->
+        val k = dev.tvchile.app.PlayerActivity::class.java
+        val m = k.getDeclaredMethod("buttonSkip", android.view.View::class.java, Boolean::class.javaPrimitiveType, Long::class.javaPrimitiveType).apply { isAccessible = true }
+        val b = a.findViewById<android.view.View>(dev.tvchile.app.R.id.forward)
+        repeat(2) { m.invoke(a, b, true, 10_000L) }
+        fun f(n: String) = k.getDeclaredField(n).apply { isAccessible = true }.get(a)
+        (f("ui") as android.os.Handler).removeCallbacks(f("btnHide") as Runnable)
+    }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
     @Test fun celReproductorAtrasar() = capturaControles("cel-reproductor-atrasar", false) { capa(it, false, 1) }
 
