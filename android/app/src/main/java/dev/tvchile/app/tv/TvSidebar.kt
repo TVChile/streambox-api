@@ -197,14 +197,16 @@ object TvSidebar {
     // La imagen del perfil en un círculo (la que eligió en «Administrar perfiles»); sin imagen, su inicial sobre su color
     private val PROFILE_COLORS = intArrayOf(0xFF1E88E5.toInt(), 0xFF2E7D5B.toInt(), 0xFF8E3B8F.toInt(), 0xFFC25A1C.toInt(), 0xFFC2185B.toInt(), 0xFF00897B.toInt(), 0xFF5E35B1.toInt(), 0xFF6D4C41.toInt())
     // 15-12: también la usa la barra de abajo del celular («Mi perfil») y su pantalla, con otro tamaño
-    fun showProfile(a: Activity, iv: ImageView, p: Family.Profile, sizeDp: Int = ICON) {
+    // 15-12 (celular como Netflix): `square` = cuadrado con las esquinas redondeadas (como Netflix) en vez de círculo
+    fun showProfile(a: Activity, iv: ImageView, p: Family.Profile, sizeDp: Int = ICON, square: Boolean = false) {
         iv.clearColorFilter()
         val size = a.dp(sizeDp)
         val at = Family.profiles(a).indexOfFirst { it.id == p.id }
         val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
         val cv = android.graphics.Canvas(bmp)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = PROFILE_COLORS[(if (at >= 0) at else 0) % PROFILE_COLORS.size] }
-        cv.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+        val r = size * 0.16f
+        if (square) cv.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), r, r, paint) else cv.drawCircle(size / 2f, size / 2f, size / 2f, paint)
         paint.color = 0xFFFFFFFF.toInt(); paint.textSize = size * 0.48f; paint.typeface = Typeface.DEFAULT_BOLD; paint.textAlign = android.graphics.Paint.Align.CENTER
         cv.drawText(p.name.take(1).uppercase(), size / 2f, size / 2f - (paint.descent() + paint.ascent()) / 2f, paint)
         val initial = android.graphics.drawable.BitmapDrawable(a.resources, bmp)
@@ -216,11 +218,13 @@ object TvSidebar {
             if (p.avatar != null && Api.base().isEmpty() && !a.isDestroyed && a is androidx.lifecycle.LifecycleOwner)
                 a.lifecycleScope.launch {
                     Api.ensureConfig(a)
-                    if (!a.isDestroyed && Api.base().isNotEmpty() && Family.active(a)?.id == p.id) showProfile(a, iv, p, sizeDp)
+                    if (!a.isDestroyed && Api.base().isNotEmpty() && Family.active(a)?.id == p.id) showProfile(a, iv, p, sizeDp, square)
                 }
             return
         }
-        com.bumptech.glide.Glide.with(a).load(url).circleCrop().placeholder(initial).error(initial).into(iv)
+        val req = com.bumptech.glide.Glide.with(a).load(url)
+        (if (square) req.transform(com.bumptech.glide.load.resource.bitmap.CenterCrop(), com.bumptech.glide.load.resource.bitmap.RoundedCorners(r.toInt().coerceAtLeast(1)))
+         else req.circleCrop()).placeholder(initial).error(initial).into(iv)
     }
 
     // 1.9.273 (optimización extrema): un bloque de varias capas de pantalla completa (fondo + degradados) que la tarjeta

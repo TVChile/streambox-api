@@ -119,9 +119,11 @@ class SettingsActivityTest {
             return out
         }
         fun all() = texts(a.window.decorView).map { it.text.toString() }
-        assertTrue(all().contains("Versión instalada")); assertFalse(all().contains("MODO PRUEBA"))
-        repeat(7) { (texts(a.window.decorView).first { it.text == "Versión instalada" }.parent.parent as android.view.View).performClick(); loop.idle() }
-        assertTrue("no apareció el modo prueba", all().contains("MODO PRUEBA"))
+        // 15-12 (Mi perfil como Netflix): la versión va abajo, en una línea chica
+        val ver = "Versión " + dev.tvchile.app.BuildConfig.VERSION_NAME
+        assertTrue(all().contains(ver)); assertFalse(all().contains("Modo prueba"))
+        repeat(7) { texts(a.window.decorView).last { it.text == ver }.performClick(); loop.idle() }
+        assertTrue("no apareció el modo prueba: " + all(), all().contains("Modo prueba"))
         // 1.9.209: la opción para ver la fuente y los servidores al reproducir, solo en modo prueba (apagada de fábrica)
         assertTrue(all().contains("Mostrar fuentes y servidores"))
         assertTrue(all().contains("Mostrar «Descargar»")) // 1.9.210: «Descargar» solo en modo prueba

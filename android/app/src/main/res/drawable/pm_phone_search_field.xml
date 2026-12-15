@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Buscador del celular como Netflix (15-12, maqueta elegida por el usuario): rectángulo gris con esquinas poco redondeadas -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#2A2A2E"/>
+    <corners android:radius="6dp"/>
+</shape>

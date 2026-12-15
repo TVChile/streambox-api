@@ -25,6 +25,9 @@ import kotlinx.coroutines.launch
 // 1.9.242 (pedido del usuario: «mejora a full el buscador»): sin escribir, búsquedas recientes y categorías para
 // explorar (píldoras); al escribir, lo que ya está en el equipo sale al instante y la búsqueda completa lo reemplaza;
 // aviso «Mostrando resultados para…» si la API corrigió lo escrito. 0 peticiones nuevas (SearchKit).
+// 15-12 (celular como Netflix, maqueta elegida por el usuario): buscador gris con lupa y micrófono adentro; sin escribir,
+// una sola lista que se desliza: búsquedas recientes, «Series y películas recomendadas» (imagen ancha, nombre y ▶ para
+// reproducir) y al final las categorías. Escribiendo, la cuadrícula de carátulas de siempre. 0 peticiones nuevas.
 class PhoneSearchActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     private var job: Job? = null
@@ -33,7 +36,7 @@ class PhoneSearchActivity : ComponentActivity() {
     private var span = 3
     private var gridWidth = 0
     private lateinit var fix: TextView
-    private lateinit var explore: android.widget.LinearLayout
+    private var opening = false
     private lateinit var queryField: EditText
     private var lastItems: List<Api.Item> = emptyList()
     private var shownIds: List<String>? = null
@@ -43,25 +46,30 @@ class PhoneSearchActivity : ComponentActivity() {
         dev.tvchile.app.Net.warmImageHosts() // 14-12: conexión lista con los servidores de imágenes
         setContentView(R.layout.activity_phone_search)
         dev.tvchile.app.GnulaNet.warm() // 1.9.234: cómo llegar a GnulaHD, de fondo (ya no al abrir la app)
-        findViewById<View>(R.id.back).setOnClickListener { finish() }
         hint = findViewById(R.id.hint)
-        fix = findViewById(R.id.fix); explore = findViewById(R.id.explore)
+        fix = findViewById(R.id.fix)
         results = findViewById(R.id.results)
         val w = resources.displayMetrics.widthPixels
         span = (w / dp(120)).coerceIn(3, 6)
         gridWidth = (w - dp(20)) / span - dp(8)
-        results.layoutManager = GridLayoutManager(this, span)
         results.setHasFixedSize(true)
-        // Aire entre las filas de pósters
+        // Aire entre las filas de pósters (solo en la cuadrícula de resultados)
         results.addItemDecoration(object : RecyclerView.ItemDecoration() {
-            override fun getItemOffsets(out: android.graphics.Rect, view: View, parent: RecyclerView, state: RecyclerView.State) { out.bottom = dp(8) }
+            override fun getItemOffsets(out: android.graphics.Rect, view: View, parent: RecyclerView, state: RecyclerView.State) {
+                if (parent.adapter is CardsAdapter) out.bottom = dp(8)
+            }
         })
 
         val query = findViewById<EditText>(R.id.query)
         queryField = query
         query.setOnEditorActionListener { _, _, _ -> hideKeyboard(); true } // «Buscar» del teclado: lo esconde (ya se buscó)
+        val clear = findViewById<View>(R.id.clear)
+        clear.setOnClickListener { query.setText("") }
         query.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) = search(s?.toString().orEmpty())
+            override fun afterTextChanged(s: Editable?) {
+                clear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
+                search(s?.toString().orEmpty())
+            }
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
@@ -81,44 +89,14 @@ class PhoneSearchActivity : ComponentActivity() {
         (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(queryField.windowToken, 0)
     }
 
-    // Píldoras: búsquedas recientes y categorías (sin escribir)
-    private fun buildExplore() {
-        explore.removeAllViews()
-        fun title(t: String) = TextView(this).apply {
-            text = t; textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD); setTextColor(0xFFFFFFFF.toInt())
-            setPadding(dp(16), dp(14), dp(16), dp(6))
-        }
-        fun chips(items: List<Pair<String, () -> Unit>>, icon: Int = 0, iconCount: Int = 0): View {
-            val row = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.HORIZONTAL; setPadding(dp(12), 0, dp(12), 0) }
-            items.forEachIndexed { i, (label, click) ->
-                row.addView(TextView(this).apply {
-                    text = label; textSize = 15f; gravity = android.view.Gravity.CENTER
-                    // 1.9.244 (pedido del usuario): las búsquedas recientes llevan el ícono de historial
-                    if (icon != 0 && i < iconCount) {
-                        setCompoundDrawablesRelative(getDrawable(icon)!!.mutate().apply { setBounds(0, 0, dp(18), dp(18)) }, null, null, null)
-                        compoundDrawablePadding = dp(8); compoundDrawableTintList = getColorStateList(R.color.pm_key_text)
-                    }
-                    setTextColor(getColorStateList(R.color.pm_key_text)); background = getDrawable(R.drawable.pm_chip)
-                    setPadding(dp(16), 0, dp(16), 0); isClickable = true; setOnClickListener { click() }
-                }, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)).apply { marginEnd = dp(8) })
-            }
-            return android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(row) }
-        }
-        val rec = SearchKit.recent(this)
-        if (rec.isNotEmpty()) {
-            explore.addView(title("Búsquedas recientes"))
-            explore.addView(chips(rec.map { r -> r to { pick(r) } } + ("Borrar" to { SearchKit.clearRecent(this); buildExplore() }), R.drawable.ic_history, rec.size))
-        }
-        explore.addView(title("Explorar por categoría"))
-        explore.addView(chips(SearchKit.CATEGORIES.map { c -> c.label to { pick(c.query) } }))
-    }
-
     private fun pick(text: String) { queryField.setText(text); queryField.setSelection(text.length); hideKeyboard() }
 
     private fun show(cards: List<Card>) {
         val ids = cards.map { it.id }
-        if (ids == shownIds) return
+        if (ids == shownIds && results.adapter is CardsAdapter) return
         shownIds = ids
+        if (results.layoutManager !is GridLayoutManager) results.layoutManager = GridLayoutManager(this, span)
+        results.setPadding(dp(10), dp(6), dp(10), dp(10))
         // 09-12: las fichas de los primeros resultados se piden juntas (1 pedido): al abrir una, sale al instante
         dev.tvchile.app.tv.Api.prefetchDetails(cards.take(12).map { it.type to it.id })
         results.adapter = CardsAdapter(cards, gridWidth) { c ->
@@ -133,17 +111,66 @@ class PhoneSearchActivity : ComponentActivity() {
         }
     }
 
-    // Antes de escribir: algunos títulos del inicio ya bajado (memoria o equipo), sin pedir nada
+    // Antes de escribir (15-12, como Netflix): recientes, recomendadas y categorías en una sola lista. Las recomendadas
+    // salen del inicio ya bajado (memoria o equipo): 0 peticiones
     private fun suggest() {
         job?.cancel()
-        fix.visibility = View.GONE
-        buildExplore(); explore.visibility = View.VISIBLE
+        fix.visibility = View.GONE; hint.visibility = View.GONE
+        shownIds = null; lastItems = emptyList()
         lifecycleScope.launch {
-            val cards = SearchActivity.suggestions(Api.homeCached(this@PhoneSearchActivity).orEmpty(), span * 4)
+            val cards = SearchActivity.suggestions(Api.homeCached(this@PhoneSearchActivity).orEmpty(), 12)
             if (!queryField.text.isNullOrBlank() && queryField.text.trim().length >= 2) return@launch
-            hint.text = if (cards.isEmpty()) "Escribe el nombre de una película o serie" else "Sugerencias para ti"
-            lastItems = emptyList()
-            show(cards)
+            val heads = ArrayList<View>()
+            val rec = SearchKit.recent(this@PhoneSearchActivity)
+            if (rec.isNotEmpty()) {
+                heads += title("Búsquedas recientes")
+                heads += flow(rec.map { r -> r to { pick(r) } } + ("Borrar" to { SearchKit.clearRecent(this@PhoneSearchActivity); suggest() }), R.drawable.ic_history, rec.size)
+            }
+            heads += title(if (cards.isEmpty()) "Escribe el nombre de una película o serie" else "Series y películas recomendadas")
+            val tail = listOf(title("Explorar por categoría"), flow(SearchKit.CATEGORIES.map { c -> c.label to { pick(c.query) } }))
+            results.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this@PhoneSearchActivity)
+            results.setPadding(0, 0, 0, dp(16))
+            results.adapter = SuggestAdapter(heads, cards, tail, ::openCard, ::playCard)
+        }
+    }
+
+    private fun title(t: String) = TextView(this).apply {
+        text = t; textSize = 20f; setTypeface(typeface, android.graphics.Typeface.BOLD); setTextColor(0xFFFFFFFF.toInt())
+        setPadding(dp(16), dp(18), dp(16), dp(10))
+        layoutParams = RecyclerView.LayoutParams(-1, -2)
+    }
+
+    /** Píldoras con borde que bajan de línea si no caben (como la maqueta). Las búsquedas recientes llevan el ícono de historial (1.9.244). */
+    private fun flow(items: List<Pair<String, () -> Unit>>, icon: Int = 0, iconCount: Int = 0): View {
+        val box = FlowLayout(this, dp(8)).apply { setPadding(dp(16), 0, dp(16), dp(4)); layoutParams = RecyclerView.LayoutParams(-1, -2) }
+        items.forEachIndexed { i, (label, click) ->
+            box.addView(TextView(this).apply {
+                text = label; textSize = 16f; gravity = android.view.Gravity.CENTER; setTextColor(0xFFFFFFFF.toInt())
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                if (icon != 0 && i < iconCount) {
+                    setCompoundDrawablesRelative(getDrawable(icon)!!.mutate().apply { setBounds(0, 0, dp(18), dp(18)) }, null, null, null)
+                    compoundDrawablePadding = dp(8); compoundDrawableTintList = android.content.res.ColorStateList.valueOf(0xFFFFFFFF.toInt())
+                }
+                background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(999).toFloat(); setStroke(dp(1), 0xFF5C5C62.toInt()) }
+                foreground = getDrawable(R.drawable.nv_press)
+                setPadding(dp(16), 0, dp(16), 0); minHeight = dp(44); isClickable = true; setOnClickListener { click() }
+            }, android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)))
+        }
+        return box
+    }
+
+    private fun openCard(c: Card) =
+        startActivity(Intent(this, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
+
+    // ▶ de una recomendada: pide la ficha (casi siempre ya guardada) y reproduce lo que toca, como la portada del inicio
+    private fun playCard(c: Card) {
+        if (opening) return
+        opening = true
+        lifecycleScope.launch {
+            val d = runCatching { Api.details(c.type, c.id) }.getOrNull()
+            opening = false
+            if (d == null) { android.widget.Toast.makeText(this@PhoneSearchActivity, "No se pudo abrir. Revisa tu internet.", android.widget.Toast.LENGTH_LONG).show(); return@launch }
+            if (!dev.tvchile.app.tv.PlayLauncher.playBest(this@PhoneSearchActivity, d)) openCard(c)
         }
     }
 
@@ -155,9 +182,9 @@ class PhoneSearchActivity : ComponentActivity() {
 
     private fun search(text: String) {
         job?.cancel()
-        if (text.trim().length < 2) { suggest(); return }
+        if (text.trim().length < 2) { if (results.adapter !is SuggestAdapter) suggest(); return }
         val q = text.trim()
-        explore.visibility = View.GONE
+        hint.visibility = View.VISIBLE
         job = lifecycleScope.launch {
             // Al instante (0 peticiones): lo que ya está en el equipo y se parece; lo ya mostrado que sigue calzando se queda
             // 21-11 (el usuario: «no me gusta que salgan unos y después otros»): se reemplaza UNA vez, con todo junto

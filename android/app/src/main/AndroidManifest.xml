@@ -63,6 +63,11 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Theme.TVChile" />
         <activity
+            android:name=".phone.PhoneMyListActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.TVChile" />
+        <activity
             android:name=".phone.PhoneSettingsActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="false"

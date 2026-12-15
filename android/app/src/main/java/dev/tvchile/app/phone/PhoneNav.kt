@@ -53,7 +53,7 @@ object PhoneNav {
     }
 
     /**
-     * «Mi perfil»: la imagen del perfil activo en un círculo (con un anillo blanco si es la sección abierta) o, sin
+     * «Mi perfil»: la imagen del perfil activo (cuadrada redondeada desde el 15-12) (con un anillo blanco si es la sección abierta) o, sin
      * familia, una persona como los demás iconos.
      */
     fun paintProfile(a: Activity, active: Boolean) {
@@ -67,10 +67,11 @@ object PhoneNav {
         iv.imageTintList = null
         val pad = a.dp(2)
         iv.setPadding(pad, pad, pad, pad)
+        // 15-12 (celular como Netflix): cuadrada con las esquinas redondeadas, no círculo
         iv.background = if (active) android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.OVAL; setStroke(a.dp(2), 0xFFFFFFFF.toInt())
+            cornerRadius = a.dp(6).toFloat(); setStroke(a.dp(2), 0xFFFFFFFF.toInt())
         } else null
-        dev.tvchile.app.tv.TvSidebar.showProfile(a, iv, p, 26)
+        dev.tvchile.app.tv.TvSidebar.showProfile(a, iv, p, 26, square = true)
     }
 
     /** Esconde la barra mientras haga falta (p. ej. pantalla completa de En vivo), sin que el teclado la vuelva a mostrar. */

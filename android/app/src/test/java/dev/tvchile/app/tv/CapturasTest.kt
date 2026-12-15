@@ -1342,7 +1342,12 @@ class CapturasTest {
     }
     // 15-12 (pedido del usuario): «Mi perfil» en vez de Configuración, con los ajustes adentro
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
-    @Test fun celMiPerfil() { famDemo("p3"); guardar(abrir(dev.tvchile.app.phone.PhoneSettingsActivity::class.java, seg = 2), "cel-mi-perfil") }
+    @Test fun celMiPerfil() {
+        famDemo("p3")
+        kotlinx.coroutines.runBlocking { Api.home(20, ctx).flatMap { it.items }.distinctBy { it.id }.take(5).forEach { MyList.toggle(ctx, it) } }
+        try { guardar(abrir(dev.tvchile.app.phone.PhoneSettingsActivity::class.java, seg = 2), "cel-mi-perfil") }
+        finally { ctx.getSharedPreferences("mylist", Context.MODE_PRIVATE).edit().clear().commit() }
+    }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celMiPerfilSinFamilia() { guardar(abrir(dev.tvchile.app.phone.PhoneSettingsActivity::class.java, seg = 2), "cel-mi-perfil-sin-familia") }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
