@@ -133,12 +133,17 @@ class TvCardsAdapter(
     // falló. Antes se escribía en cada tarjeta y quedaba dibujado DEBAJO de cada póster en cada cuadro (trabajo de la
     // tarjeta gráfica al deslizar) y se armaba el texto de 4 líneas aunque el póster saliera de la memoria al instante.
     // Se ve igual: mientras carga, el nombre; con el póster, el póster.
-    private fun bindPoster(h: Poster, c: Card) {
+    private fun bindPoster(h: Poster, c: Card, retry: Int = 0) {
         val name = h.name
         var ready = false
         val l = object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
             override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean): Boolean {
                 if (h.itemView.getTag(R.id.poster) === c) showName(name, c)
+                // 15-12: si falló (corte breve de internet, servidor lento) se pide otra vez sola, hasta 3 veces (1,5 / 4 / 10 s),
+                // sin esperar a que se mueva el foco. Solo si la tarjeta sigue mostrando ese título
+                if (retry < 3) h.itemView.postDelayed({
+                    if (h.itemView.getTag(R.id.poster) === c && h.itemView.isAttachedToWindow) bindPoster(h, c, retry + 1)
+                }, longArrayOf(1500, 4000, 10_000)[retry])
                 return false
             }
             override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean): Boolean {
@@ -153,7 +158,11 @@ class TvCardsAdapter(
         }
         if (c.image.isNullOrBlank() && c.alt.isNullOrBlank()) { h.img.loadFade(null); showName(name, c); return }
         val hp = h.itemView.context.dp(tall) // 12-12: póster de TMDB del tamaño justo (posterFit: w342 en vez de w500)
-        h.img.loadFade(dev.tvchile.app.phone.posterFit(c.image, hp), dev.tvchile.app.phone.posterFit(c.alt, hp), l)
+        // Con el tamaño de la tarjeta: Glide la pide al instante (antes esperaba un redibujo para medirla)
+        val lp = h.itemView.layoutParams
+        val ih = h.img.height.takeIf { it > 0 } ?: lp?.height?.takeIf { it > 0 } ?: hp
+        val iw = h.img.width.takeIf { it > 0 } ?: lp?.width?.takeIf { it > 0 } ?: hp * 2 / 3
+        h.img.loadFade(dev.tvchile.app.phone.posterFit(c.image, hp), dev.tvchile.app.phone.posterFit(c.alt, hp), l, iw, ih)
         if (!ready) showName(name, c) else if (name.visibility != View.INVISIBLE) name.visibility = View.INVISIBLE
     }
     // «TOP 10» como Netflix: cuadrito rojo arriba a la derecha, «TOP» chico sobre «10». Se arma solo la 1.ª vez que una

@@ -1369,7 +1369,11 @@ class LiveActivityTest {
         val live = act.window.decorView.let { root ->
             val found = ArrayList<android.view.View>(); root.findViewsWithText(found, "En vivo", android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION); found.first()
         }
-        live.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(300))
+        // Como una persona: izquierda desde la guía (15-12: el foco solo entra al menú así)
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT))
+        act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_LEFT))
+        loop.idleFor(java.time.Duration.ofMillis(300))
+        if (!live.hasFocus()) { live.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(300)) }
         org.junit.Assert.assertTrue("el menú no tomó el foco", live.hasFocus())
         live.performClick(); loop.idleFor(java.time.Duration.ofMillis(500))
         val focused = act.window.decorView.findFocus()
@@ -1397,11 +1401,16 @@ class LiveActivityTest {
         for (i in 0 until 20) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20) }
         val list = act.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list)
         fun inGuide() = act.window.decorView.findFocus()?.let { list.findContainingItemView(it) } != null
-        org.junit.Assert.assertTrue("la guía no tiene el foco: " + act.window.decorView.findFocus(), inGuide())
+        org.junit.Assert.assertTrue("la guía no tiene el foco: " + act.window.decorView.findFocus()?.let { f -> "$f «${(f as? android.widget.TextView)?.text}» en ${(f.parent as? android.view.View)?.let { p -> act.resources.getResourceEntryName(p.id.takeIf { it > 0 } ?: android.R.id.content) }} guía=${act.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility} lista=${list.adapter?.itemCount}" }, inGuide())
         act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
         act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
         loop.idleFor(java.time.Duration.ofMillis(300))
         org.junit.Assert.assertTrue("abajo no siguió en la guía: " + act.window.decorView.findFocus(), inGuide())
+        // 15-12: si el foco cae solo en el menú (sin apretar izquierda), vuelve a la guía
+        val row = act.window.decorView.let { root -> val found = ArrayList<android.view.View>(); root.findViewsWithText(found, "Catálogo", android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION); found.first() }
+        row.requestFocus()
+        loop.idleFor(java.time.Duration.ofMillis(300))
+        org.junit.Assert.assertTrue("el foco se quedó en el menú: " + act.window.decorView.findFocus(), inGuide())
     }
 
     @Test fun menuYTopesDeLaGuia() {

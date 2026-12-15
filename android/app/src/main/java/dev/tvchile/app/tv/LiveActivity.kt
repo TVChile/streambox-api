@@ -207,6 +207,15 @@ class LiveActivity : FragmentActivity() {
         // 04-12: si Android rearmó En vivo y se llega desde el menú de otra sección, se abre directo con la guía (antes salía
         // el canal a pantalla completa y la guía no volvía)
         if (fromMenu) showGuide(true)
+        // 15-12 (el usuario: «en el Catálogo apreté GUÍA, me lleva a la guía pero al navegar recorro la navbar en lugar de
+        // la guía»): con la guía abierta, el foco solo entra al menú lateral si se apretó izquierda (o Menú). Si cae ahí
+        // solo (la lista se rearmó al llegar la de internet, la pantalla recién abierta, etc.), vuelve al canal marcado
+        list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
+            if (new == null || guide.visibility != View.VISIBLE || !isInside(new, sidebar) || (old != null && isInside(old, sidebar))) return@addOnGlobalFocusChangeListener
+            val asked = SystemClock.uptimeMillis() - lastKeyAt < 1500 && (lastKey == KeyEvent.KEYCODE_DPAD_LEFT || lastKey == KeyEvent.KEYCODE_MENU)
+            if (asked || list.isInTouchMode) return@addOnGlobalFocusChangeListener
+            list.post { if (guide.visibility == View.VISIBLE) { focusSelected(0); TvSidebar.collapseNow(this, sidebar) } }
+        }
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
             if (new == null || !isInside(new, list) || (old != null && isInside(old, list))) return@addOnGlobalFocusChangeListener
@@ -280,6 +289,7 @@ class LiveActivity : FragmentActivity() {
             // al elegir el canal ya está listo. Se reusa 1 h, así que abrir la app seguido no recarga la página
             // 1.9.177: cuando el canal que suena ya se ve (afterStart), no mientras arranca: si el camino rápido de Mega falla
             // se abre una ventana web escondida, que en una TV lenta pesa varios segundos
+            afterStart("banner") { ui.postDelayed({ if (!isDestroyed) TvBanner.prewarm(this@LiveActivity) }, 5000) } // 15-12: el banner del Catálogo, listo antes de entrar
             afterStart("mega") { all.firstOrNull { Mega.isMega(it.url) }?.let { Mega.prefetch(this@LiveActivity, Mega.idOf(it.url)) } }
             // page: con m3u8 guardado en el servidor, se recuerda en el equipo; solo se saca por adelantado si no hay ninguno
             all.filter { LiveResolve.isPage(it.url) }.forEach { ch ->
@@ -1904,6 +1914,7 @@ class LiveActivity : FragmentActivity() {
                 a.notifyDataSetChanged()
                 playing?.let { paintHero(it, selected) }
                 focusSelected(0)
+                guideFocusWait(0) // 15-12: y se confirma que quedó en la lista (llegando desde el menú o con GUÍA caía en otra cosa)
             } ?: guideFocusWait(0) // 14-12: la lista aún no está (GUÍA desde otra sección): el foco quedaba en «Todos» o en el menú
         } else video.requestFocus()
     }
@@ -2413,6 +2424,7 @@ class LiveActivity : FragmentActivity() {
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (e.action == KeyEvent.ACTION_DOWN) { lastKey = e.keyCode; lastKeyAt = SystemClock.uptimeMillis() }
         // Tope al final de las filas y del menú: solo con la guía abierta (11-12, el usuario: «en la barra de abajo con Guía
         // de TV y canales recientes puedo mantener la derecha, pero al mantener la izquierda para volver no deja»). Con la
         // guía cerrada todas las flechas las maneja esta pantalla (recientes, zapping, pausar y retroceder): el tope, que
@@ -2463,6 +2475,12 @@ class LiveActivity : FragmentActivity() {
                 else backToExit()
             }
             return true
+        }
+        // 15-12 (el usuario: «voy por la navbar del Catálogo a En vivo, la navbar se cierra y arriba/abajo me mueven por la
+        // navbar y no por la guía»): con el menú CERRADO, arriba/abajo nunca lo recorren: el foco va al canal marcado
+        if (guide.visibility == View.VISIBLE && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN)) {
+            val f = window.decorView.findFocus()
+            if (f != null && isInside(f, sidebar) && sidebar.width <= dp(80)) { if (e.action == KeyEvent.ACTION_DOWN) focusSelected(0); return true }
         }
         if (guide.visibility == View.VISIBLE && wrapList(e)) return true
         // Números con la guía abierta: enfocan ese canal en la guía (1.9.154)
@@ -2563,6 +2581,8 @@ class LiveActivity : FragmentActivity() {
         if (::sidebar.isInitialized) TvSidebar.arriveFromMenu(this, sidebar, intent)
     }
     private var stoppedAt = 0L
+    private var lastKey = 0
+    private var lastKeyAt = 0L
     override fun onStop() {
         rebufAt = 0L; rebufEv = null // un pegón no se mide con la app atrás
         // 04-12 (el usuario: «estoy en Catálogo, retrocedo, vuelvo a la guía y se ve como se cierra la navbar y ahí

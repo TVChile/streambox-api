@@ -74,7 +74,7 @@ object NetFade : com.bumptech.glide.request.transition.TransitionFactory<android
         else com.bumptech.glide.request.transition.NoTransition.getFactory<android.graphics.drawable.Drawable>().build(dataSource, isFirstResource)
 }
 
-fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable>? = null) {
+fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable>? = null, w: Int = 0, h: Int = 0) {
     // 29-11 (pedido del usuario): sin imagen propia (p. ej. un capítulo sin foto) se usa directo la de respaldo
     val url = url0?.takeIf { it.isNotBlank() } ?: alt0?.takeIf { it.isNotBlank() }
     val alt = alt0?.takeIf { it.isNotBlank() && it != url }
@@ -82,9 +82,13 @@ fun ImageView.loadFade(url0: String?, alt0: String? = null, listener: com.bumpte
     // el chico ya recortado en vez de volver a decodificar y recortar el original en cada tarjeta
     // 08-12: el fundido solo cuando la imagen llega por internet; desde el disco del equipo sale de una (antes también se
     // fundía, y los pósters ya guardados parecían cargar lento)
+    // 15-12 (el usuario: «hay carátulas que no cargan siendo que las estoy viendo, hasta que me mueva»): con el tamaño
+    // conocido (w, h) Glide la pide al instante; sin él esperaba a que la pantalla se volviera a dibujar para medirla
+    val sized = w > 0 && h > 0
     if (url != null) Glide.with(context).load(url).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().transition(DrawableTransitionOptions.with(NetFade))
+        .let { r -> if (sized) r.override(w, h) else r }
         .let { r -> if (listener != null) r.listener(listener) else r }
-        .let { r -> if (alt != null) r.error(Glide.with(context).load(alt).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop()) else r }.into(this)
+        .let { r -> if (alt != null) r.error(Glide.with(context).load(alt).diskCacheStrategy(DiskCacheStrategy.ALL).centerCrop().let { e -> if (sized) e.override(w, h) else e }) else r }.into(this)
     else { Glide.with(context).clear(this); setImageDrawable(null) }
 }
 
@@ -123,7 +127,8 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
         else if (holder is Poster) {
             holder.name.text = c.title
             val hp = holder.itemView.layoutParams.height.takeIf { it > 0 } ?: holder.itemView.context.dp(180)
-            holder.img.loadFade(posterFit(c.image, hp), posterFit(c.alt, hp))
+            val wp = holder.itemView.layoutParams.width.takeIf { it > 0 } ?: hp * 2 / 3
+            holder.img.loadFade(posterFit(c.image, hp), posterFit(c.alt, hp), null, wp, hp) // 15-12: al instante, sin esperar a medir
         }
         // Por posición al momento del toque (con «Reordenar» las tarjetas cambian de lugar sin volver a armarse)
         holder.itemView.setOnClickListener { if (moving == null) cards.getOrNull(holder.bindingAdapterPosition)?.let(onClick) }

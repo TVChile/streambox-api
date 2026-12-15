@@ -2965,16 +2965,16 @@ class PlayerActivity : ComponentActivity() {
             val w = width.toFloat(); val h = height.toFloat()
             path.reset()
             if (right) {
-                path.moveTo(w, 0f); path.lineTo(w * 0.70f, 0f); path.quadTo(w * 0.52f, h / 2, w * 0.70f, h); path.lineTo(w, h)
+                path.moveTo(w, 0f); path.lineTo(w * 0.84f, 0f); path.quadTo(w * 0.72f, h / 2, w * 0.84f, h); path.lineTo(w, h)
             } else {
-                path.moveTo(0f, 0f); path.lineTo(w * 0.30f, 0f); path.quadTo(w * 0.48f, h / 2, w * 0.30f, h); path.lineTo(0f, h)
+                path.moveTo(0f, 0f); path.lineTo(w * 0.16f, 0f); path.quadTo(w * 0.28f, h / 2, w * 0.16f, h); path.lineTo(0f, h)
             }
             path.close()
             cv.save(); cv.clipPath(path)
             cv.drawPaint(fill)
             if (ripple in 0f..1f && rippleY >= 0) {
                 wave.color = android.graphics.Color.argb((60 * (1 - ripple)).toInt(), 255, 255, 255)
-                cv.drawCircle(if (right) w * 0.85f else w * 0.15f, rippleY, w * 0.45f * ripple, wave)
+                cv.drawCircle(if (right) w * 0.9f else w * 0.1f, rippleY, w * 0.3f * ripple, wave)
             }
             cv.restore()
         }
@@ -2993,9 +2993,9 @@ class PlayerActivity : ComponentActivity() {
             b.visibility = View.GONE
             b.addView(SideLayer(this).apply { tag = "layer" }, FrameLayout.LayoutParams(-1, -1))
             val col = LinearLayout(this).apply { tag = "col"; orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-            col.addView(ImageView(this).apply { tag = "icon"; imageTintList = android.content.res.ColorStateList.valueOf(-1) }, LinearLayout.LayoutParams(dp(44), dp(44)))
+            col.addView(ImageView(this).apply { tag = "icon"; imageTintList = android.content.res.ColorStateList.valueOf(-1) }, LinearLayout.LayoutParams(dp(36), dp(36)))
             col.addView(TextView(this).apply {
-                tag = "amount"; setTextColor(-1); textSize = 15f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+                tag = "amount"; setTextColor(-1); textSize = 13f; setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setShadowLayer(6f, 0f, 0f, 0xAA000000.toInt()); setPadding(0, dp(6), 0, 0)
             }, LinearLayout.LayoutParams(-2, -2))
             b.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
@@ -3011,7 +3011,7 @@ class PlayerActivity : ComponentActivity() {
         layer.right = forward
         layer.rippleY = if (tapY >= 0) tapY else h / 2f
         val col = box.findViewWithTag<View>("col")
-        fun place() { col.translationX = (if (forward) w * 0.85f else w * 0.15f) - col.width / 2f }
+        fun place() { col.translationX = (if (forward) w * 0.9f else w * 0.1f) - col.width / 2f }
         place(); col.post { place() }
         val icon = box.findViewWithTag<ImageView>("icon")
         icon.setImageResource(if (forward) R.drawable.ic_forward10 else R.drawable.ic_replay10)
@@ -3357,6 +3357,7 @@ class PlayerActivity : ComponentActivity() {
     private fun openEpisodes() {
         val all = panelEps()
         if (all.size < 2) return
+        if (!tvUi) return openEpisodesPhone(all)
         ui.removeCallbacks(hideControls)
         skipIntro?.suspended = true
         val panelV = findViewById<View>(R.id.epsPanel)
@@ -3473,6 +3474,110 @@ class PlayerActivity : ComponentActivity() {
         val sv = list.parent as? android.widget.ScrollView
         if (focusCurrent) (current ?: list.getChildAt(0))?.let { v -> v.requestFocus(); v.post { sv?.scrollTo(0, (v.top - dp(8)).coerceAtLeast(0)) } }
         else sv?.scrollTo(0, 0)
+    }
+
+    // ---------- Episodios en el celular como Netflix (15-12, pedido del usuario: «que sea como Netflix») ----------
+    // Toda la pantalla oscura sobre el video: arriba «Temporada 1 ▾» (toca para elegir otra) y la X; los capítulos en
+    // tarjetas que se deslizan a los lados: imagen arriba (el que suena con su barra de avance y borde blanco), «1. Nombre»
+    // y el resumen debajo. Tocar una tarjeta pone ese capítulo. 0 peticiones (mismas imágenes de la ficha)
+    private fun openEpisodesPhone(all: List<Ep>) {
+        ui.removeCallbacks(hideControls)
+        skipIntro?.suspended = true
+        val panelV = findViewById<FrameLayout>(R.id.epsPanel)
+        findViewById<View>(R.id.epsSheet).visibility = View.GONE
+        panelV.findViewWithTag<View>("epsPhone")?.let { panelV.removeView(it) }
+        fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+        epsSeason = req.optInt("season")
+        val box = LinearLayout(this).apply {
+            tag = "epsPhone"; orientation = LinearLayout.VERTICAL; isClickable = true
+            setBackgroundColor(0xF0000000.toInt()); setPadding(dp(28), dp(18), dp(28), dp(16))
+        }
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val seasons = all.map { it.season }.distinct()
+        fun seasonName(x: Int) = if (x == 0) "Especiales" else "Temporada $x"
+        val pick = TextView(this).apply {
+            setTextColor(-1); textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), dp(8), dp(6))
+        }
+        top.addView(pick, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(ImageButton(this).apply {
+            setImageResource(R.drawable.ic_close); background = null; scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(10), dp(10), dp(10), dp(10)); contentDescription = "Cerrar"
+            setOnClickListener { closeEpisodes() }
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        box.addView(top, LinearLayout.LayoutParams(-1, -2))
+        val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val scroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) }
+        box.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(14) })
+        fun fill(season: Int, toCurrent: Boolean) {
+            epsSeason = season
+            pick.text = seasonName(season) + if (seasons.size > 1) "  ▾" else ""
+            strip.removeAllViews()
+            val curS = req.optInt("season"); val curE = req.optInt("episode")
+            val cardW = dp(208); val imgH = cardW * 9 / 16
+            var current: View? = null
+            for (ep in all.filter { it.season == season }) {
+                val isCur = ep.season == curS && ep.episode == curE
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL; isClickable = true
+                    background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null,
+                        android.graphics.drawable.ColorDrawable(-1))
+                    setOnClickListener {
+                        closeEpisodes()
+                        if (!isCur) { autoEpisodes = 0; if (allEps.isNotEmpty()) episodes = allEps; playEpisode(ep) }
+                    }
+                }
+                val frame = FrameLayout(this).apply {
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(6).toFloat(); setColor(0xFF22262C.toInt()); if (isCur) setStroke(dp(2), -1)
+                    }
+                    outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(v: View, o: android.graphics.Outline) { o.setRoundRect(0, 0, v.width, v.height, dp(6).toFloat()) }
+                    }; clipToOutline = true; setPadding(if (isCur) dp(2) else 0, if (isCur) dp(2) else 0, if (isCur) dp(2) else 0, if (isCur) dp(2) else 0)
+                }
+                val img = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
+                frame.addView(img, FrameLayout.LayoutParams(-1, -1))
+                val thumb = thumbOf(ep)
+                if (thumb.isNotEmpty()) com.bumptech.glide.Glide.with(this).load(thumb)
+                    .diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).override(thumbW(), thumbH()).into(img)
+                if (isCur) {
+                    // Barra de avance del que suena (como Netflix)
+                    val p = player
+                    val f = if (p != null && p.duration > 0) (p.currentPosition.toFloat() / p.duration).coerceIn(0f, 1f) else 0f
+                    val track = FrameLayout(this).apply { setBackgroundColor(0x66FFFFFF) }
+                    track.addView(View(this).apply { setBackgroundColor(0xFF1E88E5.toInt()) }, FrameLayout.LayoutParams((cardW * f).toInt().coerceAtLeast(dp(4)), -1))
+                    frame.addView(track, FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM))
+                } else {
+                    frame.addView(ImageView(this).apply {
+                        setImageResource(R.drawable.ic_play); background = android.graphics.drawable.GradientDrawable().apply {
+                            shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0x99000000.toInt()); setStroke(dp(1), 0xCCFFFFFF.toInt())
+                        }; setPadding(dp(8), dp(8), dp(8), dp(8))
+                    }, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER))
+                }
+                card.addView(frame, LinearLayout.LayoutParams(cardW, imgH))
+                card.addView(TextView(this).apply {
+                    text = "${ep.episode}. " + ep.title.ifBlank { "Episodio ${ep.episode}" }
+                    setTextColor(-1); textSize = 14f; setTypeface(typeface, android.graphics.Typeface.BOLD); maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(8), 0, 0)
+                }, LinearLayout.LayoutParams(cardW, -2))
+                if (ep.overview.isNotBlank()) card.addView(TextView(this).apply {
+                    text = ep.overview; setTextColor(0xFFC2C6D0.toInt()); textSize = 13f; maxLines = 4
+                    setLineSpacing(0f, 1.1f); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(4), 0, 0)
+                }, LinearLayout.LayoutParams(cardW, -2))
+                strip.addView(card, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(14) })
+                if (isCur) current = card
+            }
+            scroll.post { scroll.scrollTo(if (toCurrent) ((current?.left ?: 0) - dp(28)).coerceAtLeast(0) else 0, 0) }
+        }
+        if (seasons.size > 1) pick.setOnClickListener {
+            NvDialog.build(this, "Temporada").options(seasons.map { seasonName(it) }, seasons.indexOf(epsSeason)) { i ->
+                if (seasons[i] != epsSeason) fill(seasons[i], false)
+            }.button("Cerrar") {}.show()
+        }
+        fill(epsSeason, true)
+        panelV.addView(box, FrameLayout.LayoutParams(-1, -1))
+        setControls(false)
+        panelV.visibility = View.VISIBLE
     }
 
     private fun closeEpisodes() {

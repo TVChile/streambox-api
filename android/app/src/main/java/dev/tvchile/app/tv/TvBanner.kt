@@ -495,6 +495,34 @@ class TvBanner(
     fun release() { ui.removeCallbacksAndMessages(null); list.stopScroll() }
 
     companion object {
+        // 15-12 (el usuario: «tarda mucho en aparecer las imágenes del banner en el Catálogo, optimízalo al máximo»): la
+        // 1.ª vez de cada día el banner tenía que traer las fichas de los destacados, elegir el fondo y bajar la imagen
+        // grande (~300 KB) recién al entrar al Catálogo. Ahora, con la app abierta en otra sección (En vivo, ya con el canal
+        // a la vista), se dejan bajados de fondo los 3 primeros: ficha, fondo elegido y logo, solo al disco (0 memoria).
+        // Al entrar al Catálogo salen del equipo al instante. Una vez por apertura de la app; ~1 MB la 1.ª vez del día,
+        // después nada (ya están guardados)
+        @Volatile private var prewarmed = false
+        fun prewarm(ctx: android.content.Context) {
+            if (prewarmed) return
+            prewarmed = true
+            val app = ctx.applicationContext
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                val rows = runCatching { Api.homeCached(app) }.getOrNull() ?: return@launch
+                val firsts = rows.firstOrNull { Api.isBillboard(it) }?.items?.filter { it.id.isNotEmpty() }?.distinctBy { it.id }?.take(3) ?: return@launch
+                Api.prefetchDetails(firsts.map { it.type to it.id })
+                for (it in firsts) {
+                    val d = runCatching { Api.details(it.type, it.id) }.getOrNull() ?: continue
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        val known = BackPick.known(app, d)
+                        if (known != null) runCatching {
+                            Glide.with(app).downloadOnly().load(CatalogUi.sized(known)).priority(Priority.LOW).submit()
+                        } else BackPick.pick(app, d, low = true)
+                        (d.logo ?: CatalogUi.logoOf(it.id))?.let { u -> runCatching { Glide.with(app).downloadOnly().load(u).priority(Priority.LOW).submit() } }
+                    }
+                }
+            }
+        }
+
         const val RADIUS = 16
         // 14-12 (pedido del usuario con foto de Disney+: «el banner debe ser ancho completo»): la tarjeta llega hasta 28 dp del
         // borde derecho y la siguiente queda justo fuera de la pantalla (antes dejaba 186 dp para que se asomara)
