@@ -1,7 +1,7 @@
 # Traspaso (19-10-2026)
 
 
-## ÚLTIMO (15-12): celular «como Netflix» TERMINADO — APK 1.9.459 (versionCode 499)
+## ÚLTIMO (15-12): celular «como Netflix» — APK 1.9.460 (versionCode 500): carátula sin texto (keyArt) en portada y ficha, selector de temporada, Familia/PIN como Netflix (ver CLAUDE.md 1.9.460). Antes: APK 1.9.459 (versionCode 499)
 
 El usuario pidió transformar la app del celular para que parezca Netflix y eligió maquetas (`docs/maquetas-celular/LEEME.md`).
 Hecho y publicado en la **APK 1.9.459**: Inicio, Ficha, «Continuar viendo», Búsqueda y Mi perfil (detalle en CLAUDE.md, entrada

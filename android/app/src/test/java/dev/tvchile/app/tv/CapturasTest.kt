@@ -1368,14 +1368,6 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celInicioBarraPerfil() { famDemo("p3"); guardar(abrir(dev.tvchile.app.MainActivity::class.java, seg = 3), "cel-inicio-barra-perfil") }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
-    @Test fun celPinDemos() {
-        for (l in listOf("A", "B", "C")) {
-            dev.tvchile.app.family.FamilyActivity.pinLook = l
-            famDemo(); Family.resetForTests(); guardar(abrir(famCel, fam("pin"), seg = 2), "cel-pin-$l")
-        }
-        dev.tvchile.app.family.FamilyActivity.pinLook = "A"
-    }
-    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celPin() { famDemo(); Family.resetForTests(); guardar(abrir(famCel, fam("pin"), seg = 2), "cel-pin") }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celFamilia() { famDemo(); guardar(abrir(famCel, fam("family"), seg = 2), "cel-familia") }

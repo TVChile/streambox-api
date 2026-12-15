@@ -432,33 +432,18 @@ open class FamilyActivity : FragmentActivity() {
      */
     private fun showPinPhone(p: Family.Profile, verify: ((String) -> Unit)?) {
         val screen = { showPinPhone(p, verify) }
-        val look = pinLook
+        // 15-12: de 3 demos el usuario eligió la «A»: la foto del perfil arriba, los dos textos y casillas grandes con
+        // borde fino y sin relleno (la que toca, en blanco)
         val box = FrameLayout(this).apply { tag = WITH_BAR }
         val col = column(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-        col.setPadding(d(28), d(if (look == "B") 96 else 64), d(28), d(24))
-        val ask = if (verify != null) "Ingresa el PIN actual de ${p.name}." else "Ingresa tu PIN para acceder a este perfil."
-        when (look) {
-            // A: la foto del perfil arriba, los dos textos y casillas grandes con borde fino, sin relleno
-            "A" -> {
-                col.addView(avatar(p.name, p.avatar, d(72)))
-                col.addView(text("El bloqueo de perfil está activado.", 15f, TERTIARY).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(24) })
-                col.addView(text(ask, 22f, bold = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(8) })
-            }
-            // B: sin foto, el pedido en grande y el aviso debajo, como en la TV de Netflix
-            "B" -> {
-                col.addView(text("El bloqueo de perfil está activado.", 15f, TERTIARY).apply { gravity = Gravity.CENTER })
-                col.addView(text(ask, 26f, bold = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(10) })
-            }
-            // C: la foto y el nombre del perfil arriba, un solo texto y los números como puntos
-            else -> {
-                col.addView(avatar(p.name, p.avatar, d(96)))
-                col.addView(text(p.name, 18f, bold = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(12) })
-                col.addView(text(if (verify != null) "Ingresa el PIN actual" else "Ingresa tu PIN", 16f, TERTIARY).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(28) })
-            }
-        }
+        col.setPadding(d(28), d(64), d(28), d(24))
+        col.addView(avatar(p.name, p.avatar, d(72)))
+        col.addView(text("El bloqueo de perfil está activado.", 15f, TERTIARY).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(24) })
+        col.addView(text(if (verify != null) "Ingresa el PIN actual de ${p.name}." else "Ingresa tu PIN para acceder a este perfil.", 22f, bold = true).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(8) })
         val entry = StringBuilder()
-        val boxes = pinBoxes(look)
-        col.addView(boxes.first, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(if (look == "C") 20 else 34) })
+        val boxes = pinBoxes()
+        col.addView(boxes.first, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(34) })
         // El teclado del celular escribe en un campo invisible; tocar las casillas lo vuelve a abrir
         val field = android.widget.EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -492,8 +477,8 @@ open class FamilyActivity : FragmentActivity() {
             }
         })
         col.addView(TextView(this).apply {
-            text = "¿Olvidaste tu PIN?"; textSize = 15f; setTextColor(if (look == "C") SECONDARY else WHITE); setPadding(d(16), d(12), d(16), d(12)); isClickable = true
-            if (look != "C") paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            text = "¿Olvidaste tu PIN?"; textSize = 15f; setTextColor(WHITE); setPadding(d(16), d(12), d(16), d(12)); isClickable = true
+            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
             setOnClickListener { NvDialog.build(this@FamilyActivity, "¿Olvidaste tu PIN?").message("Pídele al administrador de la app que le quite el PIN a «${p.name}» desde su panel.").button("Entendido").show() }
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(28) })
         box.addView(ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2)) }, FrameLayout.LayoutParams(-1, -1))
@@ -502,7 +487,7 @@ open class FamilyActivity : FragmentActivity() {
             setImageResource(dev.tvchile.app.R.drawable.ic_close); setPadding(d(10), d(10), d(10), d(10)); contentDescription = "Cerrar"
             background = getDrawable(dev.tvchile.app.R.drawable.nv_press); isClickable = true
             @Suppress("DEPRECATION") setOnClickListener { if (back.isEmpty() && gate && verify == null) go { showWho(false) } else onBackPressed() }
-        }, FrameLayout.LayoutParams(d(48), d(48), Gravity.TOP or (if (look == "B") Gravity.START else Gravity.END)).apply { topMargin = d(6); rightMargin = d(8); leftMargin = d(8) })
+        }, FrameLayout.LayoutParams(d(48), d(48), Gravity.TOP or Gravity.END).apply { topMargin = d(6); rightMargin = d(8) })
         // Los números de un teclado físico también sirven
         val input: (Int) -> Boolean = { dgt ->
             val now = entry.toString()
@@ -513,23 +498,19 @@ open class FamilyActivity : FragmentActivity() {
         field.post { keyboard() }
     }
 
-    /** Casillas del PIN del celular según la demo: A casillas con borde fino, B casillas más grandes casi rectas, C puntos. */
-    private fun pinBoxes(look: String): Pair<LinearLayout, (CharSequence) -> Unit> {
+    /** Casillas del PIN del celular: borde fino sin relleno; la que toca, en blanco y más gruesa. */
+    private fun pinBoxes(): Pair<LinearLayout, (CharSequence) -> Unit> {
         val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        val size = when (look) { "B" -> 66; "C" -> 18; else -> 58 }
         val cells = (0 until 4).map { i ->
-            text("", if (look == "C") 1f else 26f, WHITE).apply { gravity = Gravity.CENTER }.also {
-                line.addView(it, LinearLayout.LayoutParams(d(size), d(size)).apply { if (i > 0) leftMargin = d(if (look == "C") 22 else if (look == "B") 10 else 14) })
+            text("", 26f, WHITE).apply { gravity = Gravity.CENTER }.also {
+                line.addView(it, LinearLayout.LayoutParams(d(58), d(58)).apply { if (i > 0) leftMargin = d(14) })
             }
         }
         val paint: (CharSequence) -> Unit = { s ->
             cells.forEachIndexed { i, c ->
-                val cur = i == s.length; val filled = i < s.length
-                when (look) {
-                    "C" -> c.background = shape(if (filled) WHITE else 0, 999, if (filled) WHITE else TERTIARY, 2)
-                    "B" -> { c.text = if (filled) "●" else ""; c.background = shape(0xFF1A1A1C.toInt(), 3, if (cur) WHITE else 0xFF3A3A3E.toInt(), if (cur) 2 else 1) }
-                    else -> { c.text = if (filled) "●" else ""; c.background = shape(0, 4, if (cur) WHITE else 0xFF8A8A90.toInt(), if (cur) 2 else 1) }
-                }
+                val cur = i == s.length
+                c.text = if (i < s.length) "●" else ""
+                c.background = shape(0, 4, if (cur) WHITE else 0xFF8A8A90.toInt(), if (cur) 2 else 1)
             }
         }
         paint("")
@@ -998,8 +979,6 @@ open class FamilyActivity : FragmentActivity() {
     }
 
     companion object {
-        // Demo del PIN del celular (15-12): A, B o C, para comparar en las capturas
-        @JvmStatic var pinLook = "A"
         const val EXTRA_MODE = "mode"
         const val EXTRA_QR = "qr"
         const val EXTRA_GATE = "gate"
