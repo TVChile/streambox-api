@@ -274,14 +274,16 @@ class CapturasTest {
     private fun capa(a: Activity, fwd: Boolean, n: Int) {
         val k = dev.tvchile.app.PlayerActivity::class.java
         k.getDeclaredMethod("setControls", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, false)
-        val m = k.getDeclaredMethod("sideLayer", Boolean::class.javaPrimitiveType, Long::class.javaPrimitiveType, Float::class.javaPrimitiveType).apply { isAccessible = true }
-        repeat(n) { m.invoke(a, fwd, if (fwd) 10_000L else -10_000L, 500f) }
+        val m = k.getDeclaredMethod("sideLayer", Boolean::class.javaPrimitiveType, Long::class.javaPrimitiveType, Float::class.javaPrimitiveType, java.lang.Long::class.java).apply { isAccessible = true }
+        repeat(n) { m.invoke(a, fwd, if (fwd) 10_000L else -10_000L, 500f, null) }
         // Para la foto: que no se esconda sola y la onda quede a mitad
         fun f(n: String) = k.getDeclaredField(n).apply { isAccessible = true }.get(a)
         (f("ui") as android.os.Handler).removeCallbacks(f("sideHide") as Runnable)
     }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
     @Test fun celReproductorAdelantar() = capturaControles("cel-reproductor-adelantar", false) { capa(it, true, 2) }
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvReproductorAdelantar() = capturaControles("tv-reproductor-adelantar", true) { capa(it, true, 3) }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-land-xxhdpi")
     @Test fun celReproductorAtrasar() = capturaControles("cel-reproductor-atrasar", false) { capa(it, false, 1) }
 

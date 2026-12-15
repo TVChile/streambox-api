@@ -58,6 +58,9 @@ var Vod = (function () {
         '<img id="vArt" alt="">' +
         '<div id="vLoad"><div id="vLogoBox"><img id="vLogoBack" alt=""><img id="vLogoFill" alt=""></div><div id="vSpinner"></div></div>' +
         '<div id="vSeekHint" class="hidden"></div>' +
+        // 15-12 (como Netflix, igual que PlayerActivity.sideLayer): al adelantar/atrasar se aclara una franja del costado
+        '<div id="vSide" class="hidden"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><path id="vSidePath" fill="rgba(255,255,255,.28)"/></svg>' +
+        '<div id="vSideCol"><div id="vSideIco"></div><div id="vSideTxt"></div></div></div>' +
         '<div id="vPause" class="hidden"></div>' +
         '<div id="vCtl" class="hidden">' +
           '<div class="vScrim"></div>' +
@@ -680,10 +683,26 @@ var Vod = (function () {
     if (!loaded || !video.duration) return;
     var base = tapTarget != null ? tapTarget : video.currentTime;
     tapTarget = Math.max(0, Math.min(video.duration - 1, base + delta));
-    hint((delta > 0 ? '+' : '−') + Math.abs(Math.round((tapTarget - video.currentTime))) + ' s');
+    side(delta > 0, Math.abs(delta));
     updateProgress();
     clearTimeout(tapTimer); tapTimer = setTimeout(function () { var t = tapTarget; tapTarget = null; if (t != null) video.currentTime = t; updateProgress(); }, TAP_JOIN);
     if (zone !== 'hidden') scheduleHide();
+  }
+  // Capa al costado (15-12, como Netflix y la app de Android): la franja del lado del salto, la flecha que gira y cuánto
+  // se salta (los toques seguidos se suman). Se va a los 0,8 s
+  var sideSum = 0, sideFwd = true, sideTimer = null;
+  function side(fwd, step) {
+    var b = $('vSide'), shown = !b.classList.contains('hidden') && fwd === sideFwd;
+    sideSum = (shown ? sideSum : 0) + step; sideFwd = fwd;
+    $('vSidePath').setAttribute('d', fwd ? 'M100 0 L84 0 Q72 50 84 100 L100 100 Z' : 'M0 0 L16 0 Q28 50 16 100 L0 100 Z');
+    var col = $('vSideCol'); col.className = fwd ? 'r' : 'l';
+    $('vSideIco').innerHTML = svg(fwd ? 'fwd' : 'rew');
+    var secs = Math.round(sideSum);
+    $('vSideTxt').textContent = secs < 60 ? secs + ' segundos' : (secs % 60 ? Math.floor(secs / 60) + ' min ' + (secs % 60) + ' s' : (secs / 60) + ' min');
+    var ico = $('vSideIco'); ico.className = ''; void ico.offsetWidth; ico.className = fwd ? 'spinR' : 'spinL';
+    $('vSeekHint').classList.add('hidden');
+    b.classList.remove('hidden');
+    clearTimeout(sideTimer); sideTimer = setTimeout(function () { b.classList.add('hidden'); sideSum = 0; }, 800);
   }
   function hint(t) {
     var h = $('vSeekHint'); h.textContent = t; h.classList.remove('hidden');
@@ -932,7 +951,10 @@ var Vod = (function () {
     clearTimeout(hideTimer);
     var p = $('vPanel'); p.className = 'vEps';
     var seasons = (d.seasons || []).map(function (s) { return s.number; });
-    p.innerHTML = '<div class="veSheet"><div class="veTitle">Episodios</div>' + (seasons.length > 1 ? '<div class="veChips" id="veChips"></div>' : '') + '<div class="veList"><div id="veList"></div></div></div>';
+    // 15-12 (como Netflix, igual que la app de Android): toda la pantalla oscura, arriba las temporadas y los capítulos en
+    // tarjetas que se recorren con izquierda/derecha (imagen, «1. Nombre» y el resumen; el que suena con borde y su avance)
+    p.innerHTML = '<div class="veFull">' + (seasons.length > 1 ? '<div class="veChips" id="veChips"></div>' : '<div class="veOne" id="veOne"></div>') +
+      '<div class="veStrip"><div id="veList"></div></div></div>';
     panel = { kind: 'eps', season: req.season, chips: [], list: [], c: 1, i: 0 };
     if (seasons.length > 1) seasons.forEach(function (n) {
       var el = document.createElement('div'); el.className = 'veChip'; el.textContent = n === 0 ? 'Especiales' : 'Temporada ' + n;
@@ -942,15 +964,18 @@ var Vod = (function () {
     showPanel();
   }
   function fillEps(focusCur) {
-    var box = $('veList'); box.innerHTML = ''; panel.list = [];
+    var box = $('veList'); box.innerHTML = ''; panel.list = []; box.style.transform = '';
+    if ($('veOne')) $('veOne').textContent = panel.season === 0 ? 'Especiales' : 'Temporada ' + panel.season;
     var fb = Cat.sized(d.backdrop);
     (d.seasons || []).filter(function (s) { return s.number === panel.season; }).forEach(function (s) {
       s.episodes.forEach(function (e) {
         var isCur = e.season === req.season && e.episode === req.episode;
-        var el = document.createElement('div'); el.className = 'veRow' + (isCur ? ' cur' : '');
+        var el = document.createElement('div'); el.className = 'veCard' + (isCur ? ' cur' : '');
         var th = (e.thumbnail || fb || '');
-        el.innerHTML = '<div class="veImg"><img alt="" src="' + esc(th) + '"></div><div class="veTexts"><div class="veName">' + esc(e.episode + '. ' + (e.title || 'Episodio ' + e.episode)) + '</div>' +
-          ((isCur ? 'Viendo ahora' : e.overview) ? '<div class="veSub">' + esc(isCur ? 'Viendo ahora' : e.overview) + '</div>' : '') + '</div>';
+        var prog = isCur && video.duration ? Math.max(2, Math.min(100, video.currentTime / video.duration * 100)) : 0;
+        el.innerHTML = '<div class="veImg">' + (th ? '<img alt="" src="' + esc(th) + '">' : '') + (isCur ? '<div class="veBar"><div style="width:' + prog + '%"></div></div>' : '<div class="vePlay">' + svg('play') + '</div>') + '</div>' +
+          '<div class="veName">' + esc(e.episode + '. ' + (e.title || 'Episodio ' + e.episode)) + '</div>' +
+          (e.overview ? '<div class="veSub">' + esc(e.overview) + '</div>' : '');
         box.appendChild(el);
         panel.list.push({ e: e, el: el, fn: function () { hidePanel(); if (!isCur) { autoEpisodes = 0; playEpisode(e, true); } else setControls(true); } });
       });
@@ -970,9 +995,12 @@ var Vod = (function () {
     if (!panel) return;
     panel.cols.forEach(function (col, ci) { col.forEach(function (r, ri) { r.el && r.el.classList.toggle('focus', ci === panel.c && ri === panel.i); }); });
     var f = panel.cols[panel.c] && panel.cols[panel.c][panel.i];
-    if (f && f.el && f.el.scrollIntoView && panel.kind === 'eps') {
-      var list = f.el.parentNode, box = list.parentNode;
-      if (box && box.className === 'veList') { var top = f.el.offsetTop - 8; if (top < box.scrollTop) box.scrollTop = top; else if (f.el.offsetTop + f.el.offsetHeight > box.scrollTop + box.clientHeight) box.scrollTop = f.el.offsetTop + f.el.offsetHeight - box.clientHeight + 8; }
+    // La tira de capítulos se corre para que la tarjeta enfocada quede a la vista (como Netflix: las anteriores salen por la izquierda)
+    if (panel.kind === 'eps' && panel.c === 1 && f && f.el) {
+      var strip = $('veList'), view = strip.parentNode.clientWidth, x = f.el.offsetLeft, w = f.el.offsetWidth;
+      var cur = -(parseFloat((strip.style.transform || '').replace(/[^-\d.]/g, '')) || 0);
+      if (x < cur) cur = x; else if (x + w > cur + view) cur = x + w - view;
+      strip.style.transform = 'translateX(' + (-cur) + 'px)';
     }
   }
   function panelKey(k) {
@@ -985,8 +1013,9 @@ var Vod = (function () {
         else if (k === 'down' && panel.list.length) { panel.c = 1; panel.i = 0; }
         else if (k === 'ok' && col[panel.i]) { col[panel.i].fn(); var si = panel.i; panel.c = 0; panel.i = si; }
       } else {
-        if (k === 'up') { if (panel.i > 0) panel.i--; else if (panel.chips.length) { panel.c = 0; panel.i = Math.max(0, panel.chips.map(function (c) { return c.n; }).indexOf(panel.season)); } }
-        else if (k === 'down') panel.i = Math.min(col.length - 1, panel.i + 1);
+        if (k === 'up') { if (panel.chips.length) { panel.c = 0; panel.i = Math.max(0, panel.chips.map(function (c) { return c.n; }).indexOf(panel.season)); } }
+        else if (k === 'left') panel.i = Math.max(0, panel.i - 1);
+        else if (k === 'right') panel.i = Math.min(col.length - 1, panel.i + 1);
         else if (k === 'ok' && col[panel.i]) { col[panel.i].fn(); return; }
       }
       return paintPanel();

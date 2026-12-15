@@ -1411,6 +1411,20 @@ class LiveActivityTest {
         row.requestFocus()
         loop.idleFor(java.time.Duration.ofMillis(300))
         org.junit.Assert.assertTrue("el foco se quedó en el menú: " + act.window.decorView.findFocus(), inGuide())
+        // 15-12, 2.ª vez («enfoca la navbar y rápido la guía»): con el foco fuera de la lista (el video, el menú), arriba y
+        // abajo van directo al canal marcado SIN pasar ni un instante por el menú
+        val content = act.findViewById<android.view.ViewGroup>(android.R.id.content)
+        val bar = (0 until content.childCount).map { content.getChildAt(it) }.last { it.tag == FocusWall.TAG }
+        var touched = false
+        act.window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener { _, n -> if (n != null && generateSequence(n.parent) { it.parent }.any { it === bar }) touched = true }
+        for (k in listOf(android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN)) {
+            act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveVideo).apply { isFocusable = true; requestFocus() }
+            act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k))
+            act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k))
+            loop.idleFor(java.time.Duration.ofMillis(300))
+            org.junit.Assert.assertFalse("la flecha pasó por el menú", touched)
+            org.junit.Assert.assertTrue("la flecha no llevó a la guía: " + act.window.decorView.findFocus(), inGuide())
+        }
     }
 
     @Test fun menuYTopesDeLaGuia() {

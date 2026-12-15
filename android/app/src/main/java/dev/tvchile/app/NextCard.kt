@@ -28,8 +28,11 @@ class NextCard(private val a: Activity, root: ViewGroup) {
         background = GradientDrawable().apply { cornerRadius = dp(8f); setColor(0xFF22262C.toInt()) } }
     private val label = TextView(a).apply { text = "SIGUIENTE EPISODIO"; textSize = 13f; letterSpacing = 0.12f; setTextColor(0xFFC8C8CC.toInt()); setTypeface(typeface, Typeface.BOLD) }
     private val title = TextView(a).apply { textSize = 18f; setTextColor(0xFFFFFFFF.toInt()); setTypeface(typeface, Typeface.BOLD); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
-    private val fill = ClipDrawable(GradientDrawable().apply { cornerRadius = dp(24f); setColor(0xFFFFFFFF.toInt()) }, Gravity.START, ClipDrawable.HORIZONTAL)
-    private val playBg = LayerDrawable(arrayOf(GradientDrawable().apply { cornerRadius = dp(24f); setColor(0xB3FFFFFF.toInt()) }, fill))
+    private var radius = dp(24f)
+    private val fillShape = GradientDrawable().apply { cornerRadius = dp(24f); setColor(0xFFFFFFFF.toInt()) }
+    private val baseShape = GradientDrawable().apply { cornerRadius = dp(24f); setColor(0xB3FFFFFF.toInt()) }
+    private val fill = ClipDrawable(fillShape, Gravity.START, ClipDrawable.HORIZONTAL)
+    private val playBg = LayerDrawable(arrayOf(baseShape, fill))
 
     /** «▶ Siguiente episodio»: se llena de blanco hasta que parte. */
     val play = TextView(a).apply {
@@ -77,9 +80,17 @@ class NextCard(private val a: Activity, root: ViewGroup) {
         setPlayText("Siguiente episodio")
         buttons.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val w = maxOf((a.window.decorView.width.takeIf { it > 0 } ?: a.resources.displayMetrics.widthPixels) * 0.24f, buttons.measuredWidth.toFloat())
+        // 15-12 (el usuario con foto de un celular acostado: «se ve mal en celular»): la tarjeta con la imagen medía más que
+        // el alto de la pantalla (los botones quedaban cortados abajo) y dejaba ver los créditos por detrás. Si no cabe
+        // holgada (celular, o celular en modo TV), va como Netflix en el celular: sin tarjeta ni imagen, abajo a la derecha
+        // solo el capítulo y los dos botones
+        val screenH = a.window.decorView.height.takeIf { it > 0 } ?: a.resources.displayMetrics.heightPixels
+        compact(w * 9 / 16 + dp(150) > screenH * 0.7f)
+        buttons.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         thumb.layoutParams = LinearLayout.LayoutParams(w.toInt(), (w * 9 / 16).toInt())
-        title.maxWidth = w.toInt()
-        if (!thumbUrl.isNullOrEmpty()) { thumb.visibility = View.VISIBLE; Glide.with(a).load(thumbUrl).centerCrop().let { r -> fallback?.let { f -> r.error(Glide.with(a).load(f).centerCrop()) } ?: r }.into(thumb) } else thumb.visibility = View.GONE
+        title.maxWidth = if (isCompact) buttons.measuredWidth.coerceAtLeast(dp(220)) else w.toInt()
+        if (isCompact) { Glide.with(a).clear(thumb); thumb.visibility = View.GONE }
+        else if (!thumbUrl.isNullOrEmpty()) { thumb.visibility = View.VISIBLE; Glide.with(a).load(thumbUrl).centerCrop().let { r -> fallback?.let { f -> r.error(Glide.with(a).load(f).centerCrop()) } ?: r }.into(thumb) } else thumb.visibility = View.GONE
         title.text = line
         setPlayText("Siguiente episodio")
         setFill(0f)
@@ -89,22 +100,52 @@ class NextCard(private val a: Activity, root: ViewGroup) {
         }
     }
 
+    private var isCompact = false
+    private val cardBg = view.background
+    private fun compact(on: Boolean) {
+        if (on == isCompact) return
+        isCompact = on
+        view.background = if (on) null else cardBg
+        view.gravity = if (on) Gravity.END else Gravity.START
+        view.setPadding(if (on) 0 else dp(14), if (on) 0 else dp(14), if (on) 0 else dp(14), if (on) 0 else dp(14))
+        label.visibility = if (on) View.GONE else View.VISIBLE
+        // Como Netflix en el celular (pedido del usuario 15-12): solo los dos botones, rectángulos con esquinas suaves;
+        // «Siguiente episodio» gris claro que se llena de blanco hasta que parte
+        title.visibility = if (on) View.GONE else View.VISIBLE
+        radius = dp(if (on) 6f else 24f); fillShape.cornerRadius = radius; baseShape.cornerRadius = radius
+        title.textSize = if (on) 15f else 18f
+        title.gravity = if (on) Gravity.END else Gravity.START
+        if (on) title.setShadowLayer(dp(6f), 0f, dp(1f), 0xCC000000.toInt()) else title.setShadowLayer(0f, 0f, 0f, 0)
+        (title.layoutParams as LinearLayout.LayoutParams).width = if (on) -2 else -1
+        (buttons.layoutParams as LinearLayout.LayoutParams).topMargin = dp(if (on) 10 else 14)
+        for (b in listOf(play, credits)) { b.layoutParams = (b.layoutParams as LinearLayout.LayoutParams).apply { height = dp(if (on) 40 else 46) }; b.textSize = if (on) 15f else 16f }
+        // «Ver créditos» primero y «Siguiente episodio» a la derecha, como Netflix en el celular
+        buttons.removeAllViews()
+        if (on) { buttons.addView(credits, LinearLayout.LayoutParams(-2, dp(40))); buttons.addView(play, LinearLayout.LayoutParams(-2, dp(40)).apply { marginStart = dp(10) }) }
+        else { buttons.addView(play, LinearLayout.LayoutParams(-2, dp(46))); buttons.addView(credits, LinearLayout.LayoutParams(-2, dp(46)).apply { marginStart = dp(10) }) }
+        (view.layoutParams as? FrameLayout.LayoutParams)?.let { it.marginEnd = dp(if (on) 24 else 32); it.bottomMargin = dp(if (on) 28 else 40); view.layoutParams = it }
+        paint()
+    }
+
     fun hide() { view.animate().cancel(); view.visibility = View.GONE }
     fun setPlayText(t: String) { play.text = t }
-    fun setPrompt(t: String) { label.text = t.uppercase() }
-    fun resetLabel() { label.text = "SIGUIENTE EPISODIO" }
+    // «¿Sigues viendo?» se ve también en la versión compacta del celular (ahí la etiqueta va escondida)
+    fun setPrompt(t: String) { label.text = t.uppercase(); label.visibility = View.VISIBLE; if (isCompact) label.setShadowLayer(dp(6f), 0f, dp(1f), 0xCC000000.toInt()) }
+    fun resetLabel() { label.text = "SIGUIENTE EPISODIO"; if (isCompact) label.visibility = View.GONE }
 
     /** Cuánto se llenó el botón (0 a 1). */
     fun setFill(f: Float) { fill.level = (f.coerceIn(0f, 1f) * 10000).toInt() }
 
     fun focusPlay() = play.requestFocus()
     /** Izquierda/derecha entre los dos botones. */
-    fun move(right: Boolean) { (if (right) credits else play).requestFocus() }
+    fun move(right: Boolean) { (if (right != isCompact) credits else play).requestFocus() } // compacta: «Ver créditos» va a la izquierda
 
     private fun paint() {
-        credits.background = GradientDrawable().apply { cornerRadius = dp(24f); setColor(if (credits.isFocused) 0xFFFFFFFF.toInt() else 0x33FFFFFF) }
+        credits.background = GradientDrawable().apply {
+            cornerRadius = radius; setColor(if (credits.isFocused) 0xFFFFFFFF.toInt() else if (isCompact) 0x8C2B2B2B.toInt() else 0x33FFFFFF)
+        }
         credits.setTextColor(if (credits.isFocused) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
         // El de seguir, con anillo cuando tiene el foco (se ve de lejos)
-        play.foreground = if (play.isFocused) GradientDrawable().apply { cornerRadius = dp(24f); setStroke(dp(3), 0xFF1E88E5.toInt()) } else null
+        play.foreground = if (play.isFocused) GradientDrawable().apply { cornerRadius = radius; setStroke(dp(3), 0xFF1E88E5.toInt()) } else null
     }
 }

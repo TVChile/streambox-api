@@ -79,6 +79,7 @@ class TvBanner(
     private var leftPending = false
     private val leftRun = Runnable { leftPending = false; move(-1, STEP_MS) }
     private val radius = act.dp(RADIUS).toFloat()
+    private val relayer = Runnable { if (list.scrollState == RecyclerView.SCROLL_STATE_IDLE && !gone()) TvSidebar.composeLayer(hero) }
 
     /** El banner está a la vista (la portada no se fue al bajar) y la pantalla al frente: solo así avanza solo. */
     var active = true
@@ -87,6 +88,9 @@ class TvBanner(
     private val lm = object : LinearLayoutManager(act, HORIZONTAL, false) {
         override fun onLayoutCompleted(state: RecyclerView.State?) { super.onLayoutCompleted(state); effects() }
         override fun canScrollHorizontally() = items.size > 1 && super.canScrollHorizontally()
+        // 15-12 (el usuario: «el banner se siente lento, como se mueve todo»): la tarjeta que viene después de la siguiente
+        // se arma ANTES de entrar a la pantalla (imagen y logo listos), no a mitad del deslizamiento
+        override fun calculateExtraLayoutSpace(state: RecyclerView.State, extra: IntArray) { extra[0] = 0; extra[1] = cardW.coerceAtLeast(0) }
     }
 
     inner class VH(v: View) : RecyclerView.ViewHolder(v) {
@@ -122,7 +126,11 @@ class TvBanner(
             v.clipToOutline = true // en código: android:clipToOutline del XML solo vale desde Android 12
             val h = VH(v)
             // Se apagan y se aclaran en cada cuadro del deslizamiento: sin capa aparte (más liviano en las TV box)
-            if (android.os.Build.VERSION.SDK_INT >= 24) { h.dim.forceHasOverlappingRendering(false); h.info.forceHasOverlappingRendering(false) }
+            if (android.os.Build.VERSION.SDK_INT >= 24) h.dim.forceHasOverlappingRendering(false)
+            // 15-12: los datos (logo, textos con sombra, botón) en su propia capa de la tarjeta gráfica: la tarjeta que entra
+            // se agranda y sus datos aparecen en cada cuadro, y sin capa la TV volvía a dibujar cada letra y cada sombra
+            // en el tamaño nuevo en cada cuadro (lo más caro del deslizamiento). Con capa solo se estira y se aclara
+            h.info.setLayerType(View.LAYER_TYPE_HARDWARE, null)
             v.setOnClickListener {
                 val p = h.bindingAdapterPosition
                 if (p == RecyclerView.NO_POSITION) return@setOnClickListener
@@ -158,9 +166,11 @@ class TvBanner(
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
                 if (state == RecyclerView.SCROLL_STATE_DRAGGING) { dragged = true; lastTouch = SystemClock.uptimeMillis() }
                 if (state == RecyclerView.SCROLL_STATE_IDLE) {
-                    TvSidebar.composeLayer(hero) // quieto: la portada vuelve a ir en una capa (1.9.273)
+                    // quieto: la portada vuelve a ir en una capa (1.9.273). 15-12: recién si sigue quieta 0,6 s; con la
+                    // tecla mantenida o pasos seguidos se rehacía la capa entera entre un paso y otro (un tirón cada vez)
+                    ui.removeCallbacks(relayer); ui.postDelayed(relayer, 600)
                     settled()
-                } else if (hero.layerType != View.LAYER_TYPE_NONE) hero.setLayerType(View.LAYER_TYPE_NONE, null) // deslizando: sin rehacer la capa en cada cuadro
+                } else { ui.removeCallbacks(relayer); if (hero.layerType != View.LAYER_TYPE_NONE) hero.setLayerType(View.LAYER_TYPE_NONE, null) } // deslizando: sin rehacer la capa en cada cuadro
             }
         })
         // Con el dedo: un tirón va a la siguiente (o la anterior), nunca salta varias
@@ -369,30 +379,37 @@ class TvBanner(
         }
     }
 
+    // 15-12: los puntitos son UNA vista que se dibuja sola (antes uno por título y al cambiar se le cambiaba el ancho: eso
+    // obligaba a volver a acomodar TODA la pantalla del Catálogo, filas incluidas, justo al empezar cada paso)
+    private val dotsView = object : View(act) {
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        val r = android.graphics.RectF()
+        var n = 0; var on = 0
+        override fun onDraw(c: android.graphics.Canvas) {
+            val d = act.dp(7).toFloat(); val wOn = act.dp(22).toFloat(); val gap = act.dp(6).toFloat()
+            var x = 0f
+            for (i in 0 until n) {
+                val w = if (i == on) wOn else d
+                p.color = if (i == on) DOT_ON else DOT_OFF
+                r.set(x, 0f, x + w, d); c.drawRoundRect(r, d / 2, d / 2, p)
+                x += w + gap
+            }
+        }
+    }
     private fun buildDots() {
-        dots.removeAllViews()
-        if (items.size < 2) return
-        // Cada puntito con su dibujo armado una vez; al cambiar solo se le cambia el color (antes uno nuevo en cada paso)
-        for (i in items.indices) dots.addView(View(act).apply {
-            layoutParams = LinearLayout.LayoutParams(act.dp(7), act.dp(7)).apply { marginStart = act.dp(6) }
-            background = android.graphics.drawable.GradientDrawable().apply { setColor(DOT_OFF); cornerRadius = act.dp(4).toFloat() }
-        })
+        if (dotsView.parent == null) { dots.removeAllViews(); dots.addView(dotsView) }
+        dotsView.n = if (items.size < 2) 0 else items.size
+        val w = if (dotsView.n == 0) 0 else act.dp(22) + (dotsView.n - 1) * (act.dp(7) + act.dp(6))
+        dotsView.layoutParams = LinearLayout.LayoutParams(w, act.dp(7))
         paintedDot = -1
     }
 
     private var paintedDot = -1
     private fun paintDots() {
         val on = logical()
-        if (on == paintedDot && dots.childCount == items.size) return
+        if (on == paintedDot) return
         paintedDot = on
-        val wOn = act.dp(22); val wOff = act.dp(7)
-        for (i in 0 until dots.childCount) {
-            val v = dots.getChildAt(i)
-            val w = if (i == on) wOn else wOff
-            val lp = v.layoutParams as LinearLayout.LayoutParams
-            if (lp.width != w) { lp.width = w; v.layoutParams = lp }
-            (v.background as? android.graphics.drawable.GradientDrawable)?.setColor(if (i == on) DOT_ON else DOT_OFF)
-        }
+        dotsView.on = on; dotsView.invalidate()
     }
 
     private fun gone() = act.isFinishing || act.isDestroyed
@@ -452,7 +469,16 @@ class TvBanner(
         val slot = h.bindingAdapterPosition == pos
         Glide.with(h.back).load(CatalogUi.sized(u)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(DecodeFormat.PREFER_ARGB_8888)
             .centerCrop().diskCacheStrategy(DiskCacheStrategy.ALL).priority(if (slot) Priority.IMMEDIATE else Priority.HIGH)
-            .transition(DrawableTransitionOptions.with(NetFade)).into(h.back)
+            .transition(DrawableTransitionOptions.with(NetFade)).listener(uploadEarly).into(h.back)
+    }
+
+    // 15-12: la imagen se sube a la tarjeta gráfica apenas llega (prepareToDraw, en el hilo de dibujo), no en el primer
+    // cuadro en que la tarjeta aparece a mitad del deslizamiento (en una TV box, un tirón de ~20 ms por imagen grande)
+    private val uploadEarly = object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
+        override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean) = false
+        override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean): Boolean {
+            (r as? android.graphics.drawable.BitmapDrawable)?.bitmap?.prepareToDraw(); return false
+        }
     }
 
     /** «2026  [+13]  2 h 37 min  [IMDb] 8.4  · Ciencia ficción, Aventura» */
@@ -534,8 +560,9 @@ class TvBanner(
         const val MAX = 8
         const val LOOP = 2000 // vueltas de la tira «sin fin» (se parte a la mitad)
         const val AUTO_MS = 8000L
-        const val STEP_MS = 420 // un paso con el control o el dedo
-        const val HELD_MS = 240 // con la tecla mantenida
+        // 15-12 (el usuario: «se siente lento, como se mueve todo»): pasos más cortos (antes 420 y 240 ms)
+        const val STEP_MS = 300 // un paso con el control o el dedo
+        const val HELD_MS = 190 // con la tecla mantenida
         const val AUTO_SLIDE_MS = 700 // el paso solo, cada 8 s (más calmado)
         const val TOP = 22
         const val DOUBLE_LEFT_MS = 300L // dos toques de izquierda más juntos que esto = abrir el menú

@@ -165,7 +165,7 @@ class TvActivity : FragmentActivity() {
 
     // Vuelve a la tarjeta recordada (la misma fila por su título y la misma tarjeta por su id; si ya no están, la misma
     // posición). Sin nada recordado, la primera
-    private fun focusSpot(): Boolean {
+    private fun focusSpot(keepTop: Int? = null): Boolean {
         if (spotCard.isEmpty() || adapter.itemCount == 0) return false
         var row = adapter.indexOf(spotRow).takeIf { it >= 0 } ?: spotRowPos.coerceAtMost(adapter.itemCount - 1)
         if (row < 0) row = 0
@@ -173,7 +173,7 @@ class TvActivity : FragmentActivity() {
         if (n == 0) return false
         val card = adapter.cardIndex(row, spotCard).takeIf { it >= 0 } ?: spotCardPos.coerceIn(0, n - 1)
         setHeroAway(row > 0 && TvRowsAdapter.look != "A")
-        (rows.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(row, 0)
+        (rows.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(row, keepTop ?: 0) // 15-12: a la misma altura en que estaba
         rows.post {
             val vh = rows.findViewHolderForAdapterPosition(row) as? TvRowsAdapter.VH ?: return@post focusFirst()
             vh.list.scrollToPosition(card)
@@ -184,6 +184,7 @@ class TvActivity : FragmentActivity() {
 
     // Con el control: si por algo no hay nada enfocado (p. ej. la fila se redibujó), la primera tecla devuelve el foco
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN) navAt = SystemClock.uptimeMillis()
         if (CwPanel.key(this, event)) return true // 13-12: panel de «Continuar viendo» abierto
         if (CwReorder.key(this, event)) return true // 13-12: «Reordenar» (← → mueven, OK termina)
         if (FocusWall.blocks(this, event)) return true // tope al final de las filas y del menú
@@ -286,7 +287,7 @@ class TvActivity : FragmentActivity() {
         if (isTaskRoot) TvSidebar.setLiveBase(false)
         if (home.isNotEmpty()) render()
         // 21-11: cambios de /mifuente al instante (nombres, pósters, fondos): si hubo, se vuelve a pedir el inicio
-        lifecycleScope.launch { Because.row(this@TvActivity).let { b -> if (b?.id != because?.id && !gone()) { because = b; if (home.isNotEmpty()) render() } } }
+        lifecycleScope.launch { Because.row(this@TvActivity).let { b -> if (b?.id != because?.id && !gone()) { because = b; if (home.isNotEmpty()) render(bg = true) } } }
         lifecycleScope.launch { Api.ensureConfig(this@TvActivity); if (Api.editsCheck(this@TvActivity).isNotEmpty() && !gone()) load() }
     }
 
@@ -359,16 +360,18 @@ class TvActivity : FragmentActivity() {
             val tC = android.os.SystemClock.elapsedRealtime()
             var tGuardado = -1L; var tInternet = -1L
             because = Because.row(this@TvActivity) // 1.9.314: «Porque viste…» (de la ficha guardada, 0 peticiones)
-            Api.homeCached(this@TvActivity)?.let { home = Novedades.merge(it, nov0); render(); tGuardado = android.os.SystemClock.elapsedRealtime() - tC }
+            // 15-12: lo guardado solo se redibuja si es distinto de lo que ya se ve (al volver con cambios de /mifuente se
+            // rearmaba todo aunque fuera igual y el foco saltaba)
+            Api.homeCached(this@TvActivity)?.let { val saved = Novedades.merge(it, nov0); if (saved != home) { home = saved; render(bg = true) }; tGuardado = android.os.SystemClock.elapsedRealtime() - tC }
             if (!Api.homeFresh()) {
                 val fresh = try { Api.home(30, this@TvActivity) } catch (e: Exception) { emptyList() }.let { Novedades.merge(it, nov0) }
-                if (fresh.isNotEmpty() && fresh != home) { home = fresh; render() }
+                if (fresh.isNotEmpty() && fresh != home) { home = fresh; render(bg = true) }
                 tInternet = android.os.SystemClock.elapsedRealtime() - tC
             }
             dev.tvchile.app.TimingReport.add(this@TvActivity, "catalogo", org.json.JSONObject().put("guardado", tGuardado).put("internet", tInternet)
                 .put("filas", home.size).put("pantalla", "tv"))
             // Las novedades se renuevan como mucho cada 1 h; solo se redibuja si cambiaron
-            Novedades.refresh(this@TvActivity)?.takeIf { it != nov0 && home.isNotEmpty() }?.let { home = Novedades.merge(home, it); render() }
+            Novedades.refresh(this@TvActivity)?.takeIf { it != nov0 && home.isNotEmpty() }?.let { home = Novedades.merge(home, it); render(bg = true) }
             if (home.isEmpty()) {
                 adapter.submit(emptyList())
                 Toast.makeText(this@TvActivity, "No se pudo cargar el catálogo. Revisa tu internet.", Toast.LENGTH_LONG).show()
@@ -386,8 +389,16 @@ class TvActivity : FragmentActivity() {
             })
     }
 
-    private fun render() {
+    // 15-12 (el usuario: «a veces navegando por el catálogo como que se recarga y cambia el foco hacia otro lado»): lo que
+    // llega de fondo (el inicio de internet, las novedades, «Porque viste…», cambios de /mifuente o de la familia) rearmaba
+    // todas las filas en el momento, mientras se navegaba: el foco y la fila saltaban. Ahora, si se está usando el control
+    // (una tecla en los últimos 2,5 s), se espera a que quede quieto; y al aplicarlo el foco se queda donde estaba (en el
+    // banner o en la misma tarjeta, con la fila a la misma altura)
+    private var navAt = 0L
+    private val deferredRender = Runnable { render(bg = true) }
+    private fun render(bg: Boolean = false) {
         if (gone()) return
+        ui.removeCallbacks(deferredRender)
         val list = ArrayList<RowModel>()
         val cw = ContinueWatching.load(this).map { MainActivity.cwCard(it) }
         if (cw.isNotEmpty()) list.add(RowModel("Continuar viendo", cw))
@@ -401,9 +412,16 @@ class TvActivity : FragmentActivity() {
         // banner; no se repite debajo como una fila más
         home.filterNot { Api.isBillboard(it) }.mapTo(list) { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
         // Si no cambió nada (volver de una ficha sin reproducir), no se redibuja: el foco y las filas quedan donde estaban
-        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + System.identityHashCode(home)
+        // 15-12: por el contenido del inicio (no por el objeto): el mismo inicio vuelto a leer no rearma nada
+        val key = cw.joinToString(",") { "${it.id}:${it.subtitle}:${it.progress}:${it.pinned}" } + "|" + mine.joinToString(",") { it.id } + "|" + bc?.id + "|" + home.hashCode()
         if (key == shownKey) return
+        if (bg && shownKey.isNotEmpty() && SystemClock.uptimeMillis() - navAt < NAV_QUIET_MS) { ui.postDelayed(deferredRender, 1000); return }
+        val first = shownKey.isEmpty()
         shownKey = key
+        // Dónde está el foco ahora (para dejarlo igual después de rearmar)
+        val f = window.decorView.findFocus()
+        val onBanner = !first && f != null && banner.view.hasFocus()
+        val rowTop = f?.let { rows.findContainingItemView(it) }?.top
         // 11-12: el banner recomienda los destacados del día (o, si no llegaron, la 1.ª fila del inicio)
         (home.firstOrNull { Api.isBillboard(it) } ?: home.firstOrNull())
             ?.let { r -> banner.setItems(r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }) }
@@ -411,8 +429,9 @@ class TvActivity : FragmentActivity() {
         if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse
         // 13-12: con el panel de «Continuar viendo» abierto el foco se queda en el panel
         if (quiet) return
+        if (onBanner) { rows.post { banner.view.requestFocus() }; return }
         // 22-11: al volver de una ficha (u otra pantalla) se queda donde estaba; solo la primera vez parte arriba
-        if (focusSpot()) return
+        if (focusSpot(rowTop)) return
         rows.scrollToPosition(0); setHeroAway(false)
         focusFirst()
     }
@@ -433,13 +452,14 @@ class TvActivity : FragmentActivity() {
     private val famListener: () -> Unit = {
         if (!gone()) {
             val p = Family.activeId(this)
-            if (p != famPid) { famPid = p; because = null; home = emptyList(); load() } else if (home.isNotEmpty()) render()
+            if (p != famPid) { famPid = p; because = null; home = emptyList(); load() } else if (home.isNotEmpty()) render(bg = true)
         }
     }
 
     override fun onDestroy() { Family.unlisten(famListener); ui.removeCallbacksAndMessages(null); if (::banner.isInitialized) banner.release(); super.onDestroy() }
 
     private companion object {
+        const val NAV_QUIET_MS = 2500L // 15-12: lo que llega de fondo espera a que el control quede quieto este rato
         val TOKEN = Any()
         const val BANNER_LEFT = 106 // dp: alineado con las tarjetas de las filas (84 de la lista + 22 de su borde)
         // 22-11 (optimización extrema): el video del título enfocado se prepara con el foco quieto 0,8 s (antes 1,2)

@@ -100,6 +100,7 @@ class PlayerActivity : ComponentActivity() {
         private const val RECONNECTS = 3 // reintentos del mismo enlace si se corta a mitad de la película
         private const val NET_RETRIES = 6 // sin internet: reintentos con espera creciente (1, 2, 4, 8, 15, 15 s)
         private const val SKIP_MS = 10_000L
+        private const val PIP_ACTION = "dev.tvchile.app.PIP"
         private const val BG_KEEP_MS = 10 * 60_000L // 02-12: cuánto sigue cargando de fondo un video que aún no empezaba
         private const val BACK_MS = 20_000L // lo ya visto que queda en memoria (atrasar al instante)
         private const val TAP_JOIN_MS = 400L // toques seguidos de ±10 s fuera de lo cargado: un solo salto
@@ -1609,6 +1610,7 @@ class PlayerActivity : ComponentActivity() {
                 playPause.setImageResource(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
                 if (isPlaying) scheduleHide() else ui.removeCallbacks(hideControls)
                 if (isPlaying) hidePauseScreen() else armPauseScreen()
+                if (inPip) updatePip() // el botón de la ventanita cambia entre pausar y seguir
             }
 
             // Texto: sin altura ni posición fijas del archivo (quedan abajo, crecen hacia arriba). Imágenes (PGS): tal cual
@@ -2939,11 +2941,7 @@ class PlayerActivity : ComponentActivity() {
         ui.removeCallbacks(tapSeek)
         if (tapTarget == null && inMemory(p, target)) fastSeek(target)
         else { tapTarget = target; ui.postDelayed(tapSeek, TAP_JOIN_MS) }
-        if (!tvUi) sideLayer(ms > 0, ms, tapY) else {
-            val total = (target - p.currentPosition) / 1000
-            showHint(if (tapTarget == null) (if (ms < 0) "« ${ms / -1000} s" else "${ms / 1000} s »")
-                else (if (total < 0) "« ${clock(target)}" else "${clock(target)} »"))
-        }
+        sideLayer(ms > 0, ms, tapY) // 15-12 (el usuario: «era también para TV»): la capa al costado también en la TV
         updateProgress()
         if (tapTarget != null && p.duration > 0) { seek.progress = (target / 1000).toInt(); showTimes(target, p.duration) }
         if (controls.visibility == View.VISIBLE) scheduleHide()
@@ -2987,24 +2985,27 @@ class PlayerActivity : ComponentActivity() {
         sideBox?.let { b -> b.animate().alpha(0f).setDuration(250).withEndAction { b.visibility = View.GONE }.start() }
     }
 
-    private fun sideLayer(forward: Boolean, stepMs: Long, tapY: Float) {
+    private fun sideLayer(forward: Boolean, stepMs: Long, tapY: Float, total: Long? = null) {
+        if (inPip) return // en la ventanita solo el video
         fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+        val big = tvUi // en la TV, ícono y letra más grandes (se ve de lejos)
         val box = sideBox ?: FrameLayout(this).also { b ->
             b.visibility = View.GONE
             b.addView(SideLayer(this).apply { tag = "layer" }, FrameLayout.LayoutParams(-1, -1))
             val col = LinearLayout(this).apply { tag = "col"; orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-            col.addView(ImageView(this).apply { tag = "icon"; imageTintList = android.content.res.ColorStateList.valueOf(-1) }, LinearLayout.LayoutParams(dp(36), dp(36)))
+            col.addView(ImageView(this).apply { tag = "icon"; imageTintList = android.content.res.ColorStateList.valueOf(-1) }, LinearLayout.LayoutParams(dp(if (big) 52 else 36), dp(if (big) 52 else 36)))
             col.addView(TextView(this).apply {
-                tag = "amount"; setTextColor(-1); textSize = 13f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+                tag = "amount"; setTextColor(-1); textSize = if (big) 20f else 13f; setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setShadowLayer(6f, 0f, 0f, 0xAA000000.toInt()); setPadding(0, dp(6), 0, 0)
             }, LinearLayout.LayoutParams(-2, -2))
             b.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL))
             (seekHint.parent as android.view.ViewGroup).let { it.addView(b, it.indexOfChild(seekHint) + 1, FrameLayout.LayoutParams(-1, -1)) }
             sideBox = b
         }
-        if (forward != sideFwd || box.visibility != View.VISIBLE) sideSum = 0L
+        val wasShown = box.visibility == View.VISIBLE && forward == sideFwd
+        if (!wasShown) sideSum = 0L
         sideFwd = forward
-        sideSum += kotlin.math.abs(stepMs)
+        sideSum = total ?: (sideSum + kotlin.math.abs(stepMs))
         val w = (box.parent as View).width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
         val h = (box.parent as View).height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         val layer = box.findViewWithTag<SideLayer>("layer")
@@ -3015,15 +3016,23 @@ class PlayerActivity : ComponentActivity() {
         place(); col.post { place() }
         val icon = box.findViewWithTag<ImageView>("icon")
         icon.setImageResource(if (forward) R.drawable.ic_forward10 else R.drawable.ic_replay10)
-        box.findViewWithTag<TextView>("amount").text = "${sideSum / 1000} segundos"
+        val secs = sideSum / 1000
+        box.findViewWithTag<TextView>("amount").text = when {
+            secs < 60 -> "$secs segundos"
+            secs % 60 == 0L -> "${secs / 60} min"
+            else -> "${secs / 60} min ${secs % 60} s"
+        }
         seekHint.visibility = View.GONE
         box.animate().cancel(); box.alpha = 1f; box.visibility = View.VISIBLE
-        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 450
-            addUpdateListener { layer.ripple = it.animatedValue as Float; layer.invalidate() }
-        }.start()
-        icon.animate().cancel(); icon.rotation = 0f
-        icon.animate().rotation(if (forward) 30f else -30f).setDuration(130).withEndAction { icon.animate().rotation(0f).setDuration(180).start() }.start()
+        // Con la flecha mantenida (TV) la onda y el giro solo al empezar: no en cada repetición (más liviano)
+        if (total == null || !wasShown) {
+            android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 450
+                addUpdateListener { layer.ripple = it.animatedValue as Float; layer.invalidate() }
+            }.start()
+            icon.animate().cancel(); icon.rotation = 0f
+            icon.animate().rotation(if (forward) 30f else -30f).setDuration(130).withEndAction { icon.animate().rotation(0f).setDuration(180).start() }.start()
+        }
         ui.removeCallbacks(sideHide); ui.postDelayed(sideHide, 800)
     }
 
@@ -3043,7 +3052,8 @@ class PlayerActivity : ComponentActivity() {
         val max = if (p.duration > 0) p.duration else Long.MAX_VALUE
         val target = ((pendingSeek ?: p.currentPosition) + if (forward) step else -step).coerceIn(0, max)
         pendingSeek = target
-        showHint((if (forward) "» " else "« ") + clock(target), 1500)
+        // 15-12: la capa al costado con cuánto se va a saltar (se suma mientras se mantiene la flecha)
+        sideLayer(forward, step, -1f, total = kotlin.math.abs(target - p.currentPosition))
         if (p.duration > 0) {
             seek.progress = (target / 1000).toInt()
             showTimes(target, p.duration)
@@ -3357,7 +3367,7 @@ class PlayerActivity : ComponentActivity() {
     private fun openEpisodes() {
         val all = panelEps()
         if (all.size < 2) return
-        if (!tvUi) return openEpisodesPhone(all)
+        return openEpisodesPhone(all) // 15-12 (el usuario: «era también para TV»): el mismo diseño de Netflix en la TV y el celular
         ui.removeCallbacks(hideControls)
         skipIntro?.suspended = true
         val panelV = findViewById<View>(R.id.epsPanel)
@@ -3488,19 +3498,32 @@ class PlayerActivity : ComponentActivity() {
         panelV.findViewWithTag<View>("epsPhone")?.let { panelV.removeView(it) }
         fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
         epsSeason = req.optInt("season")
+        // En la TV (con el control): todo más grande (se ve de lejos), las tarjetas se recorren con izquierda/derecha y
+        // la enfocada lleva el anillo blanco de 4 dp; arriba va a «Temporada»; Atrás cierra (sin X)
+        val tv = tvUi
         val box = LinearLayout(this).apply {
             tag = "epsPhone"; orientation = LinearLayout.VERTICAL; isClickable = true
-            setBackgroundColor(0xF0000000.toInt()); setPadding(dp(28), dp(18), dp(28), dp(16))
+            setBackgroundColor(0xF0000000.toInt())
+            if (tv) setPadding(dp(56), dp(40), dp(56), dp(28)) else setPadding(dp(28), dp(18), dp(28), dp(16))
         }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val seasons = all.map { it.season }.distinct()
         fun seasonName(x: Int) = if (x == 0) "Especiales" else "Temporada $x"
         val pick = TextView(this).apply {
-            setTextColor(-1); textSize = 17f; setTypeface(typeface, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), dp(8), dp(6))
+            setTextColor(-1); textSize = if (tv) 22f else 17f; setTypeface(typeface, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL
+            if (tv) {
+                // Enfocada: píldora blanca con letra negra (se ve de lejos)
+                setPadding(dp(18), dp(8), dp(18), dp(8)); isFocusable = seasons.size > 1
+                if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
+                setOnFocusChangeListener { v, has ->
+                    v.background = if (has) android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(999).toFloat(); setColor(-1) } else null
+                    (v as TextView).setTextColor(if (has) 0xFF000000.toInt() else -1)
+                }
+            } else setPadding(0, dp(6), dp(8), dp(6))
         }
-        top.addView(pick, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(ImageButton(this).apply {
+        top.addView(pick, if (tv) LinearLayout.LayoutParams(-2, -2) else LinearLayout.LayoutParams(0, -2, 1f))
+        if (!tv) top.addView(ImageButton(this).apply {
             setImageResource(R.drawable.ic_close); background = null; scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(10), dp(10), dp(10), dp(10)); contentDescription = "Cerrar"
             setOnClickListener { closeEpisodes() }
@@ -3508,19 +3531,20 @@ class PlayerActivity : ComponentActivity() {
         box.addView(top, LinearLayout.LayoutParams(-1, -2))
         val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val scroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) }
-        box.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(14) })
+        box.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(if (tv) 24 else 14) })
         fun fill(season: Int, toCurrent: Boolean) {
             epsSeason = season
             pick.text = seasonName(season) + if (seasons.size > 1) "  ▾" else ""
             strip.removeAllViews()
             val curS = req.optInt("season"); val curE = req.optInt("episode")
-            val cardW = dp(208); val imgH = cardW * 9 / 16
+            val cardW = if (tv) (resources.displayMetrics.widthPixels * 0.25f).toInt() else dp(208); val imgH = cardW * 9 / 16
             var current: View? = null
             for (ep in all.filter { it.season == season }) {
                 val isCur = ep.season == curS && ep.episode == curE
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL; isClickable = true
-                    background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null,
+                    if (tv) { isFocusable = true; if (android.os.Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false }
+                    else background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22FFFFFF), null,
                         android.graphics.drawable.ColorDrawable(-1))
                     setOnClickListener {
                         closeEpisodes()
@@ -3555,19 +3579,30 @@ class PlayerActivity : ComponentActivity() {
                     }, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER))
                 }
                 card.addView(frame, LinearLayout.LayoutParams(cardW, imgH))
+                if (tv) {
+                    // Anillo blanco de 4 dp por encima de la imagen al enfocar (el del que suena, más fino, sigue debajo)
+                    val ring = View(this).apply {
+                        background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setStroke(dp(4), -1) }
+                        visibility = View.INVISIBLE
+                    }
+                    frame.addView(ring, FrameLayout.LayoutParams(-1, -1))
+                    card.setOnFocusChangeListener { _, has -> ring.visibility = if (has) View.VISIBLE else View.INVISIBLE }
+                }
                 card.addView(TextView(this).apply {
                     text = "${ep.episode}. " + ep.title.ifBlank { "Episodio ${ep.episode}" }
-                    setTextColor(-1); textSize = 14f; setTypeface(typeface, android.graphics.Typeface.BOLD); maxLines = 2
-                    ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(8), 0, 0)
+                    setTextColor(-1); textSize = if (tv) 19f else 14f; setTypeface(typeface, android.graphics.Typeface.BOLD); maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(if (tv) 12 else 8), 0, 0)
                 }, LinearLayout.LayoutParams(cardW, -2))
                 if (ep.overview.isNotBlank()) card.addView(TextView(this).apply {
-                    text = ep.overview; setTextColor(0xFFC2C6D0.toInt()); textSize = 13f; maxLines = 4
+                    text = ep.overview; setTextColor(0xFFC2C6D0.toInt()); textSize = if (tv) 16f else 13f; maxLines = 4
                     setLineSpacing(0f, 1.1f); ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, dp(4), 0, 0)
                 }, LinearLayout.LayoutParams(cardW, -2))
-                strip.addView(card, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(14) })
+                strip.addView(card, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(if (tv) 24 else 14) })
                 if (isCur) current = card
             }
             scroll.post { scroll.scrollTo(if (toCurrent) ((current?.left ?: 0) - dp(28)).coerceAtLeast(0) else 0, 0) }
+            // TV: el foco en el que suena (o el primero de la temporada elegida)
+            if (tv) (current ?: strip.getChildAt(0))?.let { c -> scroll.post { c.requestFocus() } }
         }
         if (seasons.size > 1) pick.setOnClickListener {
             NvDialog.build(this, "Temporada").options(seasons.map { seasonName(it) }, seasons.indexOf(epsSeason)) { i ->
@@ -3677,7 +3712,7 @@ class PlayerActivity : ComponentActivity() {
     private fun armPauseScreen() {
         ui.removeCallbacks(showPauseScreen)
         val p = player ?: return
-        if (!p.playWhenReady && !req.optBoolean("live")) ui.postDelayed(showPauseScreen, 5_000)
+        if (!p.playWhenReady && !req.optBoolean("live") && !inPip) ui.postDelayed(showPauseScreen, 5_000) // en la ventanita, solo el video
     }
 
     /** Quita la pantalla de pausa (si estaba); true si la quitó. */
@@ -4141,13 +4176,49 @@ class PlayerActivity : ComponentActivity() {
         val p = player ?: return
         if (!loaded || failed || !p.playWhenReady || p.playbackState == Player.STATE_ENDED) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val vs = p.videoSize
-        val ratio = if (vs.width > 0 && vs.height > 0) {
+        listenPip()
+        runCatching { enterPictureInPictureMode(pipParams()) }
+    }
+
+    // 15-12 (el usuario con foto de la ventanita: «no debe aparecer [Omitir intro] y sí deben aparecer los controles de
+    // pausar, atrasar y adelantar»): botones de Android en la ventanita: −10 s, pausar/seguir y +10 s. Llegan a esta
+    // pantalla como un aviso interno (solo de esta app). 0 peticiones
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+    private fun pipParams(): PictureInPictureParams {
+        val vs = player?.videoSize
+        val ratio = if (vs != null && vs.width > 0 && vs.height > 0) {
             // Android solo acepta entre 1:2,39 y 2,39:1
             val r = vs.width * vs.pixelWidthHeightRatio / vs.height
             Rational((r.coerceIn(0.42f, 2.38f) * 1000).toInt(), 1000)
         } else Rational(16, 9)
-        runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(ratio).build()) }
+        val playing = player?.playWhenReady == true
+        fun action(code: Int, icon: Int, label: String) = android.app.RemoteAction(
+            android.graphics.drawable.Icon.createWithResource(this, icon), label, label,
+            android.app.PendingIntent.getBroadcast(this, code, android.content.Intent(PIP_ACTION).setPackage(packageName).putExtra("a", code),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT))
+        return PictureInPictureParams.Builder().setAspectRatio(ratio).setActions(listOf(
+            action(1, R.drawable.ic_replay10, "Atrasar 10 segundos"),
+            if (playing) action(2, R.drawable.ic_pause, "Pausar") else action(2, R.drawable.ic_play, "Seguir"),
+            action(3, R.drawable.ic_forward10, "Adelantar 10 segundos"),
+        )).build()
+    }
+    private fun updatePip() { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && inPip) runCatching { setPictureInPictureParams(pipParams()) } }
+    private var pipReceiver: android.content.BroadcastReceiver? = null
+    private fun listenPip() {
+        if (pipReceiver != null) return
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+                val p = player ?: return
+                when (i.getIntExtra("a", 0)) {
+                    1 -> skip(-SKIP_MS)
+                    2 -> { if (p.playbackState == Player.STATE_ENDED) p.seekTo(0); p.playWhenReady = !p.playWhenReady }
+                    3 -> skip(SKIP_MS)
+                }
+                updatePip()
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(this, r, android.content.IntentFilter(PIP_ACTION), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        pipReceiver = r
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -4160,6 +4231,14 @@ class PlayerActivity : ComponentActivity() {
             controls.animate().cancel(); controls.visibility = View.GONE
             nextCard.hide()
             skipIntro?.controlsShown(false)
+            skipIntro?.suspended = true // 15-12: «Omitir intro» no va en la ventanita
+            hidePauseScreen(); ui.removeCallbacks(showPauseScreen)
+            sideBox?.visibility = View.GONE; seekHint.visibility = View.GONE
+            updatePip()
+        } else if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+            // vuelve a pantalla completa: «Omitir intro» otra vez (salvo con el panel de episodios abierto)
+            skipIntro?.suspended = findViewById<View>(R.id.epsPanel).visibility == View.VISIBLE
+            player?.let { if (!it.playWhenReady) armPauseScreen() }
         } else if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
             finish() // se cerró la ventanita: se sale del reproductor (el punto ya quedó guardado en onPause)
         }
@@ -4260,6 +4339,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        pipReceiver?.let { r -> runCatching { unregisterReceiver(r) } }; pipReceiver = null
         // REGLA 6: los códigos de video que se encontraron después del aviso de «empezó a verse» (1 pedido, solo si hay)
         if (embFound.isNotEmpty() || embDead.isNotEmpty()) runCatching {
             if (req.has("path")) { val u = apiUrl("seen") + keyParam().ifEmpty { "?" } + embParams(); Thread { runCatching { httpGet(u) } }.start() }

@@ -159,10 +159,10 @@ class TvCardsAdapter(
         if (c.image.isNullOrBlank() && c.alt.isNullOrBlank()) { h.img.loadFade(null); showName(name, c); return }
         val hp = h.itemView.context.dp(tall) // 12-12: póster de TMDB del tamaño justo (posterFit: w342 en vez de w500)
         // Con el tamaño de la tarjeta: Glide la pide al instante (antes esperaba un redibujo para medirla)
-        val lp = h.itemView.layoutParams
-        val ih = h.img.height.takeIf { it > 0 } ?: lp?.height?.takeIf { it > 0 } ?: hp
-        val iw = h.img.width.takeIf { it > 0 } ?: lp?.width?.takeIf { it > 0 } ?: hp * 2 / 3
-        h.img.loadFade(dev.tvchile.app.phone.posterFit(c.image, hp), dev.tvchile.app.phone.posterFit(c.alt, hp), l, iw, ih)
+        // 15-12 (el usuario: «las carátulas aparecen y desaparecen según me muevo»): el tamaño es SIEMPRE el mismo para la
+        // fila (alto de la fila y 2:3). En la 1.9.455 salía de lo medido o de lo pedido según la tarjeta (142 o 143 px) y
+        // Glide lo tomaba como otra imagen: no la encontraba en memoria y la volvía a leer, con un parpadeo al moverse
+        h.img.loadFade(dev.tvchile.app.phone.posterFit(c.image, hp), dev.tvchile.app.phone.posterFit(c.alt, hp), l, h.itemView.context.dp(tall * 2 / 3), hp)
         if (!ready) showName(name, c) else if (name.visibility != View.INVISIBLE) name.visibility = View.INVISIBLE
     }
     // «TOP 10» como Netflix: cuadrito rojo arriba a la derecha, «TOP» chico sobre «10». Se arma solo la 1.ª vez que una
@@ -435,7 +435,8 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
     // se armaban otras desde cero (inflar el XML era el 55–60 % del trabajo). Con espacio para 3–4 filas se reusan.
     private val pool = RecyclerView.RecycledViewPool().apply { setMaxRecycledViews(0, 36); setMaxRecycledViews(1, 12); setMaxRecycledViews(2, 36) }
     private val scrolls = HashMap<String, Parcelable?>()
-    fun submit(list: List<RowModel>) { rows = list; scrolls.clear(); spots.clear(); notifyDataSetChanged() }
+    // 15-12: la tarjeta en que quedó cada fila se recuerda también al rearmar (lo que llega de fondo no la manda al inicio)
+    fun submit(list: List<RowModel>) { rows = list; scrolls.clear(); notifyDataSetChanged() }
     /** 08-12: deja tarjetas de póster armadas de antemano en el depósito, de a 2 y solo con la pantalla libre (sin
      *  teclas ni dibujo pendiente): las filas de arriba no se desarman al bajar, así que el depósito empezaba vacío y cada
      *  fila nueva inflaba ~10 tarjetas en el momento de bajar. 0 peticiones; ~24 vistas vacías en memoria. */

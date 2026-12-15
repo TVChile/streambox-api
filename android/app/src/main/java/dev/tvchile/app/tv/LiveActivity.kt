@@ -211,9 +211,12 @@ class LiveActivity : FragmentActivity() {
         // la guía»): con la guía abierta, el foco solo entra al menú lateral si se apretó izquierda (o Menú). Si cae ahí
         // solo (la lista se rearmó al llegar la de internet, la pantalla recién abierta, etc.), vuelve al canal marcado
         list.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
-            if (new == null || guide.visibility != View.VISIBLE || !isInside(new, sidebar) || (old != null && isInside(old, sidebar))) return@addOnGlobalFocusChangeListener
+            val inNew = new != null && isInside(new, sidebar)
+            val inOld = old != null && isInside(old, sidebar)
+            if (!inNew) { if (inOld) menuEntered = false; return@addOnGlobalFocusChangeListener }
+            if (inOld) return@addOnGlobalFocusChangeListener
             val asked = SystemClock.uptimeMillis() - lastKeyAt < 1500 && (lastKey == KeyEvent.KEYCODE_DPAD_LEFT || lastKey == KeyEvent.KEYCODE_MENU)
-            if (asked || list.isInTouchMode) return@addOnGlobalFocusChangeListener
+            if (asked || list.isInTouchMode || guide.visibility != View.VISIBLE) { menuEntered = true; return@addOnGlobalFocusChangeListener }
             list.post { if (guide.visibility == View.VISIBLE) { focusSelected(0); TvSidebar.collapseNow(this, sidebar) } }
         }
         // Al volver a la lista desde las categorías o el menú, el foco cae en el canal elegido (no en otro cualquiera)
@@ -2478,9 +2481,18 @@ class LiveActivity : FragmentActivity() {
         }
         // 15-12 (el usuario: «voy por la navbar del Catálogo a En vivo, la navbar se cierra y arriba/abajo me mueven por la
         // navbar y no por la guía»): con el menú CERRADO, arriba/abajo nunca lo recorren: el foco va al canal marcado
+        // 15-12, 2.ª vez (el usuario: «enfoca la guía pero como forzado: al moverme enfoca la navbar y rápido la guía»): antes
+        // se dejaba que Android moviera el foco (caía en el menú, que está a la izquierda de todo) y después se devolvía.
+        // Ahora la flecha se resuelve ANTES: si el foco no está en la lista ni en las categorías, ni en un menú al que se
+        // entró a propósito (izquierda o Menú), arriba/abajo van directo al canal marcado: el menú nunca se toca
         if (guide.visibility == View.VISIBLE && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN)) {
             val f = window.decorView.findFocus()
-            if (f != null && isInside(f, sidebar) && sidebar.width <= dp(80)) { if (e.action == KeyEvent.ACTION_DOWN) focusSelected(0); return true }
+            val chips = findViewById<View>(R.id.chips)
+            val inMenu = f != null && isInside(f, sidebar)
+            val stray = f == null || (!isInside(f, list) && !isInside(f, chips) && !(inMenu && menuEntered))
+            if (stray) { if (down) focusSelected(0); return true }
+            // Desde las categorías: arriba no hay nada (antes subía al menú) y abajo va al canal marcado
+            if (isInside(f!!, chips)) { if (down && k == KeyEvent.KEYCODE_DPAD_DOWN) focusSelected(0); return true }
         }
         if (guide.visibility == View.VISIBLE && wrapList(e)) return true
         // Números con la guía abierta: enfocan ese canal en la guía (1.9.154)
@@ -2583,6 +2595,8 @@ class LiveActivity : FragmentActivity() {
     private var stoppedAt = 0L
     private var lastKey = 0
     private var lastKeyAt = 0L
+    /** El foco entró al menú lateral a propósito (izquierda, Menú o el dedo): ahí arriba/abajo sí recorren el menú */
+    private var menuEntered = false
     override fun onStop() {
         rebufAt = 0L; rebufEv = null // un pegón no se mide con la app atrás
         // 04-12 (el usuario: «estoy en Catálogo, retrocedo, vuelvo a la guía y se ve como se cierra la navbar y ahí
