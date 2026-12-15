@@ -370,7 +370,7 @@ class PhoneDetailActivity : ComponentActivity() {
 
     private fun pick(s: Api.Season) {
         season = s
-        header.findViewById<TextView>(R.id.seasonBtn).text = seasonName(s) + if (detail.seasons.size > 1) "   ▾" else ""
+        header.findViewById<TextView>(R.id.seasonBtn).apply { text = seasonName(s); chevronDown(detail.seasons.size > 1) }
     }
 
     // La lista: posición 0 = la cabecera; después, lo de la pestaña marcada (los episodios de la temporada elegida, las

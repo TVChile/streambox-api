@@ -67,6 +67,15 @@ class RowModel(val title: String, val cards: List<Card>, val heroes: List<Card>?
 
 fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+/** Flecha fina hacia abajo al final del texto (15-12, en vez de «▾», que el usuario vio feo), del tamaño de la letra. */
+fun TextView.chevronDown(show: Boolean) {
+    if (!show) { setCompoundDrawablesRelative(null, null, null, null); return }
+    val d = androidx.core.content.ContextCompat.getDrawable(context, R.drawable.ic_chevron_down)?.mutate() ?: return
+    val size = (textSize * 0.95f).toInt()
+    d.setBounds(0, 0, size, size); d.setTint(currentTextColor)
+    setCompoundDrawablesRelative(null, null, d, null); compoundDrawablePadding = (textSize * 0.3f).toInt()
+}
+
 /** Carga una imagen con un fundido corto (aparece suave en vez de "saltar"); sin dirección, deja la tarjeta vacía. */
 /** Fundido de 180 ms solo para lo que llega por internet (de la memoria o del disco del equipo, sin fundido). */
 object NetFade : com.bumptech.glide.request.transition.TransitionFactory<android.graphics.drawable.Drawable> {

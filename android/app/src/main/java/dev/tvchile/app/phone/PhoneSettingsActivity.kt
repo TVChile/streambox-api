@@ -98,7 +98,7 @@ class PhoneSettingsActivity : ComponentActivity() {
         )
     }
 
-    /** Arriba de Mi perfil (maqueta): la imagen del perfil cuadrada redondeada, el nombre con «▾» y «Familia · Cambiar de
+    /** Arriba de Mi perfil (maqueta): la imagen del perfil cuadrada redondeada, el nombre con la flecha hacia abajo y «Familia · Cambiar de
      *  perfil». Tocar cualquiera abre «¿Quién está viendo?». Sin familia, un botón para crear o unirse a una. */
     private fun header(): View {
         val F = dev.tvchile.app.family.FamilyActivity
@@ -114,7 +114,7 @@ class PhoneSettingsActivity : ComponentActivity() {
         }
         col.addView(iv, LinearLayout.LayoutParams(dp(76), dp(76)))
         col.addView(TextView(this).apply {
-            text = if (p != null) "${p.name} ▾" else "Mi perfil"
+            text = if (p != null) p.name else "Mi perfil"; chevronDown(p != null)
             setTextColor(WHITE); textSize = 24f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
         if (p != null) {

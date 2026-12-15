@@ -132,10 +132,19 @@ object Family {
     /** Sufijo de lo que se guarda por perfil en el equipo ("" sin perfil: lo de siempre). */
     fun suffix(ctx: Context): String = activeId(ctx)?.let { "@$it" } ?: ""
 
-    // El PIN se pide cada vez que se abre la app (pedido del usuario), aunque el pase siga sirviendo
+    // 15-12 (el usuario: «que no me pida cada vez que abro la app el PIN, que recuerde»): como Netflix, el PIN se pide al
+    // ENTRAR a un perfil con PIN, no cada vez que se abre la app. El perfil desbloqueado se recuerda en el equipo
+    // (prefs `fam`/`unlocked`) hasta que se cambia de perfil. Antes (14-12) se pedía en cada apertura.
+    // null = aún no se leyó lo guardado; "" = ninguno (las pruebas lo ponen así para ver la pantalla del PIN)
     @Volatile private var unlocked: String? = null
-    fun needsPin(ctx: Context): Boolean = active(ctx)?.let { it.pin && unlocked != it.id } == true
-    fun markUnlocked(pid: String) { unlocked = pid }
+    fun needsPin(ctx: Context): Boolean = active(ctx)?.let { p ->
+        if (unlocked == null) unlocked = prefs(ctx).getString("unlocked", "") ?: ""
+        p.pin && unlocked != p.id
+    } == true
+    fun markUnlocked(pid: String, ctx: Context? = null) {
+        unlocked = pid
+        ctx?.let { prefs(it).edit().putString("unlocked", pid).apply() }
+    }
 
     /** Cambia el perfil activo (null = ninguno). Trae lo del perfil de fondo. */
     fun select(ctx: Context, pid: String?, ticket: String? = null) {
@@ -144,8 +153,8 @@ object Family {
         val ed = p.edit()
         if (pid == null) ed.remove("pid") else ed.putString("pid", pid)
         if (pid != null && ticket != null) ed.putString("t:$pid", ticket)
+        if (pid != null) { unlocked = pid; ed.putString("unlocked", pid) }
         ed.apply()
-        if (pid != null) unlocked = pid
         if (before != pid) {
             Api.profileChanged(ctx)
             if (pid != null) adoptLocal(ctx, pid)
@@ -386,5 +395,7 @@ object Family {
     private fun fireChanged() { main.post { listeners.forEach { runCatching { it() } } } }
 
     /** Solo pruebas: olvida lo guardado en memoria. */
-    internal fun resetForTests() { snapMemo = null; unlocked = null; flushAt = 0; backoff = 0 }
+    /** Como si la app se cerrara y se volviera a abrir (lo desbloqueado se vuelve a leer del equipo). */
+    internal fun reopenForTests() { snapMemo = null; unlocked = null }
+    internal fun resetForTests() { snapMemo = null; unlocked = ""; flushAt = 0; backoff = 0 }
 }

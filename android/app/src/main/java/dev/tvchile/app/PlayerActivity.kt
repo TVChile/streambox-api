@@ -1,5 +1,6 @@
 package dev.tvchile.app
 
+import dev.tvchile.app.phone.chevronDown
 import android.Manifest
 import android.animation.ValueAnimator
 import android.app.PictureInPictureParams
@@ -3534,7 +3535,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     // ---------- Episodios en el celular como Netflix (15-12, pedido del usuario: «que sea como Netflix») ----------
-    // Toda la pantalla oscura sobre el video: arriba «Temporada 1 ▾» (toca para elegir otra) y la X; los capítulos en
+    // Toda la pantalla oscura sobre el video: arriba «Temporada 1» con la flecha hacia abajo (toca para elegir otra) y la X; los capítulos en
     // tarjetas que se deslizan a los lados: imagen arriba (el que suena con su barra de avance y borde blanco), «1. Nombre»
     // y el resumen debajo. Tocar una tarjeta pone ese capítulo. 0 peticiones (mismas imágenes de la ficha)
     private fun openEpisodesPhone(all: List<Ep>) {
@@ -3581,7 +3582,7 @@ class PlayerActivity : ComponentActivity() {
         box.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(if (tv) 24 else 14) })
         fun fill(season: Int, toCurrent: Boolean) {
             epsSeason = season
-            pick.text = seasonName(season) + if (seasons.size > 1) "  ▾" else ""
+            pick.text = seasonName(season); pick.chevronDown(seasons.size > 1)
             strip.removeAllViews()
             val curS = req.optInt("season"); val curE = req.optInt("episode")
             val cardW = if (tv) (resources.displayMetrics.widthPixels * 0.25f).toInt() else dp(208); val imgH = cardW * 9 / 16

@@ -55,14 +55,15 @@ var Fam = (function () {
   function sendId() { return activeId() || DEV; } // a nombre de quién se manda lo que se ve y se pide el inicio
   function suffix() { var id = activeId(); return id ? '@' + id : ''; }
   function k(name) { return name + suffix(); }
-  var unlocked = null; // el PIN se pide cada vez que se abre la app
-  function needsPin() { var a = active(); return !!(a && a.pin && unlocked !== a.id); }
+  // 15-12 (pedido del usuario: «que no me pida cada vez que abro la app el PIN, que recuerde»): como Netflix, se pide al
+  // entrar a un perfil con PIN; el desbloqueado queda guardado en la TV (fam_unlocked) hasta cambiar de perfil
+  function needsPin() { var a = active(); return !!(a && a.pin && get('fam_unlocked') !== a.id); }
 
   function select(pid, t) {
     var before = activeId();
     put('fam_pid', pid || null);
     if (pid && t != null) put('fam_t:' + pid, t);
-    if (pid) unlocked = pid;
+    if (pid) put('fam_unlocked', pid);
     if (before !== pid) {
       if (window.Cat && Cat.profileChanged) Cat.profileChanged();
       if (pid) adopt(pid);
@@ -242,7 +243,7 @@ var Fam = (function () {
 
   return {
     dev: dev, snapshot: snapshot, inFamily: inFamily, familyName: familyName, profiles: profiles, avatarUrl: avatarUrl,
-    activeId: activeId, active: active, ticket: ticket, sendId: sendId, DEV: DEV, suffix: suffix, k: k, needsPin: needsPin, markUnlocked: function (pid) { unlocked = pid; },
+    activeId: activeId, active: active, ticket: ticket, sendId: sendId, DEV: DEV, suffix: suffix, k: k, needsPin: needsPin, markUnlocked: function (pid) { put('fam_unlocked', pid); },
     select: select, keyOf: keyOf, event: event, sync: sync, call: call, hello: hello, listen: listen, keypad: keypad, setKeypad: setKeypad,
     cwChanged: cwChanged, onOpen: onOpen,
     leave: function () { return call('leave').then(function () { select(null); put('fam_adopted', null); }); }

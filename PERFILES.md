@@ -261,8 +261,10 @@ Con 4 familias (~20 perfiles, ~15 equipos): unas cientos de peticiones y escritu
   `X-Dev`. La 1.ª vez, lo que el equipo ya tenía se manda una sola vez (`seedDevice`, prefs `fam`/`devSeeded`). Prueba
   `FamilyTest.sinFamiliaTodoQuedaEnElEquipo` y `sinFamiliaMandaLoQueYaTeniaUnaVez`. LG: `Fam.sendId`, `seedDevice`,
   `fam_q:dev`, `fam_devSeeded`.
-- Pantallas: Configuración → «Familia y perfiles» (TV) / sección «Familia y perfiles» (celular). El PIN se pide al abrir la
-  app (`App.onActivityResumed` → `FamilyActivity.gateIfNeeded`; Atrás sale de la app). Celular: escanear QR con el lector
+- Pantallas: Configuración → «Familia y perfiles» (TV) / sección «Familia y perfiles» (celular). El PIN se pide al entrar a un
+  perfil con PIN y el desbloqueado se recuerda en el equipo (15-12, pedido del usuario: «que no me pida cada vez que abro la
+  app el PIN»; prefs `fam`/`unlocked`, LG `fam_unlocked`); si falta, al abrir la app (`App.onActivityResumed` →
+  `FamilyActivity.gateIfNeeded`; Atrás sale de la app). Celular: escanear QR con el lector
   de los servicios de Google (sin permiso de cámara), una imagen de QR (ZXing) o escribir el código; un QR de la app abierto
   con la cámara normal (`https://tvchile.pages.dev/f/#…`) abre la aprobación en la app. TV: muestra su QR y escribe códigos
   (números del control o en pantalla).

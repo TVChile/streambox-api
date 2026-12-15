@@ -181,12 +181,15 @@ class FamilyTest {
         assertNull(Family.active(ctx))
     }
 
-    @Test fun pinSePideAlAbrir() = runBlocking {
+    // 15-12 (el usuario: «que no me pida cada vez que abro la app el PIN, que recuerde»)
+    @Test fun pinSeRecuerdaAlVolverAAbrir() = runBlocking {
         server()
         Family.hello(ctx, force = true)
         Family.select(ctx, "p2", "pase")
         assertFalse(Family.needsPin(ctx)) // recién elegido con su PIN
-        Family.resetForTests() // la app se cerró y se volvió a abrir
+        Family.reopenForTests() // la app se cerró y se volvió a abrir: no lo vuelve a pedir
+        assertFalse(Family.needsPin(ctx))
+        Family.resetForTests() // sin nada desbloqueado (otro perfil antes), sí
         assertTrue(Family.needsPin(ctx))
         Family.markUnlocked("p2")
         assertFalse(Family.needsPin(ctx))

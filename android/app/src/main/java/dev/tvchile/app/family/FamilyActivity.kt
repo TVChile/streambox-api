@@ -394,7 +394,7 @@ open class FamilyActivity : FragmentActivity() {
             run {
                 val o = Family.call(this, "pin", JSONObject().put("profile", p.id).put("pin", pin))
                 Family.select(this, p.id, o.optString("ticket"))
-                Family.markUnlocked(p.id)
+                Family.markUnlocked(p.id, this)
                 done()
             }.invokeOnCompletion {
                 // Si no entró (PIN incorrecto), se borra para volver a escribir
@@ -459,7 +459,7 @@ open class FamilyActivity : FragmentActivity() {
             run {
                 val o = Family.call(this, "pin", JSONObject().put("profile", p.id).put("pin", pin))
                 Family.select(this, p.id, o.optString("ticket"))
-                Family.markUnlocked(p.id)
+                Family.markUnlocked(p.id, this)
                 done()
             }.invokeOnCompletion {
                 // Si no entró (PIN incorrecto), se borra para volver a escribir
@@ -1003,7 +1003,7 @@ open class FamilyActivity : FragmentActivity() {
             from.startActivity(Intent(from, if (tvUi) FamilyTvActivity::class.java else FamilyActivity::class.java).putExtra(EXTRA_MODE, mode).putExtra(EXTRA_GATE, gate))
         }
 
-        /** Al volver a cualquier pantalla de la app: si el perfil activo tiene PIN y no se escribió desde que se abrió la app, se pide. */
+        /** Al volver a cualquier pantalla de la app: si el perfil activo tiene PIN y no se desbloqueó en este equipo, se pide (15-12: se recuerda, ya no se pide en cada apertura). */
         fun gateIfNeeded(a: android.app.Activity) {
             if (gateOpen || a is FamilyActivity || a is dev.tvchile.app.PlayerActivity || !Family.needsPin(a)) return
             if (!a.javaClass.name.startsWith("dev.tvchile.app.")) return
