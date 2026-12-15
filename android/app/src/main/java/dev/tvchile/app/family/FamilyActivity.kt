@@ -251,7 +251,10 @@ open class FamilyActivity : FragmentActivity() {
         f.background = shape(bg, 6)
         f.clipToOutline = true
         @Suppress("DEPRECATION") val sd = resources.displayMetrics.scaledDensity
-        f.addView(text(name.take(1).uppercase(), size * 0.42f / sd, bold = true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
+        // Sin nombre todavía (perfil nuevo): una persona blanca, nunca un «?» (15-12, el usuario: «¿eso de ?»)
+        if (name.isBlank()) f.addView(ImageView(this).apply { setImageResource(dev.tvchile.app.R.drawable.ic_nav_profile_on); alpha = 0.9f },
+            FrameLayout.LayoutParams(size * 11 / 20, size * 11 / 20, Gravity.CENTER))
+        else f.addView(text(name.trim().take(1).uppercase(), size * 0.42f / sd, bold = true).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
         val url = Family.avatarUrl(this, avatar)
         if (url != null) {
             val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
@@ -584,13 +587,41 @@ open class FamilyActivity : FragmentActivity() {
         col.setPadding(d(24), d(if (tv) 36 else 56), d(24), d(24))
         col.addView(text(if (p == null) "Nuevo perfil" else "Editar perfil", sp(44f, 22f), bold = !tv).apply { gravity = Gravity.CENTER })
         val body = LinearLayout(this).apply { orientation = if (tv) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; gravity = if (tv) Gravity.TOP else Gravity.CENTER_HORIZONTAL }
-        val av = avatar(st.name.ifEmpty { "?" }, st.avatar, d(if (tv) 200 else 120)).apply { isFocusable = true; isClickable = true }
-        val avBox = FrameLayout(this)
-        avBox.addView(av, FrameLayout.LayoutParams(d(if (tv) 200 else 120), d(if (tv) 200 else 120)))
-        avBox.addView(ImageView(this).apply { setImageResource(dev.tvchile.app.R.drawable.ic_edit_pencil); setPadding(d(10), d(10), d(10), d(10)); background = shape(Color.BLACK, 999, WHITE, 2) },
-            FrameLayout.LayoutParams(d(44), d(44), Gravity.START or Gravity.BOTTOM).apply { leftMargin = d(10); bottomMargin = d(10) })
-        av.setOnFocusChangeListener { _, f -> av.foreground = if (f) shape(0, 6, WHITE, 4) else null }
-        av.setOnClickListener { go { showAvatars(p, st) } }
+        // Como Netflix (15-12, el usuario con foto: «el lápiz al lado se ve feo», «Cambiar imagen suena raro»): la imagen
+        // del perfil con un lápiz chico en la esquina de abajo a la derecha; tocarla elige otra. Un perfil nuevo parte con
+        // una imagen al azar de las que subió el administrador (si no hay, la inicial del nombre mientras se escribe)
+        val avSize = d(if (tv) 200 else 120)
+        val avBox = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        var av: FrameLayout? = null
+        fun paintAv() {
+            av?.let { avBox.removeView(it) }
+            val v = avatar(st.name, st.avatar, avSize).apply { isFocusable = true; isClickable = true }
+            v.setOnFocusChangeListener { _, f -> v.foreground = if (f) shape(0, 6, WHITE, 4) else null }
+            v.setOnClickListener { go { showAvatars(p, st) } }
+            avBox.addView(v, 0, FrameLayout.LayoutParams(avSize, avSize))
+            av = v
+        }
+        paintAv()
+        val badge = d(if (tv) 44 else 34)
+        avBox.addView(ImageView(this).apply {
+            setImageResource(dev.tvchile.app.R.drawable.ic_edit_pencil); setColorFilter(Color.BLACK)
+            setPadding(badge / 4, badge / 4, badge / 4, badge / 4)
+            background = shape(WHITE, 999, Color.BLACK, 3)
+            isClickable = true; setOnClickListener { go { showAvatars(p, st) } }
+        }, FrameLayout.LayoutParams(badge, badge, Gravity.END or Gravity.BOTTOM).apply { rightMargin = -badge / 3; bottomMargin = -badge / 3 })
+        // El lápiz sobresale un poco de la esquina (dentro del marco, así no se corta) y la imagen sigue al centro
+        avBox.setPadding(badge / 3, badge / 3, badge / 3, badge / 3)
+        if (p == null && draft == null) lifecycleScope.launch {
+            try {
+                Api.ensureConfig(this@FamilyActivity)
+                val gs = JSONObject(Api.apiText(this@FamilyActivity, "/v1/fam/avatars")).optJSONArray("groups")
+                val ids = ArrayList<Int>()
+                for (i in 0 until (gs?.length() ?: 0)) { val it = gs!!.getJSONObject(i).optJSONArray("items") ?: continue; for (j in 0 until it.length()) ids += it.getJSONObject(j).optInt("id") }
+                val taken = Family.profiles(this@FamilyActivity).mapNotNull { it.avatar }.toSet()
+                val pick = (ids.filter { it !in taken }.ifEmpty { ids }).randomOrNull() ?: return@launch
+                if (!isFinishing && st.avatar == null && !st.picked) { st.avatar = pick; paintAv() }
+            } catch (_: Exception) {}
+        }
         body.addView(avBox, LinearLayout.LayoutParams(-2, -2).apply { if (tv) rightMargin = d(48) else bottomMargin = d(24) })
         val form = column(Gravity.START)
         form.addView(text("Nombre", sp(18f, 14f), SECONDARY), LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = d(8) })
@@ -602,7 +633,10 @@ open class FamilyActivity : FragmentActivity() {
             setPadding(d(18), 0, d(18), 0); background = shape(0xFF22262C.toInt(), if (tv) 0 else 10, if (tv) TERTIARY else 0, 2)
             setOnFocusChangeListener { _, f -> background = shape(0xFF22262C.toInt(), if (tv) 0 else 10, if (f) WHITE else if (tv) TERTIARY else 0, 3) }
             addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { st.name = s?.toString() ?: "" }
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val was = st.name.trim().take(1).uppercase(); st.name = s?.toString() ?: ""
+                    if (st.avatar == null && st.name.trim().take(1).uppercase() != was) paintAv()
+                }
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
@@ -616,7 +650,6 @@ open class FamilyActivity : FragmentActivity() {
             }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(12) })
             if (st.pin && p?.pin == true) form.addView(row("Cambiar el PIN", null) { go { showNewPin(p, st) } }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(12) })
         }
-        form.addView(row("Cambiar imagen", null) { go { showAvatars(p, st) } }, LinearLayout.LayoutParams(-1, -2))
         body.addView(form, LinearLayout.LayoutParams(if (tv) d(520) else -1, -2))
         // 15-12 (el usuario con foto): en el celular el formulario medía lo que la imagen (120 dp) y «Bloquear con PIN» salía
         // partido en sílabas: ahora ocupa todo el ancho
@@ -637,7 +670,7 @@ open class FamilyActivity : FragmentActivity() {
 
     private fun onBackPressedCompat() { @Suppress("DEPRECATION") onBackPressed() }
 
-    private class Draft(var name: String, var avatar: Int?, var pin: Boolean, var newPin: String?, var cur: String?)
+    private class Draft(var name: String, var avatar: Int?, var pin: Boolean, var newPin: String?, var cur: String?) { var picked = false }
 
     // Un perfil con PIN se edita sabiendo su PIN actual (lo pide la API): se pide una vez
     private fun withPin(p: Family.Profile, st: Draft, then: (String?) -> Unit) {
@@ -698,40 +731,48 @@ open class FamilyActivity : FragmentActivity() {
     }
 
     // Imágenes para elegir (las sube el administrador, por grupos)
+    // Como Netflix (15-12, el usuario con foto: «quita eso de Sin imagen… debería ser como el de Netflix»): arriba la flecha y
+    // «Seleccionar imagen» al centro; cada serie es una fila de imágenes grandes que se desliza a los lados (se asoma la
+    // siguiente). Sin la opción «Sin imagen»: si no se elige ninguna, el perfil queda con su inicial.
     private fun showAvatars(p: Family.Profile?, st: Draft) {
         val screen = { showAvatars(p, st) }
         val col = column(Gravity.START)
-        col.setPadding(d(if (tv) 72 else 20), d(if (tv) 40 else 56), d(if (tv) 72 else 20), d(32))
-        col.addView(text("Elige una imagen", sp(40f, 22f), bold = !tv))
+        col.setPadding(0, d(if (tv) 40 else 6), 0, d(32))
+        val side = d(if (tv) 72 else 16)
+        if (tv) col.addView(text("Seleccionar imagen", sp(40f, 22f)), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = side })
+        else col.addView(text("Seleccionar imagen", 19f).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, d(44)))
         val loading = text("Cargando…", sp(20f, 15f), SECONDARY)
-        col.addView(loading, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(24) })
+        col.addView(loading, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(24); leftMargin = side })
         set(screen, ScrollView(this).apply { addView(col) })
         run {
             Api.ensureConfig(this)
             val o = JSONObject(Api.apiText(this, "/v1/fam/avatars"))
             col.removeView(loading)
-            val size = d(if (tv) 120 else 84)
-            val perLine = if (tv) 7 else 3
-            fun group(name: String, items: List<Pair<Int?, String?>>) {
-                col.addView(text(name, sp(22f, 16f), bold = true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(28); bottomMargin = d(12) })
-                var line: LinearLayout? = null
-                items.forEachIndexed { i, (id, _) ->
-                    if (i % perLine == 0) { line = LinearLayout(this@FamilyActivity).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }; col.addView(line, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = d(16) }) }
-                    val a = avatar(st.name.ifEmpty { "?" }, id, size).apply { isFocusable = true; isClickable = true }
+            val gap = d(8)
+            // Celular: caben 3 y se asoma la 4.ª (como Netflix); TV: tamaño fijo
+            val size = if (tv) d(150) else ((resources.displayMetrics.widthPixels - side - 3 * gap) / 3.3f).toInt()
+            val gs = o.optJSONArray("groups")
+            for (gi in 0 until (gs?.length() ?: 0)) {
+                val g = gs!!.getJSONObject(gi); val its = g.optJSONArray("items") ?: continue
+                if (its.length() == 0) continue
+                col.addView(text(g.optString("name").ifEmpty { "Imágenes" }, sp(24f, 17f), bold = true),
+                    LinearLayout.LayoutParams(-2, -2).apply { leftMargin = side; topMargin = d(if (tv) 28 else 20); bottomMargin = d(10) })
+                val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false; clipToPadding = false; setPadding(side, d(6), side, d(6)) }
+                for (j in 0 until its.length()) {
+                    val id = its.getJSONObject(j).optInt("id")
+                    val a = avatar(st.name, id, size).apply { isFocusable = true; isClickable = true }
                     if (id == st.avatar) a.tag = FOCUS
                     a.setOnFocusChangeListener { v, f -> v.foreground = if (f) shape(0, 6, WHITE, 4) else null; v.animate().scaleX(if (f) 1.08f else 1f).scaleY(if (f) 1.08f else 1f).setDuration(120).start() }
-                    a.setOnClickListener { st.avatar = id; back.removeLastOrNull(); showEdit(p, st) }
-                    line!!.addView(a, LinearLayout.LayoutParams(size, size).apply { if (i % perLine > 0) leftMargin = d(16) })
+                    a.setOnClickListener { st.avatar = id; st.picked = true; back.removeLastOrNull(); showEdit(p, st) }
+                    line.addView(a, LinearLayout.LayoutParams(size, size).apply { if (j > 0) leftMargin = gap })
                 }
+                col.addView(android.widget.HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; clipChildren = false; clipToPadding = false
+                    addView(line)
+                }, LinearLayout.LayoutParams(-1, -2))
             }
-            group("Sin imagen", listOf(null to null))
-            val gs = o.optJSONArray("groups")
-            for (i in 0 until (gs?.length() ?: 0)) {
-                val g = gs!!.getJSONObject(i); val it = g.optJSONArray("items") ?: continue
-                group(g.optString("name").ifEmpty { "Imágenes" }, (0 until it.length()).map { j -> it.getJSONObject(j).optInt("id") to null })
-            }
-            if ((gs?.length() ?: 0) == 0) col.addView(text("Todavía no hay imágenes. El administrador puede subirlas en su panel.", sp(18f, 14f), TERTIARY), LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(20) })
-            noHighlight(col); root.post { firstFocus(col)?.requestFocus() }
+            if ((gs?.length() ?: 0) == 0) col.addView(text("Todavía no hay imágenes. El administrador puede subirlas en su panel.", sp(18f, 14f), TERTIARY), LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(20); leftMargin = side; rightMargin = side })
+            noHighlight(col); root.post { (firstFocus(col) ?: col.getFocusables(View.FOCUS_DOWN).firstOrNull())?.requestFocus() }
         }
     }
 

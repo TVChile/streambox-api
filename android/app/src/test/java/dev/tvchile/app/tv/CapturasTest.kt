@@ -1215,6 +1215,24 @@ class CapturasTest {
         File(out, "cel-selector-temporada.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    // 15-12 (el usuario con Futurama: «que se vea bien con varias temporadas»): 14 temporadas, elegida la 2 y la 13
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celSelectorTemporadaLarga() {
+        for (sel in listOf(1, 12)) {
+            val a = abrir(PhoneDetailActivity::class.java, ficha("series", "tt0903747"))
+            dev.tvchile.app.phone.SeasonPicker.show(a, (1..14).map { "Temporada $it" }, sel) {}
+            esperar(1)
+            val dlg = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            val v = a.window.decorView; val dv = dlg.window!!.decorView
+            val bmp = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(bmp); v.draw(c)
+            dv.measure(android.view.View.MeasureSpec.makeMeasureSpec(v.width, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(v.height, android.view.View.MeasureSpec.EXACTLY))
+            dv.layout(0, 0, v.width, v.height); dv.draw(c)
+            File(out, "cel-selector-temporada-larga-${sel + 1}.png").outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            dlg.dismiss()
+        }
+    }
+
     // 15-12 (demo «B»): la ficha al bajar: episodios de la serie y carátulas similares de la película
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celFichaSerieEpisodios() {

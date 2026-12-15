@@ -30,22 +30,24 @@ object SeasonPicker {
         val d = a.resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
         val dlg = Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        val root = FrameLayout(a).apply { setBackgroundColor(0xEB000000.toInt()) }
+        // 15-12 (el usuario con foto de Futurama, 14 temporadas: «esto tiene errores, que se vea bien con varias»):
+        // fondo casi negro, la lista en una zona que termina ANTES de la X (nunca pasa por debajo), se desliza entera
+        // (antes, con muchas, la «Temporada 1» quedaba cortada arriba y no se podía llegar a ella) y se apaga arriba y abajo
+        val root = FrameLayout(a).apply { setBackgroundColor(0xF5000000.toInt()); setOnClickListener { dlg.dismiss() } }
         val list = LinearLayout(a).apply {
-            // 15-12 (el usuario: «debería estar centrado»): las temporadas al medio de la pantalla (arriba y abajo el mismo
-            // espacio, que deja libre la X); si son muchas, se deslizan
+            // Pocas temporadas: al medio de la zona; muchas: se deslizan desde la primera
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
-            setPadding(0, dp(120), 0, dp(120))
+            setPadding(0, dp(40), 0, dp(40))
         }
         var chosen: View? = null
         names.forEachIndexed { i, n ->
             val sel = i == selected
             val t = TextView(a).apply {
-                text = n; gravity = Gravity.CENTER
+                text = n; gravity = Gravity.CENTER; maxLines = 1
                 setTextColor(if (sel) Color.WHITE else 0xFFA8A8AE.toInt())
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, if (sel) 22f else 19f)
                 typeface = if (sel) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                setPadding(dp(24), dp(16), dp(24), dp(16))
+                setPadding(dp(24), dp(14), dp(24), dp(14))
                 isClickable = true; isFocusable = true
                 setOnClickListener { dlg.dismiss(); if (i != selected) onPick(i) }
             }
@@ -54,15 +56,15 @@ object SeasonPicker {
         }
         val scroll = ScrollView(a).apply {
             isVerticalScrollBarEnabled = false; isFillViewport = true; overScrollMode = View.OVER_SCROLL_NEVER
-            addView(list, FrameLayout.LayoutParams(-1, -2).apply { gravity = Gravity.CENTER_VERTICAL })
+            // Las temporadas se apagan al llegar a los bordes de la zona (arriba y justo antes de la X)
+            isVerticalFadingEdgeEnabled = true; setFadingEdgeLength(dp(56))
+            // Sin gravedad en el hijo: con gravedad al centro, una lista más alta que la zona quedaba corrida hacia arriba
+            addView(list, FrameLayout.LayoutParams(-1, -2))
         }
         // Tocar fuera de una temporada (el espacio vacío) también cierra
         list.setOnClickListener { dlg.dismiss() }
-        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
-        // Sombra abajo para que la lista se apague antes de la X
-        root.addView(View(a).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xFF000000.toInt(), 0x00000000))
-        }, FrameLayout.LayoutParams(-1, dp(150), Gravity.BOTTOM))
+        // La zona de la lista: desde arriba (dejando la hora) hasta 16 dp sobre la X
+        root.addView(scroll, FrameLayout.LayoutParams(-1, -1).apply { topMargin = dp(32); bottomMargin = dp(40 + 56 + 16) })
         val close = ImageView(a).apply {
             setImageResource(R.drawable.ic_close); setColorFilter(Color.BLACK)
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }

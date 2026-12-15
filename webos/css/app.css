@@ -698,7 +698,8 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 .famAv img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
 .famIni { color: #fff; font-weight: 700; }
 .famPencil, .famPencilSmall { position: absolute; left: 0; top: 0; width: 100%; height: 100%; border-radius: 6px; background: rgba(0,0,0,.8) no-repeat center/34% url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>'); }
-.famPencilSmall { left: 10px; top: auto; bottom: 10px; width: 42px; height: 42px; border-radius: 50%; border: 2px solid #fff; background-color: #000; background-size: 55%; }
+.famPencilSmall { left: auto; top: auto; right: -14px; bottom: -14px; width: 44px; height: 44px; border-radius: 50%; border: 3px solid #000; background-color: #fff; background-size: 50%; background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg>'); }
+.famIni.famNobody { width: 100%; height: 100%; background: no-repeat center/55% url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="white"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>'); }
 .famAdd .famTileBox { display: flex; align-items: center; justify-content: center; }
 .famPlus { width: 88px; height: 88px; border-radius: 50%; background: #22262C; color: #C2C6D0; font-size: 46px; display: flex; align-items: center; justify-content: center; }
 .famAdd.focus .famPlus { background: #fff; color: #000; }

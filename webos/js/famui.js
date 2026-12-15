@@ -86,7 +86,8 @@ var FamUI = (function () {
     var h = 0; for (var i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
     var box = el('div', 'famAv'); box.style.width = box.style.height = size + 'px';
     box.style.background = PALETTE[(at >= 0 ? at : Math.abs(h)) % PALETTE.length];
-    var ini = el('div', 'famIni', (name || '?').charAt(0).toUpperCase()); ini.style.fontSize = Math.round(size * 0.42) + 'px';
+    // Sin nombre todavía: una persona blanca, nunca un «?» (15-12, como la app de Android)
+    var ini = el('div', 'famIni' + (name && name.trim() ? '' : ' famNobody'), (name || '').trim().charAt(0).toUpperCase()); ini.style.fontSize = Math.round(size * 0.42) + 'px';
     box.appendChild(ini);
     var u = Fam.avatarUrl(av);
     if (u) { var img = el('img'); img.src = u; img.onerror = function () { img.remove(); }; box.appendChild(img); }
@@ -200,12 +201,26 @@ var FamUI = (function () {
     var p = page(pr ? 'Editar perfil' : 'Nuevo perfil'); p.classList.add('famCenter');
     var body = el('div', 'famEdit');
     var av = ff(el('div', 'famEditAv'), function () { go(function () { showAvatars(pr, st); }); });
-    av.appendChild(avatar(st.name || '?', st.avatar, 188)); av.appendChild(el('div', 'famPencilSmall'));
+    // Como Netflix: la imagen con un lápiz chico en la esquina (sin la fila «Cambiar imagen») y un perfil nuevo parte con
+    // una imagen al azar de las que subió el administrador (si no hay, la inicial del nombre mientras se escribe)
+    function paintAv() { av.innerHTML = ''; av.appendChild(avatar(st.name || '', st.avatar, 188)); av.appendChild(el('div', 'famPencilSmall')); }
+    paintAv();
     body.appendChild(av);
+    if (!pr && st.avatar == null && !st.picked && !st.tried) {
+      st.tried = true;
+      Api.get(Api.url('/v1/fam/avatars'), 15000).then(function (t) {
+        var ids = []; (JSON.parse(t).groups || []).forEach(function (g) { (g.items || []).forEach(function (i) { ids.push(i.id); }); });
+        var taken = {}; Fam.profiles().forEach(function (q) { if (q.avatar != null) taken[q.avatar] = 1; });
+        var free = ids.filter(function (i) { return !taken[i]; }); if (!free.length) free = ids;
+        if (!free.length || st.avatar != null || st.picked) return;
+        st.avatar = free[Math.floor(Math.random() * free.length)];
+        if (cur === screen) paintAv();
+      }, function () {});
+    }
     var form = el('div', 'famForm');
     form.appendChild(el('div', 'famLabel', 'Nombre'));
     var name = el('input', 'famInput'); name.value = house ? 'Casa' : st.name; name.maxLength = 20; name.disabled = house;
-    name.oninput = function () { st.name = name.value; };
+    name.oninput = function () { var was = (st.name || '').trim().charAt(0).toUpperCase(); st.name = name.value; if (st.avatar == null && st.name.trim().charAt(0).toUpperCase() !== was) paintAv(); };
     var wrap = ff(el('div', 'famInputWrap' + (pr ? '' : ' first')), function () { if (!house) name.focus(); });
     wrap.appendChild(name); form.appendChild(wrap);
     if (!house) {
@@ -214,7 +229,6 @@ var FamUI = (function () {
       }));
       if (st.pin && pr && pr.pin) form.appendChild(row('Cambiar el PIN', null, null, function () { go(function () { showNewPin(pr, st, null); }); }));
     }
-    form.appendChild(row('Cambiar imagen', null, null, function () { go(function () { showAvatars(pr, st); }); }));
     body.appendChild(form); p.appendChild(body);
     var btns = el('div', 'famBtns');
     var save = button('Guardar', true, function () { saveProfile(pr, st); }); save.classList.add('upper'); if (pr) save.classList.remove('first');
@@ -267,7 +281,7 @@ var FamUI = (function () {
   }
   function showAvatars(pr, st) {
     var screen = function () { showAvatars(pr, st); };
-    var p = page('Elige una imagen'); p.classList.add('famAvatars');
+    var p = page('Seleccionar imagen'); p.classList.add('famAvatars');
     var loading = el('div', 'famSub', 'Cargando…'); p.appendChild(loading);
     set(screen, p);
     Api.get(Api.url('/v1/fam/avatars'), 15000).then(function (t) {
@@ -277,12 +291,12 @@ var FamUI = (function () {
         p.appendChild(el('div', 'famGroup', name));
         var g = el('div', 'famGrid');
         ids.forEach(function (id) {
-          var a = ff(el('div', 'famPick' + (id === st.avatar ? ' first' : '')), function () { st.avatar = id; stack.pop(); cur = null; showEdit(pr, st); });
-          a.appendChild(avatar(st.name || '?', id, 113)); g.appendChild(a);
+          var a = ff(el('div', 'famPick' + (id === st.avatar ? ' first' : '')), function () { st.avatar = id; st.picked = true; stack.pop(); cur = null; showEdit(pr, st); });
+          a.appendChild(avatar(st.name || '', id, 113)); g.appendChild(a);
         });
         p.appendChild(g);
       }
-      group('Sin imagen', [null]);
+      // Sin «Sin imagen» (15-12, como Netflix): si no se elige ninguna, el perfil queda con su inicial
       (o.groups || []).forEach(function (g) { group(g.name || 'Imágenes', (g.items || []).map(function (i) { return i.id; })); });
       if (!(o.groups || []).length) p.appendChild(el('div', 'famSub', 'Todavía no hay imágenes. El administrador puede subirlas en su panel.'));
       focus(root.querySelector('.ff.first') || root.querySelector('.ff'));
