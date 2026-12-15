@@ -426,6 +426,8 @@ var LivePlayer = (function () {
     play: play, stop: stop, pause: pause, warm: warm, failed: function () { return failedNow; },
     el: function () { return video; },
     state: state, pauseToggle: pauseToggle, back: back, toLive: toLive, pasts: pasts, pickPast: pickPast,
-    playable: function (ch) { return variants(ch).length > 0; }
+    playable: function (ch) { return variants(ch).length > 0; },
+    // 15-12: el canal que suena (panel /familias, presence.js)
+    watching: function () { return cur && cur.ch ? { t: 'l', k: 'canal:' + cur.ch.id, n: cur.ch.name || '' } : null; }
   };
 })();

@@ -84,6 +84,30 @@ async function touch(c, dev, body, req) {
   return dev;
 }
 
+// ---------- Estado en vivo e historial de cada equipo (15-12) ----------
+
+const LOG_MAX = 150;
+const PRESENCE_WRITE = 9 * 60 * 1000; // con la app abierta, «sigue conectado» se anota cada ~10 min
+const ONLINE_MS = 16 * 60 * 1000; // sin aviso en 16 min (avisa cada 5 y anota cada 10): desconectado
+const parseJson = (s, d) => { if (!s) return d; try { return JSON.parse(s) ?? d; } catch { return d; } };
+// Lo que ve el equipo: t «v» película/serie o «l» canal, k la clave (movie:tt…, series:tt…, canal:<id>), n el nombre,
+// ep «T1:E3 · nombre», p el perfil, at/m cuándo empezó y cuántos minutos (solo en el historial)
+function cleanItem(x, current) {
+  if (!x || typeof x !== 'object') return null;
+  const t = x.t === 'l' ? 'l' : x.t === 'v' ? 'v' : null;
+  const k = clean(x.k, 90), n = clean(x.n, 80);
+  if (!t || !k || !n) return null;
+  const o = { t, k, n };
+  const ep = clean(x.ep, 90); if (ep) o.ep = ep;
+  const p = clean(x.p, 40); if (p) o.p = p;
+  if (!current) {
+    o.at = Math.min(Date.now(), Number(x.at) || 0);
+    o.m = Math.max(1, Math.min(24 * 60, Math.round(Number(x.m) || 1)));
+    if (!o.at) return null;
+  }
+  return o;
+}
+
 // ---------- Familias y perfiles ----------
 
 const profView = (p) => ({ id: p.id, name: p.name, avatar: p.avatar ?? null, pin: !!p.pin_hash, house: !!p.house, pos: p.pos });
@@ -219,6 +243,47 @@ const appActions = {
   async hello(c, dev, body, req) {
     dev = await touch(c, dev, body, req);
     return ok(await snapshot(c, dev));
+  },
+
+  // 15-12: «Conectado / desconectado» y lo que se ve (panel /familias). La app lo manda cada 5 min mientras está abierta,
+  // cuando empieza a ver otra cosa y una vez al cerrarse (`on: false`). Se escribe solo si algo cambió o pasaron 9 min
+  // (REGLA 1: ~6 escrituras por hora con la app abierta, 0 con la app cerrada). Devuelve el pedido del panel, si hay
+  async presence(c, dev, body, req) {
+    const now = Date.now();
+    const row = await c.db.prepare('SELECT seen_at, live, log, cmd, app FROM fam_devices WHERE id = ?').bind(dev.id).first();
+    if (!row) return err(401, 'Equipo no registrado: llama primero a hello');
+    const on = body?.on !== false;
+    const w = cleanItem(body?.w, true);
+    // El perfil con que se usa la app en este momento (nombre; sin familia o sin perfil elegido: vacío)
+    const prof = clean(body?.p, 40);
+    const live = JSON.stringify({ on, p: prof || undefined, w: w ? { ...w, since: Math.max(now - DAY, Math.min(now, Number(body?.w?.since) || now)) } : null });
+    const old = parseJson(row.live, {});
+    const same = old && old.on === on && (old.p || '') === prof && (old.w?.k || '') === (w?.k || '') && (old.w?.ep || '') === (w?.ep || '');
+    const done = (Array.isArray(body?.done) ? body.done : []).slice(0, 60).map((x) => cleanItem(x, false)).filter(Boolean);
+    let log = null;
+    if (done.length) {
+      const list = parseJson(row.log, []);
+      const seen = new Set(list.map((x) => `${x.at}|${x.k}`));
+      done.sort((a, b) => a.at - b.at);
+      for (const x of done) {
+        if (seen.has(`${x.at}|${x.k}`)) continue;
+        // Lo mismo seguido (una pausa, volver a la app) se junta en una sola línea con los minutos sumados
+        const last = list[list.length - 1];
+        if (last && last.k === x.k && (last.ep || '') === (x.ep || '') && x.at >= last.at && x.at - (last.at + last.m * 60000) < 15 * 60000) last.m = Math.min(24 * 60, last.m + x.m);
+        else list.push(x);
+      }
+      list.sort((a, b) => a.at - b.at);
+      log = JSON.stringify(list.slice(-LOG_MAX));
+    }
+    const cmd = parseJson(row.cmd, null);
+    const give = cmd && !cmd.got ? cmd : null;
+    const app = clean(body?.app, 20) || row.app || '';
+    if (log || !same || give || app !== row.app || now - row.seen_at > PRESENCE_WRITE) {
+      await c.db.prepare('UPDATE fam_devices SET seen_at = ?, live = ?, app = ?, log = COALESCE(?, log), cmd = ? WHERE id = ?')
+        .bind(now, live, app, log, give ? JSON.stringify({ ...give, got: now }) : row.cmd, dev.id).run();
+      forgetDevice(dev.id);
+    }
+    return ok({ ok: true, cmd: give ? { t: give.t, at: give.at } : null });
   },
 
   async create(c, dev, body) {
@@ -622,7 +687,7 @@ const adminActions = {
     const [fams, profs, devs, codes, admins, av, visits] = await Promise.all([
       c.db.prepare('SELECT id, name, created_at FROM fam_families ORDER BY created_at').all(),
       c.db.prepare('SELECT * FROM fam_profiles ORDER BY pos, created_at').all(),
-      c.db.prepare('SELECT id, family_id, name, kind, app, city, first_at, seen_at FROM fam_devices WHERE family_id IS NOT NULL OR seen_at > ? ORDER BY seen_at DESC LIMIT 300').bind(now - 60 * DAY).all(),
+      c.db.prepare('SELECT id, family_id, name, kind, app, city, first_at, seen_at, live, cmd FROM fam_devices WHERE family_id IS NOT NULL OR seen_at > ? ORDER BY seen_at DESC LIMIT 300').bind(now - 60 * DAY).all(),
       c.db.prepare("SELECT code, nonce, kind, family_id, expires FROM fam_codes WHERE kind = 'invite' AND state = 'open' AND expires > ?").bind(now).all(),
       c.db.prepare('SELECT name, created_at, seen_at FROM fam_admins ORDER BY created_at').all(),
       avatarList(c),
@@ -714,6 +779,26 @@ const adminActions = {
     ]);
     forgetDevice(id);
     return ok({ ok: true });
+  },
+
+  // 15-12: pedirle a uno o varios equipos que se actualicen. La app lo recibe en su próximo aviso (máx. 5 min si está
+  // abierta; si no, al abrirla) y ofrece instalar la versión nueva. 1 escritura por equipo
+  async devUpdate(c, a, body) {
+    const ids = (Array.isArray(body?.devices) ? body.devices : [body?.device]).map((x) => String(x || '')).filter((x) => /^[0-9a-f]{32}$/.test(x)).slice(0, 100);
+    if (!ids.length) return err(400, 'Falta el equipo');
+    const cmd = JSON.stringify({ t: 'update', at: Date.now(), got: 0 });
+    await c.db.batch(ids.map((id) => c.db.prepare('UPDATE fam_devices SET cmd = ? WHERE id = ?').bind(cmd, id)));
+    return ok({ ok: true, n: ids.length });
+  },
+  async devCancel(c, a, body) {
+    await c.db.prepare('UPDATE fam_devices SET cmd = NULL WHERE id = ?').bind(String(body?.device || '')).run();
+    return ok({ ok: true });
+  },
+  // El historial de un equipo (canales, películas y series vistas 1 min o más), lo más nuevo primero. 1 lectura
+  async devHistory(c, a, body) {
+    const r = await c.db.prepare('SELECT log, live, seen_at FROM fam_devices WHERE id = ?').bind(String(body?.device || '')).first();
+    if (!r) return err(404, 'Ese equipo no existe');
+    return ok({ items: parseJson(r.log, []).reverse() });
   },
 
   // Escaneaste con el panel el QR de un equipo (o escribiste su código): entra a esa familia
@@ -808,7 +893,14 @@ const adminActions = {
   },
 };
 
-const devView = (d) => ({ id: d.id, name: d.name, kind: d.kind, app: d.app, city: d.city, first: d.first_at, seen: d.seen_at });
+// 15-12: además, si está conectado ahora (`online`), qué está viendo (`now`) y el pedido de actualizar (`cmd`). `live`
+// null = una versión de la app que todavía no avisa su estado (solo se sabe cuándo se abrió por última vez)
+const devView = (d) => {
+  const live = parseJson(d.live, null), cmd = parseJson(d.cmd, null);
+  const online = !!(live && live.on && Date.now() - d.seen_at < ONLINE_MS);
+  return { id: d.id, name: d.name, kind: d.kind, app: d.app, city: d.city, first: d.first_at, seen: d.seen_at,
+    live: !!live, online, profile: live?.p || '', now: online ? live.w || null : null, cmd: cmd ? { t: cmd.t, at: cmd.at, got: cmd.got || 0 } : null };
+};
 
 export async function famAdmin(c, req, body) {
   // El primer administrador: solo mientras no haya ninguno (se hace una vez al publicar; ver PERFILES.md)

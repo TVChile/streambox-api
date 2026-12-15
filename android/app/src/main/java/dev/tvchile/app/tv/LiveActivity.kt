@@ -56,7 +56,9 @@ import android.os.SystemClock
 // Consumo: un solo canal a la vez, del servidor del canal directo al equipo; 0 peticiones a la API por canal.
 @OptIn(UnstableApi::class)
 private val SPACES = Regex("\\s+") // armada una vez (1.9.277)
-class LiveActivity : FragmentActivity() {
+class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
+    // 15-12: el canal que suena, para el panel /familias (conectado / viendo e historial)
+    override fun watching(): dev.tvchile.app.tv.Presence.Item? = playing?.let { dev.tvchile.app.tv.Presence.Item("l", "canal:${it.id}", it.name) }
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(tvScaledContext(newBase)) }
 
     private lateinit var list: RecyclerView

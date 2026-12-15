@@ -229,6 +229,39 @@ como "Películas nuevas" o "Destacados", se ve muy amateur». Cambios:
 - **Búsqueda** (`searchplus.js`): una búsqueda de un tema sale en el orden de los gustos del perfil o equipo; tras un título
   que calza, sus títulos relacionados.
 
+## Equipos en el panel: conectado, perfil, historial y «Pedir actualizar» (15-12, APK 1.9.479 / LG y Samsung 1.11.42)
+
+Pedidos del usuario: «más control de los dispositivos conectados en el panel familia (tanto los con familia como los
+sin) como una red social: conectado / desconectado (última conexión), solicitarle que actualice la app desde el panel le
+envía el mensaje de actualizar, saber su historial de canales y películas/series» y «saber qué dispositivos están
+conectados a qué familia y a qué perfil».
+
+- **La app avisa su estado** (`POST /v1/fam` acción `presence`, con `X-Dev`; Android `tv/Presence.kt`, LG/Samsung
+  `webos/js/presence.js`): con la app a la vista, al abrirse, cada 5 min y 30 s después de empezar a ver otra cosa;
+  al quedar atrás manda `on: false` («desconectado»). Lleva la versión, el perfil activo (`p`) y lo que se ve
+  (`w`: `t` «l» canal / «v» película o serie, `k` clave, `n` nombre, `ep` «T1:E3 · nombre»). Qué se ve lo dice la
+  pantalla abierta: el reproductor (solo con el video andando) y En vivo (el canal que suena).
+- **Historial del equipo**: lo visto 1 minuto o más (cada canal, película o capítulo, con los minutos y el perfil) va en
+  `done` y la API lo agrega a `fam_devices.log` (hasta 150; lo mismo seguido con menos de 15 min de corte se junta en una
+  línea). Sin internet queda en el equipo y sale en el próximo aviso.
+- **Pedir actualizar**: el panel guarda un pedido en `fam_devices.cmd`; la API lo entrega UNA vez en el próximo aviso del
+  equipo (máx. 5 min con la app abierta; si no, al abrirla) y anota cuándo lo recibió (`got`). Android busca la versión
+  nueva en silencio, la baja y ofrece «Instalar» en la pantalla a la vista (nunca sobre una película: al salir de ella;
+  si ya está al día, nada). LG: busca ya (sin esperar las 6 h ni el «Más tarde») y saca el cuadro «Actualizar ahora».
+  Samsung: busca el código nuevo como desde Configuración.
+- **Panel `/familias`**: arriba «Conectados ahora» (equipo, familia o «Sin familia», perfil y qué ve) y un botón para
+  pedir actualizar a todos los desactualizados; en cada familia y en «Equipos sin familia», el estado (● Conectado ·
+  viendo X / Desconectado · última conexión hace N), el perfil, la versión con «Desactualizada» si no es la última
+  (comparada con `apk/version.json`, `lg/version.json` y `samsung/version.json`), «Historial» (se abre debajo, lo más
+  nuevo primero) y «Pedir actualizar». Se refresca solo cada minuto mientras está a la vista.
+- Conectado = el último aviso dijo «a la vista» y llegó hace menos de 16 min. Las versiones viejas (sin este aviso) solo
+  muestran «Última vez hace N».
+- API: migración `0039` (`fam_devices.live`, `log`, `cmd`); acciones del panel `devUpdate {device | devices[]}`,
+  `devCancel`, `devHistory {device}`; `list` trae por equipo `online`, `profile`, `now`, `cmd`.
+- **Consumo**: con la app abierta, 1 petición cada 5 min por equipo (+1 al cambiar lo que se ve, juntado 30 s; +1 al
+  cerrar), 1 lectura por aviso y 1 escritura solo si algo cambió o pasaron 9 min (~6 por hora por equipo abierto; con
+  15 equipos abiertos todo el día, ~2.200 al día). Con la app cerrada, nada. Pedir actualizar: 1 escritura por equipo.
+
 ## Consumo total (REGLA 1)
 
 | Qué | Peticiones | D1 |
@@ -238,6 +271,7 @@ como "Películas nuevas" o "Destacados", se ve muy amateur». Cambios:
 | Lo que ve un equipo sin familia (desde 1.9.447 / LG 1.11.29) | 1 por tanda | 1 lectura + 1 escritura; 1 vez al estrenar la versión |
 | Estado del perfil | 1 (304 si no cambió) | 1 lectura |
 | Salir del reproductor, tocar Mi lista | 1 | 1 lectura + 1 escritura |
+| Aviso de estado (conectado, qué se ve, historial; desde 1.9.479 / LG 1.11.42) | 1 cada 5 min con la app abierta | 1 lectura; 1 escritura si cambió algo o cada ~10 min |
 | Códigos, PIN, panel | solo al usarlos | pocas |
 | Cron | — | 3 borrados de vencidos 1 vez por hora (0 escrituras si no hay nada) |
 

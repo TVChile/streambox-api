@@ -85,7 +85,7 @@ import java.util.Locale
 // (/dead) y se oculta el título. Series: al terminar un episodio sigue con el siguiente (la web manda la lista).
 // Recuerda en el equipo el audio y los subtítulos elegidos a mano (SharedPreferences "player"), para todo lo que se vea.
 @OptIn(UnstableApi::class)
-class PlayerActivity : ComponentActivity() {
+class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     companion object {
         // 15-12 (el usuario: «ponle un overlay negro a la pantalla de carga»): la imagen de fondo de la carga, más oscura
@@ -4506,6 +4506,27 @@ class PlayerActivity : ComponentActivity() {
         } else if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
             finish() // se cerró la ventanita: se sale del reproductor (el punto ya quedó guardado en onPause)
         }
+    }
+
+    // 15-12: lo que se está viendo, para el panel /familias (conectado / viendo e historial). Solo con el video andando
+    // (en pausa o cargando no cuenta). En vivo a pantalla completa: el canal
+    override fun watching(): dev.tvchile.app.tv.Presence.Item? {
+        if (!::req.isInitialized) return null
+        val p = player ?: return null
+        if (!p.playWhenReady || p.playbackState == Player.STATE_ENDED || p.playbackState == Player.STATE_IDLE || !loaded) return null
+        if (req.optBoolean("live")) {
+            val n = req.optString("name").ifEmpty { req.optString("title") }.ifEmpty { return null }
+            return dev.tvchile.app.tv.Presence.Item("l", "canal:$n", n)
+        }
+        val m = Regex("^/(movies|series)/([^/?]+)").find(req.optString("path")) ?: return null
+        val series = m.groupValues[1] == "series"
+        val name = req.optString("name").ifEmpty { req.optString("show") }.ifEmpty { req.optString("title") }.ifEmpty { return null }
+        var ep = ""
+        if (series && req.has("season")) {
+            val s = req.optInt("season"); val e = req.optInt("episode")
+            ep = "T$s:E$e" + (episodes.firstOrNull { it.season == s && it.episode == e }?.title?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+        }
+        return dev.tvchile.app.tv.Presence.Item("v", "${if (series) "series" else "movie"}:${m.groupValues[2]}", name, ep)
     }
 
     // Al salir del reproductor (atrás, terminar o pasar a otra app): el punto exacto donde quedó

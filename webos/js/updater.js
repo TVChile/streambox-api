@@ -88,6 +88,25 @@ var Updater = (function () {
     });
   }
 
+  // 15-12 (pedido del usuario: «solicitarle que actualice la app desde el panel le envía el mensaje de actualizar»): el
+  // panel /familias lo pidió (llega con el aviso de estado, presence.js). Se busca ya (sin esperar las 6 h) y, si hay
+  // versión nueva, se baja y sale el cuadro aunque antes se haya dicho «Más tarde». Ya al día: no se muestra nada
+  function fromPanel() {
+    if (window.TVPLAT && TVPLAT.tizen) { if (window.TVBOOT) checkSamsung(); return; }
+    if (ready) { offer(); return; }
+    if (busy) return;
+    busy = true; put('updCheckAt', Date.now());
+    Api.ready.then(function () { return Api.get(Api.url('/v1/lgupdate'), 10000); }).then(function (t) {
+      var v = JSON.parse(t);
+      if (!v.version || !newer(v.version, Settings.version) || !onTv) { busy = false; return; }
+      luna('luna://tv.chile.service/updDownload', { url: v.url, size: v.size, sha256: v.sha256 }, function (r) {
+        busy = false;
+        if (!r.returnValue) { report('bajar (pedido del panel)', r.errorText, v.version); return; }
+        ready = v; offer();
+      });
+    }).catch(function () { busy = false; });
+  }
+
   // El cuadro: nunca sobre una película o serie
   function offer() {
     clearTimeout(waitTimer);
@@ -150,5 +169,5 @@ var Updater = (function () {
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { check(false); if (ready && !open()) offer(); } });
   // demo: solo para capturas (muestra el cuadro sin bajar nada)
   function demo(st) { ready = ready || { version: '0', size: 0, sha256: '' }; show(); if (st) { state = st; paint(); } }
-  return { check: check, onTv: onTv, demo: demo };
+  return { check: check, onTv: onTv, demo: demo, fromPanel: fromPanel };
 })();

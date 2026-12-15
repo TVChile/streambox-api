@@ -1172,5 +1172,12 @@ var Vod = (function () {
     leave: function () { leave(); },
     key: key
   });
-  return { open: open };
+  // 15-12: lo que se está viendo, para el panel /familias (presence.js). Solo con el video andando (no en pausa ni cargando)
+  function watching() {
+    if (!root || root.classList.contains('hidden') || !d || !loaded || !video || video.paused || video.ended) return null;
+    var ep = '';
+    if (isSeries()) { var e = curEp(); ep = 'T' + req.season + ':E' + req.episode + (e && e.title ? ' · ' + e.title : ''); }
+    return { t: 'v', k: (d.type === 'series' ? 'series' : 'movie') + ':' + d.id, n: d.title || d.name || '', ep: ep };
+  }
+  return { open: open, watching: watching };
 })();

@@ -31,6 +31,16 @@
     .taste { background: var(--card2); border-radius: 12px; padding: 12px 14px; margin-top: 10px; font-size: .92rem; white-space: pre-wrap; }
     #scan video { width: 100%; max-width: 420px; border-radius: 12px; background: #000; }
     .gate { text-align: center; padding: 30px 10px; }
+    .st { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+    .st::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #6b6f78; flex: 0 0 auto; }
+    .st.on::before { background: #2ecc71; box-shadow: 0 0 0 3px rgba(46,204,113,.18); }
+    .st.on { color: #2ecc71; }
+    .old { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 6px; background: rgba(255,170,0,.16); color: #ffb020; font-size: .78rem; font-weight: 700; }
+    .hist td { background: var(--card2); }
+    .hlist { max-height: 420px; overflow-y: auto; font-size: .9rem; }
+    .hlist div { padding: 6px 2px; border-bottom: 1px solid var(--line); }
+    .hlist .when { color: var(--muted); display: inline-block; min-width: 150px; }
+    .tag { display: inline-block; font-size: .75rem; font-weight: 700; padding: 0 6px; border-radius: 5px; background: var(--chip); margin-right: 6px; }
   </style>
   <link rel="stylesheet" href="/panel.css">
   <script src="/panel.js"></script>
@@ -62,6 +72,7 @@
       <div class="row" style="margin-top:12px"><button id="scanGo">Pasar a la familia</button><button class="ghost" id="scanClose">Cerrar</button></div>
       <div class="msg" id="scanMsg"></div>
     </div>
+    <div id="online"></div>
     <div id="loose"></div>
     <div id="fams"></div>
     <div class="card" id="avatars">
@@ -104,10 +115,46 @@ const avatarOf = (p, i) => p.avatar && avUrl[p.avatar] ? `<img class="av" src="$
 const ago = (t) => { const d = (Date.now() - t) / 60000; return d < 2 ? 'ahora' : d < 60 ? `hace ${Math.round(d)} min` : d < 1440 ? `hace ${Math.round(d / 60)} h` : `hace ${Math.round(d / 1440)} días`; };
 const KIND = { tv: 'TV Android', phone: 'Celular', lg: 'TV LG', samsung: 'TV Samsung' };
 const until = (t) => new Date(t).toLocaleString('es-CL', { weekday: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const when = (t) => new Date(t).toLocaleString('es-CL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+// 15-12: estado de cada equipo (conectado / desconectado), su versión frente a la última y lo que está viendo
+let latest = {};
+async function loadLatest() {
+  const get = (u) => fetch(`${u}?t=${Math.floor(Date.now() / 60000)}`).then((r) => r.json()).catch(() => null);
+  const [apk, lg, sam] = await Promise.all([get('/apk/version.json'), get('/lg/version.json'), get('/samsung/version.json')]);
+  latest = { tv: apk?.name, phone: apk?.name, lg: lg?.version, samsung: sam?.version };
+}
+const vnum = (v) => String(v || '').split('.').map((x) => parseInt(x, 10) || 0);
+const older = (a, b) => { const x = vnum(a), y = vnum(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0); } return false; };
+const outdated = (d) => !!(d.app && latest[d.kind] && older(d.app, latest[d.kind]));
+const watchText = (w) => w ? `${w.t === 'l' ? 'Canal' : w.k.startsWith('series:') ? 'Serie' : 'Película'}: ${w.n}${w.ep ? ` · ${w.ep}` : ''}` : '';
+function devName(d) {
+  return `${esc(d.name || KIND[d.kind] || 'Equipo')}<div class="muted">${esc(KIND[d.kind] || '')} ${esc(d.app)}${outdated(d) ? `<span class="old" title="La última es la ${esc(latest[d.kind])}">Desactualizada</span>` : ''}</div>`;
+}
+function devState(d) {
+  const cmd = d.cmd && !(d.cmd.got && !outdated(d)) ? `<div class="muted">${d.cmd.got ? `Pedido de actualizar recibido ${ago(d.cmd.got)}` : `Actualizar pedido ${ago(d.cmd.at)}: le llega al abrir la app`}</div>` : '';
+  if (d.online) return `<span class="st on">Conectado</span>${d.now ? `<div>${esc(watchText(d.now))}</div>` : '<div class="muted">En el menú</div>'}${cmd}`;
+  if (!d.live) return `<span class="st">Última vez ${ago(d.seen)}</span><div class="muted">Su versión aún no avisa si está conectado</div>${cmd}`;
+  return `<span class="st" title="${esc(when(d.seen))}">Desconectado</span><div class="muted">Última conexión ${ago(d.seen)}</div>${cmd}`;
+}
+function devActions(d) {
+  return `<button class="mini" data-hist="${d.id}">Historial</button><button class="mini" data-upd="${d.id}">Pedir actualizar</button>`;
+}
+// El historial va en una fila debajo del equipo (se pide al tocar «Historial»)
+async function showHistory(b, id) {
+  const tr = b.closest('tr'), next = tr.nextElementSibling;
+  if (next?.classList.contains('hist')) { next.remove(); return; }
+  const row = document.createElement('tr'); row.className = 'hist';
+  row.innerHTML = `<td colspan="9"><div class="muted">Cargando…</div></td>`;
+  tr.after(row);
+  try {
+    const { items } = await call('devHistory', { device: id });
+    row.firstElementChild.innerHTML = items.length ? `<div class="hlist">${items.map((x) => `<div><span class="when">${esc(when(x.at))}</span><span class="tag">${x.t === 'l' ? 'Canal' : x.k.startsWith('series:') ? 'Serie' : 'Película'}</span>${esc(x.n)}${x.ep ? ` <span class="muted">· ${esc(x.ep)}</span>` : ''} <span class="muted">· ${x.m} min${x.p ? ` · ${esc(x.p)}` : ''}</span></div>`).join('')}</div>` : '<div class="muted">Todavía nada (se anota lo que se ve 1 minuto o más, desde la versión que avisa su estado).</div>';
+  } catch (e) { row.firstElementChild.innerHTML = `<div class="msg bad">${esc(e.message)}</div>`; }
+}
 let data = null, avUrl = {};
 
 async function load() {
-  data = await call('list');
+  [data] = await Promise.all([call('list'), Object.keys(latest).length ? null : loadLatest()]);
   avUrl = Object.fromEntries(data.avatars.map((a) => [a.id, `${API_BASE}${a.url}${KEY ? `&key=${encodeURIComponent(KEY)}` : ''}`]));
   render();
 }
@@ -117,7 +164,11 @@ function famOptions(sel = '') { return data.families.map((f) => `<option value="
 function render() {
   $('#scanFam').innerHTML = famOptions();
   const loose = data.loose;
-  $('#loose').innerHTML = loose.length ? `<div class="card"><h2>Equipos sin familia (${loose.length})</h2><p class="muted">Abrieron la app en los últimos 60 días y no están en ninguna familia. Pásalos a la suya con un toque.</p><div class="tbl"><table><thead><tr><th>Equipo</th><th>Ciudad</th><th>Abierta</th><th>Pasar a</th><th></th></tr></thead><tbody>${loose.map((d) => `<tr><td>${esc(d.name || KIND[d.kind] || 'Equipo')}<div class="muted">${esc(KIND[d.kind] || '')} ${esc(d.app)}</div></td><td>${esc(d.city)}</td><td>${ago(d.seen)}</td><td><select data-to="${d.id}">${famOptions()}</select></td><td><button class="mini" data-assign="${d.id}">Pasar</button><button class="mini bad" data-forget="${d.id}">Olvidar</button></td></tr>`).join('')}</tbody></table></div></div>` : '';
+  // Conectados ahora (todas las familias y sin familia): qué equipo, de qué familia, con qué perfil y qué ve
+  const all = [...data.families.flatMap((f) => f.devices.map((d) => ({ ...d, fam: f.name }))), ...loose.map((d) => ({ ...d, fam: '' }))];
+  const on = all.filter((d) => d.online), stale = all.filter(outdated);
+  $('#online').innerHTML = `<div class="card"><h2>Conectados ahora (${on.length})</h2>${on.length ? `<div class="tbl"><table><thead><tr><th>Equipo</th><th>Familia</th><th>Perfil</th><th>Viendo</th></tr></thead><tbody>${on.map((d) => `<tr><td>${devName(d)}</td><td>${d.fam ? esc(d.fam) : '<span class="muted">Sin familia</span>'}</td><td>${d.profile ? esc(d.profile) : '<span class="muted">—</span>'}</td><td>${d.now ? esc(watchText(d.now)) : '<span class="muted">En el menú</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Ningún equipo tiene la app abierta ahora.</p>'}${stale.length ? `<div class="row" style="margin-top:12px"><button class="ghost" data-updall="1">${stale.length === 1 ? 'Pedir actualizar al equipo desactualizado' : `Pedir actualizar a los ${stale.length} desactualizados`}</button></div>` : ''}<div class="msg" data-msg="online"></div></div>`;
+  $('#loose').innerHTML = loose.length ? `<div class="card"><h2>Equipos sin familia (${loose.length})</h2><p class="muted">Abrieron la app en los últimos 60 días y no están en ninguna familia. Pásalos a la suya con un toque.</p><div class="tbl"><table><thead><tr><th>Equipo</th><th>Estado</th><th>Ciudad</th><th>Pasar a</th><th></th></tr></thead><tbody>${loose.map((d) => `<tr><td>${devName(d)}</td><td>${devState(d)}</td><td>${esc(d.city)}</td><td><select data-to="${d.id}">${famOptions()}</select></td><td><button class="mini" data-assign="${d.id}">Pasar</button>${devActions(d)}<button class="mini bad" data-forget="${d.id}">Olvidar</button></td></tr>`).join('')}</tbody></table></div><div class="msg" data-msg="loose"></div></div>` : '';
 
   $('#fams').innerHTML = data.families.map((f) => `
     <div class="card" data-fam="${f.id}">
@@ -125,7 +176,7 @@ function render() {
       <div class="profs">${f.profiles.map((p, i) => `<div class="prof">${avatarOf(p, i)}<div><div class="n">${esc(p.name)}</div><div class="lk">${p.pin ? 'Con PIN' : p.house ? 'Perfil de la casa' : 'Sin PIN'}</div></div>${p.pin ? `<button class="mini" data-pin="${p.id}">Quitar PIN</button>` : ''}<button class="mini" data-taste="${p.id}">Gustos</button>${p.house ? '' : `<button class="mini bad" data-delprof="${p.id}">Borrar</button>`}</div>`).join('')}</div>
       <div class="taste" data-tasteout="${f.id}" hidden></div>
       <div class="sec">Equipos (${f.devices.length})</div>
-      ${f.devices.length ? `<div class="tbl"><table><thead><tr><th>Equipo</th><th>Ciudad</th><th>Último uso</th><th></th></tr></thead><tbody>${f.devices.map((d) => `<tr><td>${esc(d.name || KIND[d.kind] || 'Equipo')}<div class="muted">${esc(KIND[d.kind] || '')} ${esc(d.app)}</div></td><td>${esc(d.city)}</td><td>${ago(d.seen)}</td><td><button class="mini" data-devname="${d.id}">Nombre</button><button class="mini bad" data-unlink="${d.id}">Sacar</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Todavía ningún equipo.</p>'}
+      ${f.devices.length ? `<div class="tbl"><table><thead><tr><th>Equipo</th><th>Estado</th><th>Perfil</th><th>Ciudad</th><th></th></tr></thead><tbody>${f.devices.map((d) => `<tr><td>${devName(d)}</td><td>${devState(d)}</td><td>${d.profile ? esc(d.profile) : '<span class="muted">—</span>'}</td><td>${esc(d.city)}</td><td>${devActions(d)}<button class="mini" data-devname="${d.id}">Nombre</button><button class="mini bad" data-unlink="${d.id}">Sacar</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Todavía ningún equipo.</p>'}
       ${f.visits.length ? `<div class="sec">De visita en</div><p class="muted">${f.visits.map((v) => `otra TV hasta el ${until(v.until)}`).join('<br>')}</p>` : ''}
       <div class="sec">Invitación</div>
       ${f.invites.map((x) => inviteBox(f, x)).join('') || '<p class="muted">Sin invitaciones abiertas.</p>'}
@@ -173,6 +224,17 @@ async function act(fn, id) { try { await fn(); await load(); } catch (e) { msgFo
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
   const d = b.dataset;
+  if (d.hist) return showHistory(b, d.hist);
+  if (d.upd) {
+    const dev = [...data.families.flatMap((f) => f.devices), ...data.loose].find((x) => x.id === d.upd);
+    if (dev && !outdated(dev) && dev.app && !confirm(`Este equipo ya tiene la última versión (${dev.app}). ¿Pedirle igual que busque actualizaciones?`)) return;
+    return act(() => call('devUpdate', { device: d.upd }), b.closest('[data-fam]')?.dataset.fam || 'loose');
+  }
+  if (d.updall) {
+    const ids = [...data.families.flatMap((f) => f.devices), ...data.loose].filter(outdated).map((x) => x.id);
+    if (confirm(`¿Pedirles a ${ids.length} equipos que se actualicen? Les llega un aviso con «Instalar» la próxima vez que tengan la app abierta.`)) return act(() => call('devUpdate', { devices: ids }), 'online');
+    return;
+  }
   if (d.assign) return act(() => call('devAssign', { device: d.assign, family: document.querySelector(`[data-to="${d.assign}"]`).value }));
   if (d.forget && confirm('¿Olvidar este equipo? Si vuelve a abrir la app, aparece de nuevo.')) return act(() => call('devForget', { device: d.forget }));
   if (d.rename) { const n = prompt('Nombre de la familia'); if (n) return act(() => call('famRename', { id: d.rename, name: n }), d.rename); }
@@ -261,6 +323,8 @@ $('#scanGo').onclick = async () => {
   } catch (e) { $('#scanMsg').className = 'msg bad'; $('#scanMsg').textContent = e.message; }
 };
 
+// El estado se refresca solo cada minuto mientras el panel está a la vista (1 pedido; no si hay un historial abierto)
+setInterval(() => { if (data && document.visibilityState === 'visible' && !document.querySelector('.hist')) load().catch(() => {}); }, 60_000);
 if (!ADMIN) $('#gate').hidden = false;
 else load().then(() => { $('#app').hidden = false; }).catch((e) => { $('#gate').hidden = false; $('#gate').querySelector('p').textContent = e.message; });
 </script>

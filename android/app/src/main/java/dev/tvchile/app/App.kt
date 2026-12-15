@@ -52,6 +52,7 @@ class App : Application() {
         Thread({ runCatching { Net.install(this) } }, "red-arranque").start()
         dev.tvchile.app.tv.LogoMirror.init(this) // copias de los logos en Pages: las que fallaron hace poco
         dev.tvchile.app.tv.LiveProxy.init(this) // 05-12: lista de proxies de respaldo para canales geo-bloqueados (DGO/dish)
+        dev.tvchile.app.tv.Presence.init(this) // 15-12: conectado / desconectado e historial (panel /familias)
         Updater.init(this) // actualizaciones solo a mano (1.9.180): cancela la revisión diaria de las versiones anteriores
         StartupReport.appStep("red-espejos")
         val mem = MemorySizeCalculator.Builder(this).setMemoryCacheScreens(4f).build()
@@ -136,17 +137,20 @@ class App : Application() {
     private fun installDex() {
         dev.tvchile.app.tv.OfflineBadge.install(this) // aviso «Sin internet» arriba a la derecha (1.9.354)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
-            override fun onActivityResumed(a: android.app.Activity) { resumed = java.lang.ref.WeakReference(a); Device.enforce(a); FrameWatch.resumed(a)
+            override fun onActivityResumed(a: android.app.Activity) { resumed = java.lang.ref.WeakReference(a); Device.enforce(a); FrameWatch.resumed(a); Updater.onResumed(a)
                 runCatching { dev.tvchile.app.family.FamilyActivity.gateIfNeeded(a) } } // 14-12: PIN del perfil al abrir la app
             override fun onActivityPaused(a: android.app.Activity) { if (resumed?.get() === a) resumed = null; FrameWatch.paused(a) }
             override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
-            override fun onActivityStarted(a: android.app.Activity) { started++; MemWatch.started() }
+            override fun onActivityStarted(a: android.app.Activity) { started++; MemWatch.started()
+                dev.tvchile.app.tv.Presence.screenStarted(a); dev.tvchile.app.tv.Presence.appStarted() }
             // 04-12: al dejar la app (ninguna pantalla a la vista) se manda lo que quedó juntado del reporte de tiempos. Antes
             // solo salía cada 3 min o al salir del reproductor: lo anotado al abrir (canal, trabas) se perdía si se cerraba
             // antes. Como mucho 1 petición por salida, y solo si hay algo (flush no hace nada con la cola vacía)
             override fun onActivityStopped(a: android.app.Activity) {
                 started = (started - 1).coerceAtLeast(0)
                 MemWatch.stopped()
+                dev.tvchile.app.tv.Presence.screenStopped(a)
+                if (started == 0 && !a.isChangingConfigurations) dev.tvchile.app.tv.Presence.appStopped()
                 if (started == 0 && !a.isChangingConfigurations) runCatching { TimingReport.flush(this@App) }
             }
             override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}

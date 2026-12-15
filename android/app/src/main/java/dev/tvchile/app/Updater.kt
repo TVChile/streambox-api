@@ -154,6 +154,47 @@ object Updater {
         }, "buscar-actualizacion").start()
     }
 
+    // 15-12 (pedido del usuario: «solicitarle que actualice la app desde el panel le envía el mensaje de actualizar»):
+    // el panel /familias pidió que este equipo se actualice (llega con el aviso de estado, `Presence`). Se busca en
+    // silencio; si hay versión nueva se baja, se prepara y sale el cuadro «Instalar» en la pantalla a la vista (nunca
+    // sobre una película: al salir de ella). Si ya está al día, no se muestra nada. Consumo: 1 consulta a Pages + la APK
+    fun askedByPanel(ctx: Context) {
+        if (!::app.isInitialized) app = ctx.applicationContext as Application
+        if (working) return
+        state?.file?.let { if (it.exists()) { publish(state!!, offer = true); return } } // ya estaba bajada
+        working = true
+        Thread({
+            try {
+                val info = JSONObject(get(versionUrl()).toString(Charsets.UTF_8))
+                val code = info.optInt("code")
+                val name = info.optString("name").ifEmpty { code.toString() }
+                if (code > BuildConfig.VERSION_CODE) {
+                    val f = download(code, info.optLong("size"), info.optString("sha256").lowercase())
+                    stage(f)
+                    publish(State("Hay una versión nueva de la app: $name (tienes la ${BuildConfig.VERSION_NAME}).\nToca «Instalar» para actualizar.", name, f), offer = true)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "pedido del panel: ${e.message}")
+                runCatching { dev.tvchile.app.tv.LiveSearch.diagPublic(ctx, "actualizar", "pedido del panel · ${e.javaClass.simpleName}: ${e.message}") }
+            } finally { working = false }
+        }, "actualizar-pedido").start()
+    }
+
+    // Lo que no se pudo ofrecer porque se estaba viendo una película: sale al volver a otra pantalla
+    @Volatile private var offerLater: State? = null
+    fun onResumed(a: Activity) {
+        val st = offerLater ?: return
+        if (a is PlayerActivity) return
+        offerLater = null
+        if (st.file?.exists() != true) return
+        main.post {
+            if (a.isFinishing || a.isDestroyed) return@post
+            val d = NvDialog.build(a, "Actualizaciones").message(st.text).button("Cerrar").show()
+            sink = java.lang.ref.WeakReference(a) to d
+            paint(a, d, st)
+        }
+    }
+
     // Muestra el estado en el cuadro abierto; si ya no hay ninguno y `offer`, abre uno nuevo en la pantalla a la vista
     private fun publish(st: State, offer: Boolean = false) {
         state = st
@@ -163,8 +204,8 @@ object Updater {
             if (a == null) sink = null
             if (a != null && dlg != null && dlg.isShowing && !a.isFinishing && !a.isDestroyed) { paint(a, dlg, st); return@post }
             if (!offer) return@post
-            val front = (app as? App)?.front() ?: return@post
-            if (front is PlayerActivity) return@post // nunca sobre una película: queda listo para la próxima vez que busque
+            val front = (app as? App)?.front()
+            if (front == null || front is PlayerActivity) { offerLater = st; return@post } // nunca sobre una película: al salir de ella
             val d = NvDialog.build(front, "Actualizaciones").message(st.text).button("Cerrar").show()
             sink = java.lang.ref.WeakReference(front) to d
             paint(front, d, st)

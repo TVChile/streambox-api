@@ -45,7 +45,9 @@ import android.os.SystemClock
 // en el equipo (SharedPreferences "live", lastId, igual que en la TV).
 // Consumo: un solo canal a la vez, directo del servidor del canal al equipo; 0 peticiones a la API por canal.
 @OptIn(UnstableApi::class)
-class PhoneLiveActivity : ComponentActivity() {
+class PhoneLiveActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching {
+    // 15-12: el canal que suena, para el panel /familias (conectado / viendo e historial)
+    override fun watching(): dev.tvchile.app.tv.Presence.Item? = playing?.let { dev.tvchile.app.tv.Presence.Item("l", "canal:${it.id}", it.name) }
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     private var all: List<Api.Channel> = emptyList()
     private var filter = "Todos"
