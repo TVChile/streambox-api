@@ -23,6 +23,9 @@ class LiveActivityTest {
         val e = ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear()
         if (last != null) e.putInt("lastId", last.id).putString("lastCh", Api.channelJson(last))
         e.commit()
+        // Sin la lista de canales que haya dejado guardada otra prueba (esta prueba es «sin lista»)
+        java.io.File(ctx.filesDir, "live_cache.bin").delete()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
         SinRed.aplicar()
         val c = Robolectric.buildActivity(LiveActivity::class.java).setup()
         shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(5))
@@ -1401,7 +1404,7 @@ class LiveActivityTest {
         for (i in 0 until 20) { loop.idleFor(java.time.Duration.ofMillis(100)); Thread.sleep(20) }
         val list = act.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list)
         fun inGuide() = act.window.decorView.findFocus()?.let { list.findContainingItemView(it) } != null
-        org.junit.Assert.assertTrue("la guía no tiene el foco: " + act.window.decorView.findFocus()?.let { f -> "$f «${(f as? android.widget.TextView)?.text}» en ${(f.parent as? android.view.View)?.let { p -> act.resources.getResourceEntryName(p.id.takeIf { it > 0 } ?: android.R.id.content) }} guía=${act.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility} lista=${list.adapter?.itemCount}" }, inGuide())
+        org.junit.Assert.assertTrue("la guía no tiene el foco: " + act.window.decorView.findFocus()?.let { f -> "$f «${(f as? android.widget.TextView)?.text}» en ${(f.parent as? android.view.View)?.let { p -> act.resources.getResourceEntryName(p.id.takeIf { it > 0 } ?: android.R.id.content) }} guía=${act.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility} lista=${list.adapter?.itemCount} hijos=${list.childCount} alto=${list.height} sel=${LiveActivity::class.java.getDeclaredField("selected").apply { isAccessible = true }.get(act)}" }, inGuide())
         act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
         act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN))
         loop.idleFor(java.time.Duration.ofMillis(300))
@@ -1423,8 +1426,12 @@ class LiveActivityTest {
             act.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k))
             loop.idleFor(java.time.Duration.ofMillis(300))
             org.junit.Assert.assertFalse("la flecha pasó por el menú", touched)
-            org.junit.Assert.assertTrue("la flecha no llevó a la guía: " + act.window.decorView.findFocus(), inGuide())
+            org.junit.Assert.assertTrue("la flecha no llevó a la guía: " + act.window.decorView.findFocus() + " hijos=${list.childCount} guía=${act.findViewById<android.view.View>(dev.tvchile.app.R.id.guide).visibility}", inGuide())
         }
+        // Sin dejar la lista guardada para las pruebas que siguen (sinCanalGuardado espera no tener canales)
+        java.io.File(ctx.filesDir, "live_cache.bin").delete()
+        for (n in listOf("liveMem", "liveMemDir")) Api::class.java.getDeclaredField(n).apply { isAccessible = true }.set(Api, null)
+        TvSidebar.openGuide = false
     }
 
     @Test fun menuYTopesDeLaGuia() {

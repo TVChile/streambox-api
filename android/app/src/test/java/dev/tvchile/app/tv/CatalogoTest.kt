@@ -138,7 +138,7 @@ class CatalogoTest {
         assertEquals(1, antes.first)
         // Se redibuja como al volver de una ficha con algo cambiado
         TvActivity::class.java.getDeclaredField("shownKey").apply { isAccessible = true }.set(a, "")
-        TvActivity::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(a)
+        TvActivity::class.java.getDeclaredMethod("render", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(a, false)
         loop.idleFor(java.time.Duration.ofMillis(800))
         val tras = donde(); val hero = a.findViewById<View>(R.id.tvHero)
         assertEquals("al redibujar volvió al inicio (antes=$antes tras=$tras hero=${hero.visibility} first=${(rows.layoutManager as androidx.recyclerview.widget.LinearLayoutManager).findFirstVisibleItemPosition()})", antes, tras)

@@ -418,8 +418,22 @@ class LiveActivity : FragmentActivity() {
                 ?: (list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(pos, 0)
             val v = list.findViewHolderForAdapterPosition(pos)?.itemView
             if (v != null) v.requestFocus()
-            else if (tries < 10) focusSelected(tries + 1, pos)
+            // 15-12: el reintento espera un cuadro (20 ms): con `post` los 10 intentos se gastaban antes de que la lista se
+            // volviera a dibujar (al llegar la lista nueva el foco caía en «Todos» y se quedaba ahí)
+            else if (tries < 10) list.postDelayed({ focusSelected(tries + 1, pos) }, 20)
+            // 15-12: si la fila no llegó a armarse, el foco igual va a la lista (al canal a la vista más cercano), nunca queda afuera
+            else if (guide.visibility == View.VISIBLE && window.decorView.findFocus()?.let { isInside(it, list) } != true)
+                (0 until list.childCount).map { list.getChildAt(it) }.minByOrNull { kotlin.math.abs(list.getChildAdapterPosition(it) - pos) }?.requestFocus()
         }
+    }
+
+    // 15-12: el foco a la guía en el MISMO momento (el canal marcado si está a la vista; si no, el más cercano a la vista y
+    // después se centra el marcado): ningún cuadro queda con el foco afuera
+    private fun focusGuideNow() {
+        val v = list.findViewHolderForAdapterPosition(selected)?.itemView
+            ?: (0 until list.childCount).map { list.getChildAt(it) }.minByOrNull { kotlin.math.abs(list.getChildAdapterPosition(it) - selected) }
+        v?.requestFocus()
+        if (v == null || list.getChildAdapterPosition(v) != selected) focusSelected(0)
     }
 
     // Guía: arriba en el primer canal salta al último y abajo en el último salta al primero, al instante (1.9.51/1.9.57,
@@ -2490,9 +2504,9 @@ class LiveActivity : FragmentActivity() {
             val chips = findViewById<View>(R.id.chips)
             val inMenu = f != null && isInside(f, sidebar)
             val stray = f == null || (!isInside(f, list) && !isInside(f, chips) && !(inMenu && menuEntered))
-            if (stray) { if (down) focusSelected(0); return true }
+            if (stray) { if (down) focusGuideNow(); return true }
             // Desde las categorías: arriba no hay nada (antes subía al menú) y abajo va al canal marcado
-            if (isInside(f!!, chips)) { if (down && k == KeyEvent.KEYCODE_DPAD_DOWN) focusSelected(0); return true }
+            if (isInside(f!!, chips)) { if (down && k == KeyEvent.KEYCODE_DPAD_DOWN) focusGuideNow(); return true }
         }
         if (guide.visibility == View.VISIBLE && wrapList(e)) return true
         // Números con la guía abierta: enfocan ese canal en la guía (1.9.154)
