@@ -36,8 +36,21 @@ export async function relatedTail(c, queries, results, disabled) {
 }
 
 // Búsqueda de un tema con perfil: lo que más calza con sus gustos, primero (sin quitar nada)
-export async function tasteOrder(c, req, pid, ticket, results) {
+// 15-12 (el usuario con foto: buscó «malcolm» y «Malcolm el de en medio» salía entre los últimos): «malcolm» también es
+// un actor (Malcolm McDowell) y la búsqueda contaba como «de tema»: los gustos movían también los títulos que se llaman
+// así. Ahora lo que calza por el nombre (`queries`, matchScore ≥ 60) se queda adelante en su orden y solo lo demás se
+// ordena por gustos.
+export async function tasteOrder(c, req, pid, ticket, results, queries = []) {
   if (!pid || !results?.length) return results;
+  const qs = (queries || []).filter(Boolean);
+  if (qs.length) {
+    const byName = (r) => [r.title, ...(r._names ? String(r._names).split(' | ') : [])].filter(Boolean).some((n) => matchScore(qs, n) >= 60);
+    const head = results.filter(byName);
+    if (head.length) {
+      const rest = await tasteOrder(c, req, pid, ticket, results.filter((r) => !byName(r)));
+      return [...head, ...rest];
+    }
+  }
   const dev = await deviceOf(c, req).catch(() => null);
   const prof = dev ? await profileFor(c, dev, pid, ticket).catch(() => null) : null;
   if (!prof || prof.locked) return results;

@@ -119,7 +119,7 @@ class PhoneSettingsActivity : ComponentActivity() {
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
         if (p != null) {
             col.addView(TextView(this).apply {
-                text = listOfNotNull(fam, "Cambiar de perfil").joinToString(" · ")
+                text = "Cambiar de perfil" // 15-12 (pedido del usuario): sin el nombre de la familia
                 setTextColor(SECONDARY); textSize = 15f; gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
             col.isClickable = true; col.foreground = getDrawable(R.drawable.nv_press)

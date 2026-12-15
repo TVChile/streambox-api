@@ -597,7 +597,7 @@ async function route(req, c) {
     // 14-12 (como Netflix, searchplus.js): tras un título que calza, sus títulos relacionados; un tema («terror»), en el
     // orden de los gustos del perfil o equipo que busca (p + X-Dev)
     const plus = async (results, topical, corrected) => (topical
-      ? tasteOrder(c, req, q.get('p'), q.get('t'), results)
+      ? tasteOrder(c, req, q.get('p'), q.get('t'), results, [query, corrected])
       : relatedTail(c, [query, corrected], results, disabled)).catch(() => results);
     const memoHit = searchDone.get(memoKey);
     if (memoHit && Date.now() - memoHit.at < SEARCH_DONE_MS) {

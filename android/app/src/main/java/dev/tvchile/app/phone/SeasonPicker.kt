@@ -29,7 +29,7 @@ object SeasonPicker {
         if (a.isFinishing || a.isDestroyed || names.isEmpty()) return
         val d = a.resources.displayMetrics.density
         fun dp(v: Int) = (v * d).toInt()
-        val dlg = Dialog(a, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val dlg = Dialog(a, android.R.style.Theme_Black_NoTitleBar)
         // 15-12 (el usuario con foto de Futurama, 14 temporadas: «esto tiene errores, que se vea bien con varias»):
         // fondo casi negro, la lista en una zona que termina ANTES de la X (nunca pasa por debajo), se desliza entera
         // (antes, con muchas, la «Temporada 1» quedaba cortada arriba y no se podía llegar a ella) y se apaga arriba y abajo
@@ -78,7 +78,17 @@ object SeasonPicker {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
             setWindowAnimations(android.R.style.Animation_Dialog)
+            // 15-12 (el usuario con foto: «sigue viéndose mal arriba»): la ventana no cubría la franja de la hora y ahí se
+            // veía la ficha sin oscurecer. Ahora va de borde a borde (detrás de la hora y de la barra de abajo, las dos
+            // transparentes) y la lista y la X se corren lo que ocupan esas barras
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(this, false)
             statusBarColor = Color.TRANSPARENT
+            navigationBarColor = Color.TRANSPARENT
+            if (android.os.Build.VERSION.SDK_INT >= 28) attributes = attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        }
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, ins ->
+            val bars = ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(0, bars.top, 0, bars.bottom); ins
         }
         dlg.show()
         // La elegida a la vista (al centro si la lista es larga)
