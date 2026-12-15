@@ -240,17 +240,25 @@ open class FamilyActivity : FragmentActivity() {
         col.setPadding(d(24), d(if (tv) 40 else 48), d(24), d(32))
         if (!tv) {
             // Celular: arriba el título y «Editar» / «Listo»
+            // 15-12 (el usuario con foto: «se ve mal»): el título se corría y chocaba con «Editar» con letra grande. Ahora el
+            // título va centrado entre dos márgenes iguales (se achica solo si no cabe) y «Editar» queda en su esquina.
             val top = FrameLayout(this)
-            top.addView(text(if (manage) "Administrar perfiles" else "¿Quién está viendo?", 20f, bold = true), FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+            val side = d(84)
+            top.addView(text(if (manage) "Administrar perfiles" else "¿Quién está viendo?", 20f, bold = true).apply {
+                gravity = Gravity.CENTER; maxLines = 1
+                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 13, 20, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            }, FrameLayout.LayoutParams(-1, d(44), Gravity.CENTER).apply { leftMargin = side; rightMargin = side })
             top.addView(text(if (manage) "Listo" else "Editar", 16f, bold = true).apply {
-                setPadding(d(12), d(10), d(12), d(10)); isClickable = true
+                gravity = Gravity.CENTER; maxLines = 1
+                setPadding(d(8), d(10), d(4), d(10)); isClickable = true
                 setOnClickListener { if (manage) showWho(false) else go { showWho(true) } }
-            }, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
-            col.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(36) })
+            }, FrameLayout.LayoutParams(side, -2, Gravity.END or Gravity.CENTER_VERTICAL))
+            col.addView(top, LinearLayout.LayoutParams(-1, -2))
         } else {
             col.addView(text(if (manage) "Administrar perfiles" else "¿Quién está viendo?", 47f, bold = false).apply { gravity = Gravity.CENTER })
         }
-        val size = d(if (tv) 150 else 96)
+        // Celular: 2 columnas de imágenes grandes, como Netflix (antes 3 de 96 dp: con letra grande los nombres chocaban)
+        val size = if (tv) d(150) else minOf(d(140), (resources.displayMetrics.widthPixels * 0.34f).toInt())
         val tiles = ArrayList<View>()
         for (p in ps) tiles += profileTile(p, size, manage) {
             if (manage) { if (!p.guest) go { showEdit(p) } }
@@ -265,17 +273,21 @@ open class FamilyActivity : FragmentActivity() {
             col.addView(line, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(56) })
             col.addView(button(if (manage) "Listo" else "Administrar perfiles") { if (manage) showWho(false) else go { showWho(true) } }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(60) })
         } else {
-            // Celular: 3 columnas
+            // Celular: 2 columnas, al medio de la pantalla
+            val grid = column(Gravity.CENTER_HORIZONTAL)
             var line: LinearLayout? = null
             tiles.forEachIndexed { i, t ->
-                if (i % 3 == 0) { line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; col.addView(line, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = d(22) }) }
-                line!!.addView(t, LinearLayout.LayoutParams(0, -2, 1f))
+                if (i % 2 == 0) { line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_HORIZONTAL }; grid.addView(line, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = d(26) }) }
+                line!!.addView(t, LinearLayout.LayoutParams(size, -2).apply { if (i % 2 == 1) leftMargin = d(28) })
             }
-            line?.let { l -> while (l.childCount < 3) l.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            line?.let { l -> if (l.childCount < 2) l.addView(View(this), LinearLayout.LayoutParams(size, 1).apply { leftMargin = d(28) }) }
+            col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+            col.addView(grid, LinearLayout.LayoutParams(-1, -2))
+            col.addView(View(this), LinearLayout.LayoutParams(1, 0, 1.3f))
         }
         if (Family.profiles(this).isEmpty()) col.addView(text("Este equipo no está en una familia.", sp(20f, 16f), SECONDARY), LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(40) })
-        if (!tv) col.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL // celular: arriba, como la demo
-        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER)) })
+        if (!tv) col.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL // celular: el título arriba y los perfiles al medio
+        set(screen, ScrollView(this).apply { isFillViewport = true; addView(col, FrameLayout.LayoutParams(-1, if (tv) -2 else -1, Gravity.CENTER)) })
     }
 
     private fun profileTile(p: Family.Profile, size: Int, manage: Boolean, onTap: () -> Unit): LinearLayout {
@@ -293,11 +305,11 @@ open class FamilyActivity : FragmentActivity() {
         ring.bringToFront() // el anillo de foco encima de la sombra del lápiz
         t.addView(box, LinearLayout.LayoutParams(size, size))
         val nameRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        val name = text(p.name, sp(22f, 15f), if (tv) TERTIARY else 0xFFE6E6EA.toInt()).apply { maxLines = 1 }
+        val name = text(p.name, sp(22f, 15f), if (tv) TERTIARY else 0xFFE6E6EA.toInt()).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         nameRow.addView(name)
         if (p.pin) nameRow.addView(ImageView(this).apply { setImageResource(dev.tvchile.app.R.drawable.ic_lock); setColorFilter(TERTIARY) },
             LinearLayout.LayoutParams(d(if (tv) 20 else 15), d(if (tv) 20 else 15)).apply { leftMargin = d(6) })
-        t.addView(nameRow, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(if (tv) 14 else 10) })
+        t.addView(nameRow, LinearLayout.LayoutParams(if (tv) -2 else size, -2).apply { topMargin = d(if (tv) 14 else 10) })
         if (p.guest) t.addView(text("Visita", sp(15f, 13f), TERTIARY), LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(2) })
         t.setOnFocusChangeListener { _, f ->
             ring.visibility = if (f) View.VISIBLE else View.INVISIBLE
@@ -316,8 +328,8 @@ open class FamilyActivity : FragmentActivity() {
         circle.addView(text("+", size * 0.28f / resources.displayMetrics.density, SECONDARY).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(-1, -1))
         box.addView(circle, FrameLayout.LayoutParams((size * 0.62f).toInt(), (size * 0.62f).toInt(), Gravity.CENTER))
         t.addView(box, LinearLayout.LayoutParams(size, size))
-        val name = text("Agregar perfil", sp(22f, 15f), TERTIARY)
-        t.addView(name, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(if (tv) 14 else 10) })
+        val name = text("Agregar perfil", sp(22f, 15f), TERTIARY).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; gravity = Gravity.CENTER }
+        t.addView(name, LinearLayout.LayoutParams(if (tv) -2 else size, -2).apply { topMargin = d(if (tv) 14 else 10) })
         t.setOnFocusChangeListener { _, f -> circle.background = shape(if (f) WHITE else 0xFF22262C.toInt(), 999); name.setTextColor(if (f) WHITE else TERTIARY) }
         t.setOnClickListener { onTap() }
         return t
@@ -440,7 +452,7 @@ open class FamilyActivity : FragmentActivity() {
         val screen = { showEdit(p, st) }
         val col = column()
         col.setPadding(d(24), d(if (tv) 36 else 56), d(24), d(24))
-        col.addView(text(if (p == null) "Nuevo perfil" else "Editar perfil", sp(44f, 22f), bold = !tv))
+        col.addView(text(if (p == null) "Nuevo perfil" else "Editar perfil", sp(44f, 22f), bold = !tv).apply { gravity = Gravity.CENTER })
         val body = LinearLayout(this).apply { orientation = if (tv) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; gravity = if (tv) Gravity.TOP else Gravity.CENTER_HORIZONTAL }
         val av = avatar(st.name.ifEmpty { "?" }, st.avatar, d(if (tv) 200 else 120)).apply { isFocusable = true; isClickable = true }
         val avBox = FrameLayout(this)
@@ -476,7 +488,9 @@ open class FamilyActivity : FragmentActivity() {
         }
         form.addView(row("Cambiar imagen", null) { go { showAvatars(p, st) } }, LinearLayout.LayoutParams(-1, -2))
         body.addView(form, LinearLayout.LayoutParams(if (tv) d(520) else -1, -2))
-        col.addView(body, LinearLayout.LayoutParams(-2, -2).apply { topMargin = d(36) })
+        // 15-12 (el usuario con foto): en el celular el formulario medía lo que la imagen (120 dp) y «Bloquear con PIN» salía
+        // partido en sílabas: ahora ocupa todo el ancho
+        col.addView(body, LinearLayout.LayoutParams(if (tv) -2 else -1, -2).apply { topMargin = d(if (tv) 36 else 28) })
         val btns = LinearLayout(this).apply { orientation = if (tv) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL; gravity = Gravity.CENTER }
         val save = button("Guardar", primary = true) { saveProfile(p, st) }
         if (p != null) save.tag = null

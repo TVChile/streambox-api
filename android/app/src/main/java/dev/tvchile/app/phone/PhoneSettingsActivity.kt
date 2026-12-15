@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -35,29 +34,28 @@ class PhoneSettingsActivity : ComponentActivity() {
     private var taps = 0
     private var lastTap = 0L
 
+    private lateinit var scroll: ScrollView
+
+    // 15-12 (pedido del usuario: «en celular Configuración pasa a ser Mi perfil y dentro de Mi perfil están los ajustes»):
+    // es una sección de la barra de abajo (sin botón de volver); arriba el perfil (imagen grande, nombre y «Cambiar de
+    // perfil»), después la familia y al final los ajustes de siempre. La TV sigue con Configuración.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(getColor(R.color.nv_bg)) }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(8))
-        }
-        header.addView(ImageButton(this).apply {
-            setBackgroundResource(R.drawable.btn_bg); setImageResource(R.drawable.ic_back); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(10), dp(10), dp(10), dp(10)); contentDescription = "Volver"; setOnClickListener { finish() }
-        }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        header.addView(TextView(this).apply { text = "Configuración"; setTextColor(WHITE); textSize = 24f; setTypeface(typeface, Typeface.BOLD) },
-            LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(14) })
-        root.addView(header)
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), dp(28)) }
-        root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(28)) }
+        scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(list) }
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(layoutInflater.inflate(R.layout.phone_nav, root, false))
         setContentView(root)
+        PhoneNav.attach(this, PhoneNav.Tab.SETTINGS) { scroll.smoothScrollTo(0, 0) }
         render()
     }
 
     override fun onResume() { super.onResume(); if (::list.isInitialized) render() }
 
     private fun sections(): List<Section> = listOfNotNull(
+        // 14-12 (pedido del usuario): familias y perfiles como Netflix (FamilyActivity)
+        Section("Familia y perfiles", famRows()),
         Section("Dispositivo", listOf(
             Row("¿En qué dispositivo estás?", "La app cambia a la pantalla de TV o de celular.",
                 { if (Device.mode(this) == "tv") "TV" else "Celular o tablet" }) { Device.showPicker(this) },
@@ -68,8 +66,6 @@ class PhoneSettingsActivity : ComponentActivity() {
                 }
             },
         )),
-        // 14-12 (pedido del usuario): familias y perfiles como Netflix (FamilyActivity)
-        Section("Familia y perfiles", famRows()),
         // 06-12 (pedido del usuario): la imagen ya no se cambia en el reproductor sino aquí; y la ventanita (PiP) con Home
         Section("Reproductor", listOfNotNull(
             Row("Imagen de películas y series", "Completa: todo el cuadro. Estirada: llena la pantalla. Recortada: llena cortando los bordes.",
@@ -129,9 +125,41 @@ class PhoneSettingsActivity : ComponentActivity() {
         return if (fam == null) listOf(
             Row("Familia", "Tu «Continuar viendo», «Mi lista» y tus recomendaciones te siguen en la TV y en el celular.", { "Sin familia" }) { F.open(this, F.MODE_FAMILY) },
         ) else listOf(
-            Row("Perfil", "Quién está viendo en este celular.", { dev.tvchile.app.tv.Family.active(this)?.name ?: "Elegir" }) { F.open(this, F.MODE_WHO) },
-            Row("Familia", "Escanear otro equipo, perfiles, visitas o salir.", { fam }) { F.open(this, F.MODE_FAMILY) },
+            Row("Administrar perfiles", "Cambia el nombre, la imagen o el PIN de los perfiles.", { "" }) { F.open(this, F.MODE_MANAGE) },
+            Row("Familia", "Escanear otro equipo, visitas o salir.", { fam }) { F.open(this, F.MODE_FAMILY) },
         )
+    }
+
+    /** Arriba de Mi perfil: la imagen del perfil grande, su nombre y «Cambiar de perfil» (sin familia: unirse a una). */
+    private fun header(): View {
+        val F = dev.tvchile.app.family.FamilyActivity
+        val p = dev.tvchile.app.tv.Family.active(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(0, dp(28), 0, dp(6)) }
+        val iv = android.widget.ImageView(this)
+        if (p != null) dev.tvchile.app.tv.TvSidebar.showProfile(this, iv, p, 92)
+        else {
+            iv.setImageResource(R.drawable.ic_nav_profile); iv.setColorFilter(SECONDARY)
+            iv.background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF22262C.toInt()) }
+            iv.setPadding(dp(20), dp(20), dp(20), dp(20))
+        }
+        col.addView(iv, LinearLayout.LayoutParams(dp(92), dp(92)))
+        col.addView(TextView(this).apply {
+            text = p?.name ?: "Mi perfil"; setTextColor(WHITE); textSize = 24f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(14) })
+        dev.tvchile.app.tv.Family.familyName(this)?.let { fam ->
+            col.addView(TextView(this).apply { text = fam; setTextColor(TERTIARY); textSize = 15f; gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
+        }
+        col.addView(TextView(this).apply {
+            text = if (p != null) "Cambiar de perfil" else "Crear o unirse a una familia"
+            setTextColor(WHITE); textSize = 16f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
+            setPadding(dp(22), dp(11), dp(22), dp(11))
+            background = GradientDrawable().apply { cornerRadius = dp(999).toFloat(); setColor(0xFF22262C.toInt()) }
+            foreground = getDrawable(R.drawable.nv_press)
+            isClickable = true
+            setOnClickListener { F.open(this@PhoneSettingsActivity, if (p != null) F.MODE_WHO else F.MODE_FAMILY) }
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
+        return col
     }
 
     private fun testMode() = player.getBoolean("testMode", false)
@@ -155,7 +183,11 @@ class PhoneSettingsActivity : ComponentActivity() {
 
     private fun render() {
         list.removeAllViews()
-        for (sec in sections()) {
+        list.addView(header())
+        sections().forEachIndexed { n, sec ->
+            // Después de la familia, el título «Ajustes» (lo que antes era Configuración)
+            if (n == 1) list.addView(TextView(this).apply { text = "Ajustes"; setTextColor(WHITE); textSize = 22f; setTypeface(typeface, Typeface.BOLD) },
+                LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(30); leftMargin = dp(4) })
             list.addView(TextView(this).apply {
                 text = sec.title.uppercase(); setTextColor(TERTIARY); textSize = 14f; setTypeface(typeface, Typeface.BOLD); letterSpacing = 0.06f
             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18); bottomMargin = dp(8); leftMargin = dp(6) })
@@ -183,7 +215,7 @@ class PhoneSettingsActivity : ComponentActivity() {
         texts.addView(TextView(context).apply { text = r.label; setTextColor(WHITE); textSize = 17f })
         texts.addView(TextView(context).apply { text = r.help; setTextColor(SECONDARY); textSize = 14f; setPadding(0, dp(3), 0, 0) })
         addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(TextView(context).apply { text = r.value(); setTextColor(ACCENT); textSize = 15f; setTypeface(typeface, Typeface.BOLD); maxLines = 2; gravity = Gravity.END },
+        if (r.value().isNotEmpty()) addView(TextView(context).apply { text = r.value(); setTextColor(ACCENT); textSize = 15f; setTypeface(typeface, Typeface.BOLD); maxLines = 2; gravity = Gravity.END },
             LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(12) })
         addView(TextView(context).apply { text = "›"; setTextColor(TERTIARY); textSize = 24f }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
     }

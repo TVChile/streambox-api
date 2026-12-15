@@ -12,7 +12,9 @@ import dev.tvchile.app.R
 /**
  * Barra de abajo del celular (02-12, pedido del usuario: «Catálogo pasa a primera opción, se llamará Inicio y tendrá
  * icono de casita; en la búsqueda igual va a tener el navbottom»). Una sola para todas las pantallas que la llevan
- * (`res/layout/phone_nav.xml`): Inicio, Búsqueda, En vivo y Configuración, con la sección activa marcada.
+ * (`res/layout/phone_nav.xml`): Inicio, Búsqueda, En vivo y Mi perfil, con la sección activa marcada.
+ * 15-12 (pedido del usuario): «Configuración» pasó a ser «Mi perfil» (con la imagen del perfil, como Netflix) y los
+ * ajustes quedaron dentro de Mi perfil (PhoneSettingsActivity). Solo en el celular: la TV sigue con Configuración.
  * Ir a Inicio vuelve a la pantalla de inicio que ya está abierta (no abre otra encima). 0 peticiones.
  */
 object PhoneNav {
@@ -26,9 +28,13 @@ object PhoneNav {
         val on = ContextCompat.getColor(a, R.color.nv_accent2)
         val off = ContextCompat.getColor(a, R.color.nv_tertiary)
         hideWithKeyboard(a)
+        // La imagen del perfil se repinta al volver a la pantalla (pudo cambiar de perfil en otra)
+        (a as? androidx.lifecycle.LifecycleOwner)?.lifecycle?.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onResume(owner: androidx.lifecycle.LifecycleOwner) { paintProfile(a, current == Tab.SETTINGS) }
+        })
         for ((tab, id) in tabs) {
             val active = tab == current
-            a.findViewById<ImageView>(icons.getValue(id))?.imageTintList = ColorStateList.valueOf(if (active) on else off)
+            if (tab != Tab.SETTINGS) a.findViewById<ImageView>(icons.getValue(id))?.imageTintList = ColorStateList.valueOf(if (active) on else off)
             a.findViewById<TextView>(texts.getValue(id))?.setTextColor(if (active) 0xFFFFFFFF.toInt() else off)
             a.findViewById<android.view.View>(id)?.setOnClickListener {
                 if (active) { onSame(); return@setOnClickListener }
@@ -44,6 +50,27 @@ object PhoneNav {
                 a.overridePendingTransition(0, 0)
             }
         }
+    }
+
+    /**
+     * «Mi perfil»: la imagen del perfil activo en un círculo (con un anillo blanco si es la sección abierta) o, sin
+     * familia, una persona como los demás iconos.
+     */
+    fun paintProfile(a: Activity, active: Boolean) {
+        val iv = a.findViewById<ImageView>(R.id.navSettingsIcon) ?: return
+        val p = dev.tvchile.app.tv.Family.active(a)
+        if (p == null) {
+            iv.setImageResource(R.drawable.ic_nav_profile); iv.background = null; iv.setPadding(0, 0, 0, 0)
+            iv.imageTintList = ColorStateList.valueOf(ContextCompat.getColor(a, if (active) R.color.nv_accent2 else R.color.nv_tertiary))
+            return
+        }
+        iv.imageTintList = null
+        val pad = a.dp(2)
+        iv.setPadding(pad, pad, pad, pad)
+        iv.background = if (active) android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL; setStroke(a.dp(2), 0xFFFFFFFF.toInt())
+        } else null
+        dev.tvchile.app.tv.TvSidebar.showProfile(a, iv, p, 26)
     }
 
     /** Esconde la barra mientras haga falta (p. ej. pantalla completa de En vivo), sin que el teclado la vuelva a mostrar. */

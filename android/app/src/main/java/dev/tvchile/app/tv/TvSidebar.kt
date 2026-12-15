@@ -196,9 +196,10 @@ object TvSidebar {
 
     // La imagen del perfil en un círculo (la que eligió en «Administrar perfiles»); sin imagen, su inicial sobre su color
     private val PROFILE_COLORS = intArrayOf(0xFF1E88E5.toInt(), 0xFF2E7D5B.toInt(), 0xFF8E3B8F.toInt(), 0xFFC25A1C.toInt(), 0xFFC2185B.toInt(), 0xFF00897B.toInt(), 0xFF5E35B1.toInt(), 0xFF6D4C41.toInt())
-    private fun showProfile(a: Activity, iv: ImageView, p: Family.Profile) {
+    // 15-12: también la usa la barra de abajo del celular («Mi perfil») y su pantalla, con otro tamaño
+    fun showProfile(a: Activity, iv: ImageView, p: Family.Profile, sizeDp: Int = ICON) {
         iv.clearColorFilter()
-        val size = a.dp(ICON)
+        val size = a.dp(sizeDp)
         val at = Family.profiles(a).indexOfFirst { it.id == p.id }
         val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
         val cv = android.graphics.Canvas(bmp)
@@ -215,7 +216,7 @@ object TvSidebar {
             if (p.avatar != null && Api.base().isEmpty() && !a.isDestroyed && a is androidx.lifecycle.LifecycleOwner)
                 a.lifecycleScope.launch {
                     Api.ensureConfig(a)
-                    if (!a.isDestroyed && Api.base().isNotEmpty() && Family.active(a)?.id == p.id) showProfile(a, iv, p)
+                    if (!a.isDestroyed && Api.base().isNotEmpty() && Family.active(a)?.id == p.id) showProfile(a, iv, p, sizeDp)
                 }
             return
         }

@@ -1299,6 +1299,29 @@ class CapturasTest {
     }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celPerfiles() { famDemo(); guardar(abrir(famCel, fam("who"), seg = 2), "cel-perfiles") }
+    // 15-12 (el usuario con fotos: «se ve mal»): «¿Quién está viendo?» y «Nuevo perfil» en el celular, también con la
+    // letra grande del celular (Samsung con letra aumentada)
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celPerfilesLetraGrande() {
+        famDemo(); org.robolectric.RuntimeEnvironment.setFontScale(1.3f)
+        guardar(abrir(famCel, fam("who"), seg = 2), "cel-perfiles-letra-grande")
+    }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celPerfilNuevo() {
+        famDemo()
+        val a = abrir(famCel, fam("who"), seg = 2)
+        famCel.getDeclaredMethod("showEdit", Family.Profile::class.java, Class.forName("dev.tvchile.app.family.FamilyActivity\$Draft"))
+            .apply { isAccessible = true }.invoke(a, null, null)
+        esperar(1)
+        guardar(a, "cel-perfil-nuevo")
+    }
+    // 15-12 (pedido del usuario): «Mi perfil» en vez de Configuración, con los ajustes adentro
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celMiPerfil() { famDemo("p3"); guardar(abrir(dev.tvchile.app.phone.PhoneSettingsActivity::class.java, seg = 2), "cel-mi-perfil") }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celMiPerfilSinFamilia() { guardar(abrir(dev.tvchile.app.phone.PhoneSettingsActivity::class.java, seg = 2), "cel-mi-perfil-sin-familia") }
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celInicioBarraPerfil() { famDemo("p3"); guardar(abrir(dev.tvchile.app.MainActivity::class.java, seg = 3), "cel-inicio-barra-perfil") }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celPin() { famDemo(); Family.resetForTests(); guardar(abrir(famCel, fam("pin"), seg = 2), "cel-pin") }
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Barra de abajo del celular, una sola para todas las pantallas que la llevan (PhoneNav.kt).
-     02-12 (pedido del usuario): Inicio (casita) primero, después Búsqueda, En vivo y Configuración; la sección
+     02-12 (pedido del usuario): Inicio (casita) primero, después Búsqueda, En vivo y Mi perfil (15-12, antes Configuración); la sección
      activa se marca en el código (icono azul y letra blanca) -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/bottomNav"
     android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -22,7 +22,7 @@
     </LinearLayout>
     <LinearLayout android:id="@+id/navSettings" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
         android:orientation="vertical" android:gravity="center" android:paddingVertical="4dp" android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
-        <ImageView android:id="@+id/navSettingsIcon" android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/ic_tv_settings" android:tint="@color/nv_tertiary" android:contentDescription="Configuración"/>
-        <TextView android:id="@+id/navSettingsText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Configuración" android:textColor="@color/nv_tertiary" android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="3dp"/>
+        <ImageView android:id="@+id/navSettingsIcon" android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/ic_nav_profile" android:contentDescription="Mi perfil"/>
+        <TextView android:id="@+id/navSettingsText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Mi perfil" android:textColor="@color/nv_tertiary" android:textSize="13sp" android:textStyle="bold" android:layout_marginTop="3dp"/>
     </LinearLayout>
 </LinearLayout>
