@@ -158,8 +158,9 @@ class PhoneDetailActivity : ComponentActivity() {
         if (urls.isEmpty() || urls.first() == shownBack) return
         shownBack = urls.first()
         val m = resources.displayMetrics
+        // 15-12 (el usuario con fotos): la carátula vertical entera (2:3), sin recortarla, como en el carrusel
         if (detail.keyArt != null) header.findViewById<View>(R.id.backdropBox).apply {
-            layoutParams = layoutParams.apply { height = minOf((m.widthPixels * 1.3f).toInt(), (m.heightPixels * 0.66f).toInt()) }
+            layoutParams = layoutParams.apply { height = minOf((m.widthPixels * 1.5f).toInt(), (m.heightPixels * 0.72f).toInt()) }
         }
         fun req(u: String) = Glide.with(this).load(u).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).transform(SmartCrop()) // 15-12: recorta donde está lo importante
             // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): el fondo va primero en la fila de Glide

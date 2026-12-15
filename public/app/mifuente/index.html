@@ -63,12 +63,13 @@
     .sub { background: var(--field); border-radius: 12px; padding: 14px; margin: 12px 0; }
     .edit-img { display: grid; grid-template-columns: 120px 1fr; gap: 12px; align-items: start; margin-top: 6px; }
     .edit-img .prev { width: 120px; border-radius: 8px; background: var(--field) center/contain no-repeat; border: 1px solid var(--line); }
-    .edit-img .prev.poster { aspect-ratio: 2/3; } .edit-img .prev.background { aspect-ratio: 16/9; background-size: cover; } .edit-img .prev.logo { aspect-ratio: 2/1; }
+    .edit-img .prev.poster, .edit-img .prev.keyart { aspect-ratio: 2/3; background-size: cover; } .edit-img .prev.background { aspect-ratio: 16/9; background-size: cover; } .edit-img .prev.logo { aspect-ratio: 2/1; }
     @media (max-width: 600px) { .edit-img { grid-template-columns: 90px 1fr; } .edit-img .prev { width: 90px; } }
     .choices { display: flex; gap: 6px; overflow-x: auto; margin-top: 8px; }
     .choices img { flex: 0 0 120px; width: 120px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; border: 2px solid transparent; cursor: pointer; background: var(--chip); }
     .choices img.sel { border-color: var(--accent); }
     .choices.poster img { flex: 0 0 84px; width: 84px; aspect-ratio: 2/3; }
+    .choices.poster img, .choices.keyart img { flex: 0 0 90px; width: 90px; aspect-ratio: 2/3; }
     .choices.logo img { flex: 0 0 140px; width: 140px; aspect-ratio: 2/1; object-fit: contain; background: #2f2f3a; padding: 6px; }
     textarea { width: 100%; background: var(--field); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 90px; resize: vertical; }
     .tag { display: inline-block; font-size: .78rem; background: var(--chip); color: var(--muted); border-radius: 6px; padding: 1px 6px; margin-left: 6px; }
@@ -91,7 +92,7 @@
 
     <section class="card">
       <h2>Cambiar datos de un título</h2>
-      <p class="muted">Busca una película o serie y cámbiale el nombre, la sinopsis, el póster, el fondo o el logo. Las imágenes se pueden subir desde el equipo o pegar su dirección. Lo que dejes vacío queda como el original. Se ve en la app al volver a abrir el título.</p>
+      <p class="muted">Busca una película o serie y cámbiale el nombre, la sinopsis, el póster, el fondo, el logo o el póster del carrusel del celular. Las imágenes se pueden subir desde el equipo o pegar su dirección. Lo que dejes vacío queda como el original. Se ve en la app al volver a abrir el título.</p>
       <div class="assign" id="ePicker" style="grid-template-columns:130px 1fr auto">
         <select data-f="type"><option value="movie">Película</option><option value="series">Serie</option></select>
         <input data-f="q" placeholder="Nombre o id de IMDb (tt…)">
@@ -419,11 +420,13 @@ const IMG = {
   poster: { label: 'Póster (vertical)', w: 500, h: 750, mime: 'image/jpeg' },
   background: { label: 'Fondo (horizontal)', w: 1280, h: 720, mime: 'image/jpeg' },
   logo: { label: 'Logo (con fondo transparente)', w: 600, h: 300, mime: 'image/webp' },
+  // 15-12: la carátula vertical SIN texto que usa el carrusel del inicio del celular (sin ella, el título no sale ahí)
+  keyart: { label: 'Póster del carrusel del celular (vertical, ideal sin texto)', w: 780, h: 1170, mime: 'image/jpeg' },
 };
 let eSel = null; // { type, id }
 let eData = null; // respuesta de editGet
-const eVal = { poster: '', background: '', logo: '' }; // dirección, 'up' (subida) o '' (original)
-const eUp = { poster: '', background: '', logo: '' }; // dirección de la imagen subida, para la vista previa
+const eVal = { poster: '', background: '', logo: '', keyart: '' }; // dirección, 'up' (subida) o '' (original)
+const eUp = { poster: '', background: '', logo: '', keyart: '' }; // dirección de la imagen subida, para la vista previa
 
 function shrink(file, spec) {
   return new Promise((ok, bad) => {
@@ -444,8 +447,8 @@ function shrink(file, spec) {
 }
 
 // Imágenes para elegir con un toque (póster, fondo y logo) y su miniatura
-const choicesOf = (kind) => (kind === 'poster' ? eData.posters : kind === 'logo' ? eData.logos : eData.backgrounds) || [];
-const thumbOf = (u) => u.replace('/t/p/w1280/', '/t/p/w300/').replace('/t/p/w500/', '/t/p/w185/').replace('/t/p/original/', '/t/p/w300/')
+const choicesOf = (kind) => (kind === 'poster' ? eData.posters : kind === 'logo' ? eData.logos : kind === 'keyart' ? eData.keyarts : eData.backgrounds) || [];
+const thumbOf = (u) => u.replace('/t/p/w1280/', '/t/p/w300/').replace('/t/p/w780/', '/t/p/w185/').replace('/t/p/w500/', '/t/p/w185/').replace('/t/p/original/', '/t/p/w300/')
   .replace('/background/medium/', '/background/small/').replace('/poster/medium/', '/poster/small/');
 
 function renderEditImgs() {

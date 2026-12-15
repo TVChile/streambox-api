@@ -1195,6 +1195,8 @@ class CapturasTest {
     }
 
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    // 15-12: ficha con carátula vertical sin texto (keyArt), entera y sin recortar
+    @Test fun celFichaCaratula() { guardar(abrir(PhoneDetailActivity::class.java, ficha("movie", "tt0351283")), "cel-ficha-caratula") }
     @Test fun celFichaPelicula() { guardar(abrir(PhoneDetailActivity::class.java, ficha("movie", "tt22084616")), "cel-ficha-pelicula") }
 
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")

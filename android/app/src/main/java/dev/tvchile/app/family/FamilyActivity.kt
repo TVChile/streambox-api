@@ -627,6 +627,8 @@ open class FamilyActivity : FragmentActivity() {
         form.addView(text("Nombre", sp(18f, 14f), SECONDARY), LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = d(8) })
         val house = p?.house == true
         val name = EditText(this).apply {
+            // El teclado parte cada palabra con mayúscula, pero se puede escribir en minúscula igual.
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS or android.text.InputType.TYPE_TEXT_VARIATION_PERSON_NAME
             setText(if (house) "Casa" else st.name); isEnabled = !house
             textSize = sp(24f, 18f); setTextColor(WHITE); setHintTextColor(TERTIARY); hint = "Nombre"
             setSingleLine(); filters = arrayOf(InputFilter.LengthFilter(20)); imeOptions = EditorInfo.IME_ACTION_DONE
@@ -830,6 +832,7 @@ open class FamilyActivity : FragmentActivity() {
     private fun showCreate() {
         val screen = { showCreate() }
         val field = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS
             hint = "Por ejemplo: Familia Soto"; textSize = sp(24f, 18f); setTextColor(WHITE); setHintTextColor(TERTIARY)
             setSingleLine(); filters = arrayOf(InputFilter.LengthFilter(40)); setPadding(d(18), 0, d(18), 0)
             background = shape(0xFF22262C.toInt(), 10, WHITE, 2); tag = FOCUS; imeOptions = EditorInfo.IME_ACTION_DONE

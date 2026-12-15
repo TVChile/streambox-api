@@ -219,7 +219,7 @@ var FamUI = (function () {
     }
     var form = el('div', 'famForm');
     form.appendChild(el('div', 'famLabel', 'Nombre'));
-    var name = el('input', 'famInput'); name.value = house ? 'Casa' : st.name; name.maxLength = 20; name.disabled = house;
+    var name = el('input', 'famInput'); name.value = house ? 'Casa' : st.name; name.maxLength = 20; name.disabled = house; name.setAttribute('autocapitalize', 'words');
     name.oninput = function () { var was = (st.name || '').trim().charAt(0).toUpperCase(); st.name = name.value; if (st.avatar == null && st.name.trim().charAt(0).toUpperCase() !== was) paintAv(); };
     var wrap = ff(el('div', 'famInputWrap' + (pr ? '' : ' first')), function () { if (!house) name.focus(); });
     wrap.appendChild(name); form.appendChild(wrap);
@@ -347,7 +347,7 @@ var FamUI = (function () {
   function showCreate() {
     var p = page('Crear una familia'); p.classList.add('famHub');
     p.appendChild(el('div', 'famSub', 'Ponle un nombre. Esta TV queda como el primer equipo de la familia, con el perfil «Casa».'));
-    var input = el('input', 'famInput'); input.placeholder = 'Por ejemplo: Familia Soto'; input.maxLength = 40;
+    var input = el('input', 'famInput'); input.placeholder = 'Por ejemplo: Familia Soto'; input.maxLength = 40; input.setAttribute('autocapitalize', 'words');
     var wrap = ff(el('div', 'famInputWrap first'), function () { input.focus(); }); wrap.appendChild(input); p.appendChild(wrap);
     var b = button('Crear', false, function () {
       var n = input.value.trim(); if (!n) { toast('Escribe un nombre para la familia'); return; }

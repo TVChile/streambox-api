@@ -339,10 +339,23 @@ class HomeAdapter(
             // Si la ficha aún no estaba (géneros), se completa cuando llega, sin moverse de este título
             if (d?.genres.isNullOrEmpty()) ui.postDelayed({ if (page == p) dev.tvchile.app.tv.Api.detailsCached(c.type, c.id)?.let { meta.text = heroTags(c, it) } }, 1500)
             name.text = c.title
-            val urls = listOfNotNull(d?.logo, CatalogUi.logoOf(c.id))
             // 15-12 (pedido del usuario: «mientras carga no quiero que muestre el texto con el título»): sin el nombre escrito
-            // mientras llega el logo (solo si ningún logo carga)
-            CatalogUi.titleArt(logo, name, urls, reserve = true, dark = d?.logoDark == true) { page == p }
+            // mientras llega el logo (solo si ningún logo carga).
+            // 15-12 (el usuario con foto: «a veces se pone el logo en inglés»): sin la ficha todavía se ponía el de Cinemeta
+            // (en inglés) y después no se cambiaba. Ahora se espera la ficha (que trae el logo en español) hasta 6 s; el de
+            // Cinemeta queda solo de respaldo si la ficha no trae logo o no llega.
+            fun showLogo(dd: dev.tvchile.app.tv.Api.Details?) =
+                CatalogUi.titleArt(logo, name, listOfNotNull(dd?.logo, CatalogUi.logoOf(c.id)), reserve = true, dark = dd?.logoDark == true) { page == p }
+            if (d != null) showLogo(d) else {
+                name.visibility = View.GONE; logo.visibility = View.INVISIBLE
+                var tries = 0
+                val wait = object : Runnable { override fun run() {
+                    if (page != p) return
+                    val got = dev.tvchile.app.tv.Api.detailsCached(c.type, c.id)
+                    if (got != null || ++tries >= 12) showLogo(got) else ui.postDelayed(this, 500)
+                } }
+                ui.postDelayed(wait, 500)
+            }
             // 15-12 (el usuario: «al cambiar, el botón Reproducir e Información aparecen y desaparecen, viéndose feo»):
             // los botones quedan quietos; solo el logo y los datos del título nuevo aparecen con fundido
             if (animate) for (v in listOf(logo.parent as View, meta)) { v.animate().cancel(); v.alpha = 0f; v.animate().alpha(1f).setDuration(220).start() }
@@ -399,7 +412,8 @@ class HomeAdapter(
         /** 15-12 (demo «B»): cada página de la portada ocupa todo el ancho */
         fun heroCardW(ctx: Context) = ctx.resources.displayMetrics.widthPixels
         /** Alto de la portada: la carátula (2:3) recortada a ~1,4 veces el ancho, como mucho el 66 % del alto de la pantalla */
-        fun heroH(ctx: Context): Int { val m = ctx.resources.displayMetrics; return minOf((m.widthPixels * 1.4f).toInt(), (m.heightPixels * 0.66f).toInt()) }
+        // 15-12 (el usuario: «que no se ve tan vertical, se ven los personajes abajo»): el póster vertical (2:3) entero, sin recortarlo arriba ni abajo; como mucho 72 % del alto de la pantalla.
+        fun heroH(ctx: Context): Int { val m = ctx.resources.displayMetrics; return minOf((m.widthPixels * 1.5f).toInt(), (m.heightPixels * 0.72f).toInt()) }
         /** «Acción • Aventura • Superhéroes» (de la ficha guardada); si aún no está, «2026 • Película» */
         fun heroTags(c: Card, d: dev.tvchile.app.tv.Api.Details?): String {
             val g = d?.genres?.take(3).orEmpty()

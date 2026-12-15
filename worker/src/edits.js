@@ -11,7 +11,7 @@ import { withDisney } from './disney.js';
 import { RECENT_KEY } from './epmap.js';
 
 const TTL_MS = 5 * 60 * 1000;
-const KINDS = ['poster', 'background', 'logo'];
+const KINDS = ['poster', 'background', 'logo', 'keyart']; // keyart (15-12): carátula vertical sin texto del carrusel del celular
 let memo = null; // { at, map: Map<"type:id", fila> }
 const imgMemo = new Map(); // "type:id:kind" → { mime, bin, updated }
 
@@ -28,7 +28,7 @@ async function all(c) {
     if (String(v ?? '') === String(memo.v ?? '')) return memo.map;
   }
   const [{ results }, v, ren] = await Promise.all([
-    c.db.prepare('SELECT type, id, name, overview, poster, background, logo, updated FROM title_edits').all().catch(() => ({ results: [] })),
+    c.db.prepare('SELECT type, id, name, overview, poster, background, logo, keyart, updated FROM title_edits').all().catch(() => ({ results: [] })),
     c.db.prepare("SELECT value FROM state WHERE key = 'editsv'").first('value').catch(() => null),
     // 12-12: series a las que les cambió la numeración de capítulos (epmap.js): van en /v1/edits (1 lectura más)
     c.db.prepare('SELECT value FROM kv WHERE key = ?').bind(RECENT_KEY).first('value').catch(() => null),
@@ -61,7 +61,7 @@ export async function editsIndex(c) {
 // Al guardar se lee la fila directo de D1 (1 lectura): la memoria de esta instancia puede estar atrasada (otra
 // instancia guardó hace poco) y con eso se intentaba crear de nuevo una fila que ya existía (error UNIQUE, 19-11)
 const rowOf = (c, type, id) =>
-  c.db.prepare('SELECT type, id, name, overview, poster, background, logo, updated FROM title_edits WHERE type = ? AND id = ?').bind(type, id).first();
+  c.db.prepare('SELECT type, id, name, overview, poster, background, logo, keyart, updated FROM title_edits WHERE type = ? AND id = ?').bind(type, id).first();
 // El tipo real del título: el pedido o, si su ficha no existe así, el otro (ej. «Chespirito, El niño que somos»: el
 // buscador de Cinemeta la lista como serie pero su ficha es de película). 0–1 fichas más (en caché)
 async function realType(c, type, id) {
@@ -80,7 +80,7 @@ async function tmdbChoices(c, type, id) {
   const k = `${type}:${id}`;
   const hit = choiceMemo.get(k);
   if (hit && Date.now() - hit.at < 3600_000) return hit.v;
-  const empty = { posters: [], backdrops: [], logos: [] };
+  const empty = { posters: [], backdrops: [], logos: [], keyarts: [] };
   if (!c.cfg.tmdbKey) return empty;
   // Los de videoapi.la ya traen el número de TMDB en el id (1 subpetición menos)
   const va = VA_EDIT_ID.exec(id);
@@ -102,6 +102,9 @@ async function tmdbChoices(c, type, id) {
     backdrops: (img?.backdrops || []).filter((x) => x.file_path && (x.aspect_ratio || 1.78) > 1.6)
       .sort((a, b) => (a.iso_639_1 ? 1 : 0) - (b.iso_639_1 ? 1 : 0) || (b.vote_average || 0) - (a.vote_average || 0))
       .slice(0, 16).map((x) => `https://image.tmdb.org/t/p/w1280${x.file_path}`),
+    // 15-12: carátulas verticales SIN texto (sin idioma) para el carrusel del celular
+    keyarts: (img?.posters || []).filter((x) => x.file_path && (!x.iso_639_1 || x.iso_639_1 === 'xx'))
+      .sort((a, b) => (b.vote_average || 0) - (a.vote_average || 0)).slice(0, 16).map((x) => `https://image.tmdb.org/t/p/w780${x.file_path}`),
     logos: pick(img?.logos, 12).map((x) => tmdbPng(`https://image.tmdb.org/t/p/w500${x.file_path}`)), // 07-12: los SVG como PNG
   };
   if (choiceMemo.size > 50) choiceMemo.delete(choiceMemo.keys().next().value);
@@ -120,7 +123,7 @@ const pic = (c, r, kind) => (r[kind] === 'up' ? imgUrl(c, r, kind) : r[kind] || 
 export async function editOf(c, type, id) {
   const r = (await all(c)).get(id); // por id: el tipo puede no coincidir (Cinemeta lista algunas películas como series)
   if (!r) return null;
-  return { name: r.name || null, overview: r.overview || null, poster: pic(c, r, 'poster'), background: pic(c, r, 'background'), logo: pic(c, r, 'logo') };
+  return { name: r.name || null, overview: r.overview || null, poster: pic(c, r, 'poster'), background: pic(c, r, 'background'), logo: pic(c, r, 'logo'), keyart: pic(c, r, 'keyart') };
 }
 
 /** La ficha con los cambios encima (copia: la original vive en la caché). */
@@ -142,6 +145,7 @@ export async function withEdit(c, d) {
   if (e.poster) out.poster = e.poster;
   // 15-12: la carátula vertical sin texto (keyArt) se deja aunque se haya cambiado el póster o el fondo: es para la
   // portada y la ficha del celular, donde un póster con letras o un fondo ancho recortado se ven mal (lo pidió el usuario)
+  if (e.keyart) out.keyArt = e.keyart; // 15-12: puesta a mano en /mifuente (carrusel y ficha del celular)
   if (e.logo) { out.logo = tmdbPng(e.logo); out.logos = []; delete out.logoDark; } // el puesto a mano manda (un SVG de TMDB, como PNG: 07-12)
   // El fondo elegido a mano manda sobre todo: backPick (la app lo usa y no elige otro) y sin otros candidatos
   if (e.background) { out.backdrop = e.background; out.backPick = e.background; out.backdrops = []; }
@@ -200,7 +204,7 @@ const httpUrl = (s) => {
   if (!/^https:\/\/[^\s]+$/i.test(u) || u.length > 600) throw new Error('La dirección de la imagen debe empezar con https://');
   return u;
 };
-const MAX_IMG = { poster: 400_000, background: 600_000, logo: 300_000 };
+const MAX_IMG = { poster: 400_000, background: 600_000, logo: 300_000, keyart: 500_000 };
 
 export const editActions = {
   // Lo original (de la ficha en caché) y lo cambiado, para llenar el formulario. Casi siempre 0 subpeticiones
@@ -213,17 +217,18 @@ export const editActions = {
     if (!found) throw new Error('No encontré la ficha de ese título');
     const { type, d } = found;
     const id = k.id;
-    const [r, ch] = await Promise.all([rowOf(c, type, id).then((x) => x || null), tmdbChoices(c, type, id).catch(() => ({ posters: [], backdrops: [], logos: [] }))]);
+    const [r, ch] = await Promise.all([rowOf(c, type, id).then((x) => x || null), tmdbChoices(c, type, id).catch(() => ({ posters: [], backdrops: [], logos: [], keyarts: [] }))]);
     const tmdb = (p) => `https://image.tmdb.org/t/p/w1280${p}`;
     const meta = (k, size = 'medium') => (/^tt/.test(id) ? `https://images.metahub.space/${k}/${size}/${id}/img` : null); // Cinemeta solo conoce ids de IMDb
     return {
       type, // el tipo real (la página guarda con este)
-      original: { name: d.title, overview: d.overview, poster: d.poster, background: d.backPick || d.backdrop, logo: d.logo },
-      edit: r ? { name: r.name, overview: r.overview, poster: pic(c, r, 'poster'), background: pic(c, r, 'background'), logo: pic(c, r, 'logo'), up: Object.fromEntries(KINDS.map((k) => [k, r[k] === 'up'])) } : null,
+      original: { name: d.title, overview: d.overview, poster: d.poster, background: d.backPick || d.backdrop, logo: d.logo, keyart: d.keyArt || null },
+      edit: r ? { name: r.name, overview: r.overview, poster: pic(c, r, 'poster'), background: pic(c, r, 'background'), logo: pic(c, r, 'logo'), keyart: pic(c, r, 'keyart'), up: Object.fromEntries(KINDS.map((k) => [k, r[k] === 'up'])) } : null,
       // Para elegir con un toque: lo que ya trae la ficha (TMDB + Cinemeta) y lo demás que TMDB tiene del título
       backgrounds: [...new Set([meta('background'), d.backdrop, ...(d.backdrops || []).map(tmdb), ...ch.backdrops].filter(Boolean))].slice(0, 20),
       posters: [...new Set([d.poster?.replace('/poster/small/', '/poster/medium/'), meta('poster'), ...ch.posters].filter(Boolean))].slice(0, 20),
       logos: [...new Set([d.logo, meta('logo'), ...ch.logos].filter(Boolean))].slice(0, 16),
+      keyarts: [...new Set([d.keyArt, ...(ch.keyarts || [])].filter(Boolean))].slice(0, 20),
     };
   },
 
@@ -233,7 +238,7 @@ export const editActions = {
     const cur = await rowOf(c, type, id);
     const row = {
       name: text(body.name, 200), overview: text(body.overview, 2000),
-      poster: httpUrl(body.poster), background: httpUrl(body.background), logo: httpUrl(body.logo),
+      poster: httpUrl(body.poster), background: httpUrl(body.background), logo: httpUrl(body.logo), keyart: httpUrl(body.keyart),
     };
     // 'up' solo si de verdad hay una imagen subida
     for (const k of KINDS) if (row[k] === 'up' && cur?.[k] !== 'up') row[k] = null;
@@ -243,8 +248,8 @@ export const editActions = {
       stmts.push(c.db.prepare('DELETE FROM title_edits WHERE type = ? AND id = ?').bind(type, id));
       stmts.push(c.db.prepare('DELETE FROM title_edit_imgs WHERE type = ? AND id = ?').bind(type, id));
     } else {
-      stmts.push(c.db.prepare('INSERT OR REPLACE INTO title_edits (type, id, name, overview, poster, background, logo, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .bind(type, id, row.name, row.overview, row.poster, row.background, row.logo, now));
+      stmts.push(c.db.prepare('INSERT OR REPLACE INTO title_edits (type, id, name, overview, poster, background, logo, keyart, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(type, id, row.name, row.overview, row.poster, row.background, row.logo, row.keyart, now));
       // Imágenes subidas que ya no se usan: se borran
       for (const k of KINDS) if (cur?.[k] === 'up' && row[k] !== 'up') stmts.push(c.db.prepare('DELETE FROM title_edit_imgs WHERE type = ? AND id = ? AND kind = ?').bind(type, id, k));
     }
