@@ -496,6 +496,7 @@ class PhoneLiveActivity : ComponentActivity() {
     override fun onStart() {
         if (lock != Lock.NONE && tilt.canDetectOrientation()) tilt.enable()
         super.onStart()
+        if (!fsBusy) layerX(0f) // 15-12: el video nunca queda corrido fuera de la pantalla al volver (sonido sin imagen)
         // Fuera más de 1 min (1.9.160, pedido del usuario): el canal se vuelve a cargar al vivo, no sigue lo de antes
         val away = if (stoppedAt > 0) android.os.SystemClock.elapsedRealtime() - stoppedAt else 0L
         stoppedAt = 0L // primero «a la vista» (candado 1.9.188)
@@ -904,6 +905,7 @@ class PhoneLiveActivity : ComponentActivity() {
     private fun layerAnim(x: Float, ms: Long) { for (v in layer) v.animate().translationX(x).setDuration(ms).start() }
 
     private fun fsDrag(dx: Float) {
+        if (fsBusy) return // 15-12: mientras entra un canal no se empieza a arrastrar otro
         val w = video.width.toFloat().takeIf { it > 0 } ?: return
         val t = neighbor(if (dx < 0) +1 else -1) ?: return
         fsPeekBind(t)
@@ -915,6 +917,7 @@ class PhoneLiveActivity : ComponentActivity() {
     }
 
     private fun fsRelease(dx: Float, vx: Float) {
+        if (fsBusy) return
         val w = video.width.toFloat().takeIf { it > 0 } ?: return
         val t = fsTarget
         val fling = kotlin.math.abs(vx) > dp(900) && (vx < 0) == (dx < 0)
@@ -938,19 +941,32 @@ class PhoneLiveActivity : ComponentActivity() {
     }
 
     private var peekHold = 0L
+    // 15-12 (el usuario: «quedó la app en negro» viendo canales, con sonido y sin imagen): al deslizar dos canales seguidos,
+    // la primera imagen del canal anterior llegaba en medio de la entrada del siguiente, fsPeekDone cortaba esa animación
+    // y su final no corría nunca: el video quedaba corrido fuera de la pantalla (sonaba, no se veía) y fsBusy quedaba
+    // encendido (no se podía volver a deslizar). Ahora: al empezar a entrar un canal se olvida la carga del anterior
+    // (peekHold = 0, su primera imagen ya no toca nada), y el final corre UNA vez aunque la animación se corte (a los
+    // 400 ms como mucho, finishCommit con su ficha)
+    private var commitToken = 0
     private fun fsCommit(t: Api.Channel, out: Float) {
         if (fsBusy) return
         fsBusy = true
+        peekHold = 0L; ui.removeCallbacks(peekWatch)
+        val token = ++commitToken
         val peek = findViewById<View>(R.id.fsPeek)
         layerAnim(out, 220)
-        peek.animate().translationX(0f).setDuration(220).withEndAction {
-            fsBusy = false
-            layerX(0f)
-            peekHold = SystemClock.elapsedRealtime()
-            play(t)
-            fsShow(true)
-            ui.removeCallbacks(peekWatch); ui.postDelayed(peekWatch, 400)
-        }.start()
+        peek.animate().translationX(0f).setDuration(220).withEndAction { finishCommit(token, t) }.start()
+        ui.postDelayed({ finishCommit(token, t) }, 400)
+    }
+    private fun finishCommit(token: Int, t: Api.Channel) {
+        if (token != commitToken || !fsBusy) return
+        fsBusy = false
+        findViewById<View>(R.id.fsPeek).apply { animate().cancel(); translationX = 0f; alpha = 1f }
+        layerX(0f)
+        peekHold = SystemClock.elapsedRealtime()
+        play(t)
+        fsShow(true)
+        ui.removeCallbacks(peekWatch); ui.postDelayed(peekWatch, 400)
     }
 
     // La pantalla de carga se va con la primera imagen del canal nuevo; si falla (aviso) o tarda más de 15 s, también
@@ -964,7 +980,7 @@ class PhoneLiveActivity : ComponentActivity() {
         }
     }
     private fun fsPeekDone() {
-        if (peekHold == 0L) return
+        if (peekHold == 0L || fsBusy) return // 15-12: nunca en medio de la entrada de otro canal
         peekHold = 0L; ui.removeCallbacks(peekWatch)
         val peek = findViewById<View>(R.id.fsPeek)
         peek.animate().cancel()

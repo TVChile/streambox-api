@@ -85,6 +85,31 @@ class PhoneLiveActivityTest {
         c.pause().stop().destroy(); loop.idle()
     }
 
+    // 15-12 (el usuario: «quedó la app en negro» con sonido y sin imagen): la primera imagen de un canal que llega en medio
+    // de la entrada del siguiente (al deslizar dos seguidos) cortaba esa animación y el video quedaba fuera de la pantalla
+    @Test fun deslizarDosCanalesSeguidosNoDejaNegro() {
+        val a = Api.Channel(7, "Prueba", "Nacionales", "https://example.com/live.m3u8", null)
+        val b = Api.Channel(9, "Otro", "Nacionales", "https://example.com/otro.m3u8", null)
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().putInt("lastId", 7).putString("lastCh", Api.channelJson(a)).putInt("fsHint", 2).commit()
+        SinRed.aplicar()
+        val c = Robolectric.buildActivity(PhoneLiveActivity::class.java).setup()
+        val act = c.get()
+        val loop = shadowOf(Looper.getMainLooper())
+        loop.idleFor(java.time.Duration.ofSeconds(1))
+        act.findViewById<android.view.View>(dev.tvchile.app.R.id.full).performClick(); loop.idle()
+        val k = PhoneLiveActivity::class.java
+        fun field(n: String) = k.getDeclaredField(n).apply { isAccessible = true }
+        k.getDeclaredMethod("fsCommit", Api.Channel::class.java, Float::class.javaPrimitiveType).apply { isAccessible = true }.invoke(act, b, -500f)
+        // el canal anterior muestra su primera imagen justo ahora
+        field("peekHold").setLong(act, android.os.SystemClock.elapsedRealtime())
+        k.getDeclaredMethod("fsPeekDone").apply { isAccessible = true }.invoke(act)
+        loop.idleFor(java.time.Duration.ofMillis(600))
+        assertFalse("quedó a medio cambiar (no se puede volver a deslizar)", field("fsBusy").getBoolean(act))
+        org.junit.Assert.assertEquals("el video quedó fuera de la pantalla", 0f, act.findViewById<android.view.View>(dev.tvchile.app.R.id.liveVideo).translationX, 0.5f)
+        c.pause().stop().destroy(); loop.idle()
+    }
+
     // 03-12 (pedido del usuario): En vivo con la barra de abajo, y girar el celular entra y sale de pantalla completa
     @Test fun girarElCelularEsPantallaCompleta() {
         val a = Api.Channel(7, "Prueba", "Nacionales", "https://example.com/live.m3u8", null)

@@ -88,6 +88,9 @@ import java.util.Locale
 class PlayerActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) { super.attachBaseContext(dev.tvchile.app.TextSize.wrap(newBase)) } // 1.9.231: tamaño de letra
     companion object {
+        // 15-12 (el usuario: «ponle un overlay negro a la pantalla de carga»): la imagen de fondo de la carga, más oscura
+        // (antes 0,6 en el diseño y 1 al pasar al siguiente capítulo)
+        const val ART_ALPHA = 0.4f
         const val LOGO_AREA_DP = 240f * 80f // superficie del logo de la carga (14-12)
         const val EXTRA_REQUEST = "request"
         // 12-12: eventos de lucha libre y MMA (nunca están en CineCalidad; lo mismo que `SPORT_EVENT` de cinecalidad.js)
@@ -2556,7 +2559,8 @@ class PlayerActivity : ComponentActivity() {
     // El logo tenue (30 %) se va pintando en blanco de izquierda a derecha con el avance REAL: respondió la API (15 %),
     // hay enlace (35 %), llegó la lista del video (45 %) y después lo que de verdad llegó: lo cargado en el reproductor
     // frente a lo que necesita para partir, o los bytes que llegan frente a ~6 s de video (lo que sea mayor), hasta 97 %.
-    // Si no avanza nada, queda quieto (nunca se inventa avance). Al abrir nunca retrocede (aunque cambie de fuente). En
+    // 15-12: además avanza solo, cada vez más lento, sin pasar del 92 % hasta que el video parte (fakeFill, pedido del
+    // usuario: «que dé la ilusión que va rápido»). Al abrir nunca retrocede (aunque cambie de fuente). En
     // una trabada a mitad de película parte de cero y se llena con lo que falta para seguir. Reemplaza al latido de
     // Stremio de la 1.9.x. 0 peticiones; un recorte de la imagen por cuadro solo mientras se mueve
     private var fillShown = 0f
@@ -2565,6 +2569,46 @@ class PlayerActivity : ComponentActivity() {
     private var fillBase = 0f // piso de la etapa actual (antes del avance del video)
     private var fillBytes0 = 0L // bytes recibidos cuando hubo enlace (para medir lo que llega de este video)
     private var startNeedMs = 1_500L // lo que el reproductor junta antes de partir (según la fuente)
+    private var fillStartAt = 0L
+    private var fillCompleting = false
+
+    // 15-12 (el usuario: «que el logo siempre avance, que sea como rápido, pero obvio que espere al video, que dé la
+    // ilusión que va rápido; además muchas veces cuando carga antes no acaba de completar el logo»): además del avance
+    // real, un avance que nunca se detiene: rápido al principio y cada vez más lento (≈ 45 % a los 2 s, 70 % a los 4 s,
+    // 85 % a los 7 s), sin pasar del 92 % hasta que el video parte; se muestra lo mayor de los dos. Al partir, el logo
+    // termina de llenarse (0,2 s) y recién ahí se va
+    private fun fakeFill(): Float {
+        if (fillStartAt == 0L) return 0f
+        val t = (SystemClock.elapsedRealtime() - fillStartAt) / 1000.0
+        return (0.92 * (1 - kotlin.math.exp(-t / 3.0))).toFloat()
+    }
+
+    private fun completeFill(done: () -> Unit) {
+        fillCompleting = true
+        ui.removeCallbacks(fillTick); fillAnim?.cancel()
+        fillTarget = 1f
+        fillAnim = ValueAnimator.ofFloat(fillShown, 1f).apply {
+            duration = 200
+            interpolator = android.view.animation.DecelerateInterpolator()
+            addUpdateListener { fillShown = it.animatedValue as Float; applyFill() }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                private var canceled = false
+                override fun onAnimationCancel(a: android.animation.Animator) { canceled = true }
+                override fun onAnimationEnd(a: android.animation.Animator) {
+                    if (canceled || !fillCompleting) return
+                    buffering.animate().alpha(0f).setDuration(150).withEndAction {
+                        if (fillCompleting) { fillCompleting = false; buffering.visibility = View.GONE; buffering.alpha = 1f; done() }
+                    }.start()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun cancelComplete() {
+        if (!fillCompleting) return
+        fillCompleting = false; fillAnim?.cancel(); buffering.animate().cancel(); buffering.alpha = 1f
+    }
 
     /** Una etapa del arranque llegó: el llenado sube al menos hasta ahí (nunca baja). Desde cualquier hilo. */
     private fun fillStage(p: Float) = ui.post { if (!loaded) { fillBase = maxOf(fillBase, p); setFill(fillBase) } }
@@ -2575,7 +2619,7 @@ class PlayerActivity : ComponentActivity() {
         fillTarget = t
         fillAnim?.cancel()
         fillAnim = ValueAnimator.ofFloat(fillShown, t).apply {
-            duration = 450
+            duration = 300
             interpolator = android.view.animation.DecelerateInterpolator()
             addUpdateListener { fillShown = it.animatedValue as Float; applyFill() }
             start()
@@ -2588,7 +2632,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun resetFill() {
-        fillAnim?.cancel(); fillShown = 0f; fillTarget = 0f; fillBase = 0f; applyFill()
+        cancelComplete()
+        fillAnim?.cancel(); fillShown = 0f; fillTarget = 0f; fillBase = 0f; fillStartAt = SystemClock.elapsedRealtime(); applyFill()
     }
 
     // ---------- Nuve+: partir con colchón si llega lento (12-12) ----------
@@ -2633,17 +2678,19 @@ class PlayerActivity : ComponentActivity() {
                     val bps = (p.videoFormat?.bitrate?.takeIf { it > 0 } ?: START_BPS.toInt()).toDouble()
                     val expect = (bps / 8 * 6).coerceAtLeast(400_000.0)
                     val frac = maxOf(ahead.toFloat() / need, (bytes / expect).toFloat() * 0.9f).coerceIn(0f, 1f)
-                    setFill(fillBase + (0.97f - fillBase) * frac)
+                    setFill(maxOf(fillBase + (0.97f - fillBase) * frac, fakeFill()))
                 } else {
                     val goal = maxOf(6_000L, (loadCtl?.rebufferGoalUs ?: 0L) / 1000)
-                    setFill((ahead.toFloat() / goal).coerceIn(0f, 0.97f))
+                    setFill(maxOf((ahead.toFloat() / goal).coerceIn(0f, 0.97f), fakeFill()))
                 }
-            }
-            ui.postDelayed(this, 250)
+            } else setFill(fakeFill()) // sin enlace todavía: igual avanza
+            ui.postDelayed(this, 120) // 15-12: más seguido, así el avance se ve parejo
         }
     }
 
     private fun startFill() {
+        cancelComplete()
+        fillStartAt = SystemClock.elapsedRealtime()
         bufLogoBack.alpha = 0.3f
         bufLogo.alpha = 1f
         buffering.scaleX = 1f; buffering.scaleY = 1f
@@ -2727,9 +2774,13 @@ class PlayerActivity : ComponentActivity() {
         }
         pendingStatus = null
         val withLogo = logo && logoReady && text != null
-        val wasShown = buffering.visibility == View.VISIBLE
-        buffering.visibility = if (withLogo) View.VISIBLE else View.GONE
-        if (withLogo) { if (!wasShown) startFill() } else stopFill()
+        val wasShown = buffering.visibility == View.VISIBLE && !fillCompleting
+        if (withLogo) {
+            if (fillCompleting) { cancelComplete(); buffering.visibility = View.VISIBLE; startFill() }
+            else { buffering.visibility = View.VISIBLE; if (!wasShown) startFill() }
+        } else if (wasShown && text == null && !inPip) {
+            completeFill {} // 15-12: el video partió: el logo termina de llenarse y recién se va
+        } else if (!fillCompleting) { buffering.visibility = View.GONE; stopFill() }
         spinner.visibility = if (withLogo) View.GONE else View.VISIBLE
         (loading.layoutParams as FrameLayout.LayoutParams).apply {
             gravity = if (withLogo) Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
@@ -3878,7 +3929,7 @@ class PlayerActivity : ComponentActivity() {
         if (ep.thumb.isNotEmpty()) {
             req.put("backdrop", ep.thumb)
             loaded = false
-            artBg.animate().cancel(); artBg.alpha = 1f
+            artBg.animate().cancel(); artBg.alpha = ART_ALPHA
             showArt()
         }
         showStatus(episodeLabel(ep).substringAfter(" · "))
