@@ -12,6 +12,18 @@
         android:layout_gravity="center" android:textColor="@color/nv_muted" android:textSize="16sp"
         android:visibility="gone" android:padding="24dp" android:gravity="center"/>
 
+    <!-- 15-12 (demo «B»): arriba «Para ti» y la lupa sobre la portada; al bajar se le pone fondo negro de a poco -->
+    <FrameLayout android:id="@+id/homeTop" android:layout_width="match_parent" android:layout_height="wrap_content">
+        <LinearLayout android:id="@+id/homeTopBar" android:layout_width="match_parent" android:layout_height="56dp" android:orientation="horizontal"
+            android:gravity="center_vertical" android:paddingStart="18dp" android:paddingEnd="8dp">
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Para ti"
+                android:textColor="#FFFFFF" android:textSize="26sp" android:textStyle="bold"
+                android:shadowColor="#99000000" android:shadowRadius="6" android:shadowDy="1"/>
+            <ImageView android:id="@+id/homeSearch" android:layout_width="48dp" android:layout_height="48dp" android:padding="11dp"
+                android:src="@drawable/ic_search" android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Buscar"/>
+        </LinearLayout>
+    </FrameLayout>
+
     <!-- Barra de abajo (PhoneNav): Inicio, Búsqueda, En vivo, Configuración -->
     <include layout="@layout/phone_nav" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"/>
 </FrameLayout>

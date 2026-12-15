@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- «Continuar viendo» del celular (15-12, opción «1» elegida por el usuario, como Disney+): la imagen del capítulo con
+     el botón de reproducir, la barra de avance justo debajo y, debajo, el nombre y «T2:E5 · Quedan 26 min» -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="232dp" android:layout_height="wrap_content" android:layout_marginHorizontal="4dp"
+    android:orientation="vertical" android:clickable="true" android:focusable="true" android:background="?android:attr/selectableItemBackground">
+    <FrameLayout android:id="@+id/cwImage" android:layout_width="match_parent" android:layout_height="130dp" android:background="@drawable/pm_cw_top">
+        <dev.tvchile.app.tv.FixedImageView android:id="@+id/cover" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="centerCrop" android:contentDescription="@null"/>
+        <ImageView android:layout_width="46dp" android:layout_height="46dp" android:layout_gravity="center"
+            android:background="@drawable/pm_play_circle" android:padding="10dp" android:src="@drawable/ic_play" android:contentDescription="@null"/>
+        <ImageView android:id="@+id/cwPin" android:layout_width="30dp" android:layout_height="30dp" android:layout_gravity="top|end"
+            android:layout_margin="8dp" android:padding="6dp" android:background="@drawable/pm_play_circle" android:src="@drawable/ic_pin"
+            android:visibility="gone" android:contentDescription="Anclado"/>
+    </FrameLayout>
+    <FrameLayout android:layout_width="match_parent" android:layout_height="4dp" android:background="#4A4A4E">
+        <View android:id="@+id/cwBar" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/nv_accent2"/>
+    </FrameLayout>
+    <TextView android:id="@+id/cwTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="9dp"
+        android:paddingHorizontal="2dp" android:maxLines="1" android:ellipsize="end" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"/>
+    <TextView android:id="@+id/badge" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+        android:paddingHorizontal="2dp" android:maxLines="1" android:ellipsize="end" android:textColor="#B8B8BE" android:textSize="14sp"/>
+</LinearLayout>

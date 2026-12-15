@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -41,7 +42,6 @@ class PhoneDetailActivity : ComponentActivity() {
     private val epFallback: String? get() = CatalogUi.sized(detail.backPick ?: CatalogUi.backdropOf(detail.id) ?: detail.backdrop)
     private lateinit var header: View
     private lateinit var list: RecyclerView
-    private val chips = ArrayList<TextView>()
     private var season: Api.Season? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,12 +50,33 @@ class PhoneDetailActivity : ComponentActivity() {
         dev.tvchile.app.VideoStart.holdForImages(); dev.tvchile.app.Net.warmImageHosts()
         findViewById<View>(R.id.back).setOnClickListener { finish() }
         list = findViewById(R.id.list)
-        list.layoutManager = LinearLayoutManager(this)
+        list.layoutManager = androidx.recyclerview.widget.GridLayoutManager(this, 3).apply {
+            spanSizeLookup = object : androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int) = if ((list.adapter as? Adapter)?.isPoster(position) == true) 1 else 3
+            }
+        }
         list.itemAnimator = null
         header = LayoutInflater.from(this).inflate(R.layout.phone_detail_header, list, false)
-        // Fondo 16:9 un poco más alto (tope 320 dp en tablets o apaisado)
-        val w = resources.displayMetrics.widthPixels
-        header.findViewById<View>(R.id.backdropBox).apply { layoutParams = layoutParams.apply { height = minOf(w * 2 / 3, dp(320)) } }
+        // 15-12 (demo «B»): la imagen grande desde arriba, detrás de la hora (~1,07 veces el ancho, como mucho 56 % del alto)
+        val m = resources.displayMetrics
+        header.findViewById<View>(R.id.backdropBox).apply { layoutParams = layoutParams.apply { height = minOf((m.widthPixels * 1.07f).toInt(), (m.heightPixels * 0.56f).toInt()) } }
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.back)) { v, ins ->
+            val top = ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars()).top
+            (v.layoutParams as ViewGroup.MarginLayoutParams).topMargin = top + dp(8)
+            findViewById<View>(R.id.topFade).apply { layoutParams = layoutParams.apply { height = top + dp(60) } }
+            v.requestLayout(); ins
+        }
+        val fade = findViewById<View>(R.id.topFade)
+        list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                // Aparece cuando la imagen grande ya se fue hacia arriba
+                val off = rv.computeVerticalScrollOffset(); val start = header.findViewById<View>(R.id.backdropBox).height * 0.6f
+                fade.alpha = ((off - start) / (resources.displayMetrics.density * 120f)).coerceIn(0f, 1f)
+            }
+        })
         val type = intent.getStringExtra("type") ?: "movie"
         val id = intent.getStringExtra("id") ?: return finish()
         // 1.9.246 (pedido del usuario: «que abra rápido» y «que no cambie de fondo»): con la ficha ya en memoria se arma
@@ -167,18 +188,17 @@ class PhoneDetailActivity : ComponentActivity() {
                 }
             }).into(logo)
         }
-        header.findViewById<TextView>(R.id.meta).text = CatalogUi.meta(detail.type, detail.year, detail, sep = "  ·  ")
+        header.findViewById<TextView>(R.id.meta).text = CatalogUi.badges(detail)
+        header.findViewById<TextView>(R.id.genres).apply { text = detail.genres.take(3).joinToString("  •  "); visibility = if (detail.genres.isEmpty()) View.GONE else View.VISIBLE }
         header.findViewById<TextView>(R.id.overview).apply {
             text = detail.overview ?: ""; visibility = if (detail.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
         }
-        val side = header.findViewById<TextView>(R.id.side)
-        val credits = listOfNotNull(CatalogUi.credit("Reparto", detail.cast, 6), CatalogUi.credit("Dirección", detail.directors, 2))
-        if (credits.isEmpty()) side.visibility = View.GONE
-        else side.text = android.text.SpannableStringBuilder().apply { credits.forEachIndexed { i, c -> if (i > 0) append("\n"); append(c) } }
         buildButtons()
         buildSeasons()
         list.adapter = Adapter()
-        if (!(detail.type == "series" && detail.seasons.isNotEmpty())) buildMore()
+        tab = if (detail.type == "series" && detail.seasons.isNotEmpty()) Tab.EPISODES else Tab.SIMILAR
+        buildTabs()
+        loadSimilar()
         if (detail.pend && !retranslateAsked) { retranslateAsked = true; retranslate() }
     }
 
@@ -199,25 +219,83 @@ class PhoneDetailActivity : ComponentActivity() {
         val cur = season?.number // se queda en la temporada que estaba mirando
         buildSeasons()
         nd.seasons.firstOrNull { it.number == cur }?.let { pick(it) }
+        if (tab == Tab.DETAILS) (list.adapter as? Adapter)?.refresh()
         (list.adapter as? Adapter)?.refresh()
     }
 
-    // "También te puede gustar" (películas): del inicio ya bajado, sin pedir nada
-    private fun buildMore() {
+    // ---------- Pestañas (15-12, demo «B»): Episodios (series) · Similares · Detalles ----------
+    private enum class Tab(val label: String) { EPISODES("Episodios"), SIMILAR("Similares"), DETAILS("Detalles") }
+    private var tab = Tab.EPISODES
+    private var similar: List<Card> = emptyList()
+
+    private fun tabs() = listOfNotNull(
+        Tab.EPISODES.takeIf { detail.type == "series" && detail.seasons.isNotEmpty() },
+        Tab.SIMILAR.takeIf { similar.isNotEmpty() },
+        Tab.DETAILS,
+    )
+
+    private fun buildTabs() {
+        val row = header.findViewById<LinearLayout>(R.id.tabsRow); row.removeAllViews()
+        for (t in tabs()) {
+            val on = t == tab
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; isClickable = true; isFocusable = true
+                setOnClickListener { if (tab != t) { tab = t; buildTabs(); (list.adapter as? Adapter)?.refresh() } }
+            }
+            box.addView(View(this).apply { setBackgroundColor(if (on) getColor(R.color.nv_accent2) else 0) }, LinearLayout.LayoutParams(-1, dp(4)))
+            box.addView(TextView(this).apply {
+                text = t.label; textSize = 17f; setTypeface(typeface, Typeface.BOLD)
+                setTextColor(if (on) 0xFFFFFFFF.toInt() else 0xFFA8A8AE.toInt()); setPadding(0, dp(12), 0, dp(4))
+            }, LinearLayout.LayoutParams(-2, -2))
+            row.addView(box, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(26) })
+        }
+        header.findViewById<View>(R.id.seasonBtn).visibility = if (tab == Tab.EPISODES && season != null) View.VISIBLE else View.GONE
+    }
+
+    // Similares: secuelas, precuelas y parecidas de verdad, ya armadas en la ficha por la API (1.9.269–270)
+    private fun loadSimilar() {
         lifecycleScope.launch {
-            // 1.9.269–270: secuelas, precuelas y parecidas de verdad, ya armadas en la ficha por la API
-            val items = Api.related(detail).take(16)
-                .ifEmpty { Api.relatedFallback(Api.homeCached(this@PhoneDetailActivity).orEmpty(), detail.id, detail.type, 16) }
+            val items = Api.related(detail).take(18)
+                .ifEmpty { Api.relatedFallback(Api.homeCached(this@PhoneDetailActivity).orEmpty(), detail.id, detail.type, 18) }
             if (items.isEmpty() || isFinishing || isDestroyed) return@launch
             Api.prefetchDetails(items.take(12).map { it.type to it.id }) // 09-12: abren al instante
-            val more = header.findViewById<RecyclerView>(R.id.more)
-            more.layoutManager = LinearLayoutManager(this@PhoneDetailActivity, LinearLayoutManager.HORIZONTAL, false)
-            more.adapter = CardsAdapter(items.map { searchCard(it) }) { c ->
-                startActivity(android.content.Intent(this@PhoneDetailActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
-            }
-            more.visibility = View.VISIBLE
-            header.findViewById<View>(R.id.moreTitle).visibility = View.VISIBLE
+            similar = items.map { searchCard(it) }
+            buildTabs()
+            if (tab == Tab.SIMILAR) (list.adapter as? Adapter)?.refresh()
         }
+    }
+
+    // Detalles: para qué público es y la ficha técnica (lo mismo que DETALLES de la TV)
+    private fun detailsView(): View {
+        fun tv(t: CharSequence, sp: Float, color: Int) = TextView(this).apply { text = t; textSize = sp; setTextColor(color); setLineSpacing(0f, 1.25f) }
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(14), dp(16), dp(8)) }
+        detail.age?.let { a ->
+            val sb = android.text.SpannableStringBuilder(a)
+            sb.setSpan(dev.tvchile.app.tv.BadgeSpan(a, fill = 0, ink = 0xFFFFFFFF.toInt(), stroke = 0xC8FFFFFF.toInt()), 0, a.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.append("\u2002\u2002").append(CatalogUi.ageText(a) ?: "")
+            box.addView(tv(sb, 16f, 0xFFE6E6EA.toInt()), LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
+        }
+        val series = detail.type == "series"
+        val rows = listOfNotNull(
+            (if (series) "Creación" else "Dirección").let { k -> (if (series) detail.creators else detail.directors).takeIf { it.isNotEmpty() }?.let { k to it.take(3).joinToString(", ") } },
+            detail.cast.takeIf { it.isNotEmpty() }?.let { "Elenco" to it.take(6).joinToString(", ") },
+            detail.studio.takeIf { it.isNotEmpty() }?.let { (if (series) "Canal" else "Estudio") to it.joinToString(", ") },
+            CatalogUi.date(detail.released)?.let { "Estreno" to it },
+            if (series) detail.seasons.size.takeIf { it > 0 }?.let { n -> "Temporadas" to "$n" + (detail.episodeCount?.let { " · $it episodios" } ?: "") }
+            else detail.runtime?.let { "Duración" to CatalogUi.runtime(it) },
+            detail.genres.takeIf { it.isNotEmpty() }?.let { "Géneros" to it.joinToString(", ") },
+            detail.status?.let { "Estado" to it },
+            detail.countries.takeIf { it.isNotEmpty() }?.let { "País" to it.joinToString(", ") },
+            detail.language?.let { l -> "Idioma original" to l + (detail.originalTitle?.takeIf { it != detail.title }?.let { " · $it" } ?: "") },
+            "Audio" to (dev.tvchile.app.tv.OriginalAudio.label(detail.id) ?: "Español (Latinoamérica)"),
+        )
+        for ((k, v) in rows) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            r.addView(tv(k, 15f, 0xFFA8A8AE.toInt()), LinearLayout.LayoutParams(dp(128), -2))
+            r.addView(tv(v, 15f, 0xFFF2F2F4.toInt()), LinearLayout.LayoutParams(0, -2, 1f))
+            box.addView(r, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+        return box
     }
 
     // ---------- Botones ----------
@@ -243,94 +321,128 @@ class PhoneDetailActivity : ComponentActivity() {
             header.findViewById<View>(R.id.resumeBar).apply { pivotX = 0f; scaleX = (pos / dur).toFloat().coerceIn(0.03f, 1f) }
             header.findViewById<TextView>(R.id.resumeText).text = left ?: ""
         }
-        // Secundarios, en una fila que se reparte el ancho
+        // 15-12 (demo «B»): íconos con su nombre debajo, repartidos a lo ancho: Mi lista · Tráiler · Reiniciar
         val box = header.findViewById<LinearLayout>(R.id.actions); box.removeAllViews()
-        box.isBaselineAligned = false // 1.9.231: con letra que se achica, los botones quedaban a distinta altura
+        val inList = dev.tvchile.app.tv.MyList.has(this, detail.id)
+        lateinit var listIcon: ImageView
+        listIcon = action(if (inList) R.drawable.ic_check else R.drawable.ic_add, "Mi lista") {
+            val on = dev.tvchile.app.tv.MyList.toggle(this, dev.tvchile.app.tv.Api.Item(detail.id, detail.type, detail.title, detail.year, detail.poster))
+            listIcon.setImageResource(if (on) R.drawable.ic_check else R.drawable.ic_add)
+            Toast.makeText(this, if (on) "Agregado a Mi lista" else "Quitado de Mi lista", Toast.LENGTH_SHORT).show()
+        }
+        // El tráiler con el mismo ícono de la TV (pedido del usuario)
+        detail.trailer?.let { url -> action(R.drawable.ic_trailer, "Tráiler") { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_SHORT).show() } } }
         if (cw != null) {
             // 1.9.232 (pedido del usuario): «Reiniciar», como en la TV
-            if (series) first?.let { f -> pill("Reiniciar") { PlayLauncher.playEpisode(this, detail, f.season, f.episode) } }
-            else pill("Reiniciar") { PlayLauncher.playMovie(this, detail) }
+            if (series) first?.let { f -> action(R.drawable.ic_restart, "Reiniciar") { PlayLauncher.playEpisode(this, detail, f.season, f.episode) } }
+            else action(R.drawable.ic_restart, "Reiniciar") { PlayLauncher.playMovie(this, detail) }
         }
-        detail.trailer?.let { url -> pill("Tráiler") { runCatching { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))) }.onFailure { Toast.makeText(this, "No hay una app para ver el tráiler.", Toast.LENGTH_SHORT).show() } } }
-        // «Mi lista» (1.9.231; 1.9.232, pedido del usuario: siempre solo el ícono, + o ✓, como en la TV)
-        val inList = dev.tvchile.app.tv.MyList.has(this, detail.id)
-        box.addView(android.widget.ImageView(this).apply {
-            setImageResource(if (inList) R.drawable.ic_check else R.drawable.ic_add)
-            setBackgroundResource(R.drawable.pm_btn_gray); scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(12), dp(12), dp(12), dp(12)); contentDescription = "Mi lista"
-            isClickable = true; isFocusable = true
-            setOnClickListener {
-                val on = dev.tvchile.app.tv.MyList.toggle(this@PhoneDetailActivity, dev.tvchile.app.tv.Api.Item(detail.id, detail.type, detail.title, detail.year, detail.poster))
-                setImageResource(if (on) R.drawable.ic_check else R.drawable.ic_add)
-                Toast.makeText(this@PhoneDetailActivity, if (on) "Agregado a Mi lista" else "Quitado de Mi lista", Toast.LENGTH_SHORT).show()
-            }
-        }, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(10) }) // termina donde el botón de arriba
-        box.visibility = if (box.childCount == 0) View.GONE else View.VISIBLE
     }
 
-    private fun pill(text: String, onClick: () -> Unit) {
-        val tv = TextView(this).apply {
-            this.text = text; textSize = 16f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
-            setBackgroundResource(R.drawable.pm_btn_gray); setTextColor(0xFFFFFFFF.toInt()); maxLines = 1
-            // 1.9.231: con letra grande el texto se achica un poco para caber en el botón (antes se cortaba)
-            setPadding(dp(6), 0, dp(6), 0)
-            androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 11, (16 * dev.tvchile.app.TextSize.factor(this@PhoneDetailActivity)).toInt(), 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-            isClickable = true; isFocusable = true; setOnClickListener { onClick() }
+    private fun action(icon: Int, label: String, onClick: () -> Unit): ImageView {
+        val iv = ImageView(this).apply { setImageResource(icon); contentDescription = null }
+        val item = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; contentDescription = label
+            isClickable = true; isFocusable = true; setPadding(0, dp(6), 0, dp(6))
+            val tv = android.util.TypedValue(); theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true); setBackgroundResource(tv.resourceId)
+            setOnClickListener { onClick() }
         }
-        header.findViewById<LinearLayout>(R.id.actions).addView(tv, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(10) })
+        item.addView(iv, LinearLayout.LayoutParams(dp(30), dp(30)))
+        item.addView(TextView(this).apply { text = label; textSize = 14f; setTextColor(0xFFC8C8CC.toInt()); gravity = Gravity.CENTER; maxLines = 1 },
+            LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
+        header.findViewById<LinearLayout>(R.id.actions).addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+        return iv
     }
 
     // ---------- Temporadas ----------
     private fun buildSeasons() {
-        val bar = header.findViewById<LinearLayout>(R.id.seasonBar)
-        bar.removeAllViews(); chips.clear()
         val series = detail.type == "series" && detail.seasons.isNotEmpty()
-        header.findViewById<View>(R.id.episodesTitle).visibility = if (series) View.VISIBLE else View.GONE
-        header.findViewById<View>(R.id.seasonScroll).visibility = if (series && detail.seasons.size > 1) View.VISIBLE else View.GONE
-        if (!series) return
-        for (s in detail.seasons) {
-            val chip = TextView(this).apply {
-                text = "Temporada ${s.number}"; textSize = 15f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER
-                setPadding(dp(16), dp(8), dp(16), dp(8)); setBackgroundResource(R.drawable.pm_tab)
-                isClickable = true; isFocusable = true; tag = s
-                setOnClickListener { pick(s); (list.adapter as? Adapter)?.refresh() }
-            }
-            chips.add(chip)
-            bar.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(8) })
+        val btn = header.findViewById<TextView>(R.id.seasonBtn)
+        if (!series) { season = null; btn.visibility = View.GONE; return }
+        btn.setOnClickListener {
+            if (detail.seasons.size < 2) return@setOnClickListener
+            val names = detail.seasons.map { seasonName(it) }
+            dev.tvchile.app.NvDialog.build(this, "Temporada").options(names, detail.seasons.indexOf(season)) { i ->
+                pick(detail.seasons[i]); (list.adapter as? Adapter)?.refresh()
+            }.show()
         }
         // Se abre en la temporada del episodio en que se quedó (o la primera)
         val at = cw()?.optInt("season")
         pick(detail.seasons.firstOrNull { it.number == at } ?: detail.seasons.first())
     }
 
+    private fun seasonName(s: Api.Season) = if (s.number == 0) "Especiales" else "Temporada ${s.number}"
+
     private fun pick(s: Api.Season) {
         season = s
-        for (c in chips) { val on = c.tag === s; c.isSelected = on; c.setTextColor(if (on) 0xFF000000.toInt() else 0xFFFFFFFF.toInt()) }
+        header.findViewById<TextView>(R.id.seasonBtn).text = seasonName(s) + if (detail.seasons.size > 1) "   ▾" else ""
     }
 
-    // La lista: posición 0 = la cabecera; después, los episodios de la temporada elegida
+    // La lista: posición 0 = la cabecera; después, lo de la pestaña marcada (los episodios de la temporada elegida, las
+    // carátulas similares de a 3 por fila o los detalles)
     private inner class Adapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
-        private var eps: List<Api.Episode> = season?.episodes ?: emptyList()
-        private var cw: JSONObject? = cw()
+        private var eps: List<Api.Episode> = emptyList()
+        private var cw: JSONObject? = null
+        private var shown = Tab.EPISODES
+        init { load() }
 
-        fun refresh() { eps = season?.episodes ?: emptyList(); cw = cw(); notifyDataSetChanged() }
+        private fun load() { shown = tab; eps = if (tab == Tab.EPISODES) season?.episodes ?: emptyList() else emptyList(); cw = cw() }
+        fun refresh() { load(); header.findViewById<View>(R.id.seasonBtn).visibility = if (tab == Tab.EPISODES && season != null) View.VISIBLE else View.GONE; notifyDataSetChanged() }
+        fun isPoster(position: Int) = position > 0 && shown == Tab.SIMILAR
 
         inner class Head(v: View) : RecyclerView.ViewHolder(v)
+        inner class Plain(v: View) : RecyclerView.ViewHolder(v)
+        inner class Poster(v: View) : RecyclerView.ViewHolder(v) { val img: ImageView = v.findViewById(R.id.poster); val name: TextView = v.findViewById(R.id.posterName) }
         inner class Ep(v: View) : RecyclerView.ViewHolder(v) {
             val thumb: ImageView = v.findViewById(R.id.thumb); val title: TextView = v.findViewById(R.id.epTitle)
             val sub: TextView = v.findViewById(R.id.epSub); val overview: TextView = v.findViewById(R.id.epOverview)
             val track: View = v.findViewById(R.id.epTrack); val bar: View = v.findViewById(R.id.epBar)
         }
 
-        override fun getItemViewType(position: Int) = if (position == 0) 0 else 1
-        override fun getItemCount() = 1 + eps.size
+        override fun getItemViewType(position: Int) = when {
+            position == 0 -> 0
+            shown == Tab.EPISODES -> 1
+            shown == Tab.SIMILAR -> 2
+            else -> 3
+        }
+        override fun getItemCount() = 1 + when (shown) { Tab.EPISODES -> eps.size; Tab.SIMILAR -> similar.size; Tab.DETAILS -> 1 }
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
-            if (viewType == 0) Head(header) else Ep(LayoutInflater.from(parent.context).inflate(R.layout.item_episode_row, parent, false).apply { findViewById<View>(R.id.thumbBox).clipToOutline = true })
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder = when (viewType) {
+            0 -> Head(header)
+            1 -> Ep(LayoutInflater.from(parent.context).inflate(R.layout.item_episode_row, parent, false).apply { findViewById<View>(R.id.thumbBox).clipToOutline = true })
+            2 -> {
+                // 3 carátulas por fila, con 16 dp a los lados y 8 entre ellas
+                val v = LayoutInflater.from(parent.context).inflate(R.layout.item_poster, parent, false).apply { clipToOutline = true }
+                val w = (parent.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels)
+                val c = (w - dp(32) - dp(16)) / 3
+                v.layoutParams = RecyclerView.LayoutParams(c, c * 3 / 2)
+                Poster(v)
+            }
+            else -> Plain(FrameLayout(parent.context).apply { layoutParams = RecyclerView.LayoutParams(-1, -2) })
+        }
 
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, position: Int) {
-            if (h !is Ep) return
-            val e = eps[position - 1]
+            when (h) {
+                is Plain -> { val f = h.itemView as FrameLayout; f.removeAllViews(); f.addView(detailsView()) }
+                is Poster -> {
+                    val i = position - 1; val c = similar[i]
+                    val lp = h.itemView.layoutParams as RecyclerView.LayoutParams
+                    val w = list.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+                    val span = w / 3; val cell = lp.width; val col = i % 3
+                    lp.leftMargin = dp(16) + col * (cell + dp(8)) - col * span
+                    lp.topMargin = dp(4); lp.bottomMargin = dp(8)
+                    h.itemView.layoutParams = lp
+                    h.name.text = c.title
+                    h.img.loadFade(posterFit(c.image, lp.height), posterFit(c.alt, lp.height), null, cell, lp.height)
+                    h.itemView.setOnClickListener {
+                        startActivity(android.content.Intent(this@PhoneDetailActivity, PhoneDetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id))
+                    }
+                }
+                is Ep -> bindEp(h, eps[position - 1])
+            }
+        }
+
+        private fun bindEp(h: Ep, e: Api.Episode) {
             h.title.text = "${e.episode}. ${e.title}"
             h.overview.text = e.overview ?: ""; h.overview.visibility = if (e.overview.isNullOrEmpty()) View.GONE else View.VISIBLE
             h.thumb.loadFade(e.thumbnail, epFallback) // 29-11: sin foto del capítulo, el fondo de la serie

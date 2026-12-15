@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ficha del celular (15-12, demo «B»): imagen grande que arriba se oscurece un poco (hora y Volver) y abajo termina en
+     el negro, donde van el logo, los datos y los géneros -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><gradient android:angle="270" android:startColor="#80000000" android:centerColor="#00000000" android:endColor="#00000000" android:centerY="0.2"/></shape></item>
+    <item><shape android:shape="rectangle"><gradient android:angle="90" android:startColor="#FF000000" android:centerColor="#CC000000" android:endColor="#00000000" android:centerY="0.3"/></shape></item>
+</layer-list>

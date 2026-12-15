@@ -1200,6 +1200,21 @@ class CapturasTest {
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celFichaSerie() { guardar(abrir(PhoneDetailActivity::class.java, ficha("series", "tt0903747")), "cel-ficha-serie") }
 
+    // 15-12 (demo «B»): la ficha al bajar: episodios de la serie y carátulas similares de la película
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celFichaSerieEpisodios() {
+        val a = abrir(PhoneDetailActivity::class.java, ficha("series", "tt0903747"))
+        a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list).scrollBy(0, (700 * a.resources.displayMetrics.density).toInt())
+        esperar(4); guardar(a, "cel-ficha-serie-episodios")
+    }
+
+    @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
+    @Test fun celFichaSimilares() {
+        val a = abrir(PhoneDetailActivity::class.java, ficha("movie", "tt22084616"))
+        a.findViewById<androidx.recyclerview.widget.RecyclerView>(dev.tvchile.app.R.id.list).scrollBy(0, (700 * a.resources.displayMetrics.density).toInt())
+        esperar(4); guardar(a, "cel-ficha-similares")
+    }
+
     // 1.9.185: Configuración del celular como pantalla propia (con el modo prueba encendido, para ver todas las secciones)
     @Config(sdk = [35], qualifiers = "w411dp-h891dp-port-xxhdpi")
     @Test fun celConfiguracion() {

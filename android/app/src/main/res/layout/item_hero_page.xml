@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Una tarjeta de la portada: el póster grande (sin botones: van debajo, del título del centro) -->
+<!-- Una página de la portada del celular (15-12, demo «B»): la carátula a todo el ancho; sin imagen, el nombre -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/heroCard" android:layout_width="224dp" android:layout_height="336dp"
-    android:background="@drawable/pm_hero_card" android:elevation="10dp"
-    android:clickable="true" android:focusable="true">
+    android:id="@+id/heroCard" android:layout_width="match_parent" android:layout_height="560dp"
+    android:background="#15181C" android:clickable="true" android:focusable="true">
     <TextView android:id="@+id/heroTitle" android:layout_width="match_parent" android:layout_height="match_parent"
         android:gravity="center" android:padding="20dp" android:textColor="#FFFFFF" android:textSize="22sp" android:textStyle="bold"/>
     <ImageView android:id="@+id/heroArt" android:layout_width="match_parent" android:layout_height="match_parent"

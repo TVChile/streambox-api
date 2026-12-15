@@ -1,48 +1,54 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Portada del celular (06-12, demo «B · Tarjetas que se asoman» elegida por el usuario): luz de fondo con los colores
-     del póster, el póster grande al centro con los vecinos asomándose a los lados, y debajo el logo, los datos y los
-     botones del título del centro -->
+<!-- Portada del celular (15-12, demo «B · portada a pantalla completa» elegida por el usuario, como el Netflix clásico):
+     la carátula del destacado llena el ancho desde arriba (detrás de la hora) y termina en el negro; encima, abajo y al
+     centro, el logo, los géneros y la fila «Mi lista · Reproducir · Información». Se desliza a los lados y avanza sola -->
 <dev.tvchile.app.phone.HeroSwipeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="wrap_content">
-    <ImageView android:id="@+id/heroAmbient" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:scaleType="centerCrop" android:contentDescription="@null"/>
-    <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pm_hero_ambient_shade"/>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
-        android:paddingTop="22dp" android:paddingBottom="10dp">
-        <androidx.recyclerview.widget.RecyclerView android:id="@+id/heroPager"
-            android:layout_width="match_parent" android:layout_height="wrap_content" android:overScrollMode="never"
-            android:clipToPadding="false" android:clipChildren="false"/>
-        <LinearLayout android:id="@+id/heroInfo" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:gravity="center_horizontal" android:paddingStart="24dp" android:paddingEnd="24dp">
-            <FrameLayout android:layout_width="match_parent" android:layout_height="64dp" android:layout_marginTop="16dp">
-                <ImageView android:id="@+id/heroLogo" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:layout_gravity="center" android:adjustViewBounds="true" android:maxWidth="220dp" android:maxHeight="64dp"
-                    android:scaleType="fitCenter" android:contentDescription="@null" android:visibility="gone"/>
-                <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:layout_gravity="center" android:gravity="center" android:maxLines="2" android:ellipsize="end"
-                    android:textColor="#FFFFFF" android:textSize="24sp" android:textStyle="bold"/>
-            </FrameLayout>
-            <TextView android:id="@+id/heroMeta" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:layout_marginTop="10dp" android:gravity="center" android:textColor="#E6E6EA" android:textSize="15sp" android:maxLines="1"/>
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
-                android:layout_marginTop="14dp" android:maxWidth="360dp">
-                <LinearLayout android:id="@+id/heroPlay" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1"
-                    android:background="@drawable/pm_btn_white" android:gravity="center" android:orientation="horizontal"
-                    android:clickable="true" android:focusable="true" android:contentDescription="Reproducir">
-                    <ImageView android:layout_width="24dp" android:layout_height="24dp" android:src="@drawable/ic_play" android:tint="#000000" android:contentDescription="@null"/>
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp"
-                        android:text="Reproducir" android:textColor="#000000" android:textSize="16sp" android:textStyle="bold"/>
-                </LinearLayout>
-                <LinearLayout android:id="@+id/heroMore" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:layout_marginStart="10dp"
-                    android:background="@drawable/pm_btn_glass" android:gravity="center" android:orientation="horizontal"
-                    android:clickable="true" android:focusable="true" android:contentDescription="Información">
-                    <ImageView android:layout_width="22dp" android:layout_height="22dp" android:src="@drawable/ic_info" android:contentDescription="@null"/>
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp"
-                        android:text="Información" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"/>
-                </LinearLayout>
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingBottom="22dp">
+    <ImageView android:id="@+id/heroAmbient" android:layout_width="1dp" android:layout_height="1dp" android:visibility="gone" android:contentDescription="@null"/>
+    <androidx.recyclerview.widget.RecyclerView android:id="@+id/heroPager"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:overScrollMode="never"/>
+    <View android:id="@+id/heroTopShade" android:layout_width="match_parent" android:layout_height="130dp" android:background="@drawable/pm_top_shade"/>
+    <View android:id="@+id/heroBottomShade" android:layout_width="match_parent" android:layout_height="300dp" android:layout_gravity="bottom"
+        android:background="@drawable/pm_home_hero_fade"/>
+    <LinearLayout android:id="@+id/heroInfo" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom"
+        android:orientation="vertical" android:gravity="center_horizontal" android:paddingStart="20dp" android:paddingEnd="20dp">
+        <FrameLayout android:id="@+id/heroLogoBox" android:layout_width="match_parent" android:layout_height="90dp">
+            <ImageView android:id="@+id/heroLogo" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_gravity="center|bottom" android:adjustViewBounds="true" android:maxWidth="250dp" android:maxHeight="90dp"
+                android:scaleType="fitCenter" android:contentDescription="@null" android:visibility="gone"/>
+            <TextView android:id="@+id/heroName" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_gravity="center|bottom" android:gravity="center" android:maxLines="2" android:ellipsize="end"
+                android:textColor="#FFFFFF" android:textSize="28sp" android:textStyle="bold"
+                android:shadowColor="#B3000000" android:shadowRadius="8" android:shadowDy="2"/>
+        </FrameLayout>
+        <TextView android:id="@+id/heroMeta" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:gravity="center" android:textColor="#E6E6EA" android:textSize="15sp" android:maxLines="1" android:ellipsize="end"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+            android:gravity="center_vertical" android:layout_marginTop="14dp" android:baselineAligned="false">
+            <LinearLayout android:id="@+id/heroList" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:orientation="vertical" android:gravity="center" android:clickable="true" android:focusable="true"
+                android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Mi lista">
+                <ImageView android:id="@+id/heroListIcon" android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ic_add" android:contentDescription="@null"/>
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp"
+                    android:text="Mi lista" android:textColor="#E6E6EA" android:textSize="13sp"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/heroPlay" android:layout_width="wrap_content" android:layout_height="46dp"
+                android:minWidth="150dp" android:paddingHorizontal="18dp"
+                android:background="@drawable/pm_btn_white" android:gravity="center" android:orientation="horizontal"
+                android:clickable="true" android:focusable="true" android:contentDescription="Reproducir">
+                <ImageView android:layout_width="26dp" android:layout_height="26dp" android:src="@drawable/ic_play" android:tint="#000000" android:contentDescription="@null"/>
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp"
+                    android:text="Reproducir" android:textColor="#000000" android:textSize="17sp" android:textStyle="bold" android:maxLines="1"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/heroMore" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:orientation="vertical" android:gravity="center" android:clickable="true" android:focusable="true"
+                android:background="?android:attr/selectableItemBackgroundBorderless" android:contentDescription="Información">
+                <ImageView android:layout_width="27dp" android:layout_height="27dp" android:src="@drawable/ic_info" android:contentDescription="@null"/>
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="3dp"
+                    android:text="Información" android:textColor="#E6E6EA" android:textSize="13sp"/>
             </LinearLayout>
         </LinearLayout>
         <LinearLayout android:id="@+id/heroDots" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal" android:layout_marginTop="16dp" android:gravity="center_vertical" android:orientation="horizontal"/>
+            android:visibility="gone" android:orientation="horizontal"/>
     </LinearLayout>
 </dev.tvchile.app.phone.HeroSwipeLayout>

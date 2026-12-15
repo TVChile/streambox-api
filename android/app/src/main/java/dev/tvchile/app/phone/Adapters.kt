@@ -113,10 +113,13 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
         val inf = LayoutInflater.from(parent.context)
         // clipToOutline en código: el del XML solo vale desde Android 12 (esquinas redondeadas)
-        return if (viewType == 1) Cw(inf.inflate(R.layout.item_cw, parent, false).apply { clipToOutline = true })
+        // 15-12 (opción «1» elegida por el usuario): «Continuar viendo» con la imagen del capítulo y el nombre debajo
+        return if (viewType == 1) Cw(inf.inflate(R.layout.item_cw_phone, parent, false).apply { findViewById<View>(R.id.cwImage).clipToOutline = true })
         else {
             val v = inf.inflate(R.layout.item_poster, parent, false).apply { clipToOutline = true }
             if (gridWidth > 0) v.layoutParams = v.layoutParams.apply { width = gridWidth; height = gridWidth * 3 / 2 }
+            // 15-12 (rediseño como Netflix): carátulas un poco más chicas, así se ven 3 y media por fila
+            else v.layoutParams = v.layoutParams.apply { width = parent.context.dp(POSTER_W); height = parent.context.dp(POSTER_W * 3 / 2) }
             Poster(v)
         }
     }
@@ -140,6 +143,8 @@ class CardsAdapter(private val cards: List<Card>, private val gridWidth: Int = 0
     override fun getItemCount() = cards.size
 
     companion object {
+        /** Ancho de una carátula en las filas del celular (dp) */
+        const val POSTER_W = 114
         /** Llena una tarjeta de "Continuar viendo" (la misma en la TV y el celular). */
         fun bindCw(title: TextView, sub: TextView, bar: View, cover: ImageView, c: Card) {
             title.text = c.title
@@ -184,6 +189,7 @@ class HomeAdapter(
         private val logo: ImageView = v.findViewById(R.id.heroLogo)
         private val name: TextView = v.findViewById(R.id.heroName)
         private val meta: TextView = v.findViewById(R.id.heroMeta)
+        private val listIcon: ImageView = v.findViewById(R.id.heroListIcon)
         private val ui = Handler(Looper.getMainLooper())
         private val snap = PagerSnapHelper()
         private var count = 0
@@ -222,16 +228,23 @@ class HomeAdapter(
             }
             info.findViewById<View>(R.id.heroPlay).setOnClickListener { heroes.getOrNull(page)?.let(onHeroPlay) }
             info.findViewById<View>(R.id.heroMore).setOnClickListener { heroes.getOrNull(page)?.let(onHeroInfo) }
+            // 15-12 (demo «B»): «Mi lista» al lado de Reproducir, como Netflix
+            info.findViewById<View>(R.id.heroList).setOnClickListener {
+                val c = heroes.getOrNull(page) ?: return@setOnClickListener
+                val ctx = it.context
+                val on = dev.tvchile.app.tv.MyList.toggle(ctx, dev.tvchile.app.tv.Api.Item(c.id, c.type, c.title, c.year, c.alt ?: c.image))
+                listIcon.setImageResource(if (on) R.drawable.ic_check else R.drawable.ic_add)
+                android.widget.Toast.makeText(ctx, if (on) "Agregado a Mi lista" else "Quitado de Mi lista", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            fitHeight()
         }
 
         fun bind(heroes: List<Card>) {
             count = heroes.size; this.heroes = heroes; page = -1; raw = -1
             pager.adapter = HeroPagesAdapter(heroes, ::drop) { pos, c -> if (pos == raw) onHeroInfo(c) else pager.smoothScrollToPosition(pos) }
-            dots.removeAllViews()
-            if (count > 1) repeat(count) {
-                dots.addView(View(dots.context).apply { setBackgroundResource(R.drawable.pm_hero_dot) },
-                    LinearLayout.LayoutParams(dots.context.dp(6), dots.context.dp(6)).apply { marginStart = dots.context.dp(3); marginEnd = dots.context.dp(3) })
-            }
+            dots.removeAllViews() // 15-12 (demo «B»): sin puntitos, como Netflix
+            // Los géneros de cada destacado salen de su ficha: se piden juntas (1 pedido; las ya guardadas, no)
+            dev.tvchile.app.tv.Api.prefetchDetails(heroes.map { it.type to it.id })
             // En bucle: se parte en el medio de una lista muy larga (al primer título), así hay vecinos a los dos lados
             val first = HeroPagesAdapter.startOf(count)
             (pager.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(first, 0)
@@ -250,10 +263,12 @@ class HomeAdapter(
             if (i > 0) { val r = HeroPagesAdapter.startOf(rest.size) + i; (pager.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(r, 0); show(r, animate = false) }
         }
 
-        private fun fit() {
-            val ctx = pager.context
-            val side = (ctx.resources.displayMetrics.widthPixels - heroCardW(ctx)) / 2 - ctx.dp(HERO_GAP_DP)
-            pager.setPadding(side, ctx.dp(6), side, ctx.dp(14))
+        private fun fit() { pager.setPadding(0, 0, 0, 0) } // 15-12 (demo «B»): cada página ocupa todo el ancho
+
+        // La sombra de abajo cubre lo que va encima de la imagen (logo, géneros y botones) y un poco más
+        private fun fitHeight() {
+            val h = heroH(itemView.context)
+            itemView.findViewById<View>(R.id.heroBottomShade)?.let { it.layoutParams = it.layoutParams.apply { height = (h * 0.56f).toInt() } }
         }
 
         private fun recenter() {
@@ -264,6 +279,7 @@ class HomeAdapter(
 
         // Vecinos más chicos y apagados según qué tan lejos están del centro (se calcula en cada cuadro del deslizamiento)
         private fun shape() {
+            if (true) return // 15-12 (demo «B»): sin vecinos asomándose
             val mid = pager.width / 2f
             if (mid <= 0f) return
             val span = heroCardW(pager.context) + pager.context.dp(HERO_GAP_DP * 2).toFloat()
@@ -287,17 +303,11 @@ class HomeAdapter(
                 alpha = if (i == p) 1f else 0.35f
                 layoutParams = layoutParams.apply { width = ctx.dp(if (i == p) 22 else 6) }
             }
-            if (c.image != null) Glide.with(ambient).load(c.image).override(24, 36).centerCrop()
-                .transition(DrawableTransitionOptions.withCrossFade(350)).into(ambient)
-            else Glide.with(ambient).clear(ambient)
             val d = dev.tvchile.app.tv.Api.detailsCached(c.type, c.id)
-            val m = android.text.SpannableStringBuilder()
-            fun add(t: CharSequence) { if (m.isNotEmpty()) m.append("  ·  "); m.append(t) }
-            (d?.year ?: c.year)?.let { add(it.toString()) }
-            d?.age?.let { add(it) }
-            add(CatalogUi.kind(c.type))
-            CatalogUi.imdb(d?.rating)?.let { add(it) }
-            meta.text = m
+            meta.text = heroTags(c, d)
+            listIcon.setImageResource(if (dev.tvchile.app.tv.MyList.has(ctx, c.id)) R.drawable.ic_check else R.drawable.ic_add)
+            // Si la ficha aún no estaba (géneros), se completa cuando llega, sin moverse de este título
+            if (d?.genres.isNullOrEmpty()) ui.postDelayed({ if (page == p) dev.tvchile.app.tv.Api.detailsCached(c.type, c.id)?.let { meta.text = heroTags(c, it) } }, 1500)
             name.text = c.title
             val urls = listOfNotNull(d?.logo, CatalogUi.logoOf(c.id))
             logo.visibility = View.GONE; name.visibility = View.VISIBLE
@@ -355,8 +365,15 @@ class HomeAdapter(
         /** Destacados cuya carátula no cargó (15-12): no vuelven al carrusel mientras la app siga abierta */
         val brokenHeroes: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
         const val HERO_GAP_DP = 8
-        /** Ancho del póster del centro: 58 % del ancho de la pantalla (tope 300 dp en tablets o apaisado) */
-        fun heroCardW(ctx: Context) = minOf((ctx.resources.displayMetrics.widthPixels * 0.58f).toInt(), ctx.dp(300))
+        /** 15-12 (demo «B»): cada página de la portada ocupa todo el ancho */
+        fun heroCardW(ctx: Context) = ctx.resources.displayMetrics.widthPixels
+        /** Alto de la portada: la carátula (2:3) recortada a ~1,4 veces el ancho, como mucho el 66 % del alto de la pantalla */
+        fun heroH(ctx: Context): Int { val m = ctx.resources.displayMetrics; return minOf((m.widthPixels * 1.4f).toInt(), (m.heightPixels * 0.66f).toInt()) }
+        /** «Acción • Aventura • Superhéroes» (de la ficha guardada); si aún no está, «2026 • Película» */
+        fun heroTags(c: Card, d: dev.tvchile.app.tv.Api.Details?): String {
+            val g = d?.genres?.take(3).orEmpty()
+            return if (g.isNotEmpty()) g.joinToString("  •  ") else listOfNotNull((d?.year ?: c.year)?.toString(), CatalogUi.kind(c.type)).joinToString("  •  ")
+        }
     }
 }
 
@@ -377,8 +394,7 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onBroken: (Ca
         val ctx = parent.context
         val v = LayoutInflater.from(ctx).inflate(R.layout.item_hero_page, parent, false)
         v.clipToOutline = true // el del XML solo vale desde Android 12
-        val w = HomeAdapter.heroCardW(ctx); val gap = ctx.dp(HomeAdapter.HERO_GAP_DP)
-        v.layoutParams = RecyclerView.LayoutParams(w, w * 3 / 2).apply { marginStart = gap; marginEnd = gap }
+        v.layoutParams = RecyclerView.LayoutParams(HomeAdapter.heroCardW(ctx), HomeAdapter.heroH(ctx))
         val vh = VH(v)
         v.setOnClickListener { val p = vh.bindingAdapterPosition; if (p >= 0) onTap(p, heroes[p % heroes.size]) }
         return vh
@@ -386,8 +402,8 @@ class HeroPagesAdapter(private val heroes: List<Card>, private val onBroken: (Ca
 
     override fun onBindViewHolder(h: VH, position: Int) {
         // El tamaño se vuelve a medir en cada uso: al girar el celular cambia el ancho de la pantalla
-        val w = HomeAdapter.heroCardW(h.itemView.context)
-        (h.itemView.layoutParams as? RecyclerView.LayoutParams)?.let { lp -> if (lp.width != w) { lp.width = w; lp.height = w * 3 / 2; h.itemView.layoutParams = lp } }
+        val w = HomeAdapter.heroCardW(h.itemView.context); val hh = HomeAdapter.heroH(h.itemView.context)
+        (h.itemView.layoutParams as? RecyclerView.LayoutParams)?.let { lp -> if (lp.width != w || lp.height != hh) { lp.width = w; lp.height = hh; h.itemView.layoutParams = lp } }
         val c = heroes[position % heroes.size]
         h.title.text = c.title
         h.itemView.contentDescription = c.title

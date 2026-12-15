@@ -72,6 +72,7 @@ class MainActivity : ComponentActivity() {
         rows.adapter = adapter
         // 02-12: barra de abajo única (PhoneNav): Inicio (esta pantalla) primero; tocarlo de nuevo sube al principio
         dev.tvchile.app.phone.PhoneNav.attach(this, dev.tvchile.app.phone.PhoneNav.Tab.HOME) { rows.smoothScrollToPosition(0) }
+        topBar()
         NetMirror.init(this)
         NetMirror.warmUp()
         famPid = dev.tvchile.app.tv.Family.activeId(this); dev.tvchile.app.tv.Family.listen(famListener)
@@ -98,6 +99,28 @@ class MainActivity : ComponentActivity() {
         // 21-11: cambios de /mifuente al instante: si hubo, se vuelve a pedir el inicio
         lifecycleScope.launch { Because.row(this@MainActivity).let { b -> if (b?.id != because?.id && !(isFinishing || isDestroyed)) { because = b; if (home.isNotEmpty()) render() } } }
         lifecycleScope.launch { Api.ensureConfig(this@MainActivity); if (Api.editsCheck(this@MainActivity).isNotEmpty() && !isFinishing && !isDestroyed) load() }
+    }
+
+    // 15-12 (demo «B · portada a pantalla completa», como el Netflix clásico): la portada empieza detrás de la hora; arriba
+    // van «Para ti» y la lupa, y al bajar la barra de arriba se vuelve negra de a poco (se lee sobre las filas)
+    private fun topBar() {
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        val top = findViewById<View>(R.id.homeTop)
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(top) { v, ins ->
+            v.setPadding(0, ins.getInsets(androidx.core.view.WindowInsetsCompat.Type.statusBars()).top, 0, 0); ins
+        }
+        findViewById<View>(R.id.homeSearch).setOnClickListener { startActivity(Intent(this, PhoneSearchActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)) }
+        // El fondo es el de la misma barra (una vista aparte con «match_parent» tomaba toda la pantalla)
+        val bg = android.graphics.drawable.ColorDrawable(0xF2000000.toInt()).apply { alpha = 0 }
+        top.background = bg
+        rows.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                val off = rv.computeVerticalScrollOffset()
+                bg.alpha = (255 * (off / (resources.displayMetrics.density * 160f)).coerceIn(0f, 1f)).toInt()
+            }
+        })
     }
 
     private fun openDetail(type: String, id: String) {
@@ -151,6 +174,8 @@ class MainActivity : ComponentActivity() {
         val shown = home.filterNot { Api.isBillboard(it) }.map { r -> RowModel(r.title, r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }, type = r.type) }
         val heroes = board?.items?.filter { it.poster != null && it.id !in dev.tvchile.app.phone.HomeAdapter.brokenHeroes }?.take(5)?.map { dev.tvchile.app.phone.searchCard(it) }?.takeIf { it.size >= 3 } ?: heroesOf(shown)
         if (heroes.isNotEmpty()) list.add(RowModel("", emptyList(), heroes))
+        // 15-12: sin portada, las filas empiezan debajo de «Para ti» (la portada va detrás de la hora)
+        findViewById<View>(R.id.homeTop).let { t -> t.post { rows.setPadding(0, if (heroes.isEmpty()) t.height else 0, 0, rows.paddingBottom) } }
         val cw = ContinueWatching.load(this).map { cwCard(it) }
         if (cw.isNotEmpty()) list.add(RowModel("Continuar viendo", cw))
         // «Mi lista» (1.9.231): lo guardado en el equipo para ver después
