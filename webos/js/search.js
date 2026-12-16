@@ -71,14 +71,15 @@ var Search = (function () {
     var t = String(el.value || '').trim();
     try { el.blur(); } catch (e) {}
     if (el.parentNode) el.parentNode.removeChild(el);
-    setQ(clean(ok ? t : vStart));
+    setQ(clean(ok && t ? t : vStart));
   }
   function lgVoice() {
     if (vIn) lgVoiceDone(false);
     var el = document.createElement('input');
-    el.type = 'text'; el.value = q || ''; el.setAttribute('autocomplete', 'off'); el.setAttribute('autocorrect', 'off');
+    // Parte vacío: lo dicho REEMPLAZA lo que había (como Android 1.9.439); si no se dice nada, queda lo de antes
+    el.type = 'text'; el.value = ''; el.setAttribute('autocomplete', 'off'); el.setAttribute('autocorrect', 'off');
     el.style.cssText = 'position:absolute;left:120px;top:40px;width:600px;height:50px;font-size:26px;opacity:0.01;z-index:50;';
-    el.addEventListener('input', function () { if (vIn === el) setQ(clean(el.value)); });
+    el.addEventListener('input', function () { if (vIn === el && el.value.trim()) setQ(clean(el.value)); });
     el.addEventListener('blur', function () { setTimeout(function () { if (vIn === el) lgVoiceDone(true); }, 0); });
     document.body.appendChild(el);
     vIn = el; vStart = q || '';
