@@ -16,3 +16,8 @@ public/app/epg/*-state.json
 .proflix-copias/
 scripts/animeneon-datos/fribb.json
 .disney-copias/
+
+# LG de prueba: Node (60 MB por procesador) lo deja scripts/lgprueba-node.sh; la .ipk la copia Gradle
+android/lgprueba/src/main/jniLibs/
+android/lgprueba/src/main/assets/tvchile.ipk
+android/lgprueba/.cxx/
