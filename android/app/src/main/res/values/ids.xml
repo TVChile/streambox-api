@@ -5,7 +5,10 @@
     <item name="offlineBadge" type="id" /> <!-- 1.9.354: aviso «Sin internet» (OfflineBadge) -->
     <item name="sidebarPaint" type="id" /> <!-- 10-12: cómo pintar cada fila del menú lateral (antes un mapa global que retenía las pantallas) -->
     <item name="sidebarAnim" type="id" /> <!-- 10-12: la animación del ancho del menú lateral -->
-    <item name="sidebarActive" type="id" /> <!-- 1.9.276: el ícono de la sección activa del menú lateral (FocusWall) -->
+    <item name="sidebarActive" type="id" />
+    <item name="sidebarBar" type="id" /> <!-- 16-12: el menú lateral de la pantalla, guardado en la ventana (FocusWall lo encuentra sin recorrer toda la pantalla) -->
+    <item name="sidebarBack" type="id" /> <!-- 16-12: la vista que queda detrás del menú (se guarda como imagen mientras el menú está abierto) -->
+    <item name="sidebarLayer" type="id" /> <!-- 16-12: la capa que tenía esa vista antes de abrir el menú (para devolvérsela) --> <!-- 1.9.276: el ícono de la sección activa del menú lateral (FocusWall) -->
     <item name="focusWrap" type="id" /> <!-- 04-12: lista que da la vuelta con su propio manejo (la guía de En vivo): FocusWall no bloquea su arriba/abajo -->
     <item name="posterBadge" type="id" /> <!-- 11-12: etiqueta «TOP 10» sobre un póster (buscador estilo Netflix) -->
 </resources>

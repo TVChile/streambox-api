@@ -274,6 +274,34 @@ class CatalogoTest {
         assertTrue("no volvió a la misma tarjeta", a.window.decorView.findFocus() === tarjeta)
     }
 
+    // 16-12 (el usuario: «optimiza al máximo la navbar»): con el menú abierto lo de atrás va como UNA imagen de la tarjeta
+    // gráfica (capa) y se suelta al terminar de cerrarse (nunca queda ocupando memoria con el menú cerrado)
+    @Test fun tvMenuGuardaLoDeAtrasComoImagen() = abrir(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true), control = true) { a ->
+        val rows = a.findViewById<RecyclerView>(R.id.tvRows)
+        val content = a.findViewById<android.view.ViewGroup>(android.R.id.content)
+        val back = content.getChildAt(0)
+        fun tecla(code: Int) {
+            val ev = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, code)
+            val dir = when (code) {
+                android.view.KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT; android.view.KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+                android.view.KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN; else -> View.FOCUS_RIGHT
+            }
+            if (!a.dispatchKeyEvent(ev)) a.window.decorView.findFocus()?.focusSearch(dir)?.requestFocus(dir)
+            loop.idleFor(java.time.Duration.ofMillis(600))
+        }
+        val fila = (rows.findViewHolderForAdapterPosition(1) as TvRowsAdapter.VH).list
+        fila.layoutManager!!.findViewByPosition(0)!!.requestFocus(); loop.idleFor(java.time.Duration.ofMillis(400))
+        assertEquals("con el menú cerrado no hay imagen", View.LAYER_TYPE_NONE, back.layerType)
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_LEFT)
+        assertEquals("no fue al menú", "Catálogo", a.window.decorView.findFocus()?.contentDescription?.toString())
+        assertEquals("con el menú abierto, lo de atrás va como imagen", View.LAYER_TYPE_HARDWARE, back.layerType)
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_DOWN); tecla(android.view.KeyEvent.KEYCODE_DPAD_UP)
+        assertEquals("moviéndose en el menú, sigue la imagen", View.LAYER_TYPE_HARDWARE, back.layerType)
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_RIGHT)
+        loop.idleFor(java.time.Duration.ofMillis(800))
+        assertEquals("al cerrarse el menú, la imagen se suelta", View.LAYER_TYPE_NONE, back.layerType)
+    }
+
     // 04-12 (el usuario: «el cierre de la navbar al acceder a una sección es muy rápido y poco premium»): al llegar desde
     // el menú, la sección abre con el menú abierto y lo cierra con animación
     @Test fun tvLlegarDesdeElMenuCierraSuave() {

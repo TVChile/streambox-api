@@ -148,6 +148,21 @@ class CapturasTest {
         guardar(a, "tv-menu-cerrado")
     }
 
+    // 16-12: el menú lateral abierto y a mitad del cierre sobre la guía de En vivo (lo de atrás va como imagen guardada)
+    @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")
+    @Test fun tvEnVivoMenu() {
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val a = abrir(LiveActivity::class.java, seg = 3)
+        fun tecla(k: Int) { a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, k)); a.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, k)); esperar(1) }
+        tecla(android.view.KeyEvent.KEYCODE_MENU); esperar(2)
+        tecla(android.view.KeyEvent.KEYCODE_DPAD_LEFT); esperar(1)
+        guardar(a, "tv-envivo-menu-abierto")
+        val content = a.findViewById<android.view.ViewGroup>(android.R.id.content)
+        val bar = (0 until content.childCount).map { content.getChildAt(it) }.last { it.tag == FocusWall.TAG } as SideBar
+        bar.visW = bar.width * 6 / 10; bar.invalidate()
+        guardar(a, "tv-envivo-menu-cerrando")
+    }
+
     // 1.9.231: letra «Muy grande» en la ficha, la guía de En vivo y el celular; «Mi lista» en el inicio
     private fun letra(i: Int) = ctx.getSharedPreferences("player", Context.MODE_PRIVATE).edit().putInt("textSize", i).commit()
     @Config(sdk = [35], qualifiers = "w960dp-h540dp-land-xhdpi")

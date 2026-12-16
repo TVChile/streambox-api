@@ -197,6 +197,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         val fromMenu = intent?.getBooleanExtra(TvSidebar.EXTRA_MENU, false) == true || intent?.getBooleanExtra(TvSidebar.EXTRA_VIA_MENU, false) == true // attach borra la 1.ª
         intent?.removeExtra(TvSidebar.EXTRA_VIA_MENU)
         sidebar = TvSidebar.attach(this, TvSidebar.Section.LIVE) { focusSelected(0) } // OK en «En vivo»: el foco vuelve al canal marcado
+        TvSidebar.setBackView(sidebar, guide) // 16-12: lo que queda detrás del menú es la guía (el video va en su propia capa)
         // Celular en modo TV (táctil): tocar el video abre la guía
         // Tocar el video (guía cerrada) muestra los canales recientes; tocar de nuevo los cierra
         video.setOnClickListener { if (guide.visibility != View.VISIBLE) { if (overlay) hideOverlay() else showOverlay() } }
@@ -2854,6 +2855,10 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         preloadLater(ch) // reserva: si el foco se queda 0,6 s en este canal, se empieza a cargar en silencio (1.9.114)
         previewLater(ch) // y si se queda 7 s, se ve en el recuadro de arriba (09-11)
         ui.removeCallbacks(heroRun)
+        // 16-12 (el usuario: «optimiza al máximo la navbar»): al volver del menú lateral (o de las categorías) al MISMO canal,
+        // el recuadro de arriba ya lo muestra igual: antes se rearmaba entero (textos, imagen y logo) y eso obligaba a
+        // reacomodar toda la guía justo mientras el menú se cerraba
+        if (heroPending == null && heroKey(ch) == heroShown) return
         if ((list.layoutManager as? CenterLayoutManager)?.instant == true) { heroPending = ch to idx; ui.postDelayed(heroRun, 160) }
         // Un paso suelto: en el cuadro siguiente (1.9.169), así el cambio de canal en la lista se dibuja primero y no
         // espera a que se arme el recuadro de arriba (imagen, logo y textos)
@@ -2913,7 +2918,12 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         prepareLoadCards()
     }
 
+    // Lo que muestra el recuadro de arriba: el canal (el mismo objeto de la lista), si suena y el programa al aire
+    private var heroShown: List<Any?>? = null
+    private fun heroKey(ch: Api.Channel): List<Any?> = listOf(ch, playing?.id == ch.id, Epg.slotFor(ch)?.now)
+
     private fun paintHero(ch: Api.Channel, idx: Int) {
+        heroShown = heroKey(ch)
         // Mega: si el canal queda marcado, su enlace se saca de una vez (al tocarlo ya está listo)
         if ((Mega.isMega(ch.url) || LiveResolve.isPage(ch.url)) && ch !== playing) megaPrefetch(ch) else ui.removeCallbacks(megaPre)
         heroArt.background = heroBgs.getOrPut(colorFor(ch)) { GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(colorFor(ch), 0xFF0B0D10.toInt())) }

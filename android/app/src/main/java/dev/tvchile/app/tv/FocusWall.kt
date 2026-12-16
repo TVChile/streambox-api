@@ -31,6 +31,7 @@ object FocusWall {
         if (e.action != KeyEvent.ACTION_DOWN) return false
         val root = w.decorView as? ViewGroup ?: return false
         val f = root.findFocus() ?: return false
+        findBar(root)?.let { TvSidebar.keyOutside(it) } // 16-12: la imagen de atrás del menú se suelta si ya se salió de él
         // 13-12: en el banner del Catálogo la izquierda la decide el banner (desliza; dos toques o mantenida, al menú)
         if (e.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && f.id == dev.tvchile.app.R.id.tvBanner) return false
         // Izquierda: primero el salto deseado al menú lateral (desde la primera tarjeta de una fila junto al menú)
@@ -180,9 +181,20 @@ object FocusWall {
         return false
     }
 
+    // 16-12 (el usuario: «optimiza al máximo la navbar»): el menú queda guardado en la ventana (TvSidebar.attach); antes se
+    // buscaba en cada flecha recorriendo TODA la pantalla (el menú es lo último: pasaba por cada tarjeta, canal y logo).
+    // Una pantalla sin menú (la ficha) lo anota la 1.ª vez y no vuelve a buscar
+    private val NO_BAR = Any()
     private fun findBar(v: View): LinearLayout? {
+        when (val t = v.getTag(dev.tvchile.app.R.id.sidebarBar)) {
+            is LinearLayout -> if (t.isAttachedToWindow) return t
+            NO_BAR -> return null
+        }
+        return search(v).also { if (it == null && v.isAttachedToWindow) v.setTag(dev.tvchile.app.R.id.sidebarBar, NO_BAR) }
+    }
+    private fun search(v: View): LinearLayout? {
         if (v is LinearLayout && v.tag == TAG) return v
-        if (v is ViewGroup) for (i in 0 until v.childCount) findBar(v.getChildAt(i))?.let { return it }
+        if (v is ViewGroup) for (i in v.childCount - 1 downTo 0) search(v.getChildAt(i))?.let { return it } // el menú va al final
         return null
     }
 

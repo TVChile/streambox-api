@@ -117,6 +117,44 @@ class PerfilTeclasTest {
         c.pause().stop().destroy()
     }
 
+    // 16-12 (el usuario: «optimiza al máximo la navbar, al ampliarse y cerrar anda lento a veces, igual al navegar por
+    // ella»): abrir el menú lateral, recorrerlo y cerrarlo, en el Catálogo y en la guía. Además del perfil, cuánto tarda
+    // cada tecla (despachar + lo que queda en la fila del hilo) en promedio
+    private fun recorrerMenu(a: Activity, nombre: String, abrir: () -> Unit) {
+        val partes = linkedMapOf("abrir" to ArrayList<Long>(), "animar" to ArrayList(), "mover" to ArrayList(), "cerrar" to ArrayList())
+        val solo = linkedMapOf("abrir" to Muestras(Thread.currentThread()), "cerrar" to Muestras(Thread.currentThread()))
+        fun medir(parte: String, accion: () -> Unit) {
+            val m = solo[parte]; m?.activo = true
+            val t = System.nanoTime(); accion(); partes[parte]!!.add(System.nanoTime() - t)
+            m?.activo = false
+        }
+        perfil(nombre) {
+            repeat(8) {
+                medir("abrir", abrir)
+                medir("animar") { repeat(20) { loop.idleFor(java.time.Duration.ofMillis(20)) } } // la animación de abrir
+                repeat(3) { medir("mover") { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN) } }; repeat(3) { medir("mover") { tecla(a, KeyEvent.KEYCODE_DPAD_UP) } }
+                medir("cerrar") { tecla(a, KeyEvent.KEYCODE_DPAD_RIGHT) }
+                medir("animar") { repeat(25) { loop.idleFor(java.time.Duration.ofMillis(20)) } } // la animación de cerrar
+            }
+        }
+        for ((k, m) in solo) println(m.informe("$nombre · solo $k"))
+        for ((k, v) in partes) { v.sort(); println("MENU $nombre · $k: ${v.size}, mediana ${v[v.size / 2] / 1000} µs, máx ${v.last() / 1000} µs, total ${v.sum() / 1_000_000} ms") }
+    }
+
+    @Test fun menu() {
+        val c = Robolectric.buildActivity(TvActivity::class.java, Intent().putExtra(TvSidebar.EXTRA_CATALOG, true)).setup(); esperar(6000)
+        val a = c.get()
+        tecla(a, KeyEvent.KEYCODE_DPAD_DOWN); esperar(800) // a la 1.ª fila (la primera tarjeta)
+        recorrerMenu(a, "menú en el catálogo") { tecla(a, KeyEvent.KEYCODE_DPAD_LEFT) }
+        c.pause().stop().destroy()
+        ctx.getSharedPreferences("live", Context.MODE_PRIVATE).edit().clear().commit()
+        val l = Robolectric.buildActivity(LiveActivity::class.java).setup(); esperar(5000)
+        val b = l.get()
+        tecla(b, KeyEvent.KEYCODE_MENU); esperar(1500)
+        recorrerMenu(b, "menú en la guía") { tecla(b, KeyEvent.KEYCODE_DPAD_LEFT) }
+        l.pause().stop().destroy()
+    }
+
     @Test fun busqueda() {
         val c = Robolectric.buildActivity(SearchActivity::class.java).setup(); esperar(3000)
         val a = c.get()

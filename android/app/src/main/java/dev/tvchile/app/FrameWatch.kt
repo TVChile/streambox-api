@@ -33,6 +33,17 @@ object FrameWatch {
     @Volatile private var lastKeyAt = 0L
     fun key() { lastKeyAt = android.os.SystemClock.uptimeMillis() }
 
+    // 16-12 (el usuario: «optimiza al máximo la navbar»): los cuadros dibujados mientras el menú lateral se abre, está
+    // abierto o se cierra van además aparte (`menu` en el reporte: cuántos, lentos, mediana y 90 %). Se comparan por la hora
+    // del cuadro (llegan después, en otro hilo) con cuándo se abrió y cerró el menú
+    @Volatile private var menuFrom = Long.MAX_VALUE
+    @Volatile private var menuTo = Long.MAX_VALUE
+    fun menu(on: Boolean) {
+        val t = System.nanoTime()
+        if (on) { if (menuFrom == Long.MAX_VALUE || menuTo != Long.MAX_VALUE) { menuFrom = t; menuTo = Long.MAX_VALUE } }
+        else if (menuFrom != Long.MAX_VALUE && menuTo == Long.MAX_VALUE) menuTo = t
+    }
+
     /** 16-12: el hilo que recibe los avisos de cada cuadro, creado en el arranque de fondo (Boot) y no en la pantalla. */
     fun prepare() {
         if (Build.VERSION.SDK_INT < 24 || handler != null) return
@@ -50,6 +61,7 @@ object FrameWatch {
         val slowSum = LongArray(7) // en ms·1000: teclas, animación, acomodar, dibujar, imágenes, comandos, tarjeta gráfica
         val worst = ArrayList<LongArray>() // los 3 peores: total + las 7 partes (ns)
         var keyFrames = 0; var keySlow = 0
+        var menuFrames = 0; var menuSlow = 0; val menuTotals = IntArray(64) // con el menú lateral abierto o moviéndose
     }
 
     private val PARTS = arrayOf("teclas", "animacion", "acomodar", "dibujar", "imagenes", "comandos", "grafica")
@@ -87,6 +99,11 @@ object FrameWatch {
             m.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION))
         s.frames++
         s.totals[(total / 1_000_000L).toInt().coerceIn(0, 63)]++
+        val vsync = if (Build.VERSION.SDK_INT >= 26) m.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP) else System.nanoTime()
+        if (vsync >= menuFrom && vsync <= menuTo) {
+            s.menuFrames++; s.menuTotals[(total / 1_000_000L).toInt().coerceIn(0, 63)]++
+            if (total > SLOW_NS) s.menuSlow++
+        }
         if (android.os.SystemClock.uptimeMillis() - lastKeyAt > 1500) s.quiet++
         s.delaySum += m.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION) / 1000
         if (Build.VERSION.SDK_INT >= 31) { val g = m.getMetric(FrameMetrics.GPU_DURATION); if (g > 0) { s.gpuSum += g / 1000; s.gpuN++ } }
@@ -108,9 +125,10 @@ object FrameWatch {
         return if (p.contains("uiSlow")) p.getBoolean("uiSlow", false) else dev.tvchile.app.tv.LiveLight.weakDevice(c)
     }
 
-    private fun pct(s: Stats, p: Double): Int {
-        val goal = (s.frames * p).toInt().coerceAtLeast(1); var acc = 0
-        for (i in s.totals.indices) { acc += s.totals[i]; if (acc >= goal) return i }
+    private fun pct(s: Stats, p: Double): Int = pct(s.totals, s.frames, p)
+    private fun pct(totals: IntArray, frames: Int, p: Double): Int {
+        val goal = (frames * p).toInt().coerceAtLeast(1); var acc = 0
+        for (i in totals.indices) { acc += totals[i]; if (acc >= goal) return i }
         return 63
     }
 
@@ -141,6 +159,8 @@ object FrameWatch {
             // 16-12: cuadros por segundo sin tocar nada (algo que redibuja solo), tarjeta gráfica y espera antes de cada cuadro
             .put("quietos", s.quiet).put("quietosPorSeg", "%.1f".format(java.util.Locale.US, s.quiet * 1000.0 / (android.os.SystemClock.uptimeMillis() - s.since).coerceAtLeast(1)))
             .put("demoraMedia", s.delaySum / s.frames.coerceAtLeast(1) / 1000)
-            .also { if (s.gpuN > 0) it.put("graficaMedia", s.gpuSum / s.gpuN / 1000).put("graficaN", s.gpuN) })
+            .also { if (s.gpuN > 0) it.put("graficaMedia", s.gpuSum / s.gpuN / 1000).put("graficaN", s.gpuN) }
+            .also { if (s.menuFrames >= 10) it.put("menu", JSONObject().put("cuadros", s.menuFrames).put("lentos", s.menuSlow)
+                .put("lentosPct", s.menuSlow * 100 / s.menuFrames).put("p50", pct(s.menuTotals, s.menuFrames, 0.5)).put("p90", pct(s.menuTotals, s.menuFrames, 0.9))) })
     }
 }

@@ -186,6 +186,9 @@ object TvSidebar {
         }
         bar.setTag(R.id.sidebarActive, activeRow) // izquierda desde la primera tarjeta va directo aquí (FocusWall, 1.9.276)
         root.addView(bar)
+        // 16-12 (el usuario: «optimiza al máximo la navbar»): FocusWall buscaba el menú en cada flecha recorriendo TODA la
+        // pantalla (el menú es lo último: antes pasaba por cada tarjeta o canal). Queda guardado en la ventana
+        a.window.decorView.setTag(R.id.sidebarBar, bar)
         // Se abre al entrar al menú y se cierra al salir. 04-12 (pedido del usuario: «el foco como que viene de otro lado
         // y ahí se enfoca la sección activa, se ve feo»): ya NO se re-enfoca la sección activa al entrar (eso hacía el
         // salto feo); el foco entra directo donde toca (FocusWall.toSidebar lleva a la activa al entrar con la izquierda)
@@ -286,6 +289,8 @@ object TvSidebar {
         widthAnim.remove(bar)?.cancel()
         if (bar.layoutParams.width != openW) bar.layoutParams = bar.layoutParams.apply { width = openW }
         sb.visW = from
+        backLayer(bar, true) // lo de atrás como UNA imagen mientras el menú se mueve o está abierto (ver backLayer)
+        dev.tvchile.app.FrameWatch.menu(true)
         android.animation.ValueAnimator.ofInt(from, to).apply {
             // Cierre suave (340 ms, frena al final; antes 190 ms acelerando se sentía un golpe)
             // 16-12 (el usuario: «al abrir y cerrar la navbar se pega»): en un equipo que dibuja lento (FrameWatch.slowUi:
@@ -301,7 +306,7 @@ object TvSidebar {
                 override fun onAnimationEnd(an: android.animation.Animator) {
                     if (cut) return
                     widthAnim.remove(bar)
-                    if (!open) bar.layoutParams = bar.layoutParams.apply { width = small }
+                    if (!open) { bar.layoutParams = bar.layoutParams.apply { width = small }; backLayer(bar, false); dev.tvchile.app.FrameWatch.menu(false) }
                     sb.visW = -1
                 }
             })
@@ -315,6 +320,39 @@ object TvSidebar {
                 .withEndAction { lbl.visibility = View.GONE }.start()
         }
     }
+
+    /** La vista de la pantalla que queda DETRÁS del menú. Sin decirlo, el contenido de la pantalla; En vivo pone la guía
+     *  (el video va en su propia capa del equipo y no puede ir dentro de una imagen). */
+    fun setBackView(bar: View, v: View) = bar.setTag(R.id.sidebarBack, v)
+    private fun backOf(bar: View): View? = (bar.getTag(R.id.sidebarBack) as? View)
+        ?: (bar.parent as? ViewGroup)?.getChildAt(0)?.takeIf { it !== bar }
+
+    // 16-12 (el usuario: «optimiza al máximo la navbar, al ampliarse y cerrar anda lento a veces, igual al navegar por
+    // ella»). Los reportes de fluidez de la TV box de Entel: cada cuadro de la guía o del Catálogo le cuesta 40–50 ms, casi
+    // todo en DIBUJAR la pantalla entera (la tarjeta gráfica redibuja todo en cada cuadro aunque solo se mueva el menú).
+    // Mientras el menú se abre, está abierto o se cierra, lo de atrás (que no cambia) se guarda como UNA imagen en la tarjeta
+    // gráfica: por cuadro se pega esa imagen y se dibuja el menú, en vez de rearmar decenas de tarjetas, textos y logos. Si
+    // algo de atrás cambia (las barritas de sonido, una carátula que llega), solo se rehace esa parte. Se suelta al terminar
+    // de cerrarse (o con la primera tecla fuera del menú). Pesa lo que una pantalla (≈8 MB en Full HD, solo ese rato); en una
+    // TV que dibuja la interfaz en 4K no se hace (≈33 MB)
+    internal fun backLayer(bar: View, on: Boolean) {
+        val v = backOf(bar) ?: return
+        if (on) {
+            if (v.getTag(R.id.sidebarLayer) != null) return
+            if (!v.isAttachedToWindow || !v.isShown || v.width <= 0 || v.height <= 0) return
+            if (v.width.toLong() * v.height > 2_300_000L) return
+            v.setTag(R.id.sidebarLayer, v.layerType)
+            if (v.layerType != View.LAYER_TYPE_HARDWARE) v.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        } else {
+            val prev = v.getTag(R.id.sidebarLayer) as? Int ?: return
+            v.setTag(R.id.sidebarLayer, null)
+            if (prev != View.LAYER_TYPE_HARDWARE) v.setLayerType(prev, null)
+        }
+    }
+
+    /** Una tecla con el foco FUERA del menú mientras se termina de cerrar: lo de atrás va a moverse (la guía, una fila),
+     *  así que la imagen guardada ya no ayuda y se suelta al tiro (FocusWall, en cada tecla). */
+    fun keyOutside(bar: View) { if (!bar.hasFocus()) backLayer(bar, false) }
 
     private val SMOOTH = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f) // curva «rápido al salir, suave al llegar»
     @Volatile private var slowMemo: Boolean? = null
@@ -377,6 +415,7 @@ object TvSidebar {
     fun collapseNow(a: Activity, bar: View) {
         val b = bar as? LinearLayout ?: return
         widthAnim.remove(b)?.cancel()
+        backLayer(b, false); dev.tvchile.app.FrameWatch.menu(false)
         (b as? SideBar)?.visW = -1
         b.layoutParams = b.layoutParams.apply { width = a.dp(COLLAPSED) }
         for (i in 0 until b.childCount) {
@@ -508,6 +547,16 @@ internal class SideBar(c: android.content.Context) : LinearLayout(c) {
             invalidate()
         }
     fun shownW(): Int = if (visW < 0) width else minOf(visW, width)
+    // 16-12: si el menú (o la pantalla entera) deja de verse con la imagen de atrás guardada, se suelta (no queda ocupando
+    // memoria de la tarjeta gráfica con la pantalla tapada)
+    override fun onVisibilityChanged(changedView: android.view.View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != android.view.View.VISIBLE) { TvSidebar.backLayer(this, false); dev.tvchile.app.FrameWatch.menu(false) }
+    }
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != android.view.View.VISIBLE) { TvSidebar.backLayer(this, false); dev.tvchile.app.FrameWatch.menu(false) }
+    }
     // Mientras se cierra, un toque fuera de lo que se ve pasa a la pantalla de atrás
     override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean =
         if (visW >= 0 && e.x > visW) false else super.dispatchTouchEvent(e)
@@ -518,15 +567,18 @@ internal class SideBg(private val bar: SideBar, private val fadeMax: Float) : an
     private val black = android.graphics.Paint().apply { color = 0xFF000000.toInt() }
     private val shader = android.graphics.LinearGradient(0f, 0f, 1f, 0f, 0xFF000000.toInt(), 0x00000000, android.graphics.Shader.TileMode.CLAMP)
     private val fadePaint = android.graphics.Paint().apply { this.shader = this@SideBg.shader }
-    private val m = android.graphics.Matrix()
     override fun draw(canvas: android.graphics.Canvas) {
         val w = bar.shownW().toFloat()
         if (w <= 0f) return
         val h = bounds.height().toFloat()
         val fade = minOf(fadeMax, w * 0.25f)
         canvas.drawRect(0f, 0f, w - fade, h, black)
-        m.setScale(fade, 1f); m.postTranslate(w - fade, 0f); shader.setLocalMatrix(m)
-        canvas.drawRect(w - fade, 0f, w, h, fadePaint)
+        // 16-12: el degradado (de 0 a 1 de ancho) se estira y corre con el lienzo, no cambiando la matriz del degradado:
+        // eso lo rearmaba en cada cuadro de la animación de abrir y cerrar (mismo dibujo)
+        val save = canvas.save()
+        canvas.translate(w - fade, 0f); canvas.scale(fade, 1f)
+        canvas.drawRect(0f, 0f, 1f, h, fadePaint)
+        canvas.restoreToCount(save)
     }
     override fun setAlpha(alpha: Int) {}
     override fun setColorFilter(cf: android.graphics.ColorFilter?) {}

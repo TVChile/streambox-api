@@ -170,6 +170,9 @@ img { border: 0; }
 
 /* ---------- Menú lateral ---------- */
 #sidebar { position: absolute; left: 0; top: 0; bottom: 0; width: 72px; display: flex; flex-direction: column; justify-content: center; overflow: hidden; }
+/* 16-12 (el usuario: «optimiza al máximo la navbar»): el menú en su propia capa: abrirlo, cerrarlo o moverse en él solo
+   vuelve a pintar el menú, no la guía ni el Catálogo que quedan debajo (como Android 1.9.482, que guarda lo de atrás) */
+#sidebar { -webkit-transform: translateZ(0); transform: translateZ(0); }
 #sidebar.open { width: var(--openW, 300px); }
 #sideBg { position: absolute; left: 0; top: 0; bottom: 0; right: 0; background: linear-gradient(to right, #000 75%, rgba(0,0,0,0) 100%); }
 #sidebar.open #sideBg { background: linear-gradient(to right, #000 calc(100% - 60px), rgba(0,0,0,0) 100%); }
