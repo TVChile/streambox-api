@@ -272,16 +272,17 @@ body:not([data-section="live"]) #liveClock { display: none; }
 #catHero.away { opacity: 0; -webkit-transform: translateY(-48px); transform: translateY(-48px); -webkit-transition-duration: .22s; transition-duration: .22s; }
 /* 11-12 (como Android, TvBanner.kt): banner redondeado de destacados de 908x390 (13-12: más alto, 43 % del ancho; antes 908x316), el siguiente se asoma a la
    derecha. 12-12 (el usuario: «el banner no se desplaza como tal»): una tira de 4 tarjetas que se desliza con la tarjeta
-   gráfica (solo transform y opacity): k-1 = la que se fue (apagada hasta el negro, bajo el menú), k0 = el lugar fijo,
+   gráfica (solo transform y opacity). 16-12 (como Android 1.9.451, el usuario con foto de Disney+): ancho completo,
+   hasta 28 del borde derecho (1066x390); la siguiente queda justo fuera de la pantalla: k-1 = la que se fue (apagada hasta el negro, bajo el menú), k0 = el lugar fijo,
    k1 = la que se asoma (86 % y apagada a la mitad), k2 = la que viene (fuera de la pantalla). El anillo queda fijo. */
 #catBTrack { position: absolute; left: 84px; top: 0; right: 0; height: 424px; overflow: hidden; } /* las tarjetas no pasan por debajo del menú */
-.bCard { position: absolute; left: 22px; top: 22px; width: 908px; height: 390px; border-radius: 16px; overflow: hidden; background: #15181c;
+.bCard { position: absolute; left: 22px; top: 22px; width: 1066px; height: 390px; border-radius: 16px; overflow: hidden; background: #15181c;
   -webkit-transform-origin: 0 50%; transform-origin: 0 50%;
   -webkit-transition: -webkit-transform .42s cubic-bezier(.25,.1,.25,1); transition: transform .42s cubic-bezier(.25,.1,.25,1); }
-.bCard.k-1 { -webkit-transform: translate3d(-926px,0,0); transform: translate3d(-926px,0,0); }
+.bCard.k-1 { -webkit-transform: translate3d(-1094px,0,0); transform: translate3d(-1094px,0,0); }
 .bCard.k0 { -webkit-transform: translate3d(0,0,0); transform: translate3d(0,0,0); }
-.bCard.k1 { -webkit-transform: translate3d(926px,0,0) scale(.86); transform: translate3d(926px,0,0) scale(.86); }
-.bCard.k2 { -webkit-transform: translate3d(1852px,0,0) scale(.86); transform: translate3d(1852px,0,0) scale(.86); }
+.bCard.k1 { -webkit-transform: translate3d(1094px,0,0) scale(.86); transform: translate3d(1094px,0,0) scale(.86); }
+.bCard.k2 { -webkit-transform: translate3d(2188px,0,0) scale(.86); transform: translate3d(2188px,0,0) scale(.86); }
 .bCard.solo { visibility: hidden; }
 .bBack { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; -webkit-transition: opacity .25s; transition: opacity .25s; }
 .bBack.on { opacity: 1; }
@@ -308,9 +309,9 @@ body:not([data-section="live"]) #liveClock { display: none; }
 .bPlay { display: inline-block; margin-top: 16px; height: 46px; line-height: 46px; padding: 0 28px 0 22px; background: #fff; color: #000; border-radius: 24px;
   font-size: 18px; font-weight: 700; white-space: nowrap; }
 .bPlay svg { width: 24px; height: 24px; vertical-align: -6px; margin-right: 10px; }
-#catBanner { position: absolute; left: 100px; top: 16px; width: 920px; height: 402px; box-sizing: border-box; border-radius: 21px; pointer-events: none; }
+#catBanner { position: absolute; left: 100px; top: 16px; width: 1078px; height: 402px; box-sizing: border-box; border-radius: 21px; pointer-events: none; }
 #catBanner.focus { box-shadow: inset 0 0 0 3px #fff; }
-#catDots { position: absolute; right: 216px; top: 365px; }
+#catDots { position: absolute; right: 58px; top: 365px; }
 #catDots i { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 4px; background: rgba(255,255,255,.55); vertical-align: middle; }
 #catDots i.on { width: 22px; background: #fff; }
 

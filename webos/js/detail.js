@@ -26,21 +26,21 @@ var Detail = (function () {
     check: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z"/></svg>'
   };
 
-  // Degradado de la izquierda sin corte visible (SoftScrim: coseno, k = 1,3, 32 pasos)
+  // Degradado de la izquierda sin corte visible (SoftScrim: coseno, k = 1,3, 32 pasos).
+  // Como Android 1.9.450 (pedido del usuario: «que haya poco negro»): el negro llega como mucho al 68 %, desde el borde
   (function softScrim() {
     var stops = [];
-    for (var i = 0; i <= 32; i++) { var t = i / 32, a = 0.5 * (1 + Math.cos(Math.PI * Math.pow(t, 1.3))); stops.push('rgba(0,0,0,' + a.toFixed(4) + ') ' + (t * 100).toFixed(2) + '%'); }
+    for (var i = 0; i <= 32; i++) { var t = i / 32, a = 0.68 * 0.5 * (1 + Math.cos(Math.PI * Math.pow(t, 1.3))); stops.push('rgba(0,0,0,' + a.toFixed(4) + ') ' + (t * 100).toFixed(2) + '%'); }
     $('dScrimL').style.background = 'linear-gradient(to right, ' + stops.join(', ') + ')';
   })();
 
   function measure() {
     var st = document.getElementById('stage');
     H = parseFloat(st.style.height) || 675; W = parseFloat(st.style.width) || 1200; LEFT = Math.round(W * 0.094);
-    var start = Math.round(W * 0.28);
-    $('dBd').style.left = start + 'px';
-    $('dBd').style.width = (W - start) + 'px';
-    // El degradado empieza 2 dp antes que la imagen: sin la raya fina del borde
-    $('dScrimL').style.left = (start - 2) + 'px'; $('dScrimL').style.width = Math.round(0.95 * W - start + 2) + 'px';
+    // La imagen va de borde a borde (Android 1.9.450; antes empezaba al 28 % y a la izquierda era negro)
+    $('dBd').style.left = '0px';
+    $('dBd').style.width = W + 'px';
+    $('dScrimL').style.left = '0px'; $('dScrimL').style.width = Math.round(0.95 * W) + 'px';
   }
 
   // ---------- abrir ----------
