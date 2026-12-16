@@ -3,7 +3,8 @@
 // VisionQuest»; «optimiza al máximo esas respuestas al buscar»).
 // La app manda nombre, año, tipo y la imagen que muestra la fuente (GnulaHD usa el mismo archivo que TMDB) y la API
 // devuelve el id de IMDb con el título en latino y el póster. Cada uno se averigua UNA vez y queda guardado para
-// todos los equipos (kv, 90 días; los no encontrados 1 día). Consumo: por título nuevo 2 subpeticiones a TMDB y
+// todos los equipos (kv, 90 días; los no encontrados 1 día). Consumo: por título nuevo 2 subpeticiones a TMDB (3–4 si
+// el nombre no calza a la primera: nombre principal, otro idioma) y
 // 1 escritura; los ya conocidos, 0 (memoria) o 1 lectura de D1.
 import { tmdbGet } from './catalog.js';
 
@@ -15,22 +16,28 @@ const norm = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toL
 // El nombre de archivo de la imagen (sin tamaño ni extensión): «WGyAyBPncfuu8MZhLY9RtfZPM0»
 const imgKey = (u) => String(u || '').split('/').pop().replace(/\.(jpe?g|png|webp)$/i, '').replace(/-\d+x\d+$/, '');
 
-async function resolveOne(c, it) {
+async function resolveOne(c, it, budget) {
   // Sin tipo (la fuente no lo dijo): se busca en películas y series a la vez
   const given = it.type === 'series' || it.type === 'movie' ? it.type : null;
   let type = given || 'any';
   const name = String(it.name || '').slice(0, 120);
   const year = Number(it.year) || 0;
   if (!name) return null;
-  // 14-12 (Top 10 de Chile, scripts/top10-index.mjs): `lang: "en"` busca con los nombres en inglés (así los da Netflix)
+  // 14-12 (Top 10 de Chile, scripts/top10-index.mjs): `lang: "en"` busca con los nombres en inglés (así los da Netflix).
+  // 16-12: la app también lo manda con lo que encontró en NetMirror (sus nombres son los de Netflix y Prime en inglés)
   const en = it.lang === 'en';
-  const key = `resolve3:${en ? 'en:' : ''}${type}:${norm(name)}:${year}`; // 2 (21-11): con nombres que contienen al otro; 3 (02-12): mismo nombre antes de «:» (los «no encontrados» de antes se vuelven a mirar)
+  // 4 (16-12): con la 2.ª búsqueda en el otro idioma y sin filtro de año (los «no encontrados» de antes se vuelven a mirar)
+  const key = `resolve4:${en ? 'en:' : ''}${type}:${norm(name)}:${year}`;
   const hit = await c.cache.get(key).catch(() => null);
   if (hit) return hit.value;
+  // Cada pedido a TMDB cuenta para el tope de 50 subpeticiones de la petición (hasta 12 títulos juntos)
+  const tmdb = async (path, params) => { budget.left--; return tmdbGet(c, path, params); };
   const params = { query: name, language: en ? 'en-US' : c.cfg.tmdbLang, include_adult: 'false' };
   if (year && given) params[given === 'series' ? 'first_air_date_year' : 'year'] = year;
   const path = given ? `/search/${given === 'series' ? 'tv' : 'movie'}` : '/search/multi';
-  const found = ((await tmdbGet(c, path, params))?.results || []).filter((r) => given || r.media_type === 'movie' || r.media_type === 'tv');
+  const kinds = (r) => given || r.media_type === 'movie' || r.media_type === 'tv';
+  const first = await tmdb(path, params);
+  const found = (first?.results || []).filter(kinds);
   const img = imgKey(it.img);
   const yearOf = (r) => Number(String(r.release_date || r.first_air_date || '').slice(0, 4)) || 0;
   // Primero la misma imagen (certeza); si no, el mismo nombre y año ±1
@@ -46,29 +53,50 @@ async function resolveOne(c, it) {
   const head = (t) => norm(String(t || '').split(/[:：]| - /)[0]);
   const h0 = head(name);
   const sameHead = (t) => h0.length >= 8 && h0.includes(' ') && head(t) === h0;
-  let best = (img && found.find((r) => imgKey(r.poster_path) === img || imgKey(r.backdrop_path) === img)) ||
-    found.find((r) => titlesOf(r).some((t) => norm(t) === n0) && (!year || Math.abs(yearOf(r) - year) <= 1)) ||
-    (year ? found.find((r) => titlesOf(r).some(close) && Math.abs(yearOf(r) - year) <= 1) : null) ||
-    (year ? found.find((r) => titlesOf(r).some(sameHead) && Math.abs(yearOf(r) - year) <= 1) : null) ||
+  const near = (r) => !year || Math.abs(yearOf(r) - year) <= 1;
+  const pick = (list, withEn) => (img && list.find((r) => imgKey(r.poster_path) === img || imgKey(r.backdrop_path) === img)) ||
+    list.find((r) => titlesOf(r).some((t) => norm(t) === n0) && near(r)) ||
+    (year ? list.find((r) => titlesOf(r).some(close) && near(r)) : null) ||
+    (year ? list.find((r) => titlesOf(r).some(sameHead) && near(r)) : null) ||
     // En inglés y sin año (Top 10 de Netflix: «Dr. Seuss' The Grinch» es «The Grinch»): uno de los 3 primeros que
     // contenga el nombre o esté contenido en él (TMDB ordena por relevancia y popularidad)
-    (en && !year ? found.slice(0, 3).find((r) => titlesOf(r).some(close)) : null) || null;
+    (withEn && !year ? list.slice(0, 3).find((r) => titlesOf(r).some(close)) : null) || null;
+  let best = pick(found, en);
   // Sin nada: una 2.ª búsqueda solo con el nombre principal (1 subpetición más, solo en los no encontrados)
-  if (!best && year && h0.length >= 8 && h0.includes(' ') && h0 !== n0) {
-    const more = ((await tmdbGet(c, path, { ...params, query: String(name).split(/[:：]| - /)[0].trim() }))?.results || []).filter((r) => given || r.media_type === 'movie' || r.media_type === 'tv');
-    best = more.find((r) => titlesOf(r).some(sameHead) && Math.abs(yearOf(r) - year) <= 1) || null;
+  if (!best && first && year && h0.length >= 8 && h0.includes(' ') && h0 !== n0 && budget.left > 3) {
+    const more = ((await tmdb(path, { ...params, query: String(name).split(/[:：]| - /)[0].trim() }))?.results || []).filter(kinds);
+    best = more.find((r) => titlesOf(r).some(sameHead) && near(r)) || null;
+  }
+  // 16-12 (el usuario con foto: «From the Ashes: The Pit» y «From Rock Star to Killer» de NetMirror salían en la
+  // búsqueda sin carátula y no se abrían): la búsqueda de TMDB devuelve los nombres en UN idioma (y el original), y
+  // NetMirror usa los de Netflix en inglés («From Rock Star to Killer» es «De estrella de rock a asesino» en latino); y
+  // el filtro de año de TMDB es exacto (Netflix dice 2025, TMDB 2026). Si nada calzó, una búsqueda más en el otro idioma
+  // y sin filtro de año (el año se compara ±1 aquí). 1 subpetición, solo en los no encontrados
+  if (!best && first && budget.left > 3) {
+    const alt = { ...params, language: en ? c.cfg.tmdbLang : 'en-US' };
+    delete alt.year; delete alt.first_air_date_year;
+    best = pick(((await tmdb(path, alt))?.results || []).filter(kinds), en);
   }
   let out = null;
   if (best) {
     if (!given) type = best.media_type === 'tv' ? 'series' : 'movie';
     const kind = type === 'series' ? 'tv' : 'movie';
-    const ids = await tmdbGet(c, `/${kind}/${best.id}/external_ids`, {});
-    if (ids?.imdb_id) {
+    // La ficha en latino con su id de IMDb (1 subpetición, como antes external_ids): el nombre y el póster que se
+    // muestran son los latinos aunque se haya encontrado por el nombre en inglés
+    const d = await tmdb(`/${kind}/${best.id}`, { language: c.cfg.tmdbLang, append_to_response: 'external_ids' });
+    const imdb = d?.external_ids?.imdb_id || d?.imdb_id;
+    if (imdb) {
+      const latin = d.title || d.name || '';
+      const original = d.original_title || d.original_name || '';
+      // Sin traducción latina TMDB devuelve el nombre original (árabe, francés…): ahí, el que se encontró
+      const untranslated = latin && latin === original && !['es', 'en'].includes(d.original_language);
       out = {
-        id: ids.imdb_id, type, title: best.title || best.name || name, year: yearOf(best) || year || null,
-        poster: best.poster_path ? `https://image.tmdb.org/t/p/w342${best.poster_path}` : null,
+        id: imdb, type, title: (!untranslated && latin) || best.title || best.name || name, year: yearOf(d) || yearOf(best) || year || null,
+        poster: (d.poster_path || best.poster_path) ? `https://image.tmdb.org/t/p/w342${d.poster_path || best.poster_path}` : null,
       };
     }
+  } else if (!first) {
+    return null; // TMDB no respondió: no se guarda como «no encontrado» (se vuelve a preguntar la próxima vez)
   }
   c.ctx.waitUntil(c.cache.set(key, out, out ? OK_MS : MISS_MS).catch(() => {}));
   return out;
@@ -76,7 +104,10 @@ async function resolveOne(c, it) {
 
 export async function resolveItems(c, items) {
   const list = (Array.isArray(items) ? items : []).slice(0, MAX_ITEMS);
-  const res = await Promise.all(list.map((it) => resolveOne(c, it).catch(() => null)));
+  // Tope de subpeticiones de la petición: 12 títulos × (búsqueda + ficha) caben siempre; las búsquedas de más (nombre
+  // principal, otro idioma) solo mientras quede margen
+  const budget = { left: 46 };
+  const res = await Promise.all(list.map((it) => resolveOne(c, it, budget).catch(() => null)));
   return { results: res };
 }
 

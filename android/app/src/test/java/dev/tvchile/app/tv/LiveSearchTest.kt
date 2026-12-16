@@ -54,6 +54,16 @@ class LiveSearchTest {
         assertEquals(1, LiveSearch.dedupe(listOf(real, real.copy(poster = "otro"))).size)
     }
 
+    @Test fun loQueNoSePudoIdentificarNoSeMuestra() {
+        // 16-12 (el usuario con foto: «esos títulos sin carátula no se abren»): un provisional que la API ya dijo que no
+        // puede identificar sale de la lista; uno aún sin respuesta se queda
+        fun it(id: String, t: String, y: Int?) = Api.Item(id, "movie", t, y, null)
+        LiveSearch.unresolvable.add("?from-rock-star-to-killer-2025")
+        val list = listOf(it("tt9813792", "From", 2022), it("?from-rock-star-to-killer-2025", "From Rock Star to Killer", 2025),
+            it("?from-the-ashes-the-pit-2025", "From the Ashes: The Pit", 2025))
+        assertEquals(listOf("tt9813792", "?from-the-ashes-the-pit-2025"), LiveSearch.dedupe(list).map { it.id })
+    }
+
     @Test fun sagaEnOrden() {
         fun it(t: String, y: Int?, type: String = "movie") = Api.Item(t, type, t, y, null)
         val got = LiveSearch.sagaOrder(listOf(it("Toy Story 3", 2010), it("Toy Story", 1995), it("Toy Story (serie)", 2000, "series"),

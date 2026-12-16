@@ -278,7 +278,9 @@ var NetMirror = (function () {
             return Local.text(base + '/newtv/post.php?id=' + encodeURIComponent(id), hdr({ Lastep: '', Usertoken: '' }, ott), { timeout: 6000 }).then(json).then(function (p) {
               var langs = p.lang, lat = Array.isArray(langs) ? langs.some(function (x) { return x && /^(spa|es|es-419)$/i.test(x.s || ''); }) : SPA.test(String(langs || '').replace(/"/g, "'"));
               if (!lat || !p.title) return null;
-              return { name: p.title, year: parseInt(p.year, 10) || null, type: p.type === 't' ? 'series' : 'movie', img: null };
+              // 16-12: con su carátula vertical (mientras la API lo identifica) y el nombre marcado en inglés
+              var img = ott === 'pv' ? 'https://imgcdn.kim/pv/v/' + id + '.jpg' : 'https://imgcdn.kim/poster/v/' + id + '.jpg';
+              return { name: p.title, year: parseInt(p.year, 10) || null, type: p.type === 't' ? 'series' : 'movie', img: img, en: true };
             }, function () { return null; });
           }));
         }, function () { return []; });

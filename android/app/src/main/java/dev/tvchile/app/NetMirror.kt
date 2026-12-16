@@ -339,7 +339,8 @@ object NetMirror {
     // ---------- Búsqueda en vivo (1.9.192): qué tiene NetMirror (Netflix y Prime) en latino AHORA ----------
     // search.php (~0,5 KB) + post.php de los primeros resultados (año, tipo e idiomas). Solo lo que trae español
     // ("spa"; en Netflix es el latino). Sin pase: no se pide video. ~3 pedidos por espejo, desde el equipo.
-    data class Found(val name: String, val year: Int?, val type: String)
+    // 16-12: con su carátula vertical (imgcdn.kim, sin cabeceras): mientras la API lo identifica, ya no sale un recuadro gris
+    data class Found(val name: String, val year: Int?, val type: String, val img: String? = null)
 
     // NetMirror manda los idiomas como lista [{"l":"Spanish","s":"spa"}]; a veces como texto. Antes solo se leía
     // el texto y la búsqueda en vivo nunca encontraba nada (08-12, «di maria»).
@@ -366,7 +367,8 @@ object NetMirror {
                                 val post = JSONObject(apiCall(apiBase, "/newtv/post.php?id=$id", mapOf("Lastep" to "", "Usertoken" to ""), ott))
                                 if (!hasLatino(post)) return@runCatching // «European Spanish» (eu_spa) no cuenta
                                 val name = post.optString("title").ifEmpty { return@runCatching }
-                                out.add(Found(name, post.optString("year").toIntOrNull(), if (post.optString("type") == "t") "series" else "movie"))
+                                val img = if (ott == "pv") "https://imgcdn.kim/pv/v/$id.jpg" else "https://imgcdn.kim/poster/v/$id.jpg"
+                                out.add(Found(name, post.optString("year").toIntOrNull(), if (post.optString("type") == "t") "series" else "movie", img))
                             }
                         }.also { it.start() }
                     }.forEach { it.join(6000) }

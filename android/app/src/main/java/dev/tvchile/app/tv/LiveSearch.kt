@@ -125,7 +125,7 @@ object LiveSearch {
         // distingue «Élite» de «Elite»; sus nombres son los de Netflix y Prime, casi siempre sin tilde)
         val plain = stripAccents(q.trim())
         val gnula = bg.async { runCatching { gnula(app, gnulaBase(app), plain) }.getOrElse { e -> diag(app, "gnula", "«$q»: ${e.javaClass.simpleName} ${e.message}"); emptyList() } }
-        val nm = bg.async { runCatching { if (offline) emptyList() else { NetMirror.init(app); NetMirror.searchLatino(plain).map { Found(it.name, it.year, it.type, null) } } }.getOrDefault(emptyList()) }
+        val nm = bg.async { runCatching { if (offline) emptyList() else { NetMirror.init(app); NetMirror.searchLatino(plain).map { Found(it.name, it.year, it.type, it.img, en = true) } } }.getOrDefault(emptyList()) }
         // Cada fuente por su cuenta (1.9.194: antes GnulaHD esperaba a NetMirror, que en la TV tarda más, y quedaba fuera)
         val apiSoFar = suspend { m.withLock { apiItems.map { norm(it.title) + it.year }.toSet() } }
         // 1.9.195: lo de las fuentes se muestra APENAS llega, con su nombre y su portada, sin esperar a identificarlo
@@ -140,13 +140,21 @@ object LiveSearch {
                 if (todo.isEmpty()) return@launch
                 val provisional = todo.map { f -> pendingItem(f) }
                 m.withLock { sourceItems.addAll(provisional) }
-                val ids = todo.chunked(12).flatMap { ch -> runCatching { resolveAligned(ch) }.getOrDefault(ch.map { null }) }
+                // (título, ¿la API respondió?): si la API respondió y no lo identificó, no se puede abrir nunca
+                val ids = todo.chunked(12).flatMap { ch -> runCatching { resolveAligned(ch).map { it to true } }.getOrDefault(ch.map { null to false }) }
                 m.withLock {
                     provisional.forEachIndexed { i, p ->
+                        val (real, answered) = ids.getOrNull(i) ?: (null to false)
                         val at = sourceItems.indexOf(p)
-                        val real = ids.getOrNull(i)
-                        if (real != null) resolvedIds[p.id] = real
-                        if (at >= 0) { if (real != null) sourceItems[at] = real }
+                        if (real != null) {
+                            resolvedIds[p.id] = real
+                            if (at >= 0) sourceItems[at] = real
+                        } else if (answered) {
+                            // 16-12 (el usuario con foto: «esos títulos sin carátula no se abren»): antes quedaba en la
+                            // lista y al tocarlo decía «No se pudo abrir este título». Ahora no se muestra (REGLA 2)
+                            unresolvable.add(p.id)
+                            if (at >= 0) sourceItems.removeAt(at)
+                        }
                     }
                 }
             }
@@ -191,6 +199,8 @@ object LiveSearch {
 
     // Provisional («?…») → su título de verdad, apenas se identifica (aunque sea después de mostrar la lista)
     private val resolvedIds = java.util.concurrent.ConcurrentHashMap<String, Api.Item>()
+    // Provisionales que la API ya dijo que no puede identificar (no se pueden abrir): fuera de las listas
+    internal val unresolvable: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** 12-12 (el usuario con foto: «Spider-Man: Un nuevo universo» dos veces, «ya me tiene harto»): cada título UNA vez,
      *  venga de la API, de una fuente aún sin identificar («?…») o de lo guardado en el equipo (búsquedas anteriores,
@@ -204,6 +214,7 @@ object LiveSearch {
         val ids = HashSet<String>()
         val out = ArrayList<Api.Item>(swapped.size)
         for (it in swapped) {
+            if (it.id in unresolvable) continue
             if (it.id.startsWith("?") && (real.any { r -> looseSame(r, it) } || out.any { o -> o.id.startsWith("?") && looseSame(o, it) })) continue
             if (ids.add(it.id)) out.add(it)
         }
@@ -303,7 +314,8 @@ object LiveSearch {
         }
     }
 
-    internal data class Found(val name: String, val year: Int?, val type: String?, val img: String?)
+    // en: el nombre viene en inglés (NetMirror usa los de Netflix y Prime): la API lo busca así (16-12)
+    internal data class Found(val name: String, val year: Int?, val type: String?, val img: String?, val en: Boolean = false)
 
     // GnulaHD: el buscador JSON (tipo) y la página de resultados (marca LAT), a la vez
     // 1.9.241 (pedido del usuario: «busco Robot y no sale la película, busco Robots y ahí aparece»): el buscador de GnulaHD
@@ -345,14 +357,14 @@ object LiveSearch {
     /** Como [resolve], pero en el mismo orden que [found] (null si ese no se pudo identificar). */
     internal fun resolveAligned(found: List<Found>): List<Api.Item?> {
         val items = JSONArray()
-        found.forEach { f -> items.put(JSONObject().put("name", f.name).put("year", f.year ?: 0).put("type", f.type ?: "").put("img", f.img ?: "")) }
+        found.forEach { f -> items.put(JSONObject().put("name", f.name).put("year", f.year ?: 0).put("type", f.type ?: "").put("img", f.img ?: "").apply { if (f.en) put("lang", "en") }) }
         val res = JSONObject(post(Api.base().trimEnd('/') + "/v1/resolve?key=" + enc(Api.key()), JSONObject().put("items", items).toString())).optJSONArray("results")
         return found.indices.map { i -> res?.optJSONObject(i)?.let { Api.items(JSONArray().put(it)).firstOrNull() } }
     }
 
     internal fun resolve(found: List<Found>): List<Api.Item> {
         val items = JSONArray()
-        found.forEach { f -> items.put(JSONObject().put("name", f.name).put("year", f.year ?: 0).put("type", f.type ?: "").put("img", f.img ?: "")) }
+        found.forEach { f -> items.put(JSONObject().put("name", f.name).put("year", f.year ?: 0).put("type", f.type ?: "").put("img", f.img ?: "").apply { if (f.en) put("lang", "en") }) }
         val body = post(Api.base().trimEnd('/') + "/v1/resolve?key=" + enc(Api.key()), JSONObject().put("items", items).toString())
         val res = JSONObject(body).optJSONArray("results") ?: return emptyList()
         return Api.items(JSONArray().apply { for (i in 0 until res.length()) res.optJSONObject(i)?.let { put(it) } })

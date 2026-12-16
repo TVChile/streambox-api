@@ -70,6 +70,7 @@ var LiveSearch = (function () {
   // de la API, de una fuente aún sin identificar («?…») o de lo guardado en el equipo. Un provisional ya identificado
   // (aunque sea tarde) pasa a su título de verdad; si no, se quita si ya hay uno con el mismo nombre. 0 peticiones
   var resolvedIds = {};
+  var unresolvable = {}; // provisionales que la API no pudo identificar: fuera de las listas
   var SEQUEL = /^(\d+|[ivx]+|parte \d+|part \d+)$/;
   function looseSame(a, b) {
     var ya = a.year || null, yb = b.year || null;
@@ -87,6 +88,7 @@ var LiveSearch = (function () {
     var real = sw.filter(function (it) { return it.id.charAt(0) !== '?'; });
     var ids = {}, out = [];
     sw.forEach(function (it) {
+      if (unresolvable[it.id]) return;
       if (it.id.charAt(0) === '?' && (real.some(function (r) { return looseSame(r, it); }) || out.some(function (o) { return o.id.charAt(0) === '?' && looseSame(o, it); }))) return;
       if (!ids[it.id]) { ids[it.id] = 1; out.push(it); }
     });
@@ -139,10 +141,11 @@ var LiveSearch = (function () {
   }
   // nombre/año/imagen → título de IMDb, en el mismo orden (null si ese no se pudo identificar)
   function resolveAligned(found) {
-    var items = found.map(function (f) { return { name: f.name, year: f.year || 0, type: f.type || '', img: f.img || '' }; });
+    var items = found.map(function (f) { var o = { name: f.name, year: f.year || 0, type: f.type || '', img: f.img || '' }; if (f.en) o.lang = 'en'; return o; });
     return post('/v1/resolve', { items: items }).then(function (t) {
       var res = JSON.parse(t).results || [];
-      return found.map(function (f, i) { var o = res[i]; return o && o.id ? Cat.items([o])[0] || null : null; });
+      // false: la API respondió y no lo identificó (no se puede abrir); null: no se sabe (error)
+      return found.map(function (f, i) { var o = res[i]; return o && o.id ? Cat.items([o])[0] || false : false; });
     });
   }
   function pendingItem(f) {
@@ -154,7 +157,7 @@ var LiveSearch = (function () {
   function open(it) {
     if (it.id.charAt(0) !== '?') return Promise.resolve(it);
     var f = pending[it.id]; if (!f) return Promise.resolve(null);
-    return resolveAligned([f]).then(function (l) { return l[0]; }, function () { return null; });
+    return resolveAligned([f]).then(function (l) { return l[0] || null; }, function () { return null; });
   }
 
   // Las dos fuentes; cada una por su cuenta. `state.src` se va llenando (provisionales y después identificados);
@@ -175,7 +178,13 @@ var LiveSearch = (function () {
         var chunks = []; for (var i = 0; i < todo.length; i += 12) chunks.push(todo.slice(i, i + 12));
         return Promise.all(chunks.map(function (ch) { return resolveAligned(ch).catch(function () { return ch.map(function () { return null; }); }); })).then(function (lists) {
           var ids = [].concat.apply([], lists);
-          prov.forEach(function (pv, i) { if (ids[i]) resolvedIds[pv.id] = ids[i]; var at = state.src.indexOf(pv); if (at >= 0 && ids[i]) state.src[at] = ids[i]; });
+          prov.forEach(function (pv, i) {
+            var at = state.src.indexOf(pv);
+            if (ids[i]) { resolvedIds[pv.id] = ids[i]; if (at >= 0) state.src[at] = ids[i]; }
+            // 16-12 (Android, el usuario con foto: «esos títulos sin carátula no se abren»): si la API no lo pudo
+            // identificar, no se muestra (al tocarlo decía «No se pudo abrir»)
+            else if (ids[i] === false) { unresolvable[pv.id] = 1; if (at >= 0) state.src.splice(at, 1); }
+          });
         });
       });
     }));
