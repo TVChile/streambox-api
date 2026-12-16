@@ -98,12 +98,12 @@ object SpaPick {
         if (pending.containsKey(id)) return null
         val latch = CountDownLatch(1)
         if (pending.putIfAbsent(id, latch) != null) return null
-        Thread {
+        BgThread {
             try {
                 val tracks = JSONObject()
                 for (c in cands) {
                     val audio = sample(c.uri, headers)
-                    if (audio.size < 20_000) return@Thread
+                    if (audio.size < 20_000) return@BgThread
                     tracks.put(c.num!!, Base64.encodeToString(audio, Base64.NO_WRAP))
                 }
                 val r = apiPost(JSONObject().put("k", "$ott:$id").put("tracks", tracks).toString())

@@ -680,7 +680,7 @@ class DetailActivity : FragmentActivity() {
                     Api.detailsCached(c.type, c.id)?.let { d -> BackPick.known(this@DetailActivity, d)?.let { CatalogUi.preloadBackUrl(this@DetailActivity, it) } } ?: CatalogUi.warm(this@DetailActivity, c.type, c.id)
                     startActivity(android.content.Intent(this@DetailActivity, DetailActivity::class.java).putExtra("type", c.type).putExtra("id", c.id)
                         .putExtra(TvSidebar.EXTRA_FROM, intent.getStringExtra(TvSidebar.EXTRA_FROM)))
-                }, tall = if (roomy) 276 else 232) // carátulas un poco más grandes (pedido del usuario)
+                }, tall = if (roomy) 276 else 232, lift = 0) // carátulas un poco más grandes (pedido del usuario); 16-12: sin sombra (sobre el oscuro no se ve y se recalculaba en cada cuadro)
             }
             Tab.DETAILS -> {
                 title.text = "Detalles"; seasons.visibility = View.INVISIBLE; strip.visibility = View.GONE

@@ -992,7 +992,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     private fun startRun(e: JSONObject): RaceRun {
         val run = RaceRun(e)
-        Thread {
+        BgThread {
             run.link = try { resolveEntry(e, run) } catch (_: Throwable) { unsure = true; extractFailed = true; null }
             run.done = true
         }.start()
@@ -1393,7 +1393,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         if (vod && l.hls && l.drm == null && l.url.startsWith("http"))
             VideoStart.kickstart(this, l.url, l.headers, l.ua, position / 1000.0, SpaPick.known(l.url) ?: l.latino ?: latinoHint, maxQuality())
         // Se pasó a otra fuente: el torrent anterior se borra (no sigue bajando de fondo)
-        if (l.torrent == null) Thread { Torrent.release() }.start()
+        if (l.torrent == null) BgThread { Torrent.release() }.start()
         if (l.telegram == null) Telegram.release() // otra fuente: lo bajado de Telegram se borra
         val torrent = l.torrent
         val http = OkDataSource.Factory()
@@ -1904,7 +1904,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     private fun probeHome() {
         if (homeProbed || android.os.Build.FINGERPRINT == "robolectric") return
         homeProbed = true
-        Thread({
+        BgThread({
             runCatching {
                 val c = URL("https://tvchile.pages.dev/apk/app.apk?v=${BuildConfig.VERSION_NAME}").openConnection() as java.net.HttpURLConnection
                 c.connectTimeout = 8000; c.readTimeout = 15000
@@ -4627,7 +4627,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         pipReceiver?.let { r -> runCatching { unregisterReceiver(r) } }; pipReceiver = null
         // REGLA 6: los códigos de video que se encontraron después del aviso de «empezó a verse» (1 pedido, solo si hay)
         if (embFound.isNotEmpty() || embDead.isNotEmpty()) runCatching {
-            if (req.has("path")) { val u = apiUrl("seen") + keyParam().ifEmpty { "?" } + embParams(); Thread { runCatching { httpGet(u) } }.start() }
+            if (req.has("path")) { val u = apiUrl("seen") + keyParam().ifEmpty { "?" } + embParams(); BgThread { runCatching { httpGet(u) } }.start() }
         }
         ui.removeCallbacksAndMessages(null)
         window.decorView.removeCallbacks(decReport)
@@ -4637,7 +4637,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         readAhead?.stop(); readAhead = null
         downloads.shutdownNow()
         // Peerflix: se borra lo bajado y se apaga el torrent (nada queda conectado al salir)
-        if (isFinishing) Thread { Torrent.release() }.start()
+        if (isFinishing) BgThread { Torrent.release() }.start()
         if (isFinishing) Telegram.release()
         super.onDestroy()
     }

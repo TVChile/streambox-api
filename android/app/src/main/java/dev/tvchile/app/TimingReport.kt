@@ -54,7 +54,7 @@ object TimingReport {
         lastSent = System.currentTimeMillis()
         if (android.os.Build.FINGERPRINT == "robolectric") { sentForTests.add(items); return } // en las pruebas no sale nada
         val app = ctx.applicationContext
-        Thread({
+        BgThread({
             runCatching {
                 kotlinx.coroutines.runBlocking { dev.tvchile.app.tv.Api.ensureConfig(app) }
                 val base = dev.tvchile.app.tv.Api.base().trimEnd('/')

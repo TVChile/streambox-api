@@ -1,5 +1,7 @@
 package dev.tvchile.app
 
+import kotlinx.coroutines.launch
+
 // 05-12 (el usuario: «sigue habiendo mucho cuello de botella al inicio, que funcione extremadamente rápido»): al abrir la
 // app, mientras Android arma la primera pantalla, un hilo aparte deja CARGADAS las piezas grandes que En vivo usa en sus
 // primeros cientos de ms (reproductor de video, listas, corrutinas). Cargar una clase la primera vez (leerla, comprobarla
@@ -13,7 +15,26 @@ object Warmup {
     fun start() {
         if (started) return
         started = true
-        Thread({
+        Bg.thread("precalentar", android.os.Process.THREAD_PRIORITY_DEFAULT) { classes() }
+    }
+
+    /**
+     * 16-12: trabajadores de corrutinas creados de antemano en el hilo de arranque. El despachador de corrutinas crea un
+     * hilo nuevo EN el hilo que pide el trabajo cuando no tiene uno libre (muchas veces la pantalla: un reporte de la TV box
+     * de Entel mostró 2,4 s del hilo de la pantalla dentro de crear uno al abrir En vivo). Con 6 trabajos de fondo a la vez
+     * quedan ~6 trabajadores; duermen 10 min sin trabajo (App) y la pantalla los encuentra listos.
+     */
+    fun workers() {
+        kotlinx.coroutines.runBlocking {
+            repeat(6) { launch(kotlinx.coroutines.Dispatchers.IO) { Thread.sleep(40) } }
+            repeat(2) { launch(kotlinx.coroutines.Dispatchers.Default) { Thread.sleep(20) } }
+        }
+    }
+
+    /** Las clases grandes cargadas (lo llama el hilo de arranque, Boot). */
+    fun classes() {
+        started = true
+        run {
             val loader = Warmup::class.java.classLoader
             // Corrutinas: la primera vez arma el despachador principal y el de fondo (incluye buscar la fábrica de Android)
             runCatching { kotlinx.coroutines.Dispatchers.Main; kotlinx.coroutines.Dispatchers.IO }
@@ -54,6 +75,6 @@ object Warmup {
                 "dev.tvchile.app.tv.LiveRedirect", "dev.tvchile.app.tv.Tunnel", "dev.tvchile.app.tv.LiveLight",
             )
             for (n in more) runCatching { Class.forName(n, n.startsWith("androidx."), loader) }
-        }, "precalentar").start()
+        }
     }
 }

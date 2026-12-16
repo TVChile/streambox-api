@@ -12,7 +12,7 @@ import android.content.Context
 object LogoMirror {
     private const val BASE = "https://tvchile.pages.dev/epg/logo/"
     private const val RETRY_MS = 12L * 3600 * 1000
-    private var prefs: android.content.SharedPreferences? = null
+    @Volatile private var prefs: android.content.SharedPreferences? = null
     private val missing = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     // Logos que vienen DENTRO de la APK (22-11, scripts/logos-apk.mjs: assets/logos/l/<huella>): la primera vez, recién
@@ -21,7 +21,7 @@ object LogoMirror {
     // 1.9.287: la lista de logos que vienen dentro de la APK se lee de fondo al abrir (antes en el hilo de la pantalla);
     // si se pide antes de que esté (raro), se lee ahí mismo
     @Volatile private var bundled: Set<String>? = null
-    private var assets: android.content.res.AssetManager? = null
+    @Volatile private var assets: android.content.res.AssetManager? = null
     private fun bundledSet(): Set<String> = bundled ?: synchronized(this) {
         bundled ?: (runCatching { assets?.list("logos/l")?.toHashSet() }.getOrNull() ?: emptySet<String>()).also { if (assets != null) bundled = it }
     }
@@ -36,8 +36,13 @@ object LogoMirror {
     /** Lo que se usa para este logo (para las marcas de «ya guardado»): el de adentro, la copia o la original. */
     fun model(url: String): String = asset(url) ?: of(url) ?: url
 
+    /** Lo llama App.onCreate: solo deja a mano los archivos de la APK (instantáneo); lo demás, [init] desde el arranque de fondo. */
+    fun attach(c: Context) { if (assets == null) assets = c.applicationContext.assets }
+    /** La lista de logos de adentro de la APK, leída ya (lo llama el arranque de fondo, Boot). */
+    fun warmBundled() { bundledSet() }
+
     fun init(c: Context) {
-        if (assets == null) { assets = c.applicationContext.assets; Thread({ bundledSet() }, "logos-apk").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start() }
+        attach(c)
         if (prefs != null) return
         val p = c.applicationContext.getSharedPreferences("logomirror", Context.MODE_PRIVATE)
         // 1.9.234: hasta la 1.9.233 un corte de red al abrir anotaba copias que SÍ existen (revisadas: están las 83);

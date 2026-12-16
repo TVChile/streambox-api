@@ -68,6 +68,23 @@ object LiveRewind {
         }
     }
 
+    /**
+     * 16-12 (reporte de trabas de la TV box de Entel: 0,7 s del hilo de la pantalla esperando abrir este guardado al armar
+     * el reproductor del primer canal): si ya está abierto, se usa; si no, se abre DE FONDO y mientras tanto se sigue sin él
+     * (las listas pasan directo, como cuando el canal recién parte). El arranque de la app (Boot) ya lo deja abierto.
+     */
+    @Volatile private var opening = false
+    fun cacheIfReady(ctx: Context): SimpleCache? {
+        if (off) return null
+        cache?.let { return it }
+        if (!opening && android.os.Build.FINGERPRINT != "robolectric") {
+            opening = true
+            val app = ctx.applicationContext
+            dev.tvchile.app.Bg.thread("retroceder-abrir", android.os.Process.THREAD_PRIORITY_DEFAULT) { cache(app) }
+        }
+        return if (android.os.Build.FINGERPRINT == "robolectric") cache(ctx) else cache
+    }
+
     /** 05-12 (Telegram en equipos con poco espacio): vacía lo guardado para retroceder (se vuelve a juntar solo al ver
      *  En vivo). Si el guardado no se abrió en esta sesión, se borra su carpeta del disco. */
     fun freeSpace(ctx: Context) {
@@ -210,7 +227,7 @@ object LiveRewind {
     // El reproductor en pausa deja de bajar al llenar su memoria y los trozos salen del servidor antes de verlos: sin
     // esto, al seguir se saltaba al vivo. Un solo hilo de prioridad baja, de a un trozo, solo los que no están en el
     // disco; el reproductor después los lee de ahí (no se bajan dos veces).
-    private val fetchQ = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "liverewind-pausa").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val fetchQ = java.util.concurrent.Executors.newSingleThreadExecutor(dev.tvchile.app.Bg.factory("liverewind-pausa", android.os.Process.THREAD_PRIORITY_LOWEST))
     private val queued = java.util.Collections.synchronizedSet(HashSet<String>())
     private fun keepFetching(c: SimpleCache, f: DataSource.Factory, segs: List<Seg>) {
         if (!holding) return
@@ -274,17 +291,39 @@ object LiveRewind {
     // (el canal, el estacionado y la reserva) podía dejar esperando al canal que parte. Mientras el canal todavía no se
     // ve ([direct]), sus listas y trozos van directo, como en el celular; ya visto, se guardan como siempre (se puede
     // retroceder desde ese momento: unos segundos menos que antes)
+    // 16-12: el guardado se busca cuando el reproductor crea cada fuente (en sus hilos, no en el de la pantalla) y, si aún se
+    // está abriendo, sin él: las listas eligen en cada pedido (ListLater), los trozos al crearse (como antes)
     fun hlsFactory(ctx: Context, up: DataSource.Factory, direct: () -> Boolean = { false }): HlsMediaSource.Factory? {
-        val c = cache(ctx) ?: return null
+        if (off) return null
+        cacheIfReady(ctx)
         return HlsMediaSource.Factory { type ->
+            val c = cache
             when (type) {
-                C.DATA_TYPE_MANIFEST -> ListSource(up, c, direct)
+                C.DATA_TYPE_MANIFEST -> if (c != null) ListSource(up, c, direct) else ListLater(up, direct)
                 C.DATA_TYPE_MEDIA, C.DATA_TYPE_MEDIA_INITIALIZATION, C.DATA_TYPE_DRM ->
-                    if (direct()) up.createDataSource()
+                    if (direct() || c == null) up.createDataSource()
                     else CacheDataSource(c, up.createDataSource(), CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 else -> up.createDataSource()
             }
         }
+    }
+
+    /** La lista de un canal armado antes de que el guardado estuviera abierto: en cada pedido, con el guardado si ya está. */
+    private class ListLater(private val f: DataSource.Factory, private val direct: () -> Boolean) : DataSource {
+        private val up: DataSource = f.createDataSource()
+        private var list: ListSource? = null
+        private var cur: DataSource = up
+        private val listeners = ArrayList<TransferListener>()
+        override fun addTransferListener(l: TransferListener) { listeners.add(l); up.addTransferListener(l); list?.addTransferListener(l) }
+        override fun open(spec: DataSpec): Long {
+            val c = cache
+            cur = if (c == null || off) up else list ?: ListSource(f, c, direct).also { s -> listeners.forEach { s.addTransferListener(it) }; list = s }
+            return cur.open(spec)
+        }
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int = cur.read(buffer, offset, length)
+        override fun getUri(): Uri? = cur.uri
+        override fun getResponseHeaders(): Map<String, List<String>> = cur.responseHeaders
+        override fun close() = cur.close()
     }
 
     /** Fábrica del reproductor de En vivo: los HLS van por [hlsFactory]; lo demás (DASH, MP4…) como siempre. */

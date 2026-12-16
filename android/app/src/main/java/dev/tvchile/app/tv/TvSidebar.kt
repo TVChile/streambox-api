@@ -46,6 +46,7 @@ object TvSidebar {
     private const val BLACK_PAST = 14
     private const val FADE = 60
     private val expandedW = java.util.WeakHashMap<LinearLayout, Int>()
+    private val widthMemo = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private const val ACTIVE = 0xFF3AA9F2.toInt() // celeste de la referencia del usuario (04-12; antes el azul #1E88E5)
     private const val IDLE = 0xFFE0E3E8.toInt()
 
@@ -94,8 +95,13 @@ object TvSidebar {
             Item(R.drawable.ic_tv_settings, "Configuración", Section.SETTINGS) { if (section == Section.SETTINGS) onHome?.invoke() else goSection(a, Intent(a, SettingsActivity::class.java), bar.hasFocus()) },
         ).filter { it.sec != Section.GAMES || gamesOn(a) } // 08-12 (pedido del usuario): Juegos solo con el modo prueba
         // Ancho abierto según el nombre más largo, con la misma letra que los nombres (respeta «Tamaño de letra»)
-        val measure = TextView(a).apply { textSize = 20f; setTypeface(typeface, Typeface.BOLD) }.paint
-        val longest = items.maxOf { measure.measureText(it.label) }.toInt()
+        // 16-12: medido UNA vez por tamaño de letra y pantalla (antes en cada pantalla que se abría: en la TV box de Entel
+        // esa medición salió en el reporte de trabas, 0,8 s al abrir En vivo)
+        val mKey = items.joinToString("|") { it.label } + "@" + a.resources.displayMetrics.density + "x" + a.resources.configuration.fontScale
+        val longest = widthMemo[mKey] ?: run {
+            val measure = TextView(a).apply { textSize = 20f; setTypeface(typeface, Typeface.BOLD) }.paint
+            items.maxOf { measure.measureText(it.label) }.toInt().also { widthMemo[mKey] = it }
+        }
         val pillEnd = a.dp(CONTENT_START) + longest + a.dp(PILL_AIR)
         val openW = pillEnd + a.dp(BLACK_PAST) + a.dp(FADE)
         expandedW[bar] = openW
@@ -122,7 +128,7 @@ object TvSidebar {
             }
             val pill = a.getDrawable(R.drawable.nv_btn_primary)!!.mutate()
             val pillBg = View(a).apply {
-                background = pill; visibility = View.GONE; alpha = 0f; pivotX = 0f
+                background = pill; visibility = View.INVISIBLE; alpha = 0f; pivotX = 0f
                 layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
                     marginStart = a.dp(PILL_START); marginEnd = openW - pillEnd; topMargin = a.dp(5); bottomMargin = a.dp(5) // misma anchura para todas; margen izq/der
                 }
@@ -139,12 +145,15 @@ object TvSidebar {
             // aparece y se va de una, sin fundido ni crecimiento
             val paint = { has: Boolean ->
                 pillBg.animate().cancel(); pillBg.alpha = 1f; pillBg.scaleX = 1f
+                // 16-12 (el usuario: «al navegar por la navbar se pega»): la píldora se muestra/oculta con INVISIBLE (antes
+                // GONE): pasar de GONE a visible obligaba a medir y ubicar la pantalla entera en cada flecha; así solo se
+                // redibuja esa fila (se ve igual: tiene tamaño fijo)
                 if (has) {
                     if (item.profile == null) ic.setColorFilter(0xFF000000.toInt()); lbl.setTextColor(0xFF000000.toInt())
                     pillBg.visibility = View.VISIBLE
                 } else {
                     if (item.profile == null) ic.setColorFilter(if (active) ACTIVE else IDLE); lbl.setTextColor(if (active) ACTIVE else 0xFFDADDE2.toInt())
-                    pillBg.visibility = View.GONE
+                    pillBg.visibility = View.INVISIBLE
                 }
             }
             paintOf[row] = paint
@@ -279,7 +288,11 @@ object TvSidebar {
         sb.visW = from
         android.animation.ValueAnimator.ofInt(from, to).apply {
             // Cierre suave (340 ms, frena al final; antes 190 ms acelerando se sentía un golpe)
-            duration = if (open) 240L else 340L
+            // 16-12 (el usuario: «al abrir y cerrar la navbar se pega»): en un equipo que dibuja lento (FrameWatch.slowUi:
+            // cuadros medidos de más de 25 ms) la misma curva pero más corta: con cuadros lentos una animación larga se ve
+            // a saltos; corta, se siente inmediata
+            val slow = slowUi(a)
+            duration = if (open) (if (slow) 160L else 240L) else (if (slow) 200L else 340L)
             interpolator = if (open) android.view.animation.DecelerateInterpolator(1.5f) else SMOOTH
             addUpdateListener { va -> sb.visW = va.animatedValue as Int }
             addListener(object : android.animation.AnimatorListenerAdapter() {
@@ -296,13 +309,16 @@ object TvSidebar {
         }
         for (i in 0 until bar.childCount) (bar.getChildAt(i).tag as? TextView)?.let { lbl ->
             lbl.animate().cancel()
-            if (open) { lbl.translationX = a.dp(-12).toFloat(); lbl.animate().alpha(1f).translationX(0f).setStartDelay(50).setDuration(240).setInterpolator(android.view.animation.DecelerateInterpolator(1.5f)).start() }
-            else lbl.animate().alpha(0f).translationX(a.dp(-10).toFloat()).setStartDelay(0).setDuration(160).setInterpolator(SMOOTH)
+            val slow = slowUi(a)
+            if (open) { lbl.translationX = a.dp(-12).toFloat(); lbl.animate().alpha(1f).translationX(0f).setStartDelay(if (slow) 0 else 50).setDuration(if (slow) 160 else 240).setInterpolator(android.view.animation.DecelerateInterpolator(1.5f)).start() }
+            else lbl.animate().alpha(0f).translationX(a.dp(-10).toFloat()).setStartDelay(0).setDuration(if (slow) 110 else 160).setInterpolator(SMOOTH)
                 .withEndAction { lbl.visibility = View.GONE }.start()
         }
     }
 
     private val SMOOTH = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f) // curva «rápido al salir, suave al llegar»
+    @Volatile private var slowMemo: Boolean? = null
+    private fun slowUi(a: Activity): Boolean = slowMemo ?: dev.tvchile.app.FrameWatch.slowUi(a).also { slowMemo = it }
     // 10-12 (el usuario: «testing a full… dispositivos con poca memoria»; la TV box SDMC llegaba al 93 % de memoria y
     // se cerraba): esto era un WeakHashMap<View, (Boolean) -> Unit> y cada función guardaba su propia fila (la clave):
     // la entrada nunca se borraba y TODA pantalla con menú lateral (Catálogo, Búsqueda, En vivo, Configuración, Juegos)
@@ -366,7 +382,7 @@ object TvSidebar {
         for (i in 0 until b.childCount) {
             val row = b.getChildAt(i) as? ViewGroup ?: continue
             (row.tag as? TextView)?.let { it.animate().cancel(); it.alpha = 0f; it.visibility = View.GONE }
-            row.getChildAt(0)?.let { if (it.background != null && it !is ViewGroup) { it.animate().cancel(); it.alpha = 0f; it.visibility = View.GONE } }
+            row.getChildAt(0)?.let { if (it.background != null && it !is ViewGroup) { it.animate().cancel(); it.alpha = 0f; it.visibility = View.INVISIBLE } }
         }
     }
 

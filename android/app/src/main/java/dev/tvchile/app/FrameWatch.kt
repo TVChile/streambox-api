@@ -27,7 +27,24 @@ object FrameWatch {
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
 
+    // 16-12: cuándo fue la última tecla (FocusWall y En vivo la avisan): los cuadros que se dibujan sin ninguna tecla en
+    // 1,5 s son «quietos» (animaciones que siguen solas: barritas, fundidos…); cuántos hay por segundo dice si algo
+    // redibuja la pantalla sin parar mientras no se toca nada
+    @Volatile private var lastKeyAt = 0L
+    fun key() { lastKeyAt = android.os.SystemClock.uptimeMillis() }
+
+    /** 16-12: el hilo que recibe los avisos de cada cuadro, creado en el arranque de fondo (Boot) y no en la pantalla. */
+    fun prepare() {
+        if (Build.VERSION.SDK_INT < 24 || handler != null) return
+        synchronized(this) {
+            if (handler == null) handler = HandlerThread("cuadros", android.os.Process.THREAD_PRIORITY_BACKGROUND).also { it.start(); thread = it }.let { Handler(it.looper) }
+        }
+    }
+
     private class Stats(val name: String) {
+        val since = android.os.SystemClock.uptimeMillis()
+        var quiet = 0 // cuadros sin tecla en 1,5 s
+        var gpuSum = 0L; var gpuN = 0; var delaySum = 0L // tarjeta gráfica (Android 12+) y espera antes del cuadro (ns/1000)
         var frames = 0; var slow = 0; var verySlow = 0
         val totals = IntArray(64) // histograma de cuadros por ms (0–63+)
         val slowSum = LongArray(7) // en ms·1000: teclas, animación, acomodar, dibujar, imágenes, comandos, tarjeta gráfica
@@ -46,8 +63,7 @@ object FrameWatch {
     fun resumed(a: Activity) {
         if (Build.VERSION.SDK_INT < 24 || !tracked(a)) return
         runCatching {
-            val h = handler ?: HandlerThread("cuadros", android.os.Process.THREAD_PRIORITY_BACKGROUND).also { it.start(); thread = it }
-                .let { Handler(it.looper) }.also { handler = it }
+            val h = handler ?: run { prepare(); handler } ?: return
             synchronized(byWindow) { byWindow[a.window] = Stats(a.javaClass.simpleName) }
             a.window.addOnFrameMetricsAvailableListener(listener, h)
         }
@@ -71,6 +87,9 @@ object FrameWatch {
             m.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION))
         s.frames++
         s.totals[(total / 1_000_000L).toInt().coerceIn(0, 63)]++
+        if (android.os.SystemClock.uptimeMillis() - lastKeyAt > 1500) s.quiet++
+        s.delaySum += m.getMetric(FrameMetrics.UNKNOWN_DELAY_DURATION) / 1000
+        if (Build.VERSION.SDK_INT >= 31) { val g = m.getMetric(FrameMetrics.GPU_DURATION); if (g > 0) { s.gpuSum += g / 1000; s.gpuN++ } }
         val key = parts[0] > 0
         if (key) s.keyFrames++
         if (total > SLOW_NS) {
@@ -82,6 +101,13 @@ object FrameWatch {
         }
     }
 
+    /** 16-12: ¿este equipo dibuja lento? (lo medido la última vez: mediana de los cuadros ≥ 25 ms; si nunca se midió, los
+     *  equipos de poca memoria). Para bajar el ritmo de lo que se mueve solo (barritas de la guía). */
+    fun slowUi(c: android.content.Context): Boolean {
+        val p = c.getSharedPreferences("player", android.content.Context.MODE_PRIVATE)
+        return if (p.contains("uiSlow")) p.getBoolean("uiSlow", false) else dev.tvchile.app.tv.LiveLight.weakDevice(c)
+    }
+
     private fun pct(s: Stats, p: Double): Int {
         val goal = (s.frames * p).toInt().coerceAtLeast(1); var acc = 0
         for (i in s.totals.indices) { acc += s.totals[i]; if (acc >= goal) return i }
@@ -90,6 +116,13 @@ object FrameWatch {
 
     private fun report(ctx: android.content.Context, s: Stats) {
         if (s.frames < MIN_FRAMES) return
+        // Lo medido decide si el equipo es «lento» para la próxima vez (con margen: entre 12 y 25 ms no cambia)
+        if (s.name == "LiveActivity" || s.name == "TvActivity") runCatching {
+            val p50 = pct(s, 0.5)
+            val p = ctx.getSharedPreferences("player", android.content.Context.MODE_PRIVATE)
+            val slow = if (p50 >= 25) true else if (p50 <= 12) false else null
+            if (slow != null && (!p.contains("uiSlow") || p.getBoolean("uiSlow", false) != slow)) p.edit().putBoolean("uiSlow", slow).apply()
+        }
         val now = System.currentTimeMillis()
         if (now - (lastSent[s.name] ?: 0L) < GAP_MS) return
         lastSent[s.name] = now
@@ -104,6 +137,10 @@ object FrameWatch {
             .put("conTecla", s.keyFrames).put("conTeclaLentos", s.keySlow)
             .put("p50", pct(s, 0.5)).put("p90", pct(s, 0.9)).put("p99", pct(s, 0.99))
             .put("enLentos", en).put("peores", peores)
-            .put("px", "${dm.widthPixels}x${dm.heightPixels}"))
+            .put("px", "${dm.widthPixels}x${dm.heightPixels}")
+            // 16-12: cuadros por segundo sin tocar nada (algo que redibuja solo), tarjeta gráfica y espera antes de cada cuadro
+            .put("quietos", s.quiet).put("quietosPorSeg", "%.1f".format(java.util.Locale.US, s.quiet * 1000.0 / (android.os.SystemClock.uptimeMillis() - s.since).coerceAtLeast(1)))
+            .put("demoraMedia", s.delaySum / s.frames.coerceAtLeast(1) / 1000)
+            .also { if (s.gpuN > 0) it.put("graficaMedia", s.gpuSum / s.gpuN / 1000).put("graficaN", s.gpuN) })
     }
 }

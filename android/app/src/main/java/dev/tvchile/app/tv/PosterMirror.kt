@@ -22,7 +22,9 @@ object PosterMirror {
         app = ctx.applicationContext
         if (ids != null || loading) return
         loading = true
-        Thread({ runCatching { load(ctx.applicationContext) }; loading = false }, "poster-mirror").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
+        // 16-12: desde el arranque de fondo (Boot) se lee aquí mismo; desde la pantalla, en un hilo de fondo (Bg)
+        val job = { runCatching { load(ctx.applicationContext) }; loading = false }
+        if (dev.tvchile.app.Bg.onMain()) dev.tvchile.app.Bg.thread("poster-mirror", android.os.Process.THREAD_PRIORITY_LOWEST) { job() } else job()
     }
 
     private fun load(ctx: Context) {
@@ -45,7 +47,7 @@ object PosterMirror {
         val prefs = c.getSharedPreferences("tv", Context.MODE_PRIVATE)
         if (System.currentTimeMillis() - prefs.getLong("pmAt", 0) < EVERY_MS) return
         prefs.edit().putLong("pmAt", System.currentTimeMillis()).apply()
-        Thread({
+        dev.tvchile.app.BgThread({
             runCatching {
                 val etag = if (file(c).exists()) prefs.getString("pmEtag", null) else null
                 val r = Api.getRawCond("${Api.webUrl().trimEnd('/')}/home/p/list.json", etag)

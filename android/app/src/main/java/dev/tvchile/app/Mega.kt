@@ -263,7 +263,7 @@ object Mega {
     // --------- Camino rápido: como el reproductor de mega.cl, pero sin abrir video ---------
     private fun resolveHttp(id: String): String? {
         // Conexión con mdstrm.com abriéndose mientras se pide el token (hilo aparte, no se espera)
-        Thread { preconnect(id) }.start()
+        BgThread { preconnect(id) }.start()
         // 1.º con la serverKey guardada (sin bajar la página); si no hay o la API la rechaza, una fresca de la página
         var token = savedKey(id)?.let { tokenFor(id, it) }
         if (token == null) {

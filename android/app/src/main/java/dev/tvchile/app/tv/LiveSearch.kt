@@ -63,7 +63,7 @@ object LiveSearch {
     /** Abre de antemano las conexiones con la API y las fuentes (DNS + conexión segura): la 1.ª búsqueda no las espera. */
     fun preconnect(ctx: Context) {
         val app = ctx.applicationContext
-        Thread {
+        dev.tvchile.app.BgThread {
             runCatching { get("${gnulaBase(app)}/wp-json/gnrd/v1/search?q=", 4000) }
             if (!offline) runCatching { NetMirror.init(app); NetMirror.searchLatino("", 0) }
             runCatching { get(Api.base().trimEnd('/') + "/v1/search?q=&key=" + enc(Api.key()), 4000) }

@@ -2,12 +2,16 @@
 <!-- Una tarjeta del banner de destacados del Catálogo de la TV (12-12, TvBanner.kt): el fondo del título, los degradados,
      los datos y «Reproducir». Las tarjetas van en una tira que se desliza; la de al lado se asoma apagada (dim). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="600dp" android:layout_height="300dp" android:background="#15181C">
+    android:layout_width="600dp" android:layout_height="300dp">
 
-    <ImageView android:id="@+id/bnBack" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:scaleType="centerCrop" android:contentDescription="@null"/>
-    <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pm_banner_scrim_left"/>
-    <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pm_banner_scrim_bottom"/>
+    <!-- 16-12: el fondo, la imagen y los dos degradados juntos (bnArt): mientras la tira se desliza van en UNA capa de la
+         tarjeta gráfica por tarjeta (TvBanner.artLayers), así cada cuadro pega una imagen en vez de pintar cuatro a pantalla -->
+    <FrameLayout android:id="@+id/bnArt" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#15181C">
+        <ImageView android:id="@+id/bnBack" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleType="centerCrop" android:contentDescription="@null"/>
+        <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pm_banner_scrim_left"/>
+        <View android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pm_banner_scrim_bottom"/>
+    </FrameLayout>
 
     <LinearLayout android:id="@+id/bnInfo" android:layout_width="wrap_content" android:layout_height="wrap_content"
         android:layout_gravity="bottom|start" android:orientation="vertical" android:layout_marginStart="36dp" android:layout_marginBottom="28dp">

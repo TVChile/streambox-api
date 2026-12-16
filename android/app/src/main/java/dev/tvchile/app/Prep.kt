@@ -268,12 +268,12 @@ object Prep {
         NetMirror.init(app)
         running.add(item)
         val g = gen.incrementAndGet()
-        Thread({
+        BgThread({
             var got = false
             try {
                 // Espera turno (máx. 2 a la vez); si mientras tanto se abrió otra ficha, ni empieza
                 while (!stale(g) && !got) got = slots.tryAcquire(200, java.util.concurrent.TimeUnit.MILLISECONDS)
-                if (stale(g)) { started.remove(item); return@Thread }
+                if (stale(g)) { started.remove(item); return@BgThread }
                 val warm = if (good) lastGood(app, item) else null
                 if (warm != null) {
                     ready[item] = warm

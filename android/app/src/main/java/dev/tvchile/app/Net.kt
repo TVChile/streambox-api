@@ -193,7 +193,7 @@ object Net {
     fun warmImageHosts() {
         if (imagesWarm) return
         imagesWarm = true
-        Thread({
+        BgThread({
             for (h in IMAGE_HOSTS) runCatching {
                 client.newCall(okhttp3.Request.Builder().url("https://$h/").head().build()).execute().close()
             }
@@ -207,7 +207,7 @@ object Net {
         runCatching { Videoapi.init(ctx) } // credenciales de Vimeos guardadas (antes de que se pida cualquier video)
         prefs?.getString("blockIps", null)?.split(',')?.filter { it.isNotBlank() }?.let { blockIps.addAll(it) }
         // Se aprende de fondo cuál es el servidor de bloqueo (1 consulta DNS normal y 1 cifrada, una vez por apertura)
-        if (android.os.Build.FINGERPRINT != "robolectric") Thread({ runCatching { learnBlockIps() } }, "net-bloqueo").apply { isDaemon = true }.start()
+        if (android.os.Build.FINGERPRINT != "robolectric") BgThread({ runCatching { learnBlockIps() } }, "net-bloqueo").apply { isDaemon = true }.start()
         prefs?.getString("blocked", null)?.split(',')?.forEach { e ->
             val (h, t) = e.split('|').let { it.getOrNull(0) to it.getOrNull(1)?.toLongOrNull() }
             if (h != null && t != null && System.currentTimeMillis() - t < BLOCK_MS) blocked[h] = t

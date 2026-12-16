@@ -18,6 +18,7 @@ import org.json.JSONObject
 // Sirve para encontrar el próximo cuello de botella con datos. 0 peticiones nuevas (va en el paquete de siempre)
 object StartupReport {
     @Volatile var appStart = 0L
+    @Volatile var bootMs = -1L // 16-12: lo que tardó el hilo de arranque (Boot) en dejar listo lo de la primera pantalla
     @Volatile var appDone = 0L
     @Volatile private var done = false
     // 04-12: pasos del arranque (ms desde que Android lanzó el proceso), para saber dónde se va el tiempo entre App.onCreate
@@ -63,6 +64,7 @@ object StartupReport {
                 if (sent) return
                 sent = true
                 val now = SystemClock.elapsedRealtime()
+                Boot.uiShown() // 16-12: lo que puede esperar del arranque empieza unos segundos después
                 root.post { runCatching { root.viewTreeObserver.removeOnDrawListener(this) } }
                 val ev = JSONObject().put("pantalla", pantalla).put("frio", frio).put("primerCuadro", now - launch).put("ms", now - launch)
                 marksDone = true
@@ -73,6 +75,7 @@ object StartupReport {
                     if (appDone > 0 && appStart > 0) ev.put("app", appDone - appStart)
                     if (importance > 0) ev.put("importancia", importance)
                     if (Codecs.openMs >= 0) ev.put("decoListoMs", Codecs.openMs)
+                    if (bootMs >= 0) ev.put("arranqueFondoMs", bootMs)
                     synchronized(appSteps) { if (appSteps.isNotEmpty()) ev.put("appPasos", JSONObject().apply { appSteps.forEach { (k, v) -> put(k, v) } }) }
                     if (lz != null && appDone > 0) {
                         val before = lz - (appDone - launch)
@@ -85,7 +88,7 @@ object StartupReport {
                 // (`perfil` = código de la librería de perfiles: 1 compilada, 2 en espera, 3 compilada con otro perfil…).
                 // De fondo: lee un archivo del sistema
                 val ctx = a.applicationContext
-                Thread({
+                BgThread({
                     runCatching {
                         val st = androidx.profileinstaller.ProfileVerifier.getCompilationStatusAsync().get(3, java.util.concurrent.TimeUnit.SECONDS)
                         ev.put("compilada", st.isCompiledWithProfile).put("perfil", st.profileInstallResultCode)

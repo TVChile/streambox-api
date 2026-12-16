@@ -35,7 +35,7 @@ object GnulaNet {
     fun warm() {
         if (warmed || android.os.Build.FINGERPRINT == "robolectric") return
         warmed = true
-        Thread({ runCatching { Thread.sleep(2500); pick()?.let { m -> if (m != "okhttp") app?.let { build(it, m) } } } }, "gnula-red").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
+        BgThread({ runCatching { Thread.sleep(2500); pick()?.let { m -> if (m != "okhttp") app?.let { build(it, m) } } } }, "gnula-red").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
     }
 
     fun applies(url: String): Boolean = runCatching { URL(url).host.lowercase().let { it == "gnulahd.nu" || it.endsWith(".gnulahd.nu") } }.getOrDefault(false)

@@ -16,10 +16,10 @@ import java.util.concurrent.TimeUnit
 // la usa al instante sin esperar la ficha.
 object BackPick {
     private const val PREFS = "backpick"
-    private val pool = Executors.newFixedThreadPool(3) { r -> Thread(r, "fondo-elegir").apply { priority = Thread.MIN_PRIORITY; isDaemon = true } }
+    private val pool = Executors.newFixedThreadPool(3, dev.tvchile.app.Bg.factory("fondo-elegir", android.os.Process.THREAD_PRIORITY_LOWEST))
     // 14-12 (el usuario: «a veces el fondo demora mucho y tengo que salir y volver a entrar»): el aviso a la API va en
     // su propio hilo; antes ocupaba un hilo de elegir hasta 16 s y la ficha que se abría quedaba esperando en la fila
-    private val share = Executors.newSingleThreadExecutor { r -> Thread(r, "fondo-avisar").apply { priority = Thread.MIN_PRIORITY; isDaemon = true } }
+    private val share = Executors.newSingleThreadExecutor(dev.tvchile.app.Bg.factory("fondo-avisar", android.os.Process.THREAD_PRIORITY_LOWEST))
     private val waiting = HashMap<String, MutableList<(String) -> Unit>>() // títulos eligiéndose y quién espera
 
     /** 21-11: títulos cambiados en /mifuente: se olvida el fondo elegido en el equipo (vale el de la ficha nueva). */

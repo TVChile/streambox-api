@@ -59,7 +59,9 @@ class TvBanner(
     private val list: RecyclerView = act.findViewById(R.id.tvBannerList)
     private val ring: View = act.findViewById(R.id.tvBannerRing)
     private val dots: LinearLayout = act.findViewById(R.id.tvDots)
-    private val hero: View = act.findViewById(R.id.tvHero)
+    // 16-12: la capa compuesta va en el marco del banner (su tamaño) y no en la portada entera (toda la pantalla, casi toda
+    // transparente): en cada cuadro la tarjeta gráfica pegaba una imagen de pantalla completa; ahora solo la del banner
+    private val hero: View = act.findViewById(R.id.tvBanner)
     private val ui = Handler(Looper.getMainLooper())
 
     private var items: List<Card> = emptyList()
@@ -79,7 +81,27 @@ class TvBanner(
     private var leftPending = false
     private val leftRun = Runnable { leftPending = false; move(-1, STEP_MS) }
     private val radius = act.dp(RADIUS).toFloat()
-    private val relayer = Runnable { if (list.scrollState == RecyclerView.SCROLL_STATE_IDLE && !gone()) TvSidebar.composeLayer(hero) }
+    private val relayer = Runnable {
+        if (list.scrollState == RecyclerView.SCROLL_STATE_IDLE && !gone()) { artLayers(false); TvSidebar.composeLayer(hero) }
+    }
+
+    /**
+     * 16-12 (el usuario: «que no se pegue… al navegar por el carousel»; los reportes de fluidez de la TV box: los cuadros
+     * lentos se van en la tarjeta gráfica): mientras la tira se desliza, el fondo, la imagen y los dos degradados de cada
+     * tarjeta van en una capa propia (se pintan UNA vez); en cada cuadro la tarjeta gráfica solo pega esa imagen achicada
+     * y apagada, en vez de volver a pintar cuatro capas del tamaño de la tarjeta. Quieta, las capas se sueltan (vuelve la
+     * capa de toda la portada). Se ve igual.
+     */
+    private var artOn = false
+    private fun artLayers(on: Boolean) {
+        if (artOn == on) return
+        artOn = on
+        for (i in 0 until list.childCount) (list.getChildViewHolder(list.getChildAt(i)) as? VH)?.let { artLayer(it) }
+    }
+    private fun artLayer(h: VH) {
+        val t = if (artOn) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE
+        if (h.art.layerType != t) h.art.setLayerType(t, null)
+    }
 
     /** El banner está a la vista (la portada no se fue al bajar) y la pantalla al frente: solo así avanza solo. */
     var active = true
@@ -95,6 +117,7 @@ class TvBanner(
 
     inner class VH(v: View) : RecyclerView.ViewHolder(v) {
         val back: ImageView = v.findViewById(R.id.bnBack)
+        val art: View = v.findViewById(R.id.bnArt)
         val info: View = v.findViewById(R.id.bnInfo)
         val chip: TextView = v.findViewById(R.id.bnChip)
         val logo: ImageView = v.findViewById(R.id.bnLogo)
@@ -144,6 +167,7 @@ class TvBanner(
             sizeOf(h)
             bind(h, items[Math.floorMod(position, items.size)])
         }
+        override fun onViewAttachedToWindow(h: VH) { artLayer(h) }
         override fun onViewRecycled(h: VH) {
             // La imagen queda en la memoria de Glide (vuelve al instante); la tarjeta reciclada no la sujeta
             ui.removeCallbacks(h.late)
@@ -170,7 +194,11 @@ class TvBanner(
                     // tecla mantenida o pasos seguidos se rehacía la capa entera entre un paso y otro (un tirón cada vez)
                     ui.removeCallbacks(relayer); ui.postDelayed(relayer, 600)
                     settled()
-                } else { ui.removeCallbacks(relayer); if (hero.layerType != View.LAYER_TYPE_NONE) hero.setLayerType(View.LAYER_TYPE_NONE, null) } // deslizando: sin rehacer la capa en cada cuadro
+                } else { // deslizando: sin rehacer la capa de la portada en cada cuadro; cada tarjeta en su capa
+                    ui.removeCallbacks(relayer)
+                    if (hero.layerType != View.LAYER_TYPE_NONE) hero.setLayerType(View.LAYER_TYPE_NONE, null)
+                    artLayers(true)
+                }
             }
         })
         // Con el dedo: un tirón va a la siguiente (o la anterior), nunca salta varias

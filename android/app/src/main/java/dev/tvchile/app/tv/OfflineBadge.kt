@@ -129,15 +129,31 @@ object OfflineBadge {
         return SystemClock.elapsedRealtime() - lastResponseAt > NET_GRACE_MS
     }
 
+    // 16-12 (reporte de trabas de la TV box de Entel: 0,4 s del hilo de la pantalla preguntando a Android por las redes):
+    // la consulta va en un hilo de fondo y la pantalla solo recibe el resultado. Android avisa cambios de la red muy seguido
+    // (la señal del wifi): si ya hay una consulta en camino, no se pide otra
+    private val bg by lazy { LowPriority.idle1(LowPriority.factory("sin-internet")) }
+    private val asking = java.util.concurrent.atomic.AtomicBoolean(false)
     private fun evaluate() {
         ui.removeCallbacks(tick)
         if (started == 0) return
-        val off = offlineNow()
+        if (android.os.Build.FINGERPRINT == "robolectric" || NetWatch.testOnline != null) { apply(offlineNow()); return }
+        if (!asking.compareAndSet(false, true)) return
+        bg.execute {
+            val off = runCatching { offlineNow() }.getOrDefault(false)
+            asking.set(false)
+            ui.post { apply(off) }
+        }
+    }
+
+    private fun apply(off: Boolean) {
+        if (started == 0) return
         val now = SystemClock.elapsedRealtime()
         if (!off) { pendingSince = 0L; setShown(false); return }
         if (shown) {
             // Mientras se ve: que Android vuelva a comprobar el wifi sin salida (no espera su propio plazo, que puede ser largo)
-            runCatching { cm?.let { m -> m.activeNetwork?.let { m.reportNetworkConnectivity(it, true) } } }
+            if (android.os.Build.FINGERPRINT == "robolectric") runCatching { cm?.let { m -> m.activeNetwork?.let { m.reportNetworkConnectivity(it, true) } } }
+            else bg.execute { runCatching { cm?.let { m -> m.activeNetwork?.let { m.reportNetworkConnectivity(it, true) } } } }
             ui.postDelayed(tick, RECHECK_MS)
             return
         }

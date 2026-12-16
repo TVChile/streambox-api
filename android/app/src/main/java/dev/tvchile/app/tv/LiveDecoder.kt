@@ -57,14 +57,16 @@ object LiveDecoder {
 // Hilos de prioridad baja para el trabajo de fondo del En vivo (imágenes de la guía, logos, pantallas de carga): en una
 // TV lenta, recién encendida, competían con el video y el sonido por el procesador. El video y el sonido van primero.
 object LowPriority {
-    fun factory(name: String, prio: Int = Process.THREAD_PRIORITY_BACKGROUND + Process.THREAD_PRIORITY_MORE_FAVORABLE) =
-        ThreadFactory { r -> Thread({ try { Process.setThreadPriority(prio) } catch (_: Throwable) {}; r.run() }, name) }
+    // 16-12: el hilo se arranca fuera del hilo de la pantalla (dev.tvchile.app.Bg: crearlo llegó a trabar la pantalla segundos)
+    fun factory(name: String, prio: Int = Process.THREAD_PRIORITY_BACKGROUND + Process.THREAD_PRIORITY_MORE_FAVORABLE): ThreadFactory =
+        dev.tvchile.app.Bg.factory(name, prio)
     /** Un hilo para cálculos de fondo (pantallas de carga de todos los canales) */
     val single: ExecutorService by lazy { idle1(factory("tv-fondo", Process.THREAD_PRIORITY_BACKGROUND)) }
 
-    /** Un hilo que se apaga solo tras 30 s sin trabajo y vuelve a encenderse al instante al llegar algo (1.9.183: no
-     *  quedan hilos dormidos ocupando memoria; mismo orden y misma rapidez que un hilo fijo). */
+    /** Un hilo que se apaga solo tras un rato sin trabajo y vuelve a encenderse al llegar algo (1.9.183: no quedan hilos
+     *  dormidos ocupando memoria; mismo orden y misma rapidez que un hilo fijo). 16-12: 10 min (antes 30 s): cada vuelta a
+     *  encenderse era crear un hilo, y en la TV box de Entel eso trabó la pantalla; un hilo dormido casi no ocupa memoria */
     fun idle1(f: java.util.concurrent.ThreadFactory): ExecutorService =
-        java.util.concurrent.ThreadPoolExecutor(1, 1, 30, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue(), f)
+        java.util.concurrent.ThreadPoolExecutor(1, 1, 600, java.util.concurrent.TimeUnit.SECONDS, java.util.concurrent.LinkedBlockingQueue(), f)
             .apply { allowCoreThreadTimeOut(true) }
 }

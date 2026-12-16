@@ -333,7 +333,7 @@ class SkipIntro(
     private fun ask() {
         asked = true
         val dur = durMs / 1000
-        Thread {
+        BgThread {
             runCatching {
                 val u = "${api.trimEnd('/')}/v1/skip?id=$id&s=$season&e=$episode&dur=$dur&key=${URLEncoder.encode(key, "UTF-8")}"
                 val c = URL(u).openConnection() as HttpURLConnection
@@ -392,7 +392,7 @@ class SkipIntro(
         val waitFor = synchronized(learners) { learners.toList() }
         if (!useful && waitFor.isEmpty() && foundIntro == null && foundCredits == null) return
         val u = "${api.trimEnd('/')}/v1/skip?key=${URLEncoder.encode(key, "UTF-8")}"
-        Thread {
+        BgThread {
             runCatching {
                 for (t in waitFor) t.join(8_000) // la comparación de fondo (menos de 1 s casi siempre)
                 val found = JSONObject()

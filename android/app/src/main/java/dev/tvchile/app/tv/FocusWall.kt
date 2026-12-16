@@ -25,7 +25,7 @@ object FocusWall {
 
     // 1.9.225: ANTES se envolvía el «callback» de la ventana (1.9.224) y la app se cerraba al abrir en los equipos
     // reales (AppCompat no acepta otro envoltorio). Ahora cada pantalla de la TV lo llama desde su dispatchKeyEvent.
-    fun blocks(a: Activity, e: KeyEvent): Boolean = runCatching { blocks(a.window, e) }.getOrDefault(false)
+    fun blocks(a: Activity, e: KeyEvent): Boolean { dev.tvchile.app.FrameWatch.key(); return runCatching { blocks(a.window, e) }.getOrDefault(false) }
 
     private fun blocks(w: Window, e: KeyEvent): Boolean {
         if (e.action != KeyEvent.ACTION_DOWN) return false

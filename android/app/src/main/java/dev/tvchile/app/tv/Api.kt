@@ -120,7 +120,7 @@ object Api {
         // Con la configuración guardada se sigue YA (1.9.113: abrir la app sin esperar a bajar config.js); se
         // refresca por detrás por si cambió (la próxima petición ya usa la nueva)
         if (base.isNotEmpty() && key.isNotEmpty()) {
-            Thread { runCatching { refreshConfig(prefs) } }.start()
+            dev.tvchile.app.BgThread { runCatching { refreshConfig(prefs) } }.start()
             return@withContext
         }
         refreshConfig(prefs)

@@ -55,7 +55,6 @@ class TvActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        dev.tvchile.app.Net.warmImageHosts() // 14-12: conexión lista con los servidores de imágenes
         dev.tvchile.app.StartupReport.launcher(this, savedInstanceState) // 04-12: comienzo de la apertura (en frío o tibia)
         if (dev.tvchile.app.Device.redirectIfNeeded(this)) return
         if (savedInstanceState == null) Family.onAppOpen(this, tv = true) // 14-12: familias y perfiles (de fondo)
@@ -67,10 +66,12 @@ class TvActivity : FragmentActivity() {
             if (live) { startActivity(android.content.Intent(this, LiveActivity::class.java)); TvSidebar.noAnim(this); finish(); return }
         } else if (isTaskRoot) TvSidebar.setLiveBase(false)
         // 11-12: pósters del tamaño del buscador y un poco más grandes (pedido del usuario: «los posters un poco más grandes»)
+        // 14-12: conexión lista con los servidores de imágenes (16-12: recién aquí: si la app abre en En vivo no hace falta todavía)
+        dev.tvchile.app.Net.warmImageHosts()
         TvRowsAdapter.base = SearchActivity.posterTall(this) * 11 / 10
         setContentView(R.layout.activity_tv)
         dev.tvchile.app.StartupReport.first(this, "catalogo-tv") // 22-11: medición del arranque (tras saber que esta pantalla se queda)
-        TvSidebar.composeLayer(findViewById(R.id.tvHero)) // 1.9.273: portada (fondos, degradados y datos) compuesta una vez
+        TvSidebar.composeLayer(findViewById(R.id.tvBanner)) // 1.9.273: portada compuesta una vez (16-12: solo el banner, no la pantalla entera)
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
         // Pase de NetMirror listo de fondo para las películas (1.9.180: antes se sacaba al abrir En vivo)
         dev.tvchile.app.NetMirror.init(this); dev.tvchile.app.NetMirror.warmUp()

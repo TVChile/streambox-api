@@ -102,7 +102,7 @@ object NetMirror {
         val tok = p.getString("usertoken", null)
         val passOk = !tok.isNullOrEmpty() && System.currentTimeMillis() - p.getLong("usertokenAt", 0L) < TOKEN_MAX_AGE_MS - 2 * 3600_000L
         if (p.getString("newTvBase", null) != null && passOk) return
-        Thread { runCatching { val api = resolveApiUrl(); if (!passOk) userToken(api, forceRefresh = true) } }.start()
+        BgThread { runCatching { val api = resolveApiUrl(); if (!passOk) userToken(api, forceRefresh = true) } }.start()
     }
 
     // Pase guardado si no está vencido; si no, se pide uno nuevo con otp.php (código público). Se guarda en el

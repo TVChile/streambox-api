@@ -32,7 +32,7 @@ object MainWatch {
         val app = ctx.applicationContext
         val main = Handler(Looper.getMainLooper())
         val mainThread = Looper.getMainLooper().thread
-        Thread({
+        BgThread({
             try {
                 while (SystemClock.elapsedRealtime() < until) {
                     val answered = java.util.concurrent.atomic.AtomicBoolean(false)

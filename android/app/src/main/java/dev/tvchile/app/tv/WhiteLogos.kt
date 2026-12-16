@@ -167,10 +167,28 @@ object WhiteLogos {
     // mostrando ese canal).
     // Se pone ya achicado al tamaño en que se ve (alto de la vista y su ancho máximo) con AreaScale: si lo achica
     // Android al dibujar, el marco fino de algunos logos se pierde a la derecha y abajo (11-11, Sony Cine).
-    fun show(iv: ImageView, ch: Api.Channel) {
+    // 16-12 (reporte de trabas de la TV box de Entel: 0,4–0,6 s del hilo de la pantalla leyendo y dibujando el SVG del logo
+    // del recuadro de arriba de la guía al moverse por los canales): con [now] = false (la guía), en la pantalla solo se pone
+    // lo que ya está dibujado a esa medida en memoria; leerlo del equipo y dibujarlo va de fondo y se pone al terminar (si
+    // la vista sigue en ese canal). La pantalla de carga sigue al instante ([now] = true)
+    fun show(iv: ImageView, ch: Api.Channel, now: Boolean = true) {
         iv.tag = ch.whiteLogo
         val maxH = iv.layoutParams?.height ?: 0; val maxW = iv.maxWidth
         val app = iv.context.applicationContext
+        if (!now) {
+            val hit = (if (ch.whiteLogoSvg != null) mem.get("${svgName(ch)}@${maxW}x$maxH") else null)
+                ?: (if (maxH > 0) mem.get("${name(ch)}@${maxW}x$maxH") else mem.get(name(ch)))
+            if (hit != null && (ch.whiteLogoSvg == null || mem.get("${svgName(ch)}@${maxW}x$maxH") != null)) { iv.setImageBitmap(hit); return }
+            if (hit != null) iv.setImageBitmap(hit) else iv.setImageDrawable(null)
+            io.execute {
+                val fit = runCatching {
+                    (if (ch.whiteLogoSvg != null) (svgCached(app, ch) ?: fetchSvg(app, ch))?.let { renderSvg(ch, it, maxW, maxH) } else null)
+                        ?: (cached(app, ch) ?: fetch(app, ch))?.let { sized(ch, it, maxW, maxH) }
+                }.getOrNull()
+                if (fit != null) main.post { if (iv.tag == ch.whiteLogo) iv.setImageBitmap(fit) }
+            }
+            return
+        }
         // El vector, si ya está (dibujado a la medida); si no, el PNG mientras se baja
         svgCached(app, ch)?.let { svg -> renderSvg(ch, svg, maxW, maxH)?.let { iv.setImageBitmap(it); return } }
         val b = cached(iv.context, ch)

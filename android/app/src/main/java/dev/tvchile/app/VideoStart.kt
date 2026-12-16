@@ -148,9 +148,9 @@ object VideoStart {
     // 10 s a una conexión que goteaba y recién ahí pidió el trozo él mismo (19 s hasta la imagen)
     private const val KICK_WAIT_MS = 6_000L
     private val kick = ConcurrentHashMap<String, java.util.concurrent.CountDownLatch>()
-    private val kickPool = java.util.concurrent.Executors.newFixedThreadPool(4) { r -> Thread(r, "arranque").apply { isDaemon = true } }
+    private val kickPool = java.util.concurrent.Executors.newFixedThreadPool(4, Bg.factory("arranque-video", android.os.Process.THREAD_PRIORITY_DEFAULT))
     // 1.9.287: las partes de cada trozo (las baja ParallelHttpDataSource, con pedido de respaldo si una se cuelga)
-    private val kickParts = java.util.concurrent.Executors.newFixedThreadPool(6) { r -> Thread(r, "arranque-parte").apply { isDaemon = true } }
+    private val kickParts = java.util.concurrent.Executors.newFixedThreadPool(6, Bg.factory("arranque-parte", android.os.Process.THREAD_PRIORITY_DEFAULT))
 
     // 12-12 (el usuario: «se demora en abrir» con «WWE King and Queen of the Ring», 57 s hasta la imagen): las listas m3u8
     // se pedían SIN comprimir aquí (arranque en paralelo y comienzo guardado: «Accept-Encoding: identity»), aunque el

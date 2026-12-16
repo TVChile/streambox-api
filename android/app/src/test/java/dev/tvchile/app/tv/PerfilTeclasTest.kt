@@ -117,6 +117,17 @@ class PerfilTeclasTest {
         c.pause().stop().destroy()
     }
 
+    @Test fun busqueda() {
+        val c = Robolectric.buildActivity(SearchActivity::class.java).setup(); esperar(3000)
+        val a = c.get()
+        perfil("búsqueda: moverse por el teclado") {
+            repeat(3) { repeat(6) { tecla(a, KeyEvent.KEYCODE_DPAD_RIGHT, it) }; repeat(3) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, it) }; repeat(6) { tecla(a, KeyEvent.KEYCODE_DPAD_LEFT, it) }; repeat(3) { tecla(a, KeyEvent.KEYCODE_DPAD_UP, it) } }
+        }
+        perfil("búsqueda: escribir con OK") { repeat(6) { tecla(a, KeyEvent.KEYCODE_DPAD_CENTER); esperar(120) }; esperar(1500) }
+        perfil("búsqueda: resultados") { repeat(8) { tecla(a, KeyEvent.KEYCODE_DPAD_RIGHT, it) }; repeat(10) { tecla(a, KeyEvent.KEYCODE_DPAD_RIGHT, it) }; repeat(10) { tecla(a, KeyEvent.KEYCODE_DPAD_DOWN, it) } }
+        c.pause().stop().destroy()
+    }
+
     @Test fun ficha() {
         perfil("abrir ficha") {
             repeat(3) {

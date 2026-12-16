@@ -52,7 +52,7 @@ object LivePreheat {
     fun dropHost(url: String?) { targets.keys.removeAll { LiveHosts.sameHost(it, url) } }
 
     private fun start(s: Spec) {
-        Thread({ loop(s) }, "precarga").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
+        dev.tvchile.app.BgThread({ loop(s) }, "precarga").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }.start()
     }
 
     private fun loop(s: Spec) {

@@ -52,14 +52,14 @@ object CrashLog {
         // Lo que quedó de un cierre anterior (sin internet o sin tiempo) se manda de fondo
         val f = File(app.filesDir, FILE)
         File(app.filesDir, "crash.txt").delete() // formato viejo (1.9.229)
-        if (f.exists()) Thread { runCatching { if (send(app, f.readText(), 8000)) f.delete() } }
-            .apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+        // 16-12: de fondo y recién con la app ya a la vista (Boot.afterUi): al abrir no compite con la primera pantalla
+        if (f.exists()) Boot.afterUi { runCatching { if (send(app, f.readText(), 8000)) f.delete() } }
         // 06-12 (el usuario: «estaba viendo Madagascar 2 y crasheó la app»; no llegó ningún reporte): los cierres que no
         // son un error de Kotlin/Java no pasan por el manejador de arriba: un error en una librería NATIVA (video, AV1,
         // torrents), la app CONGELADA (ANR) o Android matándola por MEMORIA. Desde Android 11 el sistema guarda por qué
         // terminó el proceso: al abrir se lee y, si la app estaba a la vista, se manda una vez como «cierre».
         if (Build.VERSION.SDK_INT >= 30 && Build.FINGERPRINT != "robolectric")
-            Thread { runCatching { exitReasons(app) } }.apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
+            Boot.afterUi { runCatching { exitReasons(app) } }
     }
 
     @android.annotation.TargetApi(30)

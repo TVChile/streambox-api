@@ -89,11 +89,11 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     // 1.9.201: los trozos HLS por partes con pedido de respaldo (ParallelHttpDataSource): un trozo que se queda
     // goteando (videoapi.la, 1 de cada 5) ya no frena el adelanto 10–25 s. Sin trozos por adelantado propios
     // (`noPrefetch` no conoce listas): este hilo ya va trozo por trozo
-    private val pool = java.util.concurrent.Executors.newFixedThreadPool(4) { r -> Thread(r, "adelanto-parte").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(4, Bg.factory("adelanto-parte", android.os.Process.THREAD_PRIORITY_LOWEST))
     // 1.9.254: los trozos que se están bajando a la vez (dirección → (escritor, inicio en ms))
     private val inflight = ConcurrentHashMap<String, Pair<CacheWriter, Long>>()
     val inflightCount get() = inflight.size
-    private val segPool = java.util.concurrent.Executors.newFixedThreadPool(if (gentle) 1 else HLS_PARALLEL_MAX) { r -> Thread(r, "adelanto-trozo").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val segPool = java.util.concurrent.Executors.newFixedThreadPool(if (gentle) 1 else HLS_PARALLEL_MAX, Bg.factory("adelanto-trozo", android.os.Process.THREAD_PRIORITY_LOWEST))
     private val noPrefetch = HlsPrefetcher()
     private val chunk = if (gentle) GENTLE_CHUNK else DIRECT_CHUNK_FAST
     @Volatile private var playerLoading = false
@@ -116,7 +116,7 @@ class ReadAhead(private val ctx: Context, private val url: String, private val h
     @Volatile private var writingMs = -1L
     @Volatile private var pauseUntil = 0L
     private val wake = Object()
-    private val thread = Thread({ loop() }, "adelanto").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }
+    private val thread = BgThread({ loop() }, "adelanto").apply { priority = Thread.MIN_PRIORITY; isDaemon = true }
 
     fun start() { thread.start() }
     @Volatile private var firstFrame = false

@@ -89,6 +89,9 @@ class SearchActivity : FragmentActivity() {
             query.textSize = 24f; query.hint = "Buscar"
         }
         results.layoutManager = glm
+        // 16-12: caben las tarjetas de una pantalla de resultados (de fábrica guardaba 5; 24, no más: cada una guarda su póster): al cambiar de resultados
+        // se reusan en vez de armarse otra vez
+        results.recycledViewPool.setMaxRecycledViews(0, 24)
         buildKeyboard()
         query.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) { search(s?.toString().orEmpty()) }
@@ -290,7 +293,8 @@ class SearchActivity : FragmentActivity() {
         prepUi.postDelayed({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, 800) // 22-11: 0,8 s (antes 1,2)
         // 1.9.246: a los 0,5 s su ficha queda lista (datos, fondo elegido y logo): al abrirla sale al instante
         prepUi.postDelayed({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id) }, 500)
-    }, onClick = { open(it) }, tall = tall, gapV = 8, gapH = NF_GAP_H, badges = badges, radius = POSTER_RADIUS)
+    }, onClick = { open(it) }, tall = tall, gapV = 8, gapH = NF_GAP_H, badges = badges, radius = POSTER_RADIUS,
+        lift = 0) // 16-12: sin sombra (sobre el negro no se ve y la tarjeta gráfica la recalculaba en cada cuadro del agrandado)
 
     /** Muestra [cards] (con las categorías arriba si [header]); si el foco estaba en la cuadrícula, queda en el mismo lugar. */
     private fun show(cards: List<Card>, header: Boolean = false) {
@@ -304,7 +308,12 @@ class SearchActivity : FragmentActivity() {
         // piden JUNTAS (1 pedido; solo las que no están en el equipo): al abrir una, sale al instante
         if (!header) Api.prefetchDetails(cards.take(12).map { it.type to it.id })
         val grid = cardsAdapter(cards)
-        results.adapter = if (header) ConcatAdapter(CategoriesAdapter(), grid) else grid
+        // 16-12 (el usuario: «que no se pegue… las búsquedas»): de una lista de resultados a otra se cambia la lista
+        // SIN tirar las tarjetas ya armadas (setAdapter vaciaba el depósito y cada letra volvía a armar todas las
+        // tarjetas desde cero en el hilo de la pantalla). Solo entre dos cuadrículas simples (mismos tipos de tarjeta);
+        // con las categorías arriba, como siempre
+        if (!header && results.adapter is TvCardsAdapter) results.swapAdapter(grid, true)
+        else results.adapter = if (header) ConcatAdapter(CategoriesAdapter(), grid) else grid
         if (focusResults && !header && cards.isNotEmpty()) {
             focusResults = false
             results.scrollToPosition(0)

@@ -109,7 +109,7 @@ object SearchKit {
         val fresh = items.filter { !it.id.startsWith("?") && it.title.isNotBlank() }
         if (fresh.isEmpty()) return
         val app = ctx.applicationContext
-        Thread({
+        dev.tvchile.app.BgThread({
             runCatching {
                 synchronized(this) {
                     seen(app)

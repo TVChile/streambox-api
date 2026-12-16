@@ -49,7 +49,7 @@ object ApiNet {
         val ctx = app ?: return
         if (engine != null || building) return
         building = true
-        Thread({
+        dev.tvchile.app.BgThread({
             runCatching {
                 runCatching { com.google.android.gms.net.CronetProviderInstaller.installProvider(ctx).let { com.google.android.gms.tasks.Tasks.await(it, 10, TimeUnit.SECONDS) } }
                 engine = CronetEngine.Builder(ctx).enableQuic(true).enableHttp2(true).enableBrotli(true)

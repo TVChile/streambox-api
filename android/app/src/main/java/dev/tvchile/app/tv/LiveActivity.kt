@@ -169,10 +169,10 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         heroName = findViewById(R.id.heroName); heroDesc = findViewById(R.id.heroDesc)
         // 08-12 (demo «B» elegida por el usuario): el recuadro de arriba con la letra Inter (en res/font)
         // y los títulos AHORA / A CONTINUACIÓN de la guía con la misma letra que el nombre del programa (08-12)
-        androidx.core.content.res.ResourcesCompat.getFont(this, R.font.inter_bold)?.let {
+        Fonts.interBold(this)?.let { // 16-12: leída una vez por proceso (Fonts), ya lista desde el arranque
             heroName.typeface = it; findViewById<TextView>(R.id.headNow).typeface = it; findViewById<TextView>(R.id.headNext).typeface = it
         }
-        androidx.core.content.res.ResourcesCompat.getFont(this, R.font.inter_regular)?.let { heroDesc.typeface = it; findViewById<TextView>(R.id.heroLabel).typeface = it }
+        Fonts.interRegular(this)?.let { heroDesc.typeface = it; findViewById<TextView>(R.id.heroLabel).typeface = it }
         fixHeroHeight()
         list = findViewById(R.id.list); loading = findViewById(R.id.loading)
         list.setTag(R.id.focusWrap, true) // la guía da la vuelta con wrapList: FocusWall no bloquea su arriba/abajo (04-12)
@@ -978,6 +978,10 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         if (LiveHosts.solo(s.url)) return false // 1.9.401: servidor de una transmisión a la vez (GTD): no se deja abierto
         dropPrev()
         try {
+            // 16-12 (reporte de trabas de la TV box de Entel: 1 s del hilo de la pantalla esperando al cambiar de canal):
+            // la imagen se le quita a este reproductor ANTES de que suelte sus decodificadores. Antes se le quitaba después
+            // (al poner el nuevo en la vista) y la pantalla esperaba a que terminara de soltarlos (en esa TV, lento)
+            if (video.player === m.p) video.player = null
             m.p.playWhenReady = false; m.p.volume = 0f
             m.p.trackSelectionParameters = paramsStandby(m.p) // sin imagen ni sonido: suelta sus decodificadores
             m.gate.limitUs = 2_000_000L; m.gate.limited = true
@@ -1269,8 +1273,12 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     private fun recycle(b: Built) {
         if (isFinishing || isDestroyed || spare != null) { b.p.release(); return }
         try {
+            // 16-12: la imagen se suelta ANTES de parar (parar suelta los decodificadores y quitar la imagen después
+            // obligaba al hilo de la pantalla a esperar que terminaran)
+            if (video.player === b.p) video.player = null
+            b.p.clearVideoSurface()
             b.p.playWhenReady = false
-            b.p.stop(); b.p.clearMediaItems(); b.p.clearVideoSurface()
+            b.p.stop(); b.p.clearMediaItems()
             b.src = null; b.framed = false
             b.p.volume = 0f
             b.p.trackSelectionParameters = paramsStandby(b.p)
@@ -1873,13 +1881,18 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
                 d.alpha = (t * 255).toInt()
                 if (t >= 1f) { findViewById<ImageView>(R.id.guideBlur).setImageDrawable(d); blurFade = null }
             }
-            for (i in 0 until list.childCount) {
+            // 16-12 (el usuario: «que no se pegue al navegar por la guía»): mientras se mueve el foco (hasta 1,2 s después
+            // de la última tecla) las barritas se quedan quietas: cada movimiento suyo obliga a dibujar la pantalla entera
+            // otra vez y en una TV box lenta ese cuadro le quitaba el turno al de la tecla. En equipos lentos (cuadros
+            // medidos de más de 25 ms) se mueven 10 veces por segundo en vez de 30 (FrameWatch.slowUi)
+            if (SystemClock.uptimeMillis() - lastKeyAt > 1200) for (i in 0 until list.childCount) {
                 val eq = list.getChildAt(i).findViewById<EqView>(R.id.eq) ?: continue
                 if (eq.visibility == View.VISIBLE && !eq.idle()) eq.invalidate()
             }
-            ui.postDelayed(this, 33)
+            ui.postDelayed(this, if (eqSlow) 100L else 33L)
         }
     }
+    private val eqSlow by lazy { dev.tvchile.app.FrameWatch.slowUi(this) }
     private fun guideTickOn() { if (!guideTicking) { guideTicking = true; ui.post(guideTick) } }
 
     private fun captureBlur() {
@@ -1914,6 +1927,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     // Las barritas solo miden el sonido mientras se ven (guía abierta). La calidad del video NO se cambia al abrir o
     // cerrar la guía: se notaba el salto de imagen y el sonido se cortaba unos segundos (el usuario lo rechazó, 1.9.26)
     private fun lowRes(on: Boolean) { LiveAudio.active = on }
+    private var rootBg: android.graphics.drawable.Drawable? = null
 
     private fun showGuide(show: Boolean) {
         // Al cerrar la guía: la reserva pasa a ser la del zapping (el canal siguiente; si no era ese, se cambia)
@@ -1923,6 +1937,9 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         lowRes(show)
         guideLight(show)
         guide.visibility = if (show) View.VISIBLE else View.GONE
+        // 16-12: con la guía abierta (negra y a pantalla completa) el negro de la pantalla de abajo no se ve: no se dibuja
+        // (una capa entera menos en cada cuadro mientras se navega; en una TV box lenta cada capa cuenta)
+        (guide.parent as? View)?.let { r -> if (rootBg == null) rootBg = r.background; r.background = if (show) null else rootBg }
         if (show) { startBlur(); guideTickOn() } else stopBlur()
         LiveClock.style(findViewById(R.id.liveClock), inGuide = show) // en la guía, sin fondo ni contorno (08-12)
         sidebar.visibility = if (show) View.VISIBLE else View.GONE
@@ -2443,7 +2460,7 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     }
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-        if (e.action == KeyEvent.ACTION_DOWN) { lastKey = e.keyCode; lastKeyAt = SystemClock.uptimeMillis() }
+        if (e.action == KeyEvent.ACTION_DOWN) { lastKey = e.keyCode; lastKeyAt = SystemClock.uptimeMillis(); dev.tvchile.app.FrameWatch.key() }
         // Tope al final de las filas y del menú: solo con la guía abierta (11-12, el usuario: «en la barra de abajo con Guía
         // de TV y canales recientes puedo mantener la derecha, pero al mantener la izquierda para volver no deja»). Con la
         // guía cerrada todas las flechas las maneja esta pantalla (recientes, zapping, pausar y retroceder): el tope, que
@@ -2823,7 +2840,16 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
     // Mientras se navega rápido, el recuadro de arriba (imagen, nombre y descripción) se actualiza cuando el foco se
     // detiene un momento, no en cada canal que se pasa (1.9.54, rendimiento); un paso suelto lo actualiza al instante
     private var heroPending: Pair<Api.Channel, Int>? = null
-    private val heroRun = Runnable { heroPending?.let { (c, i) -> heroPending = null; paintHero(c, i) } }
+    private val heroRun = Runnable { heroPending?.let { (c, i) -> heroPending = null; paintHero(c, i); warmHeroLogos(i) } }
+    // 16-12: el logo blanco del recuadro de arriba de los canales vecinos (±3) queda dibujado de fondo a su medida: al
+    // moverse por la guía sale en el mismo cuadro (sin leer ni dibujar nada en el hilo de la pantalla)
+    private fun heroWlSize(ch: Api.Channel) = dp(200 * ch.whiteLogoScale / 100) to dp(34 * ch.whiteLogoScale / 100)
+    private fun warmHeroLogos(i: Int) {
+        val list = shown
+        if (list.isEmpty()) return
+        val jobs = (-3..3).mapNotNull { d -> list.getOrNull(i + d)?.takeIf { it.whiteLogo != null } }.map { c -> heroWlSize(c).let { (w, h) -> Triple(c, w, h) } }
+        WhiteLogos.prepareAsync(this, jobs)
+    }
     private fun heroLater(ch: Api.Channel, idx: Int) {
         preloadLater(ch) // reserva: si el foco se queda 0,6 s en este canal, se empieza a cargar en silencio (1.9.114)
         previewLater(ch) // y si se queda 7 s, se ve en el recuadro de arriba (09-11)
@@ -2903,10 +2929,10 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         if (ch.whiteLogo != null) {
             // Tamaño elegido por canal en /tv (100 % = 34 dp de alto, hasta 200 dp de ancho). Blanco y sin recuadro
             // (08-12: el usuario probó el sello blanco de la demo «B» y lo quiso como antes)
-            val h = dp(34 * ch.whiteLogoScale / 100); val w = dp(200 * ch.whiteLogoScale / 100)
+            val (w, h) = heroWlSize(ch)
             if (wl.layoutParams.height != h) wl.layoutParams = wl.layoutParams.apply { height = h }
             wl.maxWidth = w
-            wl.visibility = View.VISIBLE; WhiteLogos.show(wl, ch) // guardado en el equipo (sale al instante), ya sin el borde transparente
+            wl.visibility = View.VISIBLE; WhiteLogos.show(wl, ch, now = false) // 16-12: si no está listo a esta medida, se prepara de fondo
         }
         else { WhiteLogos.clear(wl); wl.visibility = View.GONE }
         // Con guía: en grande el NOMBRE DEL PROGRAMA y debajo el horario (+ la descripción del canal si tiene).
