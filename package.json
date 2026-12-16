@@ -13,7 +13,8 @@
     "epg:build": "node epg/build.js",
     "build:ipk": "node scripts/build-ipk.mjs",
     "build:apk": "node scripts/logos-apk.mjs && cd android && ./gradlew :app:assembleRelease -q -x lintVitalAnalyzeRelease -x lintVitalRelease && cp app/build/outputs/apk/release/app-release.apk ../public/app/apk/app.apk && cd .. && node scripts/apk-version.mjs",
-    "build:wgt": "node scripts/build-wgt.mjs"
+    "build:wgt": "node scripts/build-wgt.mjs",
+    "build:lgprueba": "bash scripts/lgprueba-node.sh && cd android && ./gradlew :lgprueba:assembleRelease -q && cp lgprueba/build/outputs/apk/release/lgprueba-release.apk ../public/app/lgprueba/lgprueba.apk"
   },
   "devDependencies": {
     "wrangler": "^4.151.1"

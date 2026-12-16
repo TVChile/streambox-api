@@ -401,6 +401,10 @@ se va (`setHeroAway(zone === 'rows')` en `catalog.js`) y la fila queda arriba, e
 Todo cambio de la APK se revisa para la LG en el mismo trabajo (ver AGENTS.md, REGLA 7). Lo que quede sin pasar se
 anota aquí abajo y se avisa al usuario.
 
+### Probar sin una LG (16-12)
+
+`android/lgprueba` («LG de prueba», ver CLAUDE.md) corre esta misma .ipk en Android, con el servicio en Node de verdad, y se actualiza sola a la versión más nueva publicada. Sirve para revisar una versión antes de aprobarla en /lg; el video lo reproduce Android, no el reproductor de la TV LG.
+
 ### Pendiente de pasar de Android
 - Juegos / Trivia (Android 1.9.405, solo en modo prueba).
 - Vidhide (Android 1.9.476, `EmbedHosts.vidhide`): en Android se abre con la ventana escondida (su reproductor nuevo arma el video con código cifrado); la LG no tiene ventana escondida. StreamWish y Voe sí están en la LG (1.11.39).

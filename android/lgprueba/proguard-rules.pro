@@ -1,0 +1,2 @@
+-keep class dev.tvchile.lgprueba.NodeBridge { *; }
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }

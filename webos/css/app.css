@@ -272,16 +272,17 @@ body:not([data-section="live"]) #liveClock { display: none; }
 #catHero.away { opacity: 0; -webkit-transform: translateY(-48px); transform: translateY(-48px); -webkit-transition-duration: .22s; transition-duration: .22s; }
 /* 11-12 (como Android, TvBanner.kt): banner redondeado de destacados de 908x390 (13-12: más alto, 43 % del ancho; antes 908x316), el siguiente se asoma a la
    derecha. 12-12 (el usuario: «el banner no se desplaza como tal»): una tira de 4 tarjetas que se desliza con la tarjeta
-   gráfica (solo transform y opacity): k-1 = la que se fue (apagada hasta el negro, bajo el menú), k0 = el lugar fijo,
+   gráfica (solo transform y opacity). 16-12 (como Android 1.9.451, el usuario con foto de Disney+): ancho completo,
+   hasta 28 del borde derecho (1066x390); la siguiente queda justo fuera de la pantalla: k-1 = la que se fue (apagada hasta el negro, bajo el menú), k0 = el lugar fijo,
    k1 = la que se asoma (86 % y apagada a la mitad), k2 = la que viene (fuera de la pantalla). El anillo queda fijo. */
 #catBTrack { position: absolute; left: 84px; top: 0; right: 0; height: 424px; overflow: hidden; } /* las tarjetas no pasan por debajo del menú */
-.bCard { position: absolute; left: 22px; top: 22px; width: 908px; height: 390px; border-radius: 16px; overflow: hidden; background: #15181c;
+.bCard { position: absolute; left: 22px; top: 22px; width: 1066px; height: 390px; border-radius: 16px; overflow: hidden; background: #15181c;
   -webkit-transform-origin: 0 50%; transform-origin: 0 50%;
   -webkit-transition: -webkit-transform .42s cubic-bezier(.25,.1,.25,1); transition: transform .42s cubic-bezier(.25,.1,.25,1); }
-.bCard.k-1 { -webkit-transform: translate3d(-926px,0,0); transform: translate3d(-926px,0,0); }
+.bCard.k-1 { -webkit-transform: translate3d(-1094px,0,0); transform: translate3d(-1094px,0,0); }
 .bCard.k0 { -webkit-transform: translate3d(0,0,0); transform: translate3d(0,0,0); }
-.bCard.k1 { -webkit-transform: translate3d(926px,0,0) scale(.86); transform: translate3d(926px,0,0) scale(.86); }
-.bCard.k2 { -webkit-transform: translate3d(1852px,0,0) scale(.86); transform: translate3d(1852px,0,0) scale(.86); }
+.bCard.k1 { -webkit-transform: translate3d(1094px,0,0) scale(.86); transform: translate3d(1094px,0,0) scale(.86); }
+.bCard.k2 { -webkit-transform: translate3d(2188px,0,0) scale(.86); transform: translate3d(2188px,0,0) scale(.86); }
 .bCard.solo { visibility: hidden; }
 .bBack { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; -webkit-transition: opacity .25s; transition: opacity .25s; }
 .bBack.on { opacity: 1; }
@@ -308,9 +309,9 @@ body:not([data-section="live"]) #liveClock { display: none; }
 .bPlay { display: inline-block; margin-top: 16px; height: 46px; line-height: 46px; padding: 0 28px 0 22px; background: #fff; color: #000; border-radius: 24px;
   font-size: 18px; font-weight: 700; white-space: nowrap; }
 .bPlay svg { width: 24px; height: 24px; vertical-align: -6px; margin-right: 10px; }
-#catBanner { position: absolute; left: 100px; top: 16px; width: 920px; height: 402px; box-sizing: border-box; border-radius: 21px; pointer-events: none; }
+#catBanner { position: absolute; left: 100px; top: 16px; width: 1078px; height: 402px; box-sizing: border-box; border-radius: 21px; pointer-events: none; }
 #catBanner.focus { box-shadow: inset 0 0 0 3px #fff; }
-#catDots { position: absolute; right: 216px; top: 365px; }
+#catDots { position: absolute; right: 58px; top: 365px; }
 #catDots i { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 4px; background: rgba(255,255,255,.55); vertical-align: middle; }
 #catDots i.on { width: 22px; background: #fff; }
 
@@ -332,6 +333,7 @@ body:not([data-section="live"]) #liveClock { display: none; }
 .card.cw { width: 446px; -webkit-transition: -webkit-transform .16s; transition: transform .16s; }
 .card.cw.focus { -webkit-transform: scale(1.06); transform: scale(1.06); z-index: 3; }
 .card.focus::after { border-radius: 8px !important; }
+.sCard.focus::after { border-radius: 5px !important; }
 .card.focus::after, .dCard.focus::after, .sCard.focus::after, .dEp.focus .dEpFrame::after {
   content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; border: 4px solid #fff; border-radius: 12px; pointer-events: none; z-index: 5; }
 .cpName { visibility: hidden; position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center;
@@ -458,7 +460,7 @@ body:not([data-section="live"]) #liveClock { display: none; }
   color: #E6E8EC; font-size: 18px; font-weight: 700; white-space: nowrap; }
 .sChip.focus { background: #fff; color: #000; }
 .sGrid { display: -webkit-box; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; }
-.sCard { position: relative; margin: 6px 4px; -webkit-box-flex: 0; flex: none; border-radius: 12px; background: #15181c; overflow: hidden;
+.sCard { position: relative; margin: 4px 7px; -webkit-box-flex: 0; flex: none; border-radius: 5px; background: #15181c; overflow: hidden;
   -webkit-transition: -webkit-transform .13s; transition: transform .13s; }
 
 /* ---------- Reproductor de películas y series (vod.js, etapa 3): medidas de player_controls_tv.xml ----------
@@ -557,25 +559,26 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 #vPanel.vEps { background: rgba(0,0,0,.94); }
 /* 15-12: Episodios como Netflix (igual que la app de Android): pantalla completa, temporadas arriba y tarjetas a los lados */
 .veFull { position: absolute; left: 0; top: 0; right: 0; bottom: 0; padding: 40px 56px 28px; box-sizing: border-box; }
-.veOne { font-size: 24px; font-weight: bold; padding: 8px 0; }
+.veOne { font-size: 21px; font-weight: bold; padding: 8px 0; }
 .veChips { display: flex; padding: 4px 0 4px; white-space: nowrap; overflow: hidden; }
 .veChip { height: 42px; line-height: 42px; padding: 0 20px; margin-right: 10px; border-radius: 21px; background: #2A2F37; font-size: 19px; font-weight: bold; box-sizing: border-box; }
 .veChip.sel { box-shadow: inset 0 0 0 3px #fff; }
 .veChip.focus { background: #fff; color: #000; }
-.veStrip { position: relative; margin-top: 24px; overflow: hidden; }
+.veStrip { position: relative; margin: 18px -8px 0; padding: 6px 8px; overflow: hidden; } /* 16-12: aire para que el anillo del foco no se corte arriba ni a la izquierda */
 #veList { white-space: nowrap; transition: transform .2s; }
-.veCard { display: inline-block; vertical-align: top; width: 300px; margin-right: 24px; white-space: normal; }
-.veImg { position: relative; width: 300px; height: 169px; border-radius: 8px; overflow: hidden; background: #22262C; box-sizing: border-box; }
+.veCard { display: inline-block; vertical-align: top; width: 240px; margin-right: 24px; white-space: normal; }
+.veImg { position: relative; width: 240px; height: 135px; border-radius: 8px; overflow: hidden; background: #22262C; box-sizing: border-box; }
 .veImg img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .veCard.cur .veImg { box-shadow: inset 0 0 0 2px #fff; }
 .veCard.cur .veImg img { padding: 2px; box-sizing: border-box; border-radius: 8px; }
 .veCard.focus .veImg { box-shadow: 0 0 0 4px #fff; }
+.veCard.cur.focus .veImg img { padding: 0; } /* 16-12: enfocado, solo el anillo (sin el borde fino ni el hueco oscuro) */
 .veBar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.4); }
 .veBar div { height: 100%; background: #1E88E5; }
-.vePlay { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: rgba(0,0,0,.6); box-shadow: inset 0 0 0 1px rgba(255,255,255,.8); }
-.vePlay svg { width: 24px; height: 24px; margin: 10px; fill: #fff; }
-.veName { font-size: 19px; font-weight: bold; padding-top: 12px; max-height: 2.4em; overflow: hidden; line-height: 1.2; }
-.veSub { font-size: 16px; color: #C2C6D0; padding-top: 6px; max-height: 5.2em; overflow: hidden; line-height: 1.3; }
+.vePlay { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: rgba(0,0,0,.6); box-shadow: inset 0 0 0 1px rgba(255,255,255,.8); }
+.vePlay svg { width: 20px; height: 20px; margin: 8px; fill: #fff; }
+.veName { font-size: 18px; font-weight: bold; padding-top: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; } /* 16-12: como la APK, una línea con «…» (antes 2 líneas que se montaban en el resumen) */
+.veSub { font-size: 16px; color: #C2C6D0; padding-top: 6px; max-height: 3.9em; overflow: hidden; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 
 /* Capa al costado al adelantar/atrasar (15-12, como Netflix) */
 #vSide { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }

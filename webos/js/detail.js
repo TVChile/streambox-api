@@ -26,26 +26,74 @@ var Detail = (function () {
     check: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z"/></svg>'
   };
 
-  // Degradado de la izquierda sin corte visible (SoftScrim: coseno, k = 1,3, 32 pasos)
+  // Degradado de la izquierda sin corte visible (SoftScrim: coseno, k = 1,3, 32 pasos).
+  // Como Android 1.9.450 (pedido del usuario: «que haya poco negro»): el negro llega como mucho al 68 %, desde el borde
   (function softScrim() {
     var stops = [];
-    for (var i = 0; i <= 32; i++) { var t = i / 32, a = 0.5 * (1 + Math.cos(Math.PI * Math.pow(t, 1.3))); stops.push('rgba(0,0,0,' + a.toFixed(4) + ') ' + (t * 100).toFixed(2) + '%'); }
+    for (var i = 0; i <= 32; i++) { var t = i / 32, a = 0.68 * 0.5 * (1 + Math.cos(Math.PI * Math.pow(t, 1.3))); stops.push('rgba(0,0,0,' + a.toFixed(4) + ') ' + (t * 100).toFixed(2) + '%'); }
     $('dScrimL').style.background = 'linear-gradient(to right, ' + stops.join(', ') + ')';
   })();
 
   function measure() {
     var st = document.getElementById('stage');
     H = parseFloat(st.style.height) || 675; W = parseFloat(st.style.width) || 1200; LEFT = Math.round(W * 0.094);
-    var start = Math.round(W * 0.28);
-    $('dBd').style.left = start + 'px';
-    $('dBd').style.width = (W - start) + 'px';
-    // El degradado empieza 2 dp antes que la imagen: sin la raya fina del borde
-    $('dScrimL').style.left = (start - 2) + 'px'; $('dScrimL').style.width = Math.round(0.95 * W - start + 2) + 'px';
+    // La imagen va de borde a borde (Android 1.9.450; antes empezaba al 28 % y a la izquierda era negro)
+    $('dBd').style.left = '0px';
+    $('dBd').style.width = W + 'px';
+    $('dScrimL').style.left = '0px'; $('dScrimL').style.width = Math.round(0.95 * W) + 'px';
   }
+
+  // ---------- profundidad al abrir (como Android DetailDepth.kt + backDepth/pageDepth, 1.9.451–452) ----------
+  // El fondo (con sus degradados) entra al 108 % y se asienta en 1,8 s; el logo, los datos y los botones aparecen
+  // subiendo 26 en 0,7 s. Cada ficha abierta seguida tiene la mitad de movimiento (1, ½, ¼…; bajo 0,1 solo aparece) y
+  // cada 30 s sin abrir fichas se recupera un paso. Solo transform y opacity: lo mueve la tarjeta gráfica, 0 peticiones.
+  var DEPTH_MIN = 0.1, DEPTH_ZOOM = 1.08, DEPTH_BACK_MS = 1800, DEPTH_PAGE_MS = 700, DEPTH_PAGE_DELAY_MS = 120, DEPTH_RISE = 26;
+  var DEPTH_EASE = 'cubic-bezier(.22,1,.36,1)', depthLast = 0, depthSteps = 0, depth = 1, backEntered = false, pageEntered = false;
+  function depthStrength(now) {
+    if (depthLast > 0) depthSteps = Math.max(0, depthSteps - (now - depthLast) / 30000);
+    depthLast = now;
+    var k = Math.pow(0.5, depthSteps);
+    depthSteps += 1;
+    return k;
+  }
+  function setTr(el, tr, tf) {
+    el.style.webkitTransition = tr.replace(/transform/g, '-webkit-transform'); el.style.transition = tr;
+    el.style.webkitTransform = tf; el.style.transform = tf;
+  }
+  function backDepth() {
+    if (backEntered) return;
+    backEntered = true;
+    if (depth < DEPTH_MIN) return;
+    var zoom = 1 + (DEPTH_ZOOM - 1) * depth, ms = Math.round(DEPTH_BACK_MS * (0.5 + 0.5 * depth));
+    ['dBd', 'dScrimL', 'dScrimB'].forEach(function (k) {
+      var el = $(k);
+      setTr(el, k === 'dBd' ? 'opacity .18s' : 'none', 'scale(' + zoom + ')');
+      void el.offsetWidth;
+      setTr(el, (k === 'dBd' ? 'opacity .18s, ' : '') + 'transform ' + ms + 'ms ' + DEPTH_EASE, 'scale(1)');
+    });
+  }
+  function resetBack() {
+    ['dBd', 'dScrimL', 'dScrimB'].forEach(function (k) {
+      var el = $(k); el.style.webkitTransition = ''; el.style.transition = ''; el.style.webkitTransform = ''; el.style.transform = '';
+    });
+  }
+  function pageDepth() {
+    if (pageEntered) return;
+    pageEntered = true;
+    var k = depth < DEPTH_MIN ? 0 : depth;
+    setTr(page1, 'none', 'translateY(' + Math.round(DEPTH_RISE * k) + 'px)');
+    page1.style.opacity = '0';
+    void page1.offsetWidth;
+    var ms = Math.round(DEPTH_PAGE_MS * (0.4 + 0.6 * k)), dl = Math.round(DEPTH_PAGE_DELAY_MS * k);
+    setTr(page1, 'transform ' + ms + 'ms ' + DEPTH_EASE + ' ' + dl + 'ms, opacity ' + ms + 'ms ' + DEPTH_EASE + ' ' + dl + 'ms', 'translateY(0)');
+    page1.style.opacity = '1';
+  }
+  function clearPageTr() { page1.style.webkitTransition = ''; page1.style.transition = ''; }
 
   // ---------- abrir ----------
   function open(type, id) {
     var my = ++token;
+    depth = depthStrength(Date.now()); backEntered = false; pageEntered = false; resetBack(); clearPageTr();
     d = null; level = 0; zone = 'actions'; aIdx = 0;
     page1.style.visibility = 'hidden'; page2.style.visibility = 'hidden';
     page1.style.transform = ''; page1.style.opacity = ''; $('dDim').style.opacity = '0';
@@ -74,10 +122,11 @@ var Detail = (function () {
     if (ft && ft.datos == null) ft.datos = Date.now() - ft.t0;
     measure();
     page1.style.visibility = '';
+    pageDepth();
     // Un solo fondo, ya el definitivo (BackPick.known); si falla, el de la ficha
     var bd = $('dBd'), url = Cat.backOf(d);
     var mine = ft;
-    bd.onload = function () { bd.classList.add('on'); if (mine && mine === ft && mine.fondo == null) { mine.fondo = Date.now() - mine.t0; fichaReport(); } };
+    bd.onload = function () { bd.classList.add('on'); backDepth(); if (mine && mine === ft && mine.fondo == null) { mine.fondo = Date.now() - mine.t0; fichaReport(); } };
     bd.onerror = function () { var f = Cat.sized(d.backdrop || d.poster); if (f && bd.src !== f) bd.src = f; };
     if (url) { try { bd.fetchPriority = 'high'; } catch (e) {} bd.src = url; } // 09-12: el fondo antes que las carátulas
     // 09-12 (como Android 1.9.417): las fichas de las primeras sugerencias se piden juntas (1 pedido): abren al instante
@@ -341,6 +390,7 @@ var Detail = (function () {
   }
   function go(to) {
     level = to;
+    clearPageTr();
     page1.classList.remove('instant'); page2.classList.remove('instant');
     page1.style.transform = to === 1 ? 'translateY(' + (-H * 0.22) + 'px)' : 'translateY(0)';
     page1.style.opacity = to === 1 ? '0' : '1';
