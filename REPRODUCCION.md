@@ -25,13 +25,23 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
 
 ### 1. Antes de tocar Reproducir
 - **Preparar al abrir la ficha** (`Prep.kt`): la carrera de fuentes gratis de fondo (nunca Nuve+, REGLA 4); el enlace
-  ganador queda listo 10 min.
+  ganador queda listo 10 min. **Desde el 16-12 (1.9.485) también CineCalidad** (su camino rápido sin ventana, ~1–2 s) y
+  **los videos guardados en su servidor** (Vimeos de AllCalidad/CineCalidad.am, Filemoon, Vidara, Savefiles, Dropload,
+  StreamWish: `cc=1&hs=1`). Antes una película casi siempre pasaba por la API + la carrera al tocar Reproducir
+  (mediana 11,5 s) esperando a CineCalidad, y un título que solo tenía AllCalidad nunca quedaba preparado. Voe y Vidhide
+  (necesitan la ventana) siguen solo al tocar Reproducir. Una fuente nueva que use un servidor que se abre sin ventana
+  entra sola: agregarlo en `Prep.hoster` (igual que `resolveHoster` del reproductor).
 - **Comienzo guardado** (`VideoStart.precache`): ~10 s del video (desde donde quedó) al disco; en archivos, además el
   índice (`moov` al final del MP4, `Cues` del MKV).
 - **Último enlace bueno** (3 h) y **plan** (24 h): volver a un título no pregunta a la API.
 
 ### 2. Al partir
-- **Carrera** (`PlayerActivity.runRace`): todas las fuentes a la vez; gana la de más arriba lista.
+- **Carrera** (`PlayerActivity.runRace`): todas las fuentes a la vez; gana la de más arriba lista. CineCalidad con la
+  película confirmada tiene 8 s de ventaja (`CC_GRACE_MS`; antes 14: había gente que se iba esperándola).
+- **Calidad de partida según el servidor** (`HostSpeed`, 16-12): lo que entregó cada servidor la vez anterior (medido
+  mientras el reproductor bajaba) queda recordado 7 días; el reproductor, `MasterTrim` y `VideoStart` parten con la
+  calidad que alcanza (nunca suponiendo más de 4 Mb/s). Antes partía siempre suponiendo 4 Mb/s: con Filemoon a 1,7 Mb/s
+  elegía el 1080p de 2,4 Mb/s y se pegaba a los 2 s.
 - **Pedidos en paralelo** (`VideoStart.kickstart`): listas, clave y `#EXT-X-MAP` juntos; listas siempre comprimidas
   (`FLAG_ALLOW_GZIP`: una lista de Vimeos pesa 384 KB sin comprimir y 4 KB comprimida).
 - **Lista principal arreglada** (`MasterTrim`): primero la calidad de partida, el audio latino marcado, sin audios que
@@ -39,7 +49,8 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
 - **Trozos independientes** (`HlsVodFix`, 15-12): ver «Saltar».
 - **Primera parte chica**: cada trozo HLS y cada archivo empiezan con una parte de 256 KB (la imagen llega antes).
 - **Colchón según el ritmo** (`nuveStartGate`): si el servidor entrega menos de lo que pide el video, se junta más antes
-  de partir (8–20 s) en vez de partir y pegarse al segundo.
+  de partir (8–20 s) en vez de partir y pegarse al segundo. Como el primer trozo suele llegar de golpe (el video parte
+  antes de alcanzar a medir), desde el 16-12 se usa mientras tanto lo recordado del servidor (`priorGate`).
 - **Rescate** (`rescueTo`, `startWatch`): un enlace que no parte se deja por otro ya listo (9–20 s).
 
 ### 3. Mientras se ve (no trabarse)
@@ -58,6 +69,12 @@ Cada meta tiene un reporte que la mide (ver «Medir»). Si un cambio empeora un 
   - Castigan varias conexiones (Vidara): como mucho 2 en toda la app, sin pedidos de respaldo (`isCrowdShy`).
   - Su caché ignora el rango (Vidara): trozos enteros (`wholeOnly`, se aprende solo).
   - Nuve+ y Vimeos: **modo tranquilo** (una conexión, como un navegador; REGLA 4 para Nuve+).
+- **Dejar un trozo que no llega a tiempo** (`FastAbr`, 16-12, como YouTube/hls.js/Shaka): Media3 elige la calidad de
+  cada trozo ANTES de bajarlo y después lo baja entero aunque vaya lentísimo. Ahora, mientras baja un trozo de video que
+  no es el de menor calidad, se mide lo que le llega; si lo que falta va a tardar más que el video que queda por delante
+  (+2 s) y una calidad menor alcanza, se deja (Media3 pega lo ya bajado con el trozo nuevo) y por 45 s no se eligen
+  calidades por encima de lo que llega. Nunca con más de 6 s por delante; como mucho 1 cada 6 s y 3 en 2 min. Reporte de
+  trabadas: `abandonos` y `parteCon`.
 - **Trabadas**: tras una, se junta lo necesario según el ritmo del servidor (6 s → 2 min); con 2 seguidas, calidad más
   baja; cambiar de fuente solo si la fuente está MUERTA (30 s sin llegar nada).
 
@@ -90,7 +107,7 @@ Arreglos (valen para todas las fuentes HLS y archivos, actuales y futuras):
 
 | Tipo de enlace | Partir | No trabarse | Saltar |
 |---|---|---|---|
-| HLS (m3u8) | carrera, kickstart, MasterTrim, 1.ª parte 256 KB | partes a la vez + respaldo, adelanto al disco | HlsVodFix + SeekSnap, disco |
+| HLS (m3u8) | carrera, kickstart, MasterTrim, 1.ª parte 256 KB, calidad según el servidor | partes a la vez + respaldo, adelanto al disco, FastAbr | HlsVodFix + SeekSnap, disco |
 | Archivo directo (MP4/MKV/TS) | comienzo e índice guardados, 1.ª parte 256 KB | **ventana de partes a la vez**, adelanto en paralelo | imagen completa de Media3, disco |
 | Torrent | motor encendido antes, ficha guardada | ventana de piezas con plazos, archivo entero con wifi | ventana se mueve al instante |
 | Telegram | comienzo e índice en memoria | TDLib baja por delante (según espacio) | TDLib desde el punto nuevo |
@@ -106,6 +123,9 @@ El video lo reproduce el reproductor de la TV (HLS nativo) a través del servici
   3 s al reproductor (antes seguía bajando el trozo viejo, peleándole el internet).
 - Toques de ±10 s juntados (0,4 s) como Android.
 - **Reporte de saltos** (`saltos`, `ui: lg` o `samsung`), como Android.
+- 16-12: la preparación al abrir la ficha ya pedía CineCalidad y los videos guardados (`cc=1&hs=1`, `prep.js`). La
+  calidad de partida y dejar un trozo que llega tarde (`HostSpeed`/`FastAbr` de Android) no se pueden: la calidad la
+  elige el reproductor de la TV.
 - Lo que no se puede: el salto al comienzo de trozo (lo decide el reproductor de la TV) y archivos directos por varias
   conexiones (el servicio los pasa tal cual: se necesita para sacar los subtítulos internos). Pendiente si se ve lento.
 
@@ -114,6 +134,7 @@ El video lo reproduce el reproductor de la TV (HLS nativo) a través del servici
   pide mientras se prepara, parte suponiendo 4 Mb/s.
 - **Saltos** (`player-ui.js`): toques seguidos juntados (0,4 s) y, con hls.js, al comienzo de trozo más cercano (como
   Android); dentro de lo cargado, exacto.
+- Dejar un trozo que llega tarde: hls.js ya lo hace solo (sus «abandon rules»), como `FastAbr` en Android.
 
 ---
 

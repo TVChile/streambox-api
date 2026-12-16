@@ -26,8 +26,9 @@ import java.net.URL
  * (no se encuentra el latino, a un grupo no le quedaría nada), esa parte se deja tal cual. 0 peticiones: todo en memoria.
  */
 object MasterTrim {
-    // El reproductor parte suponiendo 4 Mb/s × 0,7 (PlayerActivity.START_BPS): la calidad ≤ 2,8 Mb/s (como VideoStart)
-    private val PICK_BPS = (PlayerActivity.START_BPS * 0.7).toLong()
+    // El reproductor parte suponiendo 4 Mb/s × 0,7 (PlayerActivity.START_BPS): la calidad ≤ 2,8 Mb/s (como VideoStart).
+    // 16-12: si el servidor ya se midió (HostSpeed), lo que de verdad entregó × 0,7: la misma que elige el reproductor
+    private fun pickBps(base: String) = (HostSpeed.startBps(base, PlayerActivity.START_BPS) * 0.7).toLong()
     private val LATINO = Regex("""latin|latino|es[-_](419|mx|la|us)|\bmx\b|m[eé]xic""", RegexOption.IGNORE_CASE)
     private val SPAIN = Regex("""castell|españa|espana|spain|castilian|european|es[-_]es\b|ib[eé]ric""", RegexOption.IGNORE_CASE)
     private val ENGLISH = Regex("""^(en|eng)([-_].*)?$""", RegexOption.IGNORE_CASE)
@@ -74,7 +75,8 @@ object MasterTrim {
         if (vs.isEmpty()) return Plan(master, null, emptyList())
         // La que elige el reproductor al partir: la más alta ≤ 2,8 Mb/s y ≤ la pantalla (igual que VideoStart)
         val fit = vs.filter { it.h <= maxq || it.h == 0 }
-        val v = fit.filter { it.bw <= PICK_BPS }.maxByOrNull { it.bw } ?: fit.minByOrNull { it.bw } ?: vs.minBy { it.bw }
+        val pick = pickBps(base)
+        val v = fit.filter { it.bw <= pick }.maxByOrNull { it.bw } ?: fit.minByOrNull { it.bw } ?: vs.minBy { it.bw }
 
         fun attr(i: Int, rx: Regex) = rx.find(lines[i])?.groupValues?.get(1)
         fun name(i: Int) = attr(i, NAME).orEmpty()

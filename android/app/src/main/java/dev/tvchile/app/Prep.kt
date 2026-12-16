@@ -173,7 +173,7 @@ object Prep {
     // Nunca Nuve+, torrents ni videoapi.la (no entran al plan). Hasta 60 títulos
     private const val PLAN_MS = 24 * 3600_000L
     private const val PLAN_MAX = 60
-    private val PLAN_KEYS = listOf("url", "contentType", "headers", "source", "sourceId", "netmirror", "gnula", "vidrift", "moviedays", "verified")
+    private val PLAN_KEYS = listOf("url", "contentType", "headers", "source", "sourceId", "netmirror", "gnula", "vidrift", "moviedays", "cinecalidad", "hoster", "verified")
     private val BLOCKED = listOf("nuve", "peerflix", "lamovie", "nasriplay", "tonplayer", "extract")
     private fun planPrefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("plan", Context.MODE_PRIVATE)
 
@@ -186,7 +186,7 @@ object Prep {
         val out = JSONArray()
         for (e in all) {
             if (BLOCKED.any { e.optJSONObject(it) != null } || e.optString("sourceId") == "videoapi.la") continue
-            if (listOf("netmirror", "gnula", "vidrift", "moviedays").none { e.optJSONObject(it) != null } && !e.optString("url").startsWith("http")) continue
+            if (listOf("netmirror", "gnula", "vidrift", "moviedays", "cinecalidad", "hoster").none { e.optJSONObject(it) != null } && !e.optString("url").startsWith("http")) continue
             val o = JSONObject()
             for (k in PLAN_KEYS) if (e.has(k) && !e.isNull(k)) o.put(k, e.get(k))
             out.put(o)
@@ -249,6 +249,7 @@ object Prep {
     fun prepare(ctx: Context, req: JSONObject) {
         if (req.optBoolean("live") || req.optString("path").isEmpty()) return
         SlowHosts.init(ctx)
+        HostSpeed.init(ctx) // 16-12: el comienzo guardado en la misma calidad con que va a partir el reproductor
         val item = itemKey(req)
         // 02-12: fijada a mano una fuente que aquí no se prepara (Nuve+, torrents): no se prepara otra que le gane al
         // tocar Reproducir (el usuario cambió a mano y seguía saliendo la anterior)
@@ -349,7 +350,12 @@ object Prep {
         val ep = if (req.has("season")) "/${req.getInt("season")}/${req.getInt("episode")}" else ""
         // SIN nv=1 (Nuve+), SIN pf/lm (torrents): la API no los incluye
         // va=1 (1.9.203): videoapi.la también entra a la carrera (Videoapi.kt): un título que solo está ahí queda listo
-        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&va=1&md=1&tg=2&prep=1")
+        // 16-12 (pedido del usuario: «que obtengan lo más rápido posible el video»): cc=1 y hs=1. CineCalidad (su camino
+        // rápido, sin ventana) y los videos guardados en su servidor (Vimeos de AllCalidad/CineCalidad.am, Filemoon,
+        // Vidara, Savefiles, Dropload, StreamWish) también quedan listos al abrir la ficha. Antes una película pasaba casi
+        // siempre por la API y la carrera al tocar Reproducir (6–21 s) esperando a CineCalidad, y un título que solo
+        // tenía AllCalidad no se preparaba nunca. Voe y Vidhide (necesitan la ventana) siguen solo al tocar Reproducir
+        val q = StringBuilder("?attempt=0&maxq=${maxQuality(ctx)}&codecs=${codecs()}&nm=1&np=1&vr=1&gn=1&cc=1&hs=1&va=1&md=1&tg=2&prep=1")
         SourceMemory.preferred(ctx, req.optString("path"))?.takeIf { it != "app.nuvehub.plus" }?.let { q.append("&prefer=").append(enc(it)) }
         if (SourceMemory.pinned(ctx, req.optString("path")) != null) q.append("&pin=1")
         val dis = (req.optString("disabled").split(',') + SourceMemory.skipped(ctx, item) + "app.nuvehub.plus").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -418,7 +424,7 @@ object Prep {
                     // segundos en sacar, bloquean a las de menor prioridad (videoapi.la) hasta que confirmen; si dicen
                     // «no lo tengo» (run.done sin enlace) la carrera pasa enseguida
                     val e = entries[i]
-                    val hiPri = e.optJSONObject("netmirror") != null || e.optJSONObject("gnula") != null
+                    val hiPri = e.optJSONObject("netmirror") != null || e.optJSONObject("gnula") != null || e.optJSONObject("cinecalidad") != null
                     val hold = if (i == 0) grace else if (hiPri) TIMEOUT_MS else GRACE_MS
                     if (now - t0 < hold) break else continue
                 }
@@ -469,12 +475,45 @@ object Prep {
                 Ready(v.url, true, v.headers, VidRift.UA, source, sourceId, null)
             } catch (_: VidRift.NotFound) { SourceMemory.notHave(ctx, item, "vidrift"); null }
         }
+        // 16-12: CineCalidad, solo su camino rápido (sin ventana). Si no la tiene, queda anotado y al tocar Reproducir lo
+        // preparado se usa directo (ya no se corre la carrera esperando a CineCalidad)
+        e.optJSONObject("cinecalidad")?.let { cc ->
+            return try {
+                val v = CineCalidad.fast(cc) ?: return null // la tiene, pero hace falta la ventana: al tocar Reproducir
+                Ready(v.url, true, v.headers, CineCalidad.UA, source, sourceId, v.latino)
+            } catch (_: CineCalidad.NotFound) { SourceMemory.notHave(ctx, item, "cinecalidad"); null }
+        }
+        e.optJSONObject("hoster")?.let { hs -> return hoster(hs, source, sourceId) }
         val url = e.optString("url").ifEmpty { null } ?: return null
         val h = mutableMapOf<String, String>()
         e.optJSONObject("headers")?.let { o -> o.keys().forEach { k -> h[k] = o.getString(k) } }
         val hls = e.optString("contentType").contains("mpegurl", true) || url.contains(".m3u8")
         val ok = probe(url, h, UA) ?: return null
         return Ready(ok, hls, h, UA, source, sourceId, null)
+    }
+
+    // 16-12: un video guardado en su servidor (REGLA 6), solo lo que se abre sin ventana. Igual que resolveHoster del
+    // reproductor; null si no sirve (Voe y Vidhide: la ventana, solo al tocar Reproducir)
+    private fun hoster(h: JSONObject, source: String?, sourceId: String?): Ready? {
+        val host = h.optString("host"); val code = h.optString("code").ifEmpty { return null }
+        return try {
+            when (host) {
+                "filemoon" -> CineCalidad.fastCode(code)?.let { v -> Ready(v.url, true, v.headers, CineCalidad.UA, source, sourceId, v.latino) }
+                "vidara", "savefiles" -> Gnula.byCode(host, code)?.let { v ->
+                    probe(v.url, v.headers, v.ua)?.let { ok -> Ready(ok, true, v.headers, v.ua, source, sourceId, v.latino) } }
+                // El enlace va atado al User-Agent con que se saca: el reproductor usa el mismo (Ready.ua)
+                "dropload", "supervideo" -> Dropload.resolve(host, code, UA)?.let { v ->
+                    probe(v.url, v.headers, UA)?.let { ok -> Ready(ok, true, v.headers, UA, source, sourceId, null) } }
+                "streamwish" -> EmbedHosts.streamwish(code, UA)?.let { v ->
+                    EmbedHosts.firstWorking(v.alts.ifEmpty { listOf(v.url) }, v.headers, v.ua, 10_000L).first?.let { ok ->
+                        Ready(ok, true, v.headers, v.ua, source, sourceId, null) } }
+                "vimeos" -> {
+                    val player = "https://vimeos.net/embed-$code.html"
+                    Videoapi.extract(player)?.let { u -> Ready(u, true, emptyMap(), Videoapi.UA, source, sourceId, null, player = player) }
+                }
+                else -> null
+            }
+        } catch (_: Exception) { null }
     }
 
     // ¿El enlace responde con video de verdad? Un pedido de 4 KB (la lista m3u8 o el comienzo del archivo), con poca

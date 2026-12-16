@@ -69,7 +69,7 @@ object CineCalidad {
     fun resolve(a: Activity, info: JSONObject, onFound: (() -> Unit)? = null): Video {
         val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
         warmEngine(a)
-        val code = filemoonCode(base, info)
+        val code = codeFor(base, info)
         onFound?.invoke() // la tiene: en la carrera, las de abajo le esperan
         return resolveCode(a, code, "$base/")
     }
@@ -86,6 +86,33 @@ object CineCalidad {
             val latino = latinoName(url, headers)
             return Video(url, headers, latino, code).also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
         }
+    }
+
+    // 16-12 (pedido del usuario: «que obtengan lo más rápido posible el video»): el código de Filemoon de cada película
+    // queda 2 h en memoria: la preparación al abrir la ficha y el reproductor no vuelven a buscar en el sitio
+    private val codes = ConcurrentHashMap<String, Pair<Long, String>>()
+
+    internal fun codeFor(base: String, info: JSONObject): String {
+        val k = base + "|" + info.optString("name") + "|" + info.optString("original") + "|" + info.optInt("year", 0)
+        codes[k]?.takeIf { SystemClock.elapsedRealtime() - it.first < REUSE_MS }?.let { return it.second }
+        return filemoonCode(base, info).also { codes[k] = SystemClock.elapsedRealtime() to it }
+    }
+
+    /**
+     * 16-12: solo el camino rápido, SIN ventana (para preparar al abrir la ficha: nunca se abren ventanas sin tocar
+     * Reproducir). Busca la película en el sitio y saca su video directo (~1–2 s). null = la tiene pero hace falta la
+     * ventana (se hará al tocar Reproducir). NotFound = no la tiene en latino.
+     */
+    fun fast(info: JSONObject): Video? {
+        val base = info.optString("base").trimEnd('/').ifEmpty { throw NotFound("sin datos") }
+        return fastCode(codeFor(base, info))
+    }
+
+    /** Solo el camino rápido de un código de Filemoon (sin ventana); null si hace falta la ventana. */
+    fun fastCode(code: String): Video? = synchronized(locks.getOrPut(code) { Any() }) {
+        kept[code]?.takeIf { SystemClock.elapsedRealtime() - it.at < REUSE_MS }?.let { return it.v }
+        val v = try { direct(code) } catch (e: NotFound) { throw e } catch (_: Exception) { null }
+        v?.also { kept[code] = Kept(SystemClock.elapsedRealtime(), it) }
     }
 
     // ---------- 1 y 2: la película en el sitio y su código de Filemoon ----------

@@ -110,7 +110,10 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         private const val TAP_JOIN_MS = 400L // toques seguidos de ±10 s fuera de lo cargado: un solo salto
         // Carrera de fuentes (1.9.172): ventaja de las de más arriba y espera máxima de cada una
         private const val RACE_GRACE_MS = 2_500L
-        private const val CC_GRACE_MS = 14_000L // CineCalidad con la película confirmada: ventaja para sacar su video
+        // CineCalidad con la película confirmada: ventaja para sacar su video. 16-12: 8 s (antes 14): su camino rápido tarda
+        // ~1 s y la ventana ~6 s; los reportes tenían gente que se iba a los 5–17 s esperando a CineCalidad con otra
+        // fuente ya lista (y casi siempre queda preparado al abrir la ficha: ver Prep)
+        private const val CC_GRACE_MS = 8_000L
         private const val CC_SEARCH_GRACE_MS = 6_000L // CineCalidad buscando en el sitio: confirma o descarta rápido
         private const val RACE_TIMEOUT_MS = 8_000L
         // 13-12: GnulaHD prueba sus servidores uno por uno y, al final, la ventana de Filemoon (~6 s). 15-12: también
@@ -413,6 +416,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        HostSpeed.init(this) // 16-12: lo que entregó cada servidor (calidad con que se parte)
         req = JSONObject(intent.getStringExtra(EXTRA_REQUEST) ?: "{}")
         if (!req.optBoolean("live")) NetTrace.begin(tOpen) // 12-12: tiempos de red del arranque (reporte «reproducir»)
         NetMirror.init(this)
@@ -1350,11 +1354,14 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         subsPicked = false
         subs.setCues(emptyList())
         ensureSkip()
+        noteHostSpeed() // 16-12: lo que entregó el servidor anterior queda recordado (HostSpeed)
         player?.release()
         prefetcher.shutdown()
         prefetcher = HlsPrefetcher()
         // Comienzo guardado al preparar (VideoStart): el adelantador de trozos conoce ya las listas m3u8
         val vod = !req.optBoolean("live") && l.torrent == null && l.nuve == null && l.telegram == null
+        speedUrl = if (vod && l.url.startsWith("http")) l.url else null
+        abrState = FastAbr.State()
         // 1.9.195: minutos por adelantado al disco mientras se ve (nunca torrents ni En vivo; Nuve+ en modo tranquilo)
         readAhead?.stop()
         VideoStart.stopPrecache() // 1.9.272: lo que se bajaba del comienzo se corta; el reproductor tiene todo el internet
@@ -1479,8 +1486,11 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             // media»): películas y series parten suponiendo 4 Mb/s (≈720p: el primer trozo pesa ~3 veces menos y la
             // imagen sale antes) y suben solas a la mejor apenas hay 5 s cargados. Solo bajan si quedan menos de 8 s
             // de video (internet de verdad lento), así en una conexión buena se quedan en la mejor. En vivo, como siempre
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (vod) START_BPS else 10_000_000).build().also { bwMeter = it })
-            .setTrackSelector(DefaultTrackSelector(this, if (vod) AdaptiveTrackSelection.Factory(5_000, 8_000, 25_000, 0.7f)
+            // 16-12 (como YouTube): si este servidor ya se midió, se parte con lo que de verdad entregó (HostSpeed; nunca
+            // más de 4 Mb/s): la calidad con que parte es una que alcanza (antes 1080p y se pegaba a los 2 s)
+            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(if (vod) HostSpeed.startBps(l.url, START_BPS).also { startEstimate = it } else 10_000_000).build().also { bwMeter = it })
+            // 16-12: películas y series con FastAbr (deja un trozo que no llega a tiempo y sigue en una calidad menor)
+            .setTrackSelector(DefaultTrackSelector(this, if (vod) FastAbr.Factory(abrState)
                 else AdaptiveTrackSelection.Factory(5_000, 25_000, 25_000, 0.7f)))
             .build()
         // Español primero (audio y subtítulos forzados); los demás subtítulos, solo si se eligen
@@ -1943,6 +1953,17 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
     // reproductor. Al partir pasa lo mismo, con tope de 20 s (ver startGate). Solo películas y series. 0 peticiones
     private var paceLastAt = 0L
     private var paceLastBytes = 0L
+    // 16-12: a qué servidor corresponde lo medido (HostSpeed) y lo de FastAbr del reproductor actual
+    private var speedUrl: String? = null
+    private var abrState = FastAbr.State()
+    private var startEstimate = START_BPS
+
+    /** Lo que entregó el servidor del enlace actual (si se midió 8 s o más bajando) queda recordado; se empieza de cero. */
+    private fun noteHostSpeed() {
+        speedUrl?.let { u -> if (paceMs >= 8_000) HostSpeed.record(u, (paceBytes / paceMs * 8_000).toLong()) }
+        speedUrl = null
+        paceBytes = 0.0; paceMs = 0.0; paceLastAt = 0L
+    }
     private var paceBytes = 0.0 // bytes recibidos mientras el reproductor bajaba (con olvido: ~últimos 40 s de bajada)
     private var paceMs = 0.0
 
@@ -2021,6 +2042,8 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
             .put("vel", (bwMeter?.bitrateEstimate ?: 0L) / 1000) // velocidad medida por el reproductor (kb/s)
             .put("juntar", (loadCtl?.rebufferGoalUs ?: 0L) / 1000) // 1.9.249: cuánto se junta tras esta trabada (ms; 0 = lo normal)
             .put("ritmo", paceRatio().let { if (it < 0) -1.0 else Math.round(it * 100) / 100.0 }) // 15-12: lo que entrega el servidor / lo que pide el video
+            .put("parteCon", startEstimate / 1000) // 16-12: con qué velocidad supuesta partió (kb/s; 4000 = sin recordar)
+            .put("abandonos", abrState.abandoned) // 16-12: trozos dejados por llegar tarde (FastAbr)
             .put("red", netKind())
             .put("trabadas90s", stalls.size)
             .put("erroresBajada", loadErrors)
@@ -2739,7 +2762,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val videoMs = ahead - base[1]
         val first = startRate.first()
         val span = now - first[0]
-        if (videoMs < 800 || span < 1_500) return
+        if (videoMs < 800 || span < 1_500) { priorGate(ctl); return }
         val need = (got - base[0]).toDouble() / videoMs // bytes por ms de video
         val rate = (got - first[1]).toDouble() / span // bytes por ms que llegan
         if (need <= 0) return
@@ -2747,6 +2770,18 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         val goal = if (rate < need * 0.85) START_SLOW_MAX_MS else if (rate < need * 1.1) START_SLOW_MS else 0L
         if (goal > ctl.startGoalUs / 1000) { ctl.startGoalUs = goal * 1000; startNeedMs = goal }
         else if (rate >= need * 1.5 && ctl.startGoalUs > 0) { ctl.startGoalUs = 0; startNeedMs = 1_500 }
+    }
+
+    // 16-12: sin medición todavía (un video parte antes de alcanzar a medir: el primer trozo llega de golpe), lo que este
+    // servidor entregó la vez anterior (HostSpeed). Si no alcanza holgado para la calidad elegida (una sola calidad:
+    // nada que bajar), se juntan START_SLOW_MS antes de partir en vez de partir y pegarse al segundo. La medición de
+    // verdad (más arriba) lo corrige apenas puede
+    private fun priorGate(ctl: RebufferLoadControl) {
+        val u = speedUrl ?: return
+        val known = HostSpeed.known(u) ?: return
+        val bps = videoBps().takeIf { it > 0 } ?: return
+        if (known >= (bps + 128_000) * 1.1 || ctl.startGoalUs >= START_SLOW_MS * 1000) return
+        ctl.startGoalUs = START_SLOW_MS * 1000; startNeedMs = START_SLOW_MS
     }
 
     // Mira lo que va llegando 4 veces por segundo mientras se ve el logo
@@ -4631,6 +4666,7 @@ class PlayerActivity : ComponentActivity(), dev.tvchile.app.tv.Presence.Watching
         }
         ui.removeCallbacksAndMessages(null)
         window.decorView.removeCallbacks(decReport)
+        noteHostSpeed()
         player?.release()
         player = null
         prefetcher.shutdown()
