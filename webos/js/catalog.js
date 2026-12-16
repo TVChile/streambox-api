@@ -84,7 +84,7 @@ var Catalog = (function () {
     if (!u) { { img.style.visibility = 'hidden'; if (img.parentNode) img.parentNode.classList.add('noImg'); } return; }
     img.style.opacity = '0';
     img.onload = function () { img.style.opacity = '1'; if (img.parentNode) img.parentNode.classList.remove('noImg'); };
-    img.onerror = function () { if (alt && img.src !== alt && u !== alt) { u = alt; img.src = alt; } else { img.style.visibility = 'hidden'; if (img.parentNode) img.parentNode.classList.add('noImg'); } };
+    img.onerror = function () { if (u && u.indexOf('/home/p/') >= 0) Cat.mirrorBroken(); if (alt && img.src !== alt && u !== alt) { u = alt; img.src = alt; } else { img.style.visibility = 'hidden'; if (img.parentNode) img.parentNode.classList.add('noImg'); } };
     img.src = u;
   }
 

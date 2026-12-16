@@ -575,10 +575,11 @@ class TvBanner(
                     val d = runCatching { Api.details(it.type, it.id) }.getOrNull() ?: continue
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                         val known = BackPick.known(app, d)
-                        if (known != null) runCatching {
-                            Glide.with(app).downloadOnly().load(CatalogUi.sized(known)).priority(Priority.LOW).submit()
-                        } else BackPick.pick(app, d, low = true)
-                        (d.logo ?: CatalogUi.logoOf(it.id))?.let { u -> runCatching { Glide.with(app).downloadOnly().load(u).priority(Priority.LOW).submit() } }
+                        // 16-12: por el carril de lo de antemano (de a 2), detrás de lo que está a la vista
+                        if (known != null) ImgLane.run { r -> runCatching {
+                            Glide.with(app).downloadOnly().load(CatalogUi.sized(known)).priority(Priority.LOW).addListener(ImgLane.listener(r)).submit()
+                        }.onFailure { r() } } else BackPick.pick(app, d, low = true)
+                        (d.logo ?: CatalogUi.logoOf(it.id))?.let { u -> ImgLane.run { r -> runCatching { Glide.with(app).downloadOnly().load(u).priority(Priority.LOW).addListener(ImgLane.listener(r)).submit() }.onFailure { r() } } }
                     }
                 }
             }

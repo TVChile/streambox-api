@@ -184,6 +184,19 @@ object Net {
     /** Suelta las conexiones guardadas de En vivo (rescate de un canal que no parte: como abrir la app de nuevo). */
     fun liveFresh() { runCatching { liveClient.connectionPool().evictAll() } }
 
+    /**
+     * 16-12 (el usuario: «al abrir después de una suspensión anda extremadamente pegada… y demora demasiado en cargar
+     * logos, pósters y el carrusel»): al volver a la app después de un rato fuera (la TV box se suspendió), las conexiones
+     * guardadas (API, imágenes, canales) murieron con el wifi dormido, pero la app las seguía usando: cada pedido esperaba
+     * ahí hasta que el ping o el tiempo tope las daba por muertas (6–25 s) y recién se abría otra. Ahora se cierran al
+     * volver (solo las que no se están usando) y lo siguiente abre una nueva al tiro. De fondo (cerrar un socket toca la red).
+     */
+    fun wakeFresh() {
+        dev.tvchile.app.Bg.thread("conexiones", android.os.Process.THREAD_PRIORITY_BACKGROUND) {
+            for (c in listOf(client, imageClient, apiClient, liveClient)) runCatching { c.connectionPool().evictAll() }
+        }
+    }
+
     // 16-12 (el usuario: «las imágenes del carrusel, logos y pósters se demoran en cargar»): las imágenes iban por el
     // cliente de toda la app, en HTTP/2: todo lo de image.tmdb.org (o de images.metahub.space) por UNA conexión, guardada
     // 5 min. Si esa conexión muere en silencio (el wifi de la TV box se duerme, el módem o la compañía la cortan sin

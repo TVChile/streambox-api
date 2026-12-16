@@ -45,6 +45,7 @@ class App : Application() {
 
     override fun onCreate() {
         StartupReport.appStart = android.os.SystemClock.elapsedRealtime() // 22-11: medición del arranque
+        FrameWatch.wake() // 16-12: los primeros 20 s también se miden aparte (`inicio` en el reporte de fluidez)
         // 16-12: los trabajadores de corrutinas quedan 10 min dormidos (antes 60 s) antes de apagarse: cada uno nuevo es un
         // hilo que crea quien pide el trabajo (muchas veces la pantalla) y en la TV box de Entel crear un hilo llegó a trabar
         // la pantalla 2,4 s. Se lee al crear el despachador (antes de cualquier uso de corrutinas)
@@ -148,6 +149,7 @@ class App : Application() {
     /** La pantalla a la vista (o null): la usa el actualizador para ofrecer «Instalar» donde se esté. */
     internal fun front(): android.app.Activity? = resumed?.get()?.takeIf { !it.isFinishing && !it.isDestroyed }
     private var started = 0
+    private var backAt = 0L // cuándo se dejó la app (ninguna pantalla a la vista)
     private fun installDex() {
         dev.tvchile.app.tv.OfflineBadge.install(this) // aviso «Sin internet» arriba a la derecha (1.9.354)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
@@ -155,13 +157,21 @@ class App : Application() {
                 runCatching { dev.tvchile.app.family.FamilyActivity.gateIfNeeded(a) } } // 14-12: PIN del perfil al abrir la app
             override fun onActivityPaused(a: android.app.Activity) { if (resumed?.get() === a) resumed = null; FrameWatch.paused(a) }
             override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
-            override fun onActivityStarted(a: android.app.Activity) { started++; MemWatch.started()
+            override fun onActivityStarted(a: android.app.Activity) {
+                // 16-12: la app vuelve a la vista después de un rato fuera (suspensión de la TV box): fuera las conexiones
+                // guardadas (murieron con el wifi dormido) y se mide qué traba esos primeros segundos y cómo se dibuja
+                if (started == 0 && backAt > 0 && android.os.SystemClock.elapsedRealtime() - backAt > 30_000L) {
+                    Net.wakeFresh(); FrameWatch.wake()
+                    MainWatch.watch(a, "despertar", 12_000)
+                }
+                started++; MemWatch.started()
                 dev.tvchile.app.tv.Presence.screenStarted(a); dev.tvchile.app.tv.Presence.appStarted() }
             // 04-12: al dejar la app (ninguna pantalla a la vista) se manda lo que quedó juntado del reporte de tiempos. Antes
             // solo salía cada 3 min o al salir del reproductor: lo anotado al abrir (canal, trabas) se perdía si se cerraba
             // antes. Como mucho 1 petición por salida, y solo si hay algo (flush no hace nada con la cola vacía)
             override fun onActivityStopped(a: android.app.Activity) {
                 started = (started - 1).coerceAtLeast(0)
+                if (started == 0 && !a.isChangingConfigurations) backAt = android.os.SystemClock.elapsedRealtime()
                 MemWatch.stopped()
                 dev.tvchile.app.tv.Presence.screenStopped(a)
                 if (started == 0 && !a.isChangingConfigurations) dev.tvchile.app.tv.Presence.appStopped()

@@ -131,13 +131,15 @@ object LiveImages {
                 n++
                 // Los de la lista van a la memoria (se ven todos al recorrer la guía); los demás tamaños, listos en el
                 // disco ya achicados (sin ocupar memoria: se leen del equipo en milisegundos, sin red)
+                // 16-12: por el carril de lo de antemano (de a 2): tras instalar son ~140 logos que preparar y antes partían
+                // todos juntos, ocupando el procesador y los cupos de Glide justo cuando arranca la app
                 if (logoTv) {
                     // prioridad baja (1.9.152): lo que se está mostrando se carga primero. 1.9.180 («extremadamente lite»):
                     // solo el de la lista y el de la franja; los demás tamaños se sacan del disco de Glide al usarlos
-                    rowLogo(rm, c, ch).priority(LOW).preload()
+                    ImgLane.run { r -> rowLogo(rm, c, ch).priority(LOW).addListener(ImgLane.listener(r)).preload() }
                     val k = "z" + c.dp(92) + ":" + LogoMirror.model(ch.logo!!) + (if (ch.logoFlat) "|f" else "")
-                    if (k !in marked) zapLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).preload()
-                } else phoneLogo(rm, c, ch).priority(LOW).preload()
+                    if (k !in marked) ImgLane.run { r -> zapLogo(rm, c, ch).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).addListener(ImgLane.listener(r)).preload() }
+                } else ImgLane.run { r -> phoneLogo(rm, c, ch).priority(LOW).addListener(ImgLane.listener(r)).preload() }
             }
             if (logoQueue.isEmpty()) logoCtx = null else artHandler.post(this)
         }
@@ -171,7 +173,8 @@ object LiveImages {
                 val k = "a" + c.dp(196) + ":" + u
                 if (k in marked) continue // ya está en el disco (1.9.235)
                 // Solo al disco (son grandes: en memoria desplazarían a los logos); al mostrarlas salen del equipo, sin red
-                zapArt(rm, c, u).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).preload() // la del recuadro de arriba la tiene EpgArt (1.9.131)
+                // 16-12: por el carril de lo de antemano (de a 2): antes las ~70 se encolaban de una y ocupaban los cupos de Glide
+                ImgLane.run { r -> zapArt(rm, c, u).skipMemoryCache(true).priority(LOW).addListener(markWhenSaved(k)).addListener(ImgLane.listener(r)).preload() } // la del recuadro de arriba la tiene EpgArt (1.9.131)
             }
             if (artQueue.isEmpty()) artCtx = null else artHandler.post(this)
         }

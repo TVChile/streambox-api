@@ -2592,6 +2592,11 @@ class LiveActivity : FragmentActivity(), dev.tvchile.app.tv.Presence.Watching {
         // Canal simulado atrasado (pausa o retroceso): al volver sigue igual de atrasado, sumando lo que se estuvo fuera
         if (SimChannel.isSim(cur?.url)) simShiftNext = if (simBehindAtStop > 5000) simBehindAtStop + away else 0L
         if (away > 60_000L) Epg.appOpened() // volver a la app = abrirla: la guía se revisa (1.9.301)
+        // 16-12 (el usuario: «tras una suspensión anda extremadamente pegada»): al volver después de más de 1 min, lo pesado
+        // de fondo (imágenes de la franja y del recuadro de todos los canales, pantallas de carga, logos, la guía por
+        // internet) espera a que el canal se vea, como al abrir la app (afterStart). Antes, al volver, todo partía junto con
+        // la recarga del canal y las imágenes a la vista
+        if (away > 60_000L) { heavyOk = false; heavyTimer = false; ui.removeCallbacks(heavyRun) }
         startedAt = SystemClock.elapsedRealtime()
         if (surfaceHidden) showSurfaceAfterDraw()
         // 04-12 (el usuario: «sigue glitcheando al ir de Catálogo a En vivo»): la pantalla de carga sale ya, pero el canal se

@@ -69,10 +69,17 @@ object CatalogUi {
     // uno por uno. Ahora lo que va con prioridad baja queda solo en el disco, ya achicado (sale en ~20–40 ms al
     // mostrarlo, sin internet); la memoria queda para lo que se ve. En los demás equipos, como antes
     fun preloadBackUrl(ctx: android.content.Context, u: String, low: Boolean = false) {
-        Glide.with(ctx.applicationContext).load(sized(u)).override(BACK_W, BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
-            .centerCrop().diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
-            .let { if (low) it.priority(com.bumptech.glide.Priority.LOW) else it }
-            .let { if (low && BackSize.tight) it.skipMemoryCache(true) else it }.preload(BACK_W, BACK_H)
+        val app = ctx.applicationContext
+        val go = { r: ImgLane.Release? ->
+            Glide.with(app).load(sized(u)).override(BACK_W, BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
+                .centerCrop().diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
+                .let { if (low) it.priority(com.bumptech.glide.Priority.LOW) else it }
+                .let { if (low && BackSize.tight) it.skipMemoryCache(true) else it }
+                .let { if (r != null) it.addListener(ImgLane.listener(r)) else it }.preload(BACK_W, BACK_H)
+            Unit
+        }
+        // 16-12: lo de prioridad baja (fondos que todavía no se ven) va por el carril de lo de antemano (de a 2)
+        if (low) ImgLane.run { r -> go(r) } else go(null)
     }
 
     /**
@@ -96,7 +103,8 @@ object CatalogUi {
                 true
             }
             if (go) listOfNotNull(d.logo, logoOf(d.id)).firstOrNull()?.let { u ->
-                runCatching { Glide.with(app).downloadOnly().load(u).let { if (low) it.priority(com.bumptech.glide.Priority.LOW) else it }.submit() }
+                if (low) ImgLane.run { r -> runCatching { Glide.with(app).downloadOnly().load(u).priority(com.bumptech.glide.Priority.LOW).addListener(ImgLane.listener(r)).submit() }.onFailure { r() } }
+                else runCatching { Glide.with(app).downloadOnly().load(u).submit() }
             }
         }
     }

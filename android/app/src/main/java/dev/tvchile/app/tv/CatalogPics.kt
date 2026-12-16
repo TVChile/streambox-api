@@ -66,7 +66,7 @@ object CatalogPics {
         on = false
         val ev = JSONObject().put("banner", banner).put("logo", logo).put("poster1", firstPoster)
             .put("posters", postersMs).put("pedidos", posters).put("postersRed", postersRed).put("postersMem", postersMem)
-            .put("pantalla", "tv")
+            .put("pantalla", "tv").put("enCarril", ImgLane.waiting()) // 16-12: cargas de antemano esperando su turno
         bannerDe?.let { ev.put("bannerDe", it); ev.put("bannerPedido", bannerAsked - t0); ImgStat.describe(ev, "banner", bannerUrl, bannerAsked, bannerReady) }
         logoDe?.let { ev.put("logoDe", it) }
         dev.tvchile.app.TimingReport.add(ctx, "imagenes", ev)

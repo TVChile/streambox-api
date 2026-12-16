@@ -67,7 +67,12 @@ export async function snapshotHome(apiBase, apiKey, outDir, keepDir = '.home-cop
   }
   const ids = [...srcOf.keys()];
   if (process.env.HOME_SNAPSHOT_MAX) ids.length = Math.min(ids.length, Number(process.env.HOME_SNAPSHOT_MAX)); // solo pruebas
-  if (!(await hasFfmpeg())) { console.warn('[inicio] sin ffmpeg: sin copias de pósters'); return; }
+  // 16-12 (el usuario: «demoran demasiado en cargar los pósters»): la publicación rápida (cada cambio subido) corre sin
+  // ffmpeg y antes se saltaba TODO: la web salía sin las copias y la lista que ya tenía la app (y la guardada en Cloudflare)
+  // apuntaba a archivos que ya no existían (Pages respondía su página HTML: la app fallaba y recién pedía el original).
+  // Ahora sin ffmpeg se publican igual las copias ya hechas (caché de GitHub o Pages) y la lista dice solo esas
+  const canMake = await hasFfmpeg();
+  if (!canMake) console.warn('[inicio] sin ffmpeg: solo se publican las copias de pósters ya hechas');
   mkdirSync(keepDir, { recursive: true });
   // De dónde salió cada copia: lo guardado entre vueltas o, si no, la lista ya publicada
   const srcFile = join(keepDir, '..', 'src.json');
@@ -89,6 +94,7 @@ export async function snapshotHome(apiBase, apiKey, outDir, keepDir = '.home-cop
       const file = join(keepDir, `${id}.webp`);
       const src = srcOf.get(id);
       if (prev[id] === src && (await fromPages(`home/p/${id}.webp`, file))) { have.add(id); reused++; continue; }
+      if (!canMake) { failed++; continue; }
       const ok = await ffmpeg(['-user_agent', 'Mozilla/5.0', '-i', src, '-vf', 'scale=300:450:force_original_aspect_ratio=increase,crop=300:450',
         '-frames:v', '1', '-c:v', 'libwebp', '-quality', '78', file], 25000);
       if (ok && existsSync(file) && statSync(file).size > 500) { have.add(id); made++; } else { rmSync(file, { force: true }); failed++; }

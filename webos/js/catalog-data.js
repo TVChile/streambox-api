@@ -234,12 +234,21 @@ var Cat = (function () {
   (function loadMirror() {
     try { var o = JSON.parse(localStorage.getItem('pmirror') || 'null'); if (o) mirror = o; } catch (e) {}
     if (mirror && Date.now() - mirror.at < 6 * 3600000) return;
-    Api.get(Api.web + '/home/p/list.json', 10000).then(function (t) {
+    // 16-12 (como Android 1.9.483): con una marca de la hora en la dirección (Cloudflare llegó a entregar una lista vieja)
+    Api.get(Api.web + '/home/p/list.json?t=' + Math.floor(Date.now() / (6 * 3600000)), 10000).then(function (t) {
       var ids = {}; (JSON.parse(t).ids || []).forEach(function (i) { ids[i] = 1; });
       mirror = { at: Date.now(), ids: ids };
       try { localStorage.setItem('pmirror', JSON.stringify(mirror)); } catch (e) {}
     }).catch(function () {});
   })();
+  // 16-12 (el usuario: «los pósters demoran demasiado»): la lista decía que había copias que ya no estaban (Pages respondía
+  // su página: cada póster fallaba y recién se pedía el original). Una copia que falla apaga las copias en esta apertura
+  // y la lista se vuelve a pedir en la próxima (catalog.js, loadImg)
+  function mirrorBroken() {
+    if (!mirror) return;
+    mirror = null;
+    try { localStorage.removeItem('pmirror'); } catch (e) {}
+  }
   function card(it) {
     var official = !it.posterEdited && isImdb(it.id) ? 'https://images.metahub.space/poster/medium/' + it.id + '/img' : null;
     var light = official && mirror && mirror.ids[it.id] ? Api.web + '/home/p/' + it.id + '.webp' : null;
@@ -384,7 +393,7 @@ var Cat = (function () {
   return {
     isImdb: isImdb, isBillboard: isBillboard, backdropOf: backdropOf, logoOf: logoOf, sized: sized, posterOf: posterOf, norm: norm, kind: kind, runtime: runtime,
     remaining: remaining, esc: esc, imdbHtml: imdbHtml, items: items, homeCached: homeCached, homeFresh: homeFresh, home: home, isMine: isMine,
-    detailsCached: detailsCached, getDetail: getDetail, editsCheck: editsCheck, fetchDetail: fetchDetail, refreshPending: refreshPending, prefetch: prefetch, backOf: backOf, card: card,
+    detailsCached: detailsCached, getDetail: getDetail, editsCheck: editsCheck, fetchDetail: fetchDetail, refreshPending: refreshPending, prefetch: prefetch, backOf: backOf, card: card, mirrorBroken: mirrorBroken,
     profileChanged: function () { homeMem = null; homeAt = 0; homeEtag = localStorage.getItem('home3_etag' + Fam.suffix()) || null; homePersonal = false; },
     cwLoad: cwLoad, cwVisible: cwVisible, cwHidden: cwHidden, cwTrim: cwTrim, cwOf: cwOf, cwCards: cwCards, cwPlace: cwPlace, cwKeepPins: cwKeepPins, myList: myList, inMyList: inMyList, toggleMyList: toggleMyList, because: because,
     metaHtml: metaHtml, tagsText: tagsText, badgesHtml: badgesHtml, factsHtml: factsHtml, ageText: ageText, date: date,

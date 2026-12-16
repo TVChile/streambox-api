@@ -474,8 +474,12 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
             if (c.wide || c.id.isEmpty()) continue
             val url = dev.tvchile.app.phone.posterFit(c.image, hp)?.takeIf { it.isNotBlank() } ?: continue
             if (!preloaded.add(url)) continue
-            g.load(url).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).centerCrop().override(w, hp)
-                .priority(com.bumptech.glide.Priority.LOW).let { if (BackSize.tight) it.skipMemoryCache(true) else it }.preload(w, hp)
+            // 16-12: por el carril de lo de antemano (de a 2), así no les quitan cupo a los pósters que están a la vista
+            ImgLane.run { r ->
+                g.load(url).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).centerCrop().override(w, hp)
+                    .priority(com.bumptech.glide.Priority.LOW).let { if (BackSize.tight) it.skipMemoryCache(true) else it }
+                    .addListener(ImgLane.listener(r)).preload(w, hp)
+            }
         }
     }
 

@@ -71,6 +71,15 @@ object OkGlide {
                     callback.onLoadFailed(HttpException(r.message(), r.code()))
                     return
                 }
+                // 16-12 (el usuario: «los pósters demoran demasiado»): una página (HTML) en vez de imagen falla al tiro, sin
+                // bajarla entera ni intentar abrirla como imagen; así parte enseguida la imagen de respaldo. Pasaba con las
+                // copias livianas de pósters de Pages que ya no estaban (Pages responde su página de inicio con 200)
+                val type = r.header("Content-Type").orEmpty()
+                if (type.startsWith("text/html")) {
+                    if (url.toStringUrl().contains("/home/p/")) dev.tvchile.app.tv.PosterMirror.broken()
+                    callback.onLoadFailed(HttpException("No es una imagen ($type)", 415))
+                    return
+                }
                 val s = ContentLengthInputStream.obtain(body.byteStream(), body.contentLength())
                 stream = s
                 callback.onDataReady(s)

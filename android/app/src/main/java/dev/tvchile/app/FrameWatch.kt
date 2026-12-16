@@ -36,6 +36,12 @@ object FrameWatch {
     // 16-12 (el usuario: «optimiza al máximo la navbar»): los cuadros dibujados mientras el menú lateral se abre, está
     // abierto o se cierra van además aparte (`menu` en el reporte: cuántos, lentos, mediana y 90 %). Se comparan por la hora
     // del cuadro (llegan después, en otro hilo) con cuándo se abrió y cerró el menú
+    // 16-12 (el usuario: «al abrir por primera vez, tras instalar o tras una suspensión anda extremadamente pegada»):
+    // los cuadros de los primeros 20 s después de abrir la app o de volver a ella tras un rato fuera van además aparte
+    // (`inicio` en el reporte), para comparar ese momento con el resto
+    @Volatile private var wakeFrom = 0L
+    private const val WAKE_NS = 20_000_000_000L
+    fun wake() { wakeFrom = System.nanoTime() }
     @Volatile private var menuFrom = Long.MAX_VALUE
     @Volatile private var menuTo = Long.MAX_VALUE
     fun menu(on: Boolean) {
@@ -62,6 +68,7 @@ object FrameWatch {
         val worst = ArrayList<LongArray>() // los 3 peores: total + las 7 partes (ns)
         var keyFrames = 0; var keySlow = 0
         var menuFrames = 0; var menuSlow = 0; val menuTotals = IntArray(64) // con el menú lateral abierto o moviéndose
+        var wakeFrames = 0; var wakeSlow = 0; val wakeTotals = IntArray(64); val wakeSum = LongArray(7) // primeros 20 s
     }
 
     private val PARTS = arrayOf("teclas", "animacion", "acomodar", "dibujar", "imagenes", "comandos", "grafica")
@@ -100,6 +107,10 @@ object FrameWatch {
         s.frames++
         s.totals[(total / 1_000_000L).toInt().coerceIn(0, 63)]++
         val vsync = if (Build.VERSION.SDK_INT >= 26) m.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP) else System.nanoTime()
+        if (wakeFrom > 0 && vsync >= wakeFrom && vsync - wakeFrom < WAKE_NS) {
+            s.wakeFrames++; s.wakeTotals[(total / 1_000_000L).toInt().coerceIn(0, 63)]++
+            if (total > SLOW_NS) { s.wakeSlow++; for (i in 0 until 7) s.wakeSum[i] += parts[i] / 1000 }
+        }
         if (vsync >= menuFrom && vsync <= menuTo) {
             s.menuFrames++; s.menuTotals[(total / 1_000_000L).toInt().coerceIn(0, 63)]++
             if (total > SLOW_NS) s.menuSlow++
@@ -160,6 +171,9 @@ object FrameWatch {
             .put("quietos", s.quiet).put("quietosPorSeg", "%.1f".format(java.util.Locale.US, s.quiet * 1000.0 / (android.os.SystemClock.uptimeMillis() - s.since).coerceAtLeast(1)))
             .put("demoraMedia", s.delaySum / s.frames.coerceAtLeast(1) / 1000)
             .also { if (s.gpuN > 0) it.put("graficaMedia", s.gpuSum / s.gpuN / 1000).put("graficaN", s.gpuN) }
+            .also { if (s.wakeFrames >= 10) it.put("inicio", JSONObject().put("cuadros", s.wakeFrames).put("lentos", s.wakeSlow)
+                .put("lentosPct", s.wakeSlow * 100 / s.wakeFrames).put("p50", pct(s.wakeTotals, s.wakeFrames, 0.5)).put("p90", pct(s.wakeTotals, s.wakeFrames, 0.9))
+                .put("enLentos", JSONObject().also { o -> val t = s.wakeSum.sum().coerceAtLeast(1); for (i in 0 until 7) o.put(PARTS[i], s.wakeSum[i] * 100 / t) })) }
             .also { if (s.menuFrames >= 10) it.put("menu", JSONObject().put("cuadros", s.menuFrames).put("lentos", s.menuSlow)
                 .put("lentosPct", s.menuSlow * 100 / s.menuFrames).put("p50", pct(s.menuTotals, s.menuFrames, 0.5)).put("p90", pct(s.menuTotals, s.menuFrames, 0.9))) })
     }
