@@ -558,25 +558,25 @@ body[data-section="vod"] #stage > *:not(#vod):not(#toast):not(#offlineBadge) { v
 #vPanel.vEps { background: rgba(0,0,0,.94); }
 /* 15-12: Episodios como Netflix (igual que la app de Android): pantalla completa, temporadas arriba y tarjetas a los lados */
 .veFull { position: absolute; left: 0; top: 0; right: 0; bottom: 0; padding: 40px 56px 28px; box-sizing: border-box; }
-.veOne { font-size: 24px; font-weight: bold; padding: 8px 0; }
+.veOne { font-size: 21px; font-weight: bold; padding: 8px 0; }
 .veChips { display: flex; padding: 4px 0 4px; white-space: nowrap; overflow: hidden; }
 .veChip { height: 42px; line-height: 42px; padding: 0 20px; margin-right: 10px; border-radius: 21px; background: #2A2F37; font-size: 19px; font-weight: bold; box-sizing: border-box; }
 .veChip.sel { box-shadow: inset 0 0 0 3px #fff; }
 .veChip.focus { background: #fff; color: #000; }
 .veStrip { position: relative; margin-top: 24px; overflow: hidden; }
 #veList { white-space: nowrap; transition: transform .2s; }
-.veCard { display: inline-block; vertical-align: top; width: 300px; margin-right: 24px; white-space: normal; }
-.veImg { position: relative; width: 300px; height: 169px; border-radius: 8px; overflow: hidden; background: #22262C; box-sizing: border-box; }
+.veCard { display: inline-block; vertical-align: top; width: 240px; margin-right: 24px; white-space: normal; }
+.veImg { position: relative; width: 240px; height: 135px; border-radius: 8px; overflow: hidden; background: #22262C; box-sizing: border-box; }
 .veImg img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .veCard.cur .veImg { box-shadow: inset 0 0 0 2px #fff; }
 .veCard.cur .veImg img { padding: 2px; box-sizing: border-box; border-radius: 8px; }
 .veCard.focus .veImg { box-shadow: 0 0 0 4px #fff; }
 .veBar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(255,255,255,.4); }
 .veBar div { height: 100%; background: #1E88E5; }
-.vePlay { position: absolute; left: 50%; top: 50%; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; background: rgba(0,0,0,.6); box-shadow: inset 0 0 0 1px rgba(255,255,255,.8); }
-.vePlay svg { width: 24px; height: 24px; margin: 10px; fill: #fff; }
-.veName { font-size: 19px; font-weight: bold; padding-top: 12px; max-height: 2.4em; overflow: hidden; line-height: 1.2; }
-.veSub { font-size: 16px; color: #C2C6D0; padding-top: 6px; max-height: 5.2em; overflow: hidden; line-height: 1.3; }
+.vePlay { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%; background: rgba(0,0,0,.6); box-shadow: inset 0 0 0 1px rgba(255,255,255,.8); }
+.vePlay svg { width: 20px; height: 20px; margin: 8px; fill: #fff; }
+.veName { font-size: 18px; font-weight: bold; padding-top: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.2; } /* 16-12: como la APK, una línea con «…» (antes 2 líneas que se montaban en el resumen) */
+.veSub { font-size: 16px; color: #C2C6D0; padding-top: 6px; max-height: 3.9em; overflow: hidden; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 
 /* Capa al costado al adelantar/atrasar (15-12, como Netflix) */
 #vSide { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
