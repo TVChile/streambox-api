@@ -9,7 +9,7 @@
 // Diferencia con Android (por ahora): no les pregunta a GnulaHD ni a NetMirror desde la TV (LiveSearch), solo a la API.
 var Search = (function () {
   var $ = function (id) { return document.getElementById(id); };
-  var COLS = 5, KEY = 46, GAP = 6, LIST_MAX = 5;
+  var COLS = 4, KEY = 46, GAP = 6, LIST_MAX = 5;
   var LETTERS = ['abcdefg', 'hijklmn', 'ñopqrst', 'uvwxyz'], NUMBERS = ['1234567', "890&':-", '.,!?()/', '+#@";_'];
   var CATEGORIES = [['Acción', 'acción'], ['Comedia', 'comedia'], ['Terror', 'terror'], ['Animación', 'animación'], ['Anime', 'anime'],
     ['Romance', 'romance'], ['Suspenso', 'suspenso'], ['Ciencia ficción', 'ciencia ficción'], ['Aventura', 'aventura'], ['Drama', 'drama'],
@@ -370,7 +370,7 @@ var Search = (function () {
         built = true;
         var st = document.getElementById('stage'), W = parseFloat(st.style.width) || 1200;
         var right = W - 72 - 36 - (KEY * 7 + GAP * 7) - 28 - 4 - 28;
-        tall = Math.floor((right / COLS - 8) * 3 / 2);
+        tall = Math.floor((right / COLS - 14) * 3 / 2); // 16-12: como posterTall de la APK (7 de cada lado)
         buildKeyboard();
       }
       zone = 'keys'; kr = 1; kc = 0; // al abrir, el foco en la «A»

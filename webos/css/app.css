@@ -333,6 +333,7 @@ body:not([data-section="live"]) #liveClock { display: none; }
 .card.cw { width: 446px; -webkit-transition: -webkit-transform .16s; transition: transform .16s; }
 .card.cw.focus { -webkit-transform: scale(1.06); transform: scale(1.06); z-index: 3; }
 .card.focus::after { border-radius: 8px !important; }
+.sCard.focus::after { border-radius: 5px !important; }
 .card.focus::after, .dCard.focus::after, .sCard.focus::after, .dEp.focus .dEpFrame::after {
   content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; border: 4px solid #fff; border-radius: 12px; pointer-events: none; z-index: 5; }
 .cpName { visibility: hidden; position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: -webkit-box; display: flex; -webkit-box-align: center; align-items: center;
@@ -459,7 +460,7 @@ body:not([data-section="live"]) #liveClock { display: none; }
   color: #E6E8EC; font-size: 18px; font-weight: 700; white-space: nowrap; }
 .sChip.focus { background: #fff; color: #000; }
 .sGrid { display: -webkit-box; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; }
-.sCard { position: relative; margin: 6px 4px; -webkit-box-flex: 0; flex: none; border-radius: 12px; background: #15181c; overflow: hidden;
+.sCard { position: relative; margin: 4px 7px; -webkit-box-flex: 0; flex: none; border-radius: 5px; background: #15181c; overflow: hidden;
   -webkit-transition: -webkit-transform .13s; transition: transform .13s; }
 
 /* ---------- Reproductor de películas y series (vod.js, etapa 3): medidas de player_controls_tv.xml ----------
