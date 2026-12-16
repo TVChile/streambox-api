@@ -3,3 +3,5 @@
 app/apk/*.apk
 # La app «Subir a Telegram» (01-12) también la entrega Pages, no la API
 app/subir/*.apk
+# La «LG de prueba» (16-12) también la entrega Pages, no la API
+app/lgprueba/*.apk
