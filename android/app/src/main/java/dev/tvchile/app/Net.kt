@@ -184,18 +184,45 @@ object Net {
     /** Suelta las conexiones guardadas de En vivo (rescate de un canal que no parte: como abrir la app de nuevo). */
     fun liveFresh() { runCatching { liveClient.connectionPool().evictAll() } }
 
+    // 16-12 (el usuario: «las imágenes del carrusel, logos y pósters se demoran en cargar»): las imágenes iban por el
+    // cliente de toda la app, en HTTP/2: todo lo de image.tmdb.org (o de images.metahub.space) por UNA conexión, guardada
+    // 5 min. Si esa conexión muere en silencio (el wifi de la TV box se duerme, el módem o la compañía la cortan sin
+    // avisar), OkHttp 3.12 la sigue usando: cada carátula, fondo y logo esperaba ahí hasta rendirse (8 s) y un «tiempo
+    // agotado» en HTTP/2 no la descarta (lo mismo que trababa los canales de GTD, 1.9.400). Ahora las imágenes tienen su
+    // propio guardado de conexiones y cada conexión manda un ping cada 6 s: si el servidor no contesta antes del siguiente,
+    // se cierra y lo pendiente se repite en una nueva (en ≤ 12 s, no nunca). Mientras hay pings, el módem no olvida la
+    // conexión. Además anota en qué se va el tiempo de cada imagen (ImgStat, para los reportes). Consumo: ~100 bytes por
+    // conexión cada 6 s, solo mientras está abierta (hasta 5 min después de la última imagen); 0 peticiones a la API
+    val imageClient: OkHttpClient by lazy {
+        client.newBuilder().connectionPool(okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .pingInterval(6, TimeUnit.SECONDS).eventListenerFactory(ImgStat.factory).build()
+    }
+
+    // Lo mismo para la API (inicio, fichas, búsqueda): su conexión quedaba guardada 5 min sin vigilancia y, si moría en
+    // silencio, cada pedido esperaba hasta 25 s. Ping cada 10 s (más holgado: un pedido a la API nunca debe caerse por
+    // una respuesta lenta del wifi). Los reportes del Catálogo de la TV box decían 3,6–7,4 s para traer el inicio por
+    // internet cuando la API lo entrega en 0,2–1,3 s. Mismo DNS, interceptores y medición (NetTrace)
+    val apiClient: OkHttpClient by lazy {
+        client.newBuilder().connectionPool(okhttp3.ConnectionPool(6, 5, TimeUnit.MINUTES)).pingInterval(10, TimeUnit.SECONDS).build()
+    }
+
     /**
      * 14-12 (el usuario: «hay imágenes que tardan mucho»): abre de antemano la conexión segura con los servidores de
      * imágenes (DNS + cifrado: 1–3 viajes, 0,3–1 s cada uno desde Chile), así la 1.ª carátula, fondo o logo no la paga.
      * Una vez por apertura de la app, de fondo: 1 pedido chico (HEAD) por servidor; queda en el guardado de conexiones.
      */
-    @Volatile private var imagesWarm = false
+    // 16-12: con el cliente de imágenes (sus conexiones) y no solo una vez por apertura: también al volver al Catálogo, a
+    // una ficha o a la búsqueda después de un rato sin imágenes (sus conexiones se sueltan a los 5 min sin uso). Si hace
+    // menos de 4 min que llegó una imagen, las conexiones siguen abiertas y no se pide nada
+    @Volatile private var imagesWarmAt = 0L
     fun warmImageHosts() {
-        if (imagesWarm) return
-        imagesWarm = true
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - imagesWarmAt < 4 * 60_000L || (ImgStat.lastNetAt > 0 && now - ImgStat.lastNetAt < 4 * 60_000L)) return
+        imagesWarmAt = now
+        if (android.os.Build.FINGERPRINT == "robolectric") return // las pruebas no salen a internet
         BgThread({
             for (h in IMAGE_HOSTS) runCatching {
-                client.newCall(okhttp3.Request.Builder().url("https://$h/").head().build()).execute().close()
+                imageClient.newCall(okhttp3.Request.Builder().url("https://$h/").head().build()).execute().close()
             }
         }, "imagenes-conexion").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
     }

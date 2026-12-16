@@ -289,7 +289,11 @@ class TvBanner(
             refresh(c.id)
             val near = i <= 1
             val known = BackPick.known(act, d)
-            if (known != null) { if (!near) CatalogUi.preloadBackUrl(act, known, low = true) }
+            // 16-12 (el usuario: «las imágenes del carrusel y los pósters se demoran»): los fondos de las tarjetas que no se
+            // ven (~300–500 KB cada uno) se bajaban todos juntos al abrir el Catálogo, peleándole el internet a los pósters y
+            // logos de la pantalla. Ahora esperan 4 s (lo de la pantalla ya llegó) y salen de a uno cada 0,5 s; el banner
+            // avanza solo recién a los 8 s
+            if (known != null) { if (!near) ui.postDelayed({ if (items === all && !gone()) CatalogUi.preloadBackUrl(act, known, low = true) }, FAR_WARM_MS + 500L * i) }
             else BackPick.pick(act, d, low = !near) { u -> backFor(c.id, u) }
         }
     }
@@ -485,6 +489,7 @@ class TvBanner(
         ui.removeCallbacks(h.late)
         h.ready = true
         val p = h.bindingAdapterPosition
+        if (p == pos) CatalogPics.logoReady(null) // 16-12: reporte «imagenes» (logo y datos de la 1.ª tarjeta a la vista)
         val atSlot = p == pos && list.scrollState == RecyclerView.SCROLL_STATE_IDLE && abs(h.itemView.left - slotX()) < 2
         if (atSlot) { h.fading = true; h.info.alpha = 0f; h.info.animate().alpha(1f).setDuration(200).withEndAction { h.fading = false }.start() } else effects()
     }
@@ -495,6 +500,7 @@ class TvBanner(
         if (gone() || u == h.backUrl) return
         h.backUrl = u
         val slot = h.bindingAdapterPosition == pos
+        if (slot) CatalogPics.bannerAsked(CatalogUi.sized(u)) // 16-12: reporte «imagenes»
         Glide.with(h.back).load(CatalogUi.sized(u)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(DecodeFormat.PREFER_ARGB_8888)
             .centerCrop().diskCacheStrategy(DiskCacheStrategy.ALL).priority(if (slot) Priority.IMMEDIATE else Priority.HIGH)
             .transition(DrawableTransitionOptions.with(NetFade)).listener(uploadEarly).into(h.back)
@@ -505,6 +511,7 @@ class TvBanner(
     private val uploadEarly = object : com.bumptech.glide.request.RequestListener<android.graphics.drawable.Drawable> {
         override fun onLoadFailed(e: com.bumptech.glide.load.engine.GlideException?, model: Any?, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>, first: Boolean) = false
         override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, t: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean): Boolean {
+            CatalogPics.bannerReady(model as? String, ds)
             (r as? android.graphics.drawable.BitmapDrawable)?.bitmap?.prepareToDraw(); return false
         }
     }
@@ -588,6 +595,7 @@ class TvBanner(
         const val MAX = 8
         const val LOOP = 2000 // vueltas de la tira «sin fin» (se parte a la mitad)
         const val AUTO_MS = 8000L
+        const val FAR_WARM_MS = 4000L // 16-12: fondos de las tarjetas que no se ven, después de lo de la pantalla
         // 15-12 (el usuario: «se siente lento, como se mueve todo»): pasos más cortos (antes 420 y 240 ms)
         const val STEP_MS = 300 // un paso con el control o el dedo
         const val HELD_MS = 190 // con la tecla mantenida

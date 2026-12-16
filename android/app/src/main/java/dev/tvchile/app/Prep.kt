@@ -44,6 +44,9 @@ object Prep {
     )
 
     private val ready = ConcurrentHashMap<String, Ready>()
+    // 16-12: títulos cuyo comienzo de video ya se bajó (o se está bajando) y los que lo piden mientras se prepara el enlace
+    private val precached = ConcurrentHashMap.newKeySet<String>()
+    private val wantPrecache = ConcurrentHashMap<String, Double>()
     private val started = ConcurrentHashMap<String, Long>()
     private val running = ConcurrentHashMap.newKeySet<String>()
     // 21-11 (el usuario: «tarda mucho en abrir las fichas»; los reportes de tiempos: fichas de 2–10 s y videos ya
@@ -77,6 +80,7 @@ object Prep {
     fun take(item: String): Ready? {
         val r = ready.remove(item) ?: return null
         started.remove(item) // 1.9.189: ya se usó; si se vuelve a abrir la ficha se puede preparar de nuevo
+        precached.remove(item); wantPrecache.remove(item)
         return r.takeIf { SystemClock.elapsedRealtime() - it.at < FRESH_MS }
     }
 
@@ -251,8 +255,12 @@ object Prep {
         SourceMemory.pinned(ctx, req.optString("path"))?.let { if (it == "app.nuvehub.plus" || it == "peerflix" || it == "lamovie") return }
         val now = SystemClock.elapsedRealtime()
         // Ya preparado o preparándose hace poco: no se repite
-        ready[item]?.let { if (now - it.at < FRESH_MS) return }
-        started[item]?.let { if (now - it < FRESH_MS) return }
+        // 16-12: si antes se preparó solo el enlace (foco o clic en el Catálogo, sin bajar video) y ahora se pide con el
+        // comienzo del video (la ficha), se baja solo eso: con el enlace ya listo, o al terminar la preparación en curso
+        val wants = req.optBoolean("precache", true)
+        ready[item]?.let { r -> if (now - r.at < FRESH_MS) { if (wants) precacheNow(ctx.applicationContext, item, r, req); return } }
+        started[item]?.let { if (now - it < FRESH_MS) { if (wants && item in running) wantPrecache[item] = req.optDouble("start", 0.0); return } }
+        precached.remove(item)
         // 1.9.189: ya hay un enlace que se vio bien hace menos de 3 h: no hace falta preguntar a la API ni a las fuentes.
         // 1.9.278: pero SÍ se deja listo para Reproducir (antes no se hacía nada y era justo lo más lento en la TV box:
         // «guardado» tardaba 5–11 s): se comprueba ese enlace ahora (no al tocar Reproducir) y se baja su comienzo, así el
@@ -277,10 +285,33 @@ object Prep {
                 val warm = if (good) lastGood(app, item) else null
                 if (warm != null) {
                     ready[item] = warm
-                    if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(app, warm.url, warm.hls, warm.headers, warm.ua, req.optDouble("start", 0.0), warm.latino, maxQuality(app), stop = { stale(g) })
+                    if (!stale(g) && wantsBytes(req, item)) doPrecache(app, item, warm, startOf(req, item), g)
                 } else run(app, req, item, g)
             } catch (e: Throwable) { Log.w(TAG, "no se pudo preparar: ${e.message}") }
             finally { if (got) slots.release(); running.remove(item) }
+        }, "preparar-video").apply { priority = Thread.NORM_PRIORITY - 1 }.start()
+    }
+
+    // 16-12: ¿se baja el comienzo del video? Si lo pidió esta preparación o alguien lo pidió mientras corría (la ficha que
+    // se abrió mientras el foco del Catálogo preparaba el enlace). Se anota para no bajarlo dos veces
+    private fun wantsBytes(req: JSONObject, item: String): Boolean {
+        val asked = req.optBoolean("precache", true) || wantPrecache.containsKey(item)
+        return asked && precached.add(item)
+    }
+    private fun startOf(req: JSONObject, item: String) = wantPrecache.remove(item) ?: req.optDouble("start", 0.0)
+
+    // Si se cortó por otra ficha, queda sin marcar: al volver a esta ficha se sigue (lo ya bajado está en el disco)
+    private fun doPrecache(ctx: Context, item: String, r: Ready, start: Double, g: Int) {
+        try { VideoStart.precache(ctx, r.url, r.hls, r.headers, r.ua, start, r.latino, maxQuality(ctx), stop = { stale(g) }) }
+        finally { if (stale(g)) precached.remove(item) }
+    }
+
+    // El enlace ya está listo (de una preparación sin video): solo se baja el comienzo, de fondo, en su propio turno
+    private fun precacheNow(app: Context, item: String, r: Ready, req: JSONObject) {
+        if (!r.url.startsWith("http") || !precached.add(item)) return
+        val g = gen.incrementAndGet()
+        BgThread({
+            runCatching { if (!stale(g)) doPrecache(app, item, r, req.optDouble("start", 0.0), g) else precached.remove(item) }
         }, "preparar-video").apply { priority = Thread.NORM_PRIORITY - 1 }.start()
     }
 
@@ -312,7 +343,7 @@ object Prep {
         // 1.9.190: con plan guardado, la carrera parte ya, sin preguntar a la API
         fromPlan(ctx, item, req.optString("path"))?.let { win ->
             keepReady(ctx, item, win, since)
-            if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx), stop = { stale(g) })
+            if (!stale(g) && wantsBytes(req, item)) doPrecache(ctx, item, win, startOf(req, item), g)
             return
         }
         val ep = if (req.has("season")) "/${req.getInt("season")}/${req.getInt("episode")}" else ""
@@ -355,7 +386,7 @@ object Prep {
         keepReady(ctx, item, win, since)
         Log.i(TAG, "listo $item: ${win.source}")
         // El comienzo del video (o donde quedó) guardado en el equipo (VideoStart); solo para la ficha que sigue siendo la actual
-        if (req.optBoolean("precache", true) && !stale(g)) VideoStart.precache(ctx, win.url, win.hls, win.headers, win.ua, req.optDouble("start", 0.0), win.latino, maxQuality(ctx), stop = { stale(g) })
+        if (!stale(g) && wantsBytes(req, item)) doPrecache(ctx, item, win, startOf(req, item), g)
     }
 
     private class Run { @Volatile var done = false; @Volatile var link: Ready? = null; val at = SystemClock.elapsedRealtime() }

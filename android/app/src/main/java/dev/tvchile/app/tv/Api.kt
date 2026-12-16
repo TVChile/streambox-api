@@ -248,12 +248,18 @@ object Api {
     // cuerpo y se devuelve EL MISMO inicio (mismo objeto: las pantallas no repintan nada). Si la API no responde y no hay
     // nada guardado (primera vez), la copia del inicio en Pages (scripts/home-snapshot.mjs) para no quedar en blanco;
     // la API sigue mandando (REGLA 2): la copia no se guarda y la próxima vez se vuelve a preguntar a la API
+    // 16-12: para el reporte del Catálogo (la TV box tardaba 3,6–7,4 s en traer el inicio y la API lo entrega en 0,2–1,3 s):
+    // cuánto fue la red, cuánto armarlo y cuánto pesó (texto, sin comprimir). 0 peticiones
+    @Volatile var homeNetMs = -1L
+    @Volatile var homeParseMs = -1L
+    @Volatile var homeKb = -1
     suspend fun home(limit: Int = 20, ctx: Context? = null): List<Row> = withContext(Dispatchers.IO) {
         val known = homeMem
         // 14-12: con perfil, el inicio de esa persona (con el pase del PIN si tiene); sin perfil, el de este equipo
         // (p=dev: también se adapta a lo que se ve aquí y cambia cada día). La API reconoce al equipo por X-Dev
         val pid = ctx?.let { Family.activeId(it) }
         val prof = if (ctx == null) "" else pid?.let { "&p=$it&t=${enc(Family.ticket(ctx, it))}" } ?: "&p=${Family.DEV}"
+        val tNet = android.os.SystemClock.elapsedRealtime()
         val r = try { getCond(url("/v1/home", "limit=$limit&v=3$prof"), if (known != null) homeEtag else null, quick = false, dev = ctx?.let { Family.devHeader(it) }) } catch (e: Exception) {
             if (known != null) throw e
             val pages = runCatching { parseHome(get(webUrl().trimEnd('/') + "/home/home3.json")) }.getOrNull()
@@ -261,9 +267,12 @@ object Api {
             homeMem = pages; homeEtag = null; homeAt = 0L
             return@withContext pages
         }
+        val tGot = android.os.SystemClock.elapsedRealtime()
+        homeNetMs = tGot - tNet; homeKb = r.text.length / 1024; homeParseMs = 0
         if (r.code == 304 && known != null) { homeAt = System.currentTimeMillis(); return@withContext known }
         val raw = parseHomeRaw(r.text)
         val rows = arrange(raw)
+        homeParseMs = android.os.SystemClock.elapsedRealtime() - tGot
         if (ctx != null && Family.activeId(ctx) != pid) return@withContext rows // cambió el perfil mientras se pedía
         if (rows.isNotEmpty()) {
             homePersonal = raw.any { PERSONAL_ROW.containsMatchIn(it.id) }
@@ -353,8 +362,10 @@ object Api {
         return okCond(u, etag, quick)
     }
 
-    private val okQuick by lazy { Net.client.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build() }
-    private val okNormal by lazy { Net.client.newBuilder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build() }
+    // 16-12: por el cliente de la API (Net.apiClient: su conexión vigilada con ping; una que murió en silencio ya no deja
+    // esperando hasta 25 s cada pedido)
+    private val okQuick by lazy { Net.apiClient.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build() }
+    private val okNormal by lazy { Net.apiClient.newBuilder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build() }
 
     private fun okCond(u: String, etag: String?, quick: Boolean, dev: String? = null): CondResult {
         val rb = okhttp3.Request.Builder().url(u).header("Accept", "application/json")

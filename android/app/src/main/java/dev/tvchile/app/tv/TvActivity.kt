@@ -70,6 +70,8 @@ class TvActivity : FragmentActivity() {
         dev.tvchile.app.Net.warmImageHosts()
         TvRowsAdapter.base = SearchActivity.posterTall(this) * 11 / 10
         setContentView(R.layout.activity_tv)
+        // 16-12: cuánto tardan banner, logo y pósters en salir al abrir el Catálogo (reporte «imagenes» a los 15 s)
+        if (savedInstanceState == null) { CatalogPics.begin(); window.decorView.postDelayed({ CatalogPics.report(this) }, 15_000) }
         dev.tvchile.app.StartupReport.first(this, "catalogo-tv") // 22-11: medición del arranque (tras saber que esta pantalla se queda)
         TvSidebar.composeLayer(findViewById(R.id.tvBanner)) // 1.9.273: portada compuesta una vez (16-12: solo el banner, no la pantalla entera)
         window.setBackgroundDrawable(null) // 1.9.235: la pantalla ya es negra entera; así no se pinta 2 veces el negro en cada cuadro (gráficas débiles)
@@ -150,6 +152,16 @@ class TvActivity : FragmentActivity() {
         val here = adapter.cardsAt(row).drop(block).take(if (spotCardPos - block >= 6) 20 else 10)
         val below = adapter.cardsAt(row + 1).take(6)
         Api.prefetchDetails((here + below).map { it.type to it.id })
+        posterAhead(row)
+    }
+    // 16-12: pósters que vienen, al disco de antemano (TvRowsAdapter.preloadPosters): los de más a la derecha en esta fila y
+    // los primeros de las 2 filas de abajo
+    private fun posterAhead(row: Int) {
+        if (gone() || row < 0) return
+        // Los de la fila que ya están armados (a la vista) no: Glide ya los tiene
+        val out = ArrayList<Card>(adapter.cardsAt(row).drop(spotCardPos.coerceAtLeast(0) + 8).take(8))
+        for (r in row + 1..row + 3) if (rows.findViewHolderForAdapterPosition(r) == null) out += adapter.cardsAt(r).take(8)
+        adapter.preloadPosters(rows.context, out)
     }
     private fun prefetchRows() { ui.removeCallbacks(prefetchRun); ui.postDelayed(prefetchRun, 300) }
 
@@ -273,6 +285,7 @@ class TvActivity : FragmentActivity() {
     // vuelve a la tarjeta en que estaba y el menú se cierra al instante (al volver no se ve cerrarse; como En vivo)
     override fun onStop() {
         super.onStop()
+        CatalogPics.report(this) // 16-12: lo medido hasta aquí (se sale antes de los 15 s)
         if (!::sidebar.isInitialized) return
         var f = window.decorView.findFocus()
         while (f != null && f !== sidebar) f = f.parent as? View
@@ -313,7 +326,7 @@ class TvActivity : FragmentActivity() {
             // 12-12: con prioridad baja y solo si el foco sigue en ese título cuando llega la ficha (antes cada título por el
             // que se pasaba dejaba bajando su fondo grande y los pósters a la vista esperaban)
             ui.postAtTime({ if (!isFinishing) CatalogUi.warm(this, c.type, c.id, low = true) { spotCard == c.id && !isFinishing } }, TOKEN, SystemClock.uptimeMillis() + 500)
-            ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id) }, TOKEN, SystemClock.uptimeMillis() + PREP_FOCUS_MS)
+            ui.postAtTime({ if (!isFinishing) PlayLauncher.prepareQuick(this, c.type, c.id, precache = false) }, TOKEN, SystemClock.uptimeMillis() + PREP_FOCUS_MS)
         }
     }
 
@@ -342,7 +355,7 @@ class TvActivity : FragmentActivity() {
         // 07-12 («sigue optimizando las fichas»): con la ficha ya guardada, el clic igual deja el fondo elegido en memoria
         // (con la receta de la ficha): sale en el mismo cuadro, sin fundido ni espera
         Api.detailsCached(type, id)?.let { d -> BackPick.known(this, d)?.let { CatalogUi.preloadBackUrl(this, it) } } ?: CatalogUi.warm(this, type, id)
-        PlayLauncher.prepareQuick(this, type, id) // 22-11: el video se empieza a preparar en el clic (Prep no repite lo que ya va)
+        PlayLauncher.prepareQuick(this, type, id, precache = false) // 22-11: el video se empieza a preparar en el clic (Prep no repite lo que ya va); 16-12: solo el enlace (el comienzo lo baja la ficha)
         startActivity(Intent(this, DetailActivity::class.java).putExtra("type", type).putExtra("id", id).putExtra(TvSidebar.EXTRA_FROM, "home"))
     }
 
@@ -370,7 +383,8 @@ class TvActivity : FragmentActivity() {
                 tInternet = android.os.SystemClock.elapsedRealtime() - tC
             }
             dev.tvchile.app.TimingReport.add(this@TvActivity, "catalogo", org.json.JSONObject().put("guardado", tGuardado).put("internet", tInternet)
-                .put("filas", home.size).put("pantalla", "tv"))
+                .put("filas", home.size).put("pantalla", "tv")
+                .apply { if (tInternet >= 0) put("red", Api.homeNetMs).put("armar", Api.homeParseMs).put("kb", Api.homeKb) }) // 16-12
             // Las novedades se renuevan como mucho cada 1 h; solo se redibuja si cambiaron
             Novedades.refresh(this@TvActivity)?.takeIf { it != nov0 && home.isNotEmpty() }?.let { home = Novedades.merge(home, it); render(bg = true) }
             if (home.isEmpty()) {
@@ -428,6 +442,7 @@ class TvActivity : FragmentActivity() {
             ?.let { r -> banner.setItems(r.items.map { i -> dev.tvchile.app.phone.searchCard(i) }) }
         adapter.submit(list)
         if (!poolWarmed) { poolWarmed = true; adapter.warmPool(rows) } // 08-12: tarjetas listas para bajar sin trabarse
+        if (first) ui.postDelayed({ if (spotCard.isEmpty()) posterAhead(0) }, 3000) // 16-12: lo de abajo, cuando lo de la pantalla ya llegó
         // 13-12: con el panel de «Continuar viendo» abierto el foco se queda en el panel
         if (quiet) return
         if (onBanner) { rows.post { banner.view.requestFocus() }; return }

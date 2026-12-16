@@ -150,6 +150,7 @@ class TvCardsAdapter(
             }
             override fun onResourceReady(r: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, ds: com.bumptech.glide.load.DataSource, first: Boolean): Boolean {
                 ready = true
+                if (retry == 0 && CatalogPics.inCatalog(h.itemView)) CatalogPics.poster(ds) // 16-12: reporte «imagenes»
                 if (name.visibility == View.VISIBLE) {
                     // Llega por internet con fundido: el nombre se quita cuando el póster ya lo tapa
                     if (ds == com.bumptech.glide.load.DataSource.REMOTE) name.postDelayed({ if (h.itemView.getTag(R.id.poster) === c) name.visibility = View.INVISIBLE }, 220)
@@ -457,6 +458,27 @@ class TvRowsAdapter(private val onFocus: (Card) -> Unit, private val onClick: (C
             }
         })
     }
+    /**
+     * 16-12 (el usuario: «los pósters se demoran en cargar»): con la pantalla quieta, deja bajados y ya achicados en el disco
+     * del equipo los pósters que vienen (los de las filas de abajo y los de más a la derecha en la fila): al llegar a ellos
+     * salen del disco en milisegundos en vez de pedirse por internet en ese momento. MISMA receta que bindPoster (tamaño,
+     * recorte, formato): si no, Glide no los encuentra. Prioridad baja (primero lo que se ve) y, en los equipos de poca
+     * memoria, sin entrar a la memoria. Cada póster una sola vez por apertura del Catálogo. Consumo: los mismos pósters que
+     * se iban a ver (~40 KB cada uno, de los servidores de imágenes), antes; 0 peticiones a la API
+     */
+    private val preloaded = HashSet<String>()
+    fun preloadPosters(ctx: android.content.Context, cards: List<Card>) {
+        val hp = ctx.dp(cardTall); val w = ctx.dp(cardTall * 2 / 3)
+        val g = com.bumptech.glide.Glide.with(ctx.applicationContext)
+        for (c in cards) {
+            if (c.wide || c.id.isEmpty()) continue
+            val url = dev.tvchile.app.phone.posterFit(c.image, hp)?.takeIf { it.isNotBlank() } ?: continue
+            if (!preloaded.add(url)) continue
+            g.load(url).diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL).centerCrop().override(w, hp)
+                .priority(com.bumptech.glide.Priority.LOW).let { if (BackSize.tight) it.skipMemoryCache(true) else it }.preload(w, hp)
+        }
+    }
+
     fun titleAt(pos: Int): String? = rows.getOrNull(pos)?.title
     fun indexOf(title: String): Int = rows.indexOfFirst { it.title == title }
     fun cardIndex(row: Int, id: String): Int = rows.getOrNull(row)?.cards?.indexOfFirst { it.id == id } ?: -1

@@ -189,15 +189,19 @@ object WhiteLogos {
             }
             return
         }
-        // El vector, si ya está (dibujado a la medida); si no, el PNG mientras se baja
-        svgCached(app, ch)?.let { svg -> renderSvg(ch, svg, maxW, maxH)?.let { iv.setImageBitmap(it); return } }
+        // El vector, si ya está dibujado a la medida; si no, el PNG (el mismo logo) mientras el vector se lee y se dibuja
+        // de fondo. 16-12 (reporte de trabas de la TV box de Entel al abrir: 0,6 s del hilo de la pantalla leyendo el SVG
+        // del logo de la pantalla de carga): leer y dibujar el vector nunca va en el hilo de la pantalla
+        val wantSvg = ch.whiteLogoSvg != null
+        if (wantSvg) mem.get("${svgName(ch)}@${maxW}x$maxH")?.let { iv.setImageBitmap(it); return }
         val b = cached(iv.context, ch)
         if (b != null) iv.setImageBitmap(sized(ch, b, maxW, maxH)) else iv.setImageDrawable(null)
-        val wantSvg = ch.whiteLogoSvg != null
         if (b != null && !wantSvg) return
         io.execute {
-            val fit = (if (wantSvg) fetchSvg(app, ch)?.let { renderSvg(ch, it, maxW, maxH) } else null)
-                ?: if (b == null) fetch(app, ch)?.let { sized(ch, it, maxW, maxH) } else null
+            val fit = runCatching {
+                (if (wantSvg) (svgCached(app, ch) ?: fetchSvg(app, ch))?.let { renderSvg(ch, it, maxW, maxH) } else null)
+                    ?: if (b == null) fetch(app, ch)?.let { sized(ch, it, maxW, maxH) } else null
+            }.getOrNull()
             if (fit != null) main.post { if (iv.tag == ch.whiteLogo) iv.setImageBitmap(fit) }
         }
     }

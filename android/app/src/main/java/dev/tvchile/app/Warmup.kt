@@ -41,6 +41,12 @@ object Warmup {
             // 05-12: la zona horaria de Chile (la guía calcula AHORA con ella): la 1.ª vez lee los datos de zonas horarias
             // del sistema (0,3 s en el TV box, con la pantalla esperando al pintar la guía)
             runCatching { java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("America/Santiago")).get(java.util.Calendar.DAY_OF_WEEK) }
+            // 16-12: el lector de dibujos en vector (logos blancos y logos SVG): la 1.ª vez carga e inicia muchas clases
+            // (en el TV box, parte de los 0,6 s que la pantalla esperaba al abrir En vivo). Se lee y se dibuja uno mínimo
+            runCatching {
+                val svg = com.caverock.androidsvg.SVG.getFromString("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2'><path d='M0 0h2v2z' fill='#fff'/></svg>")
+                svg.renderToCanvas(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)))
+            }
             val classes = arrayOf<Class<*>>(
                 androidx.media3.common.MediaItem::class.java,
                 androidx.media3.exoplayer.ExoPlayer.Builder::class.java,

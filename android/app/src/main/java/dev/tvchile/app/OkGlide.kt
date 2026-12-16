@@ -31,8 +31,9 @@ object OkGlide {
     // la ficha quedaba vacía para siempre. Ahora se espera hasta 8 s: tarde, pero llegan. 0 peticiones nuevas.
     const val MIN_TIMEOUT_MS = 8000
     private val clients = ConcurrentHashMap<Int, OkHttpClient>()
+    // 16-12: por el cliente de imágenes (Net.imageClient: conexiones propias vigiladas con ping y la medición ImgStat)
     private fun clientFor(ms: Int): OkHttpClient = clients.getOrPut(ms) {
-        Net.client.newBuilder().connectTimeout(ms.toLong(), TimeUnit.MILLISECONDS).readTimeout(ms.toLong(), TimeUnit.MILLISECONDS).build()
+        Net.imageClient.newBuilder().connectTimeout(ms.toLong(), TimeUnit.MILLISECONDS).readTimeout(ms.toLong(), TimeUnit.MILLISECONDS).build()
     }
 
     /** Lo llama App.onCreate, después de Glide.init */

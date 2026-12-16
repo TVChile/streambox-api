@@ -15,7 +15,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 // Logos blancos en vector (07-12, «se ven borrosos»): con el SVG guardado, el logo se dibuja al tamaño en que se ve
-// (aquí 290 px de alto, como la pantalla de carga) y no estirado desde el PNG de 160 px.
+// (aquí 290 px de alto, como la pantalla de carga) y no estirado desde el PNG de 160 px. Desde el 16-12, de fondo.
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -29,6 +29,9 @@ class WhiteLogoSvgTest {
             whiteLogoSvg = "http://127.0.0.1:9/v1/live/wsvg/15?v=777")
         val iv = ImageView(ctx).apply { layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, 290); maxWidth = 2000 }
         WhiteLogos.show(iv, ch)
+        // 16-12: el vector se lee y se dibuja de fondo (nunca en el hilo de la pantalla) y se pone al terminar
+        val end = System.currentTimeMillis() + 10_000
+        while (iv.drawable == null && System.currentTimeMillis() < end) { Thread.sleep(20); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle() }
         val b = (iv.drawable as BitmapDrawable).bitmap
         assertEquals(290, b.height)
         // La forma del dibujo (121 x 51,75 en el viewBox)

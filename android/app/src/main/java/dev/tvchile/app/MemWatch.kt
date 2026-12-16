@@ -138,9 +138,16 @@ object MemWatch {
 
     /** Suelta lo que se vuelve a armar solo, sin cortar lo que se ve. */
     private fun relief(ctx: Context) {
-        runCatching { com.bumptech.glide.Glide.get(ctx).clearMemory() }
-        runCatching { dev.tvchile.app.tv.EpgArt.trim(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) }
-        runCatching { dev.tvchile.app.tv.WhiteLogos.trim() }
+        // 16-12 (el usuario: «los pósters se demoran en cargar»): desde Android 8 las imágenes (Glide, logos blancos) viven
+        // FUERA de esta memoria (la de Java, la que se mide aquí): soltarlas no la bajaba nada (los reportes de la TV box y
+        // del Xiaomi: «trasSoltar» casi igual que antes) y, como seguía alta, cada minuto se soltaban todas y los pósters
+        // y logos se volvían a leer del disco uno por uno. Ahora solo en Android 7 o menos, donde sí ocupan esta memoria.
+        // Si a Android le falta memoria de verdad, él mismo se lo pide a Glide (onTrimMemory) y a la app (App.onTrimMemory)
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+            runCatching { com.bumptech.glide.Glide.get(ctx).clearMemory() }
+            runCatching { dev.tvchile.app.tv.WhiteLogos.trim() }
+        }
+        runCatching { dev.tvchile.app.tv.EpgArt.trim(android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) } // sus JPEG sí están en esta memoria
         for (f in listeners) runCatching { f() }
         Runtime.getRuntime().gc()
     }

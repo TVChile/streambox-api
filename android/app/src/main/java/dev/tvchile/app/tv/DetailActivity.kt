@@ -161,11 +161,15 @@ class DetailActivity : FragmentActivity() {
     private var tDone = false
     private var tNetAt = 0L
     private var tNet = -1L // 21-11: cuánto tardó la red en traer la ficha (para separarlo de lo que tarda la app)
+    private var tBackAsked = 0L; private var tBackReady = 0L; private var tBackUrl: String? = null; private var tBackDe: String? = null
     private fun fichaTiming(force: Boolean = false) {
         if (tDone || (!force && (tData < 0 || tBack < 0))) return
         if (tData < 0 && tBack < 0) return
         tDone = true
         val ev = org.json.JSONObject().put("datos", tData).put("fondo", tBack).put("origen", tOrigen).put("redMs", tNet).put("antesDeRed", if (tNetAt > 0) tNetAt - tOpen else -1)
+            // 16-12: de dónde salió el fondo (memoria, disco o internet) y, si fue internet, en qué se fue el tiempo
+            // (cola de Glide, conectar, respuesta, bajada, leerlo). Pedido después de cuántos ms de abrir la ficha
+            .apply { tBackDe?.let { put("fondoDe", it); put("fondoPedido", tBackAsked - tOpen); dev.tvchile.app.ImgStat.describe(this, "fondo", tBackUrl, tBackAsked, tBackReady) } }
             .put("id", intent.getStringExtra("id")).put("titulo", if (::detail.isInitialized) detail.title.take(80) else "")
             .put("pantalla", "tv")
         dev.tvchile.app.TimingReport.add(this, "ficha", ev)
@@ -192,6 +196,7 @@ class DetailActivity : FragmentActivity() {
         CatalogUi.handBack(url)?.let { iv.setImageBitmap(it) }
         val handed = iv.drawable != null
         if (handed) backDepth()
+        if (tBack < 0) { tBackAsked = android.os.SystemClock.elapsedRealtime(); tBackUrl = CatalogUi.sized(url) }
         // 1.9.193: un solo fondo (el de Cinemeta; el de la ficha solo si ese falla), en 1280 y leído a 1280x720
         Glide.with(this).load(CatalogUi.sized(url)).override(CatalogUi.BACK_W, CatalogUi.BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888).centerCrop()
             // 09-12 (el usuario: «busca los cuellos de botella al abrir fichas»): el fondo salía 1–4 s después de los datos
@@ -212,7 +217,11 @@ class DetailActivity : FragmentActivity() {
                     return false
                 }
                 override fun onResourceReady(resource: android.graphics.drawable.Drawable, model: Any, target: com.bumptech.glide.request.target.Target<android.graphics.drawable.Drawable>?, dataSource: com.bumptech.glide.load.DataSource, isFirstResource: Boolean): Boolean {
-                    if (tBack < 0) { tBack = android.os.SystemClock.elapsedRealtime() - tOpen; window.decorView.post { fichaTiming() } }
+                    if (tBack < 0) {
+                        tBackReady = android.os.SystemClock.elapsedRealtime(); tBack = tBackReady - tOpen
+                        tBackDe = if (handed) "mano" else dev.tvchile.app.ImgStat.source(dataSource)
+                        window.decorView.post { fichaTiming() }
+                    }
                     backReady = url
                     dev.tvchile.app.VideoStart.imagesDone()
                     window.decorView.post { backDepth() } // la profundidad parte cuando el fondo de verdad aparece

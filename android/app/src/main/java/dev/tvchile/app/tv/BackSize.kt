@@ -5,5 +5,7 @@ package dev.tvchile.app.tv
 object BackSize {
     @JvmField @Volatile var w = 1280
     @JvmField @Volatile var h = 720
-    fun small() { w = 960; h = 540 }
+    /** Equipo de poca memoria (16 MB para imágenes): lo que se deja listo de antemano no entra a la memoria (16-12) */
+    @JvmField @Volatile var tight = false
+    fun small() { w = 960; h = 540; tight = true }
 }

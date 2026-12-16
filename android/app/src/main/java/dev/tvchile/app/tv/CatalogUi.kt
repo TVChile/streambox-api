@@ -63,10 +63,16 @@ object CatalogUi {
      *  versión ya achicada del disco no se usa y se decodifica una imagen grande de más (pasaba con BackPick hasta la 1.9.234). */
     // 12-12 (el usuario: «las imágenes tardan demasiado… los posters, un exceso»): lo que se deja listo de fondo (fichas
     // que todavía no se abren) va con prioridad BAJA: Glide atiende primero los pósters y fondos que están a la vista
+    // 16-12 (el usuario: «los pósters se demoran en cargar»): en los equipos de poca memoria (16 MB para imágenes) cada
+    // fondo que se dejaba listo de antemano (~2 MB: los 6 del banner que no se ven, el del título enfocado en las filas
+    // a los 0,5 s) entraba a la memoria y sacaba de ahí los pósters: al volver a una fila se leían otra vez del disco,
+    // uno por uno. Ahora lo que va con prioridad baja queda solo en el disco, ya achicado (sale en ~20–40 ms al
+    // mostrarlo, sin internet); la memoria queda para lo que se ve. En los demás equipos, como antes
     fun preloadBackUrl(ctx: android.content.Context, u: String, low: Boolean = false) {
         Glide.with(ctx.applicationContext).load(sized(u)).override(BACK_W, BACK_H).format(com.bumptech.glide.load.DecodeFormat.PREFER_ARGB_8888)
             .centerCrop().diskCacheStrategy(com.bumptech.glide.load.engine.DiskCacheStrategy.ALL)
-            .let { if (low) it.priority(com.bumptech.glide.Priority.LOW) else it }.preload(BACK_W, BACK_H)
+            .let { if (low) it.priority(com.bumptech.glide.Priority.LOW) else it }
+            .let { if (low && BackSize.tight) it.skipMemoryCache(true) else it }.preload(BACK_W, BACK_H)
     }
 
     /**
