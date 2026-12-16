@@ -50,15 +50,48 @@ var Search = (function () {
     });
     keys = rowsK;
   }
-  // Voz: en Samsung se abre el teclado de la TV para dictar (tizen.js); en LG, el micrófono del control
+  // Voz: en Samsung se abre el teclado de la TV para dictar (tizen.js); en LG, lo mismo con un campo propio (lgVoice)
   function voice() {
     if (window.TVPLAT && TVPLAT.voice) {
       App.toast('Habla con el micrófono del teclado de la TV y aprieta Listo', 4000);
       TVPLAT.voice(q, function (t) { setQ(String(t || '').replace(/\s+/g, ' ').replace(/^ /, '').slice(0, 60)); });
       return;
     }
-    App.toast('Usa el botón del micrófono del control de la TV', 3000);
+    lgVoice();
   }
+  // LG (16-12, el usuario: «al apretar el micrófono abre el asistente, no deja hablarle a la app»). webOS no le da el
+  // micrófono a una app web: el control solo dicta dentro de un campo de texto de verdad que esté enfocado (si no, abre
+  // el asistente). Se pone un campo invisible sobre el buscador y se enfoca: sale el teclado de la TV, que trae su
+  // micrófono, y el botón del micrófono del control también escribe ahí. Lo dictado pasa a la búsqueda al momento;
+  // OK/Listo cierra, Atrás cierra sin cambiar nada.
+  var vIn = null, vStart = '';
+  function clean(t) { return String(t || '').replace(/\s+/g, ' ').replace(/^ /, '').slice(0, 60); }
+  function lgVoiceDone(ok) {
+    var el = vIn; if (!el) return; vIn = null;
+    var t = String(el.value || '').trim();
+    try { el.blur(); } catch (e) {}
+    if (el.parentNode) el.parentNode.removeChild(el);
+    setQ(clean(ok ? t : vStart));
+  }
+  function lgVoice() {
+    if (vIn) lgVoiceDone(false);
+    var el = document.createElement('input');
+    el.type = 'text'; el.value = q || ''; el.setAttribute('autocomplete', 'off'); el.setAttribute('autocorrect', 'off');
+    el.style.cssText = 'position:absolute;left:120px;top:40px;width:600px;height:50px;font-size:26px;opacity:0.01;z-index:50;';
+    el.addEventListener('input', function () { if (vIn === el) setQ(clean(el.value)); });
+    el.addEventListener('blur', function () { setTimeout(function () { if (vIn === el) lgVoiceDone(true); }, 0); });
+    document.body.appendChild(el);
+    vIn = el; vStart = q || '';
+    setTimeout(function () { try { el.focus(); } catch (e) {} }, 0);
+    App.toast('Aprieta el micrófono del control (o el del teclado) y habla', 4000);
+  }
+  // Con el campo abierto, las teclas son del teclado de la TV, no de la app
+  window.addEventListener('keydown', function (e) {
+    if (!vIn || document.activeElement !== vIn) return;
+    e.stopImmediatePropagation();
+    if (e.keyCode === 13) { e.preventDefault(); lgVoiceDone(true); }
+    else if (e.keyCode === 461 || e.keyCode === 27) { e.preventDefault(); lgVoiceDone(false); }
+  }, true);
   function toggleNumbers() { numbers = !numbers; buildKeyboard(); kr = keys.length - 1; kc = keys[kr].length - 1; paint(); }
 
   function setQ(t) {
